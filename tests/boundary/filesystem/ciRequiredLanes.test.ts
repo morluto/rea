@@ -114,6 +114,14 @@ const unusedVerificationInputs = [
   "tests/support/cli/unrelated.test.ts",
 ];
 
+const unusedProviderInputs = [
+  ...unusedVerificationInputs,
+  ".cursor-plugin/plugin.json",
+  ".github/workflows/ci.yml",
+  "licenses/npm-dependencies.txt",
+  "tests/support/analysis-efficiency/corpus.json",
+];
+
 it("keeps each provider's focused tests and their build inputs in the checkout", async () => {
   for (const [file, job, fixtures] of [
     [
@@ -178,6 +186,8 @@ it("keeps each provider's focused tests and their build inputs in the checkout",
       "scripts/prepare.mjs",
       "scripts/run-exact-tests.mjs",
       "scripts/verify-windows-native-artifact.mjs",
+      "bridge/process/ProcessRunTokenReader.swift",
+      "native/windows/src/addon.cc",
       "src/main.ts",
       "tests/fixtures/temporaryDirectory.ts",
       "tests/support/testDeadlines.ts",
@@ -187,7 +197,7 @@ it("keeps each provider's focused tests and their build inputs in the checkout",
     const root = await createTestTempDirectory("rea-focused-checkout-");
     const selected = await sparseCheckoutFiles(root, rules, [
       ...inputs,
-      ...unusedVerificationInputs,
+      ...unusedProviderInputs,
       "docs/releases/notes.json",
       "src/domain/unrelated.test.ts",
       "tests/acceptance/unrelated.test.ts",
@@ -2633,7 +2643,7 @@ it("checks out the Android bridge once and adds the REA build only on verificati
     const selected = await sparseCheckoutFiles(root, rules, [
       ...bridge,
       ...runtime,
-      ...unusedVerificationInputs,
+      ...unusedProviderInputs,
       "docs/releases/notes.json",
       "src/android/AndroidNativeInventory.test.ts",
       "tests/acceptance/other.test.ts",
