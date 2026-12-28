@@ -101,6 +101,7 @@ const plan = planChanges(
     base: process.env.BASE_SHA,
     head: process.env.HEAD_SHA,
     commentMerge: process.env.CI_COMMENT_MERGE,
+    workflowMerge: process.env.CI_WORKFLOW_MERGE,
     baselineReason: process.env.BASELINE_REASON,
   },
   repository,

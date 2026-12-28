@@ -30,6 +30,7 @@ import {
 } from "./scopes.mjs";
 import { MODULE_TEST_OWNERS } from "./test-owners.mjs";
 import { isFixturePath, mayImport, referencesOf } from "./test-references.mjs";
+import { CI_WORKFLOW } from "./workflow-steps.mjs";
 
 export async function providerCoverageTests(selected) {
   const references = new Set();
@@ -339,6 +340,18 @@ const ROUTING_TESTS = [
   CURATED_WINDOWS_TEST,
 ];
 const CI_TEST_GROUPS = [
+  {
+    kind: "CI workflow",
+    inputs: [CI_WORKFLOW],
+    tests: [
+      ...SHARED_WORKFLOW_TESTS,
+      ...ROUTING_TESTS,
+      "tests/boundary/filesystem/ciDarwinGatedTests.test.ts",
+      "tests/boundary/filesystem/ciStaticArtifacts.test.ts",
+      "tests/boundary/filesystem/ciVerifiedPackage.test.ts",
+      "tests/boundary/filesystem/releaseWorkflow.test.ts",
+    ],
+  },
   {
     kind: "module owners",
     inputs: [TEST_OWNERS],
@@ -681,6 +694,18 @@ export function traceAffectedTests({ files, snapshot }) {
   const changedNonModuleFixtures = files.filter(isNonModuleFixture);
   const changedTests = files.filter(isTest);
   for (const path of changedTests) select(path, "changed");
+  if (files.includes(CI_WORKFLOW)) {
+    const reader = "tests/support/workflowSteps.ts";
+    if (!trackedSet.has(reader))
+      untraced.push(`Missing CI workflow reader: ${reader}`);
+    changedModules.push(reader);
+    for (const path of tests)
+      if (
+        path.startsWith("tests/boundary/filesystem/ci") ||
+        sourceOf(path).includes("ci.yml")
+      )
+        select(path, "owner");
+  }
 
   const removedTests = changedTests.filter((path) => !trackedSet.has(path));
   if (removedTests.length) {
@@ -845,12 +870,15 @@ export function planTestSelection({
   tier,
   code,
   packageChecks,
+  workflowStepsOnly = false,
   snapshot,
 }) {
   if (event !== "pull_request" || tier !== "fast")
     return full("Main, ci:full and qualification runs execute every test");
   if (!code) return full("No portable tests run for this change");
   if (!files.length) return full("No changed paths available");
+  if (files.includes(CI_WORKFLOW) && !workflowStepsOnly)
+    return full(`Input is not traced to tests: ${CI_WORKFLOW}`);
   const untracedPath = files.map(untracedInput).find(Boolean);
   if (untracedPath !== undefined) return full(untracedPath);
   const { selected, untraced } = traceAffectedTests({ files, snapshot });

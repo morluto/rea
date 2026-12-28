@@ -55,6 +55,7 @@ export function planTestSelection(request: {
   readonly tier: string;
   readonly code: boolean;
   readonly packageChecks: boolean;
+  readonly workflowStepsOnly?: boolean;
   readonly snapshot: TestSelectionSnapshot;
 }): TestSelectionPlan;
 export function parseTestSelection(value: unknown): TestSelectionPlan;

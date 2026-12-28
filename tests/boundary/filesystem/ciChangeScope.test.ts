@@ -126,6 +126,7 @@ async function runPlanScript(
     full = false,
     skipFull = false,
     commentMerge = "",
+    workflowMerge = "",
     summaryPath = "",
   } = {},
 ) {
@@ -142,6 +143,7 @@ async function runPlanScript(
         HEAD_SHA: head,
         GITHUB_SHA: head,
         CI_COMMENT_MERGE: commentMerge,
+        CI_WORKFLOW_MERGE: workflowMerge,
         CI_RECORD_TEST_SHADOW: "true",
         GITHUB_EVENT_NAME: event,
         CI_FULL: String(full),
@@ -218,7 +220,7 @@ it("keeps line breaks in changed paths out of the selected-lanes summary", async
   );
 });
 
-it("checks paths before reading blobs for TypeScript line deletions", async () => {
+it("prepares a parser for TypeScript deletions or changes to the CI workflow", async () => {
   const { directory } = await fixture();
   const paths = ["src/provider.ts"];
   const base = await change(directory, paths, "// prose\nexport {};\n");
@@ -231,7 +233,7 @@ it("checks paths before reading blobs for TypeScript line deletions", async () =
         step.run?.includes("git diff --no-renames --raw"),
       )?.run,
     );
-  const prepare = async (sha: string) => {
+  const prepare = async (sha: string, target = base) => {
     const output = join(directory, ".git", "comment-output");
     await writeFile(output, "");
     const { stderr } = await execFileAsync(
@@ -246,7 +248,7 @@ it("checks paths before reading blobs for TypeScript line deletions", async () =
       {
         cwd: directory,
         env: workflowFixtureEnvironment({
-          BASE_SHA: base,
+          BASE_SHA: target,
           GITHUB_SHA: sha,
           GITHUB_OUTPUT: output,
         }),
@@ -273,6 +275,111 @@ it("checks paths before reading blobs for TypeScript line deletions", async () =
   ]);
   const mixed = await git(directory, ["write-tree", "--missing-ok"]);
   expect(await prepare(mixed)).toBe("");
+  await git(directory, ["read-tree", head]);
+  const ci = [".github/workflows/ci.yml"];
+  const added = await change(directory, ci);
+  const edited = await change(directory, ci, "jobs: {}\n");
+  expect(await prepare(added)).toBe("");
+  expect(await prepare(edited, added)).toBe(`workflow_merge=${edited}`);
+});
+
+it("focuses CI step edits only when both diffs preserve the portable workflow", async () => {
+  const { directory } = await fixture();
+  await mkdir(join(directory, ".git", "info"), { recursive: true });
+  await writeFile(join(directory, ".git", "info", "exclude"), "scope-output\n");
+  const workflow = ".github/workflows/ci.yml";
+  const reader = "tests/support/workflowSteps.ts";
+  const other = "tests/acceptance/other.test.ts";
+  const owners = [
+    ...[
+      "ciCachePolicy",
+      "ciChangePlanLifecycleScripts",
+      "ciChangeScope",
+      "ciDarwinGatedTests",
+      "ciFeedback",
+      "ciJobTimings",
+      "ciPrEvents",
+      "ciQualification",
+      "ciRequiredLanes",
+      "ciStaticArtifacts",
+      "ciTestReports",
+      "ciVerifiedPackage",
+      "releaseWorkflow",
+      "workflowActionPinning",
+    ].map((name) => `tests/boundary/filesystem/${name}.test.ts`),
+    "tests/evaluation/ciTestSelection.test.ts",
+    "tests/process-global/curatedWindowsLane.test.ts",
+  ];
+  const importer = "tests/acceptance/workflow.test.ts";
+  const named = "tests/acceptance/named.test.ts";
+  const changed = "tests/acceptance/changed.test.ts";
+  await change(directory, [reader, ...owners, other]);
+  await change(directory, [importer], 'import "../support/workflowSteps.js";');
+  await change(directory, [named], 'load("ci.yml");');
+  const source = `jobs:
+  static:
+    steps:
+      - run: &shared npm ci
+      - run: npm run lint
+  test-shard:
+    steps:
+      - run: *shared
+  docs:
+    steps:
+      - run: npm run docs:check
+`;
+  const base = await change(directory, [workflow], source);
+  const candidate = source.replace("npm run lint", "npm run lint:fast");
+  await change(directory, [workflow], candidate);
+  const head = await change(directory, [
+    changed,
+    "docs/development/testing.md",
+  ]);
+  const focused = await runPlanScript(directory, base, head, {
+    workflowMerge: head,
+  });
+  expect(focused).toMatchObject({
+    workflows: true,
+    code: true,
+    runtime: true,
+    docs: true,
+    testSelection: {
+      mode: "selected",
+      files: [...owners, changed, importer, named].toSorted(),
+    },
+    testShards: ["1/1"],
+  });
+  expect(await runPlanScript(directory, base, head)).toMatchObject({
+    testSelection: { mode: "full" },
+  });
+  const repository = gitRepository(directory);
+  const selection = (revision: string, merge = revision) =>
+    planChanges(
+      {
+        event: "pull_request",
+        full: false,
+        skipFull: false,
+        base,
+        head: revision,
+        workflowMerge: merge,
+      },
+      repository,
+    ).testSelection;
+  for (const unsafe of [
+    candidate.replace("npm ci", "npm install"),
+    candidate.replace("*shared", "npm test"),
+    candidate.replace("  docs:", "  docs:\n    needs: static"),
+    candidate + "  unknown: [",
+  ]) {
+    const revision = await change(directory, [workflow], unsafe);
+    expect(selection(revision)).toMatchObject({ mode: "full" });
+    expect(selection(head, revision)).toMatchObject({ mode: "full" });
+    expect(selection(revision, head)).toMatchObject({ mode: "full" });
+  }
+  await change(directory, [workflow], candidate);
+  const mixed = await change(directory, ["src/value.ts"]);
+  expect(selection(mixed)).toMatchObject({ mode: "full" });
+  expect(selection(head, mixed)).toMatchObject({ mode: "full" });
 });
 
 it("keeps static validation but omits runtime work for verified prose deletions on fast PRs", async () => {
