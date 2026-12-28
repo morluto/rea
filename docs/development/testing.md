@@ -98,7 +98,11 @@ Linux or WSL, before attributing them to a change. See `CONTRIBUTING.md` →
 Windows source checkouts.
 
 The CI documentation lane runs `docs:check` and `verify:docs:routes` when the
-change classifier selects documentation or its producing inputs. Follow the
+change classifier selects documentation or its producing inputs. Its sparse
+checkout skips most tests, website media and translation catalogs. If a new
+numeric limit witness or README check needs an excluded file, update
+the `docs` checkout in `.github/workflows/ci.yml` and its fixture in
+`tests/boundary/filesystem/ciRequiredLanes.test.ts` together. Follow the
 [documentation authoring checks](documentation.md#generated-ownership-and-checks)
 and verify external URLs and GitHub-rendered headings separately when editing
 them.

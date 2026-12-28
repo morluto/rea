@@ -13,6 +13,10 @@ import {
   testShards,
   type TestSelectionPlan,
 } from "../../../scripts/ci/test-selection.mjs";
+import {
+  NUMERIC_LIMIT_REGISTRY,
+  type NumericLimitRegistryEntry,
+} from "../../../src/domain/numericLimitRegistry.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { scriptImportClosure } from "../../support/scriptImportClosure.js";
 import {
@@ -837,6 +841,57 @@ it("requires each named SQLite compatibility test while retaining both directory
     "npm run test:sqlite:run",
     "npm run --ignore-scripts --if-present posttest:sqlite",
   ]);
+});
+
+it("keeps documentation inputs and every numeric limit witness in the docs checkout", async () => {
+  const { jobs } = await workflow();
+  const checkout = stepsSchema
+    .parse(jobs.docs?.steps)
+    .find((step) => step.uses?.startsWith("actions/checkout@"))?.with;
+  expect(checkout?.["sparse-checkout-cone-mode"]).toBe(false);
+  const rules = z.string().parse(checkout?.["sparse-checkout"]);
+  const provenance = NUMERIC_LIMIT_REGISTRY.flatMap(
+    (entry: NumericLimitRegistryEntry) => {
+      if (!entry.provenance) return [];
+      const { source, witness, generator, generatorWitness } = entry.provenance;
+      return [source, witness, generator, generatorWitness].filter(
+        (path) => path !== undefined,
+      );
+    },
+  );
+  const inputs = [
+    ...new Set(provenance),
+    ".nvmrc",
+    ".github/actions/npm-cache/action.yml",
+    ".github/actions/portable-build-cache/action.yml",
+    "package.json",
+    "package-lock.json",
+    "scripts/check-doc-facts.mjs",
+    "scripts/verify/rea-numeric-limits.mjs",
+    "scripts/verify-documentation-routes.mjs",
+    "src/contracts/example.test.ts",
+    "tests/conformance/readmeConsistency.test.ts",
+    "tests/support/analysis-efficiency/mcp-integer-report.mjs",
+    "docs/.vitepress/config.ts",
+    "docs/assets/readme/hero.jpg",
+    "docs/releases/7.1.0.contributions.json",
+    "docs/verification/analysis-efficiency/mcp-integer-allocation.json",
+    "website/locales/languages.json",
+    "website/public/index.html",
+    "website/public/contributors/avatars.png",
+  ];
+  const root = await createTestTempDirectory("rea-docs-checkout-");
+  const selected = await sparseCheckoutFiles(root, rules, [
+    ...inputs,
+    "src/application/unrelated.test.ts",
+    "tests/boundary/unrelated.test.ts",
+    "website/artwork/rea-social-preview.png",
+    "website/locales/fr/messages.po",
+    "website/locales/messages.pot",
+    "website/public/assets/showcase-tabs/aegis.jpg",
+    "website/public/assets/hero/paper-boat.mp4",
+  ]);
+  expect(selected).toEqual(inputs.toSorted());
 });
 
 it("keeps the requested portable suites and cross-platform inputs in each checkout", async () => {
