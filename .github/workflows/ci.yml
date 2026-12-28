@@ -396,6 +396,8 @@ jobs:
           needs.changes.outputs.typed_lint_files != '[]'
         env:
           CI_TYPED_LINT_FILES: ${{ needs.changes.outputs.typed_lint_files }}
+          GOMAXPROCS: "2"
+          GOMEMLIMIT: "3GiB"
         run: node scripts/ci/static-check-report.mjs typed-lint-changed
       - if: needs.changes.outputs.code != 'true'
         run: npm run format:check

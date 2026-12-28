@@ -274,8 +274,8 @@ it("wires changed-file typed lint into fast Static checks", async () => {
     "${{ needs.changes.outputs.typed_lint_files }}",
   );
   expect(lint?.["continue-on-error"] ?? false).toBe(false);
-  expect(lint?.env?.GOMAXPROCS).toBeUndefined();
-  expect(lint?.env?.GOMEMLIMIT).toBeUndefined();
+  expect(lint?.env?.GOMAXPROCS).toBe("2");
+  expect(lint?.env?.GOMEMLIMIT).toBe("3GiB");
 
   const condition = z.string().parse(lint?.if);
   const files = '["src/file.ts"]';

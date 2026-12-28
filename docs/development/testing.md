@@ -338,12 +338,12 @@ report typed diagnostics for changed JavaScript and TypeScript files. They use
 full typed lint if the changed file list exceeds the CI output budget. Typed
 lint builds the project type graph in both modes. Its default Go settings are
 `GOMAXPROCS=1` and `GOMEMLIMIT=1024MiB`. Caller-selected settings take precedence.
-The deep static CI step sets `GOMEMLIMIT=3GiB` to reduce garbage collection
-while checking the full repository. Fast CI and local checks keep the defaults.
-One Go worker reuses checker caches across the file queue without changing the
-file inventory or TypeScript project scope. The Go memory target is soft and
-does not cap the complete process family's memory; measure the full invocation
-when enforcing a host budget.
+The fast changed-file lint step uses `GOMAXPROCS=2` and `GOMEMLIMIT=3GiB`
+while building the type graph, including when it falls back to the full file
+list. The deep static CI step uses `GOMAXPROCS=2` and `GOMEMLIMIT=9GiB`.
+These settings leave the TypeScript project scope unchanged. The Go memory
+target is soft. Measure the complete process family's memory when enforcing
+a host budget.
 
 Routine iterations and rebases need focused regressions and relevant checks.
 Follow the [contributor checks](https://github.com/morluto/rea/blob/main/CONTRIBUTING.md#development-feedback-and-pr-verification)
