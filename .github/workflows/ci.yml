@@ -519,9 +519,20 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /*
-            !/docs/
-            !/website/
+            !/*/
+            !/CHANGELOG.md
+            /.agents/skills/reverse-engineer-anything/
+            /.github/actions/npm-cache/
+            /.github/actions/portable-build-cache/
+            /bridge/
+            /patches/
+            /scripts/
+            !/scripts/*website*.py
+            !/scripts/verify/advertised-schemas/
+            /src/
             !/src/**/*.test.ts
+            /tests/conformance/
+            /tests/support/analysis-efficiency/
             !/tests/**/*.test.ts
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:

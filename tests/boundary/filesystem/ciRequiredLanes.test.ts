@@ -28,7 +28,6 @@ import {
   sparseCheckoutFiles,
   trackedWorkflowFiles,
   workflowFixtureEnvironment,
-  workflowGit,
 } from "../../support/workflowGit.js";
 import {
   conditionValue,
@@ -103,11 +102,14 @@ const action = async (name: string): Promise<unknown> =>
   parse(await readRepoFile(`../../../.github/actions/${name}/action.yml`));
 
 const toolSummary = "scripts/verify/advertised-schemas/tools/example.json";
-const unusedVerificationInputs = [
+const unusedPublicationInputs = [
   "CHANGELOG.md",
   "assets/rea-plugin.png",
   "scripts/test-website.py",
   toolSummary,
+];
+const unusedVerificationInputs = [
+  ...unusedPublicationInputs,
   "tests/conformance/unrelated.ts",
   "tests/fixtures/unrelated/example.ts",
   "tests/fixtures/unrelated.test.ts",
@@ -2023,18 +2025,15 @@ it("keeps producer and readiness inputs while package verification gets every tr
   expect(checkout("reconstruction-readiness")).toEqual(options);
   expect(options?.["sparse-checkout-cone-mode"]).toBe(false);
   const rules = z.string().parse(options?.["sparse-checkout"]);
-  const tracked = await workflowGit(process.cwd(), [
-    "ls-files",
-    "-z",
-    "--",
-    "patches",
-    ":(glob)bridge/**/test_*.py",
-    ":(glob)tests/support/analysis-efficiency/test_*.py",
-    "tests/conformance",
-    ":(exclude,glob)**/*.test.ts",
-  ]);
   const inputs = [
-    ...tracked.split("\0").filter(Boolean),
+    ...(await trackedWorkflowFiles(
+      "patches",
+      "bridge",
+      "tests/support/analysis-efficiency",
+      "tests/conformance",
+      ":(exclude,glob)**/*.test.ts",
+    )),
+    ".agents/skills/reverse-engineer-anything/SKILL.md",
     ".github/actions/npm-cache/action.yml",
     ".github/actions/portable-build-cache/action.yml",
     ".npmrc",
@@ -2046,13 +2045,16 @@ it("keeps producer and readiness inputs while package verification gets every tr
     "scripts/run-python-tests.py",
     "scripts/verify-reconstruction-readiness.mjs",
     "src/main.ts",
-    "tests/support/analysis-efficiency/corpus.json",
     "turbo.json",
   ];
   const root = await createTestTempDirectory("rea-verifier-checkout-");
   const selected = await sparseCheckoutFiles(root, rules, [
     ...inputs,
+    ...unusedPublicationInputs,
     "docs/releases/notes.json",
+    "tests/fixtures/temporaryDirectory.ts",
+    "tests/support/cli/cliCommandSession.ts",
+    "tests/conformance/unrelated.test.ts",
     "src/domain/unrelated.test.ts",
     "tests/evaluation/package/nativeAotDiagnostics.test.ts",
     "website/worker.mjs",
