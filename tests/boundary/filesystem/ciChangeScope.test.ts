@@ -314,7 +314,11 @@ it("focuses CI step edits only when both diffs preserve the portable workflow", 
   const importer = "tests/acceptance/workflow.test.ts";
   const named = "tests/acceptance/named.test.ts";
   const changed = "tests/acceptance/changed.test.ts";
-  await change(directory, [reader, ...owners, other]);
+  const mutationChecks = [
+    "tests/boundary/filesystem/mutationWorkflow.test.ts",
+    "tests/boundary/filesystem/reverseToolsMutationConfig.test.ts",
+  ];
+  await change(directory, [reader, ...owners, ...mutationChecks, other]);
   await change(directory, [importer], 'import "../support/workflowSteps.js";');
   await change(directory, [named], 'load("ci.yml");');
   const source = `jobs:
@@ -421,6 +425,37 @@ it("focuses CI step edits only when both diffs preserve the portable workflow", 
   const mixed = await change(directory, ["src/value.ts"]);
   expect(selection(mixed)).toMatchObject({ mode: "full" });
   expect(selection(head, mixed)).toMatchObject({ mode: "full" });
+
+  const pairedBase = await change(directory, [workflow], source);
+  const steps = await change(directory, [workflow], candidate);
+  const paired = await change(directory, [
+    ".github/workflows/mutation.yml",
+    ".github/workflows/pages.yml",
+  ]);
+  expect(
+    await runPlanScript(directory, pairedBase, paired, {
+      workflowMerge: paired,
+    }),
+  ).toMatchObject({
+    reverse_tools: true,
+    testSelection: {
+      mode: "selected",
+      files: [...owners, ...mutationChecks, importer, named].toSorted(),
+    },
+  });
+  expect(
+    await runPlanScript(directory, pairedBase, paired, {
+      workflowMerge: steps,
+    }),
+  ).toMatchObject({ testSelection: { mode: "full" } });
+  const unrelated = await change(directory, [
+    ".github/workflows/real-browser.yml",
+  ]);
+  expect(
+    await runPlanScript(directory, pairedBase, unrelated, {
+      workflowMerge: unrelated,
+    }),
+  ).toMatchObject({ testSelection: { mode: "full" } });
 });
 
 it("keeps static validation but omits runtime work for verified prose deletions on fast PRs", async () => {

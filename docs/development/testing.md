@@ -1865,10 +1865,15 @@ It compares the text outside those steps
 and the resolved YAML, so an anchor shared with a test job keeps the full suite
 when its value changes. Missing inputs or parser errors also keep the full suite.
 
+The manual docs build (`pages.yml`) and the mutation sweep
+(`mutation.yml`) can change alongside these steps. Both share checkout
+rules with CI jobs. The planner keeps the workflow checks, tests that
+read the workflow and any affected tests. Mutation edits also select
+the sweep and Stryker configuration tests. Other workflow edits alongside
+`ci.yml` keep the full portable suite.
+
 These edits may include tests, the changelog and the two testing guides.
-CI runs the workflow checks, tests that read the workflow and any affected
-tests. The job selection rules for builds, native checks and providers still
-apply. Changes to the classifier, build, portable test jobs or required gate
+The job selection rules for builds, native checks and providers still apply. Changes to the classifier, build, portable test jobs or required gate
 keep the full portable suite.
 
 On public repositories with Git 2.55 or newer, the Linux Nix and native

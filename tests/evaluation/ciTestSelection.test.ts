@@ -320,6 +320,11 @@ const verifierWorkflowInventory = () => {
       "real-termux",
     ],
     "tests/boundary/filesystem/ciCodeqlScope.test.ts": ["codeql"],
+    "tests/boundary/filesystem/ciFeedback.test.ts": ["mutation"],
+    "tests/boundary/filesystem/mutationWorkflow.test.ts": ["mutation"],
+    "tests/boundary/filesystem/reverseToolsMutationConfig.test.ts": [
+      "mutation",
+    ],
     "tests/boundary/filesystem/ghidraBridgeSources.test.ts": [
       "ghidra-bridge-sources",
     ],
@@ -343,6 +348,7 @@ const verifierWorkflowInventory = () => {
     ],
   };
   const workflows = new Set([
+    "pages",
     "real-android-metadata",
     "real-evm-interface",
     "real-jvm-class-identity",
