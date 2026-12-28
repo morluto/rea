@@ -1,3 +1,11 @@
+export const LANE_PATHS = "scripts/ci/scopes.mjs";
+export const CACHE_RETENTION_WORKFLOW = ".github/workflows/cache-retention.yml";
+export const CACHE_RETENTION_SCRIPT = "scripts/ci/cache-retention.mjs";
+export const PLATFORM_GATE_INPUTS = [
+  "scripts/ci/darwin-gate-candidates.mjs",
+  "scripts/ci/darwin-gated-tests.mjs",
+];
+
 const NATIVE_PROCESS_INPUTS = [
   "src/platform/HostPlatform.ts",
   "src/process/OwnedCommand.ts",
@@ -396,10 +404,9 @@ export const PATH_SCOPES = {
     "tests/conformance/native/keyed-archive.swift",
     "tests/conformance/native/keyed-archive-integers.swift",
     "tests/conformance/native/keyed-archive-uid-root.swift",
-    "scripts/ci/darwin-gated-tests.mjs",
+    ...PLATFORM_GATE_INPUTS,
     "scripts/ci/apple-native-test-inventory.mjs",
     "scripts/ci/prepare-apple-test-helper.mjs",
-    "scripts/ci/darwin-gate-candidates.mjs",
     "tests/boundary/filesystem/ciDarwinGatedTests.test.ts",
     "tests/acceptance/artifactDmgAttachmentRecoveryCli.test.ts",
     "tests/boundary/providers/native/nativeDmgArtifactReader.test.ts",

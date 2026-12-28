@@ -1743,6 +1743,14 @@ Each group includes the shared workflow checks. Crossing groups or losing
 an input or test owner restores the complete fast suite. Changes to
 `job-timings.mjs` still run it because test history also uses that parser.
 
+On fast PRs, changes to the path table, portable test selector, Darwin gate
+scripts and cache retention script do not by themselves require the Linux
+installed-package check. They can accompany the cache retention workflow,
+tests excluded from the build, `CHANGELOG.md` and this guide. Other edits
+or missing changed inputs keep the runtime baseline. Package tests and
+platform rules still apply, including the Windows native build when a
+Windows test needs it.
+
 The PR falls back to the complete fast suite when it cannot decide:
 
 - a shared production boundary (`src/process/`, `src/filesystem/`,
