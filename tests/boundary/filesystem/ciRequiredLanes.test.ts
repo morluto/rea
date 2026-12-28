@@ -2448,13 +2448,14 @@ it("requires every client schema engine and adds meta-validation only for full b
 
 it.skipIf(process.platform === "win32").each([
   ["true", "180", [0], 0, "off", 0, "180"],
-  ["false", "120", [0], 0, "azure", 0, "45"],
+  ["false", "120", [0], 0, "azure", 0, "20"],
   ["false", "120", [124, 0], 0, "off", 0, "120"],
   ["false", "120", [124, 0], 0, "canonical", 0, "120"],
-  ["false", "30", [124, 0], 0, "azure", 2, "30"],
-  ["false", "120", [124, 124, 100], 0, "azure", 2, "45"],
-  ["false", "120", [100, 124, 0], 0, "azure", 3, "45"],
-  ["false", "120", [100, 100, 124], 0, "azure", 0, "45"],
+  ["false", "15", [124, 0], 0, "azure", 2, "15"],
+  ["false", "30", [124, 0], 0, "azure", 2, "20"],
+  ["false", "120", [124, 124, 100], 0, "azure", 2, "20"],
+  ["false", "120", [100, 124, 0], 0, "azure", 3, "20"],
+  ["false", "120", [100, 100, 124], 0, "azure", 0, "20"],
   ["true", "360", [100, 124, 0], 17, "off", 0, "360"],
   ["true", "180", [], 0, "off", 0, "180"],
 ] as const)(
