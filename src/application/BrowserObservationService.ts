@@ -158,9 +158,11 @@ export const compareWebCaptureEvidence = (
 export const compareParsedWebCaptureEvidence = (
   request: BrowserCaptureComparisonRequest,
   lookup?: EvidenceLookup,
+  options?: ExecutionOptions,
 ): Promise<Result<Evidence, AnalysisError>> =>
-  compareResolvedWebCaptures(() =>
-    resolveBrowserCaptureComparison(request, lookup),
+  compareResolvedWebCaptures(
+    () => resolveBrowserCaptureComparison(request, lookup),
+    options,
   );
 
 const compareResolvedWebCaptures = async (

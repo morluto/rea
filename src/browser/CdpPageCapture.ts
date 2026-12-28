@@ -1,3 +1,4 @@
+import { layoutProperties } from "../domain/webElementLayout.js";
 import type { InspectWebPageInput } from "../domain/browserObservation.js";
 import type { WebPageInspection } from "../domain/browserObservationSchemas.js";
 import type { ProgressReporter } from "../ports/ProgressReporter.js";
@@ -219,7 +220,7 @@ const captureAuthorizedPage = async (
   const resources = stableWebResources(
     resourceCapture.items.map(publicResource),
   );
-  const dom = await capturePageDom(state);
+  const dom = await capturePageDom(state, frameCapture.root);
   const accessibility = await accessibilityForFrames(state, frames);
   const scripts = await captureScripts({
     context,
@@ -296,6 +297,8 @@ const assertCompletedDocument = async (state: CaptureState): Promise<void> => {
   assertObservedCaptureValid(state);
   if (events.document?.unknown === true) {
     events.completeness.attachLimited("frames");
+    if (context.input.max_layout_elements !== undefined)
+      events.completeness.attachLimited("layout");
     state.limitations.push(
       unverifiedDocumentLimitation(events.document.selected),
     );
@@ -415,14 +418,57 @@ const authorizeObservationWindow = async (
   assertObservedCaptureValid(state);
 };
 
-const capturePageDom = async (state: CaptureState): Promise<DomCapture> => {
+const readLayoutViewport = async (state: CaptureState) => {
+  assertObservedCaptureValid(state);
+  const metrics = await optionalCdpCommand(
+    state.context,
+    "Page.getLayoutMetrics",
+    {},
+    state.limitations,
+  );
+  assertObservedCaptureValid(state);
+  state.limitations.push(
+    "Bounds are raw CDP main-document coordinates affected by device scaling. Viewport metrics are sampled separately. Device pixel ratio, visibility and authored declarations are unknown.",
+  );
+  if (
+    !metrics.ok ||
+    metrics.value.visualViewport.scale !== metrics.value.cssVisualViewport.scale
+  ) {
+    state.events.completeness.unavailable(
+      "layout",
+      metrics.ok || metrics.error._tag === "CdpMalformedReply"
+        ? "invalid_protocol_value"
+        : "provider_unavailable",
+    );
+    return null;
+  }
+  const { cssVisualViewport: css, visualViewport: device } = metrics.value;
+  return {
+    width: css.clientWidth,
+    height: css.clientHeight,
+    page_x: css.pageX,
+    page_y: css.pageY,
+    scale: css.scale,
+    device_width: device.clientWidth,
+    device_height: device.clientHeight,
+  };
+};
+
+const capturePageDom = async (
+  state: CaptureState,
+  frame: WebPageInspection["frames"][number],
+): Promise<DomCapture> => {
   const { context, allowedOrigins } = state;
+  const limit = context.input.max_layout_elements;
+  const completeness = state.events.completeness;
+  const viewport = limit === undefined ? null : await readLayoutViewport(state);
   let result: CdpCommandResult<"DOMSnapshot.captureSnapshot">;
   try {
     result = await context.connection.send(
       "DOMSnapshot.captureSnapshot",
       {
-        computedStyles: [],
+        computedStyles:
+          limit === undefined ? [] : [...layoutProperties.options],
         includePaintOrder: false,
         includeDOMRects: false,
       },
@@ -436,9 +482,16 @@ const capturePageDom = async (state: CaptureState): Promise<DomCapture> => {
       "invalid_protocol_value",
       null,
     );
-    return emptyDomCapture;
+    if (limit === undefined) return emptyDomCapture;
+    completeness.unavailable("layout", "invalid_protocol_value");
+    return { ...emptyDomCapture, layout: null };
   }
-  const capture = captureDom(result, allowedOrigins, state.events.completeness);
+  const capture = captureDom(
+    result,
+    allowedOrigins,
+    completeness,
+    limit === undefined ? undefined : { frame, limit, viewport, completeness },
+  );
   let step = capture.next();
   let descriptionUnavailable = false;
   const pendingController = new AbortController();
@@ -500,6 +553,9 @@ const normalizedInspection = (
   completeness: state.events.completeness.snapshot(),
   frames: [...captured.frames],
   dom: {
+    ...(captured.dom.layout === undefined
+      ? {}
+      : { layout: captured.dom.layout }),
     total_nodes: captured.dom.total,
     node_value_length_unit: captured.dom.nodeValueLengthUnit,
     nodes: [...captured.dom.nodes],

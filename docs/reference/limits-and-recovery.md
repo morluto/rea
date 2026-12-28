@@ -88,6 +88,17 @@ report the resolved policy separately where needed. See the owning guides for
 [Android class search](../guides/android/android-analysis.md), and
 [Frida capture](../guides/runtime/frida-instrumentation.md).
 
+For [element bounds and computed styles](../guides/web/browser-observation.md#element-bounds-and-computed-styles),
+`inspect_web_page` accepts `max_layout_elements` (CLI `--max-layout-elements`,
+1–4096). Omitting it skips layout. The limit counts main-document elements,
+including those without boxes. It bounds retention of 19 properties of up to
+96 characters each per selected element. CDP still produces one whole DOM
+snapshot with the requested styles and one separate viewport read. If
+`completeness.truncated_sections` includes `layout`, recapture with a larger
+selection or a smaller page. Paging cannot recover omitted observations.
+`compare_web_captures` pages observed layout changes 64 at a time with
+`layout_change_offset` (CLI `--layout-change-offset`).
+
 For passive page captures, `compare_web_captures` accepts
 `max_response_match_work` (CLI `--max-response-match-work`). The default of
 100,000 units counts candidate fields and residual graph visits across all HTTP
