@@ -139,6 +139,23 @@ it("advertises IDA provider effects while retaining session bases", () => {
   }
 });
 
+it("advertises network provider effects for read_bytes while retaining its session base", () => {
+  const contract = contractNamed("read_bytes");
+  expect(contract.effects).toMatchObject({
+    mutatesSession: true,
+    accessesNetwork: true,
+    launchesProcess: true,
+    writesFilesystem: true,
+    changesUiState: false,
+  });
+  expect(contract.sessionEffects).toMatchObject({
+    accessesNetwork: false,
+    launchesProcess: false,
+    writesFilesystem: false,
+  });
+  expect(contract.annotations).toMatchObject({ openWorldHint: true });
+});
+
 it("audits network access during lifecycle cleanup across provider changes", () => {
   for (const name of [
     "open_binary",

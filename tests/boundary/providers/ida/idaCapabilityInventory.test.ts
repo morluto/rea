@@ -20,8 +20,7 @@ const contractNamed = (name: string) =>
 
 it("audits every IDA operation's network transport without adding it to the session base", () => {
   for (const name of IDA_OPERATIONS) {
-    if (name !== "read_bytes")
-      expect(contractNamed(name)?.effects.accessesNetwork, name).toBe(true);
+    expect(contractNamed(name)?.effects.accessesNetwork, name).toBe(true);
     expect(contractNamed(name)?.sessionEffects.accessesNetwork, name).toBe(
       false,
     );
@@ -126,7 +125,6 @@ it.each([
       stdio,
     );
     for (const { operation, effects } of descriptors) {
-      if (operation === "read_bytes") continue;
       expect(contractNamed(operation)?.effects, operation).toMatchObject({
         accessesNetwork: true,
         ...(effects.mayShowUi ? { changesUiState: true } : {}),
@@ -186,7 +184,7 @@ it.each([
   },
 );
 
-it("projects read_bytes IDA transport effects from the descriptor, not the shared contract", () => {
+it("projects read_bytes IDA transport effects in the capability inventory", () => {
   const entriesFor = (profile: "native" | "modern") =>
     buildCapabilityInventory(
       {
