@@ -3572,6 +3572,7 @@
 * **ci:** reuse the package build for Inspector verification ([#19351](https://github.com/morluto/rea/issues/19351)) ([22f3292](https://github.com/morluto/rea/commit/22f3292724fdc3f0011ceadfdda230f961cbdb59))
 * **ci:** reuse the packaged process helper in Apple tests ([#21164](https://github.com/morluto/rea/issues/21164)) ([74db565](https://github.com/morluto/rea/commit/74db56554562794ed3051e3333a653d249f22989))
 * **ci:** reuse the portable checkout for builds and deep static checks ([#26123](https://github.com/morluto/rea/issues/26123)) ([ace5929](https://github.com/morluto/rea/commit/ace5929f4b0a59d13081c02beeaa67e6fb7719d5))
+* **ci:** reuse the verified tool count in package setup checks ([#26168](https://github.com/morluto/rea/issues/26168)) ([77f51e6](https://github.com/morluto/rea/commit/77f51e63c2bdfa52b26a9d3bdd7c8003690fcd7d))
 * **ci:** reuse the verifier checkout for native provider jobs ([#26153](https://github.com/morluto/rea/issues/26153)) ([01430fb](https://github.com/morluto/rea/commit/01430fb0ed291134bbadb9890b52ba634ecba649))
 * **ci:** reuse timing history from verified portable jobs ([#20656](https://github.com/morluto/rea/issues/20656)) ([dbe769f](https://github.com/morluto/rea/commit/dbe769f04511248dca3c95008c2d237d1354e0ad))
 * **ci:** reuse validated coverage locations across matching shards ([#23519](https://github.com/morluto/rea/issues/23519)) ([86ba099](https://github.com/morluto/rea/commit/86ba099080ce5b5b65dd69541c2724ffbe5526ec))
