@@ -1896,12 +1896,21 @@ it("shares coverage locations across file orders and refreshes changed locations
     const report = z.string().parse(reporter.coverage);
     const [version, locations, hits] = report.split(":");
     expect(version).toBe("v20");
-    const reframed = zstdCompressSync(
-      zstdDecompressSync(Buffer.from(locations!, "base64")),
-      { params: { [constants.ZSTD_c_checksumFlag]: 1 } },
-    ).toString("base64");
-    expect(reframed).not.toBe(locations);
-    return { report, locations, reframed: `v20:${reframed}:${hits}` };
+    const reframe = (frame: string) => {
+      const encoded = zstdCompressSync(
+        zstdDecompressSync(Buffer.from(frame, "base64")),
+        { params: { [constants.ZSTD_c_checksumFlag]: 1 } },
+      ).toString("base64");
+      expect(encoded).not.toBe(frame);
+      return encoded;
+    };
+    const alternate = reframe(locations!);
+    return {
+      report,
+      locations,
+      reframed: `v20:${alternate}:${hits}`,
+      bothReframed: `v20:${alternate}:${reframe(hits!)}`,
+    };
   };
   const second = files(1, 3, true);
   const builder = { lastStatement: 1, seen: { "s:1:0:1:1": 0 } };
@@ -1932,10 +1941,15 @@ it("shares coverage locations across file orders and refreshes changed locations
   await provider.mergeReports([backward.report, forward.report, moved.report]);
   const reads = await locationReads(pair);
   expect(reads).toBeGreaterThan(0);
+  expect(await locationReads([backward.bothReframed, forward.report])).toBe(
+    reads,
+  );
   expect(await locationReads([...pair, ...pair])).toBe(reads);
+  const mergedPair = [{ 9: 33 }, { 1: 5, 2: 7 }];
   expect(results).toEqual([
-    [{ 9: 33 }, { 1: 5, 2: 7 }],
-    [{ 9: 33 }, { 1: 5, 2: 7 }],
+    mergedPair,
+    mergedPair,
+    mergedPair,
     [{ 9: 55 }, { 1: 10, 2: 7 }],
   ]);
 });
