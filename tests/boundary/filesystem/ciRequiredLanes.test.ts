@@ -14,6 +14,7 @@ import {
   type TestSelectionPlan,
 } from "../../../scripts/ci/test-selection.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { scriptImportClosure } from "../../support/scriptImportClosure.js";
 import {
   executeWorkflowFixture,
   gateOutputs,
@@ -21,6 +22,7 @@ import {
   scopeFlags,
   sparseCheckoutFiles,
   workflowFixtureEnvironment,
+  workflowGit,
 } from "../../support/workflowGit.js";
 import {
   conditionValue,
@@ -1910,6 +1912,75 @@ it("runs real Android CLI and MCP on x64 only when the Android verifier lane is 
   const inputs = { verify_x64: false, verify_additional_x64: true };
   expect(conditionValue(nativeBuild.if, { inputs })).toBe(true);
   expect(conditionValue(artifact, { inputs })).toBe("android-windows-native");
+});
+
+it("checks out the Android bridge once and adds the REA build only on verification hosts", async () => {
+  const { jobs } = await workflow("real-android-metadata.yml");
+  const steps = stepsSchema.parse(jobs["android-metadata"]?.steps);
+  expect(jobs["android-additional-x64"]?.steps).toEqual(
+    jobs["android-metadata"]?.steps,
+  );
+  expect(steps.map((step) => step.run).join("\n")).not.toContain(
+    "git sparse-checkout",
+  );
+  const fixtures = await workflowGit(process.cwd(), [
+    "ls-files",
+    "-z",
+    "--",
+    "bridge/android",
+    "tests/conformance/android",
+    "tests/fixtures/android",
+  ]);
+  const bridge = [
+    ".gitattributes",
+    ".nvmrc",
+    "package.json",
+    ...(await scriptImportClosure(["scripts/fixtures/android/fetch.mjs"])),
+    ...fixtures.split("\0").filter(Boolean),
+  ];
+  const runtime = [
+    ".github/actions/portable-build-cache/action.yml",
+    ".npmrc",
+    ".agents/skills/reverse-engineer-anything/SKILL.md",
+    "package-lock.json",
+    "patches/release-please.patch",
+    "scripts/prepare.mjs",
+    "scripts/run-exact-tests.mjs",
+    "scripts/verify/android/analysis.mjs",
+    "scripts/verify-windows-native-artifact.mjs",
+    "src/main.ts",
+    "tests/fixtures/temporaryDirectory.ts",
+    "tests/acceptance/apkSignatureViewsCliMcp.test.ts",
+    "tsconfig.build.json",
+    "turbo.json",
+    "vitest.config.ts",
+  ];
+  const install = steps.find((step) => step.run === "npm ci");
+  for (const verify of [false, true]) {
+    const context = { env: { VERIFY_REA: String(verify) } };
+    expect(stepConditionValue(install?.if, context)).toBe(verify);
+    const checkouts = steps.filter(
+      (step) =>
+        step.uses?.startsWith("actions/checkout@") &&
+        stepConditionValue(step.if, context),
+    );
+    expect(checkouts).toHaveLength(1);
+    const options = checkouts[0]!.with;
+    expect(options?.["sparse-checkout-cone-mode"]).toBe(false);
+    const rules = z.string().parse(options?.["sparse-checkout"]);
+    const root = await createTestTempDirectory("rea-android-checkout-");
+    const selected = await sparseCheckoutFiles(root, rules, [
+      ...bridge,
+      ...runtime,
+      "docs/releases/notes.json",
+      "src/android/AndroidNativeInventory.test.ts",
+      "tests/acceptance/other.test.ts",
+      "website/worker.mjs",
+    ]);
+    expect(selected).toEqual(
+      (verify ? [...bridge, ...runtime] : bridge).toSorted(),
+    );
+  }
 });
 
 it("binds each canonical lane to its explicit fast and full workflow jobs", async () => {
