@@ -14,7 +14,7 @@ import {
   writeFile,
   type FileHandle,
 } from "node:fs/promises";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { phaseGate } from "../../support/lifecycleHarness.js";
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import { parseConfig } from "../../../src/config/parseConfig.js";
@@ -129,6 +129,7 @@ const refuseClose = (
     state.path = opened;
     options.prepare?.(handle);
     const close = handle.close.bind(handle);
+    onTestFinished(close);
     vi.spyOn(handle, "close").mockImplementation(async () => {
       state.closes++;
       options.onClose?.();
