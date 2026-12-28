@@ -6,7 +6,10 @@ import { describe, expect, it } from "vitest";
 
 import { parse } from "yaml";
 import { z } from "zod";
-import { conditionValue } from "../support/workflowSteps.js";
+import {
+  conditionValue,
+  stepConditionValue,
+} from "../support/workflowSteps.js";
 
 const PORTABLE_PACKAGE_TESTS = [
   "tests/boundary/filesystem/mcpRegistryPublication.test.ts",
@@ -35,6 +38,7 @@ const workflowSchema = z.object({
             env: z
               .object({
                 REA_CI_WINDOWS_CURATED: z.string().optional(),
+                CI_CURATED_WINDOWS_SELECTION: z.string().optional(),
                 NODE_COMPILE_CACHE: z.string().optional(),
               })
               .optional(),
@@ -285,11 +289,25 @@ it("schedules Windows capability, compiler, installed package, and portable chec
   expect(conditionOf("tests/process-global/runnerCancellation.test.ts")).toBe(
     curatedCapabilities,
   );
-  expect(
-    conditionOf("node scripts/ci/test-group.mjs windows-selected 1/1"),
-  ).toBe(
-    "matrix.suite == 'capabilities' && needs.build.outputs.windows_test_selection != ''",
-  );
+  const affected = z
+    .string()
+    .parse(conditionOf("node scripts/ci/test-group.mjs windows-selected 1/1"));
+  for (const [suite, selection, outcome, passed, run] of [
+    ["capabilities", "selected", "success", "true", false],
+    ["capabilities", "selected", "success", "", true],
+    ["capabilities", "selected", "skipped", "", true],
+    ["capabilities", "selected", "skipped", "true", true],
+    ["capabilities", "", "success", "", false],
+    ["portable", "selected", "skipped", "", false],
+  ] as const) {
+    expect(
+      stepConditionValue(affected, {
+        matrix: { suite },
+        needs: { build: { outputs: { windows_test_selection: selection } } },
+        steps: { curated: { outcome, outputs: { selection_passed: passed } } },
+      }),
+    ).toBe(run);
+  }
   const portableCommandSteps = steps.filter((step) =>
     step.run?.includes("tests/process-global/portableCommand.test.ts"),
   );
@@ -303,9 +321,20 @@ it("schedules Windows capability, compiler, installed package, and portable chec
     steps.filter((step) => step.env?.NODE_COMPILE_CACHE !== undefined),
   ).toEqual(portableCommandSteps);
   expect(portableCommandSteps[0]).toMatchObject({
+    id: "curated",
     name: "Run curated Windows capability tests",
-    env: { NODE_COMPILE_CACHE: "${{ runner.temp }}/vitest-bytecode" },
+    env: {
+      NODE_COMPILE_CACHE: "${{ runner.temp }}/vitest-bytecode",
+      CI_CURATED_WINDOWS_SELECTION:
+        "${{ needs.build.outputs.windows_test_selection }}",
+    },
   });
+  expect(portableCommandSteps[0]?.run).toContain(
+    "--reporter=./scripts/ci/test-timing-reporter.mjs",
+  );
+  expect(portableCommandSteps[0]?.run).toMatch(
+    /\nif \(\$LASTEXITCODE -ne 0\) \{ exit \$LASTEXITCODE \}.*\$report\.selectionPassed -is \[bool\] -and \$report\.selectionPassed.*'selection_passed=true' >> \$env:GITHUB_OUTPUT/su,
+  );
   expect(portableCommandSteps[0]?.run).toMatch(
     /^npx vitest run .*\btests\/process-global\/portableCommand\.test\.ts\b/u,
   );

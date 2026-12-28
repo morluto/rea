@@ -1445,9 +1445,11 @@ jobs:
         if: matrix.suite == 'capabilities'
         run: node scripts/verify-windows-native-inspection.mjs
       - name: Run curated Windows capability tests
+        id: curated
         if: matrix.suite == 'capabilities' && needs.changes.outputs.package == 'true'
         env:
           REA_CI_WINDOWS_CURATED: "1"
+          CI_CURATED_WINDOWS_SELECTION: ${{ needs.build.outputs.windows_test_selection }}
           NODE_COMPILE_CACHE: ${{ runner.temp }}/vitest-bytecode
         run: >-
           npx vitest run --coverage.enabled=false
@@ -1530,8 +1532,19 @@ jobs:
           tests/boundary/filesystem/directoryArtifactReaderOpen.test.ts
           tests/boundary/filesystem/javascriptPackagePrecedence.test.ts
           tests/boundary/filesystem/javascriptArtifactContentIdentity.test.ts
+
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          if ($env:CI_CURATED_WINDOWS_SELECTION -and (Test-Path -LiteralPath test-timings.json)) {
+            $report = Get-Content -LiteralPath test-timings.json -Raw | ConvertFrom-Json
+            if ($report.selectionPassed -is [bool] -and $report.selectionPassed) {
+              'selection_passed=true' >> $env:GITHUB_OUTPUT
+            }
+          }
       - name: Run affected tests on Windows x64
-        if: matrix.suite == 'capabilities' && needs.build.outputs.windows_test_selection != ''
+        if: >-
+          matrix.suite == 'capabilities' && needs.build.outputs.windows_test_selection != '' &&
+          (steps.curated.outcome != 'success' || steps.curated.outputs.selection_passed != 'true')
         env:
           CI_TEST_SELECTION: ${{ needs.build.outputs.windows_test_selection }}
         run: >-
