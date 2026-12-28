@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 
 import { expect, it } from "vitest";
 
+import { SELECTION_TEST_FIXTURES } from "../../scripts/ci/scopes.mjs";
 import { MODULE_TEST_OWNERS } from "../../scripts/ci/test-owners.mjs";
 import {
   parseTestSelection,
@@ -1548,11 +1549,24 @@ it("parses only well-formed plans and derives the selected shard count", () => {
     );
 });
 
+it.each(Object.values(SELECTION_TEST_FIXTURES))(
+  "selects the parent suite when its nested test changes in %s",
+  (path) => {
+    const parent = "tests/evaluation/ciTestSelection.test.ts";
+    const sources = {
+      [path]: "",
+      [parent]: "",
+      "tests/evaluation/other.test.ts": "",
+    };
+    expect(selectedFiles(plan([path], sources))).toEqual([parent, path]);
+  },
+);
+
 it("runs only a shard the plan defines", async () => {
   const environment = selectedEnvironment(
     1,
-    "tests/evaluation/reasonMarker.test.ts",
-    "tests/evaluation/recordPredicateGuard.test.ts",
+    SELECTION_TEST_FIXTURES.curated,
+    SELECTION_TEST_FIXTURES.shared,
   );
   for (const [shard, selection, diagnostic] of [
     [
@@ -1595,7 +1609,7 @@ it.each([
 ])("rejects a case filter in a selected shard: %j", async (...filter) => {
   await expect(
     execute(process.execPath, [group, "selected", "1/1", ...filter], {
-      env: selectedEnvironment(1, "tests/evaluation/reasonMarker.test.ts"),
+      env: selectedEnvironment(1, SELECTION_TEST_FIXTURES.curated),
     }),
   ).rejects.toMatchObject({
     stderr: expect.stringContaining(
@@ -1605,9 +1619,7 @@ it.each([
 });
 
 it("runs the exact union of curated and affected Windows files once", async () => {
-  const curated = "tests/evaluation/reasonMarker.test.ts";
-  const shared = "tests/evaluation/recordPredicateGuard.test.ts";
-  const affected = "tests/evaluation/moduleReExportGuard.test.ts";
+  const { curated, shared, affected } = SELECTION_TEST_FIXTURES;
   const root = await createTestTempDirectory("rea-windows-selection-");
   const report = join(root, "union.json");
   await execute(
@@ -1639,8 +1651,8 @@ it("runs the exact union of curated and affected Windows files once", async () =
 });
 
 it("runs each selected file on one shard and still permits developer case filters", async () => {
-  const file = "tests/evaluation/reasonMarker.test.ts";
-  const files = [file, "tests/evaluation/recordPredicateGuard.test.ts"];
+  const file = SELECTION_TEST_FIXTURES.curated;
+  const files = [file, SELECTION_TEST_FIXTURES.shared];
   const root = await createTestTempDirectory("rea-selected-cases-");
   const passedByFile = new Map<string, number>();
   for (const index of [1, 2]) {

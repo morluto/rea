@@ -17,9 +17,11 @@ import {
   CACHE_RETENTION_SCRIPT,
   CACHE_RETENTION_WORKFLOW,
   CI_CHANGE_SCOPE_TEST,
+  CI_TEST_SELECTION_TEST,
   CURATED_WINDOWS_TEST,
   LANE_PATHS,
   PLATFORM_GATE_INPUTS,
+  SELECTION_TEST_FIXTURES,
   TEST_OWNERS,
   TEST_REFERENCES,
 } from "./scopes.mjs";
@@ -262,7 +264,7 @@ const ROUTING_TESTS = [
   "tests/boundary/filesystem/ciQualification.test.ts",
   "tests/boundary/filesystem/ciRequiredLanes.test.ts",
   "tests/boundary/filesystem/ciTestReports.test.ts",
-  "tests/evaluation/ciTestSelection.test.ts",
+  CI_TEST_SELECTION_TEST,
   CURATED_WINDOWS_TEST,
 ];
 const CI_TEST_DOCS = new Set([
@@ -334,7 +336,7 @@ const CI_TEST_GROUPS = [
       "tests/boundary/filesystem/ciDarwinGatedTests.test.ts",
       "tests/boundary/filesystem/ciTestProjects.test.ts",
       "tests/boundary/filesystem/ciTestReports.test.ts",
-      "tests/evaluation/ciTestSelection.test.ts",
+      CI_TEST_SELECTION_TEST,
       CURATED_WINDOWS_TEST,
     ],
   },
@@ -352,6 +354,10 @@ const ciTestGroupFor = (path) =>
   CI_TEST_GROUPS.find(({ inputs }) => inputs.includes(path));
 const EXPLICIT_TEST_OWNERS = [
   ...ROUTING_TESTS.map((test) => [LANE_PATHS, test]),
+  ...Object.values(SELECTION_TEST_FIXTURES).map((path) => [
+    path,
+    CI_TEST_SELECTION_TEST,
+  ]),
   ...FULL_COVERAGE_REPORT_INPUTS.flatMap((path) =>
     [
       CI_CHANGE_SCOPE_TEST,
