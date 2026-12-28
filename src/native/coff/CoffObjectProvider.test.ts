@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { CoffObjectService } from "../../application/binaryDiagnostics/CoffObjectService.js";
-import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
+import { cancelledBy } from "../../domain/analysisErrorCore.js";
 import { parseEvidence } from "../../domain/evidence.js";
 import { err } from "../../domain/result.js";
 import { decodePrimarySymbol } from "../../domain/coff/coffObject.js";
@@ -391,12 +391,14 @@ describe("COFF no-op relocations", () => {
 describe("completed reports", () => {
   it("keeps Evidence for a report carried by a late failure", async () => {
     const completed = await report(coffFile());
+    const controller = new AbortController();
+    controller.abort("late cancellation");
     const service = new CoffObjectService({
       identity: new CoffObjectProvider().identity,
       inspect: () =>
         Promise.resolve(
           err(
-            new AnalysisCancelledError("inspect_coff_object", {
+            cancelledBy("inspect_coff_object", controller.signal, {
               partialObservation: completed,
             }),
           ),

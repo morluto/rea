@@ -1,3 +1,5 @@
+import { readCoffFileHeaderFields } from "../peCoffHeader.js";
+import { readCoffSectionHeaderFields } from "../peSectionHeader.js";
 import { BinaryReader } from "../binaryContainer.js";
 import type {
   CoffAux,
@@ -319,9 +321,8 @@ export const decodeCoffHeader = (
         },
       },
     );
-  const reader = coffReader(prefix);
-  const machine = reader.u16(0);
-  const sectionCount = reader.u16(2);
+  const fields = readCoffFileHeaderFields(coffReader(prefix));
+  const { machine, sectionCount } = fields;
   if (machine === 0 && sectionCount === ANONYMOUS_OBJECT_SIGNATURE) {
     const bigObject =
       prefix.length >= 32 &&
@@ -343,11 +344,11 @@ export const decodeCoffHeader = (
   return {
     machine,
     sectionCount,
-    timestamp: reader.u32(4),
-    symbolTableOffset: reader.u32(8),
-    symbolCount: reader.u32(12),
-    optionalHeaderBytes: reader.u16(16),
-    characteristics: reader.u16(18),
+    timestamp: coffReader(prefix).u32(4),
+    symbolTableOffset: fields.symbolTableOffset,
+    symbolCount: fields.symbolCount,
+    optionalHeaderBytes: fields.optionalHeaderSize,
+    characteristics: fields.characteristics,
   };
 };
 
@@ -356,18 +357,18 @@ export const decodeSectionHeader = (
   index: number,
 ): CoffSectionHeader => {
   const base = (index - 1) * COFF_SECTION_HEADER_BYTES;
-  const reader = coffReader(table);
+  const fields = readCoffSectionHeaderFields(coffReader(table), base);
   return {
     index,
     nameField: table.subarray(base, base + 8),
-    virtualSize: reader.u32(base + 8),
-    rawDataSize: reader.u32(base + 16),
-    rawDataOffset: reader.u32(base + 20),
-    relocationOffset: reader.u32(base + 24),
-    lineNumberOffset: reader.u32(base + 28),
-    relocationCount: reader.u16(base + 32),
-    lineNumberCount: reader.u16(base + 34),
-    characteristics: reader.u32(base + 36),
+    virtualSize: fields.virtualSize,
+    rawDataSize: fields.rawDataSize,
+    rawDataOffset: fields.rawDataOffset,
+    relocationOffset: fields.relocationOffset,
+    lineNumberOffset: fields.lineNumberOffset,
+    relocationCount: fields.relocationCount,
+    lineNumberCount: fields.lineNumberCount,
+    characteristics: fields.characteristics,
   };
 };
 
