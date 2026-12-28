@@ -498,8 +498,8 @@ const targetPaths = (
     if (lastFile?.kind === "file_entry")
       values.push(
         recorded(
-          lastFile.short_name,
-          (lastFile.type_byte & 0x04) === 0,
+          lastFile.long_name ?? lastFile.short_name,
+          lastFile.long_name === undefined && (lastFile.type_byte & 0x04) === 0,
           "literal",
         ),
       );
@@ -572,6 +572,42 @@ const observationsOf = (
   ];
 };
 
+const FILE_ENTRY_EXTENSION_SIGNATURE = 0xbeef0004;
+const FILE_ENTRY_EXTENSION_MIN_VERSION = 3;
+const FILE_ENTRY_EXTENSION_MIN_BYTES = 20;
+const FILE_ENTRY_NAME_OFFSET = 12;
+const ITEM_SIZE_BYTES = 2;
+const EXTENSION_HEADER_BYTES = 8;
+const CONTROL_CHARACTER = /[\u0001-\u001f]/u;
+
+const fileEntryLongName = (item: BinaryReader): string | null => {
+  const { bytes } = item;
+  const end = bytes.length - 2;
+  let offset = item.u16(end) - ITEM_SIZE_BYTES;
+  if (offset <= FILE_ENTRY_NAME_OFFSET) return null;
+  while (offset + EXTENSION_HEADER_BYTES <= end) {
+    const size = item.u16(offset);
+    if (size < EXTENSION_HEADER_BYTES || !fits(bytes, offset, size))
+      return null;
+    if (item.u32(offset + 4) === FILE_ENTRY_EXTENSION_SIGNATURE) {
+      if (
+        item.u16(offset + 2) < FILE_ENTRY_EXTENSION_MIN_VERSION ||
+        size < FILE_ENTRY_EXTENSION_MIN_BYTES
+      )
+        return null;
+      const nameOffset = item.u16(offset + 16);
+      if (nameOffset < FILE_ENTRY_EXTENSION_MIN_BYTES || nameOffset >= size)
+        return null;
+      const stored = bytes.subarray(offset + nameOffset, offset + size);
+      if (utf16TerminatorOf(stored) <= 0) return null;
+      const name = utf16Z(stored);
+      return CONTROL_CHARACTER.test(name) ? null : name;
+    }
+    offset += size;
+  }
+  return null;
+};
+
 const decodeIdListItem = (
   data: Buffer,
   offset: number,
@@ -610,18 +646,21 @@ const decodeIdListItem = (
     };
   }
   if ((typeByte & 0x70) === 0x30 && data.length >= 14) {
-    const nameBytes = data.subarray(12);
+    const nameBytes = data.subarray(FILE_ENTRY_NAME_OFFSET);
     const name =
       (typeByte & 0x04) !== 0 ? utf16Z(nameBytes) : latin1Z(nameBytes);
-    if (name.length === 0 || /[\u0001-\u001f]/u.test(name)) return raw();
+    if (name.length === 0 || CONTROL_CHARACTER.test(name)) return raw();
+    const reader = new BinaryReader(data, true, "windows-shortcut");
+    const longName = fileEntryLongName(reader);
     return {
       kind: "file_entry",
       offset,
       size,
       type_byte: typeByte,
       entry_class: (typeByte & 0x01) !== 0 ? "directory" : "file",
-      file_size: new BinaryReader(data, true, "windows-shortcut").u32(2),
+      file_size: reader.u32(2),
       short_name: name,
+      ...(longName === null ? {} : { long_name: longName }),
     };
   }
   return raw();

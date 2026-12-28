@@ -848,6 +848,117 @@ it("decodes UTF-16LE names on Unicode file-entry items", async () => {
   );
 });
 
+it.each([
+  { version: 3, shortName: "REPORT~1.HTM", longName: "report 2026.html" },
+  { version: 7, shortName: "INVOIC~1.DOC", longName: "invoice final.docx" },
+  { version: 8, shortName: "FORMAT~1.PS1", longName: "format.ps1xml" },
+  { version: 9, shortName: "9DEC~1.HTM", longName: "отчёт.html" },
+] as const)(
+  "derives the extension from the long name in a version $version file entry",
+  async ({ version, shortName, longName }) => {
+    const report = await parse(
+      windowsShortcutBytes({
+        flags: LINK_FLAG.HasLinkTargetIDList | LINK_FLAG.IsUnicode,
+        idList: [
+          { kind: "file", shortName, longName, extensionVersion: version },
+        ],
+        extraData: [],
+      }),
+    );
+    expect(report.id_list?.items).toEqual([
+      expect.objectContaining({
+        kind: "file_entry",
+        short_name: shortName,
+        long_name: longName,
+      }),
+    ]);
+    expect(report.observations).toContainEqual({
+      kind: "target_extension",
+      evidence_kind: "derived",
+      extension: longName.slice(longName.lastIndexOf(".")),
+    });
+    expect(report.coverage.status).toBe("complete");
+    expect(windowsShortcutSchema.safeParse(report).success).toBe(true);
+  },
+);
+
+it("finds the long name after another extension block", async () => {
+  const leadingExtension = Buffer.alloc(10);
+  leadingExtension.writeUInt16LE(10, 0);
+  leadingExtension.writeUInt32LE(0xbeef0003, 4);
+  const report = await parse(
+    windowsShortcutBytes({
+      idList: [
+        {
+          kind: "file",
+          shortName: "REPORT~1.HTM",
+          longName: "report.html",
+          leadingExtension,
+        },
+      ],
+    }),
+  );
+  expect(report.id_list?.items[0]).toMatchObject({ long_name: "report.html" });
+});
+
+it.each([
+  {
+    label: "a zero first-extension offset",
+    damage: (bytes: Buffer, _block: number, end: number) =>
+      bytes.writeUInt16LE(0, end - 2),
+  },
+  {
+    label: "a block size past the item",
+    damage: (bytes: Buffer, block: number) =>
+      bytes.writeUInt16LE(0xffff, block),
+  },
+  {
+    label: "a zero block size",
+    damage: (bytes: Buffer, block: number) => bytes.writeUInt16LE(0, block),
+  },
+  {
+    label: "a version without a long name",
+    damage: (bytes: Buffer, block: number) => bytes.writeUInt16LE(2, block + 2),
+  },
+  {
+    label: "another signature",
+    damage: (bytes: Buffer, block: number) =>
+      bytes.writeUInt32LE(0xbeef0005, block + 4),
+  },
+  {
+    label: "a name offset inside the block header",
+    damage: (bytes: Buffer, block: number) =>
+      bytes.writeUInt16LE(4, block + 16),
+  },
+  {
+    label: "a name offset past the block",
+    damage: (bytes: Buffer, block: number) =>
+      bytes.writeUInt16LE(0xfff0, block + 16),
+  },
+  {
+    label: "a name without a terminator",
+    damage: (bytes: Buffer, block: number, end: number) =>
+      bytes.fill(0x41, block + 46, end - 2),
+  },
+])("keeps only the short name with $label", async ({ damage }) => {
+  const bytes = windowsShortcutBytes({
+    flags: LINK_FLAG.HasLinkTargetIDList | LINK_FLAG.IsUnicode,
+    idList: [
+      { kind: "file", shortName: "REPORT~1.HTM", longName: "report.html" },
+    ],
+    extraData: [],
+  });
+  const item = 78;
+  const end = item + bytes.readUInt16LE(item);
+  damage(bytes, item + bytes.readUInt16LE(end - 2), end);
+  const report = await parse(bytes);
+  expect(report.id_list?.items[0]).toMatchObject({
+    kind: "file_entry",
+    short_name: "REPORT~1.HTM",
+  });
+  expect(report.id_list?.items[0]).not.toHaveProperty("long_name");
+});
+
 it("keeps counted StringData bytes after an embedded NUL", async () => {
   const report = await parse(windowsShortcutBytes({ arguments: "a\0-hidden" }));
   expect(report.string_data.arguments?.value).toBe("a\0-hidden");
