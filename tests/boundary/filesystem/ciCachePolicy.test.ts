@@ -17,7 +17,7 @@ import { z } from "zod";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { scriptImportClosure } from "../../support/scriptImportClosure.js";
-import { sparseCheckoutFiles } from "../../support/workflowGit.js";
+import { sparseCheckoutFiles, workflowGit } from "../../support/workflowGit.js";
 import {
   packageScriptNames,
   packageVerificationCommand,
@@ -1117,6 +1117,12 @@ it("shares the portable build cache for confirmed Windows tests", () => {
 });
 
 it("keeps Windows build and verifier inputs in every standalone native checkout", async () => {
+  const nativeFiles = (
+    await workflowGit(repository, ["ls-files", "-z", "--", "native/windows"])
+  )
+    .split("\0")
+    .filter(Boolean);
+  expect(nativeFiles.length).toBeGreaterThan(0);
   const inputs = [
     ".gitattributes",
     ".npmrc",
@@ -1125,8 +1131,7 @@ it("keeps Windows build and verifier inputs in every standalone native checkout"
     ".github/actions/windows-cross-compiler/action.yml",
     ".github/actions/ubuntu-archive/action.yml",
     ".github/actions/host-apt-packages/action.yml",
-    "native/windows/src/addon.cc",
-    "native/windows/src/authority.hpp",
+    ...nativeFiles,
     "src/domain/dosMz.test.ts",
     "src/domain/peCoffHeader.test.ts",
     "src/domain/peOptionalHeader.test.ts",
