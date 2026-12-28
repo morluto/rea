@@ -895,7 +895,7 @@ it("keeps documentation inputs and every numeric limit witness in the docs check
   expect(selected).toEqual(inputs.toSorted());
 });
 
-it("keeps all tests for builds and deep checks and narrows only the requested shards", async () => {
+it("keeps formatter and build inputs and narrows only the requested shards", async () => {
   const { jobs } = await workflow();
   const allTestJobs = [
     "static-deep",
@@ -904,7 +904,8 @@ it("keeps all tests for builds and deep checks and narrows only the requested sh
     "apple-artifacts",
     "windows-curated",
   ];
-  const [source, ...consumers] = [
+  const [staticChecks, source, ...consumers] = [
+    "static",
     ...allTestJobs,
     "test-shard",
     "test-shard-broad",
@@ -915,6 +916,10 @@ it("keeps all tests for builds and deep checks and narrows only the requested sh
         .find((step) => step.uses?.startsWith("actions/checkout@"))?.with,
   );
   for (const checkout of consumers) expect(checkout).toEqual(source);
+  expect(staticChecks).toEqual({
+    ...source,
+    "fetch-depth": expect.any(String),
+  });
   expect(source?.["sparse-checkout-cone-mode"]).toBe(false);
   const rules = z.string().parse(source?.["sparse-checkout"]);
   const output = join(await createTestTempDirectory("rea-shard-plan-"), "plan");
@@ -1013,10 +1018,11 @@ it("keeps all tests for builds and deep checks and narrows only the requested sh
     "tests/conformance/providers/hopper/realHopperSearch.test.ts",
     "tests/evaluation/ciTestSelection.test.ts",
   ];
+  const contributions = "docs/releases/7.1.0.contributions.json";
   const published = [
     "docs/assets/readme/hero.jpg",
     "docs/assets/rea-hopper-analysis.png",
-    "docs/releases/7.1.0.contributions.json",
+    contributions,
     "website/artwork/rea-social-preview.png",
     "website/locales/fr/messages.po",
     "website/locales/messages.pot",
@@ -1025,6 +1031,10 @@ it("keeps all tests for builds and deep checks and narrows only the requested sh
     "website/public/contributors/avatars.png",
   ];
   for (const [paths, suites] of [
+    [
+      selection("static", "true", "X64", checkout),
+      [contributions, ...sourceTests, ...otherTests],
+    ],
     [all, [...sourceTests, ...otherTests]],
     [built, otherTests],
     [x64, []],

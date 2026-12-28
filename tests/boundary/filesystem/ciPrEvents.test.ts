@@ -213,6 +213,20 @@ it("qualifies only ci:full label additions at the caller's merge revision", asyn
   expect(full.concurrency).toBeUndefined();
 });
 
+async function fetchRequests(trace: string) {
+  const entry = z.object({
+    event: z.string(),
+    argv: z.array(z.string()).optional(),
+  });
+  return (await readFile(trace, "utf8"))
+    .trim()
+    .split("\n")
+    .filter((row) => {
+      const { event, argv } = entry.parse(JSON.parse(row));
+      return event === "child_start" && argv?.includes("fetch");
+    });
+}
+
 it("checks new comments against the tested merge parent before restoring the static cache", async () => {
   const steps = (await workflow("ci.yml")).jobs.static!.steps!;
   const checkout = steps.find((step) =>
@@ -238,7 +252,7 @@ it("checks new comments against the tested merge parent before restoring the sta
     if: "github.event_name == 'pull_request'",
     env: { PR_HEAD: "${{ github.event.pull_request.head.sha }}" },
     run: expect.stringContaining(
-      'test "$(git rev-parse HEAD^2)" = "${PR_HEAD:?}"\nnode --run lint:comments -- --staged HEAD^1',
+      'test "$(git rev-parse HEAD^2)" = "${PR_HEAD:?}"\ngit diff --cached --no-renames --shortstat HEAD^1 --\nnode --run lint:comments -- --staged HEAD^1',
     ),
   });
   expect(steps.findIndex((step) => step.id === "static-cache")).toBeGreaterThan(
@@ -262,34 +276,36 @@ it("checks the whole push and comments carried over from a cancelled push", asyn
   const origin = await createTestTempDirectory("rea-comment-origin-");
   const checkout = await createTestTempDirectory("rea-comment-checkout-");
   await workflowGit(origin, ["init", "-q", "--template="]);
-  const commit = async (source: string) => {
+  const commit = async (source: string, version: number) => {
     await writeFile(join(origin, "inventory.mjs"), source);
+    await writeFile(
+      join(origin, "version.ts"),
+      `export const version = ${version};\n`,
+    );
     await workflowGit(origin, ["add", "."]);
     await workflowGit(origin, ["commit", "-qm", "update inventory"]);
     return workflowGit(origin, ["rev-parse", "HEAD"]);
   };
-  const before = await commit("export const n = 1;\n");
-  const parent = await commit("export const n = 1; // note\n");
-  await commit("export const n = 2; // note\n");
-  await workflowGit(checkout, ["init", "-q", "--template="]);
-  await workflowGit(checkout, [
-    "remote",
-    "add",
-    "origin",
-    pathToFileURL(origin).href,
+  const before = await commit("export const n = 1;\n", 1);
+  const parent = await commit("export const n = 1; // note\n", 2);
+  await commit("export const n = 2; // note\n", 3);
+  await filteredWorkflowCheckout(origin, checkout, "/*", [
+    "--depth=2",
+    "--filter=blob:none",
   ]);
-  await workflowGit(checkout, ["fetch", "--depth=2", "origin", "HEAD"]);
-  await workflowGit(checkout, ["checkout", "--detach", "FETCH_HEAD"]);
+  const trace = join(checkout, ".git", "trace");
   const run = (base: string, checked = "") =>
     executeWorkflowFixture("bash", ["-ec", z.string().parse(step?.run)], {
       env: workflowFixtureEnvironment({
         GIT_DIR: join(checkout, ".git"),
         GIT_WORK_TREE: checkout,
+        GIT_TRACE2_EVENT: trace,
         PUSH_BASE: base,
         CHECKED_BASE: checked,
       }),
     });
   expect((await run(parent, parent)).stdout).not.toContain("::warning::");
+  expect(await fetchRequests(trace)).toHaveLength(1);
   expect((await run(parent)).stdout).toContain("::warning::");
   const failure = {
     code: 1,
@@ -433,18 +449,7 @@ it("fetches unchanged tests together at a sparse PR merge", async ({
   expect(JSON.parse(stdout)).toMatchObject({
     testSelection: { mode: "selected", files: [test] },
   });
-  const entry = z.object({
-    event: z.string(),
-    argv: z.array(z.string()).optional(),
-  });
-  const fetches = (await readFile(trace, "utf8"))
-    .trim()
-    .split("\n")
-    .filter((row) => {
-      const { event, argv } = entry.parse(JSON.parse(row));
-      return event === "child_start" && argv?.includes("fetch");
-    });
-  expect(fetches).toHaveLength(1);
+  expect(await fetchRequests(trace)).toHaveLength(1);
   const missing = await workflowGit(root, [
     "rev-list",
     "--objects",
