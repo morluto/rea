@@ -133,13 +133,17 @@ jobs:
             !/docs/
             /docs/apk-signature.md
             !/website/
+            !/.cursor-plugin/
+            !/.github/workflows/
             !/CHANGELOG.md
             !/assets/rea-plugin.png
+            !/licenses/
             !/scripts/*website*.py
             !/scripts/verify/advertised-schemas/
             !/src/**/*.test.ts
             !/tests/*/
             /tests/support/
+            !/tests/support/analysis-efficiency/
             /tests/fixtures/*.ts
             /tests/conformance/android/
             /tests/fixtures/android/
