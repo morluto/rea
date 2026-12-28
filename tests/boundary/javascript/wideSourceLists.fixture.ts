@@ -3,7 +3,6 @@ import { createHash } from "node:crypto";
 
 import * as t from "@babel/types";
 
-import { onlyCallable } from "../../../src/domain/javascript/javascriptSemanticAnalysis.fixture.js";
 import {
   analyzeJavaScriptSemantics,
   indexJavaScriptBindingsWithReceiversSteps,
@@ -68,8 +67,10 @@ const cases: Record<string, () => void> = {
       { alias_selections: 1 },
     );
     assert.ok(ir.coverage.resourceLimits?.includes("alias-selections"));
-    const { value } = onlyCallable(ir, "result").returnSites[0] ?? {};
-    assert.notEqual(value?.status, "literal");
+    const site = ir.callables.find(({ name }) => name === "result")
+      ?.returnSites[0];
+    assert.ok(site);
+    assert.notEqual(site.value.status, "literal");
   },
   "async chunk keys": () => {
     const { source, factory } = javascriptAsyncChunkCapacity(count);
