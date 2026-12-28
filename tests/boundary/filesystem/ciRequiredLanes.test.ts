@@ -102,11 +102,12 @@ it("tunes only warm Linux ARM64 provider installs and reuses the selected build 
 const action = async (name: string): Promise<unknown> =>
   parse(await readRepoFile(`../../../.github/actions/${name}/action.yml`));
 
+const toolSummary = "scripts/verify/advertised-schemas/tools/example.json";
 const unusedVerificationInputs = [
   "CHANGELOG.md",
   "assets/rea-plugin.png",
   "scripts/test-website.py",
-  "scripts/verify/advertised-schemas/tools/example.json",
+  toolSummary,
   "tests/conformance/unrelated.ts",
   "tests/fixtures/unrelated/example.ts",
   "tests/fixtures/unrelated.test.ts",
@@ -1121,6 +1122,7 @@ it("checks out the Apple test files assigned to each macOS job", async () => {
     const root = await createTestTempDirectory("rea-apple-checkout-");
     const actual = await sparseCheckoutFiles(root, patterns, [
       ...nativeCheckoutInputs,
+      toolSummary,
       ...siteInputs,
       ...appleTests,
       "tests/boundary/filesystem/unrelated.test.ts",
@@ -1131,11 +1133,12 @@ it("checks out the Apple test files assigned to each macOS job", async () => {
 
 it("keeps formatter, build and provider inputs for each test group", async () => {
   const { jobs } = await workflow();
-  const allTestJobs = ["build", "apple-artifacts", "windows-curated"];
+  const nativeJobs = ["apple-artifacts", "windows-curated"];
   const [staticChecks, source, ...consumers] = [
     "static",
     "static-deep",
-    ...allTestJobs,
+    "build",
+    ...nativeJobs,
     "test-source",
     "test-shard",
     "test-shard-broad",
@@ -1214,12 +1217,11 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
     };
     return workflowCheckoutRules(rules, context);
   };
-  const all = selection("build");
-  expect(selection("test-shard", { shards: "" })).toBe(all);
+  const all = selection("test-shard", { shards: "" });
   const built = selection("test-shard");
   const x64Inputs = { arch: "X64", patterns: x64Rules };
   const x64 = selection("test-shard", x64Inputs);
-  for (const job of allTestJobs) expect(selection(job, x64Inputs)).toBe(all);
+  for (const job of nativeJobs) expect(selection(job, x64Inputs)).toBe(all);
   expect(selection("test-shard", { shards: "", arch: "X64" })).toBe(all);
   expect(selection("test-shard", { arch: "X64" })).toBe(built);
   expect(selection("test-shard-broad", { patterns: x64Rules })).toBe(built);
@@ -1246,6 +1248,7 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
       sourceOnly,
       [
         ...sourceInputs,
+        toolSummary,
         ...siteInputs,
         "tests/acceptance/unrelated.test.ts",
         "tests/boundary/filesystem/unrelated.test.ts",
@@ -1275,6 +1278,7 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
     const root = await createTestTempDirectory("rea-native-checkout-");
     const selected = await sparseCheckoutFiles(root, paths, [
       ...nativeCheckoutInputs,
+      toolSummary,
       ...siteInputs,
       ...appleTests,
       ...windowsTests,
@@ -1300,6 +1304,7 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
     "scripts/ci/darwin-gated-tests.mjs",
     "scripts/verify-test-discovery.mjs",
     "scripts/verify-advertised-schemas.mjs",
+    "scripts/verify/advertised-schemas/requirements.txt",
     "knip.json",
     "knip.production.json",
     ...LINUX_X64_BUILT_TEST_FILES,
@@ -1341,32 +1346,20 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
     "website/public/assets/hero/paper-boat.mp4",
     "website/public/contributors/avatars.png",
   ];
+  const allTests = [...releaseInputs, ...sourceTests, ...otherTests];
+  const staticInputs = [...siteInputs, toolSummary, ...allTests];
   for (const [paths, suites] of [
-    [
-      selection("static", x64Inputs),
-      [
-        contributions,
-        ...siteInputs,
-        ...releaseInputs,
-        ...sourceTests,
-        ...otherTests,
-      ],
-    ],
-    [
-      selection("static-deep", x64Inputs),
-      [...siteInputs, ...releaseInputs, ...sourceTests, ...otherTests],
-    ],
-    [all, [...releaseInputs, ...sourceTests, ...otherTests]],
+    [selection("static", x64Inputs), [contributions, ...staticInputs]],
+    [selection("static-deep", x64Inputs), staticInputs],
+    [selection("build"), [toolSummary, ...allTests]],
+    [all, allTests],
     [built, otherTests],
     [x64, []],
   ] as const) {
     const root = await createTestTempDirectory("rea-portable-checkout-");
     const selected = await sparseCheckoutFiles(root, paths, [
       ...inputs,
-      ...releaseInputs,
-      ...siteInputs,
-      ...sourceTests,
-      ...otherTests,
+      ...staticInputs,
       ...published,
     ]);
     expect(selected).toEqual([...inputs, ...suites].toSorted());
