@@ -408,7 +408,7 @@
 - Stop following retained Evidence links when the caller cancels a call path, changed-behavior analysis, static/runtime correlation, or reconstruction verification. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop sizing large diagnostic details when an automatic MCP failure summary is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
 - Give the Kuna provider your own function boundaries with `open_binary.function_bounds_path` or `--function-bounds`, and limit the inventory to them with `function_bounds_only`. Needs Kuna 1.1021 or later. [#15049](https://github.com/morluto/rea/issues/15049).
-- Open ARMv7-A programs, shared libraries and object files that set neither ELF float flag again in Ghidra, and read their `float` and `double` values from core registers. [#23989](https://github.com/morluto/rea/issues/23989).
+- Open ARMv7-A programs, shared libraries and object files that set neither ELF float flag again in Ghidra, and read `float` and `double` values from core registers in the functions that use them. [#23989](https://github.com/morluto/rea/issues/23989).
 - Analyze large JavaScript bundles with less CPU by not repeating two whole-program checks. Results are unchanged. [#7510](https://github.com/morluto/rea/issues/7510).
 - Keep Expo Router route candidates when JavaScript member-mutation analysis reaches its limit. Route coverage stays partial. [#7510](https://github.com/morluto/rea/issues/7510).
 - Reuse object-literal setter candidates when JavaScript analysis encounters repeated writes through an unknown computed key. [#14150](https://github.com/morluto/rea/issues/14150).

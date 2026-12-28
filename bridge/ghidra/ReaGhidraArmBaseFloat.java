@@ -1,36 +1,152 @@
 import com.google.gson.JsonParser;
 import ghidra.app.script.GhidraScript;
+import ghidra.program.model.address.Address;
+import ghidra.program.model.address.AddressSet;
+import ghidra.program.model.address.AddressSetView;
 import ghidra.program.model.data.DataType;
 import ghidra.program.model.data.FunctionDefinition;
 import ghidra.program.model.data.FunctionDefinitionDataType;
+import ghidra.program.model.data.ParameterDefinition;
 import ghidra.program.model.lang.CompilerSpec;
+import ghidra.program.model.lang.Register;
 import ghidra.program.model.listing.Function;
+import ghidra.program.model.listing.FunctionSignature;
+import ghidra.program.model.listing.Instruction;
 import ghidra.program.model.listing.Program;
+import ghidra.program.model.listing.VariableStorage;
+import ghidra.program.model.pcode.Varnode;
+import ghidra.program.model.symbol.FlowType;
+import ghidra.program.model.symbol.SourceType;
 import ghidra.util.exception.InvalidInputException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 public final class ReaGhidraArmBaseFloat extends GhidraScript {
   static final String REPORT_KEY = "REA ARM calling convention";
   static final String POLICY = "softfp-prototype-v1";
   static final String PROTOTYPE = "__stdcall_softfp";
+  private static final String VFP_PROTOTYPE = "__stdcall";
+
+  private record Registers(AddressSet arguments, AddressSet result) {
+    Registers() {
+      this(new AddressSet(), new AddressSet());
+    }
+
+    Registers union(Registers other) {
+      return new Registers(arguments.union(other.arguments), result.union(other.result));
+    }
+  }
+
   private static boolean usesDefaultConvention(String convention) {
     return CompilerSpec.isUnknownCallingConvention(convention) ||
         CompilerSpec.CALLING_CONVENTION_default.equals(convention);
   }
 
-  static void applyDefault(Program program, FunctionDefinitionDataType definition)
+  static void applyDefault(Program program, Function function, FunctionDefinitionDataType definition)
       throws InvalidInputException {
     String report = program.getOptions(Program.PROGRAM_INFO).getString(REPORT_KEY, null);
     if (report == null ||
         !POLICY.equals(JsonParser.parseString(report).getAsJsonObject().get("policy").getAsString()))
       return;
     if (!usesDefaultConvention(definition.getCallingConventionName())) return;
+    if (function != null && VFP_PROTOTYPE.equals(selectPrototype(program, function, definition)))
+      return;
     definition.setCallingConvention(PROTOTYPE);
     if (!PROTOTYPE.equals(definition.getCallingConventionName()))
       throw new IllegalStateException(
           "REA softfp prototype did not apply to " + definition.getPathName());
+  }
+
+  private static Registers storage(Program program, FunctionSignature signature, String prototype) {
+    List<DataType> types = new ArrayList<>(List.of(signature.getReturnType()));
+    for (ParameterDefinition argument : signature.getArguments()) types.add(argument.getDataType());
+    VariableStorage[] locations =
+        program.getCompilerSpec().getCallingConvention(prototype).getStorageLocations(
+            program, types.toArray(DataType[]::new), true, signature.hasVarArgs());
+    Registers storage = new Registers();
+    for (int index = 0; index < locations.length; index++)
+      for (Varnode varnode : locations[index].getVarnodes())
+        if (varnode.isRegister())
+          (index == 0 ? storage.result() : storage.arguments())
+              .add(varnode.getAddress(), varnode.getAddress().add(varnode.getSize() - 1));
+    return storage;
+  }
+
+  private static AddressSet registers(Object[] operands) {
+    AddressSet registers = new AddressSet();
+    for (Object operand : operands)
+      if (operand instanceof Register register)
+        registers.add(
+            register.getAddress(), register.getAddress().add(register.getMinimumByteSize() - 1));
+    return registers;
+  }
+
+  private static String prototypeUsing(AddressSet observed, AddressSet vfp, AddressSet core) {
+    boolean usesVfp = observed.intersects(vfp.subtract(core));
+    boolean usesCore = observed.intersects(core.subtract(vfp));
+    return usesVfp == usesCore ? null : usesVfp ? VFP_PROTOTYPE : PROTOTYPE;
+  }
+
+  private static String selectPrototype(
+      Program program, Function function, FunctionSignature signature) {
+    Registers vfp = storage(program, signature, VFP_PROTOTYPE);
+    Registers core = storage(program, signature, PROTOTYPE);
+    if (vfp.equals(core)) return VFP_PROTOTYPE;
+    if (function.isExternal()) return PROTOTYPE;
+    AddressSetView body = function.getBody();
+    Address stackPointer = program.getCompilerSpec().getStackPointer().getAddress();
+    Registers observed = new Registers();
+    Map<Address, Registers> states = new HashMap<>();
+    states.put(
+        function.getEntryPoint(),
+        new Registers(vfp.arguments().union(core.arguments()), new AddressSet()));
+    Deque<Address> pending = new ArrayDeque<>(states.keySet());
+    while (!pending.isEmpty()) {
+      Address address = pending.remove();
+      Instruction instruction = program.getListing().getInstructionAt(address);
+      if (instruction == null) continue;
+      Registers before = states.get(address);
+      AddressSet reads = registers(instruction.getInputObjects());
+      AddressSet writes = registers(instruction.getResultObjects());
+      Registers after =
+          new Registers(
+              before.arguments().subtract(writes),
+              before.result().subtract(reads).subtract(writes));
+      if (!writes.contains(stackPointer)) {
+        observed.arguments().add(before.arguments().intersect(reads));
+        after.result().add(writes);
+      }
+      if (instruction.getMnemonicString().startsWith("vmov") && reads.intersects(core.result()))
+        after.result().delete(vfp.result());
+      FlowType flow = instruction.getFlowType();
+      List<Address> targets = new ArrayList<>();
+      if (flow.isCall()) after = new Registers();
+      else {
+        targets.addAll(Arrays.asList(instruction.getFlows()));
+        if (flow.isTerminal()) observed.result().add(after.result());
+      }
+      if (instruction.getFallThrough() != null) targets.add(instruction.getFallThrough());
+      for (Address target : targets) {
+        Registers known = states.get(target);
+        Registers merged = known == null ? after : known.union(after);
+        if (!body.contains(target) || merged.equals(known)) continue;
+        states.put(target, merged);
+        pending.add(target);
+      }
+    }
+    String prototype =
+        prototypeUsing(observed.arguments(), vfp.arguments(), core.arguments());
+    return prototype == null
+        ? prototypeUsing(observed.result(), vfp.result(), core.result())
+        : prototype;
   }
 
   @Override
@@ -46,9 +162,18 @@ public final class ReaGhidraArmBaseFloat extends GhidraScript {
     currentProgram.getFunctionManager().getFunctions(true).forEach(callables::add);
     currentProgram.getFunctionManager().getExternalFunctions().forEach(callables::add);
     int functions = 0;
+    Set<String> unassigned = new HashSet<>();
     for (Function function : callables) {
-      if (function.isThunk() || !usesDefaultConvention(function.getCallingConventionName()))
+      if (function.isThunk()) continue;
+      String convention = function.getCallingConventionName();
+      if (function.getSignatureSource() == SourceType.DEFAULT ||
+          !usesDefaultConvention(convention) && !VFP_PROTOTYPE.equals(convention) ||
+          !PROTOTYPE.equals(
+              selectPrototype(currentProgram, function, function.getSignature(true)))) {
+        unassigned.add(function.getName());
         continue;
+      }
+      if (function.hasCustomVariableStorage()) function.setCustomVariableStorage(false);
       function.setCallingConvention(PROTOTYPE);
       if (!PROTOTYPE.equals(function.getCallingConventionName()))
         throw new IllegalStateException(
@@ -59,7 +184,8 @@ public final class ReaGhidraArmBaseFloat extends GhidraScript {
     Iterator<DataType> types = currentProgram.getDataTypeManager().getAllDataTypes();
     while (types.hasNext()) {
       if (!(types.next() instanceof FunctionDefinition definition) ||
-          !usesDefaultConvention(definition.getCallingConventionName()))
+          !usesDefaultConvention(definition.getCallingConventionName()) ||
+          unassigned.contains(definition.getName()))
         continue;
       definition.setCallingConvention(PROTOTYPE);
       if (!PROTOTYPE.equals(definition.getCallingConventionName()))

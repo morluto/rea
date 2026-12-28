@@ -176,6 +176,12 @@ export async function buildArmCompatibilityFixtures(directory, commands) {
   );
   for (const [name, type, options] of [
     ["armv7-base-float-object", 1, ["-fno-pic", "-c"]],
+    [
+      "armv7-base-float-optimized-object",
+      1,
+      ["-fno-pic", "-c", "-O2", "-mfpu=vfpv3-d16"],
+    ],
+    ["armv7-base-float-stripped-object", 1, ["-fno-pic", "-c", "-O2", "-g0"]],
     ["armv7-base-float-exec", 2, ["-fno-pic", "-static", "-fuse-ld=lld"]],
     ["armv7-base-float-shared", 3, ["-fPIC", "-shared", "-fuse-ld=lld"]],
   ]) {
@@ -187,10 +193,10 @@ export async function buildArmCompatibilityFixtures(directory, commands) {
         "-march=armv7-a+fp",
         "-mfpu=vfpv3",
         "-mfloat-abi=softfp",
-        ...options,
         "-nostdlib",
         "-O0",
         "-g",
+        ...options,
         baseFloatSource,
         "-o",
         path,

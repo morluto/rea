@@ -3385,6 +3385,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
     private void applyFunctionSignature(Function function, FunctionDefinitionDataType prototype) throws Exception {
         String code = "invalid_function_signature";
         String entry = canonicalAddress(function.getEntryPoint());
+        if (function.getCallingConvention() == null)
+            ReaGhidraArmBaseFloat.applyDefault(currentProgram, function, prototype);
         if (function.getCallingConvention() == null && prototype.hasUnknownCallingConventionName())
             prototype.setCallingConvention(currentProgram.getCompilerSpec().getDefaultCallingConvention().getName());
         ApplyFunctionSignatureCmd command = new ApplyFunctionSignatureCmd(
@@ -3510,7 +3512,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 defined, parser, parsedDeclarations.soleParameterIdentifiers(), code);
             for (FunctionDefinitionDataType definition : functionTypes.values()) {
                 ReaGhidraXtensaCall0.applyDefault(currentProgram, definition);
-                ReaGhidraArmBaseFloat.applyDefault(currentProgram, definition);
+                ReaGhidraArmBaseFloat.applyDefault(currentProgram, null, definition);
             }
             DataTypeManager types = currentProgram.getDataTypeManager();
             Set<DataType> parsed = java.util.Collections.newSetFromMap(new IdentityHashMap<>());

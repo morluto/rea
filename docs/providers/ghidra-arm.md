@@ -72,11 +72,32 @@ means the same convention. REA accepts these ARMv7-A files as `ET_REL`, `ET_EXEC
 is nonzero.
 
 Ghidra's default ARM prototype expects typed `float` and `double` values in VFP
-registers. After a fresh import's analysis, REA assigns `__stdcall_softfp` to
-functions and function definitions that use the default convention or have
-none recorded. Explicit conventions are preserved in imported functions and
-function types, and in types defined during the session. For a function with
-no recorded override, the file's ABI remains the basis for the default.
+registers. The file's default does not settle every function either: one built
+with `pcs("aapcs-vfp")` uses VFP registers, and GCC 8.3 does the same for some
+`static` functions of a `softfp` build. Ghidra records neither convention. It
+leaves a typed function unlabeled or labels it `__stdcall`, its own default.
+
+After a fresh import's analysis, REA therefore reads the code of each typed
+function that `__stdcall` and `__stdcall_softfp` would give different storage.
+It assigns `__stdcall_softfp` when the code reads parameters from, or leaves its
+result in, registers that only this prototype uses. That also replaces storage
+Ghidra took from debug information. Every other function keeps what Ghidra
+recorded:
+
+- A function that uses VFP registers.
+- A function whose code does not decide, for example because it ignores its
+  `double` parameter or only passes it on. Its storage can be wrong.
+- A C++ method. Ghidra's `__thiscall` places `float` and `double` values in VFP
+  registers.
+- A function without a signature. The decompiler finds its registers in the code.
+
+Imported functions with a known signature and function types have no code to
+read. They get `__stdcall_softfp`, the file's default, unless a type is named
+after a function that kept its convention. When a signature is supplied during
+the session for a function without a convention, REA assigns `__stdcall_softfp`
+unless the code uses VFP registers. Conventions named in supplied signatures and
+types are kept.
+
 The profile records `elf32-le-eabi5-v7-base-float` and
 `softfp-prototype-v1`. In existing-project mode (`REA_GHIDRA_PROJECT_PATH`), REA
 reads the project as the caller left it and reports that as a limitation.
@@ -99,8 +120,10 @@ libraries (soft-float ARMv5TEJ, `softfp` and hard-float ARMv7-A), plus an EABI4
 header variant of the ARMv5TE program. For the ARMv7-A PIE and a hard-float `ET_EXEC` built
 for Cortex-A7, it also requires ARM `sdiv` and Thumb-2 `udiv` to decompile as
 divisions, and `hvc` and `smc` to decode. It also decompiles a function with a
-`float` parameter in an object, an executable and a shared library with neither
-float flag. No third-party binary is analyzed
+`float` parameter in objects, an executable and a shared library with neither
+float flag. In two of these objects, with and without debug information, it
+compares the convention and storage of base and VFP functions as Ghidra imported
+them with those after REA's assignment. No third-party binary is analyzed
 and no target code is executed. The build tools can be redirected with
 `REA_ARM_CLANG` and `REA_ARM_READELF`; `REA_ARM_OBJCOPY` is optional and, when
 set, is the only objcopy tried: its failure fails the lane. Without it, the

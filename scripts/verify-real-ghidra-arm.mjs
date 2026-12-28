@@ -595,12 +595,11 @@ try {
       );
       compatibility.push({ ...variant, sha256: resolved.value.sha256 });
     }
-    const callbackTarget = compatibility.find(
-      ({ name }) => name === "armv7-base-float-shared",
-    );
-    assert.ok(callbackTarget);
-    const conventionProject = join(workspace, "arm-convention-proof");
-    await mkdir(conventionProject);
+    const baseFloatTarget = (name) => {
+      const target = compatibility.find((variant) => variant.name === name);
+      assert.ok(target);
+      return target.path;
+    };
     const conventionFixtures = fileURLToPath(
       new URL("../tests/conformance/ghidra/", import.meta.url),
     );
@@ -612,30 +611,67 @@ try {
       ...env,
       ...(await ghidraFixtureHome(join(workspace, "arm-convention-home"), env)),
     };
-    const conventionProbe = await execute(
-      installation.analyzeHeadlessPath,
-      [
-        conventionProject,
-        "ArmConventionProof",
-        "-import",
-        callbackTarget.path,
-        "-readOnly",
-        "-deleteProject",
-        "-scriptPath",
-        `${conventionFixtures};${bridgeSources}`,
-        "-postScript",
-        join(conventionFixtures, "ReaGhidraArmBaseFloatProbe.java"),
-      ],
-      {
-        env: conventionEnvironment,
-        timeout: 240000,
-        maxBuffer: 16 * 1024 * 1024,
-      },
-    );
+    const probeConventions = async (name, probe) => {
+      const conventionProject = join(workspace, `${name}-convention-proof`);
+      await mkdir(conventionProject);
+      const { stdout } = await execute(
+        installation.analyzeHeadlessPath,
+        [
+          conventionProject,
+          "ArmConventionProof",
+          "-import",
+          baseFloatTarget(name),
+          "-readOnly",
+          "-deleteProject",
+          "-scriptPath",
+          `${conventionFixtures};${bridgeSources}`,
+          "-postScript",
+          join(conventionFixtures, probe),
+        ],
+        {
+          env: conventionEnvironment,
+          timeout: 240000,
+          maxBuffer: 16 * 1024 * 1024,
+        },
+      );
+      return stdout;
+    };
     assert.match(
-      conventionProbe.stdout,
+      await probeConventions(
+        "armv7-base-float-shared",
+        "ReaGhidraArmBaseFloatProbe.java",
+      ),
       /REA ARM convention preservation passed/u,
     );
+    const softfp = "__stdcall_softfp";
+    const importStates = async (name) => {
+      const states = { imported: {}, assigned: {} };
+      for (const [, row] of (
+        await probeConventions(name, "ReaGhidraArmFreshImportProbe.java")
+      ).matchAll(/REA ARM storage: (\[.*\])/gu)) {
+        const [phase, procedure, ...state] = JSON.parse(row);
+        states[phase][procedure] = state;
+      }
+      return states;
+    };
+    const optimized = await importStates("armv7-base-float-optimized-object");
+    assert.deepEqual(optimized.assigned, {
+      ...optimized.imported,
+      rea_arm_compatibility: [softfp, "r0:4", ["r0:4"]],
+      rea_arm_base_scale: [softfp, "r1:4,r0:4", ["r1:4,r0:4"]],
+      rea_arm_base_load: [softfp, "r1:4,r0:4", ["r0:4"]],
+    });
+    for (const [procedure, parameter] of [
+      ["rea_arm_vfp_scale", "d0:8"],
+      ["rea_arm_vfp_load", "r0:4"],
+    ]) {
+      const [convention, ...storage] = optimized.assigned[procedure];
+      assert.notEqual(convention, softfp, procedure);
+      assert.deepEqual(storage, ["d0:8", [parameter]], procedure);
+    }
+    const untyped = await importStates("armv7-base-float-stripped-object");
+    assert.equal(untyped.imported.rea_arm_vfp_scale[0], "unknown");
+    assert.deepEqual(untyped.assigned, untyped.imported);
     const callbackTransport = new VerifierStdioTransport({
       command: process.execPath,
       args: [entrypoint, "mcp"],
@@ -659,7 +695,7 @@ try {
         connections.open(callbackClient, callbackTransport),
       );
       await callCallback("open_binary", {
-        path: callbackTarget.path,
+        path: baseFloatTarget("armv7-base-float-shared"),
         provider_id: "ghidra",
       });
       const { types } = await callCallback("define_native_data_types", {
@@ -688,6 +724,30 @@ try {
         );
       }
       await callCallback("close_binary");
+      await callCallback("open_binary", {
+        path: baseFloatTarget("armv7-base-float-stripped-object"),
+        provider_id: "ghidra",
+      });
+      for (const [procedure, convention] of [
+        ["rea_arm_base_scale", softfp],
+        ["rea_arm_vfp_scale", "__stdcall"],
+      ]) {
+        assert.match(
+          await callCallback("procedure_pseudo_code", { procedure }),
+          /\* 3\b[\s\S]*\+ 7\b/u,
+          `${procedure} lost its arithmetic without debug information`,
+        );
+        const { annotations, dossier } = await callCallback(
+          "annotate_native_function",
+          { procedure, signature: `double ${procedure}(double value)` },
+        );
+        assert.equal(annotations.calling_convention, convention);
+        assert.match(
+          dossier.pseudocode,
+          /return [^;]*\bvalue\b[^;]*\* 3\.0 \+\s+7\.0;/u,
+        );
+      }
+      await callCallback("close_binary");
     } finally {
       if (callbackConnection !== undefined)
         await connections.closeConnection(callbackConnection);
@@ -706,6 +766,8 @@ try {
         "hardware divide and HVC/SMC decoding in the header-selected and pinned languages",
         "base float convention in the unlabeled ARMv7-A object, executable, and shared library",
         "explicit VFP conventions preserved in imported functions and definitions",
+        "fresh import of base and VFP functions in one object: labels, parameter and result storage, with nothing seeded",
+        "base and VFP conventions for signatures supplied during the session",
         "base float convention in callback types defined during the session, with explicit conventions kept",
         stripReceipt,
         "snapshot round-trip and CLI parity",
