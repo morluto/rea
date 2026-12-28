@@ -342,14 +342,15 @@ jobs:
       - name: Reject new source commentary
         if: github.event_name == 'pull_request'
         env:
+          CI_PREFETCH_SOURCES: "true"
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           test "$(git rev-parse HEAD^2)" = "${PR_HEAD:?}"
-          git diff --cached --no-renames --shortstat HEAD^1 -- ":(exclude)*.md" ":(exclude)*.po" ":(exclude)*.pot" ":(exclude)*.json" ":(exclude)*.png"
           node --run lint:comments -- --staged HEAD^1
       - name: Check source comments landed on main
         if: github.event_name == 'push' && inputs.source_sha == ''
         env:
+          CI_PREFETCH_SOURCES: "true"
           PUSH_BASE: ${{ github.event.before }}
           CHECKED_BASE: ${{ needs.changes.outputs.comment_base }}
         run: |
@@ -357,7 +358,6 @@ jobs:
             if ! git cat-file -e "$1^{commit}" 2>/dev/null; then
               git fetch --no-tags --depth=1 origin "$1"
             fi
-            git diff --cached --no-renames --shortstat "$1" -- ":(exclude)*.md" ":(exclude)*.po" ":(exclude)*.pot" ":(exclude)*.json" ":(exclude)*.png"
             node --run lint:comments -- --staged "$1"
           }
           check_comments_since "${PUSH_BASE:?}"
