@@ -903,6 +903,78 @@ it("keeps documentation inputs and every numeric limit witness in the docs check
   expect(selected).toEqual(inputs.toSorted());
 });
 
+const portableCheckoutRules = (
+  rules: string,
+  context: Record<string, unknown>,
+) =>
+  rules
+    .trim()
+    .split("\n")
+    .map((line) =>
+      line.startsWith("${{") ? conditionValue(line, context) : line,
+    )
+    .filter(Boolean)
+    .join("\n");
+
+it("runs only the assigned tests when checkout includes files they read", async () => {
+  const { jobs } = await workflow();
+  const build = stepsSchema.parse(jobs.build?.steps);
+  const plan = build.find(
+    (step) =>
+      step.run === 'node scripts/ci/plan-test-shards.mjs >> "$GITHUB_OUTPUT"',
+  );
+  expect(plan?.env?.REA_CI_TEST_HISTORY_DIRECTORY).toBe(
+    ".cache/ci-test-history",
+  );
+  expect(jobs.build?.outputs).toMatchObject({
+    test_shard_inputs: "${{ steps.shards.outputs.inputs }}",
+  });
+  const files = [
+    "tests/boundary/filesystem/ciChangeScope.test.ts",
+    "tests/acceptance/example.test.ts",
+  ];
+  const support = "tests/boundary/extra.test.ts";
+  const unrelated = "tests/acceptance/unrelated.test.ts";
+  const plans = JSON.stringify({
+    "1/10": { files: files.join("\n"), inputs: support },
+  });
+  const steps = stepsSchema.parse(jobs["test-shard"]?.steps);
+  const checkout = steps.find((step) =>
+    step.uses?.startsWith("actions/checkout@"),
+  );
+  const run = steps.find((step) =>
+    step.run?.includes("test-group.mjs fast-built"),
+  );
+  const selection = z.string().parse(checkout?.env?.SHARD_TESTS);
+  expect(run?.env?.REA_CI_SHARD_TESTS).toBe(selection);
+  const context = (arch: string, output = plans) => ({
+    github: { job: "test-shard" },
+    runner: { arch },
+    matrix: { shard: "1/10" },
+    fromJSON: JSON.parse,
+    needs: {
+      build: { outputs: { test_shard_inputs: output } },
+      changes: { outputs: { test_shard_job: "test-shard", tier: "fast" } },
+    },
+  });
+  expect(conditionValue(selection, context("X64"))).toBe("");
+  expect(conditionValue(selection, context("ARM64", ""))).toBe("");
+  const arm = context("ARM64");
+  const env = {
+    SHARD_TESTS: conditionValue(selection, arm),
+    SHARD_INPUTS: conditionValue(checkout?.env?.SHARD_INPUTS, arm),
+  };
+  expect(env.SHARD_TESTS).toBe(files.join("\n"));
+  const rules = portableCheckoutRules(
+    z.string().parse(checkout?.with?.["sparse-checkout"]),
+    { ...arm, env },
+  );
+  const root = await createTestTempDirectory("rea-timed-shard-");
+  expect(
+    await sparseCheckoutFiles(root, rules, [...files, support, unrelated]),
+  ).toEqual([...files, support].toSorted());
+});
+
 it("keeps formatter, build and provider inputs for each test group", async () => {
   const { jobs } = await workflow();
   const allTestJobs = [
@@ -991,14 +1063,7 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
         },
       },
     };
-    return rules
-      .trim()
-      .split("\n")
-      .map((line) =>
-        line.startsWith("${{") ? conditionValue(line, context) : line,
-      )
-      .filter(Boolean)
-      .join("\n");
+    return portableCheckoutRules(rules, context);
   };
   const all = selection("test-shard", { shards: "" });
   const built = selection("test-shard");
@@ -1307,11 +1372,40 @@ const requiredNeeds = async () => {
   return { jobs, needs: z.array(z.string()).parse(jobs.required?.needs) };
 };
 
-it("makes the required gate wait for every CI lane, including future additions", async () => {
+it("passes every lane result and only the required outputs to the gate", async () => {
   const { jobs, needs } = await requiredNeeds();
   expect(new Set(needs)).toEqual(
     new Set(Object.keys(jobs).filter((name) => name !== "required")),
   );
+  const gate = stepsSchema
+    .parse(jobs.required?.steps)
+    .find((step) => step.run === "node scripts/ci/required.mjs");
+  const template = z.string().parse(gate?.env?.CI_JOBS);
+  const fields = {
+    changes: [
+      "tier",
+      "test_mode",
+      "confirm_apple_tests",
+      "qualification_run_id",
+      ...(await scopeFlags()),
+    ],
+    build: ["apple_test_gate", "windows_curated"],
+    test: ["windows_test_files"],
+  };
+  const expected = Object.fromEntries(
+    needs.map((job) => [job, { result: `needs.${job}.result` }]),
+  );
+  for (const [job, keys] of Object.entries(fields))
+    Object.assign(expected[job]!, {
+      outputs: Object.fromEntries(
+        keys.map((key) => [key, `needs.${job}.outputs.${key}`]),
+      ),
+    });
+  const bindings = template.replace(
+    /\$\{\{ toJSON\((needs\.[\w.-]+)\) \}\}/gu,
+    '"$1"',
+  );
+  expect(JSON.parse(bindings)).toEqual(expected);
 });
 
 it("runs architecture guards after installing their dependencies", async () => {

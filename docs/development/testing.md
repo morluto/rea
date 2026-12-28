@@ -1413,9 +1413,15 @@ after classification, independently of build and static checks. The source
 job skips tests in `BUILT_TEST_PROJECTS` except those listed in the provider
 capability and lifecycle checks. Ten shards run the built-dependent tests
 after the build. The Linux x64 shard checks out and runs the tests listed in
-`LINUX_X64_BUILT_TEST_FILES`. The ARM64 shards check out the built projects
+`LINUX_X64_BUILT_TEST_FILES`. When trusted timings are available, the build
+uses the Vitest sequencer to divide the remaining tests among the ARM64
+shards. Each shard checks out its assigned tests and any files those tests
+inspect. Only assigned tests run. A missing assignment path fails the shard.
+
+If timings are unavailable, paths cannot be represented safely or the plan
+does not match the tracked inventory, ARM64 shards keep the built projects
 and the source tests inspected by the change scope and curated Windows
-checks. They split the remaining built tests.
+checks. Vitest then divides the tests on each runner.
 
 For a fast PR selection, each shard checks out the selected tests before
 Vitest divides the work. Some tests inspect other suites. The provider

@@ -298,6 +298,9 @@ jobs:
             ${{ (github.job == needs.changes.outputs.test_shard_job || (github.job == 'apple-artifacts' && env.NATIVE_SUITE == 'selected')) && needs.changes.outputs.test_shard_checkout && fromJSON(needs.changes.outputs.test_shard_checkout) || '' }}
             ${{ github.job == 'test-source' && needs.changes.outputs.test_source_checkout && fromJSON(needs.changes.outputs.test_source_checkout) || '' }}
             ${{ github.job == needs.changes.outputs.test_shard_job && runner.arch == 'X64' && needs.changes.outputs.test_x64_checkout && fromJSON(needs.changes.outputs.test_x64_checkout) || '' }}
+            ${{ github.job == needs.changes.outputs.test_shard_job && env.SHARD_TESTS && '!/**/*.test.ts' || '' }}
+            ${{ github.job == needs.changes.outputs.test_shard_job && env.SHARD_TESTS || '' }}
+            ${{ github.job == needs.changes.outputs.test_shard_job && env.SHARD_TESTS && env.SHARD_INPUTS || '' }}
             ${{ github.job == 'apple-artifacts' && env.NATIVE_SUITE == 'formats' && '!/**/*.test.ts' || '' }}
             ${{ github.job == 'apple-artifacts' && env.NATIVE_SUITE == 'tests' && env.APPLE_TEST_CHECKOUT && fromJSON(env.APPLE_TEST_CHECKOUT) || '' }}
             ${{ github.job == 'windows-curated' && env.NATIVE_SUITE == 'portable' && '!/**/*.test.ts' || '' }}
@@ -573,6 +576,9 @@ jobs:
         id: budget
         run: echo "deadline=$(( $(date +%s) + 28 * 60 ))" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          SHARD_TESTS: &shard-tests ${{ runner.arch == 'ARM64' && needs.build.outputs.test_shard_inputs && fromJSON(needs.build.outputs.test_shard_inputs)[matrix.shard].files || '' }}
+          SHARD_INPUTS: ${{ runner.arch == 'ARM64' && needs.build.outputs.test_shard_inputs && fromJSON(needs.build.outputs.test_shard_inputs)[matrix.shard].inputs || '' }}
         with: *portable-checkout
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -612,6 +618,7 @@ jobs:
           NODE_COMPILE_CACHE: ${{ runner.temp }}/vitest-bytecode
           VITEST_BLOB_LABEL: built-${{ strategy.job-index }}
           REA_SHARD_DEADLINE_SECONDS: ${{ steps.budget.outputs.deadline }}
+          REA_CI_SHARD_TESTS: *shard-tests
           REA_SHARD_JOURNAL: ${{ runner.temp }}/shard.jsonl
           REA_CI_TEST_HISTORY_DIRECTORY: .cache/ci-test-history
       - name: Upload shard progress artifact
@@ -773,6 +780,7 @@ jobs:
       build_cache_artifact: ${{ steps.portable_upload.outcome == 'success' && 'rea-build-cache' || '' }}
       npm_os: ${{ runner.os }}
       npm_arch: ${{ runner.arch }}
+      test_shard_inputs: ${{ steps.shards.outputs.inputs }}
       apple_test_gate: ${{ steps.apple-tests.outputs.apple }}
       apple_compiler_tests: ${{ steps.apple-inventory.outputs.compiler }}
       apple_packaged_tests: ${{ steps.apple-inventory.outputs.packaged }}
@@ -870,6 +878,14 @@ jobs:
           run-id: ${{ fromJSON(steps.history.outputs.run-ids)[2] }}
           github-token: ${{ github.token }}
           path: .cache/ci-test-history/previous-3
+      - name: Plan fast built test checkouts
+        id: shards
+        if: >-
+          needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full' &&
+          fromJSON(steps.history.outputs.run-ids || '[]')[0] != null
+        env:
+          REA_CI_TEST_HISTORY_DIRECTORY: .cache/ci-test-history
+        run: node scripts/ci/plan-test-shards.mjs >> "$GITHUB_OUTPUT"
       - name: Prepare the test distribution
         id: runtime
         if: &publish-test-runtime >-
@@ -2068,7 +2084,83 @@ jobs:
       - name: Require every selected lane to pass
         id: gate
         env:
-          CI_JOBS: ${{ toJSON(needs) }}
+          CI_JOBS: >-
+            {
+              "changes": {"result": ${{ toJSON(needs.changes.result) }}, "outputs": {
+                "tier": ${{ toJSON(needs.changes.outputs.tier) }},
+                "test_mode": ${{ toJSON(needs.changes.outputs.test_mode) }},
+                "confirm_apple_tests": ${{ toJSON(needs.changes.outputs.confirm_apple_tests) }},
+                "qualification_run_id": ${{ toJSON(needs.changes.outputs.qualification_run_id) }},
+                "code": ${{ toJSON(needs.changes.outputs.code) }},
+                "runtime": ${{ toJSON(needs.changes.outputs.runtime) }},
+                "package": ${{ toJSON(needs.changes.outputs.package) }},
+                "apple": ${{ toJSON(needs.changes.outputs.apple) }},
+                "readiness": ${{ toJSON(needs.changes.outputs.readiness) }},
+                "docs": ${{ toJSON(needs.changes.outputs.docs) }},
+                "workflows": ${{ toJSON(needs.changes.outputs.workflows) }},
+                "python": ${{ toJSON(needs.changes.outputs.python) }},
+                "packet_capture": ${{ toJSON(needs.changes.outputs.packet_capture) }},
+                "signal_recording": ${{ toJSON(needs.changes.outputs.signal_recording) }},
+                "reverse_tools": ${{ toJSON(needs.changes.outputs.reverse_tools) }},
+                "sqlite": ${{ toJSON(needs.changes.outputs.sqlite) }},
+                "browser": ${{ toJSON(needs.changes.outputs.browser) }},
+                "binary_layout": ${{ toJSON(needs.changes.outputs.binary_layout) }},
+                "evm": ${{ toJSON(needs.changes.outputs.evm) }},
+                "apk_signature": ${{ toJSON(needs.changes.outputs.apk_signature) }},
+                "javascript_recovery": ${{ toJSON(needs.changes.outputs.javascript_recovery) }},
+                "recorded_crash": ${{ toJSON(needs.changes.outputs.recorded_crash) }},
+                "web_network": ${{ toJSON(needs.changes.outputs.web_network) }},
+                "web_runtime": ${{ toJSON(needs.changes.outputs.web_runtime) }},
+                "web_source_map": ${{ toJSON(needs.changes.outputs.web_source_map) }},
+                "agentenv": ${{ toJSON(needs.changes.outputs.agentenv) }},
+                "nativeaot": ${{ toJSON(needs.changes.outputs.nativeaot) }},
+                "ghidra_bridge": ${{ toJSON(needs.changes.outputs.ghidra_bridge) }},
+                "go_binary": ${{ toJSON(needs.changes.outputs.go_binary) }},
+                "rizin_provider": ${{ toJSON(needs.changes.outputs.rizin_provider) }},
+                "android_metadata": ${{ toJSON(needs.changes.outputs.android_metadata) }},
+                "android_cli_mcp": ${{ toJSON(needs.changes.outputs.android_cli_mcp) }},
+                "website": ${{ toJSON(needs.changes.outputs.website) }}
+              }},
+              "static": {"result": ${{ toJSON(needs.static.result) }}},
+              "static-deep": {"result": ${{ toJSON(needs.static-deep.result) }}},
+              "build": {"result": ${{ toJSON(needs.build.result) }}, "outputs": {
+                "apple_test_gate": ${{ toJSON(needs.build.outputs.apple_test_gate) }},
+                "windows_curated": ${{ toJSON(needs.build.outputs.windows_curated) }}
+              }},
+              "reverse-tools-quality": {"result": ${{ toJSON(needs.reverse-tools-quality.result) }}},
+              "python": {"result": ${{ toJSON(needs.python.result) }}},
+              "packet_capture": {"result": ${{ toJSON(needs.packet_capture.result) }}},
+              "signal_recording": {"result": ${{ toJSON(needs.signal_recording.result) }}},
+              "test-shard": {"result": ${{ toJSON(needs.test-shard.result) }}},
+              "test-shard-broad": {"result": ${{ toJSON(needs.test-shard-broad.result) }}},
+              "test-source": {"result": ${{ toJSON(needs.test-source.result) }}},
+              "sqlite-runtime": {"result": ${{ toJSON(needs.sqlite-runtime.result) }}},
+              "test": {"result": ${{ toJSON(needs.test.result) }}, "outputs": {
+                "windows_test_files": ${{ toJSON(needs.test.outputs.windows_test_files) }}
+              }},
+              "windows-native-build": {"result": ${{ toJSON(needs.windows-native-build.result) }}},
+              "package-e2e": {"result": ${{ toJSON(needs.package-e2e.result) }}},
+              "apple-artifacts": {"result": ${{ toJSON(needs.apple-artifacts.result) }}},
+              "reconstruction-readiness": {"result": ${{ toJSON(needs.reconstruction-readiness.result) }}},
+              "windows-curated": {"result": ${{ toJSON(needs.windows-curated.result) }}},
+              "docs": {"result": ${{ toJSON(needs.docs.result) }}},
+              "browser": {"result": ${{ toJSON(needs.browser.result) }}},
+              "binary_layout": {"result": ${{ toJSON(needs.binary_layout.result) }}},
+              "evm": {"result": ${{ toJSON(needs.evm.result) }}},
+              "apk_signature": {"result": ${{ toJSON(needs.apk_signature.result) }}},
+              "javascript_recovery": {"result": ${{ toJSON(needs.javascript_recovery.result) }}},
+              "recorded_crash": {"result": ${{ toJSON(needs.recorded_crash.result) }}},
+              "web_network": {"result": ${{ toJSON(needs.web_network.result) }}},
+              "web_runtime": {"result": ${{ toJSON(needs.web_runtime.result) }}},
+              "web_source_map": {"result": ${{ toJSON(needs.web_source_map.result) }}},
+              "agentenv": {"result": ${{ toJSON(needs.agentenv.result) }}},
+              "go_binary": {"result": ${{ toJSON(needs.go_binary.result) }}},
+              "rizin_provider": {"result": ${{ toJSON(needs.rizin_provider.result) }}},
+              "nativeaot": {"result": ${{ toJSON(needs.nativeaot.result) }}},
+              "ghidra_bridge": {"result": ${{ toJSON(needs.ghidra_bridge.result) }}},
+              "android_metadata": {"result": ${{ toJSON(needs.android_metadata.result) }}},
+              "website": {"result": ${{ toJSON(needs.website.result) }}}
+            }
           CI_QUALIFICATION_DIRECTORY: .cache/ci-qualification
         run: node scripts/ci/required.mjs
       - name: Upload qualification or fast-sweep receipt artifact

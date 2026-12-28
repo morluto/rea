@@ -334,13 +334,49 @@ export class CiTestSequencer extends BaseSequencer {
   override async shard(
     files: TestSpecification[],
   ): Promise<TestSpecification[]> {
+    const shard = this.ctx.config.shard;
+    if (!shard) {
+      parallelDurationsByRun.delete(this.ctx);
+      return super.shard(files);
+    }
+
+    const assignment = process.env.REA_CI_SHARD_TESTS;
+    delete process.env.REA_CI_SHARD_TESTS;
+    if (assignment) {
+      const byPath = new Map(
+        files.map((file) => [
+          testPath(this.ctx.config.root, file.moduleId),
+          file,
+        ]),
+      );
+      if (byPath.size !== files.length)
+        throw new Error("Ambiguous test inventory for this shard");
+      const selected = assignment.split("\n").map((path) => {
+        const file = byPath.get(path);
+        if (!file) throw new Error("Missing assigned test: " + path);
+        byPath.delete(path);
+        return file;
+      });
+      await this.timedFiles(selected);
+      return selected;
+    }
+
+    const shards = await this.planShards(files, shard.count);
+    return shards?.[shard.index - 1] ?? super.shard(files);
+  }
+
+  async planShards(files: TestSpecification[], count: number) {
+    const weighted = await this.timedFiles(files);
+    return weighted && allocateByDuration(weighted, count);
+  }
+
+  private async timedFiles(files: TestSpecification[]) {
     parallelDurationsByRun.delete(this.ctx);
     const historyDirectory = process.env.REA_CI_TEST_HISTORY_DIRECTORY;
-    const shard = this.ctx.config.shard;
-    if (!historyDirectory || !shard) return super.shard(files);
+    if (!historyDirectory) return undefined;
     const root = this.ctx.config.root;
     const durations = await readTestHistory(historyDirectory, root);
-    if (!durations) return super.shard(files);
+    if (!durations) return undefined;
 
     const parallelDurations = new WeakMap<TestSpecification, number>();
     const weighted = files.map((item) => {
@@ -363,9 +399,8 @@ export class CiTestSequencer extends BaseSequencer {
         groupOrder: item.project.config.sequence.groupOrder,
       };
     });
-    const shards = allocateByDuration(weighted, shard.count);
-    if (!shards) return super.shard(files);
-    parallelDurationsByRun.set(this.ctx, parallelDurations);
-    return shards[shard.index - 1]!;
+    if (weighted.some(({ duration }) => duration !== undefined))
+      parallelDurationsByRun.set(this.ctx, parallelDurations);
+    return weighted;
   }
 }

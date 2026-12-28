@@ -1,11 +1,17 @@
 import { mkdir, writeFile } from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
+import { basename, join, relative, resolve } from "node:path";
 
 import { fc, it } from "@fast-check/vitest";
 import { describe, expect, vi } from "vitest";
 
 import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { createVitest } from "vitest/node";
+import { z } from "zod";
+import { planTestShardInputs } from "../../../scripts/ci/plan-test-shards.mjs";
+import {
+  commitWorkflowInputs,
+  workflowGit,
+} from "../../support/workflowGit.js";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
@@ -115,6 +121,86 @@ it("keeps timed shard order when Vitest sorts with a separate sequencer", async 
     ["serial", unknown],
     ["serial", slow],
   ]);
+});
+
+it("checks timed assignments against Git and only runs the assigned tests", async ({
+  onTestFinished,
+}) => {
+  const root = await createTestTempDirectory("rea-planned-shard-");
+  const scope = "tests/boundary/filesystem/ciChangeScope.test.ts";
+  const input = "src/process/ExecFileOutput.test.ts";
+  const names = [
+    scope,
+    ...Array.from({ length: 107 }, (_, i) => `tests/boundary/${i}.test.ts`),
+  ];
+  await commitWorkflowInputs(
+    root,
+    Object.fromEntries([...names, input].map((path) => [path, ""])),
+  );
+  const vitest = closedAfterTest(
+    await createVitest({
+      root,
+      config: false,
+      watch: false,
+      projects: [
+        {
+          test: {
+            name: "boundary",
+            include: ["tests/boundary/**/*.test.ts"],
+            maxWorkers: 1,
+          },
+        },
+      ],
+      sequence: { sequencer: CiTestSequencer },
+      shard: "1/9",
+    }),
+  );
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  vi.stubEnv("REA_CI_TEST_HISTORY_DIRECTORY", root);
+  await expect(planTestShardInputs(vitest)).resolves.toBeUndefined();
+  await writeFile(
+    join(root, "test-results.json"),
+    JSON.stringify({
+      version: 1,
+      success: true,
+      files: names.map((name) => ({ name, durationMs: 1 })),
+    }),
+  );
+  const encoded = await planTestShardInputs(vitest);
+  const plan = z
+    .record(z.string(), z.object({ files: z.string(), inputs: z.string() }))
+    .parse(JSON.parse(encoded ?? "null"));
+  expect(Object.keys(plan)).toEqual(
+    Array.from({ length: 9 }, (_, i) => `${i + 1}/10`),
+  );
+  const shards = Object.values(plan);
+  expect(shards.flatMap(({ files }) => files.split("\n")).toSorted()).toEqual(
+    names.toSorted(),
+  );
+  for (const { files, inputs } of shards)
+    expect(inputs).toBe(files.split("\n").includes(scope) ? input : "");
+  const specs = await vitest.globTestSpecifications();
+  const sequencer = new CiTestSequencer(vitest);
+  const paths = (files: typeof specs) =>
+    files.map((spec) => relative(root, spec.moduleId).replaceAll("\\", "/"));
+  expect(paths(await sequencer.shard(specs))).toEqual(
+    plan["1/10"]!.files.split("\n"),
+  );
+  const assigned = plan["2/10"]!.files;
+  vi.stubEnv("REA_CI_SHARD_TESTS", assigned);
+  expect(paths(await sequencer.shard(specs))).toEqual(assigned.split("\n"));
+  expect(process.env.REA_CI_SHARD_TESTS).toBeUndefined();
+  for (const invalid of ["absent.test.ts", scope + "\n" + scope]) {
+    vi.stubEnv("REA_CI_SHARD_TESTS", invalid);
+    await expect(sequencer.shard(specs)).rejects.toThrow(
+      "Missing assigned test",
+    );
+  }
+  await workflowGit(root, ["rm", "--cached", scope]);
+  await workflowGit(root, ["commit", "-qm", "leave an untracked test"]);
+  await expect(planTestShardInputs(vitest)).resolves.toBeUndefined();
 });
 
 it("requires a successful v1 timing report and finite durations", () => {
