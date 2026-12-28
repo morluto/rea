@@ -6672,6 +6672,7 @@
 * **setup:** use the shared file helper for Kimi and ZCode ([#24749](https://github.com/morluto/rea/issues/24749)) ([59c3e38](https://github.com/morluto/rea/commit/59c3e38c2fe34bd95cced07a1d1e4a9930ea7b31))
 * **setup:** use the shared file helper for LM Studio, OMP and Codex ([#24757](https://github.com/morluto/rea/issues/24757)) ([cd7f9c2](https://github.com/morluto/rea/commit/cd7f9c23b45569c843329b1ea0f8a84a299c0f34))
 * share Ghidra Java probe fixture ([#19183](https://github.com/morluto/rea/issues/19183)) ([77f4608](https://github.com/morluto/rea/commit/77f46089272309348b992d68db3c8eca2aef1567))
+* share repeated evidence page cases ([#26210](https://github.com/morluto/rea/issues/26210)) ([13b7191](https://github.com/morluto/rea/commit/13b71917646816d176134c9e2d14287d43a13931))
 * share strict fixture notes reader ([#19182](https://github.com/morluto/rea/issues/19182)) ([93bdb01](https://github.com/morluto/rea/commit/93bdb0132ace094135172eaa46c190934e5c54fa))
 * share the Interface Builder bundle setup ([#24175](https://github.com/morluto/rea/issues/24175)) ([e039e70](https://github.com/morluto/rea/commit/e039e7067562603d306db9d519967e9c463bb78b))
 * shorten Electron page observation setup ([#24180](https://github.com/morluto/rea/issues/24180)) ([8574a8c](https://github.com/morluto/rea/commit/8574a8c1edb38fe95606c5c339e9c4ae10adb98c))
