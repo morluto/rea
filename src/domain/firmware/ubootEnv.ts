@@ -32,7 +32,6 @@ export interface UbootEnvVariable {
   readonly name: UbootEnvField;
   readonly value: UbootEnvField;
   readonly hasEquals: boolean;
-  readonly secretHint: boolean;
 }
 
 export type UbootEnvCoverage =
@@ -65,7 +64,6 @@ export interface ParseUbootEnvOptions {
   readonly maxDataBytes?: number;
 }
 
-const SECRET_NAME_PATTERN = /(?:password|passwd|secret|token|key)/i;
 const EQUALS_BYTE = 0x3d;
 
 const decodeField = (bytes: Uint8Array): UbootEnvField => {
@@ -224,7 +222,6 @@ export const parseUbootEnvBlock = (
       name,
       value,
       hasEquals,
-      secretHint: !name.nonUtf8 && SECRET_NAME_PATTERN.test(name.text),
     });
     cursor = nul + 1;
   }

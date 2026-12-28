@@ -43,10 +43,10 @@ const buildEnvBlock = (
 };
 
 describe("parseUbootEnvBlock", () => {
-  it("verifies little-endian CRC32 and parses variables, offsets, padding, and secret hints", () => {
+  it("verifies little-endian CRC32 and parses variables, offsets, and padding", () => {
     const prefix = Buffer.alloc(16, 0xaa);
     const block = buildEnvBlock(
-      ["bootcmd=run distro_bootcmd", "api_key=demo", "dup=first", "dup=second"],
+      ["bootcmd=run distro_bootcmd", "keyboard=us", "dup=first", "dup=second"],
       { dataLength: 80, endian: "little", padByte: 0xff },
     );
     const dump = Buffer.concat([prefix, block, Buffer.alloc(8, 0x55)]);
@@ -76,35 +76,31 @@ describe("parseUbootEnvBlock", () => {
         name: { text: "bootcmd", nonUtf8: false },
         value: { text: "run distro_bootcmd", nonUtf8: false },
         hasEquals: true,
-        secretHint: false,
       },
       {
         offset: 47,
-        length: "api_key=demo".length,
-        name: { text: "api_key", nonUtf8: false },
-        value: { text: "demo", nonUtf8: false },
+        length: "keyboard=us".length,
+        name: { text: "keyboard", nonUtf8: false },
+        value: { text: "us", nonUtf8: false },
         hasEquals: true,
-        secretHint: true,
       },
       {
-        offset: 60,
+        offset: 59,
         length: "dup=first".length,
         name: { text: "dup", nonUtf8: false },
         value: { text: "first", nonUtf8: false },
         hasEquals: true,
-        secretHint: false,
       },
       {
-        offset: 70,
+        offset: 69,
         length: "dup=second".length,
         name: { text: "dup", nonUtf8: false },
         value: { text: "second", nonUtf8: false },
         hasEquals: true,
-        secretHint: false,
       },
     ]);
-    expect(parsed.value.terminatorOffset).toBe(81);
-    expect(parsed.value.paddingBytes).toBe(18);
+    expect(parsed.value.terminatorOffset).toBe(80);
+    expect(parsed.value.paddingBytes).toBe(19);
   });
 
   it("verifies big-endian redundant blocks and preserves the flags byte", () => {
@@ -158,7 +154,6 @@ describe("parseUbootEnvBlock", () => {
       name: { hex: "fffe", nonUtf8: true },
       value: { hex: "8081", nonUtf8: true },
       hasEquals: true,
-      secretHint: false,
     });
   });
 
