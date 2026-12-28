@@ -82,7 +82,13 @@ jobs:
             /website/public/assets/licenses/
             !/CHANGELOG.md
             !/scripts/*website*.py
-            !/scripts/verify/advertised-schemas/
+            !/scripts/*/
+            /scripts/lib/
+            /scripts/ci/install-npm-toolchain.mjs
+            /scripts/ci/npm-toolchain-integrity.json
+            /scripts/verify/clients/
+            /scripts/verify/termux/
+            !/src/**/*.fixture.ts
             !/src/**/*.test.ts
             !/tests/
             ${{ env.CI_PREFETCH_ARCHIVE == 'true' && '!/**' || '' }}
