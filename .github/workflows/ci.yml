@@ -1418,6 +1418,7 @@ jobs:
         if: matrix.suite == 'capabilities' && needs.changes.outputs.package == 'true'
         env:
           REA_CI_WINDOWS_CURATED: "1"
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/vitest-bytecode
         run: >-
           npx vitest run --coverage.enabled=false
           --reporter=default --reporter=./scripts/ci/test-timing-reporter.mjs

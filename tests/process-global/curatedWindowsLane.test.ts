@@ -32,7 +32,10 @@ const workflowSchema = z.object({
             id: z.string().optional(),
             name: z.string().optional(),
             env: z
-              .object({ REA_CI_WINDOWS_CURATED: z.string().optional() })
+              .object({
+                REA_CI_WINDOWS_CURATED: z.string().optional(),
+                NODE_COMPILE_CACHE: z.string().optional(),
+              })
               .optional(),
             if: z.unknown().optional(),
             run: z.string().optional(),
@@ -289,9 +292,13 @@ it("schedules Windows capability, compiler, installed package, and portable chec
   expect(
     steps.filter((step) => step.env?.REA_CI_WINDOWS_CURATED === "1"),
   ).toEqual(portableCommandSteps);
-  expect(portableCommandSteps[0]?.name).toBe(
-    "Run curated Windows capability tests",
-  );
+  expect(
+    steps.filter((step) => step.env?.NODE_COMPILE_CACHE !== undefined),
+  ).toEqual(portableCommandSteps);
+  expect(portableCommandSteps[0]).toMatchObject({
+    name: "Run curated Windows capability tests",
+    env: { NODE_COMPILE_CACHE: "${{ runner.temp }}/vitest-bytecode" },
+  });
   expect(portableCommandSteps[0]?.run).toMatch(
     /^npx vitest run .*\btests\/process-global\/portableCommand\.test\.ts\b/u,
   );
