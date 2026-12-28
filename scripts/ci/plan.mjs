@@ -1,7 +1,11 @@
 import { appendFileSync, writeFileSync } from "node:fs";
 import { matchesGlob } from "node:path";
 
-import { LINUX_X64_BUILT_TEST_FILES } from "../lib/test-projects.mjs";
+import {
+  BUILT_TEST_PROJECTS,
+  LINUX_X64_BUILT_TEST_FILES,
+  projectForTest,
+} from "../lib/test-projects.mjs";
 import { planChanges } from "./change-plan.mjs";
 import { gitRepository } from "./git-repository.mjs";
 import { CI_FLAGS as flags, CI_LANES, testShardJob } from "./lanes.mjs";
@@ -9,14 +13,7 @@ import { CI_CHANGE_SCOPE_TEST, CURATED_WINDOWS_TEST } from "./scopes.mjs";
 import { summaryTextLine } from "./summary-text.mjs";
 import { SELECTION_CAP, linuxX64TestShards } from "./test-selection.mjs";
 
-const builtTestRules = [
-  "!/src/**/*.test.ts",
-  "/src/application/Update.test.ts",
-  "/src/contracts/**/*.test.ts",
-  "/src/ghidra/**/*.test.ts",
-  "/src/process/**/*.test.ts",
-  "/src/windows/**/*.test.ts",
-];
+const builtTestPatterns = BUILT_TEST_PROJECTS.flatMap(({ include }) => include);
 
 function testCheckout(rules, files = []) {
   if (files.some((path) => !/^(src|tests)\/[\w./-]+\.test\.ts$/u.test(path)))
@@ -53,26 +50,26 @@ async function providerCoverageTests(selected) {
 
 async function sourceTestCheckout() {
   return testCheckout(
-    [
-      "!/tests/acceptance/**/*.test.ts",
-      "!/tests/boundary/**/*.test.ts",
-      "!/tests/process-global/**/*.test.ts",
-    ],
+    builtTestPatterns.map((pattern) => "!/" + pattern),
     (await providerCoverageTests()).filter((path) => path.startsWith("tests/")),
   );
 }
 
 function workflowCheckoutTests(files, repository) {
+  const testsIn = ({ paths }) =>
+    paths.filter(
+      (pattern) => pattern.startsWith("tests/") || pattern.endsWith(".test.ts"),
+    );
   const patterns = [];
   if (files.includes(CI_CHANGE_SCOPE_TEST))
     patterns.push(
-      ...CI_LANES.reverse_tools.paths,
-      ...CI_LANES.packet_capture.paths,
-      ...CI_LANES.rizin_provider.paths,
+      ...testsIn(CI_LANES.reverse_tools),
+      ...testsIn(CI_LANES.packet_capture),
+      ...testsIn(CI_LANES.rizin_provider),
     );
   if (files.includes(CURATED_WINDOWS_TEST))
     patterns.push(
-      ...CI_LANES.package.paths,
+      ...testsIn(CI_LANES.package),
       ...CI_LANES.package.earlyInputs,
       "tests/evaluation/package/**/*.test.ts",
     );
@@ -109,7 +106,14 @@ async function testCheckouts({ tier, code, testSelection }, repository) {
   };
   if (tier !== "fast" || !code) return checkouts;
   if (testSelection.mode === "full") {
-    checkouts.test_shard_checkout = testCheckout(builtTestRules);
+    const checked = workflowCheckoutTests(
+      [CI_CHANGE_SCOPE_TEST, CURATED_WINDOWS_TEST],
+      repository,
+    );
+    checkouts.test_shard_checkout = testCheckout(
+      ["!/**/*.test.ts", ...builtTestPatterns.map((pattern) => "/" + pattern)],
+      checked.filter((path) => projectForTest(path).group === "source"),
+    );
     checkouts.test_source_checkout = await sourceTestCheckout();
     checkouts.test_x64_checkout = testCheckout(
       ["!/**/*.test.ts"],

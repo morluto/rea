@@ -1408,11 +1408,12 @@ verification keeps every tracked file for the repository skill snapshot.
 
 When fast CI runs the complete portable suite, the source-only projects start
 after classification, independently of build and static checks. The source
-job skips acceptance, boundary and process-global test files except those
-listed in the provider capability and lifecycle checks. Ten shards run the
-built-dependent tests after the build. The Linux x64 shard checks out and runs
-the tests listed in `LINUX_X64_BUILT_TEST_FILES`. The ARM64 shards split the
-remaining built tests.
+job skips tests in `BUILT_TEST_PROJECTS` except those listed in the provider
+capability and lifecycle checks. Ten shards run the built-dependent tests
+after the build. The Linux x64 shard checks out and runs the tests listed in
+`LINUX_X64_BUILT_TEST_FILES`. The ARM64 shards check out the built projects
+and the source tests inspected by the change scope and curated Windows
+checks. They split the remaining built tests.
 
 For a fast PR selection, each shard checks out the selected tests before
 Vitest divides the work. Some tests inspect other suites. The provider
