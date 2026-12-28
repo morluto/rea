@@ -125,6 +125,33 @@ describe("bulk edits beyond the draft's suggestion limit", () => {
     );
   };
 
+  it("counts imported notes when one new task fills the listed JSON paths", () => {
+    const file = "Documents/board.json";
+    const seed = [{ id: "first", type: "note" }];
+    const task = {
+      id: "task",
+      type: "task",
+      ...Object.fromEntries(
+        Array.from({ length: 100 }, (_, i) => [`field${String(i)}`, i]),
+      ),
+    };
+    const partial = [...seed, task];
+    const imported = [
+      ...partial,
+      ...Array.from({ length: 100 }, (_, i) => ({
+        id: `note-${String(i)}`,
+        type: "note",
+      })),
+    ];
+    const { suggested, guards } = draftFile(file, "json", seed, imported);
+    const accepts = (cards: typeof imported) =>
+      passing(file, cards, [...suggested, ...guards], "json").every(Boolean);
+    expect(accepts(imported)).toBe(true);
+    expect(accepts(partial)).toBe(false);
+    expect(accepts(imported.slice(0, -1))).toBe(false);
+    expect(suggested).toHaveLength(10);
+  });
+
   it.each(["json", "zip", "xml"] as const)(
     "checks %s imports and removals beyond the listed paths",
     (format) => {

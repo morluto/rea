@@ -62,10 +62,7 @@ export const changedMemberCounts = <
       delta += specific.delta;
       if (matching.length + eligible.length === MAX_COUNTS) break;
     }
-    const total =
-      group.length > 1 || group[0]!.kind === undefined || matching.length > 0
-        ? check(unfiltered(group[0]!))
-        : undefined;
+    const total = check(unfiltered(group[0]!));
     if (total === undefined && matching.length === 0) continue;
     eligible.push({
       needsTotal: matching.length < group.length || delta !== total?.delta,
