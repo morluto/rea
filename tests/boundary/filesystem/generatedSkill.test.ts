@@ -185,11 +185,16 @@ it("requires the installed skill to match a valid verified tool count", () => {
       identity: { skill: { state: "aligned", installed_tool_count } },
     }),
   });
+  const failure = "packaged doctor did not report the upgraded skill aligned";
   assertPackagedSkillAligned(doctor(3), 3);
-  expect(() => assertPackagedSkillAligned(doctor(2), 3)).toThrow();
-  expect(() => assertPackagedSkillAligned(doctor(undefined), 3)).toThrow();
+  expect(() => assertPackagedSkillAligned(doctor(2), 3)).toThrow(failure);
+  expect(() => assertPackagedSkillAligned(doctor(undefined), 3)).toThrow(
+    failure,
+  );
   for (const count of [undefined, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])
-    expect(() => assertPackagedSkillAligned(doctor(count), count)).toThrow();
+    expect(() => assertPackagedSkillAligned(doctor(count), count)).toThrow(
+      failure,
+    );
 });
 
 const updateCommand = "`npx rea-agents@latest setup`";
