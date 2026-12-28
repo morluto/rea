@@ -80,12 +80,15 @@ const validReport = (
     return (
       coverage.total_entries === 0 &&
       coverage.trailing_bytes === 0 &&
+      coverage.undefined_flag_entries === 0 &&
       entries.length === 0 &&
       (coverage.status === "complete") === (directory === "absent")
     );
   if (
     (coverage.status === "complete") !==
-    (coverage.unknown_entries === 0 && coverage.trailing_bytes === 0)
+    (coverage.unknown_entries === 0 &&
+      coverage.trailing_bytes === 0 &&
+      coverage.undefined_flag_entries === 0)
   )
     return false;
   return entries.every(

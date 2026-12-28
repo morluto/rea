@@ -150,6 +150,7 @@ describe("x64 PE exception directory", () => {
       unknown_entries: 1,
       entries_with_issues: 2,
       trailing_bytes: 0,
+      undefined_flag_entries: 0,
     });
     const [hot, cold, indirect, nested, empty, unmapped] = value.entries;
     expect(hot).toMatchObject({
@@ -190,6 +191,30 @@ describe("x64 PE exception directory", () => {
       primary_index: null,
       issues: ["unwind_unmapped"],
     });
+  });
+
+  it("marks undefined x64 unwind flag bits as uninterpreted coverage", async () => {
+    const clean = await report({
+      entries: [primary],
+      blobs: [{ rva: primary.unwind, bytes: unwindInfo(0x1, 0) }],
+    });
+    expect(clean.coverage.status).toBe("complete");
+    expect(clean.limitations.join("\n")).not.toContain("UNWIND_INFO header");
+
+    const unknown = await report({
+      entries: [primary],
+      blobs: [{ rva: primary.unwind, bytes: unwindInfo(0x18, 0) }],
+    });
+    expect(unknown.coverage).toMatchObject({
+      status: "partial",
+      entries_with_issues: 0,
+      unknown_entries: 0,
+    });
+    expect(unknown.entries[0]).toMatchObject({
+      kind: "primary",
+      unwind_flags: [],
+    });
+    expect(unknown.limitations.at(-1)).toContain("carries 0x18");
   });
 
   it("pages one kind while counting every entry", async () => {
@@ -246,6 +271,30 @@ describe("x64 PE exception directory", () => {
       primary_index: null,
       issues: ["unsorted", "chain_parent_missing"],
     });
+  });
+
+  it("accepts undefined x64 unwind flag bits through the service boundary", async () => {
+    const path = join(
+      await createTestTempDirectory("rea-pe-unwind-flags-"),
+      "image.exe",
+    );
+    await writeFile(
+      path,
+      peUnwindImage({
+        entries: [primary],
+        blobs: [{ rva: primary.unwind, bytes: unwindInfo(0x18, 0) }],
+      }),
+    );
+    const service = closedAfterTest(createPeUnwindRangesService());
+    const evidence = await service.inspect({ path });
+    if (!evidence.ok) throw evidence.error;
+    const normalized = evidence.value.normalized_result as PeUnwindRanges;
+    expect(normalized.coverage).toMatchObject({
+      status: "partial",
+      entries_with_issues: 0,
+      unknown_entries: 0,
+    });
+    expect(normalized.limitations.at(-1)).toContain("carries 0x18");
   });
 
   it("marks coverage partial when trailing bytes remain undecoded, through the service boundary", async () => {
@@ -349,6 +398,7 @@ describe("x64 PE exception directory", () => {
           unknown_entries: 0,
           entries_with_issues: 0,
           trailing_bytes: 5,
+          undefined_flag_entries: 0,
         },
         page: {
           ...baseReport.page,
@@ -366,6 +416,34 @@ describe("x64 PE exception directory", () => {
       const result = await validatingService.inspect({ path: stubPath });
       expect(result.ok).toBe(false);
     }
+    const undefinedCoverage = {
+      ...baseReport,
+      coverage: {
+        ...baseReport.coverage,
+        status: "partial" as const,
+        undefined_flag_entries: 1,
+      },
+      limitations: ["unrelated wording"],
+    };
+    const accepted = await new PeUnwindRangesService({
+      identity: PE_UNWIND_RANGES_PROVIDER,
+      inspect: async () => ok(undefinedCoverage),
+    }).inspect({ path: stubPath });
+    expect(accepted.ok).toBe(true);
+    const rejected = await new PeUnwindRangesService({
+      identity: PE_UNWIND_RANGES_PROVIDER,
+      inspect: async () =>
+        ok({
+          ...undefinedCoverage,
+          coverage: {
+            ...undefinedCoverage.coverage,
+            status: "partial" as const,
+            undefined_flag_entries: 0,
+          },
+          limitations: ["x64 UNWIND_INFO header wording only"],
+        }),
+    }).inspect({ path: stubPath });
+    expect(rejected.ok).toBe(false);
   });
 });
 
