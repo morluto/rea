@@ -120,7 +120,10 @@ it("delivers tracked build inputs through sparse container and emulator archives
         "sparse-checkout": rules,
       });
 
-    const nixChecks = [
+    const nixInputs = [
+      "CHANGELOG.md",
+      "scripts/test-website.py",
+      "scripts/verify/advertised-schemas/tools/example.json",
       "src/adb/AdbCommand.test.ts",
       "tests/boundary/filesystem/nixToolchain.test.ts",
     ];
@@ -152,12 +155,12 @@ it("delivers tracked build inputs through sparse container and emulator archives
     const paths = [
       ...inputs,
       ...hostInputs,
-      ...nixChecks,
+      ...nixInputs,
       "docs/releases/notes.json",
       "tests/acceptance/example.test.ts",
       "website/locales/fr/messages.po",
     ];
-    if (target === "nix") inputs.push(...nixChecks);
+    if (target === "nix") inputs.push(...nixInputs);
     const expected = inputs.toSorted();
     const backfill =
       target !== "termux" &&
