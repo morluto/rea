@@ -3408,6 +3408,7 @@
 * **ci:** narrow SQLite runtime checkouts ([#26018](https://github.com/morluto/rea/issues/26018)) ([0b718fc](https://github.com/morluto/rea/commit/0b718fc039b4355909a7583b69544e1ff07b0b01))
 * **ci:** narrow the portable report checkout ([#23525](https://github.com/morluto/rea/issues/23525)) ([35aa0ab](https://github.com/morluto/rea/commit/35aa0ab98c65bc537d6193633c0bd59904aa7e50))
 * **ci:** narrow Windows native build checkouts ([#20707](https://github.com/morluto/rea/issues/20707)) ([2b07685](https://github.com/morluto/rea/commit/2b076855aad93fcde52b00e22bdb5afcb89361c0))
+* **ci:** narrow Windows native build checkouts ([#26023](https://github.com/morluto/rea/issues/26023)) ([45101a4](https://github.com/morluto/rea/commit/45101a4e7cdeefdfa274ff237396bfad106266b8))
 * **ci:** omit duplicate file paths in coverage shards ([#23765](https://github.com/morluto/rea/issues/23765)) ([927c8a0](https://github.com/morluto/rea/commit/927c8a06dcfa4515c70dda1b9ff64a0217917fbd))
 * **ci:** omit redundant anonymous names in coverage shards ([#23740](https://github.com/morluto/rea/issues/23740)) ([356597f](https://github.com/morluto/rea/commit/356597f89c85ca832c368cb914617c9d4414fb28))
 * **ci:** overlap independent installed CLI fixture checks ([#23455](https://github.com/morluto/rea/issues/23455)) ([e6bda24](https://github.com/morluto/rea/commit/e6bda24218d85e0b01b58482c833d4ca8baf35db))
