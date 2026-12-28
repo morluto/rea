@@ -24,6 +24,10 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /*
+            !/CHANGELOG.md
+            !/assets/rea-plugin.png
+            !/scripts/*website*.py
+            !/scripts/verify/advertised-schemas/
             !/website/artwork/*.png
             !/website/locales/*/messages.po
             !/website/locales/messages.pot
@@ -32,6 +36,9 @@ jobs:
             !/src/**/*.test.ts
             /src/contracts/**/*.test.ts
             /src/hopper/**/*.test.ts
+            !/tests/*/
+            /tests/support/
+            /tests/fixtures/*.ts
             !/tests/**/*.test.ts
             /tests/boundary/providers/hopper/**/*.test.ts
             /tests/conformance/readmeConsistency.test.ts
