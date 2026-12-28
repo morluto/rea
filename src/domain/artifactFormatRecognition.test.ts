@@ -1,3 +1,4 @@
+import { MAX_JSON_DEPTH } from "./jsonValue.js";
 import { u32 } from "../../tests/fixtures/netTrace.js";
 import { expect, it } from "vitest";
 import { tarHeader } from "../../tests/fixtures/tar.js";
@@ -54,7 +55,7 @@ import {
 } from "./firmware/mcuboot.js";
 import { buildMcubootImage } from "./firmware/mcuboot.fixture.js";
 import { buildRomfsImage } from "./firmware/romfs.fixture.js";
-import { parseRomfsImage } from "./firmware/romfs.js";
+import { inventoryRomfsImage } from "./firmware/romfs.js";
 import { twoVolumeUbiImage } from "./firmware/ubiImage.fixture.js";
 import { buildIso9660Image } from "./iso9660/iso9660.fixture.js";
 import { ISO9660_DESCRIPTOR_OFFSET } from "./iso9660/iso9660Structures.js";
@@ -68,7 +69,10 @@ import { mbnLegacyImage } from "./qualcommMbnImage.fixture.js";
 import { N64_MAX_ROM_BYTES } from "./n64Rom.js";
 import { n64RomImage } from "./n64Rom.fixture.js";
 import { xbe } from "./xbe.fixture.js";
-import { luaBytecodeChunk } from "./luaBytecode.fixture.js";
+import {
+  luaBytecodeChunk,
+  luajitBytecodeChunk,
+} from "./luaBytecode.fixture.js";
 import { LUA_BYTECODE_RECOGNITION_BYTES } from "./luaBytecode.js";
 
 const AMIGA_CODE = Buffer.from([0x4e, 0x75, 0x00, 0x00]);
@@ -181,6 +185,16 @@ it("recognizes a Lua precompiled chunk from its signature", () => {
   expect(
     recognize(chunk.subarray(0, LUA_BYTECODE_RECOGNITION_BYTES - 1)),
   ).not.toMatchObject(recognizedFormat("lua-bytecode"));
+  for (const version of ["2.0", "2.1"] as const)
+    expect(recognize(luajitBytecodeChunk({ version }))).toMatchObject(
+      recognizedFormat("lua-bytecode"),
+    );
+  expect(recognize(Buffer.from([0x1b, 0x4c, 0x4a]))).toMatchObject(
+    recognizedFormat("lua-bytecode"),
+  );
+  expect(recognize(Buffer.from([0x1b, 0x4c]))).not.toMatchObject(
+    recognizedFormat("lua-bytecode"),
+  );
 });
 
 it("recognizes a Nintendo 64 ROM in every byte order", () => {
@@ -383,6 +397,83 @@ it("decides an auditd claim on a multi-megabyte prefix without overflowing the s
     Buffer.alloc(4 * 1024 * 1024, 0x41),
   ]);
   expect(recognize(record)).toMatchObject(recognizedFormat("auditd-log"));
+});
+
+it("uses the Maven project identity and declared text encoding", () => {
+  expect(
+    recognize(
+      Buffer.from(
+        "\uFEFF<project><artifactId>例</artifactId></project>",
+        "utf16le",
+      ),
+    ),
+  ).toMatchObject(recognizedFormat("maven-pom"));
+  expect(
+    recognize(
+      Buffer.from(
+        '<?xml version="1.0" encoding="ISO-8859-1"?><project><artifactId>café</artifactId></project>',
+        "latin1",
+      ),
+    ),
+  ).toMatchObject(recognizedFormat("maven-pom"));
+  expect(
+    recognize(
+      Buffer.from('<m:project xmlns:m="http://maven.apache.org/POM/4.1.0"/>'),
+    ),
+  ).toMatchObject(recognizedFormat("maven-pom"));
+});
+
+it("checks the depth of the final value and the complete JSON number", () => {
+  const nested = (depth: number) =>
+    Buffer.from(
+      `{"openapi":"3.1.0","x":${"[".repeat(depth)}true${"]".repeat(depth)}}`,
+    );
+  expect(recognize(nested(MAX_JSON_DEPTH - 1))).toMatchObject(
+    recognizedFormat("openapi-json"),
+  );
+  expect(recognize(nested(MAX_JSON_DEPTH))).toBeUndefined();
+  expect(
+    recognize(Buffer.from('{"openapi":"3.1.0","x":1e9999}')),
+  ).toBeUndefined();
+  expect(
+    recognize(Buffer.from('{"openapi":"3.1.0","x":-1e9999}')),
+  ).toBeUndefined();
+});
+
+it.each([
+  '"x":1e9999,"x":0',
+  '"meta":{"a":-1e9999,"\\u0061":true}',
+  '"meta":[{"y":1e9999}],"meta":{}',
+  '"openapi":1e9999,"openapi":"3.1.0"',
+])("uses only the final values in an OpenAPI object with %s", (members) => {
+  expect(
+    recognize(Buffer.from(`{"openapi":"3.1.0",${members}}`)),
+  ).toMatchObject(recognizedFormat("openapi-json"));
+});
+
+it("uses the decoded last root OpenAPI version", () => {
+  expect(
+    recognize(Buffer.from('{"openapi":null,"open\\u0061pi":"3.0.12"}')),
+  ).toMatchObject(recognizedFormat("openapi-json"));
+});
+
+it.each([
+  "<project/>",
+  "<project><nested><modelVersion>4.0.0</modelVersion></nested></project>",
+  '<project xmlns="urn:other"><artifactId>a</artifactId></project>',
+  "<project><artifactId>x</artifactId>",
+  "<!DOCTYPE project><project><artifactId>x</artifactId></project>",
+  '{"info":{"openapi":"3.1.0"}}',
+  '{"openapi":"3.3.0"}',
+  '{"openapi":"3.0.0","openapi":false}',
+  '{"openapi":"3.0.0","x":0,"x":1e9999}',
+  '{"openapi":"3.0.0","a":{"x":1e9999},"x":0}',
+  '{"openapi":"3.0.0","a":[1e9999,0]}',
+  '{"openapi":"3.0.0","x":1e9999,"y":-1e9999,"x":0}',
+  '{"openapi":"3.1.0"}{}',
+  '\uFEFF{"openapi":"3.1.0"}',
+])("does not offer a dedicated document reader for %s", (source) => {
+  expect(recognize(Buffer.from(source))).toBeUndefined();
 });
 
 it("recognizes a Kubernetes audit log by its first event and leaves other JSON alone", () => {
@@ -1284,11 +1375,12 @@ it("recognizes a valid romfs with ustar bytes inside file data", async () => {
   for (let at = 0; at < Math.min(512, image.fullSize); at += 4)
     sum = (sum + bytes.readUInt32BE(at)) >>> 0;
   bytes.writeUInt32BE(-sum >>> 0, 12);
-  const parsed = await parseRomfsImage(bytes.length, {
+  const parsed = await inventoryRomfsImage(bytes.length, {
     read: async (offset, length) =>
       Buffer.from(bytes.subarray(offset, offset + length)),
   });
   if (!parsed.ok) throw parsed.error;
+  expect(parsed.value.stoppedBy).toBeUndefined();
   expect(parsed.value.metadata.superblock_checksum.valid).toBe(true);
   expect(parsed.value.entries).toHaveLength(1);
   expect(recognize(bytes)).toMatchObject(recognizedFormat("romfs"));

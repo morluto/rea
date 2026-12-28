@@ -43,36 +43,32 @@ const parsed = (
 };
 
 const report = await parsed(elfUnwindAbsentFixture());
+const mismatch = await parsed(elfUnwindFixture());
 
-const accept = async (
+const inspect = (
   value: ElfUnwindRanges,
   raw: Readonly<Record<string, unknown>> = {},
-) => {
-  const input = inspectElfUnwindRangesInputSchema.parse({
-    path: value.artifact.path,
-    ...raw,
-  });
-  return new ElfUnwindRangesService({
+) =>
+  new ElfUnwindRangesService({
     identity,
-    inspect: () => Promise.resolve(ok(value)),
-  }).inspect(input);
-};
+    inspect: async () => ok(value),
+  }).inspect({ path: "/artifacts/unwind.elf", ...raw });
 
 it("records an absent unwind table for the selected ELF", async () => {
-  const result = await accept(report);
+  const result = await inspect(report);
   if (!result.ok) throw result.error;
   expect(result.value).toMatchObject({
     confidence: "observed",
     subject: { identity: { format: "elf", architecture: "x86_64" } },
-    normalized_result: report,
   });
+  expect(result.value.parameters).toEqual({ path: report.artifact.path });
+  expect(result.value.normalized_result).toEqual(report);
   expect(result.value.locations).toEqual([
     { kind: "artifact-path", path: report.artifact.path },
   ]);
 });
 
 it.each([
-  ["elf64 mismatch", elfUnwindFixture()],
   ["elf64 agreement", elfUnwindFixture({ header: "match" })],
   [
     "elf32 big-endian",
@@ -80,7 +76,6 @@ it.each([
   ],
   ["sectionless", elfUnwindSectionlessFixture()],
   ["undecodable header pointer", undecodableHeaderPointer()],
-  ["absent", elfUnwindAbsentFixture()],
   ["truncated", elfUnwindFixture({ truncate: true })],
   ["trailing", elfUnwindFixture({ trailingByte: true, header: "match" })],
   ["no header", elfUnwindFixture({ header: "absent" })],
@@ -135,19 +130,9 @@ it.each([
   ],
 ] as const)("accepts parser output for %s", async (_label, bytes) => {
   const value = await parsed(bytes);
-  const result = await accept(value);
+  const result = await inspect(value);
   if (!result.ok) throw result.error;
   expect(result.value.normalized_result).toEqual(value);
-});
-
-it("accepts a paged parser report without changing coverage", async () => {
-  const value = await parsed(elfUnwindFixture(), { offset: 1, limit: 1 });
-  const result = await accept(value, { offset: 1, limit: 1 });
-  if (!result.ok) throw result.error;
-  expect(result.value.normalized_result).toMatchObject({
-    page: { offset: 1, limit: 1, returned: 1, total: 2, next_offset: null },
-    coverage: { total_ranges: 2, ranges_with_symbols: 1 },
-  });
 });
 
 it("bounds CIE Evidence locations by the page, not by the CIE count", async () => {
@@ -156,9 +141,11 @@ it("bounds CIE Evidence locations by the page, not by the CIE count", async () =
     limit: 1,
   });
   expect(value.coverage.total_cies).toBe(502);
-  const result = await accept(value, { offset: 1, limit: 1 });
+  const result = await inspect(value, { offset: 1, limit: 1 });
   if (!result.ok) throw result.error;
   expect(result.value.normalized_result).toMatchObject({
+    page: { offset: 1, limit: 1, returned: 1, total: 2, next_offset: null },
+    coverage: { total_ranges: 2, ranges_with_symbols: 1 },
     cies: [{ index: 1 }],
   });
   expect(result.value.locations).toHaveLength(6);
@@ -172,7 +159,7 @@ it("rejects a page that returns a CIE none of its ranges name", async () => {
   });
   const extra = full.cies[0];
   if (extra === undefined) throw new Error("fixture has no CIE");
-  const result = await accept(
+  const result = await inspect(
     { ...page, cies: [extra, ...page.cies] },
     { offset: 1, limit: 1 },
   );
@@ -184,7 +171,7 @@ it("accepts an FDE with a zero LSDA under a CIE that declares an LSDA encoding",
   const value = await parsed(elfUnwindFixture({ zeroLsda: true }));
   expect(value.cies[1]?.lsda_encoding?.raw).toBe(0x1b);
   expect(value.ranges[1]?.lsda).toBeNull();
-  const result = await accept(value);
+  const result = await inspect(value);
   if (!result.ok) throw result.error;
   expect(result.value.normalized_result).toMatchObject({
     ranges: [{ lsda: null }, { lsda: null }],
@@ -213,7 +200,7 @@ it("accepts a header that declares a count but omits its search table", async ()
     fde_count: 2,
     table_encoding: { raw: 0xff },
   });
-  const result = await accept(value);
+  const result = await inspect(value);
   if (!result.ok) throw result.error;
   expect(result.value.normalized_result).toMatchObject({
     coverage: { status: "complete", eh_frame_hdr_agreement: "unavailable" },
@@ -227,7 +214,7 @@ it("accepts a null personality stored under an indirect encoding", async () => {
     indirect: false,
     encoding: { raw: 0x9b },
   });
-  const result = await accept(value);
+  const result = await inspect(value);
   if (!result.ok) throw result.error;
   expect(result.value.normalized_result).toMatchObject({
     ranges: [{ personality: null }, { personality: { address: "0x0" } }],
@@ -240,7 +227,10 @@ it("rejects a direct personality reported as indirect", async () => {
   if (cie?.personality == null) throw new Error("fixture has no personality");
   cie.personality.encoding = { raw: 0x1b, name: "pcrel|sdata4" };
   cie.personality.indirect = true;
-  const result = await accept(value);
+  value.ranges[1]!.personality!.indirect = true;
+  if (!value.limitation_codes.includes("indirect_pointers_not_dereferenced"))
+    value.limitation_codes.push("indirect_pointers_not_dereferenced");
+  const result = await inspect(value);
   expect(result.ok).toBe(false);
   if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisOutputError);
 });
@@ -283,17 +273,20 @@ it.each([
     },
   ],
 ] as const)("rejects parser output with %s", async (_label, mutate) => {
-  const value = structuredClone(await parsed(elfUnwindFixture()));
+  const value = structuredClone(mismatch);
   mutate(value);
-  const result = await accept(value);
+  const result = await inspect(value);
   expect(result.ok).toBe(false);
   if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisOutputError);
 });
 
-it("validates unwind limitations via typed limitation_codes without matching prose sentences", async () => {
-  const value = structuredClone(await parsed(elfUnwindFixture()));
+it("accepts mismatched header coverage with its original or reworded caveats", async () => {
+  const original = await inspect(mismatch);
+  if (!original.ok) throw original.error;
+  expect(original.value.normalized_result).toEqual(mismatch);
+  const value = structuredClone(mismatch);
   value.limitations = ["Reworded unwind caveat."];
-  const result = await accept(value);
+  const result = await inspect(value);
   expect(result.ok).toBe(true);
 });
 
@@ -301,33 +294,23 @@ it("reports a header capped by max_ranges as an incomplete Result", async () => 
   const value = await parsed(elfUnwindFixture({ header: "duplicate-row" }), {
     max_ranges: 2,
   });
-  const result = await accept(value, { max_ranges: 2 });
+  const result = await inspect(value, { max_ranges: 2 });
   if (!result.ok) throw result.error;
   expect(result.value.normalized_result).toMatchObject({
     eh_frame_hdr: { status: "incomplete", fde_count: 3, table_entries: 2 },
     coverage: { status: "partial", eh_frame_hdr_agreement: "unavailable" },
   });
-});
-
-it("rejects header table entries beyond the max_ranges budget", async () => {
-  const value = structuredClone(
-    await parsed(elfUnwindFixture({ header: "duplicate-row" }), {
-      max_ranges: 2,
-    }),
-  );
-  value.eh_frame_hdr.table_entries = 3;
-  const result = await accept(value, { max_ranges: 2 });
-  expect(result.ok).toBe(false);
-  if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisOutputError);
+  const invalid = structuredClone(value);
+  invalid.eh_frame_hdr.table_entries = 3;
+  const rejected = await inspect(invalid, { max_ranges: 2 });
+  if (rejected.ok) throw new Error("Exceeded header budget");
+  expect(rejected.error).toBeInstanceOf(AnalysisOutputError);
 });
 
 it("rejects a report whose artifact path is not the selected file", async () => {
-  const value = structuredClone(await parsed(elfUnwindFixture()));
+  const value = structuredClone(mismatch);
   value.artifact.path = "/artifacts/other";
-  const result = await new ElfUnwindRangesService({
-    identity,
-    inspect: () => Promise.resolve(ok(value)),
-  }).inspect({ path: "/artifacts/unwind.elf" });
+  const result = await inspect(value);
   expect(result.ok).toBe(false);
   if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisOutputError);
 });
@@ -336,7 +319,7 @@ it("rejects a report that fails the output schema", async () => {
   const value = structuredClone(report);
   value.format = "elf128" as ElfUnwindRanges["format"];
   expect(elfUnwindRangesSchema.safeParse(value).success).toBe(false);
-  const result = await accept(value);
+  const result = await inspect(value);
   expect(result.ok).toBe(false);
   if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisOutputError);
 });

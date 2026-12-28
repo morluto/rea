@@ -462,7 +462,11 @@ const classifyRootFormat = async (
   readonly jvmClass?: JvmClassMetadata;
 }> => {
   const { handle } = source;
-  const probe = createArtifactClassificationProbe(asarHeaderAdmission);
+  const probe = createArtifactClassificationProbe(
+    asarHeaderAdmission,
+    "root",
+    source.initial.size,
+  );
   const chunk = Buffer.alloc(64 * 1024);
   while (probe.length < probe.limit) {
     abortIfNeeded(signal);
@@ -758,6 +762,14 @@ const classifyRootFormat = async (
             source,
             location: managed.location,
           },
+          rootNativeFacts,
+        };
+    }
+    if (embedded === undefined && format !== "mach-o-universal") {
+      const collections = await embeddedProbes.qtResources();
+      if (collections.length > 0)
+        return {
+          admission: { kind: "qt-rcc", source, collections },
           rootNativeFacts,
         };
     }

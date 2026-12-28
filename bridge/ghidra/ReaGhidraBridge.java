@@ -259,6 +259,9 @@ public final class ReaGhidraBridge extends HeadlessScript {
     private long decompileAheadGeneration;
     private static final int DECOMPILE_AHEAD_WORKERS = 8;
     private static final int DECOMPILE_AHEAD_WINDOW = DECOMPILE_RESULT_ENTRIES;
+    private static final int DECOMPILE_AHEAD_NAMES = 256;
+    private static final int DECOMPILE_AHEAD_LARGE_STARTS = 8;
+    private static final int DECOMPILE_AHEAD_LARGE_HELD = 16;
     private static final long DECOMPILE_AHEAD_IDLE_MILLIS = 30_000;
     private static final long DECOMPILE_AHEAD_STOP_MILLIS = 10_000;
     private final Object decompileAheadLock = new Object();
@@ -796,6 +799,9 @@ public final class ReaGhidraBridge extends HeadlessScript {
         String call0 = currentProgram.getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)
             .getString("REA Xtensa calling convention", null);
         if (call0 != null) result.add("xtensa_calling_convention", JsonParser.parseString(call0));
+        String xtensaLoops = currentProgram.getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)
+            .getString(ReaGhidraXtensaLoops.REPORT_KEY, null);
+        if (xtensaLoops != null) result.add("xtensa_hardware_loops", JsonParser.parseString(xtensaLoops));
         String riscvCallingConvention = currentProgram.getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)
             .getString("REA RISC-V calling convention", null);
         if (riscvCallingConvention != null) result.add("riscv_calling_convention", JsonParser.parseString(riscvCallingConvention));
@@ -2425,7 +2431,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
             flow.addProperty("kind", type.isCall() ? "call" : type.isJump() ? "jump" : decodedReturn ? "return" : type.isTerminal() ? "terminal" : "fallthrough");
             flow.addProperty("conditional", type.isConditional());
             flow.addProperty("computed", type.isComputed());
-            if (!type.isComputed()) for (Address target : instruction.getFlows()) destinations.add(canonicalAddress(target));
+            Address[] direct = type.isComputed() ? instruction.getDefaultFlows() : instruction.getFlows();
+            for (Address target : direct) destinations.add(canonicalAddress(target));
             for (Reference reference : instruction.getReferencesFrom()) references.add(instructionReference(reference));
             for (int index = 0; index < instruction.getNumOperands(); index++) {
                 JsonObject operand = new JsonObject();
@@ -6486,6 +6493,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         final Function function;
         final DecompileCacheKey key;
         final int timeoutSeconds;
+        final long bodyBytes;
         final TaskMonitor monitor = new TaskMonitorAdapter(true);
         final CompletableFuture<DecompileResults> done = new CompletableFuture<>();
         boolean started;
@@ -6494,7 +6502,20 @@ public final class ReaGhidraBridge extends HeadlessScript {
             this.function = function;
             this.key = key;
             this.timeoutSeconds = timeoutSeconds;
+            this.bodyBytes = function.getBody().getNumAddresses();
         }
+    }
+
+    private static <T> List<T> decompileAheadOrder(List<T> near, List<T> far,
+            java.util.function.ToLongFunction<T> bodyBytes, java.util.function.Predicate<T> held) {
+        long heldFar = far.stream().filter(held).count();
+        List<T> order = new ArrayList<>(far.stream()
+            .filter(held.negate())
+            .sorted(Comparator.comparingLong(bodyBytes).reversed())
+            .limit(Math.max(0, Math.min(DECOMPILE_AHEAD_LARGE_STARTS, DECOMPILE_AHEAD_LARGE_HELD - heldFar)))
+            .toList());
+        order.addAll(near);
+        return order;
     }
 
     private void decompileAhead(List<String> selectors) throws Exception {
@@ -6507,7 +6528,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
         } catch (RequestFailure unresolved) {
             own = null;
         }
-        List<AheadTask> pending = new ArrayList<>();
+        List<AheadTask> near = new ArrayList<>();
+        List<AheadTask> far = new ArrayList<>();
         Set<Address> seen = new HashSet<>();
         if (own != null) seen.add(own);
         for (int index = 1; index < selectors.size(); index++) {
@@ -6522,10 +6544,12 @@ public final class ReaGhidraBridge extends HeadlessScript {
             DecompileCacheKey key = new DecompileCacheKey(function.getEntryPoint(), false, modification, payloadMiB);
             SoftReference<DecompileResults> retained = decompileResults.get(key);
             if (retained != null && retained.get() != null) continue;
-            pending.add(new AheadTask(function, key, decompileTimeoutSeconds));
+            (index < DECOMPILE_AHEAD_WINDOW ? near : far)
+                .add(new AheadTask(function, key, decompileTimeoutSeconds));
         }
         synchronized (decompileAheadLock) {
-            for (AheadTask task : pending) {
+            for (AheadTask task : decompileAheadOrder(near, far, task -> task.bodyBytes,
+                    task -> decompileAheadTasks.containsKey(task.key))) {
                 if (decompileAheadTasks.containsKey(task.key)) continue;
                 decompileAheadTasks.put(task.key, task);
                 decompileAheadQueue.add(task);
@@ -6944,12 +6968,26 @@ public final class ReaGhidraBridge extends HeadlessScript {
             "x86".equalsIgnoreCase(currentProgram.getLanguage().getProcessor().toString());
     }
 
+    private boolean isXtensaProgram() {
+        return "Xtensa".equals(currentProgram.getLanguage().getProcessor().toString());
+    }
+
+    private static String hardwareLoopLimitation(Instruction instruction) {
+        return ReaGhidraXtensaLoops.lacksRepeat(instruction)
+            ? "The hardware loop at " + canonicalAddress(instruction.getAddress()) +
+                " can repeat the instructions that follow it. This analysis does not connect its end to its " +
+                "start, so pseudocode shows that code without the repeat and can leave other code out. " +
+                "Read the instructions from that address."
+            : null;
+    }
+
     private final class FunctionBoundaryLimitations {
         private final Function function;
         private final ExportMetadataBudget budget;
         private boolean budgetExhausted;
         private final boolean checkLoaderRelocations = !loaderInitializedRelocations.isEmpty();
         private final boolean checkBorlandSeh = isX86_32Program();
+        private final boolean checkHardwareLoops = isXtensaProgram();
         private final List<String> limitations = new ArrayList<>();
         private boolean inferredNoReturnCall;
         private final Set<Address> observedLoaderRelocations = new HashSet<>();
@@ -6995,6 +7033,10 @@ public final class ReaGhidraBridge extends HeadlessScript {
                         continue;
                     if (!retain(loaderInitializedRelocationLimitation(relocation))) return;
                 }
+            }
+            if (checkHardwareLoops) {
+                String loop = hardwareLoopLimitation(instruction);
+                if (loop != null && !retain(loop)) return;
             }
             if (checkBorlandSeh) {
                 if (beforePrevious != null && previous != null) {
@@ -8599,7 +8641,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             for (JsonElement selector : selectors.getAsJsonArray()) {
                 if (!selector.isJsonPrimitive() || !selector.getAsJsonPrimitive().isString())
                     throw new IllegalArgumentException("Invalid decompile read-ahead");
-                if (readAhead.size() < DECOMPILE_AHEAD_WINDOW) readAhead.add(selector.getAsString());
+                if (readAhead.size() < DECOMPILE_AHEAD_NAMES) readAhead.add(selector.getAsString());
             }
         }
         return new Request(id, requireString(object, "method"), params.getAsJsonObject(), timeout, payload, flowLimits,

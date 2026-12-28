@@ -210,11 +210,19 @@ it("allocates a language selector only for active pull requests", () => {
     event: string,
     result: string,
     languages: readonly string[],
-    enabled = "true",
-    cancelled = false,
+    {
+      enabled = "true",
+      cancelled = false,
+      repository = "morluto/rea",
+      fork = false,
+    } = {},
   ) => {
     const context = {
-      github: { event_name: event },
+      github: {
+        event_name: event,
+        repository,
+        event: { pull_request: { head: { repo: { fork } } } },
+      },
       vars: { REA_CODEQL_ADVANCED: enabled },
       cancelled: () => cancelled,
       needs: {
@@ -233,17 +241,33 @@ it("allocates a language selector only for active pull requests", () => {
     ];
   };
 
+  const disabled = { enabled: "false" };
+  const cancelled = { cancelled: true };
   for (const event of ["push", "schedule", "workflow_dispatch"]) {
     expect(evaluate(event, "skipped", [])).toEqual([false, CODEQL_LANGUAGES]);
-    expect(evaluate(event, "skipped", [], "false")).toEqual([false, []]);
-    expect(evaluate(event, "skipped", [], "true", true)).toEqual([false, []]);
+    expect(evaluate(event, "skipped", [], disabled)).toEqual([false, []]);
+    expect(evaluate(event, "skipped", [], cancelled)).toEqual([false, []]);
   }
   const pr = "pull_request";
   expect(evaluate(pr, "success", ["python"])).toEqual([true, ["python"]]);
   expect(evaluate(pr, "success", ["actions"])).toEqual([true, ["actions"]]);
   expect(evaluate(pr, "failure", [])).toEqual([true, []]);
-  expect(evaluate(pr, "skipped", [], "false")).toEqual([false, []]);
-  expect(evaluate(pr, "success", ["python"], "true", true)).toEqual([true, []]);
+  expect(evaluate(pr, "skipped", [], disabled)).toEqual([false, []]);
+  expect(evaluate(pr, "success", ["python"], cancelled)).toEqual([true, []]);
+
+  const fromFork = { enabled: "", fork: true };
+  expect(evaluate(pr, "success", ["javascript-typescript"], fromFork)).toEqual([
+    true,
+    ["javascript-typescript"],
+  ]);
+  expect(evaluate(pr, "failure", [], fromFork)).toEqual([true, []]);
+  for (const inactive of [
+    { enabled: "" },
+    { ...fromFork, repository: "other/rea" },
+    { ...disabled, fork: true },
+  ]) {
+    expect(evaluate(pr, "skipped", [], inactive)).toEqual([false, []]);
+  }
 });
 
 const SHA_BASE = "a".repeat(40);

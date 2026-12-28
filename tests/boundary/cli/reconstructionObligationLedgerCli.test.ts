@@ -1,5 +1,5 @@
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
-import { reconstructionProofApplicabilityCases } from "../../fixtures/reconstructionProofApplicability.js";
+import { publicReconstructionProofCases } from "../../fixtures/reconstructionProofApplicability.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { writeFile } from "node:fs/promises";
@@ -306,7 +306,7 @@ describe("reconstruction proof applicability through CLI", () => {
     status,
     reason,
     codes,
-  } of reconstructionProofApplicabilityCases())
+  } of publicReconstructionProofCases())
     cliTest(name, async ({ cli }) => {
       const invocation = {
         arguments: [

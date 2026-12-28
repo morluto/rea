@@ -23,34 +23,22 @@ describe("IdMap", () => {
     expect(map.conflicts).toBe(2);
   });
 
-  it("reserves equal pairs and withholds a target that represents two live IDs", () => {
-    for (const pairs of [
-      [
-        [1, 1],
-        [2, 1],
-      ],
-      [
-        [2, 1],
-        [1, 1],
-      ],
-    ] as const) {
+  it.each([
+    { first: [1, 1], second: [2, 1] },
+    { first: [2, 1], second: [1, 1] },
+    { first: [2, 1], second: [2, 2] },
+  ] as const)(
+    "withholds ambiguous IDs after $first then $second",
+    ({ first, second }) => {
       const map = new IdMap();
-      for (const [live, env] of pairs) map.learn(live, env);
+      map.learn(first[0], first[1]);
+      map.learn(second[0], second[1]);
       expect(map.env(1)).toBeUndefined();
       expect(map.env(2)).toBeUndefined();
       expect(map.size).toBe(0);
       expect(map.conflicts).toBe(1);
-    }
-  });
-
-  it("withholds a mapping when its live ID later also pairs equally", () => {
-    const map = new IdMap();
-    map.learn(2, 1);
-    map.learn(2, 2);
-    expect(map.env(2)).toBeUndefined();
-    expect(map.size).toBe(0);
-  });
-
+    },
+  );
   it("reserves a target by its string key only in the collection that accepted it", () => {
     const map = new IdMap();
     map.learn(1, 1, "/books");
@@ -172,18 +160,14 @@ describe("learnIds", () => {
 
   it("learns a scalar identity response at its pointer and ignores any other root scalar", () => {
     const map = new IdMap();
-    learnIds(103, 3, map, {
-      heldIds: new Set(),
-      scope: "/api/books",
-      identity: true,
-    });
+    const known = { heldIds: new Set<string>(), scope: "/api/books" };
+    learnIds(103, 3, map, { ...known, identity: true });
     learnIds({ created: 104 }, { created: 4 }, map, {
-      heldIds: new Set(),
-      scope: "/api/books",
+      ...known,
       entityAt: "/created",
       identity: true,
     });
-    learnIds(7, 8, map, { heldIds: new Set(), scope: "/api/books" });
+    learnIds(7, 8, map, known);
     expect(map.env(103, "/api/books")).toBe(3);
     expect(map.env(104)).toBe(4);
     expect(map.env(7)).toBeUndefined();

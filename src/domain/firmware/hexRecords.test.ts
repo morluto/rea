@@ -35,8 +35,12 @@ const decode = (
   return created.value.finish();
 };
 
-const image = (text: string, encoding: HexRecordEncoding = "intel-hex") => {
-  const decoded = decode(text, encoding);
+const image = (
+  text: string,
+  encoding: HexRecordEncoding = "intel-hex",
+  chunkBytes?: number,
+) => {
+  const decoded = decode(text, encoding, chunkBytes);
   if (!decoded.ok) throw new Error(decoded.error.message);
   return decoded.value;
 };
@@ -119,6 +123,22 @@ describe("Intel HEX decoding", () => {
     });
   });
 
+  it("carries linear data over 64 KiB and wraps it at 4 GiB", () => {
+    const text = [
+      intelHexRecord(4, 0, [0x08, 0x00]),
+      intelHexRecord(0, 0xfffe, [1, 2, 3, 4]),
+      intelHexRecord(4, 0, [0xff, 0xff]),
+      intelHexRecord(0, 0xfffe, [5, 6, 7, 8]),
+      intelHexRecord(1, 0),
+      "",
+    ].join("\n");
+    expect(regionSummary(text)).toEqual([
+      { start: 0, end: 1, hex: "0708" },
+      { start: 0x0800_fffe, end: 0x0801_0001, hex: "01020304" },
+      { start: 0xffff_fffe, end: 0xffff_ffff, hex: "0506" },
+    ]);
+  });
+
   it("accepts identical overlap as duplicate bytes and rejects conflicts", () => {
     expect(
       image(":0400000001020304F2\n:020002000304F5\n:00000001FF\n"),
@@ -195,11 +215,6 @@ describe("Intel HEX malformed records", () => {
       "segmented offset wrap",
       ":020000020000FC\n:10FFF800000102030405060708090A0B0C0D0E0F81\n:00000001FF\n",
       /line 2.*0xfff8.*16 bytes.*wraps.*0xffff/iu,
-    ],
-    [
-      "record after EOF",
-      `${INTEL_HEX_I8}:00000001FF\n`,
-      /line 3.*termination.*line 2/iu,
     ],
     [
       "conflicting start",
@@ -319,6 +334,34 @@ describe("Intel HEX lines, termination and limits", () => {
     expect(image(":00000001FF").terminated).toBe(true);
   });
 
+  it.each([
+    ["a leftover tail", "0001FF\n3D4F0D\n:00000001FF\n", 3, 5],
+    ["a second image after a blank line", ` \t\r\n${INTEL_HEX_I8}`, 4, 5],
+    ["an overlong line", `${"0".repeat(2_000)}\n`, 3, 3],
+    ["an unterminated byte", "\u001a", 3, 3],
+  ])(
+    "keeps the image that the EOF record ends before %s",
+    (_name, tail, trailingLine, lineCount) => {
+      const plain = image(INTEL_HEX_I8);
+      expect(plain).toMatchObject({
+        terminated: true,
+        trailingLine: null,
+        limitations: [],
+      });
+      for (const chunkBytes of [1, 7, 4_096])
+        expect(
+          image(`${INTEL_HEX_I8}${tail}`, "intel-hex", chunkBytes),
+        ).toEqual({
+          ...plain,
+          metadata: { ...plain.metadata, line_count: lineCount },
+          trailingLine,
+          limitations: [
+            `The termination record at line 2 ends the Intel HEX image. Content from line ${String(trailingLine)} on was not read as records.`,
+          ],
+        });
+    },
+  );
+
   it("bounds line length at the format maximum", () => {
     const longest = intelHexRecord(
       0,
@@ -411,6 +454,19 @@ describe("S-record decoding", () => {
         /termination.*S7.*does not match.*address width.*S1/iu,
       ),
     ]);
+  });
+
+  it("keeps the image that the S9 record ends before other content", () => {
+    const plain = image(SREC_S19, "srec");
+    const lines = plain.metadata.line_count;
+    expect(image(`${SREC_S19}S104002042A9 junk\n`, "srec")).toEqual({
+      ...plain,
+      metadata: { ...plain.metadata, line_count: lines + 1 },
+      trailingLine: lines + 1,
+      limitations: [
+        `The termination record at line ${String(lines)} ends the S-record image. Content from line ${String(lines + 1)} on was not read as records.`,
+      ],
+    });
   });
 
   it("keeps regions with unknown termination when S9 is missing", () => {

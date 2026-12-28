@@ -2,7 +2,10 @@ import { requireOutputSchema } from "./toolOutputSchemaPrimitives.js";
 import { analysisDetailSchema } from "./analysisDetail.js";
 import { z } from "zod";
 
-import { enhancedInputSchemas } from "./enhancedInputs.js";
+import {
+  enhancedInputSchemas,
+  OBJC_CLASS_PATTERN_GUIDANCE,
+} from "./enhancedInputs.js";
 import { enhancedOutputSchemas } from "./toolOutputSchemaGroups.js";
 import { examplesFor } from "./toolContractHelpers.js";
 import type { ToolContract } from "./toolContractTypes.js";
@@ -49,19 +52,19 @@ const enhanced = <
 export const ENHANCED_TOOL_CONTRACTS = [
   enhanced(
     "inspect_native_dispatch_metadata",
-    evidenceEffects,
+    providerNetworkEvidenceEffects,
     "Read Objective-C and Swift dispatch metadata from the selected Mach-O slice when the native reader is available, including optional exact Objective-C import-pointer binding facts. When the native reader is unavailable, inspect Objective-C and Swift symbols from the selected provider's name inventory. Returns decoded names up to max_records, provider/profile identity, target digest when available, facet coverage and per-record Evidence. Symbol observations do not establish runtime layouts, conformances or witness/class tables. max_input_bytes bounds the whole-file Mach-O read; unresolved bindings remain partial or unsupported.",
     enhancedInputSchemas.inspect_native_dispatch_metadata,
   ),
   enhanced(
     "get_objc_classes",
-    evidenceEffects,
-    "Find Objective-C class labels, and on Mach-O the classes the selected image's own class list decodes (including Swift @objc classes without labels), optionally by literal substring of the name. Decoded classes join classes only when the provider proves its program keeps the image's declared addresses; otherwise file_declared_classes lists them at the file's declared addresses, which are not program addresses. class_list_coverage states how much of the class list was read; partial or unknown coverage does not establish absence. max_input_bytes raises the class-list read budget. Labels remain separate unless exact selected-image pointer-fixup Evidence establishes the same imported class binding, including library, ordinal, weak status and addend. Missing binding proof remains unknown, partial or unsupported.",
+    providerNetworkEvidenceEffects,
+    `Find Objective-C class labels and classes decoded from the selected Mach-O image's own class list, including Swift @objc classes without labels. ${OBJC_CLASS_PATTERN_GUIDANCE} Decoded classes join classes only when the provider proves it preserves the image's declared addresses. Otherwise file_declared_classes reports file addresses that cannot be used as program addresses. Partial or unknown class_list_coverage cannot establish absence. Raise max_input_bytes for a larger class-list read budget. Labels stay separate unless exact pointer-fixup Evidence from the selected image proves the same imported class binding, including library, ordinal, weak status and addend. Missing binding proof remains unknown, partial or unsupported.`,
     enhancedInputSchemas.get_objc_classes,
   ),
   enhanced(
     "get_objc_protocols",
-    evidenceEffects,
+    providerNetworkEvidenceEffects,
     "Discover and deduplicate Objective-C and Swift protocol labels.",
     enhancedInputSchemas.get_objc_protocols,
   ),
@@ -102,7 +105,7 @@ export const ENHANCED_TOOL_CONTRACTS = [
   ),
   enhanced(
     "find_xrefs_to_name",
-    evidenceEffects,
+    providerNetworkEvidenceEffects,
     "Find references to an analyzed symbol name: resolves an exact observed name, then an import by its imported or library-qualified name (resolved_name reports the provider's spelling), then the provider's procedure lookup, and returns the address and referencing addresses. A library-qualified name the provider reports without its library stays unresolved with candidates. name_not_found means lookup is unresolved, not that a reference search found none or the target lacks the symbol. Use limit and offset to page observed addresses in provider order. A provider cap or unknown completeness leaves total_xrefs unknown. Use inspect_native_instruction for typed incoming references where supported. Kuna lacks a general name inventory, so names resolve through its procedure lookup.",
     enhancedInputSchemas.find_xrefs_to_name,
   ),

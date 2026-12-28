@@ -19,10 +19,12 @@ import {
   gateOutputs,
   runRequiredGate,
   scopeFlags,
+  sparseCheckoutFiles,
   workflowFixtureEnvironment,
 } from "../../support/workflowGit.js";
 import {
   conditionValue,
+  packageVerificationCommand,
   readWorkflow,
   stepConditionValue,
   stepsSchema,
@@ -89,6 +91,69 @@ it("tunes only warm Linux ARM64 provider installs and reuses the selected build 
 
 const action = async (name: string): Promise<unknown> =>
   parse(await readRepoFile(`../../../.github/actions/${name}/action.yml`));
+
+it("prepares matching Windows controls before EVM portability setup", async () => {
+  const ci = await workflow();
+  expect(ci.jobs.evm?.needs).toContain("windows-native-build");
+  expect(ci.jobs.evm?.with).toMatchObject({
+    windows_native_artifact: "windows-native-controls",
+  });
+  expect(ci.jobs["windows-native-build"]?.if).toBe(
+    "needs.changes.outputs.runtime == 'true' || needs.build.outputs.windows_curated == 'true' || needs.changes.outputs.evm == 'true'",
+  );
+  const evm = await workflow("real-evm-interface.yml");
+  const steps = z
+    .array(
+      z.object({
+        uses: z.string().optional(),
+        run: z.string().optional(),
+        if: z.string().optional(),
+        with: z.record(z.string(), z.unknown()).optional(),
+      }),
+    )
+    .parse(evm.jobs["compiler-artifact-portability"]?.steps);
+  const download = steps.findIndex((step) =>
+    step.uses?.startsWith("actions/download-artifact@"),
+  );
+  const verify = steps.findIndex(
+    (step) => step.run === "npm run verify:windows-native:artifact",
+  );
+  const cache = steps.findIndex(
+    (step) => step.uses === "./.github/actions/portable-build-cache",
+  );
+  expect(download).toBeGreaterThan(-1);
+  expect(verify).toBeGreaterThan(download);
+  expect(cache).toBeGreaterThan(verify);
+  expect(steps[download]).toMatchObject({
+    if: "runner.os == 'Windows'",
+    with: {
+      name: "${{ inputs.windows_native_artifact || 'evm-windows-native-controls' }}",
+      path: "native/windows/build/",
+    },
+  });
+  expect(steps[verify]?.if).toBe("runner.os == 'Windows'");
+  expect(evm.jobs["compiler-artifact-portability"]?.needs).toBe(
+    "real-evm-interface",
+  );
+  const producer = z
+    .array(
+      z.object({
+        uses: z.string().optional(),
+        if: z.string().optional(),
+        with: z.record(z.string(), z.unknown()).optional(),
+      }),
+    )
+    .parse(evm.jobs["real-evm-interface"]?.steps);
+  expect(
+    producer.find((step) => step.uses?.startsWith("actions/upload-artifact@")),
+  ).toMatchObject({
+    if: "inputs.windows_native_artifact == ''",
+    with: {
+      name: "evm-windows-native-controls",
+      path: "native/windows/build/",
+    },
+  });
+});
 
 it("opts only the Noble binary-layout toolchain into the Ubuntu Azure archive fallback", async () => {
   const archive = "./.github/actions/ubuntu-archive";
@@ -604,7 +669,7 @@ it("delivers the built distribution to both shard jobs and SQLite while keeping 
   const isolated = `
     PATH=/dev/null
     tar() {
-      if [[ $1 == --use-compress-program=zstd* ]]; then zstd
+      if [[ $1 == '--use-compress-program=zstd -6 -T4 --long=26' ]]; then zstd
       else [[ $1 == -cf ]]; fi
     }
   `;
@@ -663,6 +728,45 @@ it("requires each named SQLite compatibility test while retaining both directory
   const steps = stepsSchema.parse(
     (await workflow("sqlite-runtime.yml")).jobs.sqlite?.steps,
   );
+  const checkout = steps.find((step) =>
+    step.uses?.startsWith("actions/checkout@"),
+  )?.with;
+  expect(checkout?.["sparse-checkout-cone-mode"]).toBe(false);
+  const rules = z.string().parse(checkout?.["sparse-checkout"]);
+  const suites = directories?.slice(2) ?? [];
+  const inputs = [
+    "package.json",
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+    ".npmrc",
+    ".github/actions/npm-cache/action.yml",
+    "patches/release-please.patch",
+    "scripts/prepare.mjs",
+    "scripts/lib/release-proposal.mjs",
+    "scripts/run-exact-tests.mjs",
+    "scripts/lib/test-projects.mjs",
+    "vitest.config.ts",
+    "src/main.ts",
+    "tests/ciTestSequencer.ts",
+    "tests/processOwnershipRunner.ts",
+    "tests/fixtures/temporaryDirectory.ts",
+    "tests/support/testDeadlines.ts",
+    ...(exact?.slice(3) ?? []),
+    ...suites.flatMap((dir) => [
+      `${dir}example.test.ts`,
+      `${dir}nested/example.test.ts`,
+    ]),
+  ];
+  const root = await createTestTempDirectory("rea-sqlite-checkout-");
+  const selected = await sparseCheckoutFiles(root, rules, [
+    ...inputs,
+    "src/application/unrelated.test.ts",
+    "tests/acceptance/unrelated.test.ts",
+    "tests/boundary/mcp/unrelated.test.ts",
+    "docs/releases/notes.json",
+    "website/worker.mjs",
+  ]);
+  expect(selected).toEqual(inputs.toSorted());
   const sqlite = steps.find((step) =>
     step.run?.includes("npm run test:sqlite:run"),
   );
@@ -853,6 +957,9 @@ async function assertProviderCacheCallers(
     expect(caller?.with).toEqual({
       build_cache_artifact: "rea-build-cache",
       remote_cache_write: trustedRemoteCacheWrite,
+      ...(name === "evm"
+        ? { windows_native_artifact: "windows-native-controls" }
+        : {}),
     });
     const path = z.string().parse(caller?.uses);
     const called = z
@@ -952,7 +1059,7 @@ it("binds provider build reuse to the current run while keeping standalone dispa
     )
     .parse(jobs.build?.steps);
   const prepare = buildSteps.findIndex(
-    (step) => step.run === "npm run test:prepare",
+    (step) => step.run === "node --run test:prepare",
   );
   const stage = buildSteps.findIndex((step) =>
     step.run?.includes("portable-build-cache.mjs snapshot"),
@@ -1067,6 +1174,9 @@ it("binds provider build reuse to the current run while keeping standalone dispa
     jobs["test-shard"]?.strategy,
   );
   await assertProviderCacheCallers(jobs, consumers);
+});
+
+it("keeps standalone build-cache lookup separate from current-run artifacts", async () => {
   const action = z
     .object({
       runs: z.object({
@@ -1227,7 +1337,7 @@ it("retains and uploads the verified package only on full Linux x64 runs", async
   const { jobs } = await workflow();
   const steps = stepsSchema.parse(jobs["package-e2e"]?.steps);
   const verifiers = steps.filter(
-    (step) => step.run?.trim() === "node --run verify:package",
+    (step) => step.run?.trim() === packageVerificationCommand,
   );
   const uploads = steps.filter(
     (step) => step.with?.name === "verified-release-package",
@@ -1603,6 +1713,70 @@ it("routes fast portable shards while preserving Linux x64 test coverage", async
   }
 });
 
+it("runs real Android CLI and MCP on x64 only when the Android verifier lane is selected", async () => {
+  const { jobs } = await workflow();
+  const call = z
+    .object({ if: z.string(), with: z.object({ verify_x64: z.string() }) })
+    .parse(jobs.android_metadata);
+  expect(jobs.changes?.outputs).toMatchObject({
+    android_cli_mcp: "${{ steps.plan.outputs.android_cli_mcp }}",
+  });
+  const android = await workflow("real-android-metadata.yml");
+  expect(android.on.workflow_call).toMatchObject({
+    inputs: { verify_x64: { type: "boolean", default: false } },
+  });
+  const metadata = z
+    .object({
+      env: z.object({ VERIFY_REA: z.string() }),
+      steps: stepsSchema,
+      strategy: z.object({
+        matrix: z.object({
+          include: z.array(
+            z.object({ os: z.string(), architecture: z.string() }),
+          ),
+        }),
+      }),
+    })
+    .parse(android.jobs["android-metadata"]);
+  const verify = metadata.steps.find(
+    (step) => step.run === "npm run verify:android",
+  );
+  const nativeBuild = z
+    .object({ if: z.string() })
+    .parse(android.jobs["windows-native"]);
+  for (const [android_metadata, android_cli_mcp, starts] of [
+    ["true", "false", true],
+    ["false", "true", true],
+    ["false", "false", false],
+  ] as const) {
+    const context = {
+      needs: { changes: { outputs: { android_metadata, android_cli_mcp } } },
+    };
+    expect(conditionValue(call.if, context)).toBe(starts);
+    const verifyX64 = conditionValue(call.with.verify_x64, context);
+    const inputs = {
+      verify_arm: false,
+      verify_x64: verifyX64,
+      verify_additional_x64: false,
+    };
+    expect(conditionValue(nativeBuild.if, { inputs })).toBe(verifyX64);
+    const hosts = metadata.strategy.matrix.include.filter((matrix) =>
+      stepConditionValue(verify?.if, {
+        env: {
+          VERIFY_REA: String(
+            conditionValue(metadata.env.VERIFY_REA, { inputs, matrix }),
+          ),
+        },
+        matrix,
+        runner: { os: matrix.os.startsWith("windows-") ? "Windows" : "Linux" },
+      }),
+    );
+    expect(hosts.map(({ os }) => os)).toEqual(
+      android_cli_mcp === "true" ? ["ubuntu-24.04", "windows-2025"] : [],
+    );
+  }
+});
+
 it("binds each canonical lane to its explicit fast and full workflow jobs", async () => {
   const { jobs, needs } = await requiredNeeds();
   const CI_FLAGS = await scopeFlags();
@@ -1632,6 +1806,7 @@ it("binds each canonical lane to its explicit fast and full workflow jobs", asyn
       full: ["reverse-tools-quality"],
     },
     sqlite: { fast: ["sqlite-runtime"], full: ["sqlite-runtime"] },
+    android_cli_mcp: { fast: ["android_metadata"], full: ["android_metadata"] },
     ...Object.fromEntries(
       [
         "packet_capture",
@@ -1655,7 +1830,12 @@ it("binds each canonical lane to its explicit fast and full workflow jobs", asyn
       ].map((name) => [name, { fast: [name], full: [name] }]),
     ),
   };
-  const sharedJobs = new Set(["static", "build", "windows-native-build"]);
+  const sharedJobs = new Set([
+    "static",
+    "build",
+    "windows-native-build",
+    "android_metadata",
+  ]);
   const flags = Object.keys(expected);
   expect(Object.keys(CI_LANES).sort()).toEqual([...flags].sort());
   const plan = (

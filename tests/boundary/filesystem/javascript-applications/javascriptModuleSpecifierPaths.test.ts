@@ -403,12 +403,14 @@ describe("package exports URL path rejections", () => {
 
 describe("package exports decoded file identity", () => {
   it.each(["import", "require"] as const)(
-    "leaves %s exports target ./actual%2Efile.cjs missing instead of borrowing a literal decoy",
+    "resolves %s exports target ./actual%2Efile.cjs only to its decoded file",
     (moduleKind) => {
       const packagePath = "app/node_modules/fixture/package.json";
+      const decoded = "app/node_modules/fixture/actual.file.cjs";
       const files = filesFor([
         packagePath,
         "app/node_modules/fixture/actual%2Efile.cjs",
+        decoded,
       ]);
       const metadata = files.get(packagePath);
       if (metadata === undefined) throw new Error("Missing fixture metadata");
@@ -420,48 +422,22 @@ describe("package exports decoded file identity", () => {
           value: JSON.stringify({ exports: "./actual%2Efile.cjs" }),
         },
       });
-      expect(
+      const resolve = () =>
         resolveStandaloneArtifactPath({
           declaredPath: "fixture",
           sourcePath: "app/main.js",
           context: "module-specifier",
           moduleKind,
           files,
-        }),
-      ).toMatchObject({ resolved_path: null, resolution_status: "not-found" });
-    },
-  );
-
-  it.each(["import", "require"] as const)(
-    "resolves %s exports target ./actual%2Efile.cjs to its decoded file",
-    (moduleKind) => {
-      const packagePath = "app/node_modules/fixture/package.json";
-      const files = filesFor([
-        packagePath,
-        "app/node_modules/fixture/actual%2Efile.cjs",
-        "app/node_modules/fixture/actual.file.cjs",
-      ]);
-      const metadata = files.get(packagePath);
-      if (metadata === undefined) throw new Error("Missing fixture metadata");
-      files.set(packagePath, {
-        ...metadata,
-        kind: "package-json",
-        text: {
-          included: true,
-          value: JSON.stringify({ exports: "./actual%2Efile.cjs" }),
-        },
-      });
-      expect(
-        resolveStandaloneArtifactPath({
-          declaredPath: "fixture",
-          sourcePath: "app/main.js",
-          context: "module-specifier",
-          moduleKind,
-          files,
-        }),
-      ).toMatchObject({
-        resolved_path: "app/node_modules/fixture/actual.file.cjs",
+        });
+      expect(resolve()).toMatchObject({
+        resolved_path: decoded,
         resolution_status: "resolved",
+      });
+      files.delete(decoded);
+      expect(resolve()).toMatchObject({
+        resolved_path: null,
+        resolution_status: "not-found",
       });
     },
   );

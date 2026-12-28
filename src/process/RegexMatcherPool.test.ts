@@ -1,28 +1,33 @@
-import { EventEmitter } from "node:events";
-import { beforeEach, expect, it, vi } from "vitest";
-import { phaseArrival } from "../../tests/support/lifecycleHarness.js";
-import { waitFor } from "../../tests/support/testWait.js";
+import { matchRegexValues } from "./RegexMatcher.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  phaseArrival,
+  phaseGate,
+  type PhaseGate,
+} from "../../tests/support/lifecycleHarness.js";
 
 const { fakeWorkers } = vi.hoisted(() => ({
   fakeWorkers: {
-    generation: 0,
     onReplyHeld: undefined as (() => void) | undefined,
-    constructed: 0,
+
+    nextIndices: [0],
     alive: 0,
     maxAlive: 0,
     failNextTerminate: false,
     instances: [] as {
       exited: boolean;
-      terminated: boolean;
+      heapMiB: number;
+      markExited(code: number): void;
       terminateCalls: number;
       patterns: string[];
       releaseReply: (() => void) | undefined;
-      releaseTerminate: (() => void) | undefined;
+      termination?: PhaseGate;
     }[],
     reset(): void {
-      this.generation += 1;
       this.onReplyHeld = undefined;
-      this.constructed = 0;
+
+      this.nextIndices = [0];
       this.alive = 0;
       this.maxAlive = 0;
       this.failNextTerminate = false;
@@ -31,110 +36,73 @@ const { fakeWorkers } = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("node:worker_threads", () => ({
-  Worker: class extends EventEmitter {
-    readonly generation: number;
-    exited = false;
-    terminated = false;
-    terminateCalls = 0;
-    readonly patterns: string[] = [];
-    releaseReply: (() => void) | undefined;
-    releaseTerminate: (() => void) | undefined;
+vi.mock("node:worker_threads", async () => {
+  const { EventEmitter } = await import("node:events");
+  return {
+    Worker: class extends EventEmitter {
+      exited = false;
+      readonly heapMiB: number;
+      terminateCalls = 0;
+      readonly patterns: string[] = [];
+      releaseReply: (() => void) | undefined;
+      termination?: PhaseGate;
 
-    constructor() {
-      super();
-      this.generation = fakeWorkers.generation;
-      fakeWorkers.constructed += 1;
-      fakeWorkers.alive += 1;
-      fakeWorkers.maxAlive = Math.max(fakeWorkers.maxAlive, fakeWorkers.alive);
-      fakeWorkers.instances.push(this);
-    }
-
-    postMessage(job: {
-      pattern: string;
-      caseSensitive: boolean;
-      packed: {
-        lengthsBuffer: ArrayBuffer;
-        chunks: readonly {
-          buffer: ArrayBuffer;
-          encoding: "latin1" | "utf16le";
-          startIndex: number;
-          count: number;
-        }[];
-      };
-    }): void {
-      this.patterns.push(job.pattern);
-      if (job.pattern.includes("(a+)+")) return;
-      const deliver = (): void => {
-        const expression = new RegExp(
-          job.pattern,
-          job.caseSensitive ? "u" : "iu",
+      constructor(
+        _source: string,
+        options: { resourceLimits: { maxOldGenerationSizeMb: number } },
+      ) {
+        super();
+        this.heapMiB = options.resourceLimits.maxOldGenerationSizeMb;
+        fakeWorkers.alive += 1;
+        fakeWorkers.maxAlive = Math.max(
+          fakeWorkers.maxAlive,
+          fakeWorkers.alive,
         );
-        const lengths = new Uint32Array(job.packed.lengthsBuffer);
-        const indices: number[] = [];
-        for (const chunk of job.packed.chunks) {
-          const block = Buffer.from(chunk.buffer).toString(chunk.encoding);
-          let offset = 0;
-          for (
-            let index = chunk.startIndex, end = index + chunk.count;
-            index < end;
-            index += 1
-          ) {
-            const len = lengths[index]!;
-            if (expression.test(block.slice(offset, offset + len)))
-              indices.push(index);
-            offset += len;
-          }
+        fakeWorkers.instances.push(this);
+      }
+
+      postMessage(job: { pattern: string }): void {
+        this.patterns.push(job.pattern);
+        if (job.pattern === "STALL") return;
+        const indices = fakeWorkers.nextIndices;
+        fakeWorkers.nextIndices = [0];
+        const deliver = () => {
+          this.emit("message", {
+            status: "matched",
+            indices,
+          });
+        };
+        if (job.pattern.startsWith("HOLD")) {
+          this.releaseReply = deliver;
+          fakeWorkers.onReplyHeld?.();
+          return;
         }
-        this.emit("message", { status: "matched", indices });
-      };
-      if (job.pattern.startsWith("HOLD")) {
-        this.releaseReply = deliver;
-        fakeWorkers.onReplyHeld?.();
-        return;
+        queueMicrotask(deliver);
       }
-      queueMicrotask(deliver);
-    }
 
-    ref(): void {}
-    unref(): void {}
+      ref(): void {}
+      unref(): void {}
 
-    private markExited(code: number): void {
-      if (this.exited) return;
-      this.exited = true;
-      if (this.generation === fakeWorkers.generation) fakeWorkers.alive -= 1;
-      this.emit("exit", code);
-    }
-
-    terminate(): Promise<number> {
-      this.terminated = true;
-      this.terminateCalls += 1;
-      if (fakeWorkers.failNextTerminate) {
-        fakeWorkers.failNextTerminate = false;
-        return Promise.reject(new Error("terminate refused"));
+      markExited(code: number): void {
+        if (this.exited) return;
+        this.exited = true;
+        fakeWorkers.alive -= 1;
+        this.emit("exit", code);
       }
-      if (this.releaseTerminate !== undefined) {
-        return new Promise((resolve) => {
-          this.releaseTerminate = () => {
-            queueMicrotask(() => {
-              this.markExited(1);
-              resolve(1);
-            });
-          };
-        });
-      }
-      return new Promise((resolve) => {
-        queueMicrotask(() => {
-          this.markExited(0);
-          resolve(0);
-        });
-      });
-    }
-  },
-}));
 
-let matchRegexValues: typeof import("./RegexMatcher.js").matchRegexValues;
-let projectAnalysisError: typeof import("../domain/analysisErrorProjection.js").projectAnalysisError;
+      async terminate(): Promise<number> {
+        this.terminateCalls += 1;
+        if (fakeWorkers.failNextTerminate) {
+          fakeWorkers.failNextTerminate = false;
+          throw new Error("terminate refused");
+        }
+        await this.termination?.hold();
+        this.markExited(0);
+        return 0;
+      }
+    },
+  };
+});
 
 const deadline = (deadlineMs: number) =>
   ({ deadlineMs, source: "runtime" }) as const;
@@ -163,26 +131,37 @@ const search = (
     ...(options.signal === undefined ? {} : { signal: options.signal }),
   });
 
-beforeEach(async () => {
+const expireStalledMatch = async () => {
+  vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+  try {
+    const pending = search("STALL", ["storage"], { deadlineMs: 25 });
+    await vi.advanceTimersByTimeAsync(25);
+    return await pending;
+  } finally {
+    vi.useRealTimers();
+  }
+};
+
+afterEach(() => {
+  for (const worker of fakeWorkers.instances) worker.markExited(0);
   fakeWorkers.reset();
-  vi.resetModules();
-  ({ matchRegexValues } = await import("./RegexMatcher.js"));
-  ({ projectAnalysisError } =
-    await import("../domain/analysisErrorProjection.js"));
 });
 
 const releaseHeldWorkers = (): void => {
   for (const worker of fakeWorkers.instances) {
     const reply = worker.releaseReply;
-    const stop = worker.releaseTerminate;
     worker.releaseReply = undefined;
-    worker.releaseTerminate = undefined;
     reply?.();
-    stop?.();
+    worker.termination?.release();
   }
 };
 
 it("reclaims the incompatible idle worker instead of starting a fifth", async () => {
+  const occupied = phaseArrival();
+  let heldCount = 0;
+  fakeWorkers.onReplyHeld = () => {
+    if (++heldCount === 4) occupied.arrive();
+  };
   const held = [0, 1, 2, 3].map((index) =>
     search(`HOLD-${String(index)}`, [`HOLD-${String(index)}`], {
       heapMiB: 128,
@@ -194,16 +173,13 @@ it("reclaims the incompatible idle worker instead of starting a fifth", async ()
     deadlineMs: 2_000,
   });
   try {
-    await waitFor(() => {
-      expect(fakeWorkers.constructed).toBe(4);
-      expect(
-        fakeWorkers.instances.every(
-          (worker) => worker.releaseReply !== undefined,
-        ),
-      ).toBe(true);
-    });
-    await Promise.resolve();
-    expect(fakeWorkers.constructed).toBe(4);
+    await occupied.reached(
+      Promise.race([...held, queued]),
+      "four busy workers",
+    );
+    expect(fakeWorkers.instances.map((worker) => worker.heapMiB)).toEqual([
+      128, 128, 128, 128,
+    ]);
     const finished = fakeWorkers.instances[0];
     const release = finished?.releaseReply;
     if (finished === undefined || release === undefined)
@@ -221,11 +197,12 @@ it("reclaims the incompatible idle worker instead of starting a fifth", async ()
     const replacements = fakeWorkers.instances.filter((worker) =>
       worker.patterns.includes("storage"),
     );
-    expect(fakeWorkers.constructed).toBe(5);
+    expect(fakeWorkers.instances.length).toBe(5);
     expect(fakeWorkers.maxAlive).toBeLessThanOrEqual(4);
     expect(exited).toEqual([finished]);
     expect(finished.patterns).toEqual(["HOLD-0"]);
     expect(replacements).toHaveLength(1);
+    expect(replacements[0]?.heapMiB).toBe(64);
     expect(replacements[0]?.patterns).toEqual(["storage", "other"]);
   } finally {
     releaseHeldWorkers();
@@ -237,7 +214,7 @@ it("reclaims idle workers of another heap before the idle timeout", async () => 
   await Promise.all(
     [0, 1, 2, 3].map(() => search("storage", ["storage"], { heapMiB: 128 })),
   );
-  expect(fakeWorkers.constructed).toBe(4);
+  expect(fakeWorkers.instances.length).toBe(4);
   expect(fakeWorkers.alive).toBe(4);
   const changed = await search("storage", ["storage"], {
     heapMiB: 64,
@@ -246,7 +223,7 @@ it("reclaims idle workers of another heap before the idle timeout", async () => 
   expect(changed).toEqual({ ok: true, value: [0] });
   expect(fakeWorkers.maxAlive).toBeLessThanOrEqual(4);
   expect(fakeWorkers.alive).toBe(4);
-  expect(fakeWorkers.constructed).toBe(5);
+  expect(fakeWorkers.instances.length).toBe(5);
   expect(fakeWorkers.instances.filter((worker) => worker.exited)).toHaveLength(
     1,
   );
@@ -257,23 +234,20 @@ it("shares one worker across clean calls and replaces only the timed-out worker"
     ok: true,
     value: [0],
   });
+  fakeWorkers.nextIndices = [1];
   expect(await search("beta", ["alpha", "beta"])).toEqual({
     ok: true,
     value: [1],
   });
-  expect(fakeWorkers.constructed).toBe(1);
+  expect(fakeWorkers.instances.length).toBe(1);
   expect(fakeWorkers.instances[0]?.patterns).toEqual(["alpha", "beta"]);
 
+  const busy = phaseArrival();
+  fakeWorkers.onReplyHeld = busy.arrive;
   const held = search("HOLD", ["HOLD"], { deadlineMs: 2_000 });
   try {
-    await waitFor(() => {
-      expect(fakeWorkers.instances[0]?.patterns).toContain("HOLD");
-    });
-    const stuck = await search(
-      "^(a+)+$",
-      ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b"],
-      { deadlineMs: 25 },
-    );
+    await busy.reached(held, "first worker busy");
+    const stuck = await expireStalledMatch();
     if (stuck.ok)
       throw new Error("expected the stuck pattern to miss its deadline");
     expect(projectAnalysisError(stuck.error)).toMatchObject({
@@ -287,24 +261,24 @@ it("shares one worker across clean calls and replaces only the timed-out worker"
         },
       },
     });
-    expect(fakeWorkers.instances[0]?.terminated).toBe(false);
-    expect(fakeWorkers.instances[1]?.terminated).toBe(true);
+    expect(fakeWorkers.instances[0]?.terminateCalls).toBe(0);
+    expect(fakeWorkers.instances[1]?.terminateCalls).toBe(1);
     expect(fakeWorkers.instances[1]?.exited).toBe(true);
-    expect(fakeWorkers.constructed).toBe(2);
+    expect(fakeWorkers.instances.length).toBe(2);
     const release = fakeWorkers.instances[0]?.releaseReply;
     if (release === undefined)
       throw new Error("expected the held worker to stay in use");
     fakeWorkers.instances[0]!.releaseReply = undefined;
     release();
     expect(await held).toEqual({ ok: true, value: [0] });
-    expect(fakeWorkers.instances[0]?.terminated).toBe(false);
+    expect(fakeWorkers.instances[0]?.terminateCalls).toBe(0);
     expect(fakeWorkers.maxAlive).toBeLessThanOrEqual(2);
 
     const after = await search("storage", ["storage/read"]);
     expect(after).toEqual({ ok: true, value: [0] });
     expect(fakeWorkers.instances[0]?.patterns).toContain("storage");
     expect(fakeWorkers.instances[1]?.patterns).not.toContain("storage");
-    expect(fakeWorkers.constructed).toBe(2);
+    expect(fakeWorkers.instances.length).toBe(2);
   } finally {
     releaseHeldWorkers();
     await Promise.allSettled([held]);
@@ -314,6 +288,8 @@ it("shares one worker across clean calls and replaces only the timed-out worker"
 it("waits for worker exit when the caller aborts during termination", async () => {
   const controller = new AbortController();
   const reason = { request: "stop search" };
+  const busy = phaseArrival();
+  fakeWorkers.onReplyHeld = busy.arrive;
   let exitedBeforeReturn = false;
   const pending = search("HOLD", ["HOLD"], {
     deadlineMs: 5_000,
@@ -323,33 +299,13 @@ it("waits for worker exit when the caller aborts during termination", async () =
     return result;
   });
   try {
-    await waitFor(() => {
-      expect(fakeWorkers.instances[0]?.releaseReply).toBeTypeOf("function");
-    });
-    const worker = fakeWorkers.instances[0];
-    if (worker === undefined) throw new Error("expected a worker");
-    worker.releaseTerminate = () => undefined;
+    await busy.reached(pending, "worker busy");
+    const worker = fakeWorkers.instances[0]!;
+    const termination = phaseGate();
+    worker.termination = termination;
     controller.abort(reason);
-    await waitFor(() => {
-      expect(worker.terminated).toBe(true);
-    });
-    let settled = false;
-    void pending.then(
-      () => {
-        settled = true;
-      },
-      () => {
-        settled = true;
-      },
-    );
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(settled).toBe(false);
-    const release = worker.releaseTerminate;
-    if (release === undefined)
-      throw new Error("expected termination to be held");
-    worker.releaseTerminate = undefined;
-    release();
+    await termination.reached(pending, "worker termination requested");
+    termination.release();
     const result = await pending;
     expect(exitedBeforeReturn).toBe(true);
     if (result.ok) throw new Error("expected cancellation");
@@ -370,11 +326,7 @@ it("waits for worker exit when the caller aborts during termination", async () =
 
 it("keeps the deadline when termination fails and retries the owned worker", async () => {
   fakeWorkers.failNextTerminate = true;
-  const stuck = await search(
-    "^(a+)+$",
-    ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b"],
-    { deadlineMs: 25 },
-  );
+  const stuck = await expireStalledMatch();
   const worker = fakeWorkers.instances[0];
   if (worker === undefined) throw new Error("expected a worker");
   if (stuck.ok)
@@ -412,7 +364,7 @@ it("keeps the deadline when termination fails and retries the owned worker", asy
   });
   expect(worker.terminateCalls).toBe(2);
   expect(worker.exited).toBe(true);
-  expect(fakeWorkers.constructed).toBe(2);
+  expect(fakeWorkers.instances.length).toBe(2);
   expect(fakeWorkers.maxAlive).toBeLessThanOrEqual(4);
 });
 
@@ -441,7 +393,7 @@ it("does not post to or terminate an idle worker when the signal aborts after ac
   expect(worker.terminateCalls).toBe(0);
   expect(await search("gamma", ["gamma"])).toEqual({ ok: true, value: [0] });
   expect(worker.patterns).toEqual(["alpha", "gamma"]);
-  expect(fakeWorkers.constructed).toBe(1);
+  expect(fakeWorkers.instances.length).toBe(1);
 });
 
 it("discards a worker reply when another listener stops abort propagation", async () => {

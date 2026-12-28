@@ -24,6 +24,7 @@ import {
 import { jsonValueByteLength } from "../../domain/jsonValueByteLength.js";
 import { digestSchema } from "../../domain/digests.js";
 import {
+  UPCOMING_DECOMPILES_NAMED,
   UPCOMING_DECOMPILES_WINDOW,
   type AnalysisExecution,
   type AnalysisOperationPort,
@@ -753,8 +754,28 @@ const decompileReadAhead = async (
     attempts += 1;
     if (decision.existing === "write") procedures.push(address);
   }
+  if (procedures.length === UPCOMING_DECOMPILES_WINDOW)
+    procedures.push(...laterDecompiles(input, index, attemptsLeft - attempts));
   return { procedures, until: index };
 };
+
+const laterDecompiles = (
+  { procedures, session }: PublishInput,
+  from: number,
+  attemptsLeft: number,
+): readonly string[] =>
+  procedures
+    .slice(
+      from,
+      from +
+        Math.min(
+          attemptsLeft,
+          UPCOMING_DECOMPILES_NAMED - UPCOMING_DECOMPILES_WINDOW,
+        ),
+    )
+    .flatMap(({ address }) =>
+      session.lastWritten(address) === undefined ? [address] : [],
+    );
 
 const takeReadAhead = (
   state: PublishState,

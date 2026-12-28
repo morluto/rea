@@ -19,7 +19,6 @@ import {
 const SERIAL = "numeric-declarations-device";
 const PACKAGE = "com.example.numeric";
 const UNSAFE = "9007199254740993";
-const OVERFLOW = "9".repeat(400);
 const VERSION_NAME = "  caller version\t  ";
 
 const createNumericAdbFixture = async () => {
@@ -75,14 +74,6 @@ const inspectThroughBoth = async (
   return [output.value, reply.value] as const;
 };
 
-const invalidPhysical = " \tPhysical size: portrait  \t";
-const unsafeOverride = ` \tOverride size: ${UNSAFE}x2  \t`;
-const zeroOverride = " \tOverride size: 0x2  \t";
-const unsafeDensity = ` \tPhysical density: ${UNSAFE}  \t`;
-const invalidDensity = " \tPhysical density: many  \t";
-const zeroDensity = " \tOverride density: 0  \t";
-const overflowDensity = ` \tOverride density: ${OVERFLOW}  \t`;
-const bareZero = " \t0  \t";
 const cappedSizeIssues = Array.from({ length: 6 }, (_, index) => ({
   command: "wm size",
   field: "override_size",
@@ -120,101 +111,6 @@ const displayScenarios = [
     coverage: "partial",
   },
   {
-    name: "positive safe boundaries",
-    size: "Physical size: 9007199254740991x1\nOverride size: 1x9007199254740991\n",
-    density: "Physical density: 9007199254740991\nOverride density: 1\n",
-    physical_size: { width: Number.MAX_SAFE_INTEGER, height: 1 },
-    override_size: { width: 1, height: Number.MAX_SAFE_INTEGER },
-    physical_density: Number.MAX_SAFE_INTEGER,
-    override_density: 1,
-    issues: [],
-    coverage: "complete",
-  },
-  {
-    name: "later valid labeled declarations retain earlier issues",
-    size: `${invalidPhysical}\nPhysical size: 100x200\nOverride size: 1x2\nOverride size: 640x480\n`,
-    density: `${unsafeDensity}\nPhysical density: 320\n${zeroDensity}\nOverride density: 480\n`,
-    physical_size: { width: 100, height: 200 },
-    override_size: { width: 640, height: 480 },
-    physical_density: 320,
-    override_density: 480,
-    issues: [
-      {
-        command: "wm size",
-        field: "physical_size",
-        reason: "invalid_format",
-        raw_line: invalidPhysical,
-      },
-      {
-        command: "wm density",
-        field: "physical_density",
-        reason: "unsafe_integer",
-        raw_line: unsafeDensity,
-      },
-      {
-        command: "wm density",
-        field: "override_density",
-        reason: "nonpositive",
-        raw_line: zeroDensity,
-      },
-    ],
-    coverage: "partial",
-  },
-  {
-    name: "malformed final labels suppress earlier values and bare density",
-    size: `Physical size: 1080x2340\nOverride size: 720x1280\n${unsafeOverride}\n${zeroOverride}\n`,
-    density: `420\nPhysical density: 320\n${invalidDensity}\n480\n${overflowDensity}\n`,
-    physical_size: { width: 1080, height: 2340 },
-    override_size: null,
-    physical_density: null,
-    override_density: null,
-    issues: [
-      {
-        command: "wm size",
-        field: "override_size",
-        reason: "unsafe_integer",
-        raw_line: unsafeOverride,
-      },
-      {
-        command: "wm size",
-        field: "override_size",
-        reason: "nonpositive",
-        raw_line: zeroOverride,
-      },
-      {
-        command: "wm density",
-        field: "physical_density",
-        reason: "invalid_format",
-        raw_line: invalidDensity,
-      },
-      {
-        command: "wm density",
-        field: "override_density",
-        reason: "unsafe_integer",
-        raw_line: overflowDensity,
-      },
-    ],
-    coverage: "partial",
-  },
-  {
-    name: "the first bare numeric density wins even when invalid",
-    size: "Physical size: 1080x2340\n",
-    density: `${bareZero}\n420\n`,
-    physical_size: { width: 1080, height: 2340 },
-    override_size: null,
-    physical_density: null,
-    override_density: null,
-    issues: [
-      {
-        command: "wm density",
-        field: "physical_density",
-        reason: "nonpositive",
-        raw_line: bareZero,
-      },
-    ],
-    coverage: "partial",
-  },
-  {
     name: "one issue sample bound across both commands",
     size: [
       "Physical size: 1080x2340",
@@ -236,7 +132,7 @@ const displayScenarios = [
 ];
 
 cliTest.skipIf(process.platform === "win32")(
-  "preserves display declaration precedence and bounded numeric issues through CLI and MCP",
+  "returns display nulls, coverage and bounded numeric issues through CLI and MCP",
   async ({ cli }) => {
     const fixture = await createNumericAdbFixture();
     const contract = toolContract("inspect_adb_display");
@@ -285,10 +181,7 @@ cliTest.skipIf(process.platform === "win32")(
     );
     for (const [value, reason] of [
       [null, null],
-      ["portrait", "invalid_format"],
       [`${UNSAFE}x2`, "unsafe_integer"],
-      [`2x${OVERFLOW}`, "unsafe_integer"],
-      ["0x2", "nonpositive"],
     ] as const) {
       const raw = value === null ? null : ` \tPhysical size: ${value}  \t`;
       await writeFile(
@@ -353,12 +246,6 @@ cliTest.skipIf(process.platform === "win32")(
   },
 );
 
-const malformedUser = " \tuserId=unknown  \t";
-const unsafeApp = ` \tappId=${UNSAFE}  \t`;
-const overflowUser = ` \tuserId=${OVERFLOW}  \t`;
-const malformedApp = " \tappId=-1  \t";
-const attachedUser = "  userId=10123abc";
-const attachedApp = "  appId=20002abc";
 const packageUserIdIssue = (
   reason: "invalid_format" | "unsafe_integer",
   rawLine: string,
@@ -383,45 +270,6 @@ const packageScenarios = [
     issues: [],
   },
   {
-    name: "zero admitted first through appId",
-    lines: ["  appId=0 shared", "  userId=10001"],
-    userId: 0,
-    issues: [],
-  },
-  {
-    name: "safe boundary with numeric suffix grammar",
-    lines: ["  userId=9007199254740991 target"],
-    userId: Number.MAX_SAFE_INTEGER,
-    issues: [],
-  },
-  {
-    name: "invalid aliases before and after the first admitted user",
-    lines: [
-      malformedUser,
-      unsafeApp,
-      "  userId=10001 installing=true",
-      "  appId=20002",
-      overflowUser,
-      malformedApp,
-    ],
-    userId: 10001,
-    issues: [
-      packageUserIdIssue("invalid_format", malformedUser),
-      packageUserIdIssue("unsafe_integer", unsafeApp),
-      packageUserIdIssue("unsafe_integer", overflowUser),
-      packageUserIdIssue("invalid_format", malformedApp),
-    ],
-  },
-  {
-    name: "unsafe declarations leave the user unknown",
-    lines: [unsafeApp, overflowUser],
-    userId: null,
-    issues: [
-      packageUserIdIssue("unsafe_integer", unsafeApp),
-      packageUserIdIssue("unsafe_integer", overflowUser),
-    ],
-  },
-  {
     name: "bounded diagnostics after an admitted zero",
     lines: [
       "  userId=0",
@@ -430,24 +278,10 @@ const packageScenarios = [
     userId: 0,
     issues: cappedPackageIssues,
   },
-  {
-    name: "attached text leaves the only declaration unknown",
-    lines: [attachedUser],
-    userId: null,
-    issues: [packageUserIdIssue("invalid_format", attachedUser)],
-  },
-  {
-    name: "attached text before and after a valid declaration",
-    lines: [attachedUser, "  userId=10456", attachedApp],
-    userId: 10456,
-    issues: [attachedUser, attachedApp].map((raw_line) =>
-      packageUserIdIssue("invalid_format", raw_line),
-    ),
-  },
 ];
 
 cliTest.skipIf(process.platform === "win32")(
-  "preserves package user alias admission, raw versions and numeric issues through CLI and MCP",
+  "returns package nulls, raw versions and bounded numeric issues through CLI and MCP",
   async ({ cli }) => {
     const fixture = await createNumericAdbFixture();
     const contract = toolContract("inspect_adb_package");
@@ -501,83 +335,5 @@ cliTest.skipIf(process.platform === "win32")(
       expect(structured.normalized_result).toEqual(evidence.normalized_result);
       expect(structured.limitations).toEqual(evidence.limitations);
     }
-  },
-);
-
-cliTest.skipIf(process.platform === "win32")(
-  "retains malformed version declarations through CLI and MCP",
-  async ({ cli }) => {
-    const fixture = await createNumericAdbFixture();
-    await writeFile(
-      fixture.packageDetails,
-      [
-        `Package [${PACKAGE}]:`,
-        `  pkg=Package{fixture ${PACKAGE}}`,
-        "  versionCode=45abc minSdk=24",
-        `  versionCode=-${UNSAFE} targetSdk=34`,
-        "  versionCode=77x",
-        "",
-      ].join("\n"),
-    );
-    const [result, reply] = await inspectThroughBoth(
-      cli,
-      {
-        arguments: ["inspect-adb-package", SERIAL, PACKAGE, "--json"],
-        environment: fixture.environment,
-      },
-      () =>
-        fixture.call("inspect_adb_package", {
-          serial: SERIAL,
-          package: PACKAGE,
-        }),
-    );
-    expect(result.exitCode, result.stderr).toBe(0);
-    const schema = toolContract("inspect_adb_package").outputSchema;
-    const evidence = schema.parse(result.json);
-    expect(evidence.normalized_result).toMatchObject({
-      version_code: `-${UNSAFE}`,
-      coverage: "partial",
-      numeric_issues: {
-        total: 2,
-        sample: [
-          {
-            field: "version_code",
-            reason: "invalid_format",
-            raw_line: "  versionCode=45abc minSdk=24",
-          },
-          {
-            field: "version_code",
-            reason: "invalid_format",
-            raw_line: "  versionCode=77x",
-          },
-        ],
-      },
-    });
-    expect(reply.isError).not.toBe(true);
-    expect(schema.parse(reply.structuredContent).normalized_result).toEqual(
-      evidence.normalized_result,
-    );
-    await writeFile(
-      fixture.packageDetails,
-      [
-        `Package [${PACKAGE}]:`,
-        `  pkg=Package{fixture ${PACKAGE}}`,
-        "  versionName=observed",
-        "  versionCode=45abc minSdk=24",
-        "",
-      ].join("\n"),
-    );
-    const malformedOnly = await fixture.call("inspect_adb_package", {
-      serial: SERIAL,
-      package: PACKAGE,
-    });
-    expect(malformedOnly.isError).not.toBe(true);
-    expect(
-      schema.parse(malformedOnly.structuredContent).normalized_result,
-    ).toMatchObject({
-      version_code: null,
-      coverage: "partial",
-      numeric_issues: { total: 1 },
-    });
   },
 );

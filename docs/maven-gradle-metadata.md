@@ -37,6 +37,11 @@ Version `1.1` can omit `component` and `variants`. For other revisions, REA
 also requires a `component` object or `variants` array as format evidence.
 [Gradle Module Metadata 1.1 specification](https://github.com/gradle/gradle/blob/v9.2.1/platforms/documentation/docs/src/docs/design/gradle-module-metadata-latest-specification.md#contents)
 
+`inspect-artifact` recognizes a Maven POM by its XML project element and
+suggests `inspect_maven_gradle_metadata` even if the file has been renamed.
+For a project without a Maven namespace, the reader checks for a direct
+`modelVersion` or `artifactId` child.
+
 ## Observations
 
 The inline Evidence result contains the artifact path, SHA-256, and byte length.
@@ -90,8 +95,11 @@ with `field` `optional`.
 For Gradle, a trailing `+` marks a dynamic selector. For example,
 `1.+` reports `dynamic`, while `+1` reports `literal`. A selector starting
 with `latest.` such as `latest.release` also reports `dynamic`. In a Maven
-POM, both `1.+` and `latest.release` report `literal`. Property references
-take precedence in both formats, so `${major}.+` reports `property`.
+POM, both `1.+` and `latest.release` report `literal`. The exact uppercase
+[Maven selectors](https://maven.apache.org/ref/3.9.11/maven-resolver-provider/xref/org/apache/maven/repository/internal/DefaultVersionResolver.html#L156)
+`LATEST` and `RELEASE` report `dynamic` in a POM and `literal` in Gradle
+module metadata. A version such as `1.2.RELEASE` remains `literal`. Property
+references take precedence in both formats, so `${major}.+` reports `property`.
 
 For Gradle module metadata, `gradle` records `format_version`,
 `created_by_gradle`, and each variant's name, `org.gradle.category`,
@@ -194,6 +202,11 @@ For a dependency or constraint, REA fills `version` from the first
 non-null field among `requires`, `strictly` and `prefers`, in that order.
 `version_kind` describes that one string. Check `gradle_version` for the
 full declaration before comparing two dependencies.
+
+`unresolved` includes property references in all three selectors and in
+every `rejects` entry, even when the displayed version is literal. Repeating
+the same property across selectors in one row produces one `version` record.
+A constraint that mentions it again gets its own record.
 
 For example, a row with `requires: "1.+"`, `strictly: "[1,2)"` and
 `prefers: "1.4"` reports `version: "1.+"` and `version_kind: "dynamic"`.

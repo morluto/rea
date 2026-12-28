@@ -1,6 +1,9 @@
+import { readViewPages } from "../../support/mcp/retainedViewPages.js";
+import { PAGED_TEXTS } from "../../support/viewPages.js";
 import { evidenceResult } from "../../support/mcp/toolResult.js";
 import * as evidenceInputResolver from "../../../src/application/EvidenceInputResolver.js";
 import * as byteBoundedViewRows from "../../../src/domain/analysisView/byteBoundedViewRows.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
 import { BUNDLE_COMPARISON_PROVIDER } from "../../../src/domain/investigationProviders.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { agentBudgetDelivery } from "../../../src/domain/agentResultBudget.js";
@@ -74,6 +77,8 @@ import {
 } from "../../fixtures/binarySession.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { observeToolCall } from "../../support/mcpToolCallObserver.js";
+import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";
+import { createEmptyIl2cppMetadataFixture } from "../../../src/domain/il2cpp/il2cppMetadata.fixture.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createLinkedIl2cppMetadataFixture } from "../../fixtures/il2cpp/metadata.js";
 import { ggufFixture } from "../../fixtures/model/model.js";
@@ -97,184 +102,88 @@ import type { RelationshipCoverage } from "../../../src/domain/relationshipCover
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
 
-it.each(["ordinary", "oversized-singleton"] as const)(
-  "preserves retained layout symbol bytes across %s pages",
-  async (kind) => {
-    const layout = analysisViewLayoutFixture();
-    const template = layout.symbols[0]!;
-    const lengths =
-      kind === "ordinary" ? Array<number>(16).fill(20_000) : [4, 250_000, 4];
-    let offset = 512;
-    const originals = lengths.map((length, index) =>
-      Buffer.from(`${index}:` + "é".repeat(length), "utf8"),
-    );
-    layout.symbols = originals.map((bytes, index) => {
-      const location = {
-        offset: `0x${offset.toString(16)}`,
-        bytes: `0x${(bytes.length + 1).toString(16)}`,
-      };
-      offset += bytes.length + 1;
-      return {
-        ...template,
-        entry_index: index,
-        name_offset: location.offset,
-        name: {
-          ...template.name,
-          display: bytes.toString("utf8"),
-          bytes_base64: bytes.toString("base64"),
-          location,
-        },
-      };
-    });
-    layout.artifact.bytes = offset;
-    const { client, session } = await connect();
-    const parent = analysisViewLayoutEvidence(layout);
-    expect(session.recordEvidence(parent).ok).toBe(true);
-    const rows: typeof layout.symbols = [];
-    const offsets: Array<number | null> = [];
-    let next: number | null = 0;
-    while (next !== null) {
-      const reply = await client.callTool({
-        name: "inspect_analysis_view",
-        arguments: {
-          source: {
-            kind: "retained-evidence",
-            evidence_id: parent.evidence_id,
-          },
-          view: {
-            kind: "page",
-            collection: "symbols",
-            offset: next,
-            limit: layout.symbols.length,
-          },
-        },
-      });
-      expect(reply.isError).not.toBe(true);
-      const page = analysisViewResultSchema.parse(
-        parseEvidence(reply.structuredContent).normalized_result,
-      );
-      if (page.kind !== "page" || page.view.collection !== "symbols")
-        throw new Error("Expected a symbol page");
-      expect(page.parent_evidence_id).toBe(parent.evidence_id);
-      expect(page.coverage.total).toBe(layout.symbols.length);
-      expect(page.items.length).toBeGreaterThan(0);
-      if (kind === "ordinary")
-        expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(
-          1_048_576,
-        );
-      rows.push(...(page.items as typeof layout.symbols));
-      next = page.coverage.next_offset;
-      offsets.push(next);
-      expect(offsets.length).toBeLessThanOrEqual(layout.symbols.length);
-    }
-    if (kind === "oversized-singleton") expect(offsets).toEqual([1, 2, null]);
-    else expect(offsets.length).toBeGreaterThan(1);
-    expect(rows).toEqual(layout.symbols);
-    expect(
-      rows.map((row, index) =>
-        Buffer.from(row.name.bytes_base64!, "base64").equals(originals[index]!),
-      ),
-    ).toEqual(originals.map(() => true));
-  },
-);
-
-it.each(["ordinary", "oversized-singleton"] as const)(
-  "preserves model artifact metadata rows across %s byte-bounded pages",
-  async (kind) => {
-    const root = await createTestTempDirectory("rea-model-view-mcp-");
-    const path = join(root, `${kind}.gguf`);
-    const lengths =
-      kind === "ordinary" ? Array<number>(16).fill(90_000) : [8, 1_200_000, 8];
-    const fixture = ggufFixture({
-      tensors: [],
-      metadata: lengths.map((length, index) => {
-        const value = Buffer.from(
-          `${String(index)}:${"é".repeat(Math.ceil(length / 2))}`,
-          "utf8",
-        );
-        return {
-          key: `custom.entry_${String(index).padStart(2, "0")}`,
-          type: 8,
-          value: Buffer.concat([
-            (() => {
-              const len = Buffer.alloc(8);
-              len.writeBigUInt64LE(BigInt(value.length));
-              return len;
-            })(),
-            value,
-          ]),
-        };
-      }),
-    });
-    await writeFile(path, fixture.bytes);
-    const { client } = await connect();
-    const initial = await client.callTool({
-      name: "inspect_model_artifact",
-      arguments: {
-        path,
-        detail: "summary",
-        view: { collection: "metadata", offset: 0, limit: lengths.length },
+it("keeps every retained layout symbol byte across MCP pages", async () => {
+  const layout = analysisViewLayoutFixture();
+  const template = layout.symbols[0]!;
+  let offset = 512;
+  layout.symbols = PAGED_TEXTS.map((text, entry_index) => {
+    const bytes = Buffer.from(`é${text}`, "utf8");
+    const location = {
+      offset: `0x${offset.toString(16)}`,
+      bytes: `0x${(bytes.length + 1).toString(16)}`,
+    };
+    offset += bytes.length + 1;
+    return {
+      ...template,
+      entry_index,
+      name_offset: location.offset,
+      name: {
+        ...template.name,
+        display: bytes.toString("utf8"),
+        bytes_base64: bytes.toString("base64"),
+        location,
       },
-    });
-    expect(initial.isError, JSON.stringify(initial)).not.toBe(true);
-    const first = analysisViewResultSchema.parse(
-      parseEvidence(initial.structuredContent).normalized_result,
-    );
-    if (first.kind !== "model-artifact" || first.view.collection !== "metadata")
-      throw new Error("Expected a model-artifact metadata page");
-    const pages = [first];
-    let next = first.coverage.next_offset;
-    const offsets: Array<number | null> = [next];
-    while (next !== null) {
-      const reply = await client.callTool({
-        name: "inspect_analysis_view",
-        arguments: {
-          source: {
-            kind: "retained-evidence",
-            evidence_id: first.parent_evidence_id,
-          },
-          view: {
-            kind: "model-artifact",
-            collection: "metadata",
-            offset: next,
-            limit: lengths.length,
-          },
-        },
-      });
-      expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-      const page = analysisViewResultSchema.parse(
-        parseEvidence(reply.structuredContent).normalized_result,
-      );
-      if (page.kind !== "model-artifact" || page.view.collection !== "metadata")
-        throw new Error("Expected a model-artifact metadata page");
-      pages.push(page);
-      next = page.coverage.next_offset;
-      offsets.push(next);
-      expect(pages.length).toBeLessThanOrEqual(lengths.length);
-    }
-    for (const page of pages) {
-      expect(page.parent_evidence_id).toBe(first.parent_evidence_id);
-      expect(page.coverage.total).toBe(lengths.length);
-      expect(page.items.length).toBeGreaterThan(0);
-      if (kind === "ordinary")
-        expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(
-          1_048_576,
-        );
-    }
-    if (kind === "oversized-singleton") expect(offsets).toEqual([1, 2, null]);
-    else expect(offsets.length).toBeGreaterThan(1);
-    const rows = pages.flatMap((page) => page.items);
-    expect(rows).toHaveLength(lengths.length);
-    expect(
-      rows.map((row) => [row.index, "value" in row ? row.value : null]),
-    ).toEqual(
-      lengths.map((length, index) => [
-        index,
-        `${String(index)}:${"é".repeat(Math.ceil(length / 2))}`,
-      ]),
-    );
-  },
-);
+    };
+  });
+  layout.artifact.bytes = offset;
+  const { client, session } = await connect();
+  const parent = analysisViewLayoutEvidence(layout);
+  expect(session.recordEvidence(parent).ok).toBe(true);
+  expect(
+    await readViewPages(
+      client,
+      parent,
+      { kind: "page", collection: "symbols" },
+      (page): readonly unknown[] => page.items,
+    ),
+  ).toEqual(layout.symbols);
+});
+
+it("keeps every model metadata row across the first and retained MCP pages", async () => {
+  const root = await createTestTempDirectory("rea-model-view-mcp-");
+  const path = join(root, "paged.gguf");
+  const values = PAGED_TEXTS.map((text) => `é${text}`);
+  const fixture = ggufFixture({
+    tensors: [],
+    metadata: values.map((text, index) => {
+      const value = Buffer.from(text, "utf8");
+      const length = Buffer.alloc(8);
+      length.writeBigUInt64LE(BigInt(value.length));
+      return {
+        key: `custom.entry_${String(index).padStart(2, "0")}`,
+        type: 8,
+        value: Buffer.concat([length, value]),
+      };
+    }),
+  });
+  await writeFile(path, fixture.bytes);
+  const { client } = await connect();
+  const initial = await client.callTool({
+    name: "inspect_model_artifact",
+    arguments: {
+      path,
+      detail: "summary",
+      view: { collection: "metadata", offset: 0, limit: 64 },
+    },
+  });
+  expect(initial.isError, JSON.stringify(initial)).not.toBe(true);
+  const first = analysisViewResultSchema.parse(
+    parseEvidence(initial.structuredContent).normalized_result,
+  );
+  expect(first).toMatchObject({
+    kind: "model-artifact",
+    items: [{ index: 0, value: values[0] }],
+    coverage: { total: values.length, next_offset: 1 },
+  });
+  expect(
+    await readViewPages(
+      client,
+      { evidence_id: first.parent_evidence_id },
+      { kind: "model-artifact", collection: "metadata" },
+      (page): readonly unknown[] => page.items,
+    ),
+  ).toMatchObject(values.map((value, index) => ({ index, value })));
+});
 
 const connect = async (
   binaryLayout?: BinaryLayoutService,
@@ -301,6 +210,131 @@ const connect = async (
     },
   });
 };
+
+it.each(["summary", "il2cpp-metadata"] as const)(
+  "cancels cold IL2CPP metadata counts for the %s view and retries with complete counts",
+  async (kind) => {
+    const { client, session } = await connect();
+    const count = 520;
+    const outer = "CancellationFixtureOuter";
+    const report = createEmptyIl2cppMetadataFixture();
+    const parent = createEvidence(
+      unknownTarget("not-observed"),
+      { id: "fixture-il2cpp", name: "IL2CPP fixture", version: "1" },
+      {
+        operation: "inspect_il2cpp_metadata",
+        parameters: {},
+        result: {
+          ...report,
+          index_widths: { ...report.index_widths, type_definition: 2 },
+          images: [{ name: "Fixture.dll", type_start: 0, type_count: count }],
+          types: Array.from({ length: count }, (_, index) => ({
+            name: index === 0 ? outer : `Inner${String(index)}`,
+            namespace: "Fixture",
+            method_start: -1,
+            method_count: 0,
+            nested_type_start: index === 0 ? 0 : -1,
+            nested_type_count: index === 0 ? count - 1 : 0,
+            declaring_type: index === 0 ? -1 : 0,
+          })),
+        },
+      },
+    );
+    expect(session.recordEvidence(parent).ok).toBe(true);
+    const request = {
+      name: "inspect_analysis_view",
+      arguments: {
+        source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
+        view:
+          kind === "summary"
+            ? { kind }
+            : { kind, collection: "types", limit: 1 },
+      },
+    };
+    const controller = new AbortController();
+    const reason = new Error("cancel while counting IL2CPP types");
+    const observed = observeToolCall(request.name, { kind: "none" });
+    let visited = 0;
+    const isFixture = (rows: readonly unknown[]) =>
+      rows.length === count &&
+      (rows[0] as { readonly name?: string } | undefined)?.name === outer;
+    const visit = () => {
+      if (++visited === 1) setImmediate(() => controller.abort(reason));
+    };
+    const reduce = Array.prototype.reduce;
+    const iterate = Array.prototype[Symbol.iterator];
+    Object.defineProperty(Array.prototype, "reduce", {
+      value(
+        this: unknown[],
+        callback: (...values: unknown[]) => unknown,
+        ...initial: unknown[]
+      ) {
+        if (!isFixture(this))
+          return Reflect.apply(reduce, this, [callback, ...initial]);
+        return Reflect.apply(reduce, this, [
+          (...values: unknown[]) => {
+            visit();
+            return callback(...values);
+          },
+          ...initial,
+        ]);
+      },
+    });
+    Object.defineProperty(Array.prototype, Symbol.iterator, {
+      value(this: unknown[]) {
+        const source = iterate.call(this);
+        if (!isFixture(this)) return source;
+        return (function* () {
+          for (const row of source) {
+            visit();
+            yield row;
+          }
+        })();
+      },
+    });
+    const call = settledCause(
+      client.callTool(request, { signal: controller.signal }),
+    );
+    try {
+      expect.soft(await call).toMatchObject({
+        message: expect.stringContaining(reason.message),
+      });
+      await observed.settled(
+        new Promise<never>(() => undefined),
+        "cancelled IL2CPP metadata counts",
+      );
+      expect(visited).toBeGreaterThan(0);
+      expect(visited).toBeLessThan(count);
+      expect(observed.replies).toEqual([]);
+      expect(session.recordsForAnalysis()).toEqual([parent]);
+    } finally {
+      controller.abort();
+      await call;
+      Object.defineProperty(Array.prototype, Symbol.iterator, {
+        value: iterate,
+      });
+      Object.defineProperty(Array.prototype, "reduce", { value: reduce });
+      observed.restore();
+    }
+
+    const retry = await client.callTool(request);
+    expect(retry.isError).not.toBe(true);
+    const counts = {
+      types: count,
+      nested_types: count - 1,
+      method_addresses: null,
+      method_address_states: null,
+      generic_method_instance_states: null,
+    };
+    const evidence = parseEvidence(retry.structuredContent);
+    expect(evidence.evidence_links).toEqual([parent.evidence_id]);
+    expect(evidence.normalized_result).toMatchObject(
+      kind === "summary"
+        ? { summary: { counts } }
+        : { counts, items: [{ index: 0, name: outer }] },
+    );
+  },
+);
 
 const bundleComparisonFixture = (count: number, malformed?: number) => {
   const changes = Array.from({ length: count }, (_, index) => ({
@@ -1410,6 +1444,123 @@ it("advertises exact schemas and projects one layout section from retained Evide
   expect(session.evidenceById(parsed.evidence_id)).toEqual(
     parseEvidence(parsed),
   );
+});
+
+it("cancels a cold retained binary layout symbol name index and rebuilds it on retry", async () => {
+  const layout = analysisViewLayoutFixture();
+  const exemplar = layout.symbols[0]!;
+  layout.symbols = Array.from({ length: 520 }, (_, index) => {
+    const display = `cancel-symbol-${index}`;
+    const offset = `0x${(512 + index * 32).toString(16)}`;
+    const location = {
+      offset,
+      bytes: `0x${(display.length + 1).toString(16)}`,
+    };
+    return {
+      ...exemplar,
+      entry_index: index,
+      name_offset: offset,
+      location,
+      name: {
+        display,
+        bytes_base64: Buffer.from(display).toString("base64"),
+        location,
+        unknown_reason: null,
+      },
+    };
+  });
+  layout.artifact.bytes = 512 + layout.symbols.length * 32;
+  const { client, session } = await connect();
+  const parent = analysisViewLayoutEvidence(layout);
+  expect(session.recordEvidence(parent).ok).toBe(true);
+  const source = { kind: "retained-evidence", evidence_id: parent.evidence_id };
+  const warm = await client.callTool({
+    name: "inspect_analysis_view",
+    arguments: { source, view: { kind: "summary" } },
+  });
+  expect(warm.isError).not.toBe(true);
+  const recordIds = () =>
+    session.recordsForAnalysis().map(({ evidence_id }) => evidence_id);
+  const originalRecords = recordIds();
+
+  const controller = new AbortController();
+  const reason = new Error("cancel retained symbol name index");
+  const queued = phaseArrival();
+  const observed = observeToolCall("inspect_analysis_view", { kind: "none" });
+  const keys = new Set(
+    layout.symbols.map((symbol) => symbol.name.bytes_base64),
+  );
+  const set = Map.prototype.set;
+  let rowsIndexed = 0;
+  const indexed = vi.spyOn(Map.prototype, "set").mockImplementation(function (
+    this: Map<unknown, unknown>,
+    key: unknown,
+    value: unknown,
+  ) {
+    if (
+      typeof key === "string" &&
+      keys.has(key) &&
+      Array.isArray(value) &&
+      typeof value[0] === "number" &&
+      ++rowsIndexed === 1
+    ) {
+      setImmediate(() => controller.abort(reason));
+      queued.arrive();
+    }
+    return set.call(this, key, value);
+  });
+  onTestFinished(() => {
+    controller.abort();
+    indexed.mockRestore();
+    observed.restore();
+  });
+
+  const symbol = layout.symbols.at(-1)!;
+  const request = {
+    name: "inspect_analysis_view",
+    arguments: {
+      source,
+      view: {
+        kind: "item",
+        collection: "symbols",
+        selector: { name: symbol.name.display },
+      },
+    },
+  };
+  const pending = client.callTool(request, { signal: controller.signal }).then(
+    () => "fulfilled",
+    (error: unknown) => error,
+  );
+  await queued.reached(pending, "cancel during retained symbol name indexing");
+  expect(await pending).toMatchObject({
+    code: "REQUEST_TIMEOUT",
+    message: expect.stringContaining(reason.message),
+  });
+  await observed.settled(
+    new Promise<never>(() => undefined),
+    "symbol index cancellation",
+  );
+  observed.restore();
+  const interruptedRows = rowsIndexed;
+  expect.soft(interruptedRows).toBeLessThan(layout.symbols.length);
+  expect.soft(observed.replies).toEqual([]);
+  expect(recordIds()).toEqual(originalRecords);
+  expect(session.evidenceForAnalysis(parent.evidence_id)).toBeDefined();
+  await expect(client.ping()).resolves.toEqual({});
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const reply = await client.callTool(request);
+    expect(reply.isError).not.toBe(true);
+    expect(
+      parseEvidence(reply.structuredContent).normalized_result,
+    ).toMatchObject({
+      kind: "item",
+      parent_evidence_id: parent.evidence_id,
+      item: symbol,
+    });
+    expect(rowsIndexed - interruptedRows).toBe(layout.symbols.length);
+  }
+  indexed.mockRestore();
 });
 
 it("points omitted inline messages to the caller's parent without promising session recovery", async () => {
@@ -2868,6 +3019,55 @@ it("pages retained raw array rows without losing the parent and refuses an overs
   expect(oversized.code).toBe("resource_constraint");
   expect(oversized.remediation.action).toContain("1,048,576-byte");
   expect((await call(0, 1)).isError).not.toBe(true);
+});
+
+it("keeps recorded parameters until the first row actually exceeds the page allowance", async () => {
+  const { client, session } = await connect();
+  const parameters = { query: "q".repeat(1024) };
+  const read = async (row: string, limit = 1) => {
+    const parent = createEvidence(
+      {
+        path: "/fixtures/raw-native",
+        format: "mach-o",
+        sha256: "e".repeat(64),
+      },
+      { id: "fixture", name: "Fixture", version: "1" },
+      {
+        operation: "xrefs",
+        parameters,
+        result: ["0x10"],
+        rawResult: { values: [row, "next"] },
+      },
+    );
+    expect(session.recordEvidence(parent).ok).toBe(true);
+    const response = await client.callTool({
+      name: "inspect_analysis_view",
+      arguments: {
+        source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
+        view: { kind: "recorded-array", path: ["values"], offset: 0, limit },
+      },
+    });
+    expect(response.isError).not.toBe(true);
+    return toolContract("inspect_analysis_view").outputSchema.parse(
+      response.structuredContent,
+    ).normalized_result;
+  };
+  const overhead = Buffer.byteLength(JSON.stringify(await read("")));
+  const row = "x".repeat(ANALYSIS_VIEW_PAGE_BYTES - overhead);
+  const exact = await read(row, 2);
+  expect(Buffer.byteLength(JSON.stringify(exact))).toBe(
+    ANALYSIS_VIEW_PAGE_BYTES,
+  );
+  expect(exact).toMatchObject({
+    source_parameters: parameters,
+    rows: [row],
+    coverage: { examined: 1, total: 2, next_offset: 1 },
+  });
+  expect(await read(row + "x")).toMatchObject({
+    source_parameters: null,
+    rows: [row + "x"],
+    coverage: { examined: 1, total: 2, next_offset: 1 },
+  });
 });
 
 it("directs oversized inline Evidence to a usable file source", async () => {

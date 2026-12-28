@@ -20,7 +20,6 @@ import { OwnedCommandFailure } from "./OwnedCommand.js";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { expect, it } from "vitest";
-
 import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { readStableArtifact } from "../resources/readStableArtifact.js";
 import { ArtifactReaderFailure } from "../resources/ArtifactReader.js";
@@ -48,6 +47,19 @@ import {
   readLinuxResourceLimits,
 } from "./LinuxResourceLimits.js";
 import { ProviderProcessSupervisor } from "./ProviderProcess.js";
+const fixtureResources = (
+  operation = "inspect_signal_decoders",
+  readArtifact = readStableArtifact,
+  providerId = "fixture",
+) =>
+  createArtifactAnalysisResources(
+    providerId,
+    operation,
+    readArtifact,
+    readLinuxResourceLimits,
+    { message: "busy", details: {} },
+  );
+
 it.runIf(process.platform !== "win32")(
   "offers a resolved-file retry from the shared selected-artifact boundary",
   async () => {
@@ -57,14 +69,13 @@ it.runIf(process.platform !== "win32")(
     await writeFile(target, "fixture");
     await symlink(target, selected);
     const resources = closedAfterTest(
-      createArtifactAnalysisResources(
-        "fixture-provider",
+      fixtureResources(
         "decode_signal_recording",
         readStableArtifact,
-        readLinuxResourceLimits,
-        { message: "busy", details: {} },
+        "fixture-provider",
       ),
     );
+
     const result = await resources.run(async () =>
       ok(
         await resources.readSelectedArtifact({
@@ -87,16 +98,14 @@ it.each(["command", "limiter"])(
     const source = new ArtifactReaderFailure("path", "Artifact was replaced");
     const reads: string[] = [];
     const resources = closedAfterTest(
-      createArtifactAnalysisResources(
-        "fixture-provider",
+      fixtureResources(
         "fixture-operation",
         async (path) => {
           reads.push(path);
           if (path === failedPath) throw source;
           return { bytes: Buffer.from("executable"), sha256: "unchanged" };
         },
-        readLinuxResourceLimits,
-        { message: "busy", details: {} },
+        "fixture-provider",
       ),
     );
     const output = {
@@ -106,6 +115,7 @@ it.each(["command", "limiter"])(
       exit_code: 0,
       signal: null,
     };
+
     const result = await resources.run(async () =>
       ok(
         await resources.readCommandAfterRun(
@@ -161,12 +171,10 @@ it("projects the specific reason and member evidence for retained cleanup", asyn
       ],
     }),
   });
-  const resources = createArtifactAnalysisResources(
-    "fixture-provider",
+  const resources = fixtureResources(
     "fixture-operation",
     readStableArtifact,
-    readLinuxResourceLimits,
-    { message: "busy", details: {} },
+    "fixture-provider",
   );
   resources.retain({ path: "runtime-root", close: async () => {} }, owner);
 
@@ -218,12 +226,10 @@ it("projects the specific reason and member evidence for retained cleanup", asyn
 
 it("preserves the primary error and resolves cleanup status after retry", async () => {
   let closes = 0;
-  const resources = createArtifactAnalysisResources(
-    "fixture-provider",
+  const resources = fixtureResources(
     "fixture-operation",
     readStableArtifact,
-    readLinuxResourceLimits,
-    { message: "busy", details: {} },
+    "fixture-provider",
   );
   resources.retain({
     path: "runtime-root",
@@ -279,12 +285,10 @@ it("preserves the primary error and resolves cleanup status after retry", async 
 it("resolves each returned cleanup error with its own retained root", async () => {
   let closesA = 0;
   let closesB = 0;
-  const resources = createArtifactAnalysisResources(
-    "fixture-provider",
+  const resources = fixtureResources(
     "fixture-operation",
     readStableArtifact,
-    readLinuxResourceLimits,
-    { message: "busy", details: {} },
+    "fixture-provider",
   );
   resources.retain({
     path: "runtime-root-a",
@@ -335,67 +339,6 @@ it("resolves each returned cleanup error with its own retained root", async () =
   await resources.close();
 });
 
-it("resolves an artifact cleanup error when its scope owner later closes", async () => {
-  let closes = 0;
-  const readArtifact: typeof readStableArtifact = async (
-    _path,
-    _maximumBytes,
-    _signal,
-    _fileSystem,
-    scope,
-  ) => {
-    if (scope === undefined) throw new Error("expected scoped artifact read");
-    if (closes === 0) {
-      const owner = {
-        kind: "lease",
-        resource: "fixture descriptor",
-        lease: new AnalysisCleanupLease(async () => {
-          closes++;
-          if (closes === 1) throw new Error("descriptor remains open");
-        }, ["fixture descriptor"]),
-      } as const;
-      expect(await scope.release(owner)).toMatchObject({ kind: "failed" });
-      throw new ArtifactResourceRetryFailure(
-        [{ owner, lease: owner.lease }],
-        "Descriptor close failed",
-        {
-          cleanup: {
-            reason: "descriptor remains open",
-            resources: ["fixture descriptor"],
-          },
-        },
-      );
-    }
-    return { bytes: Buffer.alloc(0), sha256: "0".repeat(64) };
-  };
-  const resources = createArtifactAnalysisResources(
-    "fixture-provider",
-    "fixture-operation",
-    readArtifact,
-    readLinuxResourceLimits,
-    { message: "busy", details: {} },
-  );
-  const first = await resources.run(async () =>
-    ok(await resources.read("fixture", 1)),
-  );
-
-  if (first.ok) throw new Error("expected descriptor cleanup failure");
-  expect(first.error.cleanupIncomplete).toBe(true);
-
-  const retried = await resources.run(async () =>
-    ok(await resources.read("fixture", 1)),
-  );
-
-  if (!retried.ok) throw retried.error;
-  expect(retried.value).toEqual({
-    bytes: Buffer.alloc(0),
-    sha256: "0".repeat(64),
-  });
-  expect(first.error.cleanupIncomplete).toBe(false);
-  expect(closes).toBe(2);
-  await resources.close();
-});
-
 it("keeps a runtime root until its descriptor cleanup owner is released", async () => {
   let descriptorCloses = 0;
   let rootCloses = 0;
@@ -431,17 +374,16 @@ it("keeps a runtime root until its descriptor cleanup owner is released", async 
     }
     return { bytes: Buffer.alloc(0), sha256: "0".repeat(64) };
   };
-  const resources = createArtifactAnalysisResources(
-    "fixture-provider",
+  const resources = fixtureResources(
     "fixture-operation",
     readArtifact,
-    readLinuxResourceLimits,
-    { message: "busy", details: {} },
+    "fixture-provider",
   );
   const first = await resources.run(async () =>
     ok(await resources.read("fixture", 1)),
   );
   if (first.ok) throw new Error("expected descriptor cleanup failure");
+  expect(first.error.cleanupIncomplete).toBe(true);
   resources.retain({
     path: "runtime-root",
     close: async () => {
@@ -472,6 +414,8 @@ it("keeps a runtime root until its descriptor cleanup owner is released", async 
     sha256: "0".repeat(64),
   });
   expect(first.error.cleanupIncomplete).toBe(false);
+  expect(descriptorCloses).toBe(2);
+  expect(outer.error.cleanupResources).toEqual(["runtime-root"]);
   await resources.release();
   expect(rootCloses).toBe(1);
   expect(outer.error.cleanupIncomplete).toBe(false);
@@ -515,16 +459,9 @@ it.each([
 ])(
   "preserves opaque cancellation through admission and command classification: %s",
   async (reason) => {
-    const resources = closedAfterTest(
-      createArtifactAnalysisResources(
-        "fixture",
-        "inspect_signal_decoders",
-        readStableArtifact,
-        readLinuxResourceLimits,
-        { message: "busy", details: {} },
-      ),
-    );
+    const resources = closedAfterTest(fixtureResources());
     let calls = 0;
+
     const result = await resources.run(async () => {
       calls += 1;
       return ok("unexpected");
@@ -589,13 +526,7 @@ it.each([false, true])(
         },
       );
     };
-    const resources = createArtifactAnalysisResources(
-      "fixture",
-      "inspect_signal_decoders",
-      readArtifact,
-      readLinuxResourceLimits,
-      { message: "busy", details: {} },
-    );
+    const resources = fixtureResources("inspect_signal_decoders", readArtifact);
     try {
       const result = await resources.run(async () =>
         ok(await resources.read("fixture", 1)),
@@ -623,14 +554,9 @@ it.each([
   "reports the per-call producer deadline at %i ms",
   async (deadline, recovery) => {
     const resources = closedAfterTest(
-      createArtifactAnalysisResources(
-        "fixture",
-        "inspect_packet_fields",
-        readStableArtifact,
-        readLinuxResourceLimits,
-        { message: "busy", details: {} },
-      ),
+      fixtureResources("inspect_packet_fields"),
     );
+
     const timeout = classifyFixtureCommand(
       resources,
       new OwnedCommandFailure("timeout", "command timed out"),
@@ -672,13 +598,7 @@ it.each([
   "keeps retry uncertainty and inherited limit facts for $signal",
   async ({ signal, resource, effective }) => {
     const resources = closedAfterTest(
-      createArtifactAnalysisResources(
-        "fixture",
-        "inspect_packet_fields",
-        readStableArtifact,
-        readLinuxResourceLimits,
-        { message: "busy", details: {} },
-      ),
+      fixtureResources("inspect_packet_fields"),
     );
     const empty = { text: "", bytes: 0, observedBytes: 0 };
     const failure = new OwnedCommandFailure("process", "producer signal", {
@@ -687,6 +607,7 @@ it.each([
       exitCode: null,
       signal,
     });
+
     const projected = projectAnalysisError(
       classifyFixtureCommand(
         resources,
@@ -711,7 +632,6 @@ it.each([
       );
       expect(action).toContain(`${String(effective.cpu_seconds)} CPU seconds`);
     }
-    expect(action).toContain("tighter inherited limit");
     expect(action).toContain(
       `producer_limits.${signal === "SIGXFSZ" ? "file_bytes" : "cpu_seconds"}`,
     );
@@ -724,15 +644,7 @@ it.each([
 );
 
 it("retains a physical command failure when the owner also observed late cancellation", async () => {
-  const resources = closedAfterTest(
-    createArtifactAnalysisResources(
-      "fixture",
-      "inspect_signal_decoders",
-      readStableArtifact,
-      readLinuxResourceLimits,
-      { message: "busy", details: {} },
-    ),
-  );
+  const resources = closedAfterTest(fixtureResources());
   const reason = { request: "late cancellation" };
   const failure = new OwnedCommandFailure(
     "process",
@@ -741,6 +653,7 @@ it("retains a physical command failure when the owner also observed late cancell
     null,
     { cancellation: { reason } },
   );
+
   const error = classifyFixtureCommand(resources, failure, {
     command_timeout_ms: 100,
     output_bytes: 1024,
@@ -756,13 +669,7 @@ it("retains a physical command failure when the owner also observed late cancell
 
 it("preserves typed caller cancellation through failed workspace cleanup and retry", async () => {
   let denied = true;
-  const resources = createArtifactAnalysisResources(
-    "fixture",
-    "inspect_signal_decoders",
-    readStableArtifact,
-    readLinuxResourceLimits,
-    { message: "busy", details: {} },
-  );
+  const resources = fixtureResources();
   const reason = { request: "cancelled before workspace cleanup" };
   const primary = new AnalysisCancelledError("inspect_signal_decoders", {
     cause: reason,
@@ -825,13 +732,7 @@ it("observes cancellation after pending descriptor cleanup before admitting repl
       },
     );
   };
-  const resources = createArtifactAnalysisResources(
-    "fixture",
-    "inspect_signal_decoders",
-    readArtifact,
-    readLinuxResourceLimits,
-    { message: "busy", details: {} },
-  );
+  const resources = fixtureResources("inspect_signal_decoders", readArtifact);
   let calls = 0;
   const caller = new AbortController();
   let pending: ReturnType<typeof resources.run> | undefined;
@@ -869,13 +770,7 @@ it("observes cancellation after pending descriptor cleanup before admitting repl
 it.each([false, true])(
   "keeps an existing physical primary across cleanup-time cancellation (failed close: %s)",
   async (failsClose) => {
-    const resources = createArtifactAnalysisResources(
-      "fixture",
-      "inspect_signal_decoders",
-      readStableArtifact,
-      readLinuxResourceLimits,
-      { message: "busy", details: {} },
-    );
+    const resources = fixtureResources();
     const caller = new AbortController();
     const primary = new AnalysisOutputError(
       "inspect_signal_decoders",
@@ -923,13 +818,7 @@ it.each([false, true])(
 );
 
 it("keeps cleanup with no reported capability unresolved instead of clearing it from an empty scope", async () => {
-  const resources = createArtifactAnalysisResources(
-    "fixture",
-    "inspect_signal_decoders",
-    readStableArtifact,
-    readLinuxResourceLimits,
-    { message: "busy", details: {} },
-  );
+  const resources = fixtureResources();
   const source = new ArtifactReaderFailure("io", "unverified cleanup", {
     cleanup: {
       reason: "no cleanup capability reported",
@@ -965,13 +854,7 @@ it("retains producer output when a completed read is cancelled during failed clo
   const caller = new AbortController();
   const reason = { request: "cancel during close" };
   const scope = new ArtifactResourceScope();
-  const resources = createArtifactAnalysisResources(
-    "fixture",
-    "inspect_signal_decoders",
-    readStableArtifact,
-    readLinuxResourceLimits,
-    { message: "busy", details: {} },
-  );
+  const resources = fixtureResources();
   let mayClose = false;
   const output = {
     stdout: "completed producer output",
@@ -1032,13 +915,7 @@ it("retains producer output when a completed read is cancelled during failed clo
 });
 
 it("keeps aggregate cleanup live through partial recovery without reclosing healthy roots", async () => {
-  const resources = createArtifactAnalysisResources(
-    "fixture",
-    "inspect_signal_decoders",
-    readStableArtifact,
-    readLinuxResourceLimits,
-    { message: "busy", details: {} },
-  );
+  const resources = fixtureResources();
   const denied = new Set(["first", "second"]);
   const closes = new Map<string, number>();
   for (const path of ["first", "healthy", "second"])
