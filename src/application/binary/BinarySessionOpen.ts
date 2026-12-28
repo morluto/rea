@@ -16,6 +16,7 @@ import {
   type AnalysisSnapshot,
 } from "../../domain/analysisSnapshot.js";
 import { parseBinaryTarget } from "../BinaryTargetResolver.js";
+import { debugCompanionRejectedError } from "../DebugCompanionAdmission.js";
 import type { ArtifactResourceScope } from "../../resources/index.js";
 import {
   EvidenceIntegrityError,
@@ -128,6 +129,8 @@ export const validateResolvedSessionTarget = (
   },
 ): Result<ResolvedSessionOpen, AnalysisError> => {
   const { current, target, route, options, stagedSnapshotMismatch } = input;
+  const unused = unusedPdbCompanion(target, route);
+  if (unused !== undefined) return err(unused);
   const sameTarget = sameSessionTarget(current?.target, target);
   const snapshotError = validateSnapshot({
     snapshot: options.snapshot,
@@ -139,6 +142,30 @@ export const validateResolvedSessionTarget = (
   });
   if (snapshotError !== undefined) return err(snapshotError);
   return { ok: true, value: { target, route, sameTarget } };
+};
+
+const unusedPdbCompanion = (
+  target: BinaryTarget,
+  route: SessionProviderRoute,
+): AnalysisError | undefined => {
+  if (target.format !== "pe" || target.pdbCompanion === undefined)
+    return undefined;
+  const provider = route.binding?.identity.id;
+  if (provider === "ghidra") return undefined;
+  return debugCompanionRejectedError(
+    target.sourcePath ?? target.path,
+    {
+      reason: `pdb_path is applied only by the ghidra provider; the selected provider is ${provider ?? "none"}`,
+      remediationAction:
+        "Select provider_id ghidra with Ghidra configured, or omit pdb_path to analyze without the PDB.",
+      diagnostics: {
+        pdb_path: target.pdbCompanion.sourcePath,
+        selected_provider: provider ?? null,
+        rejection: "provider_without_pdb_support",
+      },
+    },
+    "pdb_path",
+  );
 };
 
 const pdbCompanionKey = (target: BinaryTarget): string | undefined =>

@@ -4,7 +4,10 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { resolveSessionTarget } from "../../../src/application/binary/BinarySessionOpen.js";
+import {
+  resolveSessionTarget,
+  validateResolvedSessionTarget,
+} from "../../../src/application/binary/BinarySessionOpen.js";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import { stagedPdbFileName } from "../../../src/application/PdbCompanionAdmission.js";
 import { openBinaryInputSchema } from "../../../src/contracts/sessionLifecycleInputs.js";
@@ -321,4 +324,41 @@ describe("reopening with a changed pdb_path", () => {
     await resolveSessionTarget(input);
     expect(resolutions).toBe(1);
   });
+});
+
+describe("pdb_path provider routes", () => {
+  const validate = async (providerId: string | undefined) => {
+    const { image, pdbPath } = await files(matching);
+    const target = await parseBinaryTarget(image, { pdbPath });
+    if (!target.ok) throw new Error("Expected a target");
+    return validateResolvedSessionTarget({
+      current: undefined,
+      target: target.value,
+      options: {},
+      route: {
+        profile: null,
+        capabilities: new Map(),
+        binding:
+          providerId === undefined ? null : { identity: { id: providerId } },
+      },
+      stagedSnapshotMismatch: () => undefined,
+    } as unknown as Parameters<typeof validateResolvedSessionTarget>[0]);
+  };
+
+  it("accepts a route that applies the PDB", async () => {
+    expect((await validate("ghidra")).ok).toBe(true);
+  });
+
+  it.each(["ida", undefined])(
+    "refuses a route that would ignore the PDB: %s",
+    async (providerId) => {
+      expect(await validate(providerId)).toMatchObject({
+        ok: false,
+        error: {
+          constraint: "debug_companion_rejected",
+          diagnostics: { rejection: "provider_without_pdb_support" },
+        },
+      });
+    },
+  );
 });

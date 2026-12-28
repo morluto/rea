@@ -338,7 +338,8 @@ without it.
 Admission is not evidence that Ghidra applied symbols. The session reports
 that REA admitted and staged the PDB, and separately reports Ghidra's own PDB
 load state. Treat names as applied only when Ghidra reports the PDB loaded, and
-read the limitation text either way. Other providers leave `pdb_path` unused.
+read the limitation text either way. Opening a PDB-selecting target with any
+other provider is refused, because that provider would ignore the PDB.
 
 ## Loaded addresses and file offsets
 
