@@ -14,7 +14,7 @@ const independentJobs = [
   "static-deep",
 ];
 
-function workflowInputs(source, parseDocument) {
+function workflowInputs(source, parseDocument, eligibleJobs) {
   if (!source || source.includes("\uFFFD")) return undefined;
   const document = parseDocument(source);
   if (document.errors.length || document.warnings.length) return undefined;
@@ -22,7 +22,7 @@ function workflowInputs(source, parseDocument) {
   const jobs = { ...workflow.jobs };
   const steps = {};
   const ranges = [];
-  for (const name of independentJobs) {
+  for (const name of eligibleJobs) {
     if (!Object.hasOwn(jobs, name)) continue;
     const { steps: sequence, ...job } = jobs[name];
     if (!Array.isArray(sequence) || !sequence.length) return undefined;
@@ -41,12 +41,19 @@ function workflowInputs(source, parseDocument) {
   return { shared: { outside, workflow: { ...workflow, jobs } }, steps };
 }
 
-export function verifiedWorkflowSteps(repository, request, base, files) {
+export function verifiedWorkflowSteps(
+  repository,
+  request,
+  { base, files, packageChecks },
+) {
   try {
     const { base: target, head, workflowMerge: merge } = request;
     if (!isDeepStrictEqual(repository.changedFiles(target, merge), files))
       return false;
     const { parseDocument } = createRequire(import.meta.url)("yaml");
+    const eligibleJobs = packageChecks
+      ? [...independentJobs, "windows-native-build", "windows-curated"]
+      : independentJobs;
     const inputs = new Map();
     const read = (revision) => {
       if (!inputs.has(revision))
@@ -55,6 +62,7 @@ export function verifiedWorkflowSteps(repository, request, base, files) {
           workflowInputs(
             repository.readFiles(revision, [CI_WORKFLOW]).get(CI_WORKFLOW),
             parseDocument,
+            eligibleJobs,
           ),
         );
       return inputs.get(revision);
