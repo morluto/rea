@@ -4,7 +4,8 @@ import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from "@modelcontextprotocol/server";
 
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { FIRMWARE_TOOL_CONTRACTS } from "../../../src/contracts/firmware/firmwareToolContracts.js";
 import { firmwareResultSchemas } from "../../../src/domain/firmware/firmwareAnalysis.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
@@ -73,7 +74,10 @@ it.skipIf(process.platform !== "linux" || process.getuid?.() === 0)(
         await access(workspace);
         const delivered = await createToolResultDelivery(
           STDIO_DEFAULT_MAX_BUFFER_SIZE,
-        ).toCallToolResult(extracted, toolContract("extract_firmware"));
+        ).toCallToolResult(
+          extracted,
+          contractNamed(FIRMWARE_TOOL_CONTRACTS, "extract_firmware"),
+        );
         expect(delivered.isError).toBe(true);
         expect(delivered.structuredContent).toMatchObject({
           error: {
