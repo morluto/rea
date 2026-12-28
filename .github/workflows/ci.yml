@@ -278,6 +278,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: ${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && inputs.source_sha == '')) && 2 || 1 }}
+          sparse-checkout-cone-mode: false
+          sparse-checkout: &portable-paths |
+            /*
+            !/docs/assets/**/*.jpg
+            !/docs/assets/*.png
+            ${{ github.job != 'static' && '!/docs/releases/*.contributions.json' || '' }}
+            !/website/artwork/*.png
+            !/website/locales/*/messages.po
+            !/website/locales/messages.pot
+            !/website/public/assets/**/*.jpg
+            !/website/public/assets/**/*.mp4
+            !/website/public/contributors/avatars.png
+            ${{ github.job == needs.changes.outputs.test_shard_job && needs.changes.outputs.test_shards_built_only == 'true' && '!/src/**/*.test.ts' || '' }}
+            /src/application/Update.test.ts
+            /src/contracts/**/*.test.ts
+            /src/ghidra/**/*.test.ts
+            /src/process/**/*.test.ts
+            /src/windows/**/*.test.ts
+            ${{ github.job == needs.changes.outputs.test_shard_job && runner.arch == 'X64' && needs.changes.outputs.test_x64_checkout && fromJSON(needs.changes.outputs.test_x64_checkout) || '' }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
@@ -307,6 +326,7 @@ jobs:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           test "$(git rev-parse HEAD^2)" = "${PR_HEAD:?}"
+          git diff --cached --no-renames --shortstat HEAD^1 --
           node --run lint:comments -- --staged HEAD^1
       - name: Check source comments landed on main
         if: github.event_name == 'push' && inputs.source_sha == ''
@@ -318,6 +338,7 @@ jobs:
             if ! git cat-file -e "$1^{commit}" 2>/dev/null; then
               git fetch --no-tags --depth=1 origin "$1"
             fi
+            git diff --cached --no-renames --shortstat "$1" --
             node --run lint:comments -- --staged "$1"
           }
           check_comments_since "${PUSH_BASE:?}"
@@ -414,24 +435,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: &portable-checkout
           sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /*
-            !/docs/assets/**/*.jpg
-            !/docs/assets/*.png
-            !/docs/releases/*.contributions.json
-            !/website/artwork/*.png
-            !/website/locales/*/messages.po
-            !/website/locales/messages.pot
-            !/website/public/assets/**/*.jpg
-            !/website/public/assets/**/*.mp4
-            !/website/public/contributors/avatars.png
-            ${{ github.job == needs.changes.outputs.test_shard_job && needs.changes.outputs.test_shards_built_only == 'true' && '!/src/**/*.test.ts' || '' }}
-            /src/application/Update.test.ts
-            /src/contracts/**/*.test.ts
-            /src/ghidra/**/*.test.ts
-            /src/process/**/*.test.ts
-            /src/windows/**/*.test.ts
-            ${{ github.job == needs.changes.outputs.test_shard_job && runner.arch == 'X64' && needs.changes.outputs.test_x64_checkout && fromJSON(needs.changes.outputs.test_x64_checkout) || '' }}
+          sparse-checkout: *portable-paths
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false

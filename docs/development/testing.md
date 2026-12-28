@@ -1388,10 +1388,15 @@ attempt. A successful sweep requires both jobs and their nonempty reports;
 partial diagnostics and preflights do not establish complete mutation outcomes
 or qualify the release revision for mutation coverage.
 
-The build and deep static jobs need every test for platform detection, Knip
-and test discovery. Their checkout skips published images, videos, translation
-catalogs and release contribution records. Package verification keeps every
-tracked file for the repository skill snapshot.
+Static checks skip published images, videos and translation catalogs. They
+keep the release contribution JSON for formatting. Before checking comments,
+Git summarizes the staged changes against each baseline. This fetches missing
+versions together, including changed media, so the checker can read the old
+source without a separate request per file.
+
+The build and deep static jobs also skip release contribution records. They
+keep every test for platform detection, Knip and test discovery. Package
+verification keeps every tracked file for the repository skill snapshot.
 
 When fast CI runs the complete portable suite, the source-only projects start
 after classification, independently of build and static checks. Ten shards run
