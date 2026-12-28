@@ -564,9 +564,11 @@ suite. Fast CI runs it from the selected Python job after installing dependencie
 and preparing the compiled runtime; full qualification runs it from the deep
 static job. These producer tests do not establish real LLDB engine coverage.
 
-Vitest's persistent compile cache remains disabled. In complete fast CI runs,
-`cliTest` and the local stdio MCP fixtures reuse the Actions job's temporary
-Node compile cache across workers. The job owns cleanup. Outside Actions, without
+Vitest's persistent compile cache remains disabled. In complete fast CI runs
+and portable selections split across multiple shards, `cliTest` and the local
+stdio MCP fixtures reuse a temporary Node compile cache across workers in
+the same job. Single-shard selections keep their private fixture defaults.
+The job owns cleanup of its shared cache. Outside Actions, without
 an absolute cache path, or when the worker requests coverage or disables caching,
 standalone MCP fixtures omit the default cache. In those cases, `cliTest` uses
 a private cache and removes it after test-scoped processes finish.

@@ -600,6 +600,7 @@ jobs:
         env:
           MATRIX_SHARD: ${{ matrix.shard }}
           CI_TEST_SELECTION: ${{ needs.changes.outputs.test_selection }}
+          NODE_COMPILE_CACHE: ${{ matrix.shard != '1/1' && format('{0}/vitest-bytecode', runner.temp) || '' }}
           REA_CI_TEST_HISTORY_DIRECTORY: .cache/ci-test-history
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: >-
