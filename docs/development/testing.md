@@ -1423,13 +1423,15 @@ batches Git reads for just the source paths the checker needs from each
 baseline and the index. Git may still need other files to detect renames.
 Paths with line breaks skip the batch and are read by object ID.
 
-Deep static checks and Windows typechecking share a checkout. They keep all
-tests, website JavaScript and VitePress source. They skip published pages,
-website Python scripts, release contributions, schema summaries, changelog,
-plugin and license files. The build also keeps every test and the VitePress
-configuration for Knip. It checks the schema summaries and skips the rest of
-the documentation and website. Package verification keeps every tracked file
-for the repository skill snapshot.
+Deep static checks keep all tests, website JavaScript and VitePress source.
+They skip published pages, website Python scripts, release contributions,
+schema summaries, the changelog, plugin and license files.
+
+The build and Windows typecheck jobs share a checkout. They keep every test
+module, JavaScript and TypeScript helper, test JSON file and VitePress
+source. They skip the website and test data such as images, golden text and
+native samples. Only the build job needs schema summaries. Package
+verification keeps every tracked file for the repository skill snapshot.
 
 Portable tests and native test jobs keep the APK signature,
 CI analysis, process capture and browser scenario guides. They also keep

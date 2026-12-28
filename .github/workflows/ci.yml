@@ -455,7 +455,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: &static-checkout
+        with:
           sparse-checkout-cone-mode: false
           sparse-checkout: *static-paths
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -921,7 +921,7 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
+        with: &build-checkout
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /*
@@ -930,8 +930,18 @@ jobs:
             !/assets/
             !/docs/
             /docs/.vitepress/
+            /docs/**/*.[jt]s
+            /docs/**/*.[cm][jt]s
+            /docs/**/*.[jt]sx
+            /docs/**/package.json
             !/licenses/
             !/scripts/*website*.py
+            ${{ github.job != 'build' && '!/scripts/verify/advertised-schemas/tools/' || '' }}
+            !/tests/**
+            /tests/**/*.[jt]s
+            /tests/**/*.[cm][jt]s
+            /tests/**/*.[jt]sx
+            /tests/**/*.json
             !/website/
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -1690,7 +1700,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: matrix.suite == 'typecheck'
-        with: *static-checkout
+        with: *build-checkout
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: matrix.suite != 'typecheck'
         with: *portable-checkout
