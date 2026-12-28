@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
 from website import (
-    PageMetadata, REDIRECT_ROUTES, REDIRECT_RULES_PATH, SOCIAL_FIGURES, SITE_ORIGIN,
+    HeadOnlyMetadata, REDIRECT_ROUTES, REDIRECT_RULES_PATH, SOCIAL_FIGURES, SITE_ORIGIN,
     head_meta_keys, html_documents, indexable_pages, page_url, write_download_member,
 )
 from website_agents import NOTES_DOWNLOAD_PATH, SITEMAP_PATH, generated_asset_paths, prepare_discovery, prepare_markdown
@@ -187,14 +187,13 @@ def breadcrumb_list(source, url):
     }
 
 
-class SharingHeadParser(PageMetadata):
+class SharingHeadParser(HeadOnlyMetadata):
     """Collect the active metadata used by search images and redirect pages."""
 
     def __init__(self, source):
-        super().__init__()
         self.lang = None
         self.meta_tags = []
-        self.feed(source)
+        super().__init__(source, finalize=False)
 
     def handle_element_start(self, tag, attrs):
         if (
