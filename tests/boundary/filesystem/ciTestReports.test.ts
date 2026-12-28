@@ -1720,7 +1720,10 @@ it("runs the existing onboarding and Python producer guards from their selected 
     "node scripts/run-exclusive.mjs artifacts node --run check:ci:fast:tasks",
   );
   expect(scripts["check:ci:fast:tasks"]).toBe(
-    "node scripts/run-turbo.mjs run typecheck lint format:check",
+    "node scripts/run-turbo.mjs run typecheck lint:checks verify:module-boundaries format:check",
+  );
+  expect(scripts.lint).toBe(
+    "npm run lint:checks && npm run verify:module-boundaries",
   );
   expect(scripts["test:python"]).toBe("python3 scripts/run-python-tests.py");
   const downloadCache = jobs.python.steps.findIndex(

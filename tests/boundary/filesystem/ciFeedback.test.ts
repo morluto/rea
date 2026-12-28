@@ -402,7 +402,10 @@ it("records the actual static task graph with explicit source identity and no am
   });
   const head = await executeWorkflowFixture("git", ["rev-parse", "HEAD"]);
   expect(context.sourceSha).toBe(head.stdout.trim());
-  expect(context.taskHashes.lint).toMatch(/^[a-f0-9]{16}$/u);
+  expect(context.taskHashes["verify:module-boundaries"]).toMatch(
+    /^[a-f0-9]{16}$/u,
+  );
+  expect(context.taskHashes["lint:checks"]).toMatch(/^[a-f0-9]{16}$/u);
   expect(context.taskHashes.typecheck).toMatch(/^[a-f0-9]{16}$/u);
   expect(context.taskHashes["format:check"]).toMatch(/^[a-f0-9]{16}$/u);
   expect(context.taskHashes).not.toHaveProperty("jscpd");
@@ -415,7 +418,8 @@ it("records the actual static task graph with explicit source identity and no am
   expect(deep.taskHashes.jscpd).toMatch(/^[a-f0-9]{16}$/u);
   expect(deep.taskHashes).not.toHaveProperty("knip");
   expect(deep.taskHashes.compile).toMatch(/^[a-f0-9]{16}$/u);
-  expect(deep.taskHashes).not.toHaveProperty("lint");
+  expect(deep.taskHashes).not.toHaveProperty("lint:checks");
+  expect(deep.taskHashes).not.toHaveProperty("verify:module-boundaries");
   await expect(
     recordStaticTaskContext({
       outputDirectory: directory,
