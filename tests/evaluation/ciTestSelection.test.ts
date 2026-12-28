@@ -371,6 +371,34 @@ it("selects the policy tests for changes to the pull request title workflow", ()
 
 it.each([
   {
+    kind: "portable report",
+    inputs: ["scripts/ci/test-history.mjs", "scripts/ci/test-report.mjs"],
+    dedicated: [
+      "tests/boundary/filesystem/ciSummaryText.test.ts",
+      "tests/boundary/filesystem/ciTestHistory.test.ts",
+      "tests/boundary/filesystem/ciTestReports.test.ts",
+      "tests/boundary/filesystem/ciTestReportSourceContainment.test.ts",
+      "tests/boundary/filesystem/ciTestSequencer.test.ts",
+    ],
+    unrelated: "scripts/ci/static-check-report.mjs",
+  },
+  {
+    kind: "static report",
+    inputs: [
+      "scripts/ci/duplicate-report-path.mjs",
+      "scripts/ci/static-check-report.mjs",
+    ],
+    dedicated: [
+      "tests/boundary/filesystem/ciFailureReport.test.ts",
+      "tests/boundary/filesystem/ciFeedback.test.ts",
+      "tests/boundary/filesystem/ciStaticArtifacts.test.ts",
+      "tests/boundary/filesystem/staticCheckReports.test.ts",
+      "tests/boundary/filesystem/staticTaskCache.test.ts",
+      "tests/boundary/filesystem/typedLintRules.test.ts",
+    ],
+    unrelated: "scripts/ci/test-history.mjs",
+  },
+  {
     kind: "timing report",
     inputs: [
       ".github/workflows/ci-timings.yml",

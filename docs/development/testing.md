@@ -1756,6 +1756,10 @@ whole repository.
 Fast PRs can also focus on one of these groups along with tests and
 `CHANGELOG.md`:
 
+- The portable test report and history lookup cover report generation,
+  timing history and shard sequencing.
+- The static check reporter and duplicate report path helper cover diagnostics,
+  task caching, typed lint and failure reports.
 - The scheduled timing workflow, batch collector, failure reporter and its
   declaration cover both ends of the batch manifest, job parsing and routing.
 - The cache retention workflow and script cover retention and cache policy.

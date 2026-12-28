@@ -13,6 +13,8 @@ import {
   FULL_COVERAGE_REPORT_INPUTS,
   PR_CI_HEALTH_INPUTS,
   SHARED_BOUNDARY,
+  STATIC_REPORT_INPUTS,
+  TEST_REPORT_INPUTS,
   TIMING_BATCH_REPORT_INPUTS,
 } from "./lanes.mjs";
 import {
@@ -230,6 +232,31 @@ const SHARED_WORKFLOW_TESTS = [
   "tests/boundary/filesystem/workflowActionPinning.test.ts",
 ];
 const CI_TEST_GROUPS = [
+  {
+    kind: "portable report",
+    inputs: TEST_REPORT_INPUTS,
+    tests: [
+      ...SHARED_WORKFLOW_TESTS,
+      "tests/boundary/filesystem/ciSummaryText.test.ts",
+      "tests/boundary/filesystem/ciTestHistory.test.ts",
+      "tests/boundary/filesystem/ciTestReports.test.ts",
+      "tests/boundary/filesystem/ciTestReportSourceContainment.test.ts",
+      "tests/boundary/filesystem/ciTestSequencer.test.ts",
+    ],
+  },
+  {
+    kind: "static report",
+    inputs: STATIC_REPORT_INPUTS,
+    tests: [
+      ...SHARED_WORKFLOW_TESTS,
+      "tests/boundary/filesystem/ciFailureReport.test.ts",
+      "tests/boundary/filesystem/ciFeedback.test.ts",
+      "tests/boundary/filesystem/ciStaticArtifacts.test.ts",
+      "tests/boundary/filesystem/staticCheckReports.test.ts",
+      "tests/boundary/filesystem/staticTaskCache.test.ts",
+      "tests/boundary/filesystem/typedLintRules.test.ts",
+    ],
+  },
   {
     kind: "timing report",
     inputs: [".github/workflows/ci-timings.yml", ...TIMING_BATCH_REPORT_INPUTS],

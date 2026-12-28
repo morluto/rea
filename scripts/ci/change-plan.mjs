@@ -13,6 +13,8 @@ import {
   FULL_COVERAGE_REPORT_INPUTS,
   PR_CI_HEALTH_INPUTS,
   SHARED_BOUNDARY,
+  STATIC_REPORT_INPUTS,
+  TEST_REPORT_INPUTS,
   TIMING_BATCH_REPORT_INPUTS,
 } from "./lanes.mjs";
 import {
@@ -70,13 +72,11 @@ const PORTABLE_CI_REPORTERS = new Set([
   ...PR_CI_HEALTH_INPUTS,
   "scripts/ci/summary-text.mjs",
   "scripts/ci/test-progress-reporter.mjs",
-  "scripts/ci/test-report.mjs",
   "scripts/ci/test-timing-reporter.mjs",
-  "scripts/ci/test-history.mjs",
+  ...TEST_REPORT_INPUTS,
 ]);
 const STATIC_CODE_ONLY_INPUTS = [
-  "scripts/ci/duplicate-report-path.mjs",
-  "scripts/ci/static-check-report.mjs",
+  ...STATIC_REPORT_INPUTS,
   "scripts/ci/static-task-context.d.mts",
   "scripts/ci/static-task-context.mjs",
   "scripts/lib/module-layers.baseline.json",
