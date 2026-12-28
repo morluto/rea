@@ -3567,6 +3567,7 @@
 * **ci:** reduce fast test shard fanout ([#20259](https://github.com/morluto/rea/issues/20259)) ([7b82afc](https://github.com/morluto/rea/commit/7b82afc6c778e334cf6e07d8ccaff4d083f6f578))
 * **ci:** reduce garbage collection during full coverage merges ([#20662](https://github.com/morluto/rea/issues/20662)) ([84f5488](https://github.com/morluto/rea/commit/84f548873248493eb5a3f10054a90f7a013ec951))
 * **ci:** reduce Linux ARM64 memory during concurrent npm installs ([#26247](https://github.com/morluto/rea/issues/26247)) ([a54c109](https://github.com/morluto/rea/commit/a54c109d934d79db5a312ea6b2c54fed1cc88fb2))
+* **ci:** reduce Linux ARM64 memory when repacking the installed package ([#26367](https://github.com/morluto/rea/issues/26367)) ([6f87690](https://github.com/morluto/rea/commit/6f8769010e8662ee7f781fd23fdb660cd06e2b64))
 * **ci:** reduce Linux ARM64 package verifier peak memory ([#23965](https://github.com/morluto/rea/issues/23965)) ([b3c4b30](https://github.com/morluto/rea/commit/b3c4b30734d9b5a2478c844209aab0f0c81f9ca2))
 * **ci:** reduce package cleanup CPU on macOS ARM64 ([#24080](https://github.com/morluto/rea/issues/24080)) ([e0a988b](https://github.com/morluto/rea/commit/e0a988b4822995b5852c58ed2804fe7057d50ade))
 * **ci:** reduce peak memory during full coverage merges ([#24124](https://github.com/morluto/rea/issues/24124)) ([69e39af](https://github.com/morluto/rea/commit/69e39af82483c90357948fb7917a0e9e9e3dde25))
