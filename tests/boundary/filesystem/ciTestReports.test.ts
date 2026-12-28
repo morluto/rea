@@ -84,6 +84,11 @@ const pythonProducerJob = z.object({
   steps: stepsSchema,
 });
 
+const shardJob = z.object({
+  steps: stepsSchema,
+  outputs: z.object({ reported: z.string() }),
+});
+
 const workflow = async () =>
   z
     .object({
@@ -99,10 +104,8 @@ const workflow = async () =>
           }),
         }),
         "test-source": z.object({ steps: stepsSchema }),
-        "test-shard": z.object({
-          steps: stepsSchema,
-          outputs: z.object({ reported: z.string() }),
-        }),
+        "test-shard": shardJob,
+        "test-shard-source": shardJob,
         build: z.object({ steps: stepsSchema }),
         docs: z.object({ steps: stepsSchema }),
         python: pythonProducerJob,
@@ -181,6 +184,7 @@ async function expectShardResults(
     ["fast", "full", "test-shard-broad", true],
     ["fast", "full", "test-shard", true],
     ["fast", "selected", "test-shard", false],
+    ["fast", "selected", "test-shard-source", false],
     ["full", "full", "test-shard", false],
   ] as const) {
     for (const shard of results) {
@@ -397,42 +401,88 @@ it("requires complete reports and no pending Windows files before publishing a s
   });
 });
 
-it("requires a published report and a passing shard before skipping report setup", async () => {
-  const { "test-shard": shard, test } = await workflow();
-  const setup = test.steps.filter(
-    (step) =>
-      step.uses?.startsWith("actions/checkout@") ||
-      step.uses?.startsWith("actions/setup-node@") ||
-      step.uses === "./.github/actions/npm-cache" ||
-      step.name === "Run npm ci for portable reports" ||
-      step.with?.pattern === "vitest-report-*" ||
-      step.run?.includes("--merge-reports"),
+it("merges a source selection only when it needs no build inventory", async () => {
+  const { "test-shard-source": source, "test-shard": built } = await workflow();
+  const merge = source.steps.find((step) =>
+    step.run?.includes("--merge-reports"),
   );
-  expect(setup).toHaveLength(6);
-  for (const [result, outcome, id, reuse] of [
-    ["success", "success", "123", true],
-    ["success", "success", "", false],
-    ["success", "skipped", "", false],
-    ["failure", "success", "123", false],
-    ["failure", "failure", "", false],
-  ] as const) {
-    const reported = conditionValue(shard.outputs.reported, {
-      steps: { single_results: { outcome, outputs: { "artifact-id": id } } },
+  expect(merge?.run).toBe(
+    built.steps.find((step) => step.run?.includes("--merge-reports"))?.run,
+  );
+  expect(source.steps.find(isTestReport)?.run).toBe(
+    built.steps.find(isTestReport)?.run,
+  );
+  expect(source.steps.find(isTestReport)?.env).toMatchObject({
+    CI_VERIFY_TEST_INVENTORY: "true",
+    CI_TEST_SELECTION: "${{ needs.changes.outputs.test_selection }}",
+    CI_APPLE_SELECTED: "false",
+    CI_WINDOWS_SELECTED: "false",
+  });
+  for (const step of built.steps.filter(
+    (step) =>
+      step.run?.includes("test-group.mjs selected") ||
+      step.with?.name === "test-results",
+  ))
+    expect(source.steps).toContainEqual(step);
+  const outputs = {
+    apple: "false",
+    package: "false",
+    windows_test_candidates: "",
+    test_shadow_id: "",
+  };
+  const eligible = (changes: Partial<typeof outputs>) =>
+    stepConditionValue(merge?.if, {
+      steps: { selected: { outcome: "success" } },
+      matrix: { shard: "1/1" },
+      strategy: { "job-total": 1 },
+      needs: { changes: { outputs: { ...outputs, ...changes } } },
     });
-    const needs = {
-      changes: { outputs: { code: "true", tier: "fast" } },
-      "test-shard": { result, outputs: { reported: String(reported) } },
-    };
-    const env = { REPORT_READY: needsValue(test.env.REPORT_READY, needs) };
-    expect(needsValue(test["runs-on"], needs)).toBe(
-      reuse ? "ubuntu-slim" : "ubuntu-24.04-arm",
-    );
-    for (const step of setup)
-      expect(
-        stepConditionValue(step.if, { needs, env, cancelled: () => false }),
-      ).toBe(!reuse);
-  }
+  expect(eligible({})).toBe(true);
+  expect(eligible({ apple: "true" })).toBe(false);
+  expect(eligible({ package: "true" })).toBe(false);
+  expect(eligible({ windows_test_candidates: "candidates" })).toBe(false);
+  expect(eligible({ test_shadow_id: "123" })).toBe(false);
 });
+
+it.for(["test-shard", "test-shard-source"] as const)(
+  "requires a published report and a passing %s before skipping report setup",
+  async (test_shard_job) => {
+    const { [test_shard_job]: shard, test } = await workflow();
+    const setup = test.steps.filter(
+      (step) =>
+        step.uses?.startsWith("actions/checkout@") ||
+        step.uses?.startsWith("actions/setup-node@") ||
+        step.uses === "./.github/actions/npm-cache" ||
+        step.name === "Run npm ci for portable reports" ||
+        step.with?.pattern === "vitest-report-*" ||
+        step.run?.includes("--merge-reports"),
+    );
+    expect(setup).toHaveLength(6);
+    for (const [result, outcome, id, reuse] of [
+      ["success", "success", "123", true],
+      ["success", "success", "", false],
+      ["success", "skipped", "", false],
+      ["failure", "success", "123", false],
+      ["failure", "failure", "", false],
+    ] as const) {
+      const reported = conditionValue(shard.outputs.reported, {
+        steps: { single_results: { outcome, outputs: { "artifact-id": id } } },
+      });
+      const needs = {
+        changes: { outputs: { code: "true", tier: "fast", test_shard_job } },
+        [test_shard_job]: { result, outputs: { reported: String(reported) } },
+      };
+      const env = { REPORT_READY: needsValue(test.env.REPORT_READY, needs) };
+      expect(needsValue(test["runs-on"], needs)).toBe(
+        reuse ? "ubuntu-slim" : "ubuntu-24.04-arm",
+      );
+      for (const step of setup)
+        expect(
+          stepConditionValue(step.if, { needs, env, cancelled: () => false }),
+        ).toBe(!reuse);
+    }
+  },
+);
 
 it.for([
   ["fast", "full", "success", "reader", "vitest"],
@@ -802,6 +852,7 @@ it("uploads reports from failed tests when the test command ran", async () => {
   for (const [job, names] of [
     ["test-source", ["source"]],
     ["test-shard", ["full", "built", "selected"]],
+    ["test-shard-source", ["selected"]],
   ] as const) {
     const upload = jobs[job].steps.find((step) =>
       String(step.with?.name).startsWith("vitest-report-"),

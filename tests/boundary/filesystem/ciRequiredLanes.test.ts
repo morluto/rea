@@ -1184,7 +1184,12 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
     return active[0]?.with;
   };
   const source = checkout("test-source");
-  for (const job of ["test-shard", "test-shard-broad", "apple-artifacts"])
+  for (const job of [
+    "test-shard",
+    "test-shard-broad",
+    "test-shard-source",
+    "apple-artifacts",
+  ])
     expect(checkout(job)).toEqual(source);
   for (const suite of ["capabilities", "portable", "package"])
     expect(checkout("windows-curated", suite)).toEqual(source);
@@ -1253,7 +1258,7 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
             test_source_checkout: sources,
             test_x64_checkout: patterns,
             test_windows_checkout: windows,
-            test_shard_job: job === "test-shard-broad" ? job : "test-shard",
+            test_shard_job: job.startsWith("test-shard") ? job : "test-shard",
           },
         },
       },
@@ -1272,6 +1277,9 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
   expect(selection("test-shard", { arch: "X64" })).toBe(built);
   expect(selection("test-shard-broad", { patterns: x64Rules })).toBe(built);
   expect(selection("test-shard-broad", x64Inputs)).toBe(x64);
+  expect(selection("test-shard-source", { shards: sourceRules })).toBe(
+    selection("test-shard", { shards: sourceRules }),
+  );
   const sourceOnly = selection("test-source");
   expect(selection("test-source", { sources: "" })).toBe(all);
   const allocationReport =
@@ -1670,6 +1678,7 @@ it("holds broad PR shards and native checks behind static validation", async () 
     "python",
     "build",
     "test-shard",
+    "test-shard-source",
     "test-source",
     "test",
     "docs",
@@ -1693,6 +1702,14 @@ it("holds broad PR shards and native checks behind static validation", async () 
     }
   }
   expect(jobs["test-shard"]?.needs).not.toContain("static");
+  const source = jobs["test-shard-source"];
+  expect(source?.needs).toBe("changes");
+  expect(source?.strategy).toEqual(jobs["test-shard"]?.strategy);
+  expect(
+    stepsSchema
+      .parse(source?.steps)
+      .some((step) => step.uses?.startsWith("actions/download-artifact@")),
+  ).toBe(false);
   const stepRuns = z.array(z.object({ run: z.string().optional() }));
   expect(jobs["static-deep"]?.needs).toBe("changes");
   const staticRuns = stepRuns.parse(jobs.static?.steps);
@@ -1935,7 +1952,7 @@ it("binds provider build reuse to the current run while keeping standalone dispa
   expect(jobs.build?.if).toBe(
     "needs.changes.outputs.code == 'true' || needs.changes.outputs.build_cache == 'true' || needs.changes.outputs.apple == 'true'",
   );
-  for (const name of ["test-shard", "test-shard-broad"])
+  for (const name of ["test-shard", "test-shard-broad", "test-shard-source"])
     expect(jobs[name]?.if).toBe(
       `needs.changes.outputs.code == 'true' && needs.changes.outputs.tier != 'warm' && needs.changes.outputs.test_shard_job == '${name}'`,
     );
@@ -2445,6 +2462,28 @@ it("runs a selected PR subset in planner-owned groups and still gates it", async
     stderr: expect.stringContaining("apple-artifacts"),
   });
   await expect(gate({}, ran)).resolves.toMatchObject({ stderr: "" });
+  const early = { test_shard_job: "test-shard-source" };
+  const reported = { build: "success", "test-shard-source": "success" };
+  await expect(gate(early, reported)).resolves.toMatchObject({ stderr: "" });
+  await expect(gate(early, ran)).rejects.toMatchObject({
+    stderr: expect.stringContaining("test-shard-source"),
+  });
+  for (const result of ["skipped", "failure", "cancelled"])
+    await expect(
+      gate(early, { ...ran, "test-shard-source": result }),
+    ).rejects.toMatchObject({
+      stderr: expect.stringContaining("test-shard-source"),
+    });
+  await expect(
+    gate(early, { ...reported, build: "skipped" }),
+  ).rejects.toMatchObject({
+    stderr: expect.stringContaining("build"),
+  });
+  await expect(
+    gate({ ...early, ...applePlan }, reported),
+  ).rejects.toMatchObject({
+    stderr: expect.stringContaining("requires test shard job"),
+  });
   for (const name of ["test-shard", "build", "test"])
     await expect(gate({}, { ...ran, [name]: "skipped" })).rejects.toMatchObject(
       {
@@ -2515,7 +2554,7 @@ it("routes fast portable shards while preserving Linux x64 test coverage", async
   ]);
   expect(linuxX64TestShards("fast", portable)).toEqual([]);
   expect(linuxX64TestShards("fast", x64)).toEqual(testShards("fast", x64));
-  for (const job of ["test-shard", "test-shard-broad"]) {
+  for (const job of ["test-shard", "test-shard-broad", "test-shard-source"]) {
     const runner = z.string().parse(jobs[job]?.["runs-on"]);
     const context = (tier: string, shard: string, x64Shards: string) => ({
       needs: { changes: { outputs: { tier, test_x64_shards: x64Shards } } },

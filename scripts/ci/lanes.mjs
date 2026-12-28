@@ -38,10 +38,12 @@ export const FULL_COVERAGE_REPORT_INPUTS = [
 export const SHARED_BOUNDARY =
   /^(src\/process\/|src\/filesystem\/|src\/contracts\/tool|src\/server\/createServer|src\/cli\.ts|scripts\/ci\/|src\/domain\/json(?:StringByteLength|ValueByteLength|Serialization)\.ts$)/;
 
-export function testShardJob(event, tier, mode) {
-  return event === "pull_request" && tier === "fast" && mode === "full"
-    ? "test-shard-broad"
-    : "test-shard";
+export function testShardJob(event, tier, mode, sourceOnly = false) {
+  if (event === "pull_request" && tier === "fast") {
+    if (mode === "full") return "test-shard-broad";
+    if (mode === "selected" && sourceOnly) return "test-shard-source";
+  }
+  return "test-shard";
 }
 
 const sameJobs = (paths, jobs, { earlyInputs = [], ...selection } = {}) => ({

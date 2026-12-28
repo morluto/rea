@@ -549,7 +549,8 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &source-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: &portable-checkout
           sparse-checkout-cone-mode: false
           sparse-checkout: |
@@ -583,14 +584,17 @@ jobs:
             ${{ github.job == 'apple-artifacts' && env.NATIVE_SUITE == 'tests' && env.APPLE_PACKAGED_CHECKOUT && fromJSON(env.APPLE_PACKAGED_CHECKOUT) || '' }}
             ${{ github.job == 'windows-curated' && env.NATIVE_SUITE == 'portable' && '!/**/*.test.ts' || '' }}
             ${{ github.job == 'windows-curated' && (env.NATIVE_SUITE == 'capabilities' || env.NATIVE_SUITE == 'package') && needs.changes.outputs.test_windows_checkout && fromJSON(needs.changes.outputs.test_windows_checkout) || '' }}
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - &source-node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
-      - name: Cache npm package downloads
+      - &source-cache
+        name: Cache npm package downloads
         id: npm-cache
         uses: ./.github/actions/npm-cache
-      - run: npm ci
+      - &source-install
+        run: npm ci
         env: *npm-install-env
       - name: Run source tests without waiting for build
         id: source
@@ -615,7 +619,7 @@ jobs:
   test-shard:
     name: Test shard (${{ matrix.shard }})
     needs: [changes, build]
-    outputs:
+    outputs: &single-shard-report
       reported: >-
         ${{ steps.single_results.outcome == 'success' &&
             steps.single_results.outputs['artifact-id'] != '' }}
@@ -691,7 +695,8 @@ jobs:
           if-no-files-found: warn
           overwrite: true
           retention-days: 7
-      - name: Run the tests this pull request affects
+      - &selected-tests
+        name: Run the tests this pull request affects
         id: selected
         if: needs.changes.outputs.test_mode == 'selected'
         run: node scripts/ci/test-group.mjs selected "${MATRIX_SHARD}" --reporter=default --reporter=./scripts/ci/test-blob-reporter.mjs
@@ -704,7 +709,7 @@ jobs:
         if: >-
           !cancelled() && (success() || steps.full.outcome == 'failure' ||
           steps.built.outcome == 'failure' || steps.selected.outcome == 'failure')
-        with:
+        with: &built-blob
           name: vitest-report-built-${{ strategy.job-index }}
           compression-level: *report-compression
           path: .vitest/blob/*
@@ -739,14 +744,15 @@ jobs:
           CI_TEST_SELECTION: ${{ needs.changes.outputs.test_selection }}
           CI_APPLE_SELECTED: &apple-selected ${{ needs.changes.outputs.apple == 'true' && needs.build.outputs.apple_test_gate != 'false' }}
           CI_WINDOWS_SELECTED: &windows-selected ${{ needs.build.outputs.windows_curated == 'true' }}
-        run: |
+        run: &verify-selected-report |
           node scripts/ci/test-report.mjs
           test -s test-results.xml
           test -s test-results.json
           if [ ! -e .cache/ci-windows-test-files.json ]; then
             echo 'ready=true' >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - &selected-results
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: single_results
         if: steps.single_inventory.outcome == 'success' && steps.single_inventory.outputs.ready == 'true'
         with:
@@ -768,6 +774,45 @@ jobs:
     timeout-minutes: 30
     strategy: *portable-shard-strategy
     steps: *portable-shard-steps
+
+  test-shard-source:
+    name: Test shard (${{ matrix.shard }})
+    needs: changes
+    outputs: *single-shard-report
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.tier != 'warm' && needs.changes.outputs.test_shard_job == 'test-shard-source'
+    runs-on: *portable-shard-runner
+    timeout-minutes: 30
+    strategy: *portable-shard-strategy
+    steps:
+      - *source-checkout
+      - *source-node
+      - *source-cache
+      - *source-install
+      - *selected-tests
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && (success() || steps.selected.outcome == 'failure') }}
+        with: *built-blob
+      - name: Merge the single selected shard on its test runner
+        id: single_merge
+        if: >-
+          steps.selected.outcome == 'success' && matrix.shard == '1/1' &&
+          strategy['job-total'] == 1 && needs.changes.outputs.test_shadow_id == '' &&
+          needs.changes.outputs.apple == 'false' && needs.changes.outputs.package == 'false' &&
+          needs.changes.outputs.windows_test_candidates == ''
+        env: *fast-merge-env
+        run: *fast-merge-command
+      - name: Verify the selected inventory and summarize timings
+        id: single_inventory
+        if: steps.single_merge.outcome == 'success'
+        env:
+          SHARD_RESULT: ${{ steps.selected.outcome }}
+          MERGE_RESULT: ${{ steps.single_merge.outcome }}
+          CI_VERIFY_TEST_INVENTORY: "true"
+          CI_TEST_SELECTION: ${{ needs.changes.outputs.test_selection }}
+          CI_APPLE_SELECTED: "false"
+          CI_WINDOWS_SELECTED: "false"
+        run: *verify-selected-report
+      - *selected-results
 
   reverse-tools-quality:
     name: Reverse tools quality
@@ -968,7 +1013,8 @@ jobs:
       - name: Prepare the test distribution
         id: runtime
         if: &publish-test-runtime >-
-          (needs.changes.outputs.code == 'true' && needs.changes.outputs.tier != 'warm') ||
+          (needs.changes.outputs.code == 'true' && needs.changes.outputs.tier != 'warm' &&
+          needs.changes.outputs.test_shard_job != 'test-shard-source') ||
           needs.changes.outputs.sqlite == 'true'
         env:
           RELEASE_SOURCE: ${{ inputs.source_sha }}
@@ -1070,13 +1116,21 @@ jobs:
 
   test:
     name: Portable tests
-    needs: [changes, build, test-source, test-shard, test-shard-broad]
+    needs:
+      [
+        changes,
+        build,
+        test-source,
+        test-shard,
+        test-shard-broad,
+        test-shard-source,
+      ]
     outputs:
       windows_test_files: ${{ steps.test-report.outputs.windows_test_files }}
     if: ${{ !cancelled() && (needs.changes.result != 'success' || (needs.changes.outputs.code == 'true' && needs.changes.outputs.tier != 'warm')) }}
     runs-on: >-
-      ${{ needs['test-shard'].result == 'success' &&
-          needs['test-shard'].outputs.reported == 'true' &&
+      ${{ needs[needs.changes.outputs.test_shard_job].result == 'success' &&
+          needs[needs.changes.outputs.test_shard_job].outputs.reported == 'true' &&
           'ubuntu-slim' || 'ubuntu-24.04-arm' }}
     timeout-minutes: 10
     env:
@@ -1090,8 +1144,8 @@ jobs:
         ${{ needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'selected' &&
             needs[needs.changes.outputs.test_shard_job].result == 'success' && needs.test-source.result == 'skipped' }}
       REPORT_READY: >-
-        ${{ needs['test-shard'].result == 'success' &&
-            needs['test-shard'].outputs.reported == 'true' }}
+        ${{ needs[needs.changes.outputs.test_shard_job].result == 'success' &&
+            needs[needs.changes.outputs.test_shard_job].outputs.reported == 'true' }}
     steps:
       - name: Require portable test inputs
         id: inputs
@@ -2142,6 +2196,7 @@ jobs:
         signal_recording,
         test-shard,
         test-shard-broad,
+        test-shard-source,
         test-source,
         sqlite-runtime,
         test,
@@ -2206,6 +2261,7 @@ jobs:
               "changes": {"result": ${{ toJSON(needs.changes.result) }}, "outputs": {
                 "tier": ${{ toJSON(needs.changes.outputs.tier) }},
                 "test_mode": ${{ toJSON(needs.changes.outputs.test_mode) }},
+                "test_shard_job": ${{ toJSON(needs.changes.outputs.test_shard_job) }},
                 "confirm_apple_tests": ${{ toJSON(needs.changes.outputs.confirm_apple_tests) }},
                 "qualification_run_id": ${{ toJSON(needs.changes.outputs.qualification_run_id) }},
                 "code": ${{ toJSON(needs.changes.outputs.code) }},
@@ -2250,6 +2306,7 @@ jobs:
               "signal_recording": {"result": ${{ toJSON(needs.signal_recording.result) }}},
               "test-shard": {"result": ${{ toJSON(needs.test-shard.result) }}},
               "test-shard-broad": {"result": ${{ toJSON(needs.test-shard-broad.result) }}},
+              "test-shard-source": {"result": ${{ toJSON(needs.test-shard-source.result) }}},
               "test-source": {"result": ${{ toJSON(needs.test-source.result) }}},
               "sqlite-runtime": {"result": ${{ toJSON(needs.sqlite-runtime.result) }}},
               "test": {"result": ${{ toJSON(needs.test.result) }}, "outputs": {

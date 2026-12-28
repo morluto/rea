@@ -1466,6 +1466,13 @@ scope test needs the reverse tools, packet capture and Rizin tests. The
 curated Windows check needs the package lane and focused package tests.
 Only selections that run these checks need those extra files.
 
+When a fast PR fits in one shard and every selected test runs from source,
+the shard can start alongside the build. It waits for the build if the plan
+includes package checks, Apple checks or Windows test candidates, or if the
+planner cannot verify the selected checkout. The required gate still checks
+the build, the selected shard and its report. SQLite checks still receive
+the built runtime when they need it.
+
 If a selected file is a symlink or its name could change a sparse pattern,
 the test and report jobs both fall back to their wider checkouts. Neither
 tier retries tests.
