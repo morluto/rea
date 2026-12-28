@@ -81,7 +81,7 @@ function encodeCoverage(locations, counters) {
       [constants.ZSTD_c_overlapLog]: 5,
     };
     const counterParams = { [constants.ZSTD_c_hashLog]: 12 };
-    return `v20:${encode(columns, 6, locationParams)}:${encode(hits, 6, counterParams)}`;
+    return `v20:${encode(columns, 6, locationParams)}:${encode(hits, 5, counterParams)}`;
   }
   const maps = Object.fromEntries(names.map((name, i) => [name, rows[i]]));
   return `v18:${encode(maps, 9)}:${encode(counters, 9)}`;
