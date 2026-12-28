@@ -21,6 +21,7 @@ import {
   scopeFlags,
   sparseCheckoutFiles,
   workflowFixtureEnvironment,
+  workflowGit,
 } from "../../support/workflowGit.js";
 import {
   conditionValue,
@@ -1397,6 +1398,58 @@ it("keeps fast feedback separate from complete qualification", async () => {
   expect(full?.run).toBe(
     "node --run test:ci:shard:run -- --shard=${{ matrix.shard }} --coverage.reporter=text-summary",
   );
+});
+
+it("keeps producer and readiness inputs while package verification gets every tracked file", async () => {
+  const { jobs } = await workflow();
+  const checkout = (name: string) => {
+    const steps = stepsSchema
+      .parse(jobs[name]?.steps)
+      .filter((step) => step.uses?.startsWith("actions/checkout@"));
+    expect(steps, name).toHaveLength(1);
+    expect(steps[0]?.if, name).toBeUndefined();
+    return steps[0]?.with;
+  };
+  expect(checkout("package-e2e")?.["sparse-checkout"]).toBeUndefined();
+  const options = checkout("python");
+  expect(checkout("reconstruction-readiness")).toEqual(options);
+  expect(options?.["sparse-checkout-cone-mode"]).toBe(false);
+  const rules = z.string().parse(options?.["sparse-checkout"]);
+  const tracked = await workflowGit(process.cwd(), [
+    "ls-files",
+    "-z",
+    "--",
+    "patches",
+    ":(glob)bridge/**/test_*.py",
+    ":(glob)tests/support/analysis-efficiency/test_*.py",
+    "tests/conformance",
+    ":(exclude,glob)**/*.test.ts",
+  ]);
+  const inputs = [
+    ...tracked.split("\0").filter(Boolean),
+    ".github/actions/npm-cache/action.yml",
+    ".github/actions/portable-build-cache/action.yml",
+    ".npmrc",
+    ".nvmrc",
+    "package.json",
+    "package-lock.json",
+    "scripts/generate-completion-ledger.mjs",
+    "scripts/prepare.mjs",
+    "scripts/run-python-tests.py",
+    "scripts/verify-reconstruction-readiness.mjs",
+    "src/main.ts",
+    "tests/support/analysis-efficiency/corpus.json",
+    "turbo.json",
+  ];
+  const root = await createTestTempDirectory("rea-verifier-checkout-");
+  const selected = await sparseCheckoutFiles(root, rules, [
+    ...inputs,
+    "docs/releases/notes.json",
+    "src/domain/unrelated.test.ts",
+    "tests/evaluation/package/nativeAotDiagnostics.test.ts",
+    "website/worker.mjs",
+  ]);
+  expect(selected).toEqual(inputs.toSorted());
 });
 
 it("retains and uploads the verified package only on full Linux x64 runs", async () => {
