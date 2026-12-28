@@ -1,4 +1,3 @@
-import { appendFileSync } from "node:fs";
 import { relative } from "node:path";
 
 import { createVitest } from "vitest/node";
@@ -79,8 +78,7 @@ if (import.meta.main) {
   });
   try {
     const inputs = await planTestShardInputs(vitest);
-    if (inputs)
-      appendFileSync(process.env.GITHUB_OUTPUT, "inputs=" + inputs + "\n");
+    if (inputs) process.stdout.write("inputs=" + inputs + "\n");
   } finally {
     await vitest.close();
   }

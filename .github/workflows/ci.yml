@@ -885,7 +885,7 @@ jobs:
           fromJSON(steps.history.outputs.run-ids || '[]')[0] != null
         env:
           REA_CI_TEST_HISTORY_DIRECTORY: .cache/ci-test-history
-        run: node scripts/ci/plan-test-shards.mjs
+        run: node scripts/ci/plan-test-shards.mjs >> "$GITHUB_OUTPUT"
       - name: Prepare the test distribution
         id: runtime
         if: &publish-test-runtime >-

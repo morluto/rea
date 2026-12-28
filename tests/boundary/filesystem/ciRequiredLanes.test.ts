@@ -912,7 +912,8 @@ it("runs only the assigned tests when checkout includes files they read", async 
   const { jobs } = await workflow();
   const build = stepsSchema.parse(jobs.build?.steps);
   const plan = build.find(
-    (step) => step.run === "node scripts/ci/plan-test-shards.mjs",
+    (step) =>
+      step.run === 'node scripts/ci/plan-test-shards.mjs >> "$GITHUB_OUTPUT"',
   );
   expect(plan?.env?.REA_CI_TEST_HISTORY_DIRECTORY).toBe(
     ".cache/ci-test-history",
