@@ -312,11 +312,19 @@ it("checks the whole push and comments carried over from a cancelled push", asyn
   });
 });
 
-it("checks out test sources only for fast PRs and history only for revision comparisons", async () => {
+it("limits PR history without changing push, qualification or scheduled comparisons", async () => {
   const changes = (await workflow("ci.yml")).jobs.changes!;
-  const checkout = changes.steps?.find((step) =>
+  const [initial, fallback] = changes.steps!.filter((step) =>
     step.uses?.startsWith("actions/checkout@"),
-  )?.with;
+  );
+  const history = changes.steps!.find((step) => step.id === "history");
+  const checkout = initial?.with;
+  expect(fallback?.with).toEqual({ ...checkout, "fetch-depth": 0 });
+  expect(fallback?.env).toEqual(initial?.env);
+  expect(history?.env).toEqual({
+    BASE_SHA: "${{ github.event.pull_request.base.sha }}",
+    HEAD_SHA: "${{ github.event.pull_request.head.sha }}",
+  });
   const sparse = z.string().parse(checkout?.["sparse-checkout"]);
   const depth = z.string().parse(checkout?.["fetch-depth"]);
   const ref = z.string().parse(checkout?.ref);
@@ -324,7 +332,7 @@ it("checks out test sources only for fast PRs and history only for revision comp
   expect(checkout?.["sparse-checkout-cone-mode"]).toBe(false);
   const profiles = new Map<boolean, string>();
   for (const [event, full, fullOnPush, schedule, expectedDepth, traceTests] of [
-    ["pull_request", false, false, "", 0, true],
+    ["pull_request", false, false, "", 32, true],
     ["pull_request", true, false, "", 1, false],
     ["push", false, false, "", 1, false],
     ["push", false, true, "", 0, false],
@@ -347,6 +355,16 @@ it("checks out test sources only for fast PRs and history only for revision comp
         ),
       );
     expect(Number(expand(depth))).toBe(expectedDepth);
+    const probe = stepConditionValue(history?.if, context);
+    expect(probe).toBe(traceTests);
+    for (const complete of ["true", "false", ""]) {
+      const outcome = probe ? "success" : "skipped";
+      expect(
+        stepConditionValue(fallback?.if, {
+          steps: { history: { outcome, outputs: { complete } } },
+        }),
+      ).toBe(traceTests && complete !== "true");
+    }
     expect(expand(ref)).toBe(event === "pull_request" ? "" : "event-sha");
     expect(expand(ref, "caller-sha")).toBe("caller-sha");
     const rules = expand(sparse).trim();
@@ -355,6 +373,7 @@ it("checks out test sources only for fast PRs and history only for revision comp
   }
   const common = [
     ".nvmrc",
+    "scripts/ci/check-pr-history.sh",
     ...(await scriptImportClosure([
       "scripts/ci/qualification.mjs",
       "scripts/ci/baseline.mjs",
@@ -397,6 +416,60 @@ it("checks out test sources only for fast PRs and history only for revision comp
     expect(selected).toEqual(
       (traceTests ? [...common, ...inputs] : common).toSorted(),
     );
+  }
+});
+
+it("rejects a visible merge base when a shallow side hides the better one", async () => {
+  const steps = (await workflow("ci.yml")).jobs.changes!.steps!;
+  const probe = z
+    .string()
+    .parse(steps.find((step) => step.id === "history")?.run);
+  const origin = await createTestTempDirectory("rea-history-origin-");
+  await workflowGit(origin, ["init", "-q", "--template="]);
+  const tree = await workflowGit(origin, ["write-tree"]);
+  const commit = (label: string, ...parents: string[]) =>
+    workflowGit(origin, [
+      "commit-tree",
+      tree,
+      "-m",
+      label,
+      ...parents.flatMap((parent) => ["-p", parent]),
+    ]);
+  const root = await commit("root");
+  const shared = await commit("shared", root);
+  const side = await commit("side", root);
+  const later = await commit("later", shared);
+  const base = await commit("base", await commit("latest", later), side);
+  const head = await commit("head", shared);
+  const merge = await commit("tested", base, head);
+  await workflowGit(origin, ["update-ref", "refs/heads/tested", merge]);
+  expect(await workflowGit(origin, ["merge-base", base, head])).toBe(shared);
+  for (const [depth, visible, complete] of [
+    [4, root, false],
+    [5, shared, true],
+  ] as const) {
+    const checkout = await createTestTempDirectory("rea-history-checkout-");
+    await workflowGit(checkout, ["init", "-q", "--template="]);
+    await workflowGit(checkout, [
+      "fetch",
+      `--depth=${depth}`,
+      pathToFileURL(origin).href,
+      "refs/heads/tested",
+    ]);
+    expect(await workflowGit(checkout, ["merge-base", base, head])).toBe(
+      visible,
+    );
+    const output = join(checkout, "output");
+    await executeWorkflowFixture("bash", ["-ec", probe], {
+      env: workflowFixtureEnvironment({
+        GIT_DIR: join(checkout, ".git"),
+        GIT_WORK_TREE: checkout,
+        BASE_SHA: base,
+        HEAD_SHA: head,
+        GITHUB_OUTPUT: output,
+      }),
+    });
+    expect(await readFile(output, "utf8")).toBe(`complete=${complete}\n`);
   }
 });
 

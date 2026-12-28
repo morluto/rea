@@ -143,16 +143,36 @@ jobs:
           GIT_HTTP_LOW_SPEED_LIMIT: "1"
           GIT_HTTP_LOW_SPEED_TIME: "30"
         with:
-          ref: ${{ inputs.source_sha || (github.event_name != 'pull_request' && github.sha) || '' }}
-          fetch-depth: ${{ (env.CI_FULL == 'true' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && vars.REA_CI_FULL_ON_PUSH != 'true') || (github.event_name == 'schedule' && github.event.schedule != '23 1,5,7,11,13,17,19,23 * * *')) && 1 || 0 }}
+          ref: &classifier-ref ${{ inputs.source_sha || (github.event_name != 'pull_request' && github.sha) || '' }}
+          fetch-depth: >-
+            ${{ (env.CI_FULL == 'true' || github.event_name == 'workflow_dispatch' ||
+            (github.event_name == 'push' && vars.REA_CI_FULL_ON_PUSH != 'true') ||
+            (github.event_name == 'schedule' && github.event.schedule != '23 1,5,7,11,13,17,19,23 * * *')) && 1 ||
+            github.event_name == 'pull_request' && 32 || 0 }}
           sparse-checkout-cone-mode: false
-          sparse-checkout: |
+          sparse-checkout: &classifier-paths |
             /.nvmrc
             /scripts/ci/
             /scripts/lib/docs-facts.mjs
             /scripts/lib/test-projects.mjs
             /scripts/verify/source-tokens.mjs
             ${{ github.event_name == 'pull_request' && env.CI_FULL != 'true' && env.PR_CLASSIFIER_INPUTS || '' }}
+      - name: Check pull request history
+        id: history
+        if: github.event_name == 'pull_request' && env.CI_FULL != 'true'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bash scripts/ci/check-pr-history.sh >> "$GITHUB_OUTPUT"
+      - name: Fetch full history for unresolved comparisons
+        if: steps.history.outcome == 'success' && steps.history.outputs.complete != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env: *checkout-http-stall
+        with:
+          ref: *classifier-ref
+          fetch-depth: 0
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *classifier-paths
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false

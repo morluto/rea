@@ -1635,6 +1635,12 @@ effect reaches further than its imports show, such as runtime registration, gene
 subprocesses or bridges. Adding the label starts full qualification at once,
 and later pushes stay on the full tier while the label remains.
 
+Fast PR classification and CodeQL language selection start with 32 generations
+of Git history. Each job checks that the base and head have a single merge
+base and that neither side reaches a history boundary outside its ancestry.
+If either check fails, the job fetches the full history before comparing paths.
+The fallback keeps the same revision and sparse checkout.
+
 `scripts/ci/test-selection.mjs` owns the selection. It reads the checked-out
 revision and selects:
 
