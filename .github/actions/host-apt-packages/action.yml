@@ -5,13 +5,13 @@ inputs:
     description: Space-separated package names from the already selected signed sources.
     required: true
   download-timeout-seconds:
-    description: Deadline in seconds for each of three download attempts, before the five-second termination grace.
+    description: Maximum seconds per download attempt, before the five-second termination grace.
     default: "180"
   install-recommends:
     description: Leave APT's recommendation policy in effect when true.
     default: "true"
   retry-canonical-archive:
-    description: Switch Azure entries in the runner's APT mirror list to the canonical Ubuntu archive after a download timeout.
+    description: Cap the first Azure attempt at 45 seconds and switch Azure mirror entries to the canonical Ubuntu archive on timeout.
     default: "false"
 runs:
   using: composite
@@ -37,16 +37,23 @@ runs:
         # so a later attempt reconnects and continues rather than restarting.
         mirror_list=/etc/apt/apt-mirrors.txt
         azure_archive='^([[:blank:]]*)https://azure[.]archive[.]ubuntu[.]com/ubuntu([/[:space:]]|$)'
+        can_retry_canonical() {
+          [[ "$REA_APT_RETRY_CANONICAL_ARCHIVE" == 'true' && -s "$mirror_list" ]] &&
+            grep -Eq "$azure_archive" "$mirror_list"
+        }
         for attempt in 1 2 3; do
-          if sudo timeout --kill-after=5s "${REA_APT_DOWNLOAD_TIMEOUT}s" \
+          deadline=$REA_APT_DOWNLOAD_TIMEOUT
+          if [[ "$attempt" == 1 ]] && [ "$deadline" -gt 45 ] && can_retry_canonical; then
+            deadline=45
+          fi
+          if sudo timeout --kill-after=5s "${deadline}s" \
             apt-get -o Acquire::Retries=2 --download-only install "${options[@]}" -- "${packages[@]}"; then
             sudo DEBIAN_FRONTEND=noninteractive apt-get --no-download install "${options[@]}" -- "${packages[@]}"
             exit 0
           else
             status=$?
             echo "APT package download attempt ${attempt} failed (exit ${status})" >&2
-            if [[ "$REA_APT_RETRY_CANONICAL_ARCHIVE" == 'true' && "$status" -eq 124 && "$attempt" -lt 3 && -s "$mirror_list" ]] &&
-              grep -Eq "$azure_archive" "$mirror_list"; then
+            if [[ "$status" -eq 124 && "$attempt" -lt 3 ]] && can_retry_canonical; then
               # Keep the signed source stanzas and the local mirror URI used by APT's indexes.
               sudo sed -E -i.canonical.bak "s@${azure_archive}@\\1https://archive.ubuntu.com/ubuntu\\2@" "$mirror_list"
               echo 'Retrying package downloads using the canonical Ubuntu archive' >&2

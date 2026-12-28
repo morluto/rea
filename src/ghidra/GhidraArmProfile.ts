@@ -119,13 +119,9 @@ const selectArmLane = (
     );
   const fixedAddress = metadata.type === ET_EXEC;
   const baseFloat = declaresBaseFloat(metadata);
-  if (
-    !fixedAddress &&
-    !baseFloat &&
-    !(metadata.type === ET_DYN && metadata.hasInterpreter === true)
-  )
+  if (!fixedAddress && metadata.type !== ET_DYN && !baseFloat)
     return err(
-      "This Ghidra ARM lane supports ET_EXEC and ET_DYN with PT_INTERP; shared images without PT_INTERP and relocatable objects need separate load verification.",
+      "This Ghidra ARM lane supports ET_EXEC programs and ET_DYN programs and shared libraries; relocatable objects need separate load verification.",
     );
   if ((metadata.flags & EF_ARM_BE8) !== 0)
     return err(

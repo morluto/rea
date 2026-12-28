@@ -31,9 +31,10 @@ bytes, whether or not the header declares `hdrcharset=BINARY`; GNU tar
 writes such names without it. A named `SCHILY.xattr.*` record can contain
 arbitrary attribute bytes, as in archives written by bsdtar (libarchive).
 REA checks the record framing and skips the attribute without displaying or
-restoring it. REA also accepts Latin-1 in `GNU.sparse.name`. Other pax
-values must be UTF-8. Member contents are hashed and classified like ZIP
-members, so an ELF, Godot PCK or
+restoring it. REA also accepts Latin-1 in `GNU.sparse.name`. It does not report
+the values of `GNU.dumpdir`, `GNU.volume.label` and `GNU.volume.filename`, so
+they can hold any bytes. Other pax values must be UTF-8. Member contents are
+hashed and classified like ZIP members, so an ELF, Godot PCK or
 UnityFS member inside a tarball is named by its format.
 
 Directory, symbolic link, device and FIFO headers store no data blocks, as
@@ -150,9 +151,12 @@ only the last includes the full marker.
 
 ## Members that are not read
 
-Hard links, character and block devices, FIFOs, GNU sparse members (typeflag
-`S` or pax `GNU.sparse.*`) and vendor typeflags are reported as traversal
-omissions, which make coverage `unknown`. A GNU volume label and the
+Hard links, character and block devices, FIFOs, sparse members and vendor
+typeflags are reported as traversal omissions, which make coverage `unknown`.
+The reader recognizes GNU typeflag `S` and the pax keys `GNU.sparse.*`,
+`SCHILY.realsize` and `SUN.holesdata`. Stored bytes alone can omit holes or
+include padding where a reader should return zeros. REA skips the stored
+payload and continues with the next member. A GNU volume label and the
 archive's own `./` root carry no occurrence. Pre-POSIX (v7) headers without
 the ustar magic are unsupported. So are the continuation headers
 that start the second and later volumes of a `tar -M` set.
@@ -167,7 +171,7 @@ Unsafe member paths are handled as they are for ZIP. An absolute path, a
 `..` component, a member name that ends in `/.` or a NUL refuses inventory with a path error, and
 extraction never writes outside its fresh output root.
 
-For pax sparse members, `GNU.sparse.name` supplies the path in the omission.
+For GNU pax sparse members, `GNU.sparse.name` supplies the path in the omission.
 The stored name still determines how much data to skip. The reader passes
 a sparse name such as `./` through the usual path checks even when a regular
 directory of that name would stand for the archive root. When a local pax path

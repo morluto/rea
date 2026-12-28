@@ -18,6 +18,7 @@ import {
 } from "./analysisViewErrors.js";
 import {
   createRowByteBudget,
+  fallbackEnvelopeTooLarge,
   WIDEST_VIEW_PAGE_COVERAGE,
 } from "./analysisViewPageBudget.js";
 import type { recordedArrayViewSchema } from "./analysisViewRequest.js";
@@ -87,11 +88,28 @@ export const projectRecordedArrayView = (
     ],
     unknowns: [],
   };
-  const pageBudget = () =>
-    createRowByteBudget(
-      { ...result, coverage: WIDEST_VIEW_PAGE_COVERAGE },
+  const end = Math.min(value.length, view.offset + view.limit);
+  const first =
+    view.offset < end ? (value[view.offset] as JsonValue) : undefined;
+  const startPage = () => {
+    const budget = createRowByteBudget(
+      first === undefined
+        ? result
+        : { ...result, coverage: WIDEST_VIEW_PAGE_COVERAGE },
       "reject",
     );
+    if (first === undefined) return budget.envelopeFits ? budget : undefined;
+    if (budget.admit(first)) return budget;
+    if (
+      fallbackEnvelopeTooLarge(
+        1,
+        { ...result, rows: [first] },
+        pageViewCoverage(view.offset, 1, value.length),
+      )
+    )
+      return undefined;
+    return budget;
+  };
   const omitParameters = (reason: "bytes" | "depth") => {
     result = {
       ...result,
@@ -106,10 +124,10 @@ export const projectRecordedArrayView = (
   };
   if (result.source_parameters !== null && exceedsEvidenceResultDepth(result))
     omitParameters("depth");
-  let budget = pageBudget();
-  if (!budget.envelopeFits) {
+  let budget = startPage();
+  if (budget === undefined && result.source_parameters !== null) {
     omitParameters("bytes");
-    budget = pageBudget();
+    budget = startPage();
   }
   const tooLarge = () =>
     err(
@@ -125,21 +143,10 @@ export const projectRecordedArrayView = (
         }),
       ),
     );
-  if (!budget.envelopeFits) return tooLarge();
-  const end = Math.min(value.length, view.offset + view.limit);
+  if (budget === undefined) return tooLarge();
   for (let i = view.offset; i < end; i++) {
     const row = value[i] as JsonValue;
-    let fits = budget.admit(row);
-    if (!fits && rows.length === 0 && result.source_parameters !== null) {
-      omitParameters("bytes");
-      budget = pageBudget();
-      if (!budget.envelopeFits) return tooLarge();
-      fits = budget.admit(row);
-    }
-    if (!fits) {
-      if (rows.length === 0) return tooLarge();
-      break;
-    }
+    if (rows.length > 0 && !budget.admit(row)) break;
     if (exceedsRecordedRowDepth(row)) {
       if (rows.length === 0) return recordedArrayDepthRefusal();
       break;

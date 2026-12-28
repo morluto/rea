@@ -32,7 +32,10 @@ const workflowSchema = z.object({
             id: z.string().optional(),
             name: z.string().optional(),
             env: z
-              .object({ REA_CI_WINDOWS_CURATED: z.string().optional() })
+              .object({
+                REA_CI_WINDOWS_CURATED: z.string().optional(),
+                NODE_COMPILE_CACHE: z.string().optional(),
+              })
               .optional(),
             if: z.unknown().optional(),
             run: z.string().optional(),
@@ -59,7 +62,9 @@ const explicitPaths = async (
           .flatMap((job) => job.steps ?? [])
           .map((step) => step.run)
           .filter((value) =>
-            value?.trim().startsWith("npm run test:focused -- "),
+            /^(?:npm run|node --run) test:focused -- /u.test(
+              value?.trim() ?? "",
+            ),
           );
   expect(
     runs.length,
@@ -133,10 +138,10 @@ describe("curated Windows test lane", () => {
       (step) => step.with?.name === "windows-native-controls",
     );
     const verify = steps.findIndex(
-      (step) => step.run === "npm run verify:windows-native:artifact",
+      (step) => step.run === "node --run verify:windows-native:artifact",
     );
     const build = steps.findIndex(
-      (step) => step.run === "npm run build:cached",
+      (step) => step.run === "node --run build:cached",
     );
     expect(download).toBeGreaterThanOrEqual(0);
     expect(verify).toBeGreaterThan(download);
@@ -149,7 +154,7 @@ describe("curated Windows test lane", () => {
     );
     const steps = workflow.jobs["windows-curated"]?.steps ?? [];
     const build = steps.findIndex(
-      (step) => step.run === "npm run build:cached",
+      (step) => step.run === "node --run build:cached",
     );
     const boundary = steps.findIndex(
       (step) => step.with?.name === "windows-process-boundary-fixture",
@@ -206,8 +211,8 @@ it("checks Windows source independently of the built runtime and native fixtures
     );
   }
   for (const command of [
-    "npm run verify:windows-native:artifact",
-    "npm run build:cached",
+    "node --run verify:windows-native:artifact",
+    "node --run build:cached",
   ]) {
     expect(steps.find((step) => step.run === command)?.if).toBe(runtimeRows);
   }
@@ -287,9 +292,13 @@ it("schedules Windows capability, compiler, installed package, and portable chec
   expect(
     steps.filter((step) => step.env?.REA_CI_WINDOWS_CURATED === "1"),
   ).toEqual(portableCommandSteps);
-  expect(portableCommandSteps[0]?.name).toBe(
-    "Run curated Windows capability tests",
-  );
+  expect(
+    steps.filter((step) => step.env?.NODE_COMPILE_CACHE !== undefined),
+  ).toEqual(portableCommandSteps);
+  expect(portableCommandSteps[0]).toMatchObject({
+    name: "Run curated Windows capability tests",
+    env: { NODE_COMPILE_CACHE: "${{ runner.temp }}/vitest-bytecode" },
+  });
   expect(portableCommandSteps[0]?.run).toMatch(
     /^npx vitest run .*\btests\/process-global\/portableCommand\.test\.ts\b/u,
   );

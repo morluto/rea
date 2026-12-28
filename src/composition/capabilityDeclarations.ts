@@ -12,6 +12,10 @@ import { LABVIEW_PROVIDER_IDENTITY } from "../labview/LabviewProviderIdentity.js
 import { APK_SIGNATURE_PROVIDER_IDENTITY } from "../apkSignature/ApkSignatureRelease.js";
 import { APKTOOL_PROVIDER_IDENTITY } from "../apktool/ApktoolProviderIdentity.js";
 import {
+  BINARY_NINJA_OPERATIONS,
+  BINARY_NINJA_PROVIDER_IDENTITY,
+} from "../binaryNinja/BinaryNinjaProviderCapabilities.js";
+import {
   HAR_CAPTURE_PROVIDER_IDENTITY,
   MITMPROXY_CAPTURE_PROVIDER_IDENTITY,
   QLOG_CAPTURE_PROVIDER_IDENTITY,
@@ -29,6 +33,7 @@ import {
   ANDROID_APPLICATION_PROVIDER,
   APPLE_APPLICATION_PROVIDER,
   APPLE_IPS_PROVIDER,
+  PRIVACY_MANIFEST_PROVIDER,
   PROVISIONING_PROFILE_PROVIDER,
   ARTIFACT_GRAPH_PROVIDER,
   BINARY_HARDENING_PROVIDER,
@@ -58,7 +63,7 @@ import {
   PE_IMPORTS_PROVIDER,
   PE_LOAD_CONFIG_PROVIDER,
   PE_UNWIND_RANGES_PROVIDER,
-  MFC_CLASSES_PROVIDER,
+  CPP_CLASSES_PROVIDER,
   PE_OVERLAY_PROVIDER,
   PE_RESOURCES_PROVIDER,
   UNIFFI_LIBRARY_PROVIDER,
@@ -198,6 +203,11 @@ export const CAPABILITY_DECLARATIONS = {
       }),
     ],
   },
+  binaryNinja: {
+    providers: [
+      providerBinding(BINARY_NINJA_PROVIDER_IDENTITY, BINARY_NINJA_OPERATIONS),
+    ],
+  },
   appleApplicationGraph: singleOperation(
     APPLE_APPLICATION_PROVIDER,
     "project_apple_application_graph",
@@ -206,6 +216,10 @@ export const CAPABILITY_DECLARATIONS = {
   provisioningProfile: singleOperation(
     PROVISIONING_PROFILE_PROVIDER,
     "inspect_provisioning_profile",
+  ),
+  privacyManifest: singleOperation(
+    PRIVACY_MANIFEST_PROVIDER,
+    "inspect_privacy_manifests",
   ),
   applicationWorkflows: {
     providers: [
@@ -536,7 +550,7 @@ export const CAPABILITY_DECLARATIONS = {
     PE_LOAD_CONFIG_PROVIDER,
     "inspect_pe_load_config",
   ),
-  mfcClasses: singleOperation(MFC_CLASSES_PROVIDER, "inspect_mfc_classes"),
+  cppClasses: singleOperation(CPP_CLASSES_PROVIDER, "inspect_cpp_classes"),
   peUnwindRanges: singleOperation(
     PE_UNWIND_RANGES_PROVIDER,
     "inspect_pe_unwind_ranges",

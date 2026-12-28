@@ -364,9 +364,12 @@ repeating `procedure_pseudo_code` or `analyze_function` for one function does
 not run the native decompiler again. A rename, comment or payload-limit change
 discards them.
 
-`decompile-all` and `batch_decompile` name the next functions they will
-request, up to 32 at a time, and the bridge decompiles them in the background
-with up to eight native decompiler processes. Results, per-function failures,
+`decompile-all` and `batch_decompile` name the functions they will request next,
+up to 256 with every 32nd request, and the bridge decompiles them in the
+background with up to eight native decompiler processes. Among the names after
+the first 32 it starts the largest function bodies first, at most eight per
+list and sixteen unclaimed, so a slow function runs beside many short ones
+instead of after them. The next 31 functions follow in order. Results, per-function failures,
 the journal and file order are the same as a serial run. The request that names
 them decompiles its own function at once on the session's decompiler and never
 waits for a worker to start. Workers start only for the queued functions, one
@@ -375,7 +378,7 @@ queued function as soon as its decompiler is open. A later request uses a
 finished result for its function, including a failure or timeout, without
 decompiling it again; waits for one still running, whose own decompile deadline
 bounds the wait; or decompiles a queued one itself. Cancelling that request
-cancels the read-ahead. Selectors beyond 32 are ignored. The workers run on
+cancels the read-ahead. Selectors beyond 256 are ignored. The workers run on
 REA's own threads, separate from Ghidra's shared pools, and close their
 decompiler processes after 30 seconds without work, a Program edit, a
 payload-limit change, cancellation or shutdown. Each worker is a native
@@ -616,6 +619,13 @@ existing project (`REA_GHIDRA_PROJECT_PATH`) keeps the flags its analysis
 already stored. A flag without that bookmark keeps an unknown origin; REA does
 not treat it as declared. Analysis profiles version this observation contract so older
 snapshots cannot replay unqualified results.
+
+Ghidra starts its Swift demangler once for every Swift symbol. On macOS, a fresh
+import passes Ghidra the `swift-demangle` that `xcrun --find` selects, because
+Ghidra's own choice, `/usr/bin/swift`, starts several times slower and returns
+the same names. Set `GHIDRA_SWIFT_DEMANGLER` in the environment that starts REA
+to choose another demangler. When `xcrun` finds none, Ghidra keeps its own
+lookup.
 
 On non-Windows hosts, the ephemeral import repair clears no-return flags on the
 known returning external ABI names `malloc`, `__tls_get_addr`, `memcpy`, `memset`,

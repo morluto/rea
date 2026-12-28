@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { completeSteps } from "../../tests/support/completeSteps.js";
 
 import type {
   ArtifactInventoryCoverage,
@@ -6,11 +7,14 @@ import type {
 } from "./artifactGraph.js";
 import type { InventorySet } from "./artifactInventoryEvidence.js";
 import {
-  buildMemberIndex,
+  buildMemberIndexSteps,
   type MemberIndexMember,
 } from "./artifactFamilyClusteringIndex.js";
 import { selectedArtifactFamilyBudgets } from "./artifactFamilyClusteringLimits.js";
 import { AnalysisResourceConstraintError } from "./analysisErrorCore.js";
+
+const buildMemberIndex = (input: Parameters<typeof buildMemberIndexSteps>[0]) =>
+  completeSteps(buildMemberIndexSteps(input));
 
 const artifactNode = (
   id: string,

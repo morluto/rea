@@ -8,6 +8,7 @@ import {
   rename,
   rm,
   stat,
+  truncate,
   writeFile,
   type FileHandle,
 } from "node:fs/promises";
@@ -1361,6 +1362,35 @@ describe("inspect_yara_matches with a yara stand-in", () => {
       },
     });
   });
+
+  it.each(["rule", "sample"] as const)(
+    "keeps a %s file above 64 GiB out of parameter recovery",
+    async (input) => {
+      const { sample, rule, service, args } = await fixture("match");
+      const path = input === "rule" ? rule : sample;
+      const maximum = 64 * 1024 ** 3;
+      await truncate(path, maximum + 1);
+      const failed = await refusal(
+        service.inspect({ path: sample, rule_paths: [rule] }),
+      );
+      const projected = projectAnalysisError(failed);
+      expect(projected.details).not.toHaveProperty("limit");
+      expect(projected).toMatchObject({
+        code: "resource_constraint",
+        message: expect.stringContaining(path),
+        details: {
+          resource: "file-size",
+          reported_limits: {
+            boundary: "max_file_bytes",
+            maximum: 2 * 1024 ** 3,
+            required: String(maximum + 1),
+          },
+          refusal: { kind: "fixed_ceiling", limit: maximum, unit: "bytes" },
+        },
+      });
+      await expect(readFile(args)).rejects.toMatchObject({ code: "ENOENT" });
+    },
+  );
 
   it("refuses a scanned file larger than max_file_bytes with required_value", async () => {
     const { sample, rule, service } = await fixture("match");

@@ -138,7 +138,7 @@ const translateAvm2 = (
   readScript(body, budget, (reader) => {
     const input = new AbcCursor(reader);
     const handler = limits.handler;
-    const conditional =
+    let pendingCatch =
       handler &&
       guardedBlock(
         input,
@@ -178,15 +178,15 @@ const translateAvm2 = (
             },
           }),
       );
-    if (typeof conditional === "string") return terminated(conditional);
+    if (typeof pendingCatch === "string") return terminated(pendingCatch);
     const source = new ScriptExpressions(budget);
     const branches = new Avm2Branches(source, pools, !!limits.allowFallthrough);
-    let scopes = conditional ? 2 : 0;
+    let scopes = handler ? 2 : 0;
     let filter: Avm2FilterScope | undefined;
     const fail = (status: "malformed" | "unsupported"): never => {
       throw new ScriptStop(status, source.offset);
     };
-    const locals = new Avm2Locals(source, limits, conditional?.frame);
+    const locals = new Avm2Locals(source, limits, pendingCatch?.frame);
     const lexical = (text: string) => locals.lexical(text);
     if (limits.captures) {
       limits.scopeAccess?.();
@@ -379,7 +379,11 @@ const translateAvm2 = (
       branches.beforeInstruction();
       const op = input.byte();
       locals.beginInstruction(op);
-      if (conditional?.consume(op, branches, locals)) continue;
+      if (pendingCatch) {
+        const step = pendingCatch.consume(op, branches, locals);
+        if (step === "resume") pendingCatch = undefined;
+        if (step !== "translate") continue;
+      }
       if (
         declaration &&
         (op === 0x03 ||
@@ -473,7 +477,7 @@ const translateAvm2 = (
               locals.duplicateReceiver();
               break;
             }
-            if (!declaration && !conditional && !limits.guarded)
+            if (!declaration && !handler && !limits.guarded)
               filter = Avm2FilterScope.open(
                 input,
                 locals,
@@ -511,7 +515,7 @@ const translateAvm2 = (
             break;
           }
           case 0x30:
-            if (branches.active || limits.guarded || conditional)
+            if (branches.active || limits.guarded || handler)
               return fail("unsupported");
             if (++scopes > limits.scopeLimit) return fail("malformed");
             if (source.pop().text !== "this") return fail("unsupported");
@@ -532,7 +536,7 @@ const translateAvm2 = (
               return fail("unsupported");
             limits.scopeAccess?.();
             if (
-              conditional ||
+              handler ||
               limits.guarded?.outer ||
               limits.caught !== undefined ||
               limits.initialized?.size

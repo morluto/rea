@@ -24,10 +24,7 @@ import {
   analysisErrorWithCleanupFailure,
   analysisErrorWithCleanupDependencies,
 } from "../../domain/analysisErrorCleanup.js";
-import {
-  AnalysisError,
-  type AnalysisErrorOptions,
-} from "../../domain/analysisErrorBase.js";
+import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   isParseLimit,
   parseLimitConstraint,
@@ -41,7 +38,6 @@ import {
   cancelledBy,
   carriedReason,
   fixedCeilingConstraint,
-  type ResourceConstraintRecovery,
 } from "../../domain/analysisErrorCore.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../../domain/providerCleanupError.js";

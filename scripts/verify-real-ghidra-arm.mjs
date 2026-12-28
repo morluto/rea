@@ -702,7 +702,7 @@ try {
         "pinned ARM:LE:32:v7 language checked after import",
         "ARM and Thumb-2 probe encodings",
         "typed refusals for EABI3, BE8, v8-A, Realtime profile, and absent attributes",
-        "header-selected analysis of the hard-float PIE, soft-float ARMv5TE, ARMv5TEJ and ARMv7-A, and EABI4 fixtures",
+        "header-selected analysis of the hard-float PIE, soft-float ARMv5TE, ARMv5TEJ and ARMv7-A, shared library, and EABI4 fixtures",
         "hardware divide and HVC/SMC decoding in the header-selected and pinned languages",
         "base float convention in the unlabeled ARMv7-A object, executable, and shared library",
         "explicit VFP conventions preserved in imported functions and definitions",

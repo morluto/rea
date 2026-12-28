@@ -4,7 +4,6 @@ import {
   ArtifactReaderFailure,
   projectStableArtifactFailure,
   projectSelectedArtifactFileFailure,
-  selectedFileRequirement,
   stableArtifactInputOptions,
   readerIntegrityFailure,
   type ArtifactResourceScope,
@@ -25,6 +24,7 @@ import {
   AnalysisTimeoutError,
   cancelledBy,
   carriedReason,
+  parameterFileSizeConstraint,
 } from "../domain/analysisErrorCore.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { err, ok, type Result } from "../domain/result.js";
@@ -81,19 +81,14 @@ const readFailurePrimary = (
   if (owned?.reason === "cancelled")
     return mappingInterruption(read, artifactFileCancellationCause(owned));
   if (owned?.reason === "limit")
-    return new AnalysisResourceConstraintError(
+    return parameterFileSizeConstraint(
       read.operation,
-      "file-size",
       owned.message,
-      { maximum_bytes: read.limits.file_bytes },
+      androidMappingLimit("mapping_limits.file_bytes", read.limits.file_bytes),
+      owned.observedBytes,
       {
         cause: owned,
-        retryable: false,
-        limit: androidMappingLimit(
-          "mapping_limits.file_bytes",
-          read.limits.file_bytes,
-          selectedFileRequirement(owned).required_value,
-        ),
+        reportedLimitContext: { maximum_bytes: read.limits.file_bytes },
       },
     );
   if (owned?.reason === "integrity")

@@ -13,9 +13,14 @@ import {
 import { EvidenceFileError } from "../domain/evidenceErrors.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import { isPathWithinRoot } from "../domain/localPath.js";
+import { isWindowsReservedDeviceName } from "../domain/portablePathSegment.js";
 import { jsonParts } from "../domain/jsonSerialization.js";
 import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
-import { ArtifactResourceScope, writeTextParts } from "../resources/index.js";
+import {
+  ArtifactResourceScope,
+  checkTextFilePath,
+  writeTextParts,
+} from "../resources/index.js";
 import { CliOutcome, cliFailureOutcome } from "../cliLogging.js";
 import {
   batchCallsSchema,
@@ -63,6 +68,10 @@ export const runBatchCommand = async (input: {
     });
   const directory =
     options.out === undefined ? undefined : absoluteCallerPath(options.out);
+  if (options.snapshot !== undefined) {
+    const checked = checkTextFilePath(options.snapshot);
+    if (!checked.ok) throw checked.error;
+  }
   const snapshot =
     options.snapshot === undefined
       ? undefined
@@ -95,8 +104,8 @@ export const runBatchCommand = async (input: {
   });
   if (!result.ok) return cliFailureOutcome(result.error);
   return new CliOutcome(
-    { failed: result.value },
-    result.value ? { kind: "command" } : undefined,
+    { failed: result.value.failed },
+    result.value.failed ? { kind: "command" } : undefined,
   );
 };
 
@@ -144,8 +153,6 @@ const preflightSnapshot = async (
   path: string,
   directory: string | undefined,
 ) => {
-  if (path.endsWith("/"))
-    throw new EvidenceFileError("write", "not-file", { path });
   await requireUnused(path);
   const snapshot = await destination(path);
   const output =
@@ -200,7 +207,7 @@ const preflightOutput = async (
         !/^[A-Za-z0-9_.-]+$/u.test(id) ||
         id.endsWith(".") ||
         id.length + ".json".length > 255 ||
-        /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu.test(id) ||
+        isWindowsReservedDeviceName(id) ||
         filenames.has(id.toLowerCase())
       )
         throw new AnalysisInputError("batch", {

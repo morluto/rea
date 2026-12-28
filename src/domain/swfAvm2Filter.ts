@@ -17,8 +17,7 @@ const predicateOperand = (op: number) =>
   op === 0xf1;
 
 export class Avm2FilterScope {
-  #skipWrite = false;
-  #written = false;
+  #phase: "predicate" | "skipped-write" | "pop-scope" = "predicate";
 
   private constructor(
     readonly end: number,
@@ -62,9 +61,9 @@ export class Avm2FilterScope {
     branches: Avm2Branches,
   ): boolean {
     const { source } = this.locals;
-    if (op === 0x1d) {
+    if (this.#phase === "pop-scope") {
       if (
-        !this.#written ||
+        op !== 0x1d ||
         input.offset !== this.end ||
         branches.loopBodyEnd !== this.end
       )
@@ -72,8 +71,8 @@ export class Avm2FilterScope {
       source.emit("AVM2.popscope();");
       return true;
     }
-    if (this.#written || input.offset >= this.end) return this.#decline();
-    if (op === 0x61 || (op === 0x60 && !this.#skipWrite)) {
+    if (input.offset >= this.end) return this.#decline();
+    if (op === 0x61 || (op === 0x60 && this.#phase === "predicate")) {
       const id = input.uint();
       if (!id || pools.names[id] === undefined)
         throw new ScriptStop("malformed", source.offset);
@@ -82,7 +81,7 @@ export class Avm2FilterScope {
       return true;
     }
     if (op === 0x62 || (op >= 0xd0 && op <= 0xd3)) return false;
-    if (this.#skipWrite) return this.#decline();
+    if (this.#phase === "skipped-write") return this.#decline();
     if (op >= 0x0c && op <= 0x1a) return this.#branch(op, input);
     if (predicateOperand(op)) return false;
     return this.#decline();
@@ -99,7 +98,7 @@ export class Avm2FilterScope {
     if (op !== 0x10) return false;
     if (this.locals.stackDepth) return this.#decline();
     input.offset = probe.offset;
-    this.#skipWrite = true;
+    this.#phase = "skipped-write";
     return true;
   }
 
@@ -133,7 +132,9 @@ export class Avm2FilterScope {
     )
       return this.#decline();
     const write = `AVM2.setproperty(${list.text}, AVM2.multinameL(${id}, ${index.text}), ${value.text});`;
-    source.emit(this.#skipWrite ? `if (false) ${block(write)}` : write);
-    this.#written = true;
+    source.emit(
+      this.#phase === "skipped-write" ? `if (false) ${block(write)}` : write,
+    );
+    this.#phase = "pop-scope";
   }
 }

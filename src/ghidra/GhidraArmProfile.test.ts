@@ -112,6 +112,15 @@ describe("bounded Ghidra ARM admission", () => {
       },
     ],
     ["soft-float ARMv7-A ET_EXEC", { flags: 0x05000200 }],
+    ["hard-float shared library", { type: 3 }],
+    [
+      "soft-float ARMv5TEJ shared library",
+      { type: 3, flags: 0x05000200, cpuArch: 5, cpuArchProfile: null },
+    ],
+    [
+      "soft-float ARMv7-A shared library with an entry flag",
+      { type: 3, flags: 0x05000202 },
+    ],
     [
       "soft-float ARMv7-A ET_DYN with hardware divide and virtualization",
       {
@@ -246,16 +255,18 @@ describe("bounded Ghidra ARM admission", () => {
   it.each([
     [{ elfClass: 64 }, "ELF32"],
     [{ byteOrder: "big" }, "little-endian"],
-    [{ type: 3 }, "PT_INTERP"],
-    [{ type: 3, hasInterpreter: false }, "PT_INTERP"],
+    [{ type: 1 }, "relocatable objects"],
+    [{ type: 3, flags: 0x04000000 }, "EABI5"],
     [{ type: 3, hasInterpreter: true, flags: 0x04000000 }, "EABI5"],
+    [{ type: 3, cpuArch: 14 }, "v8-A"],
+    [{ type: 3, flags: 0x05800400 }, "BE8"],
     [{ type: 0xffa0 }, "ET_EXEC"],
     [{ flags: 0x03000400 }, "EABI5"],
     [{ flags: 0x05000200, cpuArch: 6 }, "FLOAT_SOFT"],
     [{ flags: 0x05000200, cpuArch: null }, "FLOAT_SOFT"],
     [{ flags: 0x05000200, cpuArchProfile: "R" }, "FLOAT_SOFT"],
     [{ flags: 0x05000200, cpuArch: 5 }, "FLOAT_SOFT"],
-    [{ type: 3, flags: 0x05000200 }, "PT_INTERP"],
+    [{ type: 3, flags: 0x05000200, cpuArch: 6 }, "FLOAT_SOFT"],
     [{ flags: 0x05800400 }, "BE8"],
     [{ flags: 0x05000600 }, "FLOAT_SOFT"],
     [
@@ -264,7 +275,7 @@ describe("bounded Ghidra ARM admission", () => {
     ],
     [
       { type: 3, flags: 0x05000000, extensions: [{ tag: 28, value: 1 }] },
-      "PT_INTERP",
+      "requires EF_ARM_ABI_FLOAT_HARD",
     ],
     [{ flags: 0x05000000, cpuArchProfile: "R" }, "EF_ARM_ABI_FLOAT_HARD"],
     [{ cpuArch: null }, "Tag_CPU_arch"],

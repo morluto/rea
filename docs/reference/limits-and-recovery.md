@@ -88,6 +88,17 @@ report the resolved policy separately where needed. See the owning guides for
 [Android class search](../guides/android/android-analysis.md), and
 [Frida capture](../guides/runtime/frida-instrumentation.md).
 
+For passive page captures, `compare_web_captures` accepts
+`max_response_match_work` (CLI `--max-response-match-work`). The default of
+100,000 units counts candidate fields and residual graph visits across all HTTP
+request groups in the call. The maximum of 400,000 units bounds the synchronous
+graph to 50,000 candidate response pairs before it allocates edges. The
+`response_matching` result records the effective limit, charged work and any
+unfinished comparison. If `recovery.action` is `increase_parameter`, retry the
+same captures with a larger allowance. At the maximum, `compare_narrower_captures`
+means recording shorter observation windows for the target activity. Other
+proven changes remain available in the original result.
+
 ADB package, process, directory, feature, and service listings apply `limit`
 and `offset` after capturing the listing. The [ADB guide](../guides/android/adb-device-analysis.md#interpret-the-result)
 describes coverage and how to continue.
@@ -114,10 +125,17 @@ page runs a fresh discovery on that device.
 
 [`inspect_cargo_manifest`](../guides/data/cargo-manifests.md) accepts
 `max_file_bytes` and `max_fact_bytes` per call. Each defaults to 32 MiB and
-accepts 1 byte through 256 MiB. On refusal, read `details.limit` and adjust
-the named parameter for the next call. The file limit reports the observed
-length as `required_value` when it is a safe integer. Fact collection stops
-at the first excess, so it omits `required_value`.
+accepts 1 byte through 256 MiB. Adjustable refusals name the parameter in
+`details.limit`. The file limit reports the observed length as `required_value`
+when it fits within the accepted range. Larger files report `fixed_ceiling`
+without a retry parameter. Fact collection stops at the first excess, so its
+refusals omit `required_value`.
+
+`inspect_api_contract` reports a fixed file-size ceiling above 32 MiB. It
+also accepts `max_fact_bytes` for the estimated facts
+retained by its OpenAPI or GraphQL inventory. It defaults to 32 MiB and
+accepts 1 byte through 128 MiB. On refusal, adjust `max_fact_bytes` for the next
+call. The full total is unknown because collection stops at the first excess.
 
 `inspect_evtx_archive` walks every record but lists at most `max_records`
 (default and maximum 20,000, which bounds retained Evidence) from the
@@ -142,12 +160,12 @@ payload exceeds the remaining allowance, its event reports
 `1073741824` bytes, range `1..4294967296` bytes), `max_sentinels_per_slice`
 (default `32`, range `1..4096`, per slice in universal binaries), and
 `max_fuses` (default `65536`, range `1..262144`, decoded fuses across all
-slices). Exceeding any budget returns `details.limit`
-(`control_kind: "parameter"`, `applies_at: "next_call"`, `retryable: false`)
-instead of a `fixed_ceiling` refusal. File-size refusals include the observed
-file length as `required_value` when it is a safe integer;
-`max_sentinels_per_slice` and `max_fuses` stop at the first excess and omit
-`required_value`. See
+slices). If the file exceeds the selected budget but is at most 4 GiB,
+`details.limit.required_value` gives the file size in bytes to pass as
+`max_file_bytes` on the next call. For larger files, `details.refusal.kind`
+is `fixed_ceiling` and the response omits `details.limit`. Choose a smaller
+file. The two count budgets stop at the first excess and report
+`details.limit` without `required_value`. See
 [Electron fuse state](../electron-fuses.md#unknown-and-multiple-sentinels).
 
 `inspect_gpu_code_objects` accepts per-call budgets `max_object_bytes` (default
@@ -157,11 +175,13 @@ reads), `max_report_bytes` (default and maximum 16 MiB), `max_metadata_bytes`
 (default and maximum 8 MiB), `max_structure_bytes` (default 16 MiB, up to
 512 MiB), `max_parser_entries` (default and maximum 65,536),
 `max_parser_visits` (default and maximum 262,144), and `max_token_bytes`
-(default and maximum 65,536). Top-level refusals report `details.limit`
-(`control_kind: "parameter"`), per-object payload/metadata/visit limits retain
-sibling observations with `inspection: "capacity"` naming the budget, and
-recursive container/AMDGPU MessagePack nesting caps and the 128-token PTX
-single-parameter syntax limit remain fixed ceilings; see
+(default and maximum 65,536). Adjustable top-level refusals report
+`details.limit` with `control_kind: "parameter"`. When a measured requirement
+exceeds the parameter maximum, `details.refusal.kind` is `fixed_ceiling` and
+the response omits `details.limit`. Per-object payload, metadata and visit
+limits retain sibling observations with `inspection: "capacity"` naming the
+budget. Recursive container and AMDGPU MessagePack nesting caps and the
+128-token PTX single-parameter syntax limit remain fixed. See
 [GPU code objects](../gpu-code-objects.md#work-and-limits).
 
 Graph tools accept per-call traversal bounds (`max_depth` and `max_nodes` on
@@ -210,11 +230,11 @@ their per-call budgets (`max_file_bytes`, entry, depth and decoded-byte budgets,
 `inspect_elf_dependencies` accepts `max_file_bytes` (default 64 MiB, at most 512 MiB), `max_needed` (default 1,024, at most 1,048,576), `max_versions` (default 4,096, at most 1,048,576), `max_imports` (default 65,536, at most 4,194,304), and `max_dynamic_symbols` (default 262,144, at most 4,194,304, covering `.dynsym` entries and GNU hash decoding; omitting `required_value` when a chain walk stops at a lower bound), and the text scan/retained-text budget stays a derived allowance equal to the admitted image length. `inspect_elf_unwind_ranges`, `inspect_macho_function_starts`,
 `inspect_apple_ips`,
 `inspect_dwarf_units`, `inspect_native_initializers`, `inspect_pe_overlay`,
-`inspect_pe_resources` (`max_entries`), `inspect_kernel_module`, `inspect_api_contract` (`max_file_bytes`),
+`inspect_pe_resources` (`max_entries`), `inspect_kernel_module`, `inspect_api_contract` (`max_file_bytes`, `max_fact_bytes`),
 `compare_wasm_interfaces` (`max_interface_bytes`),
 `trace_web_source_location` (`source_map_limits.*`),
 `inspect_v8_code_cache` (`max_file_bytes`, `max_strings`) and
-`inspect_erlang_beam` and `inspect_model_artifact` (`max_pickle_opcodes`,
+`inspect_erlang_beam` and `inspect_model_artifact` (`max_report_bytes`, `max_pickle_opcodes`,
 `max_pickle_memo_entries`; see [model files](../model-artifacts.md#bounds-and-unsupported-inputs))
 report it too. For `inspect_elf_unwind_ranges`, `max_text_bytes` (default 16 MiB, at most 256 MiB) bounds the symbol-name text decoded for one returned page; refusals report `details.limit` without `required_value` (decoding stops at the first excess), and callers can pass a higher `max_text_bytes`, request a smaller page `limit`, or page with `offset`. `inspect_erlang_beam` accepts `max_table_rows` (export,
 import and lambda rows combined; default 65,536, at most 1,048,576).
@@ -231,7 +251,18 @@ source bytes decoded for recorded module names.
 
 `inspect_vsix_package` uses `max_xml_nodes` and `max_json_values` independently of the manifest byte budget. Both default to 1,048,576. The maxima are 1,572,864 XML nodes and 2,097,152 JSON values. A primary document over budget reports `details.limit` and the first excess in `details.reported_limits.lower_bound`. The total is unknown, so `required_value` is absent. See [VSIX limits and failures](../guides/managed/vsix-package.md#limits-and-failures).
 
-`inspect_provisioning_profile` reports `details.limit` for its per-call budgets (`max_file_bytes`, `max_profile_bytes` and `max_entries`). An IPA executable over `max_executable_bytes` leaves the profile in the result and names the budget as the reason the entitlements were not compared.
+`inspect_privacy_manifests` stops and reports `details.limit` when an app exceeds `max_entries` or `max_total_bytes`, because a partial read cannot show that a manifest is absent. A file over `max_manifest_bytes` or `max_executable_bytes` is left out and named with its budget, and the rest of the report stays.
+
+`inspect_provisioning_profile` reports `details.limit` for adjustable per-call
+budgets (`max_file_bytes`, `max_profile_bytes` and `max_entries`). When the
+known requirement exceeds the parameter maximum, the refusal is
+`fixed_ceiling` and omits `details.limit`. For example, a standalone profile
+or a profile inside an IPA can use up to 16 MiB. Above that size, increasing
+`max_profile_bytes` cannot admit it. An IPA executable over
+`max_executable_bytes` leaves the profile in the result and names the budget
+as the reason the entitlements were not compared.
+
+`project_apple_application_graph` reads each property list and helper of `artifact_path` up to `max_declaration_bytes` (default 256 MiB, at most 1 GiB). A larger file does not stop the projection: its relationship stays `unknown` and names the parameter to raise.
 
 `inspect_baml` reports `details.limit` for its per-call budgets (`max_file_bytes`, `max_records`, `max_elements` and `max_text_bytes`).
 
@@ -283,7 +314,7 @@ whose declared count exceeds `max_entries` reports that count as
 ### Static reader read allowance
 
 `inspect_pe_imports`, `inspect_pe_resources`, `inspect_pe_load_config`,
-`inspect_pe_certificates`, `inspect_pe_unwind_ranges`, `inspect_mfc_classes`, `inspect_macho_function_starts`,
+`inspect_pe_certificates`, `inspect_pe_unwind_ranges`, `inspect_cpp_classes`, `inspect_macho_function_starts`,
 `inspect_binary_hardening` and
 `inspect_native_exports` bound the bytes they read, not the file size.
 `max_file_bytes` (CLI `--max-file-bytes`) counts each positional read of
@@ -313,7 +344,7 @@ Those readers also report `details.limit` for their per-call inventory budgets:
 names, default 16 MiB, at most 256 MiB); `inspect_pe_load_config`
 `max_callbacks`; `inspect_pe_unwind_ranges` `max_entries` (default 2,097,152, at
 most 16,777,216; the declared count is its `required_value`);
-[`inspect_mfc_classes`](../guides/native/mfc-classes.md) `max_records` (default
+[`inspect_cpp_classes`](../guides/native/cpp-classes.md) `max_records` (default
 262,144, at most 4,194,304);
 [`inspect_macho_function_starts`](../guides/native/macho-function-starts.md)
 `max_entries` (default 2,097,152, at most 16,777,216). Its refusal can report
@@ -839,6 +870,12 @@ Image4 property allowance is 256 properties. The Image4 string allowance is
 string counts as one element and is not loaded to measure it. See
 [Image4 containers](../guides/apple/image4-containers.md).
 
+Ren'Py archive parsing enforces three representation allowances: a 64 MiB index
+("The Ren'Py archive index byte allowance"), an estimated 256 MiB of parsed index
+objects ("The Ren'Py archive index memory allowance") and 4,194,304 pickle steps
+("The Ren'Py archive index step allowance"). This release has no runtime override for
+them. See [Ren'Py archives](../guides/artifacts/renpy-archives.md).
+
 Linux romfs parsing enforces five representation allowances: 64 nested
 directory levels ("The romfs directory depth allowance"), 65,536 visited
 headers ("The romfs entry count allowance"), 1,024 bytes per volume or entry
@@ -1120,10 +1157,11 @@ occurrence count, and total SymbolClass payload bytes.
 [`artifact_limits.ext4`](../guides/firmware/ext4-images.md#limits) bounds the
 directory records, directory bytes, path bytes and block-map bytes read from an
 ext2, ext3 or ext4 image. [`artifact_limits.erofs`](../guides/firmware/erofs-images.md#limits)
-does the same for an EROFS image.
+does the same for an EROFS image. [`artifact_limits.qt_rcc`](../guides/native/qt-resources.md#limits)
+bounds the entries, table bytes and path bytes of Qt resources.
 
 `artifact_limits.expanded_bytes` selects aggregate plaintext work for ZIP, Bun,
-SEA, PCK, ISO 9660, ext4, EROFS, Deno, wxapkg, Java runtime images, tar, macOS flat `.pkg` (including
+SEA, PCK, Qt resources, ISO 9660, ext4, EROFS, Deno, wxapkg, Java runtime images, tar, macOS flat `.pkg` (including
 `Scripts`/`Payload` cpio archive decoding and scaled cpio member and path-byte
 allowances, plus `Distribution`/`PackageInfo` metadata decoding and scaled
 metadata record and XML-node allowances), Android sparse image and Android DTBO
@@ -1151,7 +1189,7 @@ inflating output, such as tar, reports `boundary: memory`. Both use the
 same `artifact_limits.expanded_bytes` setting. Use `reader_limit` to
 distinguish an exact retry size from a lower bound.
 
-The Bun standalone, Node.js SEA, Deno standalone, wxapkg, ISO 9660, ext4 and EROFS readers
+The Bun standalone, Node.js SEA, Deno standalone, wxapkg, ISO 9660, ext4, EROFS and Qt resource readers
 count the declared bytes of readable members before returning entries. ISO 9660
 counts files in every directory of the selected tree and skips interleaved
 contents it cannot read. Two entries that share a stored range both count.

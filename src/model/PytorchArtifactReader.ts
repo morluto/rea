@@ -29,7 +29,6 @@ import {
 import {
   MODEL_FORMAT,
   MODEL_HEADER_BYTES,
-  MODEL_REPORT_BYTES,
   modelCapacityFailure,
   ModelReportBudget,
   rejectForeignZip,
@@ -53,7 +52,7 @@ import {
   PickleWork,
   type PickleBudgets,
   type PickleNode,
-} from "./PickleWalker.js";
+} from "../domain/pickle/PickleWalker.js";
 
 export interface PickleArtifact {
   readonly format: "pytorch-zip" | "pytorch-legacy" | "pickle";
@@ -242,12 +241,12 @@ export const readPickleFile = async (
   size: number,
   full: boolean,
   budgets: PickleBudgets,
+  budget: ModelReportBudget,
   signal: AbortSignal | undefined,
   retain: RetainPickleFacts,
 ): Promise<PickleArtifact> => {
-  const budget = new ModelReportBudget();
   const prefix = new FilePrefix(file, size, signal);
-  const work = new PickleWork(budgets, budget);
+  const work = new PickleWork(budgets, MODEL_FORMAT, budget);
   const streams: WalkedStream[] = [];
   const walk = async (start: number, role: WalkedStream["role"]) => {
     const walker = new PickleWalker({ fileOffset: start, member: null }, work);
@@ -513,12 +512,13 @@ export const readPytorchZip = async (
   size: number,
   full: boolean,
   budgets: PickleBudgets,
+  budget: ModelReportBudget,
   signal: AbortSignal | undefined,
   retain: RetainPickleFacts,
 ): Promise<PickleArtifact> => {
   const memberCount = operationZipMemberCount(process.env);
   const reader = new ZipArtifactReader(path, "zip", {
-    maximumMetadataReadBytes: MODEL_REPORT_BYTES,
+    maximumMetadataReadBytes: budget.maximum,
     admitted: source,
     memberCount: memberCount.value,
   });
@@ -529,6 +529,7 @@ export const readPytorchZip = async (
       size,
       full,
       budgets,
+      budget,
       signal,
       retain,
     );
@@ -544,21 +545,10 @@ export const readPytorchZip = async (
         ).fixedAllowance,
       );
       if (refusal !== undefined) throw refusal;
-      throw fixedCeilingConstraint(
-        MODEL_OPERATION,
-        "memory",
-        cause.message,
-        fixedAllowanceOptions(
-          "The PyTorch ZIP metadata read allowance",
-          "parser",
-          {
-            limit: MODEL_REPORT_BYTES,
-            unit: "bytes",
-          },
-        ).fixedAllowance,
+      throw budget.exceeded(
+        "The PyTorch ZIP directory needs more memory than",
         {
           cause,
-          reportedLimits: { max_metadata_read_bytes: MODEL_REPORT_BYTES },
         },
       );
     }
@@ -597,10 +587,10 @@ const readPytorchArchive = async (
   size: number,
   full: boolean,
   budgets: PickleBudgets,
+  budget: ModelReportBudget,
   signal: AbortSignal | undefined,
   retain: RetainPickleFacts,
 ): Promise<PickleArtifact> => {
-  const budget = new ModelReportBudget();
   const files: ArtifactEntry[] = [];
   const dataEntries: ArtifactEntry[] = [];
   for await (const entry of reader.entries(signal))
@@ -677,7 +667,7 @@ const readPytorchArchive = async (
     signal,
   );
   bytesRead += dataEntry.compressedSize ?? pickleBytes.length;
-  const work = new PickleWork(budgets, budget);
+  const work = new PickleWork(budgets, MODEL_FORMAT, budget);
   const data = new PickleWalker(
     { fileOffset: null, member: dataEntry.path },
     work,

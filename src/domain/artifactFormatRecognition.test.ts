@@ -55,7 +55,7 @@ import {
 } from "./firmware/mcuboot.js";
 import { buildMcubootImage } from "./firmware/mcuboot.fixture.js";
 import { buildRomfsImage } from "./firmware/romfs.fixture.js";
-import { parseRomfsImage } from "./firmware/romfs.js";
+import { inventoryRomfsImage } from "./firmware/romfs.js";
 import { twoVolumeUbiImage } from "./firmware/ubiImage.fixture.js";
 import { buildIso9660Image } from "./iso9660/iso9660.fixture.js";
 import { ISO9660_DESCRIPTOR_OFFSET } from "./iso9660/iso9660Structures.js";
@@ -68,7 +68,10 @@ import { hasQualcommMbnHeader } from "./qualcommMbnImage.js";
 import { mbnLegacyImage } from "./qualcommMbnImage.fixture.js";
 import { N64_MAX_ROM_BYTES } from "./n64Rom.js";
 import { n64RomImage } from "./n64Rom.fixture.js";
-import { luaBytecodeChunk } from "./luaBytecode.fixture.js";
+import {
+  luaBytecodeChunk,
+  luajitBytecodeChunk,
+} from "./luaBytecode.fixture.js";
 import { LUA_BYTECODE_RECOGNITION_BYTES } from "./luaBytecode.js";
 
 const AMIGA_CODE = Buffer.from([0x4e, 0x75, 0x00, 0x00]);
@@ -181,6 +184,16 @@ it("recognizes a Lua precompiled chunk from its signature", () => {
   expect(
     recognize(chunk.subarray(0, LUA_BYTECODE_RECOGNITION_BYTES - 1)),
   ).not.toMatchObject(recognizedFormat("lua-bytecode"));
+  for (const version of ["2.0", "2.1"] as const)
+    expect(recognize(luajitBytecodeChunk({ version }))).toMatchObject(
+      recognizedFormat("lua-bytecode"),
+    );
+  expect(recognize(Buffer.from([0x1b, 0x4c, 0x4a]))).toMatchObject(
+    recognizedFormat("lua-bytecode"),
+  );
+  expect(recognize(Buffer.from([0x1b, 0x4c]))).not.toMatchObject(
+    recognizedFormat("lua-bytecode"),
+  );
 });
 
 it("recognizes a Nintendo 64 ROM in every byte order", () => {
@@ -1338,11 +1351,12 @@ it("recognizes a valid romfs with ustar bytes inside file data", async () => {
   for (let at = 0; at < Math.min(512, image.fullSize); at += 4)
     sum = (sum + bytes.readUInt32BE(at)) >>> 0;
   bytes.writeUInt32BE(-sum >>> 0, 12);
-  const parsed = await parseRomfsImage(bytes.length, {
+  const parsed = await inventoryRomfsImage(bytes.length, {
     read: async (offset, length) =>
       Buffer.from(bytes.subarray(offset, offset + length)),
   });
   if (!parsed.ok) throw parsed.error;
+  expect(parsed.value.stoppedBy).toBeUndefined();
   expect(parsed.value.metadata.superblock_checksum.valid).toBe(true);
   expect(parsed.value.entries).toHaveLength(1);
   expect(recognize(bytes)).toMatchObject(recognizedFormat("romfs"));

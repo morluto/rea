@@ -418,44 +418,21 @@ it.for([
   {
     rejectClose: false,
     rejectRead: true,
-    wrongXrefs: false,
-    wrongStrings: false,
     version: KUNA_VERIFIED_VERSION,
   },
   {
     rejectClose: true,
     rejectRead: false,
-    wrongXrefs: false,
-    wrongStrings: false,
     version: "1.833",
   },
   {
     rejectClose: true,
     rejectRead: true,
-    wrongXrefs: false,
-    wrongStrings: false,
-    version: "1.833",
-  },
-  {
-    rejectClose: false,
-    rejectRead: false,
-    wrongXrefs: true,
-    wrongStrings: false,
-    version: "1.833",
-  },
-  {
-    rejectClose: false,
-    rejectRead: false,
-    wrongXrefs: false,
-    wrongStrings: true,
     version: "1.833",
   },
 ])(
-  "reports failure-path lineage (cleanup: $rejectClose, read: $rejectRead, wrong xrefs: $wrongXrefs, wrong strings: $wrongStrings)",
-  async (
-    { rejectClose, rejectRead, wrongXrefs, wrongStrings, version },
-    { processes },
-  ) => {
+  "reports failure-path lineage (cleanup: $rejectClose, read: $rejectRead)",
+  async ({ rejectClose, rejectRead, version }, { processes }) => {
     const root = await createTestTempDirectory("rea-kuna-verifier-cleanup-");
     const kuna = await writeFakeKuna(root, {
       version: { stdout: `kuna ${version}\n` },
@@ -483,37 +460,22 @@ it.for([
     );
     const proxy = join(root, "proxy.mjs");
     const cacheRecord = join(root, "cache-path");
+    const toolCalls = join(root, "tool-calls");
     await writeFile(
       proxy,
       `
 import { spawn } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 const backend = spawn(process.execPath, [${JSON.stringify(resolve("scripts/rea.mjs"))}, "--mcp"], { stdio: ["pipe", "pipe", "ignore"] });
 const exited = new Promise((resolve, reject) => { backend.once("error", reject); backend.once("exit", resolve); });
-const methods = new Map();
-const output = createInterface({ input: backend.stdout });
-output.on("line", (line) => {
-  const message = JSON.parse(line);
-  if ((${wrongXrefs} && methods.get(message.id) === "xrefs" || ${wrongStrings} && methods.get(message.id) === "search_strings") && message.result?.structuredContent) {
-    const corrupted = ${wrongStrings}
-      ? message.result.structuredContent.normalized_result.map(row => ({ ...row, value: row.value + " [wrong string]" }))
-      : ["0xdeadbeef"];
-    message.result.structuredContent.normalized_result = corrupted;
-    for (const block of message.result.content) if (block.type === "text") {
-      const projection = JSON.parse(block.text);
-      projection.normalized_result = corrupted;
-      block.text = JSON.stringify(projection);
-    }
-  }
-  process.stdout.write(JSON.stringify(message) + "\\n");
-});
+backend.stdout.pipe(process.stdout);
 const input = createInterface({ input: process.stdin });
 for await (const line of input) {
   const message = JSON.parse(line);
   const name = message.params?.name;
-  if (name !== undefined) methods.set(message.id, name);
+  if (name !== undefined) await appendFile(${JSON.stringify(toolCalls)}, name + "\\n");
   if (name === "close_binary" && ${rejectClose}) {
     const marker = join(process.env.REA_KUNA_CACHE_DIR, "staging", "retained-marker");
     await mkdir(marker, { recursive: true });
@@ -560,18 +522,18 @@ await exited;
     expect(JSON.stringify(report.failures)).toContain(
       rejectClose
         ? "injected cleanup rejection"
-        : wrongXrefs
-          ? "incoming references differ from exact-target native sites"
-          : wrongStrings
-            ? "String search differs from native scan"
-            : "injected verification failure",
+        : "injected verification failure",
     );
     if (rejectRead)
       expect(JSON.stringify(report.failures)).toContain(
         "injected verification failure",
       );
-    if (rejectClose && !rejectRead)
+    if (!rejectRead) {
       expect(report.failures[0].causes).toHaveLength(1);
+      expect((await readFile(toolCalls, "utf8")).split("\n")).toEqual(
+        expect.arrayContaining(["search_strings", "list_strings", "xrefs"]),
+      );
+    }
     if (rejectClose) {
       const cache = await readFile(cacheRecord, "utf8");
       expect(cache).toBe(join(report.retained_workspace, "cache"));

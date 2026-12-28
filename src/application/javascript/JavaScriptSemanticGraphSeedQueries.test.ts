@@ -9,46 +9,37 @@ import {
 import { queryJavaScriptSemanticGraph } from "../../domain/javascript/javascriptSemanticQuery.js";
 
 it.each([
-  "function read() { return this.speed; }",
-  "class Game { read() { return this.config.speed; } }",
+  { source: "function read() { return this.speed; }", path: ["speed"] },
+  {
+    source: "class Game { read() { return this.config.speed; } }",
+    path: ["config", "speed"],
+  },
 ])(
-  "matches retained slotless property accesses and their unknowns: %s",
-  (source) => {
+  "traces the unresolved property and its uncertainty: $source",
+  ({ source, path }) => {
     const graph = graphForJavaScript(source);
-    const accesses = graph.nodes.filter(
-      ({ kind, properties }) =>
-        kind === "expression" &&
-        properties.property_slot_resolution === "unresolved" &&
-        Array.isArray(properties.property_path) &&
-        properties.property_path.at(-1) === "speed",
-    );
-    expect(accesses.length).toBeGreaterThan(0);
-    const trace = queryJavaScriptSemanticGraph(
-      graph,
-      javaScriptSemanticQueryInputSchema.parse({
-        seed: { kind: "property", name: "speed" },
-        direction: "forward-influence",
-      }),
-    );
-    expect(trace.seed_node_ids).toEqual(
-      accesses.map(({ node_id }) => node_id).sort(),
-    );
-    const relevant = graph.unknowns.filter(({ node_id }) =>
-      accesses.some((node) => node.node_id === node_id),
-    );
-    expect(relevant.length).toBeGreaterThan(0);
-    expect(trace.unknowns.map(({ unknown_id }) => unknown_id)).toEqual(
-      expect.arrayContaining(relevant.map(({ unknown_id }) => unknown_id)),
-    );
-    expect(
+    const query = (name: string) =>
       queryJavaScriptSemanticGraph(
         graph,
         javaScriptSemanticQueryInputSchema.parse({
-          seed: { kind: "property", name: "absent" },
+          seed: { kind: "property", name },
           direction: "forward-influence",
         }),
-      ).seed_node_ids,
-    ).toEqual([]);
+      );
+    const trace = query("speed");
+    expect(trace.seed_node_ids).toHaveLength(1);
+    const [id] = trace.seed_node_ids;
+    expect(trace.nodes.find((node) => node.node_id === id)).toMatchObject({
+      kind: "expression",
+      properties: {
+        property_path: path,
+        property_slot_resolution: "unresolved",
+      },
+    });
+    expect(trace.unknowns).toMatchObject([
+      { node_id: id, reason: "ambiguous-target" },
+    ]);
+    expect(query("absent").seed_node_ids).toEqual([]);
   },
 );
 
