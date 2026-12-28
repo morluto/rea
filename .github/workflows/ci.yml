@@ -922,11 +922,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: &prepare-report needs.changes.outputs.code == 'true' && success() && env.REPORT_READY != 'true'
         with:
+          sparse-checkout-cone-mode: false
           sparse-checkout: |
-            .github
-            scripts
-            ${{ env.SUITE_PASSED == 'true' && needs.changes.outputs.tier == 'fast' && 'src/kernel' || 'src' }}
-            ${{ env.SUITE_PASSED == 'true' && 'tests/support' || 'tests' }}
+            /*
+            !/*/
+            /.github/
+            /scripts/
+            /src/
+            ${{ env.SUITE_PASSED == 'true' && needs.changes.outputs.tier == 'fast' && '!/src/*/' || '' }}
+            /src/kernel/
+            ${{ env.SUITE_PASSED == 'true' && needs.changes.outputs.tier == 'full' && '!/src/**/*.test.ts' || '' }}
+            /tests/
+            ${{ env.SUITE_PASSED == 'true' && '!/tests/*/' || '' }}
+            /tests/support/
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: *prepare-report
         with:
