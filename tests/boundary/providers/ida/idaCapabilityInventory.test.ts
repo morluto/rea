@@ -20,7 +20,8 @@ const contractNamed = (name: string) =>
 
 it("audits every IDA operation's network transport without adding it to the session base", () => {
   for (const name of IDA_OPERATIONS) {
-    expect(contractNamed(name)?.effects.accessesNetwork, name).toBe(true);
+    if (name !== "read_bytes")
+      expect(contractNamed(name)?.effects.accessesNetwork, name).toBe(true);
     expect(contractNamed(name)?.sessionEffects.accessesNetwork, name).toBe(
       false,
     );
@@ -125,6 +126,7 @@ it.each([
       stdio,
     );
     for (const { operation, effects } of descriptors) {
+      if (operation === "read_bytes") continue;
       expect(contractNamed(operation)?.effects, operation).toMatchObject({
         accessesNetwork: true,
         ...(effects.mayShowUi ? { changesUiState: true } : {}),
@@ -183,6 +185,42 @@ it.each([
     });
   },
 );
+
+it("projects read_bytes IDA transport effects from the descriptor, not the shared contract", () => {
+  const entriesFor = (profile: "native" | "modern") =>
+    buildCapabilityInventory(
+      {
+        open: true,
+        kind: "executable",
+        capabilities: providerCapabilitySets(
+          idaCapabilities(IDA_COMPATIBILITY_PROFILES[profile], false),
+        ),
+      },
+      enabledPolicy,
+    );
+  expect(
+    entriesFor("modern").find((entry) => entry.name === "read_bytes"),
+  ).toMatchObject({
+    available: true,
+    effects: {
+      accessesNetwork: true,
+      launchesProcess: true,
+      writesFilesystem: true,
+    },
+    annotations: { open_world: true },
+  });
+  expect(
+    entriesFor("native").find((entry) => entry.name === "read_bytes"),
+  ).toMatchObject({
+    available: false,
+    effects: {
+      accessesNetwork: true,
+      launchesProcess: false,
+      writesFilesystem: false,
+    },
+    annotations: { open_world: true },
+  });
+});
 
 it("omits effects of IDA calls hidden behind unavailable workflow prerequisites", () => {
   const entries = buildCapabilityInventory(
