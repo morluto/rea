@@ -13,6 +13,7 @@ export function verifyPackageSetup(input: {
   >;
   readonly cli: string;
   readonly packageRunnerCli: string;
+  readonly expectedToolCount: number;
   readonly environment: NodeJS.ProcessEnv;
   readonly home: string;
   readonly npxLog: string;

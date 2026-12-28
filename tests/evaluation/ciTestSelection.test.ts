@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 
 import { expect, it } from "vitest";
 
+import { SELECTION_TEST_FIXTURES } from "../../scripts/ci/scopes.mjs";
 import { MODULE_TEST_OWNERS } from "../../scripts/ci/test-owners.mjs";
 import {
   parseTestSelection,
@@ -198,6 +199,7 @@ const timingReportTests = [
   "tests/boundary/filesystem/ciJobTimingsBatch.test.ts",
 ];
 const jobTimings = "scripts/ci/job-timings.mjs";
+const testingGuides = ["docs/development/testing.md", "docs/testing-lanes.md"];
 const routingTests = [
   "tests/boundary/filesystem/ciChangePlanLifecycleScripts.test.ts",
   "tests/boundary/filesystem/ciChangeScope.test.ts",
@@ -250,6 +252,7 @@ it("selects shared and dedicated verifier workflow tests with their changed cons
   const consumer = "tests/boundary/filesystem/checkouts.test.ts";
   const changed = "tests/evaluation/extra.test.ts";
   const notes = "tests/boundary/filesystem/releaseNotes.test.ts";
+  const guideReader = "tests/evaluation/guideReader.test.ts";
   const common = [
     "tests/boundary/filesystem/ciCachePolicy.test.ts",
     "tests/boundary/filesystem/ciChangeScope.test.ts",
@@ -314,6 +317,8 @@ it("selects shared and dedicated verifier workflow tests with their changed cons
     [changed]: "",
     "CHANGELOG.md": "",
     [notes]: 'readFile("CHANGELOG.md");',
+    ...Object.fromEntries(testingGuides.map((path) => [path, ""])),
+    [guideReader]: 'readFile("docs/testing-lanes.md");',
     "tests/evaluation/unrelated.test.ts": "",
   };
   for (const name of workflows) {
@@ -336,9 +341,17 @@ it("selects shared and dedicated verifier workflow tests with their changed cons
   expect(selectedFiles(plan(paths, sources))).toEqual(
     [...common, checkout, download, consumer, changed].toSorted(),
   );
-  const withNotes = [...paths, "CHANGELOG.md"];
+  const withNotes = [...paths, "CHANGELOG.md", ...testingGuides];
   expect(selectedFiles(plan(withNotes, sources))).toEqual(
-    [...common, checkout, download, consumer, changed, notes].toSorted(),
+    [
+      ...common,
+      checkout,
+      download,
+      consumer,
+      changed,
+      notes,
+      guideReader,
+    ].toSorted(),
   );
   for (const path of withNotes) {
     const { [path]: _removed, ...rest } = sources;
@@ -493,6 +506,8 @@ it.each([
         jobTimings,
         other,
         "CHANGELOG.md",
+        ...testingGuides,
+        "docs/unrelated.md",
         "src/value.ts",
       ].map((file) => [file, ""]),
     );
@@ -506,7 +521,7 @@ it.each([
         );
       }
     }
-    const changed = [...inputs, other, "CHANGELOG.md"];
+    const changed = [...inputs, other, "CHANGELOG.md", ...testingGuides];
     expect(selectedFiles(plan(changed, sources))).toEqual(
       [...owners, other].toSorted(),
     );
@@ -523,7 +538,7 @@ it.each([
           `Missing ${kind} input: ${missing}`,
         );
     }
-    for (const missing of [other, "CHANGELOG.md"]) {
+    for (const missing of [other, "CHANGELOG.md", ...testingGuides]) {
       const { [missing]: _missing, ...rest } = sources;
       expectFullPlan(
         plan(changed, rest),
@@ -540,10 +555,11 @@ it.each([
         plan([...inputs, shared], sources),
         `Shared boundary: ${shared}`,
       );
-    expectFullPlan(
-      plan([...inputs, "src/value.ts"], sources),
-      `Mixed ${kind} change: src/value.ts`,
-    );
+    for (const path of ["src/value.ts", "docs/unrelated.md"])
+      expectFullPlan(
+        plan([...changed, path], sources),
+        `Mixed ${kind} change: ${path}`,
+      );
     for (const otherGroup of [unrelated, jobTimings])
       if (!inputs.includes(otherGroup))
         expect(plan([...inputs, otherGroup], sources)).toMatchObject({
@@ -1533,11 +1549,24 @@ it("parses only well-formed plans and derives the selected shard count", () => {
     );
 });
 
+it.each(Object.values(SELECTION_TEST_FIXTURES))(
+  "selects the parent suite when its nested test changes in %s",
+  (path) => {
+    const parent = "tests/evaluation/ciTestSelection.test.ts";
+    const sources = {
+      [path]: "",
+      [parent]: "",
+      "tests/evaluation/other.test.ts": "",
+    };
+    expect(selectedFiles(plan([path], sources))).toEqual([parent, path]);
+  },
+);
+
 it("runs only a shard the plan defines", async () => {
   const environment = selectedEnvironment(
     1,
-    "tests/evaluation/reasonMarker.test.ts",
-    "tests/evaluation/recordPredicateGuard.test.ts",
+    SELECTION_TEST_FIXTURES.curated,
+    SELECTION_TEST_FIXTURES.shared,
   );
   for (const [shard, selection, diagnostic] of [
     [
@@ -1580,7 +1609,7 @@ it.each([
 ])("rejects a case filter in a selected shard: %j", async (...filter) => {
   await expect(
     execute(process.execPath, [group, "selected", "1/1", ...filter], {
-      env: selectedEnvironment(1, "tests/evaluation/reasonMarker.test.ts"),
+      env: selectedEnvironment(1, SELECTION_TEST_FIXTURES.curated),
     }),
   ).rejects.toMatchObject({
     stderr: expect.stringContaining(
@@ -1590,9 +1619,7 @@ it.each([
 });
 
 it("runs the exact union of curated and affected Windows files once", async () => {
-  const curated = "tests/evaluation/reasonMarker.test.ts";
-  const shared = "tests/evaluation/recordPredicateGuard.test.ts";
-  const affected = "tests/evaluation/moduleReExportGuard.test.ts";
+  const { curated, shared, affected } = SELECTION_TEST_FIXTURES;
   const root = await createTestTempDirectory("rea-windows-selection-");
   const report = join(root, "union.json");
   await execute(
@@ -1624,8 +1651,8 @@ it("runs the exact union of curated and affected Windows files once", async () =
 });
 
 it("runs each selected file on one shard and still permits developer case filters", async () => {
-  const file = "tests/evaluation/reasonMarker.test.ts";
-  const files = [file, "tests/evaluation/recordPredicateGuard.test.ts"];
+  const file = SELECTION_TEST_FIXTURES.curated;
+  const files = [file, SELECTION_TEST_FIXTURES.shared];
   const root = await createTestTempDirectory("rea-selected-cases-");
   const passedByFile = new Map<string, number>();
   for (const index of [1, 2]) {

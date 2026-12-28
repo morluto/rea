@@ -1753,11 +1753,12 @@ edit or a full portable run keeps both Apple jobs when macOS is required.
 
 For the verifier and website workflows listed in `VERIFIER_WORKFLOW_OWNERS`,
 fast PRs that run portable tests select the shared workflow checks and the
-tests for each changed workflow. The same PR may change test files,
-`CHANGELOG.md` and the `workflowGit.ts` and `workflowSteps.ts` test helpers.
-Tests that name the changelog still run when it changes. A missing input or
-any other kind of edit keeps the full suite. Website and verifier jobs still
-use their own path and platform rules.
+tests for each changed workflow. The same PR may change test files, the
+`workflowGit.ts` and `workflowSteps.ts` test helpers, `CHANGELOG.md`, this
+guide and [Testing lanes](../testing-lanes.md). Tests that name a changed
+document still run. A missing input or any other kind of edit keeps the
+full suite. Website and verifier jobs still use their own path and platform
+rules.
 
 For edits to the Nix checks and VM fixtures listed in `NIX_CHECK_INPUTS`,
 fast PRs run the archive, registration, toolchain and Nix workflow tests
@@ -1789,8 +1790,8 @@ runs. Changes to the shared test blob or JUnit reporters still run the
 complete fast suite. Use `ci:full` to collect and merge coverage across the
 whole repository.
 
-Fast PRs can also focus on one of these groups along with tests and
-`CHANGELOG.md`:
+Fast PRs can also focus on one of these groups along with tests,
+`CHANGELOG.md`, this guide and [Testing lanes](../testing-lanes.md).
 
 - The module test table (`scripts/ci/test-owners.mjs`) maps source and
   helper paths to tests that exercise them. Editing the table runs every
