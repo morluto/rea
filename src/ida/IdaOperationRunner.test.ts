@@ -219,8 +219,6 @@ it("reads across adjacent segments as one loaded range", async () => {
     bytes_hex: "aabbccdd",
     complete: true,
   });
-  // Adjacent segments are one contiguous loaded range: a single
-  // get_bytes call with the combined size.
   expect(producer.calls.map((call) => call.name)).toEqual([
     "survey_binary",
     "get_bytes",
