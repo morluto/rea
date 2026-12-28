@@ -1327,14 +1327,14 @@ describe("headless IDA non-busy health payloads", () => {
 
 describe("IDA compatibility profile mismatch", () => {
   it.each([
-    ["attached", "native"],
-    ["headless", "database-supervisor"],
+    ["attached", "native", ["list_funcs", "decompile"]],
+    ["headless", "database-supervisor", ["idb_close", "decompile"]],
   ] as const)(
-    "names the %s catalog's %s profile and only the tool it lacks",
-    async (mode, profile) => {
+    "names the %s catalog's %s profile and every tool it lacks",
+    async (mode, profile, missing) => {
       const { producer, client } = await fixture(mode);
       producer.tools = (await producer.connect()).filter(
-        (name) => name !== "decompile",
+        (name) => !missing.some((tool) => tool === name),
       );
       const result = await client.execute("health", {});
       if (result.ok) throw new Error("Expected an incompatible catalog");
@@ -1343,7 +1343,7 @@ describe("IDA compatibility profile mismatch", () => {
         diagnostics: {
           mode,
           expected_profile: profile,
-          missing_tools: ["decompile"],
+          missing_tools: [...missing],
         },
       });
       expect(producer.calls).toEqual([]);
