@@ -3406,6 +3406,7 @@
 * **ci:** isolate npm downloads for portable report installs ([#26121](https://github.com/morluto/rea/issues/26121)) ([6a319ae](https://github.com/morluto/rea/commit/6a319ae68000e6257b6ec9e8b300db6b6595aff9))
 * **ci:** isolate test reference scanning from shard planning ([#26148](https://github.com/morluto/rea/issues/26148)) ([9511709](https://github.com/morluto/rea/commit/9511709ab8aa9fadf935feaf937a9f29522349b7))
 * **ci:** keep artifact cleanup fixtures independent of inventory ([#26129](https://github.com/morluto/rea/issues/26129)) ([c709afb](https://github.com/morluto/rea/commit/c709afb27ed6d68ac2734016a30437a7eb54ab80))
+* **ci:** keep focused checks with testing guide updates ([#26171](https://github.com/morluto/rea/issues/26171)) ([e6df238](https://github.com/morluto/rea/commit/e6df238a77090b32aee71c16416352aee97007f9))
 * **ci:** keep JUnit and coverage file reporters on portable checks ([#24091](https://github.com/morluto/rea/issues/24091)) ([270df1d](https://github.com/morluto/rea/commit/270df1d65c63abbb06499bc4fdb5dc666c921bed))
 * **ci:** keep only referenced suites in selected test checkouts ([#26158](https://github.com/morluto/rea/issues/26158)) ([0bfce6d](https://github.com/morluto/rea/commit/0bfce6d19711e42be7edaf9e7d5125fee394dfab))
 * **ci:** keep runtime verifier checkouts focused on build and fixture inputs ([#26051](https://github.com/morluto/rea/issues/26051)) ([2d87ea9](https://github.com/morluto/rea/commit/2d87ea9a053a66947d9e7a4049d486cbba3b739d))
