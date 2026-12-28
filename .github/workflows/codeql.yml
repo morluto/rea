@@ -55,6 +55,7 @@ jobs:
             /.nvmrc
             /scripts/ci/check-pr-history.sh
             /scripts/ci/codeql-scope.mjs
+            /scripts/ci/install-required-node.sh
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Check pull request history
@@ -72,7 +73,11 @@ jobs:
           sparse-checkout: *scope-paths
           sparse-checkout-cone-mode: false
           persist-credentials: false
+      - name: Provision pinned Node for language selection
+        id: scope-node
+        run: bash scripts/ci/install-required-node.sh
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.scope-node.outputs.fallback == 'true'
         with:
           package-manager-cache: false
           node-version-file: .nvmrc

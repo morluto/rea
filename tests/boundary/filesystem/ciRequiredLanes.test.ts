@@ -1495,6 +1495,16 @@ it.each([
     excluded: "scripts/ci/plan.mjs",
   },
   {
+    filename: "codeql.yml",
+    job: "scope",
+    scripts: ["scripts/ci/codeql-scope.mjs"],
+    files: [
+      "scripts/ci/check-pr-history.sh",
+      "scripts/ci/install-required-node.sh",
+    ],
+    excluded: "scripts/ci/required.mjs",
+  },
+  {
     filename: "ci-timings.yml",
     job: "report",
     scripts: [
@@ -3105,39 +3115,48 @@ it.skipIf(process.platform === "win32").each([
   },
 );
 
-it("tries setup-node only when downloading the official pinned Node release fails", async () => {
-  const steps = z
-    .array(
-      z.object({
+it.each([
+  ["ci.yml", "required", "gate"],
+  ["codeql.yml", "scope", "scope"],
+] as const)(
+  "uses setup-node in %s only when the pinned Node download fails",
+  async (filename, job, consumer) => {
+    const lane = (await workflow(filename)).jobs[job];
+    expect(lane?.["runs-on"]).toBe("ubuntu-slim");
+    const steps = stepsSchema.element
+      .extend({
         id: z.string().optional(),
-        run: z.string().optional(),
-        uses: z.string().optional(),
-        if: z.string().optional(),
         "continue-on-error": z.boolean().optional(),
-        with: z.record(z.string(), z.unknown()).optional(),
-      }),
-    )
-    .parse((await workflow()).jobs.required?.steps);
-  const install = steps.findIndex(({ id }) => id === "gate-node");
-  const fallback = steps.findIndex(({ uses }) =>
-    uses?.startsWith("actions/setup-node@"),
-  );
-  expect(install).toBeGreaterThan(0);
-  expect(fallback).toBe(install + 1);
-  expect(steps[install]).toMatchObject({
-    run: "bash scripts/ci/install-required-node.sh",
-  });
-  expect(steps[install]?.["continue-on-error"]).toBeUndefined();
-  expect(steps[fallback]).toMatchObject({
-    if: "steps.gate-node.outputs.fallback == 'true'",
-    with: { "node-version-file": ".nvmrc", "package-manager-cache": false },
-  });
-});
+      })
+      .array()
+      .parse(lane?.steps);
+    const stepId = `${consumer}-node`;
+    const install = steps.findIndex(({ id }) => id === stepId);
+    const fallback = steps.findIndex(({ uses }) =>
+      uses?.startsWith("actions/setup-node@"),
+    );
+    expect(install).toBeGreaterThan(0);
+    expect(fallback).toBe(install + 1);
+    expect(steps.findIndex(({ id }) => id === consumer)).toBeGreaterThan(
+      fallback,
+    );
+    expect(steps[install]).toMatchObject({
+      run: "bash scripts/ci/install-required-node.sh",
+    });
+    expect(steps[install]?.if).toBeUndefined();
+    expect(steps[install]?.["continue-on-error"]).toBeUndefined();
+    expect(steps[fallback]?.["continue-on-error"]).toBeUndefined();
+    expect(steps[fallback]).toMatchObject({
+      if: `steps.${stepId}.outputs.fallback == 'true'`,
+      with: { "node-version-file": ".nvmrc", "package-manager-cache": false },
+    });
+  },
+);
 
 it
   .skipIf(process.platform === "win32")
   .each(["verified", "transport", "checksum", "missing-binary"] as const)(
-  "handles the %s case when provisioning Node for the final gate",
+  "handles the %s case when provisioning pinned Node",
   async (scenario) => {
     const root = await createTestTempDirectory("rea-required-node-");
     const version = (await readRepoFile("../../../.nvmrc")).trim();
