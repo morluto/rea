@@ -1399,13 +1399,17 @@ keep every test for platform detection, Knip and test discovery. Package
 verification keeps every tracked file for the repository skill snapshot.
 
 When fast CI runs the complete portable suite, the source-only projects start
-after classification, independently of build and static checks. Ten shards run
-the built-dependent tests after the build. The Linux x64 shard checks out and
-runs the tests listed in `LINUX_X64_BUILT_TEST_FILES`. The ARM64 shards split
-the remaining built tests. Selected runs use the fast ARM64 checkout when
-every selected test belongs to a built project. Selecting any source project
-keeps all test files, including those read by coverage checks. Full
-qualification keeps twelve complete Vitest shards with coverage. Neither tier
+after classification, independently of build and static checks. The source
+job and fast selections containing only source projects skip acceptance,
+boundary and process-global test files unless the provider capability or
+lifecycle checks reference them. The planner reads both case lists to keep
+those files available. Mixed selections keep every test.
+
+Ten shards run the built-dependent tests after the build. The Linux x64 shard
+checks out and runs the tests listed in `LINUX_X64_BUILT_TEST_FILES`. The
+ARM64 shards split the remaining built tests. Fast selections containing
+only built projects use the built checkout. Full qualification keeps twelve
+complete Vitest shards with coverage. Neither tier
 retries tests. Canonical project ownership lives in
 `scripts/lib/test-projects.mjs`, shared by Vitest, CI group execution, and
 development-test preparation. A test importing compiled
@@ -1653,8 +1657,8 @@ base and that neither side reaches a history boundary outside its ancestry.
 If either check fails, the job fetches the full history before comparing paths.
 The fallback keeps the same revision and sparse checkout.
 
-The classifier checks out its scripts and, on fast PRs, the package files
-for the comment parser. When selection needs test sources, the hosted job
+The classifier checks out its scripts, both provider case lists and, on fast
+PRs, the package files for the comment parser. For test sources, the hosted job
 uses Git 2.55 or newer to fetch each batch directly into the object store.
 It reads the merge first so an unchanged test is available when the planner
 also checks the PR head for platform gates. On older Git, fast PRs check out

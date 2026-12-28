@@ -129,6 +129,7 @@ jobs:
       test_mode: ${{ steps.plan.outputs.test_mode }}
       test_shards: ${{ steps.plan.outputs.test_shards }}
       test_shards_built_only: ${{ steps.plan.outputs.test_shards_built_only }}
+      test_source_checkout: ${{ steps.plan.outputs.test_source_checkout }}
       test_x64_shards: ${{ steps.plan.outputs.test_x64_shards }}
       test_x64_checkout: ${{ steps.plan.outputs.test_x64_checkout }}
       test_shard_job: ${{ steps.plan.outputs.test_shard_job }}
@@ -158,6 +159,8 @@ jobs:
             /scripts/lib/docs-facts.mjs
             /scripts/lib/test-projects.mjs
             /scripts/verify/source-tokens.mjs
+            /tests/conformance/providerCapabilityCases.ts
+            /tests/support/providerLifecycleCoverage.ts
             ${{ github.event_name == 'pull_request' && env.CI_FULL != 'true' && (steps.backfill.outputs.available == 'true' && env.PR_PARSER_INPUTS || '/*') || '' }}
       - name: Check pull request history
         id: history
@@ -296,6 +299,7 @@ jobs:
             /src/ghidra/**/*.test.ts
             /src/process/**/*.test.ts
             /src/windows/**/*.test.ts
+            ${{ (github.job == 'test-source' || (github.job == needs.changes.outputs.test_shard_job && needs.changes.outputs.test_mode == 'selected')) && needs.changes.outputs.test_source_checkout && fromJSON(needs.changes.outputs.test_source_checkout) || '' }}
             ${{ github.job == needs.changes.outputs.test_shard_job && runner.arch == 'X64' && needs.changes.outputs.test_x64_checkout && fromJSON(needs.changes.outputs.test_x64_checkout) || '' }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:

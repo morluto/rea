@@ -10,6 +10,32 @@ import { CI_FLAGS as flags, testShardJob } from "./lanes.mjs";
 import { summaryTextLine } from "./summary-text.mjs";
 import { SELECTION_CAP, linuxX64TestShards } from "./test-selection.mjs";
 
+async function sourceTestCheckout() {
+  const { PROVIDER_CAPABILITY_CONFORMANCE } =
+    await import("../../tests/conformance/providerCapabilityCases.ts");
+  const { PROVIDER_LIFECYCLE_COVERAGE } =
+    await import("../../tests/support/providerLifecycleCoverage.ts");
+  const references = new Set(
+    Object.values(PROVIDER_CAPABILITY_CONFORMANCE).flatMap(
+      (entry) => entry.cases ?? [],
+    ),
+  );
+  for (const { stages } of Object.values(PROVIDER_LIFECYCLE_COVERAGE))
+    for (const stage of Object.values(stages))
+      if (stage.kind === "covered")
+        for (const { path } of stage.tests) references.add(path);
+  const tests = [...references].filter((path) => path.startsWith("tests/"));
+  if (tests.some((path) => !/^[\w./-]+\.test\.ts$/u.test(path))) return "";
+  return JSON.stringify(
+    [
+      "!/tests/acceptance/**/*.test.ts",
+      "!/tests/boundary/**/*.test.ts",
+      "!/tests/process-global/**/*.test.ts",
+      ...tests.map((path) => `/${path}`),
+    ].join("\n"),
+  );
+}
+
 const repository = gitRepository(process.cwd(), {
   prefetch: process.env.CI_PREFETCH_SOURCES === "true",
 });
@@ -75,6 +101,10 @@ const windowsCandidates =
         files: windowsTestFiles,
         shards: 1,
       };
+const separateGroup = (group) =>
+  tier === "fast" &&
+  (testSelection.mode === "full" ||
+    testSelection.files.every((path) => projectForTest(path).group === group));
 if (process.env.GITHUB_OUTPUT)
   appendFileSync(
     process.env.GITHUB_OUTPUT,
@@ -102,12 +132,9 @@ if (process.env.GITHUB_OUTPUT)
       test_shadow: recordedShadow,
       test_mode: testSelection.mode,
       test_shards: JSON.stringify(testShards),
-      test_shards_built_only:
-        tier === "fast" &&
-        (testSelection.mode === "full" ||
-          testSelection.files.every(
-            (path) => projectForTest(path).group === "built",
-          )),
+      test_shards_built_only: separateGroup("built"),
+      test_source_checkout:
+        plan.code && separateGroup("source") ? await sourceTestCheckout() : "",
       test_x64_shards: JSON.stringify(linuxX64TestShards(tier, testSelection)),
       test_x64_checkout:
         tier === "fast" && testSelection.mode === "full"
