@@ -66,6 +66,8 @@ import {
   selectJarClassOccurrences,
   type JarClassSelection,
 } from "../../domain/java/jarClassSelection.js";
+import { currentAnalysisRefusalSpelling } from "../../domain/analysisRefusalSpelling.js";
+import { ellipsisExcerpt, quotedExcerpt } from "../../domain/excerpt.js";
 import type { BinaryTarget } from "../../domain/binaryTargetTypes.js";
 import type { ArtifactInventorySnapshot } from "../../domain/artifactInventorySnapshot.js";
 import { scanArtifactInventoryForExtractionInScope } from "../inventory/ArtifactInventory.js";
@@ -294,7 +296,9 @@ export const materializeArtifactInventoryInScope = async (
       throw new ArtifactReaderFailure(
         "unavailable",
         `Inventoried source bytes are unavailable for ${occurrence.logical_path}`,
-        undefined,
+        occurrence.unpacked === true
+          ? undefined
+          : { userMessage: unavailableFileMessage(occurrence, available) },
         occurrence.unpacked === true
           ? {
               logicalPath: occurrence.logical_path,
@@ -331,6 +335,25 @@ export const materializeArtifactInventoryInScope = async (
     signal,
     transferredSource,
   });
+};
+
+const unavailableFileMessage = (
+  { logical_path: path, limitations }: ArtifactOccurrence,
+  available: readonly ArtifactOccurrence[],
+): string => {
+  const spelling = currentAnalysisRefusalSpelling();
+  const selector = spelling.control("occurrence_ids", "extract_artifact");
+  const inspect =
+    spelling.operationLabel?.("inspect_artifact") ?? "inspect_artifact";
+  return [
+    `Nothing was extracted because ${quotedExcerpt(path, 128)} cannot be read.`,
+    ...(limitations.length === 0
+      ? []
+      : [ellipsisExcerpt(limitations.join(" "), 512)]),
+    available.some(({ artifact_id: id }) => id !== null)
+      ? `To extract the readable files, pass their occurrence IDs from ${inspect} as ${selector}, leaving out files whose hash_status is unavailable.`
+      : "This artifact has no readable file to extract.",
+  ].join(" ");
 };
 
 interface SelectedOccurrence {
