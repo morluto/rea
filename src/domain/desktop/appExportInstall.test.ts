@@ -623,6 +623,21 @@ describe("electronLaunchArguments", () => {
     expect(electronLaunchArguments(["mousepad"], false)).toEqual(["mousepad"]);
   });
 
+  it("puts it after a Flatpak application ID rather than before run", () => {
+    expect(
+      electronLaunchArguments(
+        ["flatpak", "run", "org.example.Notes", "--file=%U"],
+        true,
+      ),
+    ).toEqual([
+      "flatpak",
+      "run",
+      "org.example.Notes",
+      "--no-sandbox",
+      "--file=%U",
+    ]);
+  });
+
   it("puts it after the program an env wrapper launches, not after env", () => {
     expect(
       electronLaunchArguments(
