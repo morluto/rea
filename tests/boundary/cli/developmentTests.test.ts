@@ -547,9 +547,9 @@ it("shares canonical schemas only for the lifetime of the fast built run", async
     "tests/fixtures/canonicalOutputSchema.ts",
   ])
     await copyFile(file, join(root, file));
-  const data = join(root, "fast-test-data.json");
+  await mkdir(join(root, ".cache"), { recursive: true });
   await writeFile(
-    data,
+    join(root, ".cache/ci-fast-test-data.json"),
     JSON.stringify({
       cliDetailCommands: ["shared-example"],
       schemas: [
@@ -568,6 +568,7 @@ it("shares canonical schemas only for the lifetime of the fast built run", async
 import { writeFileSync } from "node:fs";
 import { canonicalInputSchema, canonicalOutputSchema, lazyCanonicalToolDefinition } from "../tests/fixtures/canonicalOutputSchema.js";
 it("resolves snapshots by tool name", () => {
+  expect(process.env.REA_CI_FAST_TEST_DATA).toBeUndefined();
   expect(inject("cliDetailCommands")).toEqual(["shared-example"]);
   const definition = lazyCanonicalToolDefinition({ name: "inspect" });
   expect(definition().outputSchema).toEqual({ type: "object" });
@@ -585,7 +586,7 @@ it("resolves snapshots by tool name", () => {
     root,
     process.execPath,
     ["scripts/run-exact-tests.mjs", "ci-fast-built", "--maxWorkers=1"],
-    { ...process.env, REA_CI_FAST_TEST_DATA: data },
+    { ...process.env, REA_CI_FAST_TEST_DATA: "1" },
   );
   const path = await readFile(join(root, "schema-acceptance"), "utf8");
   expect(await readFile(join(root, "schema-cli-boundary"), "utf8")).toBe(path);

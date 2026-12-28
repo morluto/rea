@@ -752,8 +752,10 @@ it("delivers the built distribution to both shard jobs and SQLite while keeping 
   expect(preparesData("false", "fast", "full")).toBe(false);
   expect(preparesData("true", "fast", "selected")).toBe(false);
   expect(preparesData("true", "full", "full")).toBe(false);
-  const data = z.string().parse(built?.env?.REA_CI_FAST_TEST_DATA);
-  expect(z.string().parse(upload.with?.path).split("\n")).toContain(data);
+  expect(built?.env?.REA_CI_FAST_TEST_DATA).toBe("1");
+  expect(z.string().parse(upload.with?.path).split("\n")).toContain(
+    ".cache/ci-fast-test-data.json",
+  );
   const pack = build[build.indexOf(upload) - 1]!;
   expect(pack.id).toBe("runtime");
   expect(pack.if).toBe(upload.if);

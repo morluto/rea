@@ -15,7 +15,7 @@ const ciSelected = args[0] === "ci-selected" || ciWindowsCurated;
 const ciFastBuilt = args[0] === "ci-fast-built";
 const ciWindowsGated = args[0] === "ci-windows-gated";
 const ciInventory = ciFastBuilt || ciWindowsGated;
-const fastTestData = process.env.REA_CI_FAST_TEST_DATA;
+const useFastTestData = process.env.REA_CI_FAST_TEST_DATA === "1";
 delete process.env.REA_CI_FAST_TEST_DATA;
 const builtProjectNames = new Set(BUILT_TEST_PROJECTS.map(({ name }) => name));
 if (ciSelected || ciInventory) args[0] = "run";
@@ -166,11 +166,7 @@ async function provideBuiltTestData(specifications) {
       .map(({ project }) => project)
       .filter(({ name }) => builtProjectNames.has(name)),
   );
-  if (
-    !ciFastBuilt ||
-    vitest.config.coverage.enabled ||
-    fastTestData === undefined
-  ) {
+  if (!ciFastBuilt || vitest.config.coverage.enabled || !useFastTestData) {
     const { completeDetailCommands } =
       await import("./lib/complete-evidence.mjs");
     const commands = await completeDetailCommands();
@@ -179,7 +175,7 @@ async function provideBuiltTestData(specifications) {
     return;
   }
   const { cliDetailCommands, schemas } = JSON.parse(
-    await readFile(fastTestData, "utf8"),
+    await readFile(".cache/ci-fast-test-data.json", "utf8"),
   );
   if (shutdownSignal !== undefined) return;
   const directory = join(
