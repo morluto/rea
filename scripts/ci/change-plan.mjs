@@ -160,6 +160,24 @@ const readChangedTests = (repository, head, files) => {
   );
 };
 
+const testSelectionSnapshot = (repository, list) => {
+  const batches = [];
+  return {
+    list,
+    read(paths) {
+      const sources = repository.readFiles("HEAD", paths);
+      batches.push(sources);
+      return sources;
+    },
+    selectedSource: (path) => {
+      const source = batches.find((batch) => batch.has(path))?.get(path);
+      if (source === undefined)
+        throw new Error(`Missing selected test source: ${path}`);
+      return [path, source];
+    },
+  };
+};
+
 const gatedTestCandidates = (sources, mayGateTest) => [
   ...new Set(
     sources.filter(([, source]) => mayGateTest(source)).map(([file]) => file),
@@ -500,20 +518,18 @@ export function planChanges(request, repository) {
   let checkedOutFiles;
   const listCheckedOutFiles = () =>
     (checkedOutFiles ??= repository.listFiles("HEAD", []));
+  const snapshot = testSelectionSnapshot(repository, listCheckedOutFiles);
   const testSelection = planTestSelection({
     files,
     event,
     tier,
     code: selected.code,
-    snapshot: {
-      list: listCheckedOutFiles,
-      read: (paths) => repository.readFiles("HEAD", paths),
-    },
+    snapshot,
   });
   const selectedSources =
     testSelection.mode === "selected"
-      ? repository.readFiles("HEAD", testSelection.files)
-      : new Map();
+      ? testSelection.files.map(snapshot.selectedSource)
+      : [];
   const candidateSources = [...changedTests, ...selectedSources];
   const appleCandidates = selected.apple
     ? []

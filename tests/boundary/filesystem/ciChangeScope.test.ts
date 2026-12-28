@@ -948,6 +948,30 @@ async function confirmWindowsCandidates(directory: string) {
   };
 }
 
+it("uses the same checked-out test for selection and platform gates", async () => {
+  const { directory } = await fixture();
+  const source = "src/example/Probe.ts";
+  const test = "tests/boundary/filesystem/probe.test.ts";
+  const base = await change(directory, [source]);
+  const head = await change(directory, [test], portableTest);
+  await change(directory, [test], macOSTest);
+  const repository = gitRepository(directory);
+  const revisions: string[] = [];
+  const plan = planChanges(
+    { event: "pull_request", base, head, full: false, skipFull: false },
+    {
+      ...repository,
+      readFiles(revision, paths) {
+        if (paths.includes(test)) revisions.push(revision);
+        return repository.readFiles(revision, paths);
+      },
+    },
+  );
+  expect(plan.testSelection).toMatchObject({ mode: "selected", files: [test] });
+  expect(plan.appleTestFiles).toEqual([test]);
+  expect(revisions).toEqual([head, "HEAD"]);
+});
+
 it("selects only affected Windows candidates from a mixed test plan", async () => {
   const { directory } = await fixture();
   const source = "src/example/WindowsProbe.ts";
