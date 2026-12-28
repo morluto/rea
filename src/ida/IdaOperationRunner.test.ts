@@ -178,6 +178,58 @@ it("truncates read_bytes at the end of the containing segment", async () => {
   });
 });
 
+it("rejects a get_bytes reply with more bytes than requested", async () => {
+  const producer = new RecordingIdaMcp(target, "headless");
+  producer.overrideCall = (tool) => {
+    if (tool === "survey_binary")
+      return { segments: [{ start: "0x1000", end: "0x1010" }] };
+    if (tool === "get_bytes")
+      return [{ addr: "0x100e", data: "0xaa 0xbb 0xcc" }];
+    return undefined;
+  };
+  const runner = new IdaOperationRunner(producer, "modern");
+
+  await expect(
+    runner.run("read_bytes", { address: "0x100e", length: 2 }),
+  ).rejects.toThrowError(/returned 3 bytes/u);
+});
+
+it("reads across adjacent segments as one loaded range", async () => {
+  const producer = new RecordingIdaMcp(target, "headless");
+  producer.overrideCall = (tool) => {
+    if (tool === "survey_binary")
+      return {
+        segments: [
+          { start: "0x1000", end: "0x1010" },
+          { start: "0x1010", end: "0x1020" },
+        ],
+      };
+    if (tool === "get_bytes")
+      return [{ addr: "0x100e", data: "0xaa 0xbb 0xcc 0xdd" }];
+    return undefined;
+  };
+  const runner = new IdaOperationRunner(producer, "modern");
+
+  await expect(
+    runner.run("read_bytes", { address: "0x100e", length: 4 }),
+  ).resolves.toEqual({
+    address: "0x100e",
+    requested_bytes: 4,
+    returned_bytes: 4,
+    bytes_hex: "aabbccdd",
+    complete: true,
+  });
+  // Adjacent segments are one contiguous loaded range: a single
+  // get_bytes call with the combined size.
+  expect(producer.calls.map((call) => call.name)).toEqual([
+    "survey_binary",
+    "get_bytes",
+  ]);
+  expect(producer.calls[1]?.args).toEqual({
+    regions: [{ addr: "0x100e", size: 4 }],
+  });
+});
+
 it("reads no bytes for an address outside every segment", async () => {
   const producer = new RecordingIdaMcp(target, "headless");
   producer.overrideCall = (tool) => {

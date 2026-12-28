@@ -410,8 +410,11 @@ export class IdaOperationRunner {
             `IDA get_bytes returned an invalid byte token ${JSON.stringify(token)}.`,
           );
         return parseInt(token, 16);
-      })
-      .slice(0, readable);
+      });
+    if (bytes.length > readable)
+      throw new AnalysisProtocolError(
+        `IDA get_bytes returned ${bytes.length} bytes for a ${readable}-byte region.`,
+      );
     return nativeByteReadSchema.parse({
       address,
       requested_bytes: length,
