@@ -1,4 +1,5 @@
 export const LANE_PATHS = "scripts/ci/scopes.mjs";
+export const TEST_OWNERS = "scripts/ci/test-owners.mjs";
 export const TEST_REFERENCES = "scripts/ci/test-references.mjs";
 export const CACHE_RETENTION_WORKFLOW = ".github/workflows/cache-retention.yml";
 export const CACHE_RETENTION_SCRIPT = "scripts/ci/cache-retention.mjs";

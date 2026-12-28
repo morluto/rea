@@ -17,8 +17,10 @@ import {
   CACHE_RETENTION_WORKFLOW,
   LANE_PATHS,
   PLATFORM_GATE_INPUTS,
+  TEST_OWNERS,
   TEST_REFERENCES,
 } from "./scopes.mjs";
+import { MODULE_TEST_OWNERS } from "./test-owners.mjs";
 import { isFixturePath, mayImport, referencesOf } from "./test-references.mjs";
 
 export const SELECTION_CAP = 400;
@@ -241,6 +243,15 @@ const ROUTING_TESTS = [
 ];
 const CI_TEST_GROUPS = [
   {
+    kind: "module owners",
+    inputs: [TEST_OWNERS],
+    tests: [
+      ...SHARED_WORKFLOW_TESTS,
+      ...ROUTING_TESTS,
+      ...Object.values(MODULE_TEST_OWNERS).flat(),
+    ],
+  },
+  {
     kind: "test references",
     inputs: [TEST_REFERENCES],
     tests: [
@@ -347,83 +358,9 @@ const EXPLICIT_TEST_OWNERS = [
     "tests/boundary/cli/cliContractSchemaParity.uncomparable.json",
     "tests/boundary/cli/cliContractSchemaParity.test.ts",
   ],
-  [
-    "src/application/binaryDiagnostics/ElfDebugLinkService.ts",
-    "tests/acceptance/elfDebugLinkCli.test.ts",
-  ],
-  [
-    "tests/support/targetFailure/readers/*.ts",
-    "tests/acceptance/targetFailureConformance.test.ts",
-  ],
-  [
-    "src/artifacts/KubernetesAuditLogArtifactReader.ts",
-    "tests/acceptance/kubernetesAuditLogCli.test.ts",
-  ],
-  [
-    "src/domain/firmware/devicetreeParser.ts",
-    "tests/acceptance/devicetreeCli.test.ts",
-  ],
-  [
-    "src/native/debugMap/DelphiMapParser.ts",
-    "tests/acceptance/delphiMapCliMcp.test.ts",
-  ],
-  [
-    "src/application/wasm/WasmInterfaceComparisonService.ts",
-    "tests/acceptance/wasmInterfaceComparison.test.ts",
-  ],
-  [
-    "src/domain/managed/managedMemberPointers.ts",
-    "src/dotnet/ManagedMemberPointers.test.ts",
-  ],
-  ...[
-    "tests/acceptance/arArchiveExtraction.test.ts",
-    "tests/boundary/filesystem/arArchiveExtraction.test.ts",
-  ].map((owner) => ["src/artifacts/ArArtifactReader.ts", owner]),
-  ...[
-    "tests/acceptance/vsixPackageCli.test.ts",
-    "tests/boundary/mcp/vsixPackageMcp.test.ts",
-  ].map((owner) => ["src/vsix/VsixPackageParser.ts", owner]),
-  ...[
-    "tests/acceptance/tarArchiveCli.test.ts",
-    "tests/boundary/mcp/tarArchiveMcp.test.ts",
-  ].map((owner) => ["src/artifacts/tar/TarArtifactReader.ts", owner]),
-  [
-    "src/domain/zipPackageFormat.ts",
-    "tests/boundary/filesystem/artifactZipIntegrity.test.ts",
-  ],
-  [
-    "src/domain/zipPackageFormat.ts",
-    "tests/boundary/filesystem/zipDetection.test.ts",
-  ],
-  [
-    "src/resources/ZipArtifactReader.ts",
-    "tests/boundary/filesystem/artifactZipIntegrity.test.ts",
-  ],
-  ...[
-    "src/artifacts/Zip64TailCompatibility.test.ts",
-    "src/artifacts/ZipArtifactReader.test.ts",
-    "src/artifacts/ZipMemberRegion.test.ts",
-    "tests/acceptance/artifactZipLeadingBytes.test.ts",
-    "tests/acceptance/artifactZipOptionalZip64.test.ts",
-    "tests/boundary/filesystem/artifactZipIntegrity.test.ts",
-    "tests/boundary/filesystem/zip64LeadingBytes.test.ts",
-    "tests/boundary/filesystem/zipArchiveContents.test.ts",
-    "tests/boundary/providers/desktopEmptyZip.test.ts",
-    "tests/boundary/providers/desktopZipComments.test.ts",
-    "tests/boundary/providers/desktopZipPython.test.ts",
-  ].map((owner) => ["src/resources/Zip64TailReader.ts", owner]),
-  [
-    "src/domain/il2cpp/il2cppMetadata.ts",
-    "tests/boundary/cli/artifactInputLimits.test.ts",
-  ],
-  [
-    "src/il2cpp/Il2cppMetadataProvider.ts",
-    "tests/boundary/cli/artifactInputLimits.test.ts",
-  ],
-  [
-    "src/resources/AsarHeader.ts",
-    "tests/boundary/filesystem/zipDetection.test.ts",
-  ],
+  ...Object.entries(MODULE_TEST_OWNERS).flatMap(([pattern, tests]) =>
+    tests.map((test) => [pattern, test]),
+  ),
 ];
 const PROVIDER_CHECKOUT_TEST =
   "tests/boundary/filesystem/ciProviderCheckouts.test.ts";
