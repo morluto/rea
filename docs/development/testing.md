@@ -1756,6 +1756,10 @@ whole repository.
 Fast PRs can also focus on one of these groups along with tests and
 `CHANGELOG.md`:
 
+- The change planner (`scripts/ci/change-plan.mjs` and its declaration) runs
+  routing, selection and required-job tests. Changes to the entry point
+  (`plan.mjs`) or the selector (`test-selection.mjs`) still run the complete
+  fast suite.
 - The portable test report and history lookup cover report generation,
   timing history and shard sequencing.
 - The static check reporter and duplicate report path helper cover diagnostics,

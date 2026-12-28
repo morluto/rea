@@ -231,7 +231,23 @@ const SHARED_WORKFLOW_TESTS = [
   "tests/boundary/filesystem/ciRequiredLanes.test.ts",
   "tests/boundary/filesystem/workflowActionPinning.test.ts",
 ];
+const ROUTING_TESTS = [
+  "tests/boundary/filesystem/ciChangePlanLifecycleScripts.test.ts",
+  "tests/boundary/filesystem/ciChangeScope.test.ts",
+  "tests/boundary/filesystem/ciFeedback.test.ts",
+  "tests/boundary/filesystem/ciPrEvents.test.ts",
+  "tests/boundary/filesystem/ciQualification.test.ts",
+  "tests/boundary/filesystem/ciRequiredLanes.test.ts",
+  "tests/boundary/filesystem/ciTestReports.test.ts",
+  "tests/evaluation/ciTestSelection.test.ts",
+  "tests/process-global/curatedWindowsLane.test.ts",
+];
 const CI_TEST_GROUPS = [
+  {
+    kind: "change planner",
+    inputs: ["scripts/ci/change-plan.mjs", "scripts/ci/change-plan.d.mts"],
+    tests: [...SHARED_WORKFLOW_TESTS, ...ROUTING_TESTS],
+  },
   {
     kind: "portable report",
     inputs: TEST_REPORT_INPUTS,
@@ -293,17 +309,7 @@ const CI_TEST_GROUPS = [
 const ciTestGroupFor = (path) =>
   CI_TEST_GROUPS.find(({ inputs }) => inputs.includes(path));
 const EXPLICIT_TEST_OWNERS = [
-  ...[
-    "tests/boundary/filesystem/ciChangePlanLifecycleScripts.test.ts",
-    "tests/boundary/filesystem/ciChangeScope.test.ts",
-    "tests/boundary/filesystem/ciFeedback.test.ts",
-    "tests/boundary/filesystem/ciPrEvents.test.ts",
-    "tests/boundary/filesystem/ciQualification.test.ts",
-    "tests/boundary/filesystem/ciRequiredLanes.test.ts",
-    "tests/boundary/filesystem/ciTestReports.test.ts",
-    "tests/evaluation/ciTestSelection.test.ts",
-    "tests/process-global/curatedWindowsLane.test.ts",
-  ].map((test) => [LANE_PATHS, test]),
+  ...ROUTING_TESTS.map((test) => [LANE_PATHS, test]),
   ...FULL_COVERAGE_REPORT_INPUTS.flatMap((path) =>
     [
       "tests/boundary/filesystem/ciChangeScope.test.ts",
