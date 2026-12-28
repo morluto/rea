@@ -11,7 +11,6 @@ import {
 import { dirname, isAbsolute, join } from "node:path";
 import { parse as parseToml } from "smol-toml";
 
-import { TOOL_CONTRACTS } from "../dist/contracts/toolContracts.js";
 import {
   pathExists,
   runSettledConcurrent,
@@ -412,13 +411,14 @@ const assertSkill = async ({ skillPath, siblingSkillPath, root }) => {
     throw new Error("packaged skill installation modified a sibling skill");
 };
 
-const assertAlignedDoctor = (alignedDoctorExecution) => {
+const assertAlignedDoctor = (alignedDoctorExecution, expectedToolCount) => {
   const alignedDoctor = JSON.parse(alignedDoctorExecution.stdout);
   if (
     alignedDoctorExecution.status !== (alignedDoctor.healthy ? 0 : 1) ||
     alignedDoctor.identity?.skill?.state !== "aligned" ||
-    alignedDoctor.identity?.skill?.installed_tool_count !==
-      TOOL_CONTRACTS.length ||
+    !Number.isSafeInteger(expectedToolCount) ||
+    expectedToolCount < 0 ||
+    alignedDoctor.identity?.skill?.installed_tool_count !== expectedToolCount ||
     alignedDoctor.checks?.some(({ name }) => name === "skill:identity")
   )
     throw new Error(
@@ -601,6 +601,7 @@ export async function verifyPackageSetup({
   commands,
   cli,
   packageRunnerCli,
+  expectedToolCount,
   environment,
   home,
   npxLog,
@@ -690,7 +691,7 @@ export async function verifyPackageSetup({
       claudeOriginal,
       cursorOriginal,
     });
-    assertAlignedDoctor(doctorExecution);
+    assertAlignedDoctor(doctorExecution, expectedToolCount);
     await verifySetupFailureRecovery({
       ...cliOptions,
       claudeConfig,

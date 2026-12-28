@@ -231,6 +231,7 @@ await withPackageVerifierCommands(packageWorkspace, async (commands) => {
       commands,
       cli,
       packageRunnerCli,
+      expectedToolCount: mcpTools,
       environment: cliEnvironment,
       home: environmentData.home,
       npxLog: environmentData.npxLog,
