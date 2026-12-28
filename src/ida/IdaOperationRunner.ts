@@ -49,6 +49,7 @@ import {
   MAX_READ_BYTES_LENGTH,
   nativeByteReadSchema,
 } from "../domain/native/nativeByteRead.js";
+import { hexBytes } from "../kernel/byteToHex.js";
 import type { EvidenceLocation } from "../domain/evidence.js";
 import {
   idaAddressSchema,
@@ -391,9 +392,7 @@ export class IdaOperationRunner {
       address,
       requested_bytes: length,
       returned_bytes: bytes.length,
-      bytes_hex: bytes
-        .map((byte) => byte.toString(16).padStart(2, "0"))
-        .join(""),
+      bytes_hex: hexBytes(new Uint8Array(bytes)),
       complete: bytes.length === length,
     });
   }
