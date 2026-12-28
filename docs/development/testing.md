@@ -250,6 +250,11 @@ Task-graph recording runs `check:ci:fast:tasks` and `check:ci:deep:tasks`
 without the artifacts lock, so it can record hashes while `check:pr` or
 `check:test` already holds that lock. The CI jobs still run the locked
 `check:ci:fast` and `check:ci:deep:job` commands.
+The cached check commands run `lint:checks` and `verify:module-boundaries`
+as separate Turbo tasks. Changes under `tests/` still invalidate lint
+diagnostics, while the module graph can be reused when its source files,
+checker, package inputs and baseline match. Tests under `src/` belong to
+both checks. Use `npm run lint` to run both directly without the cache.
 Use `npm run lint:details` or `npm run jscpd:details` for all console diagnostics.
 Use `npm run jscpd -- --list` to list supported formats without replacing the
 last report. Use `--semantic-models` instead for the model list, or `--debug`

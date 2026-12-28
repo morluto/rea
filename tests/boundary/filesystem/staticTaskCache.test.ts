@@ -206,7 +206,7 @@ it("restores a real lint report across cold, warm, and fresh consumer checkouts"
       join(root, "node_modules"),
       "junction",
     );
-    await writeTaskFixture(root, ["lint"], { lint: script });
+    await writeTaskFixture(root, ["lint:checks"], { "lint:checks": script });
     await writeFile(
       join(root, ".nvmrc"),
       await readFile(join(repository, ".nvmrc")),
@@ -230,7 +230,7 @@ it("restores a real lint report across cold, warm, and fresh consumer checkouts"
     await workflowGit(root, ["commit", "-m", "test: seed static task cache"]);
   }
 
-  const cold = runTurbo(producer, "lint", cache);
+  const cold = runTurbo(producer, "lint:checks", cache);
   expect(cold.error).toBeUndefined();
   expect(cold.status, cold.stderr).toBe(0);
   expect(cold.stdout).toMatch(/Cached:\s+0 cached/u);
@@ -238,13 +238,13 @@ it("restores a real lint report across cold, warm, and fresh consumer checkouts"
   const cleanReport = await readFile(report, "utf8");
 
   await rm(join(producer, ".cache"), { recursive: true });
-  const warm = runTurbo(producer, "lint", cache);
+  const warm = runTurbo(producer, "lint:checks", cache);
   expect(warm.error).toBeUndefined();
   expect(warm.status, warm.stderr).toBe(0);
   expect(warm.stdout).toMatch(/Cached:\s+1 cached/u);
   expect(await readFile(report, "utf8")).toBe(cleanReport);
 
-  const freshConsumer = runTurbo(consumer, "lint", cache);
+  const freshConsumer = runTurbo(consumer, "lint:checks", cache);
   expect(freshConsumer.error).toBeUndefined();
   expect(freshConsumer.status, freshConsumer.stderr).toBe(0);
   expect(freshConsumer.stdout).toMatch(/Cached:\s+1 cached/u);
@@ -253,7 +253,7 @@ it("restores a real lint report across cold, warm, and fresh consumer checkouts"
   ).toBe(cleanReport);
 
   await writeFile(join(consumer, "src/check.js"), "debugger;\n");
-  const invalid = runTurbo(consumer, "lint", cache);
+  const invalid = runTurbo(consumer, "lint:checks", cache);
   expect(invalid.error).toBeUndefined();
   expect(invalid.status).not.toBe(0);
   expect(invalid.stdout).toMatch(/Cached:\s+0 cached/u);
@@ -899,9 +899,67 @@ it.skipIf(resolveTypeScriptCompiler().name !== "tsrs")(
   },
 );
 
+it("reuses module checks across unrelated tests but rechecks source imports and the baseline", async () => {
+  const root = await createTestTempDirectory("rea-module-check-inputs-");
+  const cache = await createTestTempDirectory("rea-module-check-store-");
+  const task = "verify:module-boundaries";
+  const { scripts } = z
+    .object({ scripts: z.record(z.string(), z.string()) })
+    .parse(
+      JSON.parse(await readFile(join(repository, "package.json"), "utf8")),
+    );
+  await writeTaskFixture(root, [task], {
+    [task]: z.string().parse(scripts[task]),
+  });
+  await symlink(
+    join(repository, "node_modules"),
+    join(root, "node_modules"),
+    "junction",
+  );
+  await writeFile(join(root, ".gitignore"), "node_modules/\n.turbo/\n");
+  for (const dir of ["scripts/lib", "src/domain", "tests"])
+    await mkdir(join(root, dir), { recursive: true });
+  for (const path of [
+    "scripts/verify-module-boundaries.mjs",
+    "scripts/lib/module-boundaries.mjs",
+    "scripts/lib/module-layers.mjs",
+    "scripts/lib/import-specifiers.mjs",
+  ])
+    await cp(join(repository, path), join(root, path));
+  const baseline = join(root, "scripts/lib/module-layers.baseline.json");
+  await writeFile(
+    baseline,
+    JSON.stringify({ upward: {}, cycles: [], crossProvider: {}, entry: {} }),
+  );
+  const source = join(root, "src/domain/example.test.ts");
+  await writeFile(source, "export {};\n");
+  await workflowGit(root, ["init", "--initial-branch=main"]);
+  await workflowGit(root, ["add", "."]);
+  await workflowGit(root, ["commit", "-m", "test: seed module checks"]);
+  const check = () => runTurbo(root, task, cache);
+  const cold = check();
+  expect(cold.status, cold.stdout + cold.stderr).toBe(0);
+  expect(cold.stdout).toMatch(/Cached:\s+0 cached/u);
+  await writeFile(join(root, "tests/unrelated.test.ts"), "export {};\n");
+  const warm = check();
+  expect(warm.status, warm.stdout + warm.stderr).toBe(0);
+  expect(warm.stdout).toMatch(/Cached:\s+1 cached/u);
+  await writeFile(source, 'import "../cli/run.js";\n');
+  const rejected = check();
+  expect(rejected.status).toBeGreaterThan(0);
+  expect(rejected.stdout + rejected.stderr).toContain("pure-layer");
+  await writeFile(source, "export {};\n");
+  await writeFile(baseline, JSON.stringify({ cycles: ["missing"] }));
+  const stale = check();
+  expect(stale.status).toBeGreaterThan(0);
+  expect(stale.stdout + stale.stderr).toContain(
+    "recorded mutual import no longer present",
+  );
+});
+
 it("passes REA_OXLINT_THREADS and GITHUB_ACTIONS through Turbo lint without changing its cache hash", async () => {
   const config = await readRootConfig();
-  const lintTask = config.tasks.lint;
+  const lintTask = config.tasks["lint:checks"];
   expect(lintTask).toBeDefined();
   const passThroughEnv = z.array(z.string()).parse(lintTask?.passThroughEnv);
   expect(passThroughEnv).toEqual(
@@ -910,8 +968,8 @@ it("passes REA_OXLINT_THREADS and GITHUB_ACTIONS through Turbo lint without chan
   const root = await createTestTempDirectory("rea-turbo-lint-env-");
   const cache = join(root, ".turbo-cache");
   const observed = join(root, "observed.json");
-  await writeTaskFixture(root, ["lint"], {
-    lint: `node -e 'const fs=require("node:fs"); fs.writeFileSync(${JSON.stringify(observed)}, JSON.stringify({threads: process.env.REA_OXLINT_THREADS ?? null, ci: process.env.GITHUB_ACTIONS ?? null})); fs.mkdirSync(".cache/static-checks", {recursive: true}); fs.writeFileSync(".cache/static-checks/oxlint.json", "{}");'`,
+  await writeTaskFixture(root, ["lint:checks"], {
+    "lint:checks": `node -e 'const fs=require("node:fs"); fs.writeFileSync(${JSON.stringify(observed)}, JSON.stringify({threads: process.env.REA_OXLINT_THREADS ?? null, ci: process.env.GITHUB_ACTIONS ?? null})); fs.mkdirSync(".cache/static-checks", {recursive: true}); fs.writeFileSync(".cache/static-checks/oxlint.json", "{}");'`,
   });
   await writeFile(
     join(root, ".gitignore"),
@@ -926,7 +984,7 @@ it("passes REA_OXLINT_THREADS and GITHUB_ACTIONS through Turbo lint without chan
       [
         turbo,
         "run",
-        "lint",
+        "lint:checks",
         ...(dryRun ? ["--dry=json"] : ["--output-logs=errors-only"]),
         "--cache=local:rw",
         "--cache-dir",
@@ -942,10 +1000,10 @@ it("passes REA_OXLINT_THREADS and GITHUB_ACTIONS through Turbo lint without chan
     );
   const hashOne = dryRunSchema
     .parse(JSON.parse(runWithEnv({ REA_OXLINT_THREADS: "1" }, true).stdout))
-    .tasks.find((entry) => entry.taskId === "lint")?.hash;
+    .tasks.find((entry) => entry.taskId === "lint:checks")?.hash;
   const hashTwo = dryRunSchema
     .parse(JSON.parse(runWithEnv({ REA_OXLINT_THREADS: "3" }, true).stdout))
-    .tasks.find((entry) => entry.taskId === "lint")?.hash;
+    .tasks.find((entry) => entry.taskId === "lint:checks")?.hash;
   expect(hashOne).toBeDefined();
   expect(hashTwo).toBe(hashOne);
   const executed = runWithEnv({
