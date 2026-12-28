@@ -1,7 +1,10 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { createCommandCli } from "../../support/cli/commandCli.js";
 import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
-import { withCommandCancellation } from "../../../src/cli/commandCancellation.js";
+import {
+  type CommandCancellationHost,
+  withCommandCancellation,
+} from "../../../src/cli/commandCancellation.js";
 import { cancelledBy } from "../../../src/domain/analysisErrorCore.js";
 import { err } from "../../../src/domain/result.js";
 import { CliOutcome, cliOutcomeFromResult } from "../../../src/cliLogging.js";
@@ -93,5 +96,37 @@ it.each(
         format === "different" ? "unrelated command failure" : signal,
       );
     expect(result.code).toBe(expected);
+  },
+);
+
+it.each(["SIGINT", "SIGTERM", "SIGBREAK"] as const)(
+  "unregisters the %s listener and sets the cancel status once",
+  async (signal) => {
+    const listeners = new Map<string, Set<() => void>>();
+    const host: CommandCancellationHost = {
+      on: vi.fn((event, listener) => {
+        const set = listeners.get(event) ?? new Set();
+        set.add(listener);
+        listeners.set(event, set);
+      }),
+      off: vi.fn((event, listener) => {
+        listeners.get(event)?.delete(listener);
+      }),
+    };
+
+    const run = withCommandCancellation(async (abort) => {
+      expect(listeners.get(signal)?.size).toBe(1);
+      listeners.get(signal)?.values().next().value?.();
+      listeners.get(signal)?.values().next().value?.();
+      expect(abort.aborted).toBe(true);
+      return { value: "cancelled" };
+    }, host);
+
+    const outcome = await run;
+    expect(host.exitCode).toBe(
+      signal === "SIGINT" ? 130 : signal === "SIGTERM" ? 143 : 149,
+    );
+    expect(listeners.get(signal)?.size).toBe(0);
+    expect(outcome).toEqual({ value: "cancelled" });
   },
 );
