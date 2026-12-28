@@ -15,6 +15,11 @@ byte at offset 4. A version outside `0x51`-`0x54` is refused as unsupported.
 For a supported version, a missing format byte at offset 5 is reported
 as truncated and a nonzero one as malformed.
 
+As in Lua's own loader, a first line that starts with `#`, such as
+`#!/usr/bin/lua`, may come before `\x1bLua`. `chunk_offset` then gives the
+offset of the signature. All other offsets still count from the start of the
+file, so a refused format byte is at `chunk_offset` + 5.
+
 The three-byte signature `\x1bLJ` (`1b 4c 4a`) selects LuaJIT 2.0 (`0x01`) or
 2.1 (`0x02`). If the chunk ends after `\x1bLJ`, the reader reports a truncated
 version byte at offset 3. Any other LuaJIT version byte is refused as
@@ -31,6 +36,7 @@ header declares:
   do not: the reader takes the byte order from the `LUAC_INT` conversion
   check, so a chunk whose check does not match either order is refused. LuaJIT
   declares it via the `BCDUMP_F_BE` flag (`0x01`).
+- `chunk_offset`: present only when a `#` line precedes the chunk.
 - `header_bytes`: 12 for 5.1, 18 for 5.2, 33 for 5.3 and 31 for 5.4; for
   LuaJIT, the offset immediately after the header flags and optional chunk name.
 - `sizes`: the `int`, `size_t`, `instruction`, `integer` and `number` widths

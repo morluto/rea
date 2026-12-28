@@ -272,6 +272,44 @@ describe("parseLuaBytecode Lua 5.1 with the LNUM patch", () => {
   );
 });
 
+describe("parseLuaBytecode after a first line starting with #", () => {
+  const line = Buffer.from("#!/usr/bin/lua\n");
+
+  it.each(versions)("keeps file offsets for Lua %s", (version) => {
+    const plain = parseLuaBytecode(chunk(version));
+    const script = parseLuaBytecode(Buffer.concat([line, chunk(version)]));
+    expect(plain.metadata).not.toHaveProperty("chunk_offset");
+    expect(script.metadata).toEqual({ ...plain.metadata, chunk_offset: 15 });
+    expect(script.complete).toBe(true);
+    expect(
+      script.regions.map(({ offset, length }) => [offset, length]),
+    ).toEqual(plain.regions.map(({ offset, length }) => [offset + 15, length]));
+  });
+
+  it("claims the line only when a Lua chunk follows it", () => {
+    expect(hasLuaBytecodeHeader(Buffer.concat([line, chunk("5.1")]))).toBe(
+      true,
+    );
+    expect(hasLuaBytecodeHeader(Buffer.concat([line, line]))).toBe(false);
+    expect(hasLuaBytecodeHeader(Buffer.from("#!/usr/bin/lua"))).toBe(false);
+  });
+
+  it.each([
+    [4, 0x55, "version", 19],
+    [5, 1, "format", 20],
+    [6, 2, "endianness", 21],
+    [9, 8, "sizes.instruction", 24],
+    [12, 0, "LUAC_DATA", 27],
+  ] as const)(
+    "names the file offset of a refused header byte %i",
+    (at, value, field, offset) => {
+      const bytes = Buffer.concat([line, chunk("5.2")]);
+      bytes[line.length + at] = value;
+      expect(refusal(bytes).failure).toMatchObject({ field, offset });
+    },
+  );
+});
+
 describe("parseLuaBytecode refusals", () => {
   it("refuses bytes without the signature", () => {
     expect(refusal(Buffer.from("not a chunk")).failure).toMatchObject({
