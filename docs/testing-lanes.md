@@ -861,9 +861,12 @@ and the reasons for any fallback.
 - **Test-only PRs** that select the package lane keep the installed package
   and Inspector checks on Linux x64 and Windows, the Windows compiler, and
   the curated and affected tests. Fast CI skips the two ARM64 package jobs
-  and the portable Windows bundle only when every changed file is a selected
-  `.test.ts` file and the selection excludes the NativeAOT diagnostics run
-  on each package host. Use `ci:full` to run every package check.
+  and the portable Windows bundle when the selection excludes the NativeAOT
+  diagnostics run on each host and all changes are selected `.test.ts` files
+  or `.ts` helpers under `tests/fixtures/` or `tests/support/` that the selector
+  can trace to a test. A deleted file, a declaration file or a helper with its
+  own CI lane keeps every host.
+  Use `ci:full` to run every package check.
 - **Main pushes** warm build and schema caches by default. Set
   `REA_CI_FULL_ON_PUSH=true` to enable fast verification against a verified
   scheduled ancestor. Full qualification runs the native-host matrix and every portable provider

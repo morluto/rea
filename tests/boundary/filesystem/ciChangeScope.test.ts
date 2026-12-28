@@ -1233,6 +1233,63 @@ it("keeps installed packages, the Windows compiler and affected tests on selecte
   expect(full.matrix).toHaveProperty("include.length", 4);
 });
 
+it("keeps native test phases and installed packages when selected tests change with their helpers", async () => {
+  const { directory } = await fixture();
+  const test = "src/windows/WindowsOwnedProcess.test.ts";
+  const helper = "tests/support/probe.ts";
+  const input = "tests/fixtures/probe/input.ts";
+  const owned = "tests/fixtures/ines.ts";
+  const base = await change(directory, [owned], "export const ines = false;");
+  await change(directory, [input], "export const probe = true;");
+  await change(
+    directory,
+    [helper],
+    'import "../fixtures/probe/input.js";\nimport "../fixtures/ines.js";',
+  );
+  const head = await change(
+    directory,
+    [test],
+    'import "../../tests/support/probe.js";\n' + windowsOnlyTest + macOSTest,
+  );
+  expect(await classify(directory, base, head)).toMatchObject({
+    package: true,
+    matrix: { include: [{ platform: "linux", architecture: "x64" }] },
+    testSelection: { mode: "selected", files: [test] },
+    appleTestFiles: [test],
+    appleSuites: ["tests"],
+    windowsTestFiles: [test],
+    windowsSuites: ["capabilities", "package", "typecheck"],
+    advertisedSchemaChecks: false,
+  });
+  const mixed = await change(directory, [owned], "export const ines = true;");
+  expect(await classify(directory, base, mixed)).toMatchObject({
+    testSelection: { mode: "selected", files: [test] },
+    appleSuites: ["tests", "formats"],
+    windowsSuites: ["capabilities", "package", "portable", "typecheck"],
+    advertisedSchemaChecks: true,
+  });
+});
+
+it("does not credit an unrelated package test for an untraced support helper", async () => {
+  const { directory, base } = await fixture();
+  const helper = "tests/support/unrelated.ts";
+  await change(directory, [helper], "export const value = 1;");
+  const head = await change(
+    directory,
+    ["src/windows/WindowsOwnedProcess.test.ts"],
+    macOSTest,
+  );
+  expect(await classify(directory, base, head)).toMatchObject({
+    testSelection: {
+      mode: "full",
+      reason: `Input is not traced to tests: ${helper}`,
+    },
+    appleSuites: ["tests", "formats"],
+    windowsSuites: ["capabilities", "package", "portable", "typecheck"],
+    advertisedSchemaChecks: true,
+  });
+});
+
 it("retains all package hosts on mixed, removed and host-specific test inputs", async () => {
   const { directory } = await fixture();
   const base = await change(

@@ -485,14 +485,17 @@ const isProse = (path) =>
     !path.endsWith("/package.json")) ||
   path.startsWith("licenses/");
 const isFixturePath = (path) => path.startsWith("tests/fixtures/");
-const isTraceableFixture = (path) =>
-  isFixturePath(path) &&
+const requiresTestConsumer = (path) =>
+  (isFixturePath(path) ||
+    (path.startsWith("tests/support/") && path.endsWith(".ts"))) &&
   !isTest(path) &&
   !isProse(path) &&
   !isCheckerInput(path) &&
   explicitTestOwners(path).length === 0;
+export const isTestHelperModule = (path) =>
+  path.endsWith(".ts") && requiresTestConsumer(path);
 const isNonModuleFixture = (path) =>
-  isTraceableFixture(path) && !isModule(path);
+  requiresTestConsumer(path) && !isModule(path);
 const ERROR_CLASSIFICATION = /^src\/domain\/analysisError/u;
 const untracedInput = (path) =>
   !isTest(path) &&
@@ -842,9 +845,9 @@ export function traceAffectedTests({ files, snapshot }) {
     );
   };
 
-  for (const fixture of files.filter(isTraceableFixture))
-    if (!hasTestConsumer(fixture))
-      untraced.push(`Input is not traced to tests: ${fixture}`);
+  for (const input of files.filter(requiresTestConsumer))
+    if (!hasTestConsumer(input))
+      untraced.push(`Input is not traced to tests: ${input}`);
   for (const library of changedModules.filter(isScriptLibrary))
     if (!hasTestConsumer(library))
       untraced.push(`No test reaches shared script module: ${library}`);

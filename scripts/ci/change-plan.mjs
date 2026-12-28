@@ -23,6 +23,7 @@ import {
 } from "./scopes.mjs";
 import {
   SELECTION_CAP,
+  isTestHelperModule,
   planTestSelection,
   testShards,
 } from "./test-selection.mjs";
@@ -208,6 +209,11 @@ const owningLanes = (file, namedOnly = false) =>
       ),
     )
     .map(([owner]) => owner);
+
+const isUnscopedTestHelper = (path) =>
+  !isTestFile(path) &&
+  isTestHelperModule(path) &&
+  owningLanes(path).length === 0;
 
 /**
  * @param {import("./change-plan.d.mts").ChangePlanRequest} request
@@ -544,16 +550,20 @@ export function planChanges(request, repository) {
   const changedTests = commentsOnly
     ? new Map()
     : readChangedTests(repository, request.head, files);
-  const selectedTestsOnly =
+  const selectedTestInputsOnly =
     fastPullRequest &&
     testSelection.mode === "selected" &&
     files.length > 0 &&
-    files.every(
-      (path) => changedTests.has(path) && testSelection.files.includes(path),
+    files.every((path) =>
+      changedTests.has(path)
+        ? testSelection.files.includes(path)
+        : snapshot.has(path) && isUnscopedTestHelper(path),
     );
+  const selectedTestsOnly =
+    selectedTestInputsOnly && changedTests.size === files.length;
   const packageTestsOnly =
     selected.package &&
-    selectedTestsOnly &&
+    selectedTestInputsOnly &&
     !testSelection.files.includes(
       "tests/evaluation/package/nativeAotDiagnostics.test.ts",
     );
@@ -633,6 +643,7 @@ export function planChanges(request, repository) {
     testSelection,
     advertisedSchemaChecks:
       selected.code &&
+      !selectedTestInputsOnly &&
       !(
         fastPullRequest &&
         files.length > 0 &&
@@ -642,7 +653,8 @@ export function planChanges(request, repository) {
     appleSuites:
       selected.apple && selectedTestsOnly
         ? ["selected"]
-        : ghidraTestGate
+        : ghidraTestGate ||
+            (selectedTestInputsOnly && appleTestFiles.length > 0)
           ? ["tests"]
           : ["tests", "formats"],
     windowsTestFiles,
