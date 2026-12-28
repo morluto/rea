@@ -405,8 +405,18 @@ const VERIFIER_WORKFLOW_OWNERS = new Map(
     "real-client-registration": [
       "tests/boundary/filesystem/ciBuildArchives.test.ts",
     ],
+    "real-cutter": [
+      PROVIDER_CHECKOUT_TEST,
+      "tests/boundary/cli/cutterVerifierPlatform.test.ts",
+    ],
     "real-evm-interface": [],
+    "real-ghidra-windows": [
+      PROVIDER_CHECKOUT_TEST,
+      "tests/conformance/providers/ghidra/realGhidraWindowsWorkflow.test.ts",
+    ],
     "real-go-binary": [PROVIDER_CHECKOUT_TEST],
+    "real-hopper": [PROVIDER_CHECKOUT_TEST],
+    "real-hopper-linux": [PROVIDER_CHECKOUT_TEST],
     "real-javascript-recovery": [PROVIDER_CHECKOUT_TEST],
     "real-jvm-archives": [
       "tests/boundary/filesystem/realJvmArchivesWorkflow.test.ts",
@@ -556,6 +566,7 @@ export function traceAffectedTests({ files, snapshot }) {
       (path) =>
         NIX_CHECK_INPUTS.has(path) ||
         path === "CHANGELOG.md" ||
+        path === "CONTRIBUTING.md" ||
         path === "docs/getting-started/installation.md",
     );
   }
