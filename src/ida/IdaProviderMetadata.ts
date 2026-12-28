@@ -18,6 +18,7 @@ export const IDA_OPERATIONS = Object.freeze([
   "procedure_callees",
   "read_function_instructions",
   "xrefs",
+  "read_bytes",
   "analyze_function",
   "resolve_containing_procedure",
   "list_documents",

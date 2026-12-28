@@ -45,6 +45,10 @@ import {
   IDA_LIMITATIONS,
   IDA_NATIVE_STRING_LIMITATION,
 } from "./IdaProviderCapabilities.js";
+import {
+  MAX_READ_BYTES_LENGTH,
+  nativeByteReadSchema,
+} from "../domain/native/nativeByteRead.js";
 import type { EvidenceLocation } from "../domain/evidence.js";
 import {
   idaAddressSchema,
@@ -304,7 +308,9 @@ export class IdaOperationRunner {
     };
   }
 
-  private async addressInSegment(address: string): Promise<boolean> {
+  private async surveySegments(): Promise<
+    Array<{ start: bigint; end: bigint }>
+  > {
     if (this.options.surveyAvailable === false)
       throw new AnalysisProtocolError(
         "The upstream server does not advertise survey_binary, so segment membership cannot be established.",
@@ -312,8 +318,84 @@ export class IdaOperationRunner {
     const { segments } = surveySegmentsSchema.parse(
       await this.call("survey_binary", { detail_level: "minimal" }),
     );
+    return segments;
+  }
+
+  private async addressInSegment(address: string): Promise<boolean> {
+    const segments = await this.surveySegments();
     const value = BigInt(address);
     return segments.some(({ start, end }) => start <= value && value < end);
+  }
+
+  private async readBytes(address: string, length: number): Promise<JsonValue> {
+    const segments = await this.surveySegments();
+    this.limitations.push(
+      "IDA read_bytes truncates at segment boundaries; bytes inside a segment are reported as loaded (upstream BSS-safe zero fill), so completeness reflects segment coverage rather than per-page load status.",
+    );
+    const start = BigInt(address);
+    let loadedEnd = start;
+    for (const segment of [...segments].sort((a, b) =>
+      a.start < b.start ? -1 : a.start > b.start ? 1 : 0,
+    )) {
+      if (segment.end <= loadedEnd) continue;
+      if (segment.start > loadedEnd) break;
+      loadedEnd = segment.end;
+    }
+    const readable =
+      loadedEnd > start
+        ? Number(
+            loadedEnd - start < BigInt(length)
+              ? loadedEnd - start
+              : BigInt(length),
+          )
+        : 0;
+    if (readable === 0) {
+      return nativeByteReadSchema.parse({
+        address,
+        requested_bytes: length,
+        returned_bytes: 0,
+        bytes_hex: "",
+        complete: false,
+      });
+    }
+    const reply = z
+      .array(
+        z
+          .object({ addr: z.string().optional(), data: z.string() })
+          .passthrough(),
+      )
+      .min(1)
+      .parse(
+        await this.call("get_bytes", {
+          regions: [{ addr: address, size: readable }],
+        }),
+      );
+    const firstReply = reply[0];
+    if (firstReply === undefined)
+      throw new AnalysisProtocolError(
+        "IDA get_bytes returned no region reply.",
+      );
+    const bytes = firstReply.data
+      .trim()
+      .split(/\s+/u)
+      .filter(Boolean)
+      .map((token) => {
+        if (!/^(?:0x)?[0-9a-f]{1,2}$/iu.test(token))
+          throw new AnalysisProtocolError(
+            `IDA get_bytes returned an invalid byte token ${JSON.stringify(token)}.`,
+          );
+        return parseInt(token, 16);
+      })
+      .slice(0, readable);
+    return nativeByteReadSchema.parse({
+      address,
+      requested_bytes: length,
+      returned_bytes: bytes.length,
+      bytes_hex: bytes
+        .map((byte) => byte.toString(16).padStart(2, "0"))
+        .join(""),
+      complete: bytes.length === length,
+    });
   }
 
   private readsCallGraph(direction: "callers" | "callees"): boolean {
@@ -698,6 +780,17 @@ export class IdaOperationRunner {
       const inspectedAddress = idaAddressSchema.parse(parameters.address);
       this.locations.push({ kind: "address", address: inspectedAddress });
       return this.xrefs(inspectedAddress);
+    }
+    if (operation === "read_bytes") {
+      const address = idaAddressSchema.parse(parameters.address);
+      const length = z
+        .number()
+        .int()
+        .positive()
+        .max(MAX_READ_BYTES_LENGTH)
+        .parse(parameters.length);
+      this.locations.push({ kind: "address", address });
+      return this.readBytes(address, length);
     }
     const fn = await this.resolve(
       z.string().min(1).parse(parameters.procedure),

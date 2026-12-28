@@ -124,3 +124,90 @@ it.each([
     }
   },
 );
+
+it("reads bytes with get_bytes inside a surveyed segment", async () => {
+  const producer = new RecordingIdaMcp(target, "headless");
+  producer.overrideCall = (tool) => {
+    if (tool === "survey_binary")
+      return { segments: [{ start: "0x100000000", end: "0x100001000" }] };
+    if (tool === "get_bytes")
+      return [{ addr: "0x10000080d", data: "0x36 0x11 0x6 0xff" }];
+    return undefined;
+  };
+  const runner = new IdaOperationRunner(producer, "modern");
+
+  await expect(
+    runner.run("read_bytes", { address: "0x10000080d", length: 4 }),
+  ).resolves.toEqual({
+    address: "0x10000080d",
+    requested_bytes: 4,
+    returned_bytes: 4,
+    bytes_hex: "361106ff",
+    complete: true,
+  });
+  expect(producer.calls.map((call) => call.name)).toEqual([
+    "survey_binary",
+    "get_bytes",
+  ]);
+  expect(producer.calls[1]?.args).toEqual({
+    regions: [{ addr: "0x10000080d", size: 4 }],
+  });
+});
+
+it("truncates read_bytes at the end of the containing segment", async () => {
+  const producer = new RecordingIdaMcp(target, "headless");
+  producer.overrideCall = (tool) => {
+    if (tool === "survey_binary")
+      return { segments: [{ start: "0x1000", end: "0x1010" }] };
+    if (tool === "get_bytes") return [{ addr: "0x100e", data: "0xaa 0xbb" }];
+    return undefined;
+  };
+  const runner = new IdaOperationRunner(producer, "modern");
+
+  await expect(
+    runner.run("read_bytes", { address: "0x100e", length: 4 }),
+  ).resolves.toEqual({
+    address: "0x100e",
+    requested_bytes: 4,
+    returned_bytes: 2,
+    bytes_hex: "aabb",
+    complete: false,
+  });
+  expect(producer.calls[1]?.args).toEqual({
+    regions: [{ addr: "0x100e", size: 2 }],
+  });
+});
+
+it("reads no bytes for an address outside every segment", async () => {
+  const producer = new RecordingIdaMcp(target, "headless");
+  producer.overrideCall = (tool) => {
+    if (tool === "survey_binary")
+      return { segments: [{ start: "0x1000", end: "0x1010" }] };
+    if (tool === "get_bytes") throw new Error("get_bytes must not be called");
+    return undefined;
+  };
+  const runner = new IdaOperationRunner(producer, "modern");
+
+  await expect(
+    runner.run("read_bytes", { address: "0x2000", length: 4 }),
+  ).resolves.toEqual({
+    address: "0x2000",
+    requested_bytes: 4,
+    returned_bytes: 0,
+    bytes_hex: "",
+    complete: false,
+  });
+  expect(producer.calls.map((call) => call.name)).toEqual(["survey_binary"]);
+});
+
+it("refuses read_bytes when survey_binary is not advertised", async () => {
+  const producer = new RecordingIdaMcp(target, "headless");
+  const runner = new IdaOperationRunner(producer, "modern", undefined, {
+    surveyAvailable: false,
+  });
+
+  await expect(
+    runner.run("read_bytes", { address: "0x1000", length: 4 }),
+  ).rejects.toThrowError(/survey_binary/u);
+  expect(producer.calls).toEqual([]);
+});
