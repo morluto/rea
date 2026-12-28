@@ -81,6 +81,11 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
             ["3. REA را متصل کنید", "agent"],
             ["2. اسأل أين يُكتب ملف CSV", "csv-ar"],
             ["پیکربندی", "setup"],
+            ["1. अपना कंप्यूटर तैयार करें", "hi-computer"],
+            ["1. เตรียมคอมพิวเตอร์", "th-computer"],
+            ["1. കമ്പ്യൂട്ടർ തയ്യാറാക്കുക", "ml-computer"],
+            ["Połącz REA", "pl-connect"],
+            ["Czym jest inżynieria wsteczna?", "pl-overview"],
             ["كتاب", "book"],
             ["الإعداد والتحديثات", "arabic-setup"],
             ["الأسئلة الشائعة عن REA.", "arabic-faq"],
@@ -159,6 +164,18 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
   assert.deepEqual(await lookup("2. কোডিং"), ["#choose-agent"]);
   assert.deepEqual(await lookup("২. CSV"), ["#ask", "#csv-ar"]);
   assert.deepEqual(await lookup("৩. CSV"), []);
+  for (const [lang, step, heading] of [
+    ["hi", "१.", "अपना कंप्यूटर तैयार करें"],
+    ["th", "๑.", "เตรียมคอมพิวเตอร์"],
+    ["ml", "൧.", "കമ്പ്യൂട്ടർ തയ്യാറാക്കുക"],
+  ]) {
+    document.documentElement.lang = lang;
+    const query = step + " " + heading;
+    const label = "1. " + heading;
+    assert.deepEqual(await lookup(query), ["#" + lang + "-computer"]);
+    assert.ok(list.children[0].children[0].textContent.startsWith(label));
+    assert.deepEqual(await lookup("4. " + heading), []);
+  }
   for (const { lang, heading, query, id } of numberedSteps) {
     document.documentElement.lang = lang;
     assert.deepEqual(await lookup(query), ["#" + id]);
@@ -209,6 +226,14 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
   assert.deepEqual(await lookup("pingüino"), ["#es-penguin"]);
   assert.deepEqual(await lookup("executer apercu"), []);
   assert.deepEqual(await lookup("solucao"), []);
+  assert.deepEqual(await lookup("polacz REA"), []);
+  document.documentElement.lang = "pl-PL";
+  for (const query of ["POLACZ REA", "Połącz REA", "połącz".normalize("NFD")]) {
+    assert.deepEqual(await lookup(query), ["#pl-connect"]);
+    assert.match(list.children[0].children[0].textContent, /^Połącz REA/);
+  }
+  assert.deepEqual(await lookup("inzynieria wsteczna"), ["#pl-overview"]);
+  assert.deepEqual(await lookup("polocz REA"), []);
   document.documentElement.lang = "pt-BR";
   for (const query of [
     "CONFIGURACAO atualizacoes",
