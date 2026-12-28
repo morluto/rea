@@ -1,6 +1,9 @@
 import { appendFileSync, writeFileSync } from "node:fs";
 
-import { LINUX_X64_BUILT_TEST_FILES } from "../lib/test-projects.mjs";
+import {
+  LINUX_X64_BUILT_TEST_FILES,
+  projectForTest,
+} from "../lib/test-projects.mjs";
 import { planChanges } from "./change-plan.mjs";
 import { gitRepository } from "./git-repository.mjs";
 import { CI_FLAGS as flags, testShardJob } from "./lanes.mjs";
@@ -97,6 +100,12 @@ if (process.env.GITHUB_OUTPUT)
       test_shadow: recordedShadow,
       test_mode: testSelection.mode,
       test_shards: JSON.stringify(testShards),
+      test_shards_built_only:
+        tier === "fast" &&
+        (testSelection.mode === "full" ||
+          testSelection.files.every(
+            (path) => projectForTest(path).group === "built",
+          )),
       test_x64_shards: JSON.stringify(linuxX64TestShards(tier, testSelection)),
       test_x64_checkout:
         tier === "fast" && testSelection.mode === "full"

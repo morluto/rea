@@ -770,11 +770,18 @@ it("selects PR CI health tests while preserving the full suite for shared CI inp
     testSelection: { mode: "selected", files: owners, shards: 1 },
     testShards: ["1/1"],
   });
+  const output = join(directory, "scope-output");
+  expect(await readFile(output, "utf8")).toContain(
+    "test_shards_built_only=true\n",
+  );
   expect(
     await runPlanScript(directory, base, head, { full: true }),
   ).toMatchObject({
     testSelection: { mode: "full" },
   });
+  expect(await readFile(output, "utf8")).toContain(
+    "test_shards_built_only=false\n",
+  );
   const mixed = await change(directory, [shared], "Shared update\n");
   expect(await runPlanScript(directory, base, mixed)).toMatchObject({
     testSelection: { mode: "full", reason: "Shared boundary: " + shared },
@@ -1485,6 +1492,7 @@ it("selects the tests a pull request affects and runs everything when it cannot 
   });
   const output = await readFile(join(directory, "scope-output"), "utf8");
   expect(output).toContain("test_mode=selected\n");
+  expect(output).toContain("test_shards_built_only=false\n");
   expect(output).toContain("test_shard_job=test-shard\n");
   expect(output).toContain('test_shards=["1/1"]\n');
   expect(output).toContain("test_x64_checkout=\n");
@@ -1602,11 +1610,14 @@ it("records an over-cap prediction separately and shards a smaller change", asyn
     expectedShadow,
   );
   const capped = await commitTests(many.slice(0, 101), "// edited\n");
-  expect(await classify(directory, wide, capped)).toMatchObject({
+  expect(await runPlanScript(directory, wide, capped)).toMatchObject({
     package: false,
     testSelection: { mode: "selected" },
     testShards: ["1/3", "2/3", "3/3"],
   });
+  expect(await readFile(join(directory, "scope-output"), "utf8")).toContain(
+    "test_shards_built_only=false\n",
+  );
   for (const [count, shards] of [
     [100, ["1/1"]],
     [101, ["1/2", "2/2"]],

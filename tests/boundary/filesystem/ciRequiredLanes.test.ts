@@ -921,16 +921,16 @@ it("keeps the requested portable suites and cross-platform inputs in each checko
       GITHUB_OUTPUT: output,
     }),
   });
-  const checkout = (await readFile(output, "utf8")).match(
-    /^test_x64_checkout=(.+)$/mu,
-  )?.[1];
+  const plan = await readFile(output, "utf8");
+  expect(plan).toContain("test_shards_built_only=true\n");
+  const checkout = plan.match(/^test_x64_checkout=(.+)$/mu)?.[1];
   expect(jobs.changes?.outputs).toMatchObject({
+    test_shards_built_only: "${{ steps.plan.outputs.test_shards_built_only }}",
     test_x64_checkout: "${{ steps.plan.outputs.test_x64_checkout }}",
   });
   const selection = (
     job: string,
-    tier: string,
-    mode: string,
+    builtOnly: string,
     arch = "ARM64",
     patterns = "",
   ) => {
@@ -941,10 +941,9 @@ it("keeps the requested portable suites and cross-platform inputs in each checko
       needs: {
         changes: {
           outputs: {
-            tier,
-            test_mode: mode,
+            test_shards_built_only: builtOnly,
             test_x64_checkout: patterns,
-            test_shard_job: job === "test-source" ? "test-shard" : job,
+            test_shard_job: job === "test-shard-broad" ? job : "test-shard",
           },
         },
       },
@@ -958,18 +957,15 @@ it("keeps the requested portable suites and cross-platform inputs in each checko
       .filter(Boolean)
       .join("\n");
   };
-  const all = selection("test-shard", "full", "full");
-  const built = selection("test-shard", "fast", "full");
-  const x64 = selection("test-shard", "fast", "full", "X64", checkout);
-  expect(selection("test-source", "fast", "full", "X64", checkout)).toBe(all);
-  expect(selection("test-shard", "fast", "selected", "X64")).toBe(all);
-  expect(selection("test-shard", "fast", "full", "X64")).toBe(built);
-  expect(selection("test-shard-broad", "fast", "full", "ARM64", checkout)).toBe(
-    built,
-  );
-  expect(selection("test-shard-broad", "fast", "full", "X64", checkout)).toBe(
-    x64,
-  );
+  const all = selection("test-shard", "false");
+  const built = selection("test-shard", "true");
+  const x64 = selection("test-shard", "true", "X64", checkout);
+  for (const job of ["test-source", "apple-artifacts", "windows-curated"])
+    expect(selection(job, "true", "X64", checkout)).toBe(all);
+  expect(selection("test-shard", "", "X64")).toBe(all);
+  expect(selection("test-shard", "true", "X64")).toBe(built);
+  expect(selection("test-shard-broad", "true", "ARM64", checkout)).toBe(built);
+  expect(selection("test-shard-broad", "true", "X64", checkout)).toBe(x64);
   const sourceTests = [
     "src/domain/example.test.ts",
     "src/application/other.test.ts",
