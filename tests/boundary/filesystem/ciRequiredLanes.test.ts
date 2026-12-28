@@ -1138,7 +1138,7 @@ it("checks out the Apple test files assigned to each macOS job", async () => {
 it("keeps formatter, build and provider inputs for each test group", async () => {
   const { jobs } = await workflow();
   const nativeJobs = ["apple-artifacts", "windows-curated"];
-  const [staticChecks, source, ...consumers] = [
+  const [staticChecks, source, build, ...consumers] = [
     "static",
     "static-deep",
     "build",
@@ -1153,6 +1153,8 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
         .find((step) => step.uses?.startsWith("actions/checkout@"))?.with,
   );
   for (const checkout of consumers) expect(checkout).toEqual(source);
+  expect(build?.["sparse-checkout-cone-mode"]).toBe(false);
+  const buildRules = z.string().parse(build?.["sparse-checkout"]);
   expect(staticChecks).toEqual({
     ...source,
     "fetch-depth": expect.any(String),
@@ -1315,12 +1317,18 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
     "tests/boundary/support.ts",
     "src/domain/support.ts",
     "tests/fixtures/images/example.jpg",
+    "docs/.vitepress/config.ts",
+    "docs/.vitepress/documentation.ts",
+    "README.md",
+  ];
+  const publicationInputs = [
     ...portableInputs,
+    ".cursor-plugin/plugin.json",
+    "licenses/npm-dependencies.txt",
     "docs/assets/rea-showcases.svg",
     "docs/releases/notes.md",
     "docs/getting-started/installation.md",
     "docs/getting-started/portable-windows.md",
-    "README.md",
     "website/README.md",
     "website/locales/languages.json",
   ];
@@ -1351,14 +1359,15 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
     "website/public/contributors/avatars.png",
   ];
   const allTests = [...releaseInputs, ...sourceTests, ...otherTests];
-  const staticInputs = [...siteInputs, toolSummary, ...allTests];
+  const complete = [...publicationInputs, ...allTests];
+  const staticInputs = [...siteInputs, toolSummary, ...complete];
   for (const [paths, suites] of [
     [selection("static", x64Inputs), [contributions, ...staticInputs]],
     [selection("static-deep", x64Inputs), staticInputs],
-    [selection("build"), [toolSummary, ...allTests]],
-    [all, allTests],
-    [built, otherTests],
-    [x64, []],
+    [buildRules, [toolSummary, ...sourceTests, ...otherTests]],
+    [all, complete],
+    [built, [...publicationInputs, ...otherTests]],
+    [x64, publicationInputs],
   ] as const) {
     const root = await createTestTempDirectory("rea-portable-checkout-");
     const selected = await sparseCheckoutFiles(root, paths, [

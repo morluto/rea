@@ -1414,11 +1414,13 @@ Git summarizes the staged changes against each baseline. This fetches missing
 versions together, including changed media, so the checker can read the old
 source without a separate request per file.
 
-The build and deep static jobs also skip release contribution records. They
-keep every test for platform detection, Knip and test discovery. Package
-verification keeps every tracked file for the repository skill snapshot.
+The build and deep static jobs skip release contribution records and keep
+every test for platform detection, Knip and test discovery. The build job
+keeps the VitePress configuration for Knip and skips the other documentation,
+website, changelog, plugin and license files. Package verification keeps every
+tracked file for the repository skill snapshot.
 
-The build, portable tests and native platform jobs keep the APK signature,
+Portable tests and native platform jobs keep the APK signature,
 CI analysis, process capture and browser scenario guides. They also keep
 website JavaScript, examples and packaged license notices. Static checks
 keep the other top-level Markdown pages, guides, site files and website

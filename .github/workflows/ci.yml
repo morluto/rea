@@ -300,7 +300,7 @@ jobs:
             ${{ github.job != 'static' && github.job != 'static-deep' && '!/docs/*.md' || '' }}
             /docs/apk-signature.md
             /docs/ci-analysis.md
-            ${{ github.job != 'static' && github.job != 'static-deep' && github.job != 'build' && '!/scripts/verify/advertised-schemas/tools/' || '' }}
+            ${{ github.job != 'static' && github.job != 'static-deep' && '!/scripts/verify/advertised-schemas/tools/' || '' }}
             ${{ github.job != 'static' && github.job != 'static-deep' && '!/docs/guides/' || '' }}
             /docs/guides/runtime/process-capture.md
             /docs/guides/web/browser-scenario-contract.md
@@ -832,7 +832,18 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: *portable-checkout
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.cursor-plugin/
+            !/CHANGELOG.md
+            !/assets/
+            !/docs/
+            /docs/.vitepress/
+            !/licenses/
+            !/scripts/*website*.py
+            !/website/
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
