@@ -45,7 +45,7 @@ it("starts isolated Windows projects earlier without crossing sequence groups", 
   ]);
 });
 
-it("starts slow files first within parallel projects on timed shards", async ({
+it("keeps timed shard order when Vitest sorts with a separate sequencer", async ({
   onTestFinished,
 }) => {
   const root = await createTestTempDirectory("rea-ci-timed-order-");
@@ -75,12 +75,12 @@ it("starts slow files first within parallel projects on timed shards", async ({
   });
   vi.stubEnv("REA_CI_TEST_HISTORY_DIRECTORY", root);
   const files = await vitest.globTestSpecifications();
-  const sequencer = new CiTestSequencer(vitest);
-  const order = async () =>
-    (await sequencer.sort(await sequencer.shard(files))).map((file) => [
-      file.project.name,
-      basename(file.moduleId),
-    ]);
+  const sorter = new CiTestSequencer(vitest);
+  const order = async () => {
+    const shard = await new CiTestSequencer(vitest).shard(files);
+    const ordered = await sorter.sort(shard);
+    return ordered.map((file) => [file.project.name, basename(file.moduleId)]);
+  };
   await writeFile(
     join(root, "test-results.json"),
     JSON.stringify({
