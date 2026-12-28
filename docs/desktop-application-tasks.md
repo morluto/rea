@@ -113,7 +113,11 @@ operation `describe_desktop_application_task` and predicate type
   When more than ten distinct lines disappear and the file gets shorter,
   the draft also uses the empty string to count the remaining lines if
   both views are complete. This catches a leftover line or an extra deletion.
-  The count alone cannot tell which lines survived.
+  If a new or growing file gains more than ten distinct lines and no
+  check covers any final line, the draft uses the total from complete
+  views. For example, a CSV export with a header and 250 single-line
+  orders must have 251 lines. A total alone cannot tell which lines the
+  file contains.
   A new line holding an XML attribute
   REA recognizes as generated, such as a named epoch time or `ID_329023692`, gets a
   `line_count` of the lines `contains` its text up to that value, as

@@ -100,7 +100,8 @@ const draftVersion = (version: Version, withView: boolean) => {
   };
 };
 
-const linesOf = (version: Version) => textViewLines(version.view);
+const linesOf = (version: Version) =>
+  version.present ? textViewLines(version.view) : [];
 
 const sharedLineCounts = (
   before: ReadonlyMap<string, number>,
@@ -135,7 +136,7 @@ const textSuggestions = (
   baseline: Version,
   final: Version,
 ): FileDraft => {
-  const beforeLines = baseline.present ? linesOf(baseline) : [];
+  const beforeLines = linesOf(baseline);
   const afterLines = linesOf(final);
   const before = countValues(beforeLines);
   const after = countValues(afterLines);
@@ -172,25 +173,26 @@ const textSuggestions = (
   ];
   const empty = isRecord(final.view) && final.view.line_count === 0;
   if (!truncated || empty) {
-    const equals = afterLines.length;
-    if (!empty && gone.length > 0 && gone.length <= MAX_SUGGESTIONS)
+    const listRemoved = !empty && gone.length <= MAX_SUGGESTIONS;
+    if (listRemoved && gone.length > 0)
       suggestions.push({ kind: "lines_absent", file, lines: gone });
-    else if (gone.length > 0 && equals < beforeLines.length)
-      suggestions.unshift({ kind: "line_count", file, contains: "", equals });
     for (const { line, final: n } of sharedLineCounts(before, after).filter(
       ({ line }) => /\p{L}/u.test(line),
     ))
       suggestions.push({ kind: "line_count", file, exact: line, equals: n });
+    const equals = afterLines.length;
+    const uncheckedGrowth =
+      added.length > MAX_SUGGESTIONS &&
+      equals > beforeLines.length &&
+      suggestions.every(({ kind }) => kind === "lines_absent");
+    if (uncheckedGrowth || (!listRemoved && equals < beforeLines.length))
+      suggestions.unshift({ kind: "line_count", file, contains: "", equals });
   }
   const slots =
     MAX_SUGGESTIONS - suggestions.length - (baseline.present ? 0 : 1);
+  const counts = truncated ? undefined : after;
   suggestions.unshift(
-    ...wholeLineChecks(
-      file,
-      gained.wholeLines,
-      truncated ? undefined : after,
-      slots,
-    ),
+    ...wholeLineChecks(file, gained.wholeLines, counts, slots),
   );
   return {
     ...NO_VALUES,

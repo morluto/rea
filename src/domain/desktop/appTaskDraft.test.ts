@@ -115,6 +115,41 @@ it("omits checks for a lock left out of a selected folder but retains an explici
   ).toBeGreaterThan(0);
 });
 
+describe("draftTaskFiles for bulk text exports", () => {
+  it.each([
+    { scenario: "creating a file", before: null },
+    { scenario: "appending rows", before: text("Order,Total") },
+    {
+      scenario: "replacing a placeholder",
+      before: text("Order,Total", "pending"),
+    },
+  ])("rejects incomplete bulk exports when $scenario", ({ before }) => {
+    const file = "Documents/orders.csv";
+    const rows = Array.from({ length: 11 }, (_, i) => `A${String(i)},5`);
+    const after = text("Order,Total", ...rows);
+    const { suggested } = draftFile(file, "text", before, after);
+    const passes = (view: JsonValue) =>
+      passingChecks(file, view, suggested, "text").every(Boolean);
+    expect(passes(after)).toBe(true);
+    expect(passes(text())).toBe(false);
+    expect(passes(text("Order,Total", ...rows.slice(1)))).toBe(false);
+    expect(passes(text("Order,Total", ...rows, "extra"))).toBe(false);
+    if (before?.lines.includes("pending"))
+      expect(passes(text("Order,Total", "pending", ...rows.slice(1)))).toBe(
+        false,
+      );
+  });
+
+  it("does not infer an export total from a truncated list", () => {
+    const file = "Documents/orders.csv";
+    const lines = Array.from({ length: 11 }, (_, i) => String(i));
+    const after = { lines, line_count: 250, truncated: true };
+    expect(draftFile(file, "text", null, after).suggested).toEqual([
+      { kind: "file_present", file },
+    ]);
+  });
+});
+
 describe("draftTaskFiles", () => {
   it.each([
     ["text", text("milk", "bread"), text("milk")],
