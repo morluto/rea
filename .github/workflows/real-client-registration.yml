@@ -63,6 +63,13 @@ jobs:
             package: "@opencode/cli"
             version: "2.2.7"
     steps:
+      - name: Detect path-limited Git backfill
+        if: github.event.repository.visibility == 'public'
+        run: |
+          if [[ $(git version) =~ ^git\ version\ ([0-9]+)\.([0-9]+) ]] &&
+            (( BASH_REMATCH[1] > 2 || (BASH_REMATCH[1] == 2 && BASH_REMATCH[2] >= 55) )); then
+            echo "CI_PREFETCH_ARCHIVE=true" >> "$GITHUB_ENV"
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -75,6 +82,10 @@ jobs:
             /website/public/assets/licenses/
             !/src/**/*.test.ts
             !/tests/
+            ${{ env.CI_PREFETCH_ARCHIVE == 'true' && '!/**' || '' }}
+            /.gitattributes
+            /.nvmrc
+            /scripts/ci/archive-build-sources.sh
       - name: Verify the catalog in an isolated native client
         shell: bash
         env:

@@ -44,6 +44,13 @@ jobs:
           - runner: ubuntu-24.04-arm
             system: aarch64-linux
     steps:
+      - name: Detect path-limited Git backfill
+        if: github.event.repository.visibility == 'public'
+        run: |
+          if [[ $(git version) =~ ^git\ version\ ([0-9]+)\.([0-9]+) ]] &&
+            (( BASH_REMATCH[1] > 2 || (BASH_REMATCH[1] == 2 && BASH_REMATCH[2] >= 55) )); then
+            echo "CI_PREFETCH_ARCHIVE=true" >> "$GITHUB_ENV"
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -55,6 +62,10 @@ jobs:
             /website/public/assets/licenses/
             !/tests/
             /tests/boundary/filesystem/nixToolchain.test.ts
+            ${{ env.CI_PREFETCH_ARCHIVE == 'true' && '!/**' || '' }}
+            /.gitattributes
+            /.nvmrc
+            /scripts/ci/archive-build-sources.sh
       - name: Check the flake and boot both NixOS guests
         env:
           NIX_IMAGE: nixos/nix:2.36.1@sha256:c6d705b3a31501522d4492c4c136d785618a593ea0f30a6be1cbf3e5d8e0fc90

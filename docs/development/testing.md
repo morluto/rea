@@ -1795,6 +1795,13 @@ test helpers, `CHANGELOG.md`, this guide and [Testing lanes](../testing-lanes.md
 Tests that name a changed document still run. A missing input or any other
 kind of edit keeps the full suite.
 
+On public repositories with Git 2.55 or newer, the Linux Nix and native
+client jobs check out the archive script, Git attributes and Node version.
+Git fetches the archive inputs in a batch and streams them into Docker at
+the checked-out revision. On older Git or a private repository, checkout
+provides the inputs instead. Both paths disable lazy fetching during
+archive creation. Windows and Termux still build from working files.
+
 For edits to the Nix checks and VM fixtures listed in `NIX_CHECK_INPUTS`,
 fast PRs run the archive, registration, toolchain and Nix workflow tests
 alongside affected tests. The Nix workflow still checks both Linux

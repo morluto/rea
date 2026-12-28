@@ -36,6 +36,7 @@ import {
   readWorkflow,
   stepConditionValue,
   stepsSchema,
+  workflowCheckoutRules,
   workflowTestPaths,
 } from "../../support/workflowSteps.js";
 
@@ -943,19 +944,6 @@ it("keeps documentation inputs and every numeric limit witness in the docs check
   expect(selected).toEqual(inputs.toSorted());
 });
 
-const portableCheckoutRules = (
-  rules: string,
-  context: Record<string, unknown>,
-) =>
-  rules
-    .trim()
-    .split("\n")
-    .map((line) =>
-      line.startsWith("${{") ? conditionValue(line, context) : line,
-    )
-    .filter(Boolean)
-    .join("\n");
-
 it.each([
   {
     tier: "fast",
@@ -1024,7 +1012,7 @@ it.each([
       SHARD_INPUTS: conditionValue(checkout?.env?.SHARD_INPUTS, runner),
     };
     expect(env.SHARD_TESTS).toBe(files.join("\n"));
-    const rules = portableCheckoutRules(
+    const rules = workflowCheckoutRules(
       z.string().parse(checkout?.with?.["sparse-checkout"]),
       { ...runner, env },
     );
@@ -1108,7 +1096,7 @@ it("checks out the Apple test files assigned to each macOS job", async () => {
         conditionValue(expression, context),
       ]),
     );
-    return portableCheckoutRules(rules, { ...context, env });
+    return workflowCheckoutRules(rules, { ...context, env });
   };
   const both = ["tests", "formats"];
   const combined = selection("tests", ["tests"]);
@@ -1224,7 +1212,7 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
         },
       },
     };
-    return portableCheckoutRules(rules, context);
+    return workflowCheckoutRules(rules, context);
   };
   const all = selection("build");
   expect(selection("test-shard", { shards: "" })).toBe(all);
