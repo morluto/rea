@@ -749,6 +749,12 @@ const decodeCommand = (
     return;
   }
   if (command === LC.CODE_SIGNATURE) {
+    if (slice.code_signature_present)
+      throw new MachoReadError(
+        machoFailure.malformed(
+          `load command ${index} repeats LC_CODE_SIGNATURE in the same slice`,
+        ),
+      );
     if (readMachoLinkeditDataCommand(LC.CODE_SIGNATURE, body, true) === null)
       throw new MachoReadError(
         machoFailure.malformed(

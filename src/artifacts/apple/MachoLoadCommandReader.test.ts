@@ -939,6 +939,18 @@ describe("Mach-O load command reader: decodes thin-image load commands", () => {
     );
   });
 
+  it("rejects repeated LC_CODE_SIGNATURE in one slice", async () => {
+    const bytes = machoImage({
+      commands: [codeSignatureCommand(), codeSignatureCommand()],
+    });
+    expect(await read(bytes)).toMatchObject(
+      expectedReadFailure(
+        "malformed",
+        expect.stringMatching(/load command 1.*LC_CODE_SIGNATURE/u),
+      ),
+    );
+  });
+
   it("preserves leading U+FEFF in load-command strings", async () => {
     const image = machoImage({
       commands: [
