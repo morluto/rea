@@ -782,7 +782,7 @@ it("requires each named SQLite compatibility test while retaining both directory
   ]);
 });
 
-it("keeps portable test inputs while skipping published media, translations and release records", async () => {
+it("keeps the requested portable suites and cross-platform inputs in each checkout", async () => {
   const { jobs } = await workflow();
   const [source, shard, broad] = [
     "test-source",
@@ -798,13 +798,55 @@ it("keeps portable test inputs while skipping published media, translations and 
   expect(broad).toEqual(source);
   expect(source?.["sparse-checkout-cone-mode"]).toBe(false);
   const rules = z.string().parse(source?.["sparse-checkout"]);
+  const selection = (job: string, tier: string, mode: string) => {
+    const context = {
+      github: { job },
+      needs: {
+        changes: {
+          outputs: {
+            tier,
+            test_mode: mode,
+            test_shard_job: job === "test-source" ? "test-shard" : job,
+          },
+        },
+      },
+    };
+    return rules
+      .trim()
+      .split("\n")
+      .map((line) =>
+        line.startsWith("${{") ? conditionValue(line, context) : line,
+      )
+      .filter(Boolean)
+      .join("\n");
+  };
+  const all = selection("test-shard", "full", "full");
+  const built = selection("test-shard", "fast", "full");
+  expect(selection("test-source", "fast", "full")).toBe(all);
+  expect(selection("test-shard", "fast", "selected")).toBe(all);
+  expect(selection("test-shard-broad", "fast", "full")).toBe(built);
+  const sourceTests = [
+    "src/domain/example.test.ts",
+    "src/application/other.test.ts",
+  ];
   const inputs = [
     ".github/actions/npm-cache/action.yml",
     "package-lock.json",
     "patches/release-please.patch",
     "scripts/ci/test-group.mjs",
-    "src/domain/example.test.ts",
+    "src/application/Update.test.ts",
+    "src/contracts/sessionPathInputs.test.ts",
+    "src/ghidra/GhidraInstallation.test.ts",
+    "src/process/ExecFileOutput.test.ts",
+    "src/process/capture/FilesystemSnapshot.test.ts",
+    "src/windows/WindowsNativeLoader.test.ts",
+    "tests/acceptance/example.test.ts",
     "tests/boundary/example.test.ts",
+    "tests/process-global/example.test.ts",
+    "tests/conformance/providers/hopper/realHopperSearch.test.ts",
+    "tests/evaluation/ciTestSelection.test.ts",
+    "tests/boundary/support.ts",
+    "src/domain/support.ts",
     "tests/fixtures/images/example.jpg",
     "docs/assets/rea-showcases.svg",
     "docs/releases/notes.md",
@@ -815,9 +857,7 @@ it("keeps portable test inputs while skipping published media, translations and 
     "website/public/assets/theme.js",
     "website/public/examples/notes-electron/renderer.js",
   ];
-  const root = await createTestTempDirectory("rea-portable-checkout-");
-  const selected = await sparseCheckoutFiles(root, rules, [
-    ...inputs,
+  const published = [
     "docs/assets/readme/hero.jpg",
     "docs/assets/rea-hopper-analysis.png",
     "docs/releases/7.1.0.contributions.json",
@@ -827,8 +867,19 @@ it("keeps portable test inputs while skipping published media, translations and 
     "website/public/assets/showcase-tabs/aegis.jpg",
     "website/public/assets/hero/paper-boat.mp4",
     "website/public/contributors/avatars.png",
-  ]);
-  expect(selected).toEqual(inputs.toSorted());
+  ];
+  for (const [paths, suites] of [
+    [all, sourceTests],
+    [built, []],
+  ] as const) {
+    const root = await createTestTempDirectory("rea-portable-checkout-");
+    const selected = await sparseCheckoutFiles(root, paths, [
+      ...inputs,
+      ...sourceTests,
+      ...published,
+    ]);
+    expect(selected).toEqual([...inputs, ...suites].toSorted());
+  }
 });
 
 it("exports every canonical scope with read authority for admission and keeps telemetry outside the gate", async () => {

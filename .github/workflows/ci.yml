@@ -475,6 +475,12 @@ jobs:
             !/website/public/assets/**/*.jpg
             !/website/public/assets/**/*.mp4
             !/website/public/contributors/avatars.png
+            ${{ github.job == needs.changes.outputs.test_shard_job && needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full' && '!/src/**/*.test.ts' || '' }}
+            /src/application/Update.test.ts
+            /src/contracts/**/*.test.ts
+            /src/ghidra/**/*.test.ts
+            /src/process/**/*.test.ts
+            /src/windows/**/*.test.ts
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
