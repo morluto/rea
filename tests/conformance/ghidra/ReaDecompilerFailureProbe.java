@@ -493,7 +493,7 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
         Method parse = bridge.getClass().getDeclaredMethod("parseRequest", String.class, String.class);
         parse.setAccessible(true);
         JsonArray selectors = new JsonArray();
-        for (int index = 0; index < 40; index++) selectors.add("0x" + Integer.toHexString(0x1000 + index * 0x10));
+        for (int index = 0; index < 300; index++) selectors.add("0x" + Integer.toHexString(0x1000 + index * 0x10));
         JsonObject line = new JsonObject();
         line.addProperty("id", 3);
         line.addProperty("token", "probe");
@@ -505,8 +505,8 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
         readAheadOf.setAccessible(true);
         List<?> kept = (List<?>) readAheadOf.invoke(parsed);
         List<String> expected = new ArrayList<>();
-        for (int index = 0; index < 32; index++) expected.add(selectors.get(index).getAsString());
-        require("read_ahead_hint_clamped_to_window", kept.equals(expected));
+        for (int index = 0; index < 256; index++) expected.add(selectors.get(index).getAsString());
+        require("read_ahead_hint_clamped", kept.equals(expected));
     }
 
     private static JsonObject pseudocodeFor(JsonObject query, Function function) {

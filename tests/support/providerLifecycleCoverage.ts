@@ -1563,11 +1563,11 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "src/firmware/mmio/FirmwareMmioLiteralPoolProvider.test.ts",
-        "honors cancellation during literal-pool scanning and returns typed failures",
+        "honors cancellation before and during literal-pool scanning",
       ),
       test(
         "src/firmware/mmio/FirmwareMmioProvider.test.ts",
-        "returns typed resource, integrity, and cancellation failures",
+        "returns the caller's reason when a read is cancelled",
       ),
       test(
         "src/application/binaryDiagnostics/FirmwareMmioService.test.ts",
@@ -1585,7 +1585,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "src/firmware/vectorTable/FirmwareVectorTableProvider.test.ts",
-        "returns typed resource, integrity, and cancellation failures",
+        "returns the caller's reason when a read is cancelled",
       ),
       SHARED_INSPECTION_CANCEL_TEST,
     ),
@@ -1810,11 +1810,11 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     ),
     SHARED_INSPECTION_CANCEL,
   ),
-  "rea-mfc-classes": inProcess(
+  "rea-cpp-classes": inProcess(
     covered(
       test(
-        "tests/acceptance/mfcClassesCli.test.ts",
-        "lists MFC classes identically over CLI and MCP",
+        "tests/acceptance/cppClassesCli.test.ts",
+        "lists RTTI and MFC classes identically over CLI and MCP",
       ),
     ),
     SHARED_INSPECTION_CANCEL,

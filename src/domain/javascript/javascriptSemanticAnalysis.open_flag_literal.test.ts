@@ -314,11 +314,13 @@ it.each([
     expect(operations.filter(({ kind }) => kind === "acquire")).toHaveLength(1);
   },
 );
-it("retains a read stream mutated through the stream root export", () => {
-  const operations = analyzeJavaScriptSemantics(`
-    const Stream = require("node:stream");
+it.each(["node:stream", "node:events"])(
+  "retains a read stream mutated through the %s root export",
+  (module) => {
+    const operations = analyzeJavaScriptSemantics(`
+    const Base = require("${module}");
     const fs = require("node:fs");
-    Object.defineProperty(Stream.prototype, "start", {
+    Object.defineProperty(Base.prototype, "start", {
       get() { return 0; },
       set() {},
       configurable: true,
@@ -326,38 +328,18 @@ it("retains a read stream mutated through the stream root export", () => {
     const stream = fs.createReadStream("input", { start: -1 });
     stream.close();
   `).resourceOperations;
-  expect(operations.filter(({ kind }) => kind === "acquire")).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({
-        method: "createReadStream",
-        resolution: "partial",
-      }),
-    ]),
-  );
-});
-it("retains a read stream mutated through the events root export", () => {
-  const operations = analyzeJavaScriptSemantics(`
-    const EventEmitter = require("node:events");
-    const fs = require("node:fs");
-    Object.defineProperty(EventEmitter.prototype, "start", {
-      get() { return 0; },
-      set() {},
-      configurable: true,
-    });
-    const stream = fs.createReadStream("input", { start: -1 });
-    stream.close();
-  `).resourceOperations;
-  expect(operations).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({
-        kind: "acquire",
-        method: "createReadStream",
-        resolution: "partial",
-      }),
-      expect.objectContaining({ kind: "release", method: "close" }),
-    ]),
-  );
-});
+    expect(operations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "acquire",
+          method: "createReadStream",
+          resolution: "partial",
+        }),
+        expect.objectContaining({ kind: "release", method: "close" }),
+      ]),
+    );
+  },
+);
 
 it.each([
   [

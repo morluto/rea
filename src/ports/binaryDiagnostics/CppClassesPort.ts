@@ -4,16 +4,16 @@ import type {
 } from "../AnalysisProvider.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import type {
-  InspectMfcClassesInput,
-  MfcClasses,
-} from "../../domain/native/mfcClasses.js";
+  CppClasses,
+  InspectCppClassesInput,
+} from "../../domain/native/cppClasses.js";
 import type { Result } from "../../domain/result.js";
 
-export interface MfcClassesPort {
+export interface CppClassesPort {
   readonly identity: ProviderIdentity;
   close?(): Promise<void>;
   inspect(
-    input: InspectMfcClassesInput,
+    input: InspectCppClassesInput,
     options?: ExecutionOptions,
-  ): Promise<Result<MfcClasses, AnalysisError>>;
+  ): Promise<Result<CppClasses, AnalysisError>>;
 }
