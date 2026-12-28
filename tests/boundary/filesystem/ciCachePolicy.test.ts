@@ -1236,14 +1236,28 @@ it("keeps the JVM build, Java fixtures and named suites in each matrix checkout"
       ...requested,
     ];
     const support = [
+      "tests/ciTestSequencer.ts",
+      "tests/processOwnershipRunner.ts",
+      "tests/fixtures/javaClassFile.ts",
       "tests/fixtures/jvmDebugClass.ts",
+      "tests/fixtures/localToolsMcp.ts",
+      "tests/fixtures/shellStub.ts",
+      "tests/support/cli/cliFixture.ts",
       "tests/support/testDeadlines.ts",
     ];
     const root = await createTestTempDirectory("rea-jvm-checkout-");
     const selected = await sparseCheckoutFiles(root, rules, [
       ...inputs,
       ...support,
+      "CHANGELOG.md",
+      "assets/rea-plugin.png",
       "docs/releases/notes.json",
+      "scripts/verify/advertised-schemas/tools/example.json",
+      "scripts/test-website.py",
+      "tests/fixtures/pcap/example.ts",
+      "tests/fixtures/javaClassFile.test.ts",
+      "tests/support/cli/unrelated.test.ts",
+      "tests/conformance/unrelated.ts",
       "website/worker.mjs",
       "src/adb/AdbCommand.test.ts",
       "tests/acceptance/applications/unrelated.test.ts",
