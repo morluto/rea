@@ -123,6 +123,7 @@ it("delivers tracked build inputs through sparse container and emulator archives
     const nixInputs = [
       "CHANGELOG.md",
       "scripts/test-website.py",
+      "scripts/verify-real-browser.mjs",
       "scripts/verify/advertised-schemas/tools/example.json",
       "scripts/ci/plan.mjs",
       "scripts/fixtures/browser-network-site.mjs",
