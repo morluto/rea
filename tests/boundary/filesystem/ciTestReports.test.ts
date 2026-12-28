@@ -427,26 +427,42 @@ it("requires a published report and a passing shard before skipping report setup
   }
 });
 
-it.each([
-  ["full", "success", "suite"],
-  ["selected", "success", "selected"],
-  ["selected", "failure", "diagnostic"],
-  ["full", "failure", "diagnostic"],
+it.for([
+  ["fast", "full", "success", "reader", "vitest"],
+  ["fast", "full", "success", "hit", "vitest"],
+  ["fast", "full", "success", "miss", "suite"],
+  ["full", "full", "success", "hit", "suite"],
+  ["fast", "selected", "success", "reader", "selected"],
+  ["fast", "selected", "failure", "reader", "diagnostic"],
+  ["fast", "full", "failure", "reader", "diagnostic"],
+  ["full", "full", "failure", "hit", "diagnostic"],
 ] as const)(
-  "installs the right report tools for %s shards after %s",
-  async (mode, shard, scope) => {
+  "installs report tools for %s %s shards after %s with cache %s",
+  async ([tier, mode, shard, cache, scope]) => {
     const { steps, env } = (await workflow()).test;
     const install = steps.find(
       (step) => step.name === "Run npm ci for portable reports",
     );
     const needs = {
       changes: {
-        outputs: { tier: "fast", test_mode: mode, test_shard_job: "shard" },
+        outputs: { tier, test_mode: mode, test_shard_job: "shard" },
       },
       shard: { result: shard },
       "test-source": { result: mode === "full" ? "success" : "skipped" },
     };
     const suite = needsValue(env.SUITE_PASSED, needs);
+    const vitestOnly = conditionValue(install?.env?.VITEST_ONLY, {
+      needs,
+      env: { SUITE_PASSED: suite },
+      steps: {
+        "npm-cache": {
+          outputs: {
+            "can-save": String(cache !== "reader"),
+            "cache-hit": String(cache === "hit"),
+          },
+        },
+      },
+    });
     const reporting = conditionValue(install?.env?.REPORT_TOOLS, {
       needs,
       env: {
@@ -519,13 +535,22 @@ it.each([
           ...process.env,
           SUITE_PASSED: suite,
           REPORT_TOOLS: String(reporting),
+          VITEST_ONLY: String(vitestOnly),
         },
       },
     );
     const installed = (name: string) =>
       readFile(join(root, "node_modules", name), "utf8");
     expect(JSON.parse(await installed("package.json"))).toEqual(
-      { suite: tools, selected, diagnostic: manifest }[scope],
+      {
+        vitest: {
+          ...tools,
+          devDependencies: { vitest: tools.devDependencies.vitest },
+        },
+        suite: tools,
+        selected,
+        diagnostic: manifest,
+      }[scope],
     );
     expect(await installed("package-lock.json")).toBe("locked");
     expect(await installed(".npmrc")).toBe("engine-strict=true");

@@ -1063,6 +1063,9 @@ jobs:
         if: *prepare-report
         env:
           REPORT_TOOLS: *report-tools
+          VITEST_ONLY: >-
+            ${{ env.SUITE_PASSED == 'true' && needs.changes.outputs.tier == 'fast' &&
+                (steps['npm-cache'].outputs['can-save'] == 'false' || steps['npm-cache'].outputs['cache-hit'] == 'true') }}
           npm_config_ignore_scripts: "true"
           UV_THREADPOOL_SIZE: "1"
           NODE_OPTIONS: *npm-install-options
@@ -1073,13 +1076,15 @@ jobs:
             node <<'NODE' > .report-install/package.json
           const { dependencies, devDependencies, engines, overrides } = require("./package.json");
           const suite = process.env.SUITE_PASSED === "true";
+          const tools = ["vitest"];
+          if (!suite) tools.push("@babel/traverse");
+          else if (process.env.VITEST_ONLY !== "true")
+            tools.push("@vitest/coverage-v8", "@vitest/istanbul-lib-report");
           const pick = (source, names) => Object.fromEntries(names.map(name => [name, source[name]]));
           console.log(JSON.stringify({
             engines, overrides,
             dependencies: suite ? {} : pick(dependencies, ["@babel/parser", "@babel/types"]),
-            devDependencies: pick(devDependencies, suite
-              ? ["vitest", "@vitest/coverage-v8", "@vitest/istanbul-lib-report"]
-              : ["vitest", "@babel/traverse"]),
+            devDependencies: pick(devDependencies, tools),
           }));
           NODE
             cd .report-install
