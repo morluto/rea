@@ -262,7 +262,7 @@ it("applies default success to step conditions without changing environment valu
   expect(stepConditionValue("true", { success: () => true })).toBe(true);
 });
 
-it("merges one passing ARM64 shard locally when no Windows report is needed", async () => {
+it("merges one passing selected shard locally on both Linux architectures", async () => {
   const { "test-shard": shard, test } = await workflow();
   const merge = shard.steps.find((step) =>
     step.run?.includes("--merge-reports"),
@@ -285,7 +285,9 @@ it("merges one passing ARM64 shard locally when no Windows report is needed", as
     ["skipped", "1/1", 1, "ARM64", "false", "", false],
     ["success", "1/2", 2, "ARM64", "false", "", false],
     ["success", "1/1", 2, "ARM64", "false", "", false],
-    ["success", "1/1", 1, "X64", "false", "", false],
+    ["success", "1/1", 1, "X64", "false", "", true],
+    ["success", "1/1", 1, "X64", "true", "", true],
+    ["success", "1/2", 2, "X64", "false", "", false],
     ["success", "1/1", 1, "ARM64", "true", "", true],
     ["success", "1/1", 1, "ARM64", "", "", false],
     ["success", "1/1", 1, "ARM64", "false", "123", false],

@@ -710,7 +710,7 @@ jobs:
         id: single_merge
         if: >-
           steps.selected.outcome == 'success' && matrix.shard == '1/1' &&
-          strategy['job-total'] == 1 && runner.arch == 'ARM64' &&
+          strategy['job-total'] == 1 &&
           (needs.build.outputs.windows_curated == 'false' || needs.build.outputs.windows_curated == 'true') &&
           needs.changes.outputs.test_shadow_id == ''
         env: &fast-merge-env

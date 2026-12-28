@@ -1487,9 +1487,9 @@ entry means no end was recorded, and does not establish why the run stopped.
 This diagnostic never feeds timing history. Hard cancellation can prevent
 upload, so use the live log if the artifact is missing.
 
-Each test job emits a blob report. A successful single ARM64 shard can merge its
-own selected tests when no shadow comparison is needed, even if Windows checks
-also run. It publishes the results only when the inventory has no files awaiting
+Each test job emits a blob report. A single successful Linux shard on ARM64 or
+x64 can merge its own selected tests when no shadow comparison is needed, even
+if Windows checks also run. It publishes results only when no files await
 Windows verification. The required **Portable tests** job runs on `ubuntu-slim`
 to check a passing shard with a confirmed upload. It uses an ARM64 runner to
 merge the blobs for pending Windows files, missing or failed results, and
