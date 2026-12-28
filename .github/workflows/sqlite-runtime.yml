@@ -33,15 +33,21 @@ jobs:
           sparse-checkout: |
             /*
             !/*/
+            !/CHANGELOG.md
             /.github/actions/npm-cache/
             /patches/
             /scripts/
+            !/scripts/*website*.py
+            !/scripts/verify/advertised-schemas/
             /src/
             !/src/**/*.test.ts
             /src/application/sqlite/**
             /tests/*.ts
             /tests/support/
-            /tests/fixtures/
+            !/tests/support/**/*.test.ts
+            /tests/fixtures/*.ts
+            !/tests/fixtures/*.test.ts
+            /tests/fixtures/sqlite/
             /tests/acceptance/sqliteDatabaseCli.test.ts
             /tests/boundary/mcp/serverLifecycleMcp.test.ts
             /tests/boundary/sqlite/
