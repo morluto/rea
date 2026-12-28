@@ -148,12 +148,19 @@ it("returns a small extraction inline when detail is omitted", async () => {
   });
 });
 
-mcpTest(
-  "stops a retained extraction view when MCP cancels the scan",
-  async ({ mcp, onTestFinished }) => {
+mcpTest.for([
+  "plain",
+  "filtered",
+  "residual_paths",
+  "integrity_contradictions",
+  "summary",
+] as const)(
+  "stops a retained extraction %s view when MCP cancels the scan",
+  async (kind, { mcp, onTestFinished }) => {
     const root = await createTestTempDirectory("rea-extraction-cancel-");
     const archive = join(root, "entries.zip");
-    const count = 520;
+    const scansAfterAdmission = kind === "summary" || kind === "filtered";
+    const count = scansAfterAdmission ? 520 : 136;
     const paths = Array.from(
       { length: count },
       (_, index) => `res/raw/item${String(index).padStart(4, "0")}.txt`,
@@ -179,29 +186,43 @@ mcpTest(
       kind: "retained-evidence",
       evidence_id: parent.evidence_id,
     };
-    const view = {
+    const artifactPage = {
       kind: "artifact-extraction",
       collection: "artifacts",
-      path_globs: ["res/raw/**"],
       fields: ["relative_path"],
       limit: 1,
     };
+    const views = {
+      plain: artifactPage,
+      filtered: { ...artifactPage, path_globs: ["res/raw/**"] },
+      residual_paths: {
+        kind: "artifact-extraction",
+        collection: "residual_paths",
+        limit: 1,
+      },
+      integrity_contradictions: {
+        kind: "artifact-extraction",
+        collection: "integrity_contradictions",
+        limit: 1,
+      },
+      summary: { kind: "summary" },
+    };
+    const view = views[kind];
     const request = {
       name: "inspect_analysis_view",
       arguments: { source, view },
     };
     const recordIds = () =>
       session.recordsForAnalysis().map(({ evidence_id }) => evidence_id);
-    for (const phase of ["source admission", "filtering"] as const) {
-      if (phase === "filtering")
-        await callOk(client, request.name, {
-          source,
-          view: {
-            kind: "artifact-extraction",
-            collection: "artifacts",
-            limit: 1,
-          },
-        });
+    const phases = scansAfterAdmission
+      ? ([
+          "source admission",
+          kind === "summary" ? "summarizing" : "filtering",
+        ] as const)
+      : (["source admission"] as const);
+    for (const phase of phases) {
+      if (phase !== "source admission")
+        await callOk(client, request.name, { source, view: artifactPage });
       const originalIds = recordIds();
       const rowValidation = vi.spyOn(
         artifactExtractionResultSchema.shape.artifacts.element,
@@ -234,7 +255,7 @@ mcpTest(
         evidenceInputResolver,
         "resolveEvidenceInput",
       );
-      if (phase === "source admission") {
+      if (phase !== "filtering") {
         resolution.mockImplementationOnce((...args) => {
           const result = resolveSource(...args);
           if (result.ok && result.value.evidence_id === parent.evidence_id)
@@ -262,12 +283,15 @@ mcpTest(
         await observed.settled(waiting, "cancelled extraction view");
         if (phase === "source admission") {
           expect.soft(rowValidation.mock.calls.length).toBeGreaterThan(0);
-          expect.soft(rowValidation.mock.calls.length).toBeLessThan(count);
+          expect.soft(rowValidation.mock.calls.length).toBeLessThan(count + 1);
           expect.soft(visits).toBe(0);
-        } else {
+        } else if (phase === "filtering") {
           expect.soft(rowValidation).not.toHaveBeenCalled();
           expect.soft(visits).toBeGreaterThan(0);
           expect.soft(visits).toBeLessThan(count);
+        } else {
+          expect.soft(rowValidation).not.toHaveBeenCalled();
+          expect.soft(visits).toBe(0);
         }
         expect.soft(outcome, phase).toBe("cancelled");
         expect.soft(observed.replies, phase).toHaveLength(0);
@@ -284,17 +308,51 @@ mcpTest(
       }
     }
     await expect(client.ping()).resolves.toEqual({});
-    for (const offset of [0, 1]) {
-      const reply = await callOk(client, request.name, {
-        source,
-        view: { ...view, offset },
+    if (kind === "summary") {
+      const reply = await callOk(client, request.name, request.arguments);
+      expect(parseEvidence(reply.structuredContent)).toMatchObject({
+        evidence_links: [parent.evidence_id],
+        normalized_result: {
+          kind: "summary",
+          parent_evidence_id: parent.evidence_id,
+          summary: {
+            extraction_manifest: { selected_occurrences: count + 1 },
+            counts: {
+              artifacts: count + 1,
+              created: count + 1,
+              bytes_written: (count + 1) * "evidence\n".length,
+              integrity_contradictions: 0,
+            },
+          },
+        },
       });
+    } else if (kind === "plain" || kind === "filtered") {
+      const firstIndex = kind === "filtered" ? 1 : 0;
+      const resultPaths =
+        kind === "filtered" ? paths : ["README.txt", ...paths];
+      for (const offset of [0, 1]) {
+        const reply = await callOk(client, request.name, {
+          source,
+          view: { ...view, offset },
+        });
+        expect(
+          parseEvidence(reply.structuredContent).normalized_result,
+        ).toMatchObject({
+          parent_evidence_id: parent.evidence_id,
+          items: [
+            { index: firstIndex + offset, relative_path: resultPaths[offset] },
+          ],
+          coverage: { total: resultPaths.length, next_offset: offset + 1 },
+        });
+      }
+    } else {
+      const reply = await callOk(client, request.name, request.arguments);
       expect(
         parseEvidence(reply.structuredContent).normalized_result,
       ).toMatchObject({
         parent_evidence_id: parent.evidence_id,
-        items: [{ index: offset + 1, relative_path: paths[offset] }],
-        coverage: { total: count, next_offset: offset + 1 },
+        items: [],
+        coverage: { total: 0, exhausted: true },
       });
     }
     const extraction = artifactExtractionResultSchema.parse(

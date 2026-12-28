@@ -1,17 +1,25 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-import { runInNewContext } from "node:vm";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
+import { gitRepository } from "../../../scripts/ci/git-repository.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { scriptImportClosure } from "../../support/scriptImportClosure.js";
 import {
+  commitWorkflowInputs,
   executeWorkflowFixture,
+  filteredWorkflowCheckout,
+  sparseCheckoutFiles,
   workflowFixtureEnvironment,
   workflowGit,
 } from "../../support/workflowGit.js";
+import {
+  conditionValue,
+  stepConditionValue,
+} from "../../support/workflowSteps.js";
 
 async function workflow(name: string) {
   return z
@@ -205,6 +213,20 @@ it("qualifies only ci:full label additions at the caller's merge revision", asyn
   expect(full.concurrency).toBeUndefined();
 });
 
+async function fetchRequests(trace: string) {
+  const entry = z.object({
+    event: z.string(),
+    argv: z.array(z.string()).optional(),
+  });
+  return (await readFile(trace, "utf8"))
+    .trim()
+    .split("\n")
+    .filter((row) => {
+      const { event, argv } = entry.parse(JSON.parse(row));
+      return event === "child_start" && argv?.includes("fetch");
+    });
+}
+
 it("checks new comments against the tested merge parent before restoring the static cache", async () => {
   const steps = (await workflow("ci.yml")).jobs.static!.steps!;
   const checkout = steps.find((step) =>
@@ -221,9 +243,7 @@ it("checks new comments against the tested merge parent before restoring the sta
       github: { event_name: event },
       inputs: { source_sha: source },
     };
-    expect(
-      runInNewContext(depth.slice(3, -2), context, { timeout: 1_000 }),
-    ).toBe(expected);
+    expect(conditionValue(depth, context)).toBe(expected);
   }
   const lintIndex = steps.findIndex((step) =>
     step.run?.includes("lint:comments"),
@@ -232,7 +252,7 @@ it("checks new comments against the tested merge parent before restoring the sta
     if: "github.event_name == 'pull_request'",
     env: { PR_HEAD: "${{ github.event.pull_request.head.sha }}" },
     run: expect.stringContaining(
-      'test "$(git rev-parse HEAD^2)" = "${PR_HEAD:?}"\nnode --run lint:comments -- --staged HEAD^1',
+      'test "$(git rev-parse HEAD^2)" = "${PR_HEAD:?}"\ngit diff --cached --no-renames --shortstat HEAD^1 --\nnode --run lint:comments -- --staged HEAD^1',
     ),
   });
   expect(steps.findIndex((step) => step.id === "static-cache")).toBeGreaterThan(
@@ -256,34 +276,36 @@ it("checks the whole push and comments carried over from a cancelled push", asyn
   const origin = await createTestTempDirectory("rea-comment-origin-");
   const checkout = await createTestTempDirectory("rea-comment-checkout-");
   await workflowGit(origin, ["init", "-q", "--template="]);
-  const commit = async (source: string) => {
+  const commit = async (source: string, version: number) => {
     await writeFile(join(origin, "inventory.mjs"), source);
+    await writeFile(
+      join(origin, "version.ts"),
+      `export const version = ${version};\n`,
+    );
     await workflowGit(origin, ["add", "."]);
     await workflowGit(origin, ["commit", "-qm", "update inventory"]);
     return workflowGit(origin, ["rev-parse", "HEAD"]);
   };
-  const before = await commit("export const n = 1;\n");
-  const parent = await commit("export const n = 1; // note\n");
-  await commit("export const n = 2; // note\n");
-  await workflowGit(checkout, ["init", "-q", "--template="]);
-  await workflowGit(checkout, [
-    "remote",
-    "add",
-    "origin",
-    pathToFileURL(origin).href,
+  const before = await commit("export const n = 1;\n", 1);
+  const parent = await commit("export const n = 1; // note\n", 2);
+  await commit("export const n = 2; // note\n", 3);
+  await filteredWorkflowCheckout(origin, checkout, "/*", [
+    "--depth=2",
+    "--filter=blob:none",
   ]);
-  await workflowGit(checkout, ["fetch", "--depth=2", "origin", "HEAD"]);
-  await workflowGit(checkout, ["checkout", "--detach", "FETCH_HEAD"]);
+  const trace = join(checkout, ".git", "trace");
   const run = (base: string, checked = "") =>
     executeWorkflowFixture("bash", ["-ec", z.string().parse(step?.run)], {
       env: workflowFixtureEnvironment({
         GIT_DIR: join(checkout, ".git"),
         GIT_WORK_TREE: checkout,
+        GIT_TRACE2_EVENT: trace,
         PUSH_BASE: base,
         CHECKED_BASE: checked,
       }),
     });
   expect((await run(parent, parent)).stdout).not.toContain("::warning::");
+  expect(await fetchRequests(trace)).toHaveLength(1);
   expect((await run(parent)).stdout).toContain("::warning::");
   const failure = {
     code: 1,
@@ -309,40 +331,377 @@ it("checks the whole push and comments carried over from a cancelled push", asyn
   });
 });
 
-it("checks out test sources only for fast PRs and history only for revision comparisons", async () => {
+it("loads the chosen baseline tree only when comparing paths", async () => {
+  const source = await createTestTempDirectory("rea-baseline-source-");
+  const file = "tests/changed.test.ts";
+  await commitWorkflowInputs(source, { ".nvmrc": "24", [file]: "before" });
+  const base = await workflowGit(source, ["rev-parse", "HEAD"]);
+  const tree = await workflowGit(source, ["rev-parse", "HEAD^{tree}"]);
+  await writeFile(join(source, file), "after");
+  await workflowGit(source, ["commit", "-qam", "update a test"]);
+  const head = await workflowGit(source, ["rev-parse", "HEAD"]);
+  const root = await createTestTempDirectory("rea-baseline-checkout-");
+  await filteredWorkflowCheckout(source, root, "/.nvmrc", ["--filter=tree:0"]);
+
+  const repository = gitRepository(root);
+  const missing = async () => {
+    const objects = await workflowGit(root, [
+      "rev-list",
+      "--objects",
+      "--missing=print",
+      head,
+    ]);
+    return objects.split("\n");
+  };
+  expect(repository.isAncestor(base, head)).toBe(true);
+  expect(await missing()).toContain(`?${tree}`);
+  expect(repository.changedFiles(base, head)).toEqual([file]);
+  expect(await missing()).not.toContain(`?${tree}`);
+});
+
+async function plannerPrefetch(version: string) {
+  const { steps } = (await workflow("ci.yml")).jobs.changes!;
+  const probe = steps!.find((step) => step.id === "backfill");
+  const plan = steps!.find((step) => step.id === "plan");
+  const output = join(await createTestTempDirectory("rea-backfill-"), "output");
+  await writeFile(output, "");
+  await executeWorkflowFixture(
+    "bash",
+    ["-ec", 'git() { echo "$VERSION"; }\n' + z.string().parse(probe?.run)],
+    {
+      env: workflowFixtureEnvironment({
+        VERSION: version,
+        GITHUB_OUTPUT: output,
+      }),
+    },
+  );
+  const available =
+    (await readFile(output, "utf8")).trim() === "available=true" ? "true" : "";
+  return conditionValue(plan?.env?.CI_PREFETCH_SOURCES, {
+    steps: { backfill: { outputs: { available } } },
+  });
+}
+
+it("only enables path-limited backfill on supporting runners", async () => {
+  expect(await plannerPrefetch("git version 2.54.2")).toBe("");
+  expect(await plannerPrefetch("unknown")).toBe("");
+  expect(await plannerPrefetch("git version 2.55.0")).toBe("true");
+  expect(await plannerPrefetch("git version 3.0.0")).toBe("true");
+});
+
+it("fetches unchanged tests together at a sparse PR merge", async ({
+  skip,
+}) => {
+  const source = await createTestTempDirectory("rea-test-sources-");
+  const git = (...args: string[]) => workflowGit(source, args);
+  const prefetch = z
+    .string()
+    .parse(await plannerPrefetch(await git("version")));
+  skip(!prefetch, "Path-limited backfill requires Git 2.55");
+  const file = "src/probe.ts";
+  const test = "tests/boundary/probe.test.ts";
+  const other = "tests/boundary/other.test.ts";
+  await commitWorkflowInputs(source, {
+    ".nvmrc": "24",
+    [file]: "export const value = 1;",
+    [test]: 'import "../../src/probe.js";',
+    [other]: "export const other = false;",
+    "README.md": "unused",
+  });
+  const previous = await git("rev-parse", `HEAD:${other}`);
+  await writeFile(join(source, other), "export const other = true;");
+  await git("commit", "-qam", "update second test");
+  const base = await git("rev-parse", "HEAD");
+  await writeFile(join(source, file), "export const value = 2;");
+  await git("commit", "-qam", "update source only");
+  const head = await git("rev-parse", "HEAD");
+  const merge = await git(
+    "commit-tree",
+    "HEAD^{tree}",
+    "-p",
+    base,
+    "-p",
+    head,
+    "-m",
+    "PR merge",
+  );
+  await git("update-ref", "HEAD", merge);
+  const root = await createTestTempDirectory("rea-test-checkout-");
+  await filteredWorkflowCheckout(source, root, "/.nvmrc", [
+    "--depth=32",
+    "--filter=blob:none",
+  ]);
+  const trace = join(root, "trace");
+  const { stdout } = await executeWorkflowFixture(
+    process.execPath,
+    [fileURLToPath(new URL("../../../scripts/ci/plan.mjs", import.meta.url))],
+    {
+      cwd: root,
+      env: workflowFixtureEnvironment({
+        GITHUB_EVENT_NAME: "pull_request",
+        BASE_SHA: base,
+        HEAD_SHA: head,
+        CI_PREFETCH_SOURCES: prefetch,
+        GIT_TRACE2_EVENT: trace,
+      }),
+    },
+  );
+  expect(JSON.parse(stdout)).toMatchObject({
+    testSelection: { mode: "selected", files: [test] },
+  });
+  expect(await fetchRequests(trace)).toHaveLength(1);
+  const missing = await workflowGit(root, [
+    "rev-list",
+    "--objects",
+    "--missing=print",
+    "HEAD",
+  ]);
+  const unused = await git("rev-parse", "HEAD:README.md");
+  expect(missing).toContain(`?${unused}`);
+  expect(missing).toContain(`?${previous}`);
+  await expect(readFile(join(root, test))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+});
+
+it("selects history and tree filters for each comparison", async () => {
   const changes = (await workflow("ci.yml")).jobs.changes!;
-  const checkout = changes.steps?.find((step) =>
+  const [initial, fallback] = changes.steps!.filter((step) =>
     step.uses?.startsWith("actions/checkout@"),
-  )?.with;
+  );
+  const history = changes.steps!.find((step) => step.id === "history");
+  const checkout = initial?.with;
+  expect(fallback?.with).toEqual({ ...checkout, "fetch-depth": 0 });
+  expect(fallback?.env).toEqual(initial?.env);
+  expect(history?.env).toEqual({
+    BASE_SHA: "${{ github.event.pull_request.base.sha }}",
+    HEAD_SHA: "${{ github.event.pull_request.head.sha }}",
+  });
   const sparse = z.string().parse(checkout?.["sparse-checkout"]);
   const depth = z.string().parse(checkout?.["fetch-depth"]);
+  const filter = z.string().parse(checkout?.filter);
+  const ref = z.string().parse(checkout?.ref);
   const fastSweep = "23 1,5,7,11,13,17,19,23 * * *";
-  for (const [event, full, fullOnPush, schedule, expectedDepth, traceTests] of [
-    ["pull_request", false, false, "", 0, true],
-    ["pull_request", true, false, "", 1, false],
+  expect(checkout?.["sparse-checkout-cone-mode"]).toBe(false);
+  expect(checkout?.["persist-credentials"] ?? true).toBe(true);
+  const profiles = new Map<boolean, string>();
+  for (const [
+    event,
+    full,
+    fullOnPush,
+    schedule,
+    expectedDepth,
+    fastPr,
+    fork,
+  ] of [
+    ["pull_request", false, false, "", 32, true, false],
+    ["pull_request", false, false, "", 1024, true, true],
+    ["pull_request", true, false, "", 1, false, false],
+    ["pull_request", true, false, "", 1, false, true],
     ["push", false, false, "", 1, false],
     ["push", false, true, "", 0, false],
     ["schedule", false, false, fastSweep, 0, false],
     ["schedule", false, false, "23 3 * * *", 1, false],
     ["workflow_dispatch", false, false, "", 1, false],
   ] as const) {
-    const context = {
-      env: { ...changes.env, CI_FULL: String(full) },
-      github: { event_name: event, event: { schedule } },
+    const trigger = {
+      github: {
+        event_name: event,
+        event: { schedule, pull_request: { head: { repo: { fork } } } },
+        sha: "event-sha",
+      },
       vars: { REA_CI_FULL_ON_PUSH: String(fullOnPush) },
+      inputs: { source_sha: "" },
     };
-    const expand = (value: string) =>
-      value.replace(/\$\{\{([^}]+)\}\}/gu, (_match, expression: string) =>
-        String(runInNewContext(expression, context, { timeout: 1_000 })),
+    const context = {
+      ...trigger,
+      env: {
+        ...changes.env,
+        CI_FULL: String(full),
+        CI_COMPARE_MAIN: String(
+          conditionValue(changes.env?.CI_COMPARE_MAIN, trigger),
+        ),
+      },
+    };
+    const expand = (value: string, source = "", available = "true") =>
+      value.replace(/\$\{\{[^}]+\}\}/gu, (expression) =>
+        String(
+          conditionValue(expression, {
+            ...context,
+            steps: { backfill: { outputs: { available } } },
+            inputs: { source_sha: source },
+          }),
+        ),
       );
     expect(Number(expand(depth))).toBe(expectedDepth);
-    const patterns = expand(sparse).trim().split("\n");
-    expect(patterns).toContain("/.nvmrc");
-    expect(patterns).toContain("/scripts/ci/");
-    expect(patterns).toContain("/scripts/lib/");
-    expect(patterns.includes("/scripts/")).toBe(traceTests);
-    expect(patterns.includes("/tests/")).toBe(traceTests);
+    expect(expand(filter)).toBe(expectedDepth === 0 ? "tree:0" : "blob:none");
+    const probe = stepConditionValue(history?.if, context);
+    expect(probe).toBe(fastPr);
+    for (const complete of ["true", "false", ""]) {
+      const outcome = probe ? "success" : "skipped";
+      expect(
+        stepConditionValue(fallback?.if, {
+          steps: { history: { outcome, outputs: { complete } } },
+        }),
+      ).toBe(fastPr && complete !== "true");
+    }
+    expect(expand(ref)).toBe(event === "pull_request" ? "" : "event-sha");
+    expect(expand(ref, "caller-sha")).toBe("caller-sha");
+    const rules = expand(sparse).trim();
+    const older = expand(sparse, "", "").trim();
+    if (fastPr) expect(older.split("\n")).toContain("/*");
+    else expect(older).toBe(rules);
+    if (profiles.has(fastPr)) expect(rules).toBe(profiles.get(fastPr));
+    profiles.set(fastPr, rules);
   }
+  const common = [
+    ".nvmrc",
+    "scripts/ci/check-pr-history.sh",
+    ...(await scriptImportClosure([
+      "scripts/ci/qualification.mjs",
+      "scripts/ci/baseline.mjs",
+      "scripts/ci/plan.mjs",
+    ])),
+  ];
+  const inputs = [
+    ".gitattributes",
+    ".npmrc",
+    "package.json",
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+  ];
+  const sources = [
+    "vitest.config.ts",
+    "stryker.config.mjs",
+    ".github/workflows/ci.yml",
+    ".husky/pre-commit",
+    "scripts/prepare.mjs",
+    "scripts/lib/helper.ts",
+    "scripts/fixtures/verify.mts",
+    "scripts/verify/example.mjs",
+    "src/domain/example.test.ts",
+    "src/domain/example.fixture.ts",
+    "tests/ciTestSequencer.ts",
+    "tests/boundary/example.test.ts",
+    "tests/fixtures/consumer.cjs",
+    "tests/support/runner.cts",
+    "tests/support/runner.js",
+  ];
+  for (const [fastPr, rules] of profiles) {
+    const root = await createTestTempDirectory("rea-classifier-inputs-");
+    const selected = await sparseCheckoutFiles(root, rules, [
+      ...common,
+      ...inputs,
+      ...sources,
+      "CHANGELOG.md",
+      "scripts/test-website.py",
+      "scripts/lib/module-layers.baseline.json",
+      "src/main.ts",
+      "tests/fixtures/nativeaot/Program.cs",
+      "tests/fixtures/data.json",
+    ]);
+    expect(selected).toEqual(
+      (fastPr ? [...common, ...inputs] : common).toSorted(),
+    );
+  }
+});
+
+it("rejects a visible merge base when a shallow side hides the better one", async () => {
+  const steps = (await workflow("ci.yml")).jobs.changes!.steps!;
+  const probe = z
+    .string()
+    .parse(steps.find((step) => step.id === "history")?.run);
+  const origin = await createTestTempDirectory("rea-history-origin-");
+  await workflowGit(origin, ["init", "-q", "--template="]);
+  const tree = await workflowGit(origin, ["write-tree"]);
+  const commit = (label: string, ...parents: string[]) =>
+    workflowGit(origin, [
+      "commit-tree",
+      tree,
+      "-m",
+      label,
+      ...parents.flatMap((parent) => ["-p", parent]),
+    ]);
+  const root = await commit("root");
+  const shared = await commit("shared", root);
+  const side = await commit("side", root);
+  const later = await commit("later", shared);
+  const base = await commit("base", await commit("latest", later), side);
+  const head = await commit("head", shared);
+  const merge = await commit("tested", base, head);
+  await workflowGit(origin, ["update-ref", "refs/heads/tested", merge]);
+  expect(await workflowGit(origin, ["merge-base", base, head])).toBe(shared);
+  for (const [depth, visible, complete] of [
+    [4, root, false],
+    [5, shared, true],
+  ] as const) {
+    const checkout = await createTestTempDirectory("rea-history-checkout-");
+    await workflowGit(checkout, ["init", "-q", "--template="]);
+    await workflowGit(checkout, [
+      "fetch",
+      `--depth=${depth}`,
+      pathToFileURL(origin).href,
+      "refs/heads/tested",
+    ]);
+    expect(await workflowGit(checkout, ["merge-base", base, head])).toBe(
+      visible,
+    );
+    const output = join(checkout, "output");
+    await executeWorkflowFixture("bash", ["-ec", probe], {
+      env: workflowFixtureEnvironment({
+        GIT_DIR: join(checkout, ".git"),
+        GIT_WORK_TREE: checkout,
+        BASE_SHA: base,
+        HEAD_SHA: head,
+        GITHUB_OUTPUT: output,
+      }),
+    });
+    expect(await readFile(output, "utf8")).toBe(`complete=${complete}\n`);
+  }
+});
+
+it("rejects a stale PR checkout or mismatched qualification revision before classification", async () => {
+  const steps = (await workflow("ci.yml")).jobs.changes!.steps!;
+  const index = steps.findIndex((step) => step.env?.SOURCE_SHA);
+  expect(index).toBeGreaterThan(
+    steps.findIndex((step) => step.uses?.startsWith("actions/checkout@")),
+  );
+  expect(index).toBeLessThan(steps.findIndex((step) => step.id === "plan"));
+  const check = steps[index];
+  const checkout = await createTestTempDirectory("rea-classifier-revision-");
+  await workflowGit(checkout, ["init", "-q", "--template="]);
+  await workflowGit(checkout, ["commit", "--allow-empty", "-qm", "revision"]);
+  const head = await workflowGit(checkout, ["rev-parse", "HEAD"]);
+  const other = "0".repeat(40);
+  const verify = async (event: string, sha: string, source = "") => {
+    const context = {
+      github: { event_name: event, sha },
+      inputs: { source_sha: source },
+    };
+    if (!stepConditionValue(check?.if, context)) return "skipped";
+    await executeWorkflowFixture(
+      "bash",
+      ["-eo", "pipefail", "-c", z.string().parse(check?.run)],
+      {
+        cwd: checkout,
+        env: workflowFixtureEnvironment({
+          GITHUB_SHA: sha,
+          SOURCE_SHA: z
+            .string()
+            .parse(conditionValue(check?.env?.SOURCE_SHA, context)),
+        }),
+      },
+    );
+    return "passed";
+  };
+  expect(await verify("pull_request", head)).toBe("passed");
+  expect(await verify("push", head)).toBe("skipped");
+  expect(await verify("push", head, head)).toBe("passed");
+  await expect(verify("pull_request", other)).rejects.toMatchObject({
+    code: 1,
+  });
+  await expect(verify("push", other, head)).rejects.toMatchObject({ code: 1 });
+  await expect(verify("push", head, other)).rejects.toMatchObject({ code: 1 });
 });
 
 it("includes release PR qualification in the ordinary required CI gate", async () => {

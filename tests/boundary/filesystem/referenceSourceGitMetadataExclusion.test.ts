@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { prepareReferenceSourceImport } from "../../../src/application/ReferenceSourceImportPolicy.js";
 import { createHistoricalSourceManifest } from "../../../src/domain/referenceSourceGraph.js";
-import { withArtifactResourceScope } from "../../fixtures/artifactInventory.js";
+import { withArtifactResourceScope } from "../../fixtures/artifactResourceScope.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { importReferenceSource } from "../../support/referenceSourceResourceScope.js";
 import { createReferenceSourceGitFixture } from "../../support/referenceSourceGitFixture.js";

@@ -7,7 +7,10 @@ import {
   peUnwindImage,
   unwindInfo,
 } from "../../src/native/pe/PeUnwindRanges.fixture.js";
-import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import {
+  createTestTempDirectory,
+  createTestTempFile,
+} from "../fixtures/temporaryDirectory.js";
 import {
   expectAdapterErrorParity,
   parseMcpToolError,
@@ -23,6 +26,45 @@ const image = () =>
       { rva: 0x2100, bytes: unwindInfo(0x4, 0, primary) },
     ],
   });
+
+cliTest(
+  "reads ARM64 exception-directory entries through the CLI",
+  async ({ cli }) => {
+    const table = Buffer.alloc(24);
+    table.writeUInt32LE(0x1000, 0);
+    table.writeUInt32LE(0x2000, 4);
+    table.writeUInt32LE(0x1040, 8);
+    table.writeUInt32LE((1 | (4 << 2)) >>> 0, 12);
+    table.writeUInt32LE(0x1050, 16);
+    table.writeUInt32LE((2 | (4 << 2)) >>> 0, 20);
+    const record = Buffer.alloc(8);
+    record.writeUInt32LE((0x10 | (1 << 27)) >>> 0, 0);
+    record.writeUInt32LE(0xe3e3e3e4, 4);
+    const path = await createTestTempFile(
+      "rea-pe-unwind-cli-",
+      "arm64.exe",
+      peUnwindImage({
+        entries: [],
+        machine: 0xaa64,
+        table,
+        blobs: [{ rva: 0x2000, bytes: record }],
+      }),
+    );
+    const result = await cli.run({
+      arguments: ["inspect-pe-unwind-ranges", path, "--json"],
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    const { normalized_result: report } = toolContract(
+      "inspect_pe_unwind_ranges",
+    ).outputSchema.parse(result.json);
+    expect(report.exception_directory.status).toBe("present");
+    expect(report.entries).toMatchObject([
+      { end_rva: "0x1040", unwind_rva: "0x2000", arm64: { form: "xdata" } },
+      { end_rva: "0x1050", unwind_rva: null, arm64: { form: "packed" } },
+      { end_rva: "0x1060", kind: "chained", parent: null },
+    ]);
+  },
+);
 
 cliTest(
   "reads x64 exception-directory ranges identically over CLI and MCP",

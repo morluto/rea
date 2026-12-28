@@ -1,9 +1,8 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { expect, it } from "vitest";
-import { parse } from "yaml";
 import { z } from "zod";
 
 import {
@@ -16,6 +15,12 @@ import {
   workflowFixtureEnvironment,
   workflowGit,
 } from "../../support/workflowGit.js";
+import {
+  conditionValue,
+  readWorkflow,
+  stepConditionValue,
+  stepsSchema,
+} from "../../support/workflowSteps.js";
 
 const script = fileURLToPath(
   new URL("../../../scripts/ci/darwin-gated-tests.mjs", import.meta.url),
@@ -317,57 +322,84 @@ it("runs every discovered macOS-gated test in the macOS lane", async () => {
   const workflow = z
     .object({
       jobs: z.object({
+        build: z.object({
+          outputs: z.record(z.string(), z.string()),
+          steps: stepsSchema.element
+            .extend({ id: z.string().optional() })
+            .array(),
+        }),
         "apple-artifacts": z.object({
           "runs-on": z.string(),
-          steps: z.array(
-            z.object({
-              id: z.string().optional(),
-              if: z.string().optional(),
-              run: z.string().optional(),
-              env: z.object({ TEST_FILES: z.string().optional() }).optional(),
-            }),
-          ),
+          env: z.object({ APPLE_COMPILER_SUITE: z.string() }),
+          steps: stepsSchema,
         }),
       }),
     })
-    .parse(
-      parse(
-        await readFile(
-          new URL("../../../.github/workflows/ci.yml", import.meta.url),
-          "utf8",
-        ),
-      ),
-    );
+    .parse(await readWorkflow());
+  const { build } = workflow.jobs;
+  expect(build.steps.find(({ id }) => id === "apple-inventory")).toMatchObject({
+    if: "needs.changes.outputs.apple == 'true' && steps.apple-tests.outputs.apple != 'false' && contains(fromJSON(needs.changes.outputs.apple_suites), 'tests')",
+    run: 'node scripts/ci/apple-native-test-inventory.mjs --github-output >> "$GITHUB_OUTPUT"',
+  });
+  expect(build.outputs).toMatchObject({
+    apple_compiler_tests: "${{ steps.apple-inventory.outputs.compiler }}",
+    apple_packaged_tests: "${{ steps.apple-inventory.outputs.packaged }}",
+    apple_compiler_checkout:
+      "${{ steps.apple-inventory.outputs.compiler_checkout }}",
+    apple_packaged_checkout:
+      "${{ steps.apple-inventory.outputs.packaged_checkout }}",
+  });
   const job = workflow.jobs["apple-artifacts"];
   expect(job["runs-on"]).toMatch(/^macos-/u);
-  const steps = job.steps.filter(
-    (step) => step.if === "matrix.suite == 'tests'",
-  );
+  const runs = (suite: string, suites: string[]) => {
+    const APPLE_COMPILER_SUITE = conditionValue(job.env.APPLE_COMPILER_SUITE, {
+      needs: { changes: { outputs: { apple_suites: JSON.stringify(suites) } } },
+      fromJSON: JSON.parse,
+      contains: (rows: string[], name: string) => rows.includes(name),
+    });
+    return job.steps.filter(
+      (step) =>
+        step.if &&
+        stepConditionValue(step.if, {
+          matrix: { suite },
+          env: { APPLE_COMPILER_SUITE },
+        }),
+    );
+  };
   const run =
-    'read -r -a tests <<< "${TEST_FILES:?}"\nnpm run test:focused -- "${tests[@]}"\n';
-  expect(steps).toMatchObject([
-    {
-      id: "apple-inventory",
-      run: 'node scripts/ci/apple-native-test-inventory.mjs --github-output >> "$GITHUB_OUTPUT"',
+    'read -r -a tests <<< "${TEST_FILES:?}"\nnode --run test:focused -- "${tests[@]}"\n';
+  const phase = (files: string) => ({
+    run,
+    env: {
+      TEST_FILES: files,
+      NODE_COMPILE_CACHE: "${{ runner.temp }}/vitest-bytecode",
     },
-    {
-      run,
-      env: { TEST_FILES: "${{ steps.apple-inventory.outputs.compiler }}" },
-    },
+  });
+  const compiler = phase("${{ needs.build.outputs.apple_compiler_tests }}");
+  const packaged = [
     { run: "node scripts/ci/prepare-apple-test-helper.mjs" },
-    {
-      run,
-      env: { TEST_FILES: "${{ steps.apple-inventory.outputs.packaged }}" },
-    },
+    phase("${{ needs.build.outputs.apple_packaged_tests }}"),
+  ];
+  const both = ["tests", "formats"];
+  expect(runs("formats", both)).toMatchObject([
+    compiler,
+    { name: "Verify Apple artifact formats and metadata" },
+  ]);
+  expect(runs("tests", both)).toMatchObject([
+    { run: "node --run build:cached" },
+    ...packaged,
+  ]);
+  expect(runs("tests", ["tests"])).toMatchObject([compiler, ...packaged]);
+  expect(runs("selected", ["selected"])).toMatchObject([
+    { run: "node scripts/ci/test-group.mjs focused-selected" },
   ]);
 });
 
-const inventory = fileURLToPath(
-  new URL(
-    "../../../scripts/ci/apple-native-test-inventory.mjs",
-    import.meta.url,
-  ),
+const inventoryUrl = new URL(
+  "../../../scripts/ci/apple-native-test-inventory.mjs",
+  import.meta.url,
 );
+const inventory = fileURLToPath(inventoryUrl);
 
 it("emits no partial Apple inventory when the packaged phase is empty", async () => {
   const directory = await fixtureRepository({
@@ -388,6 +420,9 @@ it("emits no partial Apple inventory when the packaged phase is empty", async ()
 });
 
 it("runs every Apple test once and keeps compiler-sensitive cases on the fallback path", async () => {
+  const { requiredAppleTests } = z
+    .object({ requiredAppleTests: z.array(z.string()) })
+    .parse(await import(inventoryUrl.href));
   const explicit = "tests/boundary/filesystem/installScript.test.ts";
   const processCase =
     "tests/boundary/process/darwinProcessRunTokenReader.test.ts";
@@ -400,7 +435,7 @@ it("runs every Apple test once and keeps compiler-sensitive cases on the fallbac
   const directory = await fixtureRepository(
     Object.fromEntries(
       [
-        explicit,
+        ...requiredAppleTests,
         processCase,
         setupCase,
         availability,
@@ -421,6 +456,7 @@ it("runs every Apple test once and keeps compiler-sensitive cases on the fallbac
     return stdout.trim();
   };
   const compiler = (await tests("compiler")).split(" ");
+  expect(compiler).toEqual(expect.arrayContaining(requiredAppleTests));
   expect(compiler).toEqual(
     expect.arrayContaining([
       processCase,
@@ -431,9 +467,21 @@ it("runs every Apple test once and keeps compiler-sensitive cases on the fallbac
   );
   expect(compiler.filter((file) => file === explicit)).toHaveLength(1);
   expect(await tests("packaged")).toBe(artifact);
+  const checkout = compiler.map((path) => "/" + path).join("\n");
   expect(await tests("--github-output")).toBe(
-    `compiler=${compiler.join(" ")}\npackaged=${artifact}`,
+    [
+      "compiler=" + compiler.join(" "),
+      "packaged=" + artifact,
+      "compiler_checkout=" + JSON.stringify(checkout),
+      "packaged_checkout=" + JSON.stringify("/" + artifact),
+    ].join("\n"),
   );
+  await workflowGit(directory, ["rm", explicit]);
+  await workflowGit(directory, ["commit", "-m", "omit a required input"]);
+  expect((await tests("--github-output")).split("\n").slice(-2)).toEqual([
+    "compiler_checkout=",
+    "packaged_checkout=",
+  ]);
 });
 
 it("recognizes Windows gates written as exclusions of the other platforms", () => {

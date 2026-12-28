@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import { expect, it } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import type {
@@ -140,6 +141,85 @@ it("selects PR failures before the cap even after a day of scheduled main failur
     manifestTruncated: false,
   });
   expect(input.jobs).toEqual([100, 20]);
+});
+
+it("limits attempt reads to two and compares verified siblings one at a time", async () => {
+  const input = fixture([20], 4);
+  const original = { ...input.api };
+  let reads = 0;
+  let peakReads = 0;
+  let comparisons = 0;
+  let peakComparisons = 0;
+  let overlap = false;
+  const trackRead = async <T>(load: () => Promise<T>) => {
+    reads++;
+    peakReads = Math.max(peakReads, reads);
+    if (comparisons) overlap = true;
+    try {
+      await setImmediate();
+      return await load();
+    } finally {
+      reads--;
+    }
+  };
+  input.api.getRun = (...args) => trackRead(() => original.getRun(...args));
+  input.api.getJobs = (...args) => trackRead(() => original.getJobs(...args));
+  input.api.getStaticEvidence = async (...args) => {
+    comparisons++;
+    peakComparisons = Math.max(peakComparisons, comparisons);
+    if (reads) overlap = true;
+    try {
+      await setImmediate();
+      return await original.getStaticEvidence(...args);
+    } finally {
+      comparisons--;
+    }
+  };
+
+  const result = await report(input);
+  expect(result.counts["matching-main-diagnostics"]).toBe(4);
+  expect(peakReads).toBe(2);
+  expect(peakComparisons).toBe(1);
+  expect(overlap).toBe(false);
+});
+
+it("reads PR attempts in pairs and reports each result in candidate order", async () => {
+  const input = fixture([20], 5);
+  const getRun = input.api.getRun.bind(input.api);
+  const getJobs = input.api.getJobs.bind(input.api);
+  const completed: number[] = [];
+  input.api.getRun = async (...args) => {
+    const run = await getRun(...args);
+    if (run.id === 100) await setImmediate();
+    if (run.id === 102) return { ...run, run_attempt: 2 };
+    return run;
+  };
+  input.api.getJobs = async (...args) => {
+    const id = Number(args[1]);
+    if (id === 103) await setImmediate();
+    if (id !== 20) completed.push(id);
+    if (id === 101) throw new Error("job_snapshot_unavailable");
+    return getJobs(...args);
+  };
+
+  const result = await report(input);
+  expect(completed).toEqual([101, 100, 103, 104]);
+  expect(result.failures).toMatchObject([
+    { runId: 100, classification: "matching-main-diagnostics" },
+    {
+      runId: 101,
+      classification: "unknown",
+      reason: "job_snapshot_unavailable",
+    },
+    {
+      runId: 102,
+      classification: "unknown",
+      reason: "workflow_run_identity_mismatch",
+    },
+    { runId: 103, classification: "matching-main-diagnostics" },
+    { runId: 104, classification: "matching-main-diagnostics" },
+  ]);
+  expect(input.artifacts).toEqual([100, 20, 103, 104]);
 });
 
 it("reuses five main job/artifact observations across twenty completed PR comparisons", async () => {

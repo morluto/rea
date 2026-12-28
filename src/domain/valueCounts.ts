@@ -18,3 +18,11 @@ export const consumeCount = <Key>(counts: Map<Key, number>, key: Key) => {
   else counts.set(key, remaining - 1);
   return true;
 };
+
+export const samplesContained = <Key>(
+  samples: readonly Key[],
+  complete: readonly Key[],
+): boolean => {
+  const counts = countValues(complete);
+  return samples.every((sample) => consumeCount(counts, sample));
+};

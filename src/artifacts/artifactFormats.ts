@@ -47,6 +47,8 @@ import { McubootArtifactReader } from "./McubootArtifactReader.js";
 import { WindowsPrefetchArtifactReader } from "./WindowsPrefetchArtifactReader.js";
 import type { GodotPckAdmission } from "./GodotPckLocation.js";
 import { GodotPckArtifactReader } from "./GodotPckArtifactReader.js";
+import { QtResourceArtifactReader } from "./QtResourceArtifactReader.js";
+import type { QtResourceAdmission } from "./QtResourceLocation.js";
 import { HeaderOnlyArtifactReader } from "./HeaderOnlyArtifactReader.js";
 import { InesArtifactReader } from "./InesArtifactReader.js";
 import {
@@ -174,6 +176,10 @@ function admittedAs(
   kind: "godot-pck",
   options: ArtifactReaderConstruction,
 ): GodotPckAdmission | ReturnType<typeof sourceOf>;
+function admittedAs(
+  kind: "qt-rcc",
+  options: ArtifactReaderConstruction,
+): QtResourceAdmission | ReturnType<typeof sourceOf>;
 function admittedAs(
   kind: "pyinstaller",
   options: ArtifactReaderConstruction,
@@ -456,6 +462,18 @@ const NON_ZIP_FORMATS = {
         options.readerLimits?.expanded_bytes,
       ),
   }),
+  "qt-rcc": container("qt-rcc", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "Qt resource inventory lists the files that a Qt program can open under :/ paths. Resources in separate .rcc files, plugins and other libraries are not followed, and compiled QML is not decoded.",
+    createReader: (path, options) =>
+      new QtResourceArtifactReader(
+        path,
+        admittedAs("qt-rcc", options),
+        options.readerLimits?.qt_rcc,
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
   unityfs: container("unityfs", {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
@@ -575,7 +593,7 @@ const NON_ZIP_FORMATS = {
   "lua-bytecode": container("lua-bytecode", {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
-      "Lua bytecode inventory reports the precompiled-chunk header each Lua version writes (5.1, 5.2, 5.3 and 5.4: version, byte order, declared sizes and conversion checks) and lists every function prototype's instruction array as a stored byte range, with its line range, declared counts and nesting. Instructions are not disassembled, constant values are not decoded, and nothing is decompiled or executed. LuaJIT chunks (\\x1bLJ) are not recognized.",
+      "Lua bytecode inventory reports the precompiled-chunk header each Lua version writes (5.1, 5.2, 5.3 and 5.4: version, byte order, declared sizes and conversion checks; LuaJIT 2.0 and 2.1: version, flags, byte order and optional chunk name) and lists every function prototype's instruction array as a stored byte range, with its line range, declared counts and nesting. Instructions are not disassembled, constant values are not decoded, and nothing is decompiled or executed.",
     createReader: (path, options) =>
       new LuaBytecodeArtifactReader(
         path,

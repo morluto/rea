@@ -123,6 +123,22 @@ describe("Intel HEX decoding", () => {
     });
   });
 
+  it("carries linear data over 64 KiB and wraps it at 4 GiB", () => {
+    const text = [
+      intelHexRecord(4, 0, [0x08, 0x00]),
+      intelHexRecord(0, 0xfffe, [1, 2, 3, 4]),
+      intelHexRecord(4, 0, [0xff, 0xff]),
+      intelHexRecord(0, 0xfffe, [5, 6, 7, 8]),
+      intelHexRecord(1, 0),
+      "",
+    ].join("\n");
+    expect(regionSummary(text)).toEqual([
+      { start: 0, end: 1, hex: "0708" },
+      { start: 0x0800_fffe, end: 0x0801_0001, hex: "01020304" },
+      { start: 0xffff_fffe, end: 0xffff_ffff, hex: "0506" },
+    ]);
+  });
+
   it("accepts identical overlap as duplicate bytes and rejects conflicts", () => {
     expect(
       image(":0400000001020304F2\n:020002000304F5\n:00000001FF\n"),

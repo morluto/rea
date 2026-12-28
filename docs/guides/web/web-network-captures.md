@@ -180,6 +180,13 @@ without a lower bound. REA retains finite negative values in reported Evidence
 and replaces them only in its validation copy for this declared producer. The
 record's `limitations` say that a negative time is not a measurement. The rules
 for other timings and other producers stay the same.
+The same writer reports `null` for a page's `onContentLoad` or `onLoad` when it
+recorded no such event, for example when you save the log while the page is still
+loading:
+[it subtracts the page start from a time that was never set](https://github.com/ChromeDevTools/devtools-frontend/blob/63739e8ec45ca01b9e4be9b8b05946acdadd8f1f/front_end/models/har/Log.ts#L69-L75).
+REA retains the `null` in reported Evidence and omits the field only from
+its validation copy for this declared producer. The capture's `limitations` say
+that the time is unknown and that unfinished requests may be missing.
 Safari exports, declared as `WebKit Web Inspector` `605.1.15` or `1.0`, report
 `expires` as `""` for a response cookie without an expiry date:
 [the WebKit HAR writer](https://github.com/WebKit/WebKit/blob/35617c1d20f05dcbc0ebcbb326d29723edc30105/Source/WebInspectorUI/UserInterface/Controllers/HARBuilder.js)

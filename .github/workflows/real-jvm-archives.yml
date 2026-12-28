@@ -11,7 +11,11 @@ on:
       - src/domain/formatMetadata/jarMetadata.ts
       - src/domain/java/jar*.ts
       - src/domain/java/jvm*.ts
+      - src/application/java/JvmDebugMetadataService.ts
       - src/artifacts/JvmDebugArtifactReader.ts
+      - src/cli/jvmDebugMetadataCommands.ts
+      - src/composition/jvmDebugMetadata.ts
+      - src/contracts/java/jvmDebugMetadataToolContracts.ts
       - src/resources/ZipArtifactReader.ts
       - src/resources/zipJarManifest*.ts
   workflow_dispatch:
@@ -51,6 +55,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/docs/
+            !/website/
+            !/CHANGELOG.md
+            !/assets/rea-plugin.png
+            !/scripts/*website*.py
+            !/scripts/verify/advertised-schemas/
+            !/src/**/*.test.ts
+            !/tests/*/
+            /tests/support/
+            /tests/fixtures/*.ts
+            /tests/fixtures/jvm/
+            !/tests/**/*.test.ts
+            /tests/acceptance/applications/jvmArchiveCarriers.test.ts
+            /tests/acceptance/artifactClassification.test.ts
+            /tests/acceptance/jvmDebugMetadataCli.test.ts
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc

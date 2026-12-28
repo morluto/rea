@@ -227,7 +227,7 @@ const walkMachoCommandFraming = (
     )
       return ok(null);
     const frame = commands.read(bytes.subarray(offset, offset + 8));
-    if (!frame.ok) return frame;
+    if (!frame.ok) return err(frame.error.message);
   }
   return commands.finish();
 };

@@ -422,16 +422,16 @@ const projectMethodCode = (
   };
 };
 
-const readDebugMethodCode = (
+function* readDebugMethodCodeSteps(
   cursor: ClassFileCursor,
   pool: ConstantPool,
   location: MethodCodeLocation,
   member: JvmDebugMethodIdentity,
   debug: JvmDebugMetadataCollector,
   major: number,
-): void => {
+): Generator<void> {
   if (location.status !== "present") {
-    debug.addMethod(member, location.status, null, pool, major);
+    yield* debug.addMethodSteps(member, location.status, null, pool, major);
     return;
   }
   const { offset, length } = location;
@@ -456,7 +456,7 @@ const readDebugMethodCode = (
         });
     },
   );
-  debug.addMethod(
+  yield* debug.addMethodSteps(
     member,
     "present",
     body === null
@@ -465,15 +465,15 @@ const readDebugMethodCode = (
     pool,
     major,
   );
-};
+}
 
-const readMembers = (
+function* readMemberSteps(
   cursor: ClassFileCursor,
   pool: ConstantPool,
   page?: JvmMemberPage,
   debug?: JvmDebugMetadataCollector,
   major = 0,
-): number | null => {
+): Generator<void, number | null> {
   const codeMatch =
     page?.includeBytecode || debug !== undefined
       ? matchUtf8Constant("Code")
@@ -482,6 +482,7 @@ const readMembers = (
   const count = cursor.u2();
   if (count === null) return null;
   for (let index = 0; index < count; index += 1) {
+    if (debug?.checkpoint()) yield;
     const start = cursor.position;
     const access = cursor.u2();
     const name = cursor.u2();
@@ -504,7 +505,7 @@ const readMembers = (
       if (location === null) return null;
       if (selected) bytecode = projectMethodCode(cursor, pool, location);
       if (debugSelected && debug !== undefined)
-        readDebugMethodCode(
+        yield* readDebugMethodCodeSteps(
           cursor,
           pool,
           location,
@@ -536,7 +537,7 @@ const readMembers = (
     );
   }
   return count;
-};
+}
 
 const readMemberReferences = (
   pool: ConstantPool,
@@ -632,11 +633,11 @@ const readInterfaces = (
   return count;
 };
 
-const parseJvmClassStructure = (
+function* parseJvmClassStructureSteps(
   bytes: Uint8Array,
   page?: JvmMemberPage | JvmReferencePage | JvmClassNamePage,
   debug?: JvmDebugMetadataCollector,
-): JvmClassMetadata | null => {
+): Generator<void, JvmClassMetadata | null> {
   const cursor = new ClassFileCursor(bytes);
   const version = readClassVersion(cursor);
   if (version === null) return null;
@@ -653,13 +654,13 @@ const parseJvmClassStructure = (
     page?.table === "interfaces" ? page : undefined,
   );
   if (interfaces === null) return null;
-  const fields = readMembers(
+  const fields = yield* readMemberSteps(
     cursor,
     pool,
     page?.table === "fields" ? page : undefined,
   );
   if (fields === null) return null;
-  const methods = readMembers(
+  const methods = yield* readMemberSteps(
     cursor,
     pool,
     page?.table === "methods" ? page : undefined,
@@ -711,22 +712,28 @@ const parseJvmClassStructure = (
     method_count: methods,
     attribute_count: attributes,
   };
-};
+}
 
 export const parseJvmClassMetadata = (
   bytes: Uint8Array,
   page?: JvmMemberPage | JvmReferencePage | JvmClassNamePage,
-): JvmClassMetadata | null => parseJvmClassStructure(bytes, page);
+): JvmClassMetadata | null => {
+  const steps = parseJvmClassStructureSteps(bytes, page);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+};
 
-export const readJvmClassDebugMetadata = (
+export function* readJvmClassDebugMetadataSteps(
   bytes: Uint8Array,
   options: JvmDebugMetadataOptions,
-) => {
+): Generator<void, ReturnType<JvmDebugMetadataCollector["result"]> | null> {
   if (bytes.byteLength > MAX_JVM_CLASS_IDENTITY_BYTES) return null;
   const debug = new JvmDebugMetadataCollector(options);
-  const metadata = parseJvmClassStructure(bytes, undefined, debug);
+  const metadata = yield* parseJvmClassStructureSteps(bytes, undefined, debug);
   return metadata === null ? null : debug.result(metadata);
-};
+}
 
 export const isJvmClassFile = (bytes: Uint8Array): boolean =>
   parseJvmClassMetadata(bytes) !== null;

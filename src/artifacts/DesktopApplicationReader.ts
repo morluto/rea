@@ -91,8 +91,9 @@ export class DesktopApplicationReader implements DesktopApplicationPort {
       );
     this.#running = true;
     try {
+      const signal = options?.signal;
       return ok(
-        await this.#resources.run(() => this.#inspect(input, options?.signal)),
+        await this.#resources.run(() => this.#inspect(input, signal), signal),
       );
     } catch (cause: unknown) {
       const error = translateArtifactFailure(

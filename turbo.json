@@ -58,7 +58,11 @@
         "!docs/.vitepress/dist/**"
       ],
       "outputs": [],
-      "env": ["REA_TYPESCRIPT_COMPILER", "TSRS_BINARY"]
+      "env": [
+        "REA_TYPESCRIPT_COMPILER",
+        "TSRS_BINARY",
+        "REA_WINDOWS_TYPECHECK_CACHE"
+      ]
     },
     "metadata:check": {
       "inputs": [
@@ -103,6 +107,7 @@
     },
     "format:check": {},
     "knip": {
+      "passThroughEnv": ["GITHUB_ACTIONS"],
       "dependsOn": ["compile"],
       "inputs": [
         ".gitignore",

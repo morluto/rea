@@ -1,13 +1,10 @@
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
-import { writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
 
 import { expect } from "vitest";
 import { z } from "zod";
 
-import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
-import { applicationVersionComparisonResultSchema } from "../../../src/domain/javascript/javascriptApplicationVersionComparisonSchemas.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { writeFixtureFiles } from "../workspace/writeFixtureFiles.js";
@@ -128,22 +125,6 @@ export const analyzeJavaScriptDirectory = async (
     document = response.structuredContent;
   }
   return parseApplicationResult(document);
-};
-
-export const compareJavaScriptApplicationVersions = async (
-  cli: TestCli,
-  inputPath: string,
-  versions: { readonly left: Evidence; readonly right: Evidence },
-) => {
-  await writeFile(inputPath, JSON.stringify(versions));
-  const response = await cli.run({
-    arguments: ["compare-application-versions", inputPath, "--json"],
-    environment: { REA_LOG_LEVEL: "silent" },
-  });
-  expect(response.exitCode, response.stderr).toBe(0);
-  return applicationVersionComparisonResultSchema.parse(
-    parseEvidence(response.json).normalized_result,
-  );
 };
 
 export const analyzeJavaScriptDirectoryWithMcpEvidence = async (

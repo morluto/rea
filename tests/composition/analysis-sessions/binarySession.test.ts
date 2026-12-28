@@ -32,9 +32,9 @@ import {
   ControllableAnalysisClient,
   createBinarySessionTargets,
   createCacheProvider,
-  createDeferred,
   createTestBinarySession,
 } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   copyFile,

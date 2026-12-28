@@ -43,6 +43,12 @@ export type ChangePlan = Readonly<Record<string, unknown>> & {
   readonly appleTestFiles: readonly string[];
   readonly appleSuites: readonly ("tests" | "formats" | "selected")[];
   readonly windowsTestFiles: readonly string[];
+  readonly windowsSuites: readonly (
+    | "capabilities"
+    | "package"
+    | "portable"
+    | "typecheck"
+  )[];
   readonly testShards: readonly string[];
   readonly typedLintFiles: readonly string[] | null;
 };

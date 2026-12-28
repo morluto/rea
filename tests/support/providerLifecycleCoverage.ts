@@ -129,6 +129,7 @@ const CDP_BROWSER_SOCKET =
   "tests/boundary/browser/cdpBrowserProvider.browserSocket.test.ts";
 const CDP_CLEANUP_CANCELLATION =
   "tests/boundary/browser/cdpCleanupCancellation.test.ts";
+const BINARY_NINJA_SESSION = "src/binaryNinja/BinaryNinjaSessionClient.test.ts";
 
 export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
   Record<string, ProviderLifecycleCoverage>
@@ -235,6 +236,50 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         test(
           "src/apktool/ApktoolProvider.test.ts",
           "retains failed workspace cleanup and retries it on close",
+        ),
+      ),
+    },
+  },
+  "binary-ninja": {
+    ownership: "connection",
+    stages: {
+      launch: ATTACH_ONLY,
+      handshake: covered(
+        test(
+          "src/binaryNinja/BinaryNinjaMcpConnection.test.ts",
+          "negotiates the server's protocol, authenticates, and keeps producer error codes",
+        ),
+        test(
+          BINARY_NINJA_SESSION,
+          "binds the open file by its Raw view digest and never calls mutation tools",
+        ),
+      ),
+      operation: covered(
+        test(
+          BINARY_NINJA_SESSION,
+          "returns rendered pseudocode and normalized instruction lines",
+        ),
+      ),
+      cancel: covered(
+        test(
+          BINARY_NINJA_SESSION,
+          "restores the analysis view when cancellation arrives with the final Raw read",
+        ),
+        test(
+          BINARY_NINJA_SESSION,
+          "reports cancellation arriving with the final successful reply: %s",
+        ),
+      ),
+      cleanup: covered(
+        test(
+          BINARY_NINJA_SESSION,
+          "reports a failed connection close and retries it",
+        ),
+      ),
+      retry: covered(
+        test(
+          BINARY_NINJA_SESSION,
+          "reports a failed connection close and retries it",
         ),
       ),
     },
@@ -589,8 +634,8 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
   "har-schema/lossless-json": historicalCapture(
     covered(
       test(
-        "tests/boundary/browser/historicalWebCapture.test.ts",
-        "preserves opaque HAR container fields through CLI and MCP",
+        "src/browser/history/HarCapture.test.ts",
+        "interprets HTTP fields only within HAR entries, preserving document lookalikes",
       ),
     ),
   ),
@@ -1518,11 +1563,11 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "src/firmware/mmio/FirmwareMmioLiteralPoolProvider.test.ts",
-        "honors cancellation during literal-pool scanning and returns typed failures",
+        "honors cancellation before and during literal-pool scanning",
       ),
       test(
         "src/firmware/mmio/FirmwareMmioProvider.test.ts",
-        "returns typed resource, integrity, and cancellation failures",
+        "returns the caller's reason when a read is cancelled",
       ),
       test(
         "src/application/binaryDiagnostics/FirmwareMmioService.test.ts",
@@ -1540,7 +1585,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "src/firmware/vectorTable/FirmwareVectorTableProvider.test.ts",
-        "returns typed resource, integrity, and cancellation failures",
+        "returns the caller's reason when a read is cancelled",
       ),
       SHARED_INSPECTION_CANCEL_TEST,
     ),
@@ -1765,11 +1810,11 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     ),
     SHARED_INSPECTION_CANCEL,
   ),
-  "rea-mfc-classes": inProcess(
+  "rea-cpp-classes": inProcess(
     covered(
       test(
-        "tests/acceptance/mfcClassesCli.test.ts",
-        "lists MFC classes identically over CLI and MCP",
+        "tests/acceptance/cppClassesCli.test.ts",
+        "lists RTTI and MFC classes identically over CLI and MCP",
       ),
     ),
     SHARED_INSPECTION_CANCEL,
@@ -1928,7 +1973,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "tests/boundary/mcp/vsixPackageMcp.test.ts",
-        "advertises inspect_vsix_package and reads package identity (%j)",
+        "advertises inspect_vsix_package and reads package identity",
       ),
     ),
     SHARED_INSPECTION_CANCEL,

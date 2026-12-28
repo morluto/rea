@@ -22,7 +22,8 @@ import { paginateToolsList } from "./toolListPagination.js";
 import { createMcpSchemaValidation } from "../../tests/fixtures/mcpSchemaValidation.js";
 import { canonicalJson } from "../domain/comparisonSemantics.js";
 import * as canonicalDigest from "../domain/canonicalDigest.js";
-import * as jsonSerialization from "../domain/jsonSerialization.js";
+import * as jsonValueByteLength from "../domain/jsonValueByteLength.js";
+import { isRecord } from "../kernel/isRecord.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 
 const PAGING_TEST_PAGE_BUDGET_BYTES = 8_192;
@@ -232,6 +233,101 @@ describe("tools/list pagination", () => {
   });
 });
 
+describe("tools/list large definition cancellation", () => {
+  it("stops sizing inside one tool's large advertised metadata", async () => {
+    const fieldCount = 128;
+    const { server } = createCatalogServer(0);
+    server.registerTool(
+      "large_definition",
+      {
+        inputSchema: z.strictObject({ query: z.string() }),
+        _meta: Object.fromEntries(
+          Array.from({ length: fieldCount }, (_, index) => [
+            `client.example/field_${String(index)}`,
+            "field documentation ".repeat(64),
+          ]),
+        ),
+      },
+      async () => ({ content: [{ type: "text", text: "ok" }] }),
+    );
+    const { client, replies, close } = await connect(server);
+    const controller = new AbortController();
+    const send = ErrorEvidenceTransport.prototype.send;
+    const offered = vi.spyOn(ErrorEvidenceTransport.prototype, "send");
+    let fieldsRead = 0;
+    try {
+      await client.listTools();
+      const expected = replies.filter(isToolsListReply)[0];
+      if (expected === undefined) throw new Error("Expected a tools/list page");
+      expect(expected.result.tools.map((tool) => tool.name)).toEqual([
+        "large_definition",
+      ]);
+      const expectedBytes = Buffer.byteLength(JSON.stringify(expected.result));
+      expect(expectedBytes).toBeGreaterThan(64 * 1_024);
+      expect(expectedBytes).toBeLessThan(
+        DEFAULT_MCP_TOOLS_LIST_PAGE_BUDGET.bytes,
+      );
+
+      offered.mockClear();
+      offered.mockImplementationOnce(function (
+        this: ErrorEvidenceTransport,
+        message,
+        options,
+      ) {
+        if (!isToolsListReply(message))
+          throw new Error("Expected the SDK to offer the catalog response");
+        const tool = message.result.tools[0];
+        const metadata = tool && "_meta" in tool ? tool._meta : null;
+        if (!isRecord(metadata))
+          throw new Error("Expected advertised tool metadata");
+
+        const tracked = new Proxy(metadata, {
+          get(target, key, receiver) {
+            if (Object.hasOwn(target, key) && ++fieldsRead === 1)
+              setImmediate(() => controller.abort());
+            return Reflect.get(target, key, receiver);
+          },
+        });
+        return send.call(
+          this,
+          {
+            ...message,
+            result: {
+              ...message.result,
+              tools: [{ ...tool, _meta: tracked }],
+            },
+          },
+          options,
+        );
+      });
+      const before = replies.length;
+      await expect(
+        client.listTools({}, { signal: controller.signal }),
+      ).rejects.toBeInstanceOf(Error);
+      const publication = offered.mock.results[0];
+      if (publication?.type !== "return")
+        throw new Error("Expected the transport to process the reply");
+      await publication.value;
+      expect(fieldsRead).toBeGreaterThan(0);
+      expect(fieldsRead).toBeLessThan(fieldCount);
+      expect(replies.slice(before).filter(isToolsListReply)).toHaveLength(0);
+
+      await expect(client.ping()).resolves.toEqual({});
+      await client.listTools();
+      const [retried] = replies.slice(before).filter(isToolsListReply);
+      if (retried === undefined) throw new Error("Expected a retry page");
+      expect(retried.result).toEqual(expected.result);
+      expect(Buffer.byteLength(JSON.stringify(retried.result))).toBe(
+        expectedBytes,
+      );
+    } finally {
+      controller.abort();
+      offered.mockRestore();
+      await close();
+    }
+  });
+});
+
 describe("tools/list page cancellation", () => {
   it.each([
     ["initial", "sizing", 128 * 1_024],
@@ -261,10 +357,10 @@ describe("tools/list page cancellation", () => {
             setImmediate(() => controller.abort());
           return calculate(...args);
         });
-      const measure = jsonSerialization.jsonByteLength;
+      const measure = jsonValueByteLength.jsonValueByteLengthSteps;
       let sized = 0;
       const sizing = vi
-        .spyOn(jsonSerialization, "jsonByteLength")
+        .spyOn(jsonValueByteLength, "jsonValueByteLengthSteps")
         .mockImplementation((value, maximum) => {
           if (
             armed &&

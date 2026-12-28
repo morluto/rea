@@ -24,10 +24,11 @@ import { JavaScriptAnalysisWorker } from "../../../src/javascript/analysis/JavaS
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import * as applicationAnalysis from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import * as sourceMapPaths from "../../../src/domain/javascript/javascriptSourceMapPaths.js";
+import * as jsonSerialization from "../../../src/domain/jsonSerialization.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
-import { createDeferred } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 import { awaitAcknowledgement } from "../../fixtures/lifecycleAcknowledgement.js";
 import {
   parseCancelledMcpDelivery,
@@ -874,6 +875,67 @@ it("keeps finished Evidence without preparing a success after cancellation reach
     const [record] = records;
     if (record === undefined) throw new Error("Expected retained Evidence");
     await expectRetainedAndServing(test, record.evidence_id);
+    await test.close();
+    await removed(test.roots);
+  } finally {
+    await teardown(controller, observed, call);
+  }
+});
+
+it("stops encoding the successful application reply and keeps its retained Evidence", async () => {
+  const test = await fixture();
+  const root = await oneFileApplication();
+  await writeFunctions(join(root, "main.js"), 90, "selected");
+  const controller = new AbortController();
+  const reason = new Error("cancel while encoding the application reply");
+  const observed = observeToolCall(TOOL, { kind: "none" });
+  const started = vi.fn();
+  const finished = vi.fn();
+  const deliver = ToolResultDelivery.prototype.toEvidenceToolResult;
+  const jsonParts = jsonSerialization.jsonParts;
+  vi.spyOn(
+    ToolResultDelivery.prototype,
+    "toEvidenceToolResult",
+  ).mockImplementationOnce(async function (this: ToolResultDelivery, ...args) {
+    const [evidence] = args;
+    const encoding = vi
+      .spyOn(jsonSerialization, "jsonParts")
+      .mockImplementation(function* (value, pretty) {
+        if (value !== evidence) return yield* jsonParts(value, pretty);
+        started(evidence.evidence_id);
+        setImmediate(() => controller.abort(reason));
+        yield* jsonParts(value, pretty);
+        finished();
+      });
+    try {
+      return await deliver.apply(this, args);
+    } finally {
+      encoding.mockRestore();
+    }
+  });
+  const call = startCall(test.client, root, controller.signal);
+  try {
+    const outcome = await call;
+    expect(outcome instanceof Error && outcome).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    await observed.cancelled(SERVER_SIDE, "cancellation during reply encoding");
+    await observed.settled(SERVER_SIDE, "cancelled application reply");
+    const records = test.session.exportEvidenceBundle().records;
+    expect(records.map((record) => record.operation)).toEqual([TOOL]);
+    const [record] = records;
+    if (record === undefined) throw new Error("Expected retained Evidence");
+    expect(started.mock.calls).toEqual([[record.evidence_id]]);
+    expect(finished).not.toHaveBeenCalled();
+    expect(observed.replies).toEqual([]);
+    expect(test.statuses).toEqual(["ok"]);
+    await expect(test.client.ping()).resolves.toEqual({});
+    const reply = await test.client.callTool(analysisCall(root));
+    expect(reply.isError).not.toBe(true);
+    expect(parseEvidence(reply.structuredContent).evidence_id).toBe(
+      record.evidence_id,
+    );
     await test.close();
     await removed(test.roots);
   } finally {

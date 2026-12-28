@@ -8,6 +8,7 @@ import {
   AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
   AnalysisOutputError,
+  AnalysisProtocolError,
 } from "../domain/analysisErrorCore.js";
 import { createEvidence, parseEvidence } from "../domain/evidence.js";
 import { createAnalysisProfile } from "../domain/analysisProfile.js";
@@ -222,6 +223,50 @@ it.each(["current_document", "list_documents"] as const)(
     expect(result.error.partialObservation).toBeUndefined();
   },
 );
+
+it.each<[unknown, string, unknown]>([
+  [undefined, "list_documents", []],
+  [undefined, "list_documents", [""]],
+  [undefined, "list_documents", ["one", "two"]],
+  [null, "current_document", ["must-not-be-selected"]],
+  ["", "current_document", ["must-not-be-selected"]],
+  [[], "current_document", ["must-not-be-selected"]],
+])(
+  "rejects current document %j from %s with listed documents %j",
+  async (current, operation, listed) => {
+    const result = await resolveAnalysisDocument(
+      {
+        execute: async (name) =>
+          name === "list_documents"
+            ? ok(createAnalysisExecution(listed, provider))
+            : current === undefined
+              ? err(unsupported())
+              : ok(createAnalysisExecution(current, provider)),
+      },
+      undefined,
+      undefined,
+    );
+    if (result.ok) throw new Error("expected output refusal");
+    expect(result.error).toBeInstanceOf(AnalysisOutputError);
+    expect(result.error).toMatchObject({ operation });
+  },
+);
+
+it("returns a failed current-document request without listing documents", async () => {
+  const failure = new AnalysisProtocolError("failed document transport");
+  const result = await resolveAnalysisDocument(
+    {
+      execute: async (name) =>
+        name === "current_document"
+          ? err(failure)
+          : ok(createAnalysisExecution(["must-not-be-selected"], provider)),
+    },
+    undefined,
+    undefined,
+  );
+  if (result.ok) throw new Error("expected the transport failure");
+  expect(result.error).toBe(failure);
+});
 
 it("preserves an explicit document without provider selection", async () => {
   await expect(

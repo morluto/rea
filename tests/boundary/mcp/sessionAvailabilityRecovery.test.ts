@@ -32,9 +32,9 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import {
   createBinarySessionTargets,
   createCacheProvider,
-  createDeferred,
   createTestBinarySession,
 } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 
 const readStatus = async (
   client: Awaited<ReturnType<typeof createApplicationMcpHarness>>["client"],

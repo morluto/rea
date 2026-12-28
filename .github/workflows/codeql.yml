@@ -49,11 +49,27 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: ${{ github.event.pull_request.head.repo.fork && 1024 || 32 }}
+          filter: blob:none
+          sparse-checkout: &scope-paths |
+            /.nvmrc
+            /scripts/ci/check-pr-history.sh
+            /scripts/ci/codeql-scope.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Check pull request history
+        id: history
+        env: &scope-revisions
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: bash scripts/ci/check-pr-history.sh >> "$GITHUB_OUTPUT"
+      - name: Fetch full history for unresolved comparisons
+        if: steps.history.outputs.complete != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
           fetch-depth: 0
           filter: blob:none
-          sparse-checkout: |
-            /.nvmrc
-            /scripts/ci/codeql-scope.mjs
+          sparse-checkout: *scope-paths
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -62,9 +78,7 @@ jobs:
           node-version-file: .nvmrc
       - name: Select CodeQL languages
         id: scope
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        env: *scope-revisions
         run: node scripts/ci/codeql-scope.mjs >> "$GITHUB_OUTPUT"
 
   analyze:
@@ -90,6 +104,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/tests/
+            !/src/**/*.test.ts
       - name: Initialize production analysis
         uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:

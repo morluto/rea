@@ -110,7 +110,6 @@ import {
 import { RegularFileOperationCancelled } from "../../src/filesystem/RegularFile.js";
 import { ArtifactResourceScope } from "../../src/resources/ArtifactResourceScope.js";
 import { readStableArtifact } from "../../src/resources/readStableArtifact.js";
-import { ArtifactAnalysisResources } from "../../src/process/ArtifactAnalysisResources.js";
 import { readLinuxResourceLimits } from "../../src/process/LinuxResourceLimits.js";
 import { LocalWebSourceLocationArtifacts } from "../../src/browser/assets/WebSourceLocationArtifacts.js";
 import { ok } from "../../src/domain/result.js";
@@ -249,73 +248,63 @@ const staticProviders = [
   ["IL2CPP metadata", () => new Il2cppMetadataProvider()],
 ] as const;
 
-it("preserves opaque VS Code vsix decoder failures and the completed file identity", async () => {
-  const path = await selectedImage();
-  const bytes = await vsixPackageFixture();
-  await writeFile(path, bytes);
-  fault.blockNew = false;
-  const cause = new Error("controlled decoder runtime failure");
-  const enumeration = vi
-    .spyOn(ZipReader.prototype, "getEntriesGenerator")
-    .mockImplementation(async function* () {
-      throw cause;
-    });
-  const provider = new VsixPackageProvider();
-  try {
-    const result = await provider.inspect(
-      inspectVsixPackageInputSchema.parse({ path }),
-    );
-    if (result.ok) throw new Error("Expected opaque decoder failure");
-    expect(result.error._tag).toBe("ArtifactOperationError");
-    expect(result.error.cause).toBe(cause);
-    expect(result.error.cleanupIncomplete).toBe(false);
-    expect(result.error.partialObservation).toEqual({
-      kind: "file-snapshot-hash",
-      path,
-      sha256: createHash("sha256").update(bytes).digest("hex"),
-      bytes: bytes.length,
-    });
-    expect(fault.handles).toHaveLength(1);
-    expect(fault.handles[0]?.fd).toBe(-1);
-  } finally {
-    enumeration.mockRestore();
-    await provider.close();
-  }
-});
-
-it("preserves opaque NuGet decoder failures and the completed file identity", async () => {
-  const path = await selectedImage();
-  const bytes = await nugetNupkgFixture();
-  await writeFile(path, bytes);
-  fault.blockNew = false;
-  const cause = new Error("controlled decoder runtime failure");
-  const enumeration = vi
-    .spyOn(ZipReader.prototype, "getEntriesGenerator")
-    .mockImplementation(async function* () {
-      throw cause;
-    });
-  const provider = new NugetNupkgProvider();
-  try {
-    const result = await provider.inspect(
-      inspectNugetNupkgInputSchema.parse({ path }),
-    );
-    if (result.ok) throw new Error("Expected opaque decoder failure");
-    expect(result.error._tag).toBe("ArtifactOperationError");
-    expect(result.error.cause).toBe(cause);
-    expect(result.error.cleanupIncomplete).toBe(false);
-    expect(result.error.partialObservation).toEqual({
-      kind: "file-snapshot-hash",
-      path,
-      sha256: createHash("sha256").update(bytes).digest("hex"),
-      bytes: bytes.length,
-    });
-    expect(fault.handles).toHaveLength(1);
-    expect(fault.handles[0]?.fd).toBe(-1);
-  } finally {
-    enumeration.mockRestore();
-    await provider.close();
-  }
-});
+it.each([
+  {
+    format: "VS Code vsix",
+    fixture: vsixPackageFixture,
+    inspect: (path: string) => {
+      const provider = new VsixPackageProvider();
+      return {
+        provider,
+        result: provider.inspect(inspectVsixPackageInputSchema.parse({ path })),
+      };
+    },
+  },
+  {
+    format: "NuGet",
+    fixture: nugetNupkgFixture,
+    inspect: (path: string) => {
+      const provider = new NugetNupkgProvider();
+      return {
+        provider,
+        result: provider.inspect(inspectNugetNupkgInputSchema.parse({ path })),
+      };
+    },
+  },
+])(
+  "preserves opaque $format decoder failures and the completed file identity",
+  async ({ fixture, inspect }) => {
+    const path = await selectedImage();
+    const bytes = await fixture();
+    await writeFile(path, bytes);
+    fault.blockNew = false;
+    const cause = new Error("controlled decoder runtime failure");
+    const enumeration = vi
+      .spyOn(ZipReader.prototype, "getEntriesGenerator")
+      .mockImplementation(async function* () {
+        throw cause;
+      });
+    const { provider, result: inspected } = inspect(path);
+    try {
+      const result = await inspected;
+      if (result.ok) throw new Error("Expected opaque decoder failure");
+      expect(result.error._tag).toBe("ArtifactOperationError");
+      expect(result.error.cause).toBe(cause);
+      expect(result.error.cleanupIncomplete).toBe(false);
+      expect(result.error.partialObservation).toEqual({
+        kind: "file-snapshot-hash",
+        path,
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+        bytes: bytes.length,
+      });
+      expect(fault.handles).toHaveLength(1);
+      expect(fault.handles[0]?.fd).toBe(-1);
+    } finally {
+      enumeration.mockRestore();
+      await provider.close();
+    }
+  },
+);
 
 it("reports a NuGet package changed after hashing when its ZIP decode fails", async () => {
   const path = await selectedImage();

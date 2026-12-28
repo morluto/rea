@@ -1,5 +1,10 @@
 import { appendToMapList } from "../domain/appendToMapList.js";
 import {
+  hasVisibleNonMapPrefix,
+  mayHaveSourceMapPrefix,
+  mayHaveSourceMapText,
+} from "../domain/sourceMapPrefix.js";
+import {
   RELEASE_EXPOSURE_AUDIT_OPERATION as OPERATION,
   releaseExposureFailure,
 } from "./releaseExposure/releaseExposureFailures.js";
@@ -76,11 +81,8 @@ import {
   type InventoryOccurrence,
 } from "./releaseExposure/occurrencePaths.js";
 import {
-  hasVisibleNonMapPrefix,
   isSourceMapJsonObject,
   mapText,
-  mayHaveSourceMapPrefix,
-  mayHaveSourceMapText,
   namedMapReference,
   parsesAsSourceMap,
   type SourceMapReference,
