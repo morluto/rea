@@ -3454,6 +3454,7 @@
 * **ci:** overlap independent Windows PowerShell probes ([#20907](https://github.com/morluto/rea/issues/20907)) ([0435e74](https://github.com/morluto/rea/commit/0435e7404d96df106806f3ca1279b27a03fdcf44))
 * **ci:** overlap installed package checks while serializing Hopper access ([#23557](https://github.com/morluto/rea/issues/23557)) ([586f1fa](https://github.com/morluto/rea/commit/586f1faea3f5148e0163191927571b94894469a5))
 * **ci:** overlap installed package discovery checks ([#23620](https://github.com/morluto/rea/issues/23620)) ([5953055](https://github.com/morluto/rea/commit/5953055dd905a967dcf1d0d723da31f9fb9da9ea))
+* **ci:** overlap isolated CLI discovery checks ([#26138](https://github.com/morluto/rea/issues/26138)) ([612dfc4](https://github.com/morluto/rea/commit/612dfc4e87e6a7c35bf95a6cbc512e5e79ff60e4))
 * **ci:** overlap isolated MCP startup checks ([#26136](https://github.com/morluto/rea/issues/26136)) ([a37948d](https://github.com/morluto/rea/commit/a37948d0a2107ff16928250669648cfce58fa536))
 * **ci:** overlap isolated snapshot replay cases ([#26060](https://github.com/morluto/rea/issues/26060)) ([5e70308](https://github.com/morluto/rea/commit/5e70308aedf042f98c3951b3c13dad49a4bc9410))
 * **ci:** overlap Linux package install checks ([#21029](https://github.com/morluto/rea/issues/21029)) ([ed4d172](https://github.com/morluto/rea/commit/ed4d1728058b6921f386c2f88dd3413a5e284003))
