@@ -1,7 +1,6 @@
 import { expect, it } from "vitest";
-import type { z } from "zod";
 
-import { issueFacts } from "../../../tests/support/issueFacts.js";
+import { refusedAt } from "../../../tests/support/issueFacts.js";
 
 import {
   analyzeJavaScriptStaticSource,
@@ -24,9 +23,6 @@ const analyzeCommonJsSource = (source: string) => {
   if (file === null) throw new Error("Expected valid CommonJS fixture");
   return analyzeParsedJavaScriptStaticSource(source, file);
 };
-const refusedAt = (schema: z.ZodType, value: unknown) =>
-  issueFacts(schema.safeParse(value).error!);
-
 it("preserves independent static coverage and refuses facts without it", () => {
   const facts = analyzeJavaScriptStaticSource("require(moduleName);");
   expect(
