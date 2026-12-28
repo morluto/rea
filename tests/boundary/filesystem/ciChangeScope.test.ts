@@ -826,6 +826,52 @@ it.for([
 const portableTest = 'it("runs everywhere", () => {});';
 const macOSTest = 'it.skipIf(process.platform !== "darwin")("runs", () => {});';
 
+it("keeps native tests without format verifiers for an isolated Ghidra test gate", async () => {
+  const { directory } = await fixture();
+  const source = "src/ghidra/GhidraJavaOptions.ts";
+  const test = "tests/boundary/providers/ghidra/ghidraJavaLaunch.test.ts";
+  await change(directory, [test], macOSTest);
+  const base = await change(directory, [source]);
+  const head = await change(directory, [source, "CHANGELOG.md"], "updated\n");
+  expect(await classify(directory, base, head)).toMatchObject({
+    apple: true,
+    appleTestFiles: [test],
+    appleSuites: ["tests"],
+    testSelection: { mode: "selected", files: [test] },
+    typedLintFiles: [source],
+  });
+  await rm(join(directory, source));
+  const removed = await commit(directory);
+  expect(await classify(directory, base, removed)).toMatchObject({
+    appleTestFiles: [test],
+    appleSuites: ["tests", "formats"],
+    testSelection: { mode: "selected", files: [test] },
+    typedLintFiles: [],
+  });
+});
+
+it.each([
+  "src/cli/cliResultOutput.ts",
+  "src/domain/inesContainer.ts",
+  "tests/conformance/native/dispatch.swift",
+  ".github/workflows/ci.yml",
+])("keeps Apple formats when a Ghidra change also touches %s", async (path) => {
+  const { directory, base } = await fixture();
+  await change(
+    directory,
+    ["tests/boundary/cli/ghidraJavaDoctor.test.ts"],
+    macOSTest,
+  );
+  const head = await change(directory, [
+    "src/ghidra/GhidraJavaOptions.ts",
+    path,
+  ]);
+  expect(await classify(directory, base, head)).toMatchObject({
+    apple: true,
+    appleSuites: ["tests", "formats"],
+  });
+});
+
 it.for([
   [[macOSTest], true],
   [[portableTest], false],

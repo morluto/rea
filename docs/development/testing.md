@@ -1665,6 +1665,13 @@ path rules to all jobs. A missing input or test owner, a change to job
 requirements in `scripts/ci/lanes.mjs`, or any other accompanying edit
 keeps the full portable suite.
 
+When tests alone trigger macOS verification for a Ghidra change, fast PRs
+with a selected portable suite run both native test phases and skip the
+Apple format verifiers. This applies to Ghidra TypeScript sources and Java
+bridge files, optionally alongside tests, the changelog, the installation
+guide or Ghidra provider guides. A direct Apple input, a deletion, any other
+edit or a full portable run keeps both Apple jobs when macOS is required.
+
 For the verifier workflows listed in `VERIFIER_WORKFLOW_OWNERS`, fast PRs
 that run portable tests select the shared workflow checks and the tests for
 each changed verifier. The same PR may change test files and the

@@ -135,13 +135,12 @@ const isTestFileExcludedFromBuild = (file) =>
 const TYPED_LINT_FILE_EXTENSION = /\.(?:[cm]?[jt]s|[jt]sx)$/u;
 const TYPED_LINT_OUTPUT_MAX_BYTES = 16 * 1024;
 
-const selectTypedLintFiles = (files, listCheckedOutFiles) => {
+const selectTypedLintFiles = (files, isCheckedOut) => {
   const candidates = files.filter((file) =>
     TYPED_LINT_FILE_EXTENSION.test(file),
   );
   if (!candidates.length) return [];
-  const checkedOutFiles = new Set(listCheckedOutFiles());
-  const selected = candidates.filter((file) => checkedOutFiles.has(file));
+  const selected = candidates.filter(isCheckedOut);
   return Buffer.byteLength(JSON.stringify(selected)) <=
     TYPED_LINT_OUTPUT_MAX_BYTES
     ? selected
@@ -162,8 +161,10 @@ const readChangedTests = (repository, head, files) => {
 
 const testSelectionSnapshot = (repository, list) => {
   const batches = [];
+  let tracked;
   return {
     list,
+    has: (file) => (tracked ??= new Set(list())).has(file),
     read(paths) {
       const sources = repository.readFiles("HEAD", paths);
       batches.push(sources);
@@ -183,6 +184,10 @@ const gatedTestCandidates = (sources, mayGateTest) => [
     sources.filter(([, source]) => mayGateTest(source)).map(([file]) => file),
   ),
 ];
+
+const isGhidraSource = (path) =>
+  !isTestFile(path) &&
+  matchesAny(path, ["src/ghidra/*.ts", "bridge/ghidra/*.java"]);
 
 const owningLanes = (file, namedOnly = false) =>
   Object.entries(CI_LANES)
@@ -562,6 +567,25 @@ export function planChanges(request, repository) {
     selected.apple = true;
     reasons.push(`Test may be gated to macOS: ${appleCandidates[0]}`);
   }
+  const appleTestFiles =
+    fastPullRequest && appleCandidates.length <= SELECTION_CAP
+      ? appleCandidates
+      : [];
+  const ghidraTestGate =
+    appleTestFiles.length > 0 &&
+    testSelection.mode === "selected" &&
+    files.some(isGhidraSource) &&
+    files.every(
+      (path) =>
+        snapshot.has(path) &&
+        (isGhidraSource(path) ||
+          changedTests.has(path) ||
+          matchesAny(path, [
+            "CHANGELOG.md",
+            "docs/getting-started/installation.md",
+            "docs/providers/ghidra*.md",
+          ])),
+    );
   const windowsTestFiles = gatedTestCandidates(
     candidateSources,
     mayGateTestToWindows,
@@ -572,7 +596,7 @@ export function planChanges(request, repository) {
     );
   const typedLintFiles =
     fastPullRequest && (selected.code || selected.website)
-      ? selectTypedLintFiles(files, listCheckedOutFiles)
+      ? selectTypedLintFiles(files, snapshot.has)
       : [];
   return {
     ...selected,
@@ -588,12 +612,13 @@ export function planChanges(request, repository) {
         files.length > 0 &&
         files.every(isTestFileExcludedFromBuild)
       ),
-    appleTestFiles:
-      fastPullRequest && appleCandidates.length <= SELECTION_CAP
-        ? appleCandidates
-        : [],
+    appleTestFiles,
     appleSuites:
-      selected.apple && selectedTestsOnly ? ["selected"] : ["tests", "formats"],
+      selected.apple && selectedTestsOnly
+        ? ["selected"]
+        : ghidraTestGate
+          ? ["tests"]
+          : ["tests", "formats"],
     windowsTestFiles,
     windowsSuites: !selected.package
       ? ["capabilities"]
