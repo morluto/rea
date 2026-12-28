@@ -7,6 +7,10 @@ import { describe, expect, vi } from "vitest";
 import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { createVitest } from "vitest/node";
 import { z } from "zod";
+import {
+  CI_TEST_SELECTION_TEST,
+  SELECTION_TEST_FIXTURES,
+} from "../../../scripts/ci/scopes.mjs";
 import { planTestShardInputs } from "../../../scripts/ci/plan-test-shards.mjs";
 import {
   commitWorkflowInputs,
@@ -123,19 +127,16 @@ it("keeps timed shard order when Vitest sorts with a separate sequencer", async 
   ]);
 });
 
-it("checks timed assignments against Git and only runs the assigned tests", async ({
-  onTestFinished,
-}) => {
+async function timedCheckout(
+  tier: "fast" | "full",
+  project: "boundary" | "evaluation",
+  names: string[],
+  inputs: string[] = [],
+) {
   const root = await createTestTempDirectory("rea-planned-shard-");
-  const scope = "tests/boundary/filesystem/ciChangeScope.test.ts";
-  const input = "src/process/ExecFileOutput.test.ts";
-  const names = [
-    scope,
-    ...Array.from({ length: 107 }, (_, i) => `tests/boundary/${i}.test.ts`),
-  ];
   await commitWorkflowInputs(
     root,
-    Object.fromEntries([...names, input].map((path) => [path, ""])),
+    Object.fromEntries([...names, ...inputs].map((path) => [path, ""])),
   );
   const vitest = closedAfterTest(
     await createVitest({
@@ -145,21 +146,18 @@ it("checks timed assignments against Git and only runs the assigned tests", asyn
       projects: [
         {
           test: {
-            name: "boundary",
-            include: ["tests/boundary/**/*.test.ts"],
+            name: project,
+            include: [`tests/${project}/**/*.test.ts`],
             maxWorkers: 1,
           },
         },
       ],
       sequence: { sequencer: CiTestSequencer },
-      shard: "1/9",
+      shard: tier === "fast" ? "1/9" : "1/12",
     }),
   );
-  onTestFinished(() => {
-    vi.unstubAllEnvs();
-  });
   vi.stubEnv("REA_CI_TEST_HISTORY_DIRECTORY", root);
-  await expect(planTestShardInputs(vitest)).resolves.toBeUndefined();
+  await expect(planTestShardInputs(vitest, tier)).resolves.toBeUndefined();
   await writeFile(
     join(root, "test-results.json"),
     JSON.stringify({
@@ -168,16 +166,63 @@ it("checks timed assignments against Git and only runs the assigned tests", asyn
       files: names.map((name) => ({ name, durationMs: 1 })),
     }),
   );
-  const encoded = await planTestShardInputs(vitest);
+  const encoded = await planTestShardInputs(vitest, tier);
   const plan = z
     .record(z.string(), z.object({ files: z.string(), inputs: z.string() }))
     .parse(JSON.parse(encoded ?? "null"));
-  expect(Object.keys(plan)).toEqual(
-    Array.from({ length: 9 }, (_, i) => `${i + 1}/10`),
-  );
   const shards = Object.values(plan);
   expect(shards.flatMap(({ files }) => files.split("\n")).toSorted()).toEqual(
     names.toSorted(),
+  );
+  return { root, vitest, plan, shards };
+}
+
+it("includes nested test inputs only on the coverage shard that reads them", async ({
+  onTestFinished,
+}) => {
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  const fixtures = Object.values(SELECTION_TEST_FIXTURES);
+  const { plan, shards } = await timedCheckout("full", "evaluation", [
+    CI_TEST_SELECTION_TEST,
+    ...fixtures,
+    ...Array.from({ length: 164 }, (_, i) => `tests/evaluation/${i}.test.ts`),
+  ]);
+  expect(Object.keys(plan)).toEqual(
+    Array.from({ length: 12 }, (_, i) => `${i + 1}/12`),
+  );
+  expect(shards.some(({ inputs }) => inputs.length > 0)).toBe(true);
+  for (const { files, inputs } of shards) {
+    const assigned = files.split("\n");
+    const expected = assigned.includes(CI_TEST_SELECTION_TEST)
+      ? fixtures.filter((path) => !assigned.includes(path))
+      : [];
+    expect(inputs.split("\n").filter(Boolean).toSorted()).toEqual(
+      expected.toSorted(),
+    );
+  }
+});
+
+it("checks timed assignments against Git and only runs the assigned tests", async ({
+  onTestFinished,
+}) => {
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  const scope = "tests/boundary/filesystem/ciChangeScope.test.ts";
+  const input = "src/process/ExecFileOutput.test.ts";
+  const { root, vitest, plan, shards } = await timedCheckout(
+    "fast",
+    "boundary",
+    [
+      scope,
+      ...Array.from({ length: 107 }, (_, i) => `tests/boundary/${i}.test.ts`),
+    ],
+    [input],
+  );
+  expect(Object.keys(plan)).toEqual(
+    Array.from({ length: 9 }, (_, i) => `${i + 1}/10`),
   );
   for (const { files, inputs } of shards)
     expect(inputs).toBe(files.split("\n").includes(scope) ? input : "");
@@ -200,7 +245,7 @@ it("checks timed assignments against Git and only runs the assigned tests", asyn
   }
   await workflowGit(root, ["rm", "--cached", scope]);
   await workflowGit(root, ["commit", "-qm", "leave an untracked test"]);
-  await expect(planTestShardInputs(vitest)).resolves.toBeUndefined();
+  await expect(planTestShardInputs(vitest, "fast")).resolves.toBeUndefined();
 });
 
 it("requires a successful v1 timing report and finite durations", () => {

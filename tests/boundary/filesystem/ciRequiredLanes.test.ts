@@ -916,64 +916,84 @@ const portableCheckoutRules = (
     .filter(Boolean)
     .join("\n");
 
-it("runs only the assigned tests when checkout includes files they read", async () => {
-  const { jobs } = await workflow();
-  const build = stepsSchema.parse(jobs.build?.steps);
-  const plan = build.find(
-    (step) =>
-      step.run === 'node scripts/ci/plan-test-shards.mjs >> "$GITHUB_OUTPUT"',
-  );
-  expect(plan?.env?.REA_CI_TEST_HISTORY_DIRECTORY).toBe(
-    ".cache/ci-test-history",
-  );
-  expect(jobs.build?.outputs).toMatchObject({
-    test_shard_inputs: "${{ steps.shards.outputs.inputs }}",
-  });
-  const files = [
-    "tests/boundary/filesystem/ciChangeScope.test.ts",
-    "tests/acceptance/example.test.ts",
-  ];
-  const support = "tests/boundary/extra.test.ts";
-  const unrelated = "tests/acceptance/unrelated.test.ts";
-  const plans = JSON.stringify({
-    "1/10": { files: files.join("\n"), inputs: support },
-  });
-  const steps = stepsSchema.parse(jobs["test-shard"]?.steps);
-  const checkout = steps.find((step) =>
-    step.uses?.startsWith("actions/checkout@"),
-  );
-  const run = steps.find((step) =>
-    step.run?.includes("test-group.mjs fast-built"),
-  );
-  const selection = z.string().parse(checkout?.env?.SHARD_TESTS);
-  expect(run?.env?.REA_CI_SHARD_TESTS).toBe(selection);
-  const context = (arch: string, output = plans) => ({
-    github: { job: "test-shard" },
-    runner: { arch },
-    matrix: { shard: "1/10" },
-    fromJSON: JSON.parse,
-    needs: {
-      build: { outputs: { test_shard_inputs: output } },
-      changes: { outputs: { test_shard_job: "test-shard", tier: "fast" } },
-    },
-  });
-  expect(conditionValue(selection, context("X64"))).toBe("");
-  expect(conditionValue(selection, context("ARM64", ""))).toBe("");
-  const arm = context("ARM64");
-  const env = {
-    SHARD_TESTS: conditionValue(selection, arm),
-    SHARD_INPUTS: conditionValue(checkout?.env?.SHARD_INPUTS, arm),
-  };
-  expect(env.SHARD_TESTS).toBe(files.join("\n"));
-  const rules = portableCheckoutRules(
-    z.string().parse(checkout?.with?.["sparse-checkout"]),
-    { ...arm, env },
-  );
-  const root = await createTestTempDirectory("rea-timed-shard-");
-  expect(
-    await sparseCheckoutFiles(root, rules, [...files, support, unrelated]),
-  ).toEqual([...files, support].toSorted());
-});
+it.each([
+  {
+    tier: "fast",
+    arch: "ARM64",
+    shard: "1/10",
+    command: "test-group.mjs fast-built",
+  },
+  { tier: "full", arch: "X64", shard: "1/12", command: "test:ci:shard:run" },
+])(
+  "runs only the assigned tests in a $tier checkout with extra inputs",
+  async ({ tier, arch, shard, command }) => {
+    const { jobs } = await workflow();
+    const build = stepsSchema.parse(jobs.build?.steps);
+    const plan = build.find(
+      (step) =>
+        step.run === 'node scripts/ci/plan-test-shards.mjs >> "$GITHUB_OUTPUT"',
+    );
+    expect(plan?.env?.CI_TIMING_TIER).toBe("${{ needs.changes.outputs.tier }}");
+    const plansTests = (mode: string, history: string[]) =>
+      stepConditionValue(plan?.if, {
+        needs: { changes: { outputs: { tier, test_mode: mode } } },
+        steps: { history: { outputs: { "run-ids": JSON.stringify(history) } } },
+        fromJSON: JSON.parse,
+      });
+    expect(plansTests("full", ["42"])).toBe(true);
+    expect(plansTests("full", [])).toBe(false);
+    expect(plansTests("selected", ["42"])).toBe(false);
+    expect(plan?.env?.REA_CI_TEST_HISTORY_DIRECTORY).toBe(
+      ".cache/ci-test-history",
+    );
+    expect(jobs.build?.outputs).toMatchObject({
+      test_shard_inputs: "${{ steps.shards.outputs.inputs }}",
+    });
+    const files = [
+      "tests/boundary/filesystem/ciChangeScope.test.ts",
+      "tests/acceptance/example.test.ts",
+    ];
+    const support = "tests/boundary/extra.test.ts";
+    const unrelated = "tests/acceptance/unrelated.test.ts";
+    const plans = JSON.stringify({
+      [shard]: { files: files.join("\n"), inputs: support },
+    });
+    const steps = stepsSchema.parse(jobs["test-shard"]?.steps);
+    const checkout = steps.find((step) =>
+      step.uses?.startsWith("actions/checkout@"),
+    );
+    const run = steps.find((step) => step.run?.includes(command));
+    const selection = z.string().parse(checkout?.env?.SHARD_TESTS);
+    expect(run?.env?.REA_CI_SHARD_TESTS).toBe(selection);
+    const context = (architecture: string, output = plans) => ({
+      github: { job: "test-shard" },
+      runner: { arch: architecture },
+      matrix: { shard },
+      fromJSON: JSON.parse,
+      needs: {
+        build: { outputs: { test_shard_inputs: output } },
+        changes: { outputs: { test_shard_job: "test-shard", tier } },
+      },
+    });
+    if (tier === "fast")
+      expect(conditionValue(selection, context("X64"))).toBe("");
+    expect(conditionValue(selection, context(arch, ""))).toBe("");
+    const runner = context(arch);
+    const env = {
+      SHARD_TESTS: conditionValue(selection, runner),
+      SHARD_INPUTS: conditionValue(checkout?.env?.SHARD_INPUTS, runner),
+    };
+    expect(env.SHARD_TESTS).toBe(files.join("\n"));
+    const rules = portableCheckoutRules(
+      z.string().parse(checkout?.with?.["sparse-checkout"]),
+      { ...runner, env },
+    );
+    const root = await createTestTempDirectory("rea-timed-shard-");
+    expect(
+      await sparseCheckoutFiles(root, rules, [...files, support, unrelated]),
+    ).toEqual([...files, support].toSorted());
+  },
+);
 
 it("keeps formatter, build and provider inputs for each test group", async () => {
   const { jobs } = await workflow();
