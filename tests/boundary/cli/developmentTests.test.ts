@@ -101,7 +101,7 @@ it("records the project and its CLI metadata", () => {
   );
   await writeFile(
     join(root, "vitest.config.mjs"),
-    'export default { test: { fsModuleCache: false, projects: ["domain", "acceptance"].map(name => ({ test: { name, fsModuleCache: false, env: { REA_TEST_PROJECT: name }, include: name === "domain" ? ["src/*.test.ts"] : ["src/shared*.test.ts"] } })) } };\n',
+    'export default { test: { fsModuleCache: false, projects: ["domain", "acceptance", "cli-boundary"].map(name => ({ test: { name, fsModuleCache: false, env: { REA_TEST_PROJECT: name }, include: name === "domain" ? ["src/*.test.ts"] : ["src/shared*.test.ts"] } })) } };\n',
   );
   return root;
 };
@@ -515,12 +515,13 @@ describe("development test runner exact selection", () => {
               ["scripts/run-exact-tests.mjs", mode, ...files],
               { ...process.env, NO_COLOR: "1" },
             );
-      expect(result.stdout).toContain("3 passed");
+      expect(result.stdout).toContain("4 passed");
       expect(await readFile(join(root, "selected.txt"), "utf8")).toBe("1");
       const metadata = async (name: string): Promise<unknown> =>
         JSON.parse(await readFile(join(root, `selected-${name}.json`), "utf8"));
       expect(await metadata("domain")).toBeNull();
       expect(await metadata("acceptance")).toEqual(expected);
+      expect(await metadata("cli-boundary")).toEqual(expected);
     },
   );
 
