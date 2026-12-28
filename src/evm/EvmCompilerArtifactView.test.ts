@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
+import { issueFacts } from "../../tests/support/issueFacts.js";
 import { evmInterfaceFixture } from "../../tests/fixtures/evm/interface.js";
 import {
   evmInterfaceSchema,
@@ -353,21 +354,16 @@ interface Contradiction {
   readonly object?: string | null;
   readonly extras?: Parameters<typeof compilerParent>[1];
   readonly change: (compiler: CompilerArtifact, report: EvmInterface) => void;
-  readonly messages: readonly string[];
+  readonly rules: readonly string[];
 }
 const linked = { object: "60006000f3", extras: LINKED };
-const METADATA_FACTS =
-  "Compiler metadata facts must match the retained source.";
+const METADATA_FACTS = "compiler_artifact.metadata#facts-match-source";
 const METADATA_STATUS =
-  "Compiler metadata status requires retained source and consistent parsed fact availability.";
-const OVERLAP = "Bytecode object and reference source ranges overlap";
-const DIAGNOSTIC_FACTS =
-  "Diagnostic facts and coordinates must match the retained JSON value";
-const BYTE_IDENTITY =
-  "Compiler selection, byte identity and inference availability are inconsistent.";
-const OUTSIDE = "Reference source range is outside selected bytecode";
-const STRADDLES =
-  "Compiler diagnostics region overlaps or straddles selected contract";
+  "compiler_artifact.metadata#status-matches-availability";
+const OVERLAP = "compiler_artifact#object-and-references-disjoint";
+const DIAGNOSTIC_FACTS = "compiler_artifact.diagnostics.0";
+const BYTE_IDENTITY = "compiler_artifact#compiler-matches-bytecode";
+const STRADDLES = "compiler_artifact.diagnostics#diagnostics-outside-contract";
 const LINK_IDENTITY = {
   source_unit: "lib.sol",
   library_name: "L",
@@ -392,13 +388,13 @@ it.each<Contradiction>([
         .update(Buffer.from("6002", "hex"))
         .digest("hex");
     },
-    messages: [BYTE_IDENTITY],
+    rules: [BYTE_IDENTITY],
   },
   {
     name: "another digest",
     change: (_compiler, { bytecode }) =>
       void (bytecode.sha256 = "c".repeat(64)),
-    messages: [BYTE_IDENTITY],
+    rules: [BYTE_IDENTITY],
   },
   {
     name: "hex marked as a placeholder",
@@ -407,14 +403,14 @@ it.each<Contradiction>([
       compiler.object = "a".repeat(40);
       compiler.placeholders[0]!.value = "a".repeat(40);
     },
-    messages: ["Placeholder span differs from compiler object"],
+    rules: ["compiler_artifact#placeholders-match-object"],
   },
   {
     name: "a placeholder without an object",
     object: null,
     change: (compiler) =>
       void compiler.placeholders.push({ start: 0, length: 20, value: HASH }),
-    messages: ["Placeholder presence differs from compiler object status"],
+    rules: ["compiler_artifact#placeholders-match-status"],
   },
   ...[null, HASH].map((object) => ({
     name: `terminal metadata without decoded bytes (${object ?? "no object"})`,
@@ -429,7 +425,7 @@ it.each<Contradiction>([
         compiler_version: null,
         diagnostic: "No plausible terminal CBOR map was identified.",
       }),
-    messages: [BYTE_IDENTITY],
+    rules: [BYTE_IDENTITY],
   })),
   ...(
     [
@@ -477,47 +473,47 @@ it.each<Contradiction>([
         [METADATA_FACTS],
       ],
     ] as const
-  ).map(([name, metadata, messages]) => ({
+  ).map(([name, metadata, rules]) => ({
     name: `metadata with ${name}`,
     change: (compiler: CompilerArtifact) =>
       void Object.assign(compiler.metadata, metadata),
-    messages,
+    rules,
   })),
   {
     name: "a carrier smaller than its ranges",
     change: (_compiler, { artifact }) => void (artifact.bytes = 1),
-    messages: ["Compiler source coordinates exceed the retained carrier size"],
+    rules: ["compiler_artifact#coordinates-inside-carrier"],
   },
   {
     name: "a short object range",
     change: ({ object_range: range }) => void (range!.end = range!.start + 1),
-    messages: ["Object range cannot contain the retained JSON string"],
+    rules: ["compiler_artifact.object_range"],
   },
   {
     name: "a short metadata range",
     change: ({ metadata: { source_range: range } }) =>
       void (range!.end = range!.start + 1),
-    messages: ["Metadata range cannot contain the retained source token"],
+    rules: ["compiler_artifact#metadata-fits-range"],
   },
   {
     name: "bytecode over its contract",
     change: (compiler) =>
       void (compiler.bytecode_range = { ...compiler.contract_range }),
-    messages: [
-      "Bytecode range is outside selected contract",
-      "Sibling metadata and bytecode source ranges overlap",
+    rules: [
+      "compiler_artifact#bytecode-inside-contract",
+      "compiler_artifact.metadata.source_range",
     ],
   },
   {
     name: "another diagnostic severity",
     change: ({ diagnostics }) => void (diagnostics![0]!.severity = "warning"),
-    messages: [DIAGNOSTIC_FACTS],
+    rules: [DIAGNOSTIC_FACTS],
   },
   {
     name: "another diagnostic pointer",
     change: ({ diagnostics }) =>
       void (diagnostics![0]!.json_pointer = "/errors/99"),
-    messages: [DIAGNOSTIC_FACTS],
+    rules: [DIAGNOSTIC_FACTS],
   },
   {
     name: "an empty diagnostic range",
@@ -525,7 +521,7 @@ it.each<Contradiction>([
       const range = diagnostics![0]!.source_range;
       range.end = range.start;
     },
-    messages: [DIAGNOSTIC_FACTS],
+    rules: [DIAGNOSTIC_FACTS],
   },
   {
     name: "a diagnostic past the carrier",
@@ -534,21 +530,21 @@ it.each<Contradiction>([
       range.start += artifact.bytes;
       range.end += artifact.bytes;
     },
-    messages: ["Compiler source coordinates exceed the retained carrier size"],
+    rules: ["compiler_artifact#coordinates-inside-carrier"],
   },
   {
     name: "a link reference with an immutable identity",
     ...linked,
     change: ({ link_references: links }) =>
       void Object.assign(links![0]!, IMMUTABLE_IDENTITY),
-    messages: ["Link reference requires source/library identity only"],
+    rules: ["compiler_artifact.link_references.0"],
   },
   {
     name: "an immutable reference with a library identity",
     ...linked,
     change: ({ immutable_references: immutables }) =>
       void Object.assign(immutables![0]!, LINK_IDENTITY),
-    messages: ["Immutable reference requires immutable identity only"],
+    rules: ["compiler_artifact.immutable_references.0"],
   },
   {
     name: "link references without a bytecode node",
@@ -557,7 +553,7 @@ it.each<Contradiction>([
       compiler.bytecode_range = null;
       compiler.link_references = [];
     },
-    messages: ["Reference facet requires a selected bytecode node"],
+    rules: ["compiler_artifact.link_references"],
   },
   {
     name: "immutable references without a bytecode node",
@@ -566,21 +562,21 @@ it.each<Contradiction>([
       compiler.bytecode_range = null;
       compiler.immutable_references = [];
     },
-    messages: ["Reference facet requires a selected bytecode node"],
+    rules: ["compiler_artifact.immutable_references"],
   },
   {
     name: "a link reference outside its bytecode",
     ...linked,
     change: ({ link_references: links, bytecode_range: bytecode }) =>
       void moveBefore(links![0]!.source_range, bytecode!.start),
-    messages: [OUTSIDE],
+    rules: ["compiler_artifact.link_references.0.source_range"],
   },
   {
     name: "an immutable reference outside its bytecode",
     ...linked,
     change: ({ immutable_references: immutables, bytecode_range: bytecode }) =>
       void moveBefore(immutables![0]!.source_range, bytecode!.start),
-    messages: [OUTSIDE],
+    rules: ["compiler_artifact.immutable_references.0.source_range"],
   },
   {
     name: "overlapping link references",
@@ -589,14 +585,14 @@ it.each<Contradiction>([
       const { start, end, unit } = links![0]!.source_range;
       links![1]!.source_range = { start: start + 1, end: end + 1, unit };
     },
-    messages: [OVERLAP],
+    rules: [OVERLAP],
   },
   {
     name: "overlapping immutable references",
     ...linked,
     change: ({ immutable_references: immutables }) =>
       void (immutables![1]!.source_range = { ...immutables![0]!.source_range }),
-    messages: [OVERLAP],
+    rules: [OVERLAP],
   },
   {
     name: "a link and an immutable reference at one place",
@@ -605,7 +601,7 @@ it.each<Contradiction>([
       void (compiler.immutable_references![0]!.source_range = {
         ...compiler.link_references![0]!.source_range,
       }),
-    messages: [OVERLAP],
+    rules: [OVERLAP],
   },
   {
     name: "an object over a reference",
@@ -614,7 +610,7 @@ it.each<Contradiction>([
       compiler.object_range!.start =
         compiler.link_references![0]!.source_range.start;
     },
-    messages: [OVERLAP],
+    rules: [OVERLAP],
   },
   {
     name: "overlapping diagnostics",
@@ -623,7 +619,7 @@ it.each<Contradiction>([
       void (diagnostics![1]!.source_range = {
         ...diagnostics![0]!.source_range,
       }),
-    messages: ["Diagnostic source ranges overlap or contradict pointer order"],
+    rules: ["compiler_artifact.diagnostics#diagnostics-ordered-disjoint"],
   },
   {
     name: "a diagnostic over its contract",
@@ -636,7 +632,7 @@ it.each<Contradiction>([
         end: start + range.end - range.start,
       };
     },
-    messages: [STRADDLES],
+    rules: [STRADDLES],
   },
   {
     name: "diagnostics out of source order",
@@ -647,7 +643,7 @@ it.each<Contradiction>([
       for (const [index, diagnostic] of diagnostics!.entries())
         diagnostic.json_pointer = `/errors/${String(index)}`;
     },
-    messages: ["Diagnostic source ranges overlap or contradict pointer order"],
+    rules: ["compiler_artifact.diagnostics#diagnostics-ordered-disjoint"],
   },
   {
     name: "diagnostics around the contract",
@@ -659,18 +655,14 @@ it.each<Contradiction>([
         end: 2,
         unit: "utf16-code-unit",
       }),
-    messages: [STRADDLES],
+    rules: [STRADDLES],
   },
-])("rejects $name", ({ object = "6001", extras, change, messages }) => {
+])("rejects $name", ({ object = "6001", extras, change, rules }) => {
   const parent = compilerParent(object ?? undefined, extras);
   const report = parent.normalizedResult as EvmInterface;
   expect(projectAnalysisView(parent, { kind: "summary" }).ok).toBe(true);
   change(report.compiler_artifact!, report);
-  expect(
-    evmInterfaceSchema
-      .safeParse(report)
-      .error?.issues.map(({ message }) => message),
-  ).toEqual(messages);
+  expect(issueFacts(evmInterfaceSchema.safeParse(report).error)).toEqual(rules);
   expect(projectAnalysisView(parent, { kind: "summary" }).ok).toBe(false);
 });
 
