@@ -1305,17 +1305,62 @@ describe("scanFirmwareArchitectureCandidates bounded window and sampling invaria
     image.writeUInt32LE(0x08000401, orphan + 4);
     image.writeUInt32LE(0x08000405, orphan + 8);
     image.writeUInt32LE(0x08000409, orphan + 12);
-    const report = await scanFixture("/tmp/unplaced-table.bin", "c", image);
 
+    const scan = await scanCortexMVectorTableCandidates(
+      image,
+      image.length,
+      DEFAULT_FIRMWARE_ARCH_POINTER_COMPARISONS,
+      () => undefined,
+    );
+    expect(scan.unplaced).toBe(1);
+    expect(scan.total).toBe(1);
+    expect(scan.omitted).toBe(0);
+    expect(scan.items).toHaveLength(1);
+    expect(scan.items[0]?.base_address).toBe("0x8000000");
+
+    const report = await scanFixture("/tmp/unplaced-table.bin", "c", image);
     expect(report.limitations).toContainEqual(
       expect.stringContaining(
-        "ARM M-profile vector table(s) were read but could not be placed at a load base",
+        "1 ARM M-profile vector table(s) were read but could not be placed at a load base",
       ),
     );
     const detector = report.detectors.find(
       (entry) => entry.detector === "cortex-m-vector-table",
     );
     expect(detector?.detail).toContain("could not be placed at a load base");
+  });
+
+  it("reports only unplaced vector tables without claiming a candidate", async () => {
+    const image = Buffer.alloc(512, 0);
+    image.writeUInt32LE(0x20020000, 0);
+    image.writeUInt32LE(0x08000401, 4);
+    image.writeUInt32LE(0x08000405, 8);
+    image.writeUInt32LE(0x08000409, 12);
+
+    const scan = await scanCortexMVectorTableCandidates(
+      image,
+      image.length,
+      DEFAULT_FIRMWARE_ARCH_POINTER_COMPARISONS,
+      () => undefined,
+    );
+    expect(scan.unplaced).toBe(1);
+    expect(scan.total).toBe(0);
+    expect(scan.omitted).toBe(0);
+    expect(scan.items).toHaveLength(0);
+
+    const report = await scanFixture("/tmp/only-unplaced.bin", "d", image);
+    const detector = report.detectors.find(
+      (entry) => entry.detector === "cortex-m-vector-table",
+    );
+    expect(detector?.status).toBe("no_match");
+    expect(detector?.detail).toBe(
+      "Read 1 ARM M-profile vector table(s) that could not be placed at a load base.",
+    );
+    expect(
+      report.candidates.filter(
+        (candidate) => candidate.detector === "cortex-m-vector-table",
+      ),
+    ).toHaveLength(0);
   });
 
   it("recognizes x86_64 leave;ret functions, keeps uImage ppc width unknown, and preserves MIPS n32 ELF declarations", async () => {
