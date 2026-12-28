@@ -49,7 +49,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 32
+          fetch-depth: ${{ github.event.pull_request.head.repo.fork && 1024 || 32 }}
           filter: blob:none
           sparse-checkout: &scope-paths |
             /.nvmrc
