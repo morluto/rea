@@ -1025,6 +1025,7 @@
 * **cli:** honor npm registry environment variable casing ([#24402](https://github.com/morluto/rea/issues/24402)) ([45ad98f](https://github.com/morluto/rea/commit/45ad98fa55777bc3f92e69a34d8141f10b5c51e4))
 * **cli:** honor npm update opt-outs regardless of key casing ([#24488](https://github.com/morluto/rea/issues/24488)) ([683b6be](https://github.com/morluto/rea/commit/683b6be4faca53958e4fe3af38ba05aad8c6e314))
 * **cli:** honor structured output for completion errors ([#23726](https://github.com/morluto/rea/issues/23726)) ([865068a](https://github.com/morluto/rea/commit/865068a7f7a16c6fb0ed6cc82da49da48a50c9b4))
+* **cli:** honor the option terminator before positional arguments ([#25986](https://github.com/morluto/rea/issues/25986)) ([e355cb4](https://github.com/morluto/rea/commit/e355cb4eeed1b151cc4cf1041bec906ad85daa4a)), refs [#25985](https://github.com/morluto/rea/issues/25985)
 * **cli:** identify required options in full Markdown manifests ([#25064](https://github.com/morluto/rea/issues/25064)) ([275b6b7](https://github.com/morluto/rea/commit/275b6b7601093c4d189817f6f7434986ea594627))
 * **cli:** ignore relative update-notice cache roots ([#19530](https://github.com/morluto/rea/issues/19530)) ([f60d32a](https://github.com/morluto/rea/commit/f60d32a88844e0add0cc70b7a64ae3d206482d12))
 * **cli:** increment an explicit count numerically when a bare flag follows ([#20423](https://github.com/morluto/rea/issues/20423)) ([40d8f07](https://github.com/morluto/rea/commit/40d8f073a8173de7be069cd014295b3f75d7fe71))
