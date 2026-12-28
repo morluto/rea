@@ -11,6 +11,7 @@ import {
 import { dirname, isAbsolute, join } from "node:path";
 import { parse as parseToml } from "smol-toml";
 
+import { assertPackagedSkillAligned } from "./lib/packaged-skill.mjs";
 import {
   pathExists,
   runSettledConcurrent,
@@ -411,21 +412,6 @@ const assertSkill = async ({ skillPath, siblingSkillPath, root }) => {
     throw new Error("packaged skill installation modified a sibling skill");
 };
 
-const assertAlignedDoctor = (alignedDoctorExecution, expectedToolCount) => {
-  const alignedDoctor = JSON.parse(alignedDoctorExecution.stdout);
-  if (
-    alignedDoctorExecution.status !== (alignedDoctor.healthy ? 0 : 1) ||
-    alignedDoctor.identity?.skill?.state !== "aligned" ||
-    !Number.isSafeInteger(expectedToolCount) ||
-    expectedToolCount < 0 ||
-    alignedDoctor.identity?.skill?.installed_tool_count !== expectedToolCount ||
-    alignedDoctor.checks?.some(({ name }) => name === "skill:identity")
-  )
-    throw new Error(
-      "packaged doctor did not report the upgraded skill aligned",
-    );
-};
-
 const verifyConfigReadback = async ({
   cli,
   claudeConfig,
@@ -691,7 +677,7 @@ export async function verifyPackageSetup({
       claudeOriginal,
       cursorOriginal,
     });
-    assertAlignedDoctor(doctorExecution, expectedToolCount);
+    assertPackagedSkillAligned(doctorExecution, expectedToolCount);
     await verifySetupFailureRecovery({
       ...cliOptions,
       claudeConfig,
