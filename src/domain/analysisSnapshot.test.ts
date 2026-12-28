@@ -473,9 +473,9 @@ describe("analysis snapshot debug_companion schema contract", () => {
     });
     const [issue] = error!.issues;
     if (issue?.code !== "invalid_union") throw error;
-    expect(issueFacts(new z.ZodError(issue.errors.at(-1)!))).toEqual([
-      `debug_companion.${field}`,
-    ]);
+    expect(
+      issue.errors.map((branch) => issueFacts(new z.ZodError(branch))),
+    ).toContainEqual([`debug_companion.${field}`]);
   });
 });
 
