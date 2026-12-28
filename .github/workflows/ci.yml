@@ -1065,7 +1065,8 @@ jobs:
           sparse-checkout: |
             /*
             !/*/
-            /.github/
+            ${{ env.SUITE_PASSED == 'true' && '!/*.md' || '' }}
+            ${{ env.SUITE_PASSED == 'true' && '/.github/actions/npm-cache/' || '/.github/' }}
             ${{ (env.SUITE_PASSED == 'true' || (env.SELECTED_PASSED == 'true' && needs.changes.outputs.test_report_checkout)) && '/scripts/ci/' || '/scripts/' }}
             /scripts/lib/cli-process-environment.mjs
             /scripts/lib/test-projects.mjs
@@ -1077,7 +1078,7 @@ jobs:
             ${{ env.SELECTED_PASSED == 'true' && needs.changes.outputs.test_report_checkout && fromJSON(needs.changes.outputs.test_report_checkout) || '' }}
             /src/kernel/
             ${{ env.SUITE_PASSED == 'true' && needs.changes.outputs.tier == 'full' && '!/src/**/*.test.ts' || '' }}
-            /tests/support/
+            /tests/support/testDeadlines.ts
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: *prepare-report
         with:

@@ -576,6 +576,9 @@ it("keeps coverage and selected test sources while retaining complete failure di
   const paths = z.string().parse(checkout?.["sparse-checkout"]);
   const required = [
     ".github/actions/npm-cache/action.yml",
+    ".npmrc",
+    ".nvmrc",
+    "package.json",
     "package-lock.json",
     "scripts/ci/coverage-files-reporter.mjs",
     "scripts/ci/coverage-merge-provider.mjs",
@@ -590,13 +593,19 @@ it("keeps coverage and selected test sources while retaining complete failure di
     "vitest.config.ts",
   ];
   const fastTests = ["src/config.test.ts", "src/kernel/isRecord.test.ts"];
-  const selected = ["src/cli/main.test.ts", "tests/evaluation/example.test.ts"];
+  const selected = [
+    "src/cli/main.test.ts",
+    "tests/evaluation/example.test.ts",
+    "tests/support/helper.test.ts",
+  ];
   const checkoutRules = JSON.stringify(
     ["!/src/*/", "!/tests/*/", ...selected.map((path) => `/${path}`)].join(
       "\n",
     ),
   );
+  const broadInputs = ["CHANGELOG.md", ".github/workflows/ci.yml"];
   const diagnostics = [
+    "tests/support/process/processFixture.ts",
     "scripts/lib/advertised-catalog.mjs",
     "scripts/verify/advertised-schemas/engines.py",
     "src/cli/unselected.test.ts",
@@ -666,6 +675,7 @@ it("keeps coverage and selected test sources while retaining complete failure di
       "src/cli/main.ts",
       ...fastTests,
       ...selected,
+      ...broadInputs,
       ...diagnostics,
       "docs/README.md",
     ]);
@@ -676,7 +686,9 @@ it("keeps coverage and selected test sources while retaining complete failure di
           ? ["src/cli/main.ts"]
           : []),
         ...(scope === "full" ? [] : fastTests),
-        ...(scope === "selected" || scope === "diagnostics" ? selected : []),
+        ...(scope === "selected" || scope === "diagnostics"
+          ? [...broadInputs, ...selected]
+          : []),
         ...(scope === "diagnostics" ? diagnostics : []),
       ].sort(),
     );
