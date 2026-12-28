@@ -1761,6 +1761,8 @@ whole repository.
 Fast PRs can also focus on one of these groups along with tests and
 `CHANGELOG.md`:
 
+- The import and fixture scanner (`scripts/ci/test-references.mjs`) runs
+  routing, selection and Nix workflow checks.
 - The change planner (`scripts/ci/change-plan.mjs` and its declaration) runs
   routing, selection and required-job tests. Changes to the entry point
   (`plan.mjs`) or the selector (`test-selection.mjs`) still run the complete
@@ -1780,13 +1782,13 @@ Each group includes the shared workflow checks. Crossing groups or losing
 an input or test owner restores the complete fast suite. Changes to
 `job-timings.mjs` still run it because test history also uses that parser.
 
-On fast PRs, changes to the path table, portable test selector, Darwin gate
-scripts and cache retention script do not by themselves require the Linux
-installed-package check. They can accompany the cache retention workflow,
-tests excluded from the build, `CHANGELOG.md` and this guide. Other edits
-or missing changed inputs keep the runtime baseline. Package tests and
-platform rules still apply, including the Windows native build when a
-Windows test needs it.
+On fast PRs, the path table, portable test selector, import and fixture
+scanner, Darwin gate scripts and cache retention script can change without
+triggering the Linux installed-package check. They can accompany the cache
+retention workflow, tests excluded from the build, `CHANGELOG.md` and this
+guide. Other edits or missing changed inputs keep the runtime baseline.
+Package tests and platform rules still apply, including the Windows native
+build when a Windows test needs it.
 
 The PR falls back to the complete fast suite when it cannot decide:
 

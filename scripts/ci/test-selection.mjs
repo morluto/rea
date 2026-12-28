@@ -5,11 +5,6 @@ import {
   projectForTest,
 } from "../lib/test-projects.mjs";
 import {
-  callOpenAfterTypeArguments,
-  quotedSourceText,
-  tokenize,
-} from "../verify/source-tokens.mjs";
-import {
   FULL_COVERAGE_REPORT_INPUTS,
   PR_CI_HEALTH_INPUTS,
   SHARED_BOUNDARY,
@@ -22,7 +17,9 @@ import {
   CACHE_RETENTION_WORKFLOW,
   LANE_PATHS,
   PLATFORM_GATE_INPUTS,
+  TEST_REFERENCES,
 } from "./scopes.mjs";
+import { isFixturePath, mayImport, referencesOf } from "./test-references.mjs";
 
 export const SELECTION_CAP = 400;
 const SHADOW_CAP = 600;
@@ -243,6 +240,15 @@ const ROUTING_TESTS = [
   "tests/process-global/curatedWindowsLane.test.ts",
 ];
 const CI_TEST_GROUPS = [
+  {
+    kind: "test references",
+    inputs: [TEST_REFERENCES],
+    tests: [
+      ...SHARED_WORKFLOW_TESTS,
+      ...ROUTING_TESTS,
+      "tests/boundary/filesystem/nixWorkflow.test.ts",
+    ],
+  },
   {
     kind: "change planner",
     inputs: ["scripts/ci/change-plan.mjs", "scripts/ci/change-plan.d.mts"],
@@ -517,7 +523,6 @@ const isProse = (path) =>
     !DOCS_CODE.test(path) &&
     !path.endsWith("/package.json")) ||
   path.startsWith("licenses/");
-const isFixturePath = (path) => path.startsWith("tests/fixtures/");
 const requiresTestConsumer = (path) =>
   (isFixturePath(path) ||
     (path.startsWith("tests/support/") && path.endsWith(".ts"))) &&
@@ -547,185 +552,6 @@ const untracedInput = (path) =>
           explicitTestOwners(path).length === 0
         ? `Input is not traced to tests: ${path}`
         : undefined;
-
-const literalPath = (source, token) => {
-  if (source[token.start] !== "`") return quotedSourceText(source, token);
-  const end = source.indexOf("`", token.start + 1);
-  if (end < 0) return undefined;
-  const path = source.slice(token.start + 1, end);
-  return path.includes("\\") ? undefined : path;
-};
-
-const endsArgument = (tokens, index, allowAdditionalArguments = true) => {
-  const next = tokens[index + 1]?.text;
-  return (
-    next === ")" ||
-    (next === "," &&
-      (allowAdditionalArguments || tokens[index + 2]?.text === ")"))
-  );
-};
-
-const isUrlConstructorArgument = (tokens, index) =>
-  tokens[index - 3]?.text === "new" &&
-  tokens[index - 2]?.text === "URL" &&
-  tokens[index - 1]?.text === "(";
-
-const hasModuleUrlBase = (tokens, comma) =>
-  [",", "import", ".", "meta", ".", "url"].every(
-    (text, offset) => tokens[comma + offset]?.text === text,
-  ) && endsArgument(tokens, comma + 5, false);
-
-const relativeUrlPath = (path) =>
-  /^[a-z][a-z0-9+.-]*:|^[/\\?#]/iu.test(path)
-    ? ""
-    : /^\.{1,2}\//u.test(path)
-      ? path
-      : `./${path}`;
-
-const moduleUrlPath = (specifier) => {
-  const suffix = specifier.search(/[?#]/u);
-  const path = suffix < 0 ? specifier : specifier.slice(0, suffix);
-  if (!path.includes("%")) return path;
-  if (!/^\.{1,2}\//u.test(path) || /%(?:2f|5c)/iu.test(path)) return "";
-  try {
-    return decodeURIComponent(path);
-  } catch {
-    return "";
-  }
-};
-
-const moduleSpecifiers = function* (source, tokens, literals, commonJs) {
-  for (const [index, path] of literals) {
-    const previous = tokens[index - 1]?.text;
-    const callee = tokens[index - 2]?.text;
-    const resolvesPath =
-      callee === "resolve" &&
-      tokens[index - 3]?.text === "." &&
-      ((commonJs &&
-        tokens[index - 4]?.text === "require" &&
-        ![".", "?."].includes(tokens[index - 5]?.text)) ||
-        (tokens[index - 4]?.text === "meta" &&
-          tokens[index - 5]?.text === "." &&
-          tokens[index - 6]?.text === "import" &&
-          ![".", "?."].includes(tokens[index - 7]?.text)));
-    const call =
-      previous === "(" &&
-      (resolvesPath ||
-        callee === "import" ||
-        (commonJs &&
-          callee === "require" &&
-          ![".", "?."].includes(tokens[index - 3]?.text)) ||
-        isUrlConstructorArgument(tokens, index));
-    if (call) {
-      if (!endsArgument(tokens, index, !resolvesPath)) continue;
-      if (callee === "URL" && hasModuleUrlBase(tokens, index + 1)) {
-        yield moduleUrlPath(relativeUrlPath(path));
-        continue;
-      }
-      const requirePath =
-        callee === "require" ||
-        (resolvesPath && tokens[index - 4]?.text === "require");
-      yield requirePath ? path : moduleUrlPath(path);
-    } else if (
-      source[tokens[index].start] !== "`" &&
-      (previous === "from" || previous === "import")
-    ) {
-      yield moduleUrlPath(path);
-    }
-  }
-};
-
-const vitestImports = [
-  "mock",
-  "doMock",
-  "unmock",
-  "doUnmock",
-  "importActual",
-  "importMock",
-];
-const vitestSpecifiers = function* (source, tokens, literals) {
-  if (!vitestImports.some((method) => source.includes(method))) return;
-  for (let index = 0; index < tokens.length; index += 1) {
-    if (tokens[index].kind !== "id" || tokens[index].text !== "vi") continue;
-    if (tokens[index + 1]?.text !== ".") continue;
-    const method = tokens[index + 2]?.text;
-    if (!vitestImports.includes(method)) continue;
-    const open = callOpenAfterTypeArguments(tokens, index + 3);
-    if (open === undefined || !endsArgument(tokens, open + 1)) continue;
-    const specifier = literals.get(open + 1);
-    if (specifier !== undefined) yield moduleUrlPath(specifier);
-  }
-};
-
-const fixtureUrlDirectory = (path, source, tokens, index) => {
-  if (
-    !isUrlConstructorArgument(tokens, index) ||
-    tokens[index + 1]?.kind !== "id" ||
-    tokens[index + 2]?.kind !== "substitution-end" ||
-    tokens[index + 2].opensSubstitution ||
-    !hasModuleUrlBase(tokens, index + 3)
-  )
-    return undefined;
-  const start = tokens[index].start + 1;
-  const prefix = relativeUrlPath(
-    source.slice(start, source.indexOf("${", start)),
-  );
-  if (!prefix.endsWith("/") || /[\\?#]/u.test(prefix)) return undefined;
-  const decoded = moduleUrlPath(prefix);
-  if (!decoded) return undefined;
-  const directory = posix.join(posix.dirname(path), decoded);
-  return isFixturePath(directory) ? directory : undefined;
-};
-
-const referencesOf = (path, source) => {
-  const tokens =
-    source.includes("/") || source.includes("URL")
-      ? tokenize(source).tokens
-      : [];
-  const literals = new Map();
-  const fixtureDirectories = [];
-  tokens.forEach((token, index) => {
-    if (token.kind !== "string") return;
-    if (token.opensSubstitution) {
-      const directory = fixtureUrlDirectory(path, source, tokens, index);
-      if (directory) fixtureDirectories.push(directory);
-      return;
-    }
-    const value = literalPath(source, token);
-    if (
-      value !== undefined &&
-      (value.includes("/") || isUrlConstructorArgument(tokens, index))
-    )
-      literals.set(index, value);
-  });
-  const imports = [
-    ...moduleSpecifiers(source, tokens, literals, path.endsWith(".cjs")),
-    ...vitestSpecifiers(source, tokens, literals),
-  ]
-    .filter(
-      (specifier) => specifier.startsWith("./") || specifier.startsWith("../"),
-    )
-    .flatMap((specifier) => {
-      const target = posix.normalize(
-        posix.join(posix.dirname(path), specifier),
-      );
-      return [target, target.replace(/\.(m?)js$/u, ".$1ts")];
-    });
-  return {
-    imports,
-    literalPaths: new Set(literals.values()),
-    fixtureDirectories,
-  };
-};
-
-const mayImport = (file, source, targets) => {
-  if (/%[\da-fA-F]{2}/u.test(source)) return true;
-  for (const target of targets) {
-    const stem = posix.basename(target).replace(/\.m?ts$/u, ".");
-    if (source.includes(stem) || file.includes(stem)) return true;
-  }
-  return false;
-};
 
 export function traceAffectedTests({ files, snapshot }) {
   const untraced = files.flatMap((path) => untracedInput(path) ?? []);

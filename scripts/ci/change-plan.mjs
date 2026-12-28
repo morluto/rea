@@ -22,6 +22,7 @@ import {
   CACHE_RETENTION_WORKFLOW,
   LANE_PATHS,
   PLATFORM_GATE_INPUTS,
+  TEST_REFERENCES,
 } from "./scopes.mjs";
 import {
   SELECTION_CAP,
@@ -55,6 +56,7 @@ const FIXTURE_SOURCES = [
 ];
 const CI_ROUTING_SCRIPTS = new Set([
   LANE_PATHS,
+  TEST_REFERENCES,
   "scripts/ci/test-selection.mjs",
   ...PLATFORM_GATE_INPUTS,
   CACHE_RETENTION_SCRIPT,
