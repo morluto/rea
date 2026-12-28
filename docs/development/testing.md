@@ -1415,13 +1415,16 @@ the tests listed in `LINUX_X64_BUILT_TEST_FILES`. The ARM64 shards split the
 remaining built tests.
 
 For a fast PR selection, each shard checks out the selected tests before
-Vitest divides the work. Evaluation and conformance selections also keep
-the files listed by the provider checks. Filesystem and process-global
-selections keep the built checkout as well because they check test paths in
-workflow and mutation configurations. If a selected file is a symlink or its
-name could change a sparse pattern, the test and report jobs both fall back
-to their wider checkouts. Full qualification keeps twelve complete Vitest
-shards with coverage. Neither tier retries tests.
+Vitest divides the work. Some tests inspect other suites. The provider
+capability and lifecycle checks each keep the tests they cite. The change
+scope test needs the reverse tools, packet capture and Rizin tests. The
+curated Windows check needs the package lane and focused package tests.
+Only selections that run these checks need those extra files.
+
+If a selected file is a symlink or its name could change a sparse pattern,
+the test and report jobs both fall back to their wider checkouts. Full
+qualification keeps twelve complete Vitest shards with coverage. Neither
+tier retries tests.
 
 Canonical project ownership lives in
 `scripts/lib/test-projects.mjs`, shared by Vitest, CI group execution, and

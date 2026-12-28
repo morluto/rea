@@ -1,9 +1,11 @@
 import { appendFileSync, writeFileSync } from "node:fs";
+import { matchesGlob } from "node:path";
 
 import { LINUX_X64_BUILT_TEST_FILES } from "../lib/test-projects.mjs";
 import { planChanges } from "./change-plan.mjs";
 import { gitRepository } from "./git-repository.mjs";
-import { CI_FLAGS as flags, testShardJob } from "./lanes.mjs";
+import { CI_FLAGS as flags, CI_LANES, testShardJob } from "./lanes.mjs";
+import { CI_CHANGE_SCOPE_TEST, CURATED_WINDOWS_TEST } from "./scopes.mjs";
 import { summaryTextLine } from "./summary-text.mjs";
 import { SELECTION_CAP, linuxX64TestShards } from "./test-selection.mjs";
 
@@ -24,20 +26,28 @@ function testCheckout(rules, files = []) {
   );
 }
 
-async function providerCoverageTests() {
-  const { PROVIDER_CAPABILITY_CONFORMANCE } =
-    await import("../../tests/conformance/providerCapabilityCases.ts");
-  const { PROVIDER_LIFECYCLE_COVERAGE } =
-    await import("../../tests/support/providerLifecycleCoverage.ts");
-  const references = new Set(
-    Object.values(PROVIDER_CAPABILITY_CONFORMANCE).flatMap(
-      (entry) => entry.cases ?? [],
-    ),
-  );
-  for (const { stages } of Object.values(PROVIDER_LIFECYCLE_COVERAGE))
-    for (const stage of Object.values(stages))
-      if (stage.kind === "covered")
-        for (const { path } of stage.tests) references.add(path);
+async function providerCoverageTests(selected) {
+  const references = new Set();
+  if (
+    selected === undefined ||
+    selected.includes("tests/conformance/providerCapabilityConformance.test.ts")
+  ) {
+    const { PROVIDER_CAPABILITY_CONFORMANCE } =
+      await import("../../tests/conformance/providerCapabilityCases.ts");
+    for (const entry of Object.values(PROVIDER_CAPABILITY_CONFORMANCE))
+      for (const path of entry.cases ?? []) references.add(path);
+  }
+  if (
+    selected === undefined ||
+    selected.includes("tests/evaluation/providerLifecycleCoverage.test.ts")
+  ) {
+    const { PROVIDER_LIFECYCLE_COVERAGE } =
+      await import("../../tests/support/providerLifecycleCoverage.ts");
+    for (const { stages } of Object.values(PROVIDER_LIFECYCLE_COVERAGE))
+      for (const stage of Object.values(stages))
+        if (stage.kind === "covered")
+          for (const { path } of stage.tests) references.add(path);
+  }
   return [...references];
 }
 
@@ -52,19 +62,41 @@ async function sourceTestCheckout() {
   );
 }
 
-async function selectedShardCheckout(files) {
-  const inputs = new Set(files);
-  if (files.some((path) => /^tests\/(evaluation|conformance)\//u.test(path)))
-    for (const path of await providerCoverageTests()) inputs.add(path);
-
-  const checksConfiguredTests = files.some((path) =>
-    /^tests\/(boundary\/filesystem|process-global)\//u.test(path),
-  );
-  if (checksConfiguredTests)
-    return testCheckout(
-      builtTestRules,
-      [...inputs].filter((path) => path.startsWith("src/")),
+function workflowCheckoutTests(files, repository) {
+  const patterns = [];
+  if (files.includes(CI_CHANGE_SCOPE_TEST))
+    patterns.push(
+      ...CI_LANES.reverse_tools.paths,
+      ...CI_LANES.packet_capture.paths,
+      ...CI_LANES.rizin_provider.paths,
     );
+  if (files.includes(CURATED_WINDOWS_TEST))
+    patterns.push(
+      ...CI_LANES.package.paths,
+      ...CI_LANES.package.earlyInputs,
+      "tests/evaluation/package/**/*.test.ts",
+    );
+  if (!patterns.length) return [];
+  const rules = patterns.map((pattern) => ({
+    pattern,
+    prefix: pattern.split(/[*?[{(!]/u, 1)[0],
+  }));
+  return repository
+    .listFiles("HEAD", ["src", "tests"])
+    .filter(
+      (path) =>
+        path.endsWith(".test.ts") &&
+        rules.some(
+          ({ pattern, prefix }) =>
+            path.startsWith(prefix) && matchesGlob(path, pattern),
+        ),
+    );
+}
+
+async function selectedShardCheckout(files, repository) {
+  const inputs = new Set(files);
+  for (const path of await providerCoverageTests(files)) inputs.add(path);
+  for (const path of workflowCheckoutTests(files, repository)) inputs.add(path);
   return testCheckout(["!/**/*.test.ts"], [...inputs]);
 }
 
@@ -89,7 +121,10 @@ async function testCheckouts({ tier, code, testSelection }, repository) {
   const report = testCheckout(["!/src/*/", "!/tests/*/"], files);
   if (!report || !repository.regularFilesAtHead(files)) return checkouts;
   checkouts.test_report_checkout = report;
-  checkouts.test_shard_checkout = await selectedShardCheckout(files);
+  checkouts.test_shard_checkout = await selectedShardCheckout(
+    files,
+    repository,
+  );
   return checkouts;
 }
 

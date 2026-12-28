@@ -3,6 +3,10 @@ export const TEST_OWNERS = "scripts/ci/test-owners.mjs";
 export const TEST_REFERENCES = "scripts/ci/test-references.mjs";
 export const CACHE_RETENTION_WORKFLOW = ".github/workflows/cache-retention.yml";
 export const CACHE_RETENTION_SCRIPT = "scripts/ci/cache-retention.mjs";
+export const CI_CHANGE_SCOPE_TEST =
+  "tests/boundary/filesystem/ciChangeScope.test.ts";
+export const CURATED_WINDOWS_TEST =
+  "tests/process-global/curatedWindowsLane.test.ts";
 export const PLATFORM_GATE_INPUTS = [
   "scripts/ci/darwin-gate-candidates.mjs",
   "scripts/ci/darwin-gated-tests.mjs",
@@ -496,7 +500,7 @@ export const PATH_SCOPES = {
     "tests/process-global/portableCommand.test.ts",
     "tests/boundary/cli/portableLauncherTrace.test.ts",
     "tests/process-global/portableInventory.test.ts",
-    "tests/process-global/curatedWindowsLane.test.ts",
+    CURATED_WINDOWS_TEST,
     "tests/acceptance/windowsProcessModulePathsCli.test.ts",
     "src/desktop/AgentEnvBridgeSources.ts",
     "src/ghidra/GhidraBridgeSources.ts",
