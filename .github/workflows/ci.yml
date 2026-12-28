@@ -1961,8 +1961,14 @@ jobs:
         with:
           filter: blob:none
           sparse-checkout: |
-            .nvmrc
-            scripts/ci
+            /.nvmrc
+            /scripts/ci/install-required-node.sh
+            /scripts/ci/github-api.mjs
+            /scripts/ci/lanes.mjs
+            /scripts/ci/qualification.mjs
+            /scripts/ci/required.mjs
+            /scripts/ci/scopes.mjs
+            /scripts/ci/workflow-run.mjs
           sparse-checkout-cone-mode: false
       - name: Provision pinned Node for the final CI gate
         id: gate-node
