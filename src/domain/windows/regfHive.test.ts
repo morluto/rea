@@ -193,6 +193,9 @@ describe("registry hive bin and cell framing", () => {
     expect(layout.complete).toBe(false);
     expect(layout.metadata).toMatchObject({ traversal: "stopped" });
     expect(kinds(layout)).toEqual(["bin_limit_reached"]);
+    expect(layout.limitations.join(" ")).toContain(
+      "artifact_limits.regf_hive.bin_count (2)",
+    );
     expect(reads.every(({ offset }) => offset < 3 * 4096)).toBe(true);
   });
 

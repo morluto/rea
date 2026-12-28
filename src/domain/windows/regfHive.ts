@@ -116,6 +116,7 @@ const COVERAGE_GAPS: ReadonlySet<RegfDiagnosticKind> = new Set([
   "bad_cell_size",
   "cell_past_bin",
   "read_budget_exhausted",
+  "bin_limit_reached",
 ]);
 
 class Diagnostics {

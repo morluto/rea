@@ -112,6 +112,18 @@ describe("registry hive reader", () => {
     expect(enough.entries).toHaveLength(8);
   });
 
+  it("explains in coverage why bins past the count limit are not listed", async () => {
+    const path = await write(fixture({ bins: [{}, {}] }));
+    const limited = await readArtifactEntries(
+      new RegfHiveArtifactReader(path, undefined, undefined, { bin_count: 1 }),
+    );
+    expect(limited.entries).toHaveLength(1);
+    expect(limited.coverage[0]?.status).toBe("unknown");
+    expect(limited.coverage[0]?.limitations.join(" ")).toContain(
+      "artifact_limits.regf_hive.bin_count (1)",
+    );
+  });
+
   it("refuses a file shorter than its base block", async () => {
     await expect(read(fixture().subarray(0, 100))).rejects.toMatchObject({
       reason: "truncated",
