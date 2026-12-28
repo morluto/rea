@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { parseArgs, promisify } from "node:util";
@@ -7,15 +7,15 @@ import { expect, it } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
 
-import {
-  createTestTempDirectory,
-  createTestTempFile,
-} from "../../fixtures/temporaryDirectory.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { scriptImportClosure } from "../../support/scriptImportClosure.js";
+import { workflowGit } from "../../support/workflowGit.js";
 import {
   conditionValue,
   stepConditionValue,
 } from "../../support/workflowSteps.js";
+import { listFixtureFiles } from "../../support/workspace/listFixtureFiles.js";
+import { writeFixtureFiles } from "../../support/workspace/writeFixtureFiles.js";
 
 const execFileAsync = promisify(execFile);
 const runStep = (
@@ -297,11 +297,7 @@ it("checks out the proposal inputs with complete commit history", async () => {
     "persist-credentials": false,
     "sparse-checkout-cone-mode": false,
   });
-  const rules = await createTestTempFile(
-    "rea-proposal-checkout-",
-    "rules",
-    z.string().parse(checkout?.["sparse-checkout"]),
-  );
+  const rules = z.string().parse(checkout?.["sparse-checkout"]);
   const inputs = [
     ".nvmrc",
     ".npmrc",
@@ -322,12 +318,24 @@ it("checks out the proposal inputs with complete commit history", async () => {
     "src/application/InstalledReaPackage.ts",
     "tests/example.test.ts",
   ];
-  const selected = execFileSync(
-    "git",
-    ["sparse-checkout", "check-rules", "--no-cone", "--rules-file", rules],
-    { encoding: "utf8", input: [...inputs, ...excluded].join("\n") + "\n" },
+  const root = await createTestTempDirectory("rea-proposal-checkout-");
+  await workflowGit(root, ["init", "-q", "--template="]);
+  await writeFixtureFiles(
+    root,
+    Object.fromEntries([...inputs, ...excluded].map((path) => [path, ""])),
   );
-  expect(selected.trimEnd().split("\n")).toEqual(inputs);
+  await workflowGit(root, ["add", "--force", "."]);
+  await workflowGit(root, ["commit", "-qm", "proposal inputs"]);
+  await workflowGit(root, [
+    "sparse-checkout",
+    "set",
+    "--no-cone",
+    ...rules.trim().split("\n"),
+  ]);
+  const selected = (await listFixtureFiles(root)).filter(
+    (path) => !path.startsWith(".git/"),
+  );
+  expect(selected).toEqual(inputs.toSorted());
 });
 
 function editorialStep(proposal: z.infer<typeof jobSchema>) {
