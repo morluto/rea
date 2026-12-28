@@ -91,6 +91,9 @@ jobs:
             !/website/
             /website/README.md
             /website/public/assets/licenses/
+            !/CHANGELOG.md
+            !/scripts/*website*.py
+            !/scripts/verify/advertised-schemas/
             !/tests/
             /tests/conformance/
             /tests/fixtures/historicalHar.ts
