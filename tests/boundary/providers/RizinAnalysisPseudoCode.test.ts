@@ -692,6 +692,65 @@ const handle = (line) => {
         expect(closed.ok).toBe(true);
       }
     });
+
+    it("attributes each match to the function whose disassembly produced it", async () => {
+      const executable = await makeProvider({
+        aaa: { output: "" },
+        iSSj: {
+          output: '[{"name":"text","vaddr":4096,"vsize":36864,"perm":"r-x"}]',
+        },
+        omlj: { output: "[]" },
+        aflj: {
+          output: JSON.stringify([
+            {
+              name: "fnSplit",
+              offset: 8192,
+              size: 4112,
+              minbound: 4096,
+              maxbound: 8448,
+            },
+            { name: "fnGap", offset: 6144, size: 16, minbound: 6144 },
+          ]),
+        },
+        "pdfj @ 0x2000": {
+          output: '{"ops":[{"addr":4096,"opcode":"nop","size":4}]}',
+        },
+        "pdfj @ 0x1800": {
+          output: '{"ops":[{"addr":6144,"opcode":"nop","size":4}]}',
+        },
+        "p8 4 @ 0x1000": { output: "90909090" },
+        "p8 4 @ 0x1800": { output: "90909090" },
+      });
+      const provider = new RizinAnalysisProvider({
+        ...process.env,
+        REA_RIZIN_COMMAND: executable,
+      });
+      const client = provider.createClient(await hostTarget());
+      try {
+        const result = await client.execute("search_instructions", {
+          mnemonic: "nop",
+          limit: 10,
+        });
+        expect(result.ok).toBe(true);
+        if (!result.ok) return;
+        expect(result.value.result).toMatchObject({
+          matches: [
+            {
+              address: "0x1000",
+              procedure: { address: "0x2000", name: "fnSplit" },
+            },
+            {
+              address: "0x1800",
+              procedure: { address: "0x1800", name: "fnGap" },
+            },
+          ],
+          complete: true,
+        });
+      } finally {
+        const closed = await client.close();
+        expect(closed.ok).toBe(true);
+      }
+    });
   },
 );
 

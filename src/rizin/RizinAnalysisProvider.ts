@@ -6350,6 +6350,10 @@ class RizinAnalysisClient implements AnalysisClient {
       readonly address: bigint;
       readonly hit: Record<string, unknown> | undefined;
       readonly matchedOperand: number | null;
+      readonly procedure: {
+        readonly address: string;
+        readonly name: string;
+      } | null;
     };
     const instructionOrder = (
       left: { readonly address: bigint },
@@ -6519,6 +6523,10 @@ class RizinAnalysisClient implements AnalysisClient {
             address,
             hit: matched ? hit : undefined,
             matchedOperand: operandIndex ?? null,
+            procedure: {
+              address: procedure.address,
+              name: procedure.name,
+            },
           });
         }
       }
@@ -6542,6 +6550,7 @@ class RizinAnalysisClient implements AnalysisClient {
               address: entry.address,
               hit: entry.hit,
               matchedOperand: entry.matchedOperand,
+              procedure: entry.procedure,
             },
           ],
     );
@@ -6584,7 +6593,7 @@ class RizinAnalysisClient implements AnalysisClient {
       );
     const matches: Array<Record<string, unknown>> = [];
     try {
-      for (const { hit, matchedOperand } of examined) {
+      for (const { hit, matchedOperand, procedure } of examined) {
         const address = hex(entryAddress(hit));
         const size = Number(field(hit, "size") ?? 0);
         const decodedMnemonic = mnemonicOf(hit);
@@ -6593,10 +6602,6 @@ class RizinAnalysisClient implements AnalysisClient {
             ? String(field(hit, "opcode"))
             : String(field(hit, "disasm") ?? "");
         const operandParts = rizinOperandTexts(opcode, decodedMnemonic);
-        const containing = procedureRows.find(
-          (row) =>
-            row.lowerBound <= parseHex(address) && parseHex(address) < row.end,
-        );
         const bytesOutput =
           size > 0
             ? await this.#run(
@@ -6616,10 +6621,7 @@ class RizinAnalysisClient implements AnalysisClient {
           );
         matches.push({
           address,
-          procedure:
-            containing === undefined
-              ? null
-              : { address: containing.address, name: containing.name },
+          procedure: procedure === null ? null : procedure,
           mnemonic: decodedMnemonic,
           operands: operandParts,
           bytes,
