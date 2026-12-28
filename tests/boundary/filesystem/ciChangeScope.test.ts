@@ -25,6 +25,7 @@ import {
 } from "../../support/workspace/workspaceFixture.js";
 import { planChanges } from "../../../scripts/ci/change-plan.mjs";
 import { gitRepository } from "../../../scripts/ci/git-repository.mjs";
+import { SELECTION_TEST_FIXTURES } from "../../../scripts/ci/scopes.mjs";
 import {
   parseTestSelection,
   SELECTION_CAP,
@@ -822,11 +823,7 @@ it("keeps nested test inputs, provider references and Windows files in selected 
   onTestFinished,
 }) => {
   const { directory } = await fixture();
-  const nested = [
-    "tests/evaluation/reasonMarker.test.ts",
-    "tests/evaluation/recordPredicateGuard.test.ts",
-    "tests/evaluation/moduleReExportGuard.test.ts",
-  ];
+  const nested = Object.values(SELECTION_TEST_FIXTURES);
   const windows = [
     "src/process/capture/FilesystemSnapshot.test.ts",
     "tests/process-global/portableInventory.test.ts",

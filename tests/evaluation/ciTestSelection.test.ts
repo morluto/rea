@@ -1534,6 +1534,19 @@ it("parses only well-formed plans and derives the selected shard count", () => {
     );
 });
 
+it.each(Object.values(SELECTION_TEST_FIXTURES))(
+  "selects the parent suite when its nested test changes in %s",
+  (path) => {
+    const parent = "tests/evaluation/ciTestSelection.test.ts";
+    const sources = {
+      [path]: "",
+      [parent]: "",
+      "tests/evaluation/other.test.ts": "",
+    };
+    expect(selectedFiles(plan([path], sources))).toEqual([parent, path]);
+  },
+);
+
 it("runs only a shard the plan defines", async () => {
   const environment = selectedEnvironment(
     1,

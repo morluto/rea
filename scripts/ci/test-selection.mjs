@@ -21,6 +21,7 @@ import {
   CURATED_WINDOWS_TEST,
   LANE_PATHS,
   PLATFORM_GATE_INPUTS,
+  SELECTION_TEST_FIXTURES,
   TEST_OWNERS,
   TEST_REFERENCES,
 } from "./scopes.mjs";
@@ -340,6 +341,10 @@ const ciTestGroupFor = (path) =>
   CI_TEST_GROUPS.find(({ inputs }) => inputs.includes(path));
 const EXPLICIT_TEST_OWNERS = [
   ...ROUTING_TESTS.map((test) => [LANE_PATHS, test]),
+  ...Object.values(SELECTION_TEST_FIXTURES).map((path) => [
+    path,
+    CI_TEST_SELECTION_TEST,
+  ]),
   ...FULL_COVERAGE_REPORT_INPUTS.flatMap((path) =>
     [
       CI_CHANGE_SCOPE_TEST,
