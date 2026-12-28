@@ -217,6 +217,55 @@ const NIX_CHECK_TESTS = [
   "tests/boundary/filesystem/nixToolchain.test.ts",
   "tests/boundary/filesystem/nixWorkflow.test.ts",
 ];
+const SHARED_WORKFLOW_TESTS = [
+  "tests/boundary/filesystem/ciCachePolicy.test.ts",
+  "tests/boundary/filesystem/ciChangeScope.test.ts",
+  "tests/boundary/filesystem/ciJobTimings.test.ts",
+  "tests/boundary/filesystem/ciRequiredLanes.test.ts",
+  "tests/boundary/filesystem/workflowActionPinning.test.ts",
+];
+const CI_TEST_GROUPS = [
+  {
+    kind: "timing report",
+    inputs: [".github/workflows/ci-timings.yml", ...TIMING_BATCH_REPORT_INPUTS],
+    tests: [
+      ...SHARED_WORKFLOW_TESTS,
+      "tests/boundary/filesystem/ciFailureReport.test.ts",
+      "tests/boundary/filesystem/ciFailureReportBudget.test.ts",
+      "tests/boundary/filesystem/ciFeedback.test.ts",
+      "tests/boundary/filesystem/ciJobTimingsBatch.test.ts",
+    ],
+  },
+  {
+    kind: "cache retention",
+    inputs: [
+      ".github/workflows/cache-retention.yml",
+      "scripts/ci/cache-retention.mjs",
+    ],
+    tests: [
+      ...SHARED_WORKFLOW_TESTS,
+      "tests/boundary/filesystem/ciCacheRetention.test.ts",
+    ],
+  },
+  {
+    kind: "platform gate",
+    inputs: [
+      "scripts/ci/darwin-gate-candidates.mjs",
+      "scripts/ci/darwin-gated-tests.mjs",
+    ],
+    tests: [
+      ...SHARED_WORKFLOW_TESTS,
+      "tests/boundary/cli/developmentTests.test.ts",
+      "tests/boundary/filesystem/ciDarwinGatedTests.test.ts",
+      "tests/boundary/filesystem/ciTestProjects.test.ts",
+      "tests/boundary/filesystem/ciTestReports.test.ts",
+      "tests/evaluation/ciTestSelection.test.ts",
+      "tests/process-global/curatedWindowsLane.test.ts",
+    ],
+  },
+];
+const ciTestGroupFor = (path) =>
+  CI_TEST_GROUPS.find(({ inputs }) => inputs.includes(path));
 const EXPLICIT_TEST_OWNERS = [
   ...[
     "tests/boundary/filesystem/ciChangePlanLifecycleScripts.test.ts",
@@ -241,17 +290,6 @@ const EXPLICIT_TEST_OWNERS = [
   ),
   ...PR_CI_HEALTH_INPUTS.flatMap((path) =>
     PR_CI_HEALTH_TESTS.map((test) => [path, test]),
-  ),
-  ...TIMING_BATCH_REPORT_INPUTS.flatMap((path) =>
-    [
-      "tests/boundary/filesystem/ciChangeScope.test.ts",
-      "tests/boundary/filesystem/ciFailureReport.test.ts",
-      "tests/boundary/filesystem/ciFailureReportBudget.test.ts",
-      "tests/boundary/filesystem/ciFeedback.test.ts",
-      "tests/boundary/filesystem/ciJobTimings.test.ts",
-      "tests/boundary/filesystem/ciJobTimingsBatch.test.ts",
-      "tests/boundary/filesystem/ciRequiredLanes.test.ts",
-    ].map((test) => [path, test]),
   ),
   ...[
     "tests/boundary/filesystem/ciChangeScope.test.ts",
@@ -391,14 +429,7 @@ const VERIFIER_WORKFLOW_OWNERS = new Map(
     "website-pages": [WEBSITE_WORKFLOW_TEST],
   }).map(([name, owners]) => [
     `.github/workflows/${name}.yml`,
-    [
-      "tests/boundary/filesystem/ciCachePolicy.test.ts",
-      "tests/boundary/filesystem/ciChangeScope.test.ts",
-      "tests/boundary/filesystem/ciJobTimings.test.ts",
-      "tests/boundary/filesystem/ciRequiredLanes.test.ts",
-      "tests/boundary/filesystem/workflowActionPinning.test.ts",
-      ...owners,
-    ],
+    [...SHARED_WORKFLOW_TESTS, ...owners],
   ]),
 );
 const TEST_INVENTORY_OWNER = "tests/boundary/filesystem/ciTestProjects.test.ts";
@@ -406,6 +437,7 @@ const explicitTestOwners = (path) => [
   ...new Set([
     ...(NIX_CHECK_INPUTS.has(path) ? NIX_CHECK_TESTS : []),
     ...(VERIFIER_WORKFLOW_OWNERS.get(path) ?? []),
+    ...(ciTestGroupFor(path)?.tests ?? []),
     ...EXPLICIT_TEST_OWNERS.filter(([pattern]) =>
       matchesGlob(path, pattern),
     ).map(([, owner]) => owner),
@@ -468,7 +500,7 @@ const untracedInput = (path) =>
   SHARED_BOUNDARY.test(path) &&
   path !== LANE_PATHS &&
   !FULL_COVERAGE_REPORT_INPUTS.includes(path) &&
-  !TIMING_BATCH_REPORT_INPUTS.includes(path) &&
+  !ciTestGroupFor(path) &&
   !PR_CI_HEALTH_INPUTS.includes(path)
     ? `Shared boundary: ${path}`
     : !isTest(path) && ERROR_CLASSIFICATION.test(path)
@@ -683,17 +715,14 @@ export function traceAffectedTests({ files, snapshot }) {
       "lane path",
       (path) => path === LANE_PATHS || path === "CHANGELOG.md",
     );
-  if (files.some((path) => TIMING_BATCH_REPORT_INPUTS.includes(path))) {
-    for (const input of [
-      ".github/workflows/ci-timings.yml",
-      ...TIMING_BATCH_REPORT_INPUTS,
-    ])
+  for (const { kind, inputs } of CI_TEST_GROUPS) {
+    if (!files.some((path) => inputs.includes(path))) continue;
+    for (const input of inputs)
       if (!trackedSet.has(input))
-        untraced.push(`Missing timing report input: ${input}`);
+        untraced.push(`Missing ${kind} input: ${input}`);
     checkCompanions(
-      "timing report",
-      (path) =>
-        TIMING_BATCH_REPORT_INPUTS.includes(path) || path === "CHANGELOG.md",
+      kind,
+      (path) => inputs.includes(path) || path === "CHANGELOG.md",
     );
   }
   if (files.some((path) => NIX_CHECK_INPUTS.has(path))) {
