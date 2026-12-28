@@ -168,6 +168,11 @@ gh workflow run release-recovery.yml --ref main \
   -f version=6.5.0 -f release_run_id=38564502044
 ```
 
+Recovery uses a sparse controller checkout with complete commit and tag history.
+It keeps source, scripts, install hooks and npm inputs, and omits docs, website
+and Vitest suites. The released-source checkout stays complete so its registry
+metadata checker runs from the selected release revision.
+
 Select the existing version and its original automatic Release run. Recovery
 requires that run's successful exact-source CI gate plus a successful npm write
 or registry-byte verification. It recognizes verification in either the older
