@@ -59,6 +59,10 @@ export const AR_SYMBOL_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 export const COFF_EC_INDEX = "/<ECSYMBOLS>/";
+const COFF_SPECIAL_SHORT_NAMES: ReadonlySet<string> = new Set([
+  COFF_EC_INDEX,
+  "/<XFGHASHMAP>/",
+]);
 
 export const readArHeader = (
   bytes: Uint8Array,
@@ -84,7 +88,8 @@ export const readArHeader = (
     (allowCoffEcIndex && rawName === COFF_EC_INDEX)
   )
     name = { kind: "symbol-table", value: rawName };
-  else if (rawName === COFF_EC_INDEX) name = { kind: "short", value: rawName };
+  else if (COFF_SPECIAL_SHORT_NAMES.has(rawName))
+    name = { kind: "short", value: rawName };
   else if (rawName.startsWith("#1/")) {
     const length = numberField(rawName.slice(3), 10);
     if (length === null) return err("name");
