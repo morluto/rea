@@ -117,6 +117,7 @@ jobs:
           sparse-checkout: |
             /*
             !/docs/
+            /docs/apk-signature.md
             !/website/
             !/src/**/*.test.ts
             !/tests/**/*.test.ts

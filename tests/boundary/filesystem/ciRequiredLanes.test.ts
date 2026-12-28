@@ -1938,6 +1938,7 @@ it("checks out the Android bridge once and adds the REA build only on verificati
     ".github/actions/portable-build-cache/action.yml",
     ".npmrc",
     ".agents/skills/reverse-engineer-anything/SKILL.md",
+    "docs/apk-signature.md",
     "package-lock.json",
     ...(await trackedWorkflowFiles("patches")),
     "scripts/prepare.mjs",
