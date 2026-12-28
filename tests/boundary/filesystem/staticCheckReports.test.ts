@@ -662,6 +662,10 @@ it("limits typed diagnostics to selected files and runs full typed lint for over
   const runChanged = (files: readonly string[] | null) =>
     invokeWithEnvironment(root, "typed-lint-changed", {
       ...process.env,
+      GITHUB_ACTIONS: "true",
+      GOMAXPROCS: undefined,
+      GOMEMLIMIT: undefined,
+      OXC_LOG: "debug",
       CI_TYPED_LINT_FILES: JSON.stringify(files),
     });
 
@@ -679,6 +683,9 @@ it("limits typed diagnostics to selected files and runs full typed lint for over
     const broken = runChanged(files);
     expect(broken.error).toBeUndefined();
     expect(broken.status).toBe(1);
+    expect(broken.stderr).toContain(
+      `Starting linter with ${files === null ? 1 : 2} workers`,
+    );
     expect(broken.stderr).toContain("typescript(switch-exhaustiveness-check)");
     expect(broken.stderr).toContain("src/broken.ts");
   }
