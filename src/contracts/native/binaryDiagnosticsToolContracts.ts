@@ -407,7 +407,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     outputSchema: evidenceResultOf(pdbSchema),
     examples: [
       {
-        title: "Check that a PDB belongs to an executable",
+        title: "Check a PDB against an executable",
         input: {
           path: "/artifacts/program.pdb",
           pe_path: "/artifacts/program.exe",
@@ -415,7 +415,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
         },
       },
       {
-        title: "List the modules a program was linked from",
+        title: "List linked modules",
         input: { path: "/artifacts/program.pdb" },
       },
     ],
