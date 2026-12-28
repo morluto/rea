@@ -568,6 +568,7 @@ jobs:
             !/website/
             /website/README.md
             /website/worker.mjs
+            /website/wrangler.toml
             /website/locales/languages.json
             /website/public/assets/*.js
             /website/public/assets/licenses/

@@ -1072,6 +1072,7 @@ const appleTests = [
 ] as const;
 const siteRuntimeInputs = [
   "website/worker.mjs",
+  "website/wrangler.toml",
   "website/public/assets/main.js",
   "website/public/assets/theme.js",
   "website/public/assets/licenses/dinosaur.txt",
