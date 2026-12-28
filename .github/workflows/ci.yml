@@ -454,7 +454,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: &portable-test-checkout
-          # Keep every suite, the README language inventory and the website scripts exercised by tests.
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /*
