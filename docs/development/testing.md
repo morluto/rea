@@ -1852,11 +1852,16 @@ that host runs the selected tests. Direct Apple inputs keep both native
 jobs. Package definitions, modules, toolchain inputs, unknown paths and
 missing checks keep the full portable suite and package baseline.
 
-Verifier scripts (`scripts/verify-*.mjs`, `scripts/verify/**/*.mjs`) and shared
-script libraries (`scripts/lib/*`, when no untraced consumer imports or names
-them) are traced like source modules. Changed Markdown, non-code `docs/` assets,
-issue templates, `LICENSE`, and `licenses/` inventories outside `src/` and
-`tests/` select only the tests that name them. Declarations, guard and layer
+The selector follows imports through `.mjs` and `.mts` verifiers under
+`scripts/verify/` and in `scripts/verify-*`. A test importing a verifier as
+`.mjs` also covers its `.mts` source. A missing TypeScript verifier or one
+without a traceable test keeps the full suite. Shared script libraries
+(`scripts/lib/*`) need a test and no untraced script consumer. An import
+from a TypeScript verifier still requires the full suite for a library edit.
+
+Changed Markdown, non-code `docs/` assets, issue templates, `LICENSE`, and
+`licenses/` inventories outside `src/` and `tests/` select only the tests that
+name them. Declarations, guard and layer
 baselines (`scripts/verify/baselines/*.json`,
 `scripts/lib/module-layers.baseline.json`), `.git-blame-ignore-revs`, Python
 analysis-efficiency test scripts, and advertised-schema summaries select no
