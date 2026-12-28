@@ -412,6 +412,25 @@ const CI_TEST_GROUPS = [
     ],
   },
   {
+    kind: "release workflow",
+    inputs: [
+      ".github/workflows/release.yml",
+      ".github/workflows/release-recovery.yml",
+    ],
+    companions: [
+      "docs/development/releasing.md",
+      "tests/support/workflowGit.ts",
+    ],
+    tests: [
+      ...SHARED_WORKFLOW_TESTS,
+      "tests/boundary/filesystem/ciVerifiedPackage.test.ts",
+      "tests/boundary/filesystem/mcpRegistryPublication.test.ts",
+      "tests/boundary/filesystem/releaseCheckpoint.test.ts",
+      "tests/boundary/filesystem/releaseRecovery.test.ts",
+      "tests/boundary/filesystem/releaseWorkflow.test.ts",
+    ],
+  },
+  {
     kind: "module owners",
     inputs: [TEST_OWNERS],
     tests: [

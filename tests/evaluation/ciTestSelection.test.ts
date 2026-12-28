@@ -549,7 +549,52 @@ it("selects the policy tests for changes to the pull request title workflow", ()
   );
 });
 
+const releaseWorkflowTests = [
+  "tests/boundary/filesystem/ciVerifiedPackage.test.ts",
+  "tests/boundary/filesystem/mcpRegistryPublication.test.ts",
+  "tests/boundary/filesystem/releaseCheckpoint.test.ts",
+  "tests/boundary/filesystem/releaseRecovery.test.ts",
+  "tests/boundary/filesystem/releaseWorkflow.test.ts",
+];
+
+it("keeps release guide readers and checkout helper consumers with the release workflows", () => {
+  const workflow = ".github/workflows/release.yml";
+  const recovery = ".github/workflows/release-recovery.yml";
+  const guide = "docs/development/releasing.md";
+  const helper = "tests/support/workflowGit.ts";
+  const reader = "tests/evaluation/guideReader.test.ts";
+  const checkout = "tests/boundary/filesystem/checkouts.test.ts";
+  const owners = [
+    ...verifierWorkflowInventory().common,
+    ...releaseWorkflowTests,
+  ];
+  const sources = {
+    ...Object.fromEntries(
+      [workflow, recovery, guide, helper, ...owners].map((path) => [path, ""]),
+    ),
+    [reader]: 'readFile("docs/development/releasing.md");',
+    [checkout]: 'import "../../support/workflowGit.js";',
+  };
+  const files = [workflow, recovery, guide, helper];
+  expect(selectedFiles(plan(files, sources))).toEqual(
+    [...owners, reader, checkout].toSorted(),
+  );
+  for (const input of [guide, helper]) {
+    const { [input]: _missing, ...remaining } = sources;
+    expect(plan(files, remaining).mode).toBe("full");
+  }
+});
+
 it.each([
+  {
+    kind: "release workflow",
+    inputs: [
+      ".github/workflows/release.yml",
+      ".github/workflows/release-recovery.yml",
+    ],
+    dedicated: releaseWorkflowTests,
+    unrelated: "scripts/ci/release-recovery.mjs",
+  },
   {
     kind: "module owners",
     inputs: ["scripts/ci/test-owners.mjs"],

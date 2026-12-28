@@ -1846,6 +1846,14 @@ test helpers, `CHANGELOG.md`, this guide and [Testing lanes](../testing-lanes.md
 Tests that name a changed document still run. A missing input or any other
 kind of edit keeps the full suite.
 
+Fast PRs that edit `release.yml` or `release-recovery.yml` run the shared
+workflow tests and the checks for both workflows, release checkpoints,
+verified packages and MCP publication. Test files, the changelog, the two
+testing guides, [Releasing](releasing.md) and the `workflowGit.ts` test
+helper can accompany these edits. If either workflow or a test owner is
+missing, or a release script or action changes, the full portable suite
+runs. Package checks and release qualification keep their own rules.
+
 Fast PRs that edit `scripts/ci/archive-build-sources.sh` run the shared
 workflow checks and the tests for all three archive consumers. The Nix,
 native client registration and Termux workflows and the files listed above
