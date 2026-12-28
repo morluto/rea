@@ -277,6 +277,6 @@ it("rejects an image without a PE signature", async () => {
   const failure = await parseBytes(bytes).catch((error: unknown) => error);
   expect(failure).toBeInstanceOf(ParseFailureError);
   expect(failure).toMatchObject({
-    failure: { kind: "malformed", format: "native-binary" },
+    failure: { kind: "unrecognized", format: "native-binary" },
   });
 });

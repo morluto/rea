@@ -14,6 +14,7 @@ import {
 import { artifactRangeLocation } from "./artifactRange.js";
 import { observedPeEvidence } from "./observedPeEvidence.js";
 import type { Result } from "../../domain/result.js";
+import { callerAnalysisParameters } from "../AnalysisInput.js";
 import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_pe_rich_header";
@@ -40,7 +41,7 @@ export class PeRichHeaderService extends BinaryDiagnosticService<PeRichHeaderPor
             value,
             identity,
             OPERATION,
-            parameters,
+            callerAnalysisParameters(rawInput)(parameters),
             record === null ? [] : [artifactRangeLocation(record)],
           );
         },

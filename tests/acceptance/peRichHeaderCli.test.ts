@@ -11,6 +11,7 @@ import {
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
+// distinct-adapter: CLI checks relative paths, --max-entries recovery below and above the ceiling, and agreement with a shared MCP call. MCP checks advertised hints, omitted versus explicit parameters in Evidence and relative-path refusal.
 type BinaryDiagnosticsContract =
   (typeof BINARY_DIAGNOSTICS_TOOL_CONTRACTS)[number];
 const contract = BINARY_DIAGNOSTICS_TOOL_CONTRACTS.find(

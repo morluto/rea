@@ -68,12 +68,12 @@ it("classifies a valid DOS target as unsupported for the PE Rich header", async 
     });
     expect(Buffer.compare(await readFile(path), bytes)).toBe(0);
     await writeFile(path, Buffer.from("MZ"));
-    const malformed = await provider.inspect(input);
-    if (malformed.ok) throw new Error("Expected malformed target");
-    expect(projectAnalysisError(malformed.error)).toMatchObject({
+    const truncated = await provider.inspect(input);
+    if (truncated.ok) throw new Error("Expected truncated target");
+    expect(projectAnalysisError(truncated.error)).toMatchObject({
       code: "unsupported_target",
       category: "unsupported_target",
-      details: { failure_kind: "malformed" },
+      details: { failure_kind: "truncated" },
     });
   } finally {
     await provider.close();
