@@ -694,6 +694,7 @@ jobs:
           REA_SHARD_DEADLINE_SECONDS: ${{ steps.budget.outputs.deadline }}
           REA_CI_SHARD_TESTS: *shard-tests
           REA_SHARD_JOURNAL: ${{ runner.temp }}/shard.jsonl
+          REA_CI_FAST_TEST_DATA: "1"
           REA_CI_TEST_HISTORY_DIRECTORY: .cache/ci-test-history
       - name: Upload shard progress artifact
         if: failure() && steps.built.outcome == 'failure'
@@ -1038,6 +1039,9 @@ jobs:
           REA_CI_TEST_HISTORY_DIRECTORY: .cache/ci-test-samples
           CI_TIMING_TIER: ${{ needs.changes.outputs.tier }}
         run: node scripts/ci/plan-test-shards.mjs >> "$GITHUB_OUTPUT"
+      - name: Prepare shared CLI and MCP test data
+        if: needs.changes.outputs.code == 'true' && needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full'
+        run: node --import tsx scripts/ci/prepare-fast-test-data.mjs
       - name: Prepare the test distribution
         id: runtime
         if: &publish-test-runtime >-
@@ -1068,6 +1072,7 @@ jobs:
             ${{ steps.runtime.outputs.path }}
             skills/
             .cache/ci-test-history/test-results.json
+            .cache/ci-fast-test-data.json
             docs/public/product-catalog.json
             docs/verification/managed-conformance-*.json
           include-hidden-files: true

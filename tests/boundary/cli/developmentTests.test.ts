@@ -538,6 +538,64 @@ describe("development test runner exact selection", () => {
   });
 });
 
+it("shares canonical schemas only for the lifetime of the fast built run", async () => {
+  const root = await multiProjectFixture("src/sharedMcp.test.ts");
+  await mkdir(join(root, "src/kernel"));
+  await mkdir(join(root, "tests/fixtures"), { recursive: true });
+  for (const file of [
+    "src/kernel/isRecord.ts",
+    "tests/fixtures/canonicalOutputSchema.ts",
+  ])
+    await copyFile(file, join(root, file));
+  await mkdir(join(root, ".cache"), { recursive: true });
+  await writeFile(
+    join(root, ".cache/ci-fast-test-data.json"),
+    JSON.stringify({
+      cliDetailCommands: ["shared-example"],
+      schemas: [
+        { name: "discover", output: { type: "array" } },
+        {
+          name: "inspect",
+          input: { type: "string" },
+          output: { type: "object" },
+        },
+      ],
+    }),
+  );
+  await writeFile(
+    join(root, "src/sharedSchemas.test.ts"),
+    `import { expect, inject, it } from "vitest";
+import { writeFileSync } from "node:fs";
+import { canonicalInputSchema, canonicalOutputSchema, lazyCanonicalToolDefinition } from "../tests/fixtures/canonicalOutputSchema.js";
+it("resolves snapshots by tool name", () => {
+  expect(process.env.REA_CI_FAST_TEST_DATA).toBeUndefined();
+  expect(inject("cliDetailCommands")).toEqual(["shared-example"]);
+  const definition = lazyCanonicalToolDefinition({ name: "inspect" });
+  expect(definition().outputSchema).toEqual({ type: "object" });
+  expect(definition()).toBe(definition());
+  expect(canonicalInputSchema("inspect")).toEqual({ type: "string" });
+  expect(canonicalOutputSchema("discover")).toEqual({ type: "array" });
+  expect(() => canonicalInputSchema("discover")).toThrow("Missing canonical input schema for discover");
+  expect(() => lazyCanonicalToolDefinition({ name: "absent" })).toThrow("No tool contract named absent");
+  const path = new Map(inject("canonicalSchemaFiles")).get("inspect");
+  writeFileSync("schema-" + process.env.REA_TEST_PROJECT, path);
+});
+`,
+  );
+  await run(
+    root,
+    process.execPath,
+    ["scripts/run-exact-tests.mjs", "ci-fast-built", "--maxWorkers=1"],
+    { ...process.env, REA_CI_FAST_TEST_DATA: "1" },
+  );
+  const path = await readFile(join(root, "schema-acceptance"), "utf8");
+  expect(await readFile(join(root, "schema-cli-boundary"), "utf8")).toBe(path);
+  await expect(lstat(path)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(lstat(join(root, "schema-domain"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+});
+
 describe("development test runner cancellation", () => {
   it.runIf(process.platform !== "win32")(
     "waits for the owned test process group on cancellation",
