@@ -62,6 +62,7 @@ it("keeps package, build and fixture inputs for runtime verifier checkouts", asy
     "scripts/prepare.mjs",
     "scripts/verify-browser-runtime.mjs",
     "src/main.ts",
+    "tests/conformance/c/arm.c",
     "tests/conformance/ghidra/fixture-toolchain.mjs",
     "tests/conformance/ghidra/loader-relocation.c",
     "tests/fixtures/historicalHar.ts",
@@ -75,6 +76,9 @@ it("keeps package, build and fixture inputs for runtime verifier checkouts", asy
     "docs/releases/notes.json",
     "src/domain/unrelated.test.ts",
     "tests/acceptance/unrelated.test.ts",
+    "tests/conformance/ghidra/unrelated.test.ts",
+    "tests/fixtures/unrelated.ts",
+    "tests/support/unrelated.ts",
     "website/worker.mjs",
   ]);
   expect(selected).toEqual([...inputs].toSorted());
