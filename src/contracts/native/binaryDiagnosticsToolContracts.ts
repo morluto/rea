@@ -663,7 +663,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_pe_rich_header", evidenceEffects),
     kind: "native-provider",
     description:
-      "Inspect one explicit local PE32/PE32+ image's Rich header without executing it or opening a disassembler. Finds the last DWORD-aligned Rich footer padded with zeros to the PE signature, walks back to its DanS marker, and returns the record's file range, XOR key, decoded padding, each @comp.id product ID, build number and use count, and whether the linker checksum over the DOS header, stub and entries reproduces the key. Product IDs are not mapped to tool or Visual Studio names. A missing footer is observed absence, not proof the image was built without Microsoft tools; a footer without its DanS marker or with a partial entry is reported as malformed. Reads a stable regular file; malformed PE headers and an exhausted entry budget return no partial success. Portable on supported Node hosts; no Windows SDK or engine installation required.",
+      "Read the Rich header of one local PE32/PE32+ image without executing it or opening a disassembler: file range, XOR key, padding, each @comp.id product ID, build and use count, and whether the linker checksum reproduces the key. Product IDs are not mapped to tool or Visual Studio names. A missing footer is observed absence, not proof that Microsoft tools were not used; a damaged record is reported as malformed. Malformed PE headers and an exhausted entry budget return no partial success.",
     inputSchema: inspectPeRichHeaderInputSchema,
     outputSchema: evidenceResultOf(peRichHeaderSchema),
     examples: [

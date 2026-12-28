@@ -81,7 +81,7 @@ export class PeRichHeaderProvider implements PeRichHeaderPort {
           },
         );
         return ok(report);
-      });
+      }, options?.signal);
     } catch (cause) {
       return err(
         projectPeBinaryFailure(
