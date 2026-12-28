@@ -52,7 +52,15 @@ jobs:
             /*
             !/docs/
             !/website/
+            !/CHANGELOG.md
+            !/assets/rea-plugin.png
+            !/scripts/*website*.py
+            !/scripts/verify/advertised-schemas/
             !/src/**/*.test.ts
+            !/tests/*/
+            /tests/support/
+            /tests/fixtures/*.ts
+            /tests/fixtures/evm/
             !/tests/**/*.test.ts
             /src/domain/evm/*.test.ts
             /src/evm/*.test.ts

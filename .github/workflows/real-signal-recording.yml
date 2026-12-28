@@ -38,7 +38,14 @@ jobs:
             /*
             !/docs/
             !/website/
+            !/CHANGELOG.md
+            !/assets/rea-plugin.png
+            !/scripts/*website*.py
+            !/scripts/verify/advertised-schemas/
             !/src/**/*.test.ts
+            !/tests/*/
+            /tests/support/
+            /tests/fixtures/*.ts
             !/tests/**/*.test.ts
             /src/process/LinuxResourceLimits.test.ts
             /src/domain/signals/*.test.ts
