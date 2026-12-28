@@ -1008,6 +1008,7 @@ def main():
                     "website/worker.test.mjs",
                     "website/home-art-theme.test.mjs",
                     "website/page-enhancements.test.mjs",
+                    "website/notes-commands.test.mjs",
                     "website/language-suggestion.test.mjs",
                     "website/guide-search-casing.test.mjs",
                 ],

@@ -1,0 +1,72 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+const guide = readFileSync(
+  new URL("./public/guides/javascript/index.html", import.meta.url),
+  "utf8",
+);
+function sample(id) {
+  assert.ok(guide.includes('data-copy="' + id + '"'));
+  const start = '<code id="' + id + '">';
+  assert.ok(guide.includes(start));
+  return guide.split(start)[1].split("</code>")[0].replaceAll("&gt;", ">");
+}
+
+test("Notes analysis is one command in PowerShell 7 and POSIX shells", () => {
+  const command = sample("javascript-command");
+  assert.doesNotMatch(command, /[\r\n]/);
+  assert.match(command, /--detail complete --json > notes-evidence\.json$/);
+});
+
+test("the Notes PowerShell 5.1 examples keep redirection inside cmd", () => {
+  for (const id of ["javascript-analysis-win", "javascript-trace-win"]) {
+    assert.match(
+      sample(id),
+      /^cmd\.exe \/d \/c --% ".+ > notes-(evidence|trace)\.json"$/,
+    );
+  }
+});
+
+test(
+  "Windows PowerShell passes the complete UTF-8 Notes evidence to the trace",
+  {
+    skip: process.platform !== "win32",
+  },
+  (t) => {
+    const cwd = mkdtempSync(join(tmpdir(), "Notes example "));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    const evidence = { evidence_id: "example", label: "café 東京" };
+    writeFileSync(join(cwd, "fixture.json"), JSON.stringify(evidence));
+    writeFileSync(
+      join(cwd, "npx.cmd"),
+      [
+        "@echo off",
+        'if "%3"=="analyze-javascript-application" type fixture.json',
+        'if "%3"=="trace-application-feature" node -e "process.stdin.pipe(process.stdout)"',
+      ].join("\r\n"),
+    );
+    for (const id of ["javascript-analysis-win", "javascript-trace-win"]) {
+      execFileSync(
+        "powershell.exe",
+        ["-NoProfile", "-NonInteractive", "-Command", sample(id)],
+        {
+          cwd,
+          timeout: 15000,
+          windowsHide: true,
+        },
+      );
+    }
+    assert.deepEqual(
+      JSON.parse(readFileSync(join(cwd, "notes-trace.json"), "utf8")),
+      {
+        application: evidence,
+        seed: { kind: "channel", value: "notes:export" },
+        direction: "both",
+      },
+    );
+  },
+);
