@@ -30,6 +30,8 @@ jobs:
             !/scripts/*website*.py
             !/scripts/*/
             /scripts/lib/
+            !/scripts/verify-*.mjs
+            /scripts/verify-documentation-routes.mjs
             /scripts/ci/portable-build-cache.mjs
             /scripts/ci/static-task-context.mjs
             /scripts/fixtures/managed/

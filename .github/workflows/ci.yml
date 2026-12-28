@@ -522,6 +522,9 @@ jobs:
             !/scripts/*website*.py
             !/scripts/*/
             /scripts/lib/
+            !/scripts/verify-*.mjs
+            /scripts/verify-conformance-fixtures.mjs
+            /scripts/verify-reconstruction-readiness.mjs
             /scripts/ci/portable-build-cache.mjs
             /scripts/ci/static-task-context.mjs
             /scripts/fixtures/managed/
@@ -841,6 +844,8 @@ jobs:
             !/scripts/*website*.py
             !/scripts/*/
             /scripts/lib/
+            !/scripts/verify-*.mjs
+            /scripts/verify-real-cutter.mjs
             /scripts/ci/portable-build-cache.mjs
             /scripts/ci/static-task-context.mjs
             /scripts/verify/mutation-target-tsconfig.mjs
@@ -1981,6 +1986,8 @@ jobs:
             !/scripts/*website*.py
             !/scripts/*/
             /scripts/lib/
+            !/scripts/verify-*.mjs
+            /scripts/verify-documentation-routes.mjs
             /scripts/ci/portable-build-cache.mjs
             /scripts/ci/static-task-context.mjs
             /scripts/fixtures/managed/
