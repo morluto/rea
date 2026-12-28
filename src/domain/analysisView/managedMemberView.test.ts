@@ -1,3 +1,7 @@
+import {
+  PAGED_TEXTS,
+  readProjectedPages,
+} from "../../../tests/support/viewPages.js";
 import { expect, it, vi } from "vitest";
 import * as valueCounts from "../valueCounts.js";
 import type { z } from "zod";
@@ -756,85 +760,21 @@ it("preserves paging and unknown counts on first and repeated sealed-parent quer
   }
 });
 
-it("continues byte-limited managed user-string pages", () => {
-  const report = methodFacts();
-  const literals = Array.from({ length: 16 }, (_, index) => ({
-    token: "0x70" + (index + 1).toString(16).padStart(6, "0"),
-    offset: index * 80_002,
-    value: String(index) + ":" + "é".repeat(40_000),
+it("keeps every managed user string across byte-bounded pages", () => {
+  const literals = PAGED_TEXTS.map((text, index) => ({
+    token: `0x70${String(index + 1).padStart(6, "0")}`,
+    offset: index * ANALYSIS_VIEW_PAGE_BYTES,
+    value: `é${text}`,
   }));
-  const input = parent({
-    ...report,
-    user_strings: { state: "complete", issues: [], literals },
-  });
-  const read = (offset: number) => {
-    const result = projectManagedMemberView(
-      input,
-      managedMembersViewRequestSchema.parse({
-        kind: "managed-members",
-        collection: "user_strings",
-        offset,
-        limit: literals.length,
-      }),
-    );
-    if (!result.ok) throw result.error;
-    if (!("page" in result.value))
-      throw new Error("Expected managed member page");
-    expect(Buffer.byteLength(JSON.stringify(result.value))).toBeLessThanOrEqual(
-      ANALYSIS_VIEW_PAGE_BYTES,
-    );
-    return result.value;
-  };
-  const first = read(0);
-  expect(first.coverage.total).toBe(literals.length);
-  const next = first.coverage.next_offset;
-  if (next === null) throw new Error("Expected continuation");
-  expect(next).toBe(first.page.rows.length);
-  const second = read(next);
-  expect(second.coverage.next_offset).toBeNull();
-  expect([...first.page.rows, ...second.page.rows]).toEqual(literals);
-});
-
-it("returns an oversized retained user string on its own and then continues", () => {
-  const report = methodFacts();
-  const literals = [
-    {
-      token: "0x70000001",
-      offset: 1,
-      value: "é".repeat(ANALYSIS_VIEW_PAGE_BYTES / 2),
-    },
-    {
-      token: "0x70000002",
-      offset: ANALYSIS_VIEW_PAGE_BYTES + 10,
-      value: "next",
-    },
-  ];
   const source = parent({
-    ...report,
+    ...methodFacts(),
     user_strings: { state: "complete", issues: [], literals },
   });
-  const read = (offset: number) =>
-    projectManagedMemberView(
+  expect(
+    readProjectedPages(
       source,
-      managedMembersViewRequestSchema.parse({
-        kind: "managed-members",
-        collection: "user_strings",
-        offset,
-        limit: 2,
-      }),
-    );
-  expect(read(0)).toMatchObject({
-    ok: true,
-    value: {
-      page: { rows: [literals[0]] },
-      coverage: { total: 2, next_offset: 1 },
-    },
-  });
-  expect(read(1)).toMatchObject({
-    ok: true,
-    value: {
-      page: { rows: [literals[1]] },
-      coverage: { total: 2, next_offset: null },
-    },
-  });
+      { kind: "managed-members", collection: "user_strings" },
+      "page.rows",
+    ),
+  ).toEqual(literals);
 });

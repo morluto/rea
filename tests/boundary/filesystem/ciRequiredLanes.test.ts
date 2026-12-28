@@ -23,6 +23,7 @@ import {
 } from "../../support/workflowGit.js";
 import {
   conditionValue,
+  packageVerificationCommand,
   readWorkflow,
   stepConditionValue,
   stepsSchema,
@@ -667,7 +668,7 @@ it("delivers the built distribution to both shard jobs and SQLite while keeping 
   const isolated = `
     PATH=/dev/null
     tar() {
-      if [[ $1 == --use-compress-program=zstd* ]]; then zstd
+      if [[ $1 == '--use-compress-program=zstd -6 -T4 --long=26' ]]; then zstd
       else [[ $1 == -cf ]]; fi
     }
   `;
@@ -1296,7 +1297,7 @@ it("retains and uploads the verified package only on full Linux x64 runs", async
   const { jobs } = await workflow();
   const steps = stepsSchema.parse(jobs["package-e2e"]?.steps);
   const verifiers = steps.filter(
-    (step) => step.run?.trim() === "node --run verify:package",
+    (step) => step.run?.trim() === packageVerificationCommand,
   );
   const uploads = steps.filter(
     (step) => step.with?.name === "verified-release-package",

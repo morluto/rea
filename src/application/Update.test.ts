@@ -318,53 +318,50 @@ describe("update failures and version boundaries", () => {
     expect(host.installedVersions).toEqual(["3.3.0"]);
   });
 
-  it("preserves registry errors without installation", async () => {
-    const host = new FakeUpdateHost();
-    host.release = err({
-      kind: "unavailable",
-      detail: "npm registry returned HTTP 503",
-    });
-    const result = await runUpdate("3.2.1", host);
-    expect(result).toMatchObject({
-      status: "failed",
-      reason: "version-check",
-      latestVersion: null,
-    });
-    expect(result).toHaveProperty(
-      "remediation",
-      expect.stringContaining("HTTP 503"),
-    );
-    expect(result).toHaveProperty(
-      "remediation",
-      expect.stringContaining("registry access"),
-    );
-    expect(host.installedVersions).toEqual([]);
-  });
-
-  it("distinguishes local package-manager startup from registry failure", async () => {
-    const host = new FakeUpdateHost();
-    host.release = err({
-      kind: "package-manager-unavailable",
-      manager: "bun",
-      detail: "spawn bun ENOENT",
-    });
-    const result = await runUpdate("3.2.1", host);
-    expect(result).toMatchObject({
-      status: "failed",
-      reason: "version-check",
-      latestVersion: null,
-      remediation: expect.stringContaining("spawn bun ENOENT"),
-    });
-    expect(result).toHaveProperty(
-      "remediation",
-      expect.stringContaining("repair its launcher"),
-    );
-    expect(result).toHaveProperty(
-      "remediation",
-      expect.not.stringContaining("registry access"),
-    );
-    expect(host.installedVersions).toEqual([]);
-  });
+  it.each([
+    [
+      { kind: "unavailable", detail: "npm registry returned HTTP 503" },
+      ["HTTP 503", "registry access"],
+      [],
+    ],
+    [
+      {
+        kind: "package-manager-unavailable",
+        manager: "bun",
+        detail: "spawn bun ENOENT",
+      },
+      ["spawn bun ENOENT", "repair its launcher"],
+      ["registry access"],
+    ],
+    [
+      { kind: "invalid-metadata", detail: "expected one version string" },
+      ["expected one version string"],
+      ["registry access"],
+    ],
+  ] as const)(
+    "explains a failed version check without installation: %j",
+    async (failure, stated, withheld) => {
+      const host = new FakeUpdateHost();
+      host.release = err(failure);
+      const result = await runUpdate("3.2.1", host);
+      expect(result).toMatchObject({
+        status: "failed",
+        reason: "version-check",
+        latestVersion: null,
+      });
+      for (const text of stated)
+        expect(result).toHaveProperty(
+          "remediation",
+          expect.stringContaining(text),
+        );
+      for (const text of withheld)
+        expect(result).toHaveProperty(
+          "remediation",
+          expect.not.stringContaining(text),
+        );
+      expect(host.installedVersions).toEqual([]);
+    },
+  );
 
   it.each(["latest", "", "3.3", "$(echo bad)"])(
     "rejects invalid release metadata %s before installation",
@@ -378,29 +375,6 @@ describe("update failures and version boundaries", () => {
       expect(host.installedVersions).toEqual([]);
     },
   );
-
-  it("describes invalid release metadata without blaming registry access", async () => {
-    const host = new FakeUpdateHost();
-    host.release = err({
-      kind: "invalid-metadata",
-      detail: "expected one version string",
-    });
-    const result = await runUpdate("3.2.1", host);
-    expect(result).toMatchObject({
-      status: "failed",
-      reason: "version-check",
-      latestVersion: null,
-    });
-    expect(result).toHaveProperty(
-      "remediation",
-      expect.stringContaining("expected one version string"),
-    );
-    expect(result).toHaveProperty(
-      "remediation",
-      expect.not.stringContaining("registry access"),
-    );
-    expect(host.installedVersions).toEqual([]);
-  });
 
   it.each([
     ["3.4.0", "3.3.0"],

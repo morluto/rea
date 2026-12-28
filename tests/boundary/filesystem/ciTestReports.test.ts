@@ -1184,6 +1184,7 @@ const readPackageScripts = async () =>
 it("keeps CI scripts launched by node --run free of npm lifecycle hooks", async () => {
   const scripts = await readPackageScripts();
   for (const command of [
+    "build:cached",
     "check:ci:deep:tasks",
     "check:ci:fast:tasks",
     "knip:production",
@@ -1192,6 +1193,7 @@ it("keeps CI scripts launched by node --run free of npm lifecycle hooks", async 
     "test:ci:merge",
     "test:ci:shard:run",
     "test:fast",
+    "test:focused",
     "test:prepare",
     "test:python",
     "verify:mutation-targets",
@@ -1518,7 +1520,7 @@ it("preserves Vitest JUnit diagnostics across buffered writes", async () => {
       skip();
     });
     it("failure <&>", () => {
-      console.log("界".repeat(70000));
+      console.log("界abc".repeat(70_000));
       console.error("captured stderr");
       throw new Error("fixture failure");
     });
@@ -1547,6 +1549,7 @@ it("preserves Vitest JUnit diagnostics across buffered writes", async () => {
       '$1"',
     );
   const reference = await xml("reference.xml");
+  expect(reference.length).toBeGreaterThan(256 * 1024);
   for (const diagnostic of [
     "plain pass",
     "nested &gt; child",
@@ -1568,7 +1571,7 @@ it("preserves Vitest JUnit diagnostics across buffered writes", async () => {
     "<skipped/>",
     "fixture failure",
     "captured stderr",
-    "界".repeat(70000),
+    "界abc".repeat(70_000),
     "unhandled fixture rejection",
   ])
     expect(reference).toContain(diagnostic);
@@ -2054,6 +2057,12 @@ it("packs branch hit pairs without changing mixed rows", async () => {
     4: [24, 27],
   };
   expect(totals).toEqual(Array(3).fill(expected));
+  for (const invalid of [null, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    const malformed = withRows([0, 4, [2], 3, 0, [5, 6, invalid], 8, 9]);
+    await expect(
+      provider.mergeReports([single, single, malformed]),
+    ).rejects.toThrow("Invalid coverage counters");
+  }
   for (const invalid of [[1], [2, [3]], [null, 4], [5, 1.5]])
     await expect(provider.mergeReports([withRows(invalid)])).rejects.toThrow(
       "Invalid coverage counters",
@@ -2522,7 +2531,7 @@ it("merges coverage from complementary CI shards and enforces global thresholds"
     "export const sign = x => x > 0 ? 1 : -1;",
   );
   await mkdir(join(root, "nested"));
-  const unusedName = "unused".repeat(24_000);
+  const unusedName = "unused".repeat(48_000);
   await writeFile(
     join(root, "nested/unused.js"),
     `export function ${unusedName}() { return "東京🚀"; }`,
@@ -2569,6 +2578,7 @@ it("merges coverage from complementary CI shards and enforces global thresholds"
     "--coverage.thresholds.branches=100",
   ]);
   const info = await readFile(join(root, "coverage/lcov.info"), "utf8");
+  expect(info.length).toBeGreaterThan(256 * 1024);
   expect(info).toContain("SF:logic.js");
   expect(info).toContain("SF:" + join("nested", "unused.js"));
   expect(info).toContain(unusedName);
@@ -2600,7 +2610,7 @@ it("merges coverage from complementary CI shards and enforces global thresholds"
     );
   };
   const page = await readPage("nested/unused.js.html");
-  expect(page.length).toBeGreaterThan(64 * 1024);
+  expect(page.length).toBeGreaterThan(256 * 1024);
   expect(page).toContain("東京🚀");
   const index = await readPage("index.html");
   expect(index).toContain("logic.js");
@@ -2608,7 +2618,9 @@ it("merges coverage from complementary CI shards and enforces global thresholds"
   await expect(
     run([
       ...merge,
+      "--coverage.reporter=text",
       `--coverage.reporter=${coverageFiles}`,
+      "--coverage.reporter=text-summary",
       "--coverage.thresholds.functions=100",
     ]),
   ).rejects.toMatchObject({

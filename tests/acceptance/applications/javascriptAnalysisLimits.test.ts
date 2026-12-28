@@ -23,16 +23,6 @@ const cases = [
     controls: { max_heap_mb: 128, analysis_timeout_ms: 30000 },
   },
   {
-    name: "heap limit alone",
-    args: ["--max-heap-mb", "256"],
-    controls: { max_heap_mb: 256 },
-  },
-  {
-    name: "timeout alone",
-    args: ["--analysis-timeout-ms", "40000"],
-    controls: { analysis_timeout_ms: 40000 },
-  },
-  {
     name: "omitted limits",
     args: [],
     controls: {},

@@ -59,7 +59,9 @@ const explicitPaths = async (
           .flatMap((job) => job.steps ?? [])
           .map((step) => step.run)
           .filter((value) =>
-            value?.trim().startsWith("npm run test:focused -- "),
+            /^(?:npm run|node --run) test:focused -- /u.test(
+              value?.trim() ?? "",
+            ),
           );
   expect(
     runs.length,
@@ -136,7 +138,7 @@ describe("curated Windows test lane", () => {
       (step) => step.run === "node --run verify:windows-native:artifact",
     );
     const build = steps.findIndex(
-      (step) => step.run === "npm run build:cached",
+      (step) => step.run === "node --run build:cached",
     );
     expect(download).toBeGreaterThanOrEqual(0);
     expect(verify).toBeGreaterThan(download);
@@ -149,7 +151,7 @@ describe("curated Windows test lane", () => {
     );
     const steps = workflow.jobs["windows-curated"]?.steps ?? [];
     const build = steps.findIndex(
-      (step) => step.run === "npm run build:cached",
+      (step) => step.run === "node --run build:cached",
     );
     const boundary = steps.findIndex(
       (step) => step.with?.name === "windows-process-boundary-fixture",
@@ -207,7 +209,7 @@ it("checks Windows source independently of the built runtime and native fixtures
   }
   for (const command of [
     "node --run verify:windows-native:artifact",
-    "npm run build:cached",
+    "node --run build:cached",
   ]) {
     expect(steps.find((step) => step.run === command)?.if).toBe(runtimeRows);
   }
