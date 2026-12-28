@@ -191,6 +191,24 @@ describe("development test runner comparison base", () => {
     expect(plan.stderr).toContain("merge-base");
   });
 
+  it("distinguishes unrelated history from an unresolved base ref", async () => {
+    const root = await fixture();
+    await git(root, "switch", "--orphan", "unrelated");
+    await writeFile(join(root, "README.md"), "# Unrelated history\n");
+    await git(root, "add", "README.md");
+    await commit(root, "unrelated root");
+    await git(root, "switch", "main");
+
+    await expect(
+      testCommand(root, "changed", "--base", "unrelated", "--dry-run"),
+    ).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining(
+        "HEAD and unrelated have no common ancestor. Pass --base with a revision that shares history with HEAD.",
+      ),
+    });
+  });
+
   it("tells a shallow checkout to deepen history when the base ref exists", async () => {
     const upstream = await fixture();
     const ancestor = (await git(upstream, "rev-parse", "HEAD")).stdout.trim();
