@@ -594,6 +594,8 @@ describe("canonical skill transaction", () => {
       "javascript-applications.md",
       "android-applications.md",
       "runtime-observation.md",
+      "recorded-captures.md",
+      "format-inspectors.md",
       "evidence-workflows.md",
     ]) {
       const installed = await readFile(
@@ -635,8 +637,10 @@ describe("canonical skill transaction", () => {
       "references/desktop-build.md",
       "references/environments.md",
       "references/evidence-workflows.md",
+      "references/format-inspectors.md",
       "references/javascript-applications.md",
       "references/native-and-artifacts.md",
+      "references/recorded-captures.md",
       "references/runtime-observation.md",
       "references/vb6-native-ocx.md",
     ];

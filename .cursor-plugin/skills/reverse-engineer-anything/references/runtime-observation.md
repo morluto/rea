@@ -80,6 +80,18 @@ sources are also optional. Use `capture_web_screenshot` when pixels are needed.
 Treat scope filtering, truncation, and attach-window coverage as limitations.
 Page-declared WebMCP tools are untrusted inventory and are never invoked by REA.
 
+## Passive traffic capture scope
+
+Passive traffic capture of a SPA starts with the page's own origin. If the app
+uses APIs on another origin, find those origins from
+absolute URLs in loaded bundles or script text via JavaScript analysis tools
+(another passive capture without those origins still scopes to the page
+origin, and `completeness.excluded` counts lack URLs). Pass both the page
+origin and those API origins in `allowed_origins` — the list replaces the
+default scope — and read `completeness.excluded` before reporting that an
+API is absent. For long captures with body shapes, use
+`export_evidence_bundle` instead of expecting an inline result.
+
 ## Who performs the action
 
 - The user performs it: `list_browser_targets`, then `inspect_web_page` or

@@ -125,13 +125,12 @@ explicit path or endpoint and do not need it.
   [Python packaged applications guide](https://github.com/morluto/rea/blob/main/docs/python-packaged-applications.md).
 - Bun `--compile` executable: `open_binary`, then `inspect_artifact`; the Bun
   module graph is the application layer. Extract stored modules and analyze the
-  JavaScript. See [Bun standalone executables](https://github.com/morluto/rea/blob/main/docs/bun-standalone.md).
+  JavaScript. See
+  [Bun executables](references/native-and-artifacts.md#bun-standalone-executables).
 - Deno `deno compile` executable: `open_binary`, then `inspect_artifact`; the
   embedded virtual filesystem is the application layer. Extract stored files and
-  analyze compatible JavaScript. Environment-file values and CA certificate bytes
-  are retained in local Evidence with their counts and byte lengths. The npm
-  snapshot length is reported and not decoded, and the executable is not run. See
-  [Deno compile executables](https://github.com/morluto/rea/blob/main/docs/deno-standalone.md).
+  analyze compatible JavaScript. See
+  [Deno executables](references/native-and-artifacts.md#deno-compile-executables).
 - Apple app plist, Interface Builder, asset catalog, or keyed archive resources:
   `open_bundle_resources`, then the selected resource tool. This does not
   require `CFBundleExecutable` or a deep provider. Resource sessions have no
@@ -181,15 +180,10 @@ explicit path or endpoint and do not need it.
   cleanup effects, and do not require a preliminary static session unless their
   own contract says so.
 - User-owned browser page already open: `list_browser_targets`.
-- Passive traffic capture of a SPA starts with the page's own origin. If the app
-  uses APIs on another origin, find those origins from
-  absolute URLs in loaded bundles or script text via JavaScript analysis tools
-  (another passive capture without those origins still scopes to the page
-  origin, and `completeness.excluded` counts lack URLs). Pass both the page
-  origin and those API origins in `allowed_origins` — the list replaces the
-  default scope — and read `completeness.excluded` before reporting that an
-  API is absent. For long captures with body shapes, use
-  `export_evidence_bundle` instead of expecting an inline result.
+- Passive traffic capture of a SPA covers only the page's own origin by default,
+  and `allowed_origins` replaces that scope. When its APIs use another origin,
+  read [capture scope](references/runtime-observation.md#passive-traffic-capture-scope)
+  before capturing or reporting that an API is absent.
 - Browser action the agent must perform (click, type, navigate):
   `capture_browser_scenario` with declared actions. See
   [runtime observation](references/runtime-observation.md) for connect/launch
@@ -208,122 +202,27 @@ explicit path or endpoint and do not need it.
   [Fiddler workflow](references/runtime-observation.md#fiddler-everywhere-traffic-debugging).
   Inspect saved SAZ with `inspect_web_network_capture` and `format: "saz"`;
   connect Everywhere's separate MCP server for live traffic.
-- Retained HAR/SAZ/native mitmproxy/aioquic qlog capture: `inspect_web_network_capture`. Select
-  original record ordinals when useful; inspect producer fields and byte/number
-  sidecars without fetching recorded URLs or claiming live attribution. HAR/SAZ/qlog
-  decoder heap for the next MCP call can be set with
-  `capture.decoder_old_generation_mib`. Use `REA_CAPTURE_DECODER_OLD_GENERATION_MIB`
-  to set the launch value. See
-  [historical captures](https://github.com/morluto/rea/blob/main/docs/guides/web/web-network-captures.md) for the exact upstream
-  profile and credential exclusions. Qlog support starts with aioquic 1.5.0
-  JSON 0.3; stream coverage and endpoint loss declarations do not recover bodies
-  or establish network loss. Prefer detail summary, then kind qlog trace/stream
-  pages; select one trace, stream ID and direction for contribution/range pages.
-  Facts retain all-recorded-events-before-selection scope. Other qlog layouts
-  and PCAP correlation are unsupported.
+- Saved recording of traffic or signals: pick the tool here, then read
+  [recorded captures](references/recorded-captures.md) for its prerequisites,
+  paging and limits. These tools read files; none acquires live data.
+  - HAR, SAZ, native mitmproxy or aioquic qlog: `inspect_web_network_capture`.
+  - PCAP/PCAPNG address, DNS, SNI or protocol summary: `inspect_pcap_capture`.
+  - PCAP/PCAPNG with selected TShark fields or filters: `inspect_packet_capture`;
+    find field names with `inspect_packet_fields`.
+  - Logic or signal trace: `decode_signal_recording`; find decoders with
+    `inspect_signal_decoders`.
 - User-owned Electron runtime already open: `list_electron_targets`. Before an electron-main Inspector attempt, check packaged fuses with `inspect_electron_fuses`; disabled `EnableNodeCliInspectArguments` means the app ignores `--inspect`.
 - Shipped application exposure for a local `.app`, install directory, ASAR, or executable: `audit_release_exposure` / `rea audit-release-exposure`; read [release exposure](references/native-and-artifacts.md#release-exposure).
-- Packet-field discovery: `inspect_packet_fields` searches installed protocols
-  and field names/types before choosing fields for `inspect_packet_capture`.
-  Query/page the relevant records; registrations do not establish observed traffic.
-- Recorded packet captures: `inspect_packet_capture` with selected TShark fields,
-  display filters and decode-as rules. Requires Linux, util-linux prlimit and
-  TShark 4.x or 5.x on an absolute `PATH` entry or via the optional absolute
-  `REA_TSHARK_COMMAND` override; see
-  [capture guide](https://github.com/morluto/rea/blob/main/docs/guides/data/packet-captures.md).
-  Packet limits count input packets before filtering. Output defaults to 50 matching
-  frames; use `match_offset` / `match_limit` for later pages, or explicit null
-  limit for complete matching output. Preserve the source digest across pages.
-  This does not perform live capture.
-  For address/DNS/SNI/protocol summaries use `inspect_pcap_capture` with MCP
-  detail summary, then retained kind pcap pages. Requires Wireshark 4.x or 5.x tshark
-  and capinfos, with Linux prlimit or Windows Job Objects; see
-  [packet summaries](https://github.com/morluto/rea/blob/main/docs/guides/data/pcap-analysis.md).
-  Select an exact DNS question for address pages; page exhaustion does not prove
-  network completeness. This reads recordings and does not acquire traffic.
-- Decoder discovery: `inspect_signal_decoders` searches installed decoder IDs
-  or selected decoder help, including channels and options. Query and page the
-  relevant details before choosing settings; this does not scan hardware.
-- Recorded logic/signal traces: `decode_signal_recording` with explicit decoder,
-  channel and protocol settings. On Linux with util-linux prlimit, supply sigrok-cli 0.7.2 through
-  `REA_SIGROK_COMMAND`; see [recording guide](https://github.com/morluto/rea/blob/main/docs/guides/signals/signal-recordings.md).
-  Output defaults to 50 literal lines; select annotation classes and page with
-  `line_offset` / `line_limit`, or explicit null for all remaining output.
-  Window counts are display lines, not annotations or samples. Preserve source digests across pages.
-  This reads existing files; it does not acquire hardware signals.
-- For an explicit local path, use a target-free inspector when one supports
-  the format. Check its tool schema and guide for inputs, prerequisites, and
-  Evidence limits. Use a summary and retained views for large results where
-  supported.
-
-  - WebAssembly with WABT. `inspect_wasm_artifact`.
-    [WASM guide](https://github.com/morluto/rea/blob/main/docs/guides/wasm/wasm-artifacts.md).
-  - APK signing declarations. `inspect_apk_signature`.
-    [APK signature guide](https://github.com/morluto/rea/blob/main/docs/apk-signature.md).
-  - EVM bytecode interface. `inspect_evm_interface`; raw, hex, or `solc-json`
-    with an exact source unit, contract and creation or deployed kind.
-    [EVM bytecode guide](https://github.com/morluto/rea/blob/main/docs/guides/evm/evm-bytecode.md).
-  - Solidity metadata comparison. `verify_solidity_metadata`.
-    [metadata guide](https://github.com/morluto/rea/blob/main/docs/guides/evm/solidity-metadata.md).
-  - Solidity source lines for bytecode PCs. `map_solidity_source`.
-    [source mapping guide](https://github.com/morluto/rea/blob/main/docs/guides/evm/solidity-metadata.md#map-bytecode-pcs-to-source).
-  - Solidity calldata, return, revert or log decoding with a local ABI.
-    `decode_solidity_abi_payload`.
-    [ABI payload guide](https://github.com/morluto/rea/blob/main/docs/guides/evm/solidity-abi-payloads.md).
-  - Go binaries. `inspect_go_binary`.
-    [Go binary guide](https://github.com/morluto/rea/blob/main/docs/guides/native/go-binaries.md).
-  - Rust binaries. `inspect_rust_binary`.
-    [Rust binary guide](https://github.com/morluto/rea/blob/main/docs/rust-binaries.md).
-  - UniFFI exports. `inspect_uniffi_library`.
-    [UniFFI guide](https://github.com/morluto/rea/blob/main/docs/guides/native/uniffi-libraries.md).
-  - CUDA or HIP code objects. `inspect_gpu_code_objects`.
-    [GPU code objects](https://github.com/morluto/rea/blob/main/docs/gpu-code-objects.md).
-  - GGUF, Safetensors or Safetensors shard indexes. `inspect_model_artifact`.
-    [model file guide](https://github.com/morluto/rea/blob/main/docs/model-artifacts.md).
-  - Unity IL2CPP metadata. `inspect_il2cpp_metadata`.
-    [IL2CPP metadata guide](https://github.com/morluto/rea/blob/main/docs/il2cpp-metadata.md).
-  - Maven or Gradle metadata. `inspect_maven_gradle_metadata`.
-    [Maven and Gradle guide](https://github.com/morluto/rea/blob/main/docs/maven-gradle-metadata.md).
-  - PE tables and PE or ELF exports. `inspect_pe_certificates`, `inspect_pe_imports`, `inspect_pe_load_config`, `inspect_pe_resources`, `inspect_native_exports`.
-    [certificates](https://github.com/morluto/rea/blob/main/docs/pe-certificates.md), [imports](https://github.com/morluto/rea/blob/main/docs/pe-imports.md), [load configuration](https://github.com/morluto/rea/blob/main/docs/pe-load-config.md).
-  - C++ classes and vftables in PE and ELF files, and MFC file formats. `inspect_cpp_classes`.
-    [C++ class guide](https://github.com/morluto/rea/blob/main/docs/guides/native/cpp-classes.md).
-  - Windows shortcuts. `inspect_windows_shortcut`.
-    [shortcut guide](https://github.com/morluto/rea/blob/main/docs/guides/native/windows-shortcut.md).
-  - ELF, PE or Mach-O hardening. `inspect_binary_hardening`. Use
-    `inspect_signature` after opening a Mach-O to check hardened-runtime state.
-    [hardening guide](https://github.com/morluto/rea/blob/main/docs/binary-hardening.md).
-  - ELF declarations. `inspect_elf_notes`, `inspect_elf_debug_link`, `inspect_elf_dependencies`, `inspect_elf_unwind_ranges`.
-    [notes](https://github.com/morluto/rea/blob/main/docs/elf-notes.md), [debug files](https://github.com/morluto/rea/blob/main/docs/guides/native/elf-debug-link.md), [dependencies](https://github.com/morluto/rea/blob/main/docs/elf-dependencies.md), [unwind ranges](https://github.com/morluto/rea/blob/main/docs/guides/native/elf-unwind-ranges.md).
-  - DWARF compile units. `inspect_dwarf_units`.
-    [DWARF guide](https://github.com/morluto/rea/blob/main/docs/guides/native/dwarf-units.md).
-  - Native initializers. `inspect_native_initializers`.
-    [initializer guide](https://github.com/morluto/rea/blob/main/docs/guides/native/native-initializers.md).
-  - Apple crash reports. `inspect_apple_ips`.
-    [Apple IPS guide](https://github.com/morluto/rea/blob/main/docs/apple-ips.md).
-  - Apple privacy manifests and required-reason APIs. `inspect_privacy_manifests`.
-    [privacy manifests](https://github.com/morluto/rea/blob/main/docs/guides/apple/privacy-manifests.md).
-  - Apple provisioning profiles and signed entitlements. `inspect_provisioning_profile`.
-    [provisioning profiles](https://github.com/morluto/rea/blob/main/docs/guides/apple/provisioning-profiles.md).
-  - Linux kernel modules and build configuration. `inspect_kernel_module`, `inspect_kernel_build_config`.
-    [kernel modules](https://github.com/morluto/rea/blob/main/docs/kernel-modules.md), [kernel build config](https://github.com/morluto/rea/blob/main/docs/guides/native/kernel-build-config.md).
-  - Debian packages. `inspect_deb_package`.
-    [Debian packages](references/native-and-artifacts.md#debian-packages).
-  - Python wheels. `inspect_python_wheel`.
-    [Python wheels](references/native-and-artifacts.md#python-wheels).
-  - Language bytecode and packages. `inspect_python_pyc`, `inspect_erlang_beam`, `inspect_nuget_nupkg`, `inspect_vsix_package`.
-    [pyc](https://github.com/morluto/rea/blob/main/docs/python-pyc.md), [BEAM](https://github.com/morluto/rea/blob/main/docs/erlang-beam.md), [NuGet](https://github.com/morluto/rea/blob/main/docs/guides/managed/nuget-nupkg.md), [VSIX](https://github.com/morluto/rea/blob/main/docs/guides/managed/vsix-package.md).
-  - YARA rules for a selected file. `inspect_yara_matches` with an installed YARA or YARA-X executable.
-    [YARA guide](https://github.com/morluto/rea/blob/main/docs/guides/native/yara-matches.md).
-  - SQLite snapshot. `inspect_sqlite_database`.
-    [SQLite guide](https://github.com/morluto/rea/blob/main/docs/guides/data/sqlite-databases.md).
-  - OCI image-layout directory. `inspect_oci_image_layout`.
-    [OCI image layouts guide](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/oci-image-layout.md).
-  - Offline ELF layout with pwntools. `inspect_binary_layout`.
-    [offline binary guide](https://github.com/morluto/rea/blob/main/docs/guides/native/binary-diagnostics.md).
-  - Recorded ELF core. `inspect_recorded_crash`.
-    [recorded crash guide](https://github.com/morluto/rea/blob/main/docs/guides/native/recorded-crashes.md).
-
+- One local file whose format has its own inspector: find the tool in
+  [format inspectors](references/format-inspectors.md) and pass the path directly.
+  It covers WebAssembly; APK signing; EVM bytecode and Solidity metadata, source
+  maps and ABI payloads; Go, Rust and UniFFI; CUDA/HIP code objects; GGUF and
+  Safetensors; IL2CPP metadata; Maven/Gradle; PE tables and exports; C++ classes;
+  binary hardening; ELF declarations and offline layout; DWARF; native
+  initializers; ELF cores; Windows shortcuts; Apple crash reports, privacy
+  manifests and provisioning; Linux kernel modules and configuration; `.deb`,
+  wheel, NuGet and VSIX packages; `.pyc` and BEAM bytecode; YARA rules; SQLite;
+  and OCI image layouts.
 - Native executable, library, or analysis database: `open_binary`, then
   use focused analysis tools directly; call `binary_overview` when metadata or
   inventory context is useful and available from the selected provider. If
@@ -497,6 +396,10 @@ questions remain open.
 - Native instrumentation, debugger and process capture; browser/Electron
   observation; static/runtime comparison:
   [references/runtime-observation.md](references/runtime-observation.md)
+- Saved HAR, SAZ, qlog, PCAP, and signal recordings:
+  [references/recorded-captures.md](references/recorded-captures.md)
+- One local file in a format with its own inspector:
+  [references/format-inspectors.md](references/format-inspectors.md)
 - Evidence paging, comparisons, residual unknowns, and verification:
   [references/evidence-workflows.md](references/evidence-workflows.md)
 - Agent environments (AgentEnv bundles) of a web application, recorded from
