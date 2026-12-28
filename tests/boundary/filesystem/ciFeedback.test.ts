@@ -525,19 +525,36 @@ it("collects basic CI telemetry independently of optional failure attribution", 
   }
 });
 
-it("limits job-local Node bytecode reuse to the complete fast suite", async () => {
+it("reuses job-local Node bytecode in complete fast runs and multi-shard selections", async () => {
   const jobs = await workflow();
   for (const [job, id] of [
     ["test-source", "source"],
     ["test-shard", "built"],
     ["test-shard-broad", "built"],
   ] as const) {
-    const cached = jobs[job]?.steps?.filter(
+    const cached = jobs[job]!.steps!.filter(
       (step) => step.env?.NODE_COMPILE_CACHE !== undefined,
     );
-    expect(cached, job).toMatchObject([
-      { id, env: { NODE_COMPILE_CACHE: "${{ runner.temp }}/vitest-bytecode" } },
-    ]);
+    expect(
+      cached.map((step) => step.id),
+      job,
+    ).toEqual(id === "source" ? [id] : [id, "selected"]);
+    expect(cached[0]!.env?.NODE_COMPILE_CACHE, job).toBe(
+      "${{ runner.temp }}/vitest-bytecode",
+    );
+    if (id === "source") continue;
+    const expression = cached[1]!.env?.NODE_COMPILE_CACHE;
+    for (const shard of ["1/1", "1/2", "2/2", "8/8"]) {
+      const cache = conditionValue(expression, {
+        matrix: { shard },
+        runner: { temp: "/runner/temp" },
+        format: (template: string, value: string) =>
+          template.replace("{0}", value),
+      });
+      expect(cache, shard).toBe(
+        shard === "1/1" ? "" : "/runner/temp/vitest-bytecode",
+      );
+    }
   }
 });
 

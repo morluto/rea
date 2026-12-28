@@ -1936,6 +1936,7 @@ it("runs a selected PR subset in planner-owned groups and still gates it", async
   expect(selected?.env).toEqual({
     MATRIX_SHARD: "${{ matrix.shard }}",
     CI_TEST_SELECTION: "${{ needs.changes.outputs.test_selection }}",
+    NODE_COMPILE_CACHE: expect.any(String),
     REA_CI_TEST_HISTORY_DIRECTORY: ".cache/ci-test-history",
   });
 
