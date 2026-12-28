@@ -1521,11 +1521,16 @@ its own tests. Both keep the publication files needed by either phase so
 they can share one job. If a path is missing, a symlink or unsafe in a sparse
 pattern, macOS keeps all tests and publication files.
 
-Windows portable checks keep the build inputs and fixtures and skip test
-modules. The capability and installed-package jobs check out all candidate
-tests. The build confirms which of them need Windows. Package verification
-also keeps the curated suite and its Node 22 checks. When candidates exceed
-the selection cap or cannot be represented safely, both jobs keep all tests.
+The Windows capability job checks out all candidate tests. The build
+confirms which ones need Windows. If the candidate list is too long or
+contains unsafe paths, the job keeps all tests.
+
+The installed-package job needs only its Node 22 tests, their helpers and
+the package inputs. Windows portable verification keeps the package and
+its setup guide and skips the test tree. Both jobs use the shared script
+library and omit unrelated script directories and compiler fixtures.
+If the planner cannot verify the Node 22 test paths, the package job
+keeps every test and the portable job keeps the shared fixtures.
 
 When the Windows capability job runs the curated suite, it adds any affected
 files from a single selected shard to that same run. The separate affected

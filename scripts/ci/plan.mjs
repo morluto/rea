@@ -8,7 +8,11 @@ import {
 import { planChanges } from "./change-plan.mjs";
 import { gitRepository } from "./git-repository.mjs";
 import { CI_FLAGS as flags, testShardJob } from "./lanes.mjs";
-import { CI_CHANGE_SCOPE_TEST, CURATED_WINDOWS_TEST } from "./scopes.mjs";
+import {
+  CI_CHANGE_SCOPE_TEST,
+  CURATED_WINDOWS_TEST,
+  WINDOWS_PACKAGE_TESTS,
+} from "./scopes.mjs";
 import { summaryTextLine } from "./summary-text.mjs";
 import {
   SELECTION_CAP,
@@ -53,6 +57,24 @@ async function testCheckouts(plan, repository, windowsCandidates) {
     test_report_checkout: "",
     test_x64_checkout: "",
     test_windows_checkout: "",
+    test_windows_package_checkout:
+      plan.package && repository.regularFilesAtHead(WINDOWS_PACKAGE_TESTS)
+        ? testCheckout(
+            [
+              "!/CHANGELOG.md",
+              "!/docs/**",
+              "/docs/getting-started/portable-windows.md",
+              "!/scripts/*/",
+              "/scripts/lib/",
+              "!/src/**/*.fixture.ts",
+              "!/**/*.test.ts",
+              "!/tests/*/",
+              "/tests/support/",
+              "/tests/fixtures/*.ts",
+            ],
+            WINDOWS_PACKAGE_TESTS,
+          )
+        : "",
   };
   if (windowsCandidates.mode === "selected") {
     const { files } = windowsCandidates;

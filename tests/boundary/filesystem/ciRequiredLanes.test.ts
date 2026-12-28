@@ -1236,11 +1236,17 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
     .string()
     .min(1)
     .parse(plan.match(/^test_windows_checkout=(.+)$/mu)?.[1]);
+  const windowsPackageRules = z
+    .string()
+    .min(1)
+    .parse(plan.match(/^test_windows_package_checkout=(.+)$/mu)?.[1]);
   expect(jobs.changes?.outputs).toMatchObject({
     test_shard_checkout: "${{ steps.plan.outputs.test_shard_checkout }}",
     test_source_checkout: "${{ steps.plan.outputs.test_source_checkout }}",
     test_x64_checkout: "${{ steps.plan.outputs.test_x64_checkout }}",
     test_windows_checkout: "${{ steps.plan.outputs.test_windows_checkout }}",
+    test_windows_package_checkout:
+      "${{ steps.plan.outputs.test_windows_package_checkout }}",
   });
   const selection = (
     job: string,
@@ -1250,6 +1256,7 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
       patterns = "",
       sources = sourceRules,
       windows = windowsRules,
+      windowsPackage = windowsPackageRules,
       suite = "",
     } = {},
   ) => {
@@ -1265,6 +1272,7 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
             test_source_checkout: sources,
             test_x64_checkout: patterns,
             test_windows_checkout: windows,
+            test_windows_package_checkout: windowsPackage,
             test_shard_job: job.startsWith("test-shard") ? job : "test-shard",
           },
         },
@@ -1350,20 +1358,57 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
   const typecheck = selection("windows-curated", { suite: "typecheck" });
   expect(typecheck).toBe(selection("static-deep", x64Inputs));
   const windows = selection("windows-curated", { suite: "capabilities" });
-  expect(selection("windows-curated", { suite: "package" })).toBe(windows);
-  for (const suite of ["capabilities", "package"])
-    expect(selection("windows-curated", { suite, windows: "" })).toBe(all);
-  const windowsTests = workflowTestPaths(
-    stepsSchema.parse(jobs["windows-curated"]?.steps),
+  const packaged = selection("windows-curated", { suite: "package" });
+  expect(
+    selection("windows-curated", { suite: "capabilities", windows: "" }),
+  ).toBe(all);
+  expect(
+    selection("windows-curated", { suite: "package", windowsPackage: "" }),
+  ).toBe(all);
+  const steps = stepsSchema.parse(jobs["windows-curated"]?.steps);
+  const windowsTests = workflowTestPaths(steps);
+  const nodeTests = workflowTestPaths(
+    steps.filter((step) => step.if === "matrix.suite == 'package'"),
   );
-  expect(windowsTests.length).toBeGreaterThan(0);
-  for (const [paths, tests] of [
-    [portable, []],
-    [windows, windowsTests],
+  expect(nodeTests.length).toBeGreaterThan(0);
+  const shipped = [
+    "assets/rea-plugin.png",
+    ".cursor-plugin/plugin.json",
+    "licenses/npm-runtime-notices.txt",
+    "scripts/lib/portable-launcher.ps1",
+    "docs/getting-started/portable-windows.md",
+  ];
+  const support = [
+    "tests/ciTestSequencer.ts",
+    "tests/support/testDeadlines.ts",
+    "tests/fixtures/temporaryDirectory.ts",
+    "tests/fixtures/asarHeader.ts",
+  ];
+  const windowsInputs = [
+    ...nativeCheckoutInputs.filter(
+      (path) =>
+        !path.startsWith("tests/") &&
+        !path.startsWith("docs/") &&
+        !path.startsWith("scripts/verify/"),
+    ),
+    ...shipped,
+  ];
+  const capabilityInputs = [
+    ...nativeCheckoutInputs,
+    ...shipped,
+    ...support,
+    "CHANGELOG.md",
+    "scripts/ci/plan.mjs",
+    "src/domain/desktop/zipArchive.fixture.ts",
+  ];
+  for (const [paths, expected] of [
+    [portable, windowsInputs],
+    [packaged, [...windowsInputs, ...support, ...nodeTests]],
+    [windows, [...capabilityInputs, ...windowsTests]],
   ] as const) {
     const root = await createTestTempDirectory("rea-native-checkout-");
     const selected = await sparseCheckoutFiles(root, paths, [
-      ...nativeCheckoutInputs,
+      ...capabilityInputs,
       toolSummary,
       ...siteInputs,
       ...appleTests,
@@ -1372,7 +1417,7 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
       "tests/boundary/process/unrelated.test.ts",
       "tests/boundary/mcp/unrelated.test.ts",
     ]);
-    expect(selected).toEqual([...nativeCheckoutInputs, ...tests].toSorted());
+    expect(selected).toEqual(expected.toSorted());
   }
   const sourceTests = [
     "src/domain/example.test.ts",
