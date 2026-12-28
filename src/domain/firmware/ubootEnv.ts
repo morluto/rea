@@ -90,10 +90,15 @@ const verifyCrc = (
   return { status: "mismatch" };
 };
 
+export type UbootEnvParseFailure =
+  | ParseFailureError<"malformed">
+  | ParseFailureError<"truncated">
+  | ParseFailureError<"limit">;
+
 export const parseUbootEnvBlock = (
   bytes: Uint8Array,
   options: ParseUbootEnvOptions = {},
-): Result<UbootEnvBlock, ParseFailureError> => {
+): Result<UbootEnvBlock, UbootEnvParseFailure> => {
   const offset = options.offset ?? 0;
   const redundant = options.redundant ?? false;
   const maxVariables = options.maxVariables ?? UBOOT_ENV_DEFAULT_MAX_VARIABLES;
