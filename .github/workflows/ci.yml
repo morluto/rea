@@ -135,7 +135,7 @@ jobs:
           GIT_HTTP_LOW_SPEED_LIMIT: "1"
           GIT_HTTP_LOW_SPEED_TIME: "30"
         with:
-          ref: ${{ inputs.source_sha || github.sha }}
+          ref: ${{ inputs.source_sha || (github.event_name != 'pull_request' && github.sha) || '' }}
           fetch-depth: ${{ (env.CI_FULL == 'true' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && vars.REA_CI_FULL_ON_PUSH != 'true') || (github.event_name == 'schedule' && github.event.schedule != '23 1,5,7,11,13,17,19,23 * * *')) && 1 || 0 }}
           sparse-checkout-cone-mode: false
           sparse-checkout: |
@@ -148,10 +148,10 @@ jobs:
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
-      - name: Bind qualification to the caller revision
-        if: inputs.source_sha != ''
+      - name: Verify the checked-out PR or qualification revision
+        if: github.event_name == 'pull_request' || inputs.source_sha != ''
         env:
-          SOURCE_SHA: ${{ inputs.source_sha }}
+          SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
         run: |
           test "${SOURCE_SHA}" = "${GITHUB_SHA}"
           test "${SOURCE_SHA}" = "$(git rev-parse HEAD)"
