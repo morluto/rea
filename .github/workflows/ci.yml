@@ -1120,13 +1120,38 @@ jobs:
       - name: Compute Windows native cache key
         id: windows-native-key
         env:
-          SOURCE_HASH: ${{ hashFiles('native/windows/**', 'src/domain/windowsNativeArtifact*.ts', 'src/domain/dosMz*.ts', 'src/domain/peCoffHeader*.ts', 'src/domain/peOptionalHeader*.ts', 'src/domain/peSectionHeader*.ts', 'scripts/build-windows-native.mjs', 'scripts/verify-windows-native-artifact.mjs', 'scripts/lib/verifier-source-loader.mjs', 'tests/fixtures/windows-native-inspection-failure.cc', 'tests/fixtures/windows/processBoundary.cc', '.github/actions/windows-cross-compiler/action.yml', '.github/actions/ubuntu-archive/action.yml', '.github/actions/host-apt-packages/action.yml', 'package.json') }}
+          SOURCE_HASH: >-
+            ${{ hashFiles(
+              'native/windows/**', '.gitattributes', '.nvmrc', '.npmrc',
+              'src/domain/windowsNativeArtifact*.ts', 'src/domain/dosMz*.ts',
+              'src/domain/peCoffHeader*.ts', 'src/domain/peOptionalHeader*.ts', 'src/domain/peSectionHeader*.ts',
+              'src/domain/binaryContainer.ts', 'src/domain/keyedCollection.ts', 'src/domain/parseFailure.ts',
+              'src/domain/result.ts', 'src/domain/virtualFileMapping.ts',
+              'src/kernel/isSafeByteRange.ts', 'src/kernel/partitionPoint.ts',
+              'src/kernel/reportedSystemCode.ts', 'src/kernel/sha256Hex.ts',
+              'scripts/build-windows-native.mjs', 'scripts/verify-windows-native-artifact.mjs',
+              'scripts/lib/verifier-source-loader.mjs', 'tests/fixtures/windows-native-inspection-failure.cc',
+              'tests/fixtures/windows/processBoundary.cc', '.github/actions/windows-cross-compiler/action.yml',
+              '.github/actions/ubuntu-archive/action.yml', '.github/actions/host-apt-packages/action.yml'
+            ) }}
         run: |
+          package_hash="$(node -e '
+            const pkg = require("./package.json");
+            const { scripts } = pkg;
+            const build = "build:windows-native";
+            const verify = "verify:windows-native:artifact";
+            if (scripts?.[build] === "node scripts/build-windows-native.mjs" &&
+                scripts[verify] === "node scripts/verify-windows-native-artifact.mjs" &&
+                !Object.hasOwn(scripts, "pre" + build) && !Object.hasOwn(scripts, "post" + build)) {
+              pkg.scripts = { [build]: scripts[build], [verify]: scripts[verify] };
+            }
+            console.log(require("node:crypto").createHash("sha256").update(JSON.stringify(pkg)).digest("hex"));
+          ')"
           now="$(date -u +%s)"
           sweep_offset=$((23 * 3600 + 23 * 60))
           cache_day=$(( (now - sweep_offset) / 86400 ))
-          printf 'key=rea-windows-native-v4-%s-%s-%s-%s-%s-%s\n' \
-            "${RUNNER_OS}" "${RUNNER_ARCH}" "${ImageOS:-ubuntu}" "${ImageVersion:-rolling}" "${cache_day}" "${SOURCE_HASH}" \
+          printf 'key=rea-windows-native-v5-%s-%s-%s-%s-%s-%s-%s\n' \
+            "${RUNNER_OS}" "${RUNNER_ARCH}" "${ImageOS:-ubuntu}" "${ImageVersion:-rolling}" "${cache_day}" "${SOURCE_HASH:?}" "${package_hash}" \
             >> "${GITHUB_OUTPUT}"
       - name: Restore Windows native build outputs
         id: windows-native-cache

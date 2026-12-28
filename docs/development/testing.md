@@ -1547,11 +1547,15 @@ the cross-run Turbo cache. Windows package and capability jobs download the
 same portable build as POSIX jobs. Only the Windows capabilities job keeps a
 separate cache for the official compiler's typecheck in
 `.turbo/windows-typecheck/`. `windows-native-build` caches
-cross-compiled MinGW outputs keyed by source/fixture hashes, runner
-`ImageOS`/`ImageVersion`, and a 24-hour window starting at 23:23 UTC. This
-lets the scheduled sweep warm the cache before midnight while keeping the
-daily toolchain refresh. A delayed or skipped sweep can leave the cache cold
-until the next trusted build. The job always runs
+cross-compiled MinGW outputs keyed by source and fixture inputs, package
+metadata, runner `ImageOS`/`ImageVersion`, and a 24-hour window starting
+at 23:23 UTC. The scheduled sweep can warm the cache before midnight while
+keeping the daily toolchain refresh. A delayed or skipped sweep can leave the
+cache cold until the next trusted build.
+
+With the standard direct build and verification commands, edits to unrelated
+npm scripts reuse the same key. Changing either command or adding a build
+lifecycle hook puts the entire scripts table back in the key. The job always runs
 `node --run verify:windows-native:artifact` and checks both fixtures on every
 cache hit. On a miss, only pull requests with selected tests and no Windows
 curated job skip the two fixture builds. Trusted cache writers build and verify
