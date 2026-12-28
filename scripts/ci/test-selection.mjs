@@ -349,8 +349,10 @@ const NIX_CHECK_INPUTS = new Set([
   "nix/test-vm.nix",
 ]);
 export const isNixCheckInput = (path) => NIX_CHECK_INPUTS.has(path);
+const BUILD_ARCHIVE = "scripts/ci/archive-build-sources.sh";
+const BUILD_ARCHIVE_TEST = "tests/boundary/filesystem/ciBuildArchives.test.ts";
 const NIX_CHECK_TESTS = [
-  "tests/boundary/filesystem/ciBuildArchives.test.ts",
+  BUILD_ARCHIVE_TEST,
   "tests/boundary/filesystem/nixRegistration.test.ts",
   "tests/boundary/filesystem/nixToolchain.test.ts",
   "tests/boundary/filesystem/nixWorkflow.test.ts",
@@ -533,9 +535,7 @@ const VERIFIER_WORKFLOW_OWNERS = new Map(
     "real-apk-signature": [PROVIDER_CHECKOUT_TEST],
     "real-binary-layout": [PROVIDER_CHECKOUT_TEST],
     "real-browser": [PROVIDER_CHECKOUT_TEST],
-    "real-client-registration": [
-      "tests/boundary/filesystem/ciBuildArchives.test.ts",
-    ],
+    "real-client-registration": [BUILD_ARCHIVE_TEST],
     "real-cutter": [
       PROVIDER_CHECKOUT_TEST,
       "tests/boundary/cli/cutterVerifierPlatform.test.ts",
@@ -558,6 +558,7 @@ const VERIFIER_WORKFLOW_OWNERS = new Map(
     "real-recorded-crash": [PROVIDER_CHECKOUT_TEST],
     "real-rizin": [],
     "real-signal-recording": ["tests/evaluation/providerRequiredCases.test.ts"],
+    "real-termux": [BUILD_ARCHIVE_TEST],
     "real-web-network-captures": [
       PROVIDER_CHECKOUT_TEST,
       "tests/boundary/filesystem/nativeProfileDownload.test.ts",
@@ -573,10 +574,16 @@ const VERIFIER_WORKFLOW_OWNERS = new Map(
     [...SHARED_WORKFLOW_TESTS, ...owners],
   ]),
 );
+const ARCHIVE_WORKFLOWS = new Map(
+  [...VERIFIER_WORKFLOW_OWNERS].filter(([, tests]) =>
+    tests.includes(BUILD_ARCHIVE_TEST),
+  ),
+);
 const TEST_INVENTORY_OWNER = "tests/boundary/filesystem/ciTestProjects.test.ts";
 const explicitTestOwners = (path) => [
   ...new Set([
     ...(isNixCheckInput(path) ? NIX_CHECK_TESTS : []),
+    ...(path === BUILD_ARCHIVE ? [...ARCHIVE_WORKFLOWS.values()].flat() : []),
     ...(VERIFIER_WORKFLOW_OWNERS.get(path) ?? []),
     ...(ciTestGroupFor(path)?.tests ?? []),
     ...EXPLICIT_TEST_OWNERS.filter(([pattern]) =>
@@ -644,6 +651,7 @@ const untracedInput = (path) =>
   !isTest(path) &&
   SHARED_BOUNDARY.test(path) &&
   path !== LANE_PATHS &&
+  path !== BUILD_ARCHIVE &&
   !FULL_COVERAGE_REPORT_INPUTS.includes(path) &&
   !ciTestGroupFor(path) &&
   !PR_CI_HEALTH_INPUTS.includes(path)
@@ -706,11 +714,19 @@ export function traceAffectedTests({ files, snapshot }) {
         path === "docs/getting-started/installation.md",
     );
   }
-  if (!changesPathTable && files.some(isOwnedWorkflow))
+  const changesArchive = files.includes(BUILD_ARCHIVE);
+  if (changesArchive)
+    for (const workflow of ARCHIVE_WORKFLOWS.keys())
+      if (!trackedSet.has(workflow))
+        untraced.push(`Missing build archive workflow: ${workflow}`);
+  const isWorkflowInput = changesArchive
+    ? (path) => path === BUILD_ARCHIVE || ARCHIVE_WORKFLOWS.has(path)
+    : isOwnedWorkflow;
+  if (!changesPathTable && files.some(isWorkflowInput))
     checkCompanions(
-      "verifier workflow",
+      changesArchive ? "build archive" : "verifier workflow",
       (path) =>
-        isOwnedWorkflow(path) ||
+        isWorkflowInput(path) ||
         CI_TEST_DOCS.has(path) ||
         path === "tests/support/workflowGit.ts" ||
         path === "tests/support/workflowSteps.ts",

@@ -317,6 +317,7 @@ const verifierWorkflowInventory = () => {
     "tests/boundary/filesystem/ciBuildArchives.test.ts": [
       "nix",
       "real-client-registration",
+      "real-termux",
     ],
     "tests/boundary/filesystem/ciCodeqlScope.test.ts": ["codeql"],
     "tests/boundary/filesystem/ghidraBridgeSources.test.ts": [
@@ -352,6 +353,55 @@ const verifierWorkflowInventory = () => {
   ]);
   return { common, checkout, download, dedicated, workflows };
 };
+
+it("runs the shared build archive checks for all three workflow consumers", () => {
+  const { common, dedicated } = verifierWorkflowInventory();
+  const archive = "scripts/ci/archive-build-sources.sh";
+  const consumers = ["nix", "real-client-registration", "real-termux"].map(
+    (name) => `.github/workflows/${name}.yml`,
+  );
+  const expected = [
+    ...common,
+    ...Object.entries(dedicated).flatMap(([test, names]) =>
+      names.includes("nix") ? [test] : [],
+    ),
+  ].sort();
+  const extra = "tests/evaluation/extra.test.ts";
+  const sources = Object.fromEntries(
+    [archive, ...consumers, ...expected, extra, ...testingGuides].map(
+      (path) => [path, ""],
+    ),
+  );
+
+  expect(selectedFiles(plan([archive], sources))).toEqual(expected);
+  const paths = [archive, ...consumers, extra, ...testingGuides];
+  expect(selectedFiles(plan(paths, sources))).toEqual(
+    [...expected, extra].sort(),
+  );
+  const helper = "tests/support/workflowSteps.ts";
+  const reader = "tests/evaluation/reader.test.ts";
+  expect(
+    selectedFiles(
+      plan([...paths, helper], {
+        ...sources,
+        [helper]: "",
+        [reader]: 'import "../support/workflowSteps.js";',
+      }),
+    ),
+  ).toEqual([...expected, extra, reader].sort());
+  for (const path of [archive, ...consumers, ...expected]) {
+    const { [path]: _removed, ...rest } = sources;
+    expect(plan([archive], rest).mode, path).toBe("full");
+  }
+  for (const path of [
+    ".github/workflows/real-browser.yml",
+    "scripts/verify/termux/emulator.sh",
+    "src/domain/example.ts",
+  ])
+    expect(plan([archive, path], { ...sources, [path]: "" }).mode, path).toBe(
+      "full",
+    );
+});
 
 it("selects shared and dedicated verifier workflow tests with their changed consumers", () => {
   const { common, checkout, download, dedicated, workflows } =
