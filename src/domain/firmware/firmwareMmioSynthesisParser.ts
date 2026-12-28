@@ -329,8 +329,12 @@ export const parseFirmwareMmioSynthesis = (
             cand.highMnemonic.length +
             cand.lowMnemonic.length +
             cand.pattern.length +
-            Buffer.byteLength(peripheralName ?? "", "utf8") +
-            Buffer.byteLength(registerName ?? "", "utf8"),
+            (peripheralName === null
+              ? 0
+              : jsonStringByteLength(peripheralName) - 2) +
+            (registerName === null
+              ? 0
+              : jsonStringByteLength(registerName) - 2),
         );
 
         if (cand.accessKind === "load") loadCount += 1;

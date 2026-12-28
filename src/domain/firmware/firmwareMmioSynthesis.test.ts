@@ -694,6 +694,26 @@ describe("CMSIS-SVD peripherals", () => {
     });
   });
 
+  it("charges a resolved register name once per access, not once per group", () => {
+    const name = "&quot;".repeat(60_000);
+    const { peripherals: svdPeripherals } = svdMap(
+      `<device><peripherals><peripheral><name>UART0</name><baseAddress>0x40013000</baseAddress><addressBlock><offset>0</offset><size>0x1000</size><usage>registers</usage></addressBlock><registers><register><name>${name}</name><addressOffset>0x0</addressOffset></register></registers></peripheral></peripherals></device>`,
+      { maxExpandedChars: 4_000_000 },
+    );
+    const pairs = Array.from({ length: 10 }, () => [0x4001_37b7, 0x0007_a703]);
+    const parsed = parse("riscv32", littleEndian(...pairs.flat()), {
+      baseAddressHex: "0x08000000",
+      maxRepresentationBytes: 1_000_000,
+      svdPeripherals,
+    });
+    expect(parsed).toMatchObject({
+      ok: false,
+      error: {
+        failure: { kind: "limit", limit: { name: "max_representation_bytes" } },
+      },
+    });
+  });
+
   it("refuses a report whose repeated register names exceed max_representation_bytes", () => {
     const { peripherals: svdPeripherals } = svdMap(
       `<device><peripherals><peripheral><name>UART0</name><baseAddress>0x40000000</baseAddress><registers><register><name>${"R".repeat(900_000)}</name><addressOffset>0</addressOffset></register></registers></peripheral></peripherals></device>`,
