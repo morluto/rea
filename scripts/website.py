@@ -894,7 +894,6 @@ def run_script(root, name, arguments=()):
 
 
 def check_prepared_site(root, *, install_chromium=False):
-    """Run verification and optional browser setup alongside the main regression suite."""
     regressions = subprocess.Popen(script_command(root, "test-website.py"), cwd=root)
     try:
         verification = subprocess.run(script_command(root, "verify-website.py"), cwd=root)
