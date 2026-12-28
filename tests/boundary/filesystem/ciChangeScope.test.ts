@@ -1270,6 +1270,26 @@ it("keeps native test phases and installed packages when selected tests change w
   });
 });
 
+it("does not credit an unrelated package test for an untraced support helper", async () => {
+  const { directory, base } = await fixture();
+  const helper = "tests/support/unrelated.ts";
+  await change(directory, [helper], "export const value = 1;");
+  const head = await change(
+    directory,
+    ["src/windows/WindowsOwnedProcess.test.ts"],
+    macOSTest,
+  );
+  expect(await classify(directory, base, head)).toMatchObject({
+    testSelection: {
+      mode: "full",
+      reason: `Input is not traced to tests: ${helper}`,
+    },
+    appleSuites: ["tests", "formats"],
+    windowsSuites: ["capabilities", "package", "portable", "typecheck"],
+    advertisedSchemaChecks: true,
+  });
+});
+
 it("retains all package hosts on mixed, removed and host-specific test inputs", async () => {
   const { directory } = await fixture();
   const base = await change(

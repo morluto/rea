@@ -1,4 +1,5 @@
 export const SELECTION_CAP: number;
+export function isTestHelperModule(path: string): boolean;
 export type TestSelectionPlan =
   | {
       readonly version: 3;

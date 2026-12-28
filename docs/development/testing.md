@@ -1775,8 +1775,9 @@ The PR falls back to the complete fast suite when it cannot decide:
   tests pin the code, category and retry class a refusal reports without
   importing it;
 - any other changed input is not traced, such as workflows, package metadata,
-  build and test-runner scripts, untraced `scripts/lib/` consumers, or unmapped
-  fixtures and data;
+  build and test-runner scripts, untraced `scripts/lib/` consumers, unmapped
+  fixtures and data, or a `.ts` helper under `tests/support/` with no test
+  consumer or declared test owner;
 - no test is selected;
 - more than 400 test files are selected;
 - a selected file has no single owning test project.

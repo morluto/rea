@@ -23,6 +23,7 @@ import {
 } from "./scopes.mjs";
 import {
   SELECTION_CAP,
+  isTestHelperModule,
   planTestSelection,
   testShards,
 } from "./test-selection.mjs";
@@ -210,9 +211,8 @@ const owningLanes = (file, namedOnly = false) =>
     .map(([owner]) => owner);
 
 const isUnscopedTestHelper = (path) =>
-  /^tests\/(?:fixtures|support)\/.+\.ts$/u.test(path) &&
-  !path.endsWith(".d.ts") &&
   !isTestFile(path) &&
+  isTestHelperModule(path) &&
   owningLanes(path).length === 0;
 
 /**
