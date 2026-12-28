@@ -23,6 +23,7 @@ import {
   readWorkflow,
   stepConditionValue,
   stepsSchema,
+  workflowCheckoutRules,
 } from "../../support/workflowSteps.js";
 
 vi.mock("node:zlib", async (importOriginal) => {
@@ -653,14 +654,7 @@ it("keeps coverage and selected test sources while retaining complete failure di
       },
       fromJSON: JSON.parse,
     };
-    const inputs = paths
-      .trim()
-      .split("\n")
-      .map((line) =>
-        line.startsWith("${{") ? conditionValue(line, context) : line,
-      )
-      .filter(Boolean)
-      .join("\n");
+    const inputs = workflowCheckoutRules(paths, context);
     if (rules.has(scope)) {
       expect(inputs).toBe(rules.get(scope));
       continue;
