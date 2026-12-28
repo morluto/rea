@@ -84,10 +84,13 @@ const workflow = async () =>
       jobs: z.object({
         test: z.object({
           steps: stepsSchema,
-          env: z.object({ SHARD_RESULT: z.string() }),
+          env: z.object({ SHARD_RESULT: z.string(), REPORT_READY: z.string() }),
         }),
         "test-source": z.object({ steps: stepsSchema }),
-        "test-shard": z.object({ steps: stepsSchema }),
+        "test-shard": z.object({
+          steps: stepsSchema,
+          outputs: z.object({ reported: z.string() }),
+        }),
         build: z.object({ steps: stepsSchema }),
         docs: z.object({ steps: stepsSchema }),
         python: pythonProducerJob,
@@ -245,6 +248,98 @@ it("applies default success to step conditions without changing environment valu
   expect(stepConditionValue("failure()", failed)).toBe(true);
   expect(stepConditionValue("always()", failed)).toBe(true);
   expect(stepConditionValue("true", { success: () => true })).toBe(true);
+});
+
+it("merges one passing ARM64 shard locally when no Windows report is needed", async () => {
+  const { "test-shard": shard, test } = await workflow();
+  const merge = shard.steps.find((step) =>
+    step.run?.includes("--merge-reports"),
+  );
+  const fast = test.steps.find((step) => step.run?.includes("--merge-reports"));
+  expect(merge?.run).toBe(fast?.run);
+  expect(merge?.env).toEqual(fast?.env);
+  const report = shard.steps.find(isTestReport);
+  expect(report?.env).toMatchObject({
+    CI_VERIFY_TEST_INVENTORY: "true",
+    CI_TEST_SELECTION: "${{ needs.changes.outputs.test_selection }}",
+    CI_APPLE_SELECTED: test.steps.find(isTestReport)?.env?.CI_APPLE_SELECTED,
+  });
+  const upload = shard.steps.find((step) => step.with?.name === "test-results");
+  for (const [outcome, slot, count, arch, windows, shadow, eligible] of [
+    ["success", "1/1", 1, "ARM64", "false", "", true],
+    ["failure", "1/1", 1, "ARM64", "false", "", false],
+    ["skipped", "1/1", 1, "ARM64", "false", "", false],
+    ["success", "1/2", 2, "ARM64", "false", "", false],
+    ["success", "1/1", 2, "ARM64", "false", "", false],
+    ["success", "1/1", 1, "X64", "false", "", false],
+    ["success", "1/1", 1, "ARM64", "true", "", false],
+    ["success", "1/1", 1, "ARM64", "", "", false],
+    ["success", "1/1", 1, "ARM64", "false", "123", false],
+  ] as const) {
+    expect(
+      stepConditionValue(merge?.if, {
+        steps: { selected: { outcome } },
+        matrix: { shard: slot },
+        strategy: { "job-total": count },
+        runner: { arch },
+        needs: {
+          build: { outputs: { windows_curated: windows } },
+          changes: { outputs: { test_shadow_id: shadow } },
+        },
+      }),
+    ).toBe(eligible);
+  }
+  for (const [merged, verified] of [
+    ["success", "success"],
+    ["success", "failure"],
+    ["failure", "skipped"],
+    ["skipped", "skipped"],
+  ] as const) {
+    const steps = {
+      single_merge: { outcome: merged },
+      single_inventory: { outcome: verified },
+    };
+    expect(stepConditionValue(report?.if, { steps })).toBe(
+      merged === "success",
+    );
+    expect(stepConditionValue(upload?.if, { steps })).toBe(
+      verified === "success",
+    );
+  }
+});
+
+it("requires a published report and a passing shard before skipping report setup", async () => {
+  const { "test-shard": shard, test } = await workflow();
+  const setup = test.steps.filter(
+    (step) =>
+      step.uses?.startsWith("actions/checkout@") ||
+      step.uses?.startsWith("actions/setup-node@") ||
+      step.uses === "./.github/actions/npm-cache" ||
+      step.run === "npm ci" ||
+      step.with?.pattern === "vitest-report-*" ||
+      step.run?.includes("--merge-reports"),
+  );
+  expect(setup).toHaveLength(6);
+  for (const [result, outcome, id, reuse] of [
+    ["success", "success", "123", true],
+    ["success", "success", "", false],
+    ["success", "skipped", "", false],
+    ["failure", "success", "123", false],
+    ["failure", "failure", "", false],
+  ] as const) {
+    const reported = conditionValue(shard.outputs.reported, {
+      steps: { single_results: { outcome, outputs: { "artifact-id": id } } },
+    });
+    const needs = {
+      changes: { outputs: { code: "true", tier: "fast" } },
+      "test-shard": { result, outputs: { reported: String(reported) } },
+    };
+    const env = { REPORT_READY: needsValue(test.env.REPORT_READY, needs) };
+    for (const step of setup)
+      expect(
+        stepConditionValue(step.if, { needs, env, cancelled: () => false }),
+      ).toBe(!reuse);
+  }
 });
 
 it("limits the portable checkout to install, report and test inventory inputs", async () => {
