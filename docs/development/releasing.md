@@ -36,13 +36,14 @@ including retries after partial publication. It does not install
 application dependencies, restore verifier code or execute package canaries.
 Pinned Node/npm, Actions and the runner remain trusted toolchain inputs. Neither
 job rebuilds or repacks the archive.
-The npm publisher checks out only its package metadata, configuration and
-built-in validation scripts. MCP publication keeps its metadata checker and
-local action; recovery loads the current action separately from the verified
-release's `server.json`. Keep these sparse selections aligned with their script
-imports when changing publication helpers.
 This rehearsal checks package consumption on the Linux release runner;
 qualification retains its broader native-host and real-provider checks.
+
+The npm publisher checks out only its package metadata, configuration and
+built-in validation scripts. MCP publication keeps its metadata checker and
+local action. Recovery loads the current action separately from the verified
+release's `server.json`. Keep these sparse selections aligned with their script
+imports when changing publication helpers.
 
 Before publishing, npm lookup failures and malformed metadata stop the job.
 An existing version must match the qualified tarball's SHA-512 and intended
