@@ -239,6 +239,45 @@ it("projects options only for admitted modern dylib command layouts", async () =
   ]);
 });
 
+it("rejects more than one dylinker command in the same slice", async () => {
+  const dylinker = (command: number, name: string) => {
+    const commandBytes = Buffer.alloc((12 + name.length + 1 + 7) & ~7);
+    commandBytes.writeUInt32LE(command, 0);
+    commandBytes.writeUInt32LE(commandBytes.length, 4);
+    commandBytes.writeUInt32LE(12, 8);
+    commandBytes.write(name, 12);
+    return commandBytes;
+  };
+  for (const commands of [
+    [
+      dylinker(LC.LOAD_DYLINKER, "/usr/lib/dyld"),
+      dylinker(LC.ID_DYLINKER, "/usr/lib/dyld"),
+    ],
+    [
+      dylinker(LC.ID_DYLINKER, "/usr/lib/dyld"),
+      dylinker(LC.ID_DYLINKER, "/usr/lib/dyld"),
+    ],
+  ]) {
+    const image = machoImage({ commands });
+    await expect(
+      readMachoCommandNames(readerOf(image), image.length, 128, 3),
+    ).rejects.toMatchObject({
+      failure: {
+        kind: "malformed",
+        offset: 32 + commands[0]!.length,
+        field: "dylinker command",
+      },
+      message: expect.stringContaining("more than one dynamic linker command"),
+    });
+  }
+  const one = machoImage({
+    commands: [dylinker(LC.ID_DYLINKER, "/usr/lib/dyld")],
+  });
+  await expect(
+    readMachoCommandNames(readerOf(one), one.length, 128, 3),
+  ).resolves.toMatchObject({ commands: [{ command: LC.ID_DYLINKER }] });
+});
+
 it("retains bounded linker options and dylinker strings with embedded framing", async () => {
   const strings = Buffer.from("-lone\0\nLoad command 1\0");
   const optionSize = (12 + strings.length + 7) & ~7;
