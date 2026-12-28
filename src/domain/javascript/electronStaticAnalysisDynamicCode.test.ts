@@ -181,3 +181,83 @@ it("does not confuse a shadowed undefined value with a disabled cache", () => {
     "declared",
   );
 });
+
+it.each([
+  'const { Script } = require("node:vm"); new Script(source, { cachedData });',
+  'const { Script: VmScript } = require("node:vm"); new VmScript(source, { cachedData });',
+  'const Script = require("node:vm").Script; new Script(source, { cachedData });',
+  'const vm = require("node:vm"); const { Script } = vm; new Script(source, { cachedData });',
+])("recognizes destructured and property-bound CJS vm.Script: %s", (source) => {
+  const analysis = analyze(source);
+  expect(analysis.electron.dynamic_code).toEqual([
+    expect.objectContaining({
+      api: "vm.Script",
+      cached_data_status: "declared",
+    }),
+  ]);
+});
+
+it.each([
+  'import { Script } from "node:vm"; new Script(source, { cachedData });',
+  'import { Script as VmScript } from "node:vm"; new VmScript(source, { cachedData });',
+])("recognizes named ESM vm.Script imports: %s", (source) => {
+  const analysis = analyzeJavaScriptStaticSource(source);
+  expect(analysis.electron.dynamic_code).toEqual([
+    expect.objectContaining({
+      api: "vm.Script",
+      cached_data_status: "declared",
+    }),
+  ]);
+});
+
+it.each([
+  [
+    "CJS destructured",
+    'const { compileFunction } = require("node:vm"); compileFunction(source, [], { cachedData });',
+    analyze,
+  ],
+  [
+    "CJS aliased",
+    'const { compileFunction: compile } = require("node:vm"); compile(source, [], { cachedData });',
+    analyze,
+  ],
+  [
+    "ESM named",
+    'import { compileFunction } from "node:vm"; compileFunction(source, [], { cachedData });',
+    analyzeJavaScriptStaticSource,
+  ],
+  [
+    "ESM aliased",
+    'import { compileFunction as compile } from "node:vm"; compile(source, [], { cachedData });',
+    analyzeJavaScriptStaticSource,
+  ],
+] as const)(
+  "recognizes destructured and named vm.compileFunction (%s)",
+  (_label, source, run) => {
+    const analysis = run(source);
+    expect(analysis.electron.dynamic_code).toEqual([
+      expect.objectContaining({
+        api: "vm.compileFunction",
+        cached_data_status: "declared",
+      }),
+    ]);
+  },
+);
+
+it("ignores unrelated local Script and compileFunction bindings and replaced vm exports", () => {
+  const local = analyze(`
+    class Script {}
+    function compileFunction() {}
+    new Script(source, { cachedData });
+    compileFunction(source, [], { cachedData });
+  `);
+  expect(local.electron.dynamic_code ?? []).toEqual([]);
+
+  const replaced = analyze(`
+    const vm = require("node:vm");
+    vm.Script = Fake;
+    const { Script } = vm;
+    new Script(source, { cachedData });
+  `);
+  expect(replaced.electron.dynamic_code ?? []).toEqual([]);
+});

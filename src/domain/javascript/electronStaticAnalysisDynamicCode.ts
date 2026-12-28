@@ -41,9 +41,13 @@ export const deferElectronDynamicCode = (
   context: JavaScriptFindingContext,
 ): void => {
   const candidate =
-    (t.isNewExpression(node) && syntacticMember(node.callee) === "Script") ||
+    (t.isNewExpression(node) &&
+      (syntacticMember(node.callee) === "Script" ||
+        context.nodeBuiltinExport?.(node.callee, "Script", ["vm"]) === true)) ||
     (t.isCallExpression(node) &&
-      syntacticMember(node.callee) === "compileFunction");
+      (syntacticMember(node.callee) === "compileFunction" ||
+        context.nodeBuiltinExport?.(node.callee, "compileFunction", ["vm"]) ===
+          true));
   if (candidate) context.accumulator.pendingDynamicCode.push(node);
 };
 
