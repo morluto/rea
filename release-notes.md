@@ -3395,6 +3395,7 @@
 * **ci:** index workflow runs before classifying PR health ([#20854](https://github.com/morluto/rea/issues/20854)) ([fe91ec5](https://github.com/morluto/rea/commit/fe91ec5c94bdd74b66f787316d7410dfdf179fca))
 * **ci:** inline paired branch hits in coverage shards ([#23769](https://github.com/morluto/rea/issues/23769)) ([6f7db65](https://github.com/morluto/rea/commit/6f7db65e4cf362e228affce6543fecc6314765a7))
 * **ci:** install only report dependencies after passing suites ([#26115](https://github.com/morluto/rea/issues/26115)) ([26f3bf3](https://github.com/morluto/rea/commit/26f3bf354421d89ae61e47b4e7479bdc226b65d8))
+* **ci:** install only Zod for scheduled failure reports ([#26147](https://github.com/morluto/rea/issues/26147)) ([e3fb580](https://github.com/morluto/rea/commit/e3fb5808eb8a40cea8dcda9369a3bd2dc8ea8ae5))
 * **ci:** install the pinned Skills CLI while copying the repository snapshot ([#23423](https://github.com/morluto/rea/issues/23423)) ([d4adc35](https://github.com/morluto/rea/commit/d4adc35a1c9f702e924f9529047beaf1b540d8a5))
 * **ci:** isolate coverage encoding from fast test reports ([#26105](https://github.com/morluto/rea/issues/26105)) ([8b3eef3](https://github.com/morluto/rea/commit/8b3eef3724dc33c54ba8dce28f753f22b50c0bcf))
 * **ci:** isolate npm downloads for portable report installs ([#26121](https://github.com/morluto/rea/issues/26121)) ([6a319ae](https://github.com/morluto/rea/commit/6a319ae68000e6257b6ec9e8b300db6b6595aff9))
