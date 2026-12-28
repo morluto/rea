@@ -620,6 +620,12 @@ In a retaining MCP session with `inspect_analysis_view`, a summary that exceeds
 the budget or cannot be retained produces `resource_constraint`. Follow
 `details.reported_limits.agent_budget.next` to read the retained exports.
 
+For ELF, read `architecture`, `bits` and `byte_order` together from the
+complete Evidence's `normalized_result` or the summary Evidence's
+`normalized_result.summary`. For example, `riscv` alone does not distinguish
+RV32 from RV64. These header facts are available even when
+`subject.identity.architecture` is null.
+
 For a small initial MCP reply, select
 `detail: "summary"`; this retains the complete Evidence and
 returns artifact identity, table coverage and row counts. Use its

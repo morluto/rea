@@ -142,6 +142,51 @@ cliTest.for(["pe", "elf"] as const)(
 );
 
 cliTest(
+  "preserves ELF machine, class and byte order in a RISC-V export summary",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-export-rv32-");
+    const path = join(root, "example.elf");
+    const bytes = elfExportImage({
+      bits: 32,
+      little: true,
+      machine: 243, // EM_RISCV, shared by 32-bit and 64-bit objects.
+      symbols: [{ name: "example" }],
+    });
+    bytes.writeUInt16LE(2, 16); // ET_EXEC rather than the default ET_DYN.
+    await writeFile(path, bytes);
+    const args = ["inspect-native-exports", path, "--json"];
+    const complete = await cli.run({ arguments: args });
+    expect(complete.exitCode, complete.stderr).toBe(0);
+    const parent = exportsContract.outputSchema.parse(complete.json);
+    const identity = {
+      format: "elf",
+      architecture: "riscv",
+      bits: 32,
+      byte_order: "little",
+    };
+    expect(parent.normalized_result).toMatchObject(identity);
+    const result = await cli.run({
+      arguments: [
+        ...args,
+        "--detail",
+        "summary",
+        "--evidence_output",
+        join(root, "rv32.bundle.json"),
+      ],
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.json).toMatchObject({
+      summary: {
+        normalized_result: {
+          parent_evidence_id: parent.evidence_id,
+          summary: { ...identity, export_count: 1 },
+        },
+      },
+    });
+  },
+);
+
+cliTest(
   "refuses CLI summary without a durable Evidence destination before reading",
   async ({ cli }) => {
     const result = await cli.run({
