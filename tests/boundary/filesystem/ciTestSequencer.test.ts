@@ -1,8 +1,8 @@
 import { mkdir, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 
 import { fc, it } from "@fast-check/vitest";
-import { describe, expect } from "vitest";
+import { describe, expect, vi } from "vitest";
 
 import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { createVitest } from "vitest/node";
@@ -11,6 +11,7 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 import {
   allocateByDuration,
+  CiTestSequencer,
   parseTestDurations,
   readTestDurations,
   readTestHistory,
@@ -41,6 +42,78 @@ it("starts isolated Windows projects earlier without crossing sequence groups", 
     "process-global",
     "cli-boundary",
     "process-boundary",
+  ]);
+});
+
+it("starts slow files first within parallel projects on timed shards", async ({
+  onTestFinished,
+}) => {
+  const root = await createTestTempDirectory("rea-ci-timed-order-");
+  const fast = "large.test.ts";
+  const slow = "small.test.ts";
+  const unknown = "new.test.ts";
+  await writeFile(join(root, fast), " ".repeat(100));
+  await writeFile(join(root, slow), " ");
+  await writeFile(join(root, unknown), "  ");
+  const vitest = closedAfterTest(
+    await createVitest({
+      root,
+      config: false,
+      watch: false,
+      shard: "1/1",
+      projects: [
+        {
+          test: { name: "serial", maxWorkers: 1, sequence: { groupOrder: 1 } },
+        },
+        { test: { name: "beta", maxWorkers: 2 } },
+        { test: { name: "alpha", maxWorkers: 2 } },
+      ],
+    }),
+  );
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  vi.stubEnv("REA_CI_TEST_HISTORY_DIRECTORY", root);
+  const files = await vitest.globTestSpecifications();
+  const sequencer = new CiTestSequencer(vitest);
+  const order = async () =>
+    (await sequencer.sort(await sequencer.shard(files))).map((file) => [
+      file.project.name,
+      basename(file.moduleId),
+    ]);
+  await writeFile(
+    join(root, "test-results.json"),
+    JSON.stringify({
+      version: 1,
+      success: true,
+      files: [
+        { name: fast, durationMs: 1 },
+        { name: slow, durationMs: 100 },
+      ],
+    }),
+  );
+  expect(await order()).toEqual([
+    ["alpha", unknown],
+    ["alpha", slow],
+    ["alpha", fast],
+    ["beta", unknown],
+    ["beta", slow],
+    ["beta", fast],
+    ["serial", fast],
+    ["serial", unknown],
+    ["serial", slow],
+  ]);
+  vi.stubEnv("REA_CI_TEST_HISTORY_DIRECTORY", undefined);
+  expect(await order()).toEqual([
+    ["alpha", fast],
+    ["alpha", unknown],
+    ["alpha", slow],
+    ["beta", fast],
+    ["beta", unknown],
+    ["beta", slow],
+    ["serial", fast],
+    ["serial", unknown],
+    ["serial", slow],
   ]);
 });
 

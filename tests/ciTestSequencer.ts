@@ -306,9 +306,28 @@ export class WindowsCuratedSequencer extends BaseSequencer {
 }
 
 export class CiTestSequencer extends BaseSequencer {
+  #parallelDurations: WeakMap<TestSpecification, number> | undefined;
+
+  override async sort(
+    files: TestSpecification[],
+  ): Promise<TestSpecification[]> {
+    const ordered = await super.sort(files);
+    const durations = this.#parallelDurations;
+    if (!durations) return ordered;
+    const priority = (file: TestSpecification) =>
+      durations.get(file) ?? Number.MAX_VALUE;
+    const projects = new Map(ordered.map((file, i) => [file.project, i]));
+    return ordered.sort(
+      (a, b) =>
+        projects.get(a.project)! - projects.get(b.project)! ||
+        priority(b) - priority(a),
+    );
+  }
+
   override async shard(
     files: TestSpecification[],
   ): Promise<TestSpecification[]> {
+    this.#parallelDurations = undefined;
     const historyDirectory = process.env.REA_CI_TEST_HISTORY_DIRECTORY;
     const shard = this.ctx.config.shard;
     if (!historyDirectory || !shard) return super.shard(files);
@@ -316,6 +335,7 @@ export class CiTestSequencer extends BaseSequencer {
     const durations = await readTestHistory(historyDirectory, root);
     if (!durations) return super.shard(files);
 
+    const parallelDurations = new WeakMap<TestSpecification, number>();
     const weighted = files.map((item) => {
       const path = testPath(root, item.moduleId);
       const projectWorkers = item.project.config.maxWorkers;
@@ -325,15 +345,20 @@ export class CiTestSequencer extends BaseSequencer {
         projectWorkers >= 1
           ? projectWorkers
           : 1;
+      const duration = durations.get(path);
+      if (laneWidth > 1 && duration !== undefined)
+        parallelDurations.set(item, duration);
       return {
         item,
         key: path + "\0" + item.project.name + "\0" + item.pool,
-        duration: durations.get(path),
+        duration,
         laneWidth,
         groupOrder: item.project.config.sequence.groupOrder,
       };
     });
     const shards = allocateByDuration(weighted, shard.count);
-    return shards ? shards[shard.index - 1]! : super.shard(files);
+    if (!shards) return super.shard(files);
+    this.#parallelDurations = parallelDurations;
+    return shards[shard.index - 1]!;
   }
 }
