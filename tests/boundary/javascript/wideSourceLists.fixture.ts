@@ -3,7 +3,11 @@ import { createHash } from "node:crypto";
 
 import * as t from "@babel/types";
 
-import { indexJavaScriptBindingsWithReceiversSteps } from "../../../src/domain/javascript/javascriptSemanticAnalysis.js";
+import { onlyCallable } from "../../../src/domain/javascript/javascriptSemanticAnalysis.fixture.js";
+import {
+  analyzeJavaScriptSemantics,
+  indexJavaScriptBindingsWithReceiversSteps,
+} from "../../../src/domain/javascript/javascriptSemanticAnalysis.js";
 import { completeSemanticSteps } from "../../../src/domain/javascript/javascriptSemanticTraversal.js";
 import { parseJavaScriptSource } from "../../../src/domain/javascript/javascriptSourceParser.js";
 import { analyzeJavaScriptStaticSource } from "../../fixtures/javascriptStaticAnalysis.js";
@@ -52,6 +56,20 @@ const cases: Record<string, () => void> = {
         },
       ],
     );
+  },
+  "chain of projected aliases": () => {
+    const links = Array.from(
+      { length: 500 },
+      (_, index) =>
+        `const a${String(index + 1)} = { p: b${String(index)} }; const b${String(index + 1)} = a${String(index + 1)}.p;`,
+    );
+    const ir = analyzeJavaScriptSemantics(
+      `export function result(unknown) { const b0 = { v: 1 }; ${links.join(" ")} unknown(b500); return b0.v; }`,
+      { alias_selections: 1 },
+    );
+    assert.ok(ir.coverage.resourceLimits?.includes("alias-selections"));
+    const { value } = onlyCallable(ir, "result").returnSites[0] ?? {};
+    assert.notEqual(value?.status, "literal");
   },
   "async chunk keys": () => {
     const { source, factory } = javascriptAsyncChunkCapacity(count);

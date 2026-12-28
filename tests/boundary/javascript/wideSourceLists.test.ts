@@ -4,7 +4,7 @@ import { expect } from "vitest";
 import { processTest } from "../../support/process/processFixture.js";
 
 processTest(
-  "keeps source facts from lists wider than call arguments allow",
+  "keeps source facts from lists and alias chains too large for the call stack",
   async ({ processes }) => {
     const result = await processes.run(process.execPath, [
       "--stack-size=224",
