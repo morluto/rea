@@ -5929,6 +5929,7 @@
 * check duplicated acceptance rules at one level ([#24105](https://github.com/morluto/rea/issues/24105)) ([fc9be81](https://github.com/morluto/rea/commit/fc9be8162b161ff92efbec38d4ec4280a0e35541))
 * check Electron identity and export copies directly ([#25438](https://github.com/morluto/rea/issues/25438)) ([5852ee4](https://github.com/morluto/rea/commit/5852ee42d44f9cde187ac4658b654d979b92a94c))
 * check ESP NVS report, JSON and SWF refusals nothing reached ([#26001](https://github.com/morluto/rea/issues/26001)) ([ef8f33f](https://github.com/morluto/rea/commit/ef8f33f30e93f8fe7d2839fc485995ba6ff3763e))
+* check function comparison identity rules without an MCP client ([#26003](https://github.com/morluto/rea/issues/26003)) ([3fb9ebe](https://github.com/morluto/rea/commit/3fb9ebe85d2e903227b7e9604890a20ee285238c))
 * check release map and shebang rules directly ([#25440](https://github.com/morluto/rea/issues/25440)) ([1f15187](https://github.com/morluto/rea/commit/1f15187a879f62481e4e75780f48262239749987))
 * check three refusals in the built package ([#25417](https://github.com/morluto/rea/issues/25417)) ([9fb0faa](https://github.com/morluto/rea/commit/9fb0faa064b0d55f630bdab4c84fb0c9b64bc421))
 * **ci:** align native profile download fixtures with ARM64 ([#20469](https://github.com/morluto/rea/issues/20469)) ([e6f387b](https://github.com/morluto/rea/commit/e6f387bb6b0487b6be59a1e7a6a0b885347600a7))
