@@ -13,6 +13,7 @@ import {
   FULL_COVERAGE_REPORT_INPUTS,
   PR_CI_HEALTH_INPUTS,
   SHARED_BOUNDARY,
+  TIMING_BATCH_REPORT_INPUTS,
 } from "./lanes.mjs";
 import {
   SELECTION_CAP,
@@ -47,13 +48,11 @@ const PORTABLE_CI_REPORTERS = new Set([
   "scripts/ci/artifacts.d.mts",
   "scripts/ci/artifacts.mjs",
   ...FULL_COVERAGE_REPORT_INPUTS,
+  ...TIMING_BATCH_REPORT_INPUTS,
   "scripts/ci/test-blob-reporter.mjs",
-  "scripts/ci/failure-report.d.mts",
-  "scripts/ci/failure-report.mjs",
   "scripts/ci/github-api.d.mts",
   "scripts/ci/github-api.mjs",
   "scripts/ci/job-timings.mjs",
-  "scripts/ci/job-timings-batch.mjs",
   "scripts/ci/junit-reporter.mjs",
   ...PR_CI_HEALTH_INPUTS,
   "scripts/ci/summary-text.mjs",
