@@ -3636,6 +3636,7 @@
 * **ci:** skip parent directory files in standalone workflow checkouts ([#26058](https://github.com/morluto/rea/issues/26058)) ([e1c99a0](https://github.com/morluto/rea/commit/e1c99a07bc50fe6671bed5a4b3251f53fafa489a))
 * **ci:** skip per-test progress when merging Vitest reports ([#23356](https://github.com/morluto/rea/issues/23356)) ([a4a0e87](https://github.com/morluto/rea/commit/a4a0e8738dfcf6f2f83a5d2ed87f1402ce277994))
 * **ci:** skip publication assets in portable test checkouts ([#26029](https://github.com/morluto/rea/issues/26029)) ([d9f8f38](https://github.com/morluto/rea/commit/d9f8f385cb37ef12d0aba528afca989524b7f55b))
+* **ci:** skip published media in static checks ([#26132](https://github.com/morluto/rea/issues/26132)) ([bc5ccef](https://github.com/morluto/rea/commit/bc5ccefeda17ec7bbb008e6ef183858eda633ead))
 * **ci:** skip recompressing portable build cache archives ([#23369](https://github.com/morluto/rea/issues/23369)) ([70d8c2d](https://github.com/morluto/rea/commit/70d8c2d7903403051cc4e61c282bcb37624488f7))
 * **ci:** skip recompressing the verified package during upload ([#23354](https://github.com/morluto/rea/issues/23354)) ([7d7b4d4](https://github.com/morluto/rea/commit/7d7b4d4a1b143b928e9a5e76febb29bfb54aaf7f))
 * **ci:** skip repeated source scans when tracing test launchers ([#20859](https://github.com/morluto/rea/issues/20859)) ([6af8ce8](https://github.com/morluto/rea/commit/6af8ce84f07cd40e32e45961cfb24da5ff3ed1cb))
