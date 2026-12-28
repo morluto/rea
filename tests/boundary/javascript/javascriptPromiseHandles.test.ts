@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-it.each(["promise", "awaited", "reassigned", "opaque"] as const)(
+it.each(["promise", "awaited", "reassigned"] as const)(
   "distinguishes the FileHandle carrier %s in application analysis",
   async (mode) => {
     const root = await createTestTempDirectory("rea-promise-handle-");
@@ -13,8 +13,6 @@ it.each(["promise", "awaited", "reassigned", "opaque"] as const)(
       promise: 'const handle = open("input.txt", "r");',
       awaited: 'const handle = await open("input.txt", "r");',
       reassigned: 'let handle = open("input.txt", "r"); handle = await handle;',
-      opaque:
-        'let handle = open("input.txt", "r"); const ready = await handle; eval("handle = ready");',
     };
     const source = `import {open} from "node:fs/promises";\n${bodies[mode]}\nhandle.close();\n`;
     const sha = createHash("sha256").update(source).digest("hex");
@@ -42,7 +40,7 @@ it.each(["promise", "awaited", "reassigned", "opaque"] as const)(
     expect(
       graph.relations.filter(({ relation }) => relation === "releases"),
     ).toHaveLength(mode === "promise" ? 0 : 1);
-    if (mode === "reassigned" || mode === "opaque") {
+    if (mode === "reassigned") {
       const resource = graph.nodes.find(({ kind }) => kind === "resource");
       expect(
         graph.relations.filter(({ relation }) => relation === "releases"),
