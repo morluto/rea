@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Decode the names of lambdas and of classes local to a function with `inspect_cpp_classes` in ELF files, such as `app::run(int)::Local` and `main::{lambda(int)#1}`, instead of returning the encoded name. `noexcept` function types are decoded too, and `float` and `double` template values are shown in decimal: `Gain<(float)2>`, not `Gain<(float)40000000>`. Thanks @keithdawson.
+- Accept literal filenames and other positional arguments after `--` in registered CLI commands. [#25985](https://github.com/morluto/rea/issues/25985).
+
 - Preserve cancellation and completed systemd journal header pages when the reader fails to close. Keep cleanup available for retry. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Honor cancellation while `inspect_keyed_archive` closes its bundle reader. Keep the decoded archive in the cancellation details and preserve pending cleanup if the close fails. [#1065](https://github.com/morluto/rea/issues/1065).

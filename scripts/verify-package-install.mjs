@@ -25,7 +25,7 @@ export const tarballEnvironment = (environment) =>
     ? withSemiSpace(environment, 16)
     : environment;
 
-const runProbes = (first, second) =>
+export const runInstalledProbes = (first, second) =>
   runSettledConcurrent(
     [first, second],
     process.platform === "darwin" ? 2 : 1,
@@ -85,7 +85,7 @@ export async function verifyPackageInstall({
     commands.run(executable, ["--help"], environment);
   const verifyInstalledPackage = async () => {
     await install(prefix, "--omit=dev", "--install-strategy=nested");
-    await runProbes(
+    await runInstalledProbes(
       async () => {
         const help = await readHelp(packageRunnerCli);
         if (!help.includes("setup"))
@@ -117,7 +117,7 @@ export async function verifyPackageInstall({
       { recursive: true, force: true },
     );
     let noOptionalCapability, help;
-    await runProbes(
+    await runInstalledProbes(
       async () => {
         noOptionalCapability = await readInstalledCapability(
           commands,

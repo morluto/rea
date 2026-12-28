@@ -1402,8 +1402,12 @@ entry means no end was recorded, and does not establish why the run stopped.
 This diagnostic never feeds timing history. Hard cancellation can prevent
 upload, so use the live log if the artifact is missing.
 
-Each test job emits a blob report; the merge job produces JUnit and JSON diagnostics, a module timing
-report, plus aggregate coverage during full qualification. It retains available
+Each test job emits a blob report. A successful single ARM64 shard can merge its
+own selected tests when no Windows report or shadow comparison is needed. The
+required **Portable tests** job checks the shard result and upload confirmation.
+It merges the blobs itself if either is missing or unsuccessful, or if the plan
+needs multiple shards. Both paths produce JUnit, JSON and module timing reports.
+Full qualification also produces aggregate coverage. CI retains available
 reports even when a shard fails, uploads available diagnostics, and writes the
 slowest files to the workflow summary. When a merged run fails, the summary
 and job log also list up to 20 reported failed test files and the count of
@@ -1543,9 +1547,13 @@ separate cache for the official compiler's typecheck in
 `.turbo/windows-typecheck/`. `windows-native-build` caches
 cross-compiled MinGW outputs keyed by source/fixture hashes, runner
 `ImageOS`/`ImageVersion`, and UTC date (bounding lifetime to 24 hours so
-upstream toolchain updates refresh daily) while running
-`npm run verify:windows-native:artifact` unconditionally on every cache hit. The
-key parser retains the validated `test:prepare` task identities in
+upstream toolchain updates refresh daily). It always runs
+`node --run verify:windows-native:artifact` and checks both fixtures on every
+cache hit. On a miss, only pull requests with selected tests and no Windows
+curated job skip the two fixture builds. Trusted cache writers build and verify
+the complete set before saving it.
+
+The key parser retains the validated `test:prepare` task identities in
 `.cache/ci-build-plan.json`; staging reads this plan without starting another
 Turbo run that could evict cache entries. The producer stages matching archives,
 metadata, and available manifests into `.cache/ci-build-cache/`.
