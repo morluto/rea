@@ -6011,6 +6011,7 @@
 * **browser:** share the fake Electron page ([#24852](https://github.com/morluto/rea/issues/24852)) ([9b0167a](https://github.com/morluto/rea/commit/9b0167a742a4d87c83da7efe68cda442a12277e9))
 * **browser:** share the session observation steps ([#24981](https://github.com/morluto/rea/issues/24981)) ([e35c3ee](https://github.com/morluto/rea/commit/e35c3eed730a1bbeb6cd72ded4e779b65d900461))
 * **browser:** share the timed-out Electron close fixture ([#24808](https://github.com/morluto/rea/issues/24808)) ([762e54b](https://github.com/morluto/rea/commit/762e54b227c1c5d33605d46463f6678b8a322432))
+* **browser:** share the worker capture steps ([#26356](https://github.com/morluto/rea/issues/26356)) ([cd5cc93](https://github.com/morluto/rea/commit/cd5cc93e23796a1e7715ff486076432434d71d25))
 * **browser:** share web-bundle worker failure setup ([#24143](https://github.com/morluto/rea/issues/24143)) ([3516bec](https://github.com/morluto/rea/commit/3516becbd69e0c9594f791528ab3fbb20d67918f))
 * **browser:** share WebMCP frame discovery setup ([#24922](https://github.com/morluto/rea/issues/24922)) ([94ce3ac](https://github.com/morluto/rea/commit/94ce3acd23b15188a36e995912ba3572b95d6564))
 * **browser:** simplify action gates and exercise trace admission directly ([#24822](https://github.com/morluto/rea/issues/24822)) ([6dace7b](https://github.com/morluto/rea/commit/6dace7b4467d64d49085475720db97debd8b156b))
