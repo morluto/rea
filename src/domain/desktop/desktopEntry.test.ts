@@ -386,6 +386,10 @@ describe("unwrapDesktopCommand", () => {
     [["--allow-if", "has-wayland", "org.example.Notes"]],
     [["--device-if", "has-usb-device", "org.example.Notes"]],
     [["--share-if", "has-wayland", "org.example.Notes"]],
+    [["--app-fd", "9", "org.example.Notes"]],
+    [["--usr-fd", "9", "org.example.Notes"]],
+    [["--bind-fd", "9", "org.example.Notes"]],
+    [["--ro-bind-fd", "9", "org.example.Notes"]],
     [["--socket-if", "has-wayland", "org.example.Notes"]],
     [["--a11y-own-name", "org.a11y.Bus", "org.example.Notes"]],
   ])(
