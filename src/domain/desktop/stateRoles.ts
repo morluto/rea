@@ -204,6 +204,16 @@ const namedInTitles = (
   );
 };
 
+const selectedSpelling = (
+  path: string,
+  { path: selected, physical }: DesktopRoleFacts["selections"][number],
+): string => {
+  const suffix = path.slice(physical.length);
+  return suffix.startsWith("/")
+    ? selected.replace(/\/+$/u, "") + suffix
+    : selected + suffix;
+};
+
 export const titleMatcher = (
   home: string,
   observedTitles: readonly string[],
@@ -220,8 +230,8 @@ export const titleMatcher = (
     return [path, ...slashPrefixes(path)].some((prefix) =>
       aliases
         .get(prefix)
-        ?.some(({ path: selected }) =>
-          namedInTitles(selected + path.slice(prefix.length), home, titles),
+        ?.some((selection) =>
+          namedInTitles(selectedSpelling(path, selection), home, titles),
         ),
     );
   };
@@ -267,10 +277,8 @@ export const selectedHomePath = (
   return (
     (selection === undefined
       ? null
-      : relativeHomePath(
-          `${selection.path}${path.slice(selection.physical.length)}`,
-          facts.home,
-        )) ?? relativeHomePath(path, facts.home)
+      : relativeHomePath(selectedSpelling(path, selection), facts.home)) ??
+    relativeHomePath(path, facts.home)
   );
 };
 

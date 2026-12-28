@@ -5,6 +5,7 @@ import {
   isApplicationDconfGroup,
   titleMatcher,
   roleFacts,
+  selectedHomePath,
   stateReasons,
   stateRole,
   type DesktopRoleFacts,
@@ -198,6 +199,17 @@ describe("stateReasons", () => {
     const reasons = stateReasons(facts, physical, [], false);
     expect(reasons).toContain("named_in_window_title");
     expect(stateRole(reasons, ".scores/current.mscz")).toBe("document");
+  });
+
+  it("keeps one separator for a save under a selected link ending in a slash", () => {
+    const physical = "/home/ada/work/versions";
+    const facts = desktopRoleFacts({
+      selections: [{ path: "/home/ada/project/", physical }],
+      titles: ["~/project/sub/Makefile - Editor"],
+    });
+    const file = `${physical}/sub/Makefile`;
+    expect(selectedHomePath(facts, file)).toBe("project/sub/Makefile");
+    expect(facts.namedInTitle(file)).toBe(true);
   });
 
   it("marks the desktop Trash, where a file the user deleted keeps its name", () => {

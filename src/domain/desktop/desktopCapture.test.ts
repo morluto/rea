@@ -135,6 +135,7 @@ describe("checkpointTaken", () => {
   it.each([
     ["current.mscz", "blob.mscz", "", "current.mscz"],
     ["project", "versions", "/Makefile", "~/project/Makefile"],
+    ["project/", "versions", "/Makefile", "~/project/Makefile"],
     ["x", "draft.txt", "", "~/x"],
   ])(
     "keeps a save named through the selected link %s in the first ten",
