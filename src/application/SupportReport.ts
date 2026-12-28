@@ -62,35 +62,43 @@ export const collectSupportReportOwned = async (
 const collectProviders = async (
   host: DoctorHost,
   scope: Scope,
+  skill?: {
+    readonly state: "aligned" | "stale" | "missing" | "unmanaged" | "unknown";
+    readonly remediation: null;
+  },
 ): Promise<SupportReportInput["providers"]> => {
   const providers = scope.providers.filter(
     (id) => id !== DESKTOP_BUILD_PROVIDER_ID,
   );
   const results: SupportReportInput["providers"][number][] = [];
   if (providers.length > 0) {
-    const { inspections, hopper } = await collectSelectedProviderDiagnostics(
-      host,
-      scope.clients,
-      providers,
-    );
+    const { inspections, hopper, unavailableProviders } =
+      await collectSelectedProviderDiagnostics(host, scope.clients, providers);
     for (const inspection of inspections)
       results.push({
         id: inspection.id,
-        available: checkedAvailability(inspection.available, inspection.checks),
+        available: unavailableProviders?.has(inspection.id)
+          ? false
+          : checkedAvailability(inspection.available, inspection.checks),
         providerVersion: inspection.providerVersion,
         checks: inspection.checks,
       });
     if (hopper !== undefined) {
       results.push({
         id: "hopper",
-        available: checkedAvailability(hopper.found, hopper.checks),
+        available: unavailableProviders?.has("hopper")
+          ? false
+          : checkedAvailability(hopper.found, [
+              ...hopper.checks,
+              hopper.hostCheck,
+            ]),
         providerVersion: hopper.providerVersion,
         checks: hopper.checks,
       });
     }
   }
   if (scope.providers.includes(DESKTOP_BUILD_PROVIDER_ID)) {
-    const checks = await selectedDesktopBuildChecks(host, scope);
+    const checks = await selectedDesktopBuildChecks(host, scope, skill);
     results.push({
       id: DESKTOP_BUILD_PROVIDER_ID,
       available: checkedAvailability(
@@ -123,7 +131,6 @@ export const collectSupportReport = async (
       : ((await host.clientRegistrations?.({
           only: requestedChecks.clients,
         })) ?? []);
-  const providers = await collectProviders(host, requestedChecks);
   const skillState =
     scope.skill && host.installedSkillIdentity !== undefined
       ? skillIdentityState(
@@ -135,6 +142,11 @@ export const collectSupportReport = async (
           (await loadDefaultCatalogIdentity()).counts.mcp_tools,
         )
       : "unknown";
+  const providers = await collectProviders(
+    host,
+    requestedChecks,
+    scope.skill ? { state: skillState, remediation: null } : undefined,
+  );
   host.signal?.throwIfAborted();
   return buildSupportReport({
     ...options,

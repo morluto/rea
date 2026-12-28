@@ -73,20 +73,26 @@ export const collectSelectedProviderDiagnostics = async (
     selected.length === 0
       ? []
       : ((await providerHost.providerInspections?.(clients, selected)) ?? []);
-  if (!providers.includes("hopper")) return { inspections };
+  const unavailableProviders =
+    providerHost.nativeConfiguration?.unavailableProviders;
+  if (!providers.includes("hopper"))
+    return { inspections, unavailableProviders };
+  const hostObservation = await observeHost(host);
   const { checks, hopperPath, hopperVersionCheck, hopperDemoCheck } =
     await collectHopperDiagnostics(
       providerHost,
       selection?.configuration,
-      await observeHost(host),
+      hostObservation,
     );
   if (hopperVersionCheck !== undefined) checks.push(hopperVersionCheck);
   if (hopperDemoCheck !== undefined) checks.push(hopperDemoCheck);
   const version = hopperVersionCheck?.details?.reported_release_version;
   return {
     inspections,
+    unavailableProviders,
     hopper: {
       checks,
+      hostCheck: hostObservation.check,
       found: hopperPath !== undefined,
       providerVersion: typeof version === "string" ? version : null,
     },

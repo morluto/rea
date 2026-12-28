@@ -322,6 +322,7 @@ const registerSupportReportCommand = (
               initialValue: false,
               signal,
             });
+            signal.throwIfAborted();
             if (approved !== true)
               return refuse("Report not saved. You declined the write.");
           }

@@ -282,15 +282,17 @@ export const runDoctorOwned = async (
 
 export const doctorCleanupError = (
   cleanup: string | AnalysisError,
-): AnalysisError =>
-  typeof cleanup === "string"
-    ? new ProviderCleanupError(
-        "rea",
-        [],
-        { reason: cleanup },
-        { operation: "doctor" },
-      )
-    : cleanup;
+): AnalysisError => {
+  if (typeof cleanup !== "string") return cleanup;
+  const failure = new ProviderCleanupError(
+    "rea",
+    [],
+    { reason: cleanup },
+    { operation: "doctor" },
+  );
+  failure.message = cleanup;
+  return failure;
+};
 
 export const withOwnedDoctorHost = async <T>(
   host: DoctorHost,
