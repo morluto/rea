@@ -1,8 +1,9 @@
 import { execFile } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { parseArgs, promisify } from "node:util";
 import { runInNewContext } from "node:vm";
+import { parse as parseToml } from "smol-toml";
 import { expect, it } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
@@ -22,6 +23,7 @@ import {
   stepConditionValue,
 } from "../../support/workflowSteps.js";
 import { listFixtureFiles } from "../../support/workspace/listFixtureFiles.js";
+import { writeFixtureFiles } from "../../support/workspace/writeFixtureFiles.js";
 
 const execFileAsync = promisify(execFile);
 const runStep = (
@@ -1092,11 +1094,7 @@ it("keeps site sources, link targets, publisher checks and skill discovery toget
   const publish = z
     .object({ jobs: z.object({ prepare: jobSchema, deploy: jobSchema }) })
     .parse(await readWorkflow("website-pages.yml"));
-  for (const job of [
-    refresh.jobs.refresh,
-    publish.jobs.prepare,
-    publish.jobs.deploy,
-  ])
+  for (const job of [refresh.jobs.refresh, publish.jobs.prepare])
     expect(options(job)).toMatchObject({
       "sparse-checkout-cone-mode": false,
       "sparse-checkout": rules,
@@ -1150,6 +1148,144 @@ it("keeps site sources, link targets, publisher checks and skill discovery toget
     "tests/boundary/filesystem/releaseWorkflow.test.ts",
   ]);
   expect(selected).toEqual(inputs.toSorted());
+});
+
+it("checks out only the Worker and npm inputs when deploying prepared website assets", async () => {
+  const { jobs } = z
+    .object({ jobs: z.object({ prepare: jobSchema, deploy: jobSchema }) })
+    .parse(await readWorkflow("website-pages.yml"));
+  const steps = jobs.deploy.steps;
+  const checkout = steps.find((step) =>
+    step.uses?.startsWith("actions/checkout@"),
+  );
+  expect(checkout?.with?.["sparse-checkout-cone-mode"]).toBe(false);
+  const rules = z.string().parse(checkout?.with?.["sparse-checkout"]);
+  const inputs = [
+    ".gitattributes",
+    ".npmrc",
+    ".nvmrc",
+    "package.json",
+    "package-lock.json",
+    "tsconfig.json",
+    "website/wrangler.toml",
+    ...(await scriptImportClosure(["website/worker.mjs"])),
+  ];
+  const contents = Object.fromEntries(
+    await Promise.all(
+      inputs.map(async (path) => [
+        path,
+        await readFile(new URL(`../../../${path}`, import.meta.url), "utf8"),
+      ]),
+    ),
+  );
+  const source = await createTestTempDirectory("rea-website-deploy-source-");
+  await commitWorkflowInputs(source, {
+    ...contents,
+    "scripts/prepare.mjs": "throw new Error('unexpected package preparation');",
+    "scripts/website.py": "raise RuntimeError('unexpected website build')",
+    "docs/getting-started/installation.md": "unused documentation",
+    "website/public/index.html": "unprepared source",
+    "nested/package.json": "{}",
+    "nested/website/worker.mjs": "throw new Error('wrong Worker');",
+  });
+  const root = await createTestTempDirectory("rea-website-deploy-checkout-");
+  await filteredWorkflowCheckout(source, root, rules, [
+    "--depth=1",
+    "--filter=blob:none",
+  ]);
+  await workflowGit(root, ["config", "protocol.allow", "never"]);
+  const head = await workflowGit(source, ["rev-parse", "HEAD"]);
+  expect(await workflowGit(root, ["rev-parse", "HEAD"])).toBe(head);
+  expect(
+    (await listFixtureFiles(root)).filter((path) => !path.startsWith(".git/")),
+  ).toEqual(inputs.toSorted());
+  for (const [path, content] of Object.entries(contents))
+    expect(await readFile(join(root, path), "utf8")).toBe(content);
+  const config = parseToml(
+    await readFile(join(root, "website/wrangler.toml"), "utf8"),
+  );
+  expect(config).toMatchObject({
+    main: "worker.mjs",
+    assets: { directory: "./_site", binding: "ASSETS" },
+    build: { cwd: "..", command: "python3 scripts/website.py check" },
+    env: { production: { build: { command: "" } } },
+  });
+  const publish = steps.find((step) =>
+    step.uses?.startsWith("cloudflare/wrangler-action@"),
+  );
+  expect(publish?.with).toMatchObject({
+    packageManager: "npm",
+    command:
+      'deploy --cwd website --env production --assets "${{ runner.temp }}/rea-website-public"',
+  });
+  for (const name of [
+    "Check out publishing configuration",
+    "Set up Node.js for Wrangler",
+    "Download the verified website",
+    "Extract the shared publishing artifact",
+    "Publish the website to Cloudflare",
+  ]) {
+    const condition = steps.find((step) => step.name === name)?.if;
+    for (const target of ["both", "pages"])
+      expect(stepConditionValue(condition, { inputs: { target } })).toBe(
+        target === "both",
+      );
+  }
+  expect(steps.find((step) => step.id === "deployment")?.if).toBeUndefined();
+  expect(
+    steps.find(
+      (step) => step.name === "Verify the selected published revisions",
+    )?.env?.PUBLISH_TARGET,
+  ).toBe("${{ inputs.target }}");
+  const prepared = await createTestTempDirectory("rea-website-prepared-");
+  await writeFixtureFiles(prepared, {
+    "website/_site/index.html": "<h1>Prepared website</h1>",
+    "website/_site/index.md": "# Prepared website",
+  });
+  await runStep(
+    z
+      .string()
+      .parse(
+        jobs.prepare.steps.find(
+          (step) => step.name === "Record the published commit",
+        )?.run,
+      ),
+    { cwd: prepared, env: { ...process.env, GITHUB_SHA: head } },
+  );
+  const runner = await createTestTempDirectory("rea-website-deploy-runner-");
+  const archive = join(runner, "website-archive");
+  await mkdir(archive);
+  await execFileAsync("tar", [
+    "-cf",
+    join(archive, "artifact.tar"),
+    "-C",
+    join(prepared, "website/_site"),
+    ".",
+  ]);
+  await runStep(
+    z
+      .string()
+      .parse(
+        steps.find(
+          (step) => step.name === "Extract the shared publishing artifact",
+        )?.run,
+      ),
+    { cwd: root, env: { ...process.env, RUNNER_TEMP: runner } },
+  );
+  const assets = join(runner, "rea-website-public");
+  expect(
+    JSON.parse(await readFile(join(assets, "deployment.json"), "utf8")),
+  ).toEqual({
+    commit: head,
+  });
+  expect(await readFile(join(assets, "index.html"), "utf8")).toBe(
+    "<h1>Prepared website</h1>",
+  );
+  await expect(
+    readFile(join(root, "website/_site/index.html")),
+  ).rejects.toMatchObject({
+    code: "ENOENT",
+  });
 });
 
 it("routes website and documentation checks independently through the central PR policy", async () => {
