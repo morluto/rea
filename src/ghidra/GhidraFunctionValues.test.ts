@@ -239,6 +239,7 @@ describe("Ghidra relationship metadata validation", () => {
       },
     ],
     ["procedure_pseudo_code", "void f() {}"],
+    ["procedure_pseudo_code", null],
     [
       "procedure_references",
       {
@@ -895,21 +896,19 @@ it.each<[string, JsonValue | undefined]>([
   ).toEqual({ ok: true, value: instruction });
 });
 
-it.each(["inputs.0.location", "output.location"])(
-  "admits an unknown %s for a p-code operation",
-  (location) => {
-    expect(
-      parseFunctionValueFixture(
-        "analyze_function",
-        edited(
-          FULL_VALUES.analyze_function!(),
-          `native_value_flow.operations.0.${location}`,
-          null,
-        ),
-      ).ok,
-    ).toBe(true);
-  },
-);
+it.each<[GhidraFunctionOperation, string]>([
+  ["analyze_function", "native_value_flow.operations.0.inputs.0.location"],
+  ["analyze_function", "native_value_flow.operations.0.output.location"],
+  ["procedure_references", "procedure.symbol"],
+  ["procedure_references", "references.0.source_procedure.symbol"],
+  ["procedure_references", "references.0.target_procedure.symbol"],
+])("admits a %s reply whose %s is unknown", (operation, path) => {
+  const value = edited(FULL_VALUES[operation]!(), path, null);
+  expect(parseFunctionValueFixture(operation, value)).toEqual({
+    ok: true,
+    value,
+  });
+});
 
 it("requires a local function to contain its entry but not an external one", () => {
   const empty = {
