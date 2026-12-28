@@ -458,6 +458,23 @@ it.each(["", "Wheel-Version: \t\n"])(
   },
 );
 
+it("reports a missing Root-Is-Purelib despite matching tags and RECORD", async () => {
+  const path = `${DIST_INFO}/WHEEL`;
+  const tag = "cp312-cp312-manylinux_2_17_x86_64";
+  const report = await parse(
+    await pythonWheelFixture({
+      members: {
+        [path]: `Wheel-Version: 1.0\nGenerator: test\nTag: ${tag}\n`,
+      },
+    }),
+  );
+  expect(stateOf(report, path)).toBe("verified");
+  expect(report.wheel).toMatchObject({ root_is_purelib: null, tags: [tag] });
+  expect(report.limitations).toContain(
+    WHEEL_LIMITATIONS.missingRequiredFields(path, ["root-is-purelib"]),
+  );
+});
+
 it("distinguishes repeated required headers from missing ones", async () => {
   const path = `${DIST_INFO}/METADATA`;
   const report = await parse(

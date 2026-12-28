@@ -484,7 +484,9 @@ export const parsePythonWheel = async (
       const missing: string[] = [];
       const single = (name: string) =>
         pythonWheelHeaderValue(fields, name, repeated);
-      const purelib = single("root-is-purelib")?.toLowerCase();
+      const required = (name: string) =>
+        pythonWheelHeaderValue(fields, name, repeated, missing);
+      const purelib = required("root-is-purelib")?.toLowerCase();
       wheel = {
         source: { path: wheelText.path, bytes: wheelText.bytes },
         wheel_version: pythonWheelHeaderValue(

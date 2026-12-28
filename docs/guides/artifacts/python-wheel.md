@@ -92,7 +92,9 @@ The summary now ends at `first`. REA reports two omitted lines in
 `false` without regard to case, otherwise `null`), `Build`, and every `Tag`
 from `WHEEL`. If the decoded file has a missing or blank `Wheel-Version`,
 REA returns `wheel.wheel_version: null` and names the field in `limitations`.
-The compatibility tags cannot supply the wheel format version.
+A missing or blank `Root-Is-Purelib` likewise returns null for
+`wheel.root_is_purelib` and names that field. The compatibility tags cannot
+supply either value.
 
 REA preserves the spelling on both sides and ignores case when
 comparing the file name's expanded tag set with the declared `Tag` fields.
