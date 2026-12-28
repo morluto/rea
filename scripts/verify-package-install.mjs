@@ -19,11 +19,19 @@ const withSemiSpace = (environment, sizeMiB) => ({
     .join(" "),
 });
 
-export const tarballEnvironment = (environment) =>
-  isActionsRunner(environment, "macOS") ||
-  (isActionsRunner(environment, "Linux") && environment.RUNNER_ARCH === "ARM64")
-    ? withSemiSpace(environment, 16)
-    : environment;
+export const tarballEnvironment = (
+  environment,
+  { globalInstall = false } = {},
+) => {
+  if (isActionsRunner(environment, "macOS"))
+    return withSemiSpace(environment, 16);
+  if (
+    isActionsRunner(environment, "Linux") &&
+    environment.RUNNER_ARCH === "ARM64"
+  )
+    return withSemiSpace(environment, globalInstall ? 8 : 16);
+  return environment;
+};
 
 export const runInstalledProbes = (first, second) =>
   runSettledConcurrent(
@@ -64,8 +72,8 @@ export async function verifyPackageInstall({
 }) {
   const cli = join(prefix, "bin", "rea");
   const packageRunnerCli = join(prefix, "bin", "rea-agents");
-  const npmEnvironment = tarballEnvironment(environment);
-  const installEnvironment = packageInstallEnvironment(npmEnvironment);
+  const npmEnv = tarballEnvironment(environment, { globalInstall: true });
+  const installEnvironment = packageInstallEnvironment(npmEnv);
   const install = (destination, ...options) =>
     commands.execNpm(
       [
