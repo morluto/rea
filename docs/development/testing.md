@@ -1388,6 +1388,11 @@ attempt. A successful sweep requires both jobs and their nonempty reports;
 partial diagnostics and preflights do not establish complete mutation outcomes
 or qualify the release revision for mutation coverage.
 
+The build and deep static jobs need every test for platform detection, Knip
+and test discovery. Their checkout skips published images, videos, translation
+catalogs and release contribution records. Package verification keeps every
+tracked file for the repository skill snapshot.
+
 When fast CI runs the complete portable suite, the source-only projects start
 after classification, independently of build and static checks. Ten shards run
 the built-dependent tests after the build. The Linux x64 shard checks out and
