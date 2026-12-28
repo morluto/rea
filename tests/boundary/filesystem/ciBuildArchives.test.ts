@@ -1,52 +1,30 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
+  commitWorkflowInputs,
   executeWorkflowFixture,
+  filteredWorkflowCheckout,
   workflowGit,
 } from "../../support/workflowGit.js";
 import { readWorkflow, stepsSchema } from "../../support/workflowSteps.js";
 import { listFixtureFiles } from "../../support/workspace/listFixtureFiles.js";
-import { writeFixtureFiles } from "../../support/workspace/writeFixtureFiles.js";
 
 const archive = "scripts/ci/archive-build-sources.sh";
 
 const filteredCheckout = async (rules: string, paths: string[]) => {
   const source = await createTestTempDirectory("rea-archive-source-");
-  await workflowGit(source, ["init", "-q", "--template="]);
-  await workflowGit(source, ["config", "uploadpack.allowFilter", "true"]);
-  await writeFixtureFiles(
+  await commitWorkflowInputs(
     source,
     Object.fromEntries(paths.map((path) => [path, path])),
   );
-  await workflowGit(source, ["add", "--force", "."]);
-  await workflowGit(source, ["commit", "-qm", "build inputs"]);
-
   const root = await createTestTempDirectory("rea-build-archive-");
-  await workflowGit(root, ["init", "-q", "--template="]);
-  await workflowGit(root, [
-    "remote",
-    "add",
-    "origin",
-    pathToFileURL(source).href,
-  ]);
-  await workflowGit(root, [
-    "fetch",
+  await filteredWorkflowCheckout(source, root, rules, [
     "--filter=blob:none",
     "--depth=1",
-    "origin",
-    "HEAD",
   ]);
-  await workflowGit(root, [
-    "sparse-checkout",
-    "set",
-    "--no-cone",
-    ...rules.trim().split("\n"),
-  ]);
-  await workflowGit(root, ["checkout", "--detach", "FETCH_HEAD"]);
   return root;
 };
 
