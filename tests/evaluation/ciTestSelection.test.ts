@@ -568,7 +568,7 @@ it("keeps release guide readers and checkout helper consumers with the release w
     ...verifierWorkflowInventory().common,
     ...releaseWorkflowTests,
   ];
-  const sources = {
+  const sources: Record<string, string> = {
     ...Object.fromEntries(
       [workflow, recovery, guide, helper, ...owners].map((path) => [path, ""]),
     ),
