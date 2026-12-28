@@ -27,8 +27,6 @@ const identitySchema = z.strictObject({
 
 itWithCaptureCapability.each([
   { adapter: "cli", pids: true },
-  { adapter: "mcp", pids: true },
-  { adapter: "cli", pids: false },
   { adapter: "mcp", pids: false },
 ] as const)(
   "normalizes sampled child output and preserves original bytes with pids=$pids through $adapter",

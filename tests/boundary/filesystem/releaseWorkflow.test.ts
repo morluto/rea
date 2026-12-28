@@ -8,8 +8,11 @@ import { parse } from "yaml";
 import { z } from "zod";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { scriptImportClosure } from "../../support/scriptImportClosure.js";
+import { sparseCheckoutFiles } from "../../support/workflowGit.js";
 import {
   conditionValue,
+  readWorkflow,
   stepConditionValue,
 } from "../../support/workflowSteps.js";
 
@@ -277,16 +280,49 @@ it("keeps main pushes proposal-only and gates merged-release automation", async 
       step.uses?.startsWith("googleapis/release-please-action@"),
     ),
   ).toBe(false);
-  expect(
-    proposal.steps.find((step) => step.uses?.startsWith("actions/checkout@"))
-      ?.with,
-  ).toMatchObject({
-    "fetch-depth": 0,
-    "persist-credentials": false,
-  });
   expect(workflow.concurrency.group).toBe(
     "release-${{ inputs.release_branch || github.event.pull_request.merge_commit_sha || github.ref_name }}",
   );
+});
+
+it("checks out the proposal inputs with complete commit history", async () => {
+  const { steps } = (await readReleaseWorkflow()).jobs["release-proposal"];
+  const checkout = steps.find((step) =>
+    step.uses?.startsWith("actions/checkout@"),
+  )?.with;
+  expect(checkout).toMatchObject({
+    "fetch-depth": 0,
+    filter: "blob:none",
+    "persist-credentials": false,
+    "sparse-checkout-cone-mode": false,
+  });
+  const rules = z.string().parse(checkout?.["sparse-checkout"]);
+  const inputs = [
+    ".nvmrc",
+    ".npmrc",
+    "package.json",
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+    ".github/actions/npm-cache/action.yml",
+    "patches/release-please+17.11.2.patch",
+    "src/main.ts",
+    ...(await scriptImportClosure([
+      "scripts/prepare.mjs",
+      "scripts/release-proposal.mjs",
+    ])),
+  ];
+  const excluded = [
+    "docs/releases/notes.json",
+    "website/worker.mjs",
+    "src/application/InstalledReaPackage.ts",
+    "tests/example.test.ts",
+  ];
+  const root = await createTestTempDirectory("rea-proposal-checkout-");
+  const selected = await sparseCheckoutFiles(root, rules, [
+    ...inputs,
+    ...excluded,
+  ]);
+  expect(selected).toEqual(inputs.toSorted());
 });
 
 function editorialStep(proposal: z.infer<typeof jobSchema>) {
@@ -960,24 +996,91 @@ it.skipIf(process.platform === "win32").each(
   },
 );
 
-it("routes website and documentation checks independently through the central PR policy", async () => {
-  const workflow = z
+async function readWebsiteWorkflow() {
+  return z
     .object({
       on: z
         .object({ workflow_call: z.null(), workflow_dispatch: z.null() })
         .passthrough(),
+      jobs: z.object({ check: jobSchema }),
     })
-    .parse(
-      parse(
-        await readFile(
-          new URL(
-            "../../../.github/workflows/website-check.yml",
-            import.meta.url,
-          ),
-          "utf8",
-        ),
-      ),
-    );
+    .parse(await readWorkflow("website-check.yml"));
+}
+
+it("keeps site sources, link targets, publisher checks and skill discovery together", async () => {
+  const options = (job: z.infer<typeof jobSchema>) =>
+    job.steps.find((step) => step.uses?.startsWith("actions/checkout@"))?.with;
+  const checkout = options((await readWebsiteWorkflow()).jobs.check);
+  expect(checkout?.["sparse-checkout-cone-mode"]).toBe(false);
+  const rules = z.string().parse(checkout?.["sparse-checkout"]);
+  const refresh = z
+    .object({ jobs: z.object({ refresh: jobSchema }) })
+    .parse(await readWorkflow("website-contributors.yml"));
+  const publish = z
+    .object({ jobs: z.object({ prepare: jobSchema, deploy: jobSchema }) })
+    .parse(await readWorkflow("website-pages.yml"));
+  for (const job of [
+    refresh.jobs.refresh,
+    publish.jobs.prepare,
+    publish.jobs.deploy,
+  ])
+    expect(options(job)).toMatchObject({
+      "sparse-checkout-cone-mode": false,
+      "sparse-checkout": rules,
+    });
+  const inputs = [
+    ".nvmrc",
+    ".npmrc",
+    "package.json",
+    "package-lock.json",
+    "README.md",
+    ".agents/skills/reverse-engineer-anything/SKILL.md",
+    ".agents/skills/reverse-engineer-anything/references/android-applications.md",
+    ".github/workflows/website-pages.yml",
+    ".github/workflows/website-contributors.yml",
+    ".github/workflows/ci.yml",
+    "docs/readme/README_fr.md",
+    "docs/assets/rea-showcases.svg",
+    "docs/getting-started/installation.md",
+    "scripts/website.py",
+    "scripts/website_agents.py",
+    "scripts/website_contributor_grid.py",
+    "scripts/website_i18n.py",
+    "scripts/prepare-website.py",
+    "scripts/test-website-links.py",
+    "scripts/audit-website-links.py",
+    "scripts/verify-website.py",
+    "website/requirements.txt",
+    "website/worker.mjs",
+    "website/wrangler.toml",
+    "website/locales/languages.json",
+    "website/locales/fr/messages.po",
+    "website/locales/messages.pot",
+    "website/public/contributors/avatars.png",
+    "website/public/contributors/index.html",
+    "website/public/contributors/people.json",
+    "website/templates/contributors.html.tmpl",
+    "website/public/index.html",
+    "website/artwork/rea-social-preview.png",
+    "website/guide-search.test.mjs",
+    ...(await scriptImportClosure([
+      "scripts/read-authored-skill-manifest.mjs",
+    ])),
+  ];
+  const root = await createTestTempDirectory("rea-website-checkout-");
+  const selected = await sparseCheckoutFiles(root, rules, [
+    ...inputs,
+    "docs/releases/7.1.0.contributions.json",
+    "scripts/prepare.mjs",
+    "src/domain/skillManifest.test.ts",
+    "src/application/InstalledReaPackage.ts",
+    "tests/boundary/filesystem/releaseWorkflow.test.ts",
+  ]);
+  expect(selected).toEqual(inputs.toSorted());
+});
+
+it("routes website and documentation checks independently through the central PR policy", async () => {
+  const workflow = await readWebsiteWorkflow();
   expect(workflow.on).not.toHaveProperty("pull_request");
   const ci = z
     .object({

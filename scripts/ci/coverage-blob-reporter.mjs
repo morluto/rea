@@ -4,10 +4,10 @@ import { hash } from "node:crypto";
 import { ReportersMap } from "vitest/node";
 import { hasDenseIds, packRanges } from "./coverage-ranges.mjs";
 
-function encode(value, params) {
+function encode(value, level, params) {
   return zstdCompressSync(JSON.stringify(value), {
     params: {
-      [constants.ZSTD_c_compressionLevel]: 9,
+      [constants.ZSTD_c_compressionLevel]: level,
       [constants.ZSTD_c_minMatch]: 6,
       ...params,
     },
@@ -75,17 +75,17 @@ function encodeCoverage(locations, counters) {
       files.map((name) => counters[name]),
     ];
     const locationParams = {
-      [constants.ZSTD_c_searchLog]: 6,
+      [constants.ZSTD_c_searchLog]: 5,
       [constants.ZSTD_c_hashLog]: 19,
       [constants.ZSTD_c_nbWorkers]: 2,
       [constants.ZSTD_c_jobSize]: 2 * 1024 * 1024,
       [constants.ZSTD_c_overlapLog]: 5,
     };
     const counterParams = { [constants.ZSTD_c_hashLog]: 12 };
-    return `v20:${encode(columns, locationParams)}:${encode(hits, counterParams)}`;
+    return `v20:${encode(columns, 7, locationParams)}:${encode(hits, 7, counterParams)}`;
   }
   const maps = Object.fromEntries(names.map((name, i) => [name, rows[i]]));
-  return `v18:${encode(maps)}:${encode(counters)}`;
+  return `v18:${encode(maps, 9)}:${encode(counters, 9)}`;
 }
 
 function blobProjects(projects) {
