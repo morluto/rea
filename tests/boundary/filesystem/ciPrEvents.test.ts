@@ -1,7 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
@@ -343,6 +343,94 @@ it("loads the chosen baseline tree only when comparing paths", async () => {
   expect(await missing()).not.toContain(`?${tree}`);
 });
 
+it("fetches unchanged tests together at a sparse PR merge", async ({ skip }) => {
+  const source = await createTestTempDirectory("rea-test-sources-");
+  const git = (...args: string[]) => workflowGit(source, args);
+  const version = /^git version (\d+)\.(\d+)/u.exec(await git("version"));
+  skip(
+    Number(version?.[1]) === 2 && Number(version?.[2]) < 55,
+    "Path-limited backfill requires Git 2.55",
+  );
+  const file = "src/probe.ts";
+  const test = "tests/boundary/probe.test.ts";
+  const other = "tests/boundary/other.test.ts";
+  await commitWorkflowInputs(source, {
+    ".nvmrc": "24",
+    [file]: "export const value = 1;",
+    [test]: 'import "../../src/probe.js";',
+    [other]: "export const other = false;",
+    "README.md": "unused",
+  });
+  const previous = await git("rev-parse", `HEAD:${other}`);
+  await writeFile(join(source, other), "export const other = true;");
+  await git("commit", "-qam", "update second test");
+  const base = await git("rev-parse", "HEAD");
+  await writeFile(join(source, file), "export const value = 2;");
+  await git("commit", "-qam", "update source only");
+  const head = await git("rev-parse", "HEAD");
+  const merge = await git(
+    "commit-tree",
+    "HEAD^{tree}",
+    "-p",
+    base,
+    "-p",
+    head,
+    "-m",
+    "PR merge",
+  );
+  await git("update-ref", "HEAD", merge);
+  const root = await createTestTempDirectory("rea-test-checkout-");
+  await filteredWorkflowCheckout(source, root, "/.nvmrc", [
+    "--depth=32",
+    "--filter=blob:none",
+  ]);
+  const plan = (await workflow("ci.yml")).jobs.changes!.steps!.find(
+    (step) => step.id === "plan",
+  );
+  const trace = join(root, "trace");
+  const { stdout } = await executeWorkflowFixture(
+    process.execPath,
+    [fileURLToPath(new URL("../../../scripts/ci/plan.mjs", import.meta.url))],
+    {
+      cwd: root,
+      env: workflowFixtureEnvironment({
+        GITHUB_EVENT_NAME: "pull_request",
+        BASE_SHA: base,
+        HEAD_SHA: head,
+        CI_PREFETCH_SOURCES: plan?.env?.CI_PREFETCH_SOURCES,
+        GIT_TRACE2_EVENT: trace,
+      }),
+    },
+  );
+  expect(JSON.parse(stdout)).toMatchObject({
+    testSelection: { mode: "selected", files: [test] },
+  });
+  const entry = z.object({
+    event: z.string(),
+    argv: z.array(z.string()).optional(),
+  });
+  const fetches = (await readFile(trace, "utf8"))
+    .trim()
+    .split("\n")
+    .filter((row) => {
+      const { event, argv } = entry.parse(JSON.parse(row));
+      return event === "child_start" && argv?.includes("fetch");
+    });
+  expect(fetches).toHaveLength(1);
+  const missing = await workflowGit(root, [
+    "rev-list",
+    "--objects",
+    "--missing=print",
+    "HEAD",
+  ]);
+  const unused = await git("rev-parse", "HEAD:README.md");
+  expect(missing).toContain(`?${unused}`);
+  expect(missing).toContain(`?${previous}`);
+  await expect(readFile(join(root, test))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+});
+
 it("selects history and tree filters for each comparison", async () => {
   const changes = (await workflow("ci.yml")).jobs.changes!;
   const [initial, fallback] = changes.steps!.filter((step) =>
@@ -364,7 +452,7 @@ it("selects history and tree filters for each comparison", async () => {
   expect(checkout?.["sparse-checkout-cone-mode"]).toBe(false);
   expect(checkout?.["persist-credentials"] ?? true).toBe(true);
   const profiles = new Map<boolean, string>();
-  for (const [event, full, fullOnPush, schedule, expectedDepth, traceTests] of [
+  for (const [event, full, fullOnPush, schedule, expectedDepth, fastPr] of [
     ["pull_request", false, false, "", 32, true],
     ["pull_request", true, false, "", 1, false],
     ["push", false, false, "", 1, false],
@@ -400,20 +488,20 @@ it("selects history and tree filters for each comparison", async () => {
     expect(Number(expand(depth))).toBe(expectedDepth);
     expect(expand(filter)).toBe(expectedDepth === 0 ? "tree:0" : "blob:none");
     const probe = stepConditionValue(history?.if, context);
-    expect(probe).toBe(traceTests);
+    expect(probe).toBe(fastPr);
     for (const complete of ["true", "false", ""]) {
       const outcome = probe ? "success" : "skipped";
       expect(
         stepConditionValue(fallback?.if, {
           steps: { history: { outcome, outputs: { complete } } },
         }),
-      ).toBe(traceTests && complete !== "true");
+      ).toBe(fastPr && complete !== "true");
     }
     expect(expand(ref)).toBe(event === "pull_request" ? "" : "event-sha");
     expect(expand(ref, "caller-sha")).toBe("caller-sha");
     const rules = expand(sparse).trim();
-    if (profiles.has(traceTests)) expect(rules).toBe(profiles.get(traceTests));
-    profiles.set(traceTests, rules);
+    if (profiles.has(fastPr)) expect(rules).toBe(profiles.get(fastPr));
+    profiles.set(fastPr, rules);
   }
   const common = [
     ".nvmrc",
@@ -429,6 +517,9 @@ it("selects history and tree filters for each comparison", async () => {
     ".npmrc",
     "package.json",
     "package-lock.json",
+    "npm-shrinkwrap.json",
+  ];
+  const sources = [
     "vitest.config.ts",
     "stryker.config.mjs",
     ".github/workflows/ci.yml",
@@ -445,11 +536,12 @@ it("selects history and tree filters for each comparison", async () => {
     "tests/support/runner.cts",
     "tests/support/runner.js",
   ];
-  for (const [traceTests, rules] of profiles) {
+  for (const [fastPr, rules] of profiles) {
     const root = await createTestTempDirectory("rea-classifier-inputs-");
     const selected = await sparseCheckoutFiles(root, rules, [
       ...common,
       ...inputs,
+      ...sources,
       "CHANGELOG.md",
       "scripts/test-website.py",
       "scripts/lib/module-layers.baseline.json",
@@ -458,7 +550,7 @@ it("selects history and tree filters for each comparison", async () => {
       "tests/fixtures/data.json",
     ]);
     expect(selected).toEqual(
-      (traceTests ? [...common, ...inputs] : common).toSorted(),
+      (fastPr ? [...common, ...inputs] : common).toSorted(),
     );
   }
 });

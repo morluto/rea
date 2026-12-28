@@ -10,7 +10,9 @@ import { CI_FLAGS as flags, testShardJob } from "./lanes.mjs";
 import { summaryTextLine } from "./summary-text.mjs";
 import { SELECTION_CAP, linuxX64TestShards } from "./test-selection.mjs";
 
-const repository = gitRepository();
+const repository = gitRepository(process.cwd(), {
+  prefetch: process.env.CI_PREFETCH_SOURCES === "true",
+});
 const plan = planChanges(
   {
     event: process.env.GITHUB_EVENT_NAME,

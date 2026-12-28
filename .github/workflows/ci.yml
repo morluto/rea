@@ -56,20 +56,12 @@ jobs:
         ${{ inputs.source_sha == '' &&
         ((github.event_name == 'push' && vars.REA_CI_FULL_ON_PUSH == 'true') ||
         (github.event_name == 'schedule' && github.event.schedule == '23 1,5,7,11,13,17,19,23 * * *')) }}
-      PR_CLASSIFIER_INPUTS: |
+      PR_PARSER_INPUTS: |
         /.gitattributes
         /.npmrc
-        /*.json
-        /*.[tj]s
-        /*.[cm][tj]s
-        /scripts/**/*.[tj]s
-        /scripts/**/*.[cm][tj]s
-        /tests/**/*.[tj]s
-        /tests/**/*.[cm][tj]s
-        **/*.test.ts
-        **/*.fixture*.ts
-        /.github/
-        /.husky/
+        /package.json
+        /package-lock.json
+        /npm-shrinkwrap.json
     permissions:
       contents: read
       actions: read
@@ -159,7 +151,7 @@ jobs:
             /scripts/lib/docs-facts.mjs
             /scripts/lib/test-projects.mjs
             /scripts/verify/source-tokens.mjs
-            ${{ github.event_name == 'pull_request' && env.CI_FULL != 'true' && env.PR_CLASSIFIER_INPUTS || '' }}
+            ${{ github.event_name == 'pull_request' && env.CI_FULL != 'true' && env.PR_PARSER_INPUTS || '' }}
       - name: Check pull request history
         id: history
         if: github.event_name == 'pull_request' && env.CI_FULL != 'true'
@@ -244,6 +236,7 @@ jobs:
         env:
           BASE_SHA: ${{ steps.baseline.outputs.base || github.event.pull_request.base.sha }}
           CI_RECORD_TEST_SHADOW: "true"
+          CI_PREFETCH_SOURCES: "true"
           CI_COMMENT_MERGE: ${{ steps.comments.outputs.merge }}
           BASELINE_REASON: ${{ steps.baseline.outputs.reason }}
           HEAD_SHA: ${{ inputs.source_sha || github.event.pull_request.head.sha || github.sha }}
