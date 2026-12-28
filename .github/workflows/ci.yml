@@ -226,7 +226,7 @@ jobs:
           CI_BASELINE_EVENT: push
           CI_PUSH_BEFORE: ${{ github.event.before }}
         run: node scripts/ci/baseline.mjs
-      - name: Prepare parser for TypeScript line deletions
+      - name: Prepare parsers for TypeScript deletions or CI workflow edits
         id: comments
         if: github.event_name == 'pull_request' && env.CI_FULL != 'true'
         env:
@@ -237,12 +237,19 @@ jobs:
           all_lines_match() {
             awk -v pattern="$1" '$0 !~ pattern { invalid = 1 } END { exit (invalid || !NR) }'
           }
+          input=
           if git diff --no-renames --raw --no-abbrev "${diff_commits[@]}" -- |
             all_lines_match '^:100644 100644 [0-9a-f]+ [0-9a-f]+ M\t(src|tests)/.+[.]ts$' &&
             git diff --no-renames --numstat "${diff_commits[@]}" -- |
             all_lines_match '^0\t[1-9][0-9]*\t'; then
+            input=merge
+          elif git diff --no-renames --diff-filter=M --name-only "${diff_commits[@]}" -- .github/workflows/ci.yml |
+            grep -Fxq '.github/workflows/ci.yml'; then
+            input=workflow_merge
+          fi
+          if [[ -n "$input" ]]; then
             npm ci --omit=dev --ignore-scripts --no-audit --no-fund
-            echo "merge=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            echo "$input=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
           fi
       - name: Select verification lanes
         id: plan
@@ -251,6 +258,7 @@ jobs:
           CI_RECORD_TEST_SHADOW: "true"
           CI_PREFETCH_SOURCES: ${{ steps.backfill.outputs.available }}
           CI_COMMENT_MERGE: ${{ steps.comments.outputs.merge }}
+          CI_WORKFLOW_MERGE: ${{ steps.comments.outputs.workflow_merge }}
           BASELINE_REASON: ${{ steps.baseline.outputs.reason }}
           HEAD_SHA: ${{ inputs.source_sha || github.event.pull_request.head.sha || github.sha }}
           CI_SKIP_FULL: ${{ steps.qualification.outputs.run_full == 'false' }}

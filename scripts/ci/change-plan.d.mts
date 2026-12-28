@@ -9,6 +9,7 @@ export interface ChangePlanRequest {
   readonly base: string | undefined;
   readonly head: string | undefined;
   readonly commentMerge?: string | undefined;
+  readonly workflowMerge?: string | undefined;
   readonly baselineReason?: string | undefined;
 }
 

@@ -1,5 +1,6 @@
 import { matchesGlob } from "node:path";
 import { verifiedCommentRemovals } from "./comment-removals.mjs";
+import { CI_WORKFLOW, verifiedWorkflowSteps } from "./workflow-steps.mjs";
 import { isLivingProsePath } from "../lib/docs-facts.mjs";
 import {
   mayGateTestToDarwin,
@@ -456,7 +457,7 @@ export function planChanges(request, repository) {
       selected.workflows = true;
       if (GUARDED_WORKFLOWS.has(file) || file.startsWith(".github/codeql/"))
         selected.code = true;
-      if (file !== ".github/workflows/ci.yml") return;
+      if (file !== CI_WORKFLOW) return;
     }
     if (file.startsWith("website/public/examples/notes-electron/"))
       selected.code = true;
@@ -488,6 +489,7 @@ export function planChanges(request, repository) {
   };
   let files = [];
   let commentsOnly = false;
+  let workflowStepsOnly = false;
   if (tier === "reused") {
     reasons.push(
       "Recent exact-SHA qualification reused; no fresh provider observation",
@@ -522,6 +524,17 @@ export function planChanges(request, repository) {
     }
     if (base) {
       files = repository.changedFiles(base, head);
+      if (
+        fastPullRequest &&
+        request.workflowMerge &&
+        files.includes(CI_WORKFLOW)
+      )
+        workflowStepsOnly = verifiedWorkflowSteps(
+          repository,
+          request,
+          base,
+          files,
+        );
       commentsOnly =
         event === "pull_request" &&
         request.commentMerge &&
@@ -557,6 +570,7 @@ export function planChanges(request, repository) {
     tier,
     code: selected.code,
     packageChecks: selected.package,
+    workflowStepsOnly,
     snapshot,
   });
   if (testSelection.mode !== "selected")
