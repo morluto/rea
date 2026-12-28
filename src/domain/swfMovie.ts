@@ -591,6 +591,7 @@ const readTags = (
         const nested = scan(offset + 4, end, reader.u16(offset));
         if (!nested.ok) return nested;
       } else if (code === SHOW_FRAME) {
+        if (length !== 0) return malformed("SWF ShowFrame tag has a payload.");
         frame++;
       } else {
         const read = tags.read(
