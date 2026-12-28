@@ -1,6 +1,7 @@
 import { TOOL_FAMILY_IDS } from "../../../src/contracts/toolFamilyIds.js";
 import { MAX_NODE_TIMER_DELAY_MS } from "../../../src/domain/analysisResourceLimits.js";
 import { contractsForToolFamilies } from "../../../src/contracts/toolFamilies.js";
+import { SerialTaskQueue } from "../../../src/kernel/SerialTaskQueue.js";
 import {
   HOT_TOOL_NAMES,
   progressiveCatalogIdentity,
@@ -58,6 +59,7 @@ import { COMPACT_INPUT_SCHEMA_PRESENTATION } from "../../../src/contracts/mcpSch
 
 const schemaValidation = createMcpSchemaValidation();
 const cliSession = createCliCommandSession();
+const catalogComparisons = new SerialTaskQueue();
 let compileCacheRoot = "";
 let compileCache = "";
 beforeAll(async () => {
@@ -143,30 +145,31 @@ const useFakeTimeouts = () => {
   });
 };
 
-const assertCliCatalogIdentity = async (
+const assertCliCatalogIdentity = (
   environment: NodeJS.ProcessEnv,
   identity: ReturnType<typeof createCatalogIdentity>,
-) => {
-  const sessionEnvironment = definedCliEnvironment(
-    cliProcessEnvironment(
-      { ...environment, REA_LOG_LEVEL: "silent" },
-      compileCache,
-    ),
-  );
-  for (const command of ["capabilities", "providers"]) {
-    const result = await cliSession.run({
-      arguments: [command, "--json"],
-      cwd: process.cwd(),
-      environment: sessionEnvironment,
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    expect(result.json, command).toMatchObject({
-      server_identity: {
-        catalog: { counts: identity.counts, digests: identity.digests },
-      },
-    });
-  }
-};
+) =>
+  catalogComparisons.run(async () => {
+    const sessionEnvironment = definedCliEnvironment(
+      cliProcessEnvironment(
+        { ...environment, REA_LOG_LEVEL: "silent" },
+        compileCache,
+      ),
+    );
+    for (const command of ["capabilities", "providers"]) {
+      const result = await cliSession.run({
+        arguments: [command, "--json"],
+        cwd: process.cwd(),
+        environment: sessionEnvironment,
+      });
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(result.json, command).toMatchObject({
+        server_identity: {
+          catalog: { counts: identity.counts, digests: identity.digests },
+        },
+      });
+    }
+  });
 
 const assertStatusCatalogIdentity = async (
   environment: NodeJS.ProcessEnv,
