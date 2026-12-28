@@ -15,13 +15,14 @@ const refusals = (
 ): string[] => {
   if (parsed.ok) throw new Error("Expected a refusal");
   if (!(parsed.error.cause instanceof z.ZodError)) throw parsed.error;
-  return parsed.error.cause.issues.map((issue) =>
-    issue.code === "custom"
-      ? issue.message
-      : issue.code === "unrecognized_keys"
-        ? issue.keys.join()
-        : issue.path.join("."),
-  );
+  return parsed.error.cause.issues.map((issue) => {
+    const keys = issue.code === "unrecognized_keys" ? issue.keys : [];
+    const constraint =
+      issue.code === "custom" ? issue.params?.["constraint"] : undefined;
+    return [[...issue.path, ...keys].join("."), constraint]
+      .filter((fact) => fact !== undefined)
+      .join("#");
+  });
 };
 const refusedReply = (
   ...reply: Parameters<typeof parseGhidraInventoryResult>
@@ -204,8 +205,8 @@ it("validates large masked byte queries at the provider boundary without changin
   expect(parsed.value.pattern === input.pattern).toBe(true);
   expect(parsed.value.mask === input.mask).toBe(true);
   for (const [mask, refusal] of [
-    [`${input.mask.slice(0, -2)}g0`, "Use hexadecimal mask byte pairs"],
-    ["00ff".repeat(1024 * 1024), "Pattern must constrain at least one bit"],
+    [`${input.mask.slice(0, -2)}g0`, "mask"],
+    ["00ff".repeat(1024 * 1024), "pattern"],
   ] as const)
     expect(refusedInput("search_bytes", { ...input, mask })).toEqual([refusal]);
 });
@@ -304,18 +305,9 @@ describe("containing-procedure complete body evidence", () => {
     ).toEqual(["procedure.body"]);
   });
   it.each<[Record<string, JsonValue>, string]>([
-    [
-      { total_bytes: 34 },
-      "Function body counts, enclosing span or contiguity disagree with inclusive ranges",
-    ],
-    [
-      { span_bytes: 5 },
-      "Function body counts, enclosing span or contiguity disagree with inclusive ranges",
-    ],
-    [
-      { contains_entry: false },
-      "Function body entry membership disagrees with procedure identity",
-    ],
+    [{ total_bytes: 34 }, "procedure.body#totals-match-ranges"],
+    [{ span_bytes: 5 }, "procedure.body#totals-match-ranges"],
+    [{ contains_entry: false }, "procedure"],
     [{ provenance: "unreviewed" }, "procedure.body.provenance"],
     [
       {
@@ -327,10 +319,7 @@ describe("containing-procedure complete body evidence", () => {
       },
       "procedure.body.ranges.1.start",
     ],
-    [
-      { non_contiguous: false },
-      "Function body counts, enclosing span or contiguity disagree with inclusive ranges",
-    ],
+    [{ non_contiguous: false }, "procedure.body#totals-match-ranges"],
     [
       { ranges: [{ start: "0X1000", end: "0x1002" }] },
       "procedure.body.ranges.0.start",
@@ -342,7 +331,7 @@ describe("containing-procedure complete body evidence", () => {
           { start: "0x1002", end: "0x1004" },
         ],
       },
-      "Function body ranges must be ordered, disjoint and maximal within each address space",
+      "procedure.body#ranges-ordered-disjoint-maximal",
     ],
   ])("rejects malformed or contradictory body evidence %j", (change, at) => {
     const procedure = identity();
@@ -386,9 +375,7 @@ describe("containing-procedure complete body evidence", () => {
         { ...found(), query_address: "0x1010" },
         null,
       ),
-    ).toEqual([
-      "Found containing procedure body does not contain the query address",
-    ]);
+    ).toEqual(["#body-contains-query"]);
   });
 });
 
@@ -525,15 +512,9 @@ it("retains byte-search match capacity and coverage/continuation rules", () => {
   range.searched.skipped_not_loaded[0]!.bytes = 15;
   for (const [value, refusal] of [
     [overCapacity, "matches"],
-    [continuation, "Byte search coverage and continuation disagree"],
-    [
-      outside,
-      "Byte match must lie within reported searched coverage in the same segment and address space",
-    ],
-    [
-      range,
-      "Byte coverage must equal its inclusive address range in one space",
-    ],
+    [continuation, "#coverage-matches-continuation"],
+    [outside, "matches.0.address"],
+    [range, "searched.skipped_not_loaded.0"],
   ] as const)
     expect(refusedReply("search_bytes", value, null)).toEqual([refusal]);
   overCapacity.matches.pop();
@@ -650,11 +631,8 @@ describe("instruction search provider boundary", () => {
   });
 
   it.each([
-    [{}, "Supply at least one of mnemonic, operand, or scalar"],
-    [
-      { mnemonic: "cpuid", procedure: "main", end: "0x2000" },
-      "Select either procedure or start/end bounds, not both",
-    ],
+    [{}, "#query-required"],
+    [{ mnemonic: "cpuid", procedure: "main", end: "0x2000" }, "procedure"],
     [{ mnemonic: "cpuid", start: "main" }, "start"],
     [{ scalar: "1", limit: 1001 }, "limit"],
   ])("refuses %o before the bridge", (input, at) => {
@@ -677,7 +655,7 @@ describe("instruction search provider boundary", () => {
       (page: ReturnType<typeof instructionPage>) => {
         page.matches[0]!.matched_operand = 1 as never;
       },
-      "Matched operand index is outside the instruction's operands",
+      "matches.0.matched_operand#matched-operand-in-range",
     ],
     [
       "a matched scalar without its operand",
@@ -687,14 +665,14 @@ describe("instruction search provider boundary", () => {
           matched_scalar: { unsigned: "0x55", signed: "85", bit_width: 8 },
         });
       },
-      "A matched scalar must name the operand it came from",
+      "matches.0.matched_operand#matched-scalar-names-operand",
     ],
     [
       "examined instructions without a last address",
       (page: ReturnType<typeof instructionPage>) => {
         page.searched.last = null as never;
       },
-      "Instruction search coverage and examined count disagree",
+      "#coverage-matches-examined-count",
     ],
     [
       "a last address with no examined instruction",
@@ -702,7 +680,7 @@ describe("instruction search provider boundary", () => {
         Object.assign(page, { matches: [] });
         Object.assign(page.searched, { instructions: 0, first: null });
       },
-      "Instruction search coverage and examined count disagree",
+      "#coverage-matches-examined-count",
     ],
   ] as const)(
     "rejects a reply with %s before creating Evidence",
