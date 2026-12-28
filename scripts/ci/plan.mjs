@@ -77,6 +77,7 @@ if (process.env.GITHUB_OUTPUT)
       tier,
       matrix: JSON.stringify(matrix),
       test_selection: JSON.stringify(activeSelection),
+      windows_suites: JSON.stringify(plan.windowsSuites),
       windows_test_candidates: windowsTestFiles.length
         ? JSON.stringify(windowsCandidates)
         : "",

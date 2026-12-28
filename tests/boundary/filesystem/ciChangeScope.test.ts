@@ -1066,12 +1066,83 @@ it("retains affected Windows tests alongside package verification", async () => 
 
   expect(await runPlanScript(directory, base, head)).toMatchObject({
     package: true,
+    windowsSuites: ["capabilities", "package", "portable", "typecheck"],
     testSelection: { mode: "full" },
     windowsTestFiles: [windows],
   });
   expect(await confirmWindowsCandidates(directory)).toMatchObject({
     confirmed: { mode: "selected", files: [windows], shards: 1 },
   });
+});
+
+it("keeps installed packages, the Windows compiler and affected tests on selected test-only PRs", async () => {
+  const { directory, base } = await fixture();
+  const path = "src/windows/WindowsOwnedProcess.test.ts";
+  const head = await change(directory, [path], portableTest + windowsOnlyTest);
+  const suites = ["capabilities", "package", "typecheck"];
+  const plan = await runPlanScript(directory, base, head);
+  expect(plan).toMatchObject({
+    runtime: true,
+    package: true,
+    testSelection: { mode: "selected", files: [path] },
+    windowsTestFiles: [path],
+    windowsSuites: suites,
+  });
+  expect(plan.matrix).toEqual({
+    include: [{ os: "ubuntu-latest", platform: "linux", architecture: "x64" }],
+  });
+  const outputs = await readFile(join(directory, "scope-output"), "utf8");
+  expect(outputs).toContain(`windows_suites=${JSON.stringify(suites)}\n`);
+  expect(outputs).toContain(`matrix=${JSON.stringify(plan.matrix)}\n`);
+  const full = await classify(directory, base, head, "pull_request", true);
+  expect(full.windowsSuites).toEqual([
+    "capabilities",
+    "package",
+    "portable",
+    "typecheck",
+  ]);
+  expect(full.matrix).toHaveProperty("include.length", 4);
+});
+
+it("retains all package hosts on mixed, removed and host-specific test inputs", async () => {
+  const { directory } = await fixture();
+  const base = await change(
+    directory,
+    ["tests/boundary/filesystem/ciTestProjects.test.ts"],
+    portableTest,
+  );
+  const path = "src/windows/WindowsOwnedProcess.test.ts";
+  await change(directory, [path], portableTest);
+  const ci = stepRuns.parse(await workflowFile("ci.yml"));
+  const hostTests = (ci.jobs["package-e2e"]?.steps ?? [])
+    .flatMap((step) => step.run?.split(/\s+/) ?? [])
+    .filter((token) => token.endsWith(".test.ts"));
+  expect(hostTests.length).toBeGreaterThan(0);
+  const checkHosts = async (from: string, head: string) => {
+    const plan = await classify(directory, from, head);
+    expect(plan.windowsSuites).toEqual([
+      "capabilities",
+      "package",
+      "portable",
+      "typecheck",
+    ]);
+    expect(plan.matrix).toHaveProperty("include.length", 3);
+    return plan;
+  };
+  for (const test of hostTests) {
+    const previous = await change(directory, [test], portableTest);
+    await checkHosts(base, previous);
+    await rm(join(directory, test));
+    await commit(directory);
+  }
+  const mixed = await change(directory, ["README.md"]);
+  await checkHosts(base, mixed);
+  await rename(
+    join(directory, path),
+    join(directory, "src/windows/moved.test.ts"),
+  );
+  const renamed = await checkHosts(mixed, await commit(directory));
+  expect(renamed.testSelection).toMatchObject({ mode: "selected" });
 });
 
 it("queues changed Windows-gated tests when the portable suite uses a full plan", async () => {
@@ -1091,6 +1162,7 @@ it("queues changed Windows-gated tests when the portable suite uses a full plan"
 
   expect(await runPlanScript(directory, base, head)).toMatchObject({
     package: false,
+    windowsSuites: ["capabilities"],
     testSelection: { mode: "full", reason: "Shared boundary: " + shared },
     windowsTestFiles: [windows],
   });

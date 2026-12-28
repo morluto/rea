@@ -25,6 +25,7 @@ const workflowSchema = z.object({
   jobs: z.record(
     z.string(),
     z.object({
+      outputs: z.object({ windows_suites: z.string().optional() }).optional(),
       strategy: z.unknown().optional(),
       steps: z
         .array(
@@ -259,14 +260,20 @@ it("schedules Windows capability, compiler, installed package, and portable chec
       matrix: z.object({ suite: z.string() }),
     })
     .parse(job?.strategy);
-  for (const [packageLane, suites] of [
-    ["true", ["capabilities", "package", "portable", "typecheck"]],
-    ["false", ["capabilities"]],
+  expect(workflow.jobs.changes?.outputs?.windows_suites).toBe(
+    "${{ steps.plan.outputs.windows_suites }}",
+  );
+  for (const suites of [
+    ["capabilities", "package", "portable", "typecheck"],
+    ["capabilities", "package", "typecheck"],
+    ["capabilities"],
   ] as const) {
     expect(
       conditionValue(strategy.matrix.suite, {
         fromJSON: JSON.parse,
-        needs: { changes: { outputs: { package: packageLane } } },
+        needs: {
+          changes: { outputs: { windows_suites: JSON.stringify(suites) } },
+        },
       }),
     ).toEqual(suites);
   }
@@ -313,16 +320,18 @@ it("schedules Windows capability, compiler, installed package, and portable chec
   expect(conditionOf("node scripts/verify-windows-package.mjs")).toBe(
     "matrix.suite == 'package'",
   );
-  expect(
-    steps
-      .filter((step) => step.if === "matrix.suite == 'portable'")
-      .map((step) => step.name),
-  ).toEqual([
+  const portableSteps = steps.filter(
+    (step) => step.if === "matrix.suite == 'portable'",
+  );
+  expect(portableSteps.map((step) => step.name)).toEqual([
     "Prepare portable runtime",
     "Verify portable runtime with Windows PowerShell 5.1",
     "Verify portable runtime with PowerShell 7",
     "Verify portable runtime from a UNC share",
   ]);
+  expect(portableSteps.some((step) => step.run?.includes(".test.ts"))).toBe(
+    false,
+  );
   expect(conditionOf("tests/boundary/process/sourceMapUncHosts.test.ts")).toBe(
     "matrix.suite == 'package'",
   );
