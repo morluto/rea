@@ -204,6 +204,7 @@ it("opts only the Noble binary-layout toolchain into the Ubuntu Azure archive fa
   expect(
     windowsSteps.find((step) => step.uses === install)?.with,
   ).toMatchObject({
+    "download-timeout-seconds": "120",
     "retry-canonical-archive": "true",
   });
   expect(
@@ -2026,14 +2027,16 @@ it("requires every client schema engine and adds meta-validation only for full b
 });
 
 it.skipIf(process.platform === "win32").each([
-  ["true", "180", [0], 0, false, 0],
-  ["false", "120", [0], 0, true, 0],
-  ["false", "120", [124, 0], 0, false, 0],
-  ["false", "120", [124, 124, 100], 0, true, 2],
-  ["false", "120", [100, 124, 0], 0, true, 3],
-  ["false", "120", [100, 100, 124], 0, true, 0],
-  ["true", "360", [100, 124, 0], 17, false, 0],
-  ["true", "180", [], 0, false, 0],
+  ["true", "180", [0], 0, "off", 0, "180"],
+  ["false", "120", [0], 0, "azure", 0, "45"],
+  ["false", "120", [124, 0], 0, "off", 0, "120"],
+  ["false", "120", [124, 0], 0, "canonical", 0, "120"],
+  ["false", "30", [124, 0], 0, "azure", 2, "30"],
+  ["false", "120", [124, 124, 100], 0, "azure", 2, "45"],
+  ["false", "120", [100, 124, 0], 0, "azure", 3, "45"],
+  ["false", "120", [100, 100, 124], 0, "azure", 0, "45"],
+  ["true", "360", [100, 124, 0], 17, "off", 0, "360"],
+  ["true", "180", [], 0, "off", 0, "180"],
 ] as const)(
   "provisions hosted packages with recommends=%s, timeout=%s, downloads=%j, install exit %i and archive fallback=%s",
   async (
@@ -2041,8 +2044,9 @@ it.skipIf(process.platform === "win32").each([
     seconds,
     downloads,
     installExit,
-    retry,
+    archive,
     canonicalAttempt,
+    firstSeconds,
   ) => {
     const step = z.object({
       shell: z.literal("bash"),
@@ -2057,13 +2061,14 @@ it.skipIf(process.platform === "win32").each([
     const azure = "https://azure.archive.ubuntu.com/ubuntu/\tpriority:1";
     const canonical = "https://archive.ubuntu.com/ubuntu/\tpriority:1";
     const security = "https://security.ubuntu.com/ubuntu/\tpriority:2";
-    await writeFile(mirrorList, `${azure}\n${security}\n`);
+    const initial = archive === "canonical" ? canonical : azure;
+    await writeFile(mirrorList, `${initial}\n${security}\n`);
     const packages = downloads.length ? ["package-one", "package-two"] : [];
     const inputs: Record<string, string> = {
       packages: packages.join(" "),
       "download-timeout-seconds": seconds,
       "install-recommends": recommends,
-      "retry-canonical-archive": String(retry),
+      "retry-canonical-archive": String(archive !== "off"),
     };
     const bindings = Object.fromEntries(
       Object.entries(env).map(([key, value]) => [
@@ -2134,11 +2139,11 @@ it.skipIf(process.platform === "win32").each([
       downloads.map((_, index) =>
         canonicalAttempt > 0 && index + 1 >= canonicalAttempt
           ? canonical
-          : azure,
+          : initial,
       ),
     );
     expect(await readFile(mirrorList, "utf8")).toBe(
-      `${canonicalAttempt > 0 ? canonical : azure}\n${security}\n`,
+      `${canonicalAttempt > 0 ? canonical : initial}\n${security}\n`,
     );
     if (canonicalAttempt > 0)
       expect(await readFile(`${mirrorList}.canonical.bak`, "utf8")).toBe(
@@ -2147,7 +2152,12 @@ it.skipIf(process.platform === "win32").each([
     for (const [index, call] of calls.entries()) {
       const downloading = index < downloads.length;
       const prefix = downloading
-        ? ["timeout", "--kill-after=5s", `${seconds}s`, "apt-get"]
+        ? [
+            "timeout",
+            "--kill-after=5s",
+            `${index === 0 ? firstSeconds : seconds}s`,
+            "apt-get",
+          ]
         : ["DEBIAN_FRONTEND=noninteractive", "apt-get"];
       const args = call.split("\0").slice(1);
       expect(args.splice(0, prefix.length)).toEqual(prefix);
