@@ -227,27 +227,21 @@ const launcherFor = (
 ): typeof spawnOwnedProviderProcess => {
   let failCleanup = options.failCleanupOnce ?? false;
   return async (request) => {
-    const loader = import.meta.resolve("tsx");
-    const program =
-      mode.kind === "source"
-        ? sourceWorkerProgram(
-            mode.hangMarker,
-            mode.oomMarker,
-            mode.stderrMarker,
-          )
-        : mode.kind === "delayed-ready"
-          ? delayedReadyProgram
-          : mode.kind === "exit-before-ready"
-            ? exitBeforeReadyProgram
-            : mode.kind === "result"
-              ? resultWorkerProgram(mode.encoding)
-              : protocolWorkerProgram(mode.failure);
+    const loadsTypeScript = mode.kind === "source";
+    const program = loadsTypeScript
+      ? sourceWorkerProgram(mode.hangMarker, mode.oomMarker, mode.stderrMarker)
+      : mode.kind === "delayed-ready"
+        ? delayedReadyProgram
+        : mode.kind === "exit-before-ready"
+          ? exitBeforeReadyProgram
+          : mode.kind === "result"
+            ? resultWorkerProgram(mode.encoding)
+            : protocolWorkerProgram(mode.failure);
     const spawned = await spawnOwnedProviderProcess({
       ...request,
       arguments: [
         ...request.arguments.slice(0, -1),
-        "--import",
-        loader,
+        ...(loadsTypeScript ? ["--import", import.meta.resolve("tsx")] : []),
         "--input-type=module",
         "-e",
         program,
