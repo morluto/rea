@@ -324,7 +324,7 @@ it("runs every discovered macOS-gated test in the macOS lane", async () => {
               id: z.string().optional(),
               if: z.string().optional(),
               run: z.string().optional(),
-              env: z.object({ TEST_FILES: z.string().optional() }).optional(),
+              env: z.record(z.string(), z.string()).optional(),
             }),
           ),
         }),
@@ -344,7 +344,7 @@ it("runs every discovered macOS-gated test in the macOS lane", async () => {
     (step) => step.if === "matrix.suite == 'tests'",
   );
   const run =
-    'read -r -a tests <<< "${TEST_FILES:?}"\nnpm run test:focused -- "${tests[@]}"\n';
+    'read -r -a tests <<< "${TEST_FILES:?}"\nnode --run test:focused -- "${tests[@]}"\n';
   expect(steps).toMatchObject([
     {
       id: "apple-inventory",
@@ -352,12 +352,18 @@ it("runs every discovered macOS-gated test in the macOS lane", async () => {
     },
     {
       run,
-      env: { TEST_FILES: "${{ steps.apple-inventory.outputs.compiler }}" },
+      env: {
+        TEST_FILES: "${{ steps.apple-inventory.outputs.compiler }}",
+        NODE_COMPILE_CACHE: "${{ runner.temp }}/vitest-bytecode",
+      },
     },
     { run: "node scripts/ci/prepare-apple-test-helper.mjs" },
     {
       run,
-      env: { TEST_FILES: "${{ steps.apple-inventory.outputs.packaged }}" },
+      env: {
+        TEST_FILES: "${{ steps.apple-inventory.outputs.packaged }}",
+        NODE_COMPILE_CACHE: "${{ runner.temp }}/vitest-bytecode",
+      },
     },
   ]);
 });

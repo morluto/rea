@@ -61,6 +61,8 @@ it("compares admitted values by JSON meaning and distinguishes an absent root", 
   expect(equalJsonValues(undefined, null)).toBe(false);
   expect(equalJsonValues({ value: true }, { value: 1 })).toBe(false);
   expect(equalJsonValues([0], { "0": 0 })).toBe(false);
+  expect(equalJsonValues({ "0": 0 }, [0])).toBe(false);
+  expect(equalJsonValues({ a: 1 }, { a: 1, b: 2 })).toBe(false);
   expect(equalJsonValues({ constructor: 1 }, { constructor: 2 })).toBe(false);
 });
 

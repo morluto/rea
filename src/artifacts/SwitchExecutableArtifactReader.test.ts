@@ -248,6 +248,41 @@ it("reports not-checked when the header does not ask for a hash check", async ()
   expect(statuses).toEqual(["not-checked", "not-checked", "not-checked"]);
 });
 
+it("reports unknown NRO flag bits as unknown coverage while keeping its assets", async () => {
+  const bytes = buildNro({
+    assets: { icon: Buffer.from("icon-bytes") },
+  });
+  bytes.writeUInt32LE(0x4, 0x1c);
+  const path = await writeCarrier("unknown-flags.nro", bytes);
+  const snapshot = await scanCanonicalArtifactInventory(path);
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(snapshot.limitations).toContain(
+    "NRO flags set unknown bits 0x4; they are reported but not interpreted.",
+  );
+  const root = snapshot.occurrences.find((row) => row.logical_path === ".");
+  expect(root?.format_metadata).toMatchObject({
+    kind: "switch-executable",
+    format: "nro",
+    flags: 4,
+    unknown_flags: 4,
+  });
+  expect(snapshot.occurrences.map((row) => row.logical_path).sort()).toEqual([
+    ".",
+    "assets/icon.jpg",
+    "data.bin",
+    "rodata.bin",
+    "text.bin",
+  ]);
+  const reader = closedAfterTest(
+    new SwitchExecutableArtifactReader(path, "nro"),
+  );
+  const { entries } = await collectEntriesWithCoverage(reader);
+  const icon = entries.find((entry) => entry.path === "assets/icon.jpg");
+  if (icon === undefined) throw new Error("The NRO icon was not listed.");
+  const iconBytes = await buffer(await reader.open(icon));
+  expect(iconBytes.equals(Buffer.from("icon-bytes"))).toBe(true);
+});
+
 it("inventories NRO segments and ASET icon, NACP and RomFS", async () => {
   const path = await writeCarrier(
     "app.nro",

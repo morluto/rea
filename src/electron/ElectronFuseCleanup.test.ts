@@ -59,6 +59,61 @@ it("retains the exact rejected fuse descriptor until its owner can close it", as
   }
 });
 
+it("cancels offline fuse inspection while a retained descriptor is closing", async () => {
+  const retry = phaseGate();
+  let denyClose = true;
+  const fixture = await faultyFuse({
+    close: async () => {
+      if (denyClose) throw new Error("close denied");
+      await retry.hold();
+    },
+  });
+  const service = new ElectronFuseService(new ElectronFuseProvider());
+  const input = { path: fixture.path };
+  try {
+    const first = await service.inspect(input);
+    if (first.ok) throw new Error("Expected retained descriptor");
+    expect(first.error.cleanupResources).toEqual([fixture.path]);
+    const descriptor = fixture.descriptors[0]!;
+
+    const controller = new AbortController();
+    const reason = { caller: "retained descriptor close retry" };
+    denyClose = false;
+    const waiting = service.inspect(input, { signal: controller.signal });
+    try {
+      await retry.reached(waiting, "retained fuse descriptor close retry");
+      controller.abort(reason);
+      const cancelled = await Promise.race([waiting, nextTurn()]);
+      if (cancelled === undefined)
+        throw new Error("Cancellation stayed queued behind the fuse close");
+      if (cancelled.ok) throw new Error("Expected cancellation");
+      expect(projectAnalysisError(cancelled.error).code).toBe("cancelled");
+      expect(cancelled.error.cause).toBe(reason);
+      expect(first.error.cleanupResources).toEqual([fixture.path]);
+      expect(fixture.descriptors).toEqual([descriptor]);
+      expect(fstatSync(descriptor).isFile()).toBe(true);
+    } finally {
+      retry.release();
+      await waiting;
+    }
+
+    expect((await service.inspect(input)).ok).toBe(true);
+    expect(fixture.descriptors).toHaveLength(2);
+    expect(first.error.cleanupResources).toEqual([]);
+    expect(() => fstatSync(descriptor)).toThrow(
+      expect.objectContaining({ code: "EBADF" }),
+    );
+  } finally {
+    denyClose = false;
+    retry.release();
+    try {
+      await service.close();
+    } finally {
+      await fixture.release();
+    }
+  }
+});
+
 const faultyFuse = async (faults: {
   read?: () => Promise<never>;
   close?: () => Promise<void>;

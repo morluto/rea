@@ -2,39 +2,214 @@
 
 ## Unreleased
 
+- Accept literal filenames and other positional arguments after `--` in registered CLI commands. [#25985](https://github.com/morluto/rea/issues/25985).
+
+- Preserve cancellation and completed systemd journal header pages when the reader fails to close. Keep cleanup available for retry. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Honor cancellation while `inspect_keyed_archive` closes its bundle reader. Keep the decoded archive in the cancellation details and preserve pending cleanup if the close fails. [#1065](https://github.com/morluto/rea/issues/1065).
+- Read shard indexes of very large models such as DeepSeek-V3 and Kimi-K2 with `inspect_model_artifact`: `max_report_bytes` raises the report budget from the default 32 MiB up to 512 MiB, and a refusal names it. [#14235](https://github.com/morluto/rea/issues/14235).
+- Start the largest upcoming functions early in Ghidra `decompile-all` and `batch_decompile` runs, so one slow function no longer leaves the other decompiler processes idle. Results and their order are unchanged. [#25282](https://github.com/morluto/rea/issues/25282).
+- List the C++ classes in a Windows, Linux or Android program or library without a disassembler. `inspect_cpp_classes` and `rea inspect-cpp-classes` read the RTTI in PE and ELF files and return class names, base classes, vftables and virtual function addresses, and can find the class that owns a function. [#3624](https://github.com/morluto/rea/issues/3624).
+
+- Read Unity 2018 `global-metadata.dat` files with the older version 24 layouts (272-byte header). `inspect_il2cpp_metadata` names the layout in `version_layout`; linking a binary to these files is not supported yet. [#25537](https://github.com/morluto/rea/issues/25537).
+
+- Stop validating a retained Protobuf descriptor report when MCP cancels a summary request. The original report remains available. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Stop matching Playwright trace resource references when MCP cancels an import. Earlier verified streams remain available as partial Evidence. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Stop validating and summarizing a retained OCI image layout when MCP cancels the request. The original report remains available. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Stop validating and counting the files in a retained desktop directory when MCP cancels a summary request. The original report remains available. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Return promptly when a desktop directory inspection is cancelled while waiting for an earlier inspection to finish cleanup. REA continues the earlier cleanup. [#1065](https://github.com/morluto/rea/issues/1065).
+- Report malformed PE export directories when a required address, name, or ordinal table has a zero RVA. The failure names the field and its file offset. [#25678](https://github.com/morluto/rea/pull/25678). Thanks @2SinceJuly.
+
+- Read the ARM64 PE exception directory in `inspect_pe_unwind_ranges`, with the packed or `.xdata` unwind fields of each entry. Packed entries have no unwind record, so `unwind_rva` can now be `null`, as can `end_rva` when an entry cannot be decoded. [#25011](https://github.com/morluto/rea/issues/25011).
+
+- Identify the application and its state directories in desktop entries that use a qualified Flatpak reference. [#25651](https://github.com/morluto/rea/pull/25651). Thanks @2SinceJuly.
+
+- Include event counts and continuation offsets in CSV and TSV output from EVTX and .NET trace inspection. [#25669](https://github.com/morluto/rea/pull/25669). Thanks @ShuaixinHuang.
+
+- **Breaking** Repeated `--filter-output` paths to one field now return the same value as a single selector. Scripts that use the former object wrapper should read the selected value directly. CSV and TSV accept repeated paths to one collection. [#25631](https://github.com/morluto/rea/pull/25631). Thanks @ShuaixinHuang.
+
+- Report the saved snapshot path when a batch is cancelled after publication.
+
+- Distinguish Go string literals omitted by an output limit from incomplete string discovery in retained Evidence views.
+
+- Report partial Debian package coverage when the first control paragraph lacks a package name, version, or architecture. [#25665](https://github.com/morluto/rea/pull/25665). Thanks @ShuaixinHuang.
+
+- Avoid reporting a possible continuation in `inspect-file-strings` when the visible byte of a split UTF-16 code unit rules out a printable character.
+
+- Read positive zero-padded PAX record lengths in TAR and Debian packages, including archives written by OCaml tar. [#25657](https://github.com/morluto/rea/pull/25657). Thanks @2SinceJuly.
+
+- Recognize sparse TAR members marked by `SCHILY.realsize` or `SUN.holesdata` so archive and Debian package inspection avoid reporting their stored bytes as complete files. [#25613](https://github.com/morluto/rea/pull/25613). Thanks @ShuaixinHuang.
+
+- Honor cancellation while Go binary and PE resource inspections wait for an earlier file handle to close. The existing cleanup continues.
+
+- Honor cancellation while a LabVIEW inspection waits for an earlier file handle to close. The existing cleanup continues. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Omit empty .NET runtime and native group markers from desktop file inventories. [#25638](https://github.com/morluto/rea/pull/25638). Thanks @ShuaixinHuang.
+
+- Stop validating a retained SQLite report when MCP cancels a summary request. The original report remains available. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Preserve pre-1970 modification times in Qt resource inventories for standalone and embedded resources. [#25675](https://github.com/morluto/rea/pull/25675). Thanks @2SinceJuly.
+
+- Compare non-interlaced 8-bit grayscale PNGs with RGB screenshots while preserving alpha and grayscale transparency keys. [#25607](https://github.com/morluto/rea/pull/25607). Thanks @ShuaixinHuang.
+
+- Keep a Copilot project server visible beside invalid entries. Update owned registrations in place and remove only REA-owned entries when a file uses both top-level and wrapped servers. [#25635](https://github.com/morluto/rea/pull/25635).
+
+- Resolve local Electron renderer URLs with backslashes in the query or fragment while keeping the original URL in the report. [#829](https://github.com/morluto/rea/issues/829).
+
+- Preserve the exclusive upper OS version in macOS installer package reports when a Distribution declares `before`. [#25674](https://github.com/morluto/rea/pull/25674). Thanks @2SinceJuly.
+
+- Protect duplicate settings in `rea.json` from being dropped during an edit. Keep one declaration of the named setting, then retry the original `rea config` command. [#25585](https://github.com/morluto/rea/pull/25585). Thanks @ShuaixinHuang.
+
+- **Breaking** `rea config --set` refuses conflicting values for the same setting before writing `rea.json`. Pass one intended value per setting. [#25619](https://github.com/morluto/rea/pull/25619). Thanks @ShuaixinHuang.
+
+- Keep the final SQLite row count in desktop task drafts after bulk edits. [#25693](https://github.com/morluto/rea/pull/25693). Thanks @ShuaixinHuang.
+
+- Compare complete SQLite rows after a primary key migration so generated desktop task checks detect the actual row edits. Reuse row counts for values such as BLOBs. [#25673](https://github.com/morluto/rea/pull/25673). Thanks @ShuaixinHuang.
+
+- Report Maven POM dependency versions written as `LATEST` or `RELEASE` as dynamic selectors, preserving the authored values. [#25667](https://github.com/morluto/rea/pull/25667). Thanks @2SinceJuly.
+
+- Report the offending byte offset in structured DfuSe image errors from artifact inspection and extraction. [#25670](https://github.com/morluto/rea/pull/25670). Thanks @2SinceJuly.
+
+- Report a WebAssembly module-name subsection with a missing length as uninterpretable while retaining the core inspection and WAT.
+- Report WebAssembly debug-name maps with a missing entry count as uninterpretable while retaining decoded module names, core inspection, and WAT.
+
+- Capture the screen of Android devices with several displays when `screencap` prints a warning before the PNG. `limitations` notes the notice and `raw_result.screencap_notice` holds its full text.
+
+- Run hosted artifact and provider checks when their shared fixture or cleanup helpers change. The Apple formats job also runs for changes to its bundle fixture, artifact scope, or file digest helper. [#740](https://github.com/morluto/rea/issues/740).
+
+- Run hosted Chrome verification when the shared fixture used by the screenshot verifier changes. [#2190](https://github.com/morluto/rea/issues/2190).
+
+- Run real JVM source verification when its CLI launcher, fixture, cleanup, complete Evidence, or Windows process ownership code changes. [#740](https://github.com/morluto/rea/issues/740).
+
+- Run hosted Ghidra checks when the Xtensa fixture toolchain or the ARM and Xtensa verifier interruption helper changes. [#740](https://github.com/morluto/rea/issues/740).
+
+- Stop walking Interface Builder hierarchy entries when an MCP request is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Run the hosted Apple formats checks when their keyed archive, asset catalog, dispatch, or Interface Builder fixtures change. [#740](https://github.com/morluto/rea/issues/740).
+
+- Run real Chrome source-map verification when a source-map parser or the shared browser command contract changes. [#740](https://github.com/morluto/rea/issues/740).
+
+- Run native MCP registration and JVM source verification when the Windows cross-compiler action changes. [#740](https://github.com/morluto/rea/issues/740).
+
+- Run the CLI and MCP inspection tests when the VSIX parser changes. [#2190](https://github.com/morluto/rea/issues/2190).
+
+- Run CLI and MCP acceptance tests for saved Kubernetes audit logs when their reader changes. [#2190](https://github.com/morluto/rea/issues/2190).
+
+- Run hosted checks that use the checkout CLI when its launcher changes, including Go, browser and packet capture verification. [#2190](https://github.com/morluto/rea/issues/2190).
+
+- Stop projecting JVM debug tables when MCP cancels `inspect_jvm_debug_metadata`, including during the local-variable scan of one method. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Honor cancellation while a JVM debug inspection waits for an earlier JAR reader to close. The existing cleanup continues. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Apply the configured archive member limit when inspecting JVM debug metadata from a JAR. The error identifies `artifact.member_count` and how to raise it.
+
+- Report partial coverage for truncated JVM debug tables while retaining readable rows. Report unmatched type entries only when the local-variable table is complete. [#12709](https://github.com/morluto/rea/issues/12709).
+
+- Run real JVM archive verification when the debug metadata CLI command or shared CLI and MCP service wiring changes. [#740](https://github.com/morluto/rea/issues/740).
+
+- Run real JVM archive verification when the shared debug metadata tool contract changes. [#740](https://github.com/morluto/rea/issues/740).
+
+- Run real JVM class identity checks when the artifact CLI command, shared artifact tool contracts, or the ZIP fixture that packages the compiled classes change. [#740](https://github.com/morluto/rea/issues/740).
 
 - Warn MCP clients at startup when their scope prevents listing Unknowns and exporting Evidence bundles. Restarting to add `session` loses unsaved history. [#8682](https://github.com/morluto/rea/issues/8682).
 
+- Let setup and `rea mcp add` register REA in supported JSONC client files that contain only comments. Keep the notes, line endings and original backup. [#25570](https://github.com/morluto/rea/pull/25570). Thanks @ShuaixinHuang.
+
+- Require a value immediately after each spaced `rea mcp add` option. If a global output or timing flag separates the two, report the missing value before writing client settings. [#25517](https://github.com/morluto/rea/pull/25517). Thanks @ShuaixinHuang.
+
+- Preserve existing YAML prompt values when setting up or uninstalling REA in Hermes, Goose, and DeepSeek Harness. [#25391](https://github.com/morluto/rea/pull/25391). Thanks @ShuaixinHuang.
+
+- Stop LM Studio setup and uninstall when the home pointer is unreadable or its link has no target. Repair the pointer to select the intended profile before retrying. [#25610](https://github.com/morluto/rea/pull/25610). Thanks @ShuaixinHuang.
+
 - Distinguish Python framework availability from other Hopper script failures in macOS startup timeout guidance. [#7954](https://github.com/morluto/rea/issues/7954).
+
+- Run the public CLI and MCP archive acceptance tests when the Unix AR reader changes. [#2190](https://github.com/morluto/rea/issues/2190).
 
 - Read POSIX archives whose GNU tar folder lists (`tar -g`), volume label (`-V`) or volume file name (`-M`) are not UTF-8. REA stopped at the first such record. [#25281](https://github.com/morluto/rea/pull/25281). Thanks @Plastic-time.
 
 - Report newer Android sparse minor versions as unknown inventory coverage while keeping the decoded fields and expanded image readable. [#25009](https://github.com/morluto/rea/pull/25009). Thanks @XiaoBinGan.
+- Read Git path inventories larger than the default Node.js subprocess buffer when planning CI. [#24326](https://github.com/morluto/rea/pull/24326). Thanks @MalikAhed.
+
+- Run real Android CLI and MCP verification on Linux and Windows x64 when Android provider or verifier inputs change. [#740](https://github.com/morluto/rea/issues/740).
+- Use `binary-ninja` to inspect a file already open in the Binary Ninja GUI. REA checks the file identity, reads code across page boundaries and restores the previous view when the session closes. [GUI provider](https://github.com/morluto/rea/pull/5794). Thanks @ewrogers, @BigLongs0 and @coygeek.
+
 - Set `REA_GHIDRA_DIAGNOSTICS_DIR` to keep Ghidra logs after a session closes. A manifest records which logs were saved, incomplete or unavailable. [#8199](https://github.com/morluto/rea/pull/8199).
+- Report optional Cargo development dependencies as invalid declarations. Keep the dependency and its source location in the manifest report. [#25573](https://github.com/morluto/rea/pull/25573). Thanks @ShuaixinHuang.
+
+- Count the resolver reported by `inspect_cargo_manifest` against its retained fact budget. [#25616](https://github.com/morluto/rea/pull/25616). Thanks @2SinceJuly.
+
 - Identify Maven POM and OpenAPI JSON files by content in `inspect-artifact` and suggest the matching reader, even when the files have been renamed.
 - Set the retained-facts allowance for local OpenAPI and GraphQL inspection with `max_fact_bytes`. [#14237](https://github.com/morluto/rea/issues/14237).
 
 - Show the required size or known lower bound separately from the next action when an artifact reader reaches a limit. The CLI names the matching `--artifact-limits` flag. [#4815](https://github.com/morluto/rea/issues/4815).
 
+- Stop calling a linker `.map` file a JavaScript source map in `inspect-artifact`. REA linked `app.map` from GNU ld or LLD to the program beside it as if it mapped JavaScript source. Opened on its own, such a file is now refused as an unsupported format, as any other text file is. [#25383](https://github.com/morluto/rea/pull/25383). Thanks @Plastic-time.
+
+- Report the fixed input ceiling when a YARA rule or scanned file exceeds 64 GiB. Within that ceiling, the error gives the measured size for retry. [#25554](https://github.com/morluto/rea/pull/25554). Thanks @2SinceJuly.
+
+- Report the fixed 4 GiB input ceiling for Electron fuse inspection when the file exceeds it. Give the exact retry size for files within the ceiling. [#25591](https://github.com/morluto/rea/pull/25591). Thanks @2SinceJuly.
+
+- Return promptly when an offline Electron fuse inspection is cancelled while waiting for an earlier file to close. REA continues the earlier cleanup. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Report when ELF, DWARF, native toolchain and package readers can retry with an exact file size. Inputs above a reader’s maximum get a fixed limit, including Windows minidumps. [#11456](https://github.com/morluto/rea/issues/11456).
+
+- Stop reading devicetree structure and deriving references when MCP cancels `inspect_devicetree`. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Stop validating and summarizing retained Devicetree reports when MCP cancels the request. The full report remains available. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Report the observed file size when `inspect_devicetree` reaches its byte budget. Give the exact retry size when the file fits within the supported ceiling, and show the fixed ceiling when it exceeds it. [#25488](https://github.com/morluto/rea/pull/25488). Thanks @2SinceJuly.
+
 - Keep Flutter libraries whose APK records `.` as the ABI visible to `identify_flutter_build` and selectable in `inspect_dart_aot`. Apply the library path limit to the recorded member name.
+- List and extract the QML files, images and other resources inside programs and libraries built with Qt, and in `.rcc` files. `inspect-artifact` and `extract-artifact` read them without Qt and without running the program. [#3630](https://github.com/morluto/rea/issues/3630).
+
+- Report unknown inventory coverage when a Bink 2 file declares zero frames, width or height. The offset table and any readable frame bytes stay available. [#25551](https://github.com/morluto/rea/pull/25551). Thanks @2SinceJuly.
+- Report unknown Bink 2 coverage when the largest declared frame exceeds the frame data after the offset table. Trailing bytes do not count toward that space. [#25731](https://github.com/morluto/rea/pull/25731) by [@ShuaixinHuang](https://github.com/ShuaixinHuang).
 
 - Report Anvil sector allocations that extend past the end of the file while retaining intact chunk payloads. [#24667](https://github.com/morluto/rea/pull/24667). Thanks @XiaoBinGan.
 - Report unknown bFLT coverage for unrecognized revisions or flags used by the format. Preserve coverage when a revision 2 loader ignores stored flags.
 
 - Open MIPS32 debug files in `inspect-artifact` when `objcopy --only-keep-debug` removed the bytes of their ABI flags record. The flags stay unknown. [#25284](https://github.com/morluto/rea/pull/25284). Thanks @Plastic-time.
 
+- Analyze more MIPS router and camera programs with Ghidra: executables and shared libraries that declare the o32 ABI for MIPS-I, MIPS-II or MIPS32 Release 1. For these ISAs and Release 2, also open files that don't say how they pass floating-point values. [#25526](https://github.com/morluto/rea/pull/25526). Thanks @Entrpi.
+
 - Load only the managed commands needed for inspection or Evidence workflows. Schema requests and missing-input errors now skip unrelated output schemas. [#15080](https://github.com/morluto/rea/issues/15080).
 
+- Give IL2CPP metadata and companion binaries their own file-size ceilings. Report the observed size and offer an exact retry when the selected file fits within its ceiling. [#25492](https://github.com/morluto/rea/pull/25492). Thanks @2SinceJuly.
+
+- Run CLI input-limit checks when IL2CPP file-size budgets or their provider change. [#2190](https://github.com/morluto/rea/issues/2190).
+
+- Report a Windows event log without records as complete. REA called it `partial` because Windows writes `-1` as the record identifiers of an empty chunk. [#25283](https://github.com/morluto/rea/pull/25283). Thanks @Plastic-time.
 - Reject NRO segments that overlap only part of the header or claim it as data. Keep homebrew text that starts at offset zero and includes the complete header. Thanks @XiaoBinGan.
+
+- Keep angle brackets, backticks and other literal punctuation in the argument and option examples shown by rendered CLI Markdown manifests. [#25514](https://github.com/morluto/rea/pull/25514). Thanks @ShuaixinHuang.
 
 - Validate shared command examples only when requested and reuse the result for later tool listings. [#15080](https://github.com/morluto/rea/issues/15080).
 
+- Keep the regions of an Intel HEX or S-record image when other content follows its termination record. Coverage is `unknown` and a limitation names the first such line. Previously REA refused the file. [#25285](https://github.com/morluto/rea/pull/25285). Thanks @Plastic-time.
+
 - Start a managed-only session without loading Ghidra, Hopper, IDA and Kuna implementations. [#15080](https://github.com/morluto/rea/issues/15080).
+
+- Name the MFC base classes of programs built with MFC 4.2, such as `mmc.exe` and `eudcedit.exe`, and list the classes that `inspect-cpp-classes --kind mfc` left out of `mfc42u.dll` and the 64-bit `certmgr.dll`. [#25376](https://github.com/morluto/rea/pull/25376). Thanks @Plastic-time.
 
 - Skip building JavaScript comparison examples when a CLI or MCP session does not request them. [#15080](https://github.com/morluto/rea/issues/15080).
 
 - Reuse completed size checks when linking and reading the same immutable MCP Evidence. Each read still checks the session and its current response limits. [#1065](https://github.com/morluto/rea/issues/1065).
+- Honor MCP cancellation that arrives while sizing the final part of a retained Evidence read. The retained record stays available for another request. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop indexing retained Evidence when an operation-filtered MCP summary or record request is cancelled. A retry rebuilds the index and returns the complete counts. [#1065](https://github.com/morluto/rea/issues/1065).
+- Honor MCP cancellation queued during the last encoding chunk of an immutable tool reply or a typed error. Saved Evidence remains available on retry. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop validating and ranking a retained managed-feature inventory when MCP cancels the summary. The original Evidence remains available. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Stop scanning and reconciling Python wheel RECORD rows when an MCP request is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Honor cancellation while NuGet and Python wheel inspections wait for an earlier package file handle to close. The existing cleanup continues. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Stop scanning retained Python wheel contents when an MCP summary is cancelled. Retrying returns the complete counts for the same Evidence. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Report the file offset and command-local byte counts for incomplete Mach-O segment headers and section tables during Apple metadata selection.
 
 - Return an `invalid_request` error with the tool name, validation details and a recovery action when a served environment rejects MCP arguments. Replay answers and errors keep their target-content marker. [#18939](https://github.com/morluto/rea/issues/18939).
 
@@ -42,63 +217,166 @@
 
 - Add `views` to a custom MCP tool selection to page saved results without loading the entire application family. Existing packs keep the same tools. [#1065](https://github.com/morluto/rea/issues/1065).
 
+- Read short symbolic links with large or separately stored extended attributes in ext4 images that use `bigalloc` or `ea_inode`. REA showed a wrong target or could not read it. [#25374](https://github.com/morluto/rea/pull/25374). Thanks @Plastic-time.
+
+- Read GGUF models with tensor names longer than 64 bytes, such as Stable Diffusion checkpoints converted by stable-diffusion.cpp. REA called these files malformed. [#25421](https://github.com/morluto/rea/pull/25421). Thanks @Plastic-time.
+
+- Report supported quantized PyTorch weights and their storage spans. Keep readable per-channel scales and zero points when the weight layout is unknown. [#25581](https://github.com/morluto/rea/pull/25581). Thanks @ShuaixinHuang.
+
 - Shorten the shared MCP `detail` guidance and keep the paging instructions for retained Evidence. [#13302](https://github.com/morluto/rea/issues/13302).
+
+- Preserve source parameters when the first row of a retained Evidence array fits the page allowance with those parameters. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Flag conflicting KTX and KTX2 face declarations while keeping readable mip levels, including the single stored level of a paletted KTX texture. [#25567](https://github.com/morluto/rea/pull/25567). Thanks @2SinceJuly.
+
+- Read a HAR file that Chrome or Edge DevTools saved before a page finished loading. REA refused the whole file because its page load time was `null`. [#25306](https://github.com/morluto/rea/pull/25306). Thanks @Plastic-time.
+- Report the exact input size when a Rust binary exceeds its inspection limit so CLI and MCP callers can retry at that size.
 
 - Report the available and declared file bytes for truncated ELF export tables when the size can be represented exactly.
 
+- Report the true file extent when a .NET `.resources` header field extends past the end of the file, even when a smaller header read is configured. [#12709](https://github.com/morluto/rea/issues/12709).
+
+- Open ext4 images that combine `bigalloc` with 1 KiB blocks. REA took a wrong block for the group descriptors and refused the image. [#25375](https://github.com/morluto/rea/pull/25375). Thanks @Plastic-time.
+
 - Keep MCP Evidence recovery within the connection's input allowance and offer bundle export when paging cannot fit. [#1065](https://github.com/morluto/rea/issues/1065).
+- Read WPF documents whose merged dictionary holds an inline style without a leading `x:Key`. The .NET Framework compiler writes a dictionary key without a value for them, and `inspect-baml` refused the whole document. [#25435](https://github.com/morluto/rea/pull/25435). Thanks @Plastic-time.
+
 - Keep completed MCP comparison Evidence recoverable after cancellation and report any failed source retention separately. [#1065](https://github.com/morluto/rea/issues/1065).
+- Report complete initializer coverage for ELF object files built with compressed debug sections (`gcc -g -gz`). `inspect-native-initializers` checked debug relocations against the compressed size and could report `unknown`. [#25297](https://github.com/morluto/rea/pull/25297). Thanks @Plastic-time.
+- Read BEAM modules that Erlang stores compressed with gzip, as in stripped releases. `inspect-erlang-beam` called these files malformed. Reports give the decompressed module's offsets, size and SHA-256. Errors identify any offset measured in decompressed bytes. [#25426](https://github.com/morluto/rea/pull/25426). Thanks @Plastic-time.
+- Return promptly when a BEAM inspection is cancelled while waiting for an earlier file to close. REA continues the earlier cleanup. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Keep Unicode characters intact when shortening an MCP error preview, including when only a smaller preview fits the response budget. [#18939](https://github.com/morluto/rea/issues/18939).
+- List both leaves when a PE file repeats a resource language, as in Microsoft's signed `System.ValueTuple.dll`. `inspect-pe-resources` refused the whole file. [#25299](https://github.com/morluto/rea/pull/25299). Thanks @Plastic-time.
+- Open Nintendo DS homebrew that ndstool packs with a 0x200-byte header. REA called these ROMs an unsupported format because ndstool writes a loader where the Nintendo logo goes. [#25432](https://github.com/morluto/rea/pull/25432). Thanks @Plastic-time.
+
 - Skip remeasuring omitted diagnostics once a CLI or MCP error summary meets its schema. [#1065](https://github.com/morluto/rea/issues/1065).
 
+- Read mitmproxy 12.2.3, 12.3.1 and 12.3.2 HAR files that contain a failed request, such as a refused connection or a failed DNS lookup, in `inspect-web-network-capture`. [#25377](https://github.com/morluto/rea/pull/25377). Thanks @Plastic-time.
+
+- Read Playwright 1.64.1, 1.65.1 and 1.65.2 `recordHar` files that hold a WebSocket, an open event stream or an unfinished request, and files from `mode: "minimal"`. Their unmeasured times are `-1`, and one such entry made REA refuse the whole file. [#25313](https://github.com/morluto/rea/pull/25313). Thanks @Plastic-time.
+
+- Stop measuring forwarded build screenshots when the MCP client cancels the request.
+
+- Compare long or high-density screenshots with `compare_web_screenshots` by raising `max_working_memory_bytes` above the 256 MiB default, up to 2 GiB. When the pair needs more than 2 GiB, capture smaller screenshots or compare fewer regions. [#14234](https://github.com/morluto/rea/issues/14234).
 - Stop encoding large MCP error replies when the client cancels the request. [#1065](https://github.com/morluto/rea/issues/1065).
+- Report the exact file size needed to retry BEAM and V8 code cache inspections, and flag files beyond the largest accepted parameter as fixed limits.
+
 - Stop encoding MCP replies with known metadata when the client cancels. The complete Evidence remains available in the session. [#1065](https://github.com/morluto/rea/issues/1065).
 - Keep available partial Evidence when an MCP request is cancelled and skip building a summary or error report for the cancelled reply. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop sizing errors with partial Evidence when the MCP caller cancels, while keeping the recorded Evidence recoverable. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop sizing resource links when an MCP caller cancels after the error Evidence is recorded. The complete error remains available in the session. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop ranking inline Evidence omissions in oversized MCP error replies when the caller cancels. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop building a binary-layout name index when MCP cancels an exact-name lookup. The retained layout remains available for retry. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop validating retained bundle comparison and file strings pages when the MCP request is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop authenticating embedded Evidence records when opening a snapshot is cancelled. The prior target and investigation stay available. [#1065](https://github.com/morluto/rea/issues/1065).
+- Honor cancellation while preparing an authenticated Evidence import. The investigation changes only after the complete import is ready to commit. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Honor cancellation while building the retained Evidence manifest for `close_binary` with a snapshot. A retry can save the full snapshot before closing the target. [#1065](https://github.com/morluto/rea/issues/1065).
+- Honor cancellation while selecting a target's Evidence for a saved snapshot, including when the session's Evidence manifest is already cached. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop validating bundle comparison summaries when an MCP caller cancels. The comparison stays available for a later read. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop validating file-string summaries when the MCP caller cancels. The completed string inventory remains available in the session. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop filtering retained managed member rows when an MCP request is cancelled. The original member Evidence stays available for retry. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop indexing LabVIEW sections when MCP cancels a page request. The retained report remains available for retry. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop scanning filtered MCP inventory pages when the request is cancelled. The source Evidence remains available. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop building retained MCP inventory occurrence pages when the request is cancelled, including pages without a sort or filter. The original inventory stays available. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop preparing filtered MCP extraction pages when the request is cancelled. The recorded extraction remains available. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop preparing retained MCP extraction pages and inventory collections when the request is cancelled. The original extraction or inventory Evidence stays available. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop decoding BAML records when an MCP request is cancelled. The verified file identity remains available. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Stop validating and counting BAML elements when MCP cancels a retained summary. The saved document report remains available for another request. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop building an MCP summary if the request is cancelled after its producer finishes, including saved web capture and binary layout inspection. The completed Evidence remains recoverable. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop preparing MCP tool catalog and completion replies if the client cancels before they are sent. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Stop adding workflow questions when a request is cancelled. Keep the completed Evidence and report how many questions were already recorded. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Keep completed investigation Evidence without adding a new Unknown when an MCP client cancels during final progress. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop sizing oversized MCP errors on cancellation and skip recording a new failure report for the cancelled reply. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop sizing full or partial Evidence for a budgeted summary when the MCP request is cancelled. The original Evidence remains recoverable. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Stop sizing a large MCP error reply when the request is cancelled, before saving an Evidence record for the undelivered error. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop an MCP `tools/list` reply if the client cancels while REA creates or checks the page cursor. [#1065](https://github.com/morluto/rea/issues/1065).
 
-- Stop sizing an MCP tool catalog page if the client cancels during pagination. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop converting the remaining tool schemas when an MCP client cancels an on-demand discovery. The cancelled request leaves tool visibility unchanged. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Stop sizing an MCP tool catalog page if the client cancels during pagination, including while sizing one large tool definition. [#1065](https://github.com/morluto/rea/issues/1065).
+- Preserve cancellation when an investigation reset retries earlier cleanup and that retry fails. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Skip retrying a previous MCP HTTP session's cleanup when a client cancels its queued connection request. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop encoding a `list_unknowns` reply when the MCP request is cancelled. The recorded Unknowns remain available. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop validating retained file-string rows when an automatic MCP summary is cancelled. The full string results remain recoverable. [#1065](https://github.com/morluto/rea/issues/1065).
+- Honor cancellation while authenticating records in a saved Evidence bundle. An interrupted import leaves the session's retained records intact and can be retried. [#1065](https://github.com/morluto/rea/issues/1065)
+
 - Stop building retained Evidence snapshots when a full bundle request or reconstruction verification is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
+- Import historical Evidence and Unknown revisions from a validated analysis snapshot without reopening the target. [#8655](https://github.com/morluto/rea/issues/8655).
 - Stop checking missing direct links when an MCP Evidence record request is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop inventory validation and occurrence counting when an MCP inventory summary is cancelled. The retained inventory stays available. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Retrieve a completed file inventory by Evidence ID when MCP `inspect_artifact` reports that its inspection session could not close. [#740](https://github.com/morluto/rea/issues/740).
+- Retry retained MCP artifact cleanup when closing a binary. If cleanup is still incomplete, the result names the resources and how to retry. Published files and investigation Evidence remain available. [#740](https://github.com/morluto/rea/issues/740).
+- Run the dependent verifier workflows when the shared command runner changes, including the separate JVM source workflow. [#740](https://github.com/morluto/rea/issues/740).
+
+- Run packet, web network, and signal capture verification when their shared fixture helpers change. [#2190](https://github.com/morluto/rea/issues/2190).
 - Keep completed directory inventory recoverable when MCP `inspect_artifact` is cancelled during reader cleanup or reports a reader close failure. [#740](https://github.com/morluto/rea/issues/740).
+- Leave the destination unchanged when snapshot publication is cancelled before it starts. MCP `close_binary` keeps the document open in this case. [#740](https://github.com/morluto/rea/issues/740).
 - Run browser and source-map verification when the shared browser provider factory or CLI adapter changes. [#740](https://github.com/morluto/rea/issues/740).
 - Run browser, web runtime, and source-map verification when the shared Chrome fixture launcher changes. [#740](https://github.com/morluto/rea/issues/740).
+- Require Windows packet-capture stub checks when the Windows batch fixtures change. [#2190](https://github.com/morluto/rea/issues/2190).
+- Measure incomplete Node.js SEA section tables within their Mach-O segment command, including when the carrier is a universal binary.
+- Report the offset and available bytes when a Node.js SEA Mach-O load command header is incomplete, and flag invalid command framing as malformed. [#25516](https://github.com/morluto/rea/pull/25516). Thanks @2SinceJuly.
+
 - Stop `inspect_artifact` before path classification if the request is already cancelled, or before opening a file or scanning a directory if cancellation arrives during classification. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop validating and counting extracted files for cancelled requests for MCP extraction summaries. The complete extraction remains available. [#1065](https://github.com/morluto/rea/issues/1065).
+- Run hosted Chrome runtime and source-map checks when their CDP provider, shared provider operations, connection, or target schema changes. [#740](https://github.com/morluto/rea/issues/740).
+- Run hosted Chrome browser checks when the HTTP fixture helper used by the request and network verifiers changes. [#740](https://github.com/morluto/rea/issues/740).
+
+- Name each instance of a CMSIS-SVD register array in `inspect_firmware_mmio` for split-immediate architectures, such as `CH0` and `CH1` for `CH%s`. Before, the first instance was named `CH%s` and the others had no register name. Thanks @keithdawson.
 
 - Keep CMSIS-SVD register expansion finite when a derived cluster refers to an ancestor, with ancestry storage proportional to nesting depth. [#23591](https://github.com/morluto/rea/pull/23591). Thanks @Unknown420-alt and @keithdawson.
+- Report the fixed input size ceilings for firmware architecture candidates, MMIO, and vector tables when the image exceeds the tool's largest accepted file budget. [#25498](https://github.com/morluto/rea/pull/25498). Thanks @2SinceJuly.
+
 - Keep the interrupt name in a firmware vector table when multiple CMSIS-SVD peripherals agree on it. Leave the peripheral unspecified and report conflicting names as ambiguous. [#24617](https://github.com/morluto/rea/issues/24617). Thanks @AryanGurav106.
 - Identify the PE signature and COFF header, section table or mapped section that exceeds the file, including its offset and byte counts.
 
+- Report lower bounds when a PE resource walk stops early, and give an exact entry-budget retry only when the full inventory count is known and fits the ceiling. [#25533](https://github.com/morluto/rea/pull/25533). Thanks @2SinceJuly.
+
 - Report unknown inventory coverage when a PS-X EXE has nonzero reserved header bytes. Available header and text members remain readable. [#24719](https://github.com/morluto/rea/pull/24719). Thanks @XiaoBinGan.
+
+- Report the recorded Delphi MAP program entry coordinate and its line in the MAP, including the first conflicting declaration if present. [#2373](https://github.com/morluto/rea/issues/2373)
+
+- Report malformed Delphi MAP entry point declarations with their physical line provenance and keep their failures separate from symbol table coverage. [#2373](https://github.com/morluto/rea/issues/2373).
 
 - Read recorded Delphi MAP segment lengths, module names, and attributes with `inspect_delphi_map` or `rea inspect-delphi-map --collection segments`. [#2373](https://github.com/morluto/rea/issues/2373).
 
+- Read the Delphi MAP linker segment summary with `rea inspect-delphi-map --collection segment_summary`. Each row preserves its recorded start, length, name, class, and MAP line. [#2373](https://github.com/morluto/rea/issues/2373).
+
+- Keep later source locations on a Delphi MAP line when a malformed line number or coordinate leaves the pair boundaries clear. [#2373](https://github.com/morluto/rea/issues/2373).
+
+- Check for cancellation while reading source line mappings packed onto a single Delphi MAP line. [#2373](https://github.com/morluto/rea/issues/2373).
+
+- See what a macOS app runs in the background and who may talk to its helpers. Give `project_apple_application_graph` the app's `artifact_path` to list its declared launchd jobs, Mach and XPC services, privileged helpers with both signing requirements, login items and system extensions. Unreadable declarations are reported as unknown. Works on any operating system. [#4303](https://github.com/morluto/rea/issues/4303).
 - Find all code that uses a table, structure or string, not only code that refers to its first byte. `procedure_references` takes a `size` in bytes for incoming references (`--size` in the CLI) and keeps the exact target of each one. Ghidra only. [#8569](https://github.com/morluto/rea/issues/8569).
+- Stop validating Apple privacy manifest declarations when an MCP request is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Return promptly when a privacy manifest inspection is cancelled while waiting for an earlier archive reader to close. REA continues the earlier cleanup. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Check an app's privacy manifests on any operating system. `inspect_privacy_manifests` (`rea inspect-privacy-manifests`) finds every `PrivacyInfo.xcprivacy` in an app or IPA, reports keys and values that Apple does not accept, and lists the required-reason APIs that each executable imports without a declaration. [#4304](https://github.com/morluto/rea/issues/4304).
 
 - Require an observed OS build for the rollback fixture verifier to pass. A blank build, nonzero exit or timeout from the macOS build probe leaves the file and process cleanup results available. [#382](https://github.com/morluto/rea/issues/382).
 - Run the SQLite compatibility matrix when its test runner, project list, or Vitest configuration changes. [#740](https://github.com/morluto/rea/issues/740).
+- Run hosted Go binary verification when its cleanup lease, fixture, or release helper changes. [#740](https://github.com/morluto/rea/issues/740).
 - Run AgentEnv verification when its verifier loading and workspace helpers change. Run AgentEnv, package, browser, source-map and Apple verification when the shared package command helpers change. [#740](https://github.com/morluto/rea/issues/740).
 
 - Follow setup, approval, Doctor and maintenance in order in the installation guide, with commands for both npx and installed copies. [#2156](https://github.com/morluto/rea/issues/2156).
+- Start the CLI on supported Node.js releases with valid build metadata. [#25250](https://github.com/morluto/rea/issues/25250).
 - Show how to compare a historical JavaScript source tree with a current application using the CLI. [#2156](https://github.com/morluto/rea/issues/2156).
 
 - Tell callers to ask the JEB project owner to close the active project when the engine requires it before opening another project. [#15319](https://github.com/morluto/rea/issues/15319).
 
 - Link JNA and UniFFI bindings in Android apps to their native exports. `inspect_android_jni_bindings` reads which library each binding class passes to JNA and matches its methods by name, so Rust libraries without `Java_*` exports are covered. [#4447](https://github.com/morluto/rea/issues/4447).
 - Keep the exports of an Android native library when its JNI table scan reaches a limit. Before, large Rust libraries were reported as failed. [#4447](https://github.com/morluto/rea/issues/4447).
+- Preserve the measured Mach-O header and load-command byte counts in both buffered and positional binary image inspection.
+
 - List the code that uses an Objective-C `@"literal"` in `trace_feature` and `rea trace`. Before, the trace stopped at the data record between the code and the text. [#5344](https://github.com/morluto/rea/issues/5344).
 
 - Report the payload offset and available and required bytes for a truncated Windows minidump Memory64 range when its file offset and length are exact.
@@ -112,15 +390,23 @@
 - Stop the JavaScript graph cache check when a request is cancelled after sealing its Evidence. The finished Evidence remains available. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop `compare_process_captures` before validating the second capture if the MCP client cancels during the first. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop `compare_artifacts` before opening the next source or computing the comparison when cancellation reaches the tool after an inspection. Keep completed source observations. [#1065](https://github.com/morluto/rea/issues/1065).
+- Filter retained managed type rows by exact `namespaces` and search named collections with `name_contains` before paging. [#4815](https://github.com/morluto/rea/issues/4815).
+
 - Page namespace totals, types ranked by returned fields and methods, and string length counts from retained managed member Evidence. Each view keeps the original selection and coverage. [#4815](https://github.com/morluto/rea/issues/4815). Thanks @fp2s92d5pd-bit.
 
 - Show how many bytes remain at a Go build-info section when its declared ELF or Mach-O size exceeds the file.
 
+- Report the measured size of an oversized Go binary so callers can retry with the exact input budget when the file fits the runtime maximum. [#11456](https://github.com/morluto/rea/issues/11456).
+
 - Stop indexing or scanning retained JavaScript facts when the MCP request is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
+- Honor MCP cancellation while preparing JavaScript application summary coverage. A retry can still return the complete coverage from the same retained Evidence. [#1065](https://github.com/morluto/rea/issues/1065)
+
+- Stop indexing and scanning retained JavaScript modules and importers when the MCP request is cancelled. The original application Evidence remains available. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop validating or scanning retained source-to-bundle views when the MCP request is cancelled. The comparison Evidence remains available. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop scanning retained artifact inventory matches for a ranked page when the MCP request is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop validating a retained artifact comparison when an MCP summary or page request is cancelled. The comparison Evidence remains available. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop following retained Evidence links when the caller cancels a call path, changed-behavior analysis, static/runtime correlation, or reconstruction verification. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop sizing large diagnostic details when an automatic MCP failure summary is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
 - Give the Kuna provider your own function boundaries with `open_binary.function_bounds_path` or `--function-bounds`, and limit the inventory to them with `function_bounds_only`. Needs Kuna 1.1021 or later. [#15049](https://github.com/morluto/rea/issues/15049).
 - Analyze large JavaScript bundles with less CPU by not repeating two whole-program checks. Results are unchanged. [#7510](https://github.com/morluto/rea/issues/7510).
 - Keep Expo Router route candidates when JavaScript member-mutation analysis reaches its limit. Route coverage stays partial. [#7510](https://github.com/morluto/rea/issues/7510).
@@ -128,12 +414,17 @@
 - Read ZIP, JAR and APK members that follow each other in larger blocks, which cuts file operations by about 60% on archives with many small members. [#14276](https://github.com/morluto/rea/issues/14276).
 
 - Stop `cluster_artifacts` before computing a result when the client cancels during inventory selection or source-link collection. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop building the member index when a clustering request is cancelled. The original inventory reports remain available. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Stop walking large retained Evidence source graphs when a `cluster_artifacts` client cancels. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop validating comparison rows when an MCP client cancels an explicit `compare_artifacts` summary. The complete comparison stays available in retained Evidence. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Keep Electron windows, bridges and IPC calls from Webpack bundles whose loaded modules may be patched at run time, such as Mattermost Desktop, as unproven findings. `summary.unproven` counts them, so a zero no longer hides them. [#7253](https://github.com/morluto/rea/issues/7253).
 - Stop a Chrome or Chromium that REA started on Linux even after the browser overwrites its environment. Cleanup used to report a missing run token and leave every browser process running. [#13153](https://github.com/morluto/rea/issues/13153).
 
 - Finish Ghidra cleanup without waiting for the shutdown timeout if the bridge closes its connection before replying. The log still reports an unconfirmed shutdown. [#18960](https://github.com/morluto/rea/issues/18960)
+
+- Keep `open_binary` responsive after cancelling the first Ghidra query. Reopening the same file leaves import and analysis until the next query once cleanup succeeds. [#18960](https://github.com/morluto/rea/issues/18960).
 
 - Start Ghidra sessions faster on Linux and macOS by keeping the compiled bridge between sessions. Ghidra used to compile the same Java sources again every time a binary was opened. [#18959](https://github.com/morluto/rea/issues/18959).
 - Distinguish incomplete reads of admitted Go build-info bytes from declared ranges that extend past the file.
@@ -143,6 +434,8 @@
 - Show why cleanup could not be confirmed when a command finishes. An earlier command error, timeout or cancellation still takes precedence.
 
 - Run reconstruction readiness when its CLI launcher, Evidence reader, MCP transport, or cleanup helper changes. [#740](https://github.com/morluto/rea/issues/740).
+
+- Stop reading the process table when a capture first omits a changed or new process sample at its limit. Earlier samples stay available and process coverage stays partial. [#13280](https://github.com/morluto/rea/issues/13280).
 
 - Avoid an extra process scan when starting a supervised command on macOS and Linux. REA recognizes the completed inventory command in its own listing and still checks other processes that disappear.
 
@@ -156,13 +449,27 @@
 
 - Keep MCP tool calls in progress while validating arguments and loading tools, so shutdown waits for active work. Invalid arguments now get field-level guidance directly from the validator. [#18939](https://github.com/morluto/rea/issues/18939)
 
+- Run Chrome browser, runtime, and source-map verification and the JVM source workflow when their verifier source loader changes. [#740](https://github.com/morluto/rea/issues/740).
+
+- Let buffered file inspections return promptly when an MCP request is cancelled while waiting for an earlier file to close. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Return promptly when a web module or source-location trace is cancelled while waiting for captured script cleanup. REA continues the earlier cleanup. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Cancel Evidence and captured web script exports waiting for earlier file cleanup. Cargo manifest, API contract, Windows event log, .NET trace, NTFS journal, byte entropy, and file string inspections can also stop waiting for cleanup. [#740](https://github.com/morluto/rea/issues/740).
+- Report incomplete Cargo manifest coverage when a dependency has an invalid version, path, Git URL type or workspace flag. Keep any usable source and identify the malformed field. [#25312](https://github.com/morluto/rea/pull/25312). Thanks @ShuaixinHuang.
+- Report conflicting Cargo Git selectors and selectors without a Git source. Keep readable dependencies and mark the source coverage partial. [#25503](https://github.com/morluto/rea/pull/25503). Thanks @ShuaixinHuang.
+- Preserve the reason an MCP open request was cancelled when an earlier binary or bundle close retry fails. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Retry cleanup only for bundle resource clients that still need it. Earlier unexpected close errors stop reporting pending cleanup after the retry succeeds. [#740](https://github.com/morluto/rea/issues/740).
 - Run AgentEnv verification when recorded HTTP body, media type, or route template handling changes. [#740](https://github.com/morluto/rea/issues/740).
+- Run AgentEnv verification when validation of portable environment bundle names changes. [#2190](https://github.com/morluto/rea/issues/2190).
+- Run hosted verifiers when their owned MCP stdio wrapper or transport changes. The standalone JVM source workflow watches both inputs. [#740](https://github.com/morluto/rea/issues/740).
 
 - Page matching secondary names when one procedure exceeds the MCP response limit. The suggested retry reads the original search without running it again. [#8814](https://github.com/morluto/rea/issues/8814)
 
 - Stop `verify_reconstruction` between claims when the MCP client cancels. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Report an integrity error when saved process comparison Evidence claims an event divergence without comparable process-tree event coverage. [#333](https://github.com/morluto/rea/issues/333).
 
 - Stop `compare_web_captures` before computing or retaining a result when the client cancels as the selected captures are resolved. [#1065](https://github.com/morluto/rea/issues/1065).
 
@@ -180,9 +487,15 @@
 - Run the verifier jobs that use the shared complete-Evidence MCP or CLI helper when it changes. [#2190](https://github.com/morluto/rea/issues/2190).
 - Run ZIP64 inventory, extraction, package and desktop tests when the shared ZIP64 tail reader changes. [#2190](https://github.com/morluto/rea/issues/2190).
 
+- Run the Delphi MAP CLI and MCP acceptance tests when their parser changes. [#2190](https://github.com/morluto/rea/issues/2190).
+- Run the real-JDK archive checks when the JVM debug metadata service changes. [#2190](https://github.com/morluto/rea/issues/2190).
+- Run the SQLite runtime matrix when the default MCP service wiring changes. [#740](https://github.com/morluto/rea/issues/740).
+
 - Report a Mach-O slice with nonzero `LC_ENCRYPTION_INFO_64` padding as malformed. Keep the command fields and leave its encryption range unknown. [#24925](https://github.com/morluto/rea/pull/24925) Thanks @XiaoBinGan.
 
 - Reject a nonzero reserved field in a selected FAT64 architecture consistently across Mach-O readers. Other slices can still be inspected independently.
+
+- Report a Mach-O fileset entry with a nonzero reserved field as malformed and identify the field offset. [#25333](https://github.com/morluto/rea/pull/25333). Thanks @XiaoBinGan.
 
 - Keep measured byte counts in Mach-O debug companion UUID failures when reporting a slice-relative error at its file offset.
 
@@ -199,7 +512,12 @@
 
 - Report a read failure when a PE exception directory or unwind data read returns fewer bytes than requested, even if the returned bytes contain a complete header.
 
+- Skip Bun section lookup when an ELF carrier has an unsupported header version or declares a header smaller than its fixed fields or larger than the file. Thanks @XiaoBinGan.
+
+- Reject incomplete Rust compiler path reads before reporting inferred rustc commits. A short scan window could silently drop a commit at its boundary.
+
 - Reject incomplete positional reads during ELF dependency scans before decoding a partial dynamic table.
+- Stop counting retained ELF version requirements when an MCP dependency view is cancelled. Retrying uses the same Evidence and returns the full count. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Report measured `available_bytes` and `required_bytes` for truncated WebAssembly sections and section-size integers in `inspect-rust-binary` / `inspect_rust_binary`, and for short custom-section-name reads from direct `ByteSource` callers.
 
@@ -208,6 +526,8 @@
 - List the events recorded in a saved .NET trace (`.nettrace`) with `rea inspect-nettrace`, including counts by provider and events the recorder lost, without contacting a running process. [#2370](https://github.com/morluto/rea/issues/2370).
 
 - Decode recorded .NET exception types, messages, and runtime fields from a saved EventPipe trace when requested. Events with unresolved types retain their headers and payload locations. [#2370](https://github.com/morluto/rea/issues/2370).
+
+- Stop validating a retained .NET trace report when MCP cancels a summary request. The original trace report remains available. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Distinguish a short ELF extended section index from an invalid symbol position and report the bytes available for that entry. [#24865](https://github.com/morluto/rea/pull/24865). Thanks @XiaoBinGan.
 
@@ -236,6 +556,8 @@
 
 - Recognize hyphenated tRPC procedure names when JavaScript analysis can corroborate the tRPC client. [#24161](https://github.com/morluto/rea/pull/24161). Thanks @XiaoBinGan.
 
+- Complete quoted option values in Bash. For example, pressing Tab after `rea doctor --provider="gh` now completes `"ghidra"`.
+
 - Match shell completion to the output formats accepted for schema, version, LLM manifest and `mcp add` help requests. [#24430](https://github.com/morluto/rea/pull/24430). Thanks @ShuaixinHuang.
 
 - Return a structured error when `rea completions --schema` is missing a shell. Use `rea completions --help` to see the supported shells.
@@ -248,9 +570,13 @@
 
 - Preserve array, object and empty-string option defaults as readable JSON in `rea --llms-full`. [#24288](https://github.com/morluto/rea/pull/24288). Thanks @XiaoBinGan.
 
+- Report byte offsets and measured bounds for malformed MIPS GNU attribute lengths, including declarations shorter than their headers. [#24420](https://github.com/morluto/rea/pull/24420). Thanks @XiaoBinGan.
+
 - Identify the decoded table position of an invalid UnityFS node path without reporting it as a file offset.
 
 - Locate nonzero block padding in plain and gzip tar archives and report unknown inventory coverage while retaining readable members. [#23551](https://github.com/morluto/rea/issues/23551).
+
+- Apply Solaris `X` headers to the following member in tar archives and Debian packages, using the recorded path, size and link target. [#25208](https://github.com/morluto/rea/pull/25208). Thanks @ShuaixinHuang.
 
 - Recognize ISO 9660, ext4 and EROFS images even when the reserved area starts with `GDPC` or `UnityFS` without a matching archive header. [#16515](https://github.com/morluto/rea/issues/16515)
 
@@ -259,6 +585,10 @@
 - Reject invalid DER booleans and redundant integer sign bytes in Apple property lists. Keep required sign bytes on positive and negative integers. [#24939](https://github.com/morluto/rea/pull/24939) Thanks @XiaoBinGan.
 
 - Reject DER property lists with indefinite lengths or extra length octets, including inside a dictionary entry. [#24846](https://github.com/morluto/rea/pull/24846). Thanks @XiaoBinGan.
+
+- Stop projecting Apple IPS crash report images, threads, frames, and registers when an MCP request is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Honor cancellation while an Apple IPS inspection waits for an earlier report file handle to close. The existing cleanup continues. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Keep the parsed Apple IPS report and flag incomplete Mach-O reads as integrity failures instead of reporting an unreadable image.
 
@@ -272,6 +602,8 @@
 
 - Keep the original file error when reading JSON input in the CLI, so a permission denial still reports which file needs read access even if its error code is available only once.
 
+- Explain when a CLI JSON input path is missing or points to a directory. If the file handle could not be closed, the CLI asks you to check cleanup before retrying. [#25303](https://github.com/morluto/rea/pull/25303).
+
 - Ignore error-shaped data inside a failed CLI report when suggesting flags. Keep the flags recorded by the report itself or its analysis. [#18940](https://github.com/morluto/rea/issues/18940).
 
 - Keep recorded limits and partial observations in successful CLI results unchanged. Only command failures get recovery flags from error details. [#18940](https://github.com/morluto/rea/issues/18940).
@@ -280,10 +612,24 @@
 
 - Keep the seed document in its desktop entry's file slot when exporting a replay launcher.
 
+- Report invalid `Hidden` and `Terminal` values in Linux desktop entries. Application ID lookup reports the malformed entry when an invalid `Hidden` value makes override behavior uncertain. [#25477](https://github.com/morluto/rea/pull/25477). Thanks @XiaoBinGan.
+- Reject invalid percent field codes in desktop entry `Exec` values. Escaped percent signs still expand to a literal percent. [#25742](https://github.com/morluto/rea/pull/25742) by [@XiaoBinGan](https://github.com/XiaoBinGan).
+
+- Stop encoding environment replay replies when the MCP caller cancels. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Honor queued MCP prompt cancellation before validating a saved process capture for ID completion. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Stop scanning for the first divergence in saved process captures when an MCP client cancels the comparison. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Preserve recorded process-tree events and their endpoint provenance in the first divergence of a saved capture comparison. [#333](https://github.com/morluto/rea/issues/333).
+
 - Mach-O slice selection reports the file offset and available and required command bytes for truncated chained-fixups, dyld-info and dependency commands.
 
 - Preserve line breaks in long indented values when exporting CLI results as YAML.
+- Preserve long text selected with `--filter-output` in YAML exports. Line wrapping could turn a literal `---` or `...` into a document boundary.
 - Write shared values inline in CLI YAML exports so readers can load repeated rows without hitting alias limits. [#24366](https://github.com/morluto/rea/pull/24366).
+- Preserve Unicode line separators and tabs in CLI YAML keys and values, including file paths and filtered output. [#25563](https://github.com/morluto/rea/pull/25563). Thanks @ShuaixinHuang.
+- Preserve path strings and distinct keys such as `yes` and `on` when CLI YAML output is read by YAML 1.1 or 1.2 readers. [#25486](https://github.com/morluto/rea/pull/25486). Thanks @ShuaixinHuang.
 
 - Inventory and extract the stored chunk payloads of Minecraft Anvil region files (`.mca`), with coordinates, timestamps and compression types. [#3702](https://github.com/morluto/rea/issues/3702).
 - Inventory and extract Ren'Py `.rpa` archives (versions 2.0 and 3.0) without executing their pickled index. [#3648](https://github.com/morluto/rea/issues/3648).
@@ -303,6 +649,8 @@
 - Keep Electron findings in files that bundle a path setter such as `dot-prop` or `zod`, whose receiver loop previously cast doubt on every `require("electron")`. [#7253](https://github.com/morluto/rea/issues/7253).
 
 - Keep Electron windows, IPC handlers and preloads when `--source-path` / `source_paths` selects a `.js` file without its `package.json`. REA now reads the nearest one for the module type. [#7253](https://github.com/morluto/rea/issues/7253).
+
+- Keep raw ELF core note evidence when an NT_FILE mapping is empty or reversed. Later notes remain readable. [#25687](https://github.com/morluto/rea/pull/25687). Thanks @2SinceJuly.
 
 - Locate truncated Node SEA ELF descriptors and measure the shortfall inside the declared note table, excluding following file bytes.
 
@@ -341,9 +689,13 @@
 
 - Report non-NUL bytes hidden in MQL resource slot padding as unknown inventory coverage instead of complete. [#23409](https://github.com/morluto/rea/issues/23409).
 
+- Keep ESP32-family image segments readable and report unknown coverage when the extended header has nonzero reserved bytes. [#25367](https://github.com/morluto/rea/pull/25367). Thanks @XiaoBinGan.
+- Report the count and first offset of unexpected reserved bytes in ESP app descriptors while keeping their known fields readable. Thanks @XiaoBinGan.
 - Report the first nonzero padding byte before an ESP image checksum and mark inventory coverage unknown. [#23549](https://github.com/morluto/rea/issues/23549).
 
 - Report data left in uninitialized ESP-IDF NVS pages and in slots marked empty as partial coverage with its first offset, instead of complete. [#24017](https://github.com/morluto/rea/pull/24017). Thanks @Plastic-time.
+
+- Report partial coverage when an ESP-IDF NVS page has non-erased reserved header bytes. Keep the other pages readable and report the first unexpected byte. [#25363](https://github.com/morluto/rea/pull/25363). Thanks @XiaoBinGan.
 
 - Start REA when `REA_IDA_MCP_CONFIG` is invalid. IDA reports the setting to correct and stays unavailable, and every other tool works. [#8821](https://github.com/morluto/rea/issues/8821).
 
@@ -363,13 +715,23 @@
 
 - Stop OpenAPI and GraphQL decoding when a request is cancelled after the file read. Keep the verified file details available. [#1065](https://github.com/morluto/rea/issues/1065).
 
+- Stop validating OpenAPI YAML mappings and anchors when MCP cancels the request. The verified file details remain available. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Report fixed file-size limits for Cargo manifests and API contracts that exceed the accepted range. Smaller files still report the measured retry size. [#25501](https://github.com/morluto/rea/pull/25501). Thanks @2SinceJuly.
+
 - Name the format field and its accepted alternatives when an API contract cannot be parsed as JSON. CLI failures include the flag that sets it. [#24060](https://github.com/morluto/rea/pull/24060). Thanks @arfin-parween.
 
 - Include the byte offset and the requested and returned byte counts when an artifact reader supplies too few or too many bytes.
 
 - Report the measured file size alongside the limit when native readers, plist, EVTX or NetTrace reject an oversized file. [#11456](https://github.com/morluto/rea/issues/11456).
 
+- Stop validating a retained Windows event log report when MCP cancels a summary request. The original report remains available. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Report the file size when a Windows shortcut or Python bytecode file exceeds `max_file_bytes`. Suggest an exact retry only when it fits within the supported maximum. [#11456](https://github.com/morluto/rea/issues/11456).
+
 - Report mismatched Windows Event Log chunk record-data checksums and keep readable records available. [#9174](https://github.com/morluto/rea/issues/9174).
+
+- Report the measured bytes needed for Apple crash reports and their join files, native initializers, ELF unwind ranges, kernel modules and kernel build configurations. Files beyond the largest supported input get a fixed ceiling. [#11456](https://github.com/morluto/rea/issues/11456).
 
 - Install REA on x86_64 or aarch64 Linux with [a Nix profile or the NixOS module](docs/getting-started/installation.md#nixos). Set `programs.rea.enable` in the NixOS module for a system installation or in the [Home Manager module](docs/getting-started/installation.md#home-manager) for one user. Check which launcher to use for the default profile, XDG state directory or per-user system packages. Run `rea setup` per user. Thanks @flakesonnix for [the original flake and smoke tests](https://github.com/morluto/rea/pull/4096).
 
@@ -410,8 +772,11 @@
 - Report data hidden in MCUboot header padding as unknown inventory coverage with its first offset, instead of complete. [#24018](https://github.com/morluto/rea/pull/24018). Thanks @Plastic-time.
 
 - Include the offset and measured byte counts for a short XAR header in the macOS installer package inventory.
+- Report the offset and byte counts for truncated XAR headers, tables of contents, and member data in macOS installer packages. Earlier readable members stay available. [#25482](https://github.com/morluto/rea/pull/25482). Thanks @2SinceJuly.
 
 - Keep earlier macOS package members and report unknown coverage when an odc pathname lacks its final NUL or ends early. [#24025](https://github.com/morluto/rea/pull/24025). Thanks @2SinceJuly.
+
+- Report the offset and the available and required bytes when a macOS installer payload ends inside an odc header, member name, or member body. [#24423](https://github.com/morluto/rea/pull/24423). Thanks @XiaoBinGan.
 
 - Check the table of contents checksum stored in a macOS installer package, and report a mismatch as unknown inventory coverage instead of complete. [#24069](https://github.com/morluto/rea/issues/24069).
 
@@ -428,12 +793,15 @@
 - Report the byte counts for a short Mach-O segment header. When the complete command declares too few bytes, the image reader identifies the invalid size and its file offset. [#24669](https://github.com/morluto/rea/pull/24669). Thanks @XiaoBinGan.
 
 - Identify the offset and field of an undersized Mach-O load command. Include the available and required bytes when a command read ends early. [#24470](https://github.com/morluto/rea/pull/24470). Thanks @xu91102.
+- Report a Mach-O slice as malformed when it declares its install name twice. Dylib resolution leaves the candidate match unknown. [#25732](https://github.com/morluto/rea/pull/25732) by [@2SinceJuly](https://github.com/2SinceJuly).
 
 - Report a short Mach-O header or load command table with byte counts bounded to the selected slice. Keep impossible command counts distinct from truncation.
 
 - Flag an El Torito boot catalog sector outside the declared ISO 9660 volume and point to the first boot record that names it. [#24938](https://github.com/morluto/rea/pull/24938) Thanks @XiaoBinGan.
 
 - Report nonzero reserved bytes in primary and selected Joliet ISO 9660 volume descriptors while keeping the directory listing. [#24897](https://github.com/morluto/rea/pull/24897). Thanks @XiaoBinGan.
+
+- Keep Joliet directory trees readable and report unknown coverage when a volume descriptor has nonzero bytes after its escape sequence. [#25365](https://github.com/morluto/rea/pull/25365). Thanks @XiaoBinGan.
 
 - Reuse repeated recording timestamp decodes while listing ISO 9660 directories.
 
@@ -449,6 +817,10 @@
 
 - Report the file offset and available and required byte counts for a truncated Debian package member. Keep the inventory of earlier members. [#14239](https://github.com/morluto/rea/issues/14239).
 
+- Report the measured file size needed to retry Debian package inspection. Files above the 512 MiB ceiling report a fixed limit. [#25535](https://github.com/morluto/rea/pull/25535). Thanks @2SinceJuly.
+
+- Report partial Debian package coverage when a control field is repeated. Omit the ambiguous field and keep the other fields and the file inventory. [#25588](https://github.com/morluto/rea/pull/25588). Thanks @ShuaixinHuang.
+
 - List the files in a Debian package when other bytes follow a gzip stream inside it, instead of refusing the archive. Nonzero bytes after a gzip or Zstandard stream now make the inspection partial and appear in its limitations. [#24611](https://github.com/morluto/rea/pull/24611). Thanks @Plastic-time.
 
 - Report nonzero bytes after Amiga Hunk name terminators as unknown coverage, with the byte count and first offset, instead of complete. [#24047](https://github.com/morluto/rea/issues/24047).
@@ -461,6 +833,8 @@
 
 - Report unknown inventory coverage when a Nintendo Switch NRO has nonzero data in its reserved header word or records an additional header that REA does not read. [#24570](https://github.com/morluto/rea/pull/24570). Thanks @Plastic-time.
 
+- Report unrecognized Nintendo Switch NRO header flags and mark inventory coverage unknown while retaining readable segments and assets. [#25349](https://github.com/morluto/rea/pull/25349). Thanks @XiaoBinGan.
+
 - Check every Mach-O slice range before listing the first slice, so a later out-of-bounds range cannot leave a partial listing.
 
 - Report SWF buttons with invalid reserved header bits as malformed before reading their event handlers. [#24681](https://github.com/morluto/rea/pull/24681). Thanks @XiaoBinGan.
@@ -468,6 +842,8 @@
 - Reassemble older SWF JPEGs that share one `JPEGTables` record. Keep the original image tag when the tables are missing, repeated or invalid, including zero quantization values and impossible Huffman code lengths.
 
 - Skip MP3 streams that declare 5.5 kHz in `SoundStreamHead2` and report incomplete SWF coverage. Later valid streams remain available.
+
+- Report unknown SWF inventory coverage when a streaming sound header declares a reserved compression format. Valid streams before and after the skipped data remain readable. [#25301](https://github.com/morluto/rea/pull/25301). Thanks @ShuaixinHuang.
 
 - Report MP3 event sounds with the forbidden 5.5 kHz rate as malformed SWF data. [#24774](https://github.com/morluto/rea/pull/24774). Thanks @XiaoBinGan.
 
@@ -488,6 +864,8 @@
 - Read AMF0 and AMF3 packet headers, messages and values in SWF binary data, including typed vectors and dictionaries. Each extracted file keeps its original bytes.
 
 - [Extract embedded SWF images](docs/guides/artifacts/swf-artifacts.md#extract-embedded-images) as JPEG, PNG or GIF without re-encoding the pixels. Save JPEG3 and JPEG4 opacity data in its original form and as a grayscale PNG mask. Convert indexed, RGB555 and direct-color lossless bitmaps to RGB or RGBA PNG.
+
+- Save opaque 24-bit SWF bitmaps from Flash Professional as PNG. It sets their reserved byte to 255. The reserved bit of RGB555 bitmaps is ignored too. [#25760](https://github.com/morluto/rea/pull/25760). Thanks @Plastic-time.
 
 - Keep [SWF JPEG2, JPEG3 and JPEG4 image tags](docs/guides/artifacts/swf-artifacts.md#extract-embedded-images) as raw bytes when the movie version predates the tag. [#24727](https://github.com/morluto/rea/pull/24727). Thanks @XiaoBinGan.
 
@@ -512,6 +890,8 @@
 - Match ActionScript parameter names regardless of case in SWF 5 and 6. Keep differently capitalized names distinct in SWF 7 and later.
 
 - Inspect [ActionScript 3 classes and methods](docs/guides/artifacts/swf-artifacts.md#read-actionscript-3-methods) in ABC 46.16 blocks. Follow inheritance, interfaces, traits and static assignments before and after class export. Read Apache Royale ASC declarations that use scope zero and duplicate the base class. Signatures show types, defaults, nested vectors and argument arrays. When both argument flags are set, REA reports the [rest array](https://github.com/morluto/rea/pull/23828). Thanks @XiaoBinGan.
+
+- List the ActionScript 3 classes and methods of SWF files whose compiler recorded an empty `try` as a zero-length exception range. The method with that range is reported as `unsupported`. [#25755](https://github.com/morluto/rea/pull/25755). Thanks @Plastic-time.
 
 - Distinguish [ActionScript 3 XML operations](docs/guides/artifacts/swf-artifacts.md#read-actionscript-3-methods) that escape element content, escape attribute values or check the input to an XML filter. [#24718](https://github.com/morluto/rea/pull/24718). Thanks @XiaoBinGan.
 
@@ -574,6 +954,7 @@
 - Flag an APK v3 or v3.1 signer whose minimum Android SDK is above its maximum. A range covering a single SDK version remains valid. [#24928](https://github.com/morluto/rea/pull/24928) Thanks @XiaoBinGan.
 
 - Report nonzero reserved bytes in selected Android super metadata headers without dropping partitions or counting unused backups. [#24868](https://github.com/morluto/rea/pull/24868). Thanks @XiaoBinGan.
+- Report unknown coverage for undefined Android super metadata header flags while keeping the raw flags and decoded partitions available. [#25428](https://github.com/morluto/rea/pull/25428). Thanks @XiaoBinGan.
 
 - Report nonzero bytes in Android super geometry padding and the raw image's reserved area as unknown coverage while keeping the listed partitions. [#24068](https://github.com/morluto/rea/issues/24068).
 
@@ -597,15 +978,29 @@
 
 - Stop OCI image inspection when `oci-layout` declares an unsupported version. Keep the file size and hash so callers can identify the rejected layout. [#24927](https://github.com/morluto/rea/pull/24927) Thanks @XiaoBinGan.
 
+- Report incomplete platform declarations in OCI image indexes while keeping the image and readable fields available. [#25639](https://github.com/morluto/rea/pull/25639). Thanks @ShuaixinHuang.
+
+- Report partial OCI image coverage when a decoded image config lacks an operating system or architecture. Readable config and layer facts remain available. [#25712](https://github.com/morluto/rea/pull/25712). Thanks @2SinceJuly.
+
+- Preserve the author recorded for each OCI image history entry in inspection results and saved Evidence. [#25595](https://github.com/morluto/rea/pull/25595). Thanks @2SinceJuly.
+
 - Report an unsupported OCI root filesystem type and omit its layer diff IDs while keeping other image facts. [#25023](https://github.com/morluto/rea/pull/25023). Thanks @XiaoBinGan.
 
 - Report the artifact type and subject that an OCI manifest or index declares, so an attached signature or SBOM names its content and the image it belongs to. [#23528](https://github.com/morluto/rea/pull/23528). Thanks @Plastic-time.
 
 - Get faster shell completions when choosing a top-level `rea` command.
 
+- Speed up shell completion after global output options such as `--json` and `--format`. [#25389](https://github.com/morluto/rea/pull/25389). Thanks @ShuaixinHuang.
+
 - Show help faster for `rea`, `rea --help` and `rea -h` by reading the command list recorded during the build.
 
 - Decode inline `data:` source maps in web bundle analysis without fetching them, and report only `data:` for them in passive script inventory. [#23275](https://github.com/morluto/rea/pull/23275). Thanks @sx4im.
+
+- Attribute observed browser worker scripts and activity to selected targets, retain unknown ownership when the browser cannot establish it, and include approved worker sources in script exports. Inline source-map declarations retain the `data:` marker. [#883](https://github.com/morluto/rea/issues/883). Thanks @cyanseek.
+
+- Run the hosted Web Runtime verifier when changes touch the shared command or MCP launchers used by its browser worker checks. [#2190](https://github.com/morluto/rea/issues/2190).
+
+- Compare partially known HTTP response samples within a per-comparison work limit. Report unresolved comparisons alongside any confirmed changes. [#2068](https://github.com/morluto/rea/pull/2068). Thanks @cyanseek.
 
 - Accept Playwright 1.65.2 HAR captures that contain a failed request or an IPv6 server address. [#23531](https://github.com/morluto/rea/pull/23531). Thanks @Plastic-time.
 
@@ -618,6 +1013,8 @@
 - Link IL2CPP metadata past a false MetadataRegistration candidate whose count fields are imported ELF relocations. [#23332](https://github.com/morluto/rea/issues/23332). Thanks @thiagonaalmeida.
 
 - Explain that matching process samples can miss short-lived descendants, including in saved captures without a sampling warning. CLI and MCP comparisons list each distinct limitation once. [#333](https://github.com/morluto/rea/issues/333).
+
+- Reject saved process captures that reorder journal references within a collection, leave unknown parent endpoints unmarked, or attribute a child spawn to an already-exited process instance. [#333](https://github.com/morluto/rea/issues/333).
 
 - Compare normalized function text faster when many qualified symbols share the same suffix.
 
@@ -649,6 +1046,8 @@
 
 - Shorten nine MCP file tool descriptions. The `detail` field explains how to retrieve a full result, and each tool describes its own summary or paging options. [#17345](https://github.com/morluto/rea/issues/17345).
 
+- Trim repeated MCP guidance for artifact inventories and compact input schemas. Keep source choices, coverage limits and paging instructions available in the tool list. [#17345](https://github.com/morluto/rea/issues/17345).
+
 - Keep custom MCP tool lists small when a tool is missing. If no focused pack fits, REA suggests a setup command that keeps the selected families and adds only the missing ones. [#17345](https://github.com/morluto/rea/issues/17345).
 
 - Suggest one focused MCP tool pack when it covers the current selection and all the families missing from a `discover_tools` request.
@@ -673,6 +1072,10 @@
 
 - Suggest static WebAssembly inspection for regular `.wasm` files in a directory. [#22056](https://github.com/morluto/rea/issues/22056).
 
+- Report the measured size of oversized WebAssembly inputs and omit parameter retries when the file exceeds the runtime maximum. [#25544](https://github.com/morluto/rea/pull/25544). Thanks @2SinceJuly.
+
+- Stop sizing a retained WebAssembly text page when its MCP request is cancelled. The original Evidence stays available for retry. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Read Mach-O files with zero-size virtual segments, including macOS kernels with a file-backed `__CTF` segment, without assigning unmapped bytes a virtual address. [#23488](https://github.com/morluto/rea/issues/23488).
 
 - Suggest the existing JVM class, SQLite, EVTX and Python bytecode readers when artifact inspection finds those files in a directory. [#22057](https://github.com/morluto/rea/issues/22057). Thanks @Zarl-prog.
@@ -689,11 +1092,25 @@
 
 - Keep a matching word visible in long guidance search excerpts. [#23125](https://github.com/morluto/rea/pull/23125). Thanks @Plastic-time.
 
+- Stop waiting for earlier guide-file cleanup when an MCP guidance request is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Stop ranking bundled guidance sections when an MCP client cancels a search. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Deny microphone and camera consent requests during active Electron capture on macOS. [#20587](https://github.com/morluto/rea/pull/20587). Thanks @pedrocormann.
+
+- Report missing or blank required headers in Python wheel METADATA and WHEEL files even when their RECORD entries verify. [#25626](https://github.com/morluto/rea/pull/25626). Thanks [@ShuaixinHuang](https://github.com/ShuaixinHuang).
 
 - Compare Python wheel compatibility tags without regard to case while preserving their original spelling. [#23308](https://github.com/morluto/rea/pull/23308). Thanks @2SinceJuly.
 
 - Explain when Python wheel inspection cannot compare compatibility tags because the decoded WHEEL file has no nonempty Tag field. [#23424](https://github.com/morluto/rea/pull/23424). Thanks @2SinceJuly.
+
+- Report when the build tag in a Python wheel filename conflicts with the Build field in WHEEL, retaining both original values. [#25661](https://github.com/morluto/rea/pull/25661). Thanks @2SinceJuly.
+
+- Report a limitation when the distribution in a Python wheel filename disagrees with the name in METADATA. Coverage stays unchanged. Equivalent spellings still match. [#25594](https://github.com/morluto/rea/pull/25594). Thanks @ShuaixinHuang.
+
+- Report missing license files declared in Python wheel metadata, preserving whitespace in the paths. [#25703](https://github.com/morluto/rea/pull/25703). Thanks [@ShuaixinHuang](https://github.com/ShuaixinHuang).
+
+- Keep Python wheel members with an empty first path component in the inventory and omit that component from `top_level`. [#25640](https://github.com/morluto/rea/pull/25640). Thanks @2SinceJuly.
 
 - Require a numeric response member to track different item IDs before replaying it as the ID of an update or delete. [#22873](https://github.com/morluto/rea/pull/22873). Thanks @Plastic-time.
 
@@ -708,6 +1125,8 @@
 - Preserve spaces in YAML fields that contain only blank lines. [#22860](https://github.com/morluto/rea/pull/22860). Thanks @Plastic-time.
 
 - Reduce temporary work when `--filter-output` selects a field across adjacent rows and a slice of the same array. [#24571](https://github.com/morluto/rea/pull/24571). Thanks @ShuaixinHuang.
+
+- Reduce temporary allocations when `--filter-output` selects multiple whole fields across rows, such as an operation’s method and path. [#25564](https://github.com/morluto/rea/pull/25564). Thanks @ShuaixinHuang.
 
 - Reject a doubled opening bracket in a single `--filter-output` index before running the command. [#22827](https://github.com/morluto/rea/pull/22827). Thanks @Plastic-time.
 - Apply the same page bounds to recorded lists and queries for `take`, `count`, `itemsPerPage` and `skip`. [#23126](https://github.com/morluto/rea/pull/23126). Thanks @Plastic-time.
@@ -727,6 +1146,10 @@
 - Report measured durations for `rea mcp add` and honor `--timings` on registration success and failure. [#22886](https://github.com/morluto/rea/pull/22886). Thanks @Plastic-time.
 
 - Load the TOON encoder only when the CLI encodes a TOON result. [#23235](https://github.com/morluto/rea/pull/23235). Thanks @XiaoBinGan.
+
+- Report readable extended Java Card applet components as unsupported and keep the ZIP component listing. [#25757](https://github.com/morluto/rea/pull/25757). Thanks @2SinceJuly.
+
+- Report the package and applet AIDs, versions and components of Java Card CAP files. [#3645](https://github.com/morluto/rea/issues/3645).
 
 - Preserve vertical tabs at the edges of Markdown table headers and cells. [#22678](https://github.com/morluto/rea/pull/22678). Thanks @Plastic-time.
 
@@ -826,6 +1249,8 @@
 
 - Reject output paths ending in a separator, `/.` or `/..` before writing an Evidence bundle or snapshot. On Windows, this keeps directory spellings from creating or replacing a file.
 
+- Reject directory spellings for `batch --snapshot` before creating the output directory or running any calls. Report the original path. Thanks @ShuaixinHuang.
+
 - Stop encoding a complete MCP Evidence bundle when the caller cancels. The retained bundle remains available for another request. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Reuse file declarations when several Evidence records describe the same artifact.
@@ -835,6 +1260,8 @@
 - Offer only available recovery tools when an MCP error is too large to send. A catalog with Evidence paging can now retrieve the complete retained error without exporting the session. [#18939](https://github.com/morluto/rea/issues/18939).
 
 - Stop sizing complete Evidence links when an MCP call is cancelled during summary or error delivery. Retained records stay available to other requests.
+
+- Stop counting direct links in a cancelled MCP Evidence summary. Retrying still counts each distinct link once per record. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Honor cancellation before projecting summaries from MCP file inspections, including saved .NET traces and Windows event logs. The completed inspection stays available. [#1065](https://github.com/morluto/rea/issues/1065).
 
@@ -914,6 +1341,8 @@
 
 - Stop validating more saved process captures when a caller cancels during an Evidence bundle read or export. [#1065](https://github.com/morluto/rea/issues/1065).
 
+- Report the first divergence as unknown when saved captures have incomparable process-tree event coverage. Other observed changes remain visible. [#333](https://github.com/morluto/rea/issues/333).
+
 - Stop hashing authenticated Evidence bundles when a caller cancels a comparison. A retry can compare the same bundles. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Send the final process cleanup status to MCP clients that cancel a capture when the progress channel is free. Cleanup can finish even if the client stops reading.
@@ -924,7 +1353,7 @@
 
 - Show only the Hopper resources that still need cleanup after a retry, including in earlier errors from the same session.
 
-- Report Hopper late-reply recovery only after observing the matching timed-out request drain on the same bridge. Publish the verification result after cleanup. [#340](https://github.com/morluto/rea/issues/340).
+- Report Hopper same-bridge recovery after matching the timed-out request, verifying bounded health, and observing an empty queue. The verifier publishes its observations after cleanup and reports late replies and native interruption as unobserved. [#340](https://github.com/morluto/rea/issues/340).
 
 - Share one shutdown attempt when cancellation triggers another close call, and allow a retry if cleanup fails. [#22964](https://github.com/morluto/rea/pull/22964). Thanks @MalikAhed.
 
@@ -949,6 +1378,8 @@
 - Run real source-map verification for changes to the MCP source location binding.
 
 - Run the packet-capture verifier when its MCP tool bindings change.
+
+- Run the hosted Linux packet-capture checks when their POSIX stubs or stub test helper change. [#740](https://github.com/morluto/rea/issues/740).
 
 - Run the signal-recording verifier when its MCP tool bindings change.
 
@@ -993,6 +1424,8 @@
 
 - Document how to find extracted RIFF chunks by filename and byte range, including when an incomplete chunk appears only in metadata. [#22305](https://github.com/morluto/rea/pull/22305). Thanks @2SinceJuly.
 
+- Read RIFF/XMA2 files with metadata or padding chunks before `fmt `. Preserve chunk order and extraction offsets. [#25323](https://github.com/morluto/rea/pull/25323). Thanks @ShuaixinHuang.
+
 - Preserve an independent recovery snapshot when the first setup backup path is a hard link, instead of accepting the shared inode as the backup and restricting the live file's mode.
 
 - Check and repair private permissions on the cached Windows helper and its folder before loading it. Refuse to load the helper if REA cannot verify ownership or private access. If a temporary copy stays locked, REA reports the cleanup failure and retries removal before using the cached helper. [#22378](https://github.com/morluto/rea/pull/22378). Thanks @imawais004.
@@ -1036,6 +1469,10 @@
 
 - Keep NuGet package members ending in `.rels` in their folder role unless they sit directly in a `_rels/` folder or under `package/`. Thanks @mvanhorn.
 
+- Stop reading NuGet dependency declarations when a fresh MCP package inspection is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Stop counting retained NuGet dependency groups when an MCP summary is cancelled. A retry returns the full counts for the same Evidence. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Check titled and reference-style Markdown links in installed skills and ignore link examples in code. [#22271](https://github.com/morluto/rea/pull/22271). Thanks @Plastic-time.
 
 - Report stale optional dependency declarations before a build without requiring optional packages to be installed. [#22331](https://github.com/morluto/rea/pull/22331). Thanks @Plastic-time.
@@ -1073,6 +1510,8 @@
 
 - Check DDS payload sizes for legacy Direct3D formats 116 and 117 and packed `UYVY` and `YUY2` pixels. Report unknown coverage when a numeric FourCC could name either a Direct3D 9 or DXGI format. [#24568](https://github.com/morluto/rea/pull/24568). Thanks @Plastic-time.
 
+- Check DDS payload sizes for DXGI YUY2, Y210, and Y216 packed pixels, including partial payloads. [#25547](https://github.com/morluto/rea/pull/25547). Thanks @2SinceJuly.
+
 - Return exit code zero for a successful environment comparison even when a recorded value contains an error object. [#18940](https://github.com/morluto/rea/issues/18940).
 
 - Return a failing status when a CLI command writes partial output and rejects without an error message. [#22334](https://github.com/morluto/rea/pull/22334). Thanks @ShuaixinHuang.
@@ -1087,13 +1526,20 @@
 
 - Report a plain Mega Drive ROM cut inside its four-byte `SEGA` magic as truncated. [#22121](https://github.com/morluto/rea/pull/22121). Thanks @XiaoBinGan.
 
+- Stop validating and summarizing a retained VSIX package when MCP cancels the request. The original inspection remains available. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Report a VS Code extension (.vsix) cut inside its four-byte ZIP signature as truncated.
+
+- Distinguish Java classes from universal Mach-O binaries in VSIX inventories and recognize FAT64 Mach-O members in both byte orders. [#25328](https://github.com/morluto/rea/pull/25328). Thanks @ShuaixinHuang.
 
 - Ignore a trailing ZIP candidate when its first entry points to another disk or lacks a complete ZIP64 disk number. [#24725](https://github.com/morluto/rea/pull/24725). Thanks @XiaoBinGan.
 
 - Read optional ZIP64 archives even when the archive comment ends with bytes that resemble another directory footer. [#23766](https://github.com/morluto/rea/pull/23766). Thanks @XiaoBinGan.
 
 - Report truncated ZIP archives whose entry sizes follow the data, with an undetermined entry boundary when the descriptor cannot be established. [#23477](https://github.com/morluto/rea/pull/23477). Thanks @Febrianggi.
+
+- Report invalid UTF-8 in Ogg Opus user comments, including comments split across pages. Vendor metadata and audio remain available. [#25637](https://github.com/morluto/rea/pull/25637). Thanks @ShuaixinHuang.
+- Report invalid UTF-8 in long Ogg Opus vendor strings, including strings split across pages. The vendor display limit and audio extraction stay unchanged. [#25700](https://github.com/morluto/rea/pull/25700). Thanks [@ShuaixinHuang](https://github.com/ShuaixinHuang).
 
 - Report an Ogg Opus file whose OpusTags packet ends inside its vendor or comment list as truncated, instead of listing the bytes after it as complete audio. [#22565](https://github.com/morluto/rea/pull/22565). Thanks @Plastic-time.
 
@@ -1110,6 +1556,10 @@
 - Report an HFS+ or HFSX volume header cut before its version as truncated.
 
 - Raise limits per call for web projections, audit logs, Android mappings and Vineflower output. Clients should read `details.limit` or `details.reader_limit` when a refusal reports `adjustable_budget` in place of `fixed_ceiling`. [#24293](https://github.com/morluto/rea/pull/24293). Thanks @gaurav-d03.
+
+- Report partial coverage for Cargo manifests with conflicting workspace declarations or a non-string package workspace path. [#25697](https://github.com/morluto/rea/pull/25697). Thanks @ShuaixinHuang.
+
+- Stop inventorying Cargo manifest declarations when an MCP request is cancelled. Preserve the stable file observation for the incomplete inventory. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Set separate file and retained fact limits for `inspect_cargo_manifest`. On refusal, clients should read `details.limit` in place of `fixed_ceiling`. [#21928](https://github.com/morluto/rea/pull/21928). Thanks @dark13b.
 
@@ -1329,6 +1779,8 @@
 
 - Place translation fallback notices in the visible main region and report pages where no such region exists. [#21546](https://github.com/morluto/rea/pull/21546). Thanks @ShuaixinHuang.
 
+- Place the guide section-copy button beside the visible heading and use that heading for its accessible name. [#24328](https://github.com/morluto/rea/pull/24328). Thanks @MalikAhed.
+
 - Keep headings in hidden sections out of the website contents list and skip their copy-link buttons. [#21714](https://github.com/morluto/rea/pull/21714). Thanks @XiaoBinGan.
 
 - Translate website list items when their optional closing tags are omitted. [#21356](https://github.com/morluto/rea/pull/21356). Thanks @XiaoBinGan.
@@ -1378,6 +1830,8 @@
 - Protect authored favicon and social image paths from generated website output. [#21544](https://github.com/morluto/rea/pull/21544). Thanks @ShuaixinHuang.
 
 - Report a GPU code object file cut inside its CUDA fatbinary, Clang offload bundle or CCOB magic as a truncated header, with the available and required byte counts. Thanks @Plastic-time.
+
+- Report measured Clang offload bundle limits, keeping directory bytes as a lower bound for report size and suppressing retries above the accepted ceiling. [#25522](https://github.com/morluto/rea/pull/25522). Thanks @2SinceJuly.
 
 - Preserve sharing metadata and the document body when authored HTML uses `<head/>` or `<body/>`.
 
@@ -1439,7 +1893,15 @@
 
 - Leave the current page’s disclosures closed when a fragment link opens a new tab. [#21461](https://github.com/morluto/rea/pull/21461). Thanks @2SinceJuly.
 
+- Report unrecognized compression declarations in EROFS images and mark coverage as unknown while keeping supported files readable. [#25699](https://github.com/morluto/rea/pull/25699). Thanks @2SinceJuly.
+
+- Report reserved cluster flags in EROFS compressed file indexes while keeping other files readable. [#25642](https://github.com/morluto/rea/pull/25642). Thanks @XiaoBinGan.
+
 - Report unknown coverage for nonzero reserved bytes in an EROFS superblock while keeping the file list and contents. [#24867](https://github.com/morluto/rea/pull/24867). Thanks @XiaoBinGan.
+
+- Report incomplete EROFS directory listings when an entry has a nonzero reserved byte. Files in unaffected directories remain readable. [#25429](https://github.com/morluto/rea/pull/25429). Thanks @XiaoBinGan.
+
+- Keep ext4 directory listings within the declared inode size and retain complete records from partial directories. [#25766](https://github.com/morluto/rea/pull/25766). Thanks @2SinceJuly.
 
 - Keep ext4 directory entries from using group descriptors or inodes beyond the declared filesystem, even when the image contains more bytes. [#24892](https://github.com/morluto/rea/pull/24892). Thanks @XiaoBinGan.
 
@@ -1554,6 +2016,7 @@
 - Audit external asset links in published CSS files. [#21397](https://github.com/morluto/rea/pull/21397). Thanks @2SinceJuly.
 
 - Report nonzero bytes after a UF2 block payload as unknown coverage. Thanks @Plastic-time.
+- Report nonzero UF2 padding between the two metadata locations without dropping the declared firmware payload. [#25599](https://github.com/morluto/rea/pull/25599). Thanks @2SinceJuly.
 
 - Report in setup and doctor when `gemini mcp disable` has turned REA off in Gemini CLI, and name the command that turns it back on. Thanks @mvanhorn.
 
@@ -1578,6 +2041,12 @@
 - Run each hosted verifier that uses the shared run helper when that helper changes. [#2190](https://github.com/morluto/rea/issues/2190).
 
 - Run container detection and inventory tests when CI checks changes to ZIP and ASAR readers.
+
+- Run the device-tree CLI and MCP acceptance tests when the device-tree parser changes. [#740](https://github.com/morluto/rea/issues/740).
+
+- Run real JavaScript recovery verification when the application analysis code that reads recovered sources changes. [#740](https://github.com/morluto/rea/issues/740).
+- Run real JavaScript recovery verification when the source analysis workers or their wiring change. [#740](https://github.com/morluto/rea/issues/740).
+- Run JavaScript recovery verification when the shared verifier source loader changes. [#2190](https://github.com/morluto/rea/issues/2190).
 
 - Run type-aware lint on changed website scripts during pull request checks and keep the full diagnostics.
 
@@ -1672,6 +2141,8 @@
 - Run hosted artifact and provider checks when their shared MCP output schema or artifact verifier changes. [#740](https://github.com/morluto/rea/issues/740).
 - Run Go verification when the shared ELF, PE, or Mach-O reader changes. [#2190](https://github.com/morluto/rea/issues/2190).
 
+- Run the hosted SQLite runtime checks when SQLite database header parsing or its file reader changes. [#740](https://github.com/morluto/rea/issues/740).
+
 - Run the Apple artifact, Go, EVM, APK signature, recorded crash, and SQLite checks when their shared offline MCP bindings change.
 
 - Inspect recorded threads, exceptions, modules and present memory ranges in a Windows minidump with `rea inspect-windows-minidump` or `inspect_windows_minidump`. Artifact inspection recognizes the dump signature and suggests the dedicated reader. The report preserves recorded UTF-16LE module-name bytes. [#2355](https://github.com/morluto/rea/issues/2355). Thanks @Kizuno18.
@@ -1702,7 +2173,15 @@
 
 - Move keyboard focus to the home navigation summary when resizing closes the sidebar, and keep the page at its current scroll position. [#21547](https://github.com/morluto/rea/pull/21547). Thanks @2SinceJuly.
 
+- Require the edited file to remain when a desktop task draft checks only for removed lines, settings or database rows.
+
+- Allow generated record IDs to change when replaying desktop tasks that use JSON or ZIP state. Keep checks for independent values. [#25490](https://github.com/morluto/rea/pull/25490). Thanks @ShuaixinHuang.
+- Keep XML structure in desktop snapshots and exported Python checks when a document begins with comments or processing instructions. [#25258](https://github.com/morluto/rea/pull/25258). Thanks @ShuaixinHuang.
+- Require the saved entry format in new desktop task checks for structured ZIP members. A check selecting a member's view by name and format also requires a unique name, including in exported Python verifiers. [#25577](https://github.com/morluto/rea/pull/25577). Thanks @ShuaixinHuang.
 - Require the expected number of matching SQLite rows when a desktop task adds identical rows without a usable primary key. [#25223](https://github.com/morluto/rea/pull/25223). Thanks @ShuaixinHuang.
+- Pair desktop SQLite rows by their named primary key values when a rebuild changes the order of the same key columns. Task drafts now check the intended row. [#25565](https://github.com/morluto/rea/pull/25565). Thanks @ShuaixinHuang.
+- Require a readable, empty SQLite table when a desktop task clears its rows. Dropping the table fails the draft. [#25604](https://github.com/morluto/rea/pull/25604). Thanks @ShuaixinHuang.
+- Check that a desktop SQLite task adds a link to the expected existing row. Keep known parts of a composite key in the check while allowing newly generated IDs to vary. [#25479](https://github.com/morluto/rea/pull/25479). Thanks @ShuaixinHuang.
 - Check shared sibling attributes once when ranking suggestions for desktop task drafts. [#21272](https://github.com/morluto/rea/pull/21272). Thanks @XiaoBinGan.
 - Keep a successful desktop export, task description or state inspection successful when its result contains a recorded error. The CLI still reports capture and cleanup failures with their original details. [#18940](https://github.com/morluto/rea/issues/18940)
 
@@ -1721,6 +2200,8 @@
 - Inspect standalone JVM class files without loading them. Identify archived classes up to the 16 MiB scan limit even when renamed. Report the limit on unresolved archive entries and keep their digests. Reuse standalone class identity after verifying the original digest. Show standalone class names, versions, access flags and declaration counts from the original bytes. Distinguish missing superclass references from undecodable names and label recognized class flags. Inspect direct interfaces in declaration order and page through JVM fields and methods with exact descriptors and original byte ranges. Filter by exact name and descriptor to retrieve overloads without paging through other declarations. Optionally read selected method bytecode with original offsets and SHA-256, preserving declarations when a body is unavailable. Find class constants by exact internal name or array descriptor without discarding repeated slots. Reduce CPU time when inspecting classes with large constant pools. Inspect symbolic field and method references with their original pool indexes and select them by exact owner. The MCP schema for `inspect_jvm_members` rejects unknown fields such as `path`. Thanks @FerroLx and @nadezhdkov.
 
 - Inspect original JVM debug metadata from a loose class or an explicitly selected JAR release through the CLI and MCP, with line positions, local scopes, signatures, and ranged access to opaque source extensions. Retain the selected member’s identity when JAR finalization fails or is cancelled. Apply the JVM's class-version rule to local-variable type tables. [#2377](https://github.com/morluto/rea/issues/2377). Thanks @FerroLx.
+
+- Report a generic JVM local's scope as malformed when a checked endpoint falls inside an instruction operand. The misaligned row remains visible in the debug metadata. [#2383](https://github.com/morluto/rea/issues/2383).
 
 - Preview hot/cold MCP tool names and descriptions with `load=false`, then load the selected tools by exact name.
 
@@ -1766,6 +2247,8 @@
 - Inspect printable strings in local files with exact byte windows, encoding-aware counts and retained result pages; dense mixed-encoding windows return a usable retry length. [#17010](https://github.com/morluto/rea/pull/17010). Thanks @anant8140.
 
 - Retain source byte ranges and original timestamp strings for sampled Kubernetes audit stages, with explicit omissions when timestamp text exceeds the retention budget. [#19309](https://github.com/morluto/rea/pull/19309). Thanks @2SinceJuly.
+
+- Count Kubernetes audit events whose IDs exceed the sample text budget, preserving stage and verb totals and reporting those lines as unsampled. [#25643](https://github.com/morluto/rea/pull/25643). Thanks @2SinceJuly.
 
 - Recognize Supabase SDK endpoints and serve captured PostgREST filters with SQL escape and Unicode matching. [#18766](https://github.com/morluto/rea/pull/18766). Preserve marker-backed RPC inference without treating known local exports as clients. Thanks @1yash0804. Keep module namespaces distinct from exported clients. Learn PostgREST filters only from successful list responses and preserve recorded errors. Derive SDK HTTP methods from call-time options, preserving proven nullish defaults. Preserve client provenance through simple synchronous helper returns. Respect opaque helper rebinding and primitive receiver values. Prefer successful checked requests when a recorded list recovers. Preserve configured Supabase URL prefixes through local and cross-file client bindings. Decline unsupported PostgREST filter values and unobserved text collation instead of synthesizing successful list responses. Require Boolean or decimal evidence before generalizing type-specific filter syntax. Retain captured filter type evidence when mutable collections become empty, so deleted rows do not return through recorded replay.
 
@@ -1823,6 +2306,8 @@
 
 ### ⚠ BREAKING CHANGES
 
+- Markdown `--token-count` now returns `invalid_request` and exits 1 when selected data contains NUL characters or unpaired UTF-16 surrogates. Use `--filter-output` to select representable fields, or use JSON or YAML to count without changing the values. [#25359](https://github.com/morluto/rea/pull/25359). Thanks @ShuaixinHuang.
+
 - Expose IL2CPP file, output, native-image, structure and linking budgets as per-call parameters. Refusals now identify the controlling parameter and retain available source Evidence; existing defaults are preserved. [#14872](https://github.com/morluto/rea/pull/14872). Thanks @Plastic-time.
 
 - Set `max_xml_nodes` and `max_json_values` per VSIX inspection. Manifest count refusals now identify the adjustable control in `details.limit`. Consumers should read the first excess from `details.reported_limits.lower_bound` in place of `required`. The defaults are unchanged.
@@ -1840,6 +2325,12 @@
 - Use the inspected plist's own path, format and digest as its Evidence subject. Consumers that need the session executable should read the session target. [#15134](https://github.com/morluto/rea/pull/15134). Thanks @lennartorlando.
 
 - Report cut-off DDS, KTX, KTX2 and GLB headers as truncated, with the available and required byte counts. [#20519](https://github.com/morluto/rea/pull/20519). Thanks @mvanhorn.
+
+- Report unknown GLB image coverage for competing URI and buffer-view declarations while retaining unambiguous sibling images. [#25546](https://github.com/morluto/rea/pull/25546). Thanks @2SinceJuly.
+
+- Mark GLB image coverage unknown when an embedded image uses an empty buffer view or its buffer declares a non-string URI. Keep the raw chunks and valid sibling images. [#25759](https://github.com/morluto/rea/pull/25759). Thanks @ShuaixinHuang.
+
+- Report unknown GLB region coverage when a BIN chunk exceeds its embedded buffer by more than three bytes, while retaining the raw chunk and readable images. [#25647](https://github.com/morluto/rea/pull/25647). Thanks @2SinceJuly.
 
 - Report a binary glTF model cut inside its four-byte `glTF` magic as truncated.
 
@@ -1866,6 +2357,8 @@
 - Refuse `annotate_native_function` signatures that declare a function pointer with a calling convention inside the parenthesis, an array of functions or a function that returns a function, instead of storing a different prototype.
 
 - Hash the release archive once per package update check and reuse its digest for repeated npm metadata requests.
+
+- Apply update metadata deadlines while waiting for an earlier command to stop. Closing the update runner cancels queued installs and joins pending cleanup.
 
 - Reuse the verified package name so npm can skip unpacking the archive to discover it during CI install checks.
 
@@ -1899,11 +2392,15 @@
 
 - Stop scanning a provider's document list when the caller cancels MCP prompt completion. A retry can still complete from that inventory. [#1065](https://github.com/morluto/rea/issues/1065).
 
+- Stop comparing provider bookmarks when an MCP client cancels address-context inspection. A retry can still find the matching bookmark. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - MCP paging guidance shows how to import a saved Evidence bundle once and reuse its retained records across pages.
 
 - The JVM guide shows how to load only the MCP tools needed for a selected class, spot missing dependencies and check inferred overrides, Java bridge methods and Kotlin properties against the original bytes.
 
 - Speed up MCP prompt completion for long lists of retained Evidence IDs.
+
+- Stop normalizing addresses in function comparison text when an MCP client cancels the request. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Stop scanning retained Evidence and capture IDs when the caller cancels MCP prompt completion. [#1065](https://github.com/morluto/rea/issues/1065).
 
@@ -1922,6 +2419,8 @@
 - Generate shell completion scripts and show `rea completions --help` without loading unrelated CLI commands.
 
 ### Fixes
+
+- Honor MCP cancellation while deduplicating and ordering the direct links on a retained Evidence record. A retry returns the same canonical page. [#1065](https://github.com/morluto/rea/issues/1065)
 
 - Describe the literal name filter in `get_objc_classes` and the exclusion rules recorded in `compare_source_to_bundle` without suggesting regular expressions. [#13302](https://github.com/morluto/rea/issues/13302)
 
@@ -1945,6 +2444,8 @@
 
 - Read Mega Drive region letters around leading and inner spaces in the 0x1F0 region field, so `" U"` and `"J U"` report `letters` (and `"  E"` reports `ambiguous`, like a bare `E`) instead of `other`. Thanks @mvanhorn.
 
+- Keep REA paused in Grok Build when refreshing its launcher with `rea mcp add`. Explicit setup can still enable it. [#25511](https://github.com/morluto/rea/pull/25511). Thanks @ShuaixinHuang.
+
 - Keep the explicitly selected Vineflower executable when setup creates or updates an MCP client registration.
 
 - Keep `supabase-js` table and RPC endpoints in JavaScript analysis when the call uses newer query methods such as `likeAnyOf`, `notIn`, `regexMatch`, `maxAffected`, `setHeader` or `retry`. Thanks @mvanhorn.
@@ -1955,7 +2456,16 @@
 
 - Refuse a request that cannot fit the whole investigation retention allowance, even in an empty investigation, as not retryable (`change_first`), naming smaller requests (such as `semantic_analysis` `structure-only`) or a larger process heap, instead of offering a same-call retry that cannot succeed.
 
+- Honor cancellation while `reset_investigation` prepares its Evidence checkpoint. A cancelled checkpoint leaves the investigation available for retry. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Explain the investigation retention allowance when it is exhausted: how it is sized from the REA process heap at session start, that `reset_investigation` keeps it and runtime settings such as `delivery.cli_retained_evidence_bytes` do not change it, where `binary_session` reports it, and how a larger heap at the next start raises it.
+- Keep continuation offsets in CSV and TSV exports of Delphi MAP rows, DWARF units, ELF and PE unwind ranges, and MFC classes. [#25752](https://github.com/morluto/rea/pull/25752). Thanks @ShuaixinHuang.
+
+- Include the selected Mach-O function-start or data-in-code table’s continuation offset in CSV and TSV exports. A null offset marks the last page. [#25574](https://github.com/morluto/rea/pull/25574). Thanks @2SinceJuly.
+- Include the continuation offset and matching record count in CSV and TSV exports of paged Evidence summaries. A null offset marks the last page. [#25499](https://github.com/morluto/rea/pull/25499). Thanks @ShuaixinHuang.
+
+- Return promptly when a Mach-O function-start inspection is cancelled while waiting for an earlier file to close. REA continues the earlier cleanup. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Preserve the CLI update refusal and its recovery instructions when CSV or TSV is requested. [#21409](https://github.com/morluto/rea/pull/21409). Thanks @Jackzigen.
 
 - Skip portable test report processing after CI setup fails and keep reports from tests that ran.
@@ -1984,6 +2494,8 @@
 
 - Recognize Lua bytecode cut after its signature and report the missing version byte with its available and required byte counts. [#21107](https://github.com/morluto/rea/pull/21107). Thanks @XiaoBinGan.
 
+- Inspect LuaJIT 2.0 and 2.1 bytecode headers and extract per-prototype instruction arrays in file order. [#21947](https://github.com/morluto/rea/pull/21947). Thanks @dark13b.
+
 - Report fixed-width fields cut by the end of a Deno compile section with their section offset and available and required bytes. [#21186](https://github.com/morluto/rea/pull/21186). Thanks @XiaoBinGan.
 
 - Report unknown coverage when a Nintendo DS header declares more bytes than the image contains. Keep the members that fit in the file. [#24543](https://github.com/morluto/rea/pull/24543). Thanks @XiaoBinGan.
@@ -1997,6 +2509,8 @@
 - Report exact changes in one-line pseudocode and assembly comparisons even when a busy system delays processing.
 
 - Add opt-in address-normalized pseudocode and assembly views to function comparisons. Each view reports its masking rules and unresolved calls. [#6970](https://github.com/morluto/rea/pull/6970). Thanks @Zburgers, @pablodiazjorge, @morluto, and @N0zoM1z0.
+
+- Keep generated assembly labels with explicit address-space qualifiers visible in normalized function comparisons. [#1947](https://github.com/morluto/rea/issues/1947).
 
 - Report a short Game Boy Advance header with a complete matching boot logo as truncated. [#21178](https://github.com/morluto/rea/pull/21178). Thanks @XiaoBinGan.
 
@@ -2040,6 +2554,8 @@
 
 - Restore Ghidra analysis of soft-float ARMv5TEJ and ARMv7-A Linux programs and soft-float ARMv5TE position-independent executables, such as those in IP camera firmware. ARMv7-A programs may also declare hardware divide, TrustZone or virtualization support. Results for soft-float programs say to check `float` and `double` argument locations against the instructions. [#20561](https://github.com/morluto/rea/issues/20561).
 
+- Restore Ghidra analysis of ARM shared libraries, such as those in IP camera firmware. [#20561](https://github.com/morluto/rea/issues/20561).
+
 - Report invalid nested JSON options as supplied in CLI field errors. For example, an invalid JAR class name now differs from an omitted name.
 
 - Keep values such as `--json` attached to the CLI option that takes them. [#20510](https://github.com/morluto/rea/pull/20510). Thanks @Anurag-5ingh.
@@ -2071,6 +2587,7 @@
 - Report malformed CMS version fields in APK v1 blocks and Apple provisioning profiles, including a SignerInfo version that disagrees with its identifier. [#24899](https://github.com/morluto/rea/pull/24899). Thanks @XiaoBinGan.
 
 - Read Apple provisioning profiles on any operating system. `inspect_provisioning_profile` (`rea inspect-provisioning-profile`) shows a profile's signer, expiry, devices, certificates and allowed entitlements, and compares them with the entitlements an app or IPA is signed with. [#4300](https://github.com/morluto/rea/issues/4300).
+- Report the fixed provisioning-profile size ceiling for oversized profiles and embedded IPA members. Within the ceiling, give the exact retry size. [#25603](https://github.com/morluto/rea/pull/25603). Thanks @2SinceJuly.
 - Report cut KTX identifiers as truncated when every observed byte matches the version signature. [#21522](https://github.com/morluto/rea/pull/21522). Thanks @XiaoBinGan.
 
 - Report truncated devicetree headers and blobs with their available and required byte counts. [#20929](https://github.com/morluto/rea/pull/20929). Thanks @2SinceJuly.
@@ -2078,6 +2595,8 @@
 - Keep the devicetree format and its next probe when an inspected file contains only the FDT magic or its leading bytes. Thanks @Zarl-prog.
 
 - Report an ISO 9660 image cut after the CD001 identifier before its version byte as truncated. [#21576](https://github.com/morluto/rea/pull/21576). Thanks @XiaoBinGan.
+
+- Report the fixed file-size ceiling when a PE overlay input exceeds the largest accepted file budget. Preserve exact retry guidance for inputs within the ceiling. [#25495](https://github.com/morluto/rea/pull/25495). Thanks @2SinceJuly.
 
 - Report available and required byte counts when a PE overlay section or its declared headers extend past the file. [#21173](https://github.com/morluto/rea/pull/21173). Thanks @2SinceJuly.
 
@@ -2264,6 +2783,7 @@
 - Verify the RFC 3533 CRC32 of each examined Ogg Opus header page and report mismatches as a limitation with unknown coverage, keeping the page regions and header facts listed. The opaque audio tail is not CRC-checked. [#20355](https://github.com/morluto/rea/issues/20355).
 
 - In model checkpoints, report the surviving value when equal numeric dictionary keys are written more than once. [#20522](https://github.com/morluto/rea/pull/20522). Thanks @mvanhorn.
+- Identify Git LFS pointers during model inspection and report the model size declared by the pointer. The diagnostic asks for the actual model file before retrying. [#25608](https://github.com/morluto/rea/pull/25608). Thanks @ShuaixinHuang.
 
 - Retry failed downloads of the Node.js container image before starting native client checks.
 
@@ -2302,6 +2822,8 @@
 - Report Debian and Ubuntu adb build versions that include an epoch or a tilde. [#20550](https://github.com/morluto/rea/pull/20550). Thanks @mvanhorn.
 
 - Report the inventoried log total in EVTX `summary.events` instead of the listed page size, so paging past the end no longer claims an empty log and logs larger than one page are not under-counted. [#19863](https://github.com/morluto/rea/issues/19863).
+
+- Preserve directory suffixes in NuGet manifest relationships so directory references cannot select similarly named files. [#25659](https://github.com/morluto/rea/pull/25659). Thanks @2SinceJuly.
 
 - Report each missing NuGet manifest target even when another relationship points to a valid manifest. [#20648](https://github.com/morluto/rea/pull/20648).
 
@@ -2375,6 +2897,8 @@
 
 - Report nonzero unaccounted bytes and overlapping ranges inside the Android vbmeta auxiliary block as unknown coverage while preserving verified NUL padding, parsed descriptors, and stored children. [#20363](https://github.com/morluto/rea/pull/20363). Thanks @PCTEJA.
 
+- Use `--include-index-terms` with SQLite inspection to see the ordered columns and expression positions of indexes, including automatic indexes for unique constraints. [#24980](https://github.com/morluto/rea/pull/24980). Thanks @princeyadav27.
+
 - Speed up desktop task suggestions when SQLite tables have many columns. [#19846](https://github.com/morluto/rea/pull/19846). Thanks @ShuaixinHuang.
 
 - Retry MinGW downloads against the canonical Ubuntu archive after a timeout on the Azure mirror.
@@ -2413,6 +2937,8 @@
 
 - Evaluate large OpenCode policy files during setup and doctor, and show which file denies access to REA. [#19788](https://github.com/morluto/rea/pull/19788). Thanks @ShuaixinHuang01.
 
+- Preserve JSONC comments and the exact spelling of untouched numeric values when setup migrates an existing OpenCode REA registration to its V2 location. [#25481](https://github.com/morluto/rea/pull/25481). Thanks @ShuaixinHuang.
+
 - Read the setup client list once and retry cleanup if an OpenCode configuration file fails to close. [#740](https://github.com/morluto/rea/issues/740).
 
 - Reduce read calls when inspecting Unix ar archives with closely spaced member headers.
@@ -2437,11 +2963,16 @@
 
 - Avoid scanning the entire YAML mapping for each field when refreshing Goose and Hermes registrations. [#19960](https://github.com/morluto/rea/pull/19960). Thanks @Plastic-time.
 
+- Preserve the selected Zed and Goose configuration profiles when setup or uninstall follows a path through symlinked directories. [#25496](https://github.com/morluto/rea/pull/25496). Thanks @ShuaixinHuang.
+- Use the `VIBE_HOME` profile selected by Mistral Vibe CLI during setup, status checks, and uninstall. Keep spaces in directory names and resolve POSIX parent components after symlinks or missing directories. [#25596](https://github.com/morluto/rea/pull/25596). Thanks @ShuaixinHuang.
+
 - Remove authorized duplicate client registrations in JSON files faster while preserving unrelated settings. [#20274](https://github.com/morluto/rea/pull/20274). Thanks @ShuaixinHuang.
 
 - Refresh REA in large JSON launcher configurations faster while preserving unrelated settings and their original formatting. [#19823](https://github.com/morluto/rea/pull/19823). Thanks @ShuaixinHuang.
 
 - Read unfiltered Evidence record pages directly from the retained ID order while preserving totals and missing links.
+
+- Honor MCP cancellation while ordering retained records for Evidence summary and record pages. An in-flight page keeps its original records, totals, and link membership when another request writes Evidence. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Reuse link totals across unfiltered Evidence summary pages until the session’s retained records change.
 
@@ -2474,6 +3005,10 @@
 
 - Report the source method when an R8 mapping wraps it in a frame marked `com.android.tools.r8.synthesized`. `inspect_android_class` and `inspect_android_method` showed an intermediate class or signature that is not in the source, or called the method ambiguous. Thanks @mvanhorn.
 
+- Read R8 method mappings with spaces around their arguments so class and method inspection can resolve the intended overload. [#25586](https://github.com/morluto/rea/pull/25586). Thanks @2SinceJuly.
+
+- Report the measured size of oversized R8 mapping files and omit parameter retries above the runtime maximum. [#25552](https://github.com/morluto/rea/pull/25552). Thanks @2SinceJuly.
+
 - Reuse the session lookup for retained Evidence link inspection.
 
 - Describe rejected MCP arguments against the tool's input contract when the compact schema omits nested rules.
@@ -2499,6 +3034,8 @@
 
 - Keep the final process capture cleanup update when a delayed live sample arrives while the progress receiver is busy. [#19607](https://github.com/morluto/rea/pull/19607). Thanks @ShuaixinHuang01.
 
+- Record process starts, execs, and exits in Linux process captures with a locally built observer, and compare them separately from sampled processes. Report the known parent endpoints and leave intermediate adoptions unknown. [#333](https://github.com/morluto/rea/issues/333). Thanks @Nishant1247.
+
 - Run CodeQL language selection on Linux ARM64 to reduce the wait for scans to start.
 
 - Avoid starting CodeQL analyses for ordinary prose in hidden directories. [#20976](https://github.com/morluto/rea/pull/20976). Thanks @XiaoBinGan.
@@ -2521,6 +3058,8 @@
 - Keep authenticated Evidence when a target snapshot includes the entire retained bundle, saving repeated validation during export.
 
 - Read tar and ZIP files whose member names contain `//` or `/./`, such as those `tar -cf x.tar src/.` writes, instead of refusing the whole archive. `source_path` keeps the recorded name. PyTorch checkpoint inspection reports when more than one scalar or storage member shares a logical path. [#24733](https://github.com/morluto/rea/pull/24733). Thanks @Plastic-time.
+
+- Report replaced directories and directory permission changes in desktop checkpoints. [#25641](https://github.com/morluto/rea/pull/25641). Thanks @ShuaixinHuang.
 
 - Keep original file digests when retrying a desktop checkpoint after a write failure. [#19844](https://github.com/morluto/rea/pull/19844). Thanks @ShuaixinHuang.
 
@@ -2601,7 +3140,11 @@
 
 - Report a cut-off Windows shortcut header as truncated when its format identifier is intact, including the available and required bytes. [#20957](https://github.com/morluto/rea/pull/20957). Thanks @2SinceJuly.
 
+- Report malformed single-cell devicetree references as partial coverage, and keep alias paths and overlay metadata out of the phandle results. [#25579](https://github.com/morluto/rea/pull/25579). Thanks @2SinceJuly.
+
 - Reuse validated devicetree node lookups and unresolved-reference counts across retained Evidence pages.
+
+- Stop counting retained IL2CPP metadata when an MCP summary or page request is cancelled. The original report stays available for retry. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Reject malformed PE signer attributes, including missing required signed attributes and a content type that disagrees with the enclosing data. [#9006](https://github.com/morluto/rea/pull/9006). Thanks @Plastic-time.
 
@@ -2888,7 +3431,7 @@
 
 - List and extract the files in EROFS images, which newer Android versions use for `system.img` and `vendor.img`. `inspect-artifact` and `extract-artifact` decode LZ4, DEFLATE and Zstandard files, without mounting the image. MicroLZMA files are listed without content. [#14391](https://github.com/morluto/rea/issues/14391).
 
-- List the classes in a Windows program built with MFC, and find the code that reads and writes its document files. `inspect_mfc_classes` and `rea inspect-mfc-classes` return class names, sizes, schema numbers, base classes and `Serialize` addresses for x86, x64 and ARM64 programs, even without RTTI. [#6408](https://github.com/morluto/rea/issues/6408).
+- List the classes in a Windows program built with MFC, and find the code that reads and writes its document files. `inspect_cpp_classes` and `rea inspect-cpp-classes` with `--kind mfc` return class names, sizes, schema numbers, base classes and `Serialize` addresses for x86, x64 and ARM64 programs, even without RTTI. [#6408](https://github.com/morluto/rea/issues/6408).
 - List and extract the files in ext2, ext3 and ext4 images, such as Android `system.img` and `vendor.img`. `inspect-artifact` and `extract-artifact` read them on any operating system without mounting them, and show owners, permissions and symbolic link targets. See [ext4 images](docs/guides/firmware/ext4-images.md). [#14391](https://github.com/morluto/rea/issues/14391).
 - Explain how to preserve and open an Evidence export when its target or format revision needs a compatible REA reader. [#22969](https://github.com/morluto/rea/pull/22969). Thanks @Entrpi.
 
@@ -3117,6 +3660,8 @@
 
 - Avoid keeping an index of file bodies during Debian package data inventory. [#19868](https://github.com/morluto/rea/pull/19868). Thanks @ShuaixinHuang01.
 
+- Report unreadable PAX owner IDs as unknown in Debian package inventories, keeping the file and its other metadata. [#25664](https://github.com/morluto/rea/pull/25664). Thanks @2SinceJuly.
+
 - Preserve UTF-8 user and group names in Debian package reports, including fixed tar headers and PAX overrides. [#20079](https://github.com/morluto/rea/pull/20079). Thanks @xu91102.
 
 - Share one shutdown attempt during release audits so overlapping cleanup calls see the same outcome and a later call can retry after failure. [#19828](https://github.com/morluto/rea/pull/19828). Thanks @ShuaixinHuang01.
@@ -3319,6 +3864,8 @@
 
 - Accept spaces or tabs between CLI output selectors while preserving exact field names with leading whitespace. [#20489](https://github.com/morluto/rea/issues/20489).
 
+- Recognize Termux for Linux process-ownership checks while preserving its PATH-based executable selection. [#18577](https://github.com/morluto/rea/pull/18577). Thanks @sx4im and @opassoca.
+
 - Report the actual shape of a refused JSON Lines output selection that crosses an array. [#20625](https://github.com/morluto/rea/pull/20625). Thanks @2SinceJuly.
 
 - Preserve matching dSYM symbols when Ghidra stages a universal Mach-O slice, including big-endian companion headers and larger FAT tables. [#10768](https://github.com/morluto/rea/pull/10768). Thanks @cainiao1992.
@@ -3455,6 +4002,8 @@
 
 - Honor elapsed Hopper request deadlines before reporting progress or cancellation, even when the timer callback is delayed. [#340](https://github.com/morluto/rea/issues/340).
 
+- Run the Hopper deadline verifier in the manual macOS workflow. It reports whether a timed-out request was observed and whether the same bridge recovered. [#340](https://github.com/morluto/rea/issues/340).
+
 - Keep queued Hopper requests in order when bridge writes fail synchronously. Thanks @ShuaixinHuang. [#19667](https://github.com/morluto/rea/pull/19667)
 
 - Warn in doctor when a Claude Desktop registration may block Hopper automation on macOS. [#11685](https://github.com/morluto/rea/pull/11685). Thanks @Diego-9612.
@@ -3489,6 +4038,8 @@
 - Deliver Ghidra request and read-ahead cancellation even when another listener stops abort propagation. [#19471](https://github.com/morluto/rea/pull/19471). Thanks @ShuaixinHuang.
 
 - Bound IL2CPP metadata pages by their serialized size while preserving oversized selected literals and their continuation. [#18567](https://github.com/morluto/rea/pull/18567). Thanks @ShuaixinHuang.
+
+- Stop scanning managed methods for enum arguments and GUID literals when MCP cancels `inventory_managed_features`, including during the scan of a single long method. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Bound ranking and distinct value counting in managed feature summaries.
 
@@ -3556,9 +4107,15 @@
 
 - Check complete Android reference Evidence through the CLI and MCP when the default result budget would return a summary.
 
+- Stop validating and counting Android manifest declarations when MCP cancels a retained package summary. The original report remains available. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Resolve TypeScript ambient namespace and global declarations, and preserve writes through qualified import aliases in JavaScript application analysis. [#19012](https://github.com/morluto/rea/pull/19012). Thanks @rekcilyssup.
 
 - Bound model-artifact pages by their serialized size while preserving every selected row, including isolated oversized rows and subsequent pages. [#18523](https://github.com/morluto/rea/pull/18523). Thanks @xu91102.
+
+- Preserve readable safetensors metadata and tensor declarations when storage validation fails. The error still identifies the first storage failure and leaves the declarations unverified. [#25505](https://github.com/morluto/rea/pull/25505). Thanks @ShuaixinHuang.
+
+- Stop projecting safetensors headers and shard indexes or checking tensor ranges when an MCP request is cancelled. Completed metadata and declarations remain available as partial Evidence. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Report available and required bytes when recognized safetensors headers or declared tensor data end early. [#21055](https://github.com/morluto/rea/pull/21055). Thanks @2SinceJuly.
 
@@ -3626,6 +4183,8 @@
 
 - Share MCP server cleanup across protocol and runtime shutdown, and retain failed cleanup for retry. [#19824](https://github.com/morluto/rea/pull/19824). Thanks @ShuaixinHuang01.
 
+- Report invalid versions in Debian package relationships and retain readable alternatives. [#25701](https://github.com/morluto/rea/pull/25701). Thanks @ShuaixinHuang.
+
 - Keep Debian package reports readable when a version epoch is invalid and flag the affected field. [#19317](https://github.com/morluto/rea/pull/19317). Thanks @ArianFouladfar.
 
 - Report invalid UTF-8 in Debian package control files and retain metadata from readable sibling files. [#20624](https://github.com/morluto/rea/pull/20624). Thanks @2SinceJuly.
@@ -3633,6 +4192,9 @@
 - Identify incomplete gzip and Zstandard streams inside Debian packages as truncated and retain the observed package members. [#20947](https://github.com/morluto/rea/pull/20947). Thanks @2SinceJuly.
 
 - Report case mismatches for VSIX entry points selected by a nested `package.json`. [#20641](https://github.com/morluto/rea/pull/20641). Thanks @2SinceJuly.
+- Report duplicate JSON keys in VSIX extension and entry-point directory manifests, with the manifest path and UTF-16 offset. [#25618](https://github.com/morluto/rea/pull/25618). Thanks @ShuaixinHuang.
+- Report conflicting VSIX manifest properties while keeping the first nonempty value for comparison with `package.json`. [#25715](https://github.com/morluto/rea/pull/25715). Thanks @ShuaixinHuang.
+- Preserve trailing slashes when resolving VSIX web entry points and keep lookups within the extension directory. [#25645](https://github.com/morluto/rea/pull/25645). Thanks @2SinceJuly.
 
 - Count a single VS Code extension configuration or keybinding as one contribution in VSIX reports. [#20750](https://github.com/morluto/rea/pull/20750). Thanks @Anurag-5ingh.
 
@@ -3745,34 +4307,72 @@
 
 - Keep JavaScript member-mutation analysis working when a stored value has many possible sources. [#20033](https://github.com/morluto/rea/pull/20033). Thanks @ShuaixinHuang01.
 
+- Report conflicting main closure and prototype upvalue counts in Lua 5.3 and 5.4 bytecode while preserving both counts and the code regions. [#25649](https://github.com/morluto/rea/pull/25649). Thanks @2SinceJuly.
+
+- Stop inspecting UniFFI exports when an MCP request is cancelled. The verified file identity remains available. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Stop validating and counting retained UniFFI declarations when MCP cancels a library summary. The original report remains available. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Attribute UniFFI metadata to the crate named by its scaffolding, while preserving namespace-scoped metadata from older libraries. [#19760](https://github.com/morluto/rea/pull/19760). Thanks @mvanhorn.
+
+- Preserve string-form `runtimeTarget` declarations from .NET dependency manifests in desktop inventories. [#25685](https://github.com/morluto/rea/pull/25685). Thanks @2SinceJuly.
 
 - Reuse numbered attribute checks within each desktop draft sibling pairing to speed up large lists of renamed rows. [#20445](https://github.com/morluto/rea/pull/20445). Thanks @2SinceJuly.
 
+- Stop validating and counting PE imports when MCP cancels a summary. The original report remains available. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - List modules in PyInstaller archives built with Python 3.15 using bytecode magic 3666. [#20440](https://github.com/morluto/rea/pull/20440).
+- Stop validating retained Debian package summaries when MCP cancels the request. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Pull the Ubuntu and Debian recorded-crash CI job images from Google's Docker Hub mirror. [#20422](https://github.com/morluto/rea/issues/20422).
 - Report truncated payloads and trailing bytes in DDS textures using DXGI A4B4G4R4_UNORM. Thanks @mvanhorn.
 
+- Stop verifying a standalone Evidence file's identity when its analysis view is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Report invalid granule positions on unfinished Ogg OpusTags pages while preserving the vendor and audio data. Thanks @mvanhorn.
+
+- Run real Chrome source-map verification when the browser endpoint discovery used to start its fixture changes. [#740](https://github.com/morluto/rea/issues/740).
 
 - Read binary property lists with the `bplist01` header that CoreFoundation accepts, so such an Info.plist decodes as binary instead of failing as XML. Thanks @mvanhorn.
 
+- Stop validating and counting retained PE resources when MCP cancels a summary. The original report remains available. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Count the printed output, including the `--full-output` envelope, when `--token-count` reports an argument error. Thanks @mvanhorn.
+
+- Report a zero-length cpio pathname declaration in macOS installer Payload or Scripts as malformed, preserving entries already read. [#25690](https://github.com/morluto/rea/pull/25690). Thanks @2SinceJuly.
 
 - Treat an Android boot image AVB footer with a major version newer than 1 as unparsed, as libavb does, instead of reporting its offsets and complete coverage. Thanks @mvanhorn.
 
+- Run real Android CLI and MCP verification when the host-platform code used by its verifiers changes. [#740](https://github.com/morluto/rea/issues/740).
+
 - Count the zero mip padding before ASTC SFLOAT (HDR) KTX2 levels, Vulkan formats `1000066000` through `1000066013`, as 16-byte block alignment instead of unexplained bytes that left coverage `unknown`, matching ASTC UNORM and sRGB levels. Thanks @mvanhorn.
+- Include record cursors only on the paginated record table when exporting an asset catalog as CSV or TSV. [#25688](https://github.com/morluto/rea/pull/25688). Thanks @ShuaixinHuang.
+
 - Keep `yr` help suggestions and their `N -` / `N +` patch lines inside the warning or error they belong to, instead of reporting them as separate unrecognized stderr lines. Thanks @mvanhorn.
 
+- Draft a check that requires a cleared JSON array to remain present and empty, including arrays in JSON files inside ZIP archives. [#25683](https://github.com/morluto/rea/pull/25683). Thanks @ShuaixinHuang.
+
 - Skip directories when selecting the Python interpreter for `REA_AGENT_ENV_COMMAND`, requiring an executable regular file after following symlinks. Thanks @mvanhorn.
+- Stop measuring heap requirements when an MCP Evidence bundle import is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Retain SVG XLink destinations in browser DOM snapshots when XML namespaces begin below an unprefixed root element. Thanks @mvanhorn.
+
+- Check a NuGet package's declared license file against its ZIP inventory, including root-relative declarations and percent-encoded member names. [#25632](https://github.com/morluto/rea/pull/25632). Thanks @ShuaixinHuang.
 
 - Report a browser response's Content-Length when the same value is sent more than once, and keep it unknown when the repeated values differ. Thanks @mvanhorn.
 - Read a pickle whose STOP runs with a MARK still open, as Python and `torch.load` do, returning the value above the mark instead of reporting the checkpoint as malformed and hiding its callables. Thanks @mvanhorn.
 
+- Mark romfs inventory coverage unknown when a file header sets a field that its entry type reserves, while keeping its entries readable. [#25660](https://github.com/morluto/rea/pull/25660). Thanks @XiaoBinGan.
+
 - Roll back shared HTML changes if page replacement fails, and report interrupted cleanup with its recovery path. [#22256](https://github.com/morluto/rea/pull/22256). Thanks @ShuaixinHuang.
 
+- Stop projecting Gradle dependency rows when an MCP request is cancelled. The verified file identity remains available. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Report unresolved properties in every part of a Gradle rich version constraint while keeping the displayed dependency version. [#25633](https://github.com/morluto/rea/pull/25633). Thanks @ShuaixinHuang.
+
 - Infer a P/Invoke match for 32-bit x86 PE exports decorated as `_Name@N` with any argument size, for `stdcall` and default (`winapi`) imports. When several decorated names match, `verify_managed_native_boundaries` says so. Thanks @mvanhorn.
+
+- Run real Go CLI and MCP verification when the shared binary-container reader or address mapping changes. [#740](https://github.com/morluto/rea/issues/740).
 
 - Record observed, inferred and unknown facts in the guide and pull request instead of code comments in the artifact format contributor skill, so following the skill no longer fails the comment check. [#20766](https://github.com/morluto/rea/issues/20766). Thanks @aryatafvizi.
 

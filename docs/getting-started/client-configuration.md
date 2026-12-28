@@ -285,6 +285,16 @@ and a closer directory wins over the root. A project `rea` server replaces the
 user entry in `mcp-config.json`. Outside a Git repository, only the working
 directory is read.
 
+In a bare Copilot project map, a valid `rea` server stays visible alongside
+metadata or an invalid sibling. REA updates its own entry in place. When the file
+has an explicit `mcpServers` table, REA reads project servers from that table.
+If the file also has a top-level `rea` server, `mcp add` consolidates the two
+locations only when REA can verify ownership of the entries it would change.
+Otherwise, review the launchers and keep the one you want before retrying.
+An entry without a command or URL leaves valid lower-priority servers visible.
+Project uninstall removes only REA-owned registrations. It retains a
+declaration when ownership cannot be verified.
+
 For GitHub Copilot CLI 1.0.95, `gpt-4.1` model metadata blocked ordinary
 chat with REA's former full input-schema profile before sending a model request
 (`compaction_static_context_blocked`; [#1554](https://github.com/morluto/rea/issues/1554)).
@@ -1588,6 +1598,8 @@ Grok Build loads `[mcp_servers.rea]` from `$GROK_HOME/config.toml`, or from
 table, `[mcp_servers.rea.env]`, and a root `disabled_mcp_servers` entry that
 names `rea`. It raises `startup_timeout_sec` to 30 seconds when it is missing or
 shorter, keeps a longer one, and leaves every other name in that list.
+Running `rea mcp add --agent grok-build` refreshes the launcher and preserves
+the disabled list. To re-enable a paused server, run `rea setup --client grok_build`.
 [Grok supports longer startup timeouts](https://docs.x.ai/build/features/mcp-servers)
 for cold package-runner launches. The shared skill installed under `~/.agents/skills` is already
 on Grok Build's skill path.
@@ -1651,6 +1663,16 @@ Setting a value to its current value leaves the original bytes untouched
 and creates no backup. A change to an existing file preserves its original
 bytes, including any BOM, in `rea.json.rea.backup` and writes UTF-8 JSON
 without a BOM.
+
+You can repeat `--set` to save several settings in one command. If two
+assignments give the same setting different values, REA rejects the entire
+edit and leaves the file and its backup untouched. Keep one value per
+setting and retry. Repeating an identical assignment is allowed.
+
+If a manual merge leaves two declarations of the same setting, reads still
+use the last value. A `--set` or `--unset` that would rewrite the file stops
+before changing the file or its backup. Keep one declaration for each
+setting in `rea.json` and retry the edit.
 
 If doctor reports malformed or unreadable configuration,
 repair the named file or restore the verified backup. MCP startup reports the

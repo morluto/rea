@@ -63,28 +63,7 @@ const PYTHON_XML_ELEMENT_OPENING = XML_ELEMENT_OPENING.replaceAll(
 
 const PYTHON_HELPER_BODY = String.raw`
 XML_SUFFIXES = (".xml", ".xbel", ".plist", ".svg", ".ui")
-XML_ELEMENT_OPENING = re.compile(r"${PYTHON_XML_ELEMENT_OPENING}")
-def _opens_element(text: str) -> bool:
-    """Whether text opens with an element, after a DOCTYPE with no internal subset or none. A '[' inside a quoted id is not a subset."""
-    if XML_ELEMENT_OPENING.match(text):
-        return True
-    declared = re.match(r"(?:<\?xml[^>]*>\s*)?<!DOCTYPE\b", text)
-    if declared is None:
-        return False
-    quote = ""
-    for index in range(declared.end(), len(text)):
-        character = text[index]
-        if quote:
-            if character == quote:
-                quote = ""
-            continue
-        if character in ('"', "'"):
-            quote = character
-        elif character == "[":
-            return False
-        elif character == ">":
-            return XML_ELEMENT_OPENING.match(text[index + 1:].lstrip()) is not None
-    return False
+XML_OPENING = re.compile(r"(?:<!--|<\?|<!DOCTYPE\b|${PYTHON_XML_ELEMENT_OPENING})")
 KEYFILE_CONTROL_LINE = re.compile(${JSON.stringify(KEYFILE_CONTROL_LINE)})
 KEYFILE_ENTRY_LINE = re.compile(${JSON.stringify(KEYFILE_ENTRY_LINE)})
 LINE_BREAK = re.compile(${JSON.stringify(DESKTOP_LINE_BREAK)})
@@ -444,9 +423,7 @@ def _text_view(name: str, text: str, size: int) -> dict:
         if view is not None:
             return view
     lowered = name.lower()
-    # Text that opens with an element, after a DOCTYPE with no internal subset or none, is XML if it parses, whatever
-    # the file is called, as a Freeplane map or KmPlot's <!DOCTYPE kmpdoc> plot.
-    if lowered.endswith(XML_SUFFIXES) or trimmed.startswith("<?xml") or _opens_element(trimmed):
+    if lowered.endswith(XML_SUFFIXES) or XML_OPENING.match(trimmed):
         view = _xml_view(text)
         return _text(text) if view is None else {"format": "xml", "view": view, "truncated": view["truncated"]}
     if _is_keyfile(text):

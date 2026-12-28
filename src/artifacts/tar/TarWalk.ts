@@ -5,9 +5,11 @@ import { Budget } from "../../domain/budget.js";
 import { malformedInput, truncatedInput } from "../../domain/parseFailure.js";
 import { isStrictUtf8 } from "../../domain/strictUtf8.js";
 import {
+  canonicalTarTypeflag,
   isTarDirectoryHeader,
   parsePaxRecords,
   parseTarHeaderBlock,
+  sparsePaxDialect,
   TAR_BLOCK_BYTES,
   TAR_TYPEFLAGS,
   tarHeaderDialect,
@@ -192,7 +194,7 @@ const applyPaxInPlace = (
 ): number => {
   let sparseDelta = 0;
   for (const [key, value] of records) {
-    if (key.startsWith("GNU.sparse."))
+    if (sparsePaxDialect(key) !== undefined)
       sparseDelta += Number(value !== "") - Number(target.has(key));
     if (value === "") target.delete(key);
     else target.set(key, value);
@@ -208,7 +210,7 @@ const hasSparsePax = (
   let remaining = globalSparseKeywords;
   if (records !== undefined)
     for (const [key, value] of records) {
-      if (!key.startsWith("GNU.sparse.")) continue;
+      if (sparsePaxDialect(key) === undefined) continue;
       if (value !== "") return true;
       if (base.has(key)) remaining--;
     }
@@ -441,7 +443,7 @@ export const walkTar = async (
         header.typeflag === TAR_TYPEFLAGS.gnuDumpDirectory;
       const typeflag = dumpDirectory
         ? TAR_TYPEFLAGS.directory
-        : header.typeflag;
+        : canonicalTarTypeflag(header.typeflag);
       const extension =
         typeflag === TAR_TYPEFLAGS.paxLocal ||
         typeflag === TAR_TYPEFLAGS.paxGlobal ||

@@ -72,7 +72,8 @@ export const jsonValueByteLength = (
 const SIZE_STEP_BYTES = 64 * 1024;
 
 export function* jsonValueByteLengthSteps(
-  value: JsonValue,
+  value: unknown,
+  budget = Number.POSITIVE_INFINITY,
 ): Generator<void, number> {
   const root = typeof value === "object" && value !== null ? value : undefined;
   const remembered =
@@ -83,6 +84,7 @@ export function* jsonValueByteLengthSteps(
   let checkpoint = SIZE_STEP_BYTES;
   for (const part of jsonParts(value)) {
     bytes += Buffer.byteLength(part);
+    if (bytes > budget) return bytes;
     if (bytes >= checkpoint) {
       checkpoint = bytes + SIZE_STEP_BYTES;
       yield;

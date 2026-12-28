@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { unlink, writeFile } from "node:fs/promises";
+import { readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { contractNamed } from "../../src/cli/contractCliDescription.js";
@@ -231,6 +231,7 @@ cliTest(
           );
         }
       }
+      expect((await readFile(path)).equals(Buffer.from(source))).toBe(true);
       await unlink(path);
       const retained = await call("get_evidence_bundle", {
         detail: "complete",

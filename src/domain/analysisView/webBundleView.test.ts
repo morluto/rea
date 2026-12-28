@@ -1,3 +1,7 @@
+import {
+  PAGED_TEXTS,
+  readProjectedPages,
+} from "../../../tests/support/viewPages.js";
 import { expect, it } from "vitest";
 import type { WebBundleAnalysis } from "../webBundleAnalysis.js";
 import { sampleWebBundleAnalysis } from "../../../tests/fixtures/webBundleAnalysis.js";
@@ -394,36 +398,22 @@ it("returns an empty page when offset is beyond total items", () => {
   });
 });
 
-it("continues from an oversized retained bundle endpoint without losing its value", () => {
-  const hugeEndpoint = {
-    value: "/api/" + "x".repeat(1024 * 1024),
+it("keeps every bundle endpoint across byte-bounded pages", () => {
+  const endpoints = PAGED_TEXTS.map((text) => ({
+    value: `/api/${text}`,
     mechanism: "call:fetch",
     location: { script_key: "app.js", line: 1, column: 0 },
-  };
-  const laterEndpoint = { ...hugeEndpoint, value: "/api/later" };
+  }));
   const parent = makeParent({
-    observations: {
-      ...sampleWebBundleAnalysis().observations,
-      endpoints: [hugeEndpoint, laterEndpoint],
-    },
+    observations: { ...sampleWebBundleAnalysis().observations, endpoints },
   });
-  const selection = {
-    kind: "web-bundle",
-    collection: "endpoints",
-    limit: 2,
-  } as const;
-  const first = query(parent, selection);
-  if (first.kind !== "web-bundle") throw new Error("Expected web-bundle view");
-  expect(first.items).toEqual([{ ...hugeEndpoint, source_index: 0 }]);
-  expect(first.byte_limited).toBe(true);
-  expect(first.coverage).toMatchObject({ total: 2, next_offset: 1 });
-  const second = query(parent, {
-    ...selection,
-    offset: first.coverage.next_offset!,
+  const view = { kind: "web-bundle", collection: "endpoints" } as const;
+  expect(readProjectedPages(parent, view, "items")).toEqual(
+    endpoints.map((endpoint, source_index) => ({ ...endpoint, source_index })),
+  );
+  expect(query(parent, { ...view, limit: 2 })).toMatchObject({
+    byte_limited: true,
   });
-  if (second.kind !== "web-bundle") throw new Error("Expected web-bundle view");
-  expect(second.items).toEqual([{ ...laterEndpoint, source_index: 1 }]);
-  expect(second.coverage.next_offset).toBeNull();
 });
 
 it.each([undefined, ["call:fetch"]])(

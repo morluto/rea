@@ -162,12 +162,13 @@ export const documentationSections = [
         "/pe-load-config",
       ),
       guideAtRoute(
-        "PE x64 exception-directory function ranges",
+        "PE exception-directory function ranges",
         "/pe-unwind-ranges",
         "guides/native/",
       ),
-      guideAtRoute("MFC classes", "/mfc-classes", "guides/native/"),
+      guideAtRoute("C++ and MFC classes", "/cpp-classes", "guides/native/"),
       guideAtRoute("PE overlay", "/pe-overlay", "guides/native/"),
+      guideAtRoute("Qt resources", "/qt-resources", "guides/native/"),
       guideAtRoute(
         "Amiga Hunk executables",
         "/amiga-hunk-executables",
@@ -520,6 +521,11 @@ export const documentationSections = [
         "guides/artifacts/",
       ),
       guideAtRoute("Godot PCK archives", "/godot-pck"),
+      guideAtRoute(
+        "Java Card CAP files",
+        "/java-card-cap",
+        "guides/artifacts/",
+      ),
       guideAtRoute("Ren'Py archives", "/renpy-archives", "guides/artifacts/"),
       guideAtRoute("UnityFS AssetBundle archives", "/unityfs"),
       guideAtRoute("iNES containers", "/ines-containers"),
@@ -683,6 +689,7 @@ export const documentationSections = [
         "providers/",
       ),
       guideAtRoute("IDA provider", "/ida-provider", "providers/"),
+      guideAtRoute("Binary Ninja provider", "/binary-ninja", "providers/"),
       guideAtRoute(
         "JEB instrumentation and analysis",
         "/jeb-analysis",

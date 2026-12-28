@@ -390,6 +390,52 @@ describe.each([
     });
   });
 
+  it("reads zero-padded decimal pax lengths from OCaml tar and keeps later members", async () => {
+    const data = "a".repeat(513);
+    const result = await read(
+      build([
+        {
+          name: "PaxHeader",
+          type: "x",
+          data: "00000024 path=café.txt\n00000018 size=513\n",
+        },
+        { name: "short", size: 0, data },
+        { name: "after", data: "ok" },
+      ]),
+    );
+    expect([...result.contents]).toEqual([
+      ["café.txt", data],
+      ["after", "ok"],
+    ]);
+    expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+  });
+
+  it("applies a Solaris X header to just the following member and reads past its extended size", async () => {
+    const path = `docs/${"part-".repeat(21)}café.txt`;
+    const data = "a".repeat(513);
+    const result = await read(
+      build([
+        {
+          name: "XHeader",
+          type: "X",
+          data: paxRecords({ path, size: String(data.length) }),
+        },
+        { name: "short", size: 0, data },
+        { name: "after", data: "ok" },
+      ]),
+    );
+    expect([...result.contents]).toEqual([
+      [path, data],
+      ["after", "ok"],
+    ]);
+    expect(result.metadata).toMatchObject({
+      pax_headers: 1,
+      end_state: "end-marker",
+    });
+    expect(result.omissions).toEqual([]);
+    expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+  });
+
   it("applies local pax values without changing inherited metadata", async () => {
     const result = await read(
       build([
@@ -455,12 +501,17 @@ describe.each([
         global({ "GNU.sparse.map": "", "GNU.sparse.size": "" }),
         { name: "globally-cleared" },
         { name: "local-sparse", pax: { "GNU.sparse.name": "sparse-file" } },
+        global({ "SCHILY.realsize": "4097" }),
+        { name: "vendor-cleared", pax: { "SCHILY.realsize": "" } },
+        { name: "vendor-inherited" },
+        global({ "SCHILY.realsize": "" }),
         { name: "ordinary" },
       ]),
     );
     expect(result.entries.map((entry) => entry.path)).toEqual([
       "locally-cleared",
       "globally-cleared",
+      "vendor-cleared",
       "ordinary",
     ]);
     expect(result.omissions).toEqual([
@@ -468,8 +519,24 @@ describe.each([
       { path: "partly-cleared", kind: "unsupported" },
       { path: "sparse-again", kind: "unsupported" },
       { path: "sparse-file", kind: "unsupported" },
+      { path: "vendor-inherited", kind: "unsupported" },
     ]);
     expect(result.coverage[0]?.status).toBe("complete");
+  });
+
+  it("omits vendor sparse payloads and reads the following file at its stored offset", async () => {
+    const result = await read(
+      build([
+        { name: "holes", pax: { "SUN.holesdata": " 2 4" }, data: "abcd" },
+        { name: "expanded", pax: { "SCHILY.realsize": "4097" }, data: "abcd" },
+        { name: "tail", pax: { "SCHILY.ino": "7" }, data: "intact" },
+      ]),
+    );
+    expect(result.omissions).toEqual([
+      { path: "holes", kind: "unsupported" },
+      { path: "expanded", kind: "unsupported" },
+    ]);
+    expect([...result.contents]).toEqual([["tail", "intact"]]);
   });
 
   it("names a sparse member by its recorded path, not its placeholder", async () => {
@@ -709,6 +776,7 @@ describe.each([
 
   it.each([
     { name: "PaxHeader", type: "x", data: paxRecords({ path: "missing" }) },
+    { name: "XHeader", type: "X", data: paxRecords({ path: "missing" }) },
     gnuLongNameMember("missing"),
     { name: "././@LongLink", type: "K", data: "missing\u0000" },
   ])(
@@ -735,6 +803,14 @@ describe.each([
       extension: (path: string): TarFixtureMember => ({
         name: "PaxHeader",
         type: "x",
+        data: paxRecords({ path }),
+      }),
+    },
+    {
+      type: "X then x",
+      extension: (path: string): TarFixtureMember => ({
+        name: "XHeader",
+        type: path === "first" ? "X" : "x",
         data: paxRecords({ path }),
       }),
     },

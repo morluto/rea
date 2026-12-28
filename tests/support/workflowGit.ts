@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { z } from "zod";
+import { listFixtureFiles } from "./workspace/listFixtureFiles.js";
+import { writeFixtureFiles } from "./workspace/writeFixtureFiles.js";
 
 export const executeWorkflowFixture = promisify(execFile);
 
@@ -47,6 +49,29 @@ export async function workflowGit(
     },
   );
   return result.stdout.trim();
+}
+
+export async function sparseCheckoutFiles(
+  root: string,
+  rules: string,
+  files: readonly string[],
+) {
+  await workflowGit(root, ["init", "-q", "--template="]);
+  await writeFixtureFiles(
+    root,
+    Object.fromEntries(files.map((path) => [path, ""])),
+  );
+  await workflowGit(root, ["add", "--force", "."]);
+  await workflowGit(root, ["commit", "-qm", "checkout inputs"]);
+  await workflowGit(root, [
+    "sparse-checkout",
+    "set",
+    "--no-cone",
+    ...rules.trim().split("\n"),
+  ]);
+  return (await listFixtureFiles(root)).filter(
+    (path) => !path.startsWith(".git/"),
+  );
 }
 
 export const scopeFlags = async () =>

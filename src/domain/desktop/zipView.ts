@@ -6,7 +6,7 @@ import {
   textualView,
   type DesktopStateFormat,
 } from "./stateFormats.js";
-import { locatePointer } from "./viewPointer.js";
+import { lastSelectorOf, locatePointer } from "./viewPointer.js";
 
 import {
   DESKTOP_VIEW_DEFAULTS,
@@ -146,6 +146,14 @@ export const entryWithoutView = (
     : "has no view";
 };
 
+const byNameAndFormat = (segment: string) => {
+  const conditions = lastSelectorOf(segment);
+  return (
+    conditions.some(({ prefix, key }) => prefix === "" && key === "name") &&
+    conditions.some(({ prefix, key }) => prefix === "" && key === "format")
+  );
+};
+
 export const viewlessEntryAt = (
   view: JsonValue | null,
   pointer: string,
@@ -153,9 +161,19 @@ export const viewlessEntryAt = (
   | { readonly name: string; readonly reason: string; readonly unread: boolean }
   | undefined => {
   const entry = zipEntryAt(view, pointer);
-  if (typeof entry !== "object" || pointer.split("/")[3] !== "view")
-    return undefined;
-  const reason = entryWithoutView(entry);
+  const [, , segment, field] = pointer.split("/", 4);
+  if (typeof entry !== "object" || field !== "view") return undefined;
+  const ambiguous =
+    byNameAndFormat(segment ?? "") &&
+    isRecord(view) &&
+    Array.isArray(view.entries) &&
+    view.entries.some(
+      (other) =>
+        other !== entry && isRecord(other) && other.name === entry.name,
+    );
+  const reason = ambiguous
+    ? "has a duplicate name in the archive"
+    : entryWithoutView(entry);
   return reason === undefined
     ? undefined
     : {

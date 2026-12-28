@@ -31,10 +31,19 @@ describe("DWARF compile-unit stable filesystem boundary", () => {
   it("returns typed resource failures", async () => {
     const root = await createTestTempDirectory("rea-dwarf-units-budget-");
     const path = join(root, "program");
-    await writeFile(path, elfImage());
+    const bytes = elfImage();
+    await writeFile(path, bytes);
     const service = closedAfterTest(createDwarfUnitsService());
     const tooSmall = await service.inspect({ path, max_file_bytes: 64 });
     if (tooSmall.ok) throw new Error("Expected resource budget failure");
-    expect(tooSmall.error._tag).toBe("AnalysisResourceConstraintError");
+    expect(tooSmall.error).toMatchObject({
+      _tag: "AnalysisResourceConstraintError",
+      limit: { parameter: "max_file_bytes", required_value: bytes.length },
+      reportedLimits: {
+        boundary: "max_file_bytes",
+        maximum: 64,
+        required: String(bytes.length),
+      },
+    });
   });
 });

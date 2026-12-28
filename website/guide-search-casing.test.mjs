@@ -89,6 +89,8 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
             ["Año de publicación", "es-year"],
             ["Exécuter un aperçu", "fr-preview"],
             ["Pingüino", "es-penguin"],
+            ["Configuração e atualizações", "pt-setup"],
+            ["Solução de problemas", "pt-troubleshooting"],
           ],
         },
       ],
@@ -206,7 +208,22 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
   assert.deepEqual(await lookup("pinguino"), []);
   assert.deepEqual(await lookup("pingüino"), ["#es-penguin"]);
   assert.deepEqual(await lookup("executer apercu"), []);
+  assert.deepEqual(await lookup("solucao"), []);
+  document.documentElement.lang = "pt-BR";
+  for (const query of [
+    "CONFIGURACAO atualizacoes",
+    "configuração".normalize("NFD"),
+  ]) {
+    assert.deepEqual(await lookup(query), ["#pt-setup"]);
+    assert.ok(
+      list.children[0].children[0].textContent.startsWith(
+        "Configuração e atualizações",
+      ),
+    );
+  }
+  assert.deepEqual(await lookup("solucao problemas"), ["#pt-troubleshooting"]);
   document.documentElement.lang = "fr-CA";
+  assert.deepEqual(await lookup("solucao"), []);
   for (const query of [
     "exécuter aperçu",
     "EXECUTER APERCU",

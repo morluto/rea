@@ -21,6 +21,7 @@ import {
   retainedEvidenceDetailsSchema,
 } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";
 import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 
 const snapshotOf = (path: string, text: string): ApiContractArtifact => ({
@@ -117,7 +118,7 @@ it.each([
     const decoder =
       format === "openapi-json"
         ? vi.spyOn(json, "parseUtf8Json")
-        : vi.spyOn(yaml, "decodeOpenApiYaml");
+        : vi.spyOn(yaml, "decodeOpenApiYamlSteps");
     try {
       const error = await cancelAfterSnapshot(client, request, artifact);
       expect(error.details?.partial_observation).toEqual({
@@ -146,6 +147,100 @@ it.each([
     }
   },
 );
+
+it("stops validating a large OpenAPI YAML mapping on MCP cancellation", async () => {
+  const root = await createTestTempDirectory(
+    "rea-api-contract-yaml-cancellation-",
+  );
+  const path = join(root, "contract.yaml");
+  const keyCount = 4096;
+  const prefix = "validation-marker-";
+  const text = [
+    "openapi: 3.1.0",
+    "info: { title: Items, version: '1' }",
+    "paths: { /items: { get: { operationId: listItems } } }",
+    "x-fixture:",
+    ...Array.from(
+      { length: keyCount },
+      (_, index) => `  ${prefix}${index}: ordinary`,
+    ),
+  ].join("\n");
+  await writeFile(path, text);
+  const artifact = snapshotOf(path, text);
+  const { client, session } = await createApplicationMcpHarness();
+  const request = {
+    name: "inspect_api_contract",
+    arguments: { path, format: "openapi-yaml", detail: "complete" },
+  };
+  const controller = new AbortController();
+  const reason = new Error("cancel during OpenAPI YAML mapping validation");
+  const queued = phaseArrival();
+  const observed = observeToolCall(request.name, { kind: "none" });
+  const delivery = vi.spyOn(
+    ToolResultDelivery.prototype,
+    "toPartialErrorToolResult",
+  );
+  const visited = new Set<string>();
+  const has = Set.prototype.has;
+  const scan = vi.spyOn(Set.prototype, "has").mockImplementation(function (
+    this: Set<unknown>,
+    value: unknown,
+  ) {
+    if (typeof value === "string" && value.startsWith(prefix)) {
+      if (visited.size === 0) {
+        setImmediate(() => controller.abort(reason));
+        queued.arrive();
+      }
+      visited.add(value);
+    }
+    return has.call(this, value);
+  });
+  try {
+    const pending = settledCause(
+      client.callTool(request, { signal: controller.signal }),
+    );
+    await queued.reached(pending, "OpenAPI YAML mapping validation");
+    expect(await pending).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    await observed.settled(
+      new Promise<never>(() => undefined),
+      "cancelled OpenAPI YAML validation",
+    );
+    scan.mockRestore();
+    expect.soft(visited.size).toBeLessThan(keyCount);
+    expect(observed.replies).toEqual([]);
+    expect(session.immutableEvidenceBundle().records).toEqual([]);
+    const [prepared] = delivery.mock.results;
+    if (prepared?.type !== "return")
+      throw new Error("Expected cancellation delivery");
+    const error = parseCancelledMcpDelivery(await prepared.value);
+    expect(error.details?.partial_observation).toEqual({
+      kind: "file-snapshot-hash",
+      ...artifact,
+    });
+    await expect(client.ping()).resolves.toEqual({});
+
+    const retry = await client.callTool(request);
+    expect(retry.isError).not.toBe(true);
+    expect(
+      apiContractSchema.parse(
+        parseEvidence(retry.structuredContent).normalized_result,
+      ),
+    ).toMatchObject({
+      artifact,
+      format: "openapi-yaml",
+      operations: [{ path: "/items", method: "GET", declared_id: "listItems" }],
+    });
+    expect(await readFile(path, "utf8")).toBe(text);
+  } finally {
+    controller.abort();
+    scan.mockRestore();
+    observed.restore();
+    delivery.mockRestore();
+  }
+});
 
 it.each(["schema", "operations"] as const)(
   "cancels a verified GraphQL %s snapshot before decoding it",
