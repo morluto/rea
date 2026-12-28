@@ -29,6 +29,7 @@ import {
 } from "../../fixtures/analysisExecution.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 import { createSessionMcpHarness, readInventory } from "./sessionMcpHarness.js";
 
 const writeEligibleAppBundle = async (root: string): Promise<string> => {
@@ -205,8 +206,6 @@ const connect = async (
   );
   const call = (name: string, input: Record<string, unknown> = {}) =>
     mcp.callTool({ name, arguments: input });
-  const succeed = async (name: string, input?: Record<string, unknown>) =>
-    expect((await call(name, input)).isError).not.toBe(true);
   const availability = async () => {
     const { result } = await readInventory(mcp);
     const entry = expandToolAvailability(result.tool_availability).find(
@@ -215,13 +214,13 @@ const connect = async (
     if (entry === undefined) throw new Error("Expected UI trace availability");
     return entry;
   };
-  return { directory, calls, call, succeed, availability };
+  return { directory, calls, call, availability };
 };
 
 const openAppBundle = async (...input: Parameters<typeof connect>) => {
   const harness = await connect(...input);
   const app = await writeEligibleAppBundle(harness.directory);
-  await harness.succeed("open_binary", { path: app });
+  await callOk(harness.call, "open_binary", { path: app });
   return harness;
 };
 
@@ -276,9 +275,7 @@ it.each<{
     edge: { relation: "provider_call", from: handlerNode, to: calleeNode },
   },
 ])("follows $edge.relation through $mode using $offered", async (route) => {
-  const { calls, call, succeed, availability } = await openAppBundle(
-    route.offered,
-  );
+  const { calls, call, availability } = await openAppBundle(route.offered);
   const entry = await availability();
   expect(entry).toMatchObject({
     available: true,
@@ -296,11 +293,11 @@ it.each<{
     expect(trace.start).toBe(handlerNode);
   expect(trace.edges).toContainEqual(expect.objectContaining(route.edge));
   expect(new Set(calls)).toEqual(new Set(route.offered));
-  await succeed("close_binary");
+  await callOk(call, "close_binary");
 });
 
 it("reports a missing archive decoder and an empty trace from metadata alone", async () => {
-  const { calls, call, succeed, availability } = await openAppBundle([
+  const { calls, call, availability } = await openAppBundle([
     "inspect_native_dispatch_metadata",
   ]);
   expect(await availability()).toMatchObject({
@@ -332,11 +329,11 @@ it("reports a missing archive decoder and an empty trace from metadata alone", a
     ]),
   });
   expect(calls).toEqual(["inspect_native_dispatch_metadata"]);
-  await succeed("close_binary");
+  await callOk(call, "close_binary");
 });
 
 it("refuses an authored action when no source names its handler", async () => {
-  const { calls, call, succeed, availability } = await openAppBundle([
+  const { calls, call, availability } = await openAppBundle([
     "decode_interface_builder",
   ]);
   expect(await availability()).toMatchObject({
@@ -356,11 +353,11 @@ it("refuses an authored action when no source names its handler", async () => {
   const result = await call("trace_native_ui_action", { action: selector });
   expect(parseMcpToolError(result).error.code).toBe("capability_unavailable");
   expect(calls).toEqual(["decode_interface_builder"]);
-  await succeed("close_binary");
+  await callOk(call, "close_binary");
 });
 
 it("traces a native seed without calls when the host cannot list them", async () => {
-  const { calls, call, succeed, availability } = await openAppBundle(
+  const { calls, call, availability } = await openAppBundle(
     ["inspect_native_dispatch_metadata", "procedure_address"],
     { unsupported: "procedure_references" },
   );
@@ -382,7 +379,7 @@ it("traces a native seed without calls when the host cannot list them", async ()
   expect(result.isError).not.toBe(true);
   expect(calls).toContain("procedure_address");
   expect(calls).not.toContain("procedure_references");
-  await succeed("close_binary");
+  await callOk(call, "close_binary");
 });
 
 it.each([
@@ -402,7 +399,7 @@ it.each([
 ] as const)(
   "reports a failed $operation without trying the symbol inventory",
   async ({ code, ...failure }) => {
-    const { calls, call, succeed, availability } = await openAppBundle(
+    const { calls, call, availability } = await openAppBundle(
       [
         "decode_interface_builder",
         "inspect_native_dispatch_metadata",
@@ -416,12 +413,12 @@ it.each([
     expect(parseMcpToolError(result).error.code).toBe(code);
     expect(calls).toContain(failure.operation);
     expect(calls).not.toContain("list_names");
-    await succeed("close_binary");
+    await callOk(call, "close_binary");
   },
 );
 
 it("requires a bundle target before querying the provider", async () => {
-  const { directory, calls, succeed, availability } = await connect([
+  const { directory, calls, call, availability } = await connect([
     "decode_interface_builder",
     "inspect_native_dispatch_metadata",
   ]);
@@ -431,10 +428,10 @@ it("requires a bundle target before querying the provider", async () => {
   });
   const executable = join(directory, "Standalone");
   await writeFile(executable, thinMach(0xfeedfacf, 0x0100000c));
-  await succeed("open_binary", { path: executable });
+  await callOk(call, "open_binary", { path: executable });
   expect((await availability()).modes).toContainEqual(
     mode("authored_ui_dispatch", ["decode_interface_builder"]),
   );
   expect(calls).toEqual([]);
-  await succeed("close_binary");
+  await callOk(call, "close_binary");
 });
