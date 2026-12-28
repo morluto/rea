@@ -98,6 +98,16 @@ export function planScreenshotMatrix(
   if (!input.success) return invalid(input.error);
   const { browser, start_url, ready_selector, viewports, color_schemes } =
     input.data;
+  const secretIndex = start_url.query.findIndex(
+    ({ value }) => value.source === "secret",
+  );
+  if (secretIndex !== -1)
+    return err({
+      _tag: "InvalidScreenshotMatrix",
+      path: `start_url.query.${String(secretIndex)}.value`,
+      reason:
+        "Use an individual browser scenario to declare secret references.",
+    });
   const cells: MatrixCell[] = [];
   for (const { width, height } of viewports) {
     for (const color_scheme of color_schemes) {

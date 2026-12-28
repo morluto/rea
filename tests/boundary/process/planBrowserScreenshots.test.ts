@@ -39,6 +39,21 @@ it.each([
   [
     JSON.stringify({
       ...matrix,
+      start_url: {
+        ...matrix.start_url,
+        query: [
+          {
+            name: "private",
+            value: { source: "secret", secret_id: "private" },
+          },
+        ],
+      },
+    }),
+    "start_url.query.0.value: Use an individual browser scenario to declare secret references.",
+  ],
+  [
+    JSON.stringify({
+      ...matrix,
       viewports: Array.from({ length: 9 }, (_, i) => ({
         width: 390 + i,
         height: 844,
