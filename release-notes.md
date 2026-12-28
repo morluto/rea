@@ -3611,6 +3611,7 @@
 * **ci:** stream archive headers during packed bridge verification ([#23529](https://github.com/morluto/rea/issues/23529)) ([c2f40f8](https://github.com/morluto/rea/commit/c2f40f8e8629e26967be7b3a13044cd4db9db7e3))
 * **ci:** streamline source reads in architecture checks ([#24171](https://github.com/morluto/rea/issues/24171)) ([e28ca0b](https://github.com/morluto/rea/commit/e28ca0b3fdc73f43113728094b2adc9278e27cd9))
 * **ci:** streamline subsecond JUnit durations during report merges ([#24166](https://github.com/morluto/rea/issues/24166)) ([0e451e1](https://github.com/morluto/rea/commit/0e451e1f169266021dc992381634d896dc53daba))
+* **ci:** switch stalled MinGW downloads to the Ubuntu archive sooner ([#26027](https://github.com/morluto/rea/issues/26027)) ([c913d93](https://github.com/morluto/rea/commit/c913d93eeb01d7965c48a25ecbf98f88001570b9))
 * **ci:** use a smaller Mach-O fixture for macOS package CLI checks ([#26011](https://github.com/morluto/rea/issues/26011)) ([89ef48e](https://github.com/morluto/rea/commit/89ef48e9102b2e3735758523565970b9d86fa6d0))
 * **ci:** use four filesystem workers for macOS package installs ([#23691](https://github.com/morluto/rea/issues/23691)) ([cbcacd9](https://github.com/morluto/rea/commit/cbcacd92b705d8ea757357f07b53397411b4dc0c))
 * **ci:** use four filesystem workers for native macOS npm ci ([#23890](https://github.com/morluto/rea/issues/23890)) ([7853c6d](https://github.com/morluto/rea/commit/7853c6d865c28d74fe479fee7e5faddeaf908440))
