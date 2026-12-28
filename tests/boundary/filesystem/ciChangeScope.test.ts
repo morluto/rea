@@ -2189,6 +2189,8 @@ it("records an over-cap prediction separately and shards a smaller change", asyn
     "!/docs/getting-started/",
     "!/docs/providers/",
     "!/docs/reference/",
+    "!/tests/fixtures/cli-parity/",
+    "!/tests/support/analysis-efficiency/",
     ...many
       .slice(0, 101)
       .toSorted()

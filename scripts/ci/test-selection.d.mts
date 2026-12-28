@@ -10,8 +10,8 @@ export function workflowCheckoutTests(
   listTests: () => readonly string[],
 ): string[];
 export function isCheckoutTest(path: string): boolean;
-export function builtPublicationCheckoutRules(): string[];
-export function publicationCheckoutRules(
+export function builtTestResourceRules(): string[];
+export function testResourceRules(
   includesTest: (path: string) => boolean,
   inherited?: readonly string[],
 ): string[];

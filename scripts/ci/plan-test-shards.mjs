@@ -12,10 +12,10 @@ import { gitRepository } from "./git-repository.mjs";
 import { historyDirectory, writeTestHistory } from "./test-history-file.mjs";
 import {
   additionalCheckoutTests,
-  builtPublicationCheckoutRules,
+  builtTestResourceRules,
   isCheckoutTest,
   planFastBuiltShard,
-  publicationCheckoutRules,
+  testResourceRules,
   testShards,
 } from "./test-selection.mjs";
 
@@ -73,17 +73,14 @@ export async function planTestShardInputs(vitest, tier, historyOutput) {
     report.wrongProjects.length
   )
     return;
-  const inherited = full ? [] : builtPublicationCheckoutRules();
+  const inherited = full ? [] : builtTestResourceRules();
   const tracked = new Set(tests);
   const inputs = {};
   for (const [index, shard] of shards.entries()) {
     const files = shard.map(pathOf);
     const additional = await additionalCheckoutTests(files, () => tests);
     if (additional.some((path) => !tracked.has(path))) return;
-    const rules = publicationCheckoutRules(
-      (test) => files.includes(test),
-      inherited,
-    );
+    const rules = testResourceRules((test) => files.includes(test), inherited);
     inputs[ids[index]] = {
       files: files.join("\n"),
       inputs: [...additional, ...rules].join("\n"),

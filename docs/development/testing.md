@@ -1439,14 +1439,15 @@ keeps the other top-level Markdown pages, guides, site files and website
 Python scripts. When a test reads another file, add it to the shared
 checkout and the Git fixture in `ciRequiredLanes.test.ts`.
 
-The test planner keeps publication files with the tests that read them. The
+The test planner keeps publication and fixture files with their readers. The
 source job reads the changelog, plugin and allocation report. The package
 notice test needs the license inventory. The change scope, README and product
 catalog tests read translations. The catalog test also scans the development,
 getting started, provider and reference pages. Tests that check an example
-or table keep the directory containing that page. Update
-`publicationInputs` in `scripts/ci/test-selection.mjs` when a test starts
-reading one of these files.
+or table keep the directory containing that page. Only the CLI parity test
+needs the golden text files. The README, comparison and Electron tests keep
+the analysis efficiency helpers. Update `testResources` in
+`scripts/ci/test-selection.mjs` when a test starts reading one of these files.
 
 When fast CI runs the complete portable suite, the source-only projects start
 after classification, independently of build and static checks. The source
@@ -1518,9 +1519,9 @@ the complete inventory. When both jobs run, the formats job runs the
 compiler tests before verifying the formats. The tests job prepares the
 helper and runs the packaged tests. When only the tests job runs, it also
 runs the compiler tests before preparing the helper. Each job checks out
-its own tests. Both keep the publication files needed by either phase so
+its own tests. Both keep the files needed by either phase so
 they can share one job. If a path is missing, a symlink or unsafe in a sparse
-pattern, macOS keeps all tests and publication files.
+pattern, macOS keeps all tests and their resources.
 
 The Windows capability job checks out all candidate tests. The build
 confirms which ones need Windows. If the candidate list is too long or

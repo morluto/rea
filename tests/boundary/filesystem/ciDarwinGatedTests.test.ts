@@ -482,6 +482,8 @@ it("runs every Apple test once and keeps compiler-sensitive cases on the fallbac
         "!/docs/development/",
         "!/docs/providers/",
         "!/docs/reference/",
+        "!/tests/fixtures/cli-parity/",
+        "!/tests/support/analysis-efficiency/",
         ...files.map((path) => "/" + path),
       ].join("\n"),
     );

@@ -17,11 +17,11 @@ import { summaryTextLine } from "./summary-text.mjs";
 import {
   SELECTION_CAP,
   additionalCheckoutTests,
-  builtPublicationCheckoutRules,
+  builtTestResourceRules,
   linuxX64TestShards,
   providerCoverageTests,
-  publicationCheckoutRules,
   testCheckout,
+  testResourceRules,
   workflowCheckoutTests,
 } from "./test-selection.mjs";
 
@@ -30,9 +30,7 @@ const builtTestPatterns = BUILT_TEST_PROJECTS.flatMap(({ include }) => include);
 async function sourceTestCheckout() {
   return testCheckout(
     [
-      ...publicationCheckoutRules(
-        (test) => projectForTest(test).group === "source",
-      ),
+      ...testResourceRules((test) => projectForTest(test).group === "source"),
       ...builtTestPatterns.map((pattern) => "!/" + pattern),
     ],
     (await providerCoverageTests()).filter((path) => path.startsWith("tests/")),
@@ -93,7 +91,7 @@ async function testCheckouts(plan, repository, windowsCandidates) {
       [CI_CHANGE_SCOPE_TEST, CURATED_WINDOWS_TEST],
       listTests,
     );
-    const inherited = builtPublicationCheckoutRules();
+    const inherited = builtTestResourceRules();
     checkouts.test_shard_checkout = testCheckout(
       [
         ...inherited,
@@ -106,7 +104,7 @@ async function testCheckouts(plan, repository, windowsCandidates) {
     checkouts.test_x64_checkout = testCheckout(
       [
         "!/**/*.test.ts",
-        ...publicationCheckoutRules(
+        ...testResourceRules(
           (test) => LINUX_X64_BUILT_TEST_FILES.includes(test),
           inherited,
         ),
@@ -122,7 +120,7 @@ async function testCheckouts(plan, repository, windowsCandidates) {
   checkouts.test_shard_checkout = await selectedTestCheckout(
     files,
     listTests,
-    publicationCheckoutRules((test) => files.includes(test)),
+    testResourceRules((test) => files.includes(test)),
   );
   return checkouts;
 }
