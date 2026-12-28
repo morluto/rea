@@ -3570,6 +3570,7 @@
 * **ci:** reuse test checkout rules on native and coverage runners ([#26065](https://github.com/morluto/rea/issues/26065)) ([d90db5e](https://github.com/morluto/rea/commit/d90db5e2e09df0beace4bbb594d2700ed8d51eb5))
 * **ci:** reuse the built checkout for matching test selections ([#26104](https://github.com/morluto/rea/issues/26104)) ([be80fb7](https://github.com/morluto/rea/commit/be80fb79cf2bbc1c3d8af6a957ac0fd6bff5aec7))
 * **ci:** reuse the decoded coverage file index across shards ([#25189](https://github.com/morluto/rea/issues/25189)) ([f5fcf46](https://github.com/morluto/rea/commit/f5fcf462b3da098c39123b2ce2cfc5c3dbe6f0de))
+* **ci:** reuse the documentation checkout for manual route checks ([#26175](https://github.com/morluto/rea/issues/26175)) ([770f204](https://github.com/morluto/rea/commit/770f204f7aa8280d5f11856c0d217cc843018c09))
 * **ci:** reuse the HTML coverage directory writer ([#23555](https://github.com/morluto/rea/issues/23555)) ([147574e](https://github.com/morluto/rea/commit/147574e35862c60d8f6b3bead0b3ab22e6ec5360))
 * **ci:** reuse the JUnit duration formatter for passing tests ([#23521](https://github.com/morluto/rea/issues/23521)) ([dd26fff](https://github.com/morluto/rea/commit/dd26fff0131c8d84cba3a2045a65885b864b4f04))
 * **ci:** reuse the macOS tar listing during plugin extraction ([#23533](https://github.com/morluto/rea/issues/23533)) ([99ca33c](https://github.com/morluto/rea/commit/99ca33c26f8d7b0d730021001318584009563613))
