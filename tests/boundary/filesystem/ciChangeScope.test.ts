@@ -2413,6 +2413,7 @@ const reverseToolsMutationConfig = ts.getParsedCommandLineOfConfigFile(
 )!;
 const reverseToolsInputs = [
   ...new Set([
+    "tests/fixtures/canonicalOutputSchema.ts",
     ...reverseToolsVitestInputs,
     ...reverseToolsMutationConfig.fileNames.map((path) =>
       relative(repositoryRoot, path).split(sep).join("/"),

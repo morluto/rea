@@ -3,6 +3,12 @@ import { inject, type ProvidedContext } from "vitest";
 
 import { isRecord } from "../../src/kernel/isRecord.js";
 
+declare module "vitest" {
+  export interface ProvidedContext {
+    readonly canonicalSchemaFiles?: readonly (readonly [string, string])[];
+  }
+}
+
 const storedProjections = (
   files: NonNullable<ProvidedContext["canonicalSchemaFiles"]>,
 ) => {
