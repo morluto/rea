@@ -8,6 +8,21 @@ export async function verifySkillToolCount(recordedCount) {
   return TOOL_CONTRACTS.length;
 }
 
+export function assertPackagedSkillAligned(execution, expectedToolCount) {
+  const doctor = JSON.parse(execution.stdout);
+  if (
+    execution.status !== (doctor.healthy ? 0 : 1) ||
+    doctor.identity?.skill?.state !== "aligned" ||
+    !Number.isSafeInteger(expectedToolCount) ||
+    expectedToolCount < 0 ||
+    doctor.identity?.skill?.installed_tool_count !== expectedToolCount ||
+    doctor.checks?.some(({ name }) => name === "skill:identity")
+  )
+    throw new Error(
+      "packaged doctor did not report the upgraded skill aligned",
+    );
+}
+
 export function pinPackagedSkill(content, latest, pinned) {
   const update = "`npx " + latest + " setup`";
   return content
