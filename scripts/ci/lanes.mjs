@@ -16,6 +16,16 @@ export const TIMING_BATCH_REPORT_INPUTS = [
   "scripts/ci/job-timings-batch.mjs",
 ];
 
+export const TEST_REPORT_INPUTS = [
+  "scripts/ci/test-history.mjs",
+  "scripts/ci/test-report.mjs",
+];
+
+export const STATIC_REPORT_INPUTS = [
+  "scripts/ci/duplicate-report-path.mjs",
+  "scripts/ci/static-check-report.mjs",
+];
+
 export const FULL_COVERAGE_REPORT_INPUTS = [
   "scripts/ci/coverage-blob-reporter.mjs",
   "scripts/ci/coverage-files-reporter.mjs",
