@@ -181,11 +181,13 @@ const textSuggestions = (
     ))
       suggestions.push({ kind: "line_count", file, exact: line, equals: n });
     const equals = afterLines.length;
-    const uncheckedGrowth =
+    const bulkGrowth =
       added.length > MAX_SUGGESTIONS &&
       equals > beforeLines.length &&
-      suggestions.every(({ kind }) => kind === "lines_absent");
-    if (uncheckedGrowth || (!listRemoved && equals < beforeLines.length))
+      (suggestions.every(({ kind }) => kind === "lines_absent") ||
+        (suggestions.length < MAX_SUGGESTIONS &&
+          beforeLines.every((line, index) => line === afterLines[index])));
+    if (bulkGrowth || (!listRemoved && equals < beforeLines.length))
       suggestions.unshift({ kind: "line_count", file, contains: "", equals });
   }
   const slots =

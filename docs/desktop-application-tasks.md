@@ -115,9 +115,12 @@ operation `describe_desktop_application_task` and predicate type
   both views are complete. This catches a leftover line or an extra deletion.
   If a new or growing file gains more than ten distinct lines and no
   check covers any final line, the draft uses the total from complete
-  views. For example, a CSV export with a header and 250 single-line
-  orders must have 251 lines. A total alone cannot tell which lines the
-  file contains.
+  views. When the file grows only by appending lines, the draft also
+  keeps that total alongside counts of repeated lines if a slot remains.
+  For example, appending 250 single-line orders and a second shipping fee
+  to a CSV containing a header and one fee requires both 253 lines and
+  two copies of the fee. A total alone cannot tell which lines the file
+  contains.
   A new line holding an XML attribute
   REA recognizes as generated, such as a named epoch time or `ID_329023692`, gets a
   `line_count` of the lines `contains` its text up to that value, as

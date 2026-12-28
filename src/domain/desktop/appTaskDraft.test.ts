@@ -140,6 +140,33 @@ describe("draftTaskFiles for bulk text exports", () => {
       );
   });
 
+  it("rejects a replay that appends only the repeated fee from a batch", () => {
+    const file = "Documents/orders.csv";
+    const header = "Order,Total";
+    const fee = "Shipping,5";
+    const orders = Array.from({ length: 11 }, (_, i) => `A${String(i)},20`);
+    const before = text(header, fee);
+    const after = text(header, fee, ...orders, fee);
+    const { suggested } = draftFile(file, "text", before, after);
+    const passes = (view: JsonValue) =>
+      passingChecks(file, view, suggested, "text").every(Boolean);
+
+    expect(passes(after)).toBe(true);
+    expect(passes(text(header, fee, fee))).toBe(false);
+    expect(passes(text(header, fee, ...orders, "extra,20"))).toBe(false);
+  });
+
+  it("keeps all ten exact counts when no slot remains for a total", () => {
+    const file = "Documents/orders.csv";
+    const fees = Array.from({ length: 10 }, (_, i) => `Fee${String(i)},5`);
+    const orders = Array.from({ length: 11 }, (_, i) => `A${String(i)},20`);
+    const after = text(...fees, ...orders, ...fees);
+    const { suggested } = draftFile(file, "text", text(...fees), after);
+    expect(suggested).toEqual(
+      fees.map((exact) => ({ kind: "line_count", file, exact, equals: 2 })),
+    );
+  });
+
   it("does not infer an export total from a truncated list", () => {
     const file = "Documents/orders.csv";
     const lines = Array.from({ length: 11 }, (_, i) => String(i));
