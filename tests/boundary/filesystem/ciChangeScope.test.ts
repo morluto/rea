@@ -2099,6 +2099,8 @@ it("keeps the mutation checker and both suites in the same checkout as their pre
     "scripts/prepare-reverse-tools-mutation.mjs",
     "scripts/verify/mutation-target-tsconfig.mjs",
     "scripts/lib/reverse-tools-mutation-targets.mjs",
+    "tests/boundary/providers/gdbTestHelpers.ts",
+    "tests/fixtures/debuggerMcp.ts",
     "website/README.md",
     "website/public/assets/licenses/dinosaur.txt",
   ];
@@ -2112,6 +2114,10 @@ it("keeps the mutation checker and both suites in the same checkout as their pre
     "docs/releases/notes.json",
     "website/public/assets/preview.mp4",
     "src/application/unrelated.test.ts",
+    "src/process/unrelated.test.ts",
+    "tests/acceptance/unrelated.test.ts",
+    "tests/boundary/mcp/unrelated.test.ts",
+    "tests/boundary/providers/unrelated.test.ts",
   ]);
   expect(selected).toEqual(inputs.toSorted());
 });
