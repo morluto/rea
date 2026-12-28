@@ -167,15 +167,56 @@ const normalizedDistribution = (name: string): string =>
 const normalizeLeadingDigits = (value: string): string =>
   value.replace(/^0+(?=\d)/u, "");
 
-const numericVersion = (version: string) => {
-  if (/[._+-](?:[._+-]|$)/u.test(version)) return undefined;
-  const match = /^(\d[\d.]*)(?:\+([a-zA-Z0-9._-]+))?$/u.exec(version);
-  if (match === null) return undefined;
-  return { release: match[1]!, local: match[2] ?? "" };
+const wheelVersionPattern = new RegExp(
+  [
+    String.raw`^v?(?:(?<epoch>\d+)!)?(?<release>\d(?:[\d.]*\d)?)`,
+    String.raw`(?:[._-]?(?<pre>alpha|a|beta|b|preview|pre|c|rc)[._-]?(?<preNumber>\d*))?`,
+    String.raw`(?:-(?<implicitPost>\d+)|[._-]?(?:post|rev|r)[._-]?(?<post>\d*))?`,
+    String.raw`(?:[._-]?dev[._-]?(?<dev>\d*))?`,
+    String.raw`(?:\+(?<local>[a-z0-9][a-z0-9._-]*))?$`,
+  ].join(""),
+  "u",
+);
+
+const preReleaseLabel = (label: string | undefined) => {
+  if (label === undefined) return undefined;
+  if (label.startsWith("a")) return "a";
+  if (label.startsWith("b")) return "b";
+  return "rc";
+};
+
+const releaseNumber = (digits: string | undefined) =>
+  digits === undefined ? undefined : normalizeLeadingDigits(digits || "0");
+
+const versionParts = (version: string) => {
+  if (/[^a-zA-Z0-9.!+_-]/u.test(version)) return undefined;
+  const parts = wheelVersionPattern.exec(version.toLowerCase())?.groups;
+  if (!parts) return undefined;
+  const {
+    epoch,
+    release = "",
+    pre,
+    preNumber,
+    implicitPost,
+    post,
+    dev,
+    local = "",
+  } = parts;
+  if (release.includes("..") || /[._-](?:[._-]|$)/u.test(local))
+    return undefined;
+  return {
+    epoch: normalizeLeadingDigits(epoch ?? "0"),
+    release,
+    pre: preReleaseLabel(pre),
+    preNumber: releaseNumber(preNumber),
+    post: releaseNumber(implicitPost ?? post),
+    dev: releaseNumber(dev),
+    local,
+  };
 };
 
 const normalizedSegment = (value: string): string =>
-  /^\d+$/u.test(value) ? normalizeLeadingDigits(value) : value.toLowerCase();
+  /^\d+$/u.test(value) ? normalizeLeadingDigits(value) : value;
 
 const differentSegments = (
   named: string,
@@ -184,8 +225,8 @@ const differentSegments = (
 ): boolean => {
   if (named === declared) return false;
   const padding = part === "release" ? "0" : "";
-  const left = named.matchAll(/[a-zA-Z0-9]+/gu);
-  const right = declared.matchAll(/[a-zA-Z0-9]+/gu);
+  const left = named.matchAll(/[a-z0-9]+/gu);
+  const right = declared.matchAll(/[a-z0-9]+/gu);
   for (;;) {
     const a = left.next().value?.[0];
     const b = right.next().value?.[0];
@@ -197,10 +238,15 @@ const differentSegments = (
 
 const differentVersions = (named: string, declared: string): boolean => {
   if (named === declared) return false;
-  const left = numericVersion(named);
-  const right = numericVersion(declared);
+  const left = versionParts(named);
+  const right = versionParts(declared);
   if (left === undefined || right === undefined) return false;
   return (
+    left.epoch !== right.epoch ||
+    left.pre !== right.pre ||
+    left.preNumber !== right.preNumber ||
+    left.post !== right.post ||
+    left.dev !== right.dev ||
     differentSegments(left.release, right.release, "release") ||
     differentSegments(left.local, right.local, "local")
   );

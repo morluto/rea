@@ -65,14 +65,13 @@ or periods do not distinguish projects. For example, `Demo.Pkg` matches
 both spellings. Renaming a wheel can leave every recorded file digest
 intact, so the comparison is independent of `RECORD` verification.
 
-REA compares the file name version with a single `Version` field for
-dot-separated decimal releases with an optional
-[local version label](https://packaging.python.org/en/latest/specifications/version-specifiers/#local-version-identifiers).
-For example, `1.02` and `1.2.0` compare equal, as do `1.2+CPU.01` and
-`1.2+cpu-1`. A file named for `1.2+cpu` with metadata declaring `1.2`,
-`1.2+cpu.0` or `1.2+cu124` gets a limitation. Both spellings remain in
-the report. REA skips epochs, pre-releases, post-releases and development
-releases.
+REA compares the file name version with a single `Version` field using
+[Python version normalization](https://packaging.python.org/en/latest/specifications/version-specifiers/#normalization).
+For example, `1.02` and `1.2.0` compare equal, as do `1.2rc1` and
+`1.2.0-Preview_01`, or `1.2+CPU.01` and `1.2+cpu-1`. A file named for
+`1.2` with metadata declaring `1.2rc1`, `1.2.post1`, `1.2.dev7`, `1!1.2`
+or `1.2+cpu` gets a limitation. Both spellings remain in the report.
+REA skips the comparison if it cannot parse either version.
 
 For metadata version 2.4 and later, the [wheel format](https://packaging.python.org/en/latest/specifications/binary-distribution-format/#the-dist-info-licenses-directory)
 places each `License-File` under `.dist-info/licenses/`, preserving its relative
