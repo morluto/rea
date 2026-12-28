@@ -75,6 +75,43 @@ it.each([
   },
 );
 
+it("defaults the Ghidra decompiler payload allowance to 100 MiB while allowing the installed provider default", () => {
+  const store = new AnalysisSettings({});
+  expect(
+    inspected(store, {
+      provider: "ghidra",
+      operation: "procedure_pseudo_code",
+      settings: ["ghidra.decompile_max_payload_mib"],
+    }).settings[0],
+  ).toMatchObject({
+    value: 100,
+    launch_value: 100,
+    default_value: 100,
+    source: "default",
+  });
+  const parsed = parseConfig({});
+  if (!parsed.ok) throw parsed.error;
+  expect(
+    runtimeAnalysisConfig(parsed.value, store.read)
+      .ghidraDecompileMaxPayloadMiB,
+  ).toBe(100);
+  expect(
+    store.update({
+      changes: [
+        {
+          setting: "ghidra.decompile_max_payload_mib",
+          action: "set",
+          value: null,
+        },
+      ],
+    }).ok,
+  ).toBe(true);
+  expect(
+    runtimeAnalysisConfig(parsed.value, store.read)
+      .ghidraDecompileMaxPayloadMiB,
+  ).toBeUndefined();
+});
+
 it("updates atomically, restores launch values, and refuses stale or invalid writes", () => {
   const store = new AnalysisSettings({ REA_ASAR_MAX_HEADER_BYTES: "20000000" });
   const inspect = () =>
