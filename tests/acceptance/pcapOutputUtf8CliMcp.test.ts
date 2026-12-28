@@ -2,7 +2,8 @@ import { expect } from "vitest";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../src/cli/contractCliDescription.js";
+import { PCAP_TOOL_CONTRACTS } from "../../src/contracts/pcap/pcapToolContracts.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { pcapResultSchemas } from "../../src/domain/pcap/pcapAnalysis.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
@@ -127,7 +128,10 @@ cliTest.skipIf(process.platform === "win32")(
     const root = await createTestTempDirectory("rea-pcap-version-literal-");
     const tools = await writeStubTools(root, { literalTsharkVersion: true });
     const environment = pcapStubEnvironment(root, tools);
-    const outputSchema = toolContract("inspect_pcap_client").outputSchema;
+    const outputSchema = contractNamed(
+      PCAP_TOOL_CONTRACTS,
+      "inspect_pcap_client",
+    ).outputSchema;
     const cliResponse = await cli.run({
       arguments: ["inspect-pcap-client", "--json"],
       environment,
