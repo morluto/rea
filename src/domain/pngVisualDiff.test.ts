@@ -1,6 +1,6 @@
 import { crc32, deflateSync } from "node:zlib";
 
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { z } from "zod";
 
 import { DiffImageWriter } from "./pngChangedRegions.js";
@@ -141,48 +141,56 @@ describe("PNG visual diff", () => {
     },
   );
 
-  it("skips drawing a diff for matching RGBA words at both ends of an 8-bit palette", ({
-    onTestFinished,
-  }) => {
-    const palette = Buffer.alloc(256 * 3);
-    palette.set([255, 255, 255], 0);
-    palette.set([21, 130, 249], 254 * 3);
-    const alpha = Buffer.alloc(256, 255);
-    alpha[254] = 171;
-    alpha[255] = 0;
-    const before = createWebScreenshotArtifact(
-      pngFromIdat(
-        3,
-        1,
-        3,
-        deflateSync(Buffer.of(0, 255, 254, 0)),
-        alpha,
-        8,
-        palette,
-      ),
-    );
-    const after = artifact(
-      3,
-      1,
-      [0, 0, 0, 0, 21, 130, 249, 171, 255, 255, 255, 255],
-    );
-    const pixel = vi.spyOn(DiffImageWriter.prototype, "pixel");
-    onTestFinished(() => pixel.mockRestore());
-    const region = { x: 1, y: 0, width: 2, height: 1 };
-    const result = compareFixture({
-      before,
-      after,
-      include_diff_image: true,
-      regions: [region],
-    });
-    expect(result).toMatchObject({
-      status: "identical",
-      maximum_channel_delta: 0,
-      region_diffs: [{ region, compared_pixels: 2, changed_pixels: 0 }],
-    });
-    expect(result).not.toHaveProperty("diff_image");
-    expect(pixel).not.toHaveBeenCalled();
-  });
+  it.each([0, 2])(
+    "skips drawing a diff when an indexed screenshot matches within threshold %i",
+    (delta) => {
+      const palette = Buffer.alloc(256 * 3);
+      palette.set([255, 255, 255], 0);
+      palette.set([21, 130, 249], 254 * 3);
+      const alpha = Buffer.alloc(256, 255);
+      alpha[254] = 171;
+      alpha[255] = 0;
+      const before = createWebScreenshotArtifact(
+        pngFromIdat(
+          3,
+          1,
+          3,
+          deflateSync(Buffer.of(0, 255, 254, 0)),
+          alpha,
+          8,
+          palette,
+        ),
+      );
+      const middle = [21, 130, 249, 171 - delta];
+      const after = artifact(3, 1, [0, 0, 0, 0, ...middle, 255, 255, 255, 255]);
+      const pixel = vi.spyOn(DiffImageWriter.prototype, "pixel");
+      onTestFinished(() => pixel.mockRestore());
+      const region = { x: 1, y: 0, width: 2, height: 1 };
+      const result = compareFixture({
+        before,
+        after,
+        include_diff_image: true,
+        channel_threshold: delta,
+        regions: [region],
+      });
+      expect(result).toMatchObject({
+        status: "identical",
+        maximum_channel_delta: delta,
+        mean_absolute_channel_delta: delta / 12,
+        region_diffs: [
+          {
+            region,
+            compared_pixels: 2,
+            changed_pixels: 0,
+            maximum_channel_delta: delta,
+            mean_absolute_channel_delta: delta / 8,
+          },
+        ],
+      });
+      expect(result).not.toHaveProperty("diff_image");
+      expect(pixel).not.toHaveBeenCalled();
+    },
+  );
 
   it("rejects palette indexes outside the supplied entries", () => {
     const image = createWebScreenshotArtifact(

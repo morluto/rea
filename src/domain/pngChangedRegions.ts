@@ -168,24 +168,28 @@ export class DiffImageWriter {
     this.raw = Buffer.alloc(diffImageRawBytes(width, height));
   }
 
-  pixel(x: number, y: number, changed: boolean, after: Buffer, offset: number) {
-    const at = y * (1 + this.width * 3) + 1 + x * 3;
-    if (changed) {
-      this.raw[at] = 255;
-      return;
-    }
-    const luminance =
-      (54 * after[offset]! +
-        183 * after[offset + 1]! +
-        19 * after[offset + 2]!) >>
-      8;
-    const grey = 191 + (luminance >> 2);
-    this.raw[at] = grey;
-    this.raw[at + 1] = grey;
-    this.raw[at + 2] = grey;
+  pixel(x: number, y: number): void {
+    this.raw[y * (1 + this.width * 3) + 1 + x * 3] = 255;
   }
 
-  encode(): Buffer {
-    return encodePng(this.width, this.height, 2, this.raw);
+  encode(after: Buffer): Buffer {
+    const { width, height, raw } = this;
+    let offset = 0;
+    for (let y = 0; y < height; y += 1) {
+      let at = y * (1 + width * 3) + 1;
+      for (let x = 0; x < width; x += 1, offset += 4, at += 3) {
+        if (raw[at] === 255) continue;
+        const luminance =
+          (54 * after[offset]! +
+            183 * after[offset + 1]! +
+            19 * after[offset + 2]!) >>
+          8;
+        const grey = 191 + (luminance >> 2);
+        raw[at] = grey;
+        raw[at + 1] = grey;
+        raw[at + 2] = grey;
+      }
+    }
+    return encodePng(width, height, 2, raw);
   }
 }

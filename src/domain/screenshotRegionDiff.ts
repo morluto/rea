@@ -12,15 +12,7 @@ import { AnalysisInputError } from "./analysisErrorCore.js";
 import { decodeLimit } from "./parseFailure.js";
 import { parseLimitConstraint } from "./parseFailureAnalysisError.js";
 
-interface ScreenshotPixelObserver {
-  readonly includeUnchanged: boolean;
-  readonly visit: (
-    x: number,
-    y: number,
-    changed: boolean,
-    offset: number,
-  ) => void;
-}
+type ChangedPixelObserver = (x: number, y: number) => void;
 
 interface ScreenshotDimensions {
   readonly width: number;
@@ -100,14 +92,14 @@ export const compareScreenshotRegions = (
   after: ScreenshotPixels,
   threshold: number,
   regions?: readonly WebScreenshotRegion[],
-  observePixel?: ScreenshotPixelObserver,
+  onChangedPixel?: ChangedPixelObserver,
 ) => {
   const full = compareRegion(
     before,
     after,
     threshold,
     fullImageRegion(before),
-    observePixel,
+    onChangedPixel,
   );
   const { region: _region, ...metrics } = full;
   const context = {
@@ -116,7 +108,12 @@ export const compareScreenshotRegions = (
       ? {}
       : {
           region_diffs: regions.map((region) =>
-            compareRegion(before, after, threshold, region),
+            compareRegion(
+              before,
+              full.maximum_channel_delta === 0 ? before : after,
+              threshold,
+              region,
+            ),
           ),
         }),
   };
@@ -140,7 +137,7 @@ const compareRegion = (
   after: ScreenshotPixels,
   threshold: number,
   region: WebScreenshotRegion,
-  observePixel?: ScreenshotPixelObserver,
+  onChangedPixel?: ChangedPixelObserver,
 ): WebScreenshotRegionDiff => {
   let changedPixels = 0;
   let maximumDelta = 0;
@@ -151,17 +148,13 @@ const compareRegion = (
   let maxY = -1;
   const left = before.rgba;
   const right = after.rgba;
-  const includeUnchanged = observePixel?.includeUnchanged === true;
-  const visit = observePixel?.visit;
   const endX = region.x + region.width;
-  const endY =
-    region.y + (!includeUnchanged && left === right ? 0 : region.height);
+  const endY = region.y + (left === right ? 0 : region.height);
   for (let y = region.y; y < endY; y += 1) {
     const row = y * before.width;
     const start = (row + region.x) * 4;
     const end = (row + endX) * 4;
-    if (!includeUnchanged && left.compare(right, start, end, start, end) === 0)
-      continue;
+    if (left.compare(right, start, end, start, end) === 0) continue;
     for (let x = region.x, offset = start; x < endX; x += 1, offset += 4) {
       const red = Math.abs(left[offset]! - right[offset]!);
       const green = Math.abs(left[offset + 1]! - right[offset + 1]!);
@@ -170,9 +163,8 @@ const compareRegion = (
       const delta = Math.max(red, green, blue, alpha);
       totalDelta += red + green + blue + alpha;
       maximumDelta = Math.max(maximumDelta, delta);
-      const changed = delta > threshold;
-      if (changed || includeUnchanged) visit?.(x, y, changed, offset);
-      if (changed) {
+      if (delta > threshold) {
+        onChangedPixel?.(x, y);
         changedPixels += 1;
         minX = Math.min(minX, x);
         minY = Math.min(minY, y);

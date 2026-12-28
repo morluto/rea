@@ -151,27 +151,19 @@ export const comparePngScreenshots = ({
     before.height,
     outputs.region_cell_pixels,
   );
-  const identicalPixels =
-    before.rgba === after.rgba ||
-    (include_diff_image && before.rgba.equals(after.rgba));
-  const diffImage =
-    outputs.include_diff_image && !identicalPixels
-      ? new DiffImageWriter(before.width, before.height)
-      : undefined;
+  let diffImage: DiffImageWriter | undefined;
   const metrics = compareScreenshotRegions(
     before,
-    identicalPixels ? before : after,
+    after,
     input.channel_threshold,
     input.regions,
-    identicalPixels
-      ? undefined
-      : {
-          includeUnchanged: diffImage !== undefined,
-          visit: (x, y, changed, offset) => {
-            if (changed) grid.record(x, y);
-            diffImage?.pixel(x, y, changed, after.rgba, offset);
-          },
-        },
+    (x, y) => {
+      grid.record(x, y);
+      if (include_diff_image) {
+        diffImage ??= new DiffImageWriter(before.width, before.height);
+        diffImage.pixel(x, y);
+      }
+    },
   );
   const context = {
     before: dimensions(before),
@@ -187,7 +179,9 @@ export const comparePngScreenshots = ({
     changed_regions: changedRegions,
     ...(diffImage === undefined
       ? {}
-      : { diff_image: createWebScreenshotArtifact(diffImage.encode()) }),
+      : {
+          diff_image: createWebScreenshotArtifact(diffImage.encode(after.rgba)),
+        }),
     limitations: [
       ...limitations(),
       ...(changedRegions.omitted > 0
