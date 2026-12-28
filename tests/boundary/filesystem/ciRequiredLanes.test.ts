@@ -958,7 +958,17 @@ it("holds broad PR shards and native checks behind static validation", async () 
     expect(job.needs, `${name} must wait for static validation`).toContain(
       "static",
     );
-    expect(job.if).not.toMatch(/always\(|cancelled\(/u);
+    expect(job.if).not.toMatch(/always\(/u);
+    if (typeof job.if === "string" && job.if.includes("cancelled(")) {
+      for (const result of ["failure", "cancelled", "skipped"])
+        expect(
+          stepConditionValue(job.if, {
+            cancelled: () => false,
+            needs: { static: { result } },
+          }),
+          name,
+        ).toBe(false);
+    }
   }
   expect(jobs["test-shard"]?.needs).not.toContain("static");
   const stepRuns = z.array(z.object({ run: z.string().optional() }));
@@ -1099,6 +1109,7 @@ it("binds provider build reuse to the current run while keeping standalone dispa
   const buildSteps = z
     .array(
       z.object({
+        id: z.string().optional(),
         run: z.string().optional(),
         uses: z.string().optional(),
         shell: z.string().optional(),
@@ -1120,6 +1131,11 @@ it("binds provider build reuse to the current run while keeping standalone dispa
   expect(prepare).toBeGreaterThanOrEqual(0);
   expect(stage).toBeGreaterThan(prepare);
   expect(upload).toBeGreaterThan(stage);
+  expect(buildSteps[upload]?.id).toBe("portable_upload");
+  expect(jobs.build?.outputs).toMatchObject({
+    build_cache_artifact:
+      "${{ steps.portable_upload.outcome == 'success' && 'rea-build-cache' || '' }}",
+  });
   expect(buildSteps[stage]?.run).toContain(
     "node scripts/ci/portable-build-cache.mjs snapshot .cache/ci-build-plan.json",
   );
@@ -1766,17 +1782,33 @@ it("routes fast portable shards while preserving Linux x64 test coverage", async
 it("runs real Android CLI and MCP on x64 only when the Android verifier lane is selected", async () => {
   const { jobs } = await workflow();
   const call = z
-    .object({ if: z.string(), with: z.object({ verify_x64: z.string() }) })
+    .object({
+      if: z.string(),
+      with: z.object({
+        verify_x64: z.string(),
+        windows_native_artifact: z.string(),
+      }),
+    })
     .parse(jobs.android_metadata);
+  expect(jobs.android_metadata?.needs).toContain("windows-native-build");
+  expect(jobs.android_metadata?.needs).toContain("build");
+  expect(jobs.android_metadata?.with).toMatchObject({
+    build_cache_artifact: "${{ needs.build.outputs.build_cache_artifact }}",
+  });
   expect(jobs.changes?.outputs).toMatchObject({
     android_cli_mcp: "${{ steps.plan.outputs.android_cli_mcp }}",
   });
   const android = await workflow("real-android-metadata.yml");
   expect(android.on.workflow_call).toMatchObject({
-    inputs: { verify_x64: { type: "boolean", default: false } },
+    inputs: {
+      verify_x64: { type: "boolean", default: false },
+      build_cache_artifact: { type: "string", default: "" },
+      windows_native_artifact: { type: "string", default: "" },
+    },
   });
   const metadata = z
     .object({
+      if: z.string(),
       env: z.object({ VERIFY_REA: z.string() }),
       steps: stepsSchema,
       strategy: z.object({
@@ -1788,30 +1820,80 @@ it("runs real Android CLI and MCP on x64 only when the Android verifier lane is 
       }),
     })
     .parse(android.jobs["android-metadata"]);
-  const verify = metadata.steps.find(
+  const verify = metadata.steps.findIndex(
     (step) => step.run === "npm run verify:android",
   );
   const nativeBuild = z
     .object({ if: z.string() })
     .parse(android.jobs["windows-native"]);
-  for (const [android_metadata, android_cli_mcp, starts] of [
-    ["true", "false", true],
-    ["false", "true", true],
-    ["false", "false", false],
+  const download = metadata.steps.findIndex((step) =>
+    step.uses?.startsWith("actions/download-artifact@"),
+  );
+  const verifyNative = metadata.steps.findIndex(
+    (step) => step.run === "npm run verify:windows-native:artifact",
+  );
+  expect(download).toBeGreaterThanOrEqual(0);
+  expect(verifyNative).toBeGreaterThan(download);
+  expect(verify).toBeGreaterThan(verifyNative);
+  const restore = metadata.steps.findIndex(
+    (step) => step.uses === "./.github/actions/portable-build-cache",
+  );
+  expect(restore).toBeGreaterThan(verifyNative);
+  expect(restore).toBeLessThan(verify);
+  expect(metadata.steps[restore]).toMatchObject({
+    if: "env.VERIFY_REA == 'true' && inputs.build_cache_artifact != ''",
+    with: { build_cache_artifact: "${{ inputs.build_cache_artifact }}" },
+  });
+  const artifact = z.string().parse(metadata.steps[download]?.with?.name);
+  for (const [android_metadata, android_cli_mcp, result, starts] of [
+    ["true", "false", "skipped", true],
+    ["false", "true", "skipped", true],
+    ["false", "true", "success", true],
+    ["true", "true", "success", true],
+    ["true", "true", "failure", false],
+    ["true", "true", "cancelled", false],
+    ["false", "false", "success", false],
   ] as const) {
     const context = {
-      needs: { changes: { outputs: { android_metadata, android_cli_mcp } } },
+      cancelled: () => false,
+      success: () => result === "success",
+      needs: {
+        changes: { outputs: { android_metadata, android_cli_mcp } },
+        static: { result: "success" },
+        "windows-native-build": { result },
+      },
     };
-    expect(conditionValue(call.if, context)).toBe(starts);
+    expect(stepConditionValue(call.if, context)).toBe(starts);
+    if (!starts) continue;
+    expect(
+      stepConditionValue(call.if, { ...context, cancelled: () => true }),
+    ).toBe(false);
     const verifyX64 = conditionValue(call.with.verify_x64, context);
     const inputs = {
       verify_arm: false,
       verify_x64: verifyX64,
       verify_additional_x64: false,
+      windows_native_artifact: conditionValue(
+        call.with.windows_native_artifact,
+        context,
+      ),
     };
-    expect(conditionValue(nativeBuild.if, { inputs })).toBe(verifyX64);
+    const buildLocally = conditionValue(nativeBuild.if, { inputs });
+    expect(buildLocally).toBe(verifyX64 && result === "skipped");
+    expect(
+      stepConditionValue(metadata.if, {
+        inputs,
+        cancelled: () => false,
+        success: () => buildLocally,
+      }),
+    ).toBe(true);
+    expect(conditionValue(artifact, { inputs })).toBe(
+      result === "success"
+        ? "windows-native-controls"
+        : "android-windows-native",
+    );
     const hosts = metadata.strategy.matrix.include.filter((matrix) =>
-      stepConditionValue(verify?.if, {
+      stepConditionValue(metadata.steps[verify]?.if, {
         env: {
           VERIFY_REA: String(
             conditionValue(metadata.env.VERIFY_REA, { inputs, matrix }),
@@ -1825,6 +1907,9 @@ it("runs real Android CLI and MCP on x64 only when the Android verifier lane is 
       android_cli_mcp === "true" ? ["ubuntu-24.04", "windows-2025"] : [],
     );
   }
+  const inputs = { verify_x64: false, verify_additional_x64: true };
+  expect(conditionValue(nativeBuild.if, { inputs })).toBe(true);
+  expect(conditionValue(artifact, { inputs })).toBe("android-windows-native");
 });
 
 it("binds each canonical lane to its explicit fast and full workflow jobs", async () => {
@@ -1922,7 +2007,9 @@ it("binds each canonical lane to its explicit fast and full workflow jobs", asyn
         const context = {
           needs: {
             changes: { result: "success", outputs },
+            static: { result: "success" },
             build: { outputs: { windows_curated: outputs.package } },
+            "windows-native-build": { result: "success" },
           },
           cancelled: () => false,
         };
