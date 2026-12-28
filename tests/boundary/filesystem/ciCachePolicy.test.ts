@@ -591,7 +591,7 @@ printf '%s\n' 'C:\Users\runner with spaces\AppData\Local\npm-cache'
     );
     await chmod(npmStub, 0o755);
     await chmod(nodeStub, 0o755);
-    for (const [platform, arch, key, restoreKey] of [
+    for (const [platform, arch, key, restoreKey, reportsOnly = "false"] of [
       ["macOS", "arm64", "npm-download-macOS-arm64-locked-v1-lock-hash", ""],
       [
         "macOS",
@@ -607,12 +607,22 @@ printf '%s\n' 'C:\Users\runner with spaces\AppData\Local\npm-cache'
       ],
       [
         "Linux",
+        "arm64",
+        "npm-download-reports-Linux-arm64-locked-v1-lock-hash",
+        "npm-download-reports-Linux-arm64-",
+        "true",
+      ],
+      [
+        "Linux",
         "x64",
         "npm-download-Linux-x64-locked-v1-lock-hash",
         "npm-download-Linux-x64-",
       ],
     ]) {
-      const output = join(outputDirectory, platform + "-" + arch);
+      const output = join(
+        outputDirectory,
+        `${platform}-${arch}-${reportsOnly}`,
+      );
       execFileSync("bash", ["-euo", "pipefail", "-c", command], {
         env: {
           ...process.env,
@@ -624,6 +634,7 @@ printf '%s\n' 'C:\Users\runner with spaces\AppData\Local\npm-cache'
           LOCKFILES_HASH: "lock-hash",
           RUNNER_OS: platform,
           TEST_CACHE_ARCH: arch,
+          REPORTS_ONLY: reportsOnly,
         },
       });
       const lines = (await readFile(output, "utf8")).trimEnd().split(/\r?\n/u);
@@ -640,6 +651,8 @@ printf '%s\n' 'C:\Users\runner with spaces\AppData\Local\npm-cache'
     const action = await readAction();
     const policy = expectNpmCacheRouting(action);
     expect(action.inputs?.save?.default).toBe("false");
+    expect(action.inputs?.["reports-only"]?.default).toBe("false");
+    expect(policy.env?.REPORTS_ONLY).toBe("${{ inputs.reports-only }}");
     expect(action.outputs["can-save"]?.value).toBe(
       "${{ steps.context.outputs.can-save }}",
     );
@@ -1454,20 +1467,31 @@ it("publishes verified Windows artifacts only for selected consumers", () => {
 });
 
 it("publishes each hosted npm download cache from one writer", async () => {
-  const writers: { file: string; job: string; save: string }[] = [];
+  const writers: {
+    file: string;
+    job: string;
+    save: string;
+    reportsOnly: string | undefined;
+  }[] = [];
   for (const { file, workflow } of workflows)
     for (const [job, definition] of Object.entries(workflow.jobs ?? {}))
       for (const step of definition.steps ?? []) {
         if (step.uses !== "./.github/actions/npm-cache") continue;
-        const save = z
-          .record(z.string(), z.unknown())
-          .parse(step.with ?? {}).save;
+        const { save, "reports-only": reportsOnly } = z
+          .record(z.string(), z.string())
+          .parse(step.with ?? {});
         if (save === undefined) continue;
-        writers.push({ file, job, save: z.string().parse(save) });
+        writers.push({ file, job, save, reportsOnly });
       }
   expect(writers).toEqual([
     { file: "ci.yml", job: "static", save: "true" },
     { file: "ci.yml", job: "build", save: expect.any(String) },
+    {
+      file: "ci.yml",
+      job: "test",
+      reportsOnly: "${{ env.SUITE_PASSED }}",
+      save: "${{ env.SUITE_PASSED }}",
+    },
     {
       file: "ci.yml",
       job: "package-e2e",

@@ -1006,6 +1006,9 @@ jobs:
         if: *prepare-report
         id: npm-cache
         uses: ./.github/actions/npm-cache
+        with:
+          reports-only: &report-cache ${{ env.SUITE_PASSED }}
+          save: *report-cache
       - name: Run npm ci for portable reports
         if: *prepare-report
         env:
