@@ -18,15 +18,22 @@ const group = fileURLToPath(
   new URL("../../scripts/ci/test-group.mjs", import.meta.url),
 );
 
-const selectedEnvironment = (shards: number, ...files: string[]) => ({
-  ...process.env,
-  CI_TEST_SELECTION: JSON.stringify({
+const exactRunner = fileURLToPath(
+  new URL("../../scripts/run-exact-tests.mjs", import.meta.url),
+);
+
+const selectedPlan = (shards: number, ...files: string[]) =>
+  JSON.stringify({
     version: 3,
     mode: "selected",
     reason: "Explicitly selected test files",
     files,
     shards,
-  }),
+  });
+
+const selectedEnvironment = (shards: number, ...files: string[]) => ({
+  ...process.env,
+  CI_TEST_SELECTION: selectedPlan(shards, ...files),
 });
 
 const plan = (files: readonly string[], sources: Record<string, string>) =>
@@ -1239,10 +1246,41 @@ it.each([
   });
 });
 
-it("runs each selected file on one shard and still permits developer case filters", async () => {
-  const exact = fileURLToPath(
-    new URL("../../scripts/run-exact-tests.mjs", import.meta.url),
+it("runs the exact union of curated and affected Windows files once", async () => {
+  const curated = "tests/evaluation/reasonMarker.test.ts";
+  const shared = "tests/evaluation/recordPredicateGuard.test.ts";
+  const affected = "tests/evaluation/moduleReExportGuard.test.ts";
+  const root = await createTestTempDirectory("rea-windows-selection-");
+  const report = join(root, "union.json");
+  await execute(
+    process.execPath,
+    [
+      exactRunner,
+      "ci-windows-curated",
+      "--reporter=json",
+      `--outputFile.json=${report}`,
+      curated,
+      shared,
+    ],
+    {
+      env: {
+        ...process.env,
+        CI_CURATED_WINDOWS_SELECTION: selectedPlan(1, shared, affected),
+      },
+    },
   );
+  const result = JSON.parse(await readFile(report, "utf8")) as {
+    testResults: { name: string }[];
+  };
+  expect(result).toMatchObject({ numPendingTests: 0, numFailedTests: 0 });
+  expect(
+    result.testResults.map(({ name }) => resolve(name)).toSorted(),
+  ).toEqual(
+    [curated, shared, affected].map((path) => resolve(path)).toSorted(),
+  );
+});
+
+it("runs each selected file on one shard and still permits developer case filters", async () => {
   const file = "tests/evaluation/reasonMarker.test.ts";
   const files = [file, "tests/evaluation/recordPredicateGuard.test.ts"];
   const root = await createTestTempDirectory("rea-selected-cases-");
@@ -1277,7 +1315,7 @@ it("runs each selected file on one shard and still permits developer case filter
 
   const devReport = join(root, "developer.json");
   await execute(process.execPath, [
-    exact,
+    exactRunner,
     "run",
     "-t",
     "counts an unmarked slice",

@@ -52,6 +52,10 @@ const workflowSchema = z.object({
   ),
 });
 
+const curatedCommand = "node scripts/run-exact-tests.mjs ci-windows-curated ";
+const isWindowsTestRun = (run: string | undefined) =>
+  run?.startsWith(curatedCommand) || run?.startsWith("npx vitest run ");
+
 const explicitPaths = async (
   lane: "windows" | "focused",
 ): Promise<string[]> => {
@@ -62,7 +66,7 @@ const explicitPaths = async (
     lane === "windows"
       ? (workflow.jobs["windows-curated"]?.steps
           ?.map((step) => step.run)
-          .filter((value) => value?.includes("npx vitest run")) ?? [])
+          .filter(isWindowsTestRun) ?? [])
       : Object.values(workflow.jobs)
           .flatMap((job) => job.steps ?? [])
           .map((step) => step.run)
@@ -177,7 +181,7 @@ describe("curated Windows test lane", () => {
     const curated = steps.findIndex(
       (step) =>
         step.run?.includes("src/windows/WindowsNativeLoader.test.ts") &&
-        step.run.includes("npx vitest run"),
+        step.run.startsWith(curatedCommand),
     );
     expect(build).toBeGreaterThanOrEqual(0);
     expect(boundary).toBeGreaterThan(build);
@@ -236,9 +240,7 @@ it("checks Windows source independently of the built runtime and native fixtures
   ).toContain(
     "success() && matrix.suite == 'typecheck' && steps.npm-cache.outputs.can-save == 'true'",
   );
-  const vitestRuns = steps
-    .map((step) => step.run)
-    .filter((value) => value?.includes("npx vitest run"));
+  const vitestRuns = steps.map((step) => step.run).filter(isWindowsTestRun);
   expect(vitestRuns).toHaveLength(2);
   for (const run of vitestRuns) {
     expect(run).toContain(
@@ -335,8 +337,9 @@ it("schedules Windows capability, compiler, installed package, and portable chec
   expect(portableCommandSteps[0]?.run).toMatch(
     /\nif \(\$LASTEXITCODE -ne 0\) \{ exit \$LASTEXITCODE \}.*\$report\.selectionPassed -is \[bool\] -and \$report\.selectionPassed.*'selection_passed=true' >> \$env:GITHUB_OUTPUT/su,
   );
+  expect(portableCommandSteps[0]?.run?.startsWith(curatedCommand)).toBe(true);
   expect(portableCommandSteps[0]?.run).toMatch(
-    /^npx vitest run .*\btests\/process-global\/portableCommand\.test\.ts\b/u,
+    /\btests\/process-global\/portableCommand\.test\.ts\b/u,
   );
   expect(portableCommandSteps[0]?.run).not.toMatch(
     /(?:^|\s)(?:-t|--testNamePattern|--tagsFilter)(?:[=\s]|$)/u,

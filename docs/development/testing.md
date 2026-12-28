@@ -1409,6 +1409,13 @@ Windows verification. The required **Portable tests** job checks the shard resul
 and upload confirmation. It merges the blobs itself for pending Windows files,
 missing or failed results, and multi-shard plans. Both paths produce JUnit, JSON
 and module timing reports.
+
+When the Windows capability job runs the curated suite, it adds any affected
+files from a single selected shard to that same run. The separate affected
+step still runs for full inventories and whenever the curated result cannot
+confirm that all selected files passed. The required gate checks the uploaded
+report for any files awaiting Windows verification.
+
 Full qualification also produces aggregate coverage. CI retains available
 reports even when a shard fails, uploads available diagnostics, and writes the
 slowest files to the workflow summary. When a merged run fails, the summary
