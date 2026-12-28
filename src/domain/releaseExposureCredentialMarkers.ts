@@ -17,7 +17,10 @@ const MARKER_RULES = [
   },
   { id: "gitlab.pat", pattern: /\bglpat-[A-Za-z0-9_-]{20,}/u },
   { id: "slack.token", pattern: /\bxox[baprs]-[A-Za-z0-9-]{10,}/u },
-  { id: "stripe.live_secret", pattern: /\b(?:sk|rk)_live_[A-Za-z0-9]{16,}\b/u },
+  {
+    id: "stripe.live_secret",
+    pattern: /\b(?:sk(?:_org)?|rk)_live_[A-Za-z0-9]{16,}\b/u,
+  },
   {
     id: "google.api_key",
     pattern: /\bAIza[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])/u,

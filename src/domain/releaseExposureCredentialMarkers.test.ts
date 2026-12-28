@@ -124,4 +124,33 @@ describe("release exposure credential marker boundaries", () => {
     expect(ruleIds(`${GOOGLE_KEY}A`)).toEqual([]);
     expect(ruleIds(`AIza${"A".repeat(35)}-suffix`)).toEqual([]);
   });
+
+  it("reports Stripe live secret, restricted, and organization keys without exposing them", () => {
+    const tokens = [
+      `sk_live_${"a".repeat(24)}`,
+      `rk_live_${"a".repeat(24)}`,
+      `sk_org_live_${"a".repeat(24)}`,
+    ];
+    for (const token of tokens) {
+      expect(ruleIds(token)).toEqual(["stripe.live_secret"]);
+      expect(ruleIds(JSON.stringify({ token }))).toEqual([
+        "stripe.live_secret",
+      ]);
+      expect(
+        JSON.stringify(scanCredentialMarkers(token, "config.json")),
+      ).not.toContain(token);
+    }
+  });
+
+  it.each([
+    `sk_test_${"a".repeat(24)}`,
+    `rk_test_${"a".repeat(24)}`,
+    `sk_org_test_${"a".repeat(24)}`,
+    `rk_org_live_${"a".repeat(24)}`,
+    `sk_org_live_${"a".repeat(15)}`,
+    `my_sk_org_live_${"a".repeat(24)}`,
+    `sk_org_live_${"a".repeat(24)}_suffix`,
+  ])("ignores non-live or invalid Stripe key formats: %s", (text) => {
+    expect(ruleIds(text)).toEqual([]);
+  });
 });
