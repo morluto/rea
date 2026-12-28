@@ -1,5 +1,6 @@
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
+import { sortRowsSteps } from "../canonicalOrdering.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import { z } from "zod";
 
@@ -112,49 +113,121 @@ export const ANALYSIS_VIEW_MESSAGE_BYTE_LIMIT = 256 * 1024;
 
 const messageWireBytes = (value: string): number => (value.length * 18 + 6) * 3;
 
-export const boundedViewMessages = (
-  values: readonly string[],
+function* collectMessages(
+  values: Iterable<string>,
+  checkpoint: (() => boolean) | undefined,
+): Generator<void, Set<string>> {
+  if (checkpoint === undefined) return new Set(values);
+  const unique = new Set<string>();
+  for (const value of values) {
+    if (checkpoint()) yield;
+    unique.add(value);
+  }
+  return unique;
+}
+
+function* boundedViewMessagesSteps(
+  values: Iterable<string>,
   parentEvidenceId: string,
   field: "limitations" | "unknowns",
-  required: readonly string[] = [],
-): string[] => {
-  const unique = new Set(values);
-  for (const value of required) unique.add(value);
+  required: readonly string[],
+  checkpoint?: () => boolean,
+): Generator<void, string[]> {
+  const unique = yield* collectMessages(values, checkpoint);
+  const priority = yield* collectMessages(required, checkpoint);
+  for (const value of priority) {
+    if (checkpoint?.()) yield;
+    unique.add(value);
+  }
   let totalBytes = 0;
+  const fitting: string[] = [];
   for (const value of unique) {
+    if (checkpoint?.()) yield;
     totalBytes += messageWireBytes(value);
     if (totalBytes > ANALYSIS_VIEW_MESSAGE_BYTE_LIMIT) break;
+    fitting.push(value);
   }
   if (totalBytes <= ANALYSIS_VIEW_MESSAGE_BYTE_LIMIT)
-    return [...unique].sort(compareUnicodeCodePoints);
+    return yield* sortRowsSteps(fitting, compareUnicodeCodePoints, checkpoint);
 
   const count = unique.size;
   const notice = (omitted: number): string =>
     `${String(omitted)} additional ${field} omitted from this view; consult source parent Evidence ${parentEvidenceId} for the complete list (the caller-supplied record, or its retaining session).`;
   let remaining =
     ANALYSIS_VIEW_MESSAGE_BYTE_LIMIT - messageWireBytes(notice(count));
-  const retained: string[] = [];
-  const select = (messages: ReadonlySet<string>) => {
+  let retained: string[] = [];
+  function* select(messages: ReadonlySet<string>): Generator<void, void> {
     const candidates: string[] = [];
-    for (const value of messages)
+    for (const value of messages) {
+      if (checkpoint?.()) yield;
       if (messageWireBytes(value) <= remaining) candidates.push(value);
-    for (const value of candidates.sort(compareUnicodeCodePoints)) {
+    }
+    const sorted = yield* sortRowsSteps(
+      candidates,
+      compareUnicodeCodePoints,
+      checkpoint,
+    );
+    for (const value of sorted) {
+      if (checkpoint?.()) yield;
       const bytes = messageWireBytes(value);
       if (bytes > remaining) continue;
       retained.push(value);
       remaining -= bytes;
     }
-  };
-  if (required.length > 0) {
-    const priority = new Set(required);
-    for (const value of priority) unique.delete(value);
-    select(priority);
   }
-  select(unique);
-  if (required.length > 0) retained.sort(compareUnicodeCodePoints);
+  if (priority.size > 0) {
+    for (const value of priority) {
+      if (checkpoint?.()) yield;
+      unique.delete(value);
+    }
+    yield* select(priority);
+  }
+  yield* select(unique);
+  if (priority.size > 0)
+    retained = yield* sortRowsSteps(
+      retained,
+      compareUnicodeCodePoints,
+      checkpoint,
+    );
   retained.push(notice(count - retained.length));
   return retained;
+}
+
+export const boundedViewMessages = (
+  values: readonly string[],
+  parentEvidenceId: string,
+  field: "limitations" | "unknowns",
+  required: readonly string[] = [],
+): string[] => {
+  const steps = boundedViewMessagesSteps(
+    values,
+    parentEvidenceId,
+    field,
+    required,
+  );
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
 };
+
+export function* boundedViewLimitationsSteps(
+  parent: Pick<AnalysisViewParent, "evidenceId" | "limitations">,
+  reportLimitations: readonly string[],
+  required: readonly string[] = [],
+): Generator<void, string[]> {
+  function* limitations() {
+    yield* parent.limitations;
+    yield* reportLimitations;
+  }
+  let operations = 0;
+  return yield* boundedViewMessagesSteps(
+    limitations(),
+    parent.evidenceId,
+    "limitations",
+    required,
+    () => ++operations % 128 === 0,
+  );
+}
 
 export const boundedViewLimitations = (
   parent: Pick<AnalysisViewParent, "evidenceId" | "limitations">,

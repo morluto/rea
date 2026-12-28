@@ -1,4 +1,5 @@
 import {
+  VALUED_OUTPUT_FLAGS,
   isCliOutputSwitch,
   parseCliGlobalArguments,
   type CliGlobalArguments,
@@ -37,8 +38,8 @@ const selectCliRegistrations = (
   let needsIndex = false;
   if ("kind" in request) {
     if (request.kind !== "words") return [];
-    if (request.before.length === 0) return "root";
     name = parseCliGlobalArguments(request.before).command[0];
+    if (name === undefined || VALUED_OUTPUT_FLAGS.has(name)) return "root";
   } else {
     const { command, flags } = request;
     if (flags.has("--mcp") && command.length > 0) return [];

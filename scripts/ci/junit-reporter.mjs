@@ -2,7 +2,7 @@ import { closeSync, openSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { JUnitReporter } from "vitest/node";
 
-const BATCH_CHARACTERS = 64 * 1024;
+const BATCH_CHARACTERS = 256 * 1024;
 
 const maximumFractionDigits = 10;
 const quarterUnit = 10 ** -maximumFractionDigits / 4;

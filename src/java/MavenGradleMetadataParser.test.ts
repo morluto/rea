@@ -9,7 +9,10 @@ import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { SaxesParser } from "saxes";
 import { DOMParser } from "@xmldom/xmldom";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
-import { mavenGradleMetadataSchema } from "../domain/java/mavenGradleMetadata.js";
+import {
+  mavenGradleMetadataSchema,
+  mavenGradleReportLimits,
+} from "../domain/java/mavenGradleMetadata.js";
 import {
   gradleArtifactSelectorFixtures,
   gradleModuleFixture,
@@ -531,6 +534,30 @@ it("lists properties in packaging, scope, type and classifier", () => {
 });
 
 it.each([
+  ["LATEST", "dynamic"],
+  ["RELEASE", "dynamic"],
+  ["latest", "literal"],
+  ["1.2.RELEASE", "literal"],
+  ["${revision}", "property"],
+])(
+  "reports Maven selector %s as %s in both dependency lists",
+  (version, versionKind) => {
+    const dependencies = `<dependencies><dependency>
+    <groupId>example</groupId><artifactId>library</artifactId>
+    <version>${version}</version>
+  </dependency></dependencies>`;
+    const report = parse(`<project>
+    <modelVersion>4.0.0</modelVersion>
+    <groupId>example</groupId><artifactId>app</artifactId><version>1</version>
+    <dependencyManagement>${dependencies}</dependencyManagement>
+    ${dependencies}
+  </project>`);
+    for (const rows of [report.dependencies, report.dependency_management])
+      expect(rows[0]).toMatchObject({ version, version_kind: versionKind });
+  },
+);
+
+it.each([
   ["]1.0,2.0]", "range"],
   ["[1.0,2.0[", "range"],
   ["(,2.0]", "range"],
@@ -545,6 +572,8 @@ it.each([
   ["1.+", "dynamic"],
   ["latest.release", "dynamic"],
   ["latest.release.candidate", "dynamic"],
+  ["LATEST", "literal"],
+  ["RELEASE", "literal"],
   ["sdk[preview]", "literal"],
   ["[1.0,2.0", "literal"],
 ])("reports Gradle selector %s as %s", (requires, versionKind) => {
@@ -1236,6 +1265,75 @@ it.for([
 
 const gradleModule = (variant: string) =>
   `{"formatVersion":"1.1","component":{"group":"g","module":"m","version":"1"},"variants":[${variant}]}`;
+
+const richVersions = () => {
+  const module = { group: "example", module: "lib" };
+  return gradleModule(
+    JSON.stringify({
+      name: "runtime",
+      dependencies: [
+        {
+          ...module,
+          version: {
+            requires: "1.+",
+            strictly: "[${min},2)",
+            prefers: "${pin}",
+            rejects: ["${bad}", "${min}", "${bad}"],
+          },
+        },
+      ],
+      dependencyConstraints: [{ ...module, version: { rejects: ["${bad}"] } }],
+    }),
+  );
+};
+
+it("keeps Gradle rich version references beyond the displayed selector", () => {
+  const report = parse(richVersions());
+  expect(report.dependencies).toMatchObject([
+    { version: "1.+", version_kind: "dynamic" },
+  ]);
+  expect(report.dependency_management).toMatchObject([
+    { version: null, version_kind: "missing" },
+  ]);
+  expect(
+    report.unresolved.map(({ owner, index, field, kind, reference }) => [
+      owner,
+      index,
+      field,
+      kind,
+      reference,
+    ]),
+  ).toEqual([
+    ["variant", 0, "version", "property", "${min}"],
+    ["variant", 0, "version", "property", "${pin}"],
+    ["variant", 0, "version", "property", "${bad}"],
+    ["variant", 1, "version", "missing-coordinate", "variant.version"],
+    ["variant", 1, "version", "property", "${bad}"],
+  ]);
+});
+
+it("charges each distinct Gradle rich version reference to the shared quota", () => {
+  const bytes = Buffer.from(richVersions());
+  const artifact = {
+    path: "/artifacts/demo.module",
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+    bytes: bytes.length,
+  };
+  const read = (unresolved_records: number) =>
+    parseMavenGradleMetadata(
+      bytes,
+      artifact,
+      mavenGradleReportLimits({ unresolved_records }),
+    );
+  expect(() => read(4)).toThrow(
+    expect.objectContaining({
+      failure: expect.objectContaining({
+        limit: { name: "unresolved_records", maximum: 4, required: 5 },
+      }),
+    }),
+  );
+  expect(read(5).unresolved).toHaveLength(5);
+});
 
 it("preserves artifact selector references on Gradle dependency rows", () => {
   const artifactSelector = {

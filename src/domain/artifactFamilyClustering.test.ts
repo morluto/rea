@@ -4,10 +4,11 @@ import { artifactInventoryResultSchema } from "./artifactGraph.js";
 import type { ArtifactFamilyBudgets } from "./artifactFamilyClusteringLimits.js";
 import { AnalysisResourceConstraintError } from "./analysisErrorCore.js";
 import { describe, expect, it } from "vitest";
+import { completeSteps } from "../../tests/support/completeSteps.js";
 
 import {
   artifactFamilyClusteringResultSchema,
-  clusterArtifactFamilies,
+  clusterArtifactFamilySteps,
 } from "./artifactFamilyClustering.js";
 import {
   artifactEdgeId,
@@ -203,14 +204,16 @@ const cluster = (
     readonly limit?: number;
   } = {},
 ) =>
-  clusterArtifactFamilies(members, {
-    ...(options.sharedMemberMinimum === undefined
-      ? {}
-      : { sharedMemberMinimum: options.sharedMemberMinimum }),
-    ...(options.budgets === undefined ? {} : { budgets: options.budgets }),
-    offset: options.offset ?? 0,
-    limit: options.limit ?? 100,
-  });
+  completeSteps(
+    clusterArtifactFamilySteps(members, {
+      ...(options.sharedMemberMinimum === undefined
+        ? {}
+        : { sharedMemberMinimum: options.sharedMemberMinimum }),
+      ...(options.budgets === undefined ? {} : { budgets: options.budgets }),
+      offset: options.offset ?? 0,
+      limit: options.limit ?? 100,
+    }),
+  );
 
 describe("clusterArtifactFamilies", () => {
   it("groups byte-identical roots into one root-sha256 family", () => {

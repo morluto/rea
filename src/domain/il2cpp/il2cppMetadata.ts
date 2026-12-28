@@ -74,14 +74,12 @@ type Il2cppMetadataBudgetParameter = keyof typeof IL2CPP_METADATA_BUDGETS;
 export const il2cppBudgetLimit = (
   parameter: Il2cppMetadataBudgetParameter,
   effectiveValue: number,
-  requiredValue?: number,
 ): AnalysisParameterLimit => ({
   control_kind: "parameter",
   parameter,
   effective_value: effectiveValue,
   ...IL2CPP_METADATA_BUDGETS[parameter],
   applies_at: "next_call",
-  ...(requiredValue === undefined ? {} : { required_value: requiredValue }),
 });
 
 export const il2cppNativeIndexLimit = (
@@ -157,16 +155,27 @@ export const IL2CPP_METADATA_V24_SECTION_NAMES = [
   "exportedTypeDefinitions",
 ] as const;
 
+const IL2CPP_METADATA_EARLY_V24_SECTION_NAMES = [
+  ...IL2CPP_METADATA_V24_SECTION_NAMES.slice(0, 20),
+  "rgctxEntries",
+  ...IL2CPP_METADATA_V24_SECTION_NAMES.slice(20),
+] as const;
+
 export const IL2CPP_METADATA_VERSIONS = [24, 27, 29, 31, 39] as const;
+export type Il2cppMetadataVersion = (typeof IL2CPP_METADATA_VERSIONS)[number];
+export const IL2CPP_EARLY_V24_LAYOUTS = ["24.0", "24.1"] as const;
+export type Il2cppEarlyV24Layout = (typeof IL2CPP_EARLY_V24_LAYOUTS)[number];
 
 export const il2cppMetadataSectionNames = (
-  version: number,
+  layout: Il2cppMetadataVersion | Il2cppEarlyV24Layout,
 ): readonly IL2cppMetadataSectionName[] =>
-  version === 24
-    ? IL2CPP_METADATA_V24_SECTION_NAMES
-    : version === 27
-      ? IL2CPP_METADATA_V27_SECTION_NAMES
-      : IL2CPP_METADATA_SECTION_NAMES;
+  typeof layout === "string"
+    ? IL2CPP_METADATA_EARLY_V24_SECTION_NAMES
+    : layout === 24
+      ? IL2CPP_METADATA_V24_SECTION_NAMES
+      : layout === 27
+        ? IL2CPP_METADATA_V27_SECTION_NAMES
+        : IL2CPP_METADATA_SECTION_NAMES;
 
 const count = z.number().int().nonnegative();
 const optionalIndex = z.number().int().min(-1);
@@ -326,6 +335,7 @@ export const il2cppMetadataSectionSchema = z.strictObject({
     ...LEGACY_ATTRIBUTE_AND_CALL_SECTIONS,
     "metadataUsageLists",
     "metadataUsagePairs",
+    "rgctxEntries",
   ]),
   offset: count,
   size: count,
@@ -451,6 +461,12 @@ export const il2cppMetadataObjectSchema = z.strictObject({
   metadata_version: z.union(
     IL2CPP_METADATA_VERSIONS.map((version) => z.literal(version)),
   ),
+  version_layout: z
+    .enum(IL2CPP_EARLY_V24_LAYOUTS)
+    .describe(
+      "Record layout of a version 24 file with the older 272-byte header; absent for every other file",
+    )
+    .exactOptional(),
   index_widths: z.strictObject({
     type_definition: indexWidth,
     generic_container: indexWidth,
@@ -539,7 +555,11 @@ const validateMetadataFacts = (
   const issue = (path: (string | number)[], message: string): void =>
     context.addIssue({ code: "custom", path, message });
 
-  const names = il2cppMetadataSectionNames(report.metadata_version);
+  if (report.version_layout !== undefined && report.metadata_version !== 24)
+    issue(["version_layout"], "Only version 24 files have an older layout.");
+  const names = il2cppMetadataSectionNames(
+    report.version_layout ?? report.metadata_version,
+  );
   if (report.sections.length !== names.length)
     issue(
       ["sections"],

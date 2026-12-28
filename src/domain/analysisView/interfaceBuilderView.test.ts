@@ -1,3 +1,8 @@
+import { projectView } from "../../../tests/fixtures/projectAnalysisView.js";
+import {
+  PAGED_TEXTS,
+  readProjectedPages,
+} from "../../../tests/support/viewPages.js";
 import { describe, expect, it } from "vitest";
 import {
   changedEvidenceSubject,
@@ -5,7 +10,6 @@ import {
 } from "../../../tests/fixtures/evidenceSubject.js";
 import { freezeJsonSnapshot } from "../immutableJson.js";
 
-import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 import { projectAnalysisView } from "./analysisView.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import { evidenceSubject } from "../evidence.js";
@@ -294,52 +298,21 @@ describe("Interface Builder analysis views", () => {
   });
 });
 
-it.each([false, true])(
-  "continues filtered node pages when the first matching row is oversized: %s",
-  (oversized) => {
-    const decoded = report();
-    const nodes = Array.from({ length: 40 }, (_, index) => ({
-      ...node(`main:${index}`, "control", main),
-      name: `${index}-${"x".repeat(oversized ? (index === 0 ? ANALYSIS_VIEW_PAGE_BYTES : 1) : 32 * 1024)}`,
-    }));
-    decoded.graph.nodes = [node("other", "control", second), ...nodes];
-    const source = parent(decoded);
-    const read = (offset: number) => {
-      const page = projectAnalysisView(source, {
-        kind: "interface-builder",
-        collection: "nodes",
-        document: main,
-        offset,
-        limit: nodes.length,
-      });
-      if (!page.ok) throw page.error;
-      if (page.value.kind !== "interface-builder")
-        throw new Error("Expected an Interface Builder page");
-      expect(page.value).toMatchObject({
-        source_truncated: decoded.graph.truncated,
-      });
-      expect(page.value).not.toHaveProperty("byte_limited");
-      if (oversized && offset === 0) {
-        expect(page.value.items).toEqual([nodes[0]]);
-        expect(Buffer.byteLength(JSON.stringify(page.value))).toBeGreaterThan(
-          ANALYSIS_VIEW_PAGE_BYTES,
-        );
-      } else
-        expect(
-          Buffer.byteLength(JSON.stringify(page.value)),
-        ).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
-      return page.value;
-    };
-    const first = read(0);
-    const next = first.coverage.next_offset;
-    expect(next).toBe(first.items.length);
-    expect(first.coverage.total).toBe(nodes.length);
-    if (next === null) throw new Error("Expected a continuation offset");
-    const last = read(next);
-    expect([...first.items, ...last.items]).toEqual(nodes);
-    expect(last.coverage).toMatchObject({
-      total: nodes.length,
-      next_offset: null,
-    });
-  },
-);
+it("keeps every node of a document across byte-bounded pages", () => {
+  const decoded = report();
+  const nodes = PAGED_TEXTS.map((name, index) => ({
+    ...node(`main:${String(index)}`, "control", main),
+    name,
+  }));
+  decoded.graph.nodes = [node("other", "control", second), ...nodes];
+  const source = parent(decoded);
+  const view = {
+    kind: "interface-builder",
+    collection: "nodes",
+    document: main,
+  };
+  expect(readProjectedPages(source, view, "items")).toEqual(nodes);
+  const page = projectView(source, view);
+  expect(page).toMatchObject({ source_truncated: decoded.graph.truncated });
+  expect(page).not.toHaveProperty("byte_limited");
+});

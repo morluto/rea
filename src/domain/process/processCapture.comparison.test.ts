@@ -1395,104 +1395,63 @@ it.each([
   },
 );
 
-it("refuses mixed terminal observation versions even with PID and port rules disabled", () => {
-  const base = emptyCapture();
-  const scenario = processScenarioSchema.parse({
-    executable: "/usr/bin/true",
+it.each([
+  {
+    rule: "terminal_observation_version",
     normalization: { pids: false, ports: false },
-  });
-  const committed = processScenarioCommitment(
-    scenario,
-    base.manifest.selected_executable_sha256 ?? undefined,
-  );
-  const contract = processComparisonContract(scenario);
-  expect(contract).not.toHaveProperty("pid_normalization_version");
-  expect(contract).not.toHaveProperty("port_normalization_version");
-  expect(contract.terminal_observation_version).toBe(
-    "deferred-rendered-journal-v1",
-  );
-  const capture = parseProcessCapture({
-    ...base,
-    normalization: scenario.normalization,
-    manifest: {
-      ...base.manifest,
-      scenario: committed,
-      full_scenario_sha256: digestProcessCommitment(committed),
-      normalization_sha256: digestProcessCommitment(scenario.normalization),
-      root_process: {
-        state: "unknown",
-        reason: "the fixture launched no process",
-      },
-      comparison_contract: contract,
-      comparison_contract_sha256: digestProcessCommitment(contract),
-    },
-  });
-  const legacyContract = { ...contract };
-  delete legacyContract.terminal_observation_version;
-  const legacy = parseProcessCapture({
-    ...capture,
-    manifest: {
-      ...capture.manifest,
-      comparison_contract: legacyContract,
-      comparison_contract_sha256: digestProcessCommitment(legacyContract),
-    },
-  });
-  expect(() => compareProcessCaptures(capture, legacy)).toThrow(
-    expect.objectContaining({
-      issues: [
-        expect.objectContaining({ expected: ["terminal_observation_version"] }),
-      ],
-    }),
-  );
-});
-
-it("refuses mixed path normalization versions even with PID and port rules disabled", () => {
-  const base = emptyCapture();
-  const scenario = processScenarioSchema.parse({
-    executable: "/usr/bin/true",
+    current: "deferred-rendered-journal-v1",
+    legacy: undefined,
+  },
+  {
+    rule: "path_normalization_version",
     normalization: { pids: false, ports: false, paths: true },
-  });
-  const committed = processScenarioCommitment(
-    scenario,
-    base.manifest.selected_executable_sha256 ?? undefined,
-  );
-  const contract = processComparisonContract(scenario);
-  expect(contract.path_normalization_version).toBe(
-    "path-component-boundaries-v4",
-  );
-  const capture = parseProcessCapture({
-    ...base,
-    normalization: scenario.normalization,
-    manifest: {
-      ...base.manifest,
-      scenario: committed,
-      full_scenario_sha256: digestProcessCommitment(committed),
-      normalization_sha256: digestProcessCommitment(scenario.normalization),
-      root_process: {
-        state: "unknown",
-        reason: "the fixture launched no process",
-      },
-      comparison_contract: contract,
-      comparison_contract_sha256: digestProcessCommitment(contract),
-    },
-  });
-  const legacyContract = {
-    ...contract,
-    path_normalization_version: "path-component-boundaries-v3",
-  };
-  const legacy = parseProcessCapture({
-    ...capture,
-    manifest: {
-      ...capture.manifest,
-      comparison_contract: legacyContract,
-      comparison_contract_sha256: digestProcessCommitment(legacyContract),
-    },
-  });
-  expect(() => compareProcessCaptures(capture, legacy)).toThrow(
-    expect.objectContaining({
-      issues: [
-        expect.objectContaining({ expected: ["path_normalization_version"] }),
-      ],
-    }),
-  );
-});
+    current: "path-component-boundaries-v4",
+    legacy: "path-component-boundaries-v3",
+  },
+] as const)(
+  "refuses a mixed $rule even with PID and port rules disabled",
+  ({ rule, normalization, current, legacy }) => {
+    const base = emptyCapture();
+    const scenario = processScenarioSchema.parse({
+      executable: "/usr/bin/true",
+      normalization,
+    });
+    const committed = processScenarioCommitment(
+      scenario,
+      base.manifest.selected_executable_sha256 ?? undefined,
+    );
+    const contract = processComparisonContract(scenario);
+    expect(contract).not.toHaveProperty("pid_normalization_version");
+    expect(contract).not.toHaveProperty("port_normalization_version");
+    expect(contract[rule]).toBe(current);
+    const withContract = (
+      comparison: Partial<ReturnType<typeof processComparisonContract>>,
+    ) =>
+      parseProcessCapture({
+        ...base,
+        normalization: scenario.normalization,
+        manifest: {
+          ...base.manifest,
+          scenario: committed,
+          full_scenario_sha256: digestProcessCommitment(committed),
+          normalization_sha256: digestProcessCommitment(scenario.normalization),
+          root_process: {
+            state: "unknown",
+            reason: "the fixture launched no process",
+          },
+          comparison_contract: comparison,
+          comparison_contract_sha256: digestProcessCommitment(comparison),
+        },
+      });
+    const { [rule]: _current, ...rest } = contract;
+    const previous =
+      legacy === undefined ? rest : { ...contract, [rule]: legacy };
+    expect(() =>
+      compareProcessCaptures(withContract(contract), withContract(previous)),
+    ).toThrow(
+      expect.objectContaining({
+        issues: [expect.objectContaining({ expected: [rule] })],
+      }),
+    );
+  },
+);

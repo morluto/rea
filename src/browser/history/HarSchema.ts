@@ -35,14 +35,16 @@ interface HarProducerProfile {
   readonly label?: string;
   readonly bracketedIpv6?: true;
   readonly emptyServerAddress?: true;
-  readonly unavailableFailedRequestTimings?: true;
+  readonly unmeasuredTimings?: true;
   readonly nullPostDataText?: true;
   readonly emptyCookieExpiry?: true;
   readonly nullStrings?: true;
+  readonly nullPageTimings?: true;
   readonly firefoxOmissions?: true;
   readonly negativeTimings?: true;
   readonly unavailableTimings?: true;
   readonly reqableOmissions?: true;
+  readonly failedRequests?: true;
 }
 
 const OBSERVED_CHARLES_VERSIONS = [
@@ -76,19 +78,19 @@ const HAR_PRODUCER_PROFILES: readonly HarProducerProfile[] = [
     name: "Playwright",
     version: "1.64.1",
     bracketedIpv6: true,
-    unavailableFailedRequestTimings: true,
+    unmeasuredTimings: true,
   },
   {
     name: "Playwright",
     version: "1.65.1",
     bracketedIpv6: true,
-    unavailableFailedRequestTimings: true,
+    unmeasuredTimings: true,
   },
   {
     name: "Playwright",
     version: "1.65.2",
     bracketedIpv6: true,
-    unavailableFailedRequestTimings: true,
+    unmeasuredTimings: true,
   },
   {
     name: "WebInspector",
@@ -96,6 +98,7 @@ const HAR_PRODUCER_PROFILES: readonly HarProducerProfile[] = [
     label: "Chromium DevTools (WebInspector 537.36)",
     bracketedIpv6: true,
     emptyServerAddress: true,
+    nullPageTimings: true,
     negativeTimings: true,
   },
   {
@@ -104,8 +107,13 @@ const HAR_PRODUCER_PROFILES: readonly HarProducerProfile[] = [
     emptyCookieExpiry: true,
   },
   { name: "WebKit Web Inspector", version: "1.0", emptyCookieExpiry: true },
-  { name: "mitmproxy", version: "12.2.3", nullPostDataText: true },
-  { name: "mitmproxy", version: "12.3.1", nullPostDataText: true },
+  ...["12.2.3", "12.3.1"].map((version): HarProducerProfile => ({
+    name: "mitmproxy",
+    version,
+    nullPostDataText: true,
+    failedRequests: true,
+  })),
+  { name: "mitmproxy", version: "12.3.2", failedRequests: true },
   ...OBSERVED_CHARLES_VERSIONS.map((version): HarProducerProfile => ({
     name: "Charles Proxy",
     version,
@@ -149,13 +157,15 @@ interface HarEntryAdaptation {
 interface HarProducerAdaptations {
   readonly bracketedIpv6: HarEntryAdaptation | null;
   readonly emptyServerAddress: HarEntryAdaptation | null;
-  readonly failedRequests: HarEntryAdaptation | null;
+  readonly unmeasuredTimings: HarEntryAdaptation | null;
   readonly emptyCookieExpiry: HarEntryAdaptation | null;
   readonly nullStrings?: HarEntryAdaptation;
+  readonly nullPageTimings?: { readonly producer: string };
   readonly firefoxOmissions?: HarEntryAdaptation;
   readonly negativeTimings?: HarEntryAdaptation;
   readonly unavailableTimings?: HarEntryAdaptation;
   readonly reqableOmissions?: HarEntryAdaptation;
+  readonly failedRequests?: HarEntryAdaptation;
 }
 
 let compiledHarValidator: ValidateFunction | undefined;
@@ -249,6 +259,20 @@ const acceptsVersion = (
   return major !== undefined && Number(major) >= accepted.minimumMajor;
 };
 
+const omitNullPageTimings = (pages: unknown): boolean => {
+  if (!Array.isArray(pages)) return false;
+  let adapted = false;
+  for (const page of pages as readonly unknown[]) {
+    if (!captureObject(page) || !captureObject(page.pageTimings)) continue;
+    for (const field of ["onContentLoad", "onLoad"]) {
+      if (page.pageTimings[field] !== null) continue;
+      delete page.pageTimings[field];
+      adapted = true;
+    }
+  }
+  return adapted;
+};
+
 const omitFirefoxCacheEntry = (candidate: Record<string, unknown>): boolean => {
   const { cache } = candidate;
   if (!captureObject(cache) || !captureObject(cache.afterRequest)) return false;
@@ -335,6 +359,13 @@ const fillUnavailableTimings = ({
   return adapted;
 };
 
+const fillUnmeasuredTimings = (candidate: Record<string, unknown>): boolean => {
+  const adapted = fillUnavailableTimings(candidate);
+  if (candidate.time !== -1) return adapted;
+  candidate.time = 0;
+  return true;
+};
+
 const adaptReqableOmissions = (candidate: Record<string, unknown>): boolean => {
   const { response } = candidate;
   if (!captureObject(response)) return false;
@@ -357,10 +388,16 @@ const adaptReqableOmissions = (candidate: Record<string, unknown>): boolean => {
   return adapted;
 };
 
-const isFailedRequest = ({ response }: Record<string, unknown>): boolean =>
-  captureObject(response) &&
-  typeof response._failureText === "string" &&
-  response._failureText.length > 0;
+const fillFailedRequestContent = ({
+  response,
+}: Record<string, unknown>): boolean => {
+  if (!captureObject(response) || response.status !== 0) return false;
+  const { content } = response;
+  if (!captureObject(content) || Object.keys(content).length > 0) return false;
+  content.size = 0;
+  content.mimeType = "";
+  return true;
+};
 
 const adaptServerIpAddress = (
   profile: HarProducerProfile,
@@ -448,7 +485,7 @@ const allowObservedProducerRepresentations = (
   const none = {
     bracketedIpv6: null,
     emptyServerAddress: null,
-    failedRequests: null,
+    unmeasuredTimings: null,
     emptyCookieExpiry: null,
   };
   if (!captureObject(value) || !captureObject(value.log)) return none;
@@ -457,30 +494,31 @@ const allowObservedProducerRepresentations = (
   if (!captureObject(creator) || !Array.isArray(log.entries)) return none;
   const profile = findProducerProfile(creator.name, creator.version);
   if (profile === undefined) return none;
-  const failedRequests: number[] = [];
+  const unmeasuredTimingEntries: number[] = [];
   const adaptedEntries: number[] = [];
   const emptyAddressEntries: number[] = [];
   const emptyExpiryEntries: number[] = [];
+  const nullPageTimings =
+    profile.nullPageTimings === true && omitNullPageTimings(log.pages);
   const nullStringEntries: number[] = [];
   const firefoxOmissionEntries: number[] = [];
   const negativeTimingEntries: number[] = [];
   const unavailableTimingEntries: number[] = [];
   const reqableOmissionEntries: number[] = [];
+  const failedRequestEntries: number[] = [];
   const addressSets = { adaptedEntries, emptyAddressEntries };
   const entries = log.entries;
   for (let ordinal = 0; ordinal < entries.length; ordinal += 1) {
     const candidate: unknown = entries[ordinal];
     if (!captureObject(candidate)) continue;
-    if (
-      profile.unavailableFailedRequestTimings &&
-      isFailedRequest(candidate) &&
-      fillUnavailableTimings(candidate)
-    )
-      failedRequests.push(ordinal);
+    if (profile.unmeasuredTimings && fillUnmeasuredTimings(candidate))
+      unmeasuredTimingEntries.push(ordinal);
     if (profile.unavailableTimings && fillUnavailableTimings(candidate))
       unavailableTimingEntries.push(ordinal);
     if (profile.reqableOmissions && adaptReqableOmissions(candidate))
       reqableOmissionEntries.push(ordinal);
+    if (profile.failedRequests && fillFailedRequestContent(candidate))
+      failedRequestEntries.push(ordinal);
     adaptServerIpAddress(profile, candidate, ordinal, addressSets);
     if (profile.emptyCookieExpiry && omitEmptyCookieExpiry(candidate))
       emptyExpiryEntries.push(ordinal);
@@ -508,14 +546,15 @@ const allowObservedProducerRepresentations = (
       emptyAddressEntries.length === 0
         ? null
         : { producer, entries: emptyAddressEntries },
-    failedRequests:
-      failedRequests.length === 0
+    unmeasuredTimings:
+      unmeasuredTimingEntries.length === 0
         ? null
-        : { producer, entries: failedRequests },
+        : { producer, entries: unmeasuredTimingEntries },
     emptyCookieExpiry:
       emptyExpiryEntries.length === 0
         ? null
         : { producer, entries: emptyExpiryEntries },
+    ...(nullPageTimings ? { nullPageTimings: { producer } } : {}),
     ...(nullStringEntries.length === 0
       ? {}
       : { nullStrings: { producer, entries: nullStringEntries } }),
@@ -533,6 +572,9 @@ const allowObservedProducerRepresentations = (
     ...(reqableOmissionEntries.length === 0
       ? {}
       : { reqableOmissions: { producer, entries: reqableOmissionEntries } }),
+    ...(failedRequestEntries.length === 0
+      ? {}
+      : { failedRequests: { producer, entries: failedRequestEntries } }),
   };
 };
 

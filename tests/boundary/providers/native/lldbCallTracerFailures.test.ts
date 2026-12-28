@@ -1264,59 +1264,42 @@ describe("LLDB retains ambiguous target ownership", () => {
     await expectRemoved(bridge.runtime());
   });
 
-  it("keeps a post-target integrity rejection unresolved when its PID is missing", async () => {
-    const bridge = fakeBridge({
-      journal: "",
-      stdout: "",
-      result: {
-        status: "target-integrity-error",
-        error: "selected executable changed during LLDB launch",
-        target_process_created: true,
-      },
-      exit: { targetLaunched: true, exitCode: 1 },
-    });
-    const { tracer } = bridge;
+  it.each([
+    {
+      status: "target-integrity-error",
+      error: "selected executable changed during LLDB launch",
+      target_process_created: true,
+    },
+    {
+      status: "launch-error",
+      error: "LLDB returned an invalid process after Launch",
+    },
+  ])(
+    "keeps a target without a PID unresolved after $status",
+    async (result) => {
+      const bridge = fakeBridge({
+        journal: "",
+        stdout: "",
+        result,
+        exit: { targetLaunched: true, exitCode: 1 },
+      });
+      const { tracer } = bridge;
 
-    const result = await tracer.trace(request);
-    if (result.ok) throw new Error("expected unresolved target identity");
-    expect(projectAnalysisError(result.error)).toMatchObject({
-      code: "cleanup_incomplete",
-      details: {
-        resources: expect.arrayContaining(["native-target:unknown"]),
-      },
-    });
-    await access(bridge.runtime());
-    const retry = await tracer.trace(request);
-    if (retry.ok) throw new Error("expected retained target cleanup");
-    expect(projectAnalysisError(retry.error).code).toBe("cleanup_incomplete");
-  });
-
-  it("keeps an invalid process after Launch unresolved without producer proof", async () => {
-    const bridge = fakeBridge({
-      journal: "",
-      stdout: "",
-      result: {
-        status: "launch-error",
-        error: "LLDB returned an invalid process after Launch",
-      },
-      exit: { targetLaunched: true, exitCode: 1 },
-    });
-    const { tracer } = bridge;
-
-    const result = await tracer.trace(request);
-    if (result.ok) throw new Error("expected unresolved launch cleanup");
-    expect(projectAnalysisError(result.error)).toMatchObject({
-      code: "cleanup_incomplete",
-      details: {
-        resources: expect.arrayContaining(["native-target:unknown"]),
-      },
-    });
-    await access(bridge.runtime());
-    const retry = await tracer.trace(request);
-    if (retry.ok) throw new Error("expected retained target cleanup");
-    expect(projectAnalysisError(retry.error).code).toBe("cleanup_incomplete");
-    expect(bridge.launches()).toBe(1);
-  });
+      const traced = await tracer.trace(request);
+      if (traced.ok) throw new Error("expected unresolved target cleanup");
+      expect(projectAnalysisError(traced.error)).toMatchObject({
+        code: "cleanup_incomplete",
+        details: {
+          resources: expect.arrayContaining(["native-target:unknown"]),
+        },
+      });
+      await access(bridge.runtime());
+      const retry = await tracer.trace(request);
+      if (retry.ok) throw new Error("expected retained target cleanup");
+      expect(projectAnalysisError(retry.error).code).toBe("cleanup_incomplete");
+      expect(bridge.launches()).toBe(1);
+    },
+  );
 });
 
 it("retains journal descriptor cleanup after a cancelled run instead of removing its runtime", async () => {

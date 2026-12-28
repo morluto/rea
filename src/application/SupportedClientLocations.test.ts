@@ -89,121 +89,112 @@ describe("SupportedClientLocations cross-platform path resolution", () => {
     ]);
   });
 
-  it("resolves OMP, Pi, Zed, Vibe, MCPorter, and Junie paths for the selected platform", () => {
-    expect(
-      ompAgentDirectory({ home: "/home/a", platform: "linux", env: {} }),
-    ).toEqual(ok("/home/a/.omp/agent"));
-    expect(
-      ompAgentDirectory({ home: "C:\\Users\\a", platform: "win32", env: {} }),
-    ).toEqual(ok("C:\\Users\\a\\.omp\\agent"));
-    expect(
-      ompAgentDirectory({
-        home: "/home/a",
-        platform: "linux",
-        env: { PI_CODING_AGENT_DIR: "/custom/agent" },
-      }),
-    ).toEqual(ok("/custom/agent"));
-    expect(
-      ompAgentDirectory({
-        home: "C:\\Users\\a",
-        platform: "win32",
-        env: { PI_CODING_AGENT_DIR: "C:\\custom\\agent" },
-      }),
-    ).toEqual(ok("C:\\custom\\agent"));
+  it.each([
+    ["linux", "/home/a", {}, "/home/a/.omp/agent"],
+    ["win32", "C:\\Users\\a", {}, "C:\\Users\\a\\.omp\\agent"],
+    [
+      "linux",
+      "/home/a",
+      { PI_CODING_AGENT_DIR: "/custom/agent" },
+      "/custom/agent",
+    ],
+    [
+      "win32",
+      "C:\\Users\\a",
+      { PI_CODING_AGENT_DIR: "C:\\custom\\agent" },
+      "C:\\custom\\agent",
+    ],
+  ] as const)(
+    "resolves the OMP directory on %s %#",
+    (platform, home, env, path) => {
+      expect(ompAgentDirectory({ home, platform, env })).toEqual(ok(path));
+    },
+  );
 
-    expect(
-      piAgentDirectory({ home: "/home/a", platform: "linux", env: {} }),
-    ).toBe("/home/a/.pi/agent");
-    expect(
-      piAgentDirectory({ home: "C:\\Users\\a", platform: "win32", env: {} }),
-    ).toBe("C:\\Users\\a\\.pi\\agent");
-
-    expect(
-      zedLocation({ home: "/Users/a", platform: "darwin", env: {} }),
-    ).toEqual(
-      ok({
-        configPath: "/Users/a/.config/zed/settings.json",
-        markerPath: "/Users/a/.config/zed",
-      }),
-    );
-    expect(
-      zedLocation({
-        home: "/home/a",
-        platform: "linux",
-        env: { FLATPAK_XDG_CONFIG_HOME: "/flatpak/cfg" },
-      }),
-    ).toEqual(
-      ok({
-        configPath: "/flatpak/cfg/zed/settings.json",
-        markerPath: "/flatpak/cfg/zed",
-      }),
-    );
-
-    expect(
-      vibeLocation({
-        home: "C:\\Users\\a",
-        platform: "win32",
-        env: { VIBE_HOME: "~/vibe-cfg" },
-      }),
-    ).toEqual(
-      ok({
-        configPath: "C:\\Users\\a\\vibe-cfg\\config.toml",
-        markerPath: "C:\\Users\\a\\vibe-cfg",
-      }),
-    );
-    expect(
-      vibeLocation({
-        home: "/home/a",
-        platform: "linux",
-        env: { VIBE_HOME: "~/vibe-cfg" },
-      }),
-    ).toEqual(
-      ok({
-        configPath: "/home/a/vibe-cfg/config.toml",
-        markerPath: "/home/a/vibe-cfg",
-      }),
-    );
-
-    expect(
-      mcporterLocation({
-        home: "C:\\Users\\a",
-        platform: "win32",
-        env: { MCPORTER_CONFIG: "~/mcporter/cfg.json" },
-      }),
-    ).toEqual(
-      ok({
-        configPath: "C:\\Users\\a\\mcporter\\cfg.json",
-        markerPath: "C:\\Users\\a\\mcporter\\cfg.json",
-      }),
-    );
-    expect(
-      mcporterLocation({
-        home: "/home/a",
-        platform: "linux",
-        env: { MCPORTER_CONFIG: "~/mcporter/cfg.json" },
-      }),
-    ).toEqual(
-      ok({
-        configPath: "/home/a/mcporter/cfg.json",
-        markerPath: "/home/a/mcporter/cfg.json",
-      }),
-    );
-
-    expect(
-      junieLocation({ home: "C:\\Users\\a", platform: "win32", env: {} }),
-    ).toEqual(
-      ok({
-        configPath: "C:\\Users\\a\\.junie\\mcp\\mcp.json",
-        markerPath: "C:\\Users\\a\\.junie",
-      }),
-    );
-    expect(
-      junieLocation({ home: "/home/a", platform: "linux", env: {} }),
-    ).toEqual(
-      ok({
-        configPath: "/home/a/.junie/mcp/mcp.json",
-        markerPath: "/home/a/.junie",
-      }),
-    );
+  it.each([
+    ["linux", "/home/a", "/home/a/.pi/agent"],
+    ["win32", "C:\\Users\\a", "C:\\Users\\a\\.pi\\agent"],
+  ] as const)("resolves the Pi directory on %s", (platform, home, path) => {
+    expect(piAgentDirectory({ home, platform, env: {} })).toBe(path);
   });
+
+  it.each([
+    {
+      client: "Zed",
+      locate: zedLocation,
+      platform: "darwin",
+      home: "/Users/a",
+      configPath: "/Users/a/.config/zed/settings.json",
+      markerPath: "/Users/a/.config/zed",
+    },
+    {
+      client: "Zed in Flatpak",
+      locate: zedLocation,
+      platform: "linux",
+      home: "/home/a",
+      env: { FLATPAK_XDG_CONFIG_HOME: "/flatpak/cfg" },
+      configPath: "/flatpak/cfg/zed/settings.json",
+      markerPath: "/flatpak/cfg/zed",
+    },
+    {
+      client: "Vibe",
+      locate: vibeLocation,
+      platform: "win32",
+      home: "C:\\Users\\a",
+      env: { VIBE_HOME: "~/vibe-cfg" },
+      configPath: "C:\\Users\\a\\vibe-cfg\\config.toml",
+      markerPath: "C:\\Users\\a\\vibe-cfg",
+    },
+    {
+      client: "Vibe",
+      locate: vibeLocation,
+      platform: "linux",
+      home: "/home/a",
+      env: { VIBE_HOME: "~/vibe-cfg" },
+      configPath: "/home/a/vibe-cfg/config.toml",
+      markerPath: "/home/a/vibe-cfg",
+    },
+    {
+      client: "MCPorter",
+      locate: mcporterLocation,
+      platform: "win32",
+      home: "C:\\Users\\a",
+      env: { MCPORTER_CONFIG: "~/mcporter/cfg.json" },
+      configPath: "C:\\Users\\a\\mcporter\\cfg.json",
+      markerPath: "C:\\Users\\a\\mcporter\\cfg.json",
+    },
+    {
+      client: "MCPorter",
+      locate: mcporterLocation,
+      platform: "linux",
+      home: "/home/a",
+      env: { MCPORTER_CONFIG: "~/mcporter/cfg.json" },
+      configPath: "/home/a/mcporter/cfg.json",
+      markerPath: "/home/a/mcporter/cfg.json",
+    },
+    {
+      client: "Junie",
+      locate: junieLocation,
+      platform: "win32",
+      home: "C:\\Users\\a",
+      configPath: "C:\\Users\\a\\.junie\\mcp\\mcp.json",
+      markerPath: "C:\\Users\\a\\.junie",
+    },
+    {
+      client: "Junie",
+      locate: junieLocation,
+      platform: "linux",
+      home: "/home/a",
+      configPath: "/home/a/.junie/mcp/mcp.json",
+      markerPath: "/home/a/.junie",
+    },
+  ] as const)(
+    "resolves $client settings on $platform",
+    ({ locate, platform, home, configPath, markerPath, ...rest }) => {
+      const env = "env" in rest ? rest.env : {};
+      expect(locate({ home, platform, env })).toEqual(
+        ok({ configPath, markerPath }),
+      );
+    },
+  );
 });

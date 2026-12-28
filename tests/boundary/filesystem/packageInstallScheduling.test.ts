@@ -98,3 +98,54 @@ it.each([
     expect(probes.sort()).toEqual(["absent", "alias", "fallback", "present"]);
   },
 );
+
+it.each([false, true])(
+  "settles both macOS probes and keeps serial failure order elsewhere (without optional PTY: %s)",
+  async (fallback) => {
+    const workspace = await createTestTempDirectory("rea-install-");
+    const help = new Error("help failed");
+    const capability = new Error("capability failed");
+    const npm: string[] = [];
+    const probes: Error[] = [];
+    const verification = verifyPackageInstall({
+      workspace,
+      prefix: join(workspace, "prefix"),
+      installSpec: "fixture.tgz",
+      environment: { HOME: workspace },
+      commands: {
+        async execNpm(args: string[]) {
+          npm.push(
+            args.includes("--omit=optional") ? "optional-free" : args[0]!,
+          );
+          return { stdout: "fixture.tgz" };
+        },
+        async run(cli: string) {
+          if (cli.includes("prefix-no-optional") !== fallback) return "setup";
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          probes.push(help);
+          throw help;
+        },
+        async exec(_command: string, args: string[]) {
+          const optionalFree = args.join(" ").includes("prefix-no-optional");
+          if (optionalFree !== fallback)
+            return { stdout: JSON.stringify({ available: !optionalFree }) };
+          probes.push(capability);
+          throw capability;
+        },
+      },
+    });
+    if (process.platform === "darwin") {
+      await expect(verification).rejects.toMatchObject({
+        errors: [capability, help],
+      });
+      expect(probes).toEqual([capability, help]);
+      expect(npm).toEqual(
+        fallback ? ["install", "optional-free"] : ["install"],
+      );
+    } else {
+      const first = fallback ? capability : help;
+      await expect(verification).rejects.toBe(first);
+      expect(probes).toEqual([first]);
+    }
+  },
+);

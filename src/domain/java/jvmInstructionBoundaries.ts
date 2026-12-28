@@ -106,14 +106,16 @@ const variableLength = (
   return ok(operands - pc + 8 + pairs * 8);
 };
 
-export const decodeInstructionBoundaries = (
+export function* decodeInstructionBoundariesSteps(
   code: Uint8Array,
   majorVersion: number,
-): Result<InstructionBoundaries, BytecodeDecodeError> => {
+  checkpoint: () => boolean,
+): Generator<void, Result<InstructionBoundaries, BytecodeDecodeError>> {
   const noSubroutines = majorVersion >= SPLIT_VERIFIER_MAJOR_VERSION;
   const starts = new Uint8Array(code.length);
   let pc = 0;
   while (pc < code.length) {
+    if (checkpoint()) yield;
     const opcode = code[pc]!;
     const fixed = FIXED_LENGTHS[opcode];
     if (fixed === undefined) return err({ kind: "illegal-opcode", pc, opcode });
@@ -138,4 +140,4 @@ export const decodeInstructionBoundaries = (
   return ok({
     startsAt: (at) => at >= 0 && at < starts.length && starts[at] === 1,
   });
-};
+}

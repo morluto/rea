@@ -20,6 +20,35 @@ beforeEach(() => {
 const linuxHost = () =>
   createSystemProcessOwnershipHost("linux", {}, { linuxPsLocations: [] });
 
+it("directs Termux to its PATH when ps runs but exits nonzero", async () => {
+  inspect.mockRejectedValue(
+    Object.assign(new Error("unsupported ps option"), {
+      code: 1,
+      stdout: "",
+      stderr: "unsupported ps option",
+    }),
+  );
+  const termux = createSystemProcessOwnershipHost("android", {
+    TERMUX_VERSION: "0.118.3",
+  });
+  await expect(termux.prepare?.()).rejects.toMatchObject({
+    userMessage: expect.stringContaining("could not obtain the process table"),
+    diagnostics: { ps_command: "ps", ps_source: "path" },
+    remediationAction:
+      "Install a procps-compatible ps in REA's PATH, then retry.",
+  });
+
+  const linux = createSystemProcessOwnershipHost(
+    "linux",
+    {},
+    { linuxPsLocations: ["/nonexistent-rea-ps-fixture/ps"] },
+  );
+  await expect(linux.prepare?.()).rejects.toMatchObject({
+    diagnostics: { ps_source: "path" },
+    remediationAction: expect.stringContaining("procps-ng"),
+  });
+});
+
 const deniedInspection = (command: string, syscall: string | null) => ({
   capability: "process_table",
   command,

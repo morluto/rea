@@ -153,7 +153,7 @@ it("reads a valid manifest larger than 32 MiB when max_file_bytes is raised", as
   });
 });
 
-it("reports max_file_bytes at its maximum when a file exceeds 256 MiB", async () => {
+it("reports a fixed ceiling when a manifest exceeds 256 MiB", async () => {
   const file = await manifestFile();
   const path = `${file}.max`;
   const maximum = CARGO_MANIFEST_BUDGETS.max_file_bytes.maximum;
@@ -168,20 +168,19 @@ it("reports max_file_bytes at its maximum when a file exceeds 256 MiB", async ()
     ),
   );
   expect(error.resource).toBe("file-size");
-  expect(error.fixedAllowance).toBeUndefined();
   const projected = projectAnalysisError(error);
-  expect(projected.details?.limit).toEqual({
-    control_kind: "parameter",
-    parameter: "max_file_bytes",
-    effective_value: maximum,
-    unit: "bytes",
-    minimum: 1,
-    maximum,
-    default_value: CARGO_MANIFEST_MAX_FILE_BYTES,
-    applies_at: "next_call",
-    required_value: maximum + 1,
+  expect(projected.details).not.toHaveProperty("limit");
+  expect(projected.details).toMatchObject({
+    reported_limits: {
+      max_file_bytes: maximum,
+      maximum_file_bytes: maximum,
+      observed_file_bytes: maximum + 1,
+    },
+    refusal: { kind: "fixed_ceiling", limit: maximum, unit: "bytes" },
   });
-  expect(projected.remediation.action).toContain("already at its maximum");
+  expect(projected.remediation.action).not.toContain(
+    "Pass a larger max_file_bytes",
+  );
 });
 
 it("reports structured max_fact_bytes details.limit with partial observation and retries when raised", async () => {

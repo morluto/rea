@@ -89,7 +89,7 @@ export const registerBinaryDiagnosticsCommands = (
     logger,
     contract("inspect_delphi_map"),
     callerPathHelp(
-      "Inspect recorded symbols, source lines, or detailed segments in a local Delphi MAP",
+      "Inspect recorded symbols, source lines, or segment tables in a local Delphi MAP",
       "Local UTF-8 MAP file",
     ),
     inspectWithService(
@@ -192,7 +192,7 @@ export const registerBinaryDiagnosticsCommands = (
     logger,
     contract("inspect_pe_unwind_ranges"),
     callerPathHelp(
-      "Inspect x64 PE exception-directory function ranges without executing the image",
+      "Inspect x64 or ARM64 PE exception-directory function ranges without executing the image",
       "Local PE32+ image",
     ),
     inspectWithService(
@@ -206,17 +206,17 @@ export const registerBinaryDiagnosticsCommands = (
   registerContractCommand(
     cli,
     logger,
-    contract("inspect_mfc_classes"),
+    contract("inspect_cpp_classes"),
     callerPathHelp(
-      "List the MFC runtime classes in a Windows program and where each one is serialized",
+      "List the C++ classes, base classes and virtual functions in a Windows or ELF program",
       "Local x86, x64 or ARM64 PE image",
     ),
     inspectWithService(
       async () =>
         (
-          await import("../composition/binaryDiagnostics/mfcClasses.js")
-        ).createMfcClassesService(),
-      "rea-mfc-classes",
+          await import("../composition/binaryDiagnostics/cppClasses.js")
+        ).createCppClassesService(),
+      "rea-cpp-classes",
     ),
   );
   registerContractCommand(

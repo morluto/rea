@@ -267,6 +267,7 @@ it("wires changed-file typed lint into fast Static checks", async () => {
     "${{ needs.changes.outputs.typed_lint_files }}",
   );
   expect(lint?.["continue-on-error"] ?? false).toBe(false);
+  expect(lint?.env?.GOMAXPROCS).toBeUndefined();
   expect(lint?.env?.GOMEMLIMIT).toBeUndefined();
 
   const condition = z.string().parse(lint?.if);
@@ -361,7 +362,9 @@ it("starts source feedback before build and requires both groups without waiving
   );
   expect(contextIndex).toBeGreaterThanOrEqual(0);
   expect(checkIndex).toBeGreaterThan(contextIndex);
-  expect(deepSteps[checkIndex]).toMatchObject({ env: { GOMEMLIMIT: "3GiB" } });
+  expect(deepSteps[checkIndex]).toMatchObject({
+    env: { GOMAXPROCS: "2", GOMEMLIMIT: "9GiB" },
+  });
   expect(uploadIndex).toBeGreaterThan(checkIndex);
   const sourceJob = jobs["test-source"];
   expect(sourceJob?.needs).toBe("changes");

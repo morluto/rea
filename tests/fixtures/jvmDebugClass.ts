@@ -10,10 +10,11 @@ export const jvmDebugClass = (
   options: {
     readonly maxLocals?: number;
     readonly locals?: readonly JvmFixtureLocal[] | null;
+    readonly localCount?: number;
     readonly typedLocals?: readonly JvmFixtureLocal[];
     readonly linePc?: number;
     readonly additionalLines?: readonly number[];
-    readonly lineCount?: number;
+    readonly lineCount?: number | null;
     readonly sourceExtension?: readonly number[];
     readonly trailingBytes?: number;
     readonly majorVersion?: number;
@@ -92,12 +93,13 @@ export const jvmDebugClass = (
   const table = (
     nameIndex: number,
     rows: readonly JvmFixtureLocal[],
+    count = rows.length,
   ): number[] => {
     const body: number[] = [];
     const b2 = (value: number): void => {
       body.push((value >> 8) & 0xff, value & 0xff);
     };
-    b2(rows.length);
+    b2(count);
     for (const row of rows) {
       b2(row.startPc ?? 0);
       b2(row.length ?? 1);
@@ -117,7 +119,19 @@ export const jvmDebugClass = (
   };
   const linePc = options.linePc ?? 0;
   const lines = [1, ...(options.additionalLines ?? [])];
-  const lineBytes = 2 + lines.length * 4;
+  const lineBody =
+    options.lineCount === null
+      ? []
+      : [
+          0,
+          options.lineCount ?? lines.length,
+          ...lines.flatMap((line) => [
+            (linePc >> 8) & 0xff,
+            linePc & 0xff,
+            0,
+            line,
+          ]),
+        ];
   const customAttribute = options.customAttribute
     ? [0, 20, 0, 0, 0, 1, 42]
     : [];
@@ -127,13 +141,15 @@ export const jvmDebugClass = (
     0,
     0,
     0,
-    lineBytes,
-    0,
-    options.lineCount ?? lines.length,
-    ...lines.flatMap((line) => [(linePc >> 8) & 0xff, linePc & 0xff, 0, line]),
+    lineBody.length,
+    ...lineBody,
     ...(options.locals === null
       ? []
-      : table(5, options.locals ?? [{ slot: 0, descriptor: "J" }])),
+      : table(
+          5,
+          options.locals ?? [{ slot: 0, descriptor: "J" }],
+          options.localCount,
+        )),
     ...(options.typedLocals === undefined
       ? []
       : table(11, options.typedLocals)),
