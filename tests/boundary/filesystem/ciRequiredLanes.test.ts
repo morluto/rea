@@ -1102,6 +1102,13 @@ it("exports every canonical scope with read authority for admission and keeps te
 
 it.each([
   {
+    filename: "ci.yml",
+    job: "required",
+    scripts: ["scripts/ci/required.mjs"],
+    files: ["scripts/ci/install-required-node.sh"],
+    excluded: "scripts/ci/plan.mjs",
+  },
+  {
     filename: "ci-timings.yml",
     job: "report",
     scripts: [
@@ -1109,7 +1116,7 @@ it.each([
       "scripts/ci/job-timings-batch.mjs",
       "scripts/ci/failure-report.mjs",
     ],
-    files: [".npmrc", "package-lock.json"],
+    files: [".gitattributes", ".npmrc", "package.json", "package-lock.json"],
     excluded: "scripts/generate-nativeaot-fixtures.mjs",
   },
   {
@@ -1117,6 +1124,8 @@ it.each([
     job: "windows-fixture",
     scripts: ["scripts/generate-nativeaot-fixtures.mjs"],
     files: [
+      ".gitattributes",
+      "package.json",
       "tests/fixtures/nativeaot/NativeAotFixture.csproj",
       "tests/fixtures/nativeaot/Program.cs",
     ],
@@ -1133,9 +1142,7 @@ it.each([
     expect(checkout?.["sparse-checkout-cone-mode"]).toBe(false);
     const rules = z.string().parse(checkout?.["sparse-checkout"]);
     const inputs = [
-      ".gitattributes",
       ".nvmrc",
-      "package.json",
       ...files,
       ...(await scriptImportClosure(scripts)),
     ];
