@@ -3588,6 +3588,7 @@
 * **ci:** skip unrelated syntax walks in the limit class guard ([#25980](https://github.com/morluto/rea/issues/25980)) ([cd68f2c](https://github.com/morluto/rea/commit/cd68f2ce20d5c41ede1ec4b0549d92b21b882a59))
 * **ci:** skip unrelated TypeScript parses in lint guards ([#23939](https://github.com/morluto/rea/issues/23939)) ([278fef0](https://github.com/morluto/rea/commit/278fef0c2e4fad6a32d88cce239ad10dce76d7f9))
 * **ci:** skip unrelated TypeScript work in the named enum guard ([#22122](https://github.com/morluto/rea/issues/22122)) ([2c525ce](https://github.com/morluto/rea/commit/2c525ce83c06132f82341e55de8b33374039a0bf))
+* **ci:** skip unused Windows fixture builds on selected PRs ([#26015](https://github.com/morluto/rea/issues/26015)) ([493b83c](https://github.com/morluto/rea/commit/493b83c2171bed462a3b30c687542d889a03780a))
 * **ci:** speed up repository skill snapshots ([#21195](https://github.com/morluto/rea/issues/21195)) ([7156f54](https://github.com/morluto/rea/commit/7156f54931c18d961a1e4dd915053de389e212c4))
 * **ci:** stage the packaged runtime during dependency installation ([#23522](https://github.com/morluto/rea/issues/23522)) ([b9727a6](https://github.com/morluto/rea/commit/b9727a652bfee5be9b390286d86369186d43f95f))
 * **ci:** start isolated Windows capability tests earlier ([#23305](https://github.com/morluto/rea/issues/23305)) ([4f28b3c](https://github.com/morluto/rea/commit/4f28b3ce9636e3df0436b43110c81693b4c8b930))
