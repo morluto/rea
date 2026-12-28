@@ -175,6 +175,106 @@ it("revisits earlier helpers as encoded imports reach new module names", () => {
   expect(selectedFiles(result)).toEqual([consumer]);
 });
 
+it("selects shared and dedicated verifier workflow tests with their changed consumers", () => {
+  const sqlite = ".github/workflows/sqlite-runtime.yml";
+  const capture = ".github/workflows/real-web-network-captures.yml";
+  const helper = "tests/support/workflowGit.ts";
+  const consumer = "tests/boundary/filesystem/checkouts.test.ts";
+  const changed = "tests/evaluation/extra.test.ts";
+  const common = [
+    "tests/boundary/filesystem/ciCachePolicy.test.ts",
+    "tests/boundary/filesystem/ciChangeScope.test.ts",
+    "tests/boundary/filesystem/ciJobTimings.test.ts",
+    "tests/boundary/filesystem/ciRequiredLanes.test.ts",
+    "tests/boundary/filesystem/workflowActionPinning.test.ts",
+  ];
+  const checkout = "tests/boundary/filesystem/ciProviderCheckouts.test.ts";
+  const download = "tests/boundary/filesystem/nativeProfileDownload.test.ts";
+  const dedicated: Record<string, string[]> = {
+    [checkout]: [
+      "ghidra-bridge-sources",
+      "real-agentenv",
+      "real-apk-signature",
+      "real-binary-layout",
+      "real-browser",
+      "real-go-binary",
+      "real-javascript-recovery",
+      "real-recorded-crash",
+      "real-web-network-captures",
+      "real-web-runtime",
+      "real-web-source-map",
+    ],
+    [download]: ["real-web-network-captures"],
+    "tests/boundary/filesystem/ciBuildArchives.test.ts": [
+      "real-client-registration",
+    ],
+    "tests/boundary/filesystem/ghidraBridgeSources.test.ts": [
+      "ghidra-bridge-sources",
+    ],
+    "tests/boundary/filesystem/realJvmArchivesWorkflow.test.ts": [
+      "real-jvm-archives",
+    ],
+    "tests/evaluation/providerRequiredCases.test.ts": [
+      "real-packet-capture",
+      "real-signal-recording",
+    ],
+  };
+  const workflows = new Set([
+    "real-android-metadata",
+    "real-evm-interface",
+    "real-jvm-class-identity",
+    "real-jvm-source",
+    "real-rizin",
+    "sqlite-runtime",
+    ...Object.values(dedicated).flat(),
+  ]);
+  const sources: Record<string, string> = {
+    ...Object.fromEntries(
+      [...common, ...Object.keys(dedicated)].map((file) => [file, ""]),
+    ),
+    ...Object.fromEntries(
+      [...workflows].map((name) => [`.github/workflows/${name}.yml`, ""]),
+    ),
+    [helper]: "",
+    [consumer]: 'import "../../support/workflowGit.js";',
+    [changed]: "",
+    "tests/evaluation/unrelated.test.ts": "",
+  };
+  for (const name of workflows) {
+    const workflow = `.github/workflows/${name}.yml`;
+    const expected = [
+      ...common,
+      ...Object.entries(dedicated)
+        .filter(([, names]) => names.includes(name))
+        .map(([test]) => test),
+    ].toSorted();
+    expect(selectedFiles(plan([workflow], sources)), name).toEqual(expected);
+    for (const path of [workflow, ...expected]) {
+      const { [path]: _removed, ...rest } = sources;
+      expect(plan([workflow], rest), `${name} without ${path}`).toMatchObject({
+        mode: "full",
+      });
+    }
+  }
+  const paths = [sqlite, capture, helper, changed];
+  expect(selectedFiles(plan(paths, sources))).toEqual(
+    [...common, checkout, download, consumer, changed].toSorted(),
+  );
+  for (const path of paths) {
+    const { [path]: _removed, ...rest } = sources;
+    expect(plan(paths, rest)).toMatchObject({ mode: "full" });
+  }
+  for (const other of [
+    ".github/workflows/ci.yml",
+    ".github/workflows/real-new.yml",
+    "src/domain/Value.ts",
+    "tests/support/other.ts",
+  ])
+    expect(plan([sqlite, other], { ...sources, [other]: "" })).toMatchObject({
+      mode: "full",
+    });
+});
+
 it("selects the policy tests for changes to the pull request title workflow", () => {
   const workflow = ".github/workflows/pr-title.yml";
   const titles = "tests/boundary/filesystem/ciPrEvents.test.ts";

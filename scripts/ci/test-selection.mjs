@@ -303,9 +303,57 @@ const EXPLICIT_TEST_OWNERS = [
     "tests/boundary/filesystem/zipDetection.test.ts",
   ],
 ];
+const PROVIDER_CHECKOUT_TEST =
+  "tests/boundary/filesystem/ciProviderCheckouts.test.ts";
+const VERIFIER_WORKFLOW_OWNERS = new Map(
+  Object.entries({
+    "ghidra-bridge-sources": [
+      PROVIDER_CHECKOUT_TEST,
+      "tests/boundary/filesystem/ghidraBridgeSources.test.ts",
+    ],
+    "real-agentenv": [PROVIDER_CHECKOUT_TEST],
+    "real-android-metadata": [],
+    "real-apk-signature": [PROVIDER_CHECKOUT_TEST],
+    "real-binary-layout": [PROVIDER_CHECKOUT_TEST],
+    "real-browser": [PROVIDER_CHECKOUT_TEST],
+    "real-client-registration": [
+      "tests/boundary/filesystem/ciBuildArchives.test.ts",
+    ],
+    "real-evm-interface": [],
+    "real-go-binary": [PROVIDER_CHECKOUT_TEST],
+    "real-javascript-recovery": [PROVIDER_CHECKOUT_TEST],
+    "real-jvm-archives": [
+      "tests/boundary/filesystem/realJvmArchivesWorkflow.test.ts",
+    ],
+    "real-jvm-class-identity": [],
+    "real-jvm-source": [],
+    "real-packet-capture": ["tests/evaluation/providerRequiredCases.test.ts"],
+    "real-recorded-crash": [PROVIDER_CHECKOUT_TEST],
+    "real-rizin": [],
+    "real-signal-recording": ["tests/evaluation/providerRequiredCases.test.ts"],
+    "real-web-network-captures": [
+      PROVIDER_CHECKOUT_TEST,
+      "tests/boundary/filesystem/nativeProfileDownload.test.ts",
+    ],
+    "real-web-runtime": [PROVIDER_CHECKOUT_TEST],
+    "real-web-source-map": [PROVIDER_CHECKOUT_TEST],
+    "sqlite-runtime": [],
+  }).map(([name, owners]) => [
+    `.github/workflows/${name}.yml`,
+    [
+      "tests/boundary/filesystem/ciCachePolicy.test.ts",
+      "tests/boundary/filesystem/ciChangeScope.test.ts",
+      "tests/boundary/filesystem/ciJobTimings.test.ts",
+      "tests/boundary/filesystem/ciRequiredLanes.test.ts",
+      "tests/boundary/filesystem/workflowActionPinning.test.ts",
+      ...owners,
+    ],
+  ]),
+);
 const TEST_INVENTORY_OWNER = "tests/boundary/filesystem/ciTestProjects.test.ts";
 const explicitTestOwners = (path) => [
   ...new Set([
+    ...(VERIFIER_WORKFLOW_OWNERS.get(path) ?? []),
     ...EXPLICIT_TEST_OWNERS.filter(([pattern]) =>
       matchesGlob(path, pattern),
     ).map(([, owner]) => owner),
@@ -568,6 +616,19 @@ export function traceAffectedTests({ files, snapshot }) {
       untraced.push(`Missing coverage reporter ${path}`);
   const tests = tracked.filter(isTest);
   const helpers = tracked.filter(isHelper);
+  if (files.some((path) => VERIFIER_WORKFLOW_OWNERS.has(path))) {
+    for (const path of files) {
+      if (!trackedSet.has(path))
+        untraced.push(`Missing verifier workflow change input: ${path}`);
+      else if (
+        !VERIFIER_WORKFLOW_OWNERS.has(path) &&
+        !isTest(path) &&
+        path !== "tests/support/workflowGit.ts" &&
+        path !== "tests/support/workflowSteps.ts"
+      )
+        untraced.push(`Mixed verifier workflow change: ${path}`);
+    }
+  }
   const sources = snapshot.read([...tests, ...helpers]);
   const references = new Map();
   const sourceOf = (file) => sources.get(file) ?? "";
