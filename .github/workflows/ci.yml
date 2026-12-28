@@ -305,7 +305,9 @@ jobs:
             !/website/public/assets/**/*.jpg
             !/website/public/assets/**/*.mp4
             !/website/public/contributors/avatars.png
-            ${{ github.job != 'static' && '!/CHANGELOG.md' || '' }}
+            !/CHANGELOG.md
+            !/assets/rea-plugin.png
+            !/licenses/*.txt
             ${{ github.job != 'static' && '!/.cursor-plugin/' || '' }}
             ${{ github.job != 'static' && '!/assets/' || '' }}
             ${{ github.job != 'static' && '!/licenses/' || '' }}
