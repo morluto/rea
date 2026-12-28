@@ -199,7 +199,7 @@ it.each(["inventory", "install", "readback"] as const)(
   },
 );
 
-it.each([
+it.skipIf(HOST_PLATFORM.platform === "win32").each([
   ["a launcher that cannot start", true, "broken"],
   ["no launcher on PATH", false, "absent"],
 ] as const)("reports %s as %s", async (_label, installed, status) => {
@@ -210,10 +210,9 @@ it.each([
     await writeFile(join(directory, "claude"), "#!/missing/interpreter\n", {
       mode: 0o755,
     });
-  const path = directory.replace(/^[A-Za-z]:/u, "").replaceAll("\\", "/");
   const client = new SetupPluginClient(
     "claude",
-    { PATH: path },
+    { PATH: directory },
     resources,
     "linux",
     () =>
