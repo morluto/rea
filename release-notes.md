@@ -3388,6 +3388,7 @@
 * **ci:** give the Windows application typecheck four CPUs ([#20640](https://github.com/morluto/rea/issues/20640)) ([49a9f0a](https://github.com/morluto/rea/commit/49a9f0ac201e35fa95264fc425f3e8299709c794))
 * **ci:** group coverage locations by table across shard files ([#23924](https://github.com/morluto/rea/issues/23924)) ([fc3b132](https://github.com/morluto/rea/commit/fc3b1323b469446a36baa75474adaddb51c47dbf))
 * **ci:** hash the update fixture archive once per verification ([#21648](https://github.com/morluto/rea/issues/21648)) ([5b475fd](https://github.com/morluto/rea/commit/5b475fdabe452afb633b74165ce2b5f34f84dd8e))
+* **ci:** import deferred test gates directly ([#26130](https://github.com/morluto/rea/issues/26130)) ([4afd672](https://github.com/morluto/rea/commit/4afd672c03792ca2eba7e413a887348198c8df27))
 * **ci:** index workflow runs before classifying PR health ([#20854](https://github.com/morluto/rea/issues/20854)) ([fe91ec5](https://github.com/morluto/rea/commit/fe91ec5c94bdd74b66f787316d7410dfdf179fca))
 * **ci:** inline paired branch hits in coverage shards ([#23769](https://github.com/morluto/rea/issues/23769)) ([6f7db65](https://github.com/morluto/rea/commit/6f7db65e4cf362e228affce6543fecc6314765a7))
 * **ci:** install only report dependencies after passing suites ([#26115](https://github.com/morluto/rea/issues/26115)) ([26f3bf3](https://github.com/morluto/rea/commit/26f3bf354421d89ae61e47b4e7479bdc226b65d8))
