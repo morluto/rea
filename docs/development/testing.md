@@ -1534,7 +1534,9 @@ proof that its portable job passed the shard gate and published the artifact
 during that attempt. The job can search additional artifact pages and up to
 three pages of successful runs within the shared 20-second budget. Complete fast
 and full suites use each file's median duration from up to three verified
-reports for their tier. Selected fast runs use one report. A tier with no
+reports for their tier. The build computes those medians once and sends one
+timing file to all shards, including when each runner must plan its own
+assignment. Selected fast runs use one report. A tier with no
 qualifying artifact leaves history unset. Timing weights come from Vitest module
 diagnostics and include tests and hooks, worker preparation, environment,
 imports, and setup. Import timings already include transform waits, which are

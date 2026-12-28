@@ -357,26 +357,40 @@ export class CiTestSequencer extends BaseSequencer {
         byPath.delete(path);
         return file;
       });
-      await this.timedFiles(selected);
+      this.timedFiles(selected, await this.readHistory());
       return selected;
     }
 
-    const shards = await this.planShards(files, shard.count);
+    const shards = this.planShards(
+      files,
+      shard.count,
+      await this.readHistory(),
+    );
     return shards?.[shard.index - 1] ?? super.shard(files);
   }
 
-  async planShards(files: TestSpecification[], count: number) {
-    const weighted = await this.timedFiles(files);
+  async readHistory() {
+    const directory = process.env.REA_CI_TEST_HISTORY_DIRECTORY;
+    if (!directory) return;
+    return readTestHistory(directory, this.ctx.config.root);
+  }
+
+  planShards(
+    files: TestSpecification[],
+    count: number,
+    durations: ReadonlyMap<string, number> | undefined,
+  ) {
+    const weighted = this.timedFiles(files, durations);
     return weighted && allocateByDuration(weighted, count);
   }
 
-  private async timedFiles(files: TestSpecification[]) {
+  private timedFiles(
+    files: TestSpecification[],
+    durations: ReadonlyMap<string, number> | undefined,
+  ) {
     parallelDurationsByRun.delete(this.ctx);
-    const historyDirectory = process.env.REA_CI_TEST_HISTORY_DIRECTORY;
-    if (!historyDirectory) return undefined;
-    const root = this.ctx.config.root;
-    const durations = await readTestHistory(historyDirectory, root);
     if (!durations) return undefined;
+    const root = this.ctx.config.root;
 
     const parallelDurations = new WeakMap<TestSpecification, number>();
     const weighted = files.map((item) => {

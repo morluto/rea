@@ -11,6 +11,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { compareSelectionShadow } from "./selection-shadow.mjs";
 import { summaryCell, summaryTextLine } from "./summary-text.mjs";
+import { historyDirectory, writeTestHistory } from "./test-history-file.mjs";
 import { parseTestSelection } from "./test-selection.mjs";
 
 function parseTimingReport(contents) {
@@ -58,7 +59,6 @@ const readSkippedSource = async (name) => {
     throw new Error(`Skipped test source is outside the checkout: ${name}`);
   return readFile(target, "utf8");
 };
-const historyDirectory = join(root, ".cache/ci-test-history");
 const historyPath = join(historyDirectory, "test-results.json");
 const windowsSelectionDirectory = join(root, ".cache");
 const windowsSelectionPath = join(
@@ -292,14 +292,8 @@ if (process.env.GITHUB_STEP_SUMMARY) {
 if (workflowPassed && !passed)
   throw new Error("Merged test report does not confirm successful tests");
 
-if (publishesHistory) {
-  await mkdir(historyDirectory, { recursive: true });
-  await writeFile(
-    historyPath,
-    JSON.stringify({
-      version: 1,
-      success: true,
-      files: files.map(({ name, durationMs }) => ({ name, durationMs })),
-    }),
+if (publishesHistory)
+  await writeTestHistory(
+    historyDirectory,
+    files.map(({ name, durationMs }) => ({ name, durationMs })),
   );
-}

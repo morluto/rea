@@ -990,7 +990,7 @@ it("publishes timing history only for complete runs on the default branch", asyn
   }
 });
 
-it("downloads trusted reports into distinct paths and carries them to test shards", async () => {
+it("keeps timing samples separate and sends one history file to test shards", async () => {
   const buildSteps = (await workflow()).build.steps;
   const lookup = buildSteps.find((step) =>
     step.run?.includes("test-history.mjs"),
@@ -1007,17 +1007,25 @@ it("downloads trusted reports into distinct paths and carries them to test shard
   );
   expect(downloads).toHaveLength(3);
   for (const [index, download] of downloads.entries()) {
-    const directory =
-      index === 0
-        ? ".cache/ci-test-history"
-        : `.cache/ci-test-history/previous-${index + 1}`;
     expect(download.if).toBe(
       `fromJSON(steps.history.outputs.run-ids || '[]')[${index}] != null`,
     );
     expect(download.with?.["run-id"]).toBe(
       `\${{ fromJSON(steps.history.outputs.run-ids)[${index}] }}`,
     );
-    expect(download.with?.path).toBe(directory);
+    if (index === 0) {
+      const path = z.string().parse(download.with?.path);
+      const destination = (mode: string) =>
+        conditionValue(path, {
+          needs: { changes: { outputs: { test_mode: mode } } },
+        });
+      expect(destination("full")).toBe(".cache/ci-test-samples");
+      expect(destination("selected")).toBe(".cache/ci-test-history");
+    } else {
+      expect(download.with?.path).toBe(
+        `.cache/ci-test-samples/previous-${index + 1}`,
+      );
+    }
   }
   const runtime = buildSteps.find(
     (step) => step.with?.name === "rea-test-runtime",
@@ -1025,9 +1033,8 @@ it("downloads trusted reports into distinct paths and carries them to test shard
   expect(runtime?.with?.path).toContain(
     ".cache/ci-test-history/test-results.json",
   );
-  expect(runtime?.with?.path).toContain(
-    ".cache/ci-test-history/previous-*/test-results.json",
-  );
+  expect(runtime?.with?.path).not.toContain("previous-");
+  expect(runtime?.with?.path).not.toContain("ci-test-samples");
 });
 
 it("reports invalid timing fields together and clears stale history", async () => {

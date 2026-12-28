@@ -993,7 +993,7 @@ it.each([
     expect(plansTests("full", [])).toBe(false);
     expect(plansTests("selected", ["42"])).toBe(false);
     expect(plan?.env?.REA_CI_TEST_HISTORY_DIRECTORY).toBe(
-      ".cache/ci-test-history",
+      ".cache/ci-test-samples",
     );
     expect(jobs.build?.outputs).toMatchObject({
       test_shard_inputs: "${{ steps.shards.outputs.inputs }}",
