@@ -343,7 +343,9 @@ it("loads the chosen baseline tree only when comparing paths", async () => {
   expect(await missing()).not.toContain(`?${tree}`);
 });
 
-it("fetches unchanged tests together at a sparse PR merge", async ({ skip }) => {
+it("fetches unchanged tests together at a sparse PR merge", async ({
+  skip,
+}) => {
   const source = await createTestTempDirectory("rea-test-sources-");
   const git = (...args: string[]) => workflowGit(source, args);
   const version = /^git version (\d+)\.(\d+)/u.exec(await git("version"));
