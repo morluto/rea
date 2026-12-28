@@ -1643,6 +1643,12 @@ base and that neither side reaches a history boundary outside its ancestry.
 If either check fails, the job fetches the full history before comparing paths.
 The fallback keeps the same revision and sparse checkout.
 
+Fast sweeps and pushes that compare against a successful scheduled run need
+the entire commit history to find a verified ancestor. The classifier fetches
+the current tree during checkout and the selected ancestor's tree when it
+compares paths. The job needs read access to the repository until the diff
+is complete.
+
 `scripts/ci/test-selection.mjs` owns the selection. It reads the checked-out
 revision and selects:
 

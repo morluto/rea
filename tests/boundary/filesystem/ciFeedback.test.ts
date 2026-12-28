@@ -90,7 +90,11 @@ it("uploads the test runtime when portable tests or SQLite need it", async () =>
 });
 
 it("looks up a baseline only when main selection can use it", async () => {
-  const steps = (await workflow()).changes!.steps!;
+  const changes = (await workflow()).changes!;
+  const steps = changes.steps!;
+  const { CI_COMPARE_MAIN } = z
+    .object({ CI_COMPARE_MAIN: z.string() })
+    .parse(changes.env);
   const qualification = steps.findIndex((step) => step.id === "qualification");
   const baseline = steps.findIndex((step) => step.id === "baseline");
   const plan = steps.findIndex((step) => step.id === "plan");
@@ -110,12 +114,15 @@ it("looks up a baseline only when main selection can use it", async () => {
     ["push", "", "", "true", "caller-sha", false],
     ["pull_request", "", "", "", "", false],
   ] as const) {
+    const compare = evaluateCondition(CI_COMPARE_MAIN, {
+      github: { event_name: event, event: { schedule } },
+      inputs: { source_sha: sourceSha },
+      vars: { REA_CI_FULL_ON_PUSH: fullOnPush },
+    });
     expect(
       evaluateCondition(condition, {
-        github: { event_name: event, event: { schedule } },
-        inputs: { source_sha: sourceSha },
+        env: { CI_COMPARE_MAIN: String(compare) },
         steps: { qualification: { outputs: { run_full: runFull } } },
-        vars: { REA_CI_FULL_ON_PUSH: fullOnPush },
       }),
     ).toBe(expected);
   }

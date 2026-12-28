@@ -52,6 +52,10 @@ jobs:
         ${{ inputs.source_sha != '' || contains(github.event.pull_request.labels.*.name, 'ci:full') ||
         (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
         startsWith(github.event.pull_request.head.ref, format('release-please--branches--{0}--', github.event.pull_request.base.ref))) }}
+      CI_COMPARE_MAIN: >-
+        ${{ inputs.source_sha == '' &&
+        ((github.event_name == 'push' && vars.REA_CI_FULL_ON_PUSH == 'true') ||
+        (github.event_name == 'schedule' && github.event.schedule == '23 1,5,7,11,13,17,19,23 * * *')) }}
       PR_CLASSIFIER_INPUTS: |
         /.gitattributes
         /.npmrc
@@ -145,10 +149,9 @@ jobs:
         with:
           ref: &classifier-ref ${{ inputs.source_sha || (github.event_name != 'pull_request' && github.sha) || '' }}
           fetch-depth: >-
-            ${{ (env.CI_FULL == 'true' || github.event_name == 'workflow_dispatch' ||
-            (github.event_name == 'push' && vars.REA_CI_FULL_ON_PUSH != 'true') ||
-            (github.event_name == 'schedule' && github.event.schedule != '23 1,5,7,11,13,17,19,23 * * *')) && 1 ||
-            github.event_name == 'pull_request' && 32 || 0 }}
+            ${{ env.CI_COMPARE_MAIN == 'true' && '0' ||
+            github.event_name == 'pull_request' && env.CI_FULL != 'true' && 32 || 1 }}
+          filter: &classifier-filter ${{ env.CI_COMPARE_MAIN == 'true' && 'tree:0' || 'blob:none' }}
           sparse-checkout-cone-mode: false
           sparse-checkout: &classifier-paths |
             /.nvmrc
@@ -171,6 +174,7 @@ jobs:
         with:
           ref: *classifier-ref
           fetch-depth: 0
+          filter: *classifier-filter
           sparse-checkout-cone-mode: false
           sparse-checkout: *classifier-paths
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -194,15 +198,11 @@ jobs:
           CI_REPOSITORY_ID: ${{ github.repository_id }}
           CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           CI_FORCE_FULL: ${{ github.event.schedule == '23 3 * * *' }}
-          CI_QUALIFICATION_TIER: ${{ github.event.schedule == '23 1,5,7,11,13,17,19,23 * * *' && 'fast' || 'full' }}
+          CI_QUALIFICATION_TIER: ${{ env.CI_COMPARE_MAIN == 'true' && 'fast' || 'full' }}
         run: node scripts/ci/qualification.mjs
       - name: Find a verified ancestor for main selection
         id: baseline
-        if: >-
-          inputs.source_sha == '' &&
-          ((github.event_name == 'push' && vars.REA_CI_FULL_ON_PUSH == 'true') ||
-          (github.event_name == 'schedule' && github.event.schedule == '23 1,5,7,11,13,17,19,23 * * *' &&
-           steps.qualification.outputs.run_full != 'false'))
+        if: env.CI_COMPARE_MAIN == 'true' && steps.qualification.outputs.run_full != 'false'
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.sha }}
@@ -248,8 +248,8 @@ jobs:
           BASELINE_REASON: ${{ steps.baseline.outputs.reason }}
           HEAD_SHA: ${{ inputs.source_sha || github.event.pull_request.head.sha || github.sha }}
           CI_SKIP_FULL: ${{ steps.qualification.outputs.run_full == 'false' }}
-          CI_PUSH_WARM_ONLY: ${{ github.event_name == 'push' && inputs.source_sha == '' && vars.REA_CI_FULL_ON_PUSH != 'true' }}
-          CI_SCHEDULE_FAST: ${{ github.event_name == 'schedule' && inputs.source_sha == '' && github.event.schedule == '23 1,5,7,11,13,17,19,23 * * *' }}
+          CI_PUSH_WARM_ONLY: ${{ github.event_name == 'push' && inputs.source_sha == '' && env.CI_COMPARE_MAIN != 'true' }}
+          CI_SCHEDULE_FAST: ${{ github.event_name == 'schedule' && env.CI_COMPARE_MAIN == 'true' }}
         run: node scripts/ci/plan.mjs
       - name: Record affected-test prediction before the full suite
         id: shadow-upload
