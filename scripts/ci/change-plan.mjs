@@ -21,6 +21,8 @@ import {
 import {
   CACHE_RETENTION_SCRIPT,
   CACHE_RETENTION_WORKFLOW,
+  CHANGE_PLAN_INPUTS,
+  CI_TEST_DOCS,
   LANE_PATHS,
   PLATFORM_GATE_INPUTS,
   TEST_OWNERS,
@@ -62,6 +64,8 @@ const CI_ROUTING_SCRIPTS = new Set([
   TEST_OWNERS,
   TEST_REFERENCES,
   "scripts/ci/test-selection.mjs",
+  "scripts/ci/test-selection.d.mts",
+  ...CHANGE_PLAN_INPUTS,
   ...PLATFORM_GATE_INPUTS,
   CACHE_RETENTION_SCRIPT,
 ]);
@@ -535,8 +539,7 @@ export function planChanges(request, repository) {
               snapshot.has(path) &&
               (CI_ROUTING_SCRIPTS.has(path) ||
                 path === CACHE_RETENTION_WORKFLOW ||
-                path === "CHANGELOG.md" ||
-                path === "docs/development/testing.md" ||
+                CI_TEST_DOCS.has(path) ||
                 isTestFileExcludedFromBuild(path)),
           );
         for (const file of files) classifyFile(file, base, head, routingOnly);

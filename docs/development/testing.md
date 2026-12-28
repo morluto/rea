@@ -1816,13 +1816,15 @@ Fast PRs can also focus on one of these groups along with tests,
 Each group includes the shared workflow checks. Crossing groups or losing
 an input or test owner restores the complete fast suite.
 
-On fast PRs, the path and module test tables, portable test selector,
-import and fixture scanner, Darwin gate scripts and cache retention script
-can change without triggering the Linux installed-package check. They can
-accompany the cache retention workflow, tests excluded from the build,
-`CHANGELOG.md` and this guide. Other edits or missing changed inputs keep
-the runtime baseline. Package tests and platform rules still apply,
-including the Windows native build when a Windows test needs it.
+Fast PRs can edit the change planner, portable test selector and their
+declarations without triggering the Linux installed-package check. The
+same applies to the path and module test tables, import and fixture scanner,
+Darwin gate scripts and cache retention script. These edits may include the
+cache retention workflow, tests excluded from the build, `CHANGELOG.md`,
+this guide and [Testing lanes](../testing-lanes.md). The `plan.mjs` entry
+point, other edits and missing changed inputs keep the runtime baseline.
+Package tests and platform rules still apply, including the Windows native
+build when a Windows test needs it.
 
 The PR falls back to the complete fast suite when it cannot decide:
 
