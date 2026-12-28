@@ -3,6 +3,8 @@ import { matchesGlob } from "node:path";
 import { expect, it } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { sparseCheckoutFiles } from "../../support/workflowGit.js";
 import { conditionValue } from "../../support/workflowSteps.js";
 import {
   CODEQL_LANGUAGES,
@@ -91,16 +93,21 @@ const excluded = (path: string): boolean =>
 const triggerIgnored = (path: string): boolean =>
   matchesPatterns(path, workflowDocument.on.push["paths-ignore"]);
 
-it.each([
+const omittedTests = [
   "tests/fixtures/fakeHopper.mjs",
   "tests/conformance/ghidra/riscv-checks.mjs",
   "tests/support/analysis-efficiency/resource-run.py",
+  "src/process/ExecFileOutput.test.ts",
+  "src/example.test.ts",
+];
+
+it.each([
+  ...omittedTests,
   "scripts/fixtures/http3-lab.py",
   "scripts/fixtures/managed/pe.mjs",
   "scripts/verify/advertised-schemas/engines.py",
   "scripts/verify-real-browser.mjs",
   "scripts/verify-qwen-client.mjs",
-  "src/process/ExecFileOutput.test.ts",
   "src/process/ProcessOwnership.fixture.ts",
   "scripts/lib/http3-verifier-lifecycle.test.mjs",
   "bridge/pwndbg/test_core_context.py",
@@ -110,7 +117,7 @@ it.each([
   expect(triggerIgnored(path)).toBe(true);
 });
 
-it.each([
+const productionInputs = [
   "src/process/ExecFileOutput.ts",
   "src/filesystem/RegularFile.ts",
   "src/application/ClientConfigurationPublication.ts",
@@ -127,11 +134,30 @@ it.each([
   "scripts/verify-package-update.mjs",
   "scripts/verify-windows-native-artifact.mjs",
   "docs/.vitepress/config.ts",
+  ".github/codeql/production.yml",
+  ".github/workflows/codeql.yml",
   ".github/workflows/release.yml",
   ".github/actions/publish-mcp/action.yml",
-])("retains production or release input %s", (path) => {
+];
+
+it.each(productionInputs)("retains production or release input %s", (path) => {
   expect(excluded(path)).toBe(false);
   expect(triggerIgnored(path)).toBe(false);
+});
+
+it("checks out production inputs without the excluded test tree and colocated suites", async () => {
+  const checkout = workflowDocument.jobs.analyze.steps.find((step) =>
+    step.uses.startsWith("actions/checkout@"),
+  )?.with;
+  expect(checkout?.["persist-credentials"]).toBe(false);
+  expect(checkout?.["sparse-checkout-cone-mode"]).toBe(false);
+  const rules = z.string().parse(checkout?.["sparse-checkout"]);
+  const root = await createTestTempDirectory("rea-production-checkout-");
+  const selected = await sparseCheckoutFiles(root, rules, [
+    ...productionInputs,
+    ...omittedTests,
+  ]);
+  expect(selected).toEqual(productionInputs.toSorted());
 });
 
 it("retains all packaged entrypoints and the existing local-input threat model", async () => {
