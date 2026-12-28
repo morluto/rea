@@ -316,6 +316,7 @@ it("checks out test sources only for fast PRs and history only for revision comp
   )?.with;
   const sparse = z.string().parse(checkout?.["sparse-checkout"]);
   const depth = z.string().parse(checkout?.["fetch-depth"]);
+  const ref = z.string().parse(checkout?.ref);
   const fastSweep = "23 1,5,7,11,13,17,19,23 * * *";
   for (const [event, full, fullOnPush, schedule, expectedDepth, traceTests] of [
     ["pull_request", false, false, "", 0, true],
@@ -328,14 +329,22 @@ it("checks out test sources only for fast PRs and history only for revision comp
   ] as const) {
     const context = {
       env: { ...changes.env, CI_FULL: String(full) },
-      github: { event_name: event, event: { schedule } },
+      github: { event_name: event, event: { schedule }, sha: "event-sha" },
       vars: { REA_CI_FULL_ON_PUSH: String(fullOnPush) },
     };
-    const expand = (value: string) =>
+    const expand = (value: string, source = "") =>
       value.replace(/\$\{\{([^}]+)\}\}/gu, (_match, expression: string) =>
-        String(runInNewContext(expression, context, { timeout: 1_000 })),
+        String(
+          runInNewContext(
+            expression,
+            { ...context, inputs: { source_sha: source } },
+            { timeout: 1_000 },
+          ),
+        ),
       );
     expect(Number(expand(depth))).toBe(expectedDepth);
+    expect(expand(ref)).toBe(event === "pull_request" ? "" : "event-sha");
+    expect(expand(ref, "caller-sha")).toBe("caller-sha");
     const patterns = expand(sparse).trim().split("\n");
     expect(patterns).toContain("/.nvmrc");
     expect(patterns).toContain("/scripts/ci/");
