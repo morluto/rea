@@ -3459,6 +3459,7 @@
 * **ci:** merge portable test reports on Linux ARM64 ([#20170](https://github.com/morluto/rea/issues/20170)) ([657c664](https://github.com/morluto/rea/commit/657c664d366e1ac13b61a5d45832237bac626ca8))
 * **ci:** merge selected reports locally when Windows has no pending files ([#26050](https://github.com/morluto/rea/issues/26050)) ([fa041ab](https://github.com/morluto/rea/commit/fa041ab1dfe46e41912f141dc223c1599af24a28))
 * **ci:** merge single selected reports on the test runner ([#26017](https://github.com/morluto/rea/issues/26017)) ([8e5c223](https://github.com/morluto/rea/commit/8e5c223ff7a5e59b2442726935bfc101713cb944))
+* **ci:** merge single selected reports on x64 test runners ([#26297](https://github.com/morluto/rea/issues/26297)) ([43b652e](https://github.com/morluto/rea/commit/43b652efdc6333bf4075e5227f63cfa0ebe5dc36))
 * **ci:** name the local archive in recorded crash package installs ([#23443](https://github.com/morluto/rea/issues/23443)) ([32bf851](https://github.com/morluto/rea/commit/32bf851a08f05700fcebc6ab20c512abc04776f6))
 * **ci:** name the local tarball during package rehearsal ([#23371](https://github.com/morluto/rea/issues/23371)) ([2bc272c](https://github.com/morluto/rea/commit/2bc272c2baf83bf3777f3c78a2a3fd8e664d2507))
 * **ci:** name the local tarball in Windows package installs ([#23331](https://github.com/morluto/rea/issues/23331)) ([7b8b6cd](https://github.com/morluto/rea/commit/7b8b6cdfffbc48acc1bf343373616e42693ee0df))
