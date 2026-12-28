@@ -660,12 +660,17 @@ try {
       rea_arm_compatibility: [softfp, "r0:4", ["r0:4"]],
       rea_arm_base_scale: [softfp, "r1:4,r0:4", ["r1:4,r0:4"]],
       rea_arm_base_load: [softfp, "r1:4,r0:4", ["r0:4"]],
+      rea_arm_base_absolute: [softfp, "r0:4", ["r0:4"]],
+      rea_arm_base_split: [softfp, "r1:4,r0:4", []],
+      rea_arm_base_stack_load: [softfp, "r0:4", []],
     });
     for (const [procedure, ...parameters] of [
       ["rea_arm_vfp_scale", "d0:8"],
       ["rea_arm_vfp_load", "r0:4"],
       ["rea_arm_vfp_unchanged", "d0:8", "r0:4", "r1:4"],
       ["rea_arm_vfp_running_sum", "r0:4", "r1:4"],
+      ["rea_arm_vfp_pop"],
+      ["rea_arm_vfp_zero_test"],
     ]) {
       const [convention, ...storage] = optimized.assigned[procedure];
       assert.notEqual(convention, softfp, procedure);

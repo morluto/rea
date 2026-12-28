@@ -42,17 +42,17 @@ public final class ReaGhidraArmBaseFloat extends GhidraScript {
   }
 
   private record State(
-      AddressSet arguments, AddressSet unread, boolean vfpValue, boolean vfpResult) {
+      AddressSet arguments, AddressSet unread, AddressSet moved, boolean vfpValue) {
     State() {
-      this(new AddressSet(), new AddressSet(), false, false);
+      this(new AddressSet(), new AddressSet(), new AddressSet(), false);
     }
 
     State union(State other) {
       return new State(
           arguments.union(other.arguments),
           unread.union(other.unread),
-          vfpValue || other.vfpValue,
-          vfpResult || other.vfpResult);
+          moved.union(other.moved),
+          vfpValue || other.vfpValue);
     }
   }
 
@@ -114,7 +114,7 @@ public final class ReaGhidraArmBaseFloat extends GhidraScript {
     if (function.isExternal()) return PROTOTYPE;
     AddressSetView body = function.getBody();
     Address stackPointer = program.getCompilerSpec().getStackPointer().getAddress();
-    boolean returnsArgument = vfp.arguments().intersects(vfp.result());
+    Address zeroFlag = program.getRegister("ZR").getAddress();
     Registers observed = new Registers();
     Map<Address, State> states = new HashMap<>();
     states.put(
@@ -122,8 +122,8 @@ public final class ReaGhidraArmBaseFloat extends GhidraScript {
         new State(
             vfp.arguments().union(core.arguments()),
             new AddressSet(),
-            returnsArgument,
-            returnsArgument));
+            new AddressSet(),
+            vfp.arguments().intersects(vfp.result())));
     Deque<Address> pending = new ArrayDeque<>(states.keySet());
     while (!pending.isEmpty()) {
       Address address = pending.remove();
@@ -132,21 +132,25 @@ public final class ReaGhidraArmBaseFloat extends GhidraScript {
       State before = states.get(address);
       AddressSet reads = registers(instruction.getInputObjects());
       AddressSet writes = registers(instruction.getResultObjects());
+      boolean vfpWrite = writes.intersects(vfp.result());
       AddressSet unread = before.unread().subtract(reads).subtract(writes);
-      if (!writes.contains(stackPointer)) {
+      AddressSet moved =
+          vfpWrite ? new AddressSet() : before.moved().subtract(reads).subtract(writes);
+      String mnemonic = instruction.getMnemonicString();
+      if (!writes.contains(stackPointer) || mnemonic.startsWith("ldr")) {
         observed.arguments().add(before.arguments().intersect(reads));
         unread.add(writes);
       }
-      boolean move = instruction.getMnemonicString().startsWith("vmov");
+      boolean move = mnemonic.startsWith("vmov");
+      if (move || before.moved().intersects(reads) && !writes.contains(zeroFlag))
+        moved.add(writes.intersect(core.result()));
       if (move && reads.intersects(core.result())) unread.delete(vfp.result());
-      boolean vfpWrite = writes.intersects(vfp.result());
-      boolean vfpValue = before.vfpValue() || vfpWrite;
-      boolean vfpResult =
-          reads.union(writes).intersects(core.result())
-              ? vfpValue && !(move && writes.contains(core.result()))
-              : before.vfpResult() || vfpWrite;
       State after =
-          new State(before.arguments().subtract(writes), unread, vfpValue, vfpResult);
+          new State(
+              before.arguments().subtract(writes),
+              unread,
+              moved,
+              before.vfpValue() || vfpWrite);
       FlowType flow = instruction.getFlowType();
       List<Address> targets = new ArrayList<>();
       if (flow.isCall()) after = new State();
@@ -155,7 +159,8 @@ public final class ReaGhidraArmBaseFloat extends GhidraScript {
         if (flow.isTerminal()) {
           if (!unread.contains(core.result()))
             observed.result().add(unread.intersect(vfp.result()));
-          else if (!vfpResult) observed.result().add(core.result());
+          else if (!after.vfpValue() || moved.contains(core.result()))
+            observed.result().add(core.result());
         }
       }
       if (instruction.getFallThrough() != null) targets.add(instruction.getFallThrough());

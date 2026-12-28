@@ -73,9 +73,10 @@ is nonzero.
 
 Ghidra's default ARM prototype expects typed `float` and `double` values in VFP
 registers. The file's default does not settle every function either: one built
-with `pcs("aapcs-vfp")` uses VFP registers, and GCC 8.3 does the same for some
-`static` functions of a `softfp` build. Ghidra records neither convention. It
-leaves a typed function unlabeled or labels it `__stdcall`, its own default.
+with `pcs("aapcs-vfp")` uses VFP registers, and GCC 8.3 and Clang 18 do the same
+for some `static` functions of a `softfp` build. Ghidra records neither
+convention. It leaves a typed function unlabeled or labels it `__stdcall`, its
+own default.
 
 After a fresh import's analysis, REA therefore reads the code of each typed
 function that `__stdcall` and `__stdcall_softfp` would give different storage.
@@ -86,8 +87,8 @@ keeps what Ghidra recorded:
 
 - A function that uses VFP registers.
 - A function whose code does not decide, for example because it ignores its
-  `double` parameter, returns it unchanged or only passes it on. Its storage can
-  be wrong.
+  `double` parameter, returns it unchanged, only passes it on or leaves a value
+  in both kinds of result register. Its storage can be wrong.
 - A C++ method. Ghidra's `__thiscall` places `float` and `double` values in VFP
   registers.
 - A function without a signature. The decompiler finds its registers in the code.
