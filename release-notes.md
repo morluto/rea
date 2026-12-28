@@ -3708,6 +3708,7 @@
 * **ci:** share MCP startup across small completion probes ([#26254](https://github.com/morluto/rea/issues/26254)) ([a1ee6fc](https://github.com/morluto/rea/commit/a1ee6fc70f4afb2b89c6671196de7f5f96400142))
 * **ci:** share Node bytecode across Apple test phases ([#25998](https://github.com/morluto/rea/issues/25998)) ([571d632](https://github.com/morluto/rea/commit/571d63236ca7d749ef81af3d646d95137601a375))
 * **ci:** share Node bytecode across curated Windows tests ([#26030](https://github.com/morluto/rea/issues/26030)) ([6f3d0e3](https://github.com/morluto/rea/commit/6f3d0e308e7c390f13b5db605719b65cf48c5cae))
+* **ci:** share test source inputs for builds and Windows typechecking ([#26353](https://github.com/morluto/rea/issues/26353)) ([547340e](https://github.com/morluto/rea/commit/547340e09ba06e125984101a3ba9860d10306c11))
 * **ci:** share the build plan between test preparation and Knip ([#26324](https://github.com/morluto/rea/issues/26324)) ([fc8e6e2](https://github.com/morluto/rea/commit/fc8e6e28ab0e56b6d158ccbfd135e8e107c36481))
 * **ci:** share warm npm heap settings across Linux ARM64 jobs ([#23963](https://github.com/morluto/rea/issues/23963)) ([1841832](https://github.com/morluto/rea/commit/18418321390f26b96ee8368052ada24d96fcfea1))
 * **ci:** shorten open-ended coverage ranges in shard reports ([#23563](https://github.com/morluto/rea/issues/23563)) ([12cbd0e](https://github.com/morluto/rea/commit/12cbd0e2b7361a39524b5a377ba9303f1a486e7d))
