@@ -1,4 +1,8 @@
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
+import {
+  DEFAULT_REGF_HIVE_READER_LIMITS,
+  type RegfHiveReaderLimits,
+} from "../domain/artifactReaderLimits.js";
 import type { RegfHiveMetadata } from "../domain/formatMetadata/regfHiveMetadata.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import {
@@ -45,6 +49,7 @@ export class RegfHiveArtifactReader extends PositionalArtifactReader<RegfHiveMet
     path: string,
     admitted?: StableRegularFileDescriptor,
     private readonly expandedBytes?: number,
+    private readonly limits: RegfHiveReaderLimits = DEFAULT_REGF_HIVE_READER_LIMITS,
   ) {
     super(path, "registry hive", admitted);
   }
@@ -63,6 +68,7 @@ export class RegfHiveArtifactReader extends PositionalArtifactReader<RegfHiveMet
     try {
       layout = await parseRegfHive(initial.size, {
         read,
+        binLimit: this.limits.bin_count,
         budgetBytes: artifactExpansionBudgetBytes(
           initial.size,
           this.expandedBytes,

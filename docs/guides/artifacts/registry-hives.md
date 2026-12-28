@@ -41,6 +41,13 @@ offset, size, the offset the bin records for itself, the number of allocated and
 free cells, their byte totals, and `cells_examined`. When the walk of a bin's
 cells stopped, `stopped_at` is the file offset where it did.
 
+## Limits
+
+At most `artifact_limits.regf_hive.bin_count` hive bins are walked and listed.
+The default is the artifact member count (100,000). A hive with more bins is
+reported as `stopped` with `bin_limit_reached`; raise the limit to list the
+rest.
+
 ## Diagnostics
 
 A dirty hive and a checksum mismatch are reported and the bins are still walked.
@@ -61,6 +68,7 @@ They do not change `coverage.status`.
 | `bad_cell_size`          | A cell size is zero or not a multiple of 8. That bin is not walked further.     |
 | `cell_past_bin`          | A cell ends past its bin. That bin is not walked further.                       |
 | `read_budget_exhausted`  | The `artifact_limits.expanded_bytes` allowance ran out.                         |
+| `bin_limit_reached`      | The `artifact_limits.regf_hive.bin_count` limit stopped the walk.               |
 
 REA stops walking when a bin's header makes the next bin boundary untrustworthy.
 A bad cell inside a bin does not move the next bin boundary, so later bins are

@@ -16,6 +16,7 @@ export const REGF_DIAGNOSTIC_KINDS = [
   "bad_cell_size",
   "cell_past_bin",
   "read_budget_exhausted",
+  "bin_limit_reached",
 ] as const;
 export const regfDiagnosticKindSchema = z.enum(REGF_DIAGNOSTIC_KINDS);
 export type RegfDiagnosticKind = z.infer<typeof regfDiagnosticKindSchema>;

@@ -14,10 +14,11 @@ import {
   type RegfFixtureOptions,
 } from "./regfHive.fixture.js";
 
-const sourceOf = (bytes: Buffer, budgetBytes = 1 << 30) => {
+const sourceOf = (bytes: Buffer, budgetBytes = 1 << 30, binLimit = 100) => {
   const reads: { offset: number; length: number }[] = [];
   const source: RegfHiveSource = {
     budgetBytes,
+    binLimit,
     read: (offset, length) => {
       reads.push({ offset, length });
       return Promise.resolve(bytes.subarray(offset, offset + length));
@@ -182,6 +183,17 @@ describe("registry hive bin and cell framing", () => {
     expect(kinds(layout)).toEqual(["bins_past_end", "bad_bin_size"]);
     expect(layout.complete).toBe(false);
     expect(layout.limitations.join(" ")).toContain("offset 12288");
+  });
+
+  it("stops listing at the bin count limit and reports the rest as unwalked", async () => {
+    const bytes = regfHiveFixture({ bins: [{}, {}, {}] });
+    const { source, reads } = sourceOf(bytes, undefined, 2);
+    const layout = await parseRegfHive(bytes.length, source);
+    expect(layout.regions).toHaveLength(2);
+    expect(layout.complete).toBe(false);
+    expect(layout.metadata).toMatchObject({ traversal: "stopped" });
+    expect(kinds(layout)).toEqual(["bin_limit_reached"]);
+    expect(reads.every(({ offset }) => offset < 3 * 4096)).toBe(true);
   });
 
   it("reports bytes after the declared bins without reading them", async () => {

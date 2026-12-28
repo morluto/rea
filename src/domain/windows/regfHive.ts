@@ -88,6 +88,7 @@ const embeddedFileName = (baseBlock: Buffer): string | null => {
 export interface RegfHiveSource {
   readonly read: (offset: number, length: number) => Promise<Buffer>;
   readonly budgetBytes: number;
+  readonly binLimit: number;
 }
 
 export interface RegfBinRegion {
@@ -335,6 +336,15 @@ export const parseRegfHive = async (
     cursor < limit &&
     traversal === "walked"
   ) {
+    if (regions.length >= source.binLimit) {
+      traversal = "stopped";
+      diagnostics.add(
+        "bin_limit_reached",
+        cursor,
+        `The hive has more than artifact_limits.regf_hive.bin_count (${String(source.binLimit)}) hive bins; the bin at offset ${String(cursor)} and later are not walked. Raise that limit to list them`,
+      );
+      break;
+    }
     if (
       limit - cursor < BIN_HEADER_BYTES ||
       BIN_HEADER_BYTES > budget.remaining

@@ -600,6 +600,7 @@ const NON_ZIP_FORMATS = {
         path,
         sourceOf(options),
         options.readerLimits?.expanded_bytes,
+        options.readerLimits?.regf_hive,
       ),
   }),
   "lua-bytecode": container("lua-bytecode", {
