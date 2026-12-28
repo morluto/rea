@@ -1087,6 +1087,7 @@ const appleTests = [
 ] as const;
 const siteRuntimeInputs = [
   "website/worker.mjs",
+  "website/wrangler.toml",
   "website/public/assets/main.js",
   "website/public/assets/theme.js",
   "website/public/assets/licenses/dinosaur.txt",
@@ -1461,6 +1462,10 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
     "docs/.vitepress/documentation.ts",
     "README.md",
   ];
+  const siteChecks = [
+    "website/fragment-links.test.mjs",
+    "website/templates/contributors.html.tmpl",
+  ];
   const sharedSiteInputs = [
     "docs/assets/rea-showcases.svg",
     "website/README.md",
@@ -1506,7 +1511,7 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
     ...otherTests,
   ];
   const complete = [...builtInputs, ...sourcePublications, ...sourceTests];
-  const staticInputs = [...siteInputs, toolSummary, ...complete];
+  const staticInputs = [...siteInputs, ...siteChecks, toolSummary, ...complete];
   const formatter = z
     .object({ ignorePatterns: z.array(z.string()) })
     .parse(JSON.parse(await readRepoFile("../../../.oxfmtrc.json")));
@@ -1521,6 +1526,7 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
       typecheck,
       [
         ...siteRuntimeInputs,
+        ...siteChecks,
         ...sharedSiteInputs,
         allocationReport,
         ...sourceTests,

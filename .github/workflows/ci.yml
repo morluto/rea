@@ -566,16 +566,17 @@ jobs:
             /docs/guides/runtime/process-capture.md
             /docs/guides/web/browser-scenario-contract.md
             !/scripts/*website*.py
-            !/website/public/
+            !/website/
+            /website/README.md
+            /website/worker.mjs
+            /website/wrangler.toml
+            /website/locales/languages.json
             /website/public/assets/*.js
             /website/public/assets/licenses/
             /website/public/examples/
             !/docs/assets/**/*.jpg
             !/docs/assets/*.png
             !/docs/releases/*.contributions.json
-            !/website/artwork/*.png
-            !/website/locales/*/messages.po
-            !/website/locales/messages.pot
             ${{ (github.job == needs.changes.outputs.test_shard_job || (github.job == 'apple-artifacts' && env.NATIVE_SUITE == 'selected')) && needs.changes.outputs.test_shard_checkout && fromJSON(needs.changes.outputs.test_shard_checkout) || '' }}
             ${{ github.job == 'test-source' && needs.changes.outputs.test_source_checkout && fromJSON(needs.changes.outputs.test_source_checkout) || '' }}
             ${{ github.job == needs.changes.outputs.test_shard_job && runner.arch == 'X64' && needs.changes.outputs.test_x64_checkout && fromJSON(needs.changes.outputs.test_x64_checkout) || '' }}

@@ -1433,9 +1433,10 @@ for the repository skill snapshot.
 
 Portable tests and native test jobs keep the APK signature,
 CI analysis, process capture and browser scenario guides. They also keep
-website JavaScript, examples and packaged license notices. The formatter
+the website README, worker and its Wrangler configuration, language list,
+browser JavaScript, examples and packaged license notices. The formatter
 keeps the other top-level Markdown pages, guides, site files and website
-Python scripts. When a test reads another page, add it to the shared
+Python scripts. When a test reads another file, add it to the shared
 checkout and the Git fixture in `ciRequiredLanes.test.ts`.
 
 The test planner keeps publication files with the tests that read them. The
