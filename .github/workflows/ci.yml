@@ -1495,7 +1495,7 @@ jobs:
           CI_CURATED_WINDOWS_SELECTION: ${{ needs.build.outputs.windows_test_selection }}
           NODE_COMPILE_CACHE: ${{ runner.temp }}/vitest-bytecode
         run: >-
-          npx vitest run --coverage.enabled=false
+          node scripts/run-exact-tests.mjs ci-windows-curated --coverage.enabled=false
           --reporter=default --reporter=./scripts/ci/test-timing-reporter.mjs
           src/process/capture/FilesystemSnapshot.test.ts
           tests/process-global/filesystemSnapshotFallbackCancellation.test.ts
