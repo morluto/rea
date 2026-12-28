@@ -332,6 +332,22 @@ export const parseCpioOdcPrefix = (
           { field: "cpio", offset: cursor },
         ),
       );
+    let deviceValue = 0;
+    let inodeValue = 0;
+    let linksValue = 0;
+    for (const [offset, width, field] of [
+      [6, 6, "dev"],
+      [12, 6, "ino"],
+      [36, 6, "nlink"],
+      [42, 6, "rdev"],
+      [48, 11, "mtime"],
+    ] as const) {
+      const value = octalField(header, offset, width, field);
+      if (!value.ok) return finish(value.error);
+      if (field === "dev") deviceValue = value.value;
+      else if (field === "ino") inodeValue = value.value;
+      else if (field === "nlink") linksValue = value.value;
+    }
     const mode = octalField(header, 18, 6, "mode");
     if (!mode.ok) return finish(mode.error);
     const uid = octalField(header, 24, 6, "uid");
@@ -463,20 +479,15 @@ export const parseCpioOdcPrefix = (
       contents = Buffer.from(body);
       symlinkTarget = observedSymlinkTarget(contents).text;
     } else if (kind === "file") contents = Buffer.from(body);
-    if (kind === "file" && contents !== null) {
-      const links = octalField(header, 36, 6, "nlink");
-      if (!links.ok) return finish(links.error);
-      const device = octalField(header, 6, 6, "dev");
-      if (!device.ok) return finish(device.error);
-      const inode = octalField(header, 12, 6, "ino");
-      if (!inode.ok) return finish(inode.error);
-      if (links.value > 1) {
-        const key = `${String(device.value)}:${String(inode.value)}`;
-        appendToMapList(hardLinks, key, {
+    if (kind === "file" && contents !== null && linksValue > 1) {
+      appendToMapList(
+        hardLinks,
+        `${String(deviceValue)}:${String(inodeValue)}`,
+        {
           index: members.length,
-          linkCount: links.value,
-        });
-      }
+          linkCount: linksValue,
+        },
+      );
     }
     members.push({
       name,
