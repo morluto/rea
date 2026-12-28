@@ -1,3 +1,4 @@
+import { layoutElementLimitSchema } from "./webElementLayout.js";
 import { isAbsolute, normalize } from "node:path";
 import { z } from "zod";
 import { declaredCheckedPattern } from "./schemaConstraints.js";
@@ -256,6 +257,11 @@ const inspectWebPageInputFacts = {
 export const inspectWebPageShapeSchema = z.strictObject({
   ...inspectWebPageInputFacts,
   include_script_sources: z.boolean().default(false),
+  max_layout_elements: layoutElementLimitSchema
+    .optional()
+    .describe(
+      "Opt in to raw main-document CDP bounds and selected computed styles for the first N DOM elements (1–4096, including elements without layout boxes). Omit to skip layout.",
+    ),
 });
 
 const inspectWebPageWithSourceShapeSchema = z.strictObject({

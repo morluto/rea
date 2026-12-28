@@ -161,6 +161,7 @@ describe("browser comparison input boundary", () => {
       const invalid = invalidComparisonInputs(passive, scenario);
       expect(advertised.inputSchema).toMatchObject({
         properties: {
+          layout_change_offset: { type: "integer", minimum: 0 },
           max_response_match_work: { type: "integer", minimum: 1 },
         },
       });
@@ -168,7 +169,7 @@ describe("browser comparison input boundary", () => {
         "max_response_match_work",
       );
       expect(advertised.description).toContain(
-        "before + after + [max_response_match_work]; before_scenario + after_scenario + [normalization]",
+        "before + after + [layout_change_offset] + [max_response_match_work]; before_scenario + after_scenario + [normalization]",
       );
       const runtimeOnlyInvalid = [
         ...invalid.runtimeOnlyInvalid,
@@ -187,7 +188,7 @@ describe("browser comparison input boundary", () => {
       for (const { input, advertisedValid, runtimeValid } of [
         ...[
           passive,
-          { ...passive, max_response_match_work: 10 },
+          { ...passive, max_response_match_work: 10, layout_change_offset: 0 },
           defaultFilledPassive,
           scenario,
           withoutNormalization,
@@ -198,6 +199,7 @@ describe("browser comparison input boundary", () => {
         })),
         ...[
           ...invalid.advertisedInvalid,
+          { ...passive, layout_change_offset: -1 },
           ...[0, 1.5, maximumResponseMatchWork + 1].map(
             (max_response_match_work) => ({
               ...passive,

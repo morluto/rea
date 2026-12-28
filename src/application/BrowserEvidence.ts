@@ -200,6 +200,10 @@ const browserParameters = (
           input.before.inspection.capture_window.ended_at,
         after_target_id: input.after.inspection.target.target_id,
         after_capture_ended_at: input.after.inspection.capture_window.ended_at,
+        ...("layout_change_offset" in input &&
+        input.layout_change_offset !== undefined
+          ? { layout_change_offset: input.layout_change_offset }
+          : {}),
         ...("max_response_match_work" in input &&
         input.max_response_match_work !== undefined
           ? { max_response_match_work: input.max_response_match_work }
@@ -261,6 +265,10 @@ const browserParameters = (
       : {}),
     ...("include_accessibility_text" in input
       ? {
+          ...("max_layout_elements" in input &&
+          input.max_layout_elements !== undefined
+            ? { max_layout_elements: input.max_layout_elements }
+            : {}),
           include_accessibility_text: input.include_accessibility_text,
           include_console_text: input.include_console_text,
           include_json_body_shapes: input.include_json_body_shapes,
