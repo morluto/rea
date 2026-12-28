@@ -272,6 +272,8 @@ it("merges one passing ARM64 shard locally when no Windows report is needed", as
     CI_VERIFY_TEST_INVENTORY: "true",
     CI_TEST_SELECTION: "${{ needs.changes.outputs.test_selection }}",
     CI_APPLE_SELECTED: test.steps.find(isTestReport)?.env?.CI_APPLE_SELECTED,
+    CI_WINDOWS_SELECTED:
+      test.steps.find(isTestReport)?.env?.CI_WINDOWS_SELECTED,
   });
   const upload = shard.steps.find((step) => step.with?.name === "test-results");
   for (const [outcome, slot, count, arch, windows, shadow, eligible] of [
@@ -281,7 +283,7 @@ it("merges one passing ARM64 shard locally when no Windows report is needed", as
     ["success", "1/2", 2, "ARM64", "false", "", false],
     ["success", "1/1", 2, "ARM64", "false", "", false],
     ["success", "1/1", 1, "X64", "false", "", false],
-    ["success", "1/1", 1, "ARM64", "true", "", false],
+    ["success", "1/1", 1, "ARM64", "true", "", true],
     ["success", "1/1", 1, "ARM64", "", "", false],
     ["success", "1/1", 1, "ARM64", "false", "123", false],
   ] as const) {
@@ -298,26 +300,25 @@ it("merges one passing ARM64 shard locally when no Windows report is needed", as
       }),
     ).toBe(eligible);
   }
-  for (const [merged, verified] of [
-    ["success", "success"],
-    ["success", "failure"],
-    ["failure", "skipped"],
-    ["skipped", "skipped"],
+  for (const [merged, verified, ready, publish] of [
+    ["success", "success", "true", true],
+    ["success", "success", "", false],
+    ["success", "failure", "true", false],
+    ["failure", "skipped", "", false],
+    ["skipped", "skipped", "", false],
   ] as const) {
     const steps = {
       single_merge: { outcome: merged },
-      single_inventory: { outcome: verified },
+      single_inventory: { outcome: verified, outputs: { ready } },
     };
     expect(stepConditionValue(report?.if, { steps })).toBe(
       merged === "success",
     );
-    expect(stepConditionValue(upload?.if, { steps })).toBe(
-      verified === "success",
-    );
+    expect(stepConditionValue(upload?.if, { steps })).toBe(publish);
   }
 });
 
-it("requires nonempty JUnit and JSON files before publishing a single shard", async () => {
+it("requires complete reports and no pending Windows files before publishing a single shard", async () => {
   const step = (await workflow())["test-shard"].steps.find(isTestReport);
   const command = z.string().parse(step?.run);
   const root = await createTestTempDirectory("rea-ci-single-report-");
@@ -333,10 +334,14 @@ it("requires nonempty JUnit and JSON files before publishing a single shard", as
     success: true,
     files: [{ name, durationMs: 1, state: "passed" }],
   });
-  const check = () =>
-    executeTimingReport(
+  const output = join(root, "step-output");
+  const check = async () => {
+    await writeFile(output, "");
+    return executeTimingReport(
       root,
       {
+        GITHUB_OUTPUT: output,
+        CI_WINDOWS_SELECTED: "true",
         CI_VERIFY_TEST_INVENTORY: "true",
         CI_TEST_SELECTION: JSON.stringify({
           version: 3,
@@ -348,12 +353,14 @@ it("requires nonempty JUnit and JSON files before publishing a single shard", as
       },
       ["bash", "-e", "-c", command],
     );
+  };
   const reports = [
     [join(root, "test-results.xml"), "<testsuites/>"],
     [join(root, "test-results.json"), "{}"],
   ] as const;
   for (const [path, content] of reports) await writeFile(path, content);
   await expect(check()).resolves.toMatchObject({ stderr: "" });
+  expect(await readFile(output, "utf8")).toBe("ready=true\n");
   for (const [path, content] of reports) {
     await rm(path);
     await expect(check(), path).rejects.toMatchObject({ code: 1, stderr: "" });
@@ -361,6 +368,23 @@ it("requires nonempty JUnit and JSON files before publishing a single shard", as
     await expect(check(), path).rejects.toMatchObject({ code: 1, stderr: "" });
     await writeFile(path, content);
   }
+  await mkdir(join(root, "tests"));
+  await writeFile(
+    join(root, name),
+    'it.skipIf(process.platform !== "win32")("Windows", () => {});',
+  );
+  await writeTimingReport(root, {
+    version: 1,
+    success: true,
+    files: [{ name, durationMs: 1, state: "skipped" }],
+  });
+  await check();
+  expect(await readFile(output, "utf8")).toBe("");
+  expect(
+    JSON.parse(
+      await readFile(join(root, ".cache/ci-windows-test-files.json"), "utf8"),
+    ),
+  ).toEqual([name]);
   await writeTimingReport(root, { version: 1, success: true, files: [] });
   await expect(check()).rejects.toMatchObject({
     code: 1,
