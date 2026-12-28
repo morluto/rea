@@ -1,6 +1,9 @@
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { verifyPackageInstall } from "../../../scripts/verify-package-install.mjs";
+import {
+  tarballEnvironment,
+  verifyPackageInstall,
+} from "../../../scripts/verify-package-install.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const oldSpace = "--max-old-space-size=1024";
@@ -36,6 +39,10 @@ it.each([
       UV_THREADPOOL_SIZE: "2",
       HOME: workspace,
     });
+    expect(tarballEnvironment(environment)).toEqual({
+      ...environment,
+      NODE_OPTIONS: nodeOptions,
+    });
     const calls: string[] = [];
     const probes: string[] = [];
     await verifyPackageInstall({
@@ -46,14 +53,15 @@ it.each([
       commands: {
         async execNpm(args: string[], { env }: { env: NodeJS.ProcessEnv }) {
           const macRepack = runner === macOS && args[0] === "pack";
-          const armInstall = runner === linuxArm64 && args[0] === "install";
+          const armRepack = runner === linuxArm64 && args[0] === "pack";
+          const semiSpace = armRepack ? "4" : "8";
           const npmWorkers =
             args[0] === "install" ? workers : environment.UV_THREADPOOL_SIZE;
           expect(env).toEqual({
             ...environment,
             NODE_OPTIONS:
-              macRepack || armInstall
-                ? ["--max-semi-space-size=8", inherited]
+              macRepack || runner === linuxArm64
+                ? [`--max-semi-space-size=${semiSpace}`, inherited]
                     .filter(Boolean)
                     .join(" ")
                 : nodeOptions,
