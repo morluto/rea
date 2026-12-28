@@ -758,6 +758,35 @@ describe("page overlap scan", () => {
     }
   };
 
+  it("counts header arrays that overlap inside a page covering both", async () => {
+    const section = unwindInfoSection({
+      common: [0x0100_0000],
+      pages: [
+        {
+          kind: "regular",
+          functionOffset: 0x1000,
+          functions: [[0x1000, 0] as const],
+        },
+      ],
+      end: 0x1001,
+    });
+    section.writeUInt32LE(24, 4);
+    const header = await readUnwindInfoHeader(
+      new BinaryReader(section, true, "macho"),
+    );
+    const issues = new Uint8Array(1);
+    expect(
+      await markOverlaps(
+        header,
+        Uint32Array.of(0),
+        Uint32Array.of(section.length),
+        issues,
+        undefined,
+      ),
+    ).toBe(1);
+    expect(issues[0]).not.toBe(0);
+  });
+
   it("finishes, and stops during both the sort and the sweep", async () => {
     const control = await scan();
     expect(control.overlapping).toBe(0);

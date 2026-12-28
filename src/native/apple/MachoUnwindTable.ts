@@ -113,6 +113,7 @@ export const markOverlaps = async (
     signal,
   );
   let furthest = -1;
+  let furthestHeader = -1;
   let overlappingHeaderArrays = 0;
   let swept = 0;
   for (const current of sorted) {
@@ -122,7 +123,12 @@ export const markOverlaps = async (
     if (furthest >= 0 && startOf(current) < endOf(furthest)) {
       for (const at of [current, furthest])
         if (at < pages) issues[at]! |= pageIssueBit("overlaps");
-      if (current >= pages && furthest >= pages) overlappingHeaderArrays += 1;
+    }
+    if (current >= pages) {
+      if (furthestHeader >= 0 && startOf(current) < endOf(furthestHeader))
+        overlappingHeaderArrays += 1;
+      if (furthestHeader < 0 || endOf(current) > endOf(furthestHeader))
+        furthestHeader = current;
     }
     if (furthest < 0 || endOf(current) > endOf(furthest)) furthest = current;
   }
