@@ -6,6 +6,7 @@ on:
   pull_request:
     paths:
       - ".github/workflows/real-client-registration.yml"
+      - "scripts/ci/archive-build-sources.sh"
       - ".github/actions/windows-cross-compiler/action.yml"
       - ".nvmrc"
       - ".npmrc"
@@ -65,7 +66,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: &client-sources |
+            /*
+            !/docs/
+            !/website/
+            /website/README.md
+            /website/public/assets/licenses/
+            !/src/**/*.test.ts
+            !/tests/
       - name: Verify the catalog in an isolated native client
+        shell: bash
         env:
           CLIENT: ${{ matrix.client }}
           CLIENT_PACKAGE: ${{ matrix.package }}
@@ -84,8 +95,7 @@ jobs:
             fi
           fi
 
-          # Only tracked source and these three inputs enter the container.
-          git archive HEAD | docker run --pull=never -i --name native-client --user node \
+          bash scripts/ci/archive-build-sources.sh clients | docker run --pull=never -i --name native-client --user node \
             -e CLIENT -e CLIENT_PACKAGE -e CLIENT_VERSION \
             -e REA_VERIFY_CODEX_FAILURE_PATH=/tmp/codex-registration-failure.json \
             "$image" bash -eu -o pipefail -c '
@@ -155,6 +165,8 @@ jobs:
           repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *client-sources
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc

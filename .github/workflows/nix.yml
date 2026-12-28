@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/nix.yml
+      - scripts/ci/archive-build-sources.sh
       - flake.nix
       - flake.lock
       - nix/**
@@ -46,6 +47,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/docs/
+            !/website/
+            /website/public/assets/licenses/
+            !/tests/
+            /tests/boundary/filesystem/nixToolchain.test.ts
       - name: Check the flake and boot the NixOS guest
         env:
           NIX_IMAGE: nixos/nix:2.36.1@sha256:c6d705b3a31501522d4492c4c136d785618a593ea0f30a6be1cbf3e5d8e0fc90
@@ -56,7 +65,7 @@ jobs:
           EXPECTED_SYSTEM: ${{ matrix.system }}
         shell: bash
         run: |
-          git archive HEAD | docker run --rm -i -w /source -e NIX_CONFIG -e EXPECTED_SYSTEM "$NIX_IMAGE" bash -euc '
+          bash scripts/ci/archive-build-sources.sh nix | docker run --rm -i -w /source -e NIX_CONFIG -e EXPECTED_SYSTEM "$NIX_IMAGE" bash -euc '
             tar -xf -
             test "$(nix eval --impure --raw --expr builtins.currentSystem)" = "$EXPECTED_SYSTEM"
             nix flake check --no-write-lock-file -L
