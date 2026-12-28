@@ -133,6 +133,7 @@ jobs:
       test_x64_shards: ${{ steps.plan.outputs.test_x64_shards }}
       test_x64_checkout: ${{ steps.plan.outputs.test_x64_checkout }}
       test_windows_checkout: ${{ steps.plan.outputs.test_windows_checkout }}
+      test_windows_package_checkout: ${{ steps.plan.outputs.test_windows_package_checkout }}
       test_report_checkout: ${{ steps.plan.outputs.test_report_checkout }}
       test_shard_job: ${{ steps.plan.outputs.test_shard_job }}
       typed_lint_files: ${{ steps.plan.outputs.typed_lint_files }}
@@ -581,8 +582,10 @@ jobs:
             ${{ github.job == 'apple-artifacts' && env.NATIVE_SUITE != 'selected' && env.APPLE_COMPILER_CHECKOUT && env.APPLE_PACKAGED_CHECKOUT && '!/**/*.test.ts' || '' }}
             ${{ github.job == 'apple-artifacts' && env.NATIVE_SUITE == env.APPLE_COMPILER_SUITE && env.APPLE_COMPILER_CHECKOUT && fromJSON(env.APPLE_COMPILER_CHECKOUT) || '' }}
             ${{ github.job == 'apple-artifacts' && env.NATIVE_SUITE == 'tests' && env.APPLE_PACKAGED_CHECKOUT && fromJSON(env.APPLE_PACKAGED_CHECKOUT) || '' }}
+            ${{ github.job == 'windows-curated' && env.NATIVE_SUITE == 'capabilities' && needs.changes.outputs.test_windows_checkout && fromJSON(needs.changes.outputs.test_windows_checkout) || '' }}
+            ${{ github.job == 'windows-curated' && (env.NATIVE_SUITE == 'portable' || env.NATIVE_SUITE == 'package') && needs.changes.outputs.test_windows_package_checkout && fromJSON(needs.changes.outputs.test_windows_package_checkout) || '' }}
             ${{ github.job == 'windows-curated' && env.NATIVE_SUITE == 'portable' && '!/**/*.test.ts' || '' }}
-            ${{ github.job == 'windows-curated' && (env.NATIVE_SUITE == 'capabilities' || env.NATIVE_SUITE == 'package') && needs.changes.outputs.test_windows_checkout && fromJSON(needs.changes.outputs.test_windows_checkout) || '' }}
+            ${{ github.job == 'windows-curated' && env.NATIVE_SUITE == 'portable' && needs.changes.outputs.test_windows_package_checkout && '!/tests/**' || '' }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
