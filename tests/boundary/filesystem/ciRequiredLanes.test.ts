@@ -781,6 +781,55 @@ it("requires each named SQLite compatibility test while retaining both directory
   ]);
 });
 
+it("keeps portable test inputs while skipping published media, translations and release records", async () => {
+  const { jobs } = await workflow();
+  const [source, shard, broad] = [
+    "test-source",
+    "test-shard",
+    "test-shard-broad",
+  ].map(
+    (name) =>
+      stepsSchema
+        .parse(jobs[name]?.steps)
+        .find((step) => step.uses?.startsWith("actions/checkout@"))?.with,
+  );
+  expect(shard).toEqual(source);
+  expect(broad).toEqual(source);
+  expect(source?.["sparse-checkout-cone-mode"]).toBe(false);
+  const rules = z.string().parse(source?.["sparse-checkout"]);
+  const inputs = [
+    ".github/actions/npm-cache/action.yml",
+    "package-lock.json",
+    "patches/release-please.patch",
+    "scripts/ci/test-group.mjs",
+    "src/domain/example.test.ts",
+    "tests/boundary/example.test.ts",
+    "tests/fixtures/images/example.jpg",
+    "docs/assets/rea-showcases.svg",
+    "docs/releases/notes.md",
+    "docs/getting-started/installation.md",
+    "README.md",
+    "website/locales/languages.json",
+    "website/public/assets/main.js",
+    "website/public/assets/theme.js",
+    "website/public/examples/notes-electron/renderer.js",
+  ];
+  const root = await createTestTempDirectory("rea-portable-checkout-");
+  const selected = await sparseCheckoutFiles(root, rules, [
+    ...inputs,
+    "docs/assets/readme/hero.jpg",
+    "docs/assets/rea-hopper-analysis.png",
+    "docs/releases/7.1.0.contributions.json",
+    "website/artwork/rea-social-preview.png",
+    "website/locales/fr/messages.po",
+    "website/locales/messages.pot",
+    "website/public/assets/showcase-tabs/aegis.jpg",
+    "website/public/assets/hero/paper-boat.mp4",
+    "website/public/contributors/avatars.png",
+  ]);
+  expect(selected).toEqual(inputs.toSorted());
+});
+
 it("exports every canonical scope with read authority for admission and keeps telemetry outside the gate", async () => {
   const { jobs } = await workflow();
   const CI_FLAGS = await scopeFlags();
