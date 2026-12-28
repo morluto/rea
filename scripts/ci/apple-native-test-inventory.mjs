@@ -5,8 +5,8 @@ import { darwinGatedTests } from "./darwin-gated-tests.mjs";
 import { gitRepository } from "./git-repository.mjs";
 import {
   isCheckoutTest,
-  publicationCheckoutRules,
   testCheckout,
+  testResourceRules,
 } from "./test-selection.mjs";
 
 export const requiredAppleTests = [
@@ -71,7 +71,7 @@ if (
     const files = [...inventory.compiler, ...inventory.packaged];
     const regular =
       files.every(isCheckoutTest) && gitRepository().regularFilesAtHead(files);
-    const rules = publicationCheckoutRules((test) => files.includes(test));
+    const rules = testResourceRules((test) => files.includes(test));
     for (const [name, tests] of Object.entries(inventory)) {
       const checkout = regular ? testCheckout(rules, tests) : "";
       lines.push(`${name}_checkout=${checkout}`);

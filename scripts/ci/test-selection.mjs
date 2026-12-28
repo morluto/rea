@@ -104,7 +104,8 @@ const releaseConfiguration = "tests/conformance/releaseConfiguration.test.ts";
 const cursorPlugin = "tests/conformance/cursorPlugin.test.ts";
 const readmeConsistency = "tests/conformance/readmeConsistency.test.ts";
 const productCatalog = "tests/boundary/filesystem/productCatalog.test.ts";
-const publicationInputs = {
+const cliParity = "tests/boundary/cli/cliParityGoldens.test.ts";
+const testResources = {
   "CHANGELOG.md": [releaseConfiguration],
   "assets/rea-plugin.png": [cursorPlugin],
   ".cursor-plugin/": [releaseConfiguration, cursorPlugin],
@@ -127,17 +128,24 @@ const publicationInputs = {
     "src/domain/numericLimitRegistry.test.ts",
     "tests/conformance/artifactComparisonDocs.test.ts",
   ],
+  "tests/fixtures/cli-parity/": [cliParity],
+  "tests/support/analysis-efficiency/": [
+    readmeConsistency,
+    "tests/boundary/browser/electronActiveHook.test.ts",
+    "tests/boundary/cli/nativeEfficiencyComparison.test.ts",
+    "tests/evaluation/analysisEfficiencyComparison.test.ts",
+  ],
 };
 
-export function publicationCheckoutRules(includesTest, inherited = []) {
-  return Object.entries(publicationInputs)
+export function testResourceRules(includesTest, inherited = []) {
+  return Object.entries(testResources)
     .filter(([, readers]) => !readers.some(includesTest))
     .map(([path]) => "!/" + path)
     .filter((rule) => !inherited.includes(rule));
 }
 
-export const builtPublicationCheckoutRules = () =>
-  publicationCheckoutRules((test) => projectForTest(test).group === "built");
+export const builtTestResourceRules = () =>
+  testResourceRules((test) => projectForTest(test).group === "built");
 
 export function testCheckout(rules, files = []) {
   if (!files.every(isCheckoutTest)) return "";
@@ -499,10 +507,7 @@ const EXPLICIT_TEST_OWNERS = [
     "tests/boundary/pcap/pcapProviderCrossPlatform.test.ts",
     "tests/boundary/pcap/pcapProviderWindowsStubs.test.ts",
   ].map((owner) => ["tests/fixtures/pcap/{tshark,capinfos}-stub.cmd", owner]),
-  [
-    "tests/fixtures/cli-parity/*.txt",
-    "tests/boundary/cli/cliParityGoldens.test.ts",
-  ],
+  ["tests/fixtures/cli-parity/*.txt", cliParity],
   [
     "tests/boundary/cli/cliContractSchemaParity.uncomparable.json",
     "tests/boundary/cli/cliContractSchemaParity.test.ts",

@@ -202,6 +202,12 @@ it("includes nested test inputs only on the coverage shard that reads them", asy
   const catalog = "tests/boundary/filesystem/productCatalog.test.ts";
   const variants = "tests/conformance/architectureVariantDocs.test.ts";
   const comparison = "tests/conformance/artifactComparisonDocs.test.ts";
+  const parity = "tests/boundary/cli/cliParityGoldens.test.ts";
+  const efficiency = [
+    "tests/boundary/browser/electronActiveHook.test.ts",
+    "tests/boundary/cli/nativeEfficiencyComparison.test.ts",
+    "tests/evaluation/analysisEfficiencyComparison.test.ts",
+  ];
   const { plan, shards } = await timedCheckout(
     "full",
     ["evaluation", "conformance", "boundary"],
@@ -212,6 +218,8 @@ it("includes nested test inputs only on the coverage shard that reads them", asy
       catalog,
       variants,
       comparison,
+      parity,
+      ...efficiency,
       CI_TEST_SELECTION_TEST,
       ...fixtures,
       ...Array.from({ length: 164 }, (_, i) => `tests/evaluation/${i}.test.ts`),
@@ -242,6 +250,10 @@ it("includes nested test inputs only on the coverage shard that reads them", asy
         expected.push("!/docs/getting-started/");
     }
     expected.push("!/licenses/");
+    if (!assigned.includes(parity))
+      expected.push("!/tests/fixtures/cli-parity/");
+    if (![readmes, ...efficiency].some((test) => assigned.includes(test)))
+      expected.push("!/tests/support/analysis-efficiency/");
     expect(inputs.split("\n").filter(Boolean).toSorted()).toEqual(
       expected.toSorted(),
     );
@@ -278,6 +290,8 @@ it("runs only assigned tests and preserves weights when Git requires a full chec
       "!/docs/getting-started/",
       "!/docs/providers/",
       "!/docs/reference/",
+      "!/tests/fixtures/cli-parity/",
+      "!/tests/support/analysis-efficiency/",
     ];
     expect(inputs.split("\n")).toEqual(expected);
   }
