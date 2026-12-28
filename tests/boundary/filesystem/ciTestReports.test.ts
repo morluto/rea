@@ -15,6 +15,7 @@ import { runningTestDeadline } from "../../support/runningTestDeadline.js";
 import {
   gateOutputs,
   runRequiredGate,
+  sparseCheckoutFiles,
   workflowGit,
 } from "../../support/workflowGit.js";
 import {
@@ -412,8 +413,24 @@ it("keeps coverage sources and narrows test inputs only after the entire suite p
   const checkout = steps.find((step) =>
     step.uses?.startsWith("actions/checkout@"),
   )?.with;
-  expect(checkout?.["sparse-checkout-cone-mode"] ?? true).toBe(true);
+  expect(checkout?.["sparse-checkout-cone-mode"]).toBe(false);
   const paths = z.string().parse(checkout?.["sparse-checkout"]);
+  const required = [
+    ".github/actions/npm-cache/action.yml",
+    "package-lock.json",
+    "scripts/ci/test-report.mjs",
+    "src/cli.ts",
+    "src/kernel/isRecord.ts",
+    "tests/ciTestSequencer.ts",
+    "tests/support/testDeadlines.ts",
+    "vitest.config.ts",
+  ];
+  const fastTests = ["src/config.test.ts", "src/kernel/isRecord.test.ts"];
+  const diagnostics = [
+    "src/cli/main.test.ts",
+    "tests/evaluation/example.test.ts",
+  ];
+  const rules = new Map<string, string>();
   for (const [tier, mode, source, shard, narrow] of [
     ["fast", "full", "success", "success", true],
     ["full", "full", "skipped", "success", true],
@@ -442,13 +459,31 @@ it("keeps coverage sources and narrows test inputs only after the entire suite p
       .split("\n")
       .map((line) =>
         line.startsWith("${{") ? conditionValue(line, context) : line,
-      );
-    expect(inputs).toEqual([
-      ".github",
-      "scripts",
-      narrow && tier === "fast" ? "src/kernel" : "src",
-      narrow ? "tests/support" : "tests",
+      )
+      .filter(Boolean)
+      .join("\n");
+    const scope = narrow ? tier : "diagnostics";
+    if (rules.has(scope)) {
+      expect(inputs).toBe(rules.get(scope));
+      continue;
+    }
+    rules.set(scope, inputs);
+    const root = await createTestTempDirectory("rea-report-checkout-");
+    const files = await sparseCheckoutFiles(root, inputs, [
+      ...required,
+      "src/cli/main.ts",
+      ...fastTests,
+      ...diagnostics,
+      "docs/README.md",
     ]);
+    expect(files).toEqual(
+      [
+        ...required,
+        ...(scope === "fast" ? [] : ["src/cli/main.ts"]),
+        ...(scope === "full" ? [] : fastTests),
+        ...(narrow ? [] : diagnostics),
+      ].sort(),
+    );
   }
 });
 
