@@ -124,6 +124,7 @@ const providerBuildScripts = [
 ];
 
 const unusedProviderInputs = [
+  "scripts/verify-jvm.mjs",
   "scripts/ci/plan.mjs",
   "scripts/verify/clients/workspace.mjs",
   "scripts/lint/new-comments.mjs",
@@ -140,6 +141,11 @@ it("keeps each provider's focused tests and their build inputs in the checkout",
       "real-evm-interface.yml",
       "compiler-artifact-portability",
       [
+        "scripts/verify-evm-interface.mjs",
+        "scripts/verify-solc-artifacts.mjs",
+        "scripts/verify-solidity-abi.mjs",
+        "scripts/verify-solidity-metadata.mjs",
+        "scripts/verify-solidity-source-map.mjs",
         "tests/fixtures/evm/interface.ts",
         "scripts/fixtures/evm-fixture-toolchain/package-lock.json",
         "scripts/fixtures/solidity/compiler-artifacts.mjs",
@@ -149,6 +155,8 @@ it("keeps each provider's focused tests and their build inputs in the checkout",
       "real-packet-capture.yml",
       "tshark",
       [
+        "scripts/verify-packet-capture.mjs",
+        "scripts/verify-pcap.mjs",
         "tests/fixtures/pcap/offlineHttpCapture.ts",
         "tests/fixtures/pcap/pcapTestTools.ts",
       ],
@@ -157,6 +165,7 @@ it("keeps each provider's focused tests and their build inputs in the checkout",
       "real-signal-recording.yml",
       "sigrok",
       [
+        "scripts/verify-signal-recording.mjs",
         "tests/fixtures/descriptorCloseFailure.ts",
         "tests/fixtures/cliToolDescriptorCleanup.ts",
       ],
