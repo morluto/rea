@@ -22,6 +22,8 @@ const registry = () => {
       procedure: z.string().optional(),
       provider: z.array(z.enum(["desktop_build", "other"])).default([]),
       labels: z.array(z.string()).optional(),
+      finite: z.union([z.enum(["a", "b"]), z.enum(["b", "c"])]).optional(),
+      open: z.union([z.enum(["a"]), z.string()]).optional(),
       fail_on: z.enum(["warning", "error"]).optional(),
       evidence_output: z.string().optional(),
       targetFormat: z.enum(["dos-com", "raw-binary"]).optional(),
@@ -220,6 +222,11 @@ it.each([
   const reply = await serveInProcessCli(cli, ["--", "rea", ...words]);
   expect(reply.exitCode).toBe(0);
   expect(reply.stdout).toBe(value);
+});
+
+it("deduplicates overlapping enum choices and leaves open unions unrestricted", () => {
+  expect(completeInstructions("--finite", "")).toEqual(["a", "b", "c"]);
+  expect(completeInstructions("--open", "")).toEqual([]);
 });
 
 it("distinguishes enum flags from values consumed by a previous option", () => {
