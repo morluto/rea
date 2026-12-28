@@ -89,6 +89,7 @@ const workflow = async () =>
     .object({
       jobs: z.object({
         test: z.object({
+          "runs-on": z.string(),
           steps: stepsSchema,
           env: z.object({
             SHARD_RESULT: z.string(),
@@ -421,6 +422,9 @@ it("requires a published report and a passing shard before skipping report setup
       "test-shard": { result, outputs: { reported: String(reported) } },
     };
     const env = { REPORT_READY: needsValue(test.env.REPORT_READY, needs) };
+    expect(needsValue(test["runs-on"], needs)).toBe(
+      reuse ? "ubuntu-slim" : "ubuntu-24.04-arm",
+    );
     for (const step of setup)
       expect(
         stepConditionValue(step.if, { needs, env, cancelled: () => false }),
