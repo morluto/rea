@@ -3655,6 +3655,7 @@
 * **ci:** skip impossible matches in architecture text guards ([#24923](https://github.com/morluto/rea/issues/24923)) ([5ba2e4d](https://github.com/morluto/rea/commit/5ba2e4d12e9a293a17a8a1eff6c3f046145a52b6))
 * **ci:** skip impossible matches in two architecture guards ([#23921](https://github.com/morluto/rea/issues/23921)) ([6df4ff1](https://github.com/morluto/rea/commit/6df4ff1a2ecff25865ff58debfcc700c973e4ffc))
 * **ci:** skip install hooks in the portable report job ([#23526](https://github.com/morluto/rea/issues/23526)) ([e6241e1](https://github.com/morluto/rea/commit/e6241e1a58625e2eea3af68ad859cdaf4dcb3aae))
+* **ci:** skip installed packages for isolated planner edits ([#26180](https://github.com/morluto/rea/issues/26180)) ([8493e26](https://github.com/morluto/rea/commit/8493e26aad86c53055964a1ce6489baffe275e2d))
 * **ci:** skip irrelevant calls during platform test discovery ([#24003](https://github.com/morluto/rea/issues/24003)) ([3f430ee](https://github.com/morluto/rea/commit/3f430ee472c9367ba4b2fe9cb16cd38bbad9f136))
 * **ci:** skip irrelevant target failure vocabulary scans ([#23940](https://github.com/morluto/rea/issues/23940)) ([1e91359](https://github.com/morluto/rea/commit/1e91359b5c18fb163b423e1b3b8c640ed1edf617))
 * **ci:** skip main evidence downloads for empty PR diagnostics ([#21677](https://github.com/morluto/rea/issues/21677)) ([5c5b024](https://github.com/morluto/rea/commit/5c5b024cdc4efa01c14b9dbad28e6e15f211277b))
