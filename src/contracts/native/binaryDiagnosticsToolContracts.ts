@@ -448,11 +448,11 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     outputSchema: evidenceResultOf(machoUnwindRangesSchema),
     examples: [
       {
-        title: "List Mach-O function ranges from compact unwind",
+        title: "List compact unwind function ranges",
         input: { path: "/artifacts/program" },
       },
       {
-        title: "List functions with exception data in one universal slice",
+        title: "List LSDA functions in one universal slice",
         input: {
           path: "/artifacts/program",
           architecture: "arm64",

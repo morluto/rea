@@ -93,7 +93,7 @@ export const inspectMachoUnwindRangesInputSchema = z.strictObject({
     .min(0)
     .max(0xffffffff)
     .default(0)
-    .describe("Zero-based index into the selected entries"),
+    .describe("Zero-based entry index"),
   limit: z
     .number()
     .int()
