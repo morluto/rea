@@ -286,6 +286,13 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: &portable-paths |
             /*
+            ${{ (github.job == 'test-source' || github.job == needs.changes.outputs.test_shard_job) && '!/docs/guides/' || '' }}
+            /docs/guides/runtime/process-capture.md
+            /docs/guides/web/browser-scenario-contract.md
+            ${{ (github.job == 'test-source' || github.job == needs.changes.outputs.test_shard_job) && '!/website/public/' || '' }}
+            /website/public/assets/*.js
+            /website/public/assets/licenses/
+            /website/public/examples/
             !/docs/assets/**/*.jpg
             !/docs/assets/*.png
             ${{ github.job != 'static' && '!/docs/releases/*.contributions.json' || '' }}

@@ -1065,18 +1065,35 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
     };
     return portableCheckoutRules(rules, context);
   };
-  const all = selection("test-shard", { shards: "" });
+  const all = selection("build");
+  const allTests = selection("test-shard", { shards: "" });
   const built = selection("test-shard");
   const x64Inputs = { arch: "X64", patterns: x64Rules };
   const x64 = selection("test-shard", x64Inputs);
   for (const job of allTestJobs) expect(selection(job, x64Inputs)).toBe(all);
-  expect(selection("test-shard", { shards: "", arch: "X64" })).toBe(all);
+  expect(selection("test-shard", { shards: "", arch: "X64" })).toBe(allTests);
   expect(selection("test-shard", { arch: "X64" })).toBe(built);
   expect(selection("test-shard-broad", { patterns: x64Rules })).toBe(built);
   expect(selection("test-shard-broad", x64Inputs)).toBe(x64);
   const sourceOnly = selection("test-source");
-  expect(selection("test-source", { sources: "" })).toBe(all);
+  expect(selection("test-source", { sources: "" })).toBe(allTests);
+  const portableInputs = [
+    "docs/guides/runtime/process-capture.md",
+    "docs/guides/web/browser-scenario-contract.md",
+    "website/public/assets/main.js",
+    "website/public/assets/theme.js",
+    "website/public/assets/licenses/dinosaur.txt",
+    "website/public/examples/notes-electron/renderer.js",
+  ];
+  const otherPages = [
+    "docs/guides/native/native-investigation.md",
+    "website/public/index.html",
+    "website/public/contributors/index.html",
+  ];
+  const releaseInputs = ["CHANGELOG.md", "assets/rea-plugin.png"];
   const sourceInputs = [
+    ...releaseInputs,
+    ...portableInputs,
     "src/application/Update.test.ts",
     "tests/evaluation/providerLifecycleCoverage.test.ts",
     "tests/conformance/providerCapabilityConformance.test.ts",
@@ -1093,6 +1110,7 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
       sourceOnly,
       [
         ...sourceInputs,
+        ...otherPages,
         "tests/acceptance/unrelated.test.ts",
         "tests/boundary/filesystem/unrelated.test.ts",
         "tests/conformance/providers/hopper/realHopperSearch.test.ts",
@@ -1121,7 +1139,9 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
   expect(selection("apple-artifacts", { suite: "formats", apple })).toBe(
     artifacts,
   );
-  expect(selection("apple-artifacts", { suite: "selected" })).toBe(built);
+  expect(
+    selection("apple-artifacts", { suite: "selected", shards: apple }),
+  ).toBe(appleCheckout);
   expect(selection("apple-artifacts", { suite: "selected", shards: "" })).toBe(
     all,
   );
@@ -1181,6 +1201,7 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
     "tests/boundary/support.ts",
     "src/domain/support.ts",
     "tests/fixtures/images/example.jpg",
+    ...portableInputs,
     "docs/assets/rea-showcases.svg",
     "docs/releases/notes.md",
     "docs/getting-started/installation.md",
@@ -1188,9 +1209,6 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
     "README.md",
     "website/README.md",
     "website/locales/languages.json",
-    "website/public/assets/main.js",
-    "website/public/assets/theme.js",
-    "website/public/examples/notes-electron/renderer.js",
   ];
   const otherTests = [
     "src/application/Update.test.ts",
@@ -1221,15 +1239,24 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
   for (const [paths, suites] of [
     [
       selection("static", x64Inputs),
-      [contributions, ...sourceTests, ...otherTests],
+      [
+        contributions,
+        ...otherPages,
+        ...releaseInputs,
+        ...sourceTests,
+        ...otherTests,
+      ],
     ],
-    [all, [...sourceTests, ...otherTests]],
+    [all, [...otherPages, ...releaseInputs, ...sourceTests, ...otherTests]],
+    [allTests, [...releaseInputs, ...sourceTests, ...otherTests]],
     [built, otherTests],
     [x64, []],
   ] as const) {
     const root = await createTestTempDirectory("rea-portable-checkout-");
     const selected = await sparseCheckoutFiles(root, paths, [
       ...inputs,
+      ...releaseInputs,
+      ...otherPages,
       ...sourceTests,
       ...otherTests,
       ...published,

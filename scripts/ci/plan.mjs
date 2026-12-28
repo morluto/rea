@@ -97,7 +97,12 @@ async function testCheckouts(plan, repository, windowsCandidates) {
       listTests,
     );
     checkouts.test_shard_checkout = testCheckout(
-      ["!/**/*.test.ts", ...builtTestPatterns.map((pattern) => "/" + pattern)],
+      [
+        "!/CHANGELOG.md",
+        "!/assets/rea-plugin.png",
+        "!/**/*.test.ts",
+        ...builtTestPatterns.map((pattern) => "/" + pattern),
+      ],
       checked.filter((path) => projectForTest(path).group === "source"),
     );
     checkouts.test_source_checkout = await sourceTestCheckout();
