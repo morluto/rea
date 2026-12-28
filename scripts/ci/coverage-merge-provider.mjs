@@ -72,8 +72,12 @@ function counterId(table, index) {
   return table.sparse?.[index] ?? index;
 }
 
-function hasCanonicalLocations(hits, map, { size, sparse }) {
-  if (sparse || Array.isArray(map) || Object.keys(map).length !== size)
+function hasCanonicalLocations(hits, map, { size, sparse, complete }) {
+  if (
+    sparse ||
+    Array.isArray(map) ||
+    (!complete && Object.keys(map).length !== size)
+  )
     return false;
   return (
     checkLocations(hits, map, size) ??
@@ -347,11 +351,17 @@ function counterRows(files, previous) {
 }
 
 function createCoverageMerger(coverage, reportCount) {
+  let previous;
   const alignmentByTable = new WeakMap();
   const expandCounts = (values, locations) => {
     const counts = expand(values);
-    if (locations && values.every((_, i) => locations[i]))
-      alignmentByTable.set(counts, { locations, size: values.length });
+    const size = values.length;
+    const complete =
+      previous.grouped &&
+      (size === 0 || Object.hasOwn(locations, size - 1)) &&
+      !Object.hasOwn(locations, size);
+    if (complete || (locations && values.every((_, i) => locations[i])))
+      alignmentByTable.set(counts, { locations, size, complete });
     return counts;
   };
   const counterIds = (table, current, next, size) => {
@@ -374,7 +384,6 @@ function createCoverageMerger(coverage, reportCount) {
       alignmentByTable.set(table, alignment);
     return alignment;
   };
-  let previous;
   return (report) => {
     if (typeof report !== "string") return coverage.merge(report);
     const [version, encoded, counters] = report.split(":");
