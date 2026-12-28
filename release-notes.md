@@ -6036,6 +6036,7 @@
 * check Electron identity and export copies directly ([#25438](https://github.com/morluto/rea/issues/25438)) ([5852ee4](https://github.com/morluto/rea/commit/5852ee42d44f9cde187ac4658b654d979b92a94c))
 * check ESP NVS report, JSON and SWF refusals nothing reached ([#26001](https://github.com/morluto/rea/issues/26001)) ([ef8f33f](https://github.com/morluto/rea/commit/ef8f33f30e93f8fe7d2839fc485995ba6ff3763e))
 * check function comparison identity rules without an MCP client ([#26003](https://github.com/morluto/rea/issues/26003)) ([3fb9ebe](https://github.com/morluto/rea/commit/3fb9ebe85d2e903227b7e9604890a20ee285238c))
+* check long dependency and alias chains on a small stack ([#26368](https://github.com/morluto/rea/issues/26368)) ([d01513c](https://github.com/morluto/rea/commit/d01513c9a0c6ba11cd4c19cd40366bd54f5b6b17))
 * check one compiled Mach-O object for linker options and segment ([#26221](https://github.com/morluto/rea/issues/26221)) ([9b43f05](https://github.com/morluto/rea/commit/9b43f05a34434177d346581961e3a4a49126ed7a))
 * check release map and shebang rules directly ([#25440](https://github.com/morluto/rea/issues/25440)) ([1f15187](https://github.com/morluto/rea/commit/1f15187a879f62481e4e75780f48262239749987))
 * check three refusals in the built package ([#25417](https://github.com/morluto/rea/issues/25417)) ([9fb0faa](https://github.com/morluto/rea/commit/9fb0faa064b0d55f630bdab4c84fb0c9b64bc421))
