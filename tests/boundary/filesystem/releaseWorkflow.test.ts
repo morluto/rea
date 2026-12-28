@@ -995,12 +995,13 @@ it.skipIf(process.platform === "win32").each(
   },
 );
 
-it("routes website and documentation checks independently through the central PR policy", async () => {
-  const workflow = z
+async function readWebsiteWorkflow() {
+  return z
     .object({
       on: z
         .object({ workflow_call: z.null(), workflow_dispatch: z.null() })
         .passthrough(),
+      jobs: z.object({ check: jobSchema }),
     })
     .parse(
       parse(
@@ -1013,6 +1014,58 @@ it("routes website and documentation checks independently through the central PR
         ),
       ),
     );
+}
+
+it("keeps site sources, link targets, publisher checks and skill discovery together", async () => {
+  const { steps } = (await readWebsiteWorkflow()).jobs.check;
+  const checkout = steps.find((step) =>
+    step.uses?.startsWith("actions/checkout@"),
+  )?.with;
+  expect(checkout?.["sparse-checkout-cone-mode"]).toBe(false);
+  const rules = z.string().parse(checkout?.["sparse-checkout"]);
+  const inputs = [
+    ".nvmrc",
+    ".npmrc",
+    "package.json",
+    "package-lock.json",
+    "README.md",
+    ".agents/skills/reverse-engineer-anything/SKILL.md",
+    ".agents/skills/reverse-engineer-anything/references/android-applications.md",
+    ".github/workflows/website-pages.yml",
+    ".github/workflows/ci.yml",
+    "docs/readme/README_fr.md",
+    "docs/assets/rea-showcases.svg",
+    "docs/getting-started/installation.md",
+    "scripts/website.py",
+    "scripts/website_agents.py",
+    "scripts/prepare-website.py",
+    "scripts/test-website-links.py",
+    "scripts/audit-website-links.py",
+    "scripts/verify-website.py",
+    "website/requirements.txt",
+    "website/worker.mjs",
+    "website/locales/languages.json",
+    "website/public/index.html",
+    "website/artwork/rea-social-preview.png",
+    "website/guide-search.test.mjs",
+    ...(await scriptImportClosure([
+      "scripts/read-authored-skill-manifest.mjs",
+    ])),
+  ];
+  const root = await createTestTempDirectory("rea-website-checkout-");
+  const selected = await sparseCheckoutFiles(root, rules, [
+    ...inputs,
+    "docs/releases/7.1.0.contributions.json",
+    "scripts/prepare.mjs",
+    "src/domain/skillManifest.test.ts",
+    "src/application/InstalledReaPackage.ts",
+    "tests/boundary/filesystem/releaseWorkflow.test.ts",
+  ]);
+  expect(selected).toEqual(inputs.toSorted());
+});
+
+it("routes website and documentation checks independently through the central PR policy", async () => {
+  const workflow = await readWebsiteWorkflow();
   expect(workflow.on).not.toHaveProperty("pull_request");
   const ci = z
     .object({
