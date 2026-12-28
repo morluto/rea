@@ -18,6 +18,7 @@ import { afterAll, beforeAll, expect, it as sequentialIt } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
 
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   createTestWorkspace,
   removeTestWorkspace,
@@ -30,12 +31,14 @@ import {
 } from "../../../scripts/ci/test-selection.mjs";
 import {
   executeWorkflowFixture as execFileAsync,
+  sparseCheckoutFiles,
   workflowGit as git,
   workflowFixtureEnvironment,
 } from "../../support/workflowGit.js";
 import {
   packageScriptNames,
   packageVerificationCommand,
+  stepsSchema,
   workflowTestPaths,
 } from "../../support/workflowSteps.js";
 
@@ -1760,6 +1763,51 @@ it.each(reverseToolsInputs)(
   },
 );
 
+it("keeps the mutation checker and both suites in the same checkout as their preflight", async ({
+  onTestFinished,
+}) => {
+  const checkout = async (filename: string, name: string) => {
+    const { jobs } = stepRuns.parse(await workflowFile(filename));
+    return jobs[name]?.steps?.find((step) =>
+      step.uses?.startsWith("actions/checkout@"),
+    )?.with;
+  };
+  const sweep = await checkout("mutation.yml", "mutation");
+  expect(await checkout("ci.yml", "reverse-tools-quality")).toEqual(sweep);
+  expect(sweep?.["sparse-checkout-cone-mode"]).toBe(false);
+  const inputs = [
+    ...reverseToolsInputs,
+    ".nvmrc",
+    ".npmrc",
+    "package.json",
+    "package-lock.json",
+    ".github/actions/npm-cache/action.yml",
+    ".github/actions/portable-build-cache/action.yml",
+    "stryker.config.mjs",
+    "stryker.semantics.config.mjs",
+    "vitest.reverse-tools.config.ts",
+    "vitest.reverse-tools-semantics.config.ts",
+    "tsconfig.reverse-tools-mutation.json",
+    "scripts/prepare-reverse-tools-mutation.mjs",
+    "scripts/verify/mutation-target-tsconfig.mjs",
+    "scripts/lib/reverse-tools-mutation-targets.mjs",
+    "website/README.md",
+    "website/public/assets/licenses/dinosaur.txt",
+  ];
+  const root = await createTestTempDirectory(
+    "rea-mutation-inputs-",
+    onTestFinished,
+  );
+  const rules = z.string().parse(sweep?.["sparse-checkout"]);
+  const selected = await sparseCheckoutFiles(root, rules, [
+    ...inputs,
+    "docs/releases/notes.json",
+    "website/public/assets/preview.mp4",
+    "src/application/unrelated.test.ts",
+  ]);
+  expect(selected).toEqual(inputs.toSorted());
+});
+
 it("retains complete checks when implementation is renamed into documentation", async () => {
   const { directory, base } = await fixture();
   await mkdir(join(directory, "docs"));
@@ -3433,7 +3481,7 @@ const stepRuns = z.object({
   jobs: z.record(
     z.string(),
     z.object({
-      steps: z.array(z.object({ run: z.string().optional() })).optional(),
+      steps: stepsSchema.optional(),
     }),
   ),
 });

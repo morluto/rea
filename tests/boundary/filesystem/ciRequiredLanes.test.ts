@@ -847,7 +847,6 @@ it("keeps the requested portable suites and cross-platform inputs in each checko
     "test-shard-broad",
     "apple-artifacts",
     "windows-curated",
-    "reverse-tools-quality",
   ].map(
     (name) =>
       stepsSchema
