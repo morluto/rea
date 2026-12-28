@@ -1,6 +1,12 @@
-import { writeFile } from "node:fs/promises";
+import { readFile, statfs, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { setImmediate } from "node:timers/promises";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi, onTestFinished } from "vitest";
+import { expectRemoved } from "../support/expectRemoved.js";
+import { createEvidence } from "../../src/domain/evidence.js";
+import { unknownTarget } from "../../src/domain/targetIdentity.js";
+import type { ArtifactResourceScope } from "../../src/resources/index.js";
 import { createDeferred } from "../fixtures/deferred.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { createSingleEntryZip } from "../fixtures/zipNames.js";
@@ -10,8 +16,42 @@ import {
   artifactBatchConcurrencySchema,
   artifactBatchManifestSchema,
 } from "../../src/domain/artifactBatchManifest.js";
-import { err } from "../../src/domain/result.js";
-import { runArtifactBatch } from "../../src/application/artifacts/ArtifactBatch.js";
+import { err, ok } from "../../src/domain/result.js";
+import {
+  createArtifactBatchHost,
+  runArtifactBatch,
+} from "../../src/application/artifacts/ArtifactBatch.js";
+
+const manifest = artifactBatchManifestSchema.parse({
+  items: ["a", "b", "c"].map((path) => ({ id: path, path })),
+});
+const evidence = createEvidence(
+  unknownTarget("not-observed"),
+  { id: "fixture", name: "Fixture", version: "1" },
+  { operation: "inspect_artifact", parameters: {}, result: "文".repeat(32000) },
+);
+
+const batchFixture = () => {
+  const host = createArtifactBatchHost();
+  const space = vi.spyOn(host, "statfs");
+  const controller = new AbortController();
+  const retainCleanup = vi.fn((scope: ArtifactResourceScope) => {
+    onTestFinished(() => scope.close());
+  });
+  const options = {
+    host,
+    concurrency: artifactBatchConcurrencySchema.parse(1),
+    signal: controller.signal,
+    retainCleanup,
+    inspect: vi.fn(async () => ok(evidence)),
+  };
+  return {
+    options,
+    controller,
+    space,
+    directory: () => space.mock.calls[0]?.[0]?.toString(),
+  };
+};
 
 it("bounds independent inspections and keeps the manifest order across faster failures", async () => {
   const root = await createTestTempDirectory("rea-artifact-batch-");
@@ -30,34 +70,38 @@ it("bounds independent inspections and keeps the manifest order across faster fa
   const finished: string[] = [];
   let active = 0;
   let peak = 0;
-  const report = await runArtifactBatch(
+  const outcome = await runArtifactBatch(
     artifactBatchManifestSchema.parse({ items }),
-    artifactBatchConcurrencySchema.parse(2),
-    new AbortController().signal,
-    async (path, parameters, signal, selection) => {
-      peak = Math.max(peak, ++active);
-      try {
-        if (path === archive) await gate.promise;
-        const result = await analysis.runProviderAnalysis(
-          path,
-          "inspect_artifact",
-          parameters,
-          undefined,
-          signal,
-          selection,
-        );
-        return result.ok ? result : err(directFailureProjection(result));
-      } finally {
-        active--;
-        finished.push(path);
-        if (path === invalid) gate.resolve();
-      }
+    {
+      concurrency: artifactBatchConcurrencySchema.parse(2),
+      signal: new AbortController().signal,
+      retainCleanup: vi.fn(),
+      inspect: async (path, parameters, signal, selection) => {
+        peak = Math.max(peak, ++active);
+        try {
+          if (path === archive) await gate.promise;
+          const result = await analysis.runProviderAnalysis(
+            path,
+            "inspect_artifact",
+            parameters,
+            undefined,
+            signal,
+            selection,
+          );
+          return result.ok ? result : err(directFailureProjection(result));
+        } finally {
+          active--;
+          finished.push(path);
+          if (path === invalid) gate.resolve();
+        }
+      },
     },
   );
   expect(peak).toBe(2);
   expect(active).toBe(0);
   expect(finished).toEqual([missing, invalid, archive]);
-  expect(report).toMatchObject({
+  if (!outcome.ok) throw outcome.error;
+  expect(outcome.value).toMatchObject({
     summary: { total: 3, succeeded: 1, failed: 2 },
     items: [
       { ...items[0], status: "ok", result: { operation: "inspect_artifact" } },
@@ -76,25 +120,126 @@ it("bounds independent inspections and keeps the manifest order across faster fa
 });
 
 it("reports rejected and cancelled inspections without dispatching pending items", async () => {
-  const controller = new AbortController();
+  const { options, controller, directory } = batchFixture();
   const paths: string[] = [];
-  const report = await runArtifactBatch(
-    artifactBatchManifestSchema.parse({
-      items: ["a", "b", "c"].map((path) => ({ id: path, path })),
-    }),
-    artifactBatchConcurrencySchema.parse(1),
-    controller.signal,
-    async (path) => {
+  const outcome = await runArtifactBatch(manifest, {
+    ...options,
+    inspect: async (path) => {
       paths.push(path);
       if (path === "b") controller.abort();
       throw new Error("reader failed");
     },
-  );
+  });
+  await expectRemoved(directory());
+  if (!outcome.ok) throw outcome.error;
+  const report = outcome.value;
   expect(paths).toEqual(["a", "b"]);
   expect(report.summary).toEqual({ total: 3, succeeded: 0, failed: 3 });
   expect(report.items[2]).toMatchObject({
     id: "c",
     status: "error",
     error: { code: "cancelled" },
+  });
+});
+
+it("stages completed Evidence before the next inspection and removes the ordered records", async () => {
+  const { options, directory } = batchFixture();
+  let staged: unknown;
+  const outcome = await runArtifactBatch(manifest, {
+    ...options,
+    inspect: async (path) => {
+      const root = directory();
+      if (path === "b" && root !== undefined)
+        staged = JSON.parse(await readFile(join(root, "0.json"), "utf8"));
+      return ok(evidence);
+    },
+  });
+  await expectRemoved(directory());
+  if (!outcome.ok) throw outcome.error;
+  expect(staged).toEqual({
+    id: "a",
+    path: "a",
+    status: "ok",
+    result: evidence,
+  });
+  expect(outcome.value.items[0]).toEqual(staged);
+  const first = outcome.value.items[0];
+  if (first?.status !== "ok") throw new Error("Expected staged Evidence");
+  expect(first.result).not.toBe(evidence);
+  expect(outcome.value.items.map(({ id }) => id)).toEqual(["a", "b", "c"]);
+});
+
+it("refuses cumulative UTF-8 output before staging the record that exceeds heap headroom", async () => {
+  const { options, directory } = batchFixture();
+  const writes = vi.spyOn(options.host, "writeFile");
+  vi.spyOn(options.host, "getHeapStatistics").mockReturnValue({
+    ...options.host.getHeapStatistics(),
+    total_available_size: 10 * 1024 * 1024,
+  });
+  const outcome = await runArtifactBatch(manifest, options);
+  await expectRemoved(directory());
+  expect(outcome).toMatchObject({
+    ok: false,
+    error: {
+      resource: "memory",
+      reportedLimits: { available_heap_bytes: 10 * 1024 * 1024 },
+    },
+  });
+  expect(options.inspect).toHaveBeenCalledTimes(2);
+  expect(writes).toHaveBeenCalledTimes(1);
+});
+
+it("reserves disk blocks across workers and drains active inspections before cleanup", async () => {
+  const { options, space, directory } = batchFixture();
+  space.mockResolvedValue({
+    ...(await statfs(tmpdir())),
+    bsize: 128 * 1024,
+    bavail: 1,
+  });
+  const gate = createDeferred<void>();
+  const finished: string[] = [];
+  const remove = vi.spyOn(options.host, "rm");
+  let removedEarly = false;
+  const outcome = await runArtifactBatch(manifest, {
+    ...options,
+    concurrency: artifactBatchConcurrencySchema.parse(2),
+    inspect: async (path) => {
+      if (path === "a") {
+        await gate.promise;
+        await setImmediate();
+        removedEarly = remove.mock.calls.length > 0;
+      }
+      if (path === "c") gate.resolve();
+      finished.push(path);
+      return ok(evidence);
+    },
+  });
+  await expectRemoved(directory());
+  expect(outcome).toMatchObject({ ok: false, error: { resource: "capacity" } });
+  expect(finished).toEqual(["b", "c", "a"]);
+  expect(removedEarly).toBe(false);
+});
+
+it("retains the stage for retry when reading fails and cancellation arrives during failed cleanup", async () => {
+  const { options, controller, directory } = batchFixture();
+  const readError = new Error("read failed");
+  vi.spyOn(options.host, "readFile").mockRejectedValueOnce(readError);
+  vi.spyOn(options.host, "rm").mockImplementationOnce(async () => {
+    controller.abort();
+    throw new Error("busy");
+  });
+  const outcome = await runArtifactBatch(manifest, options);
+  const scope = options.retainCleanup.mock.calls[0]?.[0];
+  expect(scope?.cleanupResources).toEqual([directory()]);
+  expect(outcome).toMatchObject({
+    ok: false,
+    error: { cleanupIncomplete: true, cleanupPrimary: { cause: readError } },
+  });
+  await scope?.close();
+  await expectRemoved(directory());
+  expect(scope?.hasPending).toBe(false);
+  expect(outcome).toMatchObject({
+    ok: false,
+    error: { cleanupIncomplete: false },
   });
 });

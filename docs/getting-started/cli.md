@@ -116,6 +116,12 @@ unsupported or unreadable artifact has `status: "error"` and a structured
 with a nonzero status if any failed. `{"items":[]}` succeeds with zero counts
 and an empty result array.
 
+REA saves each completed item in a temporary directory and checks that
+there is enough disk space and memory to assemble the ordered report.
+If the report is too large, split the manifest into smaller batches.
+Lowering `--concurrency` reduces simultaneous inspections but leaves the
+report size unchanged.
+
 ## Run several calls in one session
 
 Use `rea batch` when several queries need the same open file or earlier Evidence.

@@ -1,16 +1,53 @@
+import { mkdtemp, readFile, rm, statfs, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { getHeapStatistics } from "node:v8";
+import { z } from "zod";
+import { CLI_COMMANDS } from "../../contracts/cliCommandNames.js";
 import { openBinaryTargetSelection } from "../../contracts/sessionLifecycleInputs.js";
 import type {
   ArtifactBatchConcurrency,
   ArtifactBatchManifest,
 } from "../../domain/artifactBatchManifest.js";
-import { cancelledBy } from "../../domain/analysisErrorCore.js";
+import { AnalysisError } from "../../domain/analysisErrorBase.js";
+import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
+import {
+  AnalysisOutputError,
+  cancelledBy,
+  measuredHeapConstraint,
+  occupiedHostCapacityConstraint,
+} from "../../domain/analysisErrorCore.js";
 import {
   projectAnalysisError,
   type AnalysisErrorProjection,
 } from "../../domain/analysisErrorProjection.js";
-import type { Evidence } from "../../domain/evidence.js";
-import type { Result } from "../../domain/result.js";
-import { translateArtifactFailure } from "../../resources/index.js";
+import { analysisErrorProjectionSchema } from "../../domain/analysisErrorProjectionSchema.js";
+import { evidenceSchema, type Evidence } from "../../domain/evidence.js";
+import {
+  bufferedJsonParts,
+  jsonByteLength,
+  jsonParts,
+} from "../../domain/jsonSerialization.js";
+import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
+import { err, ok, type Result } from "../../domain/result.js";
+import {
+  ArtifactResourceScope,
+  translateArtifactFailure,
+} from "../../resources/index.js";
+import { nativeJsonParseRequiredBytes } from "../JsonInputFile.js";
+import { parseUtf8Json } from "../Utf8JsonInput.js";
+
+const operation = CLI_COMMANDS.batchArtifacts;
+
+export const createArtifactBatchHost = () => ({
+  mkdtemp,
+  statfs,
+  getHeapStatistics,
+  writeFile,
+  readFile,
+  rm,
+});
+type BatchHost = ReturnType<typeof createArtifactBatchHost>;
 
 type Item = ArtifactBatchManifest["items"][number];
 type Inspection = (
@@ -19,11 +56,20 @@ type Inspection = (
   signal: AbortSignal,
   selection: ReturnType<typeof openBinaryTargetSelection>,
 ) => Promise<Result<Evidence, AnalysisErrorProjection>>;
-type ArtifactBatchRecord = Pick<Item, "id" | "path"> &
-  (
-    | { status: "ok"; result: Evidence }
-    | { status: "error"; error: AnalysisErrorProjection }
-  );
+const identity = { id: z.string(), path: z.string() };
+const recordSchema = z.discriminatedUnion("status", [
+  z.strictObject({
+    ...identity,
+    status: z.literal("ok"),
+    result: evidenceSchema,
+  }),
+  z.strictObject({
+    ...identity,
+    status: z.literal("error"),
+    error: analysisErrorProjectionSchema,
+  }),
+]);
+type ArtifactBatchRecord = z.output<typeof recordSchema>;
 
 const inspectItem = async (
   item: Item,
@@ -60,25 +106,156 @@ const inspectItem = async (
   }
 };
 
-export const runArtifactBatch = async (
+interface BatchOptions {
+  readonly concurrency: ArtifactBatchConcurrency;
+  readonly signal: AbortSignal;
+  readonly inspect: Inspection;
+  readonly retainCleanup: (scope: ArtifactResourceScope) => void;
+  readonly host?: BatchHost;
+}
+
+const requireReportHeadroom = (bytes: number, host: BatchHost) => {
+  const heap = host.getHeapStatistics();
+  const required = nativeJsonParseRequiredBytes(bytes);
+  if (required > heap.total_available_size)
+    throw measuredHeapConstraint(
+      operation,
+      "Insufficient heap headroom to assemble the ordered artifact report",
+      {
+        record_bytes: bytes,
+        required_heap_bytes: required,
+        available_heap_bytes: heap.total_available_size,
+        heap_size_limit_bytes: heap.heap_size_limit,
+      },
+      "Split the manifest into smaller batches or restart REA with more heap memory.",
+    );
+};
+
+const inspectBatch = async (
+  directory: string,
   manifest: ArtifactBatchManifest,
-  concurrency: ArtifactBatchConcurrency,
-  signal: AbortSignal,
-  inspect: Inspection,
+  { concurrency, signal, inspect }: BatchOptions,
+  host: BatchHost,
 ) => {
   const total = manifest.items.length;
-  const items: ArtifactBatchRecord[] = [];
+  const { bsize, bavail } = await host.statfs(directory);
+  const file = (index: number) => join(directory, `${index}.json`);
   const pending = manifest.items.entries();
   let succeeded = 0;
+  let bytes = 0;
+  let blocks = 0;
+  let failure: { cause: unknown } | undefined;
   const worker = async () => {
-    for (const [index, item] of pending) {
-      const record = await inspectItem(item, signal, inspect);
-      items[index] = record;
-      if (record.status === "ok") succeeded++;
+    try {
+      for (const [index, item] of pending) {
+        if (failure) return;
+        const record = await inspectItem(item, signal, inspect);
+        if (failure) return;
+        const size = jsonByteLength(record);
+        bytes += size;
+        blocks += Math.ceil(size / bsize);
+        requireReportHeadroom(bytes, host);
+        if (blocks > bavail)
+          throw occupiedHostCapacityConstraint(
+            operation,
+            "Insufficient temporary storage for the artifact report",
+            { required_bytes: blocks * bsize, available_bytes: bavail * bsize },
+            {
+              remediationAction:
+                "Free space in the temporary directory or split the manifest into smaller batches.",
+            },
+          );
+        await host.writeFile(
+          file(index),
+          bufferedJsonParts(jsonParts(record)),
+          {
+            flag: "wx",
+            mode: 0o600,
+          },
+        );
+        if (record.status === "ok") succeeded++;
+      }
+    } catch (cause: unknown) {
+      failure ??= { cause };
     }
   };
   await Promise.all(
     Array.from({ length: Math.min(concurrency, total) }, worker),
   );
+  if (failure) throw failure.cause;
+  requireReportHeadroom(bytes, host);
+  const items: ArtifactBatchRecord[] = [];
+  for (const [index] of manifest.items.entries()) {
+    const path = file(index);
+    const parsed = parseUtf8Json(await host.readFile(path), operation, path);
+    if (!parsed.ok) throw parsed.cause;
+    items.push(recordSchema.parse(parsed.value));
+  }
   return { summary: { total, succeeded, failed: total - succeeded }, items };
+};
+
+type BatchOutcome = Result<
+  Awaited<ReturnType<typeof inspectBatch>>,
+  AnalysisError
+>;
+
+export const runArtifactBatch = async (
+  manifest: ArtifactBatchManifest,
+  options: BatchOptions,
+): Promise<BatchOutcome> => {
+  if (manifest.items.length === 0)
+    return ok({ summary: { total: 0, succeeded: 0, failed: 0 }, items: [] });
+  const host = options.host ?? createArtifactBatchHost();
+  let directory: string | undefined;
+  let outcome: BatchOutcome;
+  let cleanup: ProviderCleanupError | undefined;
+  try {
+    directory = await host.mkdtemp(join(tmpdir(), "rea-artifact-report-"));
+    outcome = ok(await inspectBatch(directory, manifest, options, host));
+  } catch (cause: unknown) {
+    outcome = err(
+      cause instanceof AnalysisError
+        ? cause
+        : new AnalysisOutputError(
+            operation,
+            "Could not stage or read the artifact report",
+            {
+              cause,
+              remediationAction:
+                "Check free space and permissions in the temporary directory and retry.",
+            },
+          ),
+    );
+  } finally {
+    if (directory !== undefined) {
+      const path = directory;
+      const resources = new ArtifactResourceScope();
+      const released = await resources.release({
+        kind: "private-runtime-root",
+        resource: path,
+        root: {
+          path,
+          close: () => host.rm(path, { recursive: true, force: true }),
+        },
+      });
+      if (released.kind === "failed") {
+        options.retainCleanup(resources);
+        cleanup = new ProviderCleanupError(
+          "rea",
+          [path],
+          {
+            reason: "Could not remove the staged artifact report",
+          },
+          { operation, cause: released.cause },
+        );
+        released.lease.bindCleanupError(cleanup);
+      }
+    }
+  }
+  if (cleanup === undefined) return outcome;
+  return err(
+    outcome.ok
+      ? cleanup
+      : analysisErrorWithCleanupDependencies(outcome.error, cleanup, operation),
+  );
 };

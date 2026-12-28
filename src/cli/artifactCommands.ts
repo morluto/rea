@@ -11,6 +11,8 @@ import { CliOutcome, cliFailureOutcome, logCliOutcome } from "../cliLogging.js";
 import { registerCliCommand } from "./commandRegistry.js";
 import { withCommandCancellation } from "./commandCancellation.js";
 import { parseCliJsonInput } from "./cliJsonInput.js";
+import { jsonInputArgument } from "./jsonInputArgument.js";
+import { registerCliScopeCleanup } from "./cliResources.js";
 import { directFailureProjection } from "./directAnalysisFailure.js";
 import { cliDecimalField } from "./options.js";
 import { runArtifactBatch } from "../application/artifacts/ArtifactBatch.js";
@@ -56,6 +58,11 @@ const artifactFields = {
   },
 } as const;
 
+const retainArtifactBatch = registerCliScopeCleanup(
+  CLI_COMMANDS.batchArtifacts,
+  "Artifact report cleanup remains incomplete",
+);
+
 const registerArtifactBatchCommand = (
   cli: CliInstance,
   logger: Logger,
@@ -66,8 +73,10 @@ const registerArtifactBatchCommand = (
     description:
       "Inspect local artifacts independently and report results in manifest order",
     args: z.object({
-      manifest: localPathStringSchema.describe(
+      manifest: jsonInputArgument(
         "JSON manifest file, or - for stdin",
+        artifactBatchManifestSchema,
+        localPathStringSchema,
       ),
     }),
     options: z.object({
@@ -95,11 +104,11 @@ const registerArtifactBatchCommand = (
                 { schema: artifactBatchManifestSchema },
               ),
             );
-          const report = await runArtifactBatch(
-            parsed.data,
-            options.concurrency,
+          const report = await runArtifactBatch(parsed.data, {
+            concurrency: options.concurrency,
             signal,
-            async (path, parameters, itemSignal, selection) => {
+            retainCleanup: retainArtifactBatch,
+            inspect: async (path, parameters, itemSignal, selection) => {
               const result = await runProviderAnalysis(
                 path,
                 "inspect_artifact",
@@ -110,10 +119,13 @@ const registerArtifactBatchCommand = (
               );
               return result.ok ? result : err(directFailureProjection(result));
             },
-          );
+          });
+          if (!report.ok) return cliFailureOutcome(report.error);
           return new CliOutcome(
-            report,
-            report.summary.failed > 0 ? { kind: "completedReport" } : undefined,
+            report.value,
+            report.value.summary.failed > 0
+              ? { kind: "completedReport" }
+              : undefined,
           );
         }),
       ),
