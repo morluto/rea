@@ -1553,6 +1553,7 @@ jobs:
         env:
           GOMAXPROCS: "2"
           REA_WINDOWS_APPLICATION_TYPECHECK_GOMAXPROCS: "4"
+          REA_WINDOWS_TYPECHECK_CACHE: .turbo/windows-typecheck
           GOMEMLIMIT: "3GiB"
         run: node scripts/run-turbo.mjs run typecheck --cache-dir=.turbo/windows-typecheck
       - name: Save Windows typecheck cache

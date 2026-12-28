@@ -167,6 +167,14 @@ selected binary path in the typecheck cache key.
 `typecheck` task hashes that identity. A missing binary or a raw Turbo
 typecheck with a stale identity still fails.
 
+On the Windows CI typecheck job, TypeScript keeps separate incremental
+build information for the application and scripts in
+`.turbo/windows-typecheck/`. When the Turbo task misses, both projects
+still run. TypeScript checks the previous state against the current
+inputs. Only successful trusted runs can save the cache. Remove
+`REA_WINDOWS_TYPECHECK_CACHE` from that job to run without incremental
+state. Local checks and other compiler commands are unchanged.
+
 Development verifiers load their shared command, terminal and file owners from
 source using Node's in-process TypeScript transformation. A single process-lifetime
 loader handles this checkout's `src/` and `scripts/lib/` graphs, resolving missing
