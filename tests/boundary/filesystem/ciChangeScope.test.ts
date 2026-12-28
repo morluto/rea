@@ -205,7 +205,7 @@ it("keeps line breaks in changed paths out of the selected-lanes summary", async
   );
 });
 
-it("prepares the parser only for regular TypeScript files losing lines", async () => {
+it("checks paths before reading blobs for TypeScript line deletions", async () => {
   const { directory } = await fixture();
   const paths = ["src/provider.ts"];
   const base = await change(directory, paths, "// prose\nexport {};\n");
@@ -221,7 +221,7 @@ it("prepares the parser only for regular TypeScript files losing lines", async (
   const prepare = async (sha: string) => {
     const output = join(directory, ".git", "comment-output");
     await writeFile(output, "");
-    await execFileAsync(
+    const { stderr } = await execFileAsync(
       "bash",
       [
         "-eo",
@@ -239,6 +239,7 @@ it("prepares the parser only for regular TypeScript files losing lines", async (
         }),
       },
     );
+    expect(stderr).toBe("");
     return (await readFile(output, "utf8")).trim();
   };
   expect(await prepare(head)).toBe(`merge=${head}`);
@@ -250,6 +251,15 @@ it("prepares the parser only for regular TypeScript files losing lines", async (
   ).toBe("");
   await rm(join(directory, "src/provider.ts"));
   expect(await prepare(await commit(directory))).toBe("");
+
+  await git(directory, ["read-tree", head]);
+  await git(directory, [
+    "update-index",
+    "--cacheinfo",
+    `100644,${"a".repeat(40)},README.md`,
+  ]);
+  const mixed = await git(directory, ["write-tree", "--missing-ok"]);
+  expect(await prepare(mixed)).toBe("");
 });
 
 it("keeps static validation but omits runtime work for verified prose deletions on fast PRs", async () => {

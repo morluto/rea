@@ -199,13 +199,14 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         shell: bash
         run: |
-          if git diff --no-renames --raw --numstat "${BASE_SHA:?}" "${GITHUB_SHA:?}" -- |
-            awk -F '\t' '
-              /^:100644 100644 [0-9a-f]+ [0-9a-f]+ M\t/ { next }
-              $1 == "0" && $2 ~ /^[1-9][0-9]*$/ && $3 ~ /^(src|tests)\/.+\.ts$/ { files++; next }
-              { invalid = 1 }
-              END { exit (invalid || !files) }
-            '; then
+          diff_commits=("${BASE_SHA:?}" "${GITHUB_SHA:?}")
+          all_lines_match() {
+            awk -v pattern="$1" '$0 !~ pattern { invalid = 1 } END { exit (invalid || !NR) }'
+          }
+          if git diff --no-renames --raw --no-abbrev "${diff_commits[@]}" -- |
+            all_lines_match '^:100644 100644 [0-9a-f]+ [0-9a-f]+ M\t(src|tests)/.+[.]ts$' &&
+            git diff --no-renames --numstat "${diff_commits[@]}" -- |
+            all_lines_match '^0\t[1-9][0-9]*\t'; then
             npm ci --omit=dev --ignore-scripts --no-audit --no-fund
             echo "merge=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
           fi
