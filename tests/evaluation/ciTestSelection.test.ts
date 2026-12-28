@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 
 import { expect, it } from "vitest";
 
+import { MODULE_TEST_OWNERS } from "../../scripts/ci/test-owners.mjs";
 import {
   parseTestSelection,
   planTestSelection,
@@ -371,6 +372,12 @@ it("selects the policy tests for changes to the pull request title workflow", ()
 });
 
 it.each([
+  {
+    kind: "module owners",
+    inputs: ["scripts/ci/test-owners.mjs"],
+    dedicated: [...routingTests, ...Object.values(MODULE_TEST_OWNERS).flat()],
+    unrelated: "scripts/ci/test-references.mjs",
+  },
   {
     kind: "test references",
     inputs: ["scripts/ci/test-references.mjs"],

@@ -835,6 +835,7 @@ it("keeps platform checks without packaging for fast CI routing edits", async ()
   const scripts = [
     "scripts/ci/scopes.mjs",
     "scripts/ci/test-selection.mjs",
+    "scripts/ci/test-owners.mjs",
     "scripts/ci/test-references.mjs",
     "scripts/ci/darwin-gate-candidates.mjs",
     "scripts/ci/darwin-gated-tests.mjs",
