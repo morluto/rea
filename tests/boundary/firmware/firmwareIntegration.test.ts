@@ -12,7 +12,8 @@ import { FIRMWARE_LIMITS } from "../../../src/firmware/FirmwareRelease.js";
 import { FirmwareProvider } from "../../../src/firmware/FirmwareProvider.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { FIRMWARE_TOOL_CONTRACTS } from "../../../src/contracts/firmware/firmwareToolContracts.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { SafeOutputTree } from "../../../src/resources/SafeOutputTree.js";
 import { SafeOutputTreeCreationFailure } from "../../../src/resources/SafeOutputTreeCreationFailure.js";
@@ -822,8 +823,12 @@ it("retains startup stderr when Unblob exits 1 without a report", async () => {
   };
   expect(projectAnalysisError(result.error)).toMatchObject({ details });
   expect(
-    (await delivery.toCallToolResult(result, toolContract("extract_firmware")))
-      .structuredContent,
+    (
+      await delivery.toCallToolResult(
+        result,
+        contractNamed(FIRMWARE_TOOL_CONTRACTS, "extract_firmware"),
+      )
+    ).structuredContent,
   ).toMatchObject({ error: { details } });
   expect(result).toMatchObject({
     ok: false,
@@ -881,8 +886,12 @@ it.each([
       "rea doctor",
     );
     expect(
-      (await delivery.toCallToolResult(result, toolContract(operation)))
-        .structuredContent,
+      (
+        await delivery.toCallToolResult(
+          result,
+          contractNamed(FIRMWARE_TOOL_CONTRACTS, operation),
+        )
+      ).structuredContent,
     ).toMatchObject({ error });
     await expectProviderLaunchCleanup(fixture.launches);
   },
