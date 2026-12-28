@@ -1,3 +1,8 @@
+export function workflowCheckoutTests(
+  files: readonly string[],
+  listTests: () => readonly string[],
+): string[];
+export function isCheckoutTest(path: string): boolean;
 export function testCheckout(
   rules: readonly string[],
   files?: readonly string[],

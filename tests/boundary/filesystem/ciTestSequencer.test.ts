@@ -117,6 +117,56 @@ it("keeps timed shard order when Vitest sorts with a separate sequencer", async 
   ]);
 });
 
+it("runs a planned shard once even when its checkout includes other tests", async ({
+  onTestFinished,
+}) => {
+  const root = await createTestTempDirectory("rea-planned-shard-");
+  const names = ["a.test.ts", "b.test.ts", "c.test.ts", "d.test.ts"];
+  for (const name of names) await writeFile(join(root, name), " ");
+  const vitest = closedAfterTest(
+    await createVitest({
+      root,
+      config: false,
+      watch: false,
+      shard: "1/2",
+      maxWorkers: 2,
+    }),
+  );
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  vi.stubEnv("REA_CI_TEST_HISTORY_DIRECTORY", root);
+  const specs = await vitest.globTestSpecifications();
+  const sequencer = new CiTestSequencer(vitest);
+  expect(await sequencer.planShards(specs, 2)).toBeUndefined();
+  await writeFile(
+    join(root, "test-results.json"),
+    JSON.stringify({
+      version: 1,
+      success: true,
+      files: names
+        .slice(1)
+        .map((name, index) => ({ name, durationMs: index + 1 })),
+    }),
+  );
+  const groups = await sequencer.planShards(specs, 2);
+  const paths = (files: typeof specs) =>
+    files.map((spec) => basename(spec.moduleId));
+  expect(paths(groups!.flat()).toSorted()).toEqual(names);
+  expect(paths(await sequencer.shard(specs))).toEqual(paths(groups![0]!));
+  const selected = paths(groups![1]!);
+  expect(selected.length).toBeGreaterThan(0);
+  vi.stubEnv("REA_CI_SHARD_TESTS", selected.join("\n"));
+  expect(paths(await sequencer.shard(specs))).toEqual(selected);
+  expect(process.env.REA_CI_SHARD_TESTS).toBeUndefined();
+  for (const invalid of ["absent.test.ts", "a.test.ts\na.test.ts"]) {
+    vi.stubEnv("REA_CI_SHARD_TESTS", invalid);
+    await expect(sequencer.shard(specs)).rejects.toThrow(
+      "Missing assigned test",
+    );
+  }
+});
+
 it("requires a successful v1 timing report and finite durations", () => {
   const root = resolve("/workspace/rea");
   const files = [{ name: "tests/valid.test.ts", durationMs: 10 }];

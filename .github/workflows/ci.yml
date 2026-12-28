@@ -298,6 +298,9 @@ jobs:
             ${{ (github.job == needs.changes.outputs.test_shard_job || (github.job == 'apple-artifacts' && env.NATIVE_SUITE == 'selected')) && needs.changes.outputs.test_shard_checkout && fromJSON(needs.changes.outputs.test_shard_checkout) || '' }}
             ${{ github.job == 'test-source' && needs.changes.outputs.test_source_checkout && fromJSON(needs.changes.outputs.test_source_checkout) || '' }}
             ${{ github.job == needs.changes.outputs.test_shard_job && runner.arch == 'X64' && needs.changes.outputs.test_x64_checkout && fromJSON(needs.changes.outputs.test_x64_checkout) || '' }}
+            ${{ github.job == needs.changes.outputs.test_shard_job && env.SHARD_TESTS && '!/**/*.test.ts' || '' }}
+            ${{ github.job == needs.changes.outputs.test_shard_job && env.SHARD_TESTS || '' }}
+            ${{ github.job == needs.changes.outputs.test_shard_job && env.SHARD_TESTS && env.SHARD_INPUTS || '' }}
             ${{ github.job == 'apple-artifacts' && env.NATIVE_SUITE == 'formats' && '!/**/*.test.ts' || '' }}
             ${{ github.job == 'apple-artifacts' && env.NATIVE_SUITE == 'tests' && env.APPLE_TEST_CHECKOUT && fromJSON(env.APPLE_TEST_CHECKOUT) || '' }}
             ${{ github.job == 'windows-curated' && env.NATIVE_SUITE == 'portable' && '!/**/*.test.ts' || '' }}
@@ -573,6 +576,9 @@ jobs:
         id: budget
         run: echo "deadline=$(( $(date +%s) + 28 * 60 ))" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          SHARD_TESTS: &shard-tests ${{ runner.arch == 'ARM64' && needs.build.outputs.test_shard_inputs && fromJSON(needs.build.outputs.test_shard_inputs)[matrix.shard].files || '' }}
+          SHARD_INPUTS: ${{ runner.arch == 'ARM64' && needs.build.outputs.test_shard_inputs && fromJSON(needs.build.outputs.test_shard_inputs)[matrix.shard].inputs || '' }}
         with: *portable-checkout
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -612,6 +618,7 @@ jobs:
           NODE_COMPILE_CACHE: ${{ runner.temp }}/vitest-bytecode
           VITEST_BLOB_LABEL: built-${{ strategy.job-index }}
           REA_SHARD_DEADLINE_SECONDS: ${{ steps.budget.outputs.deadline }}
+          REA_CI_SHARD_TESTS: *shard-tests
           REA_SHARD_JOURNAL: ${{ runner.temp }}/shard.jsonl
           REA_CI_TEST_HISTORY_DIRECTORY: .cache/ci-test-history
       - name: Upload shard progress artifact
@@ -773,6 +780,7 @@ jobs:
       build_cache_artifact: ${{ steps.portable_upload.outcome == 'success' && 'rea-build-cache' || '' }}
       npm_os: ${{ runner.os }}
       npm_arch: ${{ runner.arch }}
+      test_shard_inputs: ${{ steps.shards.outputs.inputs }}
       apple_test_gate: ${{ steps.apple-tests.outputs.apple }}
       apple_compiler_tests: ${{ steps.apple-inventory.outputs.compiler }}
       apple_packaged_tests: ${{ steps.apple-inventory.outputs.packaged }}
@@ -870,6 +878,14 @@ jobs:
           run-id: ${{ fromJSON(steps.history.outputs.run-ids)[2] }}
           github-token: ${{ github.token }}
           path: .cache/ci-test-history/previous-3
+      - name: Plan fast built test checkouts
+        id: shards
+        if: >-
+          needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full' &&
+          fromJSON(steps.history.outputs.run-ids || '[]')[0] != null
+        env:
+          REA_CI_TEST_HISTORY_DIRECTORY: .cache/ci-test-history
+        run: node scripts/ci/plan-test-shards.mjs
       - name: Prepare the test distribution
         id: runtime
         if: &publish-test-runtime >-

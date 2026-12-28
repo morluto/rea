@@ -1,5 +1,4 @@
 import { appendFileSync, writeFileSync } from "node:fs";
-import { matchesGlob } from "node:path";
 
 import {
   BUILT_TEST_PROJECTS,
@@ -8,13 +7,14 @@ import {
 } from "../lib/test-projects.mjs";
 import { planChanges } from "./change-plan.mjs";
 import { gitRepository } from "./git-repository.mjs";
-import { CI_FLAGS as flags, CI_LANES, testShardJob } from "./lanes.mjs";
+import { CI_FLAGS as flags, testShardJob } from "./lanes.mjs";
 import { CI_CHANGE_SCOPE_TEST, CURATED_WINDOWS_TEST } from "./scopes.mjs";
 import { summaryTextLine } from "./summary-text.mjs";
 import {
   SELECTION_CAP,
   linuxX64TestShards,
   testCheckout,
+  workflowCheckoutTests,
 } from "./test-selection.mjs";
 
 const builtTestPatterns = BUILT_TEST_PROJECTS.flatMap(({ include }) => include);
@@ -48,37 +48,6 @@ async function sourceTestCheckout() {
   return testCheckout(
     builtTestPatterns.map((pattern) => "!/" + pattern),
     (await providerCoverageTests()).filter((path) => path.startsWith("tests/")),
-  );
-}
-
-function workflowCheckoutTests(files, listTests) {
-  const testsIn = ({ paths }) =>
-    paths.filter(
-      (pattern) => pattern.startsWith("tests/") || pattern.endsWith(".test.ts"),
-    );
-  const patterns = [];
-  if (files.includes(CI_CHANGE_SCOPE_TEST))
-    patterns.push(
-      ...testsIn(CI_LANES.reverse_tools),
-      ...testsIn(CI_LANES.packet_capture),
-      ...testsIn(CI_LANES.rizin_provider),
-    );
-  if (files.includes(CURATED_WINDOWS_TEST))
-    patterns.push(
-      ...testsIn(CI_LANES.package),
-      ...CI_LANES.package.earlyInputs,
-      "tests/evaluation/package/**/*.test.ts",
-    );
-  if (!patterns.length) return [];
-  const rules = patterns.map((pattern) => ({
-    pattern,
-    prefix: pattern.split(/[*?[{(!]/u, 1)[0],
-  }));
-  return listTests().filter((path) =>
-    rules.some(
-      ({ pattern, prefix }) =>
-        path.startsWith(prefix) && matchesGlob(path, pattern),
-    ),
   );
 }
 

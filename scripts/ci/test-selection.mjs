@@ -5,6 +5,7 @@ import {
   projectForTest,
 } from "../lib/test-projects.mjs";
 import {
+  CI_LANES,
   FULL_COVERAGE_REPORT_INPUTS,
   JOB_TIMINGS,
   PR_CI_HEALTH_INPUTS,
@@ -26,9 +27,42 @@ import {
 import { MODULE_TEST_OWNERS } from "./test-owners.mjs";
 import { isFixturePath, mayImport, referencesOf } from "./test-references.mjs";
 
+export function workflowCheckoutTests(files, listTests) {
+  const testsIn = ({ paths }) =>
+    paths.filter(
+      (pattern) => pattern.startsWith("tests/") || pattern.endsWith(".test.ts"),
+    );
+  const patterns = [];
+  if (files.includes(CI_CHANGE_SCOPE_TEST))
+    patterns.push(
+      ...testsIn(CI_LANES.reverse_tools),
+      ...testsIn(CI_LANES.packet_capture),
+      ...testsIn(CI_LANES.rizin_provider),
+    );
+  if (files.includes(CURATED_WINDOWS_TEST))
+    patterns.push(
+      ...testsIn(CI_LANES.package),
+      ...CI_LANES.package.earlyInputs,
+      "tests/evaluation/package/**/*.test.ts",
+    );
+  if (!patterns.length) return [];
+  const rules = patterns.map((pattern) => ({
+    pattern,
+    prefix: pattern.split(/[*?[{(!]/u, 1)[0],
+  }));
+  return listTests().filter((path) =>
+    rules.some(
+      ({ pattern, prefix }) =>
+        path.startsWith(prefix) && matchesGlob(path, pattern),
+    ),
+  );
+}
+
+export const isCheckoutTest = (path) =>
+  /^(src|tests)\/[\w./-]+\.test\.ts$/u.test(path);
+
 export function testCheckout(rules, files = []) {
-  if (files.some((path) => !/^(src|tests)\/[\w./-]+\.test\.ts$/u.test(path)))
-    return "";
+  if (!files.every(isCheckoutTest)) return "";
   return JSON.stringify(
     [...rules, ...files.map((path) => "/" + path)].join("\n"),
   );
