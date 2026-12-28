@@ -850,6 +850,14 @@ it("keeps documentation inputs and every numeric limit witness in the docs check
     .parse(jobs.docs?.steps)
     .find((step) => step.uses?.startsWith("actions/checkout@"))?.with;
   expect(checkout?.["sparse-checkout-cone-mode"]).toBe(false);
+  const manual = await workflow("pages.yml");
+  const steps = stepsSchema.parse(manual.jobs.build?.steps);
+  expect(
+    steps.find((step) => step.uses?.startsWith("actions/checkout@"))?.with,
+  ).toEqual(checkout);
+  expect(steps.some((step) => step.run === "npm run verify:docs:routes")).toBe(
+    true,
+  );
   const rules = z.string().parse(checkout?.["sparse-checkout"]);
   const provenance = NUMERIC_LIMIT_REGISTRY.flatMap(
     (entry: NumericLimitRegistryEntry) => {
