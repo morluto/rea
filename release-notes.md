@@ -3478,6 +3478,7 @@
 * **ci:** reuse coverage counter IDs across aligned shards ([#23453](https://github.com/morluto/rea/issues/23453)) ([e8e5eaa](https://github.com/morluto/rea/commit/e8e5eaa6fb83232525977df4c1c0b0ff453cc21a))
 * **ci:** reuse coverage file paths for shard counters ([#23980](https://github.com/morluto/rea/issues/23980)) ([f5deaf2](https://github.com/morluto/rea/commit/f5deaf2d3b84e4b3ba33f9d7e641246d53f52ee0))
 * **ci:** reuse coverage summaries with the configured text reporter ([#25995](https://github.com/morluto/rea/issues/25995)) ([4cb4d76](https://github.com/morluto/rea/commit/4cb4d76d59defba688f18f8cdd7d7047fa6f3b97))
+* **ci:** reuse current-run builds in Android verification ([#26032](https://github.com/morluto/rea/issues/26032)) ([fd90c82](https://github.com/morluto/rea/commit/fd90c822b954ae16b8245f5a5aef4b0cb0a549c1))
 * **ci:** reuse dense counter ID checks in coverage merges ([#23994](https://github.com/morluto/rea/issues/23994)) ([065e565](https://github.com/morluto/rea/commit/065e5650e4bc1863ecbc52ae49ded84a1c6d14bb))
 * **ci:** reuse dense coverage table keys when packing shard reports ([#23534](https://github.com/morluto/rea/issues/23534)) ([2027331](https://github.com/morluto/rea/commit/2027331032a45901c75688e587bc35b9baffb6b6))
 * **ci:** reuse dense coverage table sizes during merge ([#24162](https://github.com/morluto/rea/issues/24162)) ([9771b59](https://github.com/morluto/rea/commit/9771b59e728cb4d2824c1fdbe5bddf88dc5d9cd5))
