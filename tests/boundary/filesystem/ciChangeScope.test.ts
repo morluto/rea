@@ -801,7 +801,6 @@ it("selects PR CI health tests while preserving the full suite for shared CI inp
 
 it("keeps selected sources alongside the test files checked by other suites", async () => {
   const { directory, base } = await fixture();
-  await writeFile(join(directory, ".git", "info", "exclude"), "scope-output\n");
   const selected = [
     "src/domain/selected.test.ts",
     "tests/evaluation/providerLifecycleCoverage.test.ts",
