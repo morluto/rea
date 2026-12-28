@@ -1,7 +1,6 @@
 """Maintain shared HTML and run the static website's contributor commands."""
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from functools import partial
 from html import escape, unescape
@@ -864,9 +863,28 @@ def new_page(root, route, title, description):
     return path
 
 
-def run_script(root, name, arguments=()):
+def script_command(root, name, arguments=()):
     """Use the active Python environment for the existing preparation and checks."""
-    subprocess.run([sys.executable, str(root / "scripts" / name), *arguments], cwd=root, check=True)
+    return [sys.executable, str(root / "scripts" / name), *arguments]
+
+
+def run_script(root, name, arguments=()):
+    subprocess.run(script_command(root, name, arguments), cwd=root, check=True)
+
+
+def check_prepared_site(root):
+    """Overlap the two readers, keeping verifier failures first."""
+    regressions = subprocess.Popen(script_command(root, "test-website.py"), cwd=root)
+    try:
+        verification = subprocess.run(script_command(root, "verify-website.py"), cwd=root)
+        status = regressions.wait()
+    except BaseException:
+        regressions.kill()
+        regressions.wait()
+        raise
+    verification.check_returncode()
+    if status:
+        raise subprocess.CalledProcessError(status, regressions.args)
 
 
 def preview_handler(site, prefix):
@@ -951,10 +969,7 @@ def main():
         elif args.command == "check":
             sync_pages(root, check=True)
             run_script(root, "prepare-website.py")
-            with ThreadPoolExecutor(max_workers=1) as checks:
-                regressions = checks.submit(run_script, root, "test-website.py")
-                run_script(root, "verify-website.py")
-                regressions.result()
+            check_prepared_site(root)
             for name in ("test-website-agents.py", "test-website-files.py", "test-website-head.py", "test-website-links.py"):
                 run_script(root, name)
             subprocess.run(

@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 from textwrap import dedent
-from threading import Barrier, Thread
+from threading import Thread
 import unittest
 from unittest.mock import patch
 from http.server import ThreadingHTTPServer
@@ -1474,41 +1474,70 @@ class WebsiteSearchChecks(unittest.TestCase):
 
 class WebsiteMaintenanceChecks(unittest.TestCase):
     def test_check_overlaps_readers_only_after_preparation_and_requires_both(self):
-        readers = {"verify-website.py", "test-website.py"}
-        for failure in (None, "prepare-website.py", *sorted(readers)):
-            started = []
-            ready = Barrier(2, timeout=10)
+        for prepare, verify, tests in ((0, 0, 0), (5, 0, 0), (0, 7, 0), (0, 0, 9), (0, 7, 9)):
+            steps = []
 
-            def run_script(root, name):
-                started.append(name)
-                if name in readers:
-                    ready.wait()
-                if name == failure:
-                    raise subprocess.CalledProcessError(7, [name])
+            def run(command, *, cwd, check=False):
+                self.assertEqual(cwd, ROOT)
+                name = "node" if command[0] == "node" else Path(command[1]).name
+                steps.append(name)
+                status = {"prepare-website.py": prepare, "verify-website.py": verify}.get(name, 0)
+                result = subprocess.CompletedProcess(command, status)
+                if check:
+                    result.check_returncode()
+                return result
+
+            def wait():
+                steps.append("wait")
+                return tests
+
+            def launch(command, *, cwd):
+                self.assertEqual(cwd, ROOT)
+                steps.append(Path(command[1]).name)
+                child.args = command
+                child.wait.side_effect = wait
+                return child
 
             with (
-                self.subTest(failure=failure),
+                self.subTest(prepare=prepare, verify=verify, tests=tests),
                 patch.object(sys, "argv", ["website.py", "check"]),
                 patch.object(WEBSITE, "sync_pages") as sync,
-                patch.object(WEBSITE, "run_script", run_script),
-                patch.object(WEBSITE.subprocess, "run") as node,
+                patch.object(WEBSITE.subprocess, "run", run),
+                patch.object(WEBSITE.subprocess, "Popen", side_effect=launch) as start,
             ):
-                self.assertEqual(WEBSITE.main(), 7 if failure else 0)
+                child = start.return_value
+                self.assertEqual(WEBSITE.main(), prepare or verify or tests)
                 sync.assert_called_once_with(ROOT, check=True)
-                self.assertEqual(started[0], "prepare-website.py")
-                if failure == "prepare-website.py":
-                    self.assertEqual(len(started), 1)
-                else:
-                    self.assertCountEqual(started[1:3], readers)
-                if failure:
-                    self.assertLessEqual(len(started), 3)
-                    node.assert_not_called()
-                else:
-                    self.assertEqual(started[3:], [
+                expected = ["prepare-website.py"]
+                if not prepare:
+                    expected.extend(["test-website.py", "verify-website.py", "wait"])
+                if not (prepare or verify or tests):
+                    expected.extend([
                         "test-website-agents.py", "test-website-files.py",
-                        "test-website-head.py", "test-website-links.py",
+                        "test-website-head.py", "test-website-links.py", "node",
                     ])
-                    node.assert_called_once()
+                self.assertEqual(steps, expected)
+                child.kill.assert_not_called()
+
+    def test_interrupted_website_reader_stops_and_reaps_regressions(self):
+        for during in ("verification", "wait"):
+            with (
+                self.subTest(during=during),
+                patch.object(sys, "argv", ["website.py", "check"]),
+                patch.object(WEBSITE, "sync_pages"),
+                patch.object(WEBSITE, "run_script") as prepare,
+                patch.object(WEBSITE.subprocess, "Popen") as start,
+                patch.object(WEBSITE.subprocess, "run") as verify,
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                child = start.return_value
+                if during == "verification":
+                    verify.side_effect = KeyboardInterrupt
+                else:
+                    child.wait.side_effect = [KeyboardInterrupt, -9]
+                self.assertEqual(WEBSITE.main(), 130)
+                self.assertEqual([call[0] for call in child.method_calls][-2:], ["kill", "wait"])
+                prepare.assert_called_once_with(ROOT, "prepare-website.py")
 
     def test_form_owners_and_suggestion_lists_require_the_right_element(self):
         with tempfile.TemporaryDirectory() as directory:
