@@ -5,7 +5,8 @@ import { readFile, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { expect } from "vitest";
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../src/cli/contractCliDescription.js";
+import { RUST_TOOL_CONTRACTS } from "../../src/contracts/rust/rustToolContracts.js";
 import {
   createRustHashOverflowImage,
   createRustImage,
@@ -19,6 +20,11 @@ import { lazyLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { expectCliMcpEvidenceParity } from "../fixtures/cliMcpEvidenceParity.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 
+const rustBinaryOutput = contractNamed(
+  RUST_TOOL_CONTRACTS,
+  "inspect_rust_binary",
+).outputSchema;
+
 // distinct-adapter: CLI checks control spelling and output envelopes. MCP checks advertised inspection hints and retained package pages.
 
 const inspectRustCliEvidence = async (cli: TestCli, path: string) => {
@@ -26,7 +32,7 @@ const inspectRustCliEvidence = async (cli: TestCli, path: string) => {
     arguments: ["inspect-rust-binary", path, "--json"],
   });
   expect(result.exitCode, result.stderr).toBe(0);
-  return toolContract("inspect_rust_binary").outputSchema.parse(result.json);
+  return rustBinaryOutput.parse(result.json);
 };
 
 const connectLocalToolsMcp = lazyLocalToolsMcp();
@@ -88,9 +94,7 @@ cliTest(
 
     const retry = await inspect(required);
     expect(retry.exitCode, retry.stderr).toBe(0);
-    const evidence = toolContract("inspect_rust_binary").outputSchema.parse(
-      retry.json,
-    );
+    const evidence = rustBinaryOutput.parse(retry.json);
     expect(
       rustBinarySchema.parse(evidence.normalized_result).auditable_metadata
         ?.packages,
@@ -322,9 +326,7 @@ cliTest(
         data: unknown;
         meta: { cli_controls?: unknown };
       };
-      const evidence = toolContract("inspect_rust_binary").outputSchema.parse(
-        envelope.data,
-      );
+      const evidence = rustBinaryOutput.parse(envelope.data);
       return {
         envelope,
         evidence,

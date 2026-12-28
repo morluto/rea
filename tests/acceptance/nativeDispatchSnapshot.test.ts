@@ -2,7 +2,8 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../src/cli/contractCliDescription.js";
+import { ENHANCED_TOOL_CONTRACTS } from "../../src/contracts/enhancedToolContracts.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { readAnalysisSnapshot } from "../../src/application/binary/AnalysisSnapshotFiles.js";
 import { workflowAnalysisProfile } from "../../src/application/WorkflowAnalysisProfile.js";
@@ -17,6 +18,11 @@ import { cliTest } from "../support/cli/cliFixture.js";
 import { nativeObjcClassImportMachO } from "../fixtures/nativeObjcClassImportMachO.js";
 import { objcRecordBudgetMacho } from "../fixtures/objcRecordBudgetMacho.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
+
+const nativeDispatchOutput = contractNamed(
+  ENHANCED_TOOL_CONTRACTS,
+  "inspect_native_dispatch_metadata",
+).outputSchema;
 
 const nativeDispatchEnvironment = () => ({
   PATH: process.env.PATH ?? "",
@@ -140,9 +146,7 @@ cliTest.skipIf(process.platform !== "darwin")(
       result.exitCode,
       `${result.stderr}\n${JSON.stringify(result.json)}`,
     ).toBe(0);
-    const cliEvidence = toolContract(
-      "inspect_native_dispatch_metadata",
-    ).outputSchema.parse(result.json);
+    const cliEvidence = nativeDispatchOutput.parse(result.json);
     const { client, call } = await connectLocalToolsMcp(environment);
     const opened = await call("open_binary", { path: target });
     expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
@@ -193,9 +197,7 @@ cliTest.skipIf(process.platform !== "darwin")(
       environment: isolatedProviderEnvironment,
     });
     expect(firstCli.exitCode, firstCli.stderr).toBe(0);
-    const cliEvidence = toolContract(
-      "inspect_native_dispatch_metadata",
-    ).outputSchema.parse(firstCli.json);
+    const cliEvidence = nativeDispatchOutput.parse(firstCli.json);
     expect(cliEvidence.caller_input_path).toBe(target);
     const cliSaved = await readAnalysisSnapshot(cliSnapshot);
     if (!cliSaved.ok) throw cliSaved.error;
@@ -222,9 +224,7 @@ cliTest.skipIf(process.platform !== "darwin")(
       environment: isolatedProviderEnvironment,
     });
     expect(replayCli.exitCode, replayCli.stderr).toBe(0);
-    const replayEvidence = toolContract(
-      "inspect_native_dispatch_metadata",
-    ).outputSchema.parse(replayCli.json);
+    const replayEvidence = nativeDispatchOutput.parse(replayCli.json);
     expect(replayEvidence).toEqual({
       ...cliEvidence,
       caller_input_path: "minimal.macho",
@@ -351,9 +351,7 @@ cliTest.skipIf(process.platform !== "darwin")(
       environment,
     });
     expect(cliResult.exitCode, cliResult.stderr).toBe(0);
-    const cliEvidence = toolContract(
-      "inspect_native_dispatch_metadata",
-    ).outputSchema.parse(cliResult.json);
+    const cliEvidence = nativeDispatchOutput.parse(cliResult.json);
     expect(cliEvidence.normalized_result).toMatchObject(expected);
 
     const { client, call } = await connectLocalToolsMcp(environment);
