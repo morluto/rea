@@ -100,7 +100,9 @@ file-header limit remains `null`.
 
 Addresses count once per packet, including loopback and nested IP occurrences.
 DNS address attribution requires one question in one response and complete,
-consistent RR owner/type and section counts. Only answer-section A/AAAA records
+consistent RR owner/type and section counts. An OPT record outside the
+additional section or owned by a name other than the root is malformed. Only
+answer-section A/AAAA records
 matching that question (or its unambiguous answer-section CNAME chain) are
 associated, with the requested address type respected. Authority, additional,
 unrelated, malformed, and ambiguous addresses remain in the unattributed

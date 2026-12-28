@@ -43,6 +43,43 @@ it.each([
   },
 );
 
+it("does not attribute addresses when an OPT record appears outside the additional section", () => {
+  const query = label("61");
+  const facts = parse(
+    packet(query, [
+      rr(Buffer.from([0]), 41, Buffer.alloc(0)),
+      rr(pointer, 1, address),
+    ]),
+    ["a"],
+    ["192.0.2.9"],
+  );
+  expect(facts).toMatchObject({
+    assigned: [],
+    unattributed: ["192.0.2.9"],
+    incomplete: true,
+    incomplete_reasons: [expect.stringContaining("OPT record")],
+  });
+});
+
+it("does not attribute addresses when an additional-section OPT record has a non-root owner", () => {
+  const query = label("61");
+  const facts = parse(
+    packet(
+      query,
+      [rr(pointer, 1, address)],
+      [rr(label("61"), 41, Buffer.alloc(0))],
+    ),
+    ["a"],
+    ["192.0.2.9"],
+  );
+  expect(facts).toMatchObject({
+    assigned: [],
+    unattributed: ["192.0.2.9"],
+    incomplete: true,
+    incomplete_reasons: [expect.stringContaining("root domain")],
+  });
+});
+
 it.each([
   ["NXDOMAIN", 0x8183, [], [/RCODE is nonzero \(3\)/u]],
   [

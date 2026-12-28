@@ -250,7 +250,13 @@ const decodeRecords = (
       const end = at + size;
       if (end > message.length)
         return invalidWire("DNS record data is truncated");
-      if (section === 2 && type === 41) {
+      if (type === 41) {
+        if (section !== 2)
+          return invalidWire(
+            "DNS OPT record appears outside the additional section",
+          );
+        if (owner.labels.length !== 0)
+          return invalidWire("DNS OPT record owner is not the root domain");
         // RFC 6891 6.1.1: more than one OPT record is a format error, so no
         // later record may choose or clear the extended RCODE.
         optRecords += 1;
