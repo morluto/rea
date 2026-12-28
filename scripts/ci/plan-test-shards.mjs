@@ -17,15 +17,15 @@ import {
   workflowCheckoutTests,
 } from "./test-selection.mjs";
 
-async function planInputs(vitest) {
-  const repository = gitRepository();
+export async function planTestShardInputs(vitest) {
+  const root = vitest.config.root;
+  const repository = gitRepository(root);
   const tests = repository
     .listFiles("HEAD", ["src", "tests"])
     .filter((path) => path.endsWith(".test.ts"));
   if (!tests.every(isCheckoutTest) || !repository.regularFilesAtHead(tests))
     return;
-  const root = vitest.config.root;
-  const pathOf = (spec) => relative(root, spec.moduleId);
+  const pathOf = (spec) => relative(root, spec.moduleId).replaceAll("\\", "/");
   const onArm = (path) => !LINUX_X64_BUILT_TEST_FILES.includes(path);
   const expected = tests.filter(
     (path) => projectForTest(path).group === "built" && onArm(path),
@@ -72,14 +72,16 @@ async function planInputs(vitest) {
   if (Buffer.byteLength(encoded, "utf16le") <= 1024 * 1024) return encoded;
 }
 
-const vitest = await createVitest({
-  watch: false,
-  project: BUILT_TEST_PROJECTS.map(({ name }) => name),
-});
-try {
-  const inputs = await planInputs(vitest);
-  if (inputs)
-    appendFileSync(process.env.GITHUB_OUTPUT, "inputs=" + inputs + "\n");
-} finally {
-  await vitest.close();
+if (import.meta.main) {
+  const vitest = await createVitest({
+    watch: false,
+    project: BUILT_TEST_PROJECTS.map(({ name }) => name),
+  });
+  try {
+    const inputs = await planTestShardInputs(vitest);
+    if (inputs)
+      appendFileSync(process.env.GITHUB_OUTPUT, "inputs=" + inputs + "\n");
+  } finally {
+    await vitest.close();
+  }
 }
