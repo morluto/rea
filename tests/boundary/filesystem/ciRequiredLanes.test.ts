@@ -924,7 +924,10 @@ it("keeps documentation inputs and every numeric limit witness in the docs check
     "scripts/verify/rea-numeric-limits.mjs",
     "scripts/verify-documentation-routes.mjs",
     "src/contracts/example.test.ts",
+    "tests/ciTestSequencer.ts",
     "tests/conformance/readmeConsistency.test.ts",
+    "tests/fixtures/temporaryDirectory.ts",
+    "tests/support/process/processFixture.ts",
     "tests/support/analysis-efficiency/mcp-integer-report.mjs",
     "docs/.vitepress/config.ts",
     "docs/assets/readme/hero.jpg",
@@ -937,6 +940,7 @@ it("keeps documentation inputs and every numeric limit witness in the docs check
   const root = await createTestTempDirectory("rea-docs-checkout-");
   const selected = await sparseCheckoutFiles(root, rules, [
     ...inputs,
+    ...unusedVerificationInputs,
     "src/application/unrelated.test.ts",
     "tests/boundary/unrelated.test.ts",
     "website/artwork/rea-social-preview.png",
