@@ -767,7 +767,8 @@ it.skipIf(resolveTypeScriptCompiler().name !== "tsrs")(
       );
     await writeTaskFixture(root, ["compile", "typecheck"], {
       compile: await runtimeEmit(),
-      typecheck: "node scripts/run-typescript.mjs --noEmit",
+      typecheck:
+        "node scripts/run-typescript.mjs --application-typecheck --noEmit",
     });
     const rustPath = require.resolve("tsrs/package.json");
     const rust = z
@@ -868,6 +869,17 @@ it.skipIf(resolveTypeScriptCompiler().name !== "tsrs")(
       0,
     );
     expect(checkedAgain.stdout).toMatch(/Cached:\s+1 cached/u);
+
+    const state = ".cache/ci-typecheck";
+    const incremental = run("typecheck", false, {
+      ...process.env,
+      REA_TSRS_TYPECHECK_CACHE: state,
+    });
+    expect(incremental.status, incremental.stdout + incremental.stderr).toBe(0);
+    expect(incremental.stdout).toMatch(/Cached:\s+0 cached/u);
+    expect(
+      (await readFile(join(root, state, "application.tsbuildinfo"))).length,
+    ).toBeGreaterThan(0);
 
     const missingChecker = {
       ...process.env,

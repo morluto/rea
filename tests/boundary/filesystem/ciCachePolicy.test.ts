@@ -835,8 +835,13 @@ it.each([
   (job, command) => {
     const id = "static-cache";
     const ci = workflows.find(({ file }) => file === "ci.yml");
-    const steps = ci?.workflow.jobs?.[job]?.steps ?? [];
-    const path = ".cache/ci-build-cache/";
+    const target = ci?.workflow.jobs?.[job];
+    const steps = target?.steps ?? [];
+    const taskCache = ".cache/ci-build-cache/";
+    const path = taskCache + "\n${{ env.REA_TSRS_TYPECHECK_CACHE }}";
+    expect(target?.env?.REA_TSRS_TYPECHECK_CACHE).toBe(
+      job === "static" ? ".cache/ci-typecheck" : undefined,
+    );
     const restore = steps.find((step) => step.id === id);
     if (!restore) throw new Error(`Missing ${id} restore in ${job}`);
     expect(restore.uses).toMatch(/^actions\/cache\/restore@/u);
@@ -864,7 +869,7 @@ it.each([
     expect(hydrate?.if).toBe(
       "steps.static-cache.outputs.cache-matched-key != ''",
     );
-    expect(hydrate?.run).toContain(`cp -R ${path}. .turbo/cache/`);
+    expect(hydrate?.run).toContain(`cp -R ${taskCache}. .turbo/cache/`);
     const context = steps.findIndex((step) => step.id === "static-context");
     expect(context).toBeGreaterThan(steps.indexOf(restore) + 1);
     expect(check).toBeGreaterThan(context);
