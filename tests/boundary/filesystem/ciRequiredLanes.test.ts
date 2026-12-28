@@ -1291,6 +1291,11 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
   ];
   const development = "docs/development/testing.md";
   const notices = "licenses/npm-dependencies.txt";
+  const noticeInputs = [
+    notices,
+    "licenses/upstream-sources.json",
+    "licenses/README.md",
+  ];
   const sourceInputs = [
     ...sourcePublications,
     ...sharedDocs,
@@ -1311,7 +1316,7 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
       sourceOnly,
       [
         ...sourceInputs,
-        notices,
+        ...noticeInputs,
         development,
         toolSummary,
         ...siteInputs,
@@ -1388,6 +1393,7 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
   ];
   const publicationInputs = [
     ...portableInputs,
+    "assets/README.md",
     "docs/releases/notes.md",
     ...sharedSiteInputs,
   ];
@@ -1421,13 +1427,21 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
     ...publicationInputs,
     ...sharedDocs,
     development,
-    notices,
+    ...noticeInputs,
     ...otherTests,
   ];
   const complete = [...builtInputs, ...sourcePublications, ...sourceTests];
   const staticInputs = [...siteInputs, toolSummary, ...complete];
+  const formatter = z
+    .object({ ignorePatterns: z.array(z.string()) })
+    .parse(JSON.parse(await readRepoFile("../../../.oxfmtrc.json")));
+  expect(formatter.ignorePatterns).toContain("CHANGELOG.md");
+  const formatted = staticInputs.filter(
+    (path) =>
+      !["CHANGELOG.md", "assets/rea-plugin.png", notices].includes(path),
+  );
   for (const [paths, suites] of [
-    [selection("static", x64Inputs), [contributions, ...staticInputs]],
+    [selection("static", x64Inputs), [contributions, ...formatted]],
     [
       typecheck,
       [
