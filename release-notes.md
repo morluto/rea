@@ -3617,6 +3617,7 @@
 * **ci:** scope documentation checkouts to build and verification inputs ([#26081](https://github.com/morluto/rea/issues/26081)) ([0a71d2b](https://github.com/morluto/rea/commit/0a71d2b14ed43c710acdbb50681834895b42ce9d))
 * **ci:** scope Nix and native client source archives ([#26034](https://github.com/morluto/rea/issues/26034)) ([38780ab](https://github.com/morluto/rea/commit/38780abba03ce00d6e520db21530c8ab853e9ec5))
 * **ci:** scope website checkouts to site and verification inputs ([#26057](https://github.com/morluto/rea/issues/26057)) ([e04a977](https://github.com/morluto/rea/commit/e04a9778b2865a4e24ccb2c24f1d7a76815a8625))
+* **ci:** scope Windows checkouts to curated and affected tests ([#26166](https://github.com/morluto/rea/issues/26166)) ([9e449d4](https://github.com/morluto/rea/commit/9e449d432c3eff92ae815f72efa4118b7075f181))
 * **ci:** score shard placements without copying every candidate schedule ([#21750](https://github.com/morluto/rea/issues/21750)) ([c26f7c0](https://github.com/morluto/rea/commit/c26f7c051497cae0853df5d4c94bde394575a199))
 * **ci:** select Android checkout inputs before verification ([#26039](https://github.com/morluto/rea/issues/26039)) ([34e6448](https://github.com/morluto/rea/commit/34e644846a4df02e308a59bd041ba0f86565d2e3))
 * **ci:** select CodeQL languages on Linux ARM64 ([#20203](https://github.com/morluto/rea/issues/20203)) ([7630ef0](https://github.com/morluto/rea/commit/7630ef0aeaf9600bda016acce38eab5b5e70fd39))
