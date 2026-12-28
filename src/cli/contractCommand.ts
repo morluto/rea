@@ -127,24 +127,18 @@ export const projectCliResult = (
   );
 };
 
-export const finishContractOutcome = async (
-  outcome: CliOutcome,
-  {
-    operation,
-    signal,
-    delivery,
-  }: Pick<ContractCommandContext, "operation" | "signal" | "delivery">,
+export const contractInputPaths = (
+  { callerInputs, evidenceTargets }: ContractCliDescription,
   values: Readonly<Record<string, unknown>>,
-  binding: Parameters<typeof projectCliResult>[1],
-  outputSchema?: z.ZodType,
-): Promise<CliOutcome> =>
-  projectCliResult(
-    delivery === undefined
-      ? await budgetUndeliveredFailure(outcome, { operation, signal, values })
-      : outcome,
-    binding,
-    outputSchema,
-  );
+): readonly string[] => [
+  ...new Set(
+    [
+      values.path,
+      ...(evidenceTargets?.targets ?? []).map(({ key }) => values[key]),
+      ...Object.values(callerInputs(values)).flat(),
+    ].filter((path) => typeof path === "string"),
+  ),
+];
 
 const admitOpening = (
   description: {
@@ -317,12 +311,14 @@ export const registerContractCommand = <
               values,
               signal,
             );
-            if (!admitted.ok)
-              return budgetUndeliveredFailure(admitted.error, {
+            const budgetFailure = (outcome: CliOutcome) =>
+              budgetUndeliveredFailure(outcome, {
                 operation: selected.contract.name,
                 signal,
                 values,
+                inputPaths: contractInputPaths(selected, values),
               });
+            if (!admitted.ok) return budgetFailure(admitted.error);
             const operations = contractDescriptionOperations(selected);
             const resultBinding =
               description.evidenceTargets === undefined
@@ -335,55 +331,52 @@ export const registerContractCommand = <
                       ...selected.inputBinding.flags,
                     },
                   };
-            return finishContractOutcome(
-              await run(
-                admitted.value.input as z.input<Contract["inputSchema"]>,
-                {
-                  signal,
-                  operation: selected.contract.name,
-                  callerInputs: selected.callerInputs(values),
-                  sessionTarget:
-                    description.sessionTarget === undefined
-                      ? undefined
-                      : (values[description.sessionTarget.key] as string),
-                  evidenceTargets:
-                    description.evidenceTargets === undefined
-                      ? undefined
-                      : {
-                          source: description.evidenceTargets.source,
-                          sourceFlags: description.evidenceTargets.sourceFlags,
-                          targets: description.evidenceTargets.targets.map(
-                            ({ field, key }) => ({
-                              field,
-                              key,
-                              target: values[key] as string,
-                            }),
-                          ),
-                        },
-                  opening: admitted.value.opening,
-                  delivery: admitted.value.delivery,
-                  parsed: admitted.value.parsed as
-                    | z.output<Contract["inputSchema"]>
-                    | undefined,
-                  parseWholeInput: admitted.value.parseWholeInput as
-                    | (() => Result<
-                        z.output<Contract["inputSchema"]>,
-                        AnalysisInputError
-                      >)
-                    | undefined,
-                  checked: admitted.value
-                    .checked as CliCheckedJsonInputs<Checks>,
-                  cliOptions: selected.cliOptionValues(
-                    values,
-                  ) as CliOptionValues<CliOptions>,
-                },
+            return projectCliResult(
+              await budgetFailure(
+                await run(
+                  admitted.value.input as z.input<Contract["inputSchema"]>,
+                  {
+                    signal,
+                    operation: selected.contract.name,
+                    callerInputs: selected.callerInputs(values),
+                    sessionTarget:
+                      description.sessionTarget === undefined
+                        ? undefined
+                        : (values[description.sessionTarget.key] as string),
+                    evidenceTargets:
+                      description.evidenceTargets === undefined
+                        ? undefined
+                        : {
+                            source: description.evidenceTargets.source,
+                            sourceFlags:
+                              description.evidenceTargets.sourceFlags,
+                            targets: description.evidenceTargets.targets.map(
+                              ({ field, key }) => ({
+                                field,
+                                key,
+                                target: values[key] as string,
+                              }),
+                            ),
+                          },
+                    opening: admitted.value.opening,
+                    delivery: admitted.value.delivery,
+                    parsed: admitted.value.parsed as
+                      | z.output<Contract["inputSchema"]>
+                      | undefined,
+                    parseWholeInput: admitted.value.parseWholeInput as
+                      | (() => Result<
+                          z.output<Contract["inputSchema"]>,
+                          AnalysisInputError
+                        >)
+                      | undefined,
+                    checked: admitted.value
+                      .checked as CliCheckedJsonInputs<Checks>,
+                    cliOptions: selected.cliOptionValues(
+                      values,
+                    ) as CliOptionValues<CliOptions>,
+                  },
+                ),
               ),
-              {
-                signal,
-                operation: selected.contract.name,
-                delivery: admitted.value.delivery,
-              },
-              values,
               resultBinding,
               selected.contract.outputSchema,
             );

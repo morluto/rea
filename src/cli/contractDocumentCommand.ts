@@ -12,7 +12,12 @@ import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js"
 import { err, ok, type Result } from "../domain/result.js";
 import { budgetUndeliveredFailure } from "./analysisEvidenceDelivery.js";
 import { withCommandCancellation } from "./commandCancellation.js";
-import { parseCliJsonInput, resolveCliJsonPaths } from "./cliJsonInput.js";
+import {
+  parseCliJsonInput,
+  resolveCliJsonPaths,
+  selectCliJsonPaths,
+} from "./cliJsonInput.js";
+import { isRecord } from "../kernel/isRecord.js";
 import { jsonInputArgument } from "./jsonInputArgument.js";
 import {
   describeContractDocumentCommand,
@@ -119,11 +124,23 @@ export const registerContractDocumentCommand = <
       }) =>
         withCommandCancellation((signal) =>
           logCliOutcome(logger, description.command, async () => {
-            const budgetFailure = (outcome: CliOutcome) =>
+            const budgetFailure = (outcome: CliOutcome, document?: unknown) =>
               budgetUndeliveredFailure(outcome, {
                 operation: contract.name,
                 signal,
-                values: { ...values, ...args },
+                values: {
+                  ...values,
+                  ...args,
+                  detail:
+                    values.detail ??
+                    (isRecord(document) ? document.detail : undefined),
+                },
+                inputPaths: [
+                  ...(description.sessionTarget === undefined
+                    ? []
+                    : [args[description.sessionTarget.key]!]),
+                  ...selectCliJsonPaths(document, description.callerPaths),
+                ],
               });
             const delivery = description.admitDelivery(values);
             if (!delivery.ok)
@@ -153,7 +170,10 @@ export const registerContractDocumentCommand = <
                   )
                 : undefined;
             if (refused !== undefined)
-              return budgetFailure(cliOutcomeFromResult(err(refused)));
+              return budgetFailure(
+                cliOutcomeFromResult(err(refused)),
+                decoded.value,
+              );
             const document = resolveCliJsonPaths(
               decoded.value,
               description.callerPaths,
@@ -175,26 +195,26 @@ export const registerContractDocumentCommand = <
                       ),
                     );
               })());
-            const outcome = await run(document, {
-              signal,
-              operation: contract.name,
-              spelled: decoded.value,
-              parsed: undefined,
-              parseWholeInput,
-              frame: description.content,
-              delivery: delivery.value,
-              opening: opening.value,
-              sessionTarget:
-                description.sessionTarget === undefined
-                  ? undefined
-                  : args[description.sessionTarget.key],
-              cliOptions: description.cliOptionValues(
-                values,
-              ) as CliOptionValues<CliOptions>,
-            });
-            return delivery.value === undefined
-              ? budgetFailure(outcome)
-              : outcome;
+            return budgetFailure(
+              await run(document, {
+                signal,
+                operation: contract.name,
+                spelled: decoded.value,
+                parsed: undefined,
+                parseWholeInput,
+                frame: description.content,
+                delivery: delivery.value,
+                opening: opening.value,
+                sessionTarget:
+                  description.sessionTarget === undefined
+                    ? undefined
+                    : args[description.sessionTarget.key],
+                cliOptions: description.cliOptionValues(
+                  values,
+                ) as CliOptionValues<CliOptions>,
+              }),
+              document,
+            );
           }),
         ),
     } as never,

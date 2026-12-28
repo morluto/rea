@@ -31,8 +31,9 @@ import {
   admitContractInputs,
   commandOptions,
   commandPositionals,
-  finishContractOutcome,
+  contractInputPaths,
   jsonInputKeys,
+  projectCliResult,
   readJsonInputs,
   type ContractCommandContext,
 } from "./contractCommand.js";
@@ -323,6 +324,9 @@ export const registerRoutedCommand = (
                 operation: routes[0]!.description.contract.name,
                 signal,
                 values,
+                inputPaths: routes.flatMap(({ description }) =>
+                  contractInputPaths(description, values),
+                ),
               });
             let route = routes.at(-1)!;
             for (const candidate of routes)
@@ -359,37 +363,35 @@ export const registerRoutedCommand = (
                 remainingJson: ownJsonInputs(description, sharedJson),
               },
             );
-            if (!admitted.ok)
-              return budgetUndeliveredFailure(admitted.error, {
+            const budgetFailure = (outcome: CliOutcome) =>
+              budgetUndeliveredFailure(outcome, {
                 operation: description.contract.name,
                 signal,
                 values,
+                inputPaths: contractInputPaths(description, values),
               });
-            return finishContractOutcome(
-              await route.run(admitted.value.input, {
-                signal,
-                operation: description.contract.name,
-                callerInputs: description.callerInputs(values),
-                sessionTarget:
-                  description.sessionTarget === undefined
-                    ? undefined
-                    : (values[description.sessionTarget.key] as string),
-                evidenceTargets: undefined,
-                opening: admitted.value.opening,
-                delivery: admitted.value.delivery,
-                parsed: admitted.value.parsed,
-                parseWholeInput: admitted.value.parseWholeInput,
-                checked: { ...shared.checked, ...admitted.value.checked },
-                cliOptions: description.cliOptionValues(
-                  withCliOnlyDefaults(description, values),
-                ),
-              }),
-              {
-                signal,
-                operation: description.contract.name,
-                delivery: admitted.value.delivery,
-              },
-              values,
+            if (!admitted.ok) return budgetFailure(admitted.error);
+            return projectCliResult(
+              await budgetFailure(
+                await route.run(admitted.value.input, {
+                  signal,
+                  operation: description.contract.name,
+                  callerInputs: description.callerInputs(values),
+                  sessionTarget:
+                    description.sessionTarget === undefined
+                      ? undefined
+                      : (values[description.sessionTarget.key] as string),
+                  evidenceTargets: undefined,
+                  opening: admitted.value.opening,
+                  delivery: admitted.value.delivery,
+                  parsed: admitted.value.parsed,
+                  parseWholeInput: admitted.value.parseWholeInput,
+                  checked: { ...shared.checked, ...admitted.value.checked },
+                  cliOptions: description.cliOptionValues(
+                    withCliOnlyDefaults(description, values),
+                  ),
+                }),
+              ),
               {
                 ...description.inputBinding,
                 operations: contractDescriptionOperations(description),

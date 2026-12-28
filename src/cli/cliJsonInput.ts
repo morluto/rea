@@ -36,6 +36,7 @@ import {
 import { CliInputFailure } from "../cliLogging.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { isRecord } from "../kernel/isRecord.js";
 import { safeParseJson } from "../domain/safeJson.js";
 import {
   JSON_INPUT_RESOURCE_REMEDIATION,
@@ -294,6 +295,20 @@ export const resolveCliJsonPaths = (
   for (const keys of paths) resolved = resolveJsonPath(resolved, keys);
   return resolved;
 };
+
+export const selectCliJsonPaths = (
+  value: unknown,
+  paths: ReadonlyArray<ReadonlyArray<string>>,
+): readonly string[] =>
+  paths.flatMap((keys) => {
+    const selected = keys.reduce<unknown>(
+      (parent, key) => (isRecord(parent) ? parent[key] : undefined),
+      value,
+    );
+    return typeof selected === "string" && !URL_REFERENCE.test(selected)
+      ? [selected]
+      : [];
+  });
 
 const resolveJsonPath = (
   value: unknown,
