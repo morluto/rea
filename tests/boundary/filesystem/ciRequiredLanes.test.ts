@@ -21,6 +21,7 @@ import {
   scopeFlags,
   sparseCheckoutFiles,
   workflowFixtureEnvironment,
+  workflowGit,
 } from "../../support/workflowGit.js";
 import {
   conditionValue,
@@ -1397,6 +1398,73 @@ it("keeps fast feedback separate from complete qualification", async () => {
   expect(full?.run).toBe(
     "node --run test:ci:shard:run -- --shard=${{ matrix.shard }} --coverage.reporter=text-summary",
   );
+});
+
+it("keeps verifier inputs and the complete release checkout", async () => {
+  const { jobs } = await workflow();
+  const checkout = (name: string, tier: string) => {
+    const context = { needs: { changes: { outputs: { tier } } } };
+    const steps = stepsSchema
+      .parse(jobs[name]?.steps)
+      .filter(
+        (step) =>
+          step.uses?.startsWith("actions/checkout@") &&
+          (!step.if || stepConditionValue(step.if, context)),
+      );
+    expect(steps, name).toHaveLength(1);
+    return steps[0]!.with;
+  };
+  const options = checkout("package-e2e", "fast");
+  expect(checkout("package-e2e", "full")?.["sparse-checkout"]).toBeUndefined();
+  expect(checkout("python", "fast")).toEqual(options);
+  for (const tier of ["fast", "full"])
+    expect(checkout("reconstruction-readiness", tier)).toEqual(options);
+  expect(options?.["sparse-checkout-cone-mode"]).toBe(false);
+  const rules = z.string().parse(options?.["sparse-checkout"]);
+  const { files } = z
+    .object({ files: z.array(z.string()).min(1) })
+    .parse(JSON.parse(await readRepoFile("../../../package.json")));
+  const tracked = await workflowGit(process.cwd(), [
+    "ls-files",
+    "-z",
+    "--",
+    ...files,
+    "patches",
+    ":(glob)bridge/**/test_*.py",
+    ":(glob)tests/support/analysis-efficiency/test_*.py",
+  ]);
+  const inputs = new Set([
+    ...tracked.split("\0").filter(Boolean),
+    ".github/actions/npm-cache/action.yml",
+    ".github/actions/portable-build-cache/action.yml",
+    ".npmrc",
+    ".nvmrc",
+    "LICENSE",
+    "README.md",
+    "package.json",
+    "package-lock.json",
+    "scripts/prepare.mjs",
+    "scripts/verify-package.mjs",
+    "scripts/verify-reconstruction-readiness.mjs",
+    "scripts/run-python-tests.py",
+    "src/main.ts",
+    "tests/conformance/inspector/node-target.mjs",
+    "tests/conformance/readiness/report/reconstructionReadiness.ts",
+    "tests/fixtures/fakeLauncher.mjs",
+    "tests/fixtures/hopperRejectionFeed.mjs",
+    "tests/evaluation/package/nativeAotDiagnostics.test.ts",
+    "turbo.json",
+    "website/README.md",
+  ]);
+  const root = await createTestTempDirectory("rea-verifier-checkout-");
+  const selected = await sparseCheckoutFiles(root, rules, [
+    ...inputs,
+    "docs/releases/notes.json",
+    "src/domain/unrelated.test.ts",
+    "tests/acceptance/unrelated.test.ts",
+    "website/worker.mjs",
+  ]);
+  expect(selected).toEqual([...inputs].toSorted());
 });
 
 it("retains and uploads the verified package only on full Linux x64 runs", async () => {
