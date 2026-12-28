@@ -517,8 +517,14 @@ jobs:
             /patches/
             /scripts/
             !/scripts/*website*.py
-            !/scripts/verify/advertised-schemas/
+            !/scripts/*/
+            /scripts/lib/
+            /scripts/ci/portable-build-cache.mjs
+            /scripts/ci/static-task-context.mjs
+            /scripts/fixtures/managed/
+            /scripts/verify/managed/
             /src/
+            !/src/**/*.fixture.ts
             !/src/**/*.test.ts
             /tests/conformance/
             /tests/support/analysis-efficiency/

@@ -2119,6 +2119,8 @@ it("keeps producer and readiness inputs while package verification gets every tr
   const inputs = [
     ...(await trackedWorkflowFiles(
       "patches",
+      "scripts/fixtures/managed",
+      "scripts/verify/managed",
       "bridge",
       "tests/support/analysis-efficiency",
       "tests/conformance",
@@ -2131,7 +2133,10 @@ it("keeps producer and readiness inputs while package verification gets every tr
     ".nvmrc",
     "package.json",
     "package-lock.json",
+    "scripts/ci/portable-build-cache.mjs",
+    "scripts/ci/static-task-context.mjs",
     "scripts/generate-completion-ledger.mjs",
+    "scripts/lib/conformance-fixtures.mjs",
     "scripts/prepare.mjs",
     "scripts/run-python-tests.py",
     "scripts/verify-reconstruction-readiness.mjs",
@@ -2142,6 +2147,10 @@ it("keeps producer and readiness inputs while package verification gets every tr
   const selected = await sparseCheckoutFiles(root, rules, [
     ...inputs,
     ...unusedPublicationInputs,
+    "scripts/ci/plan.mjs",
+    "scripts/fixtures/browser-network-site.mjs",
+    "scripts/verify/clients/workspace.mjs",
+    "src/domain/desktop/zipArchive.fixture.ts",
     "docs/releases/notes.json",
     "tests/fixtures/temporaryDirectory.ts",
     "tests/support/cli/cliCommandSession.ts",
