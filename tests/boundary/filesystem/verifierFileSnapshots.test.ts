@@ -6,6 +6,7 @@ import {
   readdir,
   readFile,
   readlink,
+  rm,
   symlink,
   unlink,
   writeFile,
@@ -70,7 +71,7 @@ it("reports both a missing tracked file and a failed Skills CLI install", async 
 });
 
 it.skipIf(process.platform === "win32")(
-  "copies working-tree bytes, preserves relative symlinks and leaves gitlinks empty",
+  "copies working-tree bytes, restores omitted files, preserves symlinks and leaves gitlinks empty",
   async () => {
     const root = await createTestTempDirectory("rea-repository-skill-source-");
     const workspace = await createTestTempDirectory(
@@ -81,6 +82,7 @@ it.skipIf(process.platform === "win32")(
     await workflowGit(root, ["init", "--quiet", "--template="]);
     await writeSkillsTool(root);
     await writeFile(file, "staged bytes");
+    await writeFile(join(root, "omitted.txt"), "recover me");
     await chmod(file, 0o755);
     await writeFile(link, "staged regular file");
     const unusual = "two\nlines";
@@ -104,6 +106,7 @@ it.skipIf(process.platform === "win32")(
     await symlink("tracked file", link);
 
     const stopBeforeInstall = new Error("Snapshot ready for inspection");
+    const snapshot = join(workspace, "repository");
     const commands = await snapshotCommands(workspace);
     await withVerifierCleanup(async () => {
       await expect(
@@ -111,14 +114,21 @@ it.skipIf(process.platform === "win32")(
           root,
           workspace,
           commands: {
-            exec: commands.exec.bind(commands),
+            exec: async (...args: Parameters<typeof commands.exec>) => {
+              const result = await commands.exec(...args);
+              if (args[0] === "/usr/bin/ditto")
+                await rm(join(snapshot, "omitted.txt"), { force: true });
+              return result;
+            },
             execNpm: async () => {
               throw stopBeforeInstall;
             },
           },
         }),
       ).rejects.toBe(stopBeforeInstall);
-      const snapshot = join(workspace, "repository");
+      expect(await readFile(join(snapshot, "omitted.txt"), "utf8")).toBe(
+        "recover me",
+      );
       expect(await readFile(join(snapshot, "tracked file"), "utf8")).toBe(
         "working tree bytes",
       );
