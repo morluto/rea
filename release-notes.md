@@ -3377,6 +3377,7 @@
 * **ci:** focus fast checks for PR health reporting ([#21355](https://github.com/morluto/rea/issues/21355)) ([a63b99f](https://github.com/morluto/rea/commit/a63b99f18cf636c93f4af59e215fda6df3c32ba3))
 * **ci:** focus fast tests for scheduled timing and failure reports ([#26117](https://github.com/morluto/rea/issues/26117)) ([93eb431](https://github.com/morluto/rea/commit/93eb4317ebca0326b1e38bea23ef4f1fe7fd92d4))
 * **ci:** focus package hosts on selected test-only pull requests ([#26054](https://github.com/morluto/rea/issues/26054)) ([ce63630](https://github.com/morluto/rea/commit/ce6363053442236ddcefca4f41a04b98fa88df92))
+* **ci:** focus portable tests for website workflows and verifier changelogs ([#26119](https://github.com/morluto/rea/issues/26119)) ([f8427e7](https://github.com/morluto/rea/commit/f8427e700b8c6b17ff716ea498db172d11155345))
 * **ci:** focus portable tests on lane path changes ([#26096](https://github.com/morluto/rea/issues/26096)) ([978a0ac](https://github.com/morluto/rea/commit/978a0ac34f2a45bfb6c9dc1499fce2ec56e3aee9))
 * **ci:** focus portable tests on Nix check changes ([#26106](https://github.com/morluto/rea/issues/26106)) ([d90379e](https://github.com/morluto/rea/commit/d90379ed20cbc854ab82516c15eb03ece1f260cd))
 * **ci:** give full typed lint more room before garbage collection ([#23359](https://github.com/morluto/rea/issues/23359)) ([ab4ad15](https://github.com/morluto/rea/commit/ab4ad15bbe3c5a366b9538a3f425067c53d5dddc))
