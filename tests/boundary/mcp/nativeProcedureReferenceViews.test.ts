@@ -37,7 +37,7 @@ const fixture = {
   unresolved_calls: [{ address: "0x1003", reason: "indirect destination" }],
 };
 
-const setup = async (profile: "compact") => {
+const setup = async () => {
   const session = createTestBinarySession(() => {
     throw new Error("View opened provider");
   });
@@ -48,8 +48,7 @@ const setup = async (profile: "compact") => {
       serverOptions: {
         environment: {
           ...process.env,
-          REA_MCP_INPUT_SCHEMA_PROFILE: profile,
-          REA_MCP_OUTPUT_SCHEMA_PROFILE: profile,
+          REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
         },
       },
     })),
@@ -57,134 +56,131 @@ const setup = async (profile: "compact") => {
   };
 };
 
-it.each(["compact"] as const)(
-  "pages procedure reference Evidence across a %s offline handoff",
-  async (profile) => {
-    const parent = createEvidence(
-      unknownTarget("not-observed"),
-      { id: "fixture", name: "Fixture", version: "1" },
-      {
-        operation: "procedure_references",
-        parameters: { procedure: "selected", direction: "outgoing" },
-        result: fixture,
-        limitations: ["fixture coverage"],
-      },
-    );
-    const first = await setup(profile);
-    const source = {
-      kind: "retained-evidence",
-      evidence_id: parent.evidence_id,
-    };
-    const view = async (
-      client: typeof first.client,
-      request: Record<string, unknown>,
-    ) =>
-      analysisViewResultSchema.parse(
-        parseEvidence(
-          await callStructured(client, "inspect_analysis_view", {
-            source,
-            view: { kind: "native-procedure-references", ...request },
-          }),
-        ).normalized_result,
-      );
-    const path = join(
-      await createTestTempDirectory("rea-procedure-reference-view-"),
-      "bundle.json",
-    );
-    try {
-      expect(first.session.recordEvidence(parent).ok).toBe(true);
-      const firstPage = await view(first.client, {
-        collection: "references",
-        source_address: "0x1001",
-        target_address: "0x2000",
-        offset: 0,
-        limit: 1,
-      });
-      const secondPage = await view(first.client, {
-        collection: "references",
-        source_address: "0x1001",
-        target_address: "0x2000",
-        offset: 1,
-        limit: 1,
-      });
-      expect(firstPage).toMatchObject({
-        parent_evidence_id: parent.evidence_id,
-        summary: {
-          procedure: selected,
-          direction: "outgoing",
-          reference_count: 3,
-          unresolved_call_count: 1,
-        },
-        coverage: { total: 2, next_offset: 1 },
-        items: {
-          rows: [
-            {
-              source_index: 0,
-              source_procedure: { kind: "selected-procedure" },
-              target_procedure: { kind: "shared", index: 0 },
-              kind: edge.kind,
-            },
-          ],
-        },
-      });
-      expect(secondPage).toMatchObject({
-        coverage: { total: 2, next_offset: null },
-        items: { rows: [{ source_index: 2 }] },
-      });
-      expect(
-        analysisViewResultSchema.safeParse({
-          ...firstPage,
-          items: { collection: "unresolved_calls", rows: [] },
-        }).success,
-      ).toBe(false);
-      expect(
-        await view(first.client, {
-          collection: "unresolved_calls",
-          offset: 0,
-          limit: 1,
-        }),
-      ).toMatchObject({
-        items: {
-          rows: [{ source_index: 0, value: fixture.unresolved_calls[0] }],
-        },
-      });
-      expect(
-        await view(first.client, {
-          collection: "references",
-          source_address: "0xmissing",
-        }),
-      ).toMatchObject({ coverage: { status: "empty", total: 0 } });
-      const invalid = await first.client.callTool({
-        name: "inspect_analysis_view",
-        arguments: {
+it("pages procedure reference Evidence across an offline handoff", async () => {
+  const parent = createEvidence(
+    unknownTarget("not-observed"),
+    { id: "fixture", name: "Fixture", version: "1" },
+    {
+      operation: "procedure_references",
+      parameters: { procedure: "selected", direction: "outgoing" },
+      result: fixture,
+      limitations: ["fixture coverage"],
+    },
+  );
+  const first = await setup();
+  const source = {
+    kind: "retained-evidence",
+    evidence_id: parent.evidence_id,
+  };
+  const view = async (
+    client: typeof first.client,
+    request: Record<string, unknown>,
+  ) =>
+    analysisViewResultSchema.parse(
+      parseEvidence(
+        await callStructured(client, "inspect_analysis_view", {
           source,
-          view: {
-            kind: "native-procedure-references",
-            collection: "unresolved_calls",
-            source_address: "0x1000",
+          view: { kind: "native-procedure-references", ...request },
+        }),
+      ).normalized_result,
+    );
+  const path = join(
+    await createTestTempDirectory("rea-procedure-reference-view-"),
+    "bundle.json",
+  );
+  try {
+    expect(first.session.recordEvidence(parent).ok).toBe(true);
+    const firstPage = await view(first.client, {
+      collection: "references",
+      source_address: "0x1001",
+      target_address: "0x2000",
+      offset: 0,
+      limit: 1,
+    });
+    const secondPage = await view(first.client, {
+      collection: "references",
+      source_address: "0x1001",
+      target_address: "0x2000",
+      offset: 1,
+      limit: 1,
+    });
+    expect(firstPage).toMatchObject({
+      parent_evidence_id: parent.evidence_id,
+      summary: {
+        procedure: selected,
+        direction: "outgoing",
+        reference_count: 3,
+        unresolved_call_count: 1,
+      },
+      coverage: { total: 2, next_offset: 1 },
+      items: {
+        rows: [
+          {
+            source_index: 0,
+            source_procedure: { kind: "selected-procedure" },
+            target_procedure: { kind: "shared", index: 0 },
+            kind: edge.kind,
           },
-        },
-      });
-      expect(invalid.isError).toBe(true);
-      await callStructured(first.client, "export_evidence_bundle", { path });
-    } finally {
-      await first.close();
-    }
-    const second = closedAfterTest(await setup(profile));
-    await callStructured(second.client, "import_evidence_bundle", { path });
+        ],
+      },
+    });
+    expect(secondPage).toMatchObject({
+      coverage: { total: 2, next_offset: null },
+      items: { rows: [{ source_index: 2 }] },
+    });
     expect(
-      await view(second.client, {
-        collection: "references",
-        offset: 1,
+      analysisViewResultSchema.safeParse({
+        ...firstPage,
+        items: { collection: "unresolved_calls", rows: [] },
+      }).success,
+    ).toBe(false);
+    expect(
+      await view(first.client, {
+        collection: "unresolved_calls",
+        offset: 0,
         limit: 1,
       }),
     ).toMatchObject({
       items: {
-        rows: [{ source_index: 1, target_procedure: { kind: "null" } }],
+        rows: [{ source_index: 0, value: fixture.unresolved_calls[0] }],
       },
     });
-  },
-);
+    expect(
+      await view(first.client, {
+        collection: "references",
+        source_address: "0xmissing",
+      }),
+    ).toMatchObject({ coverage: { status: "empty", total: 0 } });
+    const invalid = await first.client.callTool({
+      name: "inspect_analysis_view",
+      arguments: {
+        source,
+        view: {
+          kind: "native-procedure-references",
+          collection: "unresolved_calls",
+          source_address: "0x1000",
+        },
+      },
+    });
+    expect(invalid.isError).toBe(true);
+    await callStructured(first.client, "export_evidence_bundle", { path });
+  } finally {
+    await first.close();
+  }
+  const second = closedAfterTest(await setup());
+  await callStructured(second.client, "import_evidence_bundle", { path });
+  expect(
+    await view(second.client, {
+      collection: "references",
+      offset: 1,
+      limit: 1,
+    }),
+  ).toMatchObject({
+    items: {
+      rows: [{ source_index: 1, target_procedure: { kind: "null" } }],
+    },
+  });
+});
 
 it("bounds a requested page by bytes and keeps oversized-row recovery available", async () => {
   const largeReason = "observed reference limitation ".repeat(90);
@@ -212,7 +208,7 @@ it("bounds a requested page by bytes and keeps oversized-row recovery available"
       ],
     },
   });
-  const { session, client, close } = await setup("compact");
+  const { session, client, close } = await setup();
   const call = (
     id: string,
     collection: "references" | "unresolved_calls",

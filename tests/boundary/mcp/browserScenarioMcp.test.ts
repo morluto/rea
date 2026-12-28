@@ -102,64 +102,59 @@ const scenario = (origin = "https://app.example.test") => ({
   ],
 });
 
-test.each(["compact"] as const)(
-  "advertises portable browser action patterns (%s)",
-  async (profile) => {
-    const provider = new FakeBrowserScenarioProvider();
-    const session = createTestBinarySession(() => {
-      throw new Error("Schema discovery must not start a deep provider");
-    });
-    const { client } = await createApplicationMcpHarness({
-      session,
-      clientIdentity: { name: "browser-action-patterns", version: "1" },
-      serverOptions: {
-        browserScenarioCapture: provider,
-        environment: { REA_MCP_INPUT_SCHEMA_PROFILE: profile },
-      },
-    });
-    const tool = (await client.listTools()).tools.find(
-      ({ name }) => name === "capture_browser_scenario",
-    );
-    if (tool === undefined) throw new Error("Missing browser scenario tool");
-    const properties = z
-      .record(z.string(), z.unknown())
-      .parse(tool.inputSchema.properties);
-    const pending = [{ value: properties.actions, where: "actions" }];
-    const patterns: Array<{ where: string; pattern: string }> = [];
-    while (pending.length > 0) {
-      const selected = pending.pop();
-      if (
-        selected === undefined ||
-        selected.value === null ||
-        typeof selected.value !== "object"
-      )
-        continue;
-      for (const [key, value] of Object.entries(selected.value)) {
-        const where = `${selected.where}/${key}`;
-        if (key === "pattern" && typeof value === "string")
-          patterns.push({ where, pattern: value });
-        pending.push({ value, where });
-      }
+test("advertises portable browser action patterns", async () => {
+  const provider = new FakeBrowserScenarioProvider();
+  const session = createTestBinarySession(() => {
+    throw new Error("Schema discovery must not start a deep provider");
+  });
+  const { client } = await createApplicationMcpHarness({
+    session,
+    clientIdentity: { name: "browser-action-patterns", version: "1" },
+    serverOptions: {
+      browserScenarioCapture: provider,
+      environment: {},
+    },
+  });
+  const tool = (await client.listTools()).tools.find(
+    ({ name }) => name === "capture_browser_scenario",
+  );
+  if (tool === undefined) throw new Error("Missing browser scenario tool");
+  const properties = z
+    .record(z.string(), z.unknown())
+    .parse(tool.inputSchema.properties);
+  const pending = [{ value: properties.actions, where: "actions" }];
+  const patterns: Array<{ where: string; pattern: string }> = [];
+  while (pending.length > 0) {
+    const selected = pending.pop();
+    if (
+      selected === undefined ||
+      selected.value === null ||
+      typeof selected.value !== "object"
+    )
+      continue;
+    for (const [key, value] of Object.entries(selected.value)) {
+      const where = `${selected.where}/${key}`;
+      if (key === "pattern" && typeof value === "string")
+        patterns.push({ where, pattern: value });
+      pending.push({ value, where });
     }
-    const failures = patterns.flatMap(({ where, pattern }) =>
-      ["", "u", "v"].flatMap((flags) => {
-        try {
-          new RegExp(pattern, flags);
-          return [];
-        } catch (cause: unknown) {
-          return [`${where} /${pattern}/${flags}: ${String(cause)}`];
-        }
-      }),
-    );
-    expect(failures).toEqual([]);
-    expect(
-      patterns.filter(({ pattern }) =>
-        /\(\?<?[=!]|\\[1-9]|\\k</u.test(pattern),
-      ),
-    ).toEqual([]);
-    expect(provider.scenarios).toEqual([]);
-  },
-);
+  }
+  const failures = patterns.flatMap(({ where, pattern }) =>
+    ["", "u", "v"].flatMap((flags) => {
+      try {
+        new RegExp(pattern, flags);
+        return [];
+      } catch (cause: unknown) {
+        return [`${where} /${pattern}/${flags}: ${String(cause)}`];
+      }
+    }),
+  );
+  expect(failures).toEqual([]);
+  expect(
+    patterns.filter(({ pattern }) => /\(\?<?[=!]|\\[1-9]|\\k</u.test(pattern)),
+  ).toEqual([]);
+  expect(provider.scenarios).toEqual([]);
+});
 
 describe("browser scenario MCP tool", () => {
   test("runs the explicit scenario request without a permission grant", async () => {
