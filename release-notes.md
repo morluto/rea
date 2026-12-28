@@ -3627,6 +3627,7 @@
 * **ci:** skip nested npm startup before package verification ([#25983](https://github.com/morluto/rea/issues/25983)) ([32d163e](https://github.com/morluto/rea/commit/32d163eef9e297bff0e9dbebbb418e73d3d4472c))
 * **ci:** skip nested npm startup for static task graphs ([#25636](https://github.com/morluto/rea/issues/25636)) ([6ef2ee0](https://github.com/morluto/rea/commit/6ef2ee0eb6c4d2c0cbd04c4b401c532fb308a6b1))
 * **ci:** skip npm self-checks in the package update fixture ([#23523](https://github.com/morluto/rea/issues/23523)) ([93d3361](https://github.com/morluto/rea/commit/93d33618400479bbf91994543c2ac88fef479466))
+* **ci:** skip package checks for routing-only fast PRs ([#26128](https://github.com/morluto/rea/issues/26128)) ([79f950a](https://github.com/morluto/rea/commit/79f950a9d5dba48ccc5c4cc7a5434acf201e983b))
 * **ci:** skip packaged schema checks for test-only PRs ([#20300](https://github.com/morluto/rea/issues/20300)) ([f2c09d1](https://github.com/morluto/rea/commit/f2c09d11e45405f14f97c52ccdea07305ade8691))
 * **ci:** skip parent directory files in standalone workflow checkouts ([#26058](https://github.com/morluto/rea/issues/26058)) ([e1c99a0](https://github.com/morluto/rea/commit/e1c99a07bc50fe6671bed5a4b3251f53fafa489a))
 * **ci:** skip per-test progress when merging Vitest reports ([#23356](https://github.com/morluto/rea/issues/23356)) ([a4a0e87](https://github.com/morluto/rea/commit/a4a0e8738dfcf6f2f83a5d2ed87f1402ce277994))
