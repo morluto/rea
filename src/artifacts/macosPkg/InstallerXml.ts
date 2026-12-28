@@ -139,13 +139,13 @@ const metadataRecordLimit = (
 
 const collectChoices = (
   element: Element,
-  choices: string[],
+  choices: Set<string>,
   maxChoices: number,
 ): boolean => {
   const choice = attributeOf(element, "choice");
-  if (choice !== null) {
-    if (choices.length >= maxChoices) return false;
-    choices.push(choice);
+  if (choice !== null && !choices.has(choice)) {
+    if (choices.size >= maxChoices) return false;
+    choices.add(choice);
   }
   for (const child of childElements(element, "line"))
     if (!collectChoices(child, choices, maxChoices)) return false;
@@ -181,18 +181,16 @@ export const parseDistributionXml = (
   if (pkgRefElements.length > remainingRecords)
     return metadataRecordLimit("Distribution", budget, pkgRefElements.length);
   let retained = pkgRefElements.length;
-  const choices: string[] = [];
-  const outline = childElement(installer, "choices-outline");
-  if (
-    outline !== undefined &&
-    !collectChoices(outline, choices, remainingRecords - retained)
-  )
-    return metadataRecordLimit(
-      "Distribution",
-      budget,
-      retained + choices.length + 1,
-    );
-  retained += choices.length;
+  const choices = new Set<string>();
+  const maxChoices = remainingRecords - retained;
+  for (const outline of childElements(installer, "choices-outline"))
+    if (!collectChoices(outline, choices, maxChoices))
+      return metadataRecordLimit(
+        "Distribution",
+        budget,
+        retained + choices.size + 1,
+      );
+  retained += choices.size;
   const volumeCheck = childElement(installer, "volume-check");
   const volumeCheckOsVersions =
     volumeCheck === undefined
@@ -229,7 +227,7 @@ export const parseDistributionXml = (
   return ok({
     title,
     pkg_refs: pkgRefs,
-    choices,
+    choices: [...choices],
     allowed_os_versions: allowedOsVersions,
     installation_check_script_bytes: scriptLength(
       childElement(installer, "installation-check"),

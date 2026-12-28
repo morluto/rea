@@ -120,6 +120,75 @@ it("reads a Distribution with the older installer-script root", () => {
   expect(parse("installer-scripts").ok).toBe(false);
 });
 
+it("lists distinct choices across every choices-outline in encounter order", () => {
+  const parsed = parseDistributionXml(
+    Buffer.from(
+      `<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="1">
+  <choices-outline ui="SoftwareUpdate">
+    <line choice="su"/>
+  </choices-outline>
+  <choices-outline ui="InstallAssistant">
+    <line choice="su">
+      <line choice="assistant"/>
+    </line>
+  </choices-outline>
+  <choices-outline ui="MajorOSInfo">
+    <line choice="major"/>
+  </choices-outline>
+  <choices-outline>
+    <line choice="manual"/>
+    <line choice="assistant"/>
+  </choices-outline>
+</installer-gui-script>`,
+      "utf8",
+    ),
+  );
+  if (!parsed.ok) throw new Error("Distribution fixture did not parse");
+  expect(parsed.value.choices).toEqual(["su", "assistant", "major", "manual"]);
+});
+
+it("enforces the metadata record allowance across multiple choices-outlines", () => {
+  const xml = Buffer.from(
+    `<installer-gui-script minSpecVersion="2">
+      <pkg-ref id="a"/>
+      <choices-outline ui="SoftwareUpdate">
+        <line choice="c1"/>
+      </choices-outline>
+      <choices-outline>
+        <line choice="c1"/>
+        <line choice="c2"><line choice="c3"/></line>
+      </choices-outline>
+      <allowed-os-versions><os-version min="14.0"/></allowed-os-versions>
+    </installer-gui-script>`,
+    "utf8",
+  );
+  const parsed = parseDistributionXml(xml, { remainingRecords: 5 });
+  expect(parsed.ok).toBe(true);
+  if (parsed.ok) expect(parsed.value.choices).toEqual(["c1", "c2", "c3"]);
+
+  const overChoicesLimit = parseDistributionXml(xml, {
+    remainingRecords: 3,
+    maxRecords: 3,
+  });
+  expect(overChoicesLimit.ok).toBe(false);
+  if (!overChoicesLimit.ok) {
+    expect(overChoicesLimit.error).toMatchObject({
+      kind: "limit",
+      failure: {
+        field: "Distribution",
+        limit: {
+          name: "macos_pkg_metadata_records",
+          maximum: 3,
+          required: 4,
+        },
+      },
+    });
+  }
+
+  expect(parseDistributionXml(xml, { remainingRecords: 4 }).ok).toBe(false);
+});
+
 it("refuses installer XML with an unrelated root element", () => {
   const junk = Buffer.from(
     `<?xml version="1.0" encoding="UTF-8"?>\n<junk/>`,
