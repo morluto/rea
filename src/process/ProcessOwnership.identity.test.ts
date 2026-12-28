@@ -1284,3 +1284,36 @@ it.each(["batch", "environment"] as const)(
     expect(identityReads).toBeGreaterThanOrEqual(3);
   },
 );
+
+describe("Android process ownership host", () => {
+  it("names PATH without claiming fixed paths when Termux ps is missing", async () => {
+    const host = createSystemProcessOwnershipHost(
+      "android",
+      { TERMUX_VERSION: "fixture", PATH: "/nonexistent-rea-ps-fixture" },
+      { linuxPsLocations: ["/bin/ps"] },
+    );
+    expect(host.platform).toBe("linux");
+    await expect(host.prepare?.()).rejects.toMatchObject({
+      systemCode: "ENOENT",
+      userMessage: expect.stringMatching(/ran ps from REA's PATH\)$/u),
+      remediationAction:
+        "Install a procps-compatible ps in REA's PATH, then retry.",
+    });
+  });
+
+  it("applies the Linux /proc and ps contracts only on Termux", () => {
+    const termux = createSystemProcessOwnershipHost("android", {
+      TERMUX_VERSION: "0.118.3",
+      PREFIX: "/data/data/com.termux/files/usr",
+    });
+    expect(termux.platform).toBe("linux");
+    expect(termux.processIdentities).toBeDefined();
+
+    const outsideTermux = createSystemProcessOwnershipHost("android", {});
+    expect(outsideTermux.platform).toBe("android");
+    expect(outsideTermux.processIdentities).toBeUndefined();
+    expect(createSystemProcessOwnershipHost("win32", {}).platform).toBe(
+      "win32",
+    );
+  });
+});

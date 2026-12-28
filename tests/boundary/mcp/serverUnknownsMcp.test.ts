@@ -693,7 +693,7 @@ it("cancels an unfiltered Unknown sort and a cached page copy before replying", 
   });
   dispatch.mockClear();
   expect(structured(await client.callTool(first)).result).toEqual(page);
-  expect(dispatch).not.toHaveBeenCalled();
+  expect(dispatch).toHaveBeenCalledTimes(1);
   await cancelPage({ limit: ids.length }, "stop copying cached Unknown heads");
   const offset = ids.length - 2;
   const tail = structured(

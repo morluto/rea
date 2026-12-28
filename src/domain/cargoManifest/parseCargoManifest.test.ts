@@ -173,6 +173,45 @@ winapi = { version = "0.3", optional = true }
     });
   });
 
+  it.each(["dev-dependencies", "dev_dependencies"])(
+    "diagnoses optional development dependencies in [%s] only",
+    (name) => {
+      const value = readDemo(`edition = "2021"
+[dependencies]
+extras = { version = "1", optional = true }
+[build-dependencies]
+generator = { version = "1", optional = true }
+[${name}]
+driver = { version = "1", optional = false }
+helper = { version = "1", optional = true }
+`);
+      const pointer = `/${name}/helper`;
+      expect(value.diagnostics).toMatchObject([
+        {
+          code: "invalid-dependency-declaration",
+          source_pointer: pointer,
+          message: expect.stringContaining("optional = true"),
+        },
+      ]);
+      expect(keyedByPointer(value).get(pointer)).toMatchObject({
+        requirement: "1",
+        optional: true,
+      });
+      expect(value.source_coverage.status).toBe("partial");
+    },
+  );
+
+  it("does not apply the development rule to a shadowed legacy table", () => {
+    const value = readDemo(`edition = "2021"
+[dev_dependencies]
+helper = { version = "1", optional = true }
+[dev-dependencies]
+driver = "1"
+`);
+    expect(value.diagnostics).toEqual([]);
+    expect(value.dependencies).toHaveLength(2);
+  });
+
   it("keeps a renamed dependency's manifest key apart from its package name", () => {
     const value = readDemo(`
 [target.x86_64-unknown-linux-gnu.dev-dependencies]
@@ -335,6 +374,28 @@ criterion = "0.5"
 });
 
 describe("parseCargoManifest retained-fact allowance", () => {
+  it.each([
+    ['[workspace]\nresolver = "3"', 2, "3"],
+    ['[package]\nname = "demo"\nresolver = "2"', 10, "2"],
+    ['[project]\nname = "demo"\nresolver = "1"', 10, "1"],
+    [
+      '[package]\nname = "demo"\nresolver = "2"\n[workspace]\nresolver = "3"',
+      10,
+      "3",
+    ],
+    ['[package]\nname = "demo"', 8, null],
+  ] as const)(
+    "charges only the emitted resolver in %s",
+    (toml, bytes, expected) => {
+      const document = parseToml(toml);
+      expectFactRefusal(document, bytes - 1);
+      const manifest = expectResultValue(
+        parseCargoManifest(document, artifact, bytes),
+      );
+      expect(manifest.workspace.resolver).toBe(expected);
+    },
+  );
+
   it.each([
     ["workspace members", { workspace: { members: [LONG, LONG] } }],
     [
@@ -625,6 +686,27 @@ helper = { version = "1", ${fields} }
     },
   );
 
+  it.each(["rev", "tag", "branch"])(
+    "diagnoses %s on a path dependency and leaves inherited sources undecided",
+    (selector) => {
+      const value = readDemo(`
+[dependencies]
+local = { path = "../local", ${selector} = "v1" }
+inherited = { workspace = true, ${selector} = "v1" }
+`);
+      expect(value.diagnostics).toMatchObject([
+        {
+          source_pointer: "/dependencies/local",
+          message: expect.stringContaining(`${selector} without git`),
+        },
+      ]);
+      expect(value.dependencies).toMatchObject([
+        { source: "path", source_detail: "../local" },
+        { source: "workspace", source_detail: null },
+      ]);
+    },
+  );
+
   it("accepts both registry keys beside workspace = true, as Cargo does", () => {
     const value = readDemo(`
 [dependencies]
@@ -749,6 +831,49 @@ legacy = { version = "1", default_features = false }
     );
     expect(value.dependencies[0]?.default_features).toBeNull();
     expect(value.source_coverage.status).toBe("partial");
+  });
+});
+
+describe("Cargo package workspace membership", () => {
+  it.each(["package", "project"])(
+    "reports conflicting workspace roots at the selected [%s] declaration",
+    (section) => {
+      const value = read(`[${section}]
+name = "demo"
+workspace = ".."
+[workspace]
+members = ["lib"]
+[dependencies]
+helper = "1"
+`);
+      expect(value.diagnostics).toMatchObject([
+        {
+          code: "invalid-package-table",
+          source_pointer: `/${section}/workspace`,
+          message: expect.stringContaining("[workspace]"),
+        },
+      ]);
+      expect(value.source_coverage.status).toBe("partial");
+      expect(value.workspace.members).toEqual(["lib"]);
+      expect(value.packages[0]?.is_workspace_root).toBe(true);
+      expect(value.dependencies[0]?.name).toBe("helper");
+    },
+  );
+
+  it("rejects a boolean workspace path without losing inherited settings", () => {
+    const value = readDemo("workspace = true\nversion.workspace = true");
+    expect(value.diagnostics).toMatchObject([
+      { code: "invalid-package-table", source_pointer: "/package/workspace" },
+    ]);
+    expect(value.source_coverage.status).toBe("partial");
+    expect(value.packages[0]?.version).toBe("inherited");
+  });
+
+  it("accepts a member pointing to a workspace outside the inspected file", () => {
+    const value = readDemo('workspace = "../root"\nversion.workspace = true');
+    expect(value.diagnostics).toEqual([]);
+    expect(value.packages[0]?.is_workspace_root).toBe(false);
+    expect(value.source_coverage.status).toBe("complete-within-scope");
   });
 });
 

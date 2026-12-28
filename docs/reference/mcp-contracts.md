@@ -1431,6 +1431,11 @@ arrays and nested sources declared by the tool's input schema:
 | `project_android_application_graph`, `project_apple_application_graph`, `project_harmony_application_graph` | `inventory_evidence[]`                                                                                                |
 | `build_call_path`, `find_changed_behavior`, `correlate_static_and_runtime`                                  | `functions[]`, `comparisons[]`, or `static_comparisons[]`/`runtime_comparisons[]`, respectively                       |
 
+`project_apple_application_graph` also accepts `artifact_path`, the absolute path
+of the inventoried `.app` directory, IPA or ZIP. It then reads the property lists
+and helpers it needs, checks them against the inventoried SHA-256 values, and fills
+[`relationships`](../guides/apple/apple-application-analysis.md#background-jobs-services-and-helpers).
+
 For example:
 
 ```json
@@ -2685,7 +2690,7 @@ when both are omitted, storage is not compared.
 (`pyinstaller-entry`), Node SEA members (`node-sea-entry`),
 UBI volumes (`ubi-volume`), ESP image segments (`esp-image-segment`), DfuSe elements (`dfuse-element`),
 ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
-(`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), ext4 entries (`ext4-entry`), EROFS entries (`erofs-entry`), SWF binary data (`swf-binary-data`),
+(`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), ext4 entries (`ext4-entry`), EROFS entries (`erofs-entry`), Qt resources (`qt-rcc-entry`), SWF binary data (`swf-binary-data`),
 ActionScript blocks (`swf-script`), SWF event sounds (`swf-sound`),
 SWF audio blocks (`swf-sound-block`),
 SWF audio streams (`swf-sound-stream`),
@@ -3244,8 +3249,9 @@ unchanged. Set `include_normalized_views: true` to add separate normalized
 pseudocode and assembly views. These views preserve literals and comments,
 replace recognized address-derived identifiers and evidence-supported address
 operands, and retain exact function-relative offsets. Constants, ambiguous
-operands, and names that the dossier reports with a named symbol origin stay
-visible. Every replacement is delimited by U+0000, so literal provider text
+operands, assembly addresses and labels with explicit address-space qualifiers,
+and names that the dossier reports with a named symbol origin stay visible.
+Every replacement is delimited by U+0000, so literal provider text
 never matches a replacement; text that already contains U+0000 is not
 normalized, and its views are `unknown`. An `unchanged` result means the masked
 text matches, with the same masking counts on both sides; it does not establish

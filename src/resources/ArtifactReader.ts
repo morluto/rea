@@ -236,6 +236,7 @@ export interface ArtifactReader {
     | "psx-exe"
     | "godot-pck"
     | "vpk"
+    | "qt-rcc"
     | "unityfs"
     | "wxapkg"
     | "jimage"

@@ -83,6 +83,18 @@ back to a package ID inferred from a filename.
 types. `value` is the element text. `repository` reports `type`, `url`, `commit`,
 and `branch` attributes when a repository element is present. Absent elements
 stay `null`.
+
+For a file license, REA compares `license.value` from the package root with
+the ZIP file inventory. It treats both slash styles alike, removes leading
+`./`, and accepts a leading slash on the declaration. NuGet's ZIP names may
+contain percent escapes, so REA decodes the inventoried path once for
+comparison. The report preserves the declared and inventoried paths.
+
+REA reports an empty declaration, no matching inventoried path, multiple
+matches, or a match that differs only in ASCII case. If it finds no match and
+a ZIP path cannot be decoded, it reports that uncertainty. The check only
+reads the inventory.
+
 Transport URL userinfo is excluded, with `url_credentials_redacted` marking
 that exclusion; a URL whose credential span cannot be located is `null` with
 that flag set. Other URL spelling and query values are preserved. OPC
@@ -168,6 +180,9 @@ and `content/Other.nuspec` with IDs `Root` and `Demo.Package`, respectively.
 - Change the second target to `/Root.nuspec` and the relationships select
   two different members. Both `nuspec` and `identity` become `null` even
   though only one manifest is at the root.
+- A lone target `/content/Other.nuspec/` names a directory. It cannot select
+  the file `content/Other.nuspec`, so REA reports the missing target and
+  uses `Root.nuspec`.
 
 ## Limits and failures
 

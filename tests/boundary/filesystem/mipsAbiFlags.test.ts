@@ -395,17 +395,16 @@ it("supports a section-only ABI record without assuming its name", async () => {
   assert.ok(result.ok);
   assert.equal(result.value?.fpAbi, 5);
 });
-it("keeps absent ABI declarations unknown and refuses provider admission", async () => {
+it("distinguishes an absent ABI record from one that was not inspected", async () => {
   const bytes = fixture();
   bytes.writeUInt32LE(0, 52);
   bytes.writeUInt32LE(0, 172);
   const result = await inspect(bytes);
   assert.ok(result.ok);
   assert.equal(result.value, null);
-  assert.match(
-    ghidraMipsUnsupportedReason(target({ ...metadata(), abiFlags: null })) ??
-      "",
-    /requires an explicit, supported GNU floating-point ABI attribute/u,
+  assert.equal(
+    ghidraMipsUnsupportedReason(target({ ...metadata(), abiFlags: null })),
+    null,
   );
   assert.match(
     ghidraMipsUnsupportedReason(target(metadata())) ?? "",
@@ -457,7 +456,7 @@ const unsupported: [string, (bytes: Buffer) => void, RegExp][] = [
     (b) => {
       b[abiOffset + 3] = 6;
     },
-    /MIPS32r2/u,
+    /MIPS32 Release 2 ISA/u,
   ],
   [
     "soft-float with declared CPR1",
@@ -540,10 +539,10 @@ it("keeps missing ABI data unknown through the public target resolver", async ()
   bytes.writeUInt32LE(0, 172);
   const resolved = await resolveFixture(bytes);
   assert.equal(resolved.mips.abiFlags, null);
-  assert.match(
-    ghidraMipsUnsupportedReason(resolved) ?? "",
-    /requires an explicit, supported GNU floating-point ABI attribute/u,
-  );
+  assert.equal(ghidraMipsUnsupportedReason(resolved), null);
+  const parameters = ghidraMipsProfileParameters(resolved);
+  assert.equal(parameters.mips_abi_basis, "declared-o32-header");
+  assert.equal(parameters.mips_fp_abi_basis, undefined);
 });
 
 it("refuses a declared out-of-file ABI payload before specialized ABI inspection", async () => {

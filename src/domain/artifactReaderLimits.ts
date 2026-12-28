@@ -104,6 +104,20 @@ export const vpkReaderLimitsSchema = z.strictObject({
 });
 export type VpkReaderLimits = z.output<typeof vpkReaderLimitsSchema>;
 
+export const DEFAULT_QT_RESOURCE_READER_LIMITS = {
+  entry_count: 262_144,
+  directory_bytes: 64 * 1024 * 1024,
+  path_bytes: 64 * 1024 * 1024,
+};
+export const qtResourceReaderLimitsSchema = z.strictObject({
+  entry_count: count,
+  directory_bytes: bytes,
+  path_bytes: bytes,
+});
+export type QtResourceReaderLimits = z.output<
+  typeof qtResourceReaderLimitsSchema
+>;
+
 export const DEFAULT_ANDROID_VBMETA_READER_LIMITS = {
   authentication_block_bytes: 64 * 1024,
   auxiliary_block_bytes: 2 * 1024 * 1024,
@@ -450,6 +464,18 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .describe(
       `Valve VPK admission; omitted fields use ${JSON.stringify(DEFAULT_VPK_READER_LIMITS)}. Tree bytes bound the directory tree before it is read; the entry count bounds listed members; path bytes bound the full member paths, which repeat shared directory names, before they are built; path parts bound the depth of one path and path nodes the distinct files and directories in the path tree.`,
     ),
+  qt_rcc: z
+    .strictObject({
+      entry_count:
+        qtResourceReaderLimitsSchema.shape.entry_count.exactOptional(),
+      directory_bytes:
+        qtResourceReaderLimitsSchema.shape.directory_bytes.exactOptional(),
+      path_bytes: qtResourceReaderLimitsSchema.shape.path_bytes.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `Qt resource admission; omitted fields use ${JSON.stringify(DEFAULT_QT_RESOURCE_READER_LIMITS)}. Directory bytes bound the tree and name tables.`,
+    ),
   android_vbmeta: z
     .strictObject({
       authentication_block_bytes:
@@ -693,6 +719,7 @@ const readerLimitGroups = {
   node_sea: nodeSeaReaderLimitsSchema,
   godot: godotReaderLimitsSchema,
   vpk: vpkReaderLimitsSchema,
+  qt_rcc: qtResourceReaderLimitsSchema,
   android_vbmeta: androidVbmetaReaderLimitsSchema,
   android_sparse_image: androidSparseImageReaderLimitsSchema,
   android_super_image: androidSuperImageReaderLimitsSchema,
@@ -780,6 +807,7 @@ export const resolveArtifactReaderLimits = (
     entry_count: memberCount,
     ...selected?.vpk,
   },
+  qt_rcc: { ...DEFAULT_QT_RESOURCE_READER_LIMITS, ...selected?.qt_rcc },
   android_vbmeta: {
     ...DEFAULT_ANDROID_VBMETA_READER_LIMITS,
     ...selected?.android_vbmeta,

@@ -7,7 +7,9 @@ import {
 import { afterAll, expect, it, onTestFinished, vi } from "vitest";
 
 import { closedAfterTest } from "../../support/closedAfterTest.js";
-import { phaseGate } from "../../support/lifecycleHarness.js";
+import { phaseGate, settledCause } from "../../support/lifecycleHarness.js";
+import { observeToolCall } from "../../support/mcpToolCallObserver.js";
+import * as jsonSizing from "../../../src/domain/jsonStringByteLength.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -601,6 +603,100 @@ it("reads an oversized completed WASM result through its reported retained refer
   expect(original).toEqual(retained);
   expect(inspect).toHaveBeenCalledTimes(2);
   await harness.client.ping();
+});
+
+it("stops sizing a retained WAT page on cancellation and preserves it for retry", async () => {
+  const limit = 240_000;
+  const prefix = "(module)\n;;";
+  const text = prefix + " ".repeat(limit - prefix.length - 1) + "😀\n";
+  const value = {
+    ...wasmArtifactFixture(),
+    wat: {
+      text,
+      sha256: createHash("sha256").update(text, "utf8").digest("hex"),
+      representation: "decoded-wat" as const,
+    },
+  };
+  const inspect = vi.fn(() =>
+    Promise.resolve(ok(wasmArtifactExecution(value))),
+  );
+  const harness = await createApplicationMcpHarness({
+    schemaValidator: schemaValidation,
+    serverOptions: {
+      wasmArtifact: new WasmArtifactService({
+        close: () => Promise.resolve(),
+        inspect,
+      }),
+    },
+  });
+  const { summary, retained } = await assertFirstSummaryDelivery(
+    harness,
+    value,
+    inspect,
+  );
+  const before = harness.session.recordsForAnalysis();
+  const request = {
+    name: "inspect_analysis_view",
+    arguments: {
+      source: {
+        kind: "retained-evidence",
+        evidence_id: summary.parent_evidence_id,
+      },
+      view: { kind: "wasm", facet: "wat", offset: 0, limit },
+    },
+  };
+  const controller = new AbortController();
+  const reason = new Error("cancel during WAT page sizing");
+  const observed = observeToolCall(request.name, { kind: "none" });
+  const measure = jsonSizing.jsonStringCharacterByteLength;
+  let measured = 0;
+  const sizing = vi
+    .spyOn(jsonSizing, "jsonStringCharacterByteLength")
+    .mockImplementation((body, offset) => {
+      if (body === text && ++measured === 1)
+        setImmediate(() => controller.abort(reason));
+      return measure(body, offset);
+    });
+  const call = settledCause(
+    harness.client.callTool(request, { signal: controller.signal }),
+  );
+  try {
+    expect(await call).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    await observed.settled(
+      new Promise<never>(() => undefined),
+      "WAT page cancellation",
+    );
+    expect(measured).toBeGreaterThan(0);
+    expect(measured).toBeLessThan(limit / 2);
+    expect(observed.replies).toEqual([]);
+    expect(harness.session.recordsForAnalysis()).toEqual(before);
+    expect(harness.session.evidenceById(summary.parent_evidence_id)).toEqual(
+      retained,
+    );
+  } finally {
+    controller.abort();
+    await call;
+    sizing.mockRestore();
+    observed.restore();
+  }
+
+  const retry = await harness.client.callTool(request);
+  expect(retry.isError).not.toBe(true);
+  expect(parseEvidence(retry.structuredContent)).toMatchObject({
+    evidence_links: [summary.parent_evidence_id],
+    normalized_result: {
+      item: { text: text.slice(0, limit - 1), unit: "utf16-code-units" },
+      coverage: {
+        total: text.length,
+        next_offset: limit - 1,
+        exhausted: false,
+      },
+    },
+  });
+  expect(inspect).toHaveBeenCalledOnce();
 });
 
 it("rejects inconsistent decoded-WAT digests in portable Evidence without a provider run", async () => {

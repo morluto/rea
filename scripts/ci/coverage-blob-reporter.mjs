@@ -75,8 +75,11 @@ function encodeCoverage(locations, counters) {
       files.map((name) => counters[name]),
     ];
     const locationParams = {
-      [constants.ZSTD_c_searchLog]: 6,
+      [constants.ZSTD_c_searchLog]: 5,
       [constants.ZSTD_c_hashLog]: 19,
+      [constants.ZSTD_c_nbWorkers]: 2,
+      [constants.ZSTD_c_jobSize]: 2 * 1024 * 1024,
+      [constants.ZSTD_c_overlapLog]: 5,
     };
     const counterParams = { [constants.ZSTD_c_hashLog]: 12 };
     return `v20:${encode(columns, locationParams)}:${encode(hits, counterParams)}`;

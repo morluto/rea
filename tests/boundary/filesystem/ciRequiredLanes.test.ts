@@ -19,10 +19,12 @@ import {
   gateOutputs,
   runRequiredGate,
   scopeFlags,
+  sparseCheckoutFiles,
   workflowFixtureEnvironment,
 } from "../../support/workflowGit.js";
 import {
   conditionValue,
+  packageVerificationCommand,
   readWorkflow,
   stepConditionValue,
   stepsSchema,
@@ -667,7 +669,7 @@ it("delivers the built distribution to both shard jobs and SQLite while keeping 
   const isolated = `
     PATH=/dev/null
     tar() {
-      if [[ $1 == --use-compress-program=zstd* ]]; then zstd
+      if [[ $1 == '--use-compress-program=zstd -6 -T4 --long=26' ]]; then zstd
       else [[ $1 == -cf ]]; fi
     }
   `;
@@ -726,6 +728,45 @@ it("requires each named SQLite compatibility test while retaining both directory
   const steps = stepsSchema.parse(
     (await workflow("sqlite-runtime.yml")).jobs.sqlite?.steps,
   );
+  const checkout = steps.find((step) =>
+    step.uses?.startsWith("actions/checkout@"),
+  )?.with;
+  expect(checkout?.["sparse-checkout-cone-mode"]).toBe(false);
+  const rules = z.string().parse(checkout?.["sparse-checkout"]);
+  const suites = directories?.slice(2) ?? [];
+  const inputs = [
+    "package.json",
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+    ".npmrc",
+    ".github/actions/npm-cache/action.yml",
+    "patches/release-please.patch",
+    "scripts/prepare.mjs",
+    "scripts/lib/release-proposal.mjs",
+    "scripts/run-exact-tests.mjs",
+    "scripts/lib/test-projects.mjs",
+    "vitest.config.ts",
+    "src/main.ts",
+    "tests/ciTestSequencer.ts",
+    "tests/processOwnershipRunner.ts",
+    "tests/fixtures/temporaryDirectory.ts",
+    "tests/support/testDeadlines.ts",
+    ...(exact?.slice(3) ?? []),
+    ...suites.flatMap((dir) => [
+      `${dir}example.test.ts`,
+      `${dir}nested/example.test.ts`,
+    ]),
+  ];
+  const root = await createTestTempDirectory("rea-sqlite-checkout-");
+  const selected = await sparseCheckoutFiles(root, rules, [
+    ...inputs,
+    "src/application/unrelated.test.ts",
+    "tests/acceptance/unrelated.test.ts",
+    "tests/boundary/mcp/unrelated.test.ts",
+    "docs/releases/notes.json",
+    "website/worker.mjs",
+  ]);
+  expect(selected).toEqual(inputs.toSorted());
   const sqlite = steps.find((step) =>
     step.run?.includes("npm run test:sqlite:run"),
   );
@@ -1018,7 +1059,7 @@ it("binds provider build reuse to the current run while keeping standalone dispa
     )
     .parse(jobs.build?.steps);
   const prepare = buildSteps.findIndex(
-    (step) => step.run === "npm run test:prepare",
+    (step) => step.run === "node --run test:prepare",
   );
   const stage = buildSteps.findIndex((step) =>
     step.run?.includes("portable-build-cache.mjs snapshot"),
@@ -1296,7 +1337,7 @@ it("retains and uploads the verified package only on full Linux x64 runs", async
   const { jobs } = await workflow();
   const steps = stepsSchema.parse(jobs["package-e2e"]?.steps);
   const verifiers = steps.filter(
-    (step) => step.run?.trim() === "node --run verify:package",
+    (step) => step.run?.trim() === packageVerificationCommand,
   );
   const uploads = steps.filter(
     (step) => step.with?.name === "verified-release-package",

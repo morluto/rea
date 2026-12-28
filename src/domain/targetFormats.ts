@@ -29,6 +29,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   "psx-exe": "archive",
   "godot-pck": "archive",
   vpk: "archive",
+  "qt-rcc": "archive",
   unityfs: "archive",
   wxapkg: "archive",
   jimage: "archive",

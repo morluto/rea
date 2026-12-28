@@ -566,8 +566,8 @@ export class GhidraClient {
           : { decompileReadAhead: options.decompileReadAhead }),
         ...(carriesReadAhead
           ? {
-              onAdmitted: () =>
-                this.#readAheadCancellation.takeOwnership(options.signal),
+              onAdmitted: (_id: number, sent: number) =>
+                this.#readAheadCancellation.admitted(sent, options.signal),
             }
           : {}),
       },

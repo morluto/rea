@@ -65,6 +65,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "zip",
   "godot-pck",
   "vpk",
+  "qt-rcc",
   "unityfs",
   "wxapkg",
   "jimage",

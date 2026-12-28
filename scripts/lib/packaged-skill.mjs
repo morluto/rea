@@ -1,3 +1,13 @@
+export async function verifySkillToolCount(recordedCount) {
+  const { TOOL_CONTRACTS } =
+    await import("../../dist/contracts/toolContracts.js");
+  if (recordedCount !== TOOL_CONTRACTS.length)
+    throw new Error(
+      "packaged skill metadata did not match the catalog shipped in the package: recorded and live tool counts differ",
+    );
+  return TOOL_CONTRACTS.length;
+}
+
 export function pinPackagedSkill(content, latest, pinned) {
   const update = "`npx " + latest + " setup`";
   return content

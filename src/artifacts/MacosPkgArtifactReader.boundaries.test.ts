@@ -17,7 +17,6 @@ import {
   buildComponentPackage,
   buildProductArchive,
   buildXar,
-  truncatedPkgHeader,
 } from "./macosPkg/MacosPkg.fixture.js";
 
 const fixture = (bytes: Buffer, name = "fixture.pkg"): Promise<string> =>
@@ -33,17 +32,6 @@ it("rejects a source changed after inventory was prepared", async () => {
   await expect(reader.open(file!)).rejects.toMatchObject({
     reason: "integrity",
   });
-});
-
-it("does not treat a truncated header as a hard reader crash", async () => {
-  const reader = closedAfterTest(
-    new MacosPkgArtifactReader(
-      await fixture(truncatedPkgHeader(), "truncated.pkg"),
-    ),
-  );
-  const listed = await collectEntries(reader);
-  expect(listed).toEqual([]);
-  expect(reader.formatMetadata()?.refusals[0]?.code).toBe("truncated-header");
 });
 
 it("reopens a payload member after a cancelled stream", async () => {

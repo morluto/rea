@@ -406,6 +406,7 @@ export const buildProductArchive = (
   options: {
     readonly signature?: XarFixtureSignature;
     readonly distributionRoot?: "installer-gui-script" | "installer-script";
+    readonly osVersionBefore?: string;
   } = {},
 ): Buffer =>
   buildXar({
@@ -419,6 +420,11 @@ export const buildProductArchive = (
           PRODUCT_DISTRIBUTION.replaceAll(
             "installer-gui-script",
             options.distributionRoot ?? "installer-gui-script",
+          ).replace(
+            '<os-version min="13.0"/>',
+            options.osVersionBefore === undefined
+              ? '<os-version min="13.0"/>'
+              : `<os-version min="13.0" before="${options.osVersionBefore}"/>`,
           ),
         ),
       },

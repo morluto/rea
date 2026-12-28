@@ -46,6 +46,8 @@ import {
   dotnetBundleEntryMetadataSchema,
   godotPckEntryMetadataSchema,
   godotPckMetadataSchema,
+  qtResourceEntryMetadataSchema,
+  qtResourceMetadataSchema,
   nodeSeaEntryMetadataSchema,
   nodeSeaMetadataSchema,
   pyInstallerEntryMetadataSchema,
@@ -174,6 +176,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   godotPckEntryMetadataSchema,
   vpkMetadataSchema,
   vpkEntryMetadataSchema,
+  qtResourceMetadataSchema,
+  qtResourceEntryMetadataSchema,
   unityFsMetadataSchema,
   unityFsEntryMetadataSchema,
   jimageMetadataSchema,
@@ -330,6 +334,9 @@ const declarationsByKind: {
     "The leading bytes are part of the document covered by content comparison.",
   "jvm-class":
     "The name, version, flags and counts come from the original class bytes, which content comparison covers.",
+  "qt-rcc":
+    "Table offsets and counts are layout; the listed files carry the content.",
+  "qt-rcc-entry": declaredFields("language", "territory"),
   "godot-pck":
     "Its fields come from the pack's own bytes, which content comparison covers.",
   "godot-pck-entry":
@@ -561,19 +568,29 @@ const declarationsByKind: {
   nds: "Its header and table facts come from the ROM's own bytes, which content comparison covers.",
   "lua-bytecode":
     "Its header facts come from the chunk's own bytes, which content comparison covers.",
-  "lua-bytecode-entry": declaredFields(
-    "source",
-    "linedefined",
-    "lastlinedefined",
-    "parameters",
-    "is_vararg",
-    "max_stack",
-    "instructions",
-    "constants",
-    "upvalues",
-    "children",
-    "line_info",
-  ),
+  "lua-bytecode-entry": {
+    declaration: (metadata) => ({
+      source: metadata.source,
+      linedefined: metadata.linedefined,
+      lastlinedefined: metadata.lastlinedefined,
+      parameters: metadata.parameters,
+      is_vararg: metadata.is_vararg,
+      max_stack: metadata.max_stack,
+      instructions: metadata.instructions,
+      constants: metadata.constants,
+      upvalues: metadata.upvalues,
+      ...(metadata.children === null ? {} : { children: metadata.children }),
+      line_info: metadata.line_info,
+      ...(metadata.luajit === undefined
+        ? {}
+        : {
+            luajit: {
+              sizekgc: metadata.luajit.sizekgc,
+              sizekn: metadata.luajit.sizekn,
+            },
+          }),
+    }),
+  },
   "n64-rom":
     "Its header, CIC and CRC facts come from the ROM's own bytes, which content comparison covers. source_order names the dump, not a change in the served image.",
   "n64-rom-entry":

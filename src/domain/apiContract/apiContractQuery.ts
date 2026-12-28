@@ -66,15 +66,12 @@ export const API_CONTRACT_ALIAS_EXPANSIONS_BUDGET: ParameterBudget = {
 
 export const apiContractFileBytesLimit = (
   effectiveValue: number,
-  requiredValue?: number,
-): AnalysisParameterLimit => ({
-  ...parameterBudgetLimit(
+): AnalysisParameterLimit =>
+  parameterBudgetLimit(
     "max_file_bytes",
     API_CONTRACT_FILE_BYTES_BUDGET,
     effectiveValue,
-  ),
-  ...(requiredValue === undefined ? {} : { required_value: requiredValue }),
-});
+  );
 
 export const apiContractAliasExpansionsLimit = (
   effectiveValue: number,
