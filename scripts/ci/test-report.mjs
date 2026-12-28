@@ -11,7 +11,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { compareSelectionShadow } from "./selection-shadow.mjs";
 import { summaryCell, summaryTextLine } from "./summary-text.mjs";
-import { writeTestHistory } from "./test-history-file.mjs";
+import { historyDirectory, writeTestHistory } from "./test-history-file.mjs";
 import { parseTestSelection } from "./test-selection.mjs";
 
 function parseTimingReport(contents) {
@@ -59,7 +59,6 @@ const readSkippedSource = async (name) => {
     throw new Error(`Skipped test source is outside the checkout: ${name}`);
   return readFile(target, "utf8");
 };
-const historyDirectory = join(root, ".cache/ci-test-history");
 const historyPath = join(historyDirectory, "test-results.json");
 const windowsSelectionDirectory = join(root, ".cache");
 const windowsSelectionPath = join(

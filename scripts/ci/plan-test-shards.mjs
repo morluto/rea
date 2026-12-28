@@ -9,7 +9,7 @@ import {
   projectForTest,
 } from "../lib/test-projects.mjs";
 import { gitRepository } from "./git-repository.mjs";
-import { writeTestHistory } from "./test-history-file.mjs";
+import { historyDirectory, writeTestHistory } from "./test-history-file.mjs";
 import {
   additionalCheckoutTests,
   isCheckoutTest,
@@ -99,11 +99,7 @@ if (import.meta.main) {
       : { project: BUILT_TEST_PROJECTS.map(({ name }) => name) }),
   });
   try {
-    const inputs = await planTestShardInputs(
-      vitest,
-      tier,
-      process.env.CI_TIMING_OUTPUT_DIRECTORY,
-    );
+    const inputs = await planTestShardInputs(vitest, tier, historyDirectory);
     if (inputs) process.stdout.write("inputs=" + inputs + "\n");
   } finally {
     await vitest.close();
