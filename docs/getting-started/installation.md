@@ -1708,12 +1708,13 @@ without asking npm to resolve the workspace's dependency graph.
 ### Global installation wrapper
 
 The optional curl wrapper installs only the global npm package. Review an
-installer from a release tag before running it. This example uses 6.10.1.
-Replace the version to install a different release.
+installer from a release tag before running it. This example uses the latest
+release. To install a different one, replace the first line with its version,
+such as `rea_version=7.1.0 &&`.
 
 ```bash
-rea_version=6.10.1
-curl -fsSL "https://raw.githubusercontent.com/morluto/rea/rea-agents-${rea_version}/install.sh" -o rea-install.sh &&
+rea_version="$(npm view rea-agents@latest version)" &&
+  curl -fsSL "https://raw.githubusercontent.com/morluto/rea/rea-agents-${rea_version}/install.sh" -o rea-install.sh &&
   less rea-install.sh &&
   bash rea-install.sh --version "$rea_version"
 ```
@@ -1727,10 +1728,8 @@ stdout and stderr are terminals, and you did not pass `--no-setup` or
 `--no-prompt`. Redirecting either stream to a log skips setup.
 
 If the wrapper prints a command to run setup later, use the executable path it
-shows, followed by `setup`, from an interactive terminal. Version 6.10.1 prints
-that path without shell quoting. If it contains spaces, quote the path, for
-example `"$HOME/.local/bin/rea" setup` if that is the path shown. Bare `rea`
-can resolve to an older installation or be missing from `PATH`.
+shows, followed by `setup`, from an interactive terminal. Bare `rea` can
+resolve to an older installation or be missing from `PATH`.
 
 The default-branch URL tracks `main` and is not a pinned release. Use it only
 when that moving script is intentional:
