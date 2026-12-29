@@ -87,6 +87,37 @@ describe("uninstall text for a person", () => {
     expect(text).not.toContain("shared (/a)");
   });
 
+  it("names the settings it kept for the same agent", () => {
+    const text = uninstallSummary(
+      {
+        status: "complete",
+        items: [
+          {
+            name: "opencode",
+            status: "removed",
+            detail: "Both.",
+            actions: [
+              {
+                status: "removed",
+                detail: "Removed.",
+                configuration_path: "/one.json",
+              },
+              {
+                status: "retained",
+                detail: "Not REA-owned.",
+                configuration_path: "/two.json",
+              },
+            ],
+          },
+        ],
+      },
+      { globalCommand: false },
+    );
+
+    expect(text).toContain("Removed REA from OpenCode.");
+    expect(text).toContain("Kept the settings in /two.json: Not REA-owned.");
+  });
+
   it.each(["complete", "failed"] as const)(
     "asks for a restart after removals in several files (%s)",
     (status) => {
