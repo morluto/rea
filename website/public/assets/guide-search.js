@@ -79,27 +79,18 @@ function initializeGuideSearch() {
         labels.clear();
         labelLocale = language;
       }
-      const matches = guideMatcher(query, normalize, labels, language);
-
-      for (const guide of guides) {
-        const add = (label, fragment = "") => {
+      const matches = searchGuides(guides, query, normalize, labels, language);
+      const count = matches.length;
+      if (count) {
+        const items = matches.map(({ label, path }) => {
           const link = document.createElement("a");
-          link.href = new URL(guide.path + fragment, url);
+          link.href = new URL(path, url);
           link.textContent = label;
           const item = document.createElement("li");
           item.append(link);
-          results.append(item);
-        };
-        const titleMatches = matches(guide.title);
-        if (titleMatches) add(guide.title);
-        for (const [heading, id] of guide.sections) {
-          const label = heading + " · " + guide.title;
-          if (matches(label) && (!titleMatches || matches(heading)))
-            add(label, "#" + id);
-        }
-      }
-      const count = results.childElementCount;
-      if (count) {
+          return item;
+        });
+        results.append(...items);
         status.className = "sr-only";
         setStatus(() =>
           t("Results ({count})", {
@@ -156,20 +147,22 @@ function foldGuideCharacters(text) {
     );
 }
 
-function guideMatcher(query, normalize, labels, language) {
-  const terms = foldGuideCharacters(query).split(/\s+/).map(normalize);
-  if (terms.every((term) => !term)) return () => false;
-  const chinese = /^zh(?:-|$)/i.test(language);
-  return (text) => {
+function searchGuides(guides, query, normalize, labels, language) {
+  const terms = foldGuideCharacters(query)
+    .split(/\s+/)
+    .map(normalize)
+    .filter(Boolean);
+  if (!terms.length) return [];
+  const compact = /^zh(?:-|$)/i.test(language)
+    ? (text) =>
+        text.replaceAll(/(?<=\p{Script=Han})\s+|\s+(?=\p{Script=Han})/gu, "")
+    : (text) => text;
+  const phrase = compact(terms.join(" "));
+  const variantsFor = (text) => {
     let variants = labels.get(text);
     if (!variants) {
       const folded = foldGuideCharacters(text);
-      let localized = normalize(folded);
-      if (chinese)
-        localized = localized.replaceAll(
-          /(?<=\p{Script=Han})\s+|\s+(?=\p{Script=Han})/gu,
-          "",
-        );
+      const localized = compact(normalize(folded));
       variants = [localized];
       if (localized.includes("ı")) {
         const tools = folded.replaceAll(
@@ -180,10 +173,35 @@ function guideMatcher(query, normalize, labels, language) {
       }
       labels.set(text, variants);
     }
+    return variants;
+  };
+  const matches = (text) => {
+    const variants = variantsFor(text);
     return terms.every((term) =>
       variants.some((label) => label.includes(term)),
     );
   };
+  const exact = [];
+  const prefixes = [];
+  const other = [];
+  const add = (text, label, path) => {
+    const variants = variantsFor(text);
+    const result = { label, path };
+    if (variants.includes(phrase)) exact.push(result);
+    else if (variants.some((value) => value.startsWith(phrase)))
+      prefixes.push(result);
+    else other.push(result);
+  };
+  for (const { title, path, sections } of guides) {
+    const titleMatches = matches(title);
+    if (titleMatches) add(title, title, path);
+    for (const [heading, id] of sections) {
+      const label = heading + " · " + title;
+      if (matches(titleMatches ? heading : label))
+        add(heading, label, path + "#" + id);
+    }
+  }
+  return exact.concat(prefixes, other);
 }
 
 function englishLabel(message, { count } = {}) {

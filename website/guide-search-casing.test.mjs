@@ -66,6 +66,9 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
             ["Einen Coding-Agenten auswählen", "de-agent"],
             ["Chrome mit Remote-Debugging öffnen", "de-chrome"],
             ["Antworten überprüfen", "de-check"],
+            ["Überprüfen und speichern", "de-save"],
+            ["Überprüfen", "de-exact"],
+            ["Überprüfen und schließen", "de-close"],
             ["Wohin führt „Notizen exportieren“?", "german"],
             ["Où va « Exporter les notes » ?", "french"],
             ["「Export notes」（匯出筆記）最終做了什麼？", "chinese"],
@@ -125,9 +128,9 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
   assert.deepEqual(await lookup("ida kurulumu"), ["#ida"]);
   assert.deepEqual(await lookup("ｉｄａ kurulumu"), ["#ida"]);
   assert.deepEqual(await lookup('"Export notes"'), [
+    "#chinese",
     "#english",
     "#french",
-    "#chinese",
   ]);
   assert.deepEqual(await lookup('"Notizen exportieren"'), ["#german"]);
   assert.deepEqual(await lookup('"Exporter les notes"'), ["#french"]);
@@ -213,14 +216,18 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
     "überprüfen".normalize("NFD"),
     "Überpruefen",
   ]) {
-    assert.deepEqual(await lookup(query), ["#de-check"], query);
+    assert.deepEqual(
+      await lookup(query),
+      ["#de-exact", "#de-save", "#de-close", "#de-check"],
+      query,
+    );
     assert.ok(
-      list.children[0].children[0].textContent.startsWith(
-        "Antworten überprüfen",
-      ),
+      list.children[0].children[0].textContent.startsWith("Überprüfen · "),
     );
   }
   assert.deepEqual(await lookup("uberprufen"), []);
+  assert.deepEqual(await lookup("kurulum antworten"), ["#de-check"]);
+  assert.deepEqual(await lookup("kurulum"), ["", "#ida"]);
   document.documentElement.lang = "es-MX";
   assert.deepEqual(await lookup("CONFIGURACION"), ["#es-config"]);
   assert.deepEqual(await lookup("ano"), []);
