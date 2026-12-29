@@ -5996,6 +5996,7 @@
 * **artifacts:** share ZIP enumeration budget assertions ([7504389](https://github.com/morluto/rea/commit/75043897fca972ff078149d569c2afb6bcd2d546))
 * **artifacts:** skip directory symlink traversal test on Windows without symlink privileges ([#10542](https://github.com/morluto/rea/issues/10542)) ([99e4b73](https://github.com/morluto/rea/commit/99e4b73c72a1b4b22a681fa6eb2d8640f609feba))
 * **artifacts:** stop repeating selected-name diagnoses ([#25655](https://github.com/morluto/rea/issues/25655)) ([a199270](https://github.com/morluto/rea/commit/a199270e3f08656788def1feb527993c979390a2))
+* **artifacts:** test paused listings in one table ([#26400](https://github.com/morluto/rea/issues/26400)) ([d0e42b8](https://github.com/morluto/rea/commit/d0e42b8fae0eb10e1bff46e26feec812fcb0bd83))
 * **artifacts:** verify occurrence order across reversed inventory pages ([#20010](https://github.com/morluto/rea/issues/20010)) ([97566d6](https://github.com/morluto/rea/commit/97566d69d10298238621b04bb3b79d10645a53af))
 * **asar:** align truncated-header classification assertion ([#21342](https://github.com/morluto/rea/issues/21342)) ([7ca795b](https://github.com/morluto/rea/commit/7ca795bfe48b09378ce62ec3f61381a2038d668e))
 * **binary-ninja:** probe the licensed headless Python API ([#20810](https://github.com/morluto/rea/issues/20810)) ([30cf34a](https://github.com/morluto/rea/commit/30cf34ac5d7a5a3f2ed4353d5a430794a5541bce))
