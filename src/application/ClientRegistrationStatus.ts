@@ -898,9 +898,10 @@ const registrationAligned = ({
   if (deadlinePlans.some(({ write }) => write !== undefined)) return "stale";
   if (client.format === "dsh" && registration.serverName !== "rea")
     return "stale";
+  if (commandFacts.package !== undefined) return "stale";
   if (
-    commandFacts.package !== undefined ||
-    commandFacts.installation === "other"
+    commandFacts.installation === "other" &&
+    commandFacts.otherReleaseVersion !== PRODUCT_IDENTITY.packageVersion
   )
     return "stale";
   if (commandFacts.launch === "nix_profile")

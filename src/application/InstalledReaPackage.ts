@@ -72,6 +72,42 @@ export const installedReaPackageEvidence = (
   return evidence.every((value) => value === "absent") ? "absent" : "unknown";
 };
 
+export const installedReaPackageVersion = (
+  path: string,
+): string | undefined => {
+  const selections = [
+    ...new Set([resolvedScript(path), resolvedScript(resolve(path))]),
+  ];
+  if (selections.length !== 1) return undefined;
+  const script = selections[0];
+  if (script === undefined) return undefined;
+  const root = dirname(dirname(script));
+  if (
+    basename(root) !== PRODUCT_IDENTITY.packageName ||
+    basename(dirname(root)) !== "node_modules"
+  )
+    return undefined;
+  let value: unknown;
+  try {
+    const stat = statSync(join(root, "package.json"));
+    if (!stat.isFile() || stat.size > MAX_PACKAGE_MANIFEST_BYTES)
+      return undefined;
+    value = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  } catch {
+    return undefined;
+  }
+  const manifest = reaPackageManifestSchema.safeParse(value);
+  if (
+    !manifest.success ||
+    resolve(root, manifest.data.bin[PRODUCT_IDENTITY.cliBinary]) !== script
+  )
+    return undefined;
+  const version = (value as { readonly version?: unknown }).version;
+  return typeof version === "string" && valid(version) !== null
+    ? version
+    : undefined;
+};
+
 const REA_PACKAGE_SCRIPT = [
   PRODUCT_IDENTITY.packageName,
   "scripts",

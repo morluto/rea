@@ -322,6 +322,38 @@ describe("saved launcher ownership", () => {
     },
   );
 
+  it("accepts another installed copy of the same release with the current runtime", async () => {
+    const { file } = await registered(async (home) => [
+      process.execPath,
+      await installPackage(join(home, "node_modules", "rea-agents"), {
+        ...reaManifest,
+        version: PRODUCT_IDENTITY.packageVersion,
+      }),
+    ]);
+    expect(await file.status()).toMatchObject({
+      command_identity: "owned",
+      state: "aligned",
+      remediation: null,
+    });
+  });
+
+  it("reports another installed copy of a different release as stale", async () => {
+    const { file } = await registered(async (home) => [
+      process.execPath,
+      await installPackage(join(home, "node_modules", "rea-agents"), {
+        ...reaManifest,
+        version: "0.0.1",
+      }),
+    ]);
+    expect(await file.status()).toMatchObject({
+      command_identity: "owned",
+      state: "stale",
+      remediation: expect.stringContaining(
+        "another installed rea-agents package or runtime",
+      ),
+    });
+  });
+
   const expectRefusal = async (
     { file, original }: Awaited<ReturnType<typeof registered>>,
     identity: string,

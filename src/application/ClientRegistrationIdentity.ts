@@ -47,6 +47,7 @@ import {
 } from "./MsixPackageStorage.js";
 import {
   installedReaPackageEvidence,
+  installedReaPackageVersion,
   nixRegistrationLauncher,
   removedReaInstallation,
   type RemovedReaInstallation,
@@ -715,6 +716,7 @@ export interface ClientRegistrationCommandFacts {
     | "unknown";
   readonly entrypoint: string | undefined;
   readonly installation?: "current" | "other";
+  readonly otherReleaseVersion?: string;
   readonly removedInstallation?: RemovedReaInstallation;
   readonly independentFallback?: boolean;
   readonly package:
@@ -863,6 +865,19 @@ const inspectDirectRegistrationCommand = (
       return unresolvedRegistrationCommand("runtime_script");
     }
     const selectedEntrypoint = normalizeEntrypointPath(entrypoint);
+    const ownership =
+      selectedEntrypoint === undefined || !currentPathAvailable
+        ? { identity: "unknown" as const }
+        : entrypointOwnership(
+            entrypointIdentity(selectedEntrypoint, currentCommandPath),
+            selectedEntrypoint,
+          );
+    const otherReleaseVersion =
+      ownership.identity === "owned" &&
+      ownership.installation === "other" &&
+      selectedEntrypoint !== undefined
+        ? installedReaPackageVersion(selectedEntrypoint)
+        : undefined;
     return {
       launch:
         nixRegistrationLauncher(
@@ -872,14 +887,10 @@ const inspectDirectRegistrationCommand = (
         )?.kind === "result"
           ? "nix_result"
           : "runtime_script",
-      ...(selectedEntrypoint === undefined || !currentPathAvailable
-        ? { identity: "unknown" }
-        : entrypointOwnership(
-            entrypointIdentity(selectedEntrypoint, currentCommandPath),
-            selectedEntrypoint,
-          )),
+      ...ownership,
       entrypoint: selectedEntrypoint,
       package: undefined,
+      ...(otherReleaseVersion === undefined ? {} : { otherReleaseVersion }),
     };
   }
   if (command.length === 2 && command[1] === "mcp") {
