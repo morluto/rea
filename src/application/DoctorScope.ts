@@ -163,6 +163,21 @@ export const selectConfiguredDoctorScope = (
     : { clients: uniqueSorted(clients), providers: selectedProviders };
 };
 
+export const doctorScopeArguments = ({
+  clients,
+  providers,
+  skill,
+  target,
+}: Pick<
+  DoctorScopeReport,
+  "clients" | "providers" | "skill" | "target"
+>): readonly string[] => [
+  ...clients.flatMap((client) => ["--client", client]),
+  ...providers.flatMap((provider) => ["--provider", provider]),
+  ...(skill ? ["--skill"] : []),
+  ...(target === null ? [] : [`--target=${target}`]),
+];
+
 export const configuredDoctorScope = (
   input: Omit<DoctorScopeInput, "scope"> & {
     readonly selection: DoctorConfiguredSelection;
@@ -187,10 +202,12 @@ export const configuredDoctorScope = (
   const argv = [
     ...input.launcher,
     "doctor",
-    ...clients.flatMap((client) => ["--client", client]),
-    ...providers.flatMap((provider) => ["--provider", provider]),
-    ...(skill ? ["--skill"] : []),
-    ...(input.target === null ? [] : [`--target=${input.target}`]),
+    ...doctorScopeArguments({
+      clients,
+      providers,
+      skill,
+      target: input.target,
+    }),
   ];
   return {
     clients,

@@ -5,6 +5,8 @@ import {
   SETUP_EXAMPLE_REQUEST,
   type SetupAnalysisTools,
 } from "../application/SetupNextStep.js";
+import { doctorScopeArguments } from "../application/DoctorScope.js";
+import { doctorShellArgument } from "../application/DoctorShellArgument.js";
 import { clientDisplayName } from "../application/SupportedClients.js";
 import { isDesktopBuildCheck } from "../domain/doctorProviderIds.js";
 import { ASK_BEFORE_INSTALLING } from "../domain/toolSetupRemediation.js";
@@ -136,6 +138,7 @@ const nextStep = (
   connected: boolean,
   needsAgent: boolean,
   invocation: string,
+  detailsCommand: string,
 ): string => {
   const repairs = new Set(problems.map(({ repair }) => repair));
   if (repairs.has("settings"))
@@ -143,7 +146,7 @@ const nextStep = (
   if (repairs.has("setup"))
     return `Next: run \`${invocation} setup\` to repair this, then restart your agent. You can ask your agent to help.`;
   if (repairs.has("agent"))
-    return `Next: ask your agent to fix this with the details from \`${invocation} doctor --json\`.`;
+    return `Next: ask your agent to fix this with the details from \`${detailsCommand}\`.`;
   if (needsAgent)
     return `Next: run \`${invocation} setup\` to connect your AI agent to REA.`;
   return connected
@@ -157,6 +160,13 @@ export const doctorSummary = (
 ): string => {
   const { scope, availableProviders, identity } = report;
   const auditWide = scope.mode === "audit-wide";
+  const detailsCommand = [
+    `${invocation} doctor`,
+    ...doctorScopeArguments(scope).map((argument) =>
+      doctorShellArgument(argument, tools.platform),
+    ),
+    "--json",
+  ].join(" ");
   const connected =
     identity === undefined
       ? undefined
@@ -205,8 +215,8 @@ export const doctorSummary = (
     lines.push(`-  Optional: ${addAnalysisToolMessage(tools)}`);
   lines.push(
     "",
-    nextStep(problems, hasAgent, needsAgent, invocation),
-    `All details: \`${invocation} doctor --json\``,
+    nextStep(problems, hasAgent, needsAgent, invocation, detailsCommand),
+    `All details: \`${detailsCommand}\``,
   );
   return `${lines.join("\n")}\n`;
 };
