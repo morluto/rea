@@ -1,4 +1,5 @@
 import { mkdir, writeFile } from "node:fs/promises";
+import { cancelledToolCall } from "../../support/mcp/cancelledToolCall.js";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { ARTIFACT_COMPARISON_EXAMPLE } from "../../../src/contracts/artifactComparisonExample.js";
@@ -81,43 +82,20 @@ it("interrupts validation of an explicit comparison summary", async () => {
       detail: "summary",
     },
   };
-  const controller = new AbortController();
-  const reason = new Error("cancel explicit comparison summary");
-  const queued = phaseArrival();
+  const cancelled = cancelledToolCall(client, request);
   const row = artifactComparisonResultSchema.shape.changes.element;
   const parse = row.safeParse.bind(row);
   const parseRow = vi
     .spyOn(row, "safeParse")
     .mockImplementationOnce((value) => {
-      setImmediate(() => controller.abort(reason));
-      queued.arrive();
+      cancelled.cancelNextTurn();
       return parse(value);
     });
-  const observed = observeToolCall(request.name, { kind: "none" });
-  onTestFinished(() => {
-    controller.abort();
-    parseRow.mockRestore();
-    observed.restore();
-  });
+  onTestFinished(() => parseRow.mockRestore());
 
-  const pending = client.callTool(request, { signal: controller.signal }).then(
-    () => "fulfilled",
-    (error: unknown) => error,
-  );
-  await queued.reached(
-    pending,
-    "queue cancellation during comparison summary validation",
-  );
-  expect(await pending).toMatchObject({
-    code: "REQUEST_TIMEOUT",
-    message: expect.stringContaining(reason.message),
-  });
-  await observed.settled(
-    new Promise<never>(() => undefined),
-    "cancelled comparison summary validation",
-  );
+  await cancelled.run();
   const parsedBeforeCancellation = parseRow.mock.calls.length;
-  expect.soft(observed.replies).toEqual([]);
+  expect.soft(cancelled.replies).toEqual([]);
 
   const recorded = session.recordsForAnalysis();
   expect(recorded.map(({ operation }) => operation)).not.toContain(
@@ -128,7 +106,6 @@ it("interrupts validation of an explicit comparison summary", async () => {
   );
   if (parent === undefined) throw new Error("Missing retained comparison");
   parseRow.mockRestore();
-  observed.restore();
   const report = artifactComparisonResultSchema.parse(parent.normalized_result);
   expect(report.summary.added).toBe(count);
   expect.soft(parsedBeforeCancellation).toBeLessThan(report.changes.length);

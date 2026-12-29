@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { cancelledToolCall } from "../../support/mcp/cancelledToolCall.js";
 import type { Client } from "@modelcontextprotocol/client";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -21,7 +22,6 @@ import {
   retainedEvidenceDetailsSchema,
 } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";
 import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 
 const snapshotOf = (path: string, text: string): ApiContractArtifact => ({
@@ -172,10 +172,7 @@ it("stops validating a large OpenAPI YAML mapping on MCP cancellation", async ()
     name: "inspect_api_contract",
     arguments: { path, format: "openapi-yaml", detail: "complete" },
   };
-  const controller = new AbortController();
-  const reason = new Error("cancel during OpenAPI YAML mapping validation");
-  const queued = phaseArrival();
-  const observed = observeToolCall(request.name, { kind: "none" });
+  const cancelled = cancelledToolCall(client, request);
   const delivery = vi.spyOn(
     ToolResultDelivery.prototype,
     "toPartialErrorToolResult",
@@ -188,29 +185,17 @@ it("stops validating a large OpenAPI YAML mapping on MCP cancellation", async ()
   ) {
     if (typeof value === "string" && value.startsWith(prefix)) {
       if (visited.size === 0) {
-        setImmediate(() => controller.abort(reason));
-        queued.arrive();
+        cancelled.cancelNextTurn();
       }
       visited.add(value);
     }
     return has.call(this, value);
   });
   try {
-    const pending = settledCause(
-      client.callTool(request, { signal: controller.signal }),
-    );
-    await queued.reached(pending, "OpenAPI YAML mapping validation");
-    expect(await pending).toMatchObject({
-      code: "REQUEST_TIMEOUT",
-      message: expect.stringContaining(reason.message),
-    });
-    await observed.settled(
-      new Promise<never>(() => undefined),
-      "cancelled OpenAPI YAML validation",
-    );
+    await cancelled.run();
     scan.mockRestore();
     expect.soft(visited.size).toBeLessThan(keyCount);
-    expect(observed.replies).toEqual([]);
+    expect(cancelled.replies).toEqual([]);
     expect(session.immutableEvidenceBundle().records).toEqual([]);
     const [prepared] = delivery.mock.results;
     if (prepared?.type !== "return")
@@ -235,9 +220,7 @@ it("stops validating a large OpenAPI YAML mapping on MCP cancellation", async ()
     });
     expect(await readFile(path, "utf8")).toBe(text);
   } finally {
-    controller.abort();
     scan.mockRestore();
-    observed.restore();
     delivery.mockRestore();
   }
 });
