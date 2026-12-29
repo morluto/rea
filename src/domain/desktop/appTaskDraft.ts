@@ -131,18 +131,20 @@ const wholeLineChecks = (
   return checks;
 };
 
-const insertsManyLines = (
+const bulkEditKeepsSharedLines = (
   shorter: readonly string[],
   longer: readonly string[],
+  longerCounts: ReadonlyMap<string, number>,
 ): boolean => {
   if (longer.length - shorter.length <= MAX_SUGGESTIONS) return false;
   let next = 0;
   for (const line of shorter) {
+    if (!longerCounts.has(line)) continue;
     const match = longer.indexOf(line, next);
     if (match === -1) return false;
     next = match + 1;
   }
-  return true;
+  return shorter.length === 0 || next > 0;
 };
 
 const textSuggestions = (
@@ -211,8 +213,9 @@ const textSuggestions = (
       suggestions.every(({ kind }) => kind === "lines_absent");
     const bulkEdit =
       equals < beforeLines.length
-        ? canListRemovals && insertsManyLines(afterLines, beforeLines)
-        : insertsManyLines(beforeLines, afterLines);
+        ? canListRemovals &&
+          bulkEditKeepsSharedLines(afterLines, beforeLines, before)
+        : bulkEditKeepsSharedLines(beforeLines, afterLines, after);
     if (unverifiedGrowth || bulkEdit)
       suggestions.unshift({ kind: "line_count", file, contains: "", equals });
   }

@@ -147,6 +147,34 @@ it.each(["insert", "delete"])(
   },
 );
 
+it.each(["insert", "delete"])(
+  "rejects a bulk %s that updates the CSV total but skips the readings",
+  (edit) => {
+    const file = "Documents/readings.csv";
+    const readings = (copies: number, total: number) =>
+      text(
+        "sensor,value",
+        ...Array<string>(copies).fill("1,0"),
+        "2,7",
+        `Total,${String(total)}`,
+      );
+    const [start, end] =
+      edit === "insert" ? ([1, 251] as const) : ([251, 1] as const);
+    const before = readings(start, start + 1);
+    const after = readings(end, end + 1);
+    const { suggested, guards } = draftFile(file, "text", before, after);
+    const passes = (view: JsonValue) =>
+      passingChecks(file, view, [...suggested, ...guards], "text").every(
+        Boolean,
+      );
+
+    expect(passes(after)).toBe(true);
+    expect(passes(readings(start, end + 1))).toBe(false);
+    expect(passes(readings(end + 1, end + 1))).toBe(false);
+    expect(passes(readings(end, start + 1))).toBe(false);
+  },
+);
+
 it("does not infer a bulk insertion when the retained rows changed order", () => {
   const before = text("sensor,value", "1,0", "2,7", "3,0");
   const after = text(

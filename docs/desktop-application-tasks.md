@@ -116,12 +116,13 @@ operation `describe_desktop_application_task` and predicate type
   If a new or growing file gains more than ten distinct lines and no
   check covers any final line, the draft uses the total from complete
   views.
-  For a new file with more than ten lines, or an insertion or deletion of
-  more than ten lines that keeps the other lines in order, the draft keeps
-  the total if both views are complete and a check slot remains. Repeated
-  lines count even when the edits are spread across the file. For example,
-  adding 125 readings in each of two sensor groups and one distinct reading
-  to a CSV requires 251 more lines. Saving just the distinct reading fails.
+  If the file grows or shrinks by more than ten lines, the draft also
+  checks the total when both views are complete and a check slot remains.
+  Unless the shorter view is empty, this rule requires at least one shared
+  line and matches every occurrence of shared lines from the shorter view
+  in order in the longer one. Repeated lines count across separate groups.
+  For example, an import that adds 250 identical readings and updates a
+  CSV footer must add 250 lines. Updating just the footer fails.
   The total alone cannot detect a different reading substituted for one line.
   A new line holding an XML attribute
   REA recognizes as generated, such as a named epoch time or `ID_329023692`, gets a
