@@ -4253,6 +4253,7 @@
 * **tests:** bound installer truncation checks by available CPUs ([#24101](https://github.com/morluto/rea/issues/24101)) ([8d3071a](https://github.com/morluto/rea/commit/8d3071a45a42cf0d11487eb4693f73fdc2975d90))
 * **tests:** cap fresh CLI registrar launches at available parallelism ([#24098](https://github.com/morluto/rea/issues/24098)) ([1b3a468](https://github.com/morluto/rea/commit/1b3a468f91f3e33a8ed099eed085aba12b66801c))
 * **tests:** check both warm compiler cache hits in one Turbo run ([#26509](https://github.com/morluto/rea/issues/26509)) ([61ddcea](https://github.com/morluto/rea/commit/61ddcea6783ba86740378dd2d0146e8ca9f5541b))
+* **tests:** copy small workflow fixtures synchronously ([#26566](https://github.com/morluto/rea/issues/26566)) ([a15750a](https://github.com/morluto/rea/commit/a15750a71038106999780af92fc8cef5ae03db2f))
 * **tests:** cut copy overhead in release checkpoint fixtures ([#23322](https://github.com/morluto/rea/issues/23322)) ([4cd8bf0](https://github.com/morluto/rea/commit/4cd8bf08800b1416da3add921f6fc1fbad318929))
 * **tests:** defer agent grading until the command version check passes ([#24059](https://github.com/morluto/rea/issues/24059)) ([dbf01d8](https://github.com/morluto/rea/commit/dbf01d8af27063e3564daac558f1fa9923654036))
 * **tests:** defer MCP meta-schema setup until schema checks ([#23440](https://github.com/morluto/rea/issues/23440)) ([a9aecb4](https://github.com/morluto/rea/commit/a9aecb46541d95215210ce8fdf5bc8b00dffb6c0))
