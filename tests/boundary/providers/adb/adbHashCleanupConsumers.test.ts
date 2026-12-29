@@ -24,6 +24,14 @@ vi.mock("../../../../src/adb/AdbServer.js", () => ({
 
 afterEach(() => vi.restoreAllMocks());
 
+const pulled = Buffer.from("pulled bytes");
+const baseApk = Buffer.from("the base APK holds other bytes");
+const digestOf = (bytes: Buffer) => ({
+  bytes: bytes.byteLength,
+  sha256: createHash("sha256").update(bytes).digest("hex"),
+});
+const digested = digestOf(pulled);
+
 const fixture = async (apks = ["base.apk", "split.apk"]) => {
   const root = await createTestTempDirectory("rea-adb-hash-consumer-");
   const binary = join(root, "adb");
@@ -38,7 +46,8 @@ const fixture = async (apks = ["base.apk", "split.apk"]) => {
     const last = args.at(-1)!;
     if (args[2] === "shell" && args[3] === "test") return { exitCode: 1 };
     if (args.includes("pull")) {
-      await writeFile(last, "pulled bytes");
+      const isBase = args.some((argument) => argument.endsWith("/base.apk"));
+      await writeFile(last, isBase ? baseApk : pulled);
       return { stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) };
     }
     if (args.includes("path") && args.includes("pm"))
@@ -68,10 +77,6 @@ const fixture = async (apks = ["base.apk", "split.apk"]) => {
   onTestFinished(() => provider.close());
   return { root, provider };
 };
-
-const pulled = Buffer.from("pulled bytes");
-const sha256 = createHash("sha256").update(pulled).digest("hex");
-const digested = { bytes: pulled.byteLength, sha256 };
 
 const watchDigestHandle = (
   path: string,
@@ -146,10 +151,13 @@ const digestCases = [
       coverage: "partial",
       artifacts:
         "sha256" in digest
-          ? ["base.apk", "split.apk"].map((apk) => ({
-              local_path: join(dirname(path), apk),
-              ...digested,
-            }))
+          ? [
+              {
+                local_path: join(dirname(path), "base.apk"),
+                ...digestOf(baseApk),
+              },
+              { local_path: path, ...digest },
+            ]
           : [],
       failures: [
         { device_path: "/data/app/example/split.apk", stage: "digest" },
