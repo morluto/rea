@@ -53,3 +53,13 @@ export const interceptFileHandles = <Method extends keyof HandleCalls>(
   onTestFinished(() => spy.mockRestore());
   return spy;
 };
+
+export const interceptHandleClose = (
+  handle: FileHandle,
+  onClose: (attempt: number, close: () => Promise<void>) => Promise<void>,
+) => {
+  const close = handle.close.bind(handle);
+  let attempts = 0;
+  handle.close = () => onClose(++attempts, close);
+  onTestFinished(close);
+};
