@@ -201,6 +201,49 @@ helper = { version = "1", optional = true }
     },
   );
 
+  it("diagnoses an optional workspace dependency but lets a member opt in", () => {
+    const value = readDemo(`
+[workspace.dependencies]
+serde = { version = "1", optional = true }
+regex = { version = "1", optional = false }
+[dependencies]
+serde = { workspace = true, optional = true }
+`);
+    expect(value.diagnostics).toMatchObject([
+      {
+        code: "invalid-dependency-declaration",
+        source_pointer: "/workspace/dependencies/serde",
+        message: expect.stringContaining(
+          "optional = true in [workspace.dependencies]",
+        ),
+      },
+    ]);
+    const byPointer = keyedByPointer(value);
+    for (const pointer of [
+      "/dependencies/serde",
+      "/workspace/dependencies/serde",
+    ])
+      expect(byPointer.get(pointer)).toMatchObject({ optional: true });
+    expect(value.source_coverage.status).toBe("partial");
+  });
+
+  it("keeps a path dependency whose version is malformed", () => {
+    const value = readDemo(`
+[dependencies]
+adapter = { path = "../adapter", version = 2 }
+`);
+    expect(value.dependencies).toMatchObject([
+      { source: "path", source_detail: "../adapter", requirement: null },
+    ]);
+    expect(value.diagnostics).toMatchObject([
+      {
+        source_pointer: "/dependencies/adapter",
+        message: expect.stringContaining("version is not a string"),
+      },
+    ]);
+    expect(value.source_coverage.status).toBe("partial");
+  });
+
   it("does not apply the development rule to a shadowed legacy table", () => {
     const value = readDemo(`edition = "2021"
 [dev_dependencies]
