@@ -6895,6 +6895,7 @@
 * **resources:** check reader facts through cleanup and release ([#24943](https://github.com/morluto/rea/issues/24943)) ([13e5261](https://github.com/morluto/rea/commit/13e52611d3a22f4edb10ab94dcaacee1265010d4))
 * **resources:** consolidate diagnostic drain and shared cleanup retries ([#24790](https://github.com/morluto/rea/issues/24790)) ([a8511af](https://github.com/morluto/rea/commit/a8511af538ed0d341c3c5b1f23f76e282411bf7e))
 * **resources:** isolate file admission and descriptor retry fixtures ([#24792](https://github.com/morluto/rea/issues/24792)) ([14fe8d0](https://github.com/morluto/rea/commit/14fe8d0ca83d1dc5e73be77480adc37d631fea1d))
+* **resources:** pair each file provider with its input schema ([#26555](https://github.com/morluto/rea/issues/26555)) ([7689612](https://github.com/morluto/rea/commit/7689612d13345e0fd2456bc392888cdf79a84dd8))
 * **resources:** trim artifact path and read fixtures ([#24791](https://github.com/morluto/rea/issues/24791)) ([329f47c](https://github.com/morluto/rea/commit/329f47cd9166e2b6946b9c79ba07564164f28b43))
 * reuse the graph fixture completion helper ([#18788](https://github.com/morluto/rea/issues/18788)) ([c05cb46](https://github.com/morluto/rea/commit/c05cb4630f7be9789e50fa71d7be68cd2ab2e9a4))
 * **reverse:** let the artifact fixture clean up after itself ([#24582](https://github.com/morluto/rea/issues/24582)) ([47c9fc0](https://github.com/morluto/rea/commit/47c9fc0f9126c19d3668eb8b5875d21d874838c0))
