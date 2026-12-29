@@ -6915,6 +6915,7 @@
 * **session:** share the restoration fixture ([#24765](https://github.com/morluto/rea/issues/24765)) ([a847463](https://github.com/morluto/rea/commit/a847463a6c53e92107376ad13ad397d784cb8e43))
 * **setup:** check client setup rules on the file functions ([#25590](https://github.com/morluto/rea/issues/25590)) ([0725077](https://github.com/morluto/rea/commit/07250774884c4e4f789ecb066c0b884630714d4e))
 * **setup:** check dsh and Pi configuration rules on the file functions ([#25494](https://github.com/morluto/rea/issues/25494)) ([7055e9b](https://github.com/morluto/rea/commit/7055e9ba3ca57471f6218c3b239921e98d5a3a2b))
+* **setup:** check each configuration publication race once per caller ([#26530](https://github.com/morluto/rea/issues/26530)) ([664b051](https://github.com/morluto/rea/commit/664b051a3b182d4ffd5cfbb85ad739f978f19c4a))
 * **setup:** check each failed Hopper request once ([#26528](https://github.com/morluto/rea/issues/26528)) ([22f6f96](https://github.com/morluto/rea/commit/22f6f962f5e85fbdb00e2c98b281fab61f6b2e21))
 * **setup:** check Gemini policy rules on the policy reader ([#25341](https://github.com/morluto/rea/issues/25341)) ([ed848da](https://github.com/morluto/rea/commit/ed848da7e13ad69af177b2bf3d6e2811909b6c4b))
 * **setup:** check Hermes home selection on the resolver ([#25484](https://github.com/morluto/rea/issues/25484)) ([324cd1b](https://github.com/morluto/rea/commit/324cd1bdfcf85c85742ffdc230545eba70c61d87))
