@@ -73,3 +73,26 @@ cliTest(
     ]);
   },
 );
+
+cliTest("lists the setup commands before the others", async ({ cli }) => {
+  const { stdout } = await cli.run({
+    arguments: [],
+    environment: { npm_command: "exec" },
+  });
+  const [first, commands] = [
+    "\nSet up and maintain REA:\n",
+    "\nCommands:\n",
+  ].map((heading) => stdout.indexOf(heading));
+  expect(first).toBeGreaterThan(0);
+  expect(commands).toBeGreaterThan(first!);
+  expect(stdout.slice(first, commands).match(/^ {2}\S+/gmu)).toEqual([
+    "  setup",
+    "  doctor",
+    "  update",
+    "  uninstall",
+  ]);
+  expect(stdout.slice(commands)).not.toMatch(/^ {2}setup /mu);
+  expect(stdout.trimEnd().split("\n").at(-1)).toBe(
+    "New to REA? Run `npx rea-agents setup` to connect it to your AI agent.",
+  );
+});

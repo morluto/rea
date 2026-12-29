@@ -1,6 +1,13 @@
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
 import { suggestCommand } from "./commandSuggestion.js";
 
+export const LIFECYCLE_COMMANDS: readonly string[] = [
+  CLI_COMMANDS.setup,
+  CLI_COMMANDS.doctor,
+  CLI_COMMANDS.update,
+  CLI_COMMANDS.uninstall,
+];
+
 const COMMON_WORDS: ReadonlyMap<string, string> = new Map([
   ["configure", CLI_COMMANDS.setup],
   ["connect", CLI_COMMANDS.setup],
