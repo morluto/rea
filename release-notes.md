@@ -3519,6 +3519,7 @@
 * **ci:** limit source test checkouts to their suites and cited tests ([#26134](https://github.com/morluto/rea/issues/26134)) ([7255435](https://github.com/morluto/rea/commit/72554355541f64e81e4c04c51703a2a630eb89c4))
 * **ci:** limit SQLite test triggers to runtime suites ([#26377](https://github.com/morluto/rea/issues/26377)) ([1d9390d](https://github.com/morluto/rea/commit/1d9390d422bb814aed4a5bcb7c4c4d336c1b899d))
 * **ci:** limit standalone verification scripts in focused test jobs ([#26350](https://github.com/morluto/rea/issues/26350)) ([e4a3d9d](https://github.com/morluto/rea/commit/e4a3d9d1dee8c2ed3b386f2e97407defea899893))
+* **ci:** limit test inventory lookups to changed paths ([#26512](https://github.com/morluto/rea/issues/26512)) ([96afb60](https://github.com/morluto/rea/commit/96afb60b83b4f6ce46ada74e682d3e0d74314013))
 * **ci:** limit the final checkout to required gate inputs ([#26111](https://github.com/morluto/rea/issues/26111)) ([210b54b](https://github.com/morluto/rea/commit/210b54b33c09028c8864abc576458d6b2c2fdb0a))
 * **ci:** limit TypeScript loading to the fast test schemas ([#26476](https://github.com/morluto/rea/issues/26476)) ([20594de](https://github.com/morluto/rea/commit/20594de35f26c70b9752950431fcd8501a18b632))
 * **ci:** limit warm Linux ARM64 package installs to one worker ([#23952](https://github.com/morluto/rea/issues/23952)) ([dede2df](https://github.com/morluto/rea/commit/dede2dfea8a61dcf38f00eabbe7a45dabcb7832e))
