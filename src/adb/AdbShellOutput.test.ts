@@ -283,6 +283,19 @@ describe("parseWindowFocusOutput display contexts", () => {
     },
   );
 
+  it("summarizes the focus of a single named display", () => {
+    expect(
+      parseWindowFocusOutput(
+        "  Display: mDisplayId=0 rootTasks=12\n  mCurrentFocus=Window{active}\n  mFocusedApp=ActivityRecord{active}\n",
+      ),
+    ).toMatchObject({
+      focus_summary: "single_context",
+      focused_window: "Window{active}",
+      focused_app: "ActivityRecord{active}",
+      focus_contexts: [{ scope: "display", display_id: "0" }],
+    });
+  });
+
   it("does not pair declarations from different displays", () => {
     expect(
       parseWindowFocusOutput(
