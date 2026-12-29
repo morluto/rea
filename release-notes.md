@@ -4257,6 +4257,7 @@
 * **tests:** defer MCP meta-schema setup until schema checks ([#23440](https://github.com/morluto/rea/issues/23440)) ([a9aecb4](https://github.com/morluto/rea/commit/a9aecb46541d95215210ce8fdf5bc8b00dffb6c0))
 * **tests:** defer MCP setup in JavaScript CLI fixtures ([#23511](https://github.com/morluto/rea/issues/23511)) ([ac5a6cb](https://github.com/morluto/rea/commit/ac5a6cb74951fba576b537dd84c0069741ba7618))
 * **tests:** generate the release notes inventory once per fixture suite ([#23321](https://github.com/morluto/rea/issues/23321)) ([88745e4](https://github.com/morluto/rea/commit/88745e4dd54df7b07c332276ab7e1eff9084b17a))
+* **tests:** isolate bookmark data from environment write fixtures ([#26548](https://github.com/morluto/rea/issues/26548)) ([8a8d5e3](https://github.com/morluto/rea/commit/8a8d5e34b07605891f5259617e5b7351db728f30))
 * **tests:** isolate JavaScript reconstruction from file fixtures ([#23512](https://github.com/morluto/rea/issues/23512)) ([905845e](https://github.com/morluto/rea/commit/905845ea3d04068b3f63ce762562f51c7fe0188b))
 * **tests:** isolate parser fixture metadata from inventory schemas ([#26542](https://github.com/morluto/rea/issues/26542)) ([0a1200e](https://github.com/morluto/rea/commit/0a1200e555829b3c3b69ea93af80f2d58d0469f9))
 * **tests:** isolate the desktop doctor runner lookup from host Docker ([#26372](https://github.com/morluto/rea/issues/26372)) ([c8b5760](https://github.com/morluto/rea/commit/c8b5760d541b00ee5490e04ef32f1ec99f62b4b0))
