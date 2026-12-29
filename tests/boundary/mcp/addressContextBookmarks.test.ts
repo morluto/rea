@@ -1,10 +1,9 @@
 import { writeFile } from "node:fs/promises";
+import { cancelledToolCall } from "../../support/mcp/cancelledToolCall.js";
 import { join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 
 import { closedAfterTest } from "../../support/closedAfterTest.js";
-import { observeOutcome } from "../../support/lifecycleHarness.js";
-import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 import { createFixtureProviderIdentity } from "../../fixtures/analysisExecution.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -112,7 +111,7 @@ it("stops comparing bookmark addresses after SDK cancellation", async () => {
     name: "inspect_address_context",
     arguments: { address: "0x401000", document: "fixture" },
   };
-  const controller = new AbortController();
+  const cancelled = cancelledToolCall(client, request);
   const parseCoordinate = nativeAddressCoordinateInputSchema.safeParse.bind(
     nativeAddressCoordinateInputSchema,
   );
@@ -123,27 +122,15 @@ it("stops comparing bookmark addresses after SDK cancellation", async () => {
       const [address] = args;
       if (typeof address === "string" && unrelatedAddresses.has(address)) {
         compared++;
-        if (compared === 1) setImmediate(() => controller.abort());
+        if (compared === 1) cancelled.cancelNextTurn();
       }
       return parseCoordinate(...args);
     });
-  const observed = observeToolCall(request.name, { kind: "none" });
-  const serverSettlement = new Promise<never>(() => undefined);
-  try {
-    const outcome = await observeOutcome(
-      client.callTool(request, { signal: controller.signal }),
-    );
-    await observed.settled(serverSettlement, "cancelled bookmark comparison");
-    expect(compared).toBeGreaterThan(0);
-    expect(compared).toBeLessThan(unrelated.length);
-    expect(outcome.ok).toBe(false);
-    await observed.cancelled(serverSettlement, "SDK bookmark cancellation");
-    expect(observed.replies).toEqual([]);
-  } finally {
-    controller.abort();
-    observed.restore();
-    parsing.mockRestore();
-  }
+  onTestFinished(() => parsing.mockRestore());
+  await cancelled.run();
+  parsing.mockRestore();
+  expect(compared).toBeLessThan(unrelated.length);
+  expect(cancelled.replies).toEqual([]);
 
   await expect(client.ping()).resolves.toEqual({});
   const retry = await client.callTool(request);

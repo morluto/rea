@@ -75,7 +75,7 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createDeferred } from "../../fixtures/deferred.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { observeToolCall } from "../../support/mcpToolCallObserver.js";
-import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";
+import { phaseArrival } from "../../support/lifecycleHarness.js";
 import { createEmptyIl2cppMetadataFixture } from "../../../src/domain/il2cpp/il2cppMetadata.fixture.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createLinkedIl2cppMetadataFixture } from "../../fixtures/il2cpp/metadata.js";
@@ -96,6 +96,10 @@ import { inspectionTestProvider } from "../../fixtures/binaryDiagnostics/inspect
 import { wasmArtifactFixture } from "../../fixtures/wasm/artifact.js";
 import { evmInterfaceFixture } from "../../fixtures/evm/interface.js";
 import type { RelationshipCoverage } from "../../../src/domain/relationshipCoverage.js";
+import {
+  cancelledViewScan,
+  watchRows,
+} from "../../support/mcp/cancelledViewScan.js";
 
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
@@ -216,6 +220,15 @@ it.each(["summary", "il2cpp-metadata"] as const)(
     const count = 520;
     const outer = "CancellationFixtureOuter";
     const report = createEmptyIl2cppMetadataFixture();
+    const types = Array.from({ length: count }, (_, index) => ({
+      name: index === 0 ? outer : `Inner${String(index)}`,
+      namespace: "Fixture",
+      method_start: -1,
+      method_count: 0,
+      nested_type_start: index === 0 ? 0 : -1,
+      nested_type_count: index === 0 ? count - 1 : 0,
+      declaring_type: index === 0 ? -1 : 0,
+    }));
     const parent = createEvidence(
       unknownTarget("not-observed"),
       { id: "fixture-il2cpp", name: "IL2CPP fixture", version: "1" },
@@ -226,97 +239,31 @@ it.each(["summary", "il2cpp-metadata"] as const)(
           ...report,
           index_widths: { ...report.index_widths, type_definition: 2 },
           images: [{ name: "Fixture.dll", type_start: 0, type_count: count }],
-          types: Array.from({ length: count }, (_, index) => ({
-            name: index === 0 ? outer : `Inner${String(index)}`,
-            namespace: "Fixture",
-            method_start: -1,
-            method_count: 0,
-            nested_type_start: index === 0 ? 0 : -1,
-            nested_type_count: index === 0 ? count - 1 : 0,
-            declaring_type: index === 0 ? -1 : 0,
-          })),
+          types,
         },
       },
     );
     expect(session.recordEvidence(parent).ok).toBe(true);
-    const request = {
-      name: "inspect_analysis_view",
-      arguments: {
-        source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
-        view:
-          kind === "summary"
-            ? { kind }
-            : { kind, collection: "types", limit: 1 },
-      },
-    };
-    const controller = new AbortController();
-    const reason = new Error("cancel while counting IL2CPP types");
-    const observed = observeToolCall(request.name, { kind: "none" });
-    let visited = 0;
-    const isFixture = (rows: readonly unknown[]) =>
-      rows.length === count &&
-      (rows[0] as { readonly name?: string } | undefined)?.name === outer;
-    const visit = () => {
-      if (++visited === 1) setImmediate(() => controller.abort(reason));
-    };
-    const reduce = Array.prototype.reduce;
-    const iterate = Array.prototype[Symbol.iterator];
-    Object.defineProperty(Array.prototype, "reduce", {
-      value(
-        this: unknown[],
-        callback: (...values: unknown[]) => unknown,
-        ...initial: unknown[]
-      ) {
-        if (!isFixture(this))
-          return Reflect.apply(reduce, this, [callback, ...initial]);
-        return Reflect.apply(reduce, this, [
-          (...values: unknown[]) => {
-            visit();
-            return callback(...values);
-          },
-          ...initial,
-        ]);
-      },
+    const evidence = await cancelledViewScan({
+      client,
+      session,
+      parent,
+      total: count,
+      view:
+        kind === "summary" ? { kind } : { kind, collection: "types", limit: 1 },
+      watch: (visit) =>
+        (["reduce", "iterator"] as const).map((method) =>
+          watchRows(
+            types,
+            method,
+            (row) =>
+              typeof row === "object" && row !== null && "name" in row
+                ? row.name
+                : undefined,
+            visit,
+          ),
+        ),
     });
-    Object.defineProperty(Array.prototype, Symbol.iterator, {
-      value(this: unknown[]) {
-        const source = iterate.call(this);
-        if (!isFixture(this)) return source;
-        return (function* () {
-          for (const row of source) {
-            visit();
-            yield row;
-          }
-        })();
-      },
-    });
-    const call = settledCause(
-      client.callTool(request, { signal: controller.signal }),
-    );
-    try {
-      expect.soft(await call).toMatchObject({
-        message: expect.stringContaining(reason.message),
-      });
-      await observed.settled(
-        new Promise<never>(() => undefined),
-        "cancelled IL2CPP metadata counts",
-      );
-      expect(visited).toBeGreaterThan(0);
-      expect(visited).toBeLessThan(count);
-      expect(observed.replies).toEqual([]);
-      expect(session.recordsForAnalysis()).toEqual([parent]);
-    } finally {
-      controller.abort();
-      await call;
-      Object.defineProperty(Array.prototype, Symbol.iterator, {
-        value: iterate,
-      });
-      Object.defineProperty(Array.prototype, "reduce", { value: reduce });
-      observed.restore();
-    }
-
-    const retry = await client.callTool(request);
-    expect(retry.isError).not.toBe(true);
     const counts = {
       types: count,
       nested_types: count - 1,
@@ -324,7 +271,6 @@ it.each(["summary", "il2cpp-metadata"] as const)(
       method_address_states: null,
       generic_method_instance_states: null,
     };
-    const evidence = parseEvidence(retry.structuredContent);
     expect(evidence.evidence_links).toEqual([parent.evidence_id]);
     expect(evidence.normalized_result).toMatchObject(
       kind === "summary"
