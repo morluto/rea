@@ -19,6 +19,7 @@ import {
   signedDataBlock,
   signerInfo,
   v2SchemeValue,
+  v3SchemeValue,
   withSigningBlock,
   zipWith,
 } from "../../tests/fixtures/apkSignature/v1SignatureBlock.js";
@@ -406,6 +407,106 @@ describe("ApkSignatureProvider v1 signers", () => {
           },
         },
       });
+  });
+});
+
+const pairArchive = async (overrun = false): Promise<Uint8Array> => {
+  const bytes = Buffer.from(
+    withSigningBlock(
+      await zipOf(["AndroidManifest.xml"]),
+      Array.from({ length: 4097 }, () => ({
+        id: 0xffffffff,
+        value: new Uint8Array(),
+      })),
+    ),
+  );
+  if (overrun)
+    bytes.writeBigUInt64LE(5n, bytes.readUInt32LE(bytes.length - 6) - 36);
+  return bytes;
+};
+
+const crowdedV2 = (): Uint8Array => {
+  const signer = v2SchemeValue(LEAF_CERTIFICATE).subarray(4);
+  return Buffer.concat([
+    Buffer.from(u32(signer.length * 33)),
+    ...Array.from({ length: 33 }, () => signer),
+  ]);
+};
+
+const schemeArchive = async (
+  id: number,
+  value: Uint8Array,
+): Promise<Uint8Array> =>
+  withSigningBlock(await zipOf(["AndroidManifest.xml"]), [{ id, value }]);
+
+it.each([
+  {
+    parameter: "max_signing_block_pairs",
+    maximum: 65_536,
+    selected: 4096,
+    archive: () => pairArchive(),
+  },
+  {
+    parameter: "max_signers",
+    maximum: 512,
+    selected: 32,
+    archive: () => schemeArchive(APK_SIGNATURE_V2_ID, crowdedV2()),
+  },
+  {
+    parameter: "max_lineage_nodes",
+    maximum: 512,
+    selected: 32,
+    archive: () =>
+      schemeArchive(
+        APK_SIGNATURE_V3_ID,
+        v3SchemeValue(
+          null,
+          Array.from({ length: 33 }, () => LEAF_CERTIFICATE),
+        ),
+      ),
+  },
+])(
+  "refuses one item past $parameter and accepts it when raised",
+  async ({ parameter, maximum, selected, archive }) => {
+    const path = await write(`${parameter}.apk`, await archive());
+    const refused = await provider.inspect({ path });
+    if (refused.ok) throw new Error(`Expected a ${parameter} refusal`);
+    const error = projectAnalysisError(refused.error);
+    expect(error).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        resource: "capacity",
+        limit: {
+          control_kind: "parameter",
+          parameter,
+          effective_value: selected,
+          unit: "count",
+          minimum: 1,
+          maximum,
+          default_value: selected,
+          applies_at: "next_call",
+        },
+      },
+    });
+    expect(error.details?.reported_limits).toEqual({ [parameter]: selected });
+    expect(error.details?.limit).not.toHaveProperty("required_value");
+    expect(error.remediation.action).toContain(parameter);
+    const raised = await provider.inspect({ path, [parameter]: selected + 1 });
+    if (!raised.ok) throw raised.error;
+  },
+);
+
+it("reports an overrun signing block pair as damage before the pair limit", async () => {
+  const path = await write("pair-overrun.apk", await pairArchive(true));
+  const refused = await provider.inspect({ path });
+  if (refused.ok) throw new Error("Expected a malformed pair refusal");
+  expect(projectAnalysisError(refused.error)).toMatchObject({
+    code: "unsupported_target",
+    details: {
+      failure_kind: "malformed",
+      reason: expect.stringContaining("pair length out of range"),
+    },
   });
 });
 
