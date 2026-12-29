@@ -1,3 +1,4 @@
+import { createDeferred } from "../../../tests/fixtures/deferred.js";
 import { withPyInstallerReader } from "../../../tests/fixtures/pyinstallerReader.js";
 import { awaitAcknowledgement } from "../../../tests/fixtures/lifecycleAcknowledgement.js";
 import { dirname } from "node:path";
@@ -45,14 +46,6 @@ const members = async (
   for await (const entry of reader.entries(signal)) entries.push(entry);
   return entries;
 };
-const deferred = () => {
-  let resolve: () => void = () => undefined;
-  const promise = new Promise<void>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-};
-
 it.each(
   [false, true].flatMap((compressed) =>
     [
@@ -303,9 +296,9 @@ it.each(["success", "io", "caller cancellation", "reader close"] as const)(
         storedPyzMember({ magic: PYTHON_39_MAGIC, modules: [] }),
       ),
       async (reader, handle) => {
-        const entered = deferred(),
-          prefixStopped = deferred(),
-          release = deferred();
+        const entered = createDeferred<void>(),
+          prefixStopped = createDeferred<void>(),
+          release = createDeferred<void>();
         const caller = new AbortController();
         const cancelled = new Error("caller leaves during prefix drain");
         const io = Object.assign(new Error("late module prefix read EIO"), {
@@ -317,9 +310,13 @@ it.each(["success", "io", "caller cancellation", "reader close"] as const)(
           .spyOn(PyInstallerPyzStore.prototype, "memberSource")
           .mockImplementation(function (this: PyInstallerPyzStore, ...args) {
             prefixSignal = args[2];
-            prefixSignal.addEventListener("abort", prefixStopped.resolve, {
-              once: true,
-            });
+            prefixSignal.addEventListener(
+              "abort",
+              () => prefixStopped.resolve(),
+              {
+                once: true,
+              },
+            );
             return memberSource.apply(this, args);
           });
         const read = handle.read.bind(handle);
@@ -619,8 +616,8 @@ it.each([false, true])(
       archive(Buffer.alloc(256 * 1024, 0x61)),
       async (reader, handle) => {
         const entry = (await members(reader))[0]!;
-        const entered = deferred(),
-          release = deferred();
+        const entered = createDeferred<void>(),
+          release = createDeferred<void>();
         const read = handle.read.bind(handle);
         const io = Object.assign(new Error("native read failed"), {
           code: "EIO",
@@ -798,8 +795,8 @@ it("joins a late private-file close and retries its failed owner after cancellat
     compress: true,
   });
   await withPyInstallerReader(bytes, async (reader, borrowed) => {
-    const entered = deferred(),
-      release = deferred();
+    const entered = createDeferred<void>(),
+      release = createDeferred<void>();
     const nativeClose = OwnedFileHandle.prototype.close;
     const failure = new Error("private final close failed");
     let owner: OwnedFileHandle | undefined;
@@ -868,8 +865,8 @@ for (const cancel of [false, true]) {
         const entry = (await members(reader)).find((item) =>
           item.path.endsWith("app.pyc"),
         )!;
-        const entered = deferred(),
-          release = deferred();
+        const entered = createDeferred<void>(),
+          release = createDeferred<void>();
         const signal = new AbortController();
         const failure = new Error("private member final close failed");
         const nativeClose = OwnedFileHandle.prototype.close;
@@ -994,8 +991,8 @@ it.each([false, true])(
       bytes,
       async (_borrowedReader, borrowed, path) => {
         const reader = new PyInstallerArtifactReader(path);
-        const entered = deferred(),
-          release = deferred();
+        const entered = createDeferred<void>(),
+          release = createDeferred<void>();
         const handles = new Set<FileHandle>();
         const stat = borrowed.stat;
         const prototype: Pick<FileHandle, "stat"> =
@@ -1086,8 +1083,8 @@ it.each(
             }),
           });
     await withPyInstallerReader(bytes, async (reader, handle) => {
-      const entered = deferred(),
-        release = deferred();
+      const entered = createDeferred<void>(),
+        release = createDeferred<void>();
       const caller = new AbortController();
       const reason = new Error("cancel first archive parse");
       const nativeRead = handle.read.bind(handle);
@@ -1213,8 +1210,8 @@ it("keeps a physical parse failure primary despite simultaneous caller cancellat
   await withPyInstallerReader(
     archive(Buffer.from("body")),
     async (reader, handle) => {
-      const entered = deferred(),
-        release = deferred();
+      const entered = createDeferred<void>(),
+        release = createDeferred<void>();
       const caller = new AbortController();
       const io = new Error("carrier read EIO");
       const reads = vi.spyOn(handle, "read").mockImplementation(async () => {

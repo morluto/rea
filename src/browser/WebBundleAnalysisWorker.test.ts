@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { ProcessOwnershipInspectionCancelled } from "../process/ProcessInspectionCancellation.js";
 import { randomUUID } from "node:crypto";
 import { access, writeFile } from "node:fs/promises";
@@ -1042,10 +1043,7 @@ it("contains child heap exhaustion and reuses the host for a later script", asyn
 
 it("cancels during the late ready handshake and retains failed cleanup until exact retry", async () => {
   const children: SpawnedTestProcess[] = [];
-  let announceSpawn: () => void = () => {};
-  const spawned = new Promise<void>((resolve) => {
-    announceSpawn = resolve;
-  });
+  const spawned = createDeferred<void>();
   const worker = new WebBundleAnalysisWorker(
     WEB_BUNDLE_WORKER_LIMITS.heapMb,
     launcherFor(
@@ -1054,7 +1052,7 @@ it("cancels during the late ready handshake and retains failed cleanup until exa
         failCleanupOnce: true,
         onSpawn: (child) => {
           children.push(child);
-          announceSpawn();
+          spawned.resolve();
         },
       },
     ),
@@ -1067,7 +1065,7 @@ it("cancels during the late ready handshake and retains failed cleanup until exa
       10_000,
       controller.signal,
     );
-    await spawned;
+    await spawned.promise;
     controller.abort(reason);
     const result = await analyzing;
     const error = failureOf(result);
@@ -1195,10 +1193,7 @@ it("retries independent browser workers once while an earlier exact owner remain
   const attempts = [0, 0];
   const roots: string[] = [];
   let spawning = 0;
-  let releaseSpawns: () => void = () => {};
-  const bothSpawning = new Promise<void>((resolve) => {
-    releaseSpawns = resolve;
-  });
+  const bothSpawning = createDeferred<void>();
   const workers = [0, 1].map((index) => {
     const launch = launcherFor({ kind: "protocol", failure: "malformed" });
     return new WebBundleAnalysisWorker(
@@ -1206,8 +1201,8 @@ it("retries independent browser workers once while an earlier exact owner remain
       async (request) => {
         const child = await launch(request);
         roots[index] = request.cwd!;
-        if (++spawning === 2) releaseSpawns();
-        await bothSpawning;
+        if (++spawning === 2) bothSpawning.resolve();
+        await bothSpawning.promise;
         return {
           ...child,
           cleanup: async () => {

@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import type { WorkflowAnalysisPort } from "./WorkflowEvidence.js";
 import { unknownTarget } from "../domain/targetIdentity.js";
 import { describe, expect, it } from "vitest";
@@ -373,17 +374,8 @@ it("retains a completed requested source if the composed workflow is cancelled",
 
 it("keeps Evidence identity stable when dependent branches finish in opposite orders", async () => {
   const run = async (order: readonly number[]) => {
-    const gate = () => {
-      let resolve: () => void = () => {
-        throw new Error("gate not initialized");
-      };
-      const promise = new Promise<void>((release) => {
-        resolve = release;
-      });
-      return { promise, resolve };
-    };
-    const parents = [gate(), gate()];
-    const children = [gate(), gate()];
+    const parents = [createDeferred<void>(), createDeferred<void>()];
+    const children = [createDeferred<void>(), createDeferred<void>()];
     const analysis: AnalysisOperationPort = {
       execute: async (operation, parameters) => {
         const index = Number(parameters.index);
