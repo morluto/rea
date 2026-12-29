@@ -45,6 +45,7 @@ import {
   signatureInspectionFixture,
 } from "../../tests/fixtures/nativeCommands.js";
 import { interceptFileCloses } from "../../tests/support/interceptFileCloses.js";
+import { interceptFileHandles } from "../../tests/support/interceptFileHandles.js";
 
 const unusedInspection = async (): Promise<never> => {
   throw new Error("Inspection must not run after failed target binding");
@@ -698,14 +699,15 @@ it("keeps a physical source read failure primary when the caller also aborts", a
   const target = await createTarget("same");
   const resources = new ArtifactResourceScope();
   const controller = new AbortController();
-  const probe = await open(target.path, "r");
-  const prototype = Object.getPrototypeOf(probe) as FileHandle;
-  await probe.close();
   const failure = new Error("controlled physical read failure");
-  const read = vi.spyOn(prototype, "read").mockImplementationOnce(async () => {
-    controller.abort({ stage: "source-read" });
-    throw failure;
-  });
+  const read = interceptFileHandles(
+    "read",
+    async () => {
+      controller.abort({ stage: "source-read" });
+      throw failure;
+    },
+    { once: true },
+  );
   onTestFinished(async () => {
     read.mockRestore();
     await resources.close();

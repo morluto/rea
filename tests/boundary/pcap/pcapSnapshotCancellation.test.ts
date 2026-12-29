@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { open, stat, writeFile, type FileHandle } from "node:fs/promises";
+import { stat, writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, onTestFinished, test, vi } from "vitest";
 
@@ -7,6 +7,7 @@ import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.j
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { PcapSnapshot } from "../../../src/pcap/PcapSnapshot.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { interceptFileHandles } from "../../support/interceptFileHandles.js";
 
 const opaqueCleanupReason = () =>
   new ProviderCleanupError(
@@ -55,17 +56,15 @@ test("keeps a physical read failure primary when abort arrives with it", async (
   const snapshot = await PcapSnapshot.create();
   onTestFinished(() => snapshot.close());
   const controller = new AbortController();
-  const probe = await open(path, "r");
-  const prototype = Object.getPrototypeOf(probe) as {
-    read: FileHandle["read"];
-  };
-  await probe.close();
   const physicalFailure = new Error("injected source read failure");
-  const read = vi.spyOn(prototype, "read").mockImplementationOnce(async () => {
-    controller.abort("late caller cancellation");
-    throw physicalFailure;
-  });
-  onTestFinished(() => read.mockRestore());
+  interceptFileHandles(
+    "read",
+    async () => {
+      controller.abort("late caller cancellation");
+      throw physicalFailure;
+    },
+    { once: true },
+  );
 
   const error = await snapshot.capture(path, controller.signal).catch((e) => e);
   expect(error).toMatchObject({ _tag: "AnalysisInputError" });

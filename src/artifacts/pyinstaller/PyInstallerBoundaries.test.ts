@@ -36,6 +36,7 @@ import {
   storedPyzMember,
 } from "./CArchive.fixture.js";
 import { interceptFileCloses } from "../../../tests/support/interceptFileCloses.js";
+import { interceptFileHandles } from "../../../tests/support/interceptFileHandles.js";
 
 const archive = (body: Buffer) =>
   python309Archive(storedMember("data", "x", body));
@@ -984,21 +985,14 @@ it.each([false, true])(
           release = createDeferred<void>();
         const handles = new Set<FileHandle>();
         const stat = borrowed.stat;
-        const prototype: Pick<FileHandle, "stat"> =
-          Object.getPrototypeOf(borrowed);
-        const spy = vi
-          .spyOn(prototype, "stat")
-          .mockImplementation(async function (
-            this: FileHandle,
-            ...args: Parameters<FileHandle["stat"]>
-          ) {
-            if (this !== borrowed) {
-              handles.add(this);
-              entered.resolve();
-              await release.promise;
-            }
-            return stat.call(this, ...args);
-          });
+        const spy = interceptFileHandles("stat", async ({ handle, args }) => {
+          if (handle !== borrowed) {
+            handles.add(handle);
+            entered.resolve();
+            await release.promise;
+          }
+          return stat.call(handle, ...args);
+        });
         const caller = new AbortController(),
           reason = new Error("one admission waiter leaves");
         const first = reader
