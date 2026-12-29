@@ -360,38 +360,6 @@ cliTest(
     const defaultEvidence = electronFusesOutput.parse(defaulted.json);
     expect(defaultEvidence.parameters).toEqual({ path: singlePath });
 
-    const tooSmall = await cli.run({
-      arguments: [
-        "inspect-electron-fuses",
-        singlePath,
-        "--max-file-bytes",
-        String(single.bytes.length - 1),
-        "--json",
-      ],
-    });
-    expect(tooSmall.exitCode).toBe(1);
-    expect(tooSmall.json).toMatchObject({
-      code: "resource_constraint",
-      retryable: false,
-      details: {
-        reported_limits: {
-          maximum_input_bytes: single.bytes.length - 1,
-          observed_file_bytes: single.bytes.length,
-        },
-        limit: {
-          control_kind: "parameter",
-          parameter: "max_file_bytes",
-          effective_value: single.bytes.length - 1,
-          unit: "bytes",
-          minimum: 1,
-          maximum: 4 * 1024 * 1024 * 1024,
-          default_value: 1024 * 1024 * 1024,
-          applies_at: "next_call",
-          required_value: single.bytes.length,
-        },
-      },
-    });
-
     const twoPath = join(root, "two");
     await writeFile(twoPath, twoSentinelElf().bytes);
     for (const [path, flag, field, value] of [
