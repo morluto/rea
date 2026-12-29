@@ -196,6 +196,11 @@ function persianSearchText(text) {
 }
 
 function foldLatinAccents(text, locale) {
+  if (/^de(?:-|$)/i.test(locale))
+    return text
+      .replaceAll("ä", "ae")
+      .replaceAll("ö", "oe")
+      .replaceAll("ü", "ue");
   const accents = /^fr(?:-|$)/i.test(locale)
     ? /[àâäçéèêëîïôöùûüÿ]/gu
     : /^es(?:-|$)/i.test(locale)

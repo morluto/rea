@@ -63,6 +63,9 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
             ["২. একটি কোডিং এজেন্ট বেছে নিন", "choose-agent"],
             ["2. CSV কোথায় লেখা হয় জিজ্ঞাসা করুন", "ask"],
             ["Where does “Export notes” go?", "english"],
+            ["Einen Coding-Agenten auswählen", "de-agent"],
+            ["Chrome mit Remote-Debugging öffnen", "de-chrome"],
+            ["Antworten überprüfen", "de-check"],
             ["Wohin führt „Notizen exportieren“?", "german"],
             ["Où va « Exporter les notes » ?", "french"],
             ["「Export notes」（匯出筆記）最終做了什麼？", "chinese"],
@@ -201,6 +204,23 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
   assert.deepEqual(await lookup("۳. REA"), ["#agent"]);
   assert.deepEqual(await lookup("۲. REA"), []);
   assert.deepEqual(await lookup("کتاب"), ["#book"]);
+  assert.deepEqual(await lookup("auswaehlen"), []);
+  document.documentElement.lang = "de-DE";
+  assert.deepEqual(await lookup("auswaehlen"), ["#de-agent"]);
+  assert.deepEqual(await lookup("OEFFNEN Chrome"), ["#de-chrome"]);
+  for (const query of [
+    "ueberpruefen",
+    "überprüfen".normalize("NFD"),
+    "Überpruefen",
+  ]) {
+    assert.deepEqual(await lookup(query), ["#de-check"], query);
+    assert.ok(
+      list.children[0].children[0].textContent.startsWith(
+        "Antworten überprüfen",
+      ),
+    );
+  }
+  assert.deepEqual(await lookup("uberprufen"), []);
   document.documentElement.lang = "es-MX";
   assert.deepEqual(await lookup("CONFIGURACION"), ["#es-config"]);
   assert.deepEqual(await lookup("ano"), []);
