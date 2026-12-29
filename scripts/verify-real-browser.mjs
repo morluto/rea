@@ -102,10 +102,7 @@ await withVerifierCleanup(async () => {
   );
   if (!observed.ok) throw observed.error;
   assertObservation(observed.value, site.origin);
-  const evidenceReport = await verifyBrowserEvidenceReport(
-    endpoint,
-    scenarioCommands,
-  );
+  const evidenceReport = await verifyBrowserEvidenceReport(endpoint);
   const domDestinations = await verifyBrowserDomDestinations({
     cdp_endpoint: endpoint,
     target_id: target,

@@ -5,14 +5,17 @@ import { pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
 import { VerifierFixture, withVerifierFixture } from "./verifier-fixture.mjs";
 import { importVerifierSource } from "./verifier-source-loader.mjs";
+import { createVerifierCommands } from "./verify-commands.mjs";
 
-export async function verifyBrowserEvidenceReport(endpoint, commands) {
+export async function verifyBrowserEvidenceReport(endpoint) {
   const { hostileText, paginatedHtmlBundle } = await importVerifierSource(
     "./browser-evidence-report-fixture.mts",
     import.meta.url,
   );
   const fixture = await VerifierFixture.open({ prefix: "rea-html-browser-" });
   return withVerifierFixture(fixture, async () => {
+    const commands = await createVerifierCommands();
+    fixture.releaseAfter(() => commands.close());
     const source = join(fixture.path, "bundle.json");
     const output = join(fixture.path, "report.html");
     await writeFile(source, JSON.stringify(paginatedHtmlBundle()));
