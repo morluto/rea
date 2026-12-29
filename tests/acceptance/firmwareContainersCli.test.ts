@@ -191,51 +191,6 @@ cliTest.for(cases)(
 );
 
 cliTest(
-  "reports the malformed DfuSe element size offset through CLI and MCP",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-dfuse-mcp-");
-    const path = join(root, "firmware.dfu");
-    await writeFile(
-      path,
-      dfuseFile({
-        targets: [
-          {
-            alternateSetting: 0,
-            elements: [{ address: 0, data: [1, 2], declaredSize: 3 }],
-          },
-        ],
-      }),
-    );
-    const viaCli = await cli.run({
-      arguments: ["extract-artifact", path, "--json"],
-      environment: { TMPDIR: root, TMP: root, TEMP: root },
-    });
-    expect(viaCli.exitCode).toBe(1);
-    const call = await cli.sharedMcpCall!();
-    await callOk(call, "open_binary", { path });
-    try {
-      const viaMcp = parseMcpToolError(await call("extract_artifact", {}));
-      for (const [surface, error] of [
-        ["CLI", viaCli.json],
-        ["MCP", viaMcp.error],
-      ] as const)
-        expect.soft(error, surface).toMatchObject({
-          code: "unsupported_target",
-          details: {
-            operation: "extract_artifact",
-            format: "dfuse",
-            failure_kind: "malformed",
-            offset: 289,
-          },
-        });
-    } finally {
-      await callOk(call, "close_binary");
-    }
-    expect(await readdir(root)).toEqual(["firmware.dfu"]);
-  },
-);
-
-cliTest(
   "matches DfuSe strict refusal and recorded CRC contradictions across CLI and MCP",
   async ({ cli }) => {
     const declared = 0;

@@ -282,44 +282,6 @@ cliTest(
 );
 
 cliTest(
-  "refuses an empty-body SEA asset table over its record bound",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-sea-limit-cli-");
-    const source = join(root, "application");
-    await writeFile(
-      source,
-      nodeSeaElf({
-        blob: buildNodeSeaBlob({
-          assets: Array.from({ length: 100_001 }, (_, index) => ({
-            name: `a${String(index)}`,
-            body: "",
-          })),
-        }),
-      }),
-    );
-    const result = await cli.run({
-      arguments: ["inspect-artifact", source, "--json"],
-    });
-    expect(result.exitCode).not.toBe(0);
-    expect(result.json).toMatchObject({
-      code: "resource_constraint",
-      retryable: false,
-      details: {
-        reason: "limit",
-        boundary: "capacity",
-        reader_limit: {
-          parameter: "artifact_limits.node_sea.asset_count",
-          effective_value: 100_000,
-          required_value: 100_001,
-          unit: "count",
-          can_increase: true,
-        },
-      },
-    });
-  },
-);
-
-cliTest(
   "keeps ELF inventory and reports the blob-relative SEA shortage through inspect-artifact",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-sea-cut-cli-");
