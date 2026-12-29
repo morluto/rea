@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { expect, it } from "vitest";
 
 import { CallerAbort, cancelledBy } from "../domain/analysisErrorCore.js";
@@ -34,13 +35,10 @@ it("observes cancellation even when an earlier listener stops propagation", asyn
     (event) => event.stopImmediatePropagation(),
     { once: true },
   );
-  let complete!: (value: string) => void;
-  const producer = new Promise<string>((resolve) => {
-    complete = resolve;
-  });
-  const wait = waitForAbortable(producer, controller.signal);
+  const producer = createDeferred<string>();
+  const wait = waitForAbortable(producer.promise, controller.signal);
   const reason = new Error("cancelled during wait");
   controller.abort(reason);
-  complete("late");
+  producer.resolve("late");
   expect(await wait).toEqual(new AbortedWait(reason));
 });

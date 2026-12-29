@@ -1,3 +1,4 @@
+import { createDeferred } from "../../../tests/fixtures/deferred.js";
 import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 
 const createFixture = () => ({
@@ -272,11 +273,8 @@ const immediatePass = async (runId = fixture.runId) => {
 };
 
 const deferred = (): { readonly promise: Promise<void>; resolve(): void } => {
-  let resolve!: () => void;
-  const promise = new Promise<void>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
+  const promise = createDeferred<void>();
+  return { promise: promise.promise, resolve: promise.resolve };
 };
 
 const sampleThrough = async (pids: readonly number[]) => {

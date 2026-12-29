@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
@@ -652,14 +653,11 @@ describe("Windows process sampling worker", () => {
     });
     const reason = { phase: "stalled-backing-file-hash" };
     let cleaned = false;
-    let markStarted: (() => void) | undefined;
-    const started = new Promise<void>((resolve) => {
-      markStarted = resolve;
-    });
+    const started = createDeferred<void>();
     const launcher: WindowsProcessSampleWorkerLauncher = () => ({
       resourceId: "windows-process-sample-worker:2001",
       request: () => {
-        markStarted?.();
+        started.resolve();
         return new Promise(() => {
           // Intentionally never settles to simulate a blocked native read.
         });
@@ -679,7 +677,7 @@ describe("Windows process sampling worker", () => {
       launcher,
     );
     const pending = runtime.probe({ pid: 4242 }, controller.signal);
-    await started;
+    await started.promise;
     controller.abort(reason);
     const caught = await pending.catch((cause: unknown) => cause);
     expect(cleaned).toBe(true);

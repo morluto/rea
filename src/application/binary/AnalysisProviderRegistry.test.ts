@@ -1,3 +1,4 @@
+import { createDeferred } from "../../../tests/fixtures/deferred.js";
 import { fixtureAddressNameCapability as capability } from "../../../tests/fixtures/analysisExecution.js";
 import { describe, expect, it } from "vitest";
 import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
@@ -1311,10 +1312,7 @@ describe("automatic profile cleanup ownership", () => {
         }),
       };
       let entered = 0;
-      let admitChildren: (() => void) | undefined;
-      const admitted = new Promise<void>((resolve) => {
-        admitChildren = resolve;
-      });
+      const admitted = createDeferred<void>();
       const released = new Set<string>();
       const registry = new AnalysisProviderRegistry(
         [alpha, beta].map((fixture) => {
@@ -1325,9 +1323,9 @@ describe("automatic profile cleanup ownership", () => {
               entered++;
               if (entered === 2) {
                 controller.abort(reason);
-                admitChildren?.();
+                admitted.resolve();
               }
-              await admitted;
+              await admitted.promise;
               return err(failures[id]);
             },
             closeOwnedResources: async () => {
@@ -1343,7 +1341,7 @@ describe("automatic profile cleanup ownership", () => {
       });
       await withVerifierCleanup(async () => {
         await awaitAcknowledgement(
-          admitted,
+          admitted.promise,
           selecting,
           "profile children admission",
         );
@@ -1385,7 +1383,7 @@ describe("automatic profile cleanup ownership", () => {
           released.add("alpha");
           released.add("beta");
           controller.abort(reason);
-          admitChildren?.();
+          admitted.resolve();
         },
         () => Promise.allSettled([selecting]),
         () => closeRegistry(registry),

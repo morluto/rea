@@ -1,3 +1,4 @@
+import { createDeferred } from "../../../tests/fixtures/deferred.js";
 import { STATE_INTAKE_LIMIT_BYTES } from "../../application/environment/environmentStateDocument.js";
 import {
   Client,
@@ -970,10 +971,7 @@ describe("state response cleanup", () => {
   it("retains a late response cleanup after an earlier successful stop", async () => {
     const download = phaseGate<void, Response>();
     const entered = phaseArrival();
-    let release!: () => void;
-    const cleanup = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const cleanup = createDeferred<void>();
     const environment = await serveState(
       { source, state },
       { fetchState: () => download.hold() },
@@ -992,22 +990,22 @@ describe("state response cleanup", () => {
           new ReadableStream<Uint8Array>({
             cancel() {
               entered.arrive();
-              return cleanup;
+              return cleanup.promise;
             },
           }),
         ),
       );
-      await entered.reached(cleanup, "late response cleanup");
+      await entered.reached(cleanup.promise, "late response cleanup");
       await expect(environment.close()).rejects.toMatchObject({
         _tag: "AnalysisOutputError",
         cleanupIncomplete: true,
         diagnostics: { cleanup_stages: ["state-responses"] },
       });
-      release();
+      cleanup.resolve();
       await expect(environment.close()).resolves.toBeUndefined();
     } finally {
       download.release(new Response(null, { status: 500 }));
-      release();
+      cleanup.resolve();
       await answered;
       await environment.close();
     }

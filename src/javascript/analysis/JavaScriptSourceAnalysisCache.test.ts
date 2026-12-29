@@ -1,3 +1,4 @@
+import { createDeferred } from "../../../tests/fixtures/deferred.js";
 import { analyzeJavaScriptSemantics } from "../../domain/javascript/javascriptSemanticAnalysis.js";
 import { projectJavaScriptModuleSemantics } from "../../domain/javascript/javascriptModuleSemanticIr.js";
 import {
@@ -48,11 +49,8 @@ const sampleResult = (text: string): JavaScriptAnalyzedSource => ({
 });
 
 const deferred = <T = void>() => {
-  let resolve!: (value: T | PromiseLike<T>) => void;
-  const promise = new Promise<T>((res) => {
-    resolve = res;
-  });
-  return { promise, resolve };
+  const promise = createDeferred<T>();
+  return { promise: promise.promise, resolve: promise.resolve };
 };
 
 describe("JavaScriptSourceAnalysisCache", () => {
