@@ -1,14 +1,18 @@
 import type { ProviderIdentity } from "../ports/AnalysisProvider.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import type { OfficialToolName } from "../contracts/officialToolContracts.js";
 
-/** Public identity committed by every Hopper-backed observation. */
 export const HOPPER_PROVIDER_IDENTITY: ProviderIdentity = Object.freeze({
   id: "hopper",
   name: "Hopper Disassembler",
   version: null,
 });
 
-/** Analyst operations implemented by REA's private Hopper bridge. */
+export const HOPPER_LAUNCHER_MISSING_REMEDIATION = toolSetupRemediation(
+  "hopper",
+  "Run rea setup to install Hopper, or set HOPPER_LAUNCHER_PATH to an executable Hopper launcher in the environment that starts REA, then restart REA.",
+);
+
 export const HOPPER_OPERATIONS = Object.freeze([
   "address_name",
   "comment",

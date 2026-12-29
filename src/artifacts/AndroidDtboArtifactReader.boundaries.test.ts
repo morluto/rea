@@ -1,6 +1,6 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import {
   DEFAULT_ANDROID_DTBO_READER_LIMITS,
   type AndroidDtboReaderLimits,
@@ -12,27 +12,21 @@ import {
   buildSyntheticAndroidDtbo,
   sampleAndroidDtboV0,
 } from "../../tests/fixtures/androidDtbo.js";
-import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { AndroidDtboArtifactReader } from "./AndroidDtboArtifactReader.js";
 
-async function writeBoundaryImage(bytes: Buffer): Promise<string> {
-  const dir = await createTestTempDirectory("rea-dtbo-boundary-");
-  const path = join(dir, "boundary.dtbo");
-  await writeFile(path, bytes);
-  return path;
-}
+const writeBoundaryImage = (bytes: Buffer): Promise<string> =>
+  createTestTempFile("rea-dtbo-boundary-", "boundary.dtbo", bytes);
 
 async function readBoundaryInventory(
   path: string,
   limits?: AndroidDtboReaderLimits,
 ) {
-  const reader = new AndroidDtboArtifactReader(path, undefined, limits);
-  try {
-    const entries = await collectEntries(reader);
-    return { entries, metadata: reader.formatMetadata() };
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(
+    new AndroidDtboArtifactReader(path, undefined, limits),
+  );
+  const entries = await collectEntries(reader);
+  return { entries, metadata: reader.formatMetadata() };
 }
 
 describe("AndroidDtboArtifactReader boundaries", () => {

@@ -1,23 +1,26 @@
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
+import { INSPECT_WASM_ARTIFACT_CONTRACT } from "../../../src/contracts/wasm/wasmToolContracts.js";
 import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import {
   advertisedMcpToolSchemas,
   assertRecordedMcpEvidence,
 } from "../../fixtures/advertisedMcpTool.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterAll, expect, it, onTestFinished, vi } from "vitest";
-import { phaseGate } from "../../support/lifecycleHarness.js";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+import { phaseGate, settledCause } from "../../support/lifecycleHarness.js";
+import { observeToolCall } from "../../support/mcpToolCallObserver.js";
+import * as jsonSizing from "../../../src/domain/jsonStringByteLength.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { WasmArtifactService } from "../../../src/application/wasm/WasmArtifactService.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
-import { wasmArtifactSummaryViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { wasmArtifactSummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/wasmArtifactSummarySchema.js";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { createServer } from "../../../src/server/createServer.js";
 import { ok } from "../../../src/domain/result.js";
-import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -27,6 +30,7 @@ import {
   wasmArtifactExecution,
 } from "../../fixtures/wasm/artifact.js";
 import { waitFor } from "../../support/testWait.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
@@ -243,7 +247,7 @@ it("records inline WASM evidence with compact inputs and canonical option checks
   );
   assertRecordedMcpEvidence(
     response,
-    "inspect_wasm_artifact",
+    INSPECT_WASM_ARTIFACT_CONTRACT,
     session,
     value,
     "observed",
@@ -349,7 +353,6 @@ it.each([undefined, "summary"] as const)(
       });
       await harness.client.ping();
       await waitFor(() => {
-        // Failed summary delivery retains the complete producer, without a derived view.
         expect(session.exportEvidenceBundle().records).toEqual([partial]);
       });
       expect(session.evidenceById(partial.evidence_id)).toEqual(partial);
@@ -603,6 +606,100 @@ it("reads an oversized completed WASM result through its reported retained refer
   await harness.client.ping();
 });
 
+it("stops sizing a retained WAT page on cancellation and preserves it for retry", async () => {
+  const limit = 240_000;
+  const prefix = "(module)\n;;";
+  const text = prefix + " ".repeat(limit - prefix.length - 1) + "😀\n";
+  const value = {
+    ...wasmArtifactFixture(),
+    wat: {
+      text,
+      sha256: createHash("sha256").update(text, "utf8").digest("hex"),
+      representation: "decoded-wat" as const,
+    },
+  };
+  const inspect = vi.fn(() =>
+    Promise.resolve(ok(wasmArtifactExecution(value))),
+  );
+  const harness = await createApplicationMcpHarness({
+    schemaValidator: schemaValidation,
+    serverOptions: {
+      wasmArtifact: new WasmArtifactService({
+        close: () => Promise.resolve(),
+        inspect,
+      }),
+    },
+  });
+  const { summary, retained } = await assertFirstSummaryDelivery(
+    harness,
+    value,
+    inspect,
+  );
+  const before = harness.session.recordsForAnalysis();
+  const request = {
+    name: "inspect_analysis_view",
+    arguments: {
+      source: {
+        kind: "retained-evidence",
+        evidence_id: summary.parent_evidence_id,
+      },
+      view: { kind: "wasm", facet: "wat", offset: 0, limit },
+    },
+  };
+  const controller = new AbortController();
+  const reason = new Error("cancel during WAT page sizing");
+  const observed = observeToolCall(request.name, { kind: "none" });
+  const measure = jsonSizing.jsonStringCharacterByteLength;
+  let measured = 0;
+  const sizing = vi
+    .spyOn(jsonSizing, "jsonStringCharacterByteLength")
+    .mockImplementation((body, offset) => {
+      if (body === text && ++measured === 1)
+        setImmediate(() => controller.abort(reason));
+      return measure(body, offset);
+    });
+  const call = settledCause(
+    harness.client.callTool(request, { signal: controller.signal }),
+  );
+  try {
+    expect(await call).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    await observed.settled(
+      new Promise<never>(() => undefined),
+      "WAT page cancellation",
+    );
+    expect(measured).toBeGreaterThan(0);
+    expect(measured).toBeLessThan(limit / 2);
+    expect(observed.replies).toEqual([]);
+    expect(harness.session.recordsForAnalysis()).toEqual(before);
+    expect(harness.session.evidenceById(summary.parent_evidence_id)).toEqual(
+      retained,
+    );
+  } finally {
+    controller.abort();
+    await call;
+    sizing.mockRestore();
+    observed.restore();
+  }
+
+  const retry = await harness.client.callTool(request);
+  expect(retry.isError).not.toBe(true);
+  expect(parseEvidence(retry.structuredContent)).toMatchObject({
+    evidence_links: [summary.parent_evidence_id],
+    normalized_result: {
+      item: { text: text.slice(0, limit - 1), unit: "utf16-code-units" },
+      coverage: {
+        total: text.length,
+        next_offset: limit - 1,
+        exhausted: false,
+      },
+    },
+  });
+  expect(inspect).toHaveBeenCalledOnce();
+});
+
 it("rejects inconsistent decoded-WAT digests in portable Evidence without a provider run", async () => {
   const value = wasmArtifactFixture();
   const harness = await createApplicationMcpHarness({
@@ -725,78 +822,75 @@ it("rejects malformed paths, refuses WASM summary delivery before provider work 
     close: () => Promise.resolve(),
     inspect,
   });
-  const session = createTestBinarySession(() => {
-    throw new Error("No deep provider");
+  const session = closedAfterTest(
+    createTestBinarySession(() => {
+      throw new Error("No deep provider");
+    }),
+  );
+  const server = closedAfterTest(
+    createServer(
+      { kind: "fixed", analysis: session },
+      { wasmArtifact: service },
+    ),
+  );
+  const client = closedAfterTest(
+    await linkFixtureClient(server, {
+      name: "wasm-fixed-delivery",
+      version: "1",
+    }),
+  );
+  const summaryInput = { path: value.artifact.path, detail: "summary" };
+  const summary = await client.callTool({
+    name: "inspect_wasm_artifact",
+    arguments: summaryInput,
   });
-  const server = createServer(
-    { kind: "fixed", analysis: session },
-    { wasmArtifact: service },
+  expect(parseMcpToolError(summary)).toMatchObject({
+    error: {
+      code: "capability_unavailable",
+      message: expect.stringContaining("does not retain Evidence"),
+    },
+  });
+  expect(parseMcpToolError(summary).error.message).toContain(
+    "Select detail complete",
   );
-  const client = new Client(
-    { name: "wasm-fixed-delivery", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
+  expect(inspect).not.toHaveBeenCalled();
+  const malformed = await client.callTool({
+    name: "inspect_wasm_artifact",
+    arguments: {
+      path: "relative.wasm",
+      glue_paths: ["relative.js"],
+      detail: "summary",
+    },
+  });
+  const rejected = parseMcpToolError(malformed).error;
+  expect(rejected.code).toBe("invalid_request");
+  expect(
+    z.object({ issues: z.array(z.unknown()) }).parse(rejected.details).issues,
+  ).toEqual(
+    [["path"], ["glue_paths", 0]].map((path) =>
+      expect.objectContaining({
+        path,
+        reason: "invalid_format",
+        expected: "regex",
+      }),
+    ),
   );
-  const [a, b] = InMemoryTransport.createLinkedPair();
-  try {
-    await server.connect(b);
-    await client.connect(a);
-    const summaryInput = { path: value.artifact.path, detail: "summary" };
-    const summary = await client.callTool({
+  expect(inspect).not.toHaveBeenCalled();
+  for (const input of [
+    { path: value.artifact.path },
+    { path: value.artifact.path, detail: "complete" },
+  ]) {
+    const complete = await client.callTool({
       name: "inspect_wasm_artifact",
-      arguments: summaryInput,
+      arguments: input,
     });
-    expect(parseMcpToolError(summary)).toMatchObject({
-      error: {
-        code: "capability_unavailable",
-        message: expect.stringContaining("does not retain Evidence"),
-      },
-    });
-    expect(parseMcpToolError(summary).error.message).toContain(
-      "Select detail complete",
+    expect(complete.isError).not.toBe(true);
+    expect(parseEvidence(complete.structuredContent).normalized_result).toEqual(
+      value,
     );
-    expect(inspect).not.toHaveBeenCalled();
-    const malformed = await client.callTool({
-      name: "inspect_wasm_artifact",
-      arguments: {
-        path: "relative.wasm",
-        glue_paths: ["relative.js"],
-        detail: "summary",
-      },
-    });
-    const rejected = parseMcpToolError(malformed).error;
-    expect(rejected.code).toBe("invalid_request");
-    expect(
-      z.object({ issues: z.array(z.unknown()) }).parse(rejected.details).issues,
-    ).toEqual(
-      [["path"], ["glue_paths", 0]].map((path) =>
-        expect.objectContaining({
-          path,
-          reason: "invalid_format",
-          expected: "regex",
-        }),
-      ),
-    );
-    expect(inspect).not.toHaveBeenCalled();
-    for (const input of [
-      { path: value.artifact.path },
-      { path: value.artifact.path, detail: "complete" },
-    ]) {
-      const complete = await client.callTool({
-        name: "inspect_wasm_artifact",
-        arguments: input,
-      });
-      expect(complete.isError).not.toBe(true);
-      expect(
-        parseEvidence(complete.structuredContent).normalized_result,
-      ).toEqual(value);
-    }
-    expect(inspect).toHaveBeenCalledTimes(2);
-    await client.ping();
-  } finally {
-    await client.close();
-    await server.close();
-    await session.close();
   }
+  expect(inspect).toHaveBeenCalledTimes(2);
+  await client.ping();
 });
 
 it("compares caller-owned complete inline WASM sources on a fixed server without a recorder", async () => {
@@ -845,47 +939,41 @@ it("compares caller-owned complete inline WASM sources on a fixed server without
     close: () => Promise.resolve(),
     inspect,
   });
-  const session = createTestBinarySession(() => {
-    throw new Error("Comparison must not start a deep provider");
+  const session = closedAfterTest(
+    createTestBinarySession(() => {
+      throw new Error("Comparison must not start a deep provider");
+    }),
+  );
+  const server = closedAfterTest(
+    createServer(
+      { kind: "fixed", analysis: session },
+      { wasmArtifact: service },
+    ),
+  );
+  const client = closedAfterTest(
+    await linkFixtureClient(server, {
+      name: "wasm-fixed-comparison",
+      version: "1",
+    }),
+  );
+  const reply = await client.callTool({
+    name: "compare_wasm_interfaces",
+    arguments: { left, right, scope: "both" },
   });
-  const server = createServer(
-    { kind: "fixed", analysis: session },
-    { wasmArtifact: service },
-  );
-  const client = new Client(
-    { name: "wasm-fixed-comparison", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
-    const reply = await client.callTool({
-      name: "compare_wasm_interfaces",
-      arguments: { left, right, scope: "both" },
-    });
-    expect(reply.isError, JSON.stringify(reply.structuredContent)).not.toBe(
-      true,
-    );
-    const comparison = parseEvidence(reply.structuredContent);
-    expect(comparison.operation).toBe("compare_wasm_interfaces");
-    expect(comparison.evidence_links).toEqual([
-      left.evidence_id,
-      right.evidence_id,
-    ]);
-    expect(comparison.normalized_result).toMatchObject({
-      coverage: "complete-within-inputs",
-      summary: { added: 1, changed: 0, removed: 0, unchanged: 0, unknown: 0 },
-      changes: [{ name: "new_export", state: "added" }],
-    });
-    expect(inspect).not.toHaveBeenCalled();
-    expect(session.exportEvidenceBundle().records).toEqual([]);
-  } finally {
-    await client.close();
-    await server.close();
-    await session.close();
-  }
+  expect(reply.isError, JSON.stringify(reply.structuredContent)).not.toBe(true);
+  const comparison = parseEvidence(reply.structuredContent);
+  expect(comparison.operation).toBe("compare_wasm_interfaces");
+  expect(comparison.evidence_links).toEqual([
+    left.evidence_id,
+    right.evidence_id,
+  ]);
+  expect(comparison.normalized_result).toMatchObject({
+    coverage: "complete-within-inputs",
+    summary: { added: 1, changed: 0, removed: 0, unchanged: 0, unknown: 0 },
+    changes: [{ name: "new_export", state: "added" }],
+  });
+  expect(inspect).not.toHaveBeenCalled();
+  expect(session.exportEvidenceBundle().records).toEqual([]);
 });
 
 it("retries cleanup of the injected WASM module after server shutdown fails", async () => {
@@ -897,27 +985,134 @@ it("retries cleanup of the injected WASM module after server shutdown fails", as
     close,
     inspect: () => Promise.resolve(ok(wasmArtifactExecution())),
   });
-  const session = createTestBinarySession(() => {
-    throw new Error("No deep provider");
+  const session = closedAfterTest(
+    createTestBinarySession(() => {
+      throw new Error("No deep provider");
+    }),
+  );
+  const server = closedAfterTest(
+    createServer({ kind: "session", session }, { wasmArtifact: service }),
+  );
+  closedAfterTest(
+    await linkFixtureClient(server, {
+      name: "wasm-cleanup-retry",
+      version: "1",
+    }),
+  );
+  await expect(server.close()).rejects.toThrow("REA session cleanup failed");
+  await server.close();
+  expect(close).toHaveBeenCalledTimes(2);
+});
+
+it("continues WASM export pages at the byte allowance", async () => {
+  const value = wasmArtifactFixture();
+  const names = Array.from(
+    { length: 16 },
+    (_, index) => String(index) + ":" + "é".repeat(40_000),
+  );
+  const evidence = createEvidence(
+    {
+      path: value.artifact.path,
+      sha256: value.artifact.sha256,
+      format: "file",
+    },
+    { id: "historical-wabt", name: "Historical WABT", version: "1" },
+    {
+      operation: "inspect_wasm_artifact",
+      parameters: {},
+      result: { ...value, exports: names },
+    },
+  );
+  const harness = await createApplicationMcpHarness({
+    schemaValidator: schemaValidation,
+    serverOptions: { environment: {} },
   });
-  const server = createServer(
-    { kind: "session", session },
-    { wasmArtifact: service },
+  onTestFinished(harness.close);
+  const read = async (offset: number) => {
+    const reply = await harness.client.callTool({
+      name: "inspect_analysis_view",
+      arguments: {
+        source: { kind: "inline", evidence },
+        view: { kind: "wasm", facet: "exports", offset, limit: names.length },
+      },
+    });
+    expect(reply.isError).not.toBe(true);
+    const page = parseEvidence(reply.structuredContent).normalized_result;
+    expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(
+      1024 * 1024,
+    );
+    return z
+      .object({
+        item: z.array(z.string()),
+        coverage: z.object({
+          total: z.number(),
+          next_offset: z.number().nullable(),
+        }),
+      })
+      .parse(page);
+  };
+  const first = await read(0);
+  expect(first.coverage.total).toBe(names.length);
+  const next = first.coverage.next_offset;
+  if (next === null) throw new Error("Expected another WASM export page");
+  expect(next).toBe(first.item.length);
+  const second = await read(next);
+  expect(second.coverage.total).toBe(names.length);
+  expect(second.coverage.next_offset).toBeNull();
+  expect([...first.item, ...second.item]).toEqual(names);
+});
+
+it("delivers a single large WASM row and continues around it", async () => {
+  const value = wasmArtifactFixture();
+  const names = ["first", "é".repeat(600_000), "last"];
+  const evidence = createEvidence(
+    {
+      path: value.artifact.path,
+      sha256: value.artifact.sha256,
+      format: "file",
+    },
+    { id: "historical-wabt", name: "Historical WABT", version: "1" },
+    {
+      operation: "inspect_wasm_artifact",
+      parameters: {},
+      result: { ...value, exports: names },
+    },
   );
-  const client = new Client(
-    { name: "wasm-cleanup-retry", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [a, b] = InMemoryTransport.createLinkedPair();
-  try {
-    await server.connect(b);
-    await client.connect(a);
-    await expect(server.close()).rejects.toThrow("REA session cleanup failed");
-    await server.close();
-    expect(close).toHaveBeenCalledTimes(2);
-  } finally {
-    await client.close();
-    await server.close();
-    await session.close();
-  }
+  const harness = await createApplicationMcpHarness({
+    schemaValidator: schemaValidation,
+    serverOptions: { environment: {} },
+  });
+  onTestFinished(harness.close);
+  const read = async (offset: number, limit = names.length) => {
+    const reply = await harness.client.callTool({
+      name: "inspect_analysis_view",
+      arguments: {
+        source: { kind: "inline", evidence },
+        view: { kind: "wasm", facet: "exports", offset, limit },
+      },
+    });
+    expect(reply.isError, JSON.stringify(reply.content).slice(0, 500)).not.toBe(
+      true,
+    );
+    return z
+      .object({
+        item: z.array(z.string()),
+        coverage: z.object({
+          total: z.number(),
+          next_offset: z.number().nullable(),
+        }),
+      })
+      .parse(parseEvidence(reply.structuredContent).normalized_result);
+  };
+  const first = await read(0);
+  expect(first.item).toEqual([names[0]]);
+  expect(first.coverage).toMatchObject({ total: 3, next_offset: 1 });
+  const large = await read(1);
+  expect(large.item).toEqual([names[1]]);
+  expect(large.coverage).toMatchObject({ total: 3, next_offset: 2 });
+  expect(Buffer.byteLength(JSON.stringify(large))).toBeGreaterThan(1024 * 1024);
+  expect((await read(1, 1)).item).toEqual(large.item);
+  const last = await read(2);
+  expect(last.item).toEqual([names[2]]);
+  expect(last.coverage).toMatchObject({ total: 3, next_offset: null });
 });

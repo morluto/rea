@@ -138,7 +138,6 @@ it("reports close_rizin_debug_session during server shutdown as an owner-closed 
     _tag: "AnalysisCancelledError",
     operation: "close_rizin_debug_session",
   });
-  // The owner closed the session; neither the caller nor a deadline cancelled it.
   expect(closed.error.cause).toBe(OwnerCancellation.ownerClosed);
   expect(projectAnalysisError(closed.error)).toMatchObject({
     code: "cancelled",

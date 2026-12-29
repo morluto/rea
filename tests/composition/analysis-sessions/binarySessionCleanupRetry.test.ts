@@ -22,17 +22,18 @@ import {
 import {
   createBinarySessionTargets,
   createCacheProvider,
-  createDeferred,
   createTestBinarySession,
 } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { awaitAcknowledgement } from "../../fixtures/lifecycleAcknowledgement.js";
+import { phaseGate } from "../../support/lifecycleHarness.js";
 
 const CLOSE_RETRY = { operation: "close_binary" } as const;
 
 const retryFixture = async (
   execute: AnalysisClient["execute"] = () => Promise.resolve(ok(null)),
-  onClose?: () => void,
+  onClose?: () => void | Promise<void>,
 ) => {
   const parent = await createTestTempDirectory("rea-session-cleanup-retry-");
   const runtime = join(parent, "owned-runtime");
@@ -63,7 +64,7 @@ const retryFixture = async (
       requests: [],
     }),
     close: async (options) => {
-      onClose?.();
+      if (onClose !== undefined) await onClose();
       if (!allowed) return err(cleanupError);
       await cleanupLease.release();
       if (options?.retainDocument !== true) await rm(document, { force: true });
@@ -198,7 +199,6 @@ it.each(["close", "switch", "open after close"] as const)(
 it("offers a caller's close retry only while the session retains its cleanup", async () => {
   const fixture = await retryFixture();
   expect((await fixture.session.open(fixture.targets[0])).ok).toBe(true);
-  // One-shot callers name no retry and therefore receive none.
   const oneShot = await fixture.session.close();
   if (oneShot.ok) throw new Error("Expected retained cleanup");
   expect(projectAnalysisError(oneShot.error)).not.toHaveProperty("recovery");
@@ -243,11 +243,8 @@ it("offers a close retry after a saved snapshot but not after a failed save", as
     await session.close();
   });
   expect((await session.open(first)).ok).toBe(true);
-  // The composite route creates the provider client on first use.
   expect((await session.execute("address_name", {})).ok).toBe(true);
 
-  // A retained session file owner shows the offer does not follow pending
-  // cleanup alone: the failed save keeps the target open.
   let releaseFile = false;
   session.resourceScope.retain(
     {
@@ -349,6 +346,50 @@ it.each(["provider failure", "caller cancellation"] as const)(
     }
   },
 );
+
+it("retains cancellation when an earlier binary close retry fails during open", async () => {
+  const retry = phaseGate();
+  let closes = 0;
+  const fixture = await retryFixture(undefined, async () => {
+    if (++closes === 2) await retry.hold();
+  });
+  const {
+    session,
+    targets: [first, second],
+    runtime,
+    cleanupError,
+  } = fixture;
+  expect((await session.open(first)).ok).toBe(true);
+  expect(await session.close()).toEqual(err(cleanupError));
+  const controller = new AbortController();
+  const reason = { phase: "retained binary close retry" };
+  const opening = session.open(second, { signal: controller.signal });
+  try {
+    await retry.reached(opening, reason.phase);
+    controller.abort(reason);
+  } finally {
+    retry.release();
+  }
+  const result = await opening;
+  if (result.ok) throw new Error("Expected cancelled open");
+  expect(result.error.cleanupIncomplete).toBe(true);
+  expect(result.error.cleanupResources).toEqual([runtime]);
+  expect(result.error.cleanupPrimary).toBeInstanceOf(AnalysisCancelledError);
+  expect(result.error.cleanupPrimary?.cause).toBe(reason);
+  expect(fixture.created()).toBe(1);
+  expect(closes).toBe(2);
+  await access(runtime);
+
+  fixture.allowCleanup();
+  expect((await session.close()).ok).toBe(true);
+  expect(closes).toBe(3);
+  expect(result.error.cleanupIncomplete).toBe(false);
+  expect(projectAnalysisError(result.error)).toMatchObject({
+    code: "cancelled",
+  });
+  expect(result.error.cleanupPrimary?.cause).toBe(reason);
+  await expect(access(runtime)).rejects.toMatchObject({ code: "ENOENT" });
+});
 
 it("keeps cancellation as the primary when previous-client retirement fails after abort", async () => {
   const controller = new AbortController();
@@ -575,7 +616,6 @@ it("reports released-unsaved edits on a close whose session file cleanup fails",
     },
     "session-file",
   );
-  // The engine closes, releasing its edits; the session's own file does not.
   const closed = await session.close({ cleanupRetry: CLOSE_RETRY });
   if (closed.ok) throw new Error("Expected retained file cleanup");
   expect(projectAnalysisError(closed.error).details).toMatchObject({

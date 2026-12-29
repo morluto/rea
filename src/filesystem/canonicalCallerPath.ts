@@ -2,7 +2,6 @@ import { lstat, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { absoluteCallerPath } from "./callerPath.js";
 
-/** Resolve existing path components without changing the caller's traversal. */
 export const canonicalCallerPath = async (path: string): Promise<string> => {
   const remaining: string[] = [];
   let current = absoluteCallerPath(path);
@@ -17,8 +16,6 @@ export const canonicalCallerPath = async (path: string): Promise<string> => {
       return join(await realpath(current), ...remaining);
     } catch (cause: unknown) {
       if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw cause;
-      // A dangling symlink is not an absent destination: its target cannot be
-      // established. A missing component followed by .. is likewise unknown.
       const existing = await lstat(current).then(
         () => true,
         (error: unknown) => {

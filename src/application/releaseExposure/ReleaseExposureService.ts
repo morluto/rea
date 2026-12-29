@@ -62,11 +62,21 @@ export interface ReleaseExposureOwners {
   readonly rustBinaries: Pick<RustBinaryService, "inspect" | "close">;
 }
 
-/** Compose existing owners into one read-only release-exposure report. */
 export class ReleaseExposureService {
   constructor(private readonly owners: ReleaseExposureOwners) {}
 
-  async close(): Promise<void> {
+  #closing: Promise<void> | undefined;
+
+  close(): Promise<void> {
+    this.#closing ??= Promise.resolve()
+      .then(() => this.#closeOwners())
+      .finally(() => {
+        this.#closing = undefined;
+      });
+    return this.#closing;
+  }
+
+  async #closeOwners(): Promise<void> {
     const owners = [
       ["reader", () => this.owners.reader.close()],
       ["electron fuses", () => this.owners.electronFuses.close()],
@@ -85,7 +95,6 @@ export class ReleaseExposureService {
     if (failures.length > 0) throw ownerCloseFailure(failures);
   }
 
-  /** Audit one selected artifact. One owner failure stays on that check. */
   async inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
@@ -173,12 +182,6 @@ export class ReleaseExposureService {
     return completeProviderEvidence(evidence, options?.signal);
   }
 
-  /**
-   * Run each owner in order. After cancellation or unfinished cleanup the
-   * remaining owners do not run, and their facts stay failed so those checks
-   * report unknown. An owner that stops the audit after completing its
-   * Evidence still settles its own fact from that Evidence.
-   */
   async #owners(
     scan: ReleaseExposureScan,
     options: ExecutionOptions | undefined,
@@ -244,21 +247,36 @@ export class ReleaseExposureService {
     const rustImages: MetadataImageFact[] = [];
     for (const image of prepared.scan.native_images) {
       const notRun = failedMetadata(OWNER_NOT_RUN, image.path);
-      goImages.push(
-        await settle(
-          () => this.#goImage(image, options),
+      const collect = (
+        read: () => Promise<Result<Evidence, AnalysisError>>,
+        project: (value: Evidence) => MetadataImageFact,
+      ) =>
+        settle<MetadataImageFact>(
+          async () =>
+            image.format === "mach-o-universal"
+              ? ok({
+                  kind: "failed",
+                  path: image.path,
+                  reason: "universal Mach-O needs an architecture",
+                })
+              : this.#metadata(image.path, options, read, project),
           notRun,
-          (value) => ({
-            ...goMetadata(image)(value),
-            path: image.path,
-          }),
+          (value) => ({ ...project(value), path: image.path }),
+        );
+      goImages.push(
+        await collect(
+          () =>
+            this.owners.goBinaries.inspect(
+              { path: image.path, detail: "complete" },
+              options,
+            ),
+          goMetadata(image),
         ),
       );
       rustImages.push(
-        await settle(
-          () => this.#rustImage(image, options),
-          notRun,
-          (value) => ({ ...rustMetadata(image)(value), path: image.path }),
+        await collect(
+          () => this.owners.rustBinaries.inspect({ path: image.path }, options),
+          rustMetadata(image),
         ),
       );
     }
@@ -372,46 +390,6 @@ export class ReleaseExposureService {
     return ok(fuseImageFact(candidate, digests, result.value));
   }
 
-  async #goImage(
-    image: ReleaseExposureNativeImage,
-    options: ExecutionOptions | undefined,
-  ): Promise<Result<MetadataImageFact, AnalysisError>> {
-    if (image.format === "mach-o-universal")
-      return ok({
-        kind: "failed",
-        path: image.path,
-        reason: "universal Mach-O needs an architecture",
-      });
-    return this.#metadata(
-      image.path,
-      options,
-      () =>
-        this.owners.goBinaries.inspect(
-          { path: image.path, detail: "complete" },
-          options,
-        ),
-      goMetadata(image),
-    );
-  }
-
-  async #rustImage(
-    image: ReleaseExposureNativeImage,
-    options: ExecutionOptions | undefined,
-  ): Promise<Result<MetadataImageFact, AnalysisError>> {
-    if (image.format === "mach-o-universal")
-      return ok({
-        kind: "failed",
-        path: image.path,
-        reason: "universal Mach-O needs an architecture",
-      });
-    return this.#metadata(
-      image.path,
-      options,
-      () => this.owners.rustBinaries.inspect({ path: image.path }, options),
-      rustMetadata(image),
-    );
-  }
-
   async #metadata(
     path: string,
     options: ExecutionOptions | undefined,
@@ -456,22 +434,15 @@ interface OwnerOutcome {
   readonly stopped: AnalysisError | undefined;
 }
 
-/**
- * The Evidence an owner completed before observing cancellation, which
- * completeProviderEvidence carries as the error's partial observation.
- */
 const completedOwnerEvidence = (error: AnalysisError): Evidence | undefined => {
-  // Only authenticated Evidence settles the owner; otherwise it did not run.
   const partial = recognizeEvidence(error.partialObservation);
   return partial.ok ? partial.value : undefined;
 };
 
 interface CollectedFuseImage extends FuseImageFact {
-  /** The exact inventoried regular file whose validated bytes a bundle read covered. */
   readonly inventoriedBundleFile?: string;
 }
 
-/** Settle one fuse image from its owner's Evidence. */
 const fuseImageFact = (
   candidate: ReleaseExposureFuseCandidate,
   digests: ReadonlyMap<string, string>,
@@ -490,7 +461,6 @@ const fuseImageFact = (
       ? report.data.artifact.resolved_path
       : undefined;
   const expected = digests.get(bundleFile ?? candidate.path);
-  // A digest captured for another path cannot bind this read to inventory.
   if (digests.size > 0 && expected !== report.data.artifact.sha256)
     return {
       kind: "failed",
@@ -509,7 +479,6 @@ const fuseImageFact = (
   };
 };
 
-/** Settle one image's Go build paths from its owner's Evidence. */
 const goMetadata =
   (image: ReleaseExposureNativeImage) =>
   (value: Evidence): MetadataImageFact => {
@@ -534,7 +503,6 @@ const goMetadata =
     };
   };
 
-/** Settle one image's Rust dependency list from its owner's Evidence. */
 const rustMetadata =
   (image: ReleaseExposureNativeImage) =>
   (value: Evidence): MetadataImageFact => {
@@ -554,15 +522,9 @@ const rustMetadata =
     };
   };
 
-/** A failure that ends the audit instead of staying on one check. */
 const stopsAudit = (error: AnalysisError): boolean =>
   error instanceof AnalysisCancelledError || error.cleanupIncomplete;
 
-/**
- * Attach this audit's report, which replaces an owner's own partial for one
- * image. Keep the cleanup owner even if it confirms release before the report
- * is assembled.
- */
 const withAuditPartial = (
   error: AnalysisError,
   report: Evidence,
@@ -579,7 +541,6 @@ const withAuditPartial = (
   return error;
 };
 
-/** Combine owner close failures without losing typed cleanup ownership. */
 const ownerCloseFailure = (
   failures: readonly { readonly owner: string; readonly cause: unknown }[],
 ): unknown => {
@@ -620,11 +581,6 @@ const imageChanged = (
   sha256: string,
 ): boolean => image.sha256 !== undefined && image.sha256 !== sha256;
 
-/**
- * Keep decided implications and add unknown for each subject a sentinel or
- * slice left undecided, so one safe slice cannot stand for a universal file.
- * An image with no sentinel at all stays without implications.
- */
 const fuseImplications = (
   report: ElectronFuseReport,
 ): NonNullable<FuseImageFact["implications"]> => {
@@ -663,22 +619,10 @@ const failedMetadata = (reason: string, path?: string): MetadataImageFact => ({
   ...(path === undefined ? {} : { path }),
 });
 
-/**
- * A file an Electron candidate rests on: its native path, and the Electron
- * application layout the desktop owner's slash-separated path for it names
- * (an ASAR archive or an unpacked app folder's `package.json`). A Windows
- * native path such as `C:\\ship\\App\\resources\\app.asar` does not split
- * on `/`, so the layout is read from the owner's path.
- */
 interface ArchiveBasis {
   readonly path: string;
   readonly application: {
-    /** The native folder that holds this layout's `resources`. */
     readonly folder: string;
-    /**
-     * The owner's slash-separated layout folder, relative to the read root.
-     * It names the layout without the caller's path spelling.
-     */
     readonly layout: string;
   } | null;
 }
@@ -687,16 +631,9 @@ interface DesktopFamilyFact {
   readonly family: ReleaseExposureOwnerFacts["electron_family"];
   readonly reason: string | null;
   readonly archivePaths: readonly ArchiveBasis[];
-  /** False when discovery stopped before it listed every Electron layout. */
   readonly layoutsComplete?: boolean;
 }
 
-/**
- * The desktop owner resolves its root, so a target selected through a
- * symlinked parent (`/tmp/App` for `/private/tmp/App`) gets canonical
- * `local_path`s while the audit's images keep the caller's spelling. Rebase an
- * owner path under the canonical root onto the selected path so the two join.
- */
 const callerPath = (
   localPath: string,
   canonicalRoot: string,
@@ -709,8 +646,6 @@ const callerPath = (
     localPath.startsWith(canonicalRoot) &&
     (separator === "/" || separator === "\\")
   )
-    // A selected `/work/app/` must still yield `/work/app/resources/...`, so
-    // the archive's layout folder matches the inventoried images' parent.
     return appendCallerPath(
       selectedPath,
       localPath.slice(canonicalRoot.length + 1),
@@ -719,12 +654,6 @@ const callerPath = (
   return localPath;
 };
 
-/**
- * The desktop owner names Electron only from an ASAR or unpacked `resources/app`
- * layout, so a build with neither has no candidate. Having none leaves the
- * family undecided, except for an app bundle with no Electron Framework: the
- * fuses have nowhere to live.
- */
 const desktopFamily = (
   evidence: Evidence,
   targetKind: ReleaseExposureScan["target"]["kind"],
@@ -747,7 +676,6 @@ const desktopFamily = (
     const partial = report.data.coverage.status === "partial";
     return {
       family: "electron",
-      // A partial discovery may have stopped before another layout's host.
       reason: partial ? "Desktop application coverage is partial." : null,
       layoutsComplete: !partial,
       archivePaths: electron.basis_file_ids.flatMap((id) => {
@@ -797,11 +725,6 @@ const desktopFamily = (
   };
 };
 
-/**
- * A directory is not Electron only when every native image in it was read and
- * none holds a fuse sentinel. An unread image could be the Electron executable,
- * including one inside a packaged member the fuse reader was never sent.
- */
 const fuseImagesRuleOutElectron = (
   family: DesktopFamilyFact["family"],
   scan: ReleaseExposureScan,
@@ -815,7 +738,6 @@ const fuseImagesRuleOutElectron = (
     (image) => image.kind === "report" && image.implications?.length === 0,
   );
 
-/** A Windows absolute path is read with Windows separators on any host. */
 const WINDOWS_ABSOLUTE_PATH = /^(?:[A-Za-z]:[\\/]|\\\\)/u;
 const nativeDirname = (path: string): string =>
   WINDOWS_ABSOLUTE_PATH.test(path) ? win32.dirname(path) : dirname(path);
@@ -847,7 +769,6 @@ const limitNativeSample = (
     MAX_RELEASE_EXPOSURE_NATIVE_IMAGES,
   );
   const keptPaths = new Set(kept.map((image) => image.path));
-  // With no named host, any sampled sibling could be it, so none settles alone.
   const hostsAmong = (
     images: readonly ReleaseExposureNativeImage[],
   ): ReleaseExposureNativeImage[] => {
@@ -861,9 +782,6 @@ const limitNativeSample = (
     }
     return named.length > 0 ? named : rankedImages;
   };
-  // A layout is read only when every host it could have was sampled: one with
-  // both `a.exe` and `electron.exe` is not settled by reading one of them.
-  // With no named host, that holds only when every executable was listed.
   const hostRead = (hosts: readonly ReleaseExposureNativeImage[]): boolean => {
     const candidates = hostsAmong(hosts);
     const named = candidates.some(
@@ -876,7 +794,6 @@ const limitNativeSample = (
       candidates.every((image) => keptPaths.has(image.path))
     );
   };
-  // Each ASAR layout has its own host, so one read host covers only its own.
   const selectedRead = keptPaths.has(scan.target.selected_path);
   const bundleRead =
     scan.target.kind === "app" ||
@@ -927,8 +844,6 @@ const limitNativeSample = (
       }
     }
   }
-  // A bundle read with no layout settles only the root build: a nested
-  // asar: false build's host may be one the sample or inventory missed.
   const electronExecutableIncluded =
     layouts.length === 0
       ? (bundleRead && !missedOutsideHost) ||
@@ -941,21 +856,14 @@ const limitNativeSample = (
             hostRead(preferred.filter((image) => inLayout(folder, image.path))),
         );
   const outsideHosts = hostsAmong(outside);
-  // A build without an ASAR names no host, so any sampled image outside the
-  // discovered layouts may carry another build's fuses and none settles
-  // another alone. That holds beside a found layout and, with none found,
-  // while the family is undecided.
   const unnamedHosts =
     outsideHosts.length === 0 && (layouts.length > 0 || familyUndecided)
       ? outside
       : outsideHosts;
-  // A named host settles only its own layout, so each layout chooses its hosts.
   const hosts = [
     ...unnamedHosts,
     ...layouts.flatMap((folder) => {
       const found = hostsAmong(keptByLayout.get(folder)!);
-      // A bundle's framework carries its fuses, so a launcher beside it is
-      // sampled but is not a fuse host.
       const framework = found.filter((image) =>
         inMacFramework(folder, image.path),
       );
@@ -968,7 +876,6 @@ const limitNativeSample = (
     scan: {
       ...scan,
       native_images: kept,
-      // The bundle read covers one framework file, not the images beside it.
       fuse_candidates: [
         ...scan.fuse_candidates.filter(
           (candidate) => candidate.role === "app-bundle",
@@ -994,17 +901,8 @@ const limitNativeSample = (
   };
 };
 
-/**
- * A lower rank names the Electron host. This one only orders the sample: any
- * executable beside the archive could be a helper.
- */
 const ANY_SIBLING_RANK = 2;
-/**
- * A dotted name such as `my.app` is sampled after plain siblings, but it can
- * still be the host, so its extension does not rule it out.
- */
 const DOTTED_SIBLING_RANK = 3;
-/** Shared library names, which a loader maps into a host rather than runs. */
 const SHARED_LIBRARY_NAME = /\.(?:dll|dylib|node|so(?:\.\d+)*)$/iu;
 
 const electronExecutableRank = (
@@ -1027,7 +925,6 @@ const electronExecutableRank = (
       if (!inLayout(folder, image.path)) continue;
       const name = nativeBasename(image.path);
       const lower = name.toLowerCase();
-      // The framework binary carries a bundle's fuses.
       if (bundle !== null && lower === "electron framework")
         remember(image.path, 0);
       else if (lower === folderName || lower === `${folderName}.exe`)
@@ -1043,11 +940,6 @@ const electronExecutableRank = (
   return ranked;
 };
 
-/**
- * A macOS bundle's ASAR layout resolves to its `Contents` folder, while its
- * hosts are `Contents/MacOS/*` and the Electron framework binary under
- * `Contents/Frameworks`. Its name is the bundle's, without `.app`.
- */
 const macBundleName = (folder: string): string | null => {
   if (WINDOWS_ABSOLUTE_PATH.test(folder) || basename(folder) !== "Contents")
     return null;
@@ -1057,14 +949,12 @@ const macBundleName = (folder: string): string | null => {
 
 const MAC_ELECTRON_FRAMEWORK = "Frameworks/Electron Framework.framework/";
 
-/** Whether an image is one of the hosts an ASAR layout's folder can have. */
 const inLayout = (folder: string, path: string): boolean => {
   if (nativeDirname(path) === folder) return true;
   if (macBundleName(folder) === null) return false;
   return dirname(path) === `${folder}/MacOS` || inMacFramework(folder, path);
 };
 
-/** Whether an image is inside a macOS bundle layout's Electron framework. */
 const inMacFramework = (folder: string, path: string): boolean =>
   macBundleName(folder) !== null &&
   path.startsWith(`${folder}/${MAC_ELECTRON_FRAMEWORK}`);

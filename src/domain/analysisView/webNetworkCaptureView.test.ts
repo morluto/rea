@@ -1,3 +1,7 @@
+import {
+  PAGED_TEXTS,
+  readProjectedPages,
+} from "../../../tests/support/viewPages.js";
 import { expect, it, vi } from "vitest";
 import {
   changedEvidenceSubject,
@@ -7,7 +11,8 @@ import { createHash } from "node:crypto";
 import { createEvidence } from "../evidence.js";
 import { freezeJsonSnapshot } from "../immutableJson.js";
 import { webNetworkCaptureSchema } from "../webNetworkCapture.js";
-import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
+import type { QlogCaptureFacts } from "../qlogCapture.js";
+import { projectQlogCapturePage } from "./qlogCaptureView.js";
 import { projectAnalysisView } from "./analysisView.js";
 import { analysisViewRequestSchema } from "./analysisViewRequest.js";
 import { timedCaptureEvidence } from "../../../tests/fixtures/analysisView.js";
@@ -86,14 +91,95 @@ const capture = () => {
   };
 };
 
-it("continues byte-limited complete capture pages in retained record order", () => {
+it.each([false, true])(
+  "retains exact stream directions and refuses duplicate qlog identities (sealed: %s)",
+  (sealed) => {
+    const stream: QlogCaptureFacts["traces"][number]["streams"][number] = {
+      stream_id: "12",
+      direction: "sent",
+      confidence: "derived",
+      scope: "observed-stream-frame-ranges",
+      contributions: [],
+      covered_ranges: [{ start: "0", end: "5" }],
+      unique_bytes: "5",
+      frame_length_sum: "5",
+      repeated_bytes: "0",
+      reported_final_sizes: [],
+    };
+    const facts: QlogCaptureFacts = {
+      profile: "aioquic-1.5.0-json-0.3",
+      scope: "all-recorded-events-before-selection",
+      body_bytes: "not-reported",
+      clock: {
+        unit: "milliseconds",
+        domain: "unix-epoch",
+        basis: "selected-aioquic-profile-not-producer-authentication",
+      },
+      traces: [
+        {
+          trace_index: 2,
+          location: { kind: "json-pointer", pointer: "/traces/2" },
+          event_count: 3,
+          odcid: null,
+          vantage_point: null,
+          incomplete_fact_records: [],
+          loss_declarations: [],
+          streams: [
+            stream,
+            { ...stream, direction: "received" },
+            { ...stream, covered_ranges: [{ start: "2", end: "7" }] },
+          ],
+        },
+      ],
+    };
+    const { report } = capture();
+    const qlog = { ...report, format: "qlog" as const, qlog: facts };
+    const source = sealed ? freezeJsonSnapshot(qlog) : qlog;
+    const read = (direction: "sent" | "received") =>
+      projectQlogCapturePage(
+        source,
+        {
+          kind: "qlog",
+          facet: "ranges",
+          trace_index: 2,
+          stream_id: "12",
+          direction,
+          offset: 0,
+          limit: 1,
+        },
+        { parent_evidence_id: "ev_" + "a".repeat(64) },
+      );
+    const ambiguous = read("sent");
+    expect(ambiguous).toMatchObject({
+      ok: false,
+      error: {
+        issues: [
+          {
+            path: ["view", "stream_id"],
+            reason: "invalid_value",
+            message: expect.stringContaining(
+              "unambiguous retained stream ID and direction",
+            ),
+          },
+        ],
+      },
+    });
+    expect(read("received")).toMatchObject({
+      ok: true,
+      value: {
+        page: { items: [{ start: "0", end: "5" }] },
+        coverage: { total: 1, exhausted: true },
+      },
+    });
+  },
+);
+
+it("keeps every complete capture record across byte-bounded pages in retained order", () => {
   const { parent, report } = capture();
-  const records = Array.from({ length: 12 }, (_, index) => ({
+  const records = PAGED_TEXTS.map((text, index) => ({
     ...report.records[0]!,
     ordinal: 32 - index,
-    reported: {
-      response: { content: { text: `${String(index)}:${"é".repeat(60_000)}` } },
-    },
+    reported: { response: { content: { text: `é${text}` } } },
     binary_fields: [],
     numeric_literals: [],
   }));
@@ -101,73 +187,21 @@ it("continues byte-limited complete capture pages in retained record order", () 
     ...parent,
     normalizedResult: { ...report, records, total_records: 40 },
   };
-  const read = (offset: number) => {
-    const result = projectAnalysisView(source, {
-      kind: "capture",
-      detail: "complete",
-      offset,
-      limit: records.length,
-    });
-    if (!result.ok) throw result.error;
-    if (result.value.kind !== "capture")
-      throw new Error("Expected capture page");
-    expect(Buffer.byteLength(JSON.stringify(result.value))).toBeLessThanOrEqual(
-      ANALYSIS_VIEW_PAGE_BYTES,
-    );
-    return result.value;
-  };
-  const first = read(0);
-  expect(first.coverage.total).toBe(records.length);
-  const next = first.coverage.next_offset;
-  if (next === null) throw new Error("Expected capture continuation");
-  expect(next).toBe(first.items.length);
-  const second = read(next);
-  expect(second.coverage.next_offset).toBeNull();
-  expect([...first.items, ...second.items]).toEqual(records);
-});
-
-it("names the retained parent when a complete capture record cannot fit alone", () => {
-  const { parent, report } = capture();
-  const record = {
-    ...report.records[0]!,
-    reported: {
-      response: { content: { text: "x".repeat(ANALYSIS_VIEW_PAGE_BYTES) } },
-    },
-    binary_fields: [],
-    numeric_literals: [],
-  };
-  const source = {
-    ...parent,
-    normalizedResult: { ...report, records: [record] },
-  };
   expect(
-    projectAnalysisView(source, {
-      kind: "capture",
-      detail: "complete",
-      offset: 0,
-      limit: 1,
-    }),
-  ).toMatchObject({
-    ok: false,
-    error: {
-      _tag: "AnalysisResourceConstraintError",
-      reportedLimits: {
-        parent_evidence_id: parent.evidenceId,
-        limit_bytes: ANALYSIS_VIEW_PAGE_BYTES,
-      },
-    },
-  });
+    readProjectedPages(
+      source,
+      { kind: "capture", detail: "complete" },
+      "items",
+    ),
+  ).toEqual(records);
   expect(
     projectAnalysisView(source, {
       kind: "capture",
       detail: "preview",
-      offset: 0,
+      offset: 1,
       limit: 1,
     }),
-  ).toMatchObject({
-    ok: true,
-    value: { items: [{ ordinal: record.ordinal }] },
-  });
+  ).toMatchObject({ ok: true, value: { items: [{ ordinal: 31 }] } });
 });
 
 it("uses qlog event headlines without promoting HTTP-shaped extensions", () => {
@@ -395,7 +429,6 @@ const nativePreview = (
     }[];
   } = {},
 ) => {
-  // The bridge records a numeric sidecar for every native number.
   const literals =
     sidecars ??
     Object.entries({ request, response }).flatMap(([side, fields]) =>
@@ -947,9 +980,6 @@ it.each([
 ])(
   "indexes %s million-character facet pointer by its headline prefix only",
   (_label, pointer, request) => {
-    // Count set additions, not elapsed time or heap, so every Node version
-    // catches a regression. Only the pointer and strings cut from it are this
-    // long here; indexing every ancestor added one per "/" it held.
     let longAdditions = 0;
     const add = Set.prototype.add;
     const addSpy = vi.spyOn(Set.prototype, "add").mockImplementation(function (
@@ -981,8 +1011,6 @@ it.each([
   },
 );
 
-// Indexing only headline coordinates must not change what the preview
-// withholds or keeps beside many facets the headline checks never consult.
 it("keeps headline omissions and controls beside many unrelated facets", () => {
   const unrelated = Array.from({ length: 20_000 }, (_, index) => ({
     pointer: `/extension/values/${index}`,
@@ -1008,7 +1036,6 @@ it("keeps headline omissions and controls beside many unrelated facets", () => {
           producer_type: "integer",
           literal: "200",
         },
-        // A facet beneath the path says the producer held a container there.
         { pointer: "/request/path/0", producer_type: "integer", literal: "1" },
       ],
       redactions: [

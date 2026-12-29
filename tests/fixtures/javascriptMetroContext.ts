@@ -1,4 +1,3 @@
-/** File keys in the getter map emitted by Metro's bundled require.context. */
 export const metroContext = (keys: readonly string[]): string => {
   const entries = keys.map((key, index) => {
     const load = `r(d[${index}])`;

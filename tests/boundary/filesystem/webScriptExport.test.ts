@@ -12,6 +12,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
+import { setImmediate as waitForImmediate } from "node:timers/promises";
 import { promisify } from "node:util";
 
 import {
@@ -51,6 +52,7 @@ import {
   scriptScenarioFixture,
 } from "../../fixtures/webScriptCapture.js";
 import { injectPublishedDirectoryCloseFailure } from "../../support/publishedDirectoryCloseFailure.js";
+import { phaseGate } from "../../support/lifecycleHarness.js";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
@@ -70,6 +72,11 @@ beforeEach(async () => {
 
 afterEach(() => openMock.mockReset());
 
+const scriptSource = (url: string, source: string) => ({
+  url,
+  bytes: Buffer.from(source),
+});
+
 const setup = async (capture: unknown = scriptCaptureEvidenceFixture()) => {
   const root = await createTestTempDirectory("rea-web-script-export-");
   const resources = new ArtifactResourceScope();
@@ -85,18 +92,15 @@ const setup = async (capture: unknown = scriptCaptureEvidenceFixture()) => {
 describe("empty URL component publication", () => {
   it("isolates empty query and fragment identities while retaining durable script bytes", async () => {
     const scripts = [
-      {
-        url: "https://fixture.test/ordinary.js",
-        bytes: Buffer.from("export const ordinary = 1;"),
-      },
-      {
-        url: "https://fixture.test/query.js?",
-        bytes: Buffer.from("export const query = 2;"),
-      },
-      {
-        url: "https://fixture.test/fragment.js#",
-        bytes: Buffer.from("export const fragment = 3;"),
-      },
+      scriptSource(
+        "https://fixture.test/ordinary.js",
+        "export const ordinary = 1;",
+      ),
+      scriptSource("https://fixture.test/query.js?", "export const query = 2;"),
+      scriptSource(
+        "https://fixture.test/fragment.js#",
+        "export const fragment = 3;",
+      ),
     ];
     const { input, resources } = await setup(scriptScenarioFixture(scripts));
     const exported = await exportWebScripts(input, resources);
@@ -133,16 +137,14 @@ describe("empty URL component publication", () => {
 describe("captured script publication boundary", () => {
   it("verifies durable bytes, manifest, capture identity, and existing module analysis", async () => {
     const capture = scriptScenarioFixture([
-      {
-        url: "https://fixture.test/app/main.js",
-        bytes: Buffer.from(
-          "import { marker } from './lib/dep.js'; export const result = marker;\n",
-        ),
-      },
-      {
-        url: "https://fixture.test/app/lib/dep.js",
-        bytes: Buffer.from("export const marker = 'source-owned';\n"),
-      },
+      scriptSource(
+        "https://fixture.test/app/main.js",
+        "import { marker } from './lib/dep.js'; export const result = marker;\n",
+      ),
+      scriptSource(
+        "https://fixture.test/app/lib/dep.js",
+        "export const marker = 'source-owned';\n",
+      ),
     ]);
     const { input, resources } = await setup(capture);
     const exported = await exportWebScripts(input, resources);
@@ -337,8 +339,8 @@ describe("captured script publication failures and cleanup", () => {
     const { root, input, resources } = await setup();
     const capture = selectScriptCapture(
       scriptScenarioFixture([
-        { url: "https://fixture.test/a.js", bytes: Buffer.from("first") },
-        { url: "https://fixture.test/b.js", bytes: Buffer.from("second") },
+        scriptSource("https://fixture.test/a.js", "first"),
+        scriptSource("https://fixture.test/b.js", "second"),
       ]),
     );
     const second = capture.scripts[1];
@@ -394,7 +396,6 @@ describe("captured script output owner retry", () => {
     });
   });
 
-  // Windows commit does not open directory descriptors for fsync.
   it.skipIf(process.platform === "win32")(
     "returns completed output when retry closes a descriptor after commit",
     async () => {
@@ -482,46 +483,6 @@ describe("captured script publication failures and cleanup", () => {
     ).rejects.toBeDefined();
     expect(await readdir(root)).toEqual(["capture.json"]);
   });
-
-  it("keeps the exact caller reason when cancellation interrupts the first output write", async () => {
-    const { input, resources } = await setup(
-      scriptScenarioFixture([
-        {
-          url: "https://fixture.test/first.js",
-          bytes: Buffer.from("export const a = 1;"),
-        },
-        {
-          url: "https://fixture.test/second.js",
-          bytes: Buffer.from("export const b = 2;"),
-        },
-      ]),
-    );
-    const controller = new AbortController();
-    const reason = { request: "stop export" };
-    const create = SafeOutputTree.create.bind(SafeOutputTree);
-    const createSpy = vi
-      .spyOn(SafeOutputTree, "create")
-      .mockImplementationOnce(async (...args) => {
-        const tree = await create(...args);
-        const write = tree.write.bind(tree);
-        vi.spyOn(tree, "write").mockImplementationOnce(async (...writeArgs) => {
-          controller.abort(reason);
-          return write(...writeArgs);
-        });
-        return tree;
-      });
-    try {
-      const result = await exportWebScripts(input, resources, {
-        signal: controller.signal,
-      });
-      if (result.ok) throw new Error("Expected cancellation");
-      expect(result.error._tag).toBe("AnalysisCancelledError");
-      expect(result.error.cause).toBe(reason);
-      expect(resources.hasPending).toBe(false);
-    } finally {
-      createSpy.mockRestore();
-    }
-  });
 });
 
 describe("independent script publication failure", () => {
@@ -595,86 +556,62 @@ describe("independent script publication failure", () => {
 });
 
 describe("captured script cancellation finalization", () => {
-  it("keeps the caller reason when rollback also fails after an interrupted write", async () => {
-    const { input, resources } = await setup(
-      scriptScenarioFixture([
-        {
-          url: "https://fixture.test/first.js",
-          bytes: Buffer.from("export const a = 1;"),
-        },
-      ]),
-    );
-    const controller = new AbortController();
-    const reason = { request: "stop export" };
-    const create = SafeOutputTree.create.bind(SafeOutputTree);
-    const createSpy = vi
-      .spyOn(SafeOutputTree, "create")
-      .mockImplementationOnce(async (...args) => {
-        const tree = await create(...args);
-        const write = tree.write.bind(tree);
-        vi.spyOn(tree, "write").mockImplementationOnce(async (...args) => {
-          controller.abort(reason);
-          return write(...args);
+  it.each([
+    ["an ordinary reason", { request: "stop export" }, false],
+    ["a failed rollback", { request: "stop export" }, true],
+    [
+      "another operation's cancellation",
+      new AnalysisCancelledError("upstream_workflow", {
+        cause: { request: "stop upstream" },
+      }),
+      false,
+    ],
+  ])(
+    "keeps the caller reason when a write is interrupted with %s",
+    async (_name, reason, rollbackFails) => {
+      const { input, resources } = await setup(
+        scriptScenarioFixture([
+          scriptSource("https://fixture.test/first.js", "export const a = 1;"),
+          scriptSource("https://fixture.test/second.js", "export const b = 2;"),
+        ]),
+      );
+      const controller = new AbortController();
+      const create = SafeOutputTree.create.bind(SafeOutputTree);
+      const createSpy = vi
+        .spyOn(SafeOutputTree, "create")
+        .mockImplementationOnce(async (...args) => {
+          const tree = await create(...args);
+          const write = tree.write.bind(tree);
+          vi.spyOn(tree, "write").mockImplementationOnce(
+            async (...writeArgs) => {
+              controller.abort(reason);
+              return write(...writeArgs);
+            },
+          );
+          if (rollbackFails)
+            vi.spyOn(tree, "rollback").mockRejectedValueOnce(
+              new Error("injected rollback failure"),
+            );
+          return tree;
         });
-        vi.spyOn(tree, "rollback").mockRejectedValueOnce(
-          new Error("injected rollback failure"),
-        );
-        return tree;
-      });
-    try {
-      const result = await exportWebScripts(input, resources, {
-        signal: controller.signal,
-      });
-      if (result.ok) throw new Error("Expected cancellation");
-      expect(result.error._tag).toBe("AnalysisCancelledError");
-      expect(result.error.cause).toBe(reason);
-      expect(result.error.cleanupIncomplete).toBe(true);
-    } finally {
-      createSpy.mockRestore();
-      await resources.close();
-    }
-  });
-
-  it("wraps a caller-owned cancellation reason under the export operation", async () => {
-    const { input, resources } = await setup(
-      scriptScenarioFixture([
-        {
-          url: "https://fixture.test/first.js",
-          bytes: Buffer.from("export const a = 1;"),
-        },
-      ]),
-    );
-    const controller = new AbortController();
-    const reason = new AnalysisCancelledError("upstream_workflow", {
-      cause: { request: "stop upstream" },
-    });
-    const create = SafeOutputTree.create.bind(SafeOutputTree);
-    const createSpy = vi
-      .spyOn(SafeOutputTree, "create")
-      .mockImplementationOnce(async (...args) => {
-        const tree = await create(...args);
-        const write = tree.write.bind(tree);
-        vi.spyOn(tree, "write").mockImplementationOnce(async (...writeArgs) => {
-          controller.abort(reason);
-          return write(...writeArgs);
+      try {
+        const result = await exportWebScripts(input, resources, {
+          signal: controller.signal,
         });
-        return tree;
-      });
-    try {
-      const result = await exportWebScripts(input, resources, {
-        signal: controller.signal,
-      });
-      if (result.ok) throw new Error("Expected cancellation");
-      expect(result.error).not.toBe(reason);
-      if (!(result.error instanceof AnalysisCancelledError))
-        throw new Error("Expected AnalysisCancelledError");
-      expect(result.error.operation).toBe("export_web_scripts");
-      expect(result.error.cause).toBe(reason);
-    } finally {
-      createSpy.mockRestore();
-      await resources.close();
-    }
-  });
+        if (result.ok) throw new Error("Expected cancellation");
+        expect(result.error).toMatchObject({
+          _tag: "AnalysisCancelledError",
+          operation: "export_web_scripts",
+          cleanupIncomplete: rollbackFails,
+        });
+        expect(result.error.cause).toBe(reason);
+        expect(resources.hasPending).toBe(rollbackFails);
+      } finally {
+        createSpy.mockRestore();
+        await resources.close();
+      }
+    },
+  );
 });
 
 describe("captured script final commit cancellation", () => {
@@ -1098,6 +1035,159 @@ describe("capture read failure provenance", () => {
 });
 
 describe("capture read and close failure", () => {
+  it.each(["saved capture", "retained capture"] as const)(
+    "cancels an export of a %s waiting for earlier cleanup",
+    async (source) => {
+      const { root, input, resources } = await setup();
+      const capture = scriptCaptureEvidenceFixture();
+      const nextCapturePath = join(root, "next-capture.json");
+      const cancelledDirectory = join(root, "cancelled-export");
+      const peerDirectory = join(root, "peer-export");
+      await writeFile(nextCapturePath, JSON.stringify(capture));
+      const nextInput = (outputDirectory: string) => ({
+        ...(source === "saved capture"
+          ? { capture_path: nextCapturePath }
+          : {
+              capture: {
+                kind: "retained-evidence",
+                evidence_id: capture.evidence_id,
+              },
+            }),
+        output_directory: outputDirectory,
+      });
+      const evidence = {
+        lookup: (id: string) =>
+          id === capture.evidence_id ? capture : undefined,
+      };
+      const retry = phaseGate();
+      const reason = new Error("cancel queued script export");
+      const closeFailure = new Error("earlier capture close failure");
+      const retryFailure = new Error("earlier capture close still blocked");
+      const controller = new AbortController();
+      const admission = vi.spyOn(resources, "run");
+      const stage = vi.spyOn(SafeOutputTree, "create");
+      let earlierHandle: Awaited<ReturnType<typeof actualFs.open>> | undefined;
+      let closeCalls = 0;
+      const pending: Promise<unknown>[] = [];
+      openMock.mockImplementation(async (...args) => {
+        const handle = await actualFs.open(...args);
+        if (String(args[0]) !== input.capture_path) return handle;
+        earlierHandle = handle;
+        const close = handle.close.bind(handle);
+        vi.spyOn(handle, "close").mockImplementation(async () => {
+          closeCalls += 1;
+          if (closeCalls <= 2) throw closeFailure;
+          if (closeCalls === 3) {
+            await retry.hold();
+            throw retryFailure;
+          }
+          await close();
+        });
+        return handle;
+      });
+      try {
+        const first = await exportWebScripts(input, resources);
+        if (first.ok)
+          throw new Error("Expected an earlier retained capture handle");
+        expect(first.error.cleanupIncomplete).toBe(true);
+        expect(resources.cleanupResources).toEqual([input.capture_path]);
+        expect(earlierHandle?.fd).toBeGreaterThanOrEqual(0);
+        expect(closeCalls).toBe(2);
+
+        const live = exportWebScripts(
+          nextInput(peerDirectory),
+          resources,
+          {},
+          evidence,
+        );
+        pending.push(live);
+        await retry.reached(live, "earlier capture close retry");
+        const cancelled = exportWebScripts(
+          nextInput(cancelledDirectory),
+          resources,
+          { signal: controller.signal },
+          evidence,
+        );
+        pending.push(cancelled);
+        expect(admission).toHaveBeenCalledTimes(3);
+        controller.abort(reason);
+        const outcome = await Promise.race([
+          cancelled,
+          waitForImmediate("still waiting for earlier capture cleanup"),
+        ]);
+        expect(outcome).toMatchObject({
+          ok: false,
+          error: {
+            _tag: "AnalysisCancelledError",
+            operation: "export_web_scripts",
+            cleanupIncomplete: false,
+          },
+        });
+        if (typeof outcome === "string" || outcome.ok)
+          throw new Error(
+            "Expected cancellation before the earlier close settles",
+          );
+        expect(outcome.error.cause).toBe(reason);
+        expect(
+          openMock.mock.calls.some(
+            ([path]) => String(path) === nextCapturePath,
+          ),
+        ).toBe(false);
+        expect(stage).not.toHaveBeenCalled();
+        expect(resources.cleanupResources).toEqual([input.capture_path]);
+
+        retry.release();
+        const liveFailure = await live;
+        if (liveFailure.ok)
+          throw new Error("Expected the live peer to report failed cleanup");
+        expect(projectAnalysisError(liveFailure.error)).toMatchObject({
+          code: "cleanup_incomplete",
+          details: {
+            resources: [input.capture_path],
+            diagnostics: {
+              cleanup_error: {
+                details: { diagnostics: { reason: retryFailure.message } },
+              },
+            },
+          },
+        });
+        expect(resources.cleanupResources).toEqual([input.capture_path]);
+        expect(earlierHandle?.fd).toBeGreaterThanOrEqual(0);
+        expect(stage).not.toHaveBeenCalled();
+
+        const recovered = await exportWebScripts(
+          nextInput(peerDirectory),
+          resources,
+          {},
+          evidence,
+        );
+        if (!recovered.ok) throw recovered.error;
+        const exported = webScriptExportResultSchema.parse(
+          recovered.value.normalized_result,
+        );
+        expect(exported.output_directory).toBe(peerDirectory);
+        expect(
+          exported.scripts.some(({ content }) => content.state === "exported"),
+        ).toBe(true);
+        expect(stage).toHaveBeenCalledTimes(1);
+        expect(closeCalls).toBe(4);
+        expect(earlierHandle?.fd).toBe(-1);
+        expect(first.error.cleanupIncomplete).toBe(false);
+        expect(liveFailure.error.cleanupIncomplete).toBe(false);
+        expect(resources.hasPending).toBe(false);
+        await expect(access(cancelledDirectory)).rejects.toMatchObject({
+          code: "ENOENT",
+        });
+      } finally {
+        controller.abort();
+        retry.release();
+        await Promise.allSettled(pending);
+        stage.mockRestore();
+        admission.mockRestore();
+      }
+    },
+  );
+
   it("retains a handle after capture read and close both fail", async () => {
     const { input, resources } = await setup();
     const readFailure = Object.assign(
@@ -1314,14 +1404,8 @@ describe("capture handle ownership", () => {
 it("does not isolate a permission refusal just because a differently cased peer exists", async () => {
   const { input, resources } = await setup(
     scriptScenarioFixture([
-      {
-        url: "https://fixture.test/App.js",
-        bytes: Buffer.from("export const upper = 1;"),
-      },
-      {
-        url: "https://fixture.test/app.js",
-        bytes: Buffer.from("export const lower = 2;"),
-      },
+      scriptSource("https://fixture.test/App.js", "export const upper = 1;"),
+      scriptSource("https://fixture.test/app.js", "export const lower = 2;"),
     ]),
   );
   const denied = Object.assign(new Error("controlled selected-path denial"), {
@@ -1373,14 +1457,8 @@ it("does not choose collision recovery from an untyped diagnostic prefix", async
 
 it("isolates an observed exclusive-create alias using typed facts when diagnostic wording changes", async () => {
   const scripts = [
-    {
-      url: "https://fixture.test/App.js",
-      bytes: Buffer.from("export const upper = 1;"),
-    },
-    {
-      url: "https://fixture.test/app.js",
-      bytes: Buffer.from("export const lower = 2;"),
-    },
+    scriptSource("https://fixture.test/App.js", "export const upper = 1;"),
+    scriptSource("https://fixture.test/app.js", "export const lower = 2;"),
   ];
   const { input, resources } = await setup(scriptScenarioFixture(scripts));
   const native = Object.assign(
@@ -1459,18 +1537,18 @@ it.each(["basename", "directory"])(
   async (kind) => {
     const long = "b".repeat(kind === "basename" ? 253 : 256);
     const scripts = [
-      {
-        url: "https://fixture.test/regular.js",
-        bytes: Buffer.from("export const regular = 1;"),
-      },
-      {
-        url: `https://fixture.test/${"c".repeat(252)}.js`,
-        bytes: Buffer.from("export const boundary = 1;"),
-      },
-      {
-        url: `https://fixture.test/${kind === "basename" ? `${long}.js` : `${long}/main.js`}`,
-        bytes: Buffer.from("export const long = 2;"),
-      },
+      scriptSource(
+        "https://fixture.test/regular.js",
+        "export const regular = 1;",
+      ),
+      scriptSource(
+        `https://fixture.test/${"c".repeat(252)}.js`,
+        "export const boundary = 1;",
+      ),
+      scriptSource(
+        `https://fixture.test/${kind === "basename" ? `${long}.js` : `${long}/main.js`}`,
+        "export const long = 2;",
+      ),
     ];
     const { input, resources } = await setup(scriptScenarioFixture(scripts));
     const exported = await exportWebScripts(input, resources);

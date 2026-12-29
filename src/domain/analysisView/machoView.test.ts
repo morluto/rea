@@ -1,11 +1,25 @@
+import {
+  PAGED_TEXTS,
+  readProjectedPages,
+} from "../../../tests/support/viewPages.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 import { UNKNOWN_EVIDENCE_SUBJECT } from "../../../tests/fixtures/evidenceSubject.js";
 import { describe, expect, it } from "vitest";
 import { inspectMachoSchema } from "../native/nativeInspection.js";
 
 import { projectAnalysisView } from "./analysisView.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
+import type { AnalysisViewRequest } from "./analysisViewRequest.js";
 import { evidenceSubject } from "../evidence.js";
 import { analysisViewResultSchema } from "./analysisViewResult.js";
+
+type MachoPage = Extract<AnalysisViewRequest, { kind: "macho" }>;
+
+const machoPage = (
+  facet: MachoPage["facet"],
+  offset = 0,
+  limit = 64,
+): MachoPage => ({ kind: "macho", facet, offset, limit });
 
 it("binds every Mach-O facet to its rows, including empty pages", () => {
   for (const facet of [
@@ -20,12 +34,7 @@ it("binds every Mach-O facet to its rows, including empty pages", () => {
     "provenance",
   ] as const) {
     for (const offset of [0, 999]) {
-      const projected = projectAnalysisView(parent(), {
-        kind: "macho",
-        facet,
-        offset,
-        limit: 64,
-      });
+      const projected = projectAnalysisView(parent(), machoPage(facet, offset));
       if (!projected.ok) throw projected.error;
       expect(analysisViewResultSchema.safeParse(projected.value).success).toBe(
         true,
@@ -68,12 +77,7 @@ it("refuses symbols and encryption rows missing fields every producer writes", (
       path,
     );
     expect(
-      projectAnalysisView(parent(source), {
-        kind: "macho",
-        facet: "encryption",
-        offset: 0,
-        limit: 10,
-      }).ok,
+      projectAnalysisView(parent(source), machoPage("encryption", 0, 10)).ok,
     ).toBe(false);
   }
 });
@@ -280,12 +284,7 @@ it("retains binary names and exact numbers alongside partial command fields", ()
     ["dependencies", dependency],
     ["load_commands", command],
   ] as const) {
-    const projected = projectAnalysisView(parent(observed), {
-      kind: "macho",
-      facet,
-      offset: 0,
-      limit: 64,
-    });
+    const projected = projectAnalysisView(parent(observed), machoPage(facet));
     if (!projected.ok || projected.value.kind !== "macho")
       throw new Error("Expected Mach-O page");
     expect(projected.value.item).toEqual([expected]);
@@ -299,7 +298,6 @@ it("retains binary names and exact numbers alongside partial command fields", ()
       true,
     );
   }
-  // Names that decode as UTF-8 carry no exact-byte fields.
   expect(inspectMachoSchema.safeParse(report).success).toBe(true);
   expect(report.segments.items[0]).not.toHaveProperty("name_bytes_hex");
 });
@@ -315,12 +313,7 @@ it("preserves ambiguous import facts without adding import fields to exports", (
   };
   const observed = { ...report, imports: coverage([imported], false) };
   for (const facet of ["imports", "exports"] as const) {
-    const projected = projectAnalysisView(parent(observed), {
-      kind: "macho",
-      facet,
-      offset: 0,
-      limit: 64,
-    });
+    const projected = projectAnalysisView(parent(observed), machoPage(facet));
     if (!projected.ok) throw projected.error;
     expect(projected.value.kind === "macho" && projected.value.item).toEqual(
       observed[facet].items,
@@ -360,12 +353,7 @@ describe("Mach-O analysis views", () => {
   });
 
   it("pages original rows with the producer's own coverage", () => {
-    const first = projectAnalysisView(parent(), {
-      kind: "macho",
-      facet: "imports",
-      offset: 1,
-      limit: 1,
-    });
+    const first = projectAnalysisView(parent(), machoPage("imports", 1, 1));
     if (!first.ok) throw first.error;
     expect(first.value).toMatchObject({
       kind: "macho",
@@ -377,25 +365,14 @@ describe("Mach-O analysis views", () => {
     expect(first.value.limitations).toContain(
       "nm output may omit stripped symbols.",
     );
-    // Rows whose keys include an earlier row shape's keys stay whole.
     for (const facet of ["architectures", "segments", "encryption"] as const) {
-      const page = projectAnalysisView(parent(), {
-        kind: "macho",
-        facet,
-        offset: 0,
-        limit: 64,
-      });
+      const page = projectAnalysisView(parent(), machoPage(facet));
       if (!page.ok) throw page.error;
       expect(page.value.kind === "macho" && page.value.item).toEqual(
         report[facet].items,
       );
     }
-    const provenance = projectAnalysisView(parent(), {
-      kind: "macho",
-      facet: "provenance",
-      offset: 0,
-      limit: 64,
-    });
+    const provenance = projectAnalysisView(parent(), machoPage("provenance"));
     if (!provenance.ok) throw provenance.error;
     expect(provenance.value).toMatchObject({
       item: report.provenance,
@@ -403,12 +380,7 @@ describe("Mach-O analysis views", () => {
       source_exhaustive: true,
       coverage: { exhausted: true, next_offset: null },
     });
-    const past = projectAnalysisView(parent(), {
-      kind: "macho",
-      facet: "exports",
-      offset: 5,
-      limit: 64,
-    });
+    const past = projectAnalysisView(parent(), machoPage("exports", 5));
     if (!past.ok) throw past.error;
     expect(past.value.coverage).toMatchObject({
       status: "empty",
@@ -485,4 +457,49 @@ it("validates a prototype-named command field rather than dropping an invalid va
   expect(parsed.error.issues).toContainEqual(
     expect.objectContaining({ path: ["__proto__"] }),
   );
+});
+
+it("keeps every Mach-O export across byte-bounded pages", () => {
+  const names = PAGED_TEXTS.map((text) => `_${text}`);
+  const source = parent({
+    ...report,
+    exports: coverage(names.map(symbol), false),
+  });
+  expect(
+    readProjectedPages(source, { kind: "macho", facet: "exports" }, "item"),
+  ).toMatchObject(names.map((name) => ({ name })));
+});
+
+it("keeps raw import spelling and incomplete provenance across an oversized Mach-O import", () => {
+  const raw = "_".padEnd(ANALYSIS_VIEW_PAGE_BYTES, "x");
+  const imports = [
+    { ...importSymbol("_first"), raw_name: raw },
+    importSymbol("_second"),
+  ];
+  const source = parent({ ...report, imports: coverage(imports, false) });
+  for (const [offset, row] of imports.entries()) {
+    const result = projectAnalysisView(source, {
+      kind: "macho",
+      facet: "imports",
+      offset,
+      limit: 2,
+    });
+    if (!result.ok) throw result.error;
+    expect(result.value).toMatchObject({
+      item: [row],
+      source_total: null,
+      source_exhaustive: false,
+      unknowns: expect.arrayContaining([
+        expect.stringContaining("page exhaustion does not establish absence"),
+      ]),
+      coverage: {
+        total: 2,
+        exhausted: offset === 1,
+        next_offset: offset === 0 ? 1 : null,
+      },
+      limitations: expect.arrayContaining([
+        "nm output may omit stripped symbols.",
+      ]),
+    });
+  }
 });

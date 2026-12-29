@@ -14,20 +14,62 @@ import type { AnalysisError } from "./analysisErrorBase.js";
 import { AnalysisResourceConstraintError } from "./analysisErrorCore.js";
 import { analysisErrorRemediationAction } from "./analysisErrorPresentation.js";
 
+const sdkClientSummarySchema = z.strictObject({
+  profile: z.string(),
+  origins: z.array(z.string()),
+  exported_clients: z.array(
+    z.strictObject({
+      export_name: z.string(),
+      binding_id: z.string().exactOptional(),
+      origin: z.string().nullable(),
+      base_url: z.string().nullable().exactOptional(),
+    }),
+  ),
+  reexported_clients: z
+    .array(
+      z.strictObject({
+        export_name: z.string(),
+        source_specifier: z.string(),
+        source_name: z.string(),
+      }),
+    )
+    .exactOptional(),
+  local_exports: z.array(z.string()).exactOptional(),
+  marker_export_candidates: z.array(z.string()).exactOptional(),
+  wildcard_reexports: z.array(z.string()).exactOptional(),
+  has_sdk_marker: z.boolean(),
+});
+
+const sdkDeferredCallSchema = z.strictObject({
+  profile: z.string(),
+  value: z.string(),
+  mechanism: z.string(),
+  method: z
+    .enum(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"])
+    .exactOptional(),
+  target_name: z.string(),
+  argument_keys: z.array(z.string()).exactOptional(),
+  receiver: z.string().exactOptional(),
+  import_specifier: z.string().exactOptional(),
+  imported_name: z.string().exactOptional(),
+  location: z.strictObject({
+    script_key: z.string(),
+    line: z.int().min(1).nullable(),
+    column: z.int().min(0).nullable(),
+  }),
+});
+
 const observationsSchema = z.strictObject({
   edges: webBundleAnalysisSchema.shape.observations.shape.chunks.shape.edges,
   routes: webBundleAnalysisSchema.shape.observations.shape.routes,
   endpoints: webBundleAnalysisSchema.shape.observations.shape.endpoints,
   webmcp_declarations:
     webBundleAnalysisSchema.shape.observations.shape.webmcp_declarations,
-  /** Browser requests whose URL argument could not be resolved statically. */
   unresolved_endpoints: z.array(webBundleCallSiteSchema),
+  sdk_clients: z.array(sdkClientSummarySchema).exactOptional(),
+  deferred_sdk_calls: z.array(sdkDeferredCallSchema).exactOptional(),
 });
 
-/**
- * Syntax-level facts for a parsed script whose named phase was refused.
- * Findings that read that phase's facts were not examined.
- */
 const refusedScriptFactsSchema = z.strictObject({
   refused_phase: javaScriptRefusedPhaseSchema,
   parse_status: z.enum(["parsed", "recovered"]),
@@ -40,7 +82,6 @@ const semanticLimitSchema = z.strictObject({
 });
 export type WebBundleSemanticLimit = z.infer<typeof semanticLimitSchema>;
 
-/** Serializable result for one captured script, suitable for worker transport. */
 export const webBundleScriptAnalysisSchema = z
   .discriminatedUnion("status", [
     z.strictObject({
@@ -65,10 +106,8 @@ export const webBundleScriptAnalysisSchema = z
         "not_started",
       ]),
       detail: z.string().optional(),
-      /** The setting or request parameter that bounded this script. */
       limit: analysisResultLimitSchema.exactOptional(),
       remediation: z.string().exactOptional(),
-      /** Facts gathered before a work allowance refused a later phase. */
       partial: refusedScriptFactsSchema.exactOptional(),
     }),
   ])
@@ -150,6 +189,15 @@ export const webBundleScriptAnalysisSchema = z
         "script_key",
       ]),
     );
+    result.observations.deferred_sdk_calls?.forEach((call, index) =>
+      checkScriptKey(call.location.script_key, [
+        "observations",
+        "deferred_sdk_calls",
+        index,
+        "location",
+        "script_key",
+      ]),
+    );
     checkInferences(result.inferences, ["inferences"]);
 
     if (result.parse_status === "failed") {
@@ -180,16 +228,11 @@ export type WebBundleScriptAnalysis = z.infer<
   typeof webBundleScriptAnalysisSchema
 >;
 
-type UnavailableWebScriptAnalysis = Extract<
+export type UnavailableWebScriptAnalysis = Extract<
   WebBundleScriptAnalysis,
   { readonly status: "unavailable" }
 >;
 
-/**
- * The control a script result can record: a registered setting, or a request
- * parameter named by its contract field. An environment control is not a
- * result-side reference, so its error keeps only the detail.
- */
 const recordedLimit = (
   limit: AnalysisError["limit"],
 ): UnavailableWebScriptAnalysis["limit"] =>
@@ -201,11 +244,6 @@ const recordedLimit = (
         ? limit
         : undefined;
 
-/**
- * The detail and structured recovery an unavailable script states for the
- * error that stopped its analysis, such as a resource refusal or a per-script
- * deadline.
- */
 export const unavailableWebScriptRecovery = (
   error: AnalysisError,
 ): Pick<UnavailableWebScriptAnalysis, "detail" | "limit" | "remediation"> => {

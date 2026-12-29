@@ -11,12 +11,9 @@ import {
   parsePowerPcReadelf,
 } from "./ppc-checks.mjs";
 
-/** The strict-assert failure for one observed value and its expectation. */
 const mismatch = (actual: unknown, expected: unknown) =>
   expect.objectContaining({ actual, expected });
 
-// GNU readelf 2.47 output for the source-owned Clang 23 / LLD fixture.
-// This tests the reader boundary, not Ghidra; the real lane rebuilds it.
 const readelf = `ELF Header:
   Magic:   7f 45 4c 46 01 02 01 00 00 00 00 00 00 00 00 00
   Class:                             ELF32
@@ -216,7 +213,6 @@ describe("PowerPC real-verifier independent expectations", () => {
   });
 });
 
-// GNU readelf 2.42 output for the little-endian Clang 18 / LLD PPC64 fixture.
 const readelf64 = `ELF Header:
   Magic:   7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00
   Class:                             ELF64
@@ -356,7 +352,6 @@ describe("PPC64 real-verifier independent expectations", () => {
       probe64,
       "little",
     );
-    // The same words in big-endian order are a different encoding.
     expect(() =>
       assertPowerPc64Probe(
         {

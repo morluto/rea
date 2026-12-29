@@ -8,7 +8,6 @@ import {
   KUBERNETES_AUDIT_JSON_DEPTH,
 } from "./kubernetesAuditRecord.js";
 
-/** The stages one request's `auditID` can pass through, in Kubernetes' order. */
 export const KUBERNETES_AUDIT_STAGES = [
   "RequestReceived",
   "ResponseStarted",
@@ -22,11 +21,8 @@ export const kubernetesAuditStageOf = (
 ): KubernetesAuditStage | null =>
   KUBERNETES_AUDIT_STAGES.find((stage) => stage === value) ?? null;
 
-/** Leading blank lines and JSON whitespace do not shrink the first record. */
 const PREAMBLE_BYTES = MAX_KUBERNETES_AUDIT_LINE_BYTES;
-/** Byte allowance includes the optional newline after the first record. */
 const RECORD_BYTES = MAX_KUBERNETES_AUDIT_LINE_BYTES + 1;
-/** Each tokenizer call may emit several token fragments per input byte. */
 const TOKEN_CHUNK_BYTES = 64 * 1024;
 const IDENTITY_TOKEN_LIMIT = Math.max(
   "auditID".length,
@@ -46,7 +42,6 @@ export const kubernetesAuditNeedsMore = (
   return probe.pending;
 };
 
-/** Query the same top-level identity from a prefix or an extended source. */
 export const hasKubernetesAuditEvent = (
   prefix: Uint8Array,
   fileSize: number,
@@ -57,32 +52,19 @@ export const hasKubernetesAuditEvent = (
 };
 
 type AuditIdentityField = "auditID" | "stage";
-/** The tokenizer is flushable with `none`, which its string-only type omits. */
 type AuditJsonTokenizer = (
   value: string | typeof none,
 ) => Many<Token> | typeof none;
 
-/**
- * Inspect the first non-empty JSON line without assembling its body or its
- * values. Empty lines, JSON whitespace, and one U+FEFF at the start of a
- * line are padding, the same bytes the reader ignores. A finished line must
- * be valid JSON; a clipped
- * prefix retains only complete top-level audit fields. Padding and the first
- * record each have their own allowance, so blank lines do not shrink the
- * record window. The reader admits and decodes the record under the caller's
- * line allowance.
- */
 export class KubernetesAuditEventProbe {
   #decoder: TextDecoder | undefined;
   #tokens: AuditJsonTokenizer | undefined;
   #observed = 0;
-  /** File offset of the first record's `{`, once padding has ended. */
   #recordStart: number | undefined;
   #lineEnded = false;
   #done = false;
   #failed = false;
   #depthStopped = false;
-  /** Decoded slices of the first record, kept only to reread a depth overflow. */
   #recordSlices: string[] = [];
   #preamble = true;
   #atLineStart = true;
@@ -101,7 +83,6 @@ export class KubernetesAuditEventProbe {
     return this.#recordStart + RECORD_BYTES;
   }
 
-  /** Another byte of this file could still change the format decision. */
   get pending(): boolean {
     return !this.#done;
   }
@@ -145,7 +126,6 @@ export class KubernetesAuditEventProbe {
     this.#consumeRecord(rest);
   }
 
-  /** Tokenize the first record. `bytes` are already included in `#observed`. */
   #consumeRecord(bytes: Uint8Array): void {
     if (this.#done || bytes.length === 0) return;
     const newline = bytes.indexOf(0x0a);
@@ -175,9 +155,6 @@ export class KubernetesAuditEventProbe {
           line.subarray(start, start + TOKEN_CHUNK_BYTES),
           { stream: true },
         );
-        // Chunks keep ordinary lines cheap. A depth overflow drops only the
-        // tokens inside the chunk that overflowed; that chunk is reread one
-        // code unit at a time when identity is not already known.
         for (let index = 0; index < decoded.length;) {
           const end = Math.min(decoded.length, index + 4096);
           const slice = decoded.slice(index, end);
@@ -210,10 +187,6 @@ export class KubernetesAuditEventProbe {
     }
   }
 
-  /**
-   * The overflowed chunk's tokens were discarded. Reread the first record from
-   * its start so identity that shared that chunk is still observed.
-   */
   #rereadRecord(): void {
     const failed = this.#recordSlices.pop() ?? "";
     const prior = this.#recordSlices.splice(0);
@@ -244,10 +217,6 @@ export class KubernetesAuditEventProbe {
     this.#depthStopped = this.#hasAuditId && this.#hasStage;
   }
 
-  /**
-   * Skip blank lines and one leading U+FEFF. Return the index of the record's
-   * `{`, or the end of `bytes` while the preamble continues.
-   */
   #consumePreamble(bytes: Uint8Array): number {
     for (let index = 0; index < bytes.length; index += 1) {
       const byte = bytes[index]!;
@@ -336,8 +305,6 @@ export class KubernetesAuditEventProbe {
           this.#text === "auditID" || this.#text === "stage"
             ? this.#text
             : undefined;
-        // A duplicate top-level key replaces the previous observation, just
-        // as it does when the complete line is parsed by the reader.
         if (this.#field === "auditID") this.#hasAuditId = false;
         if (this.#field === "stage") this.#hasStage = false;
         this.#capture = undefined;
@@ -374,7 +341,6 @@ export class KubernetesAuditEventProbe {
       case "endNumber":
       case "numberChunk":
       case "whitespace":
-      // Packed value tokens are disabled in the tokenizer configuration.
       case "keyValue":
       case "numberValue":
       case "stringValue":

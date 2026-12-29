@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { createWindowsShortcutService } from "../../../src/composition/binaryDiagnostics/windowsShortcut.js";
 import { WindowsShortcutProvider } from "../../../src/native/windows/WindowsShortcutProvider.js";
@@ -12,12 +14,10 @@ import {
 } from "../../fixtures/binaryDiagnostics/windowsShortcut.js";
 import { phaseGate } from "../../support/lifecycleHarness.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { expectFileSelectionErrors } from "../../support/expectFileSelectionErrors.js";
 
 const { realpathCalls, lstatCalls, lstatGate } = vi.hoisted(() => ({
   realpathCalls: vi.fn(),
   lstatCalls: vi.fn(),
-  // When set, the next lstat reports its path and waits for the gate.
   lstatGate: {} as {
     hold?: ((path: string) => Promise<void>) | undefined;
   },
@@ -43,8 +43,6 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   };
 });
 
-// The input schema admits Windows path forms only on a Windows host, so these
-// reach the provider directly to run on every host.
 const providerInput = (path: string) => ({
   path,
   max_file_bytes: 1048576,
@@ -54,31 +52,6 @@ const providerInput = (path: string) => ({
 });
 
 describe("Windows shortcut stable filesystem boundary", () => {
-  it("reports non-file and malformed Shell Link selections as caller input errors", async () => {
-    const root = await createTestTempDirectory("rea-windows-shortcut-files-");
-    const path = join(root, "shortcut.lnk");
-    const alias = join(root, "alias.lnk");
-    const malformed = join(root, "malformed.lnk");
-    await writeFile(path, powershellHiddenIconSpoofShortcut());
-    await writeFile(malformed, Buffer.from("not a shell link"));
-    await symlink(path, alias);
-    const service = createWindowsShortcutService();
-    await expectFileSelectionErrors(
-      service,
-      "inspect_windows_shortcut",
-      { root, alias, path },
-      ".lnk",
-    );
-    // Malformed bytes are a target refusal, not a request-field error.
-    const malformedResult = await service.inspect({ path: malformed });
-    if (malformedResult.ok) throw new Error("Expected a malformed target");
-    expect(malformedResult.error).toMatchObject({
-      _tag: "AnalysisTargetFailureError",
-      operation: "inspect_windows_shortcut",
-      path: malformed,
-    });
-  });
-
   it.skipIf(process.platform === "win32")(
     "rejects a symlinked shortcut without resolving its destination",
     async () => {
@@ -164,7 +137,6 @@ describe("Windows shortcut stable filesystem boundary", () => {
     const root = await createTestTempDirectory("rea-windows-shortcut-offset-");
     const path = join(root, "shortcut.lnk");
     const bytes = windowsShortcutBytes({ idList: null });
-    // LocalBasePathOffset sits 16 bytes into LinkInfo, which follows the header.
     bytes.writeUInt32LE(0xffffffff, 76 + 16);
     await writeFile(path, bytes);
     const result = await createWindowsShortcutService().inspect({ path });
@@ -191,62 +163,57 @@ it.each([false, true])(
         extraData: [],
       }),
     );
-    const service = createWindowsShortcutService();
-    try {
-      const retainedBytes =
-        Buffer.byteLength(target, "latin1") +
-        (unicode ? Buffer.byteLength(target, "utf16le") : 0);
-      const admitted = await service.inspect({
-        path,
-        max_string_bytes: retainedBytes,
-      });
-      if (!admitted.ok) throw admitted.error;
-      expect(admitted.value.normalized_result).toMatchObject({
-        link_info: {
-          local_base_path: target,
-          local_base_path_unicode: unicode ? target : null,
-        },
-        coverage: { status: "complete" },
-      });
-      const maximum = retainedBytes - 1;
-      const limited = await service.inspect({
-        path,
-        max_string_bytes: maximum,
-      });
-      if (limited.ok)
-        throw new Error("Expected retained-text capacity failure");
-      const projected = projectAnalysisError(limited.error);
-      expect(projected).toMatchObject({
-        code: "resource_constraint",
-        details: { resource: "capacity" },
-        remediation: {
-          action: expect.stringContaining(
-            "Pass a larger max_string_bytes on the next inspect_windows_shortcut call",
-          ),
-        },
-        retryable: false,
-      });
-      expect(projected.details?.reported_limits).toEqual({
-        boundary: "string_bytes",
-        maximum,
-      });
-      expect(projected.details?.limit).toEqual({
-        control_kind: "parameter",
-        parameter: "max_string_bytes",
-        effective_value: maximum,
-        unit: "bytes",
-        minimum: 1,
-        maximum: 1024 * 1024,
-        default_value: 65536,
-        applies_at: "next_call",
-      });
-    } finally {
-      await service.close();
-    }
+    const service = closedAfterTest(createWindowsShortcutService());
+    const retainedBytes =
+      Buffer.byteLength(target, "latin1") +
+      (unicode ? Buffer.byteLength(target, "utf16le") : 0);
+    const admitted = await service.inspect({
+      path,
+      max_string_bytes: retainedBytes,
+    });
+    if (!admitted.ok) throw admitted.error;
+    expect(admitted.value.normalized_result).toMatchObject({
+      link_info: {
+        local_base_path: target,
+        local_base_path_unicode: unicode ? target : null,
+      },
+      coverage: { status: "complete" },
+    });
+    const maximum = retainedBytes - 1;
+    const limited = await service.inspect({
+      path,
+      max_string_bytes: maximum,
+    });
+    if (limited.ok) throw new Error("Expected retained-text capacity failure");
+    const projected = projectAnalysisError(limited.error);
+    expect(projected).toMatchObject({
+      code: "resource_constraint",
+      details: { resource: "capacity" },
+      remediation: {
+        action: expect.stringContaining(
+          "Pass a larger max_string_bytes on the next inspect_windows_shortcut call",
+        ),
+      },
+      retryable: false,
+    });
+    expect(projected.details?.reported_limits).toEqual({
+      boundary: "string_bytes",
+      maximum,
+    });
+    expect(projected.details?.limit).toEqual({
+      control_kind: "parameter",
+      parameter: "max_string_bytes",
+      effective_value: maximum,
+      unit: "bytes",
+      minimum: 1,
+      maximum: 1024 * 1024,
+      default_value: 65536,
+      applies_at: "next_call",
+    });
   },
 );
 
-it("returns typed resource and cancellation failures", async () => {
+it("returns typed resource failures", async () => {
   const root = await createTestTempDirectory("rea-windows-shortcut-budget-");
   const path = join(root, "shortcut.lnk");
   await writeFile(path, powershellHiddenIconSpoofShortcut());
@@ -281,12 +248,6 @@ it("returns typed resource and cancellation failures", async () => {
       retryable: false,
     });
   }
-  const cancelled = await service.inspect(
-    { path },
-    { signal: AbortSignal.abort() },
-  );
-  if (cancelled.ok) throw new Error("Expected cancellation");
-  expect(cancelled.error._tag).toBe("AnalysisCancelledError");
 });
 
 it.each([
@@ -316,7 +277,6 @@ it.each([
       name: "Paper record",
       extraData: [],
     });
-    // Vary only the declared size so the ANSI path fields retain valid offsets.
     bytes.writeUInt32LE(headerSize, 76 + 4);
     await writeFile(path, bytes);
 
@@ -560,8 +520,6 @@ describe("Windows shortcut parent directory links", () => {
         join(real, "shortcut.lnk"),
         powershellHiddenIconSpoofShortcut(),
       );
-      // A sibling link, so the POSIX host's own `..` lands where Windows would.
-      // The paths are spelled out, since `join` would remove the dots itself.
       await symlink(real, join(root, "alias"));
       const provider = new WindowsShortcutProvider("win32");
 

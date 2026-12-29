@@ -37,6 +37,23 @@ it.each([
     new RangeError("Invalid string length"),
     "host-capacity",
   ],
+  [
+    "a Node string conversion past its limit",
+    Object.assign(new Error("Cannot create a string"), {
+      code: "ERR_STRING_TOO_LONG",
+    }),
+    "host-capacity",
+  ],
+  [
+    "a non-error with a string code",
+    { code: "ERR_STRING_TOO_LONG" },
+    undefined,
+  ],
+  [
+    "an unrelated error with a string-like code",
+    Object.assign(new Error(), { code: ["ERR_STRING_TOO_LONG"] }),
+    undefined,
+  ],
   ["a Buffer read past its end", bufferPastEnd, undefined],
   ["a DataView read past its end", dataViewPastEnd, undefined],
   ["an invalid allocation", thrown(() => Buffer.alloc(-1)), undefined],

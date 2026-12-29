@@ -15,7 +15,6 @@ const control = vi.hoisted(() => ({
   launches: 0,
 }));
 
-// Exercise the actual startup decision without creating a target process.
 vi.mock("@lydell/node-pty", () => ({
   spawn: () => {
     control.launches += 1;
@@ -23,7 +22,6 @@ vi.mock("@lydell/node-pty", () => ({
   },
 }));
 
-// Native ownership inspection is outside this portable launch-boundary test.
 vi.mock("../../src/process/ProcessOwnershipObservation.js", async (load) => {
   const original =
     await load<

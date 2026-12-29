@@ -3,8 +3,6 @@ import { expect, it } from "vitest";
 import { appendAll } from "./appendAll.js";
 
 it("appends an array wider than any call-argument limit", () => {
-  // Where `push(...wide)` overflows depends on the engine's stack; a loop
-  // has no such limit.
   const wide = Array.from({ length: 2_000_000 }, (_, index) => index);
   const target = [-1];
   expect(appendAll(target, wide)).toBe(target);

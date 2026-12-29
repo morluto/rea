@@ -13,7 +13,6 @@ const span = (name: string, address: bigint, size: bigint): SectionSpan => ({
   size,
 });
 
-/** The linear scan the index replaces: smallest wins, first declared on ties. */
 const scanSmallest = (
   sections: readonly SectionSpan[],
   address: bigint,

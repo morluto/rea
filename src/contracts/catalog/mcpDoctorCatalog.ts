@@ -26,7 +26,6 @@ const binarySessionOutputJsonSchema = (): Record<string, unknown> =>
     advertisedOutputJsonSchema(toolContract("binary_session")),
   ));
 
-/** Build expectations from live contracts when family selection or source runs require it. */
 export const buildLiveMcpDoctorExpectation = (
   selection: ReadonlySet<string> | undefined,
   outputSchemaProfile: McpOutputSchemaProfile,

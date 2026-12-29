@@ -9,7 +9,10 @@ import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.j
 import { ok } from "../../src/domain/result.js";
 import { OwnedCommandFailure } from "../../src/process/OwnedCommand.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { fixtureCommandRepair } from "../support/reverseEngineeringCompositionFixtures.js";
+import {
+  fixtureCommandRepair,
+  unusedReverseEngineeringCommands,
+} from "../support/reverseEngineeringCompositionFixtures.js";
 import { findsNoExecutable } from "../support/reverseEngineeringService.js";
 
 it.each([false, true])(
@@ -120,26 +123,7 @@ it.each([
             }
           : stat,
       processes: { lookup: findsNoExecutable, runOwned: run },
-      commands: {
-        objdump: () =>
-          ok({
-            executable: "unused-objdump",
-            arguments: [path],
-            repair: fixtureCommandRepair,
-            identity: {
-              id: "test.objdump",
-              name: "Test objdump",
-              version: null,
-            },
-          }),
-        rizin: () =>
-          ok({
-            executable: "unused-rizin",
-            arguments: [path],
-            repair: fixtureCommandRepair,
-            identity: { id: "test.rizin", name: "Test Rizin", version: null },
-          }),
-      },
+      commands: unusedReverseEngineeringCommands(path),
     });
 
     const result = await service.inspectWithObjdump({

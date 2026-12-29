@@ -4,7 +4,6 @@ import { expect } from "vitest";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 
-/** Use the advertised schema for raw replies and successful Evidence. */
 export const listedEvidenceCaller = async (client: Client) => {
   const definitions = (await client.listTools()).tools;
   const reply = async (name: string, args: Record<string, unknown>) => {

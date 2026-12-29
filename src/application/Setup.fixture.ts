@@ -12,6 +12,7 @@ import type {
   SetupHopperInstallResult,
 } from "./SetupInstallFailure.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { doctorProviderSummary } from "./DoctorScope.js";
 import type { DoctorReport, DoctorScope } from "./Doctor.js";
 import type {
   DoctorCheck,
@@ -19,13 +20,18 @@ import type {
 } from "../ports/DoctorProviderInspection.js";
 import type { LinuxDistribution } from "./LinuxHopper.js";
 import { PRODUCT_IDENTITY, SDK_IDENTITY } from "../identity.js";
-import { DEFAULT_CATALOG_IDENTITY } from "../contracts/catalog/catalogIdentity.js";
 import type { ClientRegistrationStatus } from "./ClientRegistrationStatus.js";
 import { currentClientRegistrationCommand } from "./ClientRegistrationIdentity.js";
 
-/** Recording setup host for service-level planning and recovery tests. */
+export const createSupportedUbuntu = () =>
+  ({
+    id: "ubuntu",
+    versionId: "24.04",
+    packageFamily: "deb",
+    hopperSetupSupported: true,
+  }) as const;
+
 export class FakeSetupHost implements SetupHost {
-  readonly platform: NodeJS.Platform;
   readonly homeDirectory = "/fixture/home";
   skillDestinations(clientIds: readonly string[]) {
     return skillDestinations(this.homeDirectory, clientIds, {}, this.platform);
@@ -68,8 +74,10 @@ export class FakeSetupHost implements SetupHost {
   unsupportedHopperVersion = false;
   hopperLauncherConfigured = false;
 
-  constructor(platform: NodeJS.Platform = "darwin") {
-    this.platform = platform;
+  constructor(
+    readonly platform: NodeJS.Platform = "darwin",
+    readonly architecture: NodeJS.Architecture = "x64",
+  ) {
     this.registrationCommand = currentClientRegistrationCommand({ platform });
   }
 
@@ -201,9 +209,17 @@ export class FakeSetupHost implements SetupHost {
             scope.skill !== true
           ? true
           : (this.scopedDoctorHealthy ?? environmentHealthy);
+    const diagnostics = {
+      ...(this.hopper === undefined ? {} : { hopperPath: this.hopper }),
+      ...(this.providerInspections === undefined
+        ? {}
+        : { providerInspections: this.providerInspections }),
+      checks,
+    };
     return Promise.resolve({
       healthy,
       environment_healthy: environmentHealthy,
+      ...doctorProviderSummary(diagnostics),
       scope: {
         mode: scope === undefined ? "audit-wide" : "explicit",
         clients: scope?.clients ?? [],
@@ -216,16 +232,19 @@ export class FakeSetupHost implements SetupHost {
       },
       ...(scope === undefined ? {} : { scope_checks: checks }),
       informational_checks: [],
-      ...(this.hopper === undefined ? {} : { hopperPath: this.hopper }),
-      ...(this.providerInspections === undefined
-        ? {}
-        : { providerInspections: this.providerInspections }),
-      checks,
+      ...diagnostics,
       identity: {
         cli_package_version: PRODUCT_IDENTITY.packageVersion,
         expected_skill_version: PRODUCT_IDENTITY.skillVersion,
         sdk: SDK_IDENTITY,
-        catalog: DEFAULT_CATALOG_IDENTITY,
+        catalog: {
+          counts: { cli_commands: 0, mcp_tools: 0, mcp_prompts: 0 },
+          digests: {
+            tools_sha256: "0".repeat(64),
+            prompts_sha256: "1".repeat(64),
+            combined_sha256: "2".repeat(64),
+          },
+        },
         live_server: {
           state: "unknown",
           remediation: "Inspect the running server.",
@@ -243,7 +262,6 @@ export class FakeSetupHost implements SetupHost {
   };
 }
 
-/** Build setup options for approved or planning-only service tests. */
 export const options = (
   approved: boolean,
   installHopper = false,

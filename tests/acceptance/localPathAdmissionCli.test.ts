@@ -18,6 +18,7 @@ const fileCommands = [
   "inspect-model-artifact",
   "inspect-elf-notes",
   "inspect-dwarf-units",
+  "identify-native-toolchain",
   "inspect-elf-debug-link",
   "inspect-native-initializers",
   "inspect-elf-unwind-ranges",

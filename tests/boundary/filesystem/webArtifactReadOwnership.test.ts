@@ -1,7 +1,8 @@
-import { projectCliAnalysisResult } from "../../../src/cli/projectCliAnalysisResult.js";
+import { cliOutcomeFromResult } from "../../../src/cliLogging.js";
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { expect, it, onTestFinished, vi } from "vitest";
 
 const injected = vi.hoisted(() => ({
@@ -11,6 +12,7 @@ const injected = vi.hoisted(() => ({
   abortReason: undefined as unknown,
   readFailure: undefined as Error | undefined,
   failClose: false,
+  beforeClose: undefined as (() => Promise<void>) | undefined,
   closeAttempts: 0,
   sourceHandle: undefined as import("node:fs/promises").FileHandle | undefined,
 }));
@@ -44,6 +46,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
         if (injected.abortDuringClose)
           injected.abortController?.abort(injected.abortReason);
         if (injected.failClose) throw new Error("fixture close refusal");
+        if (injected.beforeClose !== undefined) await injected.beforeClose();
         await close();
       };
       return handle;
@@ -54,6 +57,9 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 import { WebModuleTraceService } from "../../../src/application/WebModuleTraceService.js";
 import { finishAnalysisCommand } from "../../../src/cli/finishAnalysisCommand.js";
 import { LocalWebModuleArtifacts } from "../../../src/browser/modules/WebModuleArtifacts.js";
+import { LocalWebScriptArtifacts } from "../../../src/browser/assets/LocalWebScriptArtifacts.js";
+import { LocalWebSourceLocationArtifacts } from "../../../src/browser/assets/WebSourceLocationArtifacts.js";
+import type { ExecutionOptions } from "../../../src/ports/AnalysisProvider.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
 import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
@@ -64,6 +70,7 @@ import {
 import { primaryAnalysisError } from "../../../src/domain/analysisErrorBase.js";
 import { webModuleArtifactsFixture } from "../../fixtures/webModuleTrace.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { phaseGate } from "../../support/lifecycleHarness.js";
 
 const sourceFixture = async (source: string) => {
   const root = await createTestTempDirectory("rea-web-artifact-read-owner-");
@@ -88,6 +95,87 @@ const fileIdentity = (path: string, bytes: Buffer) => ({
   sha256: createHash("sha256").update(bytes).digest("hex"),
   bytes: bytes.length,
 });
+
+it.each(["script", "module", "source-location"] as const)(
+  "cancels %s artifact loading while a retained source descriptor is closing",
+  async (kind) => {
+    const source = "export const value = 1;";
+    const { input, sourcePath } = await sourceFixture(source);
+    const mapPath = join(dirname(input.manifest_path), "source.map");
+    await writeFile(
+      mapPath,
+      '{"version":3,"sources":["src.ts"],"names":[],"mappings":"AAAA"}',
+    );
+    const artifacts =
+      kind === "script"
+        ? new LocalWebScriptArtifacts("trace_web_module_imports")
+        : kind === "module"
+          ? new LocalWebModuleArtifacts()
+          : new LocalWebSourceLocationArtifacts();
+    const load = (options?: ExecutionOptions) =>
+      artifacts instanceof LocalWebSourceLocationArtifacts
+        ? artifacts.load(
+            {
+              ...input,
+              source_map: { path: mapPath, url: "https://app.test/source.map" },
+              generated_position: { line: 1, column: 0 },
+            },
+            options,
+          )
+        : artifacts.load(input, options);
+    const retry = phaseGate();
+    injected.sourcePath = sourcePath;
+    injected.failClose = true;
+    try {
+      const first = await load();
+      if (first.ok) throw new Error("Expected retained source descriptor");
+      expect(first.error.cleanupResources).toEqual([sourcePath]);
+      const retained = injected.sourceHandle!;
+      expect(retained.fd).toBeGreaterThanOrEqual(0);
+
+      const controller = new AbortController();
+      const reason = { request: "cancel during retained source close" };
+      injected.failClose = false;
+      injected.beforeClose = () => retry.hold();
+      const waiting = load({ signal: controller.signal });
+      try {
+        await retry.reached(waiting, "retained web source close retry");
+        controller.abort(reason);
+        const result = await Promise.race([waiting, nextTurn()]);
+        if (result === undefined)
+          throw new Error("Cancellation stayed queued behind the source close");
+        if (result.ok) throw new Error("Expected cancellation");
+        expect(result.error).toBeInstanceOf(AnalysisCancelledError);
+        expect(result.error.cause).toBe(reason);
+        expect(result.error.cleanupIncomplete).toBe(false);
+        expect(first.error.cleanupResources).toEqual([sourcePath]);
+        expect(injected.sourceHandle).toBe(retained);
+        expect(retained.fd).toBeGreaterThanOrEqual(0);
+      } finally {
+        retry.release();
+        await waiting;
+      }
+
+      const recovered = await load();
+      if (!recovered.ok) throw recovered.error;
+      expect(recovered.value.source).toBe(source);
+      expect(retained.fd).toBe(-1);
+      expect(injected.sourceHandle).not.toBe(retained);
+      expect(first.error.cleanupResources).toEqual([]);
+    } finally {
+      injected.failClose = false;
+      retry.release();
+      try {
+        await artifacts.close();
+      } finally {
+        injected.sourcePath = undefined;
+        injected.beforeClose = undefined;
+        injected.closeAttempts = 0;
+        injected.sourceHandle = undefined;
+      }
+    }
+  },
+);
 
 it("retains cancelled source read ownership until service close retries it", async () => {
   onTestFinished(() => {
@@ -176,7 +264,7 @@ it("retains cancelled source read ownership until service close retries it", asy
     "web-module-artifacts",
     "trace_web_module_imports",
     new AbortController().signal,
-  ).then(projectCliAnalysisResult);
+  ).then((outcome) => cliOutcomeFromResult(outcome).value);
   expect(finalized).toMatchObject({
     code: "cleanup_incomplete",
     details: { resources: [sourcePath] },
@@ -278,7 +366,6 @@ it.each([
           file: fileIdentity(input.manifest_path, manifestBytes),
           admission: "manifest-validated",
         },
-        // Descriptor-finalization cancellation precedes selected-source digest/length admission.
         ...(!readFails
           ? [
               {

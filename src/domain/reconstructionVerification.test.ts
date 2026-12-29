@@ -19,7 +19,9 @@ import { EMPTY_PROCESS_CAPTURE_EXAMPLE } from "./process/processCaptureExample.j
 import { ARTIFACT_COMPARISON_EXAMPLE } from "../contracts/artifactComparisonExample.js";
 import { createResidualUnknown } from "./residualUnknown.js";
 
-import { verifyReconstruction } from "./reconstructionVerification.js";
+import { completeSteps } from "../../tests/support/completeSteps.js";
+import { verifyReconstructionSteps } from "./reconstructionVerification.js";
+import { verifyReconstruction } from "../../tests/support/verifyReconstruction.js";
 const environment = {
   id: "fixture-linux",
   platform: "linux",
@@ -590,10 +592,13 @@ describe("reconstruction verification integrity", () => {
       behavioralSpec(comparison).claims[0],
     ];
     const bundle = createEvidenceBundle([right, comparison, left]);
-    const first = verifyReconstruction(
+    const steps = verifyReconstructionSteps(
       { name: "Compatibility", claims },
       bundle,
     );
+    for (let i = 0; i < claims.length; i += 1)
+      expect(steps.next().done).toBe(false);
+    const first = completeSteps(steps);
     const repeated = verifyReconstruction(
       {
         name: "Compatibility",
@@ -782,6 +787,15 @@ describe("retained reconstruction source coverage", () => {
   );
 });
 
+const singleUnchangedSummary = () => ({
+  unchanged: 1,
+  added: 0,
+  removed: 0,
+  changed: 0,
+  unknown: 0,
+  contradiction: 0,
+});
+
 it("withholds unchanged when source inventory coverage is incomplete", () => {
   const original = ARTIFACT_COMPARISON_EXAMPLE.left;
   const data = {
@@ -819,14 +833,7 @@ it("withholds unchanged when source inventory coverage is incomplete", () => {
     ...real,
     status: "unchanged",
     changes: [],
-    summary: {
-      unchanged: 1,
-      added: 0,
-      removed: 0,
-      changed: 0,
-      unknown: 0,
-      contradiction: 0,
-    },
+    summary: singleUnchangedSummary(),
   });
   const result = verifyArtifactComparison(left, right, fake);
   expect(result.status).toBe("unknown");
@@ -875,14 +882,7 @@ it.each(["unavailable", "mismatched"] as const)(
       status: "unchanged",
       changes: [],
       integrity_mismatch_evidence_ids: [],
-      summary: {
-        unchanged: 1,
-        added: 0,
-        removed: 0,
-        changed: 0,
-        unknown: 0,
-        contradiction: 0,
-      },
+      summary: singleUnchangedSummary(),
     });
     expect(verifyArtifactComparison(left, right, claimed).status).toBe(
       "unknown",
@@ -943,14 +943,7 @@ it.each(["unchanged", "unknown", "changed"] as const)(
       ...(status === "unchanged"
         ? {
             changes: [],
-            summary: {
-              unchanged: 1,
-              added: 0,
-              removed: 0,
-              changed: 0,
-              unknown: 0,
-              contradiction: 0,
-            },
+            summary: singleUnchangedSummary(),
           }
         : {}),
     });

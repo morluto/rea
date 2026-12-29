@@ -19,10 +19,6 @@ import {
   fakeGhidraSessionInfo,
 } from "../../../fixtures/fakeGhidraReplies.mjs";
 
-// Client, provider and public MCP regressions run against this fake bridge; a
-// reply outside the real bridge's contract fails them as an unreadable reply
-// or a refused handshake instead of exercising the workflow.
-
 const identity = {
   runId: "00000000-0000-4000-8000-000000000000",
   providerVersion: "12.1.4",
@@ -52,6 +48,19 @@ describe("fake Ghidra handshake", () => {
     },
   );
 
+  it("serves an existing-project session the identity admission accepts", () => {
+    const parsed = parseGhidraSessionInfo(
+      fakeGhidraSessionInfo({
+        ...identity,
+        transport: "unix-socket",
+        timedOut: false,
+        existingProject: true,
+      }),
+      { ...identity, expectedReadOnly: true, expectedExistingProject: true },
+    );
+    expect(parsed.ok, parsed.ok ? "" : parsed.error.message).toBe(true);
+  });
+
   it("acknowledges shutdown as the bridge does", () => {
     expect(isGhidraShutdownAcknowledgement(FAKE_GHIDRA_SHUTDOWN_ACK)).toBe(
       true,
@@ -79,6 +88,21 @@ describe("fake Ghidra inventory replies", () => {
       const reply = fakeGhidraInventoryReply("search_bytes", params);
       if (reply === undefined) throw new Error("search_bytes has no reply");
       const parsed = parseGhidraInventoryResult("search_bytes", reply, null);
+      expect(parsed.ok, parsed.ok ? "" : parsed.error.message).toBe(true);
+    },
+  );
+
+  it.each([{ limit: 1 }, { limit: 1, cursor: "fixture-instruction-page" }])(
+    "serves instruction-search pages the contract admits for %o",
+    (params) => {
+      const reply = fakeGhidraInventoryReply("search_instructions", params);
+      if (reply === undefined)
+        throw new Error("search_instructions has no reply");
+      const parsed = parseGhidraInventoryResult(
+        "search_instructions",
+        reply,
+        null,
+      );
       expect(parsed.ok, parsed.ok ? "" : parsed.error.message).toBe(true);
     },
   );

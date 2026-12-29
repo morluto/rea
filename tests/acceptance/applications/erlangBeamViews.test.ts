@@ -1,9 +1,13 @@
+import { createHash } from "node:crypto";
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { gzipSync } from "node:zlib";
 import { expect } from "vitest";
 import { z } from "zod";
 import { readEvidenceBundle } from "../../../src/application/EvidenceBundleFiles.js";
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { ERLANG_BEAM_TOOL_CONTRACTS } from "../../../src/contracts/erlang/beamToolContracts.js";
+import { ANALYSIS_VIEW_TOOL_CONTRACTS } from "../../../src/contracts/analysisViewToolContracts.js";
 import { erlangBeamSchema } from "../../../src/domain/erlang/beam.js";
 import { evidenceSchema } from "../../../src/domain/evidence.js";
 import { digestCanonicalValue } from "../../../src/domain/canonicalDigest.js";
@@ -14,18 +18,35 @@ import {
 } from "../../../src/erlang/Beam.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest, type SharedMcpCall } from "../../support/cli/cliFixture.js";
+import { inspectViewBundleArgs } from "../../support/cli/inspectEvidenceView.js";
 
-const contract = toolContract("inspect_erlang_beam");
+const contract = contractNamed(
+  ERLANG_BEAM_TOOL_CONTRACTS,
+  "inspect_erlang_beam",
+);
 const completeSchema = contract.outputSchema.safeExtend({
   normalized_result: erlangBeamSchema,
 });
-const viewContract = toolContract("inspect_analysis_view");
+const viewContract = contractNamed(
+  ANALYSIS_VIEW_TOOL_CONTRACTS,
+  "inspect_analysis_view",
+);
 const deliveredSchema = z.object({ summary: evidenceSchema });
 
 const checkSelectors = async (
   call: SharedMcpCall,
   evidence_id: string,
+  module: Buffer,
 ): Promise<void> => {
+  const offset = module.indexOf("Code") + 8;
+  const length = module.readUInt32BE(offset - 4);
+  const codePayload = {
+    bytes: length,
+    location: { offset, bytes: length },
+    sha256: createHash("sha256")
+      .update(module.subarray(offset, offset + length))
+      .digest("hex"),
+  };
   for (const [view, items] of [
     [
       { collection: "exports", indices: [0], fields: [] },
@@ -84,8 +105,12 @@ const checkSelectors = async (
     ],
     [{ collection: "lambdas", names: ["missing"], fields: [] }, []],
     [
-      { collection: "chunks", names: ["Code"], fields: ["index", "name"] },
-      [{ source_index: 1, index: 1, name: "Code" }],
+      {
+        collection: "chunks",
+        names: ["Code"],
+        fields: ["index", "name", "payload"],
+      },
+      [{ source_index: 1, index: 1, name: "Code", payload: codePayload }],
     ],
     [{ collection: "chunks", names: ["Xyzz"], fields: [] }, []],
   ] as const) {
@@ -102,17 +127,32 @@ const checkSelectors = async (
 };
 
 cliTest(
-  "queries same-name BEAM export arities through CLI/MCP after deleting the source",
+  "queries gzip-compressed BEAM Evidence through CLI and MCP after deleting the source",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-beam-views-");
     const path = join(root, "app.beam");
-    await writeFile(path, erlangBeamFixture("views"));
+    const module = erlangBeamFixture("views");
+    const compressed = gzipSync(module);
+    await writeFile(path, compressed);
+    const identities = {
+      artifact: {
+        path,
+        bytes: compressed.length,
+        sha256: createHash("sha256").update(compressed).digest("hex"),
+      },
+      decompressed: {
+        compression: "gzip",
+        bytes: module.length,
+        sha256: createHash("sha256").update(module).digest("hex"),
+      },
+    };
     const run = cli.run.bind(cli);
     const complete = await run({
       arguments: ["inspect-erlang-beam", path, "--json"],
     });
     expect(complete.exitCode, complete.stderr).toBe(0);
     const parent = completeSchema.parse(complete.json);
+    expect(parent.normalized_result).toMatchObject(identities);
     const bundle = join(root, "source.bundle.json");
     const view = {
       kind: "beam",
@@ -185,6 +225,7 @@ cliTest(
     const page = analysisViewResultSchema.parse(
       secondEvidence.normalized_result,
     );
+    expect(page).toMatchObject({ beam: identities });
     expect(page).toHaveProperty("page.items", [
       {
         source_index: 2,
@@ -197,13 +238,7 @@ cliTest(
     const { view_digest, ...content } = page;
     expect(view_digest).toBe(digestCanonicalValue(content, "Analysis view"));
     const offline = await run({
-      arguments: [
-        "inspect-analysis-view",
-        JSON.stringify(request),
-        "--evidence-bundle",
-        bundle,
-        "--json",
-      ],
+      arguments: inspectViewBundleArgs(request, bundle),
     });
     expect(offline.exitCode, offline.stderr).toBe(0);
     expect(viewContract.outputSchema.parse(offline.json)).toEqual(
@@ -222,7 +257,7 @@ cliTest(
       viewContract.outputSchema.parse(fromFile.structuredContent)
         .normalized_result,
     ).toEqual(page);
-    await checkSelectors(call, parent.evidence_id);
+    await checkSelectors(call, parent.evidence_id, module);
   },
 );
 

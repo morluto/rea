@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { err, ok, type Result } from "./result.js";
+import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
 
 export const AR_MAGIC = Buffer.from("!<arch>\n", "ascii");
 const THIN_MAGIC = Buffer.from("!<thin>\n", "ascii");
@@ -44,19 +45,25 @@ export interface ArHeader {
   readonly mode: number | null;
 }
 
-export const AR_SYMBOL_NAMES: ReadonlySet<string> = new Set([
-  "/",
-  "/SYM64/",
+export const AR_BSD_SYMBOL_NAMES: ReadonlySet<string> = new Set([
   "__.SYMDEF",
   "__.SYMDEF SORTED",
   "__.SYMDEF_64",
   "__.SYMDEF_64 SORTED",
 ]);
 
-/** Only the fixed header's trailing ASCII spaces are padding. */
+export const AR_SYMBOL_NAMES: ReadonlySet<string> = new Set([
+  "/",
+  "/SYM64/",
+  ...AR_BSD_SYMBOL_NAMES,
+]);
+
+export const COFF_EC_INDEX = "/<ECSYMBOLS>/";
+
 export const readArHeader = (
   bytes: Uint8Array,
   archiveKind: "regular" | "thin" = "regular",
+  allowCoffEcIndex = false,
 ): Result<ArHeader, "header" | "size" | "name"> => {
   const header = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (
@@ -66,14 +73,18 @@ export const readArHeader = (
   )
     return err("header");
   const field = (start: number, end: number): string =>
-    header.toString("latin1", start, end).trim();
+    header.toString("latin1", start, end).replace(/^ +| +$/gu, "");
   const size = numberField(field(48, 58), 10);
   if (size === null) return err("size");
   const rawName = header.toString("latin1", 0, 16).replace(/ +$/u, "");
   let name: ArName;
   if (rawName === "//") name = { kind: "gnu-table" };
-  else if (AR_SYMBOL_NAMES.has(rawName))
+  else if (
+    AR_SYMBOL_NAMES.has(rawName) ||
+    (allowCoffEcIndex && rawName === COFF_EC_INDEX)
+  )
     name = { kind: "symbol-table", value: rawName };
+  else if (rawName === COFF_EC_INDEX) name = { kind: "short", value: rawName };
   else if (rawName.startsWith("#1/")) {
     const length = numberField(rawName.slice(3), 10);
     if (length === null) return err("name");
@@ -107,7 +118,6 @@ export const readArHeader = (
   });
 };
 
-/** BSD inline names may have trailing NUL padding, but not interior NULs. */
 export const arInlineName = (bytes: Buffer): Buffer | null => {
   let end = bytes.length;
   while (end > 0 && bytes[end - 1] === 0) end -= 1;
@@ -115,20 +125,175 @@ export const arInlineName = (bytes: Buffer): Buffer | null => {
   return name.includes(0) ? null : name;
 };
 
+const FIRST_MEMBER_DATA_OFFSET = AR_MAGIC.length + AR_HEADER_BYTES;
+
+const isDebianMarker = (
+  prefix: Uint8Array,
+  { name, size }: ArHeader,
+): boolean => {
+  if (name.kind === "short") return name.value === "debian-binary";
+  if (
+    name.kind !== "bsd-inline" ||
+    name.length > size ||
+    name.length > prefix.length - FIRST_MEMBER_DATA_OFFSET
+  )
+    return false;
+  const value = arInlineName(
+    Buffer.from(
+      prefix.buffer,
+      prefix.byteOffset + FIRST_MEMBER_DATA_OFFSET,
+      name.length,
+    ),
+  );
+  return value !== null && value.equals(Buffer.from("debian-binary"));
+};
+
+export const recognizeArPrefix = (
+  prefix: Uint8Array,
+):
+  | { readonly format: "ar" | "deb"; readonly hasMemberHeader: boolean }
+  | undefined => {
+  const kind = arArchiveKind(prefix);
+  if (kind === undefined) return undefined;
+  const parsed = readArHeader(
+    prefix.subarray(AR_MAGIC.length, FIRST_MEMBER_DATA_OFFSET),
+    kind,
+  );
+  return {
+    format:
+      kind === "regular" && parsed.ok && isDebianMarker(prefix, parsed.value)
+        ? "deb"
+        : "ar",
+    hasMemberHeader: parsed.ok,
+  };
+};
+
+export type ArMemberName = Result<
+  string,
+  "missing-table" | "reference" | "encoding"
+>;
+
+export interface ArMember {
+  readonly header: ArHeader;
+  readonly name: ArMemberName;
+  readonly dataOffset: number;
+  readonly dataSize: number;
+}
+
+export interface ArReadRange {
+  readonly offset: number;
+  readonly availableBytes: number;
+  readonly requiredBytes: number;
+}
+
+export const arReadRange = (
+  fileSize: number,
+  offset: number,
+  requiredBytes: number,
+): ArReadRange => ({
+  offset,
+  availableBytes: fileSize - offset,
+  requiredBytes,
+});
+
+export type ArMemberFailure =
+  | {
+      readonly kind: "truncated-header" | "inline-name-bounds";
+      readonly range: ArReadRange;
+    }
+  | { readonly kind: "header"; readonly reason: "header" | "size" | "name" }
+  | {
+      readonly kind: "inline-name";
+      readonly reason: "thin" | "length";
+    }
+  | { readonly kind: "name-limit"; readonly required: number };
+
+const decodedArName = (bytes: Buffer | null): ArMemberName => {
+  const text = bytes === null ? null : decodeUtf8PreservingBomOrNull(bytes);
+  return text === null || text.length === 0 || text.includes("\0")
+    ? err("encoding")
+    : ok(text);
+};
+
+export const readArMember = async (
+  read: (offset: number, length: number) => Buffer | Promise<Buffer>,
+  fileSize: number,
+  offset: number,
+  options: {
+    readonly archiveKind: "regular" | "thin";
+    readonly allowCoffEcIndex?: boolean;
+    readonly nameTable: ArNameTable | undefined;
+    readonly maxNameBytes: number;
+  },
+): Promise<Result<ArMember, ArMemberFailure>> => {
+  if (offset + AR_HEADER_BYTES > fileSize)
+    return err({
+      kind: "truncated-header",
+      range: arReadRange(fileSize, offset, AR_HEADER_BYTES),
+    });
+  const parsed = readArHeader(
+    await read(offset, AR_HEADER_BYTES),
+    options.archiveKind,
+    options.allowCoffEcIndex,
+  );
+  if (!parsed.ok) return err({ kind: "header", reason: parsed.error });
+  const header = parsed.value;
+  const dataOffset = offset + AR_HEADER_BYTES;
+  const member = (name: ArMemberName, nameBytes = 0) =>
+    ok({
+      header,
+      name,
+      dataOffset: dataOffset + nameBytes,
+      dataSize: header.size - nameBytes,
+    });
+  const { name } = header;
+  if (name.kind === "bsd-inline") {
+    const reason =
+      options.archiveKind === "thin"
+        ? "thin"
+        : name.length > header.size
+          ? "length"
+          : undefined;
+    if (reason !== undefined) return err({ kind: "inline-name", reason });
+    const available = fileSize - dataOffset;
+    if (name.length > options.maxNameBytes || name.length > available)
+      return err({
+        kind: "inline-name-bounds",
+        range: arReadRange(fileSize, dataOffset, name.length),
+      });
+    const raw = arInlineName(await read(dataOffset, name.length));
+    return member(decodedArName(raw), name.length);
+  }
+  if (name.kind === "gnu-reference") {
+    if (options.nameTable === undefined) return member(err("missing-table"));
+    const resolved = options.nameTable.resolve(
+      name.offset,
+      options.maxNameBytes,
+    );
+    if (resolved.ok) return member(decodedArName(resolved.value));
+    return resolved.error.kind === "limit"
+      ? err({ kind: "name-limit", required: resolved.error.required })
+      : member(err("reference"));
+  }
+  return member(
+    name.kind === "gnu-table"
+      ? ok("//")
+      : decodedArName(Buffer.from(name.value, "latin1")),
+  );
+};
+
 type ArNameLookup = Result<Buffer, { readonly kind: "reference" }>;
 
-/**
- * Each admitted table owns its parsed entries, including malformed ones.
- * GNU entries end with "/\n". The Microsoft PE/COFF archive format stores
- * NUL-terminated names instead, so a table whose final byte is NUL uses that
- * convention for every entry.
- */
+const GNU_NAME_TERMINATOR = Buffer.from("/\n", "ascii");
+const COFF_NAME_TERMINATOR = Buffer.of(0);
+
 export class ArNameTable {
   readonly #entries = new Map<number, ArNameLookup>();
-  readonly #separator: number;
+  readonly #terminator: Buffer;
 
   constructor(private readonly table: Buffer) {
-    this.#separator = table.at(-1) === 0 ? 0x00 : 0x0a;
+    const final = table.at(-1) === 0x0a ? table.at(-2) : table.at(-1);
+    this.#terminator = final === 0 ? COFF_NAME_TERMINATOR : GNU_NAME_TERMINATOR;
   }
 
   resolve(
@@ -139,9 +304,14 @@ export class ArNameTable {
     | { readonly kind: "reference" }
     | { readonly kind: "limit"; readonly required: number }
   > {
+    const terminatorStart = offset - this.#terminator.length;
     if (
       offset >= this.table.length ||
-      (offset > 0 && this.table[offset - 1] !== this.#separator)
+      (offset !== 0 &&
+        (terminatorStart < 0 ||
+          !this.table
+            .subarray(terminatorStart, offset)
+            .equals(this.#terminator)))
     )
       return err({ kind: "reference" });
     let entry = this.#entries.get(offset);
@@ -156,14 +326,10 @@ export class ArNameTable {
   }
 
   #entry(offset: number): ArNameLookup {
-    const end = this.table.indexOf(this.#separator, offset);
-    if (this.#separator === 0x00)
-      return end > offset
-        ? ok(this.table.subarray(offset, end))
-        : err({ kind: "reference" });
-    return end <= offset || this.table[end - 1] !== 0x2f
-      ? err({ kind: "reference" })
-      : ok(this.table.subarray(offset, end - 1));
+    const end = this.table.indexOf(this.#terminator, offset);
+    return end > offset
+      ? ok(this.table.subarray(offset, end))
+      : err({ kind: "reference" });
   }
 }
 

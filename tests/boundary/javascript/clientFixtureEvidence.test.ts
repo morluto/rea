@@ -5,20 +5,21 @@ import { join } from "node:path";
 
 import { expect, it } from "vitest";
 
+import { clientCatalogFixture } from "../../../scripts/verify/clients/catalog.mjs";
 import { assertClientJavaScriptFixtureEvidence } from "../../../scripts/verify/clients/javascript-fixture.mjs";
 import {
   createJavaScriptApplicationGraph,
   createJavaScriptApplicationNode,
 } from "../../../src/domain/javascript/javascriptApplicationGraph.js";
 import { createJavaScriptSemanticGraph } from "../../../src/domain/javascript/javascriptSemanticGraph.js";
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { JAVASCRIPT_APPLICATION_CONTRACT } from "../../../src/contracts/javascript/javascriptApplicationContract.js";
+import { SESSION_TOOL_CONTRACTS } from "../../../src/contracts/sessionToolContracts.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
 
 it("checks native client fixture Evidence, provenance, and every result observation", async () => {
   const target = await createTestTempDirectory("rea-client-evidence-");
-  // Independent source exercises the verifier's expectations through production
-  // analysis instead of manufacturing a copy of its graph representation.
   await writeFile(
     join(target, "result.js"),
     'export function result() { return { count: 7, clientCompatibility: "REA_CLIENT_FIXTURE" }; }',
@@ -35,6 +36,18 @@ it("checks native client fixture Evidence, provenance, and every result observat
   const evidence = validated.evidence;
   expect(evidence.evidence_id).toBe(result.value.evidence_id);
   expect(validated.shapes.length).toBeGreaterThan(0);
+
+  const selectedContracts: string[] = [];
+  await assertClientJavaScriptFixtureEvidence(result.value, target, (name) => {
+    selectedContracts.push(name);
+    return JAVASCRIPT_APPLICATION_CONTRACT;
+  });
+  expect(selectedContracts).toEqual(["analyze_javascript_application"]);
+  await expect(
+    assertClientJavaScriptFixtureEvidence(result.value, target, () => {
+      throw new Error("selected runtime schema refused this Evidence");
+    }),
+  ).rejects.toThrow("selected runtime schema refused");
 
   await expect(
     assertClientJavaScriptFixtureEvidence({}, target),
@@ -131,17 +144,40 @@ it("checks native client fixture Evidence, provenance, and every result observat
       projection_complete: false,
     },
   });
-  // Establish schema-valid fixtures so rejection proves the client assertion.
-  toolContract("analyze_javascript_application").outputSchema.parse(incomplete);
+  JAVASCRIPT_APPLICATION_CONTRACT.outputSchema.parse(incomplete);
   await expect(
     assertClientJavaScriptFixtureEvidence(incomplete, target),
   ).rejects.toThrow("complete return-shape coverage");
 
   const missingLiteral = withDuplicate({ ...shape, static_return_shapes: [] });
-  toolContract("analyze_javascript_application").outputSchema.parse(
-    missingLiteral,
-  );
+  JAVASCRIPT_APPLICATION_CONTRACT.outputSchema.parse(missingLiteral);
   await expect(
     assertClientJavaScriptFixtureEvidence(missingLiteral, target),
   ).rejects.toThrow("compatibility literal");
+});
+
+it("uses the selected contract reader for full and scoped client catalogs", () => {
+  const selected = [
+    JAVASCRIPT_APPLICATION_CONTRACT,
+    contractNamed(SESSION_TOOL_CONTRACTS, "binary_session"),
+  ];
+  const readContracts: NonNullable<
+    Parameters<typeof clientCatalogFixture>[1]
+  > = (families) =>
+    families === undefined
+      ? selected
+      : selected.filter(
+          ({ name }) => name === "analyze_javascript_application",
+        );
+  const full = clientCatalogFixture("call", readContracts);
+  expect(() =>
+    full.assertNames(["binary_session", "analyze_javascript_application"]),
+  ).not.toThrow();
+  const scoped = clientCatalogFixture("scoped-chat", readContracts);
+  expect(() =>
+    scoped.assertNames(["analyze_javascript_application"]),
+  ).not.toThrow();
+  expect(() => scoped.assertNames(["binary_session"])).toThrow(
+    "The native client must expose exactly the configured REA catalog",
+  );
 });

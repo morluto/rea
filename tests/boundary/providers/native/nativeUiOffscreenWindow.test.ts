@@ -23,9 +23,6 @@ const scopeSchema = z.object({
   window_id: z.number().int().positive(),
 });
 
-// Ownership starts with the launch: the app inherits the launcher's run token, so
-// the sweep finds it with or without a ready record. /usr/bin/open's own token is
-// withheld, so its retained handle must stop it before the sweep can succeed.
 const launch = async (bundle: string, name: string) => {
   const coordinates = join(bundle, "..", `${name}.json`);
   await writeFile(coordinates, "");
@@ -56,9 +53,6 @@ const launch = async (bundle: string, name: string) => {
   }
 };
 
-// The fixture window is real and never ordered in; the helper is compiled and run
-// by the production runtime. Capture is off for the raw helper reads, so these
-// facts need no Accessibility or Screen Recording permission.
 it.skipIf(process.platform !== "darwin")(
   "selects a window that exists off screen and still refuses absent and foreign windows",
   { tags: ["long-running"] },
@@ -108,8 +102,6 @@ it.skipIf(process.platform !== "darwin")(
         code: "window-mismatch",
       });
 
-    // Through the shared observation, the window is no longer called absent. Its
-    // outcome depends on the host's permissions, which this test does not select.
     const options = { environment: process.env, runtime };
     const observed = await observeNativeUi(
       target.value,
@@ -120,7 +112,6 @@ it.skipIf(process.platform !== "darwin")(
     if (!observed.ok)
       expect(JSON.stringify(observed.error)).not.toContain("window-mismatch");
 
-    // The fact the verifier's changed-bytes check reads.
     const changed = await observeNativeUi(
       { ...target.value, sha256: "0".repeat(64) },
       "observe_native_ui",

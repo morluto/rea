@@ -18,7 +18,6 @@ import {
 } from "./mcp-verifier-results.mjs";
 import { completeEvidenceClient } from "./complete-evidence.mjs";
 
-/** Prove actual MCP owner exit releases the demo singleton for subsequent CLI/MCP sessions. */
 export async function verifyLinuxHopperOwnerExit({
   primary,
   secondary,
@@ -46,7 +45,6 @@ export async function verifyLinuxHopperOwnerExit({
         env: environment,
         stderr: "pipe",
       });
-      // Drain launcher diagnostics even on the deliberately interrupted owner.
       transport.stderr?.resume();
       const client = completeEvidenceClient(
         new Client({ name: "hopper-owner-exit", version: "1" }),
@@ -134,7 +132,6 @@ export async function verifyLinuxHopperOwnerExit({
           await delay(100);
         } while (Date.now() < deadline);
         assert.equal(cleanup.cleaned, true, JSON.stringify(cleanup));
-        // The SIGKILL case must recover the stale lease for both target identities.
         for (const target of [primary, secondary]) {
           const result = await commands.exec(
             process.execPath,

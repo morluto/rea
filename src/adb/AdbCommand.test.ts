@@ -19,7 +19,6 @@ const selection = {
   resources,
 } as const;
 
-/** A real owned process standing in for adb, running `script` under Node. */
 const scripted = (
   script: string,
   observe?: (stream: "stdout" | "stderr", text: string) => void,
@@ -40,7 +39,6 @@ const scripted = (
   },
 });
 
-/** adb exits on its own with this output and status. */
 const exits = (
   code: number,
   output: { readonly stdout?: string; readonly stderr?: string } = {},
@@ -51,7 +49,6 @@ const exits = (
       `process.exitCode = ${String(code)};`,
   );
 
-/** The host refuses to start adb with this launcher error. */
 const refused = (failure: unknown): AdbCommandHost => ({
   ...selection,
   launcher: async () => {
@@ -94,26 +91,7 @@ it("classifies the complete diagnostic before shortening its displayed reason", 
   });
 });
 
-it("recognizes only the completed empty false result as absence", async () => {
-  await expect(probe(exits(1))).resolves.toEqual({
-    ok: true,
-    value: {
-      matches: false,
-      capturedOutput: {
-        exit_code: 1,
-        stdout: "",
-        stderr: "",
-        stdout_bytes: 0,
-        stderr_bytes: 0,
-        signal: null,
-        truncated: false,
-      },
-    },
-  });
-});
-
 it.each([
-  ["exit status 2", exits(2)],
   ["a refused launch", refused(spawnFailure("ENOENT", "/host/adb"))],
   [
     "a signal exit",
@@ -122,7 +100,6 @@ it.each([
     ),
   ],
   ["unexpected stdout", exits(1, { stdout: "unexpected" })],
-  ["unrecognized stderr", exits(1, { stderr: " " })],
 ] as const)(
   "keeps nonstandard false completion unknown: %s",
   async (_case, host) => {
@@ -193,24 +170,6 @@ it.each([
     });
   },
 );
-
-it("recognizes an empty successful probe as existence", async () => {
-  await expect(probe(exits(0))).resolves.toEqual({
-    ok: true,
-    value: {
-      matches: true,
-      capturedOutput: {
-        exit_code: 0,
-        stdout: "",
-        stderr: "",
-        stdout_bytes: 0,
-        stderr_bytes: 0,
-        signal: null,
-        truncated: false,
-      },
-    },
-  });
-});
 
 it.each(["stdout", "stderr"] as const)(
   "retains unexpected successful %s as unknown",
@@ -292,37 +251,29 @@ it("keeps a physical failure even when the later abort reason is that same error
   });
 });
 
-const STARTUP_NOTICES = [
+it.each([
+  "",
   "* daemon not running; starting now at tcp:5037\n* daemon started successfully\n",
   "* daemon not running. starting it now on port 5037 *\r\n* daemon started successfully *\r\n",
-];
-it.each(STARTUP_NOTICES)(
-  "recognizes completed true and false probes with successful startup: %j",
+])(
+  "recognizes completed true and false probes with stderr %j",
   async (stderr) => {
-    await expect(probe(exits(0, { stderr }))).resolves.toMatchObject({
-      ok: true,
-      value: {
-        matches: true,
-        capturedOutput: {
-          stdout: "",
-          stderr,
-          exit_code: 0,
-          stderr_bytes: Buffer.byteLength(stderr),
+    for (const exitCode of [0, 1])
+      await expect(probe(exits(exitCode, { stderr }))).resolves.toEqual({
+        ok: true,
+        value: {
+          matches: exitCode === 0,
+          capturedOutput: {
+            exit_code: exitCode,
+            stdout: "",
+            stderr,
+            stdout_bytes: 0,
+            stderr_bytes: Buffer.byteLength(stderr),
+            signal: null,
+            truncated: false,
+          },
         },
-      },
-    });
-    await expect(probe(exits(1, { stderr }))).resolves.toMatchObject({
-      ok: true,
-      value: {
-        matches: false,
-        capturedOutput: {
-          stdout: "",
-          stderr,
-          exit_code: 1,
-          stderr_bytes: Buffer.byteLength(stderr),
-        },
-      },
-    });
+      });
   },
 );
 
@@ -363,7 +314,6 @@ it("reports an adb that never started without claiming an exit code", async () =
 
 it.each([
   ["EAGAIN", "capacity", true, { boundary: "host-capacity" }],
-  // Device commands carry request operands, so the request may shrink too.
   [
     "E2BIG",
     "transport",

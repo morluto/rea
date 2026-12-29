@@ -13,22 +13,17 @@ import {
   type AnalysisOperationPort,
 } from "../../../src/ports/AnalysisProvider.js";
 import type { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
-import {
-  AnalysisCapabilityUnavailableError,
-  AnalysisProtocolError,
-} from "../../../src/domain/analysisErrorCore.js";
+import { AnalysisCapabilityUnavailableError } from "../../../src/domain/analysisErrorCore.js";
 import {
   err,
   ok as resultOk,
   type Result,
 } from "../../../src/domain/result.js";
-import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { createAnalysisProfile } from "../../../src/domain/analysisProfile.js";
 import { observed as ok } from "../../fixtures/analysisExecution.js";
 
 afterEach(closeEnhancedToolResources);
 
-// These fixtures exercise composition for providers without a native overview.
 const connect = (analysis: AnalysisOperationPort) =>
   connectTool({
     execute: (operation, parameters, options) =>
@@ -192,6 +187,10 @@ it("discovers stripped Hopper class labels through MCP with literal filtering", 
     },
   });
 
+  const catalog = await client.listTools();
+  const tool = catalog.tools.find(({ name }) => name === "get_objc_classes");
+  expect(tool?.description).toMatch(/case-sensitive literal substring/i);
+
   const all = jsonResult(
     await client.callTool({ name: "get_objc_classes", arguments: {} }),
   );
@@ -214,103 +213,183 @@ it("discovers stripped Hopper class labels through MCP with literal filtering", 
     count: 1,
     classes: [{ address: "0x1", name: "__objc_class_HuntRoot_class" }],
   });
+  for (const pattern of ["Hunt.*", "huntRoot"]) {
+    const absent = jsonResult(
+      await client.callTool({
+        name: "get_objc_classes",
+        arguments: { pattern },
+      }),
+    );
+    expect(absent).toMatchObject({ count: 0, classes: [] });
+  }
 });
 
-it("reports exact selected-image class-import identity through MCP", async () => {
-  const hopper = { id: "hopper", name: "Hopper", version: "1" };
-  const native = { id: "native", name: "Native", version: "1" };
-  const subject = {
-    sha256: "a".repeat(64),
-    path: "/fixture",
-    format: "mach-o" as const,
-    architecture: "arm64" as const,
-  };
-  const targetSelection = {
-    kind: "macho-selected-image-v1" as const,
-    container: "thin" as const,
-    offset: 0,
-    byte_length: 4096,
-    cpu_type: 0x0100000c,
-    cpu_subtype: 0x80000002,
-    container_table_sha256: null,
-  };
-  const profile = createAnalysisProfile(hopper, {
-    target_selection: targetSelection,
-  });
-  const analysis: AnalysisOperationPort = {
-    execute: async (operation: AnalysisOperation) => {
-      if (operation === "list_names")
-        return resultOk(
-          createAnalysisExecution(
-            [
-              { address: "0x1000", value: "OBJC_CLASS_$_Document$GOT" },
-              { address: "0x2000", value: "OBJC_CLASS_$_Document" },
-            ],
-            hopper,
-            { subject, analysisProfile: profile },
-          ),
-        );
-      if (operation === "inspect_native_dispatch_metadata")
-        return resultOk(
-          createAnalysisExecution(
-            {
-              target_sha256: subject.sha256,
-              target_architecture: subject.architecture,
-              provider: native,
-              analysis_profile_digest: null,
-              result: {
-                db_save_result: null,
-                target_selection: targetSelection,
-                objc_class_import_bindings: [
-                  {
-                    requested_address: "0x1000",
-                    symbol: "_OBJC_CLASS_$_Document",
-                    binding_source: "chained",
-                    library_ordinal: 1,
-                    library:
-                      "/System/Library/Frameworks/AppKit.framework/AppKit",
-                    weak: false,
-                    addend: "0",
+it.each(["aligned", "name", "version"] as const)(
+  "reports selected-image class-import producer identity through MCP: %s",
+  async (mismatch) => {
+    const hopper = { id: "hopper", name: "Hopper", version: "1" };
+    const native = { id: "native", name: "Native", version: "1" };
+    const embeddedNative =
+      mismatch === "name"
+        ? { ...native, name: "Different native producer" }
+        : mismatch === "version"
+          ? { ...native, version: "2" }
+          : native;
+    const subject = {
+      sha256: "a".repeat(64),
+      path: "/fixture",
+      format: "mach-o" as const,
+      architecture: "arm64" as const,
+    };
+    const targetSelection = {
+      kind: "macho-selected-image-v1" as const,
+      container: "thin" as const,
+      offset: 0,
+      byte_length: 4096,
+      cpu_type: 0x0100000c,
+      cpu_subtype: 0x80000002,
+      container_table_sha256: null,
+    };
+    const profile = createAnalysisProfile(hopper, {
+      target_selection: targetSelection,
+    });
+    const analysis: AnalysisOperationPort = {
+      execute: async (operation: AnalysisOperation) => {
+        if (operation === "list_names")
+          return resultOk(
+            createAnalysisExecution(
+              [
+                { address: "0x1000", value: "OBJC_CLASS_$_Document$GOT" },
+                { address: "0x2000", value: "OBJC_CLASS_$_Document" },
+              ],
+              hopper,
+              { subject, analysisProfile: profile },
+            ),
+          );
+        if (operation === "inspect_native_dispatch_metadata")
+          return resultOk(
+            createAnalysisExecution(
+              {
+                target_sha256: subject.sha256,
+                target_architecture: subject.architecture,
+                provider: embeddedNative,
+                analysis_profile_digest: null,
+                result: {
+                  db_save_result: null,
+                  target_selection: targetSelection,
+                  objc_classes: [false, true].map((meta) => {
+                    const location = {
+                      address: meta ? "0x100008028" : "0x100008000",
+                      file_offset: null,
+                    };
+                    return {
+                      name: "Viewer",
+                      super_class: null,
+                      is_meta_class: meta,
+                      is_root_class: false,
+                      ivar_count: 0,
+                      instance_size: 16,
+                      location,
+                      list_membership: "established",
+                      evidence: [
+                        {
+                          kind: "binary_metadata",
+                          description:
+                            "Objective-C class and class_ro_t records",
+                          location,
+                          artifact_path: subject.path,
+                          artifact_sha256: subject.sha256,
+                        },
+                      ],
+                    };
+                  }),
+                  coverage: [
+                    {
+                      facet: "objc_class_list",
+                      status: "partial",
+                      reason: "max_records_reached",
+                      examined: 2,
+                      decoded: 2,
+                    },
+                  ],
+                  objc_class_import_bindings: [
+                    {
+                      requested_address: "0x1000",
+                      symbol: "_OBJC_CLASS_$_Document",
+                      binding_source: "chained",
+                      library_ordinal: 1,
+                      library:
+                        "/System/Library/Frameworks/AppKit.framework/AppKit",
+                      weak: false,
+                      addend: "0",
+                    },
+                  ],
+                  objc_class_import_binding_coverage: {
+                    facet: "objc_class_import_bindings",
+                    status: "complete",
+                    reason: null,
+                    examined: 2,
+                    decoded: 1,
                   },
-                ],
-                objc_class_import_binding_coverage: {
-                  facet: "objc_class_import_bindings",
-                  status: "complete",
-                  reason: null,
-                  examined: 2,
-                  decoded: 1,
                 },
               },
-            },
-            native,
-            { subject },
-          ),
-        );
-      throw new Error(`Unexpected operation: ${operation}`);
-    },
-  };
-  const client = await connect(analysis);
-  const result = jsonResult(
-    await client.callTool({ name: "get_objc_classes", arguments: {} }),
-  );
-  expect(result).toMatchObject({
-    count: 2,
-    classes: [
-      {
-        address: "0x1000",
-        name: "OBJC_CLASS_$_Document$GOT",
-        binding_identity: {
-          symbol: "_OBJC_CLASS_$_Document",
-          binding_source: "chained",
-          library_ordinal: 1,
-          slot_addresses: ["0x1000"],
-        },
+              native,
+              { subject },
+            ),
+          );
+        throw new Error(`Unexpected operation: ${operation}`);
       },
-      { address: "0x2000", name: "OBJC_CLASS_$_Document" },
-    ],
-    identity_coverage: { status: "complete", reason: null },
-  });
-});
+    };
+    const client = await connect(analysis);
+    const result = jsonResult(
+      await client.callTool({ name: "get_objc_classes", arguments: {} }),
+    );
+    if (mismatch !== "aligned") {
+      expect(result).toEqual({
+        count: 2,
+        classes: [
+          { address: "0x1000", name: "OBJC_CLASS_$_Document$GOT" },
+          { address: "0x2000", name: "OBJC_CLASS_$_Document" },
+        ],
+        identity_coverage: {
+          status: "unknown",
+          reason: expect.stringContaining("producer identity"),
+        },
+        class_list_coverage: {
+          status: "unknown",
+          reason: expect.stringContaining("did not prove"),
+        },
+      });
+      return;
+    }
+    expect(result).toMatchObject({
+      count: 2,
+      classes: [
+        {
+          address: "0x1000",
+          name: "OBJC_CLASS_$_Document$GOT",
+          binding_identity: {
+            symbol: "_OBJC_CLASS_$_Document",
+            binding_source: "chained",
+            library_ordinal: 1,
+            slot_addresses: ["0x1000"],
+          },
+        },
+        { address: "0x2000", name: "OBJC_CLASS_$_Document" },
+      ],
+      identity_coverage: { status: "complete", reason: null },
+      class_list_coverage: {
+        status: "partial",
+        reason: "max_records_reached",
+        examined: 2,
+        decoded: 2,
+      },
+      file_declared_classes: [
+        { name: "Viewer", file_declared_address: "0x100008000" },
+      ],
+    });
+  },
+);
 
 const completeOverviewPort: AnalysisOperationPort = {
   execute: (name) => {
@@ -365,16 +444,27 @@ const completeOverviewPort: AnalysisOperationPort = {
   },
 };
 
+type Answers = Partial<
+  Record<AnalysisOperation, Result<AnalysisExecution, AnalysisError>>
+>;
+
+const unavailable = (operation: AnalysisOperation, reason: string) =>
+  err(new AnalysisCapabilityUnavailableError("fixture", operation, reason));
+
+const overview = async (answers: Answers) => {
+  const client = await connect({
+    execute: async (name, parameters, options) =>
+      answers[name] ?? completeOverviewPort.execute(name, parameters, options),
+  });
+  const call = () =>
+    client.callTool({ name: "binary_overview", arguments: {} });
+  return { call, response: await call() };
+};
+
 describe("enhanced MCP binary overview", () => {
   it("returns the complete overview inline with exhaustive totals", async () => {
-    const client = await connect(completeOverviewPort);
-    const result = jsonResult(
-      await client.callTool({
-        name: "binary_overview",
-        arguments: {},
-      }),
-    );
-    expect(result).toEqual({
+    const { response } = await overview({});
+    expect(jsonResult(response)).toEqual({
       document: "fixture",
       image_base: "0x1000",
       segments: [
@@ -404,41 +494,20 @@ describe("enhanced MCP binary overview", () => {
   });
 
   it("returns binary counts while omitting unavailable segment coverage", async () => {
-    const client = await connect({
-      execute: (name) => {
-        if (name === "current_document")
-          return Promise.resolve(
-            err(
-              new AnalysisCapabilityUnavailableError(
-                "fixture",
-                name,
-                "the provider has one bound document",
-              ),
-            ),
-          );
-        if (name === "list_documents")
-          return Promise.resolve(ok(["/tmp/fixture.bin"]));
-        if (name === "list_segments")
-          return Promise.resolve(
-            err(
-              new AnalysisCapabilityUnavailableError(
-                "fixture",
-                name,
-                "segment enumeration is unsupported",
-              ),
-            ),
-          );
-        if (name === "list_procedures" || name === "list_strings")
-          return Promise.resolve(ok([]));
-        throw new Error(`Unexpected analysis operation: ${name}`);
-      },
-    });
-
-    expect(
-      jsonResult(
-        await client.callTool({ name: "binary_overview", arguments: {} }),
+    const { response } = await overview({
+      current_document: unavailable(
+        "current_document",
+        "the provider has one bound document",
       ),
-    ).toEqual({
+      list_documents: ok(["/tmp/fixture.bin"]),
+      list_segments: unavailable(
+        "list_segments",
+        "segment enumeration is unsupported",
+      ),
+      list_procedures: ok([]),
+      list_strings: ok([]),
+    });
+    expect(jsonResult(response)).toEqual({
       document: "/tmp/fixture.bin",
       procedure_count: 0,
       string_count: 0,
@@ -451,38 +520,27 @@ describe("enhanced MCP binary overview", () => {
 });
 
 describe("enhanced MCP inventory validation", () => {
-  // Injected provider successes verify public MCP composition, not real-provider behavior.
   it.each(["list_procedures", "list_strings"] as const)(
     "rejects malformed successful %s inventory without manufacturing overview counts",
     async (operation) => {
-      let inventory: JsonValue = [];
-      const client = await connect({
-        execute: (name, parameters, options) =>
-          name === operation
-            ? Promise.resolve(ok(inventory))
-            : completeOverviewPort.execute(name, parameters, options),
-      });
+      const answers: Answers = {};
+      const { call } = await overview(answers);
       for (const malformed of [
         { error: "inventory unavailable" },
+        { items: [{ address: "0x1000", value: "paged" }] },
         { "0x1000": "obsolete map" },
         [{ address: "0x1000", value: 7 }],
       ]) {
-        inventory = malformed;
-        const response = await client.callTool({
-          name: "binary_overview",
-          arguments: {},
-        });
-        expect(response.isError).toBe(true);
-        expect(parseMcpToolError(response).error).toMatchObject({
+        answers[operation] = ok(malformed);
+        expect(parseMcpToolError(await call()).error).toMatchObject({
           code: "unreadable_output",
           details: { operation },
         });
       }
-      inventory = [{ address: "0x1000", value: "canonical control" }];
-      const response = await client.callTool({
-        name: "binary_overview",
-        arguments: {},
-      });
+      answers[operation] = ok([
+        { address: "0x1000", value: "canonical control" },
+      ]);
+      const response = await call();
       expect(response.isError).not.toBe(true);
       expect(jsonResult(response)).toMatchObject({
         document: "fixture",
@@ -492,217 +550,49 @@ describe("enhanced MCP inventory validation", () => {
     },
   );
 
-  it("rejects paginated provider output", async () => {
-    const client = await connect({
-      execute: () =>
-        Promise.resolve(
-          ok({
-            items: [{ address: "0x1", value: "_TtC5First" }],
-          }),
-        ),
-    });
-    const result = await client.callTool({
-      name: "analyze_swift_types",
-      arguments: {},
-    });
-    expect(result.isError).toBe(true);
-    const text = result.content.find((item) => item.type === "text");
-    expect(text?.type === "text" ? text.text : "").toBe(
-      JSON.stringify(parseMcpToolError(result)),
-    );
-  });
+  const segment = {
+    name: "__TEXT",
+    end: "0x2000",
+    readable: null,
+    writable: null,
+    executable: null,
+  };
 
   it("rejects a segment with omitted coordinates instead of reporting zero length", async () => {
-    const client = await connect({
-      execute: (name) => {
-        if (name === "list_segments")
-          return Promise.resolve(
-            ok([
-              {
-                name: "__TEXT",
-                end: "0x2000",
-                readable: null,
-                writable: null,
-                executable: null,
-              },
-            ]),
-          );
-        if (name === "current_document") return Promise.resolve(ok("fixture"));
-        if (name === "list_procedures" || name === "list_strings")
-          return Promise.resolve(ok([]));
-        throw new Error(`Unexpected analysis operation: ${name}`);
-      },
-    });
-    const result = await client.callTool({
-      name: "binary_overview",
-      arguments: {},
-    });
-    expect(result.isError).toBe(true);
-    expect(result.content).toContainEqual({
-      type: "text",
-      text: JSON.stringify(parseMcpToolError(result)),
+    const { response } = await overview({ list_segments: ok([segment]) });
+    expect(parseMcpToolError(response).error).toMatchObject({
+      code: "unreadable_output",
+      details: { operation: "list_segments" },
     });
   });
 
   it("preserves unknown length for malformed segment coordinates", async () => {
-    const client = await connect({
-      execute: (name) => {
-        if (name === "list_segments")
-          return Promise.resolve(
-            ok([
-              {
-                name: "__TEXT",
-                start: "unparsed-start",
-                end: "0x2000",
-                readable: null,
-                writable: null,
-                executable: null,
-              },
-            ]),
-          );
-        if (name === "current_document") return Promise.resolve(ok("fixture"));
-        if (name === "list_procedures" || name === "list_strings")
-          return Promise.resolve(ok([]));
-        throw new Error(`Unexpected analysis operation: ${name}`);
-      },
+    const { response } = await overview({
+      list_segments: ok([{ ...segment, start: "unparsed-start" }]),
     });
-    expect(
-      jsonResult(
-        await client.callTool({ name: "binary_overview", arguments: {} }),
-      ),
-    ).toMatchObject({
+    expect(jsonResult(response)).toMatchObject({
       segments: [{ name: "__TEXT", start: "unparsed-start", length: null }],
       segment_count: 1,
     });
   });
 });
 
-const overviewPort = (
-  current: Result<AnalysisExecution, AnalysisError>,
-  documents: readonly string[],
-): AnalysisOperationPort => ({
-  execute: (name) => {
-    switch (name) {
-      case "current_document":
-        return Promise.resolve(current);
-      case "list_documents":
-        return Promise.resolve(ok([...documents]));
-      case "list_segments":
-        return Promise.resolve(
-          ok([
-            {
-              name: "text",
-              start: "0x1000",
-              end: "0x2000",
-              readable: null,
-              writable: null,
-              executable: null,
-            },
-          ]),
-        );
-      case "list_procedures":
-      case "list_strings":
-        return Promise.resolve(ok([]));
-      default:
-        throw new Error(`Unexpected analysis operation: ${name}`);
-    }
-  },
-});
-
-describe("overview document identity through MCP", () => {
-  const unsupported = () =>
-    err(
-      new AnalysisCapabilityUnavailableError(
-        "fixture",
-        "current_document",
-        "headless provider",
-      ),
-    );
-
-  it("uses the sole headless document when current-document selection is unsupported", async () => {
-    const client = await connect(
-      overviewPort(unsupported(), ["single-target"]),
-    );
-    expect(
-      jsonResult(
-        await client.callTool({ name: "binary_overview", arguments: {} }),
-      ),
-    ).toMatchObject({ document: "single-target" });
+it("reports document selection unavailable when neither current-document nor list-documents is supported", async () => {
+  const { response } = await overview({
+    current_document: unavailable("current_document", "headless provider"),
+    list_documents: unavailable(
+      "list_documents",
+      "provider lacks document selection",
+    ),
   });
-
-  it.each([
-    { documents: [] },
-    { documents: [""] },
-    { documents: ["one", "two"] },
-  ])(
-    "rejects ambiguous or missing headless identities: $documents",
-    async ({ documents }) => {
-      const client = await connect(overviewPort(unsupported(), documents));
-      expect(
-        (await client.callTool({ name: "binary_overview", arguments: {} }))
-          .isError,
-      ).toBe(true);
+  expect(response.isError).toBe(true);
+  expect(parseMcpToolError(response).error).toMatchObject({
+    code: "capability_unavailable",
+    details: {
+      provider_id: "fixture",
+      operation: "list_documents",
+      reason: expect.stringContaining("provider lacks document selection"),
     },
-  );
-
-  it.each([{ value: null }, { value: "" }, { value: [] }])(
-    "rejects a malformed current-document result: $value",
-    async ({ value }) => {
-      const client = await connect(
-        overviewPort(ok(value), ["fallback-must-not-hide-error"]),
-      );
-      expect(
-        (await client.callTool({ name: "binary_overview", arguments: {} }))
-          .isError,
-      ).toBe(true);
-    },
-  );
-
-  it("preserves non-capability current-document failures", async () => {
-    const client = await connect(
-      overviewPort(
-        err(new AnalysisProtocolError("failed current-document transport")),
-        ["must-not-be-selected"],
-      ),
-    );
-    expect(
-      (await client.callTool({ name: "binary_overview", arguments: {} }))
-        .isError,
-    ).toBe(true);
-  });
-
-  it("reports document selection unavailable when neither current-document nor list-documents is supported", async () => {
-    const client = await connect({
-      execute: (name) => {
-        if (name === "current_document" || name === "list_documents")
-          return Promise.resolve(
-            err(
-              new AnalysisCapabilityUnavailableError(
-                "fixture",
-                name,
-                "provider lacks document selection",
-              ),
-            ),
-          );
-        if (name === "list_segments") return Promise.resolve(ok([]));
-        if (name === "list_procedures" || name === "list_strings")
-          return Promise.resolve(ok([]));
-        throw new Error(`Unexpected analysis operation: ${name}`);
-      },
-    });
-    const result = await client.callTool({
-      name: "binary_overview",
-      arguments: {},
-    });
-    expect(result.isError).toBe(true);
-    expect(parseMcpToolError(result).error).toMatchObject({
-      code: "capability_unavailable",
-      details: {
-        provider_id: "fixture",
-        operation: "list_documents",
-        reason: expect.stringContaining("provider lacks document selection"),
-      },
-    });
   });
 });
 

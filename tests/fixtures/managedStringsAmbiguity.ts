@@ -29,8 +29,6 @@ export const managedStringsAmbiguity = (
   const layout = readManagedMetadataLayout(bytes, root, size);
   const module = layout.table(0);
   if (module === undefined) throw new Error("Fixture omitted its Module row");
-  // This small fixture uses 16-bit heap indices. Generation, Name and three
-  // GUID indices occupy the first five words. Two fields refer to GUID slot 1.
   bytes.writeUInt16LE(2, module.offset);
   if (options.nilName === true) bytes.writeUInt16LE(0, module.offset + 2);
   bytes.writeUInt16LE(options.invalidEnc === true ? 2 : 1, module.offset + 6);

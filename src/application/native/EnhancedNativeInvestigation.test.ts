@@ -1,6 +1,4 @@
 import { AnalysisCleanupLease } from "../../resources/AnalysisCleanupLease.js";
-// Fake-backed composition coverage; real provider verification lives in
-// `npm run verify:hopper` and `npm run verify:ghidra`.
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
@@ -1116,7 +1114,6 @@ describe("native UI action archive coverage", () => {
         .parse(result.value)
         .coverage.filter(({ facet }) => facet === "interface_builder_archives");
     };
-    // One document was found but no archive_decode facet was reported.
     expect(await trace([])).toEqual([
       {
         facet: "interface_builder_archives",
@@ -1200,7 +1197,6 @@ describe("object-match action resolution and graph node depths", () => {
           limitations: [],
         },
         {
-          // Shortcut makes helper-b reachable at shortest depth 3 instead of 4.
           id: "selector-a",
           from: "selector",
           to: "helper-a",
@@ -1211,19 +1207,21 @@ describe("object-match action resolution and graph node depths", () => {
         },
       ],
     };
-    const atDepth3 = await new EnhancedTools(
-      testAnalysis(
-        {
-          list_names: () => execution("list_names", [methodInventoryEntry]),
-          procedure_callees: (params) =>
-            execution(
-              "procedure_callees",
-              params.procedure === "0x3000" ? ["0x4000"] : [],
-            ),
-        },
-        deepDiamondGraph,
-      ),
-    ).execute("trace_native_ui_action", {
+    const diamondTools = () =>
+      new EnhancedTools(
+        testAnalysis(
+          {
+            list_names: () => execution("list_names", [methodInventoryEntry]),
+            procedure_callees: (params) =>
+              execution(
+                "procedure_callees",
+                params.procedure === "0x3000" ? ["0x4000"] : [],
+              ),
+          },
+          deepDiamondGraph,
+        ),
+      );
+    const atDepth3 = await diamondTools().execute("trace_native_ui_action", {
       action: "button",
       max_depth: 3,
     });
@@ -1243,19 +1241,7 @@ describe("object-match action resolution and graph node depths", () => {
       "native:function:0x4000",
     );
 
-    const atDepth4 = await new EnhancedTools(
-      testAnalysis(
-        {
-          list_names: () => execution("list_names", [methodInventoryEntry]),
-          procedure_callees: (params) =>
-            execution(
-              "procedure_callees",
-              params.procedure === "0x3000" ? ["0x4000"] : [],
-            ),
-        },
-        deepDiamondGraph,
-      ),
-    ).execute("trace_native_ui_action", {
+    const atDepth4 = await diamondTools().execute("trace_native_ui_action", {
       action: "button",
       max_depth: 4,
     });

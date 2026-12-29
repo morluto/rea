@@ -5,9 +5,8 @@ import { electronActiveObservationInputSchema } from "../../../src/domain/javasc
 import { ok as resultOk, err } from "../../../src/domain/result.js";
 import { mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { pathToFileURL } from "node:url";
 
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { InMemoryTransport, type Client } from "@modelcontextprotocol/client";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
@@ -28,6 +27,7 @@ import {
   type FakeCdpBrowser,
 } from "../../fixtures/fakeCdpBrowser.js";
 import { writeElectronBoundaryFixture } from "../../fixtures/electronBoundaryApplication.js";
+import { partialElectronScriptOptions } from "../../fixtures/webRuntime.js";
 import { createElectronActiveObservationFixtureResult } from "../../../src/domain/javascript/electronActiveObservation.fixture.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
@@ -36,23 +36,35 @@ import { toolAvailabilityInventory } from "../../../src/contracts/toolOutputSche
 import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
 import { emptyElectronPageCoverage } from "../../../src/domain/javascript/electronPageInspection.fixture.js";
 import type { ElectronPageInspection } from "../../../src/domain/javascript/electronObservation.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
-
-const testClient = (name: string) =>
-  new Client(
-    { name, version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+import { createSchemaClient as testClient } from "../../support/mcp/mcpFixture.js";
 
 const browsers: FakeCdpBrowser[] = [];
 const resources: Array<{ close(): Promise<unknown> }> = [];
 
-it("retains failed JavaScript inventory cleanup through server shutdown retries", async () => {
-  const { archive } = await createStrippedAsarAddon();
-  const session = createTestBinarySession(() => ({
+const idleSession = () =>
+  createTestBinarySession(() => ({
     execute: () => Promise.resolve(observed(null)),
     close: () => Promise.resolve(resultOk(null)),
   }));
+
+const connect = async (
+  name: string,
+  options: Parameters<typeof createServer>[1] = {},
+  session = idleSession(),
+) => {
+  const server = createServer({ kind: "session", session }, options);
+  const client = testClient(name);
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  resources.push(client, server, session);
+  await server.connect(serverTransport);
+  await client.connect(clientTransport);
+  return { client, session };
+};
+
+it("retains failed JavaScript inventory cleanup through server shutdown retries", async () => {
+  const { archive } = await createStrippedAsarAddon();
+  const session = idleSession();
   const server = createServer({ kind: "session", session });
   const client = testClient("javascript-cleanup-owner");
   const [clientTransport, serverTransport] =
@@ -142,22 +154,9 @@ it("records completed Electron facts after final detach as server Evidence", asy
         }),
       ),
   };
-  const session = createTestBinarySession(() => ({
-    execute: () => Promise.resolve(observed(null)),
-    close: () => Promise.resolve(resultOk(null)),
-  }));
-  const server = createServer(
-    { kind: "session", session },
-    {
-      electronObservation: provider,
-    },
-  );
-  const client = testClient("electron-final-detach");
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(client, server, session);
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const { client, session } = await connect("electron-final-detach", {
+    electronObservation: provider,
+  });
 
   const response = await client.callTool({
     name: "inspect_electron_page",
@@ -192,17 +191,7 @@ it("records completed Electron facts after final detach as server Evidence", asy
 
 it("lets MCP JavaScript analysis continue only with recorded untrusted ASAR bytes", async () => {
   const { archive, addon } = await createStrippedAsarAddon();
-  const session = createTestBinarySession(() => ({
-    execute: () => Promise.resolve(observed(null)),
-    close: () => Promise.resolve(resultOk(null)),
-  }));
-  const server = createServer({ kind: "session", session });
-  const client = testClient("asar-integrity-policy");
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(client, server, session);
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const { client } = await connect("asar-integrity-policy");
 
   const rejected = await client.callTool({
     name: "analyze_javascript_application",
@@ -237,23 +226,7 @@ it("lets MCP JavaScript analysis continue only with recorded untrusted ASAR byte
 });
 
 it("advertises owned JavaScript analysis effects without foreign target execution", async () => {
-  const session = createTestBinarySession(() => ({
-    execute: () => Promise.resolve(observed(null)),
-    close: () => Promise.resolve(resultOk(null)),
-  }));
-  const server = createServer({ kind: "session", session });
-  const client = new Client(
-    {
-      name: "javascript-analysis-effects",
-      version: "1",
-    },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(client, server, session);
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const { client } = await connect("javascript-analysis-effects");
 
   const status = await client.callTool({
     name: "binary_session",
@@ -292,45 +265,16 @@ it("exposes endpoint-scoped Electron discovery and inspection as Evidence", asyn
     JSON.stringify({ name: "runtime-fixture", renderer: "index.html" }),
   );
   await writeFile(join(root, "worker.js"), "self.onmessage = () => {};\n");
-  const browser = await startFakeCdpBrowser({
-    electronFileUrl: `${pathToFileURL(join(root, "index.html")).href}?next=%2Fsettings#%5Csettings`,
-    commandEvents: ({ method }) =>
-      method === "Debugger.enable"
-        ? [
-            {
-              method: "Debugger.scriptParsed",
-              sessionId: "session-1",
-              params: {
-                scriptId: "partial-script",
-                url: pathToFileURL(join(root, "app.js")).href,
-                executionContextId: 1,
-              },
-            },
-          ]
-        : undefined,
-  });
+  const browser = await startFakeCdpBrowser(partialElectronScriptOptions(root));
   browsers.push(browser);
-  const session = createTestBinarySession(() => ({
-    execute: () => Promise.resolve(observed(null)),
-    close: () => Promise.resolve(resultOk(null)),
-  }));
-  const server = createServer(
-    { kind: "session", session },
-    {
-      electronObservation: new CdpElectronProvider(),
-      environment: { ...process.env, ...INLINE_EVIDENCE_MCP_ENVIRONMENT },
-      availabilityPolicy: () => ({
-        processCaptureEnabled: false,
-        investigationInputRoots: 1,
-      }),
-    },
-  );
-  const client = testClient("electron-mcp-test");
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(client, server, session);
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const { client } = await connect("electron-mcp-test", {
+    electronObservation: new CdpElectronProvider(),
+    environment: { ...process.env, ...INLINE_EVIDENCE_MCP_ENVIRONMENT },
+    availabilityPolicy: () => ({
+      processCaptureEnabled: false,
+      investigationInputRoots: 1,
+    }),
+  });
 
   const listed = await client.callTool({
     name: "list_electron_targets",
@@ -427,13 +371,11 @@ it("exposes endpoint-scoped Electron discovery and inspection as Evidence", asyn
   });
 });
 
-/** Create the selected-path aliases and retained IPC-gap capture for the public workflow. */
 const activeElectronScenarioFixture = async () => {
   const root = await createTestTempDirectory("rea-electron-active-mcp-");
   const applicationPath = join(root, "main.js");
   await writeFile(applicationPath, "module.exports = {};\n");
   const aliasedRoot = join(root, "..", `${basename(root)}-alias`);
-  // A junction needs no symlink privilege on Windows.
   await symlink(
     root,
     aliasedRoot,
@@ -483,30 +425,17 @@ it("runs active Electron scenarios with selected paths and inferred working dire
       return { ok: true, value: activeResult };
     },
   };
-  const session = createTestBinarySession(() => ({
-    execute: () => Promise.resolve(observed(null)),
-    close: () => Promise.resolve(resultOk(null)),
-  }));
-  const server = createServer(
-    { kind: "session", session },
-    {
-      electronActiveObservation: provider,
-      environment: {
-        ...process.env,
-        REA_MCP_TOOL_FAMILIES: "electron",
-      },
-      availabilityPolicy: () => ({
-        processCaptureEnabled: false,
-        investigationInputRoots: 0,
-      }),
+  const { client } = await connect("electron-active-mcp-test", {
+    electronActiveObservation: provider,
+    environment: {
+      ...process.env,
+      REA_MCP_TOOL_FAMILIES: "electron",
     },
-  );
-  const client = testClient("electron-active-mcp-test");
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(client, server, session);
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+    availabilityPolicy: () => ({
+      processCaptureEnabled: false,
+      investigationInputRoots: 0,
+    }),
+  });
 
   const advertised = (await client.listTools()).tools.find(
     ({ name }) => name === "capture_electron_scenario",
@@ -621,31 +550,12 @@ it("runs active Electron scenarios with selected paths and inferred working dire
 it("exposes the target-free static JavaScript application workflow", async () => {
   const root = await createTestTempDirectory("rea-electron-static-mcp-");
   await writeElectronBoundaryFixture(root);
-  const session = createTestBinarySession(() => ({
-    execute: () => Promise.resolve(observed(null)),
-    close: () => Promise.resolve(resultOk(null)),
-  }));
-  const server = createServer(
-    { kind: "session", session },
-    {
-      availabilityPolicy: () => ({
-        processCaptureEnabled: false,
-        investigationInputRoots: 1,
-      }),
-    },
-  );
-  const client = new Client(
-    {
-      name: "electron-static-mcp-test",
-      version: "1",
-    },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(client, server, session);
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const { client } = await connect("electron-static-mcp-test", {
+    availabilityPolicy: () => ({
+      processCaptureEnabled: false,
+      investigationInputRoots: 1,
+    }),
+  });
 
   const progress: number[] = [];
   const analyzed = await client.callTool(
@@ -733,24 +643,15 @@ it.skipIf(process.platform === "win32")(
       '{"name":"selected"}',
     );
     await symlink("selected/child", join(root, "link"));
-    const session = createTestBinarySession(() => {
-      throw new Error(
-        "Static application analysis must not start a deep provider",
-      );
-    });
-    const server = createServer({ kind: "session", session });
-    const client = new Client(
-      {
-        name: "application-source-admission",
-        version: "1",
-      },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
+    const { client } = await connect(
+      "application-source-admission",
+      {},
+      createTestBinarySession(() => {
+        throw new Error(
+          "Static application analysis must not start a deep provider",
+        );
+      }),
     );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    resources.push(client, server, session);
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     const initial = await client.callTool({
       name: "analyze_javascript_application",
       arguments: { input_path: join(root, "app") },
@@ -794,24 +695,18 @@ it.skipIf(process.platform === "win32")(
 const activePathAdmissionClient = async (
   capture: ElectronActiveObservationPort["capture"],
 ): Promise<Client> => {
-  const session = createTestBinarySession(() => {
-    throw new Error("must not start");
-  });
-  const server = createServer(
-    { kind: "session", session },
+  const { client } = await connect(
+    "electron-path-test",
     {
       electronActiveObservation: {
         capture,
         identity: () => ({ id: "test", name: "test", version: "1" }),
       },
     },
+    createTestBinarySession(() => {
+      throw new Error("must not start");
+    }),
   );
-  const client = testClient("electron-path-test");
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(client, server, session);
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   return client;
 };
 
@@ -856,14 +751,17 @@ it("reports no issue for an omitted include_script_sources", async () => {
       path: ["cdp_endpoint"],
       reason: "invalid_value",
     }),
-    { path: ["target_id"], reason: "missing_argument", expected: "string" },
+    expect.objectContaining({
+      path: ["target_id"],
+      reason: "missing_argument",
+      expected: "string",
+    }),
   ]);
 });
 
 it("refuses an Electron wait longer than Node can schedule", async () => {
   const capture = vi.fn();
   const client = await activePathAdmissionClient(capture);
-  // A delay above the Node timer range returns after 1 ms.
   const result = await client.callTool({
     name: "capture_electron_scenario",
     arguments: {

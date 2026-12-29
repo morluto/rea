@@ -5,9 +5,12 @@ import {
 import { describe, expect, it } from "vitest";
 import {
   il2cppIndexWidth,
-  il2cppMetadataRecordBytes,
   readIl2cppMetadataSteps,
 } from "../../../src/il2cpp/Il2cppMetadataFile.js";
+import {
+  FIXED_INDEX_WIDTHS,
+  il2cppMetadataRecords,
+} from "../../../src/il2cpp/Il2cppMetadataLayout.js";
 import {
   readIl2cppMetadata,
   readIl2cppMetadataForLinking,
@@ -63,6 +66,11 @@ const mutated = (
   return bytes;
 };
 
+const rejectEdited = (
+  reason: Il2cppMetadataFailureReason,
+  edit: Parameters<typeof mutated>[0],
+) => rejects(mutated(edit), reason);
+
 describe("IL2CPP global-metadata version 39", () => {
   it("yields through a large owner range before emitting its first parameter fact", () => {
     const fixture = createIl2cppMetadataFixture({
@@ -92,17 +100,11 @@ describe("IL2CPP global-metadata version 39", () => {
   it.each([-1, 0x7fffffff])(
     "rejects an invalid empty-literal sentinel %i",
     (sentinel) => {
-      rejects(
-        mutated((fixture, bytes) => {
-          bytes.writeInt32LE(4, fixture.header("stringLiterals", "size"));
-          bytes.writeInt32LE(1, fixture.header("stringLiterals", "count"));
-          bytes.writeInt32LE(
-            sentinel,
-            fixture.section("stringLiterals").offset,
-          );
-        }),
-        "index-out-of-range",
-      );
+      rejectEdited("index-out-of-range", (fixture, bytes) => {
+        bytes.writeInt32LE(4, fixture.header("stringLiterals", "size"));
+        bytes.writeInt32LE(1, fixture.header("stringLiterals", "count"));
+        bytes.writeInt32LE(sentinel, fixture.section("stringLiterals").offset);
+      });
     },
   );
   it.each([1, 2, 4] as const)(
@@ -216,10 +218,8 @@ describe("rejected IL2CPP global-metadata", () => {
   ])("refuses %s as malformed metadata before native linking", (_, token) => {
     const fixture = createLinkedIl2cppMetadataFixture({ version: 31 });
     const bytes = Buffer.from(fixture.bytes);
-    // Methods 0 and 1 belong to the same image; the token is at offset 24.
     const first = bytes.readUInt32LE(fixture.record("methods", 0) + 24);
     bytes.writeUInt32LE(token(first), fixture.record("methods", 1) + 24);
-    // The public inventory does not read tokens, so it is unaffected.
     expect(readIl2cppMetadata(bytes).methods).toHaveLength(
       readIl2cppMetadata(fixture.bytes).methods.length,
     );
@@ -246,63 +246,41 @@ describe("rejected IL2CPP global-metadata", () => {
       "truncated-header",
       "truncated",
     );
-    rejects(
-      mutated((fixture, bytes) =>
-        bytes.writeInt32LE(384, fixture.header("stringLiterals", "offset")),
-      ),
-      "unexpected-header-size",
+    rejectEdited("unexpected-header-size", (fixture, bytes) =>
+      bytes.writeInt32LE(384, fixture.header("stringLiterals", "offset")),
     );
   });
 
   it("rejects sections outside the file or with negative fields", () => {
-    rejects(
-      mutated((fixture, bytes) =>
-        bytes.writeInt32LE(bytes.length, fixture.header("methods", "size")),
-      ),
-      "section-out-of-bounds",
+    rejectEdited("section-out-of-bounds", (fixture, bytes) =>
+      bytes.writeInt32LE(bytes.length, fixture.header("methods", "size")),
     );
-    rejects(
-      mutated((fixture, bytes) =>
-        bytes.writeInt32LE(-1, fixture.header("events", "count")),
-      ),
-      "section-out-of-bounds",
+    rejectEdited("section-out-of-bounds", (fixture, bytes) =>
+      bytes.writeInt32LE(-1, fixture.header("events", "count")),
     );
   });
 
   it("rejects overlapping occupied sections", () => {
-    rejects(
-      mutated((fixture, bytes) =>
-        bytes.writeInt32LE(
-          fixture.section("typeDefinitions").offset + 4,
-          fixture.header("images", "offset"),
-        ),
+    rejectEdited("section-overlap", (fixture, bytes) =>
+      bytes.writeInt32LE(
+        fixture.section("typeDefinitions").offset + 4,
+        fixture.header("images", "offset"),
       ),
-      "section-overlap",
     );
   });
 
   it("rejects record sizes that disagree with counts or index widths", () => {
-    // Not a whole multiple of the record count.
-    rejects(
-      mutated((fixture, bytes) =>
-        bytes.writeInt32LE(
-          fixture.section("methods").count! + 1,
-          fixture.header("methods", "count"),
-        ),
+    rejectEdited("record-size-mismatch", (fixture, bytes) =>
+      bytes.writeInt32LE(
+        fixture.section("methods").count! + 1,
+        fixture.header("methods", "count"),
       ),
-      "record-size-mismatch",
     );
-    rejects(
-      mutated((fixture, bytes) =>
-        bytes.writeInt32LE(2, fixture.header("nestedTypes", "count")),
-      ),
-      "record-size-mismatch",
+    rejectEdited("record-size-mismatch", (fixture, bytes) =>
+      bytes.writeInt32LE(2, fixture.header("nestedTypes", "count")),
     );
-    rejects(
-      mutated((fixture, bytes) =>
-        bytes.writeInt32LE(0, fixture.header("methods", "count")),
-      ),
-      "record-size-mismatch",
+    rejectEdited("record-size-mismatch", (fixture, bytes) =>
+      bytes.writeInt32LE(0, fixture.header("methods", "count")),
     );
   });
 
@@ -373,7 +351,6 @@ describe("IL2CPP generic-container extents", () => {
     const oneRecord = createIl2cppMetadataFixture({
       wide: { fillerTypes: 0, genericContainers: 1, parameters: 0 },
     });
-    // A positive count with a partial record.
     rejects(
       mutated(
         (fixture, bytes) =>
@@ -382,7 +359,6 @@ describe("IL2CPP generic-container extents", () => {
       ),
       "record-size-mismatch",
     );
-    // Bytes without a corresponding record.
     rejects(
       mutated(
         (fixture, bytes) =>
@@ -452,70 +428,44 @@ it.each(["interfaceOffsets", "typeDefinitions"] as const)(
 
 describe("rejected IL2CPP metadata references", () => {
   it("rejects image, type, method and nested-type indices outside their tables", () => {
-    rejects(
-      mutated((fixture, bytes) =>
-        bytes.writeUInt32LE(9, fixture.record("images", 1) + 9),
-      ),
-      "index-out-of-range",
+    rejectEdited("index-out-of-range", (fixture, bytes) =>
+      bytes.writeUInt32LE(9, fixture.record("images", 1) + 9),
     );
-    rejects(
-      mutated((fixture, bytes) => {
-        // methodStart follows fieldStart in the int32 start block.
-        const at = fixture.record("typeDefinitions", 0) + 8 + 3 + 1 + 4 + 4;
-        bytes.writeInt32LE(4, at);
-      }),
-      "index-out-of-range",
+    rejectEdited("index-out-of-range", (fixture, bytes) => {
+      const at = fixture.record("typeDefinitions", 0) + 8 + 3 + 1 + 4 + 4;
+      bytes.writeInt32LE(4, at);
+    });
+    rejectEdited("index-out-of-range", (fixture, bytes) =>
+      bytes.writeUInt8(4, fixture.record("methods", 2) + 4),
     );
-    rejects(
-      mutated((fixture, bytes) =>
-        bytes.writeUInt8(4, fixture.record("methods", 2) + 4),
-      ),
-      "index-out-of-range",
-    );
-    rejects(
-      mutated((fixture, bytes) =>
-        bytes.writeInt32LE(4, fixture.section("nestedTypes").offset),
-      ),
-      "index-out-of-range",
+    rejectEdited("index-out-of-range", (fixture, bytes) =>
+      bytes.writeInt32LE(4, fixture.section("nestedTypes").offset),
     );
   });
 
   it("rejects a type nested in two declaring types", () => {
-    rejects(
-      mutated((fixture, bytes) => {
-        // Two string indices, three 1-byte type indices, generic container, flags.
-        const starts = fixture.record("typeDefinitions", 3) + 8 + 3 + 1 + 4;
-        bytes.writeInt32LE(0, starts + 16);
-        bytes.writeUInt16LE(1, starts + 32 + 8);
-      }),
-      "nested-type-conflict",
-    );
+    rejectEdited("nested-type-conflict", (fixture, bytes) => {
+      const starts = fixture.record("typeDefinitions", 3) + 8 + 3 + 1 + 4;
+      bytes.writeInt32LE(0, starts + 16);
+      bytes.writeUInt16LE(1, starts + 32 + 8);
+    });
   });
 
   it("rejects unterminated, out-of-range and non-UTF-8 strings", () => {
-    rejects(
-      mutated((fixture, bytes) =>
-        bytes.writeInt32LE(
-          fixture.section("strings").size,
-          fixture.record("methods", 0),
-        ),
+    rejectEdited("invalid-string", (fixture, bytes) =>
+      bytes.writeInt32LE(
+        fixture.section("strings").size,
+        fixture.record("methods", 0),
       ),
-      "invalid-string",
     );
-    rejects(
-      mutated((fixture, bytes) =>
-        bytes.writeInt32LE(
-          fixture.section("strings").size - 1,
-          fixture.header("strings", "size"),
-        ),
+    rejectEdited("invalid-string", (fixture, bytes) =>
+      bytes.writeInt32LE(
+        fixture.section("strings").size - 1,
+        fixture.header("strings", "size"),
       ),
-      "invalid-string",
     );
-    rejects(
-      mutated((fixture, bytes) =>
-        bytes.writeUInt8(0xff, fixture.stringOffset("Update")),
-      ),
-      "invalid-string",
+    rejectEdited("invalid-string", (fixture, bytes) =>
+      bytes.writeUInt8(0xff, fixture.stringOffset("Update")),
     );
   });
 
@@ -535,12 +485,8 @@ describe("rejected IL2CPP metadata references", () => {
   });
 
   it("rejects nesting cycles and self-nesting", () => {
-    // Type 0 owns nestedTypes entry 0; listing itself there is a self-cycle.
-    rejects(
-      mutated((fixture, bytes) =>
-        bytes.writeInt32LE(0, fixture.section("nestedTypes").offset),
-      ),
-      "nested-type-conflict",
+    rejectEdited("nested-type-conflict", (fixture, bytes) =>
+      bytes.writeInt32LE(0, fixture.section("nestedTypes").offset),
     );
     rejects(
       createIl2cppMetadataFixture({ nestingCycle: true }).bytes,
@@ -549,11 +495,8 @@ describe("rejected IL2CPP metadata references", () => {
   });
 
   it("rejects methods whose declaring type disagrees with the owning type range", () => {
-    rejects(
-      mutated((fixture, bytes) =>
-        bytes.writeUInt8(3, fixture.record("methods", 1) + 4),
-      ),
-      "declaring-type-mismatch",
+    rejectEdited("declaring-type-mismatch", (fixture, bytes) =>
+      bytes.writeUInt8(3, fixture.record("methods", 1) + 4),
     );
   });
 });
@@ -563,29 +506,85 @@ describe("IL2CPP index widths", () => {
     expect(
       [0, 255, 256, 65535, 65536].map((entries) => il2cppIndexWidth(entries)),
     ).toEqual([1, 1, 2, 2, 4]);
-    expect(
-      il2cppMetadataRecordBytes(
-        {
-          type_definition: 2,
-          generic_container: 2,
-          parameter: 4,
-          type: 2,
-        },
-        39,
+  });
+
+  it.each([
+    [{ type_definition: 2, generic_container: 2, type: 2 }, 39, [76, 36, 30]],
+    [{}, "24.0", [104, 32, 56]],
+    [{}, "24.1", [100, 40, 52]],
+    [{}, 24, [92, 40, 32]],
+    [{}, 29, [88, 40, 32]],
+    [{}, 31, [88, 40, 36]],
+  ] as const)("sizes the records of %j in layout %s", (widths, id, sizes) => {
+    const { typeDefinitions, images, methods } = il2cppMetadataRecords(
+      { ...FIXED_INDEX_WIDTHS, ...widths },
+      id,
+    );
+    expect([typeDefinitions.bytes, images.bytes, methods.bytes]).toEqual(sizes);
+  });
+});
+
+describe("IL2CPP global-metadata version 24 with a 272-byte header", () => {
+  const layouts = ["24.0", "24.1"] as const;
+
+  it.each(layouts)("reads the same rows from layout %s", (earlyLayout) => {
+    const options = { propertiesAndEvents: true, genericOwners: true };
+    const fixture = createIl2cppMetadataFixture({ ...options, earlyLayout });
+    const { version_layout, sections, ...rows } = readIl2cppMetadata(
+      fixture.bytes,
+    );
+    const { sections: _, ...expected } = readIl2cppMetadata(
+      createIl2cppMetadataFixture({ ...options, version: 24 }).bytes,
+    );
+    expect(version_layout).toBe(earlyLayout);
+    expect(sections[0]!.offset).toBe(272);
+    expect(sections.slice(19, 22).map(({ name }) => name)).toEqual([
+      "typeDefinitions",
+      "rgctxEntries",
+      "images",
+    ]);
+    expect(rows).toEqual(expected);
+  });
+
+  it("names the layout, not damage, when the records fit neither", () => {
+    const fixture = createIl2cppMetadataFixture({ earlyLayout: "24.0" });
+    rejects(
+      mutated(
+        (target, bytes) =>
+          bytes.writeInt32LE(
+            target.section("methods").size - 4,
+            target.header("methods", "size"),
+          ),
+        fixture,
       ),
-    ).toEqual({ typeDefinitions: 76, images: 36, methods: 30 });
-    const fixed = {
-      type_definition: 4,
-      generic_container: 4,
-      parameter: 4,
-      type: 4,
-    } as const;
-    expect(il2cppMetadataRecordBytes(fixed, 29)).toEqual({
-      typeDefinitions: 88,
-      images: 40,
-      methods: 32,
+      "unsupported-layout",
+      "unsupported",
+    );
+    rejects(fixture.bytes.subarray(0, 270), "truncated-header", "truncated");
+  });
+
+  it("rejects a header whose record table sizes fit both early layouts", () => {
+    const fixture = createIl2cppMetadataFixture({ earlyLayout: "24.0" });
+    const bytes = mutated((target, output) => {
+      const recordTables = [
+        "typeDefinitions",
+        "images",
+        "methods",
+        "fields",
+        "properties",
+        "events",
+        "parameters",
+      ] as const;
+      for (const table of recordTables) {
+        output.writeInt32LE(0, target.header(table, "size"));
+      }
+    }, fixture);
+
+    expect(failure(bytes)).toMatchObject({
+      reason: "unsupported-layout",
+      kind: "unsupported",
+      message: expect.stringContaining("record tables of this file fit both"),
     });
-    expect(il2cppMetadataRecordBytes(fixed, 31).methods).toBe(36);
   });
 });
 
@@ -700,29 +699,21 @@ describe("IL2CPP metadata coverage checks", () => {
   });
 
   it("rejects a method outside its declaring type's range", () => {
-    // Type 3 owns methods [3, 5); shrinking it strands method 4.
-    rejects(
-      mutated((fixture, bytes) => {
-        const starts = fixture.record("typeDefinitions", 3) + 8 + 3 + 1 + 4;
-        bytes.writeUInt16LE(1, starts + 32);
-      }),
-      "declaring-type-mismatch",
-    );
+    rejectEdited("declaring-type-mismatch", (fixture, bytes) => {
+      const starts = fixture.record("typeDefinitions", 3) + 8 + 3 + 1 + 4;
+      bytes.writeUInt16LE(1, starts + 32);
+    });
   });
 
   it("rejects images whose type ranges overlap", () => {
-    rejects(
-      mutated((fixture, bytes) =>
-        bytes.writeUInt8(2, fixture.record("images", 1) + 8),
-      ),
-      "image-range-overlap",
+    rejectEdited("image-range-overlap", (fixture, bytes) =>
+      bytes.writeUInt8(2, fixture.record("images", 1) + 8),
     );
   });
 
   it("preserves a leading byte order mark in names", () => {
     const fixture = createIl2cppMetadataFixture();
     const bytes = Buffer.from(fixture.bytes);
-    // Replace the three bytes of "Add" with a lone UTF-8 byte order mark.
     const at = fixture.stringOffset("Add");
     bytes.set([0xef, 0xbb, 0xbf], at);
     expect(readIl2cppMetadata(bytes).methods[2]?.name).toBe("\ufeff");
@@ -747,7 +738,6 @@ describe("IL2CPP version 39 wide indices", () => {
       const rows = fixtureRows({ wide });
       expect(decoded.types).toEqual(rows.types);
       expect(decoded.methods).toEqual(rows.methods);
-      // The last method declares a type index beyond the narrower widths.
       expect(decoded.methods.at(-1)?.declaring_type).toBe(
         rows.types.length - 1,
       );
@@ -816,29 +806,19 @@ describe("IL2CPP metadata members and string literals", () => {
   );
 
   it("rejects member ranges claimed twice or outside their table", () => {
-    // Type 1 claims field 0 as well, which type 0 already owns.
-    rejects(
-      mutated((fixture, bytes) => {
-        const starts = fixture.record("typeDefinitions", 1) + 8 + 3 + 1 + 4;
-        bytes.writeInt32LE(0, starts);
-      }),
-      "declaring-type-mismatch",
-    );
-    rejects(
-      mutated((fixture, bytes) => {
-        const starts = fixture.record("typeDefinitions", 1) + 8 + 3 + 1 + 4;
-        bytes.writeInt32LE(2, starts);
-      }),
-      "index-out-of-range",
-    );
+    rejectEdited("declaring-type-mismatch", (fixture, bytes) => {
+      const starts = fixture.record("typeDefinitions", 1) + 8 + 3 + 1 + 4;
+      bytes.writeInt32LE(0, starts);
+    });
+    rejectEdited("index-out-of-range", (fixture, bytes) => {
+      const starts = fixture.record("typeDefinitions", 1) + 8 + 3 + 1 + 4;
+      bytes.writeInt32LE(2, starts);
+    });
   });
 
   it("rejects string literals outside the literal data", () => {
-    rejects(
-      mutated((fixture, bytes) =>
-        bytes.writeInt32LE(99, fixture.section("stringLiterals").offset + 4),
-      ),
-      "index-out-of-range",
+    rejectEdited("index-out-of-range", (fixture, bytes) =>
+      bytes.writeInt32LE(99, fixture.section("stringLiterals").offset + 4),
     );
   });
 });

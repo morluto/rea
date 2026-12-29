@@ -8,6 +8,7 @@ import { expect, it } from "vitest";
 import { CutterBridgeClient } from "../../../src/cutter/CutterBridgeClient.js";
 import { CutterBridgeService } from "../../../src/cutter/CutterBridgeService.js";
 import { cutterDiscoverySchema } from "../../../src/domain/cutterDiscovery.js";
+import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const descriptor = async (directory: string, port: number): Promise<string> => {
@@ -46,20 +47,35 @@ it("reports descriptor capacity without opening candidates or claiming no live s
     bridge_directory_security: "private_verified",
   });
   const service = new CutterBridgeService(client);
-  expect(
-    await service.execute({
-      session_id: selectedSession,
-      expected_generation: 0,
-      command: "iI",
-      json: false,
-    }),
-  ).toMatchObject({
-    ok: false,
-    error: {
-      _tag: "AnalysisResourceConstraintError",
-      cleanupIncomplete: false,
+  const refused = await service.execute({
+    session_id: selectedSession,
+    expected_generation: 0,
+    command: "iI",
+    json: false,
+  });
+  if (refused.ok)
+    throw new Error("Expected descriptor discovery to refuse the command");
+  expect(refused.error.cleanupIncomplete).toBe(false);
+  const projection = projectAnalysisError(refused.error);
+  expect(projection).toMatchObject({
+    retryable: false,
+    retry_class: "never",
+    details: {
+      operation: "cutter_command",
+      request_sent: false,
+      reported_limits: { max_descriptor_candidates: 256 },
+      refusal: {
+        kind: "fixed_ceiling",
+        allowance: "The Cutter descriptor discovery allowance",
+        allowance_kind: "count",
+        limit: 256,
+        unit: "descriptors",
+      },
     },
   });
+  expect(projection.remediation.action).toContain(
+    "Reduce the number of candidates in the configured Cutter bridge directory",
+  );
 });
 
 it("bounds simultaneous socket probes while examining every admitted descriptor", async () => {
@@ -121,7 +137,6 @@ it("rejects expanded authenticated frames before dispatch and retains no cleanup
     },
   });
   expect(await service.retryCleanup()).toEqual({ ok: true, value: null });
-  // A later valid command reaches transport, rather than replaying the resource failure.
   expect(await service.execute({ ...input, command: "iI" })).toMatchObject({
     ok: false,
     error: {

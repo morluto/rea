@@ -5,6 +5,10 @@ import type { BinaryArchitecture } from "../binaryTargetTypes.js";
 import { pwntoolsTimeoutField } from "./nativeDeadlines.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import { canonicalBase64Schema } from "../stringPatterns.js";
+import {
+  recordedCrashIssue,
+  type RecordedCrashRule,
+} from "./recordedCrashRules.js";
 import { recordedNoteCoverageIssues } from "./recordedCrashNoteCoverage.js";
 
 const hex = z
@@ -19,10 +23,8 @@ const diagnostics = z.strictObject({
   stderr: z.string(),
   truncated: z.boolean(),
 });
-// Exact b"CORE\0"; a lossy display label cannot establish the Linux note ABI.
 const LINUX_CORE_OWNER_BASE64 = "Q09SRQA=";
 
-/** Source identity controls interpretation; decoder labels are display facts. */
 export const isLinuxCoreNote = (
   note:
     | { readonly owner_bytes_base64: string; readonly type_id: number }
@@ -31,7 +33,6 @@ export const isLinuxCoreNote = (
 ): boolean =>
   note?.owner_bytes_base64 === LINUX_CORE_OWNER_BASE64 && note.type_id === type;
 
-/** Complete register identities in the supported Linux amd64 PRSTATUS ABI order. */
 const RECORDED_LINUX_AMD64_REGISTERS: readonly string[] = [
   "r15",
   "r14",
@@ -98,7 +99,6 @@ const RECORDED_LINUX_AARCH64_REGISTERS: readonly string[] = [
   "pstate",
 ];
 
-/** Recorded-core architectures whose Linux note ABI is interpreted. */
 export const RECORDED_LINUX_CORE_ARCHITECTURES = [
   "x86_64-little-endian",
   "aarch64-little-endian",
@@ -107,13 +107,6 @@ export const RECORDED_LINUX_CORE_ARCHITECTURES = [
 export type RecordedCrashArchitecture =
   (typeof RECORDED_LINUX_CORE_ARCHITECTURES)[number];
 
-/**
- * ABI facts for one recorded-core architecture, measured from unchanged pwntools
- * 4.15.0 `elf_prstatus_*` and `user_regs_struct_*` structures and mirrored by
- * `bridge/pwntools/recorded_crash_impl.py`. Both profiles place `pr_cursig` at
- * 12, `pr_pid` at 32 and the register window at 112; the ELF machine, the window
- * contents and the Evidence CPU family differ per profile.
- */
 export const RECORDED_LINUX_CORE_PROFILES: Record<
   RecordedCrashArchitecture,
   {
@@ -155,7 +148,6 @@ const recordedCoreRegisterIndices: Record<
   ),
 };
 
-/** Select an explicit recording and optionally request debugger-derived mapping context. */
 export const inspectRecordedCrashInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to a supplied Linux ELF core",
@@ -170,7 +162,6 @@ export const inspectRecordedCrashInputSchema = z.strictObject({
   producer_limits: pwntoolsProducerLimitsField,
 });
 
-/** Debugger map candidates preserve reported flags; zero does not establish absent permissions. */
 export const recordedCrashDebuggerSchema = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("not-requested") }),
   z.strictObject({
@@ -208,7 +199,6 @@ export const recordedCrashDebuggerSchema = z.discriminatedUnion("status", [
   }),
 ]);
 
-/** Portable recorded observations; registers and source coordinates remain lossless. */
 const recordedCrashObjectSchema = z.strictObject({
   artifact: z.strictObject({
     path: z.string().min(1),
@@ -288,7 +278,6 @@ const recordedCrashObjectSchema = z.strictObject({
   limitations: z.array(z.string()),
 });
 
-/** Provider payload excludes identity and diagnostics bound by the owned snapshot boundary. */
 export const recordedCrashPayloadSchema = recordedCrashObjectSchema.omit({
   artifact: true,
   diagnostics: true,
@@ -363,40 +352,39 @@ const hasExactProfileRegisters = (
 
 const validateRecordedCrashDebuggerMaps = (
   debuggerContext: z.output<typeof recordedCrashDebuggerSchema>,
-  fail: (message: string) => void,
+  fail: (rule: RecordedCrashRule) => void,
 ): void => {
   if (debuggerContext.status !== "available") return;
   for (const map of debuggerContext.maps) {
-    if (BigInt(map.end) < BigInt(map.start))
-      fail("Debugger mapping end precedes its start.");
+    if (BigInt(map.end) < BigInt(map.start)) fail("mapping-ordered");
     if (
       map.permissions !== null &&
       (map.permissions.read !== Boolean(map.reported_flags & 4) ||
         map.permissions.write !== Boolean(map.reported_flags & 2) ||
         map.permissions.execute !== Boolean(map.reported_flags & 1))
     )
-      fail("Mapping permissions differ from reported flags.");
+      fail("mapping-permissions-match-flags");
     if (
       (map.reported_flags === 0 || map.reported_flags > 7) !==
       (map.permissions === null)
     )
-      fail("Unreported or unfamiliar map flags require unknown permissions.");
+      fail("unknown-flags-unknown-permissions");
   }
 };
 
 const validateRecordedCrashSegmentsAndNotes = (
   value: z.output<typeof recordedCrashObjectSchema>,
-  fail: (message: string) => void,
+  fail: (rule: RecordedCrashRule) => void,
 ): { threadNotes: number; signalNotes: number } => {
   const artifactBytes = BigInt(value.artifact.bytes);
   for (const [position, segment] of value.segments.entries()) {
     if (typeof segment.type === "number" && segment.type !== segment.type_id)
-      fail("Numeric segment type differs from its source identity.");
+      fail("segment-type-matches-identity");
     if (
       position !== segment.index ||
       !withinRange(segment.header_location, 0n, artifactBytes)
     )
-      fail("Invalid original segment identity or header range.");
+      fail("segment-identity-and-header");
     if (
       segment.file_backing === "file" &&
       !withinRange(
@@ -405,24 +393,25 @@ const validateRecordedCrashSegmentsAndNotes = (
         artifactBytes,
       )
     )
-      fail("Recorded segment exceeds artifact bytes.");
+      fail("segment-inside-artifact");
     if (
       segment.type_id === 1 &&
       BigInt(segment.file_size) > BigInt(segment.memory_size)
     )
-      fail("Recorded PT_LOAD file size exceeds memory size.");
+      fail("load-fits-memory");
   }
   let threadNotes = 0;
   let signalNotes = 0;
   for (const [position, note] of value.notes.entries()) {
     const segment = value.segments[note.segment_index];
     if (position !== note.index || segment?.type_id !== 4) {
-      fail("Invalid original note identity or segment reference.");
+      fail("note-identity-and-segment");
       continue;
     }
+    const coreOwner = note.owner_bytes_base64 === LINUX_CORE_OWNER_BASE64;
     let ownerLen: number;
     let ownerDisplay: string | null;
-    if (note.owner_bytes_base64 === LINUX_CORE_OWNER_BASE64) {
+    if (coreOwner) {
       ownerLen = 5;
       ownerDisplay = "CORE";
       if (note.type_id === 1) threadNotes += 1;
@@ -431,30 +420,24 @@ const validateRecordedCrashSegmentsAndNotes = (
       const ownerBytes = Buffer.from(note.owner_bytes_base64, "base64");
       const terminator = ownerBytes.indexOf(0);
       if (ownerBytes.length > 0 && terminator < 0)
-        fail("Note owner display differs from its retained bytes.");
+        fail("note-owner-matches-bytes");
       ownerLen = ownerBytes.length;
       ownerDisplay =
         ownerLen === 0
           ? null
           : ownerBytes.subarray(0, terminator).toString("utf8");
     }
-    if (note.owner_display !== ownerDisplay)
-      fail("Note owner display differs from its retained bytes.");
+    if (note.owner_display !== ownerDisplay) fail("note-owner-matches-bytes");
     if (typeof note.type === "number" && note.type !== note.type_id)
-      fail("Numeric note type differs from its source identity.");
-    if (
-      note.owner_bytes_base64 !== LINUX_CORE_OWNER_BASE64 &&
-      note.type !== note.type_id
-    )
-      fail(
-        "Uninterpreted note owners must retain their numeric type identity.",
-      );
+      fail("note-type-matches-identity");
+    if (!coreOwner && note.type !== note.type_id)
+      fail("foreign-note-type-numeric");
     if (
       BigInt(ownerLen) !== BigInt(note.owner_location.bytes) ||
       BigInt(Buffer.byteLength(note.descriptor_bytes_base64, "base64")) !==
         BigInt(note.descriptor_location.bytes)
     )
-      fail("Raw note lengths differ from their source ranges.");
+      fail("note-lengths-match-ranges");
     const start = BigInt(segment.offset);
     const end = start + BigInt(segment.file_size);
     const noteStart = BigInt(note.location.offset);
@@ -464,14 +447,14 @@ const validateRecordedCrashSegmentsAndNotes = (
       !withinRange(note.owner_location, noteStart, noteEnd) ||
       !withinRange(note.descriptor_location, noteStart, noteEnd)
     )
-      fail("Note source ranges exceed their recorded segment.");
+      fail("note-inside-segment");
   }
   return { threadNotes, signalNotes };
 };
 
 const validateRecordedCrashInvariants = (
   value: z.output<typeof recordedCrashObjectSchema>,
-  fail: (message: string) => void,
+  fail: (rule: RecordedCrashRule) => void,
 ): void => {
   for (const issue of recordedNoteCoverageIssues(
     value.segments,
@@ -493,7 +476,7 @@ const validateRecordedCrashInvariants = (
         BigInt(segment.offset) + BigInt(segment.file_size),
       )
     )
-      fail("Invalid recorded note padding range.");
+      fail("padding-inside-note-segment");
   }
   if (
     value.threads.length !== threadNotes ||
@@ -501,15 +484,13 @@ const validateRecordedCrashInvariants = (
     value.signals.length !== signalNotes ||
     !hasUniqueNoteIndices(value.signals)
   )
-    fail(
-      "Each supported raw note requires exactly one corresponding interpretation.",
-    );
+    fail("one-interpretation-per-note");
   const profile = RECORDED_LINUX_CORE_PROFILES[value.architecture];
   const registerIndices = recordedCoreRegisterIndices[value.architecture];
   for (const thread of value.threads) {
     const note = value.notes[thread.note_index];
     if (note === undefined || !isLinuxCoreNote(note, 1)) {
-      fail("Thread references a different note kind.");
+      fail("thread-note-kind");
       continue;
     }
     if (
@@ -519,9 +500,7 @@ const validateRecordedCrashInvariants = (
         profile.registers.length,
       )
     )
-      fail(
-        "Each recorded thread requires every supported register exactly once.",
-      );
+      fail("complete-register-set");
     const descStart = BigInt(note.descriptor_location.offset);
     const descEnd = descStart + BigInt(note.descriptor_location.bytes);
     for (const register of thread.registers)
@@ -529,11 +508,11 @@ const validateRecordedCrashInvariants = (
         BigInt(register.location.bytes) !== BigInt(profile.registerBytes) ||
         !withinRange(register.location, descStart, descEnd)
       )
-        fail("Register source exceeds its descriptor.");
+        fail("register-inside-descriptor");
   }
   for (const signal of value.signals) {
     if (!isLinuxCoreNote(value.notes[signal.note_index], 0x53494749))
-      fail("Signal references a different note kind.");
+      fail("signal-note-kind");
     const known =
       signal.number === 11 && (signal.code === 1 || signal.code === 2);
     if (
@@ -541,16 +520,15 @@ const validateRecordedCrashInvariants = (
       (signal.fault_address !== null) !==
         (signal.fault_address_meaning === "recorded-sigsegv-address")
     )
-      fail("Signal union meaning does not match recorded SIGSEGV code.");
+      fail("signal-meaning-matches-code");
   }
   validateRecordedCrashDebuggerMaps(value.debugger, fail);
 };
 
-/** Validate the next consumer's file ranges, note links and register representations. */
 export const recordedCrashSchema = recordedCrashObjectSchema.superRefine(
   (value, context) => {
-    validateRecordedCrashInvariants(value, (message) =>
-      context.addIssue({ code: "custom", message }),
+    validateRecordedCrashInvariants(value, (rule) =>
+      context.addIssue({ ...recordedCrashIssue(rule), path: [] }),
     );
   },
 );
@@ -564,7 +542,6 @@ export type ProjectedRecordedCrashResult =
   | { readonly success: true; readonly data: RecordedCrash }
   | { readonly success: false; readonly error: z.ZodError };
 
-/** Validate envelope fields + cross-field invariants for an already-parsed payload. */
 export const safeParseProjectedRecordedCrash = (
   payload: z.output<typeof recordedCrashPayloadSchema>,
   metadata: {
@@ -578,15 +555,14 @@ export const safeParseProjectedRecordedCrash = (
   if (!checkedMeta.success) return { success: false, error: checkedMeta.error };
   const combined: RecordedCrash = { ...payload, ...checkedMeta.data };
   const issues: z.core.$ZodIssueCustom[] = [];
-  validateRecordedCrashInvariants(combined, (message) => {
-    issues.push({ code: "custom", message, path: [] });
+  validateRecordedCrashInvariants(combined, (rule) => {
+    issues.push({ ...recordedCrashIssue(rule), path: [] });
   });
   if (issues.length > 0)
     return { success: false, error: new z.ZodError(issues) };
   return { success: true, data: combined };
 };
 
-/** Validate only debugger enrichment + diagnostics on an already-validated RecordedCrash. */
 export const safeParseRecordedCrashDebuggerEnrichment = (
   base: RecordedCrash,
   debuggerContext: unknown,
@@ -601,8 +577,8 @@ export const safeParseRecordedCrashDebuggerEnrichment = (
   if (!checkedDiagnostics.success)
     return { success: false, error: checkedDiagnostics.error };
   const issues: z.core.$ZodIssueCustom[] = [];
-  validateRecordedCrashDebuggerMaps(checkedDebugger.data, (message) => {
-    issues.push({ code: "custom", message, path: [] });
+  validateRecordedCrashDebuggerMaps(checkedDebugger.data, (rule) => {
+    issues.push({ ...recordedCrashIssue(rule), path: [] });
   });
   if (issues.length > 0)
     return { success: false, error: new z.ZodError(issues) };
@@ -616,7 +592,6 @@ export const safeParseRecordedCrashDebuggerEnrichment = (
   };
 };
 
-/** Validated basic core evidence retained when requested debugger enrichment fails. */
 export type RecordedCrashPartialObservation = Omit<
   RecordedCrash,
   "debugger"

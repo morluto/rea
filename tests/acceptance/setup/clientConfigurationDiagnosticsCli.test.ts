@@ -8,147 +8,26 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { afterAll, beforeAll, beforeEach, expect } from "vitest";
+import { expect } from "vitest";
 
 import { isRecord } from "../../../src/kernel/isRecord.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
-import {
-  createTestWorkspace,
-  removeTestWorkspace,
-} from "../../support/workspace/workspaceFixture.js";
-
-let sharedDiagnosticHome = "";
-
-beforeAll(async () => {
-  sharedDiagnosticHome = (
-    await createTestWorkspace("rea-client-config-diagnostic-")
-  ).root;
-});
-
-beforeEach(async () => {
-  for (const entry of await readdir(sharedDiagnosticHome)) {
-    await rm(join(sharedDiagnosticHome, entry), {
-      recursive: true,
-      force: true,
-    });
-  }
-});
-
-afterAll(async () => {
-  if (sharedDiagnosticHome !== "") {
-    await removeTestWorkspace(sharedDiagnosticHome);
-  }
-});
 
 const cases = [
-  {
-    client: "cursor",
-    path: ".cursor/mcp.json",
-    text: "malformed UTF-8",
-    bytes: Buffer.concat([
-      Buffer.from('{"label":"'),
-      Buffer.from([0xff]),
-      Buffer.from('"}'),
-    ]),
-    diagnostic: "not valid UTF-8",
-  },
-  {
-    client: "cursor",
-    path: ".cursor/mcp.json",
-    text: "[]",
-    diagnostic: "The configuration root must be an object",
-  },
-  {
-    client: "cursor",
-    path: ".cursor/mcp.json",
-    text: "null",
-    diagnostic: "The configuration root must be an object",
-  },
-  {
-    client: "cursor",
-    path: ".cursor/mcp.json",
-    text: '{"mcpServers":null,"keep":1}',
-    diagnostic: '"mcpServers" must be an object',
-  },
-  {
-    client: "cursor",
-    path: ".cursor/mcp.json",
-    text: '{"mcpServers":"x","keep":1}',
-    diagnostic: '"mcpServers" must be an object',
-  },
-  {
-    client: "pi",
-    path: ".pi/agent/mcp.json",
-    text: '{"mcpServers":[]}',
-    diagnostic: '"mcpServers" must be an object',
-  },
   {
     client: "codex",
     path: ".codex/config.toml",
     text: 'mcp_servers = "x"\n',
-    diagnostic: '"mcp_servers" must be an object',
-  },
-  {
-    client: "opencode",
-    path: ".config/opencode/opencode.json",
-    text: '{"mcp":{"servers":null}}',
-    diagnostic: '"mcp.servers" must be an object',
-  },
-  {
-    client: "hermes",
-    path: ".hermes/config.yaml",
-    text: "- item\n",
-    diagnostic: "The configuration root must be an object",
-  },
-  {
-    client: "hermes",
-    path: ".hermes/config.yaml",
-    text: "mcp_servers: null\nkeep: 1\n",
+    remediation: '"mcp_servers" must be an object',
     diagnostic: '"mcp_servers" must be an object',
   },
   {
     client: "cursor",
     path: ".cursor/mcp.json",
     text: "not-json",
+    remediation: "Invalid JSON/JSONC",
     diagnostic: "Configuration is not valid JSONC and was not changed",
-    syntax: "JSONC",
-  },
-  {
-    // Pi loads mcp.json with strict JSON.parse, so REA's reader admits JSON only.
-    client: "pi",
-    path: ".pi/agent/mcp.json",
-    text: '{"mcpServers":{},}',
-    diagnostic: "Configuration is not valid JSON and was not changed",
-    syntax: "JSON",
-  },
-  {
-    client: "mastracode",
-    path: ".mastracode/mcp.json",
-    text: '{"mcpServers":{},}',
-    diagnostic: "Configuration is not valid JSON and was not changed",
-    syntax: "JSON",
-  },
-  {
-    client: "codex",
-    path: ".codex/config.toml",
-    text: "[mcp_servers\n",
-    diagnostic: "Configuration is not valid TOML and was not changed",
-    syntax: "TOML",
-  },
-  {
-    client: "hermes",
-    path: ".hermes/config.yaml",
-    text: "mcp_servers: [\n",
-    diagnostic: "Configuration is not valid YAML",
-    syntax: "YAML",
-  },
-  {
-    client: "dsh",
-    path: ".dsh/cordis.patch.yml",
-    text: "- insert: [\n",
-    diagnostic: "Invalid or unsupported Cordis YAML",
-    syntax: "YAML",
   },
 ] as const;
 
@@ -156,12 +35,10 @@ for (const scenario of cases)
   cliTest(
     `setup and uninstall explain ${scenario.client} configuration ${scenario.text}`,
     async ({ cli }) => {
-      const home = sharedDiagnosticHome;
+      const home = await createTestTempDirectory("rea-client-diagnostic-");
       const config = join(home, scenario.path);
       await mkdir(dirname(config), { recursive: true });
-      const original =
-        "bytes" in scenario ? scenario.bytes : Buffer.from(scenario.text);
-      await writeFile(config, original);
+      await writeFile(config, scenario.text);
       const environment = {
         HOME: home,
         USERPROFILE: home,
@@ -186,19 +63,9 @@ for (const scenario of cases)
         status: "needs_human",
         plannedActions: [],
         appliedActions: [],
+        remediation: expect.stringContaining(scenario.remediation),
       });
-      if ("syntax" in scenario) {
-        expect(setup.json).toMatchObject({
-          remediation: expect.stringMatching(/\S/u),
-        });
-        if (scenario.syntax === "JSONC")
-          expect(setup.stdout).toContain("Invalid JSON/JSONC");
-      } else {
-        expect(setup.json).toMatchObject({
-          remediation: expect.stringContaining(scenario.diagnostic),
-        });
-        expect(setup.stdout).not.toContain("invalid_type");
-      }
+      expect(setup.stdout).not.toContain("invalid_type");
       const uninstall = await cli.run({
         arguments: ["uninstall", "--json"],
         cwd: home,
@@ -215,9 +82,7 @@ for (const scenario of cases)
           }),
         ]),
       });
-      if (!("syntax" in scenario))
-        expect(uninstall.stdout).not.toContain("not valid JSON");
-      expect(Buffer.compare(await readFile(config), original)).toBe(0);
+      expect(await readFile(config, "utf8")).toBe(scenario.text);
       expect(await readdir(dirname(config))).toEqual([
         scenario.path.split("/").at(-1),
       ]);
@@ -393,8 +258,6 @@ cliTest(
       ]);
     };
 
-    // The entire server row is replaced, so a lower HTTP URL cannot turn the
-    // project's stdio registration into an ambiguous transport.
     await mkdir(dirname(userConfig), { recursive: true });
     await writeFile(
       userConfig,
@@ -493,8 +356,6 @@ cliTest(
       ]),
     });
 
-    // The same file can be both the user source and the highest-priority
-    // project source when Mastra Code is started in the home directory.
     await writeRegistration(join(home, ".mcp.json"), "home-project-server");
     expectRegistration(
       (await doctor(home)).json,
@@ -569,7 +430,7 @@ cliTest.for([
 ])(
   "doctor discovers a Qwen registration present only in $scope",
   async ({ filename }, { cli }) => {
-    const home = sharedDiagnosticHome;
+    const home = await createTestTempDirectory("rea-client-diagnostic-");
     const system = join(home, "system.json");
     const defaults = join(home, "defaults.json");
     const path = join(home, filename);

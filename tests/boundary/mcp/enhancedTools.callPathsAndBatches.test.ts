@@ -43,27 +43,36 @@ const relationshipExecution = (
     }),
   );
 
+const connectCallees = (
+  callees: (
+    address: string,
+  ) => Awaited<ReturnType<AnalysisOperationPort["execute"]>>,
+) =>
+  connect({
+    execute: async (name, arguments_) => {
+      const address = String(arguments_.procedure);
+      if (name === "procedure_address") return relationshipExecution(address);
+      if (name !== "procedure_callees")
+        throw new Error(`Unexpected operation: ${name}`);
+      return callees(address);
+    },
+  });
+
 describe("enhanced MCP relationship limitations", () => {
   it("reports a node's relationship limitations once, in its coverage, and keeps observed edges", async () => {
     const limitation = "ARM64 call targets are only partially resolved.";
-    const client = await connect({
-      execute: async (name, arguments_) => {
-        if (name === "procedure_address")
-          return relationshipExecution(String(arguments_.procedure));
-        if (name !== "procedure_callees")
-          throw new Error(`Unexpected operation: ${name}`);
-        return relationshipExecution(
-          arguments_.procedure === "0x1" ? ["0x2"] : [],
-          arguments_.procedure === "0x1" ? [limitation] : [],
-          arguments_.procedure === "0x1"
-            ? {
-                status: "partial",
-                limitations: [limitation],
-                limited_directions: ["callees"],
-              }
-            : { status: "complete" },
-        );
-      },
+    const client = await connectCallees((address) => {
+      return relationshipExecution(
+        address === "0x1" ? ["0x2"] : [],
+        address === "0x1" ? [limitation] : [],
+        address === "0x1"
+          ? {
+              status: "partial",
+              limitations: [limitation],
+              limited_directions: ["callees"],
+            }
+          : { status: "complete" },
+      );
     });
     const graph = await client.callTool({
       name: "get_call_graph",
@@ -88,7 +97,6 @@ describe("enhanced MCP relationship limitations", () => {
         limitations: [limitation],
       },
     });
-    // The node does not repeat what its coverage already states.
     const root = (
       graph.structuredContent as {
         normalized_result: { graph: Record<string, object[]> };
@@ -118,18 +126,12 @@ describe("enhanced MCP graph caveats", () => {
   it("keeps generic provider caveats visible without truncating complete relationships", async () => {
     const caveat = "Decompiler output may omit indirect calls.";
     const leafCaveat = "Source signatures are unavailable.";
-    const client = await connect({
-      execute: async (name, arguments_) => {
-        if (name === "procedure_address")
-          return relationshipExecution(String(arguments_.procedure));
-        if (name !== "procedure_callees")
-          throw new Error(`Unexpected operation: ${name}`);
-        return relationshipExecution(
-          arguments_.procedure === "0x1" ? ["0x2"] : [],
-          arguments_.procedure === "0x1" ? [caveat] : [caveat, leafCaveat],
-          { status: "complete" },
-        );
-      },
+    const client = await connectCallees((address) => {
+      return relationshipExecution(
+        address === "0x1" ? ["0x2"] : [],
+        address === "0x1" ? [caveat] : [caveat, leafCaveat],
+        { status: "complete" },
+      );
     });
 
     const graph = await client.callTool({
@@ -195,14 +197,8 @@ describe("enhanced MCP graph caveats", () => {
 
   it("keeps unclassified legacy caveats on nodes with unknown coverage", async () => {
     const caveat = "This legacy provider does not classify call limitations.";
-    const client = await connect({
-      execute: async (name, arguments_) => {
-        if (name === "procedure_address")
-          return relationshipExecution(String(arguments_.procedure));
-        if (name !== "procedure_callees")
-          throw new Error(`Unexpected operation: ${name}`);
-        return relationshipExecution([], [caveat]);
-      },
+    const client = await connectCallees(() => {
+      return relationshipExecution([], [caveat]);
     });
 
     const graph = await client.callTool({
@@ -278,86 +274,39 @@ describe("trace_call_path MCP path selection", () => {
   );
 });
 
+const unavailableCallees = () =>
+  err(
+    new AnalysisCapabilityUnavailableError(
+      "fixture",
+      "procedure_callees",
+      "relationship read unavailable",
+    ),
+  );
+
 describe("trace_call_path MCP outcome semantics", () => {
-  it("reports an unreachable goal as unknown when relationship coverage is partial", async () => {
-    const client = await connect({
-      execute: async (name, arguments_) => {
-        if (name === "procedure_address")
-          return relationshipExecution(String(arguments_.procedure));
-        if (name !== "procedure_callees")
-          throw new Error(`Unexpected operation: ${name}`);
-        return relationshipExecution([], [], {
+  it.each<[string, Parameters<typeof connectCallees>[0], object]>([
+    [
+      "partial relationship coverage",
+      () =>
+        relationshipExecution([], [], {
           status: "partial",
           limitations: ["one or more callees may be missing"],
           limited_directions: ["callees"],
-        });
-      },
-    });
-
-    const trace = await client.callTool({
-      name: "trace_call_path",
-      arguments: { start: "0x1", goal: "0x2" },
-    });
-    expect(trace.isError).not.toBe(true);
-    expect(trace.structuredContent).toMatchObject({
-      normalized_result: {
-        goal_status: "unknown",
+        }),
+      {
         truncated: true,
         relationship_coverage: { "0x1": { status: "partial" } },
       },
-    });
-  });
-
-  it("reports an unreachable goal as unknown when an expansion fails", async () => {
-    const client = await connect({
-      execute: async (name, arguments_) => {
-        if (name === "procedure_address")
-          return relationshipExecution(String(arguments_.procedure));
-        if (name !== "procedure_callees")
-          throw new Error(`Unexpected operation: ${name}`);
-        return err(
-          new AnalysisCapabilityUnavailableError(
-            "fixture",
-            name,
-            "relationship read unavailable",
-          ),
-        );
-      },
-    });
-
-    const trace = await client.callTool({
-      name: "trace_call_path",
-      arguments: { start: "0x1", goal: "0x2" },
-    });
-    expect(trace.isError).not.toBe(true);
-    expect(trace.structuredContent).toMatchObject({
-      normalized_result: {
-        goal_status: "unknown",
-        failures: [{ address: "0x1" }],
-        truncated: true,
-      },
-    });
-  });
-
-  it("keeps a complete observed traversal distinct from unknown discovery", async () => {
-    const client = await connect({
-      execute: async (name, arguments_) => {
-        if (name === "procedure_address")
-          return relationshipExecution(String(arguments_.procedure));
-        if (name !== "procedure_callees")
-          throw new Error(`Unexpected operation: ${name}`);
-        return relationshipExecution([], [], { status: "complete" });
-      },
-    });
-
-    const trace = await client.callTool({
-      name: "trace_call_path",
-      arguments: { start: "0x1", goal: "0x2" },
-    });
-    expect(trace.isError).not.toBe(true);
-    expect(trace.structuredContent).toMatchObject({
-      normalized_result: {
-        goal_status: "unknown",
+    ],
+    [
+      "a failed expansion",
+      unavailableCallees,
+      { truncated: true, failures: [{ address: "0x1" }] },
+    ],
+    [
+      "complete relationships but unknown discovery",
+      () => relationshipExecution([], [], { status: "complete" }),
+      {
         search_scope: {
           discovery: "unknown",
           observed_goal_status: "not_reached",
@@ -365,8 +314,21 @@ describe("trace_call_path MCP outcome semantics", () => {
         truncated: false,
         residual_unknowns: [],
       },
-    });
-  });
+    ],
+  ])(
+    "reports an unreached goal as unknown after %s",
+    async (_, answer, expected) => {
+      const client = await connectCallees(answer);
+      const trace = await client.callTool({
+        name: "trace_call_path",
+        arguments: { start: "0x1", goal: "0x2" },
+      });
+      expect(trace.isError).not.toBe(true);
+      expect(trace.structuredContent).toMatchObject({
+        normalized_result: { goal_status: "unknown", ...expected },
+      });
+    },
+  );
 
   it("propagates cancellation during expansion without visiting another frontier", async () => {
     const controller = new AbortController();
@@ -480,7 +442,6 @@ it("enforces the batch input budget before provider calls", async () => {
       },
     },
     {
-      // Admit the array plus its object member before schema validation.
       REA_MCP_MAX_INPUT_ELEMENTS: String(MAX_ENHANCED_RECORDS + 2),
     },
   );
@@ -496,8 +457,6 @@ it("enforces the batch input budget before provider calls", async () => {
   expect(
     enhancedInputSchemas.batch_decompile.safeParse(overLimit).success,
   ).toBe(false);
-  // A batch at the limit passes the served schema; the handler refuses
-  // the oversized one whether or not the served schema states the bound.
   const validate = new Ajv2020({
     strict: false,
     validateFormats: false,
@@ -596,7 +555,7 @@ describe("enhanced MCP batches", () => {
     });
   });
 
-  it("returns ordered typed batch failures and zero counts for empty input", async () => {
+  it("returns ordered typed batch failures and rejects empty input", async () => {
     const client = await connect({
       execute: async (name, arguments_) =>
         name === "procedure_address"
@@ -640,9 +599,8 @@ describe("enhanced MCP batches", () => {
             retryable: false,
             retry_class: "never",
             remediation: {
-              action: expect.stringMatching(
-                /result REA could not read.*repeating the unchanged request.*not expected to succeed/i,
-              ),
+              action:
+                "Review the reported details and any captured provider output. Correct the cause before retrying.",
             },
           },
         },
@@ -650,13 +608,14 @@ describe("enhanced MCP batches", () => {
       total: 2,
       succeeded: 1,
       failed: 1,
+      remaining: 0,
     });
-    expect(empty.isError).not.toBe(true);
-    expect(jsonResult(empty)).toEqual({
-      items: [],
-      total: 0,
-      succeeded: 0,
-      failed: 0,
+    expect(empty.isError).toBe(true);
+    expect(jsonResult(empty)).toMatchObject({
+      error: {
+        code: "invalid_request",
+        category: "invalid_input",
+      },
     });
   });
 });
@@ -725,7 +684,6 @@ describe("enhanced MCP batch answers without pseudocode", () => {
     const evidence = contract.outputSchema.parse(result.structuredContent);
     expect(evidence.normalized_result).toMatchObject({
       items: [
-        // Successful text keeps its own observation's caveats (#8350).
         {
           address: "0x1",
           status: "ok",
@@ -738,7 +696,6 @@ describe("enhanced MCP batch answers without pseudocode", () => {
           reason: "no_pseudocode",
           limitations: answers["0x2"]?.limitations,
         },
-        // An unclassified absence has no invented reason or retry policy.
         {
           address: "0x3",
           status: "unavailable",
@@ -778,8 +735,6 @@ describe("enhanced MCP batch answers without pseudocode", () => {
     const { items } = batchDecompileResultSchema.parse(
       evidence.normalized_result,
     );
-    // A caveat-free null and a typed provider failure carry no item caveats;
-    // the batch Evidence aggregates every observation's.
     for (const index of [2, 5])
       expect(items[index]).not.toHaveProperty("limitations");
     expect(evidence.limitations).toEqual(

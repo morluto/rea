@@ -1,32 +1,35 @@
-import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
-import { evtxArchiveSchema } from "../evtxArchive/evtxArchive.js";
-import { err, ok } from "../result.js";
-import { analysisViewInputError } from "./analysisViewErrors.js";
+import { isRecord } from "../../kernel/isRecord.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import {
-  boundedViewMessages,
-  completeWithinViewCoverage,
-} from "./analysisViewCoverage.js";
+  evtxArchiveSchema,
+  evtxEventSchema,
+} from "../evtxArchive/evtxArchive.js";
+import { ok } from "../result.js";
 import {
-  createAnalysisViewResultReader,
+  checkRowsSteps,
+  checkValueAtPath,
+  createCollectionCheckpoint,
+} from "../zodCollectionSteps.js";
+import { artifactSummaryViewFields } from "./analysisViewBase.js";
+import { boundedViewLimitationsSteps } from "./analysisViewCoverage.js";
+import { invalidAnalysisView } from "./analysisViewErrors.js";
+import {
+  createReportStepsReader,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  completeDelivery,
+  ownedView,
+  summaryDelivery,
   summaryViewSchema,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 
-/** Records are paged by the tool's own `offset`, so summary is the only retained view. */
-export const evtxArchiveCompleteDeliveryShape = {
-  detail: z.literal("complete").optional().default("complete"),
-  view: z.never().exactOptional(),
-};
-export const evtxArchiveSummaryDeliveryShape = {
-  detail: z.literal("summary"),
-  view: summaryViewSchema.exactOptional(),
-};
+export const evtxArchiveCompleteDeliveryShape = completeDelivery();
+export const evtxArchiveSummaryDeliveryShape =
+  summaryDelivery(summaryViewSchema);
 
 export const evtxArchiveSummarySchema = evtxArchiveSchema.pick({
   artifact: true,
@@ -35,46 +38,118 @@ export const evtxArchiveSummarySchema = evtxArchiveSchema.pick({
   summary: true,
   source_coverage: true,
 });
-const readReport = createAnalysisViewResultReader(evtxArchiveSchema);
+const unparsed = z.unknown().optional();
+const { chunks, events, diagnostics, limitations } = evtxArchiveSchema.shape;
+const header = evtxArchiveSchema.extend({
+  chunks: unparsed,
+  events: unparsed,
+  diagnostics: unparsed,
+  limitations: unparsed,
+});
+const eventHeader = evtxEventSchema.extend({ data: unparsed });
+const eventData = evtxEventSchema.shape.data.unwrap();
 
-/** Project retained format facts; the complete collection stays in the parent. */
-export const projectEvtxArchiveView = (
-  parent: AnalysisViewParent,
-  view: AdmittedView,
-) => {
-  if (view.kind !== "summary")
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view"],
-          reason: "invalid_value",
-          message:
-            "EvtxArchive Evidence supports the summary view; retrieve the parent Evidence for the complete inventory.",
-        },
-      ]),
-    );
-  assertOwnedView<SummaryAnalysisView>(view, "summary");
-  const parsed = readReport(parent);
-  if (!parsed.ok) return parsed;
-  const report = parsed.value;
-  return ok({
-    kind: "summary" as const,
-    view,
-    ...viewParentIdentity(parent, "inspect_evtx_archive"),
-    artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
-    summary: {
-      artifact: report.artifact,
-      file_version: report.file_version,
-      page: report.page,
-      summary: report.summary,
-      source_coverage: report.source_coverage,
+const readEvtxSummary = createReportStepsReader<{
+  summary: z.output<typeof evtxArchiveSummarySchema>;
+  limitations: string[];
+}>(function* (source) {
+  const issues: z.core.$ZodIssue[] = [];
+  const checkpoint = createCollectionCheckpoint();
+  const metadata = checkValueAtPath(header, source, [], issues);
+  if (!isRecord(source))
+    return { success: false, error: new z.ZodError(issues) };
+  yield* checkRowsSteps(
+    chunks,
+    source.chunks,
+    ["chunks"],
+    issues,
+    undefined,
+    checkpoint,
+  );
+  yield* checkRowsSteps(
+    events,
+    source.events,
+    ["events"],
+    issues,
+    function* (event, path) {
+      checkValueAtPath(eventHeader, event, path, issues);
+      if (isRecord(event) && event.data !== undefined)
+        yield* checkRowsSteps(
+          eventData,
+          event.data,
+          [...path, "data"],
+          issues,
+          undefined,
+          checkpoint,
+        );
     },
-    coverage: completeWithinViewCoverage(1),
-    limitations: boundedViewMessages(
-      [...parent.limitations, ...report.limitations],
-      parent.evidenceId,
-      "limitations",
+    checkpoint,
+  );
+  yield* checkRowsSteps(
+    diagnostics,
+    source.diagnostics,
+    ["diagnostics"],
+    issues,
+    undefined,
+    checkpoint,
+  );
+  const messages: string[] = [];
+  yield* checkRowsSteps(
+    limitations,
+    source.limitations,
+    ["limitations"],
+    issues,
+    (value, path) => {
+      const message = checkValueAtPath(
+        limitations.element,
+        value,
+        path,
+        issues,
+      );
+      if (message !== undefined) messages.push(message);
+    },
+    checkpoint,
+  );
+  if (metadata === undefined || issues.length > 0)
+    return { success: false, error: new z.ZodError(issues) };
+  const { artifact, file_version, page, summary, source_coverage } = metadata;
+  return {
+    success: true,
+    data: {
+      summary: { artifact, file_version, page, summary, source_coverage },
+      limitations: messages,
+    },
+  };
+});
+
+function* projectEvtxArchiveViewSteps(
+  parent: AnalysisViewParent,
+  admitted: AdmittedView,
+) {
+  const view = ownedView<SummaryAnalysisView>(admitted, "summary");
+  if (view === undefined)
+    return invalidAnalysisView(
+      "EvtxArchive Evidence supports the summary view; retrieve the parent Evidence for the complete inventory.",
+    );
+  const report = yield* readEvtxSummary(parent);
+  if (!report.ok) return report;
+  return ok({
+    ...viewParentIdentity(parent, "inspect_evtx_archive"),
+    ...artifactSummaryViewFields(view, report.value.summary),
+    limitations: yield* boundedViewLimitationsSteps(
+      parent,
+      report.value.limitations,
     ),
-    unknowns: ["Event XML and payload values are not decoded."],
+    unknowns: ["Event templates and binary payloads are not decoded."],
   });
-};
+}
+
+export const projectEvtxArchiveView = Object.assign(
+  (parent: AnalysisViewParent, admitted: AdmittedView) => {
+    const steps = projectEvtxArchiveViewSteps(parent, admitted);
+    let step = steps.next();
+    while (!step.done) step = steps.next();
+    return step.value;
+  },
+  { steps: projectEvtxArchiveViewSteps },
+);

@@ -46,7 +46,6 @@ cliTest(
     expect(Buffer.compare(await readFile(validPath), fixture.bytes)).toBe(0);
 
     const damaged = createGoCrossLoadPointerFixture("contents");
-    // Keep both load translations and leave the final byte of the first load unmapped.
     damaged.bytes.writeBigUInt64LE(4095n, 160);
     damaged.bytes.writeBigUInt64LE(4095n, 168);
     const path = join(root, "elf-cross-load-gap");

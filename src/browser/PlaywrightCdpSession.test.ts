@@ -8,6 +8,7 @@ import { newPlaywrightCdpSession } from "./PlaywrightCdpSession.js";
 const open = async () => {
   const raw = Object.assign(new EventEmitter(), {
     send: vi.fn(async () => ({})),
+    detach: vi.fn(async () => undefined),
   });
   const session = await newPlaywrightCdpSession(
     { newCDPSession: async () => raw as unknown as CDPSession },
@@ -25,7 +26,6 @@ it("keeps a listener failure inside the session and rejects later commands with 
   });
   session.on("Runtime.executionContextsCleared", listener);
 
-  // Playwright emits from its connection callback; nothing may escape here.
   raw.emit("Runtime.executionContextsCleared", {});
   raw.emit("Runtime.executionContextsCleared", {});
 
@@ -59,4 +59,35 @@ it("refuses unregistered commands and events before they reach Playwright", asyn
 
   await expect(session.send("Page.enable")).resolves.toEqual({});
   expect(raw.send).toHaveBeenCalledExactlyOnceWith("Page.enable", undefined);
+});
+
+it("treats an observed session close as completed detach", async () => {
+  const { raw, session } = await open();
+  raw.emit("close");
+  await expect(session.detach()).resolves.toBeUndefined();
+  expect(raw.detach).not.toHaveBeenCalled();
+});
+
+it.each(["detach refused", "Target page, context or browser has been closed"])(
+  "retains detach failure without a close observation: %s",
+  async (message) => {
+    const { raw, session } = await open();
+    const denied = new Error(message);
+    raw.detach.mockRejectedValueOnce(denied);
+    await expect(session.detach()).rejects.toBe(denied);
+    await expect(session.detach()).resolves.toBeUndefined();
+    await expect(session.detach()).resolves.toBeUndefined();
+    expect(raw.detach).toHaveBeenCalledTimes(2);
+  },
+);
+
+it("accepts session closure observed during a rejected detach", async () => {
+  const { raw, session } = await open();
+  raw.detach.mockImplementationOnce(async () => {
+    raw.emit("close");
+    throw new Error("transport closed after releasing the session");
+  });
+  await expect(session.detach()).resolves.toBeUndefined();
+  await expect(session.detach()).resolves.toBeUndefined();
+  expect(raw.detach).toHaveBeenCalledOnce();
 });

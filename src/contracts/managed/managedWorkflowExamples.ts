@@ -18,6 +18,32 @@ const NATIVE_EXAMPLE_PROVIDER = {
   version: "1",
 } as const;
 
+const managedModuleFacts = (name: string, mvid: string, sha256: string) =>
+  ({
+    module: {
+      name,
+      generation: 0,
+      mvid,
+      enc_id: null,
+      enc_base_id: null,
+      token: "0x00000001",
+      row_offset: 0,
+    },
+    metadata: {
+      status: "complete",
+      version: "v4.0.30319",
+      table_row_counts: {},
+    },
+    identity_scope: {
+      token_identity: "build-local",
+      requires_artifact_sha256: sha256,
+      requires_mvid: mvid,
+    },
+  }) satisfies Pick<
+    ManagedMemberInspection,
+    "module" | "metadata" | "identity_scope"
+  >;
+
 const emptyManagedMembers = (
   sha256: string,
   mvid: string,
@@ -30,25 +56,7 @@ const emptyManagedMembers = (
     byte_length: 4096,
     format: "pe",
   },
-  module: {
-    name: "Example.dll",
-    generation: 0,
-    mvid,
-    enc_id: null,
-    enc_base_id: null,
-    token: "0x00000001",
-    row_offset: 0,
-  },
-  metadata: {
-    status: "complete",
-    version: "v4.0.30319",
-    table_row_counts: {},
-  },
-  identity_scope: {
-    token_identity: "build-local",
-    requires_artifact_sha256: sha256,
-    requires_mvid: mvid,
-  },
+  ...managedModuleFacts("Example.dll", mvid, sha256),
   types: [],
   nesting_read: true,
   method_rows: { offset: 0, count: 0, total: 0 },
@@ -135,7 +143,6 @@ const runtimeMembers = (): ManagedMemberInspection => {
   };
 };
 
-/** Minimal valid managed member comparison request for public contracts. */
 export const MANAGED_MEMBER_COMPARISON_EXAMPLE = {
   left: evidence(
     emptyManagedMembers("0".repeat(64), "00112233-4455-6677-8899-aabbccddeeff"),
@@ -147,38 +154,24 @@ export const MANAGED_MEMBER_COMPARISON_EXAMPLE = {
 
 const runtimeExampleEvidence = evidence(runtimeMembers());
 
-/** Minimal valid managed application graph projection request. */
 export const MANAGED_APPLICATION_GRAPH_EXAMPLE = {
   managed_members: runtimeExampleEvidence,
 };
 
 const boundaryEvidence = () => {
+  const sha256 = "6".repeat(64);
   const result: ManagedNativeBoundaryInspection = {
     artifact: {
       path: "/examples/ManagedInterop.exe",
-      sha256: "6".repeat(64),
+      sha256,
       byte_length: 8192,
       format: "pe",
     },
-    module: {
-      name: "ManagedInterop.exe",
-      generation: 0,
-      mvid: "00112233-4455-4677-8899-aabbccddeeff",
-      enc_id: null,
-      enc_base_id: null,
-      token: "0x00000001",
-      row_offset: 0,
-    },
-    metadata: {
-      status: "complete",
-      version: "v4.0.30319",
-      table_row_counts: {},
-    },
-    identity_scope: {
-      token_identity: "build-local",
-      requires_artifact_sha256: "6".repeat(64),
-      requires_mvid: "00112233-4455-4677-8899-aabbccddeeff",
-    },
+    ...managedModuleFacts(
+      "ManagedInterop.exe",
+      "00112233-4455-4677-8899-aabbccddeeff",
+      sha256,
+    ),
     cli_native: {
       il_only: true,
       requires_32bit: false,
@@ -297,7 +290,6 @@ const coverage = <Item>(items: readonly Item[]) => ({
   limitations: [],
 });
 
-/** Minimal valid managed decompiler reconstruction import request. */
 export const MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE = {
   static_members: runtimeExampleEvidence,
   decompiler: {
@@ -327,7 +319,6 @@ export const MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE = {
   ],
 };
 
-/** Minimal valid managed/native verification request. */
 export const MANAGED_NATIVE_VERIFICATION_EXAMPLE = {
   managed_boundaries: boundaryEvidence(),
   native_observations: [nativeExportEvidence()],

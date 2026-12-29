@@ -110,56 +110,26 @@ describe("canonical test-project ownership", () => {
   });
 });
 
-describe("Vitest project configuration", () => {
-  processTest.for(
-    [
-      { flags: [], timeout: 30_000, lines: 68, alsoHosted: true },
-      { flags: ["--coverage"], timeout: 60_000, lines: 68 },
-      { flags: ["--coverage.enabled"], timeout: 60_000, lines: 68 },
-      { flags: ["--coverage=false"], timeout: 30_000, lines: 68 },
-      {
-        flags: ["--coverage.enabled=false"],
-        timeout: 30_000,
-        lines: 68,
-      },
-      {
-        flags: ["--coverage.provider=v8"],
-        timeout: 30_000,
-        lines: 68,
-      },
-      {
-        flags: ["--coverage.enabled", "--shard", "1/6"],
-        timeout: 60_000,
-        lines: 0,
-        alsoHosted: true,
-      },
-      {
-        flags: ["--coverage.enabled=false", "--shard=1/6"],
-        timeout: 30_000,
-        lines: 0,
-      },
-    ].flatMap(({ alsoHosted, ...policy }) => [
-      { ...policy, hosted: false, workers: 2, scale: 1 },
-      // Check hosted scaling with coverage both off and on.
-      ...(alsoHosted
-        ? [{ ...policy, hosted: true, workers: 4, scale: 2 }]
-        : []),
-    ]),
-  )(
-    "resolves worker resources from actual CLI options: $flags (hosted: $hosted)",
-    async (
-      { flags, timeout, lines, hosted, workers, scale },
-      { processes },
-    ) => {
-      const root = await createTestTempDirectory("rea-vitest-worker-policy-");
-      const script = join(root, "worker-policy.mjs");
-      await writeFile(
-        script,
-        `
-      import config from ${JSON.stringify(pathToFileURL(join(repository, "vitest.config.ts")).href)};
+async function readWorkerPolicies(
+  processes: TestProcesses,
+  hosted: boolean,
+  flags: readonly string[][],
+): Promise<readonly unknown[]> {
+  const root = await createTestTempDirectory("rea-vitest-worker-policy-");
+  const script = join(root, "worker-policy.mjs");
+  await writeFile(
+    script,
+    `
+    const url = new URL(${JSON.stringify(pathToFileURL(join(repository, "vitest.config.ts")).href)});
+    const policies = [];
+    for (const [index, flags] of ${JSON.stringify(flags)}.entries()) {
+      process.argv.splice(2, process.argv.length - 2, ...flags);
+      url.searchParams.set("policy", String(index));
+      const { default: config } = await import(url.href);
       const project = (name) => config.test.projects.find(project => project.test.name === name).test;
       const deadlines = (name) => [project(name).testTimeout, project(name).hookTimeout];
-      console.log(JSON.stringify({
+      policies.push({
+        fsModuleCachePath: config.test.fsModuleCachePath,
         execArgv: project('cli-boundary').execArgv,
         deadlines: {
           default: [config.test.testTimeout, config.test.hookTimeout],
@@ -169,35 +139,85 @@ describe("Vitest project configuration", () => {
         },
         lines: config.test.coverage.thresholds.lines,
         workers: config.test.maxWorkers,
-      }));
-    `,
-      );
-      const result = await processes.run(
-        process.execPath,
-        ["--import", "tsx", script, ...flags],
-        {
-          cwd: repository,
-          // Select the runner explicitly; CI itself sets GITHUB_ACTIONS.
-          env: { ...process.env, GITHUB_ACTIONS: hosted ? "true" : "" },
-        },
-      );
-      // Deadlines are hang detection owned by the project: the source
-      // deadline scales with coverage and hosted runners, built projects allow
-      // four times it, and the long-running tag ten times.
-      expect(result.exitCode, result.stderr).toBe(0);
-      expect(JSON.parse(result.stdout)).toEqual({
-        execArgv: ["--max-old-space-size=512"],
-        deadlines: {
-          default: [timeout * scale, timeout * scale],
-          source: [timeout * scale, timeout * scale],
-          built: [4 * timeout * scale, 4 * timeout * scale],
-          longRunning: 10 * timeout * scale,
-        },
-        lines,
-        workers: Math.min(workers, availableParallelism()),
       });
+    }
+    console.log(JSON.stringify(policies));
+  `,
+  );
+  const result = await processes.run(
+    process.execPath,
+    ["--import", "tsx", script],
+    {
+      cwd: repository,
+      env: { ...process.env, GITHUB_ACTIONS: hosted ? "true" : "" },
     },
   );
+  expect(result.exitCode, result.stderr).toBe(0);
+  const policies: unknown = JSON.parse(result.stdout);
+  if (!Array.isArray(policies) || policies.length !== flags.length)
+    throw new Error("Missing Vitest worker policy results");
+  return policies;
+}
+
+describe("Vitest project configuration", () => {
+  const cases = [
+    { flags: [], timeout: 30_000, lines: 68, alsoHosted: true },
+    { flags: ["--coverage"], timeout: 60_000, lines: 68 },
+    { flags: ["--coverage.enabled"], timeout: 60_000, lines: 68 },
+    { flags: ["--coverage=false"], timeout: 30_000, lines: 68 },
+    {
+      flags: ["--coverage.enabled=false"],
+      timeout: 30_000,
+      lines: 68,
+    },
+    {
+      flags: ["--coverage.provider=v8"],
+      timeout: 30_000,
+      lines: 68,
+    },
+    {
+      flags: ["--coverage.enabled", "--shard", "1/6"],
+      timeout: 60_000,
+      lines: 0,
+      alsoHosted: true,
+    },
+    {
+      flags: ["--coverage.enabled=false", "--shard=1/6"],
+      timeout: 30_000,
+      lines: 0,
+    },
+  ];
+  for (const { hosted, workers, scale } of [
+    { hosted: false, workers: 2, scale: 1 },
+    { hosted: true, workers: 4, scale: 2 },
+  ]) {
+    const policies = cases.filter(({ alsoHosted }) => !hosted || alsoHosted);
+    let results: Promise<readonly unknown[]> | undefined;
+    processTest.for(
+      policies.map((policy, index) => ({ ...policy, hosted, index })),
+    )(
+      "resolves worker resources from actual CLI options: $flags (hosted: $hosted)",
+      async ({ index, timeout, lines }, { processes }) => {
+        results ??= readWorkerPolicies(
+          processes,
+          hosted,
+          policies.map(({ flags }) => flags),
+        );
+        expect((await results)[index]).toEqual({
+          fsModuleCachePath: join(repository, ".cache", "vitest"),
+          execArgv: ["--max-old-space-size=512"],
+          deadlines: {
+            default: [timeout * scale, timeout * scale],
+            source: [timeout * scale, timeout * scale],
+            built: [4 * timeout * scale, 4 * timeout * scale],
+            longRunning: 10 * timeout * scale,
+          },
+          lines,
+          workers: Math.min(workers, availableParallelism()),
+        });
+      },
+    );
+  }
 });
 
 describe("test module isolation", () => {

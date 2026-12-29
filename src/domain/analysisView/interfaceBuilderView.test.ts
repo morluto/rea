@@ -1,3 +1,8 @@
+import { projectView } from "../../../tests/fixtures/projectAnalysisView.js";
+import {
+  PAGED_TEXTS,
+  readProjectedPages,
+} from "../../../tests/support/viewPages.js";
 import { describe, expect, it } from "vitest";
 import {
   changedEvidenceSubject,
@@ -291,4 +296,23 @@ describe("Interface Builder analysis views", () => {
       issues: [{ path: ["source", "subject"] }],
     });
   });
+});
+
+it("keeps every node of a document across byte-bounded pages", () => {
+  const decoded = report();
+  const nodes = PAGED_TEXTS.map((name, index) => ({
+    ...node(`main:${String(index)}`, "control", main),
+    name,
+  }));
+  decoded.graph.nodes = [node("other", "control", second), ...nodes];
+  const source = parent(decoded);
+  const view = {
+    kind: "interface-builder",
+    collection: "nodes",
+    document: main,
+  };
+  expect(readProjectedPages(source, view, "items")).toEqual(nodes);
+  const page = projectView(source, view);
+  expect(page).toMatchObject({ source_truncated: decoded.graph.truncated });
+  expect(page).not.toHaveProperty("byte_limited");
 });

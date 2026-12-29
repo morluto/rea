@@ -1,315 +1,202 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterAll, expect, it as test } from "vitest";
+import { afterAll, expect, it as test, onTestFinished } from "vitest";
 import { AnalysisProviderRegistry } from "../../../../src/application/binary/AnalysisProviderRegistry.js";
 import { composeBinarySession } from "../../../../src/application/binary/BinarySessionComposition.js";
 import { parseEvidence } from "../../../../src/domain/evidence.js";
 import { KunaProvider } from "../../../../src/kuna/KunaProvider.js";
-import { elfNoteFixture } from "../../../../src/native/elf/ElfNotes.fixture.js";
 import { createApplicationMcpHarness } from "../../../fixtures/applicationMcpHarness.js";
 import { callAdvertisedMcpTool } from "../../../fixtures/advertisedMcpTool.js";
+import { parseMcpToolError } from "../../../fixtures/mcpToolError.js";
 import { createMcpSchemaValidation } from "../../../fixtures/mcpSchemaValidation.js";
 import { awaitAcknowledgement } from "../../../fixtures/lifecycleAcknowledgement.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { fakeKunaCalls, writeFakeKuna } from "./fakeKuna.js";
-import { FUNCTIONS, unprovenCleanupLauncher } from "./kunaSessionFixture.js";
+import {
+  FUNCTIONS,
+  unprovenCleanupLauncher,
+  writeKunaTarget,
+} from "./kunaSessionFixture.js";
 import { waitFor } from "../../../support/testWait.js";
 
 const it = test.skipIf(process.platform === "win32");
 const schemas = createMcpSchemaValidation();
 afterAll(() => schemas.clear());
 
-const expectPriorFailureInJournal = async (output: string) => {
-  type Attempt = {
-    address?: string;
-    pseudocode_absence?: { kind: string; reason: string };
-    limitations?: string[];
+interface Attempt {
+  readonly address?: string;
+  readonly status?: string;
+  readonly pseudocode_absence?: {
+    readonly kind: string;
+    readonly reason: string;
   };
-  const journal = (
-    await readFile(join(output, "decompile-journal.jsonl"), "utf8")
-  )
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line) as Attempt);
-  const index = JSON.parse(
-    await readFile(join(output, "decompile-index.json"), "utf8"),
-  ) as { functions: Attempt[] };
-  const failed = journal.find(
-    (row) =>
-      row.address === "0x1080" &&
-      row.pseudocode_absence?.kind === "provider-failure",
-  );
-  const latest = index.functions.find((row) => row.address === "0x1080");
-  expect(failed?.pseudocode_absence?.reason).toEqual(expect.any(String));
-  expect(failed?.limitations).toContain(failed?.pseudocode_absence?.reason);
-  expect(latest?.limitations).not.toContain(failed?.pseudocode_absence?.reason);
+  readonly limitations?: readonly string[];
+}
+
+const RETRY = {
+  address_start: "0x1080",
+  address_end: "0x1080",
+  retry_failed: "independent_fresh",
+};
+const PROJECT_FAILURE = {
+  status: "failed",
+  pseudocode_absence: { kind: "provider-failure" },
 };
 
-it.each(["compact"] as const)(
-  "guides resume and retries only reported project failures (%s)",
-  async (profile) => {
-    const root = await createTestTempDirectory("rea-directory-independent-");
-    const kuna = await writeFakeKuna(root, { functions: FUNCTIONS });
-    const target = join(root, "program");
-    const output = join(root, "output");
-    await writeFile(target, elfNoteFixture({ bits: 64, type: 2 }));
-    const provider = new KunaProvider(
-      { REA_KUNA_COMMAND: kuna, REA_KUNA_CACHE_DIR: join(root, "cache") },
-      { platform: process.platform },
-    );
-    const session = composeBinarySession(
-      new AnalysisProviderRegistry([provider], "kuna"),
-    );
-    const harness = await createApplicationMcpHarness({
-      session,
-      schemaValidator: schemas,
-      serverOptions: {
-        environment: {
-          ...process.env,
-          REA_MCP_INPUT_SCHEMA_PROFILE: profile,
-          REA_MCP_OUTPUT_SCHEMA_PROFILE: profile,
-        },
-      },
-    });
-    try {
-      const call = (name: string, args: Record<string, unknown>) =>
-        callAdvertisedMcpTool(harness.client, name, args, schemas.assertions);
-      await call("open_binary", { path: target, provider_id: "kuna" });
-      await call("procedure_assembly", { procedure: "main" });
-      const initial = parseEvidence(
-        await call("decompile_all", { output_directory: output }),
-      );
-      expect(initial.normalized_result).toMatchObject({
-        counts: { written: 2, failed: 2 },
-        failures: expect.arrayContaining([
-          expect.objectContaining({
-            address: "0x1080",
-            message: expect.stringContaining("retry_failed"),
-          }),
-          expect.objectContaining({
-            address: "0x2000",
-            code: "no_pseudocode",
-          }),
-        ]),
-      });
-      const evidence = parseEvidence(
-        await call("decompile_all", {
-          output_directory: output,
-          resume: true,
-          retry_failed: "independent_fresh",
-        }),
-      );
-      expect(evidence.normalized_result).toMatchObject({
-        counts: { written: 1, failed: 1, skipped: 2 },
-      });
-      const index = JSON.parse(
-        await readFile(join(output, "decompile-index.json"), "utf8"),
-      ) as {
-        functions: Array<{
-          address: string;
-          status: string;
-          provider_source?: unknown;
-        }>;
-      };
-      expect(
-        index.functions.find((item) => item.address === "0x1080"),
-      ).toMatchObject({
-        status: "written",
-        provider_source: {
-          status: "reported",
-          source: { kind: "single-function-decompile" },
-        },
-      });
-      expect(
-        index.functions.find((item) => item.address === "0x2000"),
-      ).toMatchObject({
-        status: "failed",
-        pseudocode_absence: { kind: "not-in-export" },
-      });
-      const journal = (
-        await readFile(join(output, "decompile-journal.jsonl"), "utf8")
-      )
-        .trim()
-        .split("\n")
-        .map(
-          (line) =>
-            JSON.parse(line) as {
-              address?: string;
-              status?: string;
-              provider_source?: unknown;
-            },
-        );
-      expect(journal.filter((row) => row.address === "0x1080")).toEqual([
-        expect.objectContaining({
-          status: "failed",
-          pseudocode_absence: expect.objectContaining({
-            kind: "provider-failure",
-          }),
-          failure: expect.objectContaining({
-            message: expect.stringContaining("retry_failed"),
-          }),
-        }),
-        expect.objectContaining({
-          status: "failed",
-          pseudocode_absence: expect.objectContaining({
-            kind: "provider-failure",
-          }),
-          provider_source: {
-            status: "reported",
-            source: expect.objectContaining({ kind: "file-range" }),
-          },
-        }),
-        expect.objectContaining({
-          status: "written",
-          provider_source: {
-            status: "reported",
-            source: { kind: "single-function-decompile" },
-          },
-        }),
-      ]);
-      await expectPriorFailureInJournal(output);
-      expect(
-        (await fakeKunaCalls(kuna))
-          .filter(({ argv }) => argv[0] === "decompile")
-          .map(({ argv }) => argv[2]),
-      ).toEqual(["0x1080"]);
-    } finally {
-      await harness.close();
-      const closed = await provider.closeOwnedResources();
-      if (!closed.ok) throw closed.error;
-    }
-  },
-);
-
-it("retains the project failure when the independent retry times out", async () => {
-  const root = await createTestTempDirectory(
-    "rea-directory-independent-timeout-",
-  );
+const openKunaDirectory = async (
+  options: {
+    readonly decompile?: "hang";
+    readonly timeoutMs?: string;
+    readonly dependencies?: Omit<
+      NonNullable<ConstructorParameters<typeof KunaProvider>[1]>,
+      "platform"
+    >;
+  } = {},
+) => {
+  const root = await createTestTempDirectory("rea-directory-independent-");
   const kuna = await writeFakeKuna(root, {
     functions: FUNCTIONS,
-    decompile: "hang",
+    ...(options.decompile === undefined
+      ? {}
+      : { decompile: options.decompile }),
   });
-  const target = join(root, "program");
   const output = join(root, "output");
-  await writeFile(target, elfNoteFixture({ bits: 64, type: 2 }));
+  const target = await writeKunaTarget(root);
   const provider = new KunaProvider(
     {
       REA_KUNA_COMMAND: kuna,
       REA_KUNA_CACHE_DIR: join(root, "cache"),
-      REA_KUNA_TIMEOUT_MS: "300",
+      ...(options.timeoutMs === undefined
+        ? {}
+        : { REA_KUNA_TIMEOUT_MS: options.timeoutMs }),
     },
-    { platform: process.platform },
+    { platform: process.platform, ...options.dependencies },
   );
-  const session = composeBinarySession(
-    new AnalysisProviderRegistry([provider], "kuna"),
-  );
-  const harness = await createApplicationMcpHarness({ session });
-  try {
-    const call = async (name: string, args: Record<string, unknown>) => {
-      const result = await harness.client.callTool({ name, arguments: args });
-      expect(result.isError, JSON.stringify(result)).not.toBe(true);
-      return result.structuredContent;
-    };
-    await call("open_binary", { path: target, provider_id: "kuna" });
-    await call("procedure_assembly", { procedure: "main" });
-    const evidence = parseEvidence(
-      await call("decompile_all", {
-        output_directory: output,
-        address_start: "0x1080",
-        address_end: "0x1080",
-        retry_failed: "independent_fresh",
-      }),
-    );
-    expect(evidence.normalized_result).toMatchObject({
-      counts: { written: 0, failed: 1 },
-      failures: [{ address: "0x1080", code: "deadline" }],
-    });
-    const journal = (
-      await readFile(join(output, "decompile-journal.jsonl"), "utf8")
-    )
-      .trim()
-      .split("\n")
-      .map(
-        (line) =>
-          JSON.parse(line) as {
-            address?: string;
-            status?: string;
-            failure?: { code: string };
-          },
-      );
-    const attempts = journal.filter((row) => row.address === "0x1080");
-    expect(attempts).toHaveLength(2);
-    expect(attempts[0]).toMatchObject({
-      status: "failed",
-      pseudocode_absence: { kind: "provider-failure" },
-    });
-    expect(attempts[1]).toMatchObject({
-      status: "failed",
-      failure: { code: "deadline" },
-    });
-  } finally {
-    await harness.close();
+  const { client, close } = await createApplicationMcpHarness({
+    session: composeBinarySession(
+      new AnalysisProviderRegistry([provider], "kuna"),
+    ),
+    schemaValidator: schemas,
+    serverOptions: {
+      environment: { ...process.env, REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact" },
+    },
+  });
+  onTestFinished(async () => {
+    await close();
     const closed = await provider.closeOwnedResources();
     if (!closed.ok) throw closed.error;
-  }
+  });
+  const call = (name: string, args: Record<string, unknown> = {}) =>
+    callAdvertisedMcpTool(client, name, args, schemas.assertions);
+  await call("open_binary", { path: target, provider_id: "kuna" });
+  await call("procedure_assembly", { procedure: "main" });
+  const attempts = async (): Promise<readonly Attempt[]> =>
+    (await readFile(join(output, "decompile-journal.jsonl"), "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as Attempt)
+      .filter(({ address }) => address === "0x1080");
+  return { kuna, output, client, call, attempts };
+};
+
+it("guides resume and retries only reported project failures", async () => {
+  const { kuna, output, call, attempts } = await openKunaDirectory();
+  const initial = parseEvidence(
+    await call("decompile_all", { output_directory: output }),
+  );
+  expect(initial.normalized_result).toMatchObject({
+    counts: { written: 2, failed: 2 },
+    failures: expect.arrayContaining([
+      expect.objectContaining({
+        address: "0x1080",
+        message: expect.stringContaining("retry_failed"),
+      }),
+      expect.objectContaining({ address: "0x2000", code: "no_pseudocode" }),
+    ]),
+  });
+  const evidence = parseEvidence(
+    await call("decompile_all", {
+      output_directory: output,
+      resume: true,
+      retry_failed: "independent_fresh",
+    }),
+  );
+  expect(evidence.normalized_result).toMatchObject({
+    counts: { written: 1, failed: 1, skipped: 2 },
+  });
+  const { functions } = JSON.parse(
+    await readFile(join(output, "decompile-index.json"), "utf8"),
+  ) as { functions: Attempt[] };
+  const latest = functions.find(({ address }) => address === "0x1080");
+  const written = {
+    status: "written",
+    provider_source: {
+      status: "reported",
+      source: { kind: "single-function-decompile" },
+    },
+  };
+  expect(latest).toMatchObject(written);
+  expect(functions.find(({ address }) => address === "0x2000")).toMatchObject({
+    status: "failed",
+    pseudocode_absence: { kind: "not-in-export" },
+  });
+  const recorded = await attempts();
+  expect(recorded).toMatchObject([
+    {
+      ...PROJECT_FAILURE,
+      failure: { message: expect.stringContaining("retry_failed") },
+    },
+    {
+      ...PROJECT_FAILURE,
+      provider_source: { status: "reported", source: { kind: "file-range" } },
+    },
+    written,
+  ]);
+  const reason = recorded[0]?.pseudocode_absence?.reason;
+  expect(reason).toEqual(expect.any(String));
+  expect(recorded[0]?.limitations).toContain(reason);
+  expect(latest?.limitations).not.toContain(reason);
+  expect(
+    (await fakeKunaCalls(kuna))
+      .filter(({ argv }) => argv[0] === "decompile")
+      .map(({ argv }) => argv[2]),
+  ).toEqual(["0x1080"]);
+});
+
+it("retains the project failure when the independent retry times out", async () => {
+  const { output, call, attempts } = await openKunaDirectory({
+    decompile: "hang",
+    timeoutMs: "300",
+  });
+  const evidence = parseEvidence(
+    await call("decompile_all", { output_directory: output, ...RETRY }),
+  );
+  expect(evidence.normalized_result).toMatchObject({
+    counts: { written: 0, failed: 1 },
+    failures: [{ address: "0x1080", code: "deadline" }],
+  });
+  expect(await attempts()).toMatchObject([
+    PROJECT_FAILURE,
+    { status: "failed", failure: { code: "deadline" } },
+  ]);
 });
 
 it("retains the project failure when cancellation stops the independent retry", async () => {
-  const root = await createTestTempDirectory(
-    "rea-directory-independent-cancel-",
-  );
-  const kuna = await writeFakeKuna(root, {
-    functions: FUNCTIONS,
+  const { kuna, output, client, call, attempts } = await openKunaDirectory({
     decompile: "hang",
+    timeoutMs: "10000",
   });
-  const target = join(root, "program");
-  const output = join(root, "output");
-  await writeFile(target, elfNoteFixture({ bits: 64, type: 2 }));
-  const provider = new KunaProvider(
-    {
-      REA_KUNA_COMMAND: kuna,
-      REA_KUNA_CACHE_DIR: join(root, "cache"),
-      REA_KUNA_TIMEOUT_MS: "10000",
-    },
-    { platform: process.platform },
-  );
-  const session = composeBinarySession(
-    new AnalysisProviderRegistry([provider], "kuna"),
-  );
-  const harness = await createApplicationMcpHarness({ session });
   const controller = new AbortController();
-  let pending: Promise<unknown> | undefined;
+  const pending = client
+    .callTool(
+      {
+        name: "decompile_all",
+        arguments: { output_directory: output, ...RETRY },
+      },
+      { signal: controller.signal, timeout: 15000 },
+    )
+    .catch(() => undefined);
   try {
-    expect(
-      (
-        await harness.client.callTool({
-          name: "open_binary",
-          arguments: { path: target, provider_id: "kuna" },
-        })
-      ).isError,
-    ).not.toBe(true);
-    expect(
-      (
-        await harness.client.callTool({
-          name: "procedure_assembly",
-          arguments: { procedure: "main" },
-        })
-      ).isError,
-    ).not.toBe(true);
-    pending = harness.client
-      .callTool(
-        {
-          name: "decompile_all",
-          arguments: {
-            output_directory: output,
-            address_start: "0x1080",
-            address_end: "0x1080",
-            retry_failed: "independent_fresh",
-          },
-        },
-        { signal: controller.signal, timeout: 15000 },
-      )
-      .catch(() => undefined);
     const launched = waitFor(
       async () => {
         expect(
@@ -321,120 +208,35 @@ it("retains the project failure when cancellation stops the independent retry", 
       { interval: 20 },
     );
     await awaitAcknowledgement(launched, pending, "independent retry launch");
-    controller.abort();
-    await pending;
-    expect(
-      (await harness.client.callTool({ name: "close_binary", arguments: {} }))
-        .isError,
-    ).not.toBe(true);
-    const journal = (
-      await readFile(join(output, "decompile-journal.jsonl"), "utf8")
-    )
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line) as { address?: string; status?: string });
-    expect(journal.filter((row) => row.address === "0x1080")).toEqual([
-      expect.objectContaining({
-        status: "failed",
-        pseudocode_absence: expect.objectContaining({
-          kind: "provider-failure",
-        }),
-      }),
-    ]);
   } finally {
     controller.abort();
     await pending;
-    await harness.close();
-    const closed = await provider.closeOwnedResources();
-    if (!closed.ok) throw closed.error;
   }
+  await call("close_binary");
+  expect(await attempts()).toMatchObject([PROJECT_FAILURE]);
 });
 
 it("retains failed attempt and cleanup ownership when retry stop is unproven", async () => {
-  const root = await createTestTempDirectory(
-    "rea-directory-independent-cleanup-",
-  );
-  const kuna = await writeFakeKuna(root, {
-    functions: FUNCTIONS,
-    decompile: "hang",
-  });
-  const target = join(root, "program");
-  const output = join(root, "output");
-  await writeFile(target, elfNoteFixture({ bits: 64, type: 2 }));
   const unproven = unprovenCleanupLauncher("decompile");
-  const provider = new KunaProvider(
-    {
-      REA_KUNA_COMMAND: kuna,
-      REA_KUNA_CACHE_DIR: join(root, "cache"),
-      REA_KUNA_TIMEOUT_MS: "300",
-    },
-    {
-      platform: process.platform,
-      launcher: unproven.launcher,
-      singleFunctionRuns: 1,
-    },
-  );
-  const session = composeBinarySession(
-    new AnalysisProviderRegistry([provider], "kuna"),
-  );
-  const harness = await createApplicationMcpHarness({ session });
+  const { output, client, call, attempts } = await openKunaDirectory({
+    decompile: "hang",
+    timeoutMs: "300",
+    dependencies: { launcher: unproven.launcher, singleFunctionRuns: 1 },
+  });
   try {
-    expect(
-      (
-        await harness.client.callTool({
-          name: "open_binary",
-          arguments: { path: target, provider_id: "kuna" },
-        })
-      ).isError,
-    ).not.toBe(true);
-    expect(
-      (
-        await harness.client.callTool({
-          name: "procedure_assembly",
-          arguments: { procedure: "main" },
-        })
-      ).isError,
-    ).not.toBe(true);
-    const failed = await harness.client.callTool({
+    const failed = await client.callTool({
       name: "decompile_all",
-      arguments: {
-        output_directory: output,
-        address_start: "0x1080",
-        address_end: "0x1080",
-        retry_failed: "independent_fresh",
-      },
+      arguments: { output_directory: output, ...RETRY },
     });
-    expect(failed.isError).toBe(true);
-    expect(
-      JSON.parse((failed.content[0] as { text: string }).text),
-    ).toMatchObject({ error: { code: "cleanup_incomplete" } });
-    const journal = (
-      await readFile(join(output, "decompile-journal.jsonl"), "utf8")
-    )
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line) as { address?: string; status?: string });
-    expect(journal.filter((row) => row.address === "0x1080")).toEqual([
-      expect.objectContaining({
-        status: "failed",
-        pseudocode_absence: expect.objectContaining({
-          kind: "provider-failure",
-        }),
-      }),
-    ]);
-    expect(
-      (await harness.client.callTool({ name: "close_binary", arguments: {} }))
-        .isError,
-    ).toBe(true);
-    unproven.release();
-    expect(
-      (await harness.client.callTool({ name: "close_binary", arguments: {} }))
-        .isError,
-    ).not.toBe(true);
+    expect(parseMcpToolError(failed).error.code).toBe("cleanup_incomplete");
+    expect(await attempts()).toMatchObject([PROJECT_FAILURE]);
+    const refused = await client.callTool({
+      name: "close_binary",
+      arguments: {},
+    });
+    expect(refused.isError).toBe(true);
   } finally {
     unproven.release();
-    await harness.close();
-    const closed = await provider.closeOwnedResources();
-    if (!closed.ok) throw closed.error;
   }
+  await call("close_binary");
 });

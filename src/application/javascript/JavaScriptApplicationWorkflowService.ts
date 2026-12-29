@@ -11,9 +11,13 @@ import {
 } from "../../contracts/javascript/applicationWorkflowInputContracts.js";
 import type { EvidenceWorkflowExecution } from "../investigation/EvidenceWorkflowExecution.js";
 import type { ArtifactResourceScope } from "../../resources/index.js";
-import type { ResolvedSourceToBundleReference } from "./SourceToBundleReference.js";
 
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
+import {
+  AnalysisCancelledError,
+  cancelledBy,
+  isAborted,
+} from "../../domain/analysisErrorCore.js";
 import { analysisInputErrorFromIssues } from "../../domain/inputIssueProjection.js";
 import { compareJavaScriptApplicationVersions } from "../../domain/javascript/javascriptApplicationVersionComparison.js";
 import {
@@ -31,12 +35,15 @@ import {
   type ApplicationFeatureTraceResult,
 } from "../../domain/javascript/javascriptFeatureTraceSchemas.js";
 import { err, ok, type Result } from "../../domain/result.js";
-import { compareSourceToBundle } from "../../domain/javascript/sourceToBundleComparison.js";
+import { compareSourceToBundleSteps } from "../../domain/javascript/sourceToBundleComparison.js";
 import type { SourceToBundleComparisonResult } from "../../domain/javascript/sourceToBundleComparisonSchemas.js";
+import { dispatchQueuedInterrupts } from "../../process/queuedInterrupts.js";
+import { runAnalysisSteps } from "./JavaScriptAnalysisScheduler.js";
 import {
   applicationGraphEvidenceInputError,
   applicationGraphSubjectTarget,
-  parseApplicationGraphEvidence,
+  applicationGraphSummaryProducers,
+  readApplicationGraph,
   parseNativeApplicationEvidence,
   type ApplicationGraphEvidenceSource,
 } from "./JavaScriptApplicationEvidenceGraph.js";
@@ -47,14 +54,22 @@ import {
   createSourceToBundleComparisonEvidence,
 } from "./JavaScriptApplicationWorkflowEvidence.js";
 
-/** Completed workflow facts and authenticated sources retained for adapter delivery. */
 export interface ApplicationWorkflowExecution<
   Projection,
 > extends EvidenceWorkflowExecution {
   readonly result: Projection;
 }
 
-/** Authenticate the resolved graph pair at the owning domain boundary. */
+const comparisonSource = ({
+  evidence,
+  rootArtifactSha256,
+  graph,
+}: ApplicationGraphEvidenceSource) => ({
+  evidenceId: evidence.evidence_id,
+  rootArtifactSha256,
+  graph,
+});
+
 const parseApplicationGraphPair = (
   operation: string,
   input: { readonly left: unknown; readonly right: unknown },
@@ -65,19 +80,16 @@ const parseApplicationGraphPair = (
   },
   AnalysisError
 > => {
-  const left = parseApplicationGraphEvidence(input.left, ["left"]);
-  if (!left.ok)
-    return err(applicationGraphEvidenceInputError(operation, left.error));
-  const right = parseApplicationGraphEvidence(input.right, ["right"]);
-  if (!right.ok)
-    return err(applicationGraphEvidenceInputError(operation, right.error));
+  const left = readApplicationGraph(operation, input.left, "left");
+  if (!left.ok) return left;
+  const right = readApplicationGraph(operation, input.right, "right");
+  if (!right.ok) return right;
   return ok({
     left: left.value,
     right: right.value,
   });
 };
 
-/** Authenticate Evidence and derive one bounded cross-layer feature trace. */
 export const traceApplicationFeatureEvidence = (
   rawInput: unknown,
   lookup?: EvidenceLookup,
@@ -92,17 +104,12 @@ export const traceApplicationFeatureEvidence = (
     rawInput,
     traceApplicationFeatureRequestSchema,
     lookup,
-    options,
+    { ...options, completeProducers: applicationGraphSummaryProducers },
   );
   if (!request.ok) return request;
   const input = request.value.input;
-  const sourceResult = parseApplicationGraphEvidence(input.application, [
-    "application",
-  ]);
-  if (!sourceResult.ok)
-    return err(
-      applicationGraphEvidenceInputError(operation, sourceResult.error),
-    );
+  const sourceResult = readApplicationGraph(operation, input.application);
+  if (!sourceResult.ok) return sourceResult;
   const nativeResult = parseNativeApplicationEvidence(
     input.native_observations,
     ["native_observations"],
@@ -151,7 +158,6 @@ export const traceApplicationFeatureEvidence = (
   });
 };
 
-/** Authenticate both graphs and derive a tiered cross-version change graph. */
 export const compareApplicationVersionsEvidence = (
   rawInput: unknown,
   lookup?: EvidenceLookup,
@@ -166,7 +172,7 @@ export const compareApplicationVersionsEvidence = (
     rawInput,
     compareApplicationVersionsRequestSchema,
     lookup,
-    options,
+    { ...options, completeProducers: applicationGraphSummaryProducers },
   );
   if (!request.ok) return request;
   const input = request.value.input;
@@ -202,16 +208,8 @@ export const compareApplicationVersionsEvidence = (
       analysisInputErrorFromIssues(operation, identities.error.issues, input),
     );
   const result = compareJavaScriptApplicationVersions({
-    left: {
-      evidenceId: left.evidence.evidence_id,
-      rootArtifactSha256: left.rootArtifactSha256,
-      graph: left.graph,
-    },
-    right: {
-      evidenceId: right.evidence.evidence_id,
-      rootArtifactSha256: right.rootArtifactSha256,
-      graph: right.graph,
-    },
+    left: comparisonSource(left),
+    right: comparisonSource(right),
     leftNativeEvidence: leftNative,
     rightNativeEvidence: rightNative,
   });
@@ -231,13 +229,11 @@ export const compareApplicationVersionsEvidence = (
   });
 };
 
-/** Select the application record and historical graph through their shared owners. */
 export const executeSourceToBundleComparison = async (
   rawInput: unknown,
   lookup: EvidenceLookup | undefined,
   resources: ArtifactResourceScope,
   options: Pick<ExecutionOptions, "signal"> & {
-    /** The reference file path as the caller spelled it. */
     readonly requestedReferencePath?: string;
   } = {},
 ): Promise<
@@ -246,61 +242,56 @@ export const executeSourceToBundleComparison = async (
     AnalysisError
   >
 > => {
+  const operation = "compare_source_to_bundle";
+  const { signal } = options;
   const selected = resolveEvidenceRequest(
-    "compare_source_to_bundle",
+    operation,
     rawInput,
     compareSourceToBundleRequestSchema,
     lookup,
-    options,
+    { ...options, completeProducers: applicationGraphSummaryProducers },
   );
   if (!selected.ok) return selected;
   const { resolveSourceToBundleReference } =
     await import("./SourceToBundleReference.js");
   const reference = await resolveSourceToBundleReference(
     selected.value.input.reference,
-    options.signal,
+    signal,
     resources,
     options.requestedReferencePath,
   );
-  return reference.ok
-    ? compareSourceToBundleEvidence({
-        ...reference.value,
-        application: selected.value.input.application,
-      })
-    : reference;
-};
-
-/** Compare an owner-parsed historical graph with an unadmitted application source. */
-const compareSourceToBundleEvidence = (
-  input: ResolvedSourceToBundleReference & { readonly application: unknown },
-): Result<
-  ApplicationWorkflowExecution<SourceToBundleComparisonResult>,
-  AnalysisError
-> => {
-  const operation = "compare_source_to_bundle";
-  const applicationResult = parseApplicationGraphEvidence(input.application, [
-    "application",
-  ]);
-  if (!applicationResult.ok)
-    return err(
-      applicationGraphEvidenceInputError(operation, applicationResult.error),
-    );
+  if (!reference.ok) return reference;
+  if (signal !== undefined && !signal.aborted) await dispatchQueuedInterrupts();
+  if (isAborted(signal)) return err(cancelledBy(operation, signal));
+  const applicationResult = readApplicationGraph(
+    operation,
+    selected.value.input.application,
+  );
+  if (!applicationResult.ok) return applicationResult;
   const application = applicationResult.value;
-  const result = compareSourceToBundle({
-    reference: input.reference,
-    application: {
-      evidenceId: application.evidence.evidence_id,
-      rootArtifactSha256: application.rootArtifactSha256,
-      graph: application.graph,
-    },
-  });
+  let result: SourceToBundleComparisonResult;
+  try {
+    result = await runAnalysisSteps(
+      compareSourceToBundleSteps({
+        reference: reference.value.reference,
+        application: comparisonSource(application),
+      }),
+      () => {
+        if (isAborted(signal)) throw cancelledBy(operation, signal);
+      },
+    );
+  } catch (cause) {
+    if (cause instanceof AnalysisCancelledError) return err(cause);
+    throw cause;
+  }
+  if (isAborted(signal)) return err(cancelledBy(operation, signal));
   const evidence = createSourceToBundleComparisonEvidence(
     {
-      reference_root_sha256: input.reference.root_sha256,
+      reference_root_sha256: reference.value.reference.root_sha256,
       application_evidence_id: application.evidence.evidence_id,
-      ...(input.reference_source === undefined
+      ...(reference.value.reference_source === undefined
         ? {}
-        : { reference_source: input.reference_source }),
+        : { reference_source: reference.value.reference_source }),
     },
     result,
   );
@@ -325,7 +316,7 @@ export const compareJavaScriptExportShapesEvidence = (
     rawInput,
     compareJavaScriptExportShapesRequestSchema,
     lookup,
-    options,
+    { ...options, completeProducers: applicationGraphSummaryProducers },
   );
   if (!request.ok) return request;
   const input = request.value.input;

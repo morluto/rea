@@ -1,4 +1,3 @@
-import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, expect, it as test, vi } from "vitest";
 import { phaseArrival } from "../../../support/lifecycleHarness.js";
@@ -7,7 +6,6 @@ import { composeBinarySession } from "../../../../src/application/binary/BinaryS
 import { parseEvidence } from "../../../../src/domain/evidence.js";
 import { KunaProvider } from "../../../../src/kuna/KunaProvider.js";
 import { KunaRunSlots } from "../../../../src/kuna/KunaRunSlots.js";
-import { elfNoteFixture } from "../../../../src/native/elf/ElfNotes.fixture.js";
 import { createApplicationMcpHarness } from "../../../fixtures/applicationMcpHarness.js";
 import { callAdvertisedMcpTool } from "../../../fixtures/advertisedMcpTool.js";
 import { createMcpSchemaValidation } from "../../../fixtures/mcpSchemaValidation.js";
@@ -18,7 +16,11 @@ import {
   setFakeKunaBehavior,
   writeFakeKuna,
 } from "./fakeKuna.js";
-import { FUNCTIONS, unprovenCleanupLauncher } from "./kunaSessionFixture.js";
+import {
+  FUNCTIONS,
+  unprovenCleanupLauncher,
+  writeKunaTarget,
+} from "./kunaSessionFixture.js";
 
 const it = test.skipIf(process.platform === "win32");
 const schemas = createMcpSchemaValidation();
@@ -27,8 +29,7 @@ afterAll(() => schemas.clear());
 it("runs a cold independent request without starting a project export", async () => {
   const root = await createTestTempDirectory("rea-kuna-independent-cold-");
   const kuna = await writeFakeKuna(root, { functions: FUNCTIONS });
-  const target = join(root, "program");
-  await writeFile(target, elfNoteFixture({ bits: 64, type: 2 }));
+  const target = await writeKunaTarget(root);
   const provider = new KunaProvider(
     {
       REA_KUNA_COMMAND: kuna,
@@ -143,98 +144,91 @@ it("runs a cold independent request without starting a project export", async ()
   }
 });
 
-it.each(["compact"] as const)(
-  "keeps the failed project observation when an explicit fresh retry succeeds (%s)",
-  async (profile) => {
-    const root = await createTestTempDirectory("rea-kuna-independent-");
-    const kuna = await writeFakeKuna(root, { functions: FUNCTIONS });
-    const target = join(root, "program");
-    await writeFile(target, elfNoteFixture({ bits: 64, type: 2 }));
-    const provider = new KunaProvider(
-      { REA_KUNA_COMMAND: kuna, REA_KUNA_CACHE_DIR: join(root, "cache") },
-      { platform: process.platform },
-    );
-    const session = composeBinarySession(
-      new AnalysisProviderRegistry([provider], "kuna"),
-    );
-    const harness = await createApplicationMcpHarness({
-      session,
-      schemaValidator: schemas,
-      serverOptions: {
-        environment: {
-          ...process.env,
-          REA_MCP_INPUT_SCHEMA_PROFILE: profile,
-          REA_MCP_OUTPUT_SCHEMA_PROFILE: profile,
-        },
+it("keeps the failed project observation when an explicit fresh retry succeeds", async () => {
+  const root = await createTestTempDirectory("rea-kuna-independent-");
+  const kuna = await writeFakeKuna(root, { functions: FUNCTIONS });
+  const target = await writeKunaTarget(root);
+  const provider = new KunaProvider(
+    { REA_KUNA_COMMAND: kuna, REA_KUNA_CACHE_DIR: join(root, "cache") },
+    { platform: process.platform },
+  );
+  const session = composeBinarySession(
+    new AnalysisProviderRegistry([provider], "kuna"),
+  );
+  const harness = await createApplicationMcpHarness({
+    session,
+    schemaValidator: schemas,
+    serverOptions: {
+      environment: {
+        ...process.env,
+        REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
       },
-    });
-    try {
-      const call = (name: string, args: Record<string, unknown>) =>
-        callAdvertisedMcpTool(harness.client, name, args, schemas.assertions);
-      await call("open_binary", { path: target, provider_id: "kuna" });
-      await call("procedure_assembly", { procedure: "broken" });
-      const original = parseEvidence(
-        await call("procedure_pseudo_code", { procedure: "broken" }),
-      );
-      expect(original.normalized_result).toBeNull();
-      expect(original.limitations).toEqual(
-        expect.arrayContaining([expect.stringContaining("independent_fresh")]),
-      );
-      const status = (await call("binary_session", { detail: "summary" })) as {
-        result: {
-          capabilities: Array<{
-            groups: Array<{
-              operations: string[];
-              independent_decompile?: boolean;
-            }>;
+    },
+  });
+  try {
+    const call = (name: string, args: Record<string, unknown>) =>
+      callAdvertisedMcpTool(harness.client, name, args, schemas.assertions);
+    await call("open_binary", { path: target, provider_id: "kuna" });
+    await call("procedure_assembly", { procedure: "broken" });
+    const original = parseEvidence(
+      await call("procedure_pseudo_code", { procedure: "broken" }),
+    );
+    expect(original.normalized_result).toBeNull();
+    expect(original.limitations).toEqual(
+      expect.arrayContaining([expect.stringContaining("independent_fresh")]),
+    );
+    const status = (await call("binary_session", { detail: "summary" })) as {
+      result: {
+        capabilities: Array<{
+          groups: Array<{
+            operations: string[];
+            independent_decompile?: boolean;
           }>;
-        };
+        }>;
       };
-      expect(
-        status.result.capabilities
-          .flatMap((set) => set.groups)
-          .find((group) => group.operations.includes("procedure_pseudo_code")),
-      ).toMatchObject({ independent_decompile: true });
-      const first = parseEvidence(
-        await call("procedure_pseudo_code", {
-          procedure: "broken",
-          analysis: "independent_fresh",
-        }),
-      );
-      const second = parseEvidence(
-        await call("procedure_pseudo_code", {
-          procedure: "broken",
-          analysis: "independent_fresh",
-        }),
-      );
-      expect(first.normalized_result).toEqual(
-        expect.stringContaining("single-function"),
-      );
-      expect(first.parameters.analysis).toBe("independent_fresh");
-      expect(first.evidence_id).not.toBe(original.evidence_id);
-      expect(second.evidence_id).toBe(first.evidence_id);
-      expect(
-        (await fakeKunaCalls(kuna)).filter(
-          ({ argv }) => argv[0] === "decompile",
-        ),
-      ).toHaveLength(2);
-      const after = parseEvidence(
-        await call("procedure_pseudo_code", { procedure: "broken" }),
-      );
-      expect(after.normalized_result).toBeNull();
-      const bundle = (await call("get_evidence_bundle", {})) as {
-        result: { records: Array<{ evidence_id: string }> };
-      };
-      expect(bundle.result.records.map((record) => record.evidence_id)).toEqual(
-        expect.arrayContaining([original.evidence_id, first.evidence_id]),
-      );
-    } finally {
-      await harness.close();
-      const closed = await provider.closeOwnedResources();
-      if (!closed.ok) throw closed.error;
-    }
-  },
-);
+    };
+    expect(
+      status.result.capabilities
+        .flatMap((set) => set.groups)
+        .find((group) => group.operations.includes("procedure_pseudo_code")),
+    ).toMatchObject({ independent_decompile: true });
+    const first = parseEvidence(
+      await call("procedure_pseudo_code", {
+        procedure: "broken",
+        analysis: "independent_fresh",
+      }),
+    );
+    const second = parseEvidence(
+      await call("procedure_pseudo_code", {
+        procedure: "broken",
+        analysis: "independent_fresh",
+      }),
+    );
+    expect(first.normalized_result).toEqual(
+      expect.stringContaining("single-function"),
+    );
+    expect(first.parameters.analysis).toBe("independent_fresh");
+    expect(first.evidence_id).not.toBe(original.evidence_id);
+    expect(second.evidence_id).toBe(first.evidence_id);
+    expect(
+      (await fakeKunaCalls(kuna)).filter(({ argv }) => argv[0] === "decompile"),
+    ).toHaveLength(2);
+    const after = parseEvidence(
+      await call("procedure_pseudo_code", { procedure: "broken" }),
+    );
+    expect(after.normalized_result).toBeNull();
+    const bundle = (await call("get_evidence_bundle", {})) as {
+      result: { records: Array<{ evidence_id: string }> };
+    };
+    expect(bundle.result.records.map((record) => record.evidence_id)).toEqual(
+      expect.arrayContaining([original.evidence_id, first.evidence_id]),
+    );
+  } finally {
+    await harness.close();
+    const closed = await provider.closeOwnedResources();
+    if (!closed.ok) throw closed.error;
+  }
+});
 
 it("retains the independent run slot until an unproven stop is resolved", async () => {
   const root = await createTestTempDirectory("rea-kuna-independent-cleanup-");
@@ -242,8 +236,7 @@ it("retains the independent run slot until an unproven stop is resolved", async 
     functions: FUNCTIONS,
     decompile: "hang",
   });
-  const target = join(root, "program");
-  await writeFile(target, elfNoteFixture({ bits: 64, type: 2 }));
+  const target = await writeKunaTarget(root);
   const unproven = unprovenCleanupLauncher("decompile");
   const provider = new KunaProvider(
     {
@@ -331,7 +324,6 @@ it("retains the independent run slot until an unproven stop is resolved", async 
     await queued;
     restoreAcquire();
     restoreAcquire = undefined;
-    // Close refuses because of the held decompile, and names what it retains.
     expect(
       parseMcpToolError(await call("close_binary", {})).error,
     ).toMatchObject({

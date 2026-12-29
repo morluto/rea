@@ -24,12 +24,10 @@ const finish = async <Value>(
       await setImmediate(undefined, signal === undefined ? {} : { signal });
     }
   } finally {
-    // An abandoned validation/sealing traversal must release its provisional state.
     if (!completed) steps.return(undefined as never);
   }
 };
 
-/** Seal exclusively owned parser output so later schemas can share authenticated JSON subtrees. */
 export const sealOwnedJsonInput = async (
   value: unknown,
   operation: string,
@@ -47,7 +45,6 @@ export const sealOwnedJsonInput = async (
         },
       ]),
     );
-  // The completed validator above established the JsonValue contract without a copy.
   return ok(
     await finish(freezeOwnedJsonSnapshotSteps(value as JsonValue), signal),
   );

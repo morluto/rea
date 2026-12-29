@@ -1,3 +1,4 @@
+import { hexLiteral as hex } from "../domain/hexLiteral.js";
 import { createLoadImageChecks } from "./GhidraLoadImageChecks.js";
 import type { GhidraLanguageOverride } from "../config/ghidraLanguageOverride.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
@@ -13,10 +14,6 @@ import { ghidraDolLanguage } from "./GhidraDolProfile.js";
 
 type DolTarget = Extract<BinaryTarget, { format: "gamecube-dol" }>;
 
-/**
- * Digests of the immutable DOL snapshot, streamed by the Ghidra client: whole
- * file identity plus one digest per header section, in `header.sections` order.
- */
 export interface DolSnapshotDigests {
   readonly sha256: string;
   readonly bytes: number;
@@ -27,7 +24,6 @@ type Permissions = {
   readonly writable: boolean;
   readonly executable: boolean;
 };
-/** Permissions the DOL import must set: text r-x, data rw-, BSS rw- (see ReaGhidraPrepareDol.java). */
 const TEXT_PERMISSIONS: Permissions = {
   readable: true,
   writable: false,
@@ -54,7 +50,6 @@ type FileFacts = {
   readonly executable: boolean;
 };
 type BssFacts = Omit<FileFacts, "file_offset" | "sha256" | "source_file_index">;
-const hex = (value: number): string => `0x${value.toString(16)}`;
 const byStart = <
   T extends { readonly start: string; readonly address_space: string },
 >(
@@ -70,12 +65,6 @@ const byStart = <
       ? -1
       : 1;
 
-/**
- * Verify the imported DOL against its header: every used section is one
- * initialized, loaded, non-overlay mapping at its load address with the exact
- * file bytes, BSS is only uninitialized gaps outside data sections, and the
- * header entry is an external entry point.
- */
 export const attestGhidraDolLoadImage = (
   snapshot: DolSnapshotDigests,
   target: DolTarget,
@@ -88,9 +77,8 @@ export const attestGhidraDolLoadImage = (
   if (snapshot.sectionSha256.length !== header.sections.length)
     return err("Ghidra DOL snapshot section digests do not match the header");
   const language = ghidraDolLanguage(languageOverride);
-  const { checks, check } = createLoadImageChecks();
+  const { checks, check, checkSource } = createLoadImageChecks();
 
-  // Field order is fixed: checks compare serialized values.
   const fileFacts = (mapping: FileFacts) => ({
     start: mapping.start,
     end: mapping.end,
@@ -171,7 +159,6 @@ export const attestGhidraDolLoadImage = (
   const observedBss = observedBssBlocks
     .map((mapping) => bssFacts(mapping))
     .sort(byStart);
-  const source = observations.source_files[0];
   check("executable_format", "Raw Binary", observations.executable_format);
   check("language_id", language.languageId, observations.language_id);
   if (language.compilerSpecId !== undefined)
@@ -181,13 +168,9 @@ export const attestGhidraDolLoadImage = (
       observations.compiler_spec_id,
     );
   check("image_base", "0x0", observations.image_base);
-  check("source_file_count", 1, observations.source_files.length);
-  check("source_file_size", snapshot.bytes, source?.size ?? null);
-  check("original_file_sha256", target.sha256, source?.original_sha256 ?? null);
-  check("modified_file_sha256", target.sha256, source?.modified_sha256 ?? null);
+  checkSource(observations.source_files, snapshot.bytes, target.sha256);
   check("file_backed_mappings", expectedFileMappings, observedFileMappings);
   check("bss_mappings", expectedBss, observedBss);
-  // One check per observed block, so a mismatch names the block that broke.
   for (const mapping of observations.mappings) {
     if (mapping.source_file_index !== null) {
       check(

@@ -13,6 +13,7 @@ import {
 } from "./AnalysisViewService.js";
 import { analysisViewRequestSchema } from "../../domain/analysisView/analysisViewRequest.js";
 import type { Evidence } from "../../domain/evidence.js";
+import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 
 const trace = async (
   mappings = "AAAA,ACAA,A",
@@ -84,11 +85,13 @@ it("keeps all alternatives in summary and continues a byte-limited match page", 
     error: {
       _tag: "AnalysisResourceConstraintError",
       reportedLimits: { max_bytes: 1 },
-      remediationAction: expect.stringContaining("view.max_bytes"),
     },
   });
+  if (refused.ok) throw new Error("expected a byte-limited match page");
+  expect(projectAnalysisError(refused.error).remediation.action).toContain(
+    "view.max_bytes",
+  );
   const single = await readView(parent, { ...view, limit: 1 });
-  // Leave room for the coverage fields while keeping the second row over budget.
   const maxBytes = Buffer.byteLength(JSON.stringify(single)) + 64;
   const first = await readView(parent, { ...view, max_bytes: maxBytes });
   expect(first).toMatchObject({
@@ -105,6 +108,35 @@ it("keeps all alternatives in summary and continues a byte-limited match page", 
     ],
     coverage: { total: 3, examined: 2, exhausted: true },
   });
+});
+
+it("accepts the exact serialized match page and rejects one byte less", async () => {
+  const parent = await trace();
+  for (const offset of [0, 2, 3]) {
+    const view = {
+      kind: "source-location",
+      collection: "matches",
+      offset,
+      limit: 1,
+    };
+    const probe = await readView(parent, { ...view, max_bytes: 9999 });
+    const bytes = Buffer.byteLength(JSON.stringify(probe));
+    expect(String(bytes)).toHaveLength(String(9999).length);
+    const page = await readView(parent, { ...view, max_bytes: bytes });
+    expect(Buffer.byteLength(JSON.stringify(page))).toBe(bytes);
+    expect(page).toMatchObject({
+      coverage: {
+        examined: offset === 3 ? 0 : 1,
+        next_offset: offset === 0 ? 1 : null,
+      },
+    });
+    expect(
+      await viewOf(parent, { ...view, max_bytes: bytes - 1 }),
+    ).toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisResourceConstraintError" },
+    });
+  }
 });
 
 it("reports an empty lookup without inventing a mapping", async () => {

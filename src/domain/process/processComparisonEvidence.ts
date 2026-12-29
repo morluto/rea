@@ -2,24 +2,22 @@ import { unknownTarget } from "../targetIdentity.js";
 import { createEvidence, type Evidence } from "../evidence.js";
 import type { ProcessCapture } from "./processCaptureParsing.js";
 import {
-  compareProcessCaptures,
+  compareProcessCapturesSteps,
   type ProcessCaptureComparisonOptions,
 } from "./processComparison.js";
 import { PROCESS_PROVIDER } from "./processEvidenceProvider.js";
 
-/** Authenticated capture record with its validated process observations. */
 export interface ParsedProcessCaptureEvidence {
   readonly record: Evidence;
   readonly capture: ProcessCapture;
 }
 
-/** Compute and retain one comparison with the exact policy and source lineage. */
-export const compareProcessCaptureEvidence = (
+export function* compareProcessCaptureEvidenceSteps(
   left: ParsedProcessCaptureEvidence,
   right: ParsedProcessCaptureEvidence,
   options: ProcessCaptureComparisonOptions = {},
-) => {
-  const comparison = compareProcessCaptures(
+) {
+  const comparison = yield* compareProcessCapturesSteps(
     left.capture,
     right.capture,
     options,
@@ -51,4 +49,15 @@ export const compareProcessCaptureEvidence = (
     },
   );
   return { comparison, evidence };
+}
+
+export const compareProcessCaptureEvidence = (
+  left: ParsedProcessCaptureEvidence,
+  right: ParsedProcessCaptureEvidence,
+  options: ProcessCaptureComparisonOptions = {},
+) => {
+  const steps = compareProcessCaptureEvidenceSteps(left, right, options);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
 };

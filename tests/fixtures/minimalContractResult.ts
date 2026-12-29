@@ -6,7 +6,6 @@ import type { JsonValue } from "../../src/domain/jsonValue.js";
 
 type Schema = Readonly<Record<string, unknown>> | boolean;
 
-/** Strings tried, in order, against a pattern or format. */
 const STRING_CANDIDATES = [
   "0x1000",
   "fixture",
@@ -35,11 +34,6 @@ const ajv = new Ajv2020({
 type Root = Readonly<Record<string, unknown>>;
 type Node = Readonly<Record<string, unknown>>;
 
-/**
- * The smallest instance the generator can build for one JSON Schema: required
- * properties only, minimum array lengths, and the first branch that validates.
- * Returns undefined when no candidate satisfies the schema.
- */
 const instance = (
   schema: Schema,
   root: Root,
@@ -58,7 +52,6 @@ const instance = (
   return typed(schema, root, depth);
 };
 
-/** An instance of a schema selected by its `type` keyword alone. */
 const typed = (
   schema: Node,
   root: Root,
@@ -75,7 +68,6 @@ const typed = (
   return type === undefined ? null : undefined;
 };
 
-/** One schema with every `allOf` member's properties and requirements. */
 const intersection = (schema: Node): Record<string, unknown> =>
   (schema.allOf as Schema[]).reduce<Record<string, unknown>>(
     (all, part) => (typeof part === "object" ? mergeSchemas(all, part) : all),
@@ -216,10 +208,6 @@ const validates = (
   }
 };
 
-/**
- * A minimal `normalized_result` that the contract's canonical output schema
- * admits, or undefined when the generator cannot satisfy it.
- */
 export const minimalContractResult = (
   contract: Pick<ToolContract, "outputSchema">,
 ): JsonValue | undefined => {
@@ -237,7 +225,6 @@ export const minimalContractResult = (
     : value;
 };
 
-/** A minimal input the contract's input schema admits, when one can be built. */
 export const minimalContractInput = (
   contract: Pick<ToolContract, "inputSchema">,
 ): Readonly<Record<string, JsonValue>> | undefined => {

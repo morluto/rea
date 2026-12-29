@@ -2,8 +2,6 @@ import { open } from "node:fs/promises";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
 
-import { encodeLines } from "@toon-format/toon";
-
 import {
   AnalysisCancelledError,
   cancelledBy,
@@ -19,7 +17,7 @@ import {
   ArtifactResourceScope,
 } from "../resources/index.js";
 import { registerCliScopeCleanup } from "./cliResources.js";
-import { formatCliOutput } from "./cliOutputFormatter.js";
+import { formatCliOutput, loadToonEncoder } from "./cliOutputFormatter.js";
 import { writeOutputParts, writeOutputText } from "./jsonOutput.js";
 
 const retainStage = registerCliScopeCleanup(
@@ -27,7 +25,6 @@ const retainStage = registerCliScopeCleanup(
   "TOON staging cleanup failed",
 );
 
-/** The stage owns both its original output failure and retryable cleanup. */
 export class ToonOutputCleanupFailure extends ProviderCleanupError {
   constructor(
     readonly outputFailure: { readonly cause: unknown } | undefined,
@@ -58,11 +55,8 @@ export class ToonOutputCleanupFailure extends ProviderCleanupError {
   }
 }
 
-// Only this output owner can attest a process disposition for a cancellation.
-// The shared factory remains the sole constructor of the domain error.
 const cancellationStatuses = new WeakMap<AnalysisCancelledError, 130 | 143>();
 
-/** Read the output owner's disposition without inferring it from ambient state. */
 export const toonOutputCancellationStatus = (
   cause: unknown,
 ): 130 | 143 | undefined => {
@@ -75,25 +69,23 @@ export const toonOutputCancellationStatus = (
     : undefined;
 };
 
-function* toonParts(value: object): Generator<string> {
-  for (const line of encodeLines(value)) {
+function* toonParts(value: object | string): Generator<string> {
+  for (const line of loadToonEncoder().encodeLines(value)) {
     yield line;
     yield "\n";
   }
 }
 
-/**
- * Complete encoding before releasing stdout. Keep a small document in memory
- * and stage a larger one privately so a late encoding failure publishes no
- * prefix. The same encoded bytes are read back without visiting the input again.
- */
 export const writeToonOutput = async (
   value: unknown,
   destination: Writable,
   beginOutput: () => void,
   operation: string,
 ): Promise<void> => {
-  if (typeof value !== "object" || value === null) {
+  if (
+    typeof value !== "string" &&
+    (typeof value !== "object" || value === null)
+  ) {
     const text = `${formatCliOutput(value, "toon")}\n`;
     beginOutput();
     await writeOutputText(destination, text);
@@ -167,8 +159,6 @@ export const writeToonOutput = async (
 
         checkCancellation();
         beginOutput();
-        // Early iterator return must not invalidate the descriptor behind its
-        // owner. The lease closes the handle after pending reads settle.
         const chunks: AsyncIterable<string> = file
           .createReadStream({
             start: 0,
@@ -189,7 +179,6 @@ export const writeToonOutput = async (
         resource: directory,
         lease,
       });
-      // An interrupt during the last close/removal is still this operation's.
       const lateCancellation = cancelled();
       if (failure === undefined && lateCancellation !== undefined)
         failure = { cause: lateCancellation };

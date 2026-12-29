@@ -1,10 +1,6 @@
 import { EventEmitter } from "node:events";
-import { PassThrough } from "node:stream";
 import { expect, it, onTestFinished, vi } from "vitest";
-import {
-  phaseArrival,
-  phaseGate,
-} from "../../tests/support/lifecycleHarness.js";
+import { phaseArrival } from "../../tests/support/lifecycleHarness.js";
 import {
   cleanupOwnedProcessGroup,
   type OwnedProcessGroup,
@@ -45,11 +41,10 @@ const nativeIdentity = (
   relation: { state: "observed", parentPid: 17, processGroupId: 910 },
 });
 
-/** A launcher child whose exit the supervisor observes only when the test says so. */
 const launcherChild = () => {
   const child = Object.assign(new EventEmitter(), {
-    stdout: new PassThrough(),
-    stderr: new PassThrough(),
+    stdout: null,
+    stderr: null,
     exitCode: null,
     signalCode: null,
     kill: vi.fn(() => false),
@@ -63,14 +58,11 @@ const launcherChild = () => {
     exit() {
       exited = true;
       child.emit("exit", 0, null);
-      child.stdout.end();
-      child.stderr.end();
       child.emit("close", 0, null);
     },
   };
 };
 
-/** Linux-like host: the launcher row stays listed until the child exits. */
 const hostFor = (
   launcher: ReturnType<typeof launcherChild>,
   row: ProcessTableEntry,
@@ -109,6 +101,7 @@ const supervise = (
       return result;
     },
   });
+  onTestFinished(() => supervisor.dispose());
   return { supervisor, results };
 };
 
@@ -172,37 +165,22 @@ it.each([
     const launcher = launcherChild();
     const host = hostFor(launcher, launcherRow("/usr/bin/other"), lifecycle);
     const { supervisor, results } = supervise(launcher, host);
-    // A mismatch is not exit proof: the stop stays pending through the
-    // launcher's grace and reports incomplete only once it ends without exit.
-    const grace = phaseGate<void, boolean>();
-    const waited = vi
-      .spyOn(supervisor, "waitForExit")
-      .mockImplementation(() => grace.hold());
-    onTestFinished(() => waited.mockRestore());
-    let settled = false;
-    const stopping = supervisor.stop({ killGraceMs: 50 }).finally(() => {
-      settled = true;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
     });
-    let settledDuringGrace = true;
-    let stopped: Awaited<typeof stopping> | undefined;
-    try {
-      await grace.reached(stopping, "launcher grace");
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      settledDuringGrace = settled;
-    } finally {
-      // Release and join the stop before any assertion or mock restore.
-      grace.release(false);
-      stopped = await stopping;
-      supervisor.dispose();
-    }
-
-    expect(waited.mock.calls).toEqual([[50]]);
-    expect(settledDuringGrace).toBe(false);
-    expect(stopped).toEqual({
+    const stopped = vi.fn();
+    const stopping = supervisor.stop({ killGraceMs: 50 }).then(stopped);
+    await vi.advanceTimersByTimeAsync(49);
+    expect(results).toHaveLength(1);
+    expect(stopped).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(stopped).toHaveBeenCalledExactlyOnceWith({
       status: "incomplete",
       reason: `owned launcher command identity did not match (observed=/usr/bin/other; expected=${JAVA})`,
       cleanupResult: results[0],
     });
+    await stopping;
     expect(results).toHaveLength(1);
     expect(host.signalGroup).not.toHaveBeenCalled();
     expect(launcher.child.kill).not.toHaveBeenCalled();

@@ -1,11 +1,24 @@
-import { ok, type Result } from "../result.js";
+import { err, type Result } from "../result.js";
 
-/** Frame LF-delimited records without decoding or retaining an oversized line. */
+export interface AuditLogDecodeFailure {
+  readonly kind: "malformed" | "truncated";
+  readonly message: string;
+}
+
+export interface AuditLogDecoder<Inventory> {
+  write(chunk: Uint8Array): void;
+  finish(): Result<Inventory, AuditLogDecodeFailure>;
+}
+
+export const malformedAuditLog = (message: string) =>
+  err<AuditLogDecodeFailure>({ kind: "malformed", message });
+
 export abstract class AuditLogLines {
   readonly #segments: Buffer[] = [];
   // not-an-allowance: the observed line length includes bytes discarded after overflow.
   #pendingBytes = 0;
   #lineNumber = 0;
+  #nextLineOffset = 0;
   // not-an-allowance: observed length of the final unterminated record.
   #trailingBytes = 0;
 
@@ -19,11 +32,10 @@ export abstract class AuditLogLines {
     return this.#trailingBytes;
   }
 
-  /** Consume the line synchronously; it can borrow bytes from the current chunk. */
-  protected abstract acceptLine(line: Buffer): void;
+  protected abstract acceptLine(line: Buffer, offset: number): void;
   protected abstract skipOversizedLine(length: number): void;
 
-  write(chunk: Uint8Array): Result<void, never> {
+  write(chunk: Uint8Array): void {
     const bytes = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
     let start = 0;
     for (
@@ -35,7 +47,6 @@ export abstract class AuditLogLines {
       start = end + 1;
     }
     if (start < bytes.length) this.#append(bytes.subarray(start));
-    return ok(undefined);
   }
 
   protected finishPendingLine(): void {
@@ -55,18 +66,20 @@ export abstract class AuditLogLines {
     this.#lineNumber += 1;
     const length = this.#pendingBytes + (lastSegment?.length ?? 0);
     this.#pendingBytes = 0;
+    const offset = this.#nextLineOffset;
+    this.#nextLineOffset += length + (lastSegment === undefined ? 0 : 1);
     if (length > this.maxLineBytes) {
       this.#segments.length = 0;
       this.skipOversizedLine(length);
       return;
     }
     if (this.#segments.length === 0 && lastSegment !== undefined) {
-      this.acceptLine(lastSegment);
+      this.acceptLine(lastSegment, offset);
       return;
     }
     if (lastSegment !== undefined) this.#segments.push(lastSegment);
     const line = Buffer.concat(this.#segments, length);
     this.#segments.length = 0;
-    this.acceptLine(line);
+    this.acceptLine(line, offset);
   }
 }

@@ -12,12 +12,12 @@ import {
   requireMcpOperationResult,
   requireMcpToolError,
 } from "./lib/mcp-verifier-results.mjs";
+import { linkedSessionLimitationReader } from "./lib/linked-session-limitations.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { bindVerifierCommandInterruption } from "./lib/verifier-command-interruption.mjs";
 import {
-  assertVerifierCleanupComplete,
   createVerifierRun,
-  completeVerifierRun,
+  finalizeVerifierFixtureRun,
 } from "./lib/verifier-run.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 import { requireLaneToolchain } from "../tests/conformance/ghidra/fixture-toolchain.mjs";
@@ -31,11 +31,9 @@ if (
     "This optional lane requires BYO Ghidra on Linux/macOS and GNU MIPS cross-binutils.",
   );
 const run = createVerifierRun();
-// Refuse a host without the fixture toolchain before allocating anything.
 await requireLaneToolchain("mips-shared");
 const workspaceFixture = await VerifierFixture.open({
   prefix: "rea-mips-shared-proof-",
-  // Ghidra children use the workspace as TMPDIR; a plain root admits them on every host.
   private: false,
 });
 const workspace = workspaceFixture.path;
@@ -55,12 +53,10 @@ const env = {
     ? {}
     : { GHIDRA_HEADLESS_MAXMEM: process.env.GHIDRA_HEADLESS_MAXMEM }),
 };
-// The public CLI launch uses this command owner. A timeout stops its process group.
 const commands = await createVerifierCommands();
 const commandInterruption = bindVerifierCommandInterruption(commands);
 const execOwned = commandInterruption.exec;
 const { untilInterrupted, throwIfInterrupted } = commandInterruption;
-const finishCommandInterruption = () => commandInterruption.finish();
 const reports = [];
 let failure;
 try {
@@ -190,14 +186,14 @@ try {
             (file) => file.original_sha256 === fixture.sha256,
           ),
         );
+        const limitations =
+          await linkedSessionLimitationReader(reply)(evidence);
         assert(
-          evidence.limitations.some((item) =>
-            item.includes("External GOT bindings"),
-          ),
+          limitations.some((item) => item.includes("External GOT bindings")),
         );
         if (variant === "recordless")
           assert(
-            evidence.limitations.some((item) =>
+            limitations.some((item) =>
               item.includes("does not establish the floating-point ABI"),
             ),
           );
@@ -353,60 +349,13 @@ try {
 } catch (cause) {
   failure = cause;
 }
-// Close the command owner before the parent-tree check. A failed close stays
-// registered for retry and the diagnostic workspace is retained.
-let cleanupFailure;
-try {
-  await workspaceFixture.closeEarly([() => commands.close()]);
-} catch (cause) {
-  cleanupFailure = cause;
-}
-if (cleanupFailure !== undefined)
-  throw workspaceFixture.retainedError(
-    `MIPS16 shared command cleanup failed; retained diagnostic workspace: ${workspace}`,
-    {
-      cause:
-        failure === undefined
-          ? cleanupFailure
-          : new AggregateError(
-              [failure, cleanupFailure],
-              "MIPS16 shared verification and command cleanup both failed",
-            ),
-    },
-  );
-const completed = await completeVerifierRun(run);
-let lineageFailure;
-try {
-  assertVerifierCleanupComplete(completed.process_lineage);
-} catch (cause) {
-  lineageFailure = cause;
-}
-if (lineageFailure !== undefined)
-  throw workspaceFixture.retainedError(
-    `Cleanup unverified; retained workspace: ${workspace}`,
-    {
-      cause:
-        failure === undefined
-          ? lineageFailure
-          : new AggregateError(
-              [failure, lineageFailure],
-              "MIPS16 shared verification failed and cleanup was unverified",
-            ),
-    },
-  );
-if (failure !== undefined)
-  throw workspaceFixture.retainedError(
-    `MIPS16 shared verification failed; retained workspace: ${workspace}`,
-    { cause: failure },
-  );
-const interrupted = commandInterruption.reason();
-if (interrupted !== undefined)
-  throw workspaceFixture.retainedError(
-    `MIPS16 shared verification interrupted; retained diagnostic workspace: ${workspace}`,
-    { cause: interrupted },
-  );
-commandInterruption.retainWorkspaceIfInterrupted(workspaceFixture);
-await workspaceFixture.release();
-const releaseInterrupted = finishCommandInterruption();
-if (releaseInterrupted !== undefined) throw releaseInterrupted;
+const completed = await finalizeVerifierFixtureRun({
+  run,
+  workspaceFixture,
+  closeCommands: () => commands.close(),
+  commandInterruption,
+  primaryFailure: failure,
+  label: "MIPS16 shared",
+  lineageWorkspace: "workspace",
+});
 console.log(JSON.stringify({ ...completed, fixtures: reports }, null, 2));

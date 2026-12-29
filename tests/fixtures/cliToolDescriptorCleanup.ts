@@ -56,11 +56,6 @@ export interface CliToolDescriptorCleanupOptions {
   };
 }
 
-/**
- * Shared Linux descriptor-close-denial regression for CLI-backed capture and
- * signal providers: verifies failed close retains the exact OS descriptor and
- * runtime root, blocks replacement launches until released, and clears on retry.
- */
 export const runCliToolDescriptorCleanupScenario = async (
   options: CliToolDescriptorCleanupOptions,
 ): Promise<void> => {

@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect } from "vitest";
 
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { ADB_TOOL_CONTRACTS } from "../../../src/contracts/adb/adbToolContracts.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -18,7 +19,6 @@ interface AdbSelectorCase {
   readonly valid: string;
   readonly invalid: string;
   readonly constraint: Readonly<Record<string, unknown>>;
-  /** Positional arguments between the serial and the checked field. */
   readonly between?: Readonly<Record<string, string>>;
   readonly options?: readonly string[];
 }
@@ -152,7 +152,7 @@ process.exit(91);
         ).toMatchObject(expected);
         if (count === 11) expect(evidence.limitations).toContain(truncation);
         else
-          expect(evidence.limitations).not.toContain(
+          expect(evidence.limitations).not.toContainEqual(
             expect.stringContaining("unparsed_lines"),
           );
 
@@ -172,9 +172,10 @@ process.exit(91);
             : { serial: "emulator-5554" },
         );
         expect(reply.isError).not.toBe(true);
-        const structured = toolContract(operation).outputSchema.parse(
-          reply.structuredContent,
-        );
+        const structured = contractNamed(
+          ADB_TOOL_CONTRACTS,
+          operation,
+        ).outputSchema.parse(reply.structuredContent);
         expect(structured.normalized_result).toEqual(
           evidence.normalized_result,
         );

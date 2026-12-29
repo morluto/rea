@@ -2,7 +2,8 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../src/cli/contractCliDescription.js";
+import { ENHANCED_TOOL_CONTRACTS } from "../../src/contracts/enhancedToolContracts.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { readAnalysisSnapshot } from "../../src/application/binary/AnalysisSnapshotFiles.js";
 import { workflowAnalysisProfile } from "../../src/application/WorkflowAnalysisProfile.js";
@@ -18,6 +19,22 @@ import { nativeObjcClassImportMachO } from "../fixtures/nativeObjcClassImportMac
 import { objcRecordBudgetMacho } from "../fixtures/objcRecordBudgetMacho.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 
+const nativeDispatchOutput = contractNamed(
+  ENHANCED_TOOL_CONTRACTS,
+  "inspect_native_dispatch_metadata",
+).outputSchema;
+
+const nativeDispatchEnvironment = () => ({
+  PATH: process.env.PATH ?? "",
+  REA_ANALYSIS_PROVIDER: "auto",
+  HOPPER_LAUNCHER_PATH: "/rea-unconfigured-deep-provider/hopper",
+  GHIDRA_INSTALL_DIR: "/rea-unconfigured-deep-provider/ghidra",
+  JAVA_HOME: "/rea-unconfigured-deep-provider/java",
+  REA_IDA_MCP_CONFIG: "/rea-unconfigured-deep-provider/ida-mcp.json",
+  REA_KUNA_COMMAND: "/rea-unconfigured-deep-provider/kuna",
+  REA_KUNA_CACHE_DIR: "/rea-unconfigured-deep-provider/kuna-cache",
+});
+
 cliTest.skipIf(process.platform !== "darwin")(
   "restores the exact profileless workflow commitment after a rejected snapshot switch",
   async () => {
@@ -29,16 +46,7 @@ cliTest.skipIf(process.platform !== "darwin")(
     const after = join(root, "after.json");
     const bytes = machoImage({ cpu: CPU.arm64, commands: [] });
     await Promise.all([writeFile(first, bytes), writeFile(second, bytes)]);
-    const { call } = await connectLocalToolsMcp({
-      PATH: process.env.PATH ?? "",
-      REA_ANALYSIS_PROVIDER: "auto",
-      HOPPER_LAUNCHER_PATH: "/rea-unconfigured-deep-provider/hopper",
-      GHIDRA_INSTALL_DIR: "/rea-unconfigured-deep-provider/ghidra",
-      JAVA_HOME: "/rea-unconfigured-deep-provider/java",
-      REA_IDA_MCP_CONFIG: "/rea-unconfigured-deep-provider/ida-mcp.json",
-      REA_KUNA_COMMAND: "/rea-unconfigured-deep-provider/kuna",
-      REA_KUNA_CACHE_DIR: "/rea-unconfigured-deep-provider/kuna-cache",
-    });
+    const { call } = await connectLocalToolsMcp(nativeDispatchEnvironment());
     const good = async (name: string, arguments_: Record<string, unknown>) => {
       const result = await call(name, arguments_);
       expect(result.isError, JSON.stringify(result)).not.toBe(true);
@@ -127,14 +135,7 @@ cliTest.skipIf(process.platform !== "darwin")(
     const bytes = objcRecordBudgetMacho("class", [0x700, 0x720]);
     await writeFile(target, bytes);
     const environment = {
-      PATH: process.env.PATH ?? "",
-      REA_ANALYSIS_PROVIDER: "auto",
-      HOPPER_LAUNCHER_PATH: "/rea-unconfigured-deep-provider/hopper",
-      GHIDRA_INSTALL_DIR: "/rea-unconfigured-deep-provider/ghidra",
-      JAVA_HOME: "/rea-unconfigured-deep-provider/java",
-      REA_IDA_MCP_CONFIG: "/rea-unconfigured-deep-provider/ida-mcp.json",
-      REA_KUNA_COMMAND: "/rea-unconfigured-deep-provider/kuna",
-      REA_KUNA_CACHE_DIR: "/rea-unconfigured-deep-provider/kuna-cache",
+      ...nativeDispatchEnvironment(),
       REA_LOG_LEVEL: "silent",
     };
     const result = await cli.run({
@@ -145,9 +146,7 @@ cliTest.skipIf(process.platform !== "darwin")(
       result.exitCode,
       `${result.stderr}\n${JSON.stringify(result.json)}`,
     ).toBe(0);
-    const cliEvidence = toolContract(
-      "inspect_native_dispatch_metadata",
-    ).outputSchema.parse(result.json);
+    const cliEvidence = nativeDispatchOutput.parse(result.json);
     const { client, call } = await connectLocalToolsMcp(environment);
     const opened = await call("open_binary", { path: target });
     expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
@@ -184,16 +183,7 @@ cliTest.skipIf(process.platform !== "darwin")(
     const mcpSnapshot = join(root, "mcp-snapshot.json");
     const bytes = machoImage({ cpu: CPU.arm64, commands: [] });
     await writeFile(target, bytes);
-    const isolatedProviderEnvironment = {
-      PATH: process.env.PATH ?? "",
-      REA_ANALYSIS_PROVIDER: "auto",
-      HOPPER_LAUNCHER_PATH: "/rea-unconfigured-deep-provider/hopper",
-      GHIDRA_INSTALL_DIR: "/rea-unconfigured-deep-provider/ghidra",
-      JAVA_HOME: "/rea-unconfigured-deep-provider/java",
-      REA_IDA_MCP_CONFIG: "/rea-unconfigured-deep-provider/ida-mcp.json",
-      REA_KUNA_COMMAND: "/rea-unconfigured-deep-provider/kuna",
-      REA_KUNA_CACHE_DIR: "/rea-unconfigured-deep-provider/kuna-cache",
-    };
+    const isolatedProviderEnvironment = nativeDispatchEnvironment();
 
     const cliArguments = [
       "inspect-native-dispatch-metadata",
@@ -207,9 +197,7 @@ cliTest.skipIf(process.platform !== "darwin")(
       environment: isolatedProviderEnvironment,
     });
     expect(firstCli.exitCode, firstCli.stderr).toBe(0);
-    const cliEvidence = toolContract(
-      "inspect_native_dispatch_metadata",
-    ).outputSchema.parse(firstCli.json);
+    const cliEvidence = nativeDispatchOutput.parse(firstCli.json);
     expect(cliEvidence.caller_input_path).toBe(target);
     const cliSaved = await readAnalysisSnapshot(cliSnapshot);
     if (!cliSaved.ok) throw cliSaved.error;
@@ -236,9 +224,7 @@ cliTest.skipIf(process.platform !== "darwin")(
       environment: isolatedProviderEnvironment,
     });
     expect(replayCli.exitCode, replayCli.stderr).toBe(0);
-    const replayEvidence = toolContract(
-      "inspect_native_dispatch_metadata",
-    ).outputSchema.parse(replayCli.json);
+    const replayEvidence = nativeDispatchOutput.parse(replayCli.json);
     expect(replayEvidence).toEqual({
       ...cliEvidence,
       caller_input_path: "minimal.macho",
@@ -316,14 +302,7 @@ cliTest.skipIf(process.platform !== "darwin")(
     const fixture = nativeObjcClassImportMachO();
     await writeFile(target, fixture.bytes);
     const environment = {
-      PATH: process.env.PATH ?? "",
-      REA_ANALYSIS_PROVIDER: "auto",
-      HOPPER_LAUNCHER_PATH: "/rea-unconfigured-deep-provider/hopper",
-      GHIDRA_INSTALL_DIR: "/rea-unconfigured-deep-provider/ghidra",
-      JAVA_HOME: "/rea-unconfigured-deep-provider/java",
-      REA_IDA_MCP_CONFIG: "/rea-unconfigured-deep-provider/ida-mcp.json",
-      REA_KUNA_COMMAND: "/rea-unconfigured-deep-provider/kuna",
-      REA_KUNA_CACHE_DIR: "/rea-unconfigured-deep-provider/kuna-cache",
+      ...nativeDispatchEnvironment(),
       REA_LOG_LEVEL: "silent",
     };
 
@@ -372,9 +351,7 @@ cliTest.skipIf(process.platform !== "darwin")(
       environment,
     });
     expect(cliResult.exitCode, cliResult.stderr).toBe(0);
-    const cliEvidence = toolContract(
-      "inspect_native_dispatch_metadata",
-    ).outputSchema.parse(cliResult.json);
+    const cliEvidence = nativeDispatchOutput.parse(cliResult.json);
     expect(cliEvidence.normalized_result).toMatchObject(expected);
 
     const { client, call } = await connectLocalToolsMcp(environment);

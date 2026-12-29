@@ -9,9 +9,6 @@ import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-// Chrome 156 / Playwright 1.58.2 follows a real HTTP 302 with this Location
-// to /next@name and retains the exact header in its exported HAR.
-// SAZ equivalents below are authored HTTP-message goldens, not Fiddler exports.
 const redirects = [
   {
     request: "http://example.test/start",
@@ -24,7 +21,6 @@ const redirects = [
     request: "http://source-user:source-pass@example.test/start",
     location: "http:next@name",
     retained: "http:next@name",
-    // Some producers retain the Location spelling in redirectURL as well.
     resolved: "http:next@name",
     retainedRedirect: "http:next@name",
   },

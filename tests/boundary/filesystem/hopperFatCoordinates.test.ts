@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it } from "vitest";
 
 import {
   CPU,
@@ -11,7 +11,6 @@ import {
 } from "../../../src/artifacts/apple/MachoImage.fixture.js";
 import type { BinaryTarget } from "../../../src/domain/binaryTargetTypes.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
-import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import { AnalysisCleanupLease } from "../../../src/resources/AnalysisCleanupLease.js";
 import { RegularFileCleanupFailure } from "../../../src/filesystem/OwnedRegularFile.js";
 import type { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
@@ -21,7 +20,7 @@ import {
   parseHopperReply,
 } from "../../../src/hopper/HopperReplyContracts.js";
 import { resolveHopperMachOImage } from "../../../src/hopper/HopperMachOImage.js";
-import { createInspectionResources } from "../../fixtures/inspectionResources.js";
+import { createTestArtifactResourceScope } from "../../fixtures/artifactResourceScope.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const sourceTarget = async (bytes: Uint8Array, sliceSize: number) => {
@@ -41,18 +40,14 @@ const sourceTarget = async (bytes: Uint8Array, sliceSize: number) => {
   } satisfies BinaryTarget;
 };
 
-const resolveImage = (
-  target: BinaryTarget & { readonly kind: "executable" },
-) => {
-  const resources = createInspectionResources();
-  onTestFinished(() => resources.close());
-  return resolveHopperMachOImage(target, { resourceScope: resources.owner });
-};
+const resolveImage = (target: BinaryTarget & { readonly kind: "executable" }) =>
+  resolveHopperMachOImage(target, {
+    resourceScope: createTestArtifactResourceScope().forCloseOwners(),
+  });
 
 const mapOffset = (target: BinaryTarget, observation: JsonValue) => {
-  const scope = new ArtifactResourceScope();
+  const scope = createTestArtifactResourceScope();
   const leases = new WeakMap<OwnedFileHandle, AnalysisCleanupLease>();
-  onTestFinished(() => scope.close());
   const reply = parseHopperReply(
     hopperReplySchemas,
     "address_to_file_offset",
@@ -183,7 +178,6 @@ it.each([
       littleEndian,
     );
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    // Both headers and ranges remain valid; the first range contains the second.
     if (wide)
       view.setBigUint64(
         8 + 16,
@@ -240,7 +234,6 @@ it("checks all 12 loaded-header bytes after matching its CPU identity", async ()
     thin.byteLength,
   );
   const loadedHeader = Buffer.alloc(12);
-  // A big-endian header claims the same CPU identity but is not the source header.
   loadedHeader.writeUInt32BE(0xfeedfacf, 0);
   loadedHeader.writeUInt32BE(CPU.arm64.type, 4);
   loadedHeader.writeUInt32BE(CPU.arm64.subtype, 8);
@@ -269,8 +262,6 @@ it.each([false, true])(
       littleEndian,
     );
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    // Corrupt unselected slice 0: bad alignment exponent (2^14 does not divide 4096),
-    // nonzero FAT64 reserved word, and mismatched embedded CPU type.
     view.setUint32(8 + 24, 14, littleEndian);
     view.setUint32(8 + 28, 0xdeadbeef, littleEndian);
     view.setUint32(4096 + 4, 0x00000012, true);
@@ -310,7 +301,6 @@ it.each([false, true])(
       },
     });
 
-    // Selected-slice alignment failure must still fail closed in both consumers.
     const badSelectedAlignment = Buffer.from(bytes);
     new DataView(
       badSelectedAlignment.buffer,
@@ -339,7 +329,6 @@ it.each([false, true])(
       },
     });
 
-    // Whole-container bounds failure on an unselected slice must still fail closed.
     const outOfBoundsUnselected = Buffer.from(bytes);
     new DataView(
       outOfBoundsUnselected.buffer,

@@ -215,50 +215,30 @@ describe("downloadHopperPackage redirect origin", () => {
     ]);
   });
 
-  it("refuses a redirect to another origin without requesting it", async () => {
-    const fetch = vi
-      .fn<typeof globalThis.fetch>()
-      .mockResolvedValueOnce(
-        redirectResponse("https://cdn.example.net/pkg.deb"),
-      )
-      .mockResolvedValueOnce(new Response("payload", { status: 200 }));
-    vi.stubGlobal("fetch", fetch);
+  it.each([
+    ["first", []],
+    ["later", ["/releases/pkg.deb"]],
+  ])(
+    "refuses a %s hop to another origin without requesting it",
+    async (_hop, earlier) => {
+      const fetch = vi.fn<typeof globalThis.fetch>();
+      for (const hop of [...earlier, "https://cdn.example.net/pkg.deb"])
+        fetch.mockResolvedValueOnce(redirectResponse(hop));
+      fetch.mockResolvedValueOnce(new Response("payload", { status: 200 }));
+      vi.stubGlobal("fetch", fetch);
 
-    const result = await downloadHopperPackage(
-      "https://www.hopperapp.com/download",
-    );
-    expect(result).toEqual({
-      ok: false,
-      error: {
-        url: "https://www.hopperapp.com/download",
-        kind: "url_refused",
-        refusal: "redirect_cross_origin",
-      },
-    });
-    expect(fetch).toHaveBeenCalledTimes(1);
-  });
-
-  it("refuses a later hop that leaves the requested origin", async () => {
-    const fetch = vi
-      .fn<typeof globalThis.fetch>()
-      .mockResolvedValueOnce(redirectResponse("/releases/pkg.deb"))
-      .mockResolvedValueOnce(
-        redirectResponse("https://cdn.example.net/pkg.deb"),
-      )
-      .mockResolvedValueOnce(new Response("payload", { status: 200 }));
-    vi.stubGlobal("fetch", fetch);
-
-    const result = await downloadHopperPackage(
-      "https://www.hopperapp.com/download",
-    );
-    expect(result).toEqual({
-      ok: false,
-      error: {
-        url: "https://www.hopperapp.com/download",
-        kind: "url_refused",
-        refusal: "redirect_cross_origin",
-      },
-    });
-    expect(fetch).toHaveBeenCalledTimes(2);
-  });
+      const result = await downloadHopperPackage(
+        "https://www.hopperapp.com/download",
+      );
+      expect(result).toEqual({
+        ok: false,
+        error: {
+          url: "https://www.hopperapp.com/download",
+          kind: "url_refused",
+          refusal: "redirect_cross_origin",
+        },
+      });
+      expect(fetch).toHaveBeenCalledTimes(earlier.length + 1);
+    },
+  );
 });

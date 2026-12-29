@@ -1,15 +1,14 @@
-import { unknownTarget } from "../../domain/targetIdentity.js";
-import { functionComparisonInputSchema } from "../../domain/functionComparisonSchemas.js";
 import {
-  FUNCTION_COMPARISON_PROFILE,
-  FUNCTION_COMPARISON_PROVIDER,
-} from "../../domain/comparisonEvidenceIdentity.js";
-import { compareFunctions } from "../../domain/functionComparison.js";
+  functionComparisonInputSchema,
+  type FunctionComparisonResult,
+} from "../../domain/functionComparisonSchemas.js";
+import { compareFunctionSnapshotsWithEvidenceSteps } from "../../domain/functionComparison.js";
 import { parseFunctionEvidence } from "../../domain/functionDossierEvidence.js";
-import { createEvidence } from "../../domain/evidence.js";
 import { uniqueSorted } from "../../domain/canonicalOrdering.js";
 import type { RecordUnknownInput } from "../../domain/residualUnknown.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
+import { cancelledBy } from "../../domain/analysisErrorCore.js";
+import { dispatchQueuedInterrupts } from "../../process/queuedInterrupts.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import {
   resolveEvidenceRequest,
@@ -21,12 +20,11 @@ export interface FunctionComparisonExecution extends EvidenceWorkflowExecution {
   readonly unknown: RecordUnknownInput | undefined;
 }
 
-/** Resolve selected records once, then compare their producer-owned typed facts. */
-export const compareFunctionEvidence = (
+function* compareFunctionEvidenceSteps(
   input: unknown,
   lookup?: EvidenceLookup,
   signal?: AbortSignal,
-): Result<FunctionComparisonExecution, AnalysisError> => {
+): Generator<void, Result<FunctionComparisonExecution, AnalysisError>> {
   const selected = resolveEvidenceRequest(
     "compare_functions",
     input,
@@ -46,36 +44,38 @@ export const compareFunctionEvidence = (
   });
   if (!right.ok) return right;
   try {
-    const comparison = compareFunctions(left.value, right.value);
+    const {
+      include_normalized_views,
+      max_named_symbol_code_units,
+      max_normalized_diff_edits,
+      normalized_diff_timeout_ms,
+    } = selected.value.input;
+    const { comparison, evidence } =
+      yield* compareFunctionSnapshotsWithEvidenceSteps(
+        left.value,
+        right.value,
+        {
+          includeNormalizedViews: include_normalized_views,
+          ...(max_named_symbol_code_units === undefined
+            ? {}
+            : { maxNamedSymbolCodeUnits: max_named_symbol_code_units }),
+          ...(max_normalized_diff_edits === undefined
+            ? {}
+            : { maxNormalizedDiffEdits: max_normalized_diff_edits }),
+          ...(normalized_diff_timeout_ms === undefined
+            ? {}
+            : { normalizedDiffTimeoutMs: normalized_diff_timeout_ms }),
+        },
+      );
     const leftEvidence = left.value.evidence;
     const rightEvidence = right.value.evidence;
-    const leftIds = [leftEvidence.evidence_id];
-    const rightIds = [rightEvidence.evidence_id];
-    const evidence = createEvidence(
-      unknownTarget("derived-from-linked-evidence"),
-      FUNCTION_COMPARISON_PROVIDER,
-      {
-        predicateType: "rea.function-comparison",
-        operation: "compare_functions",
-        analysisProfile: FUNCTION_COMPARISON_PROFILE,
-        parameters: {
-          left_evidence_id: leftEvidence.evidence_id,
-          right_evidence_id: rightEvidence.evidence_id,
-        },
-        result: comparison,
-        confidence: "derived",
-        authority: "analyst-inference",
-        limitations: comparison.limitations,
-        evidenceLinks: [...leftIds, ...rightIds],
-      },
-    );
     return ok({
       evidence,
       sources: [leftEvidence, rightEvidence],
       unknown: comparisonUnknownInput(
         comparison,
-        leftIds,
-        rightIds,
+        leftEvidence.evidence_id,
+        rightEvidence.evidence_id,
         evidence.evidence_id,
       ),
     });
@@ -83,12 +83,41 @@ export const compareFunctionEvidence = (
     if (cause instanceof AnalysisError) return err(cause);
     throw cause;
   }
+}
+
+export const compareFunctionEvidence = (
+  input: unknown,
+  lookup?: EvidenceLookup,
+  signal?: AbortSignal,
+): Result<FunctionComparisonExecution, AnalysisError> => {
+  const steps = compareFunctionEvidenceSteps(input, lookup, signal);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+};
+
+export const compareFunctionEvidenceForRequest = async (
+  input: unknown,
+  lookup: EvidenceLookup,
+  signal: AbortSignal,
+): Promise<Result<FunctionComparisonExecution, AnalysisError>> => {
+  const steps = compareFunctionEvidenceSteps(input, lookup, signal);
+  try {
+    while (!signal.aborted) {
+      const step = steps.next();
+      if (step.done) return step.value;
+      await dispatchQueuedInterrupts();
+    }
+    return err(cancelledBy("compare_functions", signal));
+  } finally {
+    steps.return(undefined as never);
+  }
 };
 
 const comparisonUnknownInput = (
-  comparison: ReturnType<typeof compareFunctions>,
-  leftIds: readonly string[],
-  rightIds: readonly string[],
+  comparison: FunctionComparisonResult,
+  leftId: string,
+  rightId: string,
   comparisonEvidenceId: string,
 ): RecordUnknownInput | undefined => {
   const discoveryUnresolved = comparison.dimensions.some(
@@ -99,20 +128,14 @@ const comparisonUnknownInput = (
     comparison.status === "unchanged" && discoveryUnresolved
       ? "unknown"
       : comparison.status;
+  if (status === "unchanged") return undefined;
   const dimensions = comparison.dimensions
     .filter(
       ({ dimension, status: dimensionStatus }) =>
-        (status === "unknown"
-          ? dimensionStatus === "unknown"
-          : dimensionStatus === "changed") ||
+        dimensionStatus === status ||
         (dimension === "calls" && discoveryUnresolved),
     )
     .map(({ dimension }) => dimension);
-  if (status === "unchanged") return undefined;
-  const supportingIds = [
-    ...new Set([...leftIds, ...rightIds, comparisonEvidenceId]),
-  ];
-  const contradictingIds = rightIds.filter((id) => !leftIds.includes(id));
   const contradictory = status === "changed";
   return {
     question: `Function comparison is ${status}${discoveryUnresolved ? "; call discovery is not fully established" : ""} (comparison ${comparisonEvidenceId})`,
@@ -128,9 +151,10 @@ const comparisonUnknownInput = (
       ]),
     },
     supporting_evidence_ids: contradictory
-      ? [...leftIds, comparisonEvidenceId]
-      : supportingIds,
-    contradicting_evidence_ids: contradictory ? contradictingIds : [],
+      ? [leftId, comparisonEvidenceId]
+      : [...new Set([leftId, rightId, comparisonEvidenceId])],
+    contradicting_evidence_ids:
+      contradictory && rightId !== leftId ? [rightId] : [],
     required_authority: "shipped-artifact",
     required_confidence: "observed",
     required_environment: null,

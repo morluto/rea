@@ -3,7 +3,6 @@ import { err, ok, type Result } from "../result.js";
 
 const COMMON_HEADER_BYTES = 8;
 const ZERO_PADDING_BLOCK = Buffer.alloc(64 * 1024);
-/** Bound extent objects in each inline event independently of source record length. */
 export const USN_INLINE_EXTENT_LIMIT = 16;
 
 export interface UsnRecord {
@@ -45,7 +44,6 @@ export type UsnRecordIssue =
       readonly minor: number;
     };
 
-/** Walk acquired journal bytes in source order without accumulating records. */
 export function* readUsnJournal(
   bytes: Buffer,
   startFileOffset = 0,
@@ -62,8 +60,6 @@ export function* readUsnJournal(
         journal.word(fileOffset, 64) === 0n
       ) {
         fileOffset += COMMON_HEADER_BYTES;
-        // Compare long zero runs in native code, then resolve the exact end
-        // on record boundaries without consuming a short trailing header.
         while (
           ZERO_PADDING_BLOCK.length <= bytes.length - fileOffset &&
           ZERO_PADDING_BLOCK.compare(
@@ -168,7 +164,6 @@ const readExtentRecord = (
   if (recordBytes < 64) return err({ kind: "malformed", fileOffset });
   const extentCount = journal.u16(fileOffset + 60),
     extentSize = journal.u16(fileOffset + 62);
-  // Validate the complete declared array before allocating the fixed-size sample.
   if (
     extentSize < 16 ||
     extentSize % 8 !== 0 ||

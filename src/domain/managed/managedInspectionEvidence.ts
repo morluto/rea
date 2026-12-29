@@ -1,7 +1,10 @@
 import { evidenceFileTarget, type Evidence } from "../evidence.js";
 import { AnalysisInputError } from "../analysisErrorCore.js";
-import { EvidenceIntegrityError } from "../evidenceErrors.js";
-import { readEvidence, readEvidencePayload } from "../evidenceValidation.js";
+import {
+  integrityError,
+  type EvidenceIntegrityError,
+} from "../evidenceErrors.js";
+import { readEvidence, readEvidenceResult } from "../evidenceValidation.js";
 import { err, ok, type Result } from "../result.js";
 import type { z } from "zod";
 
@@ -18,7 +21,6 @@ interface ManagedScopedEvidenceFacts extends ManagedModuleEvidenceFacts {
   };
 }
 
-/** Build-local metadata tokens join only under a known, matching module MVID. */
 export const managedTokenScopesMatch = (
   leftMvid: string | null,
   rightMvid: string | null,
@@ -27,10 +29,6 @@ export const managedTokenScopesMatch = (
   rightMvid !== null &&
   leftMvid.toLowerCase() === rightMvid.toLowerCase();
 
-/**
- * Authenticate managed inspection Evidence and bind its artifact to any available subject.
- * A null subject remains valid and means there is no digest to cross-check.
- */
 export const readManagedInspectionEvidence = <
   Payload extends ManagedScopedEvidenceFacts,
 >(
@@ -59,16 +57,14 @@ export const readManagedInspectionEvidence = <
       ]),
     );
   }
-  const payload = readEvidencePayload(schema, evidence.normalized_result, {
-    within: ["normalized_result"],
-  });
+  const payload = readEvidenceResult(schema, evidence);
   if (!payload.ok) return payload;
   const result = payload.value;
   const artifactSha256 = result.artifact.sha256;
   const subjectSha256 = evidenceFileTarget(evidence)?.sha256;
   if (subjectSha256 !== undefined && artifactSha256 !== subjectSha256)
     return err(
-      integrityFailure(
+      integrityError(
         `Managed Evidence ${operation} (${evidence.evidence_id}) subject SHA-256 ${subjectSha256} does not match normalized artifact SHA-256 ${artifactSha256}`,
       ),
     );
@@ -81,7 +77,6 @@ export const readManagedInspectionEvidence = <
   return ok({ evidence, result });
 };
 
-/** Bind recorded token scope to the artifact and module that gave it meaning. */
 export const validateManagedTokenScope = (
   result: ManagedScopedEvidenceFacts,
   operation: string,
@@ -91,7 +86,7 @@ export const validateManagedTokenScope = (
   const scope = result.identity_scope;
   if (scope !== undefined && scope.requires_artifact_sha256 !== artifactSha256)
     return err(
-      integrityFailure(
+      integrityError(
         `Managed Evidence ${operation} (${evidenceId}) token scope SHA-256 ${scope.requires_artifact_sha256} does not match normalized artifact SHA-256 ${artifactSha256}`,
       ),
     );
@@ -103,7 +98,7 @@ export const validateManagedTokenScope = (
       metadata.status !== "partial")
   )
     return err(
-      integrityFailure(
+      integrityError(
         `Managed Evidence ${operation} (${evidenceId}) has conflicting Module identity or coverage for an unresolved name`,
       ),
     );
@@ -114,12 +109,9 @@ export const validateManagedTokenScope = (
     scopedMvid?.toLowerCase() !== moduleMvid?.toLowerCase()
   )
     return err(
-      integrityFailure(
+      integrityError(
         `Managed Evidence ${operation} (${evidenceId}) token scope MVID ${String(scopedMvid)} does not match module MVID ${String(moduleMvid)}`,
       ),
     );
   return ok(undefined);
 };
-
-const integrityFailure = (message: string): EvidenceIntegrityError =>
-  new EvidenceIntegrityError(message, { userMessage: message });

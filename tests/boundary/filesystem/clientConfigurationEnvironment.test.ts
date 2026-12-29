@@ -28,11 +28,14 @@ import { snapshotEnvironment } from "../../../src/process/snapshotEnvironment.js
 
 import { ok } from "../../../src/domain/result.js";
 import { MCP_STARTUP_POLICY } from "../../../src/config/mcpStartupPolicy.js";
-import { supportedClientRegistrationProfile } from "../../fixtures/clientRegistrationProfile.js";
+import {
+  cursorJsonClient,
+  supportedClientRegistrationProfile,
+} from "../../fixtures/clientRegistrationProfile.js";
 
 const staleOwnedCommand = ["npx", "-y", "rea-agents@6.6.0", "mcp"] as const;
 
-it.each([
+it.concurrent.for([
   {
     platform: "win32",
     env: {
@@ -65,9 +68,10 @@ it.each([
   },
 ] as const)(
   "writes the deadline derived from $env on $platform",
-  async ({ platform, env, deadline }) => {
+  async ({ platform, env, deadline }, { onTestFinished }) => {
     const root = await createTestTempDirectory(
       "rea-registration-launch-deadline-",
+      onTestFinished,
     );
     const configPath = join(root, "mcp.json");
     const original = JSON.stringify({
@@ -162,8 +166,6 @@ it("preserves owner-parsed registration facts and revalidates later inspections"
     ),
   ).toEqual({ status: "already_current" });
   providerTimeoutMs = 1_000_000;
-  // A later inspection revalidates the budget: the configured 450000 ms no
-  // longer covers it, so setup would raise toolTimeoutMs.
   expect(
     await inspectClientConfiguration(
       client,
@@ -179,10 +181,13 @@ it("preserves owner-parsed registration facts and revalidates later inspections"
   });
 });
 
-it.each(["win32", "linux"] as const)(
+it.concurrent.for(["win32", "linux"] as const)(
   "uses the selected %s identity when inspecting lowercase registration settings",
-  async (platform) => {
-    const home = await createTestTempDirectory("rea-selected-platform-env-");
+  async (platform, { onTestFinished }) => {
+    const home = await createTestTempDirectory(
+      "rea-selected-platform-env-",
+      onTestFinished,
+    );
     const path = join(home, ".cursor/mcp.json");
     await mkdir(join(home, ".cursor"));
     await writeFile(
@@ -211,7 +216,7 @@ it.each(["win32", "linux"] as const)(
   },
 );
 
-it.skipIf(process.platform !== "win32").each([
+it.skipIf(process.platform !== "win32").concurrent.for([
   {
     key: "rea_analysis_provider",
     override: "REA_ANALYSIS_PROVIDER",
@@ -228,8 +233,11 @@ it.skipIf(process.platform !== "win32").each([
   },
 ])(
   "preserves DSH scalar-key identity and comments when replacing $key",
-  async ({ key, override, value, duplicate }) => {
-    const root = await createTestTempDirectory("rea-dsh-alias-comments-");
+  async ({ key, override, value, duplicate }, { onTestFinished }) => {
+    const root = await createTestTempDirectory(
+      "rea-dsh-alias-comments-",
+      onTestFinished,
+    );
     const configPath = join(root, "cordis.patch.yml");
     const source = `- insert:\n    - id: rea-mcp\n      name: "@deepseek-ai/dsh-mcp-client"\n      config:\n        serverName: rea\n        transport: stdio\n        command: old-rea\n        args: [mcp]\n        env:\n          # retain preceding rationale\n          ${key}: "hopper" # retain inline rationale\n${duplicate ? `          ${override}: "ghidra" # retain winning rationale\n` : ""}          CUSTOM: !!js caller.custom\n`;
     await writeFile(configPath, source);
@@ -430,12 +438,7 @@ it.skipIf(process.platform !== "win32")(
     });
     await writeFile(configPath, original);
     const result = await configureClientConfiguration(
-      {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        format: "json",
-        configPath,
-      },
+      cursorJsonClient(configPath),
       {},
       staleOwnedCommand,
     );
@@ -447,15 +450,18 @@ it.skipIf(process.platform !== "win32")(
   },
 );
 
-it.each([
+it.concurrent.for([
   ["cursor", "json", "mcpServers", "env"],
   ["codex", "toml", "mcp_servers", "env"],
   ["opencode", "opencode", "mcp", "environment"],
   ["hermes", "hermes", "mcp_servers", "env"],
 ] as const)(
   "preserves %s server environment through command and provider updates",
-  async (name, format, serversKey, environmentKey) => {
-    const root = await createTestTempDirectory("rea-setup-environment-");
+  async ([name, format, serversKey, environmentKey], { onTestFinished }) => {
+    const root = await createTestTempDirectory(
+      "rea-setup-environment-",
+      onTestFinished,
+    );
     const configPath = join(root, "config");
     const client = {
       name,
@@ -838,9 +844,9 @@ it("does not hide an invalid JEB endpoint in an untouched configuration layer", 
   expect(await readFile(configPath, "utf8")).toBe("{}\n");
 });
 
-it("retains legacy OpenCode environment when migrating into a native server table", async () => {
+it("preserves OpenCode environment and policy tokens during migration to the native server table", async () => {
   const root = await createTestTempDirectory("rea-opencode-environment-");
-  const configPath = join(root, "opencode.json");
+  const configPath = join(root, "opencode.jsonc");
   const client = {
     name: "opencode",
     registrationProfile: supportedClientRegistrationProfile("opencode"),
@@ -848,27 +854,32 @@ it("retains legacy OpenCode environment when migrating into a native server tabl
     configPath,
   } as const;
   const custom = { REA_MCP_INPUT_SCHEMA_PROFILE: "compact" };
-  await writeFile(
-    configPath,
-    JSON.stringify({
-      mcp: {
-        rea: clientRegistrationEntry("opencode", staleOwnedCommand, custom),
-        servers: {
-          other: clientRegistrationEntry("opencode_v2", ["other"], {}),
-        },
-      },
-    }),
-  );
+  const original = `{"mcp":{"rea":{
+    "type":"local","command":${JSON.stringify(staleOwnedCommand)},"enabled":true,
+    "environment":${JSON.stringify(custom)},
+    "future_policy":{/* local preference */"id":9007199254740993}
+  },"servers":{"other":{"type":"local","command":["other"],"disabled":false}}}}`;
+  await writeFile(configPath, original);
   expect(
     await configureClientConfiguration(client, {}, staleOwnedCommand),
   ).toMatchObject({ status: "configured" });
+  const migrated = await readFile(configPath, "utf8");
+  expect(migrated).toContain("9007199254740993");
+  expect(migrated).toContain("/* local preference */");
+  expect(await readFile(`${configPath}.rea.backup`, "utf8")).toBe(original);
   const parsed = expectResultValue(
-    parseClientConfiguration(await readFile(configPath, "utf8"), "opencode"),
+    parseClientConfiguration(migrated, "opencode"),
   );
   expect(parsed.legacyServers).toEqual({});
-  expect(parsed.servers.rea).toEqual(
-    clientRegistrationEntry("opencode_v2", staleOwnedCommand, custom),
-  );
+  expect(parsed.servers.rea).toEqual({
+    ...clientRegistrationEntry("opencode_v2", staleOwnedCommand, custom),
+    future_policy: { id: expect.any(Number) },
+  });
+  expect(parsed.servers.other).toEqual({
+    type: "local",
+    command: ["other"],
+    disabled: false,
+  });
   expect(
     await configureClientConfiguration(client, {}, staleOwnedCommand),
   ).toEqual({ status: "unchanged" });
@@ -1023,13 +1034,15 @@ it.each([
   },
 );
 
-it.each([
+it.concurrent.for([
   ["non-string own key", { ["__proto__"]: 123 }, "env.__proto__"],
   [
     "environment name containing an equals delimiter",
     { "CALLER=SETTING": "value" },
     "CALLER=SETTING",
   ],
+  ["NUL value", { CALLER_SETTING: "callerValue\0value" }, "NUL"],
+  ["NUL name", { "CALLER\0SETTING": "callerValue" }, "NUL"],
   ["array", [], "env"],
   [
     "invalid profile",
@@ -1048,19 +1061,17 @@ it.each([
   ],
 ] as const)(
   "refuses %s before changing the configuration",
-  async (_name, env, setting) => {
-    const home = await createTestTempDirectory("rea-invalid-environment-");
+  async ([, env, setting], { onTestFinished }) => {
+    const home = await createTestTempDirectory(
+      "rea-invalid-environment-",
+      onTestFinished,
+    );
     const directory = join(home, ".cursor");
     const configPath = join(directory, "mcp.json");
     await mkdir(directory);
     const original = registrationWithEnvironment(env);
     await writeFile(configPath, original);
-    const client = {
-      name: "cursor",
-      registrationProfile: supportedClientRegistrationProfile("cursor"),
-      format: "json",
-      configPath,
-    } as const;
+    const client = cursorJsonClient(configPath);
     expect(
       await inspectClientConfiguration(client, {}, staleOwnedCommand),
     ).toMatchObject({
@@ -1081,6 +1092,7 @@ it.each([
       state: "invalid",
       remediation: expect.stringContaining(setting),
     });
+    expect(JSON.stringify(statuses)).not.toContain("callerValue");
     expect(await readFile(configPath, "utf8")).toBe(original);
     await expect(access(`${configPath}.rea.backup`)).rejects.toMatchObject({
       code: "ENOENT",
@@ -1134,12 +1146,9 @@ it("treats a variable-expanding client's recorded expression as unresolved", () 
     HOST_PLATFORM.platform,
   );
   if (!qwen.ok) throw qwen.error;
-  // Qwen expands the expression from its own environment, so REA records the
-  // name as unresolved rather than treating the literal text as the value.
   expect(qwen.value.unresolvedSettings).toEqual(new Set(["PATH"]));
   expect(qwen.value.values.PATH).toBe("${PATH}:/opt/jdk/bin");
 
-  // A client that does not expand expressions keeps the same text as a value.
   const cursor = clientRegistrationEnvironmentDetails(
     parsed,
     {

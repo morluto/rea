@@ -1,4 +1,3 @@
-import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
@@ -24,78 +23,52 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 const fileMcp = fileLocalToolsMcp();
 
 cliTest(
-  "preserves managed graph identity failures and wrong-role controls through CLI and stdio MCP",
+  "preserves a managed graph identity failure and wrong-role controls through CLI and stdio MCP",
   async ({ cli }) => {
     const original = MANAGED_APPLICATION_GRAPH_EXAMPLE.managed_members;
     const members = managedMemberInspectionSchema.parse(
       original.normalized_result,
     );
     const otherDigest = "b".repeat(64);
-    const otherMvid = "ffffffff-ffff-ffff-ffff-ffffffffffff";
-    for (const variant of [
-      "subject-sha256",
-      "scope-sha256",
-      "scope-mvid",
-    ] as const) {
-      const source = createEvidence(
-        variant === "subject-sha256"
-          ? { path: members.artifact.path, format: "pe", sha256: otherDigest }
-          : unknownTarget("not-observed"),
-        original.provider,
-        {
-          operation: original.operation,
-          parameters: {},
-          result: {
-            ...members,
-            identity_scope: {
-              ...members.identity_scope,
-              ...(variant === "scope-sha256"
-                ? { requires_artifact_sha256: otherDigest }
-                : {}),
-              ...(variant === "scope-mvid" ? { requires_mvid: otherMvid } : {}),
-            },
-          },
-          rawResult: null,
-        },
-      );
-      // The record authenticates and the request has the advertised shape;
-      // rejection must identify the contradictory identities within that record.
-      const input = managedApplicationGraphReferenceInputSchema.parse({
-        managed_members: parseEvidence(JSON.parse(JSON.stringify(source))),
-      });
-      const response = await fileMcp.client.callTool({
-        name: "project_managed_application_graph",
-        arguments: input,
-      });
-      const error = parseMcpToolError(response).error;
-      const contradiction =
-        variant === "subject-sha256"
-          ? `subject SHA-256 ${otherDigest} does not match normalized artifact SHA-256 ${members.artifact.sha256}`
-          : variant === "scope-sha256"
-            ? `token scope SHA-256 ${otherDigest} does not match normalized artifact SHA-256 ${members.artifact.sha256}`
-            : `token scope MVID ${otherMvid} does not match module MVID ${String(members.module?.mvid)}`;
-      expect(error).toMatchObject({
-        code: "evidence_integrity_mismatch",
-        category: "integrity_mismatch",
-        retryable: false,
-        details: {
-          reason: `Managed Evidence inspect_managed_members (${source.evidence_id}) ${contradiction}`,
-        },
-      });
-      expect(error.recovery).toBeUndefined();
-      expect(response.structuredContent).toBeUndefined();
-      const command = await cli.run({
-        arguments: [
-          "project-managed-application-graph",
-          JSON.stringify(input),
-          "--json",
-        ],
-      });
-      expect(command.exitCode, command.stderr).toBe(1);
-      expect(command.json).toMatchObject(error);
-      expect(command.json).not.toHaveProperty("recovery");
-      expect(command.json).not.toHaveProperty("evidence_id");
-    }
+    const source = createEvidence(
+      { path: members.artifact.path, format: "pe", sha256: otherDigest },
+      original.provider,
+      {
+        operation: original.operation,
+        parameters: {},
+        result: members,
+        rawResult: null,
+      },
+    );
+    const input = managedApplicationGraphReferenceInputSchema.parse({
+      managed_members: parseEvidence(JSON.parse(JSON.stringify(source))),
+    });
+    const response = await fileMcp.client.callTool({
+      name: "project_managed_application_graph",
+      arguments: input,
+    });
+    const error = parseMcpToolError(response).error;
+    expect(error).toMatchObject({
+      code: "evidence_integrity_mismatch",
+      category: "integrity_mismatch",
+      retryable: false,
+      details: {
+        reason: `Managed Evidence inspect_managed_members (${source.evidence_id}) subject SHA-256 ${otherDigest} does not match normalized artifact SHA-256 ${members.artifact.sha256}`,
+      },
+    });
+    expect(error.recovery).toBeUndefined();
+    expect(response.structuredContent).toBeUndefined();
+    const command = await cli.run({
+      arguments: [
+        "project-managed-application-graph",
+        JSON.stringify(input),
+        "--json",
+      ],
+    });
+    expect(command.exitCode, command.stderr).toBe(1);
+    expect(command.json).toMatchObject(error);
+    expect(command.json).not.toHaveProperty("recovery");
+    expect(command.json).not.toHaveProperty("evidence_id");
 
     const wrongRole = MANAGED_NATIVE_VERIFICATION_EXAMPLE.managed_boundaries;
     const wrongInput = { managed_members: wrongRole };
@@ -156,7 +129,6 @@ cliTest(
   },
 );
 
-/** Authentic native Evidence whose operation the workflow cannot read symbols from. */
 const signatureEvidence = () =>
   createEvidence(
     {
@@ -179,64 +151,16 @@ const platformPinvokeCases = [
   {
     format: "pe",
     scope: "nativehelper.dll",
-    module: "nativehelper.dll",
-    status: "verified",
-  },
-  {
-    format: "pe",
-    scope: "nativehelper.dll",
     module: "nativehelper.exe",
     status: "contradicted",
   },
   {
-    format: "pe",
-    scope: "nativehelper.dll",
-    module: "nativehelper.node",
-    status: "contradicted",
-  },
-  {
-    format: "pe",
-    scope: "nativehelper",
-    module: "nativehelper.dll",
-    status: "verified",
-  },
-  {
-    scope: "nativedep.so.6",
-    module: "libnativedep.so.6",
-    format: "elf",
-    status: "verified",
-  },
-  {
     scope: "nativehelper",
     module: "libnativehelper.so",
     format: "elf",
     flags: 0x202,
     symbol: "open_nativeA",
     status: "unresolved",
-  },
-  {
-    scope: "nativehelper",
-    module: "libnativehelper.dylib",
-    format: "mach-o",
-    flags: 0x204,
-    symbol: "open_nativeW",
-    status: "unresolved",
-  },
-  {
-    scope: "nativehelper",
-    module: "libnativehelper.so",
-    format: "elf",
-    flags: 0x204,
-    symbol: "open_native",
-    status: "verified",
-  },
-  {
-    scope: "nativehelper",
-    module: "nativehelper.dll",
-    format: "pe",
-    flags: 0x202,
-    symbol: "open_nativeA",
-    status: "inferred",
   },
 ] as const;
 

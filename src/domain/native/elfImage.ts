@@ -2,6 +2,8 @@ import type { FileMapping, ZeroFillMapping } from "../virtualFileMapping.js";
 import { admitElfLoadSegment, elfLoadSpans } from "../elfProgramHeader.js";
 import {
   declaredFileRange,
+  requireBinaryFileOffset,
+  truncatedBinaryFileRange,
   BinaryFormatFailure,
   type BinaryContainer,
   type ElfDynamicSegment,
@@ -44,28 +46,19 @@ export const elfSectionLocation = (
   };
 };
 
-const requireElfFileRange = (
+const requireElfLoadRange = (
   fileSize: number,
   offset: bigint,
   size: bigint,
-  label: string,
 ): void => {
-  const end = BigInt(fileSize);
-  const message = `${label} range is outside the file`;
-  if (offset < 0n || offset > end)
-    throw new BinaryFormatFailure("malformed", message, {
+  if (size === 0n) return;
+  const field = "ELF load segment";
+  const start = requireBinaryFileOffset(fileSize, offset, "elf", field);
+  if (size > BigInt(fileSize - start))
+    throw truncatedBinaryFileRange(fileSize, size, {
       format: "elf",
-      field: label,
-      ...(offset >= BigInt(Number.MIN_SAFE_INTEGER) &&
-      offset <= BigInt(Number.MAX_SAFE_INTEGER)
-        ? { offset: Number(offset) }
-        : {}),
-    });
-  if (size > end - offset)
-    throw new BinaryFormatFailure("truncated", message, {
-      format: "elf",
-      field: label,
-      offset: Number(offset),
+      field,
+      offset: start,
     });
 };
 
@@ -85,7 +78,6 @@ export const readElfImageFromDirectorySize = (
       dynamicSegments.push(program);
       continue;
     }
-    // PT_INTERP and GNU program headers are not load segments.
     if (program.type !== 1) continue;
     const {
       flags,
@@ -103,8 +95,7 @@ export const readElfImageFromDirectorySize = (
     const admitted = admitElfLoadSegment(span, bits);
     if (!admitted.ok)
       throw new BinaryFormatFailure("malformed", admitted.error.message);
-    if (size !== 0n)
-      requireElfFileRange(fileSize, fileOffset, size, "ELF load segment");
+    requireElfLoadRange(fileSize, fileOffset, size);
     const { fileBacked: mapping, zeroFill } = elfLoadSpans(span);
     if (mapping !== undefined) {
       mappings.push(mapping);
@@ -170,7 +161,6 @@ export const readElfImageFromDirectory = (
 ): Extract<BinaryContainer, { format: "elf" }> =>
   readElfImageFromDirectorySize(bytes.length, directory);
 
-/** Map ELF machine identifiers to stable architecture names. */
 export const architectureForElfMachine = (machine: number): string => {
   const architecture = elfArchitecture(machine);
   if (architecture !== undefined) {
@@ -197,7 +187,6 @@ export const architectureForElfMachine = (machine: number): string => {
   }
 };
 
-/** Read ELF sections and file-backed program mappings without interpreting language metadata. */
 export const readElfImage = (
   bytes: Buffer,
   operation: string,
@@ -208,7 +197,6 @@ export const readElfImage = (
     readElfDirectoryFromBuffer(bytes, operation, budgets),
   );
 
-/** Same image as {@link readElfImage}. Section names yield through `pause`. */
 export const readElfImageCooperative = async (
   bytes: Buffer,
   operation: string,
@@ -224,7 +212,6 @@ export const readElfImageCooperative = async (
     decode,
   );
 
-/** Read ELF sections and program mappings positionally without buffering the whole file. */
 export const readElfImageFromReader = async (
   source: ByteSource,
   operation: string,

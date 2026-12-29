@@ -1,6 +1,5 @@
 import { classifyBrowserCompleteness } from "../browserCompleteness.js";
 
-/** Empty coverage tail shared by Electron page fixtures. */
 export const emptyElectronPageCoverage = (observationMs = 0) => ({
   capture_window: {
     started_at: "2026-01-01T00:00:00.000Z",

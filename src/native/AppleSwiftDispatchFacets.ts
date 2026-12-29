@@ -1,3 +1,4 @@
+import { hexLiteral as hex } from "../domain/hexLiteral.js";
 import { decodeLimit, parseFailureFromCause } from "../domain/parseFailure.js";
 import {
   createSwiftContextReader,
@@ -18,19 +19,16 @@ import {
 } from "./AppleSwiftConformanceTypeReference.js";
 import { expectedAppleMetadataReadFailure } from "./AppleMetadataReadFailure.js";
 
-/** Resolved file-backed metadata location from the Mach-O layout. */
 export interface ResolvedMetadataLocation {
   address: string;
   file_offset: number;
 }
 
-/** Address fact for a relative target that may not map to file-backed bytes. */
 export interface SwiftRelativeTargetLocation {
   address: string;
   file_offset: number | null;
 }
 
-/** Binary-metadata evidence produced by the Apple dispatch readers. */
 export type BinaryMetadataEvidence = {
   kind: "binary_metadata";
   description: string;
@@ -39,7 +37,6 @@ export type BinaryMetadataEvidence = {
   artifact_sha256: string;
 }[];
 
-/** Shared admission budget for max_records truncation across decode facets. */
 export interface DispatchRecordBudget {
   truncated: boolean;
   isFull(): boolean;
@@ -47,7 +44,6 @@ export interface DispatchRecordBudget {
   admit(): boolean;
 }
 
-/** Field-owned Swift ABI pointer encodings used by the readers below. */
 export type SwiftRelativeField =
   | "conformanceRecord"
   | "conformanceProtocol"
@@ -66,7 +62,6 @@ type SwiftRelativeFieldContract = {
   nullability: "nullable" | "nonnull";
 };
 
-/** Nullability and storage encoding follow the owning fields in Swift ABI. */
 const relativeFieldContracts = {
   conformanceRecord: { encoding: "direct", nullability: "nonnull" },
   conformanceProtocol: {
@@ -87,7 +82,6 @@ const relativeFieldContracts = {
   },
 } as const satisfies Record<SwiftRelativeField, SwiftRelativeFieldContract>;
 
-/** Resolved address or a null encoding permitted by its Swift ABI field. */
 export type SwiftRelativeTarget = bigint | null;
 export type SwiftRelativeValue =
   | { readonly kind: "target"; readonly target: bigint }
@@ -99,7 +93,6 @@ export type SwiftRelativeValue =
     }
   | { readonly kind: "unknown"; readonly reason: string };
 
-/** Keep ABI null, unavailable values, and unresolved imports distinct. */
 export const unresolvedSwiftRelativeReason = (
   value: Exclude<SwiftRelativeValue, { readonly kind: "target" }>,
   field: SwiftRelativeField,
@@ -177,7 +170,6 @@ const readWitnessConformanceHeader = (
   }
 };
 
-/** Byte readers for Swift relative-pointer and conformance decode facets. */
 export interface SwiftDispatchReaders {
   u32(address: bigint): number;
   i32(address: bigint): number;
@@ -190,19 +182,9 @@ export interface SwiftDispatchReaders {
   offset(address: bigint, size?: number): number;
 }
 
-const hex = (value: bigint) => `0x${value.toString(16)}`;
 const decoded = { status: "decoded" as const, reason: null };
 
-/**
- * Conformance flags admitted for static witness table decoding:
- * - Type-reference kind: bits 3..5 (0x38)
- * - Retroactive conformance: bit 6 (0x40)
- *
- * Conditional requirements (bits 8..15), generic witness tables (bit 17),
- * and resilient witness flags (bit 16) remain unadmitted.
- */
 const SWIFT_STATIC_WITNESS_FLAGS_MASK = 0x78;
-/** Create a Swift ABI signed-relative pointer decoder that records relative_pointers. */
 export const createSwiftRelativeReader = (input: {
   readers: SwiftDispatchReaders;
   budget: DispatchRecordBudget;
@@ -327,7 +309,6 @@ export const createSwiftRelativeReader = (input: {
   };
 };
 
-/** Decode `__swift5_proto` conformances and static witness slots into `result`. */
 export const decodeSwiftDispatchFacets = (input: {
   contextReader?: SwiftContextReader;
   sections: readonly Section[];

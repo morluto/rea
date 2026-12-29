@@ -36,25 +36,19 @@ import {
 } from "../../domain/parseFailure.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
 
-/** The selected artifact and input field owning a reader failure. */
 export interface WebArtifactReadContext {
   readonly operation: "trace_web_module_imports" | "trace_web_source_location";
   readonly field: readonly (string | number)[];
   readonly targetPath: string;
-  /** Whether the caller named this file, rather than a manifest deriving it. */
   readonly callerSelected: boolean;
-  /** Exact resource recovery supplied by the selected artifact owner. */
   readonly limitRecovery?: string;
-  /** Structured per-call limit supplied by the selected artifact owner. */
   readonly limit?: (
     cause: ArtifactReaderFailure,
   ) => AnalysisParameterLimit | undefined;
 }
 
-/** The ParseFailure format of a captured web artifact document. */
 const WEB_ARTIFACT_FORMAT = "captured-web-artifact";
 
-/** Decode exact UTF-8 content, preserving a BOM for digest verification. */
 export const decodeWebArtifact = (bytes: Buffer): string => {
   try {
     return decodeStrictUtf8(bytes, "preserve");
@@ -67,7 +61,6 @@ export const decodeWebArtifact = (bytes: Buffer): string => {
   }
 };
 
-/** Own the independently completed physical reads throughout web acquisition. */
 export class WebArtifactAcquisition {
   readonly files: Acquisition["files"] = [];
 
@@ -145,7 +138,6 @@ export class WebArtifactAcquisition {
   }
 }
 
-/** Preserve artifact format, integrity, OS I/O, and cancellation reasons. */
 export const webArtifactReadError = (
   cause: unknown,
   context: WebArtifactReadContext,
@@ -213,10 +205,11 @@ const webArtifactPrimaryError = (
         : cause.message,
       {
         cause,
-        ...(limit === undefined ? {} : { limit }),
-        ...(cause.reason === "limit" && context.limitRecovery !== undefined
-          ? { remediationAction: context.limitRecovery }
-          : {}),
+        ...(limit !== undefined
+          ? { limit }
+          : cause.reason === "limit" && context.limitRecovery !== undefined
+            ? { remediationAction: context.limitRecovery }
+            : {}),
         ...(cause.integrityCheck === undefined
           ? {}
           : { integrityCheck: cause.integrityCheck }),
@@ -237,7 +230,6 @@ const webArtifactPrimaryError = (
       `${context.targetPath}: ${cause.code}: ${cause.message}`,
       { cause },
     );
-  // A malformed producer document, distinct from host I/O failures.
   const malformed =
     cause instanceof ParseFailureError && cause.failure.kind === "malformed"
       ? cause.failure
@@ -268,10 +260,6 @@ const webArtifactPrimaryError = (
   });
 };
 
-/**
- * Report a missing, non-regular or unreadable caller-selected file as the
- * caller's selection or a host permission denial, not an artifact fault.
- */
 const selectedFileError = (
   { cause, origin }: ArtifactFilePrimaryFacts,
   context: WebArtifactReadContext,

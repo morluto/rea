@@ -4,18 +4,19 @@ import type { JsonValue } from "./jsonValue.js";
 import type { AddressedName } from "./native/nativeInventory.js";
 import type {
   MachoImportBinding,
+  ObjcClass,
   ObjcClassDiscoveryCoverage,
+  ObjcClassListCoverage,
 } from "./native/objcSwiftMetadata.js";
+import { nativeAddressInputSchema } from "./native/nativeAddress.js";
 import {
   classifySwiftSymbol,
   isSwiftSymbolName,
   type SwiftTypeCategory,
 } from "./swiftSymbolClassification.js";
 
-/** Local class records emitted by Apple's fragile Objective-C ABI. */
 const LEGACY_OBJC_CLASS_PREFIX = "l_OBJC_CLASS_" as const;
 
-/** Objective-C protocol declaration labels with their object-file prefixes. */
 const OBJC_PROTOCOL_SYMBOL = /^_{0,2}OBJC_PROTOCOL_\$_[^\s]+$/u;
 
 export interface ObjcClassImportBindingScan {
@@ -23,7 +24,6 @@ export interface ObjcClassImportBindingScan {
   readonly coverage: ObjcClassDiscoveryCoverage;
 }
 
-/** Select class labels and apply the caller's literal filter before identity joins. */
 export const selectObjcClassCandidates = (
   names: readonly AddressedName[],
   pattern: string,
@@ -38,7 +38,6 @@ export const selectObjcClassCandidates = (
         name.length > LEGACY_OBJC_CLASS_PREFIX.length &&
         !/^l_OBJC_CLASS_NAME_(?:\.\d+)?$/u.test(name));
     if (!classLabel) return false;
-    // Keep equal labels at distinct addresses until their slot identity is known.
     const key = JSON.stringify([address, name]);
     if (seen.has(key)) return false;
     seen.add(key);
@@ -46,23 +45,74 @@ export const selectObjcClassCandidates = (
   });
 };
 
-/** Project selected class labels, coalescing only exact proven import identities. */
+const addressCoordinate = (address: string): string | undefined => {
+  const parsed = nativeAddressInputSchema.safeParse(address);
+  return parsed.success ? parsed.data : undefined;
+};
+
+export const selectObjcImageClasses = (
+  classes: readonly ObjcClass[],
+  pattern: string,
+): AddressedName[] =>
+  classes.flatMap((record) => {
+    const address = record.location?.address ?? null;
+    return record.is_meta_class !== false ||
+      address === null ||
+      record.evidence === undefined ||
+      record.evidence.length === 0 ||
+      record.list_membership === "unresolved" ||
+      (pattern.length > 0 && !record.name.includes(pattern))
+      ? []
+      : [{ address, name: record.name }];
+  });
+
+export interface ObjcImageClassList {
+  readonly coverage: ObjcClassListCoverage;
+  readonly classes: readonly AddressedName[];
+  readonly addresses: "program" | "file_declared";
+}
+
 export const projectObjcClassCandidates = (
   candidates: readonly AddressedName[],
   bindingScan: ObjcClassImportBindingScan,
+  imageClasses: ObjcImageClassList,
 ): JsonValue => {
   const classes = coalesceBoundClassAliases(candidates, bindingScan.bindings);
-  return {
-    count: classes.length,
-    classes,
+  const coverage = {
     identity_coverage: {
       status: bindingScan.coverage.status,
       reason: bindingScan.coverage.reason,
     },
+    class_list_coverage: imageClasses.coverage,
   };
+  if (imageClasses.addresses === "file_declared")
+    return {
+      count: classes.length,
+      classes,
+      ...coverage,
+      ...(imageClasses.classes.length === 0
+        ? {}
+        : {
+            file_declared_classes: imageClasses.classes.map(
+              ({ address, name }) => ({ name, file_declared_address: address }),
+            ),
+          }),
+    };
+  const known = new Set(
+    candidates.flatMap(({ address }) => {
+      const coordinate = addressCoordinate(address);
+      return coordinate === undefined ? [] : [coordinate];
+    }),
+  );
+  for (const entry of imageClasses.classes) {
+    const coordinate = addressCoordinate(entry.address);
+    if (coordinate === undefined || known.has(coordinate)) continue;
+    known.add(coordinate);
+    classes.push(toJsonEntry(entry));
+  }
+  return { count: classes.length, classes, ...coverage };
 };
 
-/** Select and deduplicate Objective-C and Swift protocol labels. */
 export const discoverObjcProtocols = (
   names: readonly AddressedName[],
 ): JsonValue => {
@@ -78,7 +128,12 @@ export const discoverObjcProtocols = (
   };
 };
 
-/** Categorize procedure names using Swift manglings at their exact addresses. */
+type SwiftTypeItem = {
+  address: string;
+  name: string;
+  mangled_names: string[];
+};
+
 export const categorizeSwiftTypes = (
   procedures: readonly AddressedName[],
   filter: {
@@ -87,14 +142,7 @@ export const categorizeSwiftTypes = (
   } = {},
   symbols: readonly AddressedName[] = [],
 ) => {
-  const groups: Record<
-    string,
-    Array<{
-      address: string;
-      name: string;
-      mangled_names: string[];
-    }>
-  > = Object.fromEntries(
+  const groups: Record<string, SwiftTypeItem[]> = Object.fromEntries(
     ["classes", "structs", "enums", "protocols", "extensions", "other"].map(
       (category) => [category, []],
     ),
@@ -103,12 +151,11 @@ export const categorizeSwiftTypes = (
   const pattern = filter.pattern;
   const seen = new Set<string>();
   const unclassifiedNames = new Set<string>();
-  const unclassified: Array<{
-    address: string;
-    name: string;
-    mangled_names: string[];
-    reason: "category_not_decoded" | "conflicting_categories";
-  }> = [];
+  const unclassified: Array<
+    SwiftTypeItem & {
+      reason: "category_not_decoded" | "conflicting_categories";
+    }
+  > = [];
 
   for (const entry of procedures) {
     if (seen.has(entry.name)) continue;
@@ -129,8 +176,6 @@ export const categorizeSwiftTypes = (
               hasMangledName ? [entry.name, ...addressAliases] : addressAliases,
             ),
           ];
-    // Aliases remain evidence after two distinct decoded categories establish
-    // a conflict. Undecoded aliases do not decide the category.
     let category: SwiftTypeCategory | null = null;
     let conflictingCategories = false;
     for (const name of mangledNames) {

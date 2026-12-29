@@ -5,7 +5,6 @@ import { isStrictUtf8 } from "../domain/strictUtf8.js";
 const SECTION_ROW_RE =
   /[ \t]*(\w+) start=0x([\da-f]+) end=0x([\da-f]+) \(size=0x([\da-f]+)\) /uy;
 
-/** WABT prints names with %.*s, so an embedded NUL ends their display. */
 const wabtDisplayedName = (name: string | undefined): string | undefined => {
   if (name === undefined) return undefined;
   const nul = name.indexOf("\0");
@@ -24,8 +23,6 @@ const parseCustomSectionField = (
   readonly invalidNameEnd?: number;
 } => {
   if (text.charCodeAt(offset) !== 0x22) {
-    // WABT leaves this field blank when the binary custom name is invalid
-    // UTF-8. Confirm the bytes rather than inventing a name from its output.
     const invalidEnd = invalidCustomNameEnd(
       bounds.artifact,
       bounds.start,
@@ -53,7 +50,6 @@ const parseCustomSectionField = (
   return { description, nextOffset: offset + description.length + 1 };
 };
 
-/** Frame WABT's raw custom names using the ordered names from its escaped WAT output. */
 export const parseWabtOutput = (
   text: string,
   artifactBytes: number,
@@ -126,7 +122,6 @@ export const parseWabtOutput = (
   };
 };
 
-/** Return the end of a bounded invalid UTF-8 name, or undefined if unproved. */
 const invalidCustomNameEnd = (
   bytes: Uint8Array | undefined,
   start: number,

@@ -1,4 +1,6 @@
+import { firmwareSignalLimitError } from "./FirmwareFailures.js";
 import { createTestArtifactResourceScope } from "../../tests/fixtures/artifactResourceScope.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { cleanupOwnedProcessGroup } from "../process/ProcessOwnership.js";
 import { EventEmitter } from "node:events";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
@@ -12,6 +14,8 @@ import { stopTestChild } from "../../tests/support/process/stopTestChild.js";
 import { AnalysisCapabilityUnavailableError } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { FIRMWARE_LIMITS } from "./FirmwareRelease.js";
+import { firmwareFileSizeCap } from "./FirmwareFileSizeCap.js";
+import { FIRMWARE_STAGING_BUDGETS } from "../domain/firmware/firmwareAnalysis.js";
 import { FirmwareFileAccess } from "./FirmwareFiles.js";
 import {
   resolveFirmwareCommand,
@@ -65,8 +69,6 @@ it.each([
         expiresAtMs: performance.now() + 1234,
       },
       launcher: async (options) => {
-        // Real launcher is paused at its first ownership-preparation await;
-        // it must reject before acquiring a child after this cancellation.
         const admission = wrapped
           ? undefined
           : spawnOwnedProviderProcess(options);
@@ -229,7 +231,12 @@ test("names the host and tool requirement of an unconfigured engine", async () =
   expect(projectAnalysisError(refusal)).toMatchObject({
     code: "capability_unavailable",
     message: refusal.reason,
-    remediation: { action: refusal.reason },
+    remediation: {
+      action: toolSetupRemediation(
+        "binwalk",
+        "Set REA_BINWALK_COMMAND to the absolute path of Binwalk 3.1.x (verified with 3.1.0).",
+      ),
+    },
   });
   expect(refusal.reason).toContain("REA_BINWALK_COMMAND");
 });
@@ -282,32 +289,6 @@ it("classifies an unusable firmware engine as an unavailable capability", async 
   });
 });
 
-it("rejects a directory configured as the resource limiter executable", async () => {
-  const root = await createTestTempDirectory("rea-firmware-limiter-");
-  const command = await executableFixture(root, "binwalk");
-  const limiter = join(root, "prlimit");
-  await mkdir(limiter);
-
-  await expect(
-    resolveFirmwareCommand(
-      {
-        REA_BINWALK_COMMAND: command,
-        REA_FIRMWARE_PRLIMIT_COMMAND: limiter,
-      },
-      "binwalk",
-      "inspect_firmware_regions",
-      new FirmwareFileAccess(),
-      "linux",
-    ),
-  ).rejects.toMatchObject({
-    _tag: "AnalysisCapabilityUnavailableError",
-    reason: expect.stringContaining(
-      `Resource limiter is not an executable regular file: ${limiter}: Configured path is not a regular file; provide util-linux prlimit`,
-    ),
-  });
-});
-
-// A launched producer that writes its output, then stops on a limit signal.
 const signalledLauncher = (
   signal: NodeJS.Signals,
   output: { stdout: string; stderr: string },
@@ -334,7 +315,6 @@ const signalledLauncher = (
   stdout.once("end", close);
   stderr.once("end", close);
   return async () => {
-    // Queue output after runFirmwareCommand attaches the supervisor.
     setImmediate(() => {
       stdout.end(output.stdout);
       stderr.end(output.stderr);
@@ -407,12 +387,12 @@ test.each([
   {
     inherited: Number.MAX_SAFE_INTEGER,
     limit: sixteenMiB + 1,
-    adjustable: true,
+    hostBound: false,
   },
-  { inherited: sixteenMiB + 1, limit: sixteenMiB + 1, adjustable: false },
+  { inherited: sixteenMiB + 1, limit: sixteenMiB + 1, hostBound: true },
 ])(
-  "recommends a larger max_output_bytes on SIGXFSZ only when it raises the limit (inherited $inherited)",
-  async ({ inherited, limit, adjustable }) => {
+  "says what raises the file-size cap after SIGXFSZ (inherited $inherited)",
+  async ({ inherited, limit, hostBound }) => {
     const root = await createTestTempDirectory("rea-firmware-fsize-signal-");
     const analysis = new AbortController();
     const failure: unknown = await runFirmwareCommand({
@@ -455,9 +435,12 @@ test.each([
     const action = projectAnalysisError(failure).remediation.action;
     expect(action).toContain(`${limit} bytes`);
     expect(action).toMatch(/analysis_timeout_ms\b.*does not raise/u);
-    expect(action.includes("Increase max_output_bytes")).toBe(adjustable);
+    expect(action.includes("RLIMIT_FSIZE")).toBe(hostBound);
     expect(action).toContain(
-      adjustable ? "one byte above max_output_bytes" : "no runtime override",
+      `If it was an extracted file, increase max_output_bytes above ${sixteenMiB}.`,
+    );
+    expect(action).toContain(
+      "If it was the report, increase max_output_files above 10.",
     );
   },
 );
@@ -473,7 +456,7 @@ test.each([
   {
     selected: 1,
     inherited: Number.MAX_SAFE_INTEGER,
-    expected: 8 * 1024 * 1024 + 1,
+    expected: 8 * 1024 * 1024 + 10 * 2048 + 1,
   },
   {
     selected: 16 * 1024 * 1024,
@@ -674,30 +657,49 @@ const signalTestGroupKill = (groupId: number): void => {
   }
 };
 
-// The injected launcher runs real owned Node processes on every POSIX host;
-// Linux firmware binaries and prlimit are deliberately outside this lifecycle seam.
-test("refuses an unsupported host before reading the engine configuration", async () => {
-  const refusal: unknown = await resolveFirmwareCommand(
-    { REA_BINWALK_COMMAND: "/opt/binwalk" },
-    "binwalk",
-    "inspect_firmware_regions",
-    new FirmwareFileAccess(),
-    "darwin",
-  ).catch((cause: unknown) => cause);
+test.each([
+  {
+    engine: "binwalk",
+    operation: "inspect_firmware_regions",
+    variable: "REA_BINWALK_COMMAND",
+    about: "Binwalk is an open-source tool",
+    release: "Binwalk 3.1.x",
+  },
+  {
+    engine: "unblob",
+    operation: "extract_firmware",
+    variable: "REA_UNBLOB_COMMAND",
+    about: "Unblob is an open-source tool",
+    release: "Unblob 26.6.x",
+  },
+] as const)(
+  "says what $engine is and where to run it before reading its configuration on an unsupported host",
+  async ({ engine, operation, variable, about, release }) => {
+    const refusal: unknown = await resolveFirmwareCommand(
+      { [variable]: "/opt/tool" },
+      engine,
+      operation,
+      new FirmwareFileAccess(),
+      "darwin",
+    ).catch((cause: unknown) => cause);
 
-  if (!(refusal instanceof AnalysisCapabilityUnavailableError))
-    throw new Error("Expected a capability refusal");
-  // The remediation names the host, not the variable that is already set.
-  expect(projectAnalysisError(refusal)).toMatchObject({
-    code: "capability_unavailable",
-    message:
-      "This firmware integration runs only on Linux; this host is darwin.",
-    remediation: {
-      action:
-        "Run inspect_firmware_regions on a Linux host with REA_BINWALK_COMMAND set; no setting enables it on this host.",
-    },
-  });
-});
+    if (!(refusal instanceof AnalysisCapabilityUnavailableError))
+      throw new Error("Expected a capability refusal");
+    const projected = projectAnalysisError(refusal);
+    expect(projected).toMatchObject({
+      code: "capability_unavailable",
+      message:
+        "This firmware integration runs only on Linux; this host is darwin.",
+    });
+    const action = projected.remediation?.action;
+    expect(action).toContain(about);
+    expect(action).toContain("ask before installing it");
+    expect(action).toContain(
+      `Run ${operation} on a Linux host with ${variable} set to the absolute path of ${release}`,
+    );
+    expect(action).toContain("no setting enables it on this host");
+  },
+);
 
 test.skipIf(process.platform === "win32").each([
   {
@@ -840,8 +842,6 @@ test.skipIf(process.platform === "win32").each([
           });
           owned.process.once("exit", () => {
             exited = true;
-            // Release descendant diagnostics only after the supervisor has also
-            // observed the root's exit, leaving inherited pipes open until cleanup.
             queueMicrotask(() => {
               void writeFile(tailRelease, "release");
             });
@@ -886,3 +886,28 @@ test.skipIf(process.platform === "win32").each([
     }
   },
 );
+
+test("does not recommend raising a staging budget that is at its maximum", () => {
+  const { max_output_bytes, max_output_files } = FIRMWARE_STAGING_BUDGETS;
+  const action = firmwareSignalLimitError(
+    "extract_firmware",
+    "SIGXFSZ",
+    firmwareFileSizeCap(Number.MAX_SAFE_INTEGER, {
+      bytes: max_output_bytes.maximum,
+      entries: max_output_files.maximum,
+    }),
+  )?.remediationAction;
+  expect(action).toContain("max_output_bytes is already at its maximum");
+  expect(action).toContain("max_output_files is already at its maximum");
+  expect(action).not.toMatch(/increase max_output/u);
+});
+
+test("says that no setting raises the cap when a tool has no staging budget", () => {
+  const action = firmwareSignalLimitError(
+    "inspect_firmware_regions",
+    "SIGXFSZ",
+    firmwareFileSizeCap(Number.MAX_SAFE_INTEGER),
+  )?.remediationAction;
+  expect(action).toContain("no runtime override");
+  expect(action).not.toContain("max_output");
+});

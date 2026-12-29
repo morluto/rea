@@ -29,18 +29,29 @@ it.each([
 ] as const)("selects Linux ps from %j", async (executable, command, source) => {
   await expect(
     resolveSystemPs("linux", { isExecutable: present(...executable) }),
-  ).resolves.toEqual({ command, source });
+  ).resolves.toEqual({
+    command,
+    source,
+    ...(source === "path"
+      ? { checkedLocations: [binPs, usrBinPs, nixPs] }
+      : {}),
+  });
 });
 
 it.each([
   ["darwin", [], binPs, "system"],
   ["freebsd", [binPs], "ps", "path"],
+  ["android", [binPs], "ps", "path"],
 ] as const)(
   "selects ps on %s",
   async (platform, executable, command, source) => {
     await expect(
       resolveSystemPs(platform, { isExecutable: present(...executable) }),
-    ).resolves.toEqual({ command, source });
+    ).resolves.toEqual({
+      command,
+      source,
+      ...(source === "path" ? { checkedLocations: [] } : {}),
+    });
   },
 );
 
@@ -48,20 +59,24 @@ it("names the executable or the fixed locations tried before PATH", () => {
   expect(describeSystemPs({ command: usrBinPs, source: "system" })).toContain(
     usrBinPs,
   );
-  const fallback = describeSystemPs({ command: "ps", source: "path" });
-  for (const detail of ["PATH", binPs, usrBinPs, nixPs])
-    expect(fallback).toContain(detail);
+  const fallback = describeSystemPs({
+    command: "ps",
+    source: "path",
+    checkedLocations: ["/fixture/sbin/ps"],
+  });
+  expect(fallback).toBe(
+    "ps from REA's PATH (none of /fixture/sbin/ps is executable)",
+  );
+  expect(
+    describeSystemPs({ command: "ps", source: "path", checkedLocations: [] }),
+  ).toBe("ps from REA's PATH");
 });
 
 it.runIf(process.platform === "darwin")(
   "confirms owned cleanup on macOS when REA's own PATH cannot find ps",
   async () => {
-    // Ownership inspection reads REA's environment; an unusable PATH must not
-    // turn a confirmable launch and cleanup into an incomplete one.
     vi.stubEnv("PATH", "/nonexistent-rea-path");
     const launch = await spawnOwnedProviderProcess({
-      // A descendant shares the group, so cleanup must inspect the process
-      // table to confirm that no member remains.
       command: process.execPath,
       arguments: [
         "-e",
@@ -72,7 +87,6 @@ it.runIf(process.platform === "darwin")(
       hostEnvironment: process.env,
     });
     let stopped = false;
-    // A failed wait or assertion must still release the fixture group.
     onTestFinished(() => {
       if (stopped) return;
       try {
@@ -86,7 +100,6 @@ it.runIf(process.platform === "darwin")(
       ownsProcessLifetime: true,
       cleanup: () => cleanupOwnedProcessGroup(launch.ownership),
     });
-    // Stop only once the descendant exists, so cleanup covers the whole group.
     await waitFor(() =>
       expect(supervisor.snapshot().stdout.text).toContain("descendant"),
     );

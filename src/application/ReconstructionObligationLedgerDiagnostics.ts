@@ -3,7 +3,7 @@ import type {
   ReconstructionObligationManifest,
 } from "../domain/reconstructionObligationLedgerSchemas.js";
 import type { Evidence } from "../domain/evidence.js";
-import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
+import { uniqueSortedBy } from "../domain/canonicalOrdering.js";
 
 type Diagnostic = ReconstructionObligation["diagnostics"][number];
 type Contradiction = ReconstructionObligationManifest["contradictions"][number];
@@ -19,19 +19,7 @@ export const addObligationDiagnostic = (
 export const uniqueObligationDiagnostics = (
   diagnostics: readonly Diagnostic[],
 ): Diagnostic[] =>
-  [
-    ...new Map(
-      diagnostics.map((diagnostic) => [
-        `${diagnostic.code}:${diagnostic.detail}`,
-        diagnostic,
-      ]),
-    ).values(),
-  ].sort((left, right) =>
-    compareUnicodeCodePoints(
-      `${left.code}:${left.detail}`,
-      `${right.code}:${right.detail}`,
-    ),
-  );
+  uniqueSortedBy(diagnostics, ({ code, detail }) => `${code}:${detail}`);
 
 export const contradictionDiagnostics = (
   obligationId: string,

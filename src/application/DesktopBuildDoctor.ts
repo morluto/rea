@@ -1,4 +1,5 @@
 import { DESKTOP_EXPORT_FRAMEWORK_VERSION } from "../domain/desktop/appExport.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import type { DoctorHost, DoctorSkillState } from "./Doctor.js";
 import type { DoctorCheck } from "../ports/DoctorProviderInspection.js";
 import type {
@@ -9,13 +10,10 @@ import { nodeCheck } from "./DoctorDiagnostics.js";
 import { DESKTOP_BUILD_PROVIDER_ID } from "../domain/doctorProviderIds.js";
 import type { DoctorScopeReport } from "./DoctorScope.js";
 
-/** Free space agentenv's images need where Docker keeps them. */
 export const DESKTOP_BUILD_MIN_FREE_BYTES = 20 * 1000 ** 3;
 
-/** The command that installs the agentenv-framework release bundles target. */
 export const AGENTENV_INSTALL_COMMAND = `uv tool install agentenv-framework==${DESKTOP_EXPORT_FRAMEWORK_VERSION}`;
 
-/** What doctor already knows that the build checks reuse. */
 export interface DesktopBuildContext {
   readonly host: Pick<DoctorHost, "platform" | "architecture" | "runtime">;
   readonly clients: readonly string[];
@@ -30,7 +28,6 @@ const INFORMATIONAL = new Set([
   `${DESKTOP_BUILD_PROVIDER_ID}-leftover-containers`,
 ]);
 
-/** Whether a desktop build check reports without deciding health. */
 export const isDesktopBuildInformationalCheck = (name: string): boolean =>
   INFORMATIONAL.has(name);
 
@@ -54,7 +51,6 @@ const result = (
   ...(ok ? {} : { remediation: outcome.remediation }),
 });
 
-/** The desktop build checks a doctor scope selects, read through its host. */
 export const selectedDesktopBuildChecks = async (
   host: DoctorHost,
   scope: DoctorScopeReport,
@@ -74,7 +70,6 @@ const setupCommand = (clients: readonly string[]): string =>
     ? `rea setup --client ${clients[0]} --desktop-build`
     : "rea setup --client <client> --desktop-build";
 
-/** The desktop build checks, required first and informational last. */
 export const desktopBuildChecks = (
   facts: DesktopBuildFacts,
   context: DesktopBuildContext,
@@ -83,8 +78,10 @@ export const desktopBuildChecks = (
   { ...nodeCheck(context.host), name: named("node") },
   result("ps", facts.ps.found, facts.ps.detail, {
     classification: "missing_dependency",
-    remediation:
+    remediation: toolSetupRemediation(
+      "procps",
       "Install procps, whose ps REA's process supervisor runs from /bin/ps or /usr/bin/ps: sudo apt install procps.",
+    ),
   }),
   dockerCheck(facts.docker),
   daemonCheck(facts.daemon),
@@ -128,7 +125,10 @@ const dockerCheck = (docker: DesktopBuildCommand): DoctorCheck =>
       remediation:
         docker.status === "invalid"
           ? "Set REA_DOCKER_COMMAND to the absolute path of the Docker CLI, or unset it to use docker on PATH."
-          : "Install Docker Engine: https://docs.docker.com/engine/install/",
+          : toolSetupRemediation(
+              "docker",
+              "Install Docker Engine: https://docs.docker.com/engine/install/",
+            ),
     },
   );
 
@@ -229,7 +229,10 @@ const agentEnvCheck = (facts: DesktopBuildFacts): DoctorCheck => {
     remediation:
       agentEnv.status === "invalid"
         ? `Set REA_AGENT_ENV_COMMAND to the absolute path of agent-env, or unset it to use agent-env on PATH. To install it: ${AGENTENV_INSTALL_COMMAND}`
-        : `${AGENTENV_INSTALL_COMMAND}, or rea setup --desktop-build --install-agentenv.`,
+        : toolSetupRemediation(
+            "agentenv",
+            `${AGENTENV_INSTALL_COMMAND}, or rea setup --desktop-build --install-agentenv.`,
+          ),
     details: { expected_version: DESKTOP_EXPORT_FRAMEWORK_VERSION },
   });
 };

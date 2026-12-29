@@ -3,30 +3,31 @@ import {
   hasParentTraversal,
 } from "../filesystem/callerPath.js";
 import { basename, dirname } from "node:path";
+import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 import {
   defaultKunaCacheDirectory,
+  ghidraBridgeBundleCacheDirectory,
   sameLexicalDirectory,
   withinLexicalDirectory,
 } from "../filesystem/cacheDirectory.js";
+import { isEnoentError } from "./ClientConfigPath.js";
 import { defaultDarwinHelperCacheDirectory } from "../process/DarwinHelperCache.js";
 import { linuxHopperReleaseCacheDirectory } from "./LinuxHopperCacheDirectory.js";
 
 import {
   isManagedSkillManifest,
   MANAGED_SKILL_FILES,
-  skillDestinationSelection,
+  type SkillDestination,
 } from "./SetupSkill.js";
 
 import {
   aggregateUninstallStatus,
-  isMissing,
   item,
   type ManagedPathStats,
   type UninstallFileSystem,
   type UninstallItem,
 } from "./UninstallShared.js";
 
-/** Purge the same default cache namespaces selected by their producers. */
 export const purgeSelectedData = async (
   home: string,
   environment: Readonly<NodeJS.ProcessEnv>,
@@ -39,10 +40,10 @@ export const purgeSelectedData = async (
   if (platform === "darwin" || platform === "linux") {
     const defaultCache = defaultKunaCacheDirectory(environment, platform, home);
     directories.push(defaultCache);
+    directories.push(
+      ghidraBridgeBundleCacheDirectory(environment, platform, home),
+    );
     custom = environment.REA_KUNA_CACHE_DIR;
-    // Lexical spellings identify the default namespace for reporting.
-    // Removal still uses the owned-path checks below. Other selections
-    // remain separately reported without resolving symbolic links.
     if (
       custom !== undefined &&
       custom !== defaultCache &&
@@ -57,7 +58,6 @@ export const purgeSelectedData = async (
       );
     else custom = undefined;
   }
-  // The ownership helper cache has no caller-selected location to retain.
   if (platform === "darwin")
     directories.push(defaultDarwinHelperCacheDirectory(home));
   if (platform === "linux") {
@@ -65,26 +65,23 @@ export const purgeSelectedData = async (
     if (hopper.ok) directories.push(hopper.value);
     else items.push(item("hopper-releases", "failed", hopper.error.message));
   }
-  // Resolve selections before a managed namespace removal can delete cwd.
-  // A namespace that contains the caller-selected cache is kept whole, so
-  // the retained report is true.
   const reaRoot = appendCallerPath(home, ".rea");
-  // A spelling with `..` is judged only where the filesystem resolves it,
-  // because collapsing it lexically is wrong after a symbolic link.
-  // `undefined` means the location could not be established.
   const resolve = async (path: string): Promise<string[] | undefined> => {
-    const resolved = await existingRealpath(fileSystem, path);
-    return resolved === undefined
-      ? undefined
-      : [...(hasParentTraversal(path) ? [] : [path]), ...resolved];
+    const lexical = hasParentTraversal(path) ? [] : [path];
+    if (fileSystem.realpath === undefined)
+      return lexical.length === 0 ? undefined : lexical;
+    try {
+      return [...lexical, await fileSystem.realpath(path)];
+    } catch (cause: unknown) {
+      const code = reportedSystemCode(cause);
+      return code === "ENOENT" || code === "ENOTDIR" ? lexical : undefined;
+    }
   };
   const selections = custom === undefined ? [] : await resolve(custom);
   const purge = async (root: string, names: readonly string[]) => {
     const kept: { readonly name: string; readonly unknown: boolean }[] = [];
     for (const name of names) {
       const targets = await resolve(appendCallerPath(root, name));
-      // An unestablished selection or namespace may contain the selection,
-      // so it is kept rather than treated as absent.
       const contains =
         custom !== undefined &&
         (selections === undefined ||
@@ -126,25 +123,6 @@ export const purgeSelectedData = async (
   return items;
 };
 
-/**
- * Canonical spelling of an existing path, nothing when the path is absent,
- * or `undefined` when its location cannot be established (for example an
- * inaccessible parent, or `..` without a realpath to judge it).
- */
-const existingRealpath = async (
-  fileSystem: UninstallFileSystem,
-  path: string,
-): Promise<string[] | undefined> => {
-  if (fileSystem.realpath === undefined)
-    return hasParentTraversal(path) ? undefined : [];
-  try {
-    return [await fileSystem.realpath(path)];
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    return code === "ENOENT" || code === "ENOTDIR" ? [] : undefined;
-  }
-};
-
 const purgeManagedData = async (
   root: string,
   fileSystem: UninstallFileSystem,
@@ -163,7 +141,7 @@ const purgeManagedData = async (
       );
   } catch (cause: unknown) {
     return names.map((name) =>
-      isMissing(cause)
+      isEnoentError(cause)
         ? item(
             name,
             "skipped",
@@ -200,8 +178,23 @@ const removeManagedPath = async (
     await fileSystem.remove(path);
     return item(name, "removed", `Removed ${path}.`);
   } catch (cause: unknown) {
-    return isMissing(cause)
-      ? item(name, "skipped", `${path} does not exist.`)
+    if (isEnoentError(cause))
+      return item(name, "skipped", `${path} does not exist.`);
+    const code = reportedSystemCode(cause);
+    const blocked =
+      typeof cause === "object" &&
+      cause !== null &&
+      "path" in cause &&
+      typeof cause.path === "string"
+        ? cause.path
+        : undefined;
+    return blocked !== undefined &&
+      (code === "EBUSY" || code === "EPERM" || code === "EACCES")
+      ? item(
+          name,
+          "failed",
+          `${path} may be partly removed: ${blocked} is in use or protected (${code}). Close REA and any agent app that uses it, then delete ${path} by hand or run uninstall with purge again.`,
+        )
       : item(
           name,
           "failed",
@@ -211,29 +204,12 @@ const removeManagedPath = async (
 };
 
 export const removeManagedSkills = async (
-  home: string,
+  destinations: readonly SkillDestination[],
   fileSystem: UninstallFileSystem,
-  environment: Readonly<NodeJS.ProcessEnv>,
-  platform: NodeJS.Platform,
   writeBlocker?: (path: string) => string | undefined,
 ): Promise<UninstallItem> => {
-  const selection = skillDestinationSelection(
-    home,
-    undefined,
-    environment,
-    platform,
-  );
-  if (selection.issues.length > 0)
-    return item(
-      "skill",
-      "failed",
-      selection.issues
-        .map(({ path, detail }) => `${detail} (${path})`)
-        .join(" "),
-    );
-  // Every destination shares one summary item; preserve both client and path.
   const results = await Promise.all(
-    selection.destinations.map(({ client, path }) =>
+    destinations.map(({ client, path }) =>
       removeManagedSkill(path, `${client} (${path})`, fileSystem, writeBlocker),
     ),
   );
@@ -259,7 +235,7 @@ export const inspectManagedSkill = async (
   try {
     root = await fileSystem.stat(path);
   } catch (cause: unknown) {
-    return isMissing(cause)
+    return isEnoentError(cause)
       ? item(name, "skipped", "Skill directory does not exist.")
       : item(name, "failed", "Skill directory could not be inspected.");
   }
@@ -276,7 +252,7 @@ export const inspectManagedSkill = async (
     if (manifest.isFile?.() !== true)
       return item(name, "retained", "Skill manifest is not a regular file.");
   } catch (cause: unknown) {
-    return isMissing(cause)
+    return isEnoentError(cause)
       ? item(name, "retained", "Skill ownership could not be established.")
       : item(name, "failed", "Skill manifest could not be inspected.");
   }
@@ -285,7 +261,7 @@ export const inspectManagedSkill = async (
     content = await (fileSystem.readRegularText?.(manifestPath) ??
       fileSystem.readText(manifestPath));
   } catch (cause: unknown) {
-    return isMissing(cause)
+    return isEnoentError(cause)
       ? item(name, "retained", "Skill ownership could not be established.")
       : item(name, "failed", "Skill manifest could not be read.");
   }
@@ -356,7 +332,6 @@ const removeManagedSkill = async (
   );
 };
 
-/** Directories setup creates for managed files, deepest first, then the root. */
 const MANAGED_SKILL_DIRECTORIES = [
   ...new Set(
     MANAGED_SKILL_FILES.map((relativePath) =>
@@ -365,7 +340,6 @@ const MANAGED_SKILL_DIRECTORIES = [
   ),
 ].sort((left, right) => right.split("/").length - left.split("/").length);
 
-/** Remove managed directories left empty; any remaining user file keeps them. */
 const removeEmptyManagedDirectories = async (
   root: string,
   name: string,
@@ -381,7 +355,6 @@ const removeEmptyManagedDirectories = async (
     try {
       await fileSystem.removeEmptyDirectory(directory);
     } catch (cause: unknown) {
-      // User files, an absent directory, or a non-directory keep it as is.
       if (!isKeptDirectory(cause))
         return item(
           name,
@@ -417,7 +390,7 @@ const removeManagedSkillFile = async (
           `Managed path parent was retained: ${parent}.`,
         );
     } catch (cause: unknown) {
-      return isMissing(cause)
+      return isEnoentError(cause)
         ? item(
             name,
             "skipped",
@@ -436,7 +409,7 @@ const removeManagedSkillFile = async (
   try {
     stats = await fileSystem.stat(target);
   } catch (cause: unknown) {
-    return isMissing(cause)
+    return isEnoentError(cause)
       ? item(name, "skipped", `${target} does not exist.`)
       : item(name, "failed", `Managed file could not be inspected: ${target}.`);
   }
@@ -456,7 +429,7 @@ const removeManagedSkillFile = async (
     await fileSystem.remove(target, false);
     return item(name, "removed", `Removed ${target}.`);
   } catch (cause: unknown) {
-    return isMissing(cause)
+    return isEnoentError(cause)
       ? item(name, "skipped", `${target} does not exist.`)
       : item(name, "failed", `Managed file could not be removed: ${target}.`);
   }

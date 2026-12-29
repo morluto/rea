@@ -1,4 +1,3 @@
-/** Build a minimal ELF header for binary-target parser tests. */
 export const elf = (
   class_: number,
   endian: number,
@@ -23,7 +22,6 @@ export const elf = (
   return bytes;
 };
 
-/** Build a minimal thin Mach-O header for binary-target parser tests. */
 export const thinMach = (magic: number, cpu: number): Buffer => {
   const bytes = Buffer.alloc(
     magic === 0xfeedfacf || magic === 0xcffaedfe ? 32 : 28,
@@ -34,7 +32,6 @@ export const thinMach = (magic: number, cpu: number): Buffer => {
   return bytes;
 };
 
-/** Build a FAT Mach-O with in-bounds thin slices, or an explicitly truncated table. */
 export const fat = (
   cpus: readonly number[],
   declared = cpus.length,
@@ -70,7 +67,6 @@ export interface PeCodeViewFixture {
   readonly pdbPath?: string | Buffer;
 }
 
-/** Build a bounded PE image with optional managed metadata or CodeView debug data. */
 export const pe = (
   machine: number,
   offset = 64,
@@ -164,7 +160,6 @@ export const pe = (
   return bytes;
 };
 
-/** Build a DOS MZ image with a 32-byte header and a 16-bit entry point. */
 export const dosMz = (moduleSize = 128): Buffer => {
   const size = 32 + moduleSize;
   const bytes = Buffer.alloc(size);
@@ -175,12 +170,10 @@ export const dosMz = (moduleSize = 128): Buffer => {
   bytes.writeUInt16LE(0xffff, 12);
   bytes.writeUInt16LE(28, 24);
   bytes.set([0xb8, 0x00, 0x4c, 0xcd, 0x21], 32);
-  // This is module data, not an e_lfanew field in a Windows DOS stub.
   if (size >= 64) bytes.writeUInt32LE(0xfedcba98, 60);
   return bytes;
 };
 
-/** Build a DOS image with padding after its two relocation entries. */
 export const dosMzWithHeaderPadding = (): Buffer => {
   const bytes = Buffer.alloc(128);
   bytes.write("MZ", 0, "ascii");
@@ -193,7 +186,6 @@ export const dosMzWithHeaderPadding = (): Buffer => {
   return bytes;
 };
 
-/** MZ stub declaring a non-PE Windows signature; not a complete NE/LE/LX image. */
 export const nonPeWindowsMz = (signature: "NE" | "LE" | "LX"): Buffer => {
   const bytes = dosMz(480);
   bytes.writeUInt16LE(4, 8);

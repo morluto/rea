@@ -116,7 +116,6 @@ for (const cleanup of [
 
 await withVerifierFixture(fixture, async () => {
   commands = await createVerifierCommands();
-  // REA runs under the shared process owner, retained until commands close.
   transport = await createOwnedMcpStdioTransport({
     command: process.execPath,
     arguments: [fileURLToPath(new URL("../dist/main.js", import.meta.url))],
@@ -134,7 +133,6 @@ await withVerifierFixture(fixture, async () => {
     "-O0",
     "-g",
     "-fno-inline",
-    // Keep internal calls direct on ELF; the fixture explicitly exports its entry points.
     "-fvisibility=hidden",
     ...(process.platform === "darwin" ? ["-dynamiclib"] : ["-shared", "-fPIC"]),
     source,
@@ -160,17 +158,14 @@ await withVerifierFixture(fixture, async () => {
   try {
     await client.connect(transport);
   } catch (cause) {
-    // REA can exit before the handshake; its retained stderr explains why.
     throw new Error(
       `REA MCP startup failed: ${String(cause)}\n${transport.diagnostics()?.stderr ?? ""}`,
       { cause },
     );
   }
-  // The server can open the binary before the SDK rejects its reply.
   openAttempted = true;
   await call("open_binary", { path: binary });
   await call("binary_session");
-  // Canonical addresses are obtained through the public provider identity read.
   const symbol = (name) => `${process.platform === "darwin" ? "_" : ""}${name}`;
   const resolve = (name) =>
     call("procedure_address", { procedure: symbol(name) });

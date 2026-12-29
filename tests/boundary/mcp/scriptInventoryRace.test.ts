@@ -28,10 +28,7 @@ const startScriptRaceBrowser = (race: ScriptRace) => {
       "Storage.getUsageAndQuota",
       "Page.getFrameTree",
     ],
-    commandResult: ({ method }) =>
-      method === "Debugger.getScriptSource"
-        ? { scriptSource: source }
-        : undefined,
+    scriptSource: source,
     commandEvents: (command, origin) => {
       const sessionId = command.sessionId;
       if (command.method === "Runtime.enable")
@@ -196,11 +193,9 @@ it.each([
     const diff = webCaptureDiffSchema.parse(
       parseEvidence(comparison.structuredContent).normalized_result,
     );
+    expect(capture.completeness.attach_limited_sections).toContain("workers");
     expect(diff.dimensions.scripts).toMatchObject({
-      status:
-        missing > 0 || race.allowed === false || race.deleteFirst
-          ? "unknown"
-          : "unchanged",
+      status: "unknown",
       total_changes: 0,
       changes: [],
     });

@@ -185,8 +185,6 @@ for (const available of [false, true]) {
             linked: native_observations.length > 0,
           });
       }
-      // Exercise both provider-evidence selections and adapters before checking
-      // the missing-byte outcome; a failed baseline still observes both paths.
       for (const { trace, linked } of observed)
         expectHandoffIdentity(trace, {
           available,

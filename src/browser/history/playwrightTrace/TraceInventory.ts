@@ -1,7 +1,11 @@
-import { digestCanonicalValue } from "../../../domain/canonicalDigest.js";
+import { prefixedCanonicalId } from "../../../domain/canonicalDigest.js";
 import { Budget } from "../../../domain/budget.js";
 import { AnalysisResourceConstraintError } from "../../../domain/analysisErrorCore.js";
-import type { ArtifactEntry } from "../../../resources/index.js";
+import {
+  assertArtifactReadActive,
+  yieldArtifactRead,
+  type ArtifactEntry,
+} from "../../../resources/index.js";
 import {
   PLAYWRIGHT_TRACE_OPERATION,
   playwrightTraceLimitRecovery,
@@ -12,17 +16,36 @@ import {
   type TraceStream,
 } from "../../../domain/playwrightTrace/playwrightTrace.js";
 
-export const traceIdentity = (prefix: string, value: unknown) =>
-  `${prefix}_${digestCanonicalValue(value)}`;
+const TRACE_EVENTS_PER_YIELD = 128;
 
-/** Retain only bounded producer facts; ZIP directory occurrences own member identity. */
+const eventCounts = {
+  "action-before": "action_before",
+  "action-after": "action_after",
+  console: "console",
+  network: "network",
+  screenshot: "screenshots",
+} as const satisfies Record<
+  TraceEvent["kind"],
+  keyof PlaywrightTrace["summary"]
+>;
+
 export class TraceInventory {
   readonly members: TraceMember[] = [];
-  readonly streams: TraceStream[] = [];
-  readonly events: TraceEvent[] = [];
   readonly diagnostics: PlaywrightTrace["diagnostics"] = [];
+  readonly #streams: TraceStream[] = [];
+  readonly #events: TraceEvent[] = [];
   readonly #paths = new Map<string, TraceMember[]>();
   readonly #facts: Budget;
+  #summary: PlaywrightTrace["summary"] = {
+    events: 0,
+    action_before: 0,
+    action_after: 0,
+    console: 0,
+    network: 0,
+    screenshots: 0,
+    unavailable_references: 0,
+  };
+  #incompleteInventory = false;
   constructor(
     readonly artifact: PlaywrightTrace["artifact"],
     readonly limits: PlaywrightTraceLimits,
@@ -55,7 +78,7 @@ export class TraceInventory {
           12,
     );
     const row: TraceMember = {
-      member_id: traceIdentity("trace_member", [
+      member_id: prefixedCanonicalId("trace_member", [
         this.artifact.sha256,
         entry.adapterKey,
       ]),
@@ -69,6 +92,7 @@ export class TraceInventory {
       limitations: [...entry.limitations],
     };
     this.members.push(row);
+    this.#incompleteInventory ||= row.limitations.length > 0;
     const matches = this.#paths.get(row.path) ?? [];
     if (matches.length > 0)
       this.diagnostic(
@@ -88,7 +112,7 @@ export class TraceInventory {
     message: string,
   ): void {
     const row = {
-      diagnostic_id: traceIdentity("trace_diagnostic", [
+      diagnostic_id: prefixedCanonicalId("trace_diagnostic", [
         this.artifact.sha256,
         member?.member_id ?? null,
         line,
@@ -103,40 +127,27 @@ export class TraceInventory {
     this.retain(row);
     this.diagnostics.push(row);
   }
-  /** References establish directory presence only; payload decoding and image validity stay unknown. */
-  finish(incomplete = false): PlaywrightTrace {
-    let unavailable = 0;
-    let actionBefore = 0;
-    let actionAfter = 0;
-    let consoleCount = 0;
-    let networkCount = 0;
-    let screenshotCount = 0;
-    const events = this.events.map((event) => {
-      switch (event.kind) {
-        case "action-before":
-          actionBefore += 1;
-          break;
-        case "action-after":
-          actionAfter += 1;
-          break;
-        case "console":
-          consoleCount += 1;
-          break;
-        case "network":
-          networkCount += 1;
-          break;
-        case "screenshot":
-          screenshotCount += 1;
-          break;
-        default:
-          break;
-      }
-      return {
-        ...event,
-        resource_references: event.resource_references.map((reference) => {
+  async commitStream(
+    stream: TraceStream,
+    pending: readonly TraceEvent[],
+    signal: AbortSignal | undefined,
+  ): Promise<void> {
+    assertArtifactReadActive(signal);
+    const start = this.#events.length;
+    const summary = { ...this.#summary };
+    try {
+      for (let index = 0; index < pending.length; index++) {
+        if (
+          signal !== undefined &&
+          index > 0 &&
+          index % TRACE_EVENTS_PER_YIELD === 0
+        )
+          await yieldArtifactRead(signal);
+        const event = pending[index]!;
+        for (const reference of event.resource_references) {
           const matches = this.#paths.get(reference.path) ?? [];
           const member = matches.length === 1 ? matches[0] : undefined;
-          const state: TraceEvent["resource_references"][number]["state"] =
+          reference.state =
             matches.length === 0
               ? "missing"
               : matches.length > 1
@@ -144,43 +155,46 @@ export class TraceInventory {
                 : member?.kind !== "file" || member.encrypted
                   ? "unavailable"
                   : "present-unread";
-          if (state !== "present-unread") unavailable += 1;
-          return {
-            ...reference,
-            state,
-            member_id: member?.member_id ?? null,
-            matching_members: matches.length,
-          };
-        }),
-      };
-    });
+          reference.member_id = member?.member_id ?? null;
+          reference.matching_members = matches.length;
+          if (reference.state !== "present-unread")
+            summary.unavailable_references++;
+        }
+        summary[eventCounts[event.kind]]++;
+        this.#events.push(event);
+      }
+      assertArtifactReadActive(signal);
+    } catch (cause) {
+      this.#events.length = start;
+      throw cause;
+    }
+    summary.events = this.#events.length;
+    this.#summary = summary;
+    this.#streams.push(stream);
+    this.#incompleteInventory ||= stream.state !== "supported";
+  }
+  finish(incomplete = false): PlaywrightTrace {
     return {
       kind: "playwright-trace",
-      trace_id: traceIdentity("playwright_trace", [this.artifact.sha256, 10]),
+      trace_id: prefixedCanonicalId("playwright_trace", [
+        this.artifact.sha256,
+        10,
+      ]),
       decoder_profile: "playwright-trace-v10",
       artifact: this.artifact,
       ordering: "per-stream-source-order-only",
       members: this.members,
-      streams: this.streams,
-      events,
+      streams: this.#streams,
+      events: this.#events,
       diagnostics: this.diagnostics,
-      summary: {
-        events: events.length,
-        action_before: actionBefore,
-        action_after: actionAfter,
-        console: consoleCount,
-        network: networkCount,
-        screenshots: screenshotCount,
-        unavailable_references: unavailable,
-      },
+      summary: this.#summary,
       source_coverage: {
         recording_completeness: "unknown",
         interpretation:
           incomplete ||
           this.diagnostics.length > 0 ||
-          this.members.some((member) => member.limitations.length > 0) ||
-          unavailable > 0 ||
-          this.streams.some((row) => row.state !== "supported")
+          this.#incompleteInventory ||
+          this.#summary.unavailable_references > 0
             ? "partial"
             : "scoped",
         resource_contents: "not-decoded",

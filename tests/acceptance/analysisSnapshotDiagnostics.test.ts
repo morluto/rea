@@ -67,7 +67,6 @@ cliTest(
         if (field === "target")
           expect(error.details?.remaining_issue_count).toBe(2);
       }
-      // MCP adds open-session facts; the snapshot reason must match exactly.
       expect(mcpError.details).toMatchObject(cliError.details ?? {});
       expect(await readFile(snapshot, "utf8")).toBe(encoded);
     }

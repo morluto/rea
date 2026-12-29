@@ -15,7 +15,6 @@ import {
 } from "./desktopLaunchSyntax.js";
 import { DESKTOP_LINE_BREAK } from "./desktopTextSyntax.js";
 
-/** The unlocalized `[Desktop Entry]` keys a desktop capture uses. */
 export interface DesktopEntry {
   readonly type: string | null;
   readonly name: string | null;
@@ -27,44 +26,34 @@ export interface DesktopEntry {
   readonly categories: readonly string[];
   readonly mime_types: readonly string[];
   readonly terminal: boolean;
-  readonly hidden: boolean;
-  /** First malformed source line ignored by tolerant field inspection. */
+  readonly hidden: boolean | null;
   readonly malformed_line?: number;
 }
 
-// Capture tolerant padding separately so it stays available for validation.
 const GROUP = new RegExp(String.raw`^(\s*)${DESKTOP_GROUP}(\s*)$`, "u");
 const GLIB_GROUP_LEADING_SPACE = /^[ \t\f\r]*$/u;
 const GLIB_GROUP_TRAILING_SPACE = /^[ \t]*$/u;
-// GLib skips only its ASCII whitespace before a key or a comment. A record that
-// starts with any other Unicode space keeps that space in the key, so the line
-// is malformed rather than parsed with the space removed.
 const GLIB_LINE_LEADING_SPACE = /^[ \t\f\r]*/u;
 const INVALID_GROUP_NAME_CHARACTER = /[[\]\u0000-\u001f\u007f]/u;
 const LINE_WITH_SEPARATOR = new RegExp(`(${DESKTOP_LINE_BREAK})`, "u");
-// Only LF separates records; Unicode line/paragraph separators are value data.
 const ENTRY = new RegExp(
   `^(?<key>${DESKTOP_KEY})(?<locale>\\[[A-Za-z0-9_.@-]+\\])?${DESKTOP_KEY_SEPARATOR}(?<value>.*)$`,
   "su",
 );
 const valueEscape = new RegExp(DESKTOP_VALUE_ESCAPE, "gu");
-// GLib strips its ASCII whitespace from the raw boolean. LF ends the record.
-const BOOLEAN_TRUE = /^[ \t\f\r]*(?:true|1)[ \t\f\r]*$/u;
+const BOOLEAN_VALUE = /^[ \t\f\r]*(true|false|1|0)[ \t\f\r]*$/u;
 
-/** Undo the escapes the desktop entry format allows in string values. */
+const readBoolean = (value: string): boolean | null => {
+  const token = BOOLEAN_VALUE.exec(value)?.[1];
+  return token === undefined ? null : token === "true" || token === "1";
+};
+
 const unescapeValue = (value: string): string =>
   value.replace(
     valueEscape,
     (match, next: string) => DESKTOP_VALUE_ESCAPES[next] ?? match,
   );
 
-/**
- * Escape a string for a desktop-entry value. This is the inverse of the
- * escapes `parseDesktopEntry` removes, and the same rules GLib uses when it
- * writes a string: `\\`, `\n`, `\r`, a leading `\s` or `\t`. A backslash that
- * is only command-quoted would otherwise be eaten before `Exec` is tokenized,
- * and `gio launch` rejects the resulting entry.
- */
 export const escapeDesktopEntryValue = (value: string): string => {
   let escaped = "";
   let leading = true;
@@ -95,7 +84,6 @@ export const escapeDesktopEntryValue = (value: string): string => {
   return escaped;
 };
 
-/** Decode list separators and escapes together, before either loses its meaning. */
 const listValue = (value: string | undefined): readonly string[] => {
   if (value === undefined) return [];
   const entries: string[] = [];
@@ -116,12 +104,15 @@ const listValue = (value: string | undefined): readonly string[] => {
   return entries;
 };
 
-/** GLib merges repeated groups and gives the last occurrence of a key precedence. */
 const readDesktopEntryFields = (text: string) => {
   const parts = text.split(LINE_WITH_SEPARATOR);
   const fields = new Map<
     string,
-    { readonly value: string; readonly part: number }
+    {
+      readonly value: string;
+      readonly part: number;
+      readonly booleanValue: boolean | null | undefined;
+    }
   >();
   let group: string | undefined;
   let found = false;
@@ -139,12 +130,10 @@ const readDesktopEntryFields = (text: string) => {
         !GLIB_GROUP_TRAILING_SPACE.test(trailing)
       )
         malformedLine ??= index / 2 + 1;
-      // Preserve the group boundary for tolerant field and rewrite consumers.
       group = header;
       found ||= group === DESKTOP_ENTRY_GROUP;
       continue;
     }
-    // Full-line trimming is syntax-only: string-value suffixes are data.
     const entry = ENTRY.exec(line);
     if (group === undefined || entry?.groups === undefined) {
       malformedLine ??= index / 2 + 1;
@@ -153,16 +142,20 @@ const readDesktopEntryFields = (text: string) => {
     if (group !== DESKTOP_ENTRY_GROUP || entry.groups.locale !== undefined)
       continue;
     const { key, value } = entry.groups;
-    if (key !== undefined && value !== undefined)
+    if (key !== undefined && value !== undefined) {
+      const booleanValue =
+        key === "Terminal" || key === "Hidden" ? readBoolean(value) : undefined;
+      if (booleanValue === null) malformedLine ??= index / 2 + 1;
       fields.set(key, {
         value: key === "Type" ? value.trimEnd() : value,
         part: index,
+        booleanValue,
       });
+    }
   }
   return { parts, fields, found, malformedLine };
 };
 
-/** Read the effective main-group keys, ignoring localized keys and action groups. */
 export const parseDesktopEntry = (
   text: string,
 ): Result<DesktopEntry, "missing_desktop_entry_group"> => {
@@ -173,6 +166,7 @@ export const parseDesktopEntry = (
     const value = rawField(key);
     return value === undefined ? null : unescapeValue(value);
   };
+  const hidden = fields.get("Hidden")?.booleanValue;
   return ok({
     type: field("Type"),
     name: field("Name"),
@@ -183,8 +177,8 @@ export const parseDesktopEntry = (
     startup_wm_class: field("StartupWMClass"),
     categories: listValue(rawField("Categories")),
     mime_types: listValue(rawField("MimeType")),
-    terminal: BOOLEAN_TRUE.test(rawField("Terminal") ?? ""),
-    hidden: BOOLEAN_TRUE.test(rawField("Hidden") ?? ""),
+    terminal: fields.get("Terminal")?.booleanValue ?? false,
+    hidden: hidden === undefined ? false : hidden,
     ...(malformedLine === undefined ? {} : { malformed_line: malformedLine }),
   });
 };
@@ -192,7 +186,6 @@ export const parseDesktopEntry = (
 const execLexeme = new RegExp(EXEC_LEXEME, "uy");
 const quotedEscape = new RegExp(QUOTED_ESCAPE, "gu");
 
-/** Split an `Exec` value into arguments with the specification's quoting rules. */
 export const tokenizeDesktopExec = (
   exec: string,
 ): Result<readonly string[], "unterminated_quote" | "empty_command"> => {
@@ -218,11 +211,6 @@ export const tokenizeDesktopExec = (
 const EXEC_RESERVED = /[\t\n\r "'\\><~|&;$*?#()`]/u;
 const quotable = new RegExp(QUOTABLE, "gu");
 
-/**
- * Quote `Exec` arguments so `tokenizeDesktopExec` reads them back. The
- * desktop-entry value escapes around that command are applied when the line
- * is written.
- */
 export const formatDesktopExec = (argv: readonly string[]): string =>
   argv
     .map((argument) =>
@@ -232,11 +220,6 @@ export const formatDesktopExec = (argv: readonly string[]): string =>
     )
     .join(" ");
 
-/**
- * Replace the effective main-group `Exec`, using the same record owner as
- * parsing. Overridden keys and action groups stay unchanged. `exec` is escaped
- * for the desktop-entry value layer before it is written.
- */
 export const replaceDesktopExec = (
   text: string,
   exec: string,
@@ -248,7 +231,6 @@ export const replaceDesktopExec = (
   return ok(parts.join(""));
 };
 
-/** Facts substituted for the `%i`, `%c` and `%k` field codes. */
 export interface DesktopExecContext {
   readonly icon: string | null;
   readonly name: string | null;
@@ -256,64 +238,84 @@ export interface DesktopExecContext {
 }
 
 const FILE_FIELD_CODES = new Set(["%f", "%F", "%u", "%U"]);
+const EXEC_FIELD_CODE = /%(.)/gsu;
+const DEPRECATED_FIELD_CODES = new Set(["d", "D", "n", "N", "v", "m"]);
 
-/** Whether an `Exec` value takes files: it holds a `%f`, `%F`, `%u` or `%U` field code. */
-export const execTakesFiles = (exec: string): boolean => {
-  const tokens = tokenizeDesktopExec(exec);
-  return tokens.ok && tokens.value.some((token) => FILE_FIELD_CODES.has(token));
+type DesktopExecFileArgument =
+  | { readonly kind: "standalone"; readonly index: number }
+  | {
+      readonly kind: "embedded";
+      readonly index: number;
+      readonly prefix: string;
+      readonly suffix: string;
+    };
+
+type DesktopExecExpansion = {
+  readonly argv: readonly string[];
+  readonly fileArgument: DesktopExecFileArgument | undefined;
 };
 
-/**
- * Expand field codes for a launch with no files, then append caller arguments.
- * File and URL codes are dropped, so the caller's arguments take their place.
- */
 export const expandDesktopExec = (
   tokens: readonly string[],
   context: DesktopExecContext,
   arguments_: readonly string[],
-): readonly string[] => {
+): Result<DesktopExecExpansion, { readonly code: string }> => {
   const expanded: string[] = [];
+  let fileArgument: DesktopExecFileArgument | undefined;
   for (const token of tokens) {
-    if (FILE_FIELD_CODES.has(token)) continue;
+    if (FILE_FIELD_CODES.has(token)) {
+      fileArgument ??= { kind: "standalone", index: expanded.length };
+      continue;
+    }
     if (token === "%i") {
       if (context.icon !== null) expanded.push("--icon", context.icon);
       continue;
     }
-    expanded.push(
-      token.replace(/%(.)/gu, (match, code: string) => {
-        if (code === "%") return "%";
-        if (code === "c") return context.name ?? "";
-        if (code === "k") return context.location ?? "";
-        return /[fFuUidDnNvm]/u.test(code) ? "" : match;
-      }),
-    );
+    let argument = "";
+    let consumed = 0;
+    let fileOffset: number | undefined;
+    let removed = false;
+    for (const match of token.matchAll(EXEC_FIELD_CODE)) {
+      const [field, code] = match;
+      argument += token.slice(consumed, match.index);
+      consumed = match.index + field.length;
+      if (code === "%") argument += "%";
+      else if (code === "c") argument += context.name ?? "";
+      else if (code === "k") argument += context.location ?? "";
+      else if (code === "f" || code === "u") {
+        fileOffset ??= argument.length;
+        removed = true;
+      } else if (DEPRECATED_FIELD_CODES.has(code!)) removed = true;
+      else return err({ code: field });
+    }
+    const remaining = token.slice(consumed);
+    if (remaining.includes("%")) return err({ code: "%" });
+    argument += remaining;
+    if (fileOffset !== undefined)
+      fileArgument ??= {
+        kind: "embedded",
+        index: expanded.length,
+        prefix: argument.slice(0, fileOffset),
+        suffix: argument.slice(fileOffset),
+      };
+    if (argument.length > 0 || !removed) expanded.push(argument);
   }
-  return [...expanded, ...arguments_];
+  return ok({ argv: [...expanded, ...arguments_], fileArgument });
 };
 
-/** How an expanded command reaches the application binary. */
 export type DesktopCommandWrapper = {
-  /** The program `env` runs, or the first argument when there is no `env`. */
   readonly program: string;
-  /** The program's position in the expanded command, after any env operands. */
   readonly index: number;
-  /** Variables an `env` prefix sets; its `PATH` is the one that finds the program. */
   readonly environment: Readonly<Record<string, string>>;
-  /** Present when the env wrapper discards all inherited variables. */
   readonly clearEnvironment?: true;
-  /** Variables env removes from the inherited environment before assignments. */
   readonly unsetEnvironment?: readonly string[];
-  /** A malformed unset name is ignored by GNU env only for a clean launch. */
   readonly invalidUnset?: true;
-  /** The last env chdir option and the argv span that carries its operand. */
   readonly chdir?: {
     readonly path: string;
     readonly start: number;
     readonly end: number;
-    /** This option also requests a clean environment, as in `-iC`. */
     readonly includesClearEnvironment?: true;
   };
-  /** First argument of the application, after the program or flatpak's app id. */
   readonly argumentIndex: number;
 } & (
   | {
@@ -322,10 +324,6 @@ export type DesktopCommandWrapper = {
   | { readonly kind: "flatpak"; readonly application_id: string | null }
 );
 
-/**
- * `flatpak run` options that take a value. GOption also accepts the value as
- * the next argument (`--branch stable`), so it must be skipped with its option.
- */
 const FLATPAK_RUN_VALUE_OPTIONS: ReadonlySet<string> = new Set([
   "--arch",
   "--command",
@@ -340,7 +338,6 @@ const FLATPAK_RUN_VALUE_OPTIONS: ReadonlySet<string> = new Set([
   "--app-path",
   "--usr-path",
   "--installation",
-  // Sandbox permissions, shared with `flatpak override`.
   "--share",
   "--unshare",
   "--socket",
@@ -369,21 +366,24 @@ const FLATPAK_RUN_VALUE_OPTIONS: ReadonlySet<string> = new Set([
   "--usb-list-file",
 ]);
 
-/**
- * The application id a `flatpak run` argument list names: its first operand,
- * after options and their values, without a `/arch/branch` ref suffix.
- */
+const flatpakApplicationId = (ref: string | undefined): string | null => {
+  if (ref === undefined || ref.startsWith("runtime/")) return null;
+  const name = ref.startsWith("app/") ? ref.slice(4) : ref;
+  const id = name.split("/", 1)[0];
+  return id && id !== "." && id !== ".." ? id : null;
+};
+
 const flatpakApplication = (argv: readonly string[], start: number) => {
   for (let index = start; index < argv.length; index += 1) {
     const token = argv[index] ?? "";
     if (token === "--")
       return {
-        application_id: argv[index + 1]?.split("/")[0] || null,
+        application_id: flatpakApplicationId(argv[index + 1]),
         argumentIndex: Math.min(index + 2, argv.length),
       };
     if (!token.startsWith("-"))
       return {
-        application_id: token.split("/")[0] || null,
+        application_id: flatpakApplicationId(token),
         argumentIndex: index + 1,
       };
     if (FLATPAK_RUN_VALUE_OPTIONS.has(token)) index += 1;
@@ -414,7 +414,6 @@ const desktopEnvironment = (argv: readonly string[]) => {
   let clearEnvironment = false;
   let chdir: DesktopCommandWrapper["chdir"];
   const unsetEnvironment: string[] = [];
-  // No prototype, so an assignment such as `__proto__=x` stays a variable.
   const environment: Record<string, string> = Object.create(null);
   for (const phase of envPhases) {
     while (index < argv.length) {
@@ -453,7 +452,6 @@ const desktopEnvironment = (argv: readonly string[]) => {
   return { index, chdir, clearEnvironment, environment, unsetEnvironment };
 };
 
-/** Apply env prefixes and recognise flatpak run launchers. */
 export const unwrapDesktopCommand = (
   argv: readonly string[],
 ): DesktopCommandWrapper => {

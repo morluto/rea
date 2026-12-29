@@ -22,6 +22,7 @@ import {
   AnalysisCleanupLeaseGroup,
   ArtifactResourceScope,
   withArtifactTargetIdentity,
+  withMachoTargetSource,
 } from "../resources/index.js";
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import { invariantViolation } from "../domain/internalInvariant.js";
@@ -46,11 +47,6 @@ import {
   appleDispatchMetadataFailure,
   inspectAppleDispatchMetadata,
 } from "./AppleDispatchMetadata.js";
-import {
-  observeNativeUi,
-  finishNativeUiObservation,
-} from "./NativeUiObservation.js";
-import { NativeUiCleanupError } from "./NativeUiCleanupError.js";
 import { LldbCallTracer, type NativeCallTracer } from "./LldbCallTracer.js";
 import { observeNativeCalls } from "./NativeCallObservation.js";
 import { symlink, writeFile } from "node:fs/promises";
@@ -68,7 +64,7 @@ import {
   type CapabilityDescriptor,
   type ProviderIdentity,
 } from "../ports/AnalysisProvider.js";
-import type { NativeToolName } from "../contracts/native/nativeToolContracts.js";
+import type { NativeMacOSToolName } from "../contracts/native/nativeToolContracts.js";
 import {
   isMachOFormat,
   type BinaryTarget,
@@ -86,12 +82,13 @@ import {
   AnalysisTargetFailureError,
   type AnalysisResourceConstraintError,
   cancelledBy,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import {
   DEFAULT_NATIVE_COMMAND_TIMEOUT_MS,
-  DEFAULT_NATIVE_UI_DEADLINE_MS,
   readNativeDeadline,
 } from "../domain/native/nativeDeadlines.js";
+import { ParseFailureError } from "../domain/parseFailure.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import {
@@ -99,7 +96,6 @@ import {
   resolvedAnalysisError,
 } from "../domain/analysisErrorBase.js";
 import { ownedJsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
-import type { NativeUiObservationResult } from "../domain/native/nativeUiObservation.js";
 import { machoKnownCodeSignSelector } from "../domain/apple/machoArchitectureSelection.js";
 import {
   bundleExecutableProvenance,
@@ -143,17 +139,11 @@ import {
 } from "./NativeMachoInspection.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
-import { withNativeMachoSource } from "./NativeMachoSource.js";
 import { readMachoCommandNames } from "../domain/apple/machoCommandNames.js";
 import {
   assertSelectedMachoSlice,
   resolveSelectedMachoSlice,
 } from "./NativeMachoSelectedSlice.js";
-import {
-  createNativeUiHelperRuntime,
-  type NativeUiHelperRuntime,
-} from "./NativeUiHelperRuntime.js";
-import { NativeUiInterruptionControl } from "./NativeUiInterruptionControl.js";
 import type { ResolvedAppBundleResourceRoot } from "../domain/apple/bundleResourceRoot.js";
 import { UnsupportedBinaryPlistUidError } from "../domain/apple/plistScalars.js";
 import { NATIVE_COMMAND_OUTPUT_BUDGET_BYTES } from "../domain/native/nativeCommandOutput.js";
@@ -184,7 +174,6 @@ interface NativePrivateOperand {
   readonly sourcePath: string;
 }
 
-/** Read-only semantic provider composed from Xcode command-line utilities. */
 export class NativeMacOSProvider implements AnalysisProvider {
   readonly #capabilities: readonly CapabilityDescriptor[];
   readonly #environment: NodeJS.ProcessEnv;
@@ -243,14 +232,11 @@ export class NativeMacOSProvider implements AnalysisProvider {
   }
 }
 
-// Encryption range mapping in every slice shares a sixteenth of the output
-// budget at the 256 projected bytes reserved per Mach-O command record.
 const MACHO_ENCRYPTION_MAPPING_RECORDS = Math.floor(
   NATIVE_COMMAND_OUTPUT_BUDGET_BYTES / 16 / 256,
 );
 
 class NativeMacOSClient implements AnalysisClient {
-  readonly #pendingNativeUiRuntimes = new Set<NativeUiHelperRuntime>();
   readonly #pendingCommandOperations = new Set<Promise<unknown>>();
   readonly #signatureResources = new ArtifactResourceScope();
   readonly #plistResources = new ArtifactResourceScope();
@@ -258,7 +244,6 @@ class NativeMacOSClient implements AnalysisClient {
   readonly #dispatchResources = new ArtifactResourceScope();
   readonly #nativeOperandResources = new ArtifactResourceScope();
   readonly #machoResources = new ArtifactResourceScope();
-  #nativeUiTail: Promise<void> = Promise.resolve();
   #closed = false;
 
   constructor(
@@ -292,7 +277,7 @@ class NativeMacOSClient implements AnalysisClient {
           "Native provider client is closed",
         ),
       );
-    if (options?.signal?.aborted === true)
+    if (isAborted(options?.signal))
       return err(cancelledBy(operation, options.signal));
     if (operation === "health")
       return ok(createAnalysisExecution(null, IDENTITY));
@@ -386,12 +371,6 @@ class NativeMacOSClient implements AnalysisClient {
           )
         : result;
     }
-    if (
-      operation === "observe_native_ui" ||
-      operation === "capture_native_ui_scenario"
-    ) {
-      return this.#observeNativeUi(operation, parameters, options?.signal);
-    }
     const admittedBundle = options?.bundleExecutableProvenance;
     const bundleProvenance =
       admittedBundle === undefined && this.activeTarget !== undefined
@@ -413,6 +392,9 @@ class NativeMacOSClient implements AnalysisClient {
             createAnalysisExecution(observation.value.result, IDENTITY, {
               limitations: observation.value.limitations,
               locations: observation.value.locations,
+              ...(observation.value.subject === undefined
+                ? {}
+                : { subject: observation.value.subject }),
             }),
           )
         : err(resolvedAnalysisError(observation.error));
@@ -426,9 +408,6 @@ class NativeMacOSClient implements AnalysisClient {
   async close(): Promise<Result<null, AnalysisError>> {
     this.#closed = true;
     await Promise.allSettled(this.#pendingCommandOperations);
-    const uiCleanupFailures = await this.#serializeNativeUi(() =>
-      this.#retryNativeUiCleanup(),
-    );
     const signatureCleanup = await closeNativeFileScope(
       this.#signatureResources,
       "signature-snapshot",
@@ -456,9 +435,6 @@ class NativeMacOSClient implements AnalysisClient {
     );
     let result = await this.tracer.close();
     const cleanupErrors = [
-      ...(uiCleanupFailures.length === 0
-        ? []
-        : [this.#nativeUiCleanupFailure(uiCleanupFailures, "close_binary")]),
       ...(commandCleanup === undefined ? [] : [commandCleanup]),
       ...(signatureCleanup === undefined ? [] : [signatureCleanup]),
       ...(plistCleanup === undefined ? [] : [plistCleanup]),
@@ -472,127 +448,6 @@ class NativeMacOSClient implements AnalysisClient {
         ? err(cleanupError)
         : err(analysisErrorWithCleanupDependencies(result.error, cleanupError));
     return result;
-  }
-
-  #observeNativeUi(
-    operation: "observe_native_ui" | "capture_native_ui_scenario",
-    parameters: Readonly<Record<string, JsonValue>>,
-    signal?: AbortSignal,
-  ) {
-    return this.#serializeNativeUi(async () => {
-      if (this.#closed)
-        return err(
-          new AnalysisCapabilityUnavailableError(
-            IDENTITY.id,
-            operation,
-            "Native provider client is closed",
-          ),
-        );
-      const earlierCleanupFailures = await this.#retryNativeUiCleanup();
-      if (earlierCleanupFailures.length > 0)
-        return err(
-          this.#nativeUiCleanupFailure(earlierCleanupFailures, operation),
-        );
-      const deadline = readNativeDeadline(
-        parameters.native_ui_deadline_ms,
-        DEFAULT_NATIVE_UI_DEADLINE_MS,
-      );
-      if (!deadline.ok)
-        return err(
-          new AnalysisInputError(operation, { userMessage: deadline.message }, [
-            {
-              path: ["native_ui_deadline_ms"],
-              reason: deadline.reason,
-              message: deadline.message,
-              minimum: 1,
-              maximum: MAX_NODE_TIMER_DELAY_MS,
-            },
-          ]),
-        );
-      const runtime = createNativeUiHelperRuntime(
-        this.environment,
-        deadline.timeoutMs,
-      );
-      const interruption = new NativeUiInterruptionControl(
-        signal,
-        runtime.signal,
-        deadline.timeoutMs,
-      );
-      try {
-        this.#pendingNativeUiRuntimes.add(runtime);
-        let result: Awaited<ReturnType<typeof observeNativeUi>>;
-        try {
-          result = await observeNativeUi(this.target, operation, parameters, {
-            environment: this.environment,
-            runtime,
-            interruption,
-          });
-        } catch (cause: unknown) {
-          result = err(
-            cause instanceof AnalysisError
-              ? cause
-              : new ProviderAdapterError(IDENTITY.id, operation, { cause }),
-          );
-        }
-        try {
-          await runtime.close();
-          this.#pendingNativeUiRuntimes.delete(runtime);
-        } catch (cause: unknown) {
-          result = finishNativeUiObservation(result, operation, interruption);
-          const cleanup = this.#nativeUiCleanupFailure(
-            [{ runtime, cause }],
-            operation,
-            result.ok ? result.value : undefined,
-          );
-          return err(
-            result.ok
-              ? cleanup
-              : analysisErrorWithCleanupDependencies(
-                  result.error,
-                  cleanup,
-                  operation,
-                ),
-          );
-        }
-        result = finishNativeUiObservation(result, operation, interruption);
-        return result.ok
-          ? ok(
-              createAnalysisExecution(result.value, IDENTITY, {
-                limitations: result.value.limitations,
-              }),
-            )
-          : result;
-      } finally {
-        interruption.dispose();
-      }
-    });
-  }
-
-  #serializeNativeUi<Value>(operation: () => Promise<Value>): Promise<Value> {
-    const call = this.#nativeUiTail.then(operation, operation);
-    this.#nativeUiTail = call.then(
-      () => undefined,
-      () => undefined,
-    );
-    return call;
-  }
-
-  async #retryNativeUiCleanup(): Promise<
-    Array<{ readonly runtime: NativeUiHelperRuntime; readonly cause: unknown }>
-  > {
-    const failures: Array<{
-      readonly runtime: NativeUiHelperRuntime;
-      readonly cause: unknown;
-    }> = [];
-    for (const runtime of this.#pendingNativeUiRuntimes) {
-      try {
-        await runtime.close();
-        this.#pendingNativeUiRuntimes.delete(runtime);
-      } catch (cause: unknown) {
-        failures.push({ runtime, cause });
-      }
-    }
-    return failures;
   }
 
   async #retryNativeCommandCleanup(): Promise<AnalysisError | undefined> {
@@ -615,17 +470,6 @@ class NativeMacOSClient implements AnalysisClient {
         { cause },
       );
     }
-  }
-
-  #nativeUiCleanupFailure(
-    failures: readonly {
-      readonly runtime: NativeUiHelperRuntime;
-      readonly cause: unknown;
-    }[],
-    operation: string,
-    partialObservation?: NativeUiObservationResult,
-  ): ProviderCleanupError {
-    return new NativeUiCleanupError(failures, operation, partialObservation);
   }
 
   #dispatchCommand(
@@ -682,8 +526,6 @@ class NativeMacOSClient implements AnalysisClient {
     signal: AbortSignal | undefined,
     timeoutMs: number,
   ): Promise<Result<NativeObservation, AnalysisError>> {
-    // lipo reads only Mach-O; its refusal of a PE, ELF, or plist target is not
-    // a tool failure that a retry or `rea doctor` could repair.
     if (!isMachOFormat(this.target.format))
       return err(
         new AnalysisCapabilityUnavailableError(
@@ -694,7 +536,7 @@ class NativeMacOSClient implements AnalysisClient {
       );
     try {
       return await this.#machoResources.run(() =>
-        withNativeMachoSource(
+        withMachoTargetSource(
           this.target,
           this.#machoResources,
           signal,
@@ -763,7 +605,6 @@ class NativeMacOSClient implements AnalysisClient {
     const capture = await this.#run(
       "demangle_swift",
       "swift-demangle",
-      // `--` keeps symbols that begin with `-` from selecting demangler options.
       ["--compact", "--", ...symbols.data],
       { signal, timeoutMs },
     );
@@ -786,11 +627,6 @@ class NativeMacOSClient implements AnalysisClient {
     timeoutMs: number,
     bundleProvenance: BundleExecutableProvenance | undefined,
   ): Promise<Result<NativeObservation, AnalysisError>> {
-    // This provider's signature inspection covers Mach-O code signatures
-    // only. On another container, codesign's "not signed" verdict cannot
-    // see a format-level signature such as a xar pkg signature, so
-    // reporting it would claim unsigned for a layer that was never
-    // evaluated.
     if (this.target.kind !== "executable" || !isMachOFormat(this.target.format))
       return err(
         new AnalysisCapabilityUnavailableError(
@@ -868,9 +704,6 @@ class NativeMacOSClient implements AnalysisClient {
           "The selected Mach-O slice has no known codesign architecture selector.",
         ),
       );
-    // A thin Mach-O already identifies its only slice. Its admitted architecture
-    // is a CPU family, which is not necessarily a codesign subtype selector
-    // (for example arm64e). Only universal containers need a selector.
     const selector =
       this.target.format === "mach-o-universal"
         ? ["-a", selectedArchitecture]
@@ -926,16 +759,13 @@ class NativeMacOSClient implements AnalysisClient {
       executablePaths,
     );
     if (entitlementsFailure !== null) return err(entitlementsFailure);
-    // codesign echoes the resolved executable path in its diagnostics.
     const parsed = parseCodeSignature(
       display.value.stderr,
       unsigned,
       executablePaths,
     );
-    // The requirement is printed to stdout; stderr echoes the path.
     const requirementText =
       /designated\s*=>\s*(.+)$/mu.exec(requirements.value.stdout)?.[1] ?? null;
-    // Entitlements XML is printed to stdout; stderr echoes the path.
     const entitlementValue = parseEntitlements(entitlements.value.stdout);
     const captures = [display.value, requirements.value, entitlements.value];
     const limitations = [
@@ -978,8 +808,6 @@ class NativeMacOSClient implements AnalysisClient {
         "The entitlements for the requested architecture are unavailable because codesign reported it unsigned.",
       );
     const states = { checked: [] as string[], unsigned: [] as string[] };
-    // A thin file's admitted architecture is a CPU family (arm64 for arm64e);
-    // codesign's display names the slice it described.
     const described =
       this.target.format === "mach-o-universal"
         ? selectedArchitecture
@@ -993,6 +821,7 @@ class NativeMacOSClient implements AnalysisClient {
           : { bundle_provenance: bundleProvenance }),
         designated_requirement: requirementText,
         entitlements: entitlementValue.value,
+        carplay: entitlementValue.carplay,
         slices: {
           described,
           architectures,
@@ -1034,7 +863,6 @@ class NativeMacOSClient implements AnalysisClient {
     observation: {
       captures: NativeCommandCapture[];
       limitations: string[];
-      /** Slices checked so far and those reported unsigned, kept when a later slice fails. */
       states: { checked: string[]; unsigned: string[] };
     },
     signal: AbortSignal | undefined,
@@ -1225,7 +1053,6 @@ class NativeMacOSClient implements AnalysisClient {
         },
       );
     } catch (cause: unknown) {
-      // Producer failures stay opaque; only scope admission failures reach the file mapper.
       return err(nativeOutputFailure("inspect_plist", cause));
     }
   }
@@ -1264,7 +1091,10 @@ class NativeMacOSClient implements AnalysisClient {
   ): Result<NativeObservation, AnalysisError> {
     const parsed = parsePlistBinary(fileInput.bytes);
     if (!parsed.ok) {
-      if (parsed.error instanceof UnsupportedBinaryPlistUidError)
+      if (
+        parsed.error instanceof UnsupportedBinaryPlistUidError ||
+        parsed.error instanceof ParseFailureError
+      )
         return err(
           new AnalysisTargetFailureError(
             "inspect_plist",
@@ -1390,9 +1220,6 @@ class NativeMacOSClient implements AnalysisClient {
       { signal, acceptNonZero: true, timeoutMs },
     );
     if (!json.ok) return json;
-    // JSON cannot express data, dates, or non-finite reals; plutil rejects
-    // such plists, so decode its XML conversion instead. JSON also prints an
-    // integral <real> like an <integer>, so XML identifies unsafe number types.
     const jsonDecoded = json.value.exitCode === 0;
     const jsonAttempt = jsonDecoded
       ? readPlistJson(json.value.stdout)
@@ -1466,7 +1293,7 @@ class NativeMacOSClient implements AnalysisClient {
       basename(this.target.path),
     );
     const inspect = (privateOperand?: string) =>
-      withNativeMachoSource(
+      withMachoTargetSource(
         this.target,
         this.#machoResources,
         signal,
@@ -1491,7 +1318,6 @@ class NativeMacOSClient implements AnalysisClient {
                 },
               ),
             invocation: (capture) => invocation(capture, this.target.path),
-            // Encryption facts come from the same identity-bound descriptor.
             readEncryption: () =>
               readMachoEncryption(
                 (at, length) =>
@@ -1519,8 +1345,6 @@ class NativeMacOSClient implements AnalysisClient {
               ),
             readCommandNames: async (offset, size, selected) => {
               const length = size ?? source.bytes - offset;
-              // Binary strings can expand to hex and escaped JSON, and each
-              // record becomes several objects. Reserve room for those forms.
               const maximum = Math.floor(
                 NATIVE_COMMAND_OUTPUT_BUDGET_BYTES / 12,
               );
@@ -1600,7 +1424,7 @@ class NativeMacOSClient implements AnalysisClient {
   ): Promise<Result<NativeObservation, AnalysisError>> {
     try {
       return await this.#nativeOperandResources.run(async () => {
-        if (signal?.aborted) return err(cancelledBy(operation, signal));
+        if (isAborted(signal)) return err(cancelledBy(operation, signal));
         let root: Pick<PrivateRuntimeRoot, "path" | "close">;
         try {
           root = await (this.privateRuntimeRootFactory?.() ??
@@ -1630,7 +1454,7 @@ class NativeMacOSClient implements AnalysisClient {
         let result: Result<NativeObservation, AnalysisError>;
         try {
           const operand = await prepare(root.path);
-          result = signal?.aborted
+          result = isAborted(signal)
             ? err(cancelledBy(operation, signal))
             : await inspect(operand);
         } catch (cause: unknown) {
@@ -1646,7 +1470,7 @@ class NativeMacOSClient implements AnalysisClient {
         }
         const released = await this.#nativeOperandResources.release(owner);
         const partial =
-          result.ok && (released.kind === "failed" || signal?.aborted)
+          result.ok && (released.kind === "failed" || isAborted(signal))
             ? (operation === "inspect_macho"
                 ? inspectMachoSchema
                 : inspectPlistSchema
@@ -1664,7 +1488,7 @@ class NativeMacOSClient implements AnalysisClient {
           if (partial !== undefined) cleanup.retainPartialObservation(partial);
           new AnalysisCleanupLeaseGroup(cleanup, [released.lease]);
           const primary = result.ok
-            ? signal?.aborted
+            ? isAborted(signal)
               ? cancelledBy(operation, signal, {
                   partialObservation: partial,
                 })
@@ -1680,7 +1504,7 @@ class NativeMacOSClient implements AnalysisClient {
                 ),
           );
         }
-        if (signal?.aborted && result.ok)
+        if (isAborted(signal) && result.ok)
           return err(
             cancelledBy(operation, signal, {
               partialObservation: partial,
@@ -1703,7 +1527,7 @@ class NativeMacOSClient implements AnalysisClient {
   }
 
   async #run(
-    operation: NativeToolName,
+    operation: NativeMacOSToolName,
     tool: string,
     arguments_: readonly string[],
     options: {
@@ -1715,7 +1539,6 @@ class NativeMacOSClient implements AnalysisClient {
         | undefined;
     },
   ): Promise<Result<NativeCommandCapture, AnalysisError>> {
-    // Commands borrow their enclosing operation's admission through finalization.
     const captured = await this.runner.run(tool, arguments_, {
       ...(options.signal === undefined ? {} : { signal: options.signal }),
       timeoutMs: options.timeoutMs,

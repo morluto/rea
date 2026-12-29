@@ -3,7 +3,6 @@ import { copyFile, lstat, readFile, rm } from "node:fs/promises";
 import { ClientConfigurationPublication } from "../../src/application/ClientConfigurationPublication.js";
 import type { UninstallFileSystem } from "../../src/application/UninstallShared.js";
 
-/** Tests add realpath when the simulated uninstall host supports resolving paths. */
 export const uninstallFileSystem = {
   readText: (path) => readFile(path, "utf8"),
   copy: (source, destination) =>

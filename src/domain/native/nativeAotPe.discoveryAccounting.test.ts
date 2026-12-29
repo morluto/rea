@@ -34,7 +34,6 @@ const candidate = (
 describe("NativeAOT candidate work accounting", () => {
   it("rejects an unmapped declared body without spending its unexamined item count", () => {
     const bytes = nativeAotPeFixture();
-    // Gap between authored System.Object and its existing derived table.
     candidate(bytes, 0x850, 0xffff, 0xffff);
     const before = Buffer.from(bytes);
     const summary = parseNativeAotPe(

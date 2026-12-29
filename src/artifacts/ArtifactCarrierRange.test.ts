@@ -6,7 +6,6 @@ import {
   readArtifactRange,
 } from "./ArtifactCarrierRange.js";
 
-/** A handle whose file shrank to `available` bytes after it was measured. */
 const shrunk = (available: number): FileHandle =>
   ({
     read: async (

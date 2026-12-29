@@ -5,7 +5,6 @@ import type { ProcessCapture } from "../../domain/process/processCaptureParsing.
 import type { ProcessScenario } from "../../domain/process/processScenario.js";
 import { parseProcessCapture } from "../../domain/process/processCaptureParsing.js";
 import { err, ok, type Result } from "../../domain/result.js";
-import { AnalysisCapabilityUnavailableError } from "../../domain/analysisErrorCore.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   createProcessTerminalFinalizer,
@@ -30,6 +29,11 @@ import type {
   TerminalFrame,
   ProcessCaptureRootProcess,
 } from "../../domain/process/processCapture.js";
+import {
+  ProcessTreeCapture,
+  type StartProcessObserver,
+} from "./ProcessTreeCapture.js";
+import { createTerminalExitLatch } from "./TerminalExitLatch.js";
 import { startProcessSampler } from "./ProcessSampling.js";
 import { AbortedWait, waitForAbortable } from "../AbortablePromise.js";
 import {
@@ -77,7 +81,10 @@ import {
 } from "./ProcessCaptureJournal.js";
 import { makeProcessCaptureEnvironment } from "./ProcessCaptureEnvironment.js";
 import { classifyFilesystemEffects } from "./ProcessFilesystemEffects.js";
-import { processCaptureOwnershipUnavailableReason } from "./ProcessCaptureCapability.js";
+import {
+  loadProcessCapturePty,
+  processCaptureHostRefusal,
+} from "./ProcessCaptureCapability.js";
 import {
   createProcessCaptureProgressTracker,
   type ProcessCaptureProgress,
@@ -96,6 +103,7 @@ import { monotonicProcessCaptureClock } from "./ProcessCaptureClock.js";
 interface StartedCaptureRuntime {
   readonly renderer: TerminalRenderer;
   readonly terminal: IPty;
+  readonly onExit: IPty["onExit"];
   readonly started: number;
   readonly startedAt: Date;
   readonly executableIdentity: ReturnType<typeof observeLaunchedExecutable>;
@@ -104,40 +112,24 @@ interface StartedCaptureRuntime {
     typeof createProcessTerminalFinalizer
   >;
   readonly stopSampler: ReturnType<typeof startProcessSampler>;
-  /** One ownership ledger shared by observations and final cleanup for this run. */
   readonly ownershipEvidence: ProcessOwnershipEvidenceOwner;
-  /** The root's start identity, read once at launch. */
   readonly rootIdentity: Promise<RetainedRootIdentity>;
-  /** Signals the captured root only while its launch-time start identity still matches. */
   readonly rootSignaller: RootSignaller;
 }
 
-/** Identity-checked finalization signalling for one captured root. */
 export interface RootSignaller {
-  /** Deliver one signal; never rejects, so a failed delivery is recorded as unverified. */
   readonly signal: (signal: "SIGTERM" | "SIGKILL") => Promise<{
     readonly delivery: "signaled" | "gone" | "identity-changed" | "unverified";
     readonly reason?: string | undefined;
   }>;
-  /**
-   * Join every delivery, including one that outlasted the finalization
-   * grace, and hand over the inspection failures their identity checks left
-   * owned. Never rejects.
-   */
   readonly settled: () => Promise<readonly ProcessCaptureInspectionFailure[]>;
 }
 
-/** Root identity observation and finalization signalling; injectable for tests. */
 export interface FinalizationHost {
   readonly observe: typeof observeProcessStartIdentity;
   readonly signal: typeof signalProcessWithStartIdentity;
 }
 
-/**
- * The captured root's launch-time start identity, bound to its run token. A
- * read that failed through the inspection owner keeps that owner's failure,
- * including any descriptor whose close failed, for the capture to retain.
- */
 export type RetainedRootIdentity =
   | { readonly state: "identity"; readonly identity: string }
   | { readonly state: "gone" }
@@ -147,11 +139,6 @@ export type RetainedRootIdentity =
       readonly inspectionFailure?: ProcessCaptureInspectionFailure;
     };
 
-/**
- * Read the captured root's start identity once at launch, bound to its run
- * token. Finalization signals and the capture's root process fact both use
- * this one observation; nothing re-reads it later.
- */
 export const retainRootIdentity = (
   pid: number,
   runId: string,
@@ -186,12 +173,6 @@ export const retainRootIdentity = (
     },
   );
 
-/**
- * Signal the captured root only while its retained launch identity still
- * matches. A delivery whose identity check fails through the inspection owner
- * is recorded as unverified, and the signaller keeps that failure until
- * `settled` hands it to the run, so its descriptors stay owned for cleanup.
- */
 export const retainRootSignaller = (
   pid: number,
   retained: Promise<RetainedRootIdentity>,
@@ -240,11 +221,6 @@ export const retainRootSignaller = (
   };
 };
 
-/**
- * The capture's root process fact: the PID with its retained launch
- * identity, withheld when the caller selected PID normalization, or unknown
- * with the reason. A PID without its start identity is not an identity.
- */
 export const capturedRootProcess = (
   pid: number,
   identity: RetainedRootIdentity,
@@ -261,6 +237,20 @@ export const capturedRootProcess = (
               ? "the root process exited before its start identity was read"
               : identity.reason,
         };
+
+const closeProcessTree = async (
+  processTree: ProcessTreeCapture,
+  observations: ProcessCaptureObservationBuffer | undefined,
+  resourceScope: ProcessCaptureResourceScope,
+): Promise<ProcessCaptureError | undefined> => {
+  const value = await processTree.finish(true);
+  if (observations !== undefined)
+    observations.process_tree = { state: "available", value };
+  const failure = await processTree.close();
+  if (processTree.retainedLease !== undefined)
+    resourceScope.retain(processTree.retainedLease);
+  return failure;
+};
 
 const cleanupFailedStartup = async (options: {
   readonly cause: unknown;
@@ -279,7 +269,13 @@ const cleanupFailedStartup = async (options: {
   readonly temporaryRoot: string;
   readonly resourceScope: ProcessCaptureResourceScope;
   readonly inspectionFailures: Set<ProcessCaptureInspectionFailure>;
+  readonly processTree: ProcessTreeCapture;
 }): Promise<never> => {
+  const observerFailure = await closeProcessTree(
+    options.processTree,
+    options.observations,
+    options.resourceScope,
+  );
   const sampledProcessGroupIds =
     options.terminal !== undefined &&
     options.observations?.process_samples.state === "available"
@@ -301,7 +297,15 @@ const cleanupFailedStartup = async (options: {
     ...(options.cleanupHost === undefined ? {} : { host: options.cleanupHost }),
   };
   const cleanupOutcome = await options.resourceScope.release(cleanupOptions);
-  let cause = options.cause;
+  let cause =
+    observerFailure === undefined
+      ? options.cause
+      : retainSecondaryInspectionFailure(
+          options.cause,
+          observerFailure,
+          options.resourceScope,
+          options.inspectionFailures,
+        );
   if (options.terminalObservation !== undefined) {
     const terminal = await options.terminalObservation.complete();
     if (!terminal.ok)
@@ -319,6 +323,7 @@ const cleanupFailedStartup = async (options: {
         ...(options.terminal === undefined
           ? {}
           : { rootPid: options.terminal.pid }),
+        eventPids: options.processTree.pids,
       },
     );
   }
@@ -343,6 +348,8 @@ const createTerminalRenderer = (
   });
 
 interface StartCaptureRuntimeOptions {
+  readonly processTree: ProcessTreeCapture;
+  readonly startObserver?: StartProcessObserver | undefined;
   readonly scenario: ProcessScenario;
   readonly hostEnvironment: Readonly<Record<string, string | undefined>>;
   readonly hostPlatform: NodeJS.Platform;
@@ -381,19 +388,27 @@ const startCaptureRuntime = async (
     const privacy = createProcessSensitiveOutput(scenario);
     if (!privacy.ok) throw privacy.error;
     const sensitiveOutput = privacy.value;
-    const { spawn } = await import("@lydell/node-pty");
+    const backend = await loadProcessCapturePty();
+    if (!backend.ok) throw backend.error;
+    const { spawn } = backend.value;
     const selectedExecutable = await observeSelectedExecutable(
       scenario.executable,
       options.signal,
       undefined,
       options.resourceScope,
     );
-    const startedAt = new Date();
-    const started = monotonicProcessCaptureClock();
-    let lastOutput = started;
+    await options.processTree.prepare({
+      platform: options.hostPlatform,
+      temporaryRoot: options.temporaryRoot,
+      signal: options.signal,
+      start: options.startObserver,
+    });
+    let startedAt = new Date();
+    let started = monotonicProcessCaptureClock();
     const identifiers = createProcessIdentifierLookup(
       options.samples,
       () => terminal?.pid ?? -1,
+      options.processTree.pids,
     );
     const normalizeText = createBoundedProcessTextNormalizer(
       scenario,
@@ -418,25 +433,37 @@ const startCaptureRuntime = async (
           },
       options.recordEvent,
     );
-    // Completed executable facts do not authorize launch after cancellation
-    // during the sampler's final metadata read or descriptor cleanup.
     assertNotCancelled(options.signal);
-    terminal = spawn(scenario.executable, [...scenario.arguments], {
+    const launch = options.processTree.launchObserver?.launch(
+      scenario.executable,
+      scenario.arguments,
+    ) ?? {
+      executable: scenario.executable,
+      arguments: scenario.arguments,
+    };
+    terminal = spawn(launch.executable, [...launch.arguments], {
       cwd: scenario.working_directory,
       env: makeProcessCaptureEnvironment(options),
       cols: scenario.terminal.columns,
       rows: scenario.terminal.rows,
       name: "xterm-256color",
     });
+    const spawned = terminal;
+    const onExit: IPty["onExit"] =
+      options.processTree.launchObserver === undefined
+        ? (listener) => spawned.onExit(listener)
+        : createTerminalExitLatch(spawned);
     options.onSpawn(terminal.pid);
     options.observationBuffer.target_pid = {
       state: "available",
       value: scenario.normalization.pids ? 1 : terminal.pid,
     };
-    const executableIdentity = observeLaunchedExecutable(
-      scenario.executable,
-      selectedExecutable,
-    );
+    if (options.processTree.launchObserver !== undefined) {
+      await options.processTree.attach(terminal.pid, options.signal);
+      startedAt = new Date();
+      started = monotonicProcessCaptureClock();
+    }
+    let lastOutput = started;
     const terminalRetention = captureTerminalFrames({
       ...options,
       terminal,
@@ -469,6 +496,11 @@ const startCaptureRuntime = async (
       renderer,
       started,
     });
+    await options.processTree.release(terminal.pid, options.signal);
+    const executableIdentity = observeLaunchedExecutable(
+      scenario.executable,
+      selectedExecutable,
+    );
     rootIdentity = retainRootIdentity(
       terminal.pid,
       options.runId,
@@ -487,6 +519,7 @@ const startCaptureRuntime = async (
     return {
       renderer,
       terminal,
+      onExit,
       ownershipEvidence,
       started,
       startedAt,
@@ -541,11 +574,11 @@ const startCaptureRuntime = async (
       temporaryRoot: options.temporaryRoot,
       resourceScope: options.resourceScope,
       inspectionFailures: options.inspectionFailures,
+      processTree: options.processTree,
     });
   }
 };
 
-/** Adopt only this run's parsed leaf vector, including settled sampling peers. */
 const retainRunInspectionFailures = (
   cause: unknown,
   resources: ProcessCaptureResourceScope,
@@ -559,10 +592,6 @@ const retainRunInspectionFailures = (
   return failure;
 };
 
-/**
- * A failed launch identity read through the inspection owner fails the
- * capture like a sampler read: its descriptors stay owned for cleanup.
- */
 const retainRootIdentityFailure = (
   primary: unknown,
   identity: RetainedRootIdentity | undefined,
@@ -578,10 +607,6 @@ const retainRootIdentityFailure = (
       )
     : primary;
 
-/**
- * A sampler's, identity read's or signal delivery's final rejection cannot
- * skip cleanup or replace an earlier physical failure.
- */
 const retainSecondaryInspectionFailure = (
   primary: unknown,
   cause: unknown,
@@ -628,6 +653,7 @@ const finishProcessRun = async (options: {
   readonly executionFailure: unknown;
   readonly observations?: ProcessCaptureObservationBuffer;
   readonly rootPid?: number;
+  readonly processTree: ProcessTreeCapture;
   readonly progress: ProcessCaptureProgressTracker;
   readonly progressCounts: () => ProcessCaptureProgressCounts;
   readonly resourceScope: ProcessCaptureResourceScope;
@@ -647,21 +673,29 @@ const finishProcessRun = async (options: {
       options.inspectionFailures,
     );
   }
-  // Join the launch identity read on every exit; it never rejects and, like
-  // other cleanup reads, runs without the caller's signal so it can finish.
   executionFailure = retainRootIdentityFailure(
     executionFailure,
     await options.runtime?.rootIdentity,
     options.resourceScope,
     options.inspectionFailures,
   );
-  // Join finalization deliveries the same way: an identity check that failed
-  // through the inspection owner fails the capture and keeps its descriptors.
   for (const inspection of (await options.runtime?.rootSignaller.settled()) ??
     [])
     executionFailure = retainSecondaryInspectionFailure(
       executionFailure,
       inspection,
+      options.resourceScope,
+      options.inspectionFailures,
+    );
+  const observerFailure = await closeProcessTree(
+    options.processTree,
+    options.observations,
+    options.resourceScope,
+  );
+  if (observerFailure !== undefined)
+    executionFailure = retainSecondaryInspectionFailure(
+      executionFailure,
+      observerFailure,
       options.resourceScope,
       options.inspectionFailures,
     );
@@ -733,9 +767,11 @@ const finishProcessRun = async (options: {
   const partialContext =
     rootPid === undefined
       ? { scenario: options.scenario }
-      : { scenario: options.scenario, rootPid };
-  // Cancellation remains authoritative until finalization has settled, even
-  // when the workload exited normally before cleanup began.
+      : {
+          scenario: options.scenario,
+          rootPid,
+          eventPids: options.processTree.pids,
+        };
   if (executionFailure === undefined && options.signal?.aborted)
     executionFailure = processCaptureCancelled(options.signal.reason);
   return resolveProcessResult(
@@ -748,6 +784,7 @@ const finishProcessRun = async (options: {
 };
 
 const completeCapture = async (options: {
+  readonly processTree: ProcessTreeCapture;
   readonly timers: ReadonlySet<ProcessTimer>;
   readonly scenario: ProcessScenario;
   readonly hostPlatform: NodeJS.Platform;
@@ -805,6 +842,7 @@ const completeCapture = async (options: {
   for (const timer of options.timers) timer.cancel();
   const sampling = await runtime.stopSampler();
   const samplingPartial = sampling.partial;
+  const processTree = await options.processTree.finish(false);
   await settleProcessCaptureJournal(options.eventJournal);
   assertNotCancelled(options.signal);
   let after: Awaited<ReturnType<typeof snapshotRoots>>;
@@ -864,8 +902,6 @@ const completeCapture = async (options: {
       truncated: after.truncated,
     },
   ];
-  // The launch identity read keeps running unsignalled for finalization
-  // signals; only this wait observes cancellation. finishProcessRun joins it.
   const rootIdentity = await waitForAbortable(
     runtime.rootIdentity,
     options.signal,
@@ -912,6 +948,8 @@ const completeCapture = async (options: {
     },
     scenario,
     rootPid: runtime.terminal.pid,
+    processTree,
+    eventPids: options.processTree.pids,
     samplingPartial,
     renderedFrames,
     interactions: options.interactions,
@@ -941,7 +979,6 @@ const captureProgressDisposition = (
   return "failed";
 };
 
-/** Execute one caller-selected scenario and return bounded observations. */
 const runProcessScenario = async (
   resourceScope: ProcessCaptureResourceScope,
   scenario: ProcessScenario,
@@ -952,6 +989,7 @@ const runProcessScenario = async (
   cleanupHost?: ProcessCaptureCleanupHost,
   progress?: ProcessCaptureProgress,
   finalizationHost?: FinalizationHost,
+  startObserver?: StartProcessObserver,
 ): Promise<ProcessCapture> => {
   const progressTracker = createProcessCaptureProgressTracker(progress);
   const frames: TerminalFrame[] = [];
@@ -1004,6 +1042,7 @@ const runProcessScenario = async (
   const journal = createProcessCaptureJournal();
   const { entries: eventJournal, recordEvent } = journal;
   recordEvent("filesystem_checkpoints", 0);
+  const processTree = new ProcessTreeCapture(scenario, recordEvent);
   const observations = createProcessCaptureObservationBuffer({
     frames,
     interactions,
@@ -1022,6 +1061,8 @@ const runProcessScenario = async (
 
   try {
     runtime = await startCaptureRuntime({
+      processTree,
+      startObserver,
       scenario,
       hostEnvironment,
       hostPlatform,
@@ -1047,7 +1088,10 @@ const runProcessScenario = async (
     });
     stopSampler = runtime.stopSampler;
     const exit = await awaitTerminalExit({
-      terminal: runtime.terminal,
+      terminal: {
+        onExit: runtime.onExit,
+        kill: (killSignal) => runtime?.terminal.kill(killSignal),
+      },
       scenario,
       started: runtime.started,
       lastOutput: runtime.lastOutput,
@@ -1086,6 +1130,7 @@ const runProcessScenario = async (
       value: captureExitObservation(exit),
     };
     capture = await completeCapture({
+      processTree,
       timers,
       scenario,
       hostPlatform,
@@ -1114,6 +1159,7 @@ const runProcessScenario = async (
   }
   return finishProcessRun({
     runtime,
+    processTree,
     timers,
     runId,
     captureBaseline: ownershipBaseline,
@@ -1135,7 +1181,6 @@ const runProcessScenario = async (
   });
 };
 
-/** Execute one scenario through a typed expected-failure channel. */
 export const captureProcessScenario = async (
   scenario: ProcessScenario,
   signal: AbortSignal | undefined,
@@ -1146,17 +1191,10 @@ export const captureProcessScenario = async (
   progress?: ProcessCaptureProgress,
   resourceScope?: ProcessCaptureResourceScope,
   finalizationHost?: FinalizationHost,
+  startObserver?: StartProcessObserver,
 ): Promise<Result<ProcessCapture, ProcessCaptureError | AnalysisError>> => {
-  const ownershipReason = processCaptureOwnershipUnavailableReason(platform);
-  if (ownershipReason !== undefined)
-    return err(
-      new AnalysisCapabilityUnavailableError(
-        "rea-process",
-        "capture_process_scenario",
-        ownershipReason,
-        { userMessage: ownershipReason },
-      ),
-    );
+  const unsupported = processCaptureHostRefusal(platform);
+  if (unsupported !== undefined) return err(unsupported);
   const runResourceScope = resourceScope ?? new ProcessCaptureResourceScope();
   const execute = async (): Promise<
     Result<ProcessCapture, ProcessCaptureError | AnalysisError>
@@ -1178,6 +1216,7 @@ export const captureProcessScenario = async (
         cleanupHost,
         progress,
         finalizationHost,
+        startObserver,
       );
       return ok(capture);
     } catch (cause: unknown) {

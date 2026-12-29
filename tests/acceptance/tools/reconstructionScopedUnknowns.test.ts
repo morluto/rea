@@ -1,12 +1,10 @@
-import {
-  fileIdentity,
-  fileSubjectDisplay,
-} from "../../fixtures/evidenceSubject.js";
+import { fileSubjectTarget } from "../../fixtures/evidenceSubject.js";
 import { evidenceBundleSchema } from "../../../src/domain/evidenceBundle.js";
 import { expect, it } from "vitest";
 
 import { FUNCTION_COMPARISON_EXAMPLE } from "../../../src/contracts/functionComparisonExample.js";
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { SESSION_TOOL_CONTRACTS } from "../../../src/contracts/sessionToolContracts.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import { reconstructionVerificationResultSchema } from "../../../src/domain/reconstructionVerificationSchemas.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
@@ -18,25 +16,17 @@ const completeDiscovery = {
 
 const unchangedLeft = () => {
   const fixture = FUNCTION_COMPARISON_EXAMPLE.left;
-  return createEvidence(
-    {
-      path: fileSubjectDisplay(fixture.subject).local_path,
-      sha256: fileIdentity(fixture.subject).sha256,
-      format: fileIdentity(fixture.subject).format,
+  return createEvidence(fileSubjectTarget(fixture.subject), fixture.provider, {
+    operation: fixture.operation,
+    parameters: fixture.parameters,
+    result: fixture.normalized_result,
+    confidence: fixture.confidence,
+    authority: fixture.authority,
+    relationshipCoverage: {
+      status: "complete",
+      discovery: completeDiscovery,
     },
-    fixture.provider,
-    {
-      operation: fixture.operation,
-      parameters: fixture.parameters,
-      result: fixture.normalized_result,
-      confidence: fixture.confidence,
-      authority: fixture.authority,
-      relationshipCoverage: {
-        status: "complete",
-        discovery: completeDiscovery,
-      },
-    },
-  );
+  });
 };
 
 const unchangedRight = (left: ReturnType<typeof unchangedLeft>) => {
@@ -119,9 +109,10 @@ it.each(["pseudocode", "overall"] as const)(
       },
     });
     expect(recorded.isError, JSON.stringify(recorded)).not.toBe(true);
-    const unknown = toolContract("record_unknown").outputSchema.parse(
-      recorded.structuredContent,
-    ).result;
+    const unknown = contractNamed(
+      SESSION_TOOL_CONTRACTS,
+      "record_unknown",
+    ).outputSchema.parse(recorded.structuredContent).result;
     const aggregate = await verify(call, comparison.evidence_id, ["overall"]);
     expect(aggregate).toMatchObject({
       status: "unknown",
@@ -177,9 +168,10 @@ it.each(["pseudocode", "overall"] as const)(
     });
     const exported = await call("get_evidence_bundle", { detail: "complete" });
     const bundle = evidenceBundleSchema.parse(
-      toolContract("get_evidence_bundle").outputSchema.parse(
-        exported.structuredContent,
-      ).result,
+      contractNamed(
+        SESSION_TOOL_CONTRACTS,
+        "get_evidence_bundle",
+      ).outputSchema.parse(exported.structuredContent).result,
     );
     for (const source of [left, right, comparison])
       expect(

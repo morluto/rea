@@ -2,13 +2,17 @@ import type {
   FileMapping,
   ZeroFillMapping,
 } from "../../domain/virtualFileMapping.js";
-import { readBinaryContainer } from "../../domain/native/readBinaryContainer.js";
+import {
+  readBinaryContainer,
+  readBinaryContainerFromReader,
+} from "../../domain/native/readBinaryContainer.js";
 import {
   CPU,
   fatImage,
   machoImage,
 } from "../../artifacts/apple/MachoImage.fixture.js";
 import { expect, it } from "vitest";
+import { writeMinimalElfHeader } from "../../../tests/fixtures/nativeHeaders.js";
 import {
   BinaryFormatFailure,
   BinaryMappingFailure,
@@ -132,6 +136,7 @@ it("decodes numeric fields at nonzero buffer offsets and preserves malformed and
     detail: "32-bit field range is truncated or outside the file",
     field: "32-bit field",
     offset: 6,
+    extent: { availableBytes: 2, requiredBytes: 4 },
   });
   expect(captureFailure(() => little.u16(7)).failure).toEqual({
     kind: "truncated",
@@ -139,6 +144,7 @@ it("decodes numeric fields at nonzero buffer offsets and preserves malformed and
     detail: "16-bit field range is truncated or outside the file",
     field: "16-bit field",
     offset: 7,
+    extent: { availableBytes: 1, requiredBytes: 2 },
   });
   expect(captureFailure(() => little.word(1, 64)).failure).toEqual({
     kind: "truncated",
@@ -146,7 +152,29 @@ it("decodes numeric fields at nonzero buffer offsets and preserves malformed and
     detail: "64-bit field range is truncated or outside the file",
     field: "64-bit field",
     offset: 1,
+    extent: { availableBytes: 7, requiredBytes: 8 },
   });
+  expect(
+    captureFailure(() => little.range(8, 1, "tail")).failure,
+  ).toMatchObject({
+    offset: 8,
+    extent: { availableBytes: 0, requiredBytes: 1 },
+  });
+  expect(
+    captureFailure(() => little.table(3n, 2, 4, "rows")).failure,
+  ).toMatchObject({
+    offset: 3,
+    extent: { availableBytes: 5, requiredBytes: 8 },
+  });
+  const huge = captureFailure(() =>
+    little.fileRange(1n, (1n << 53n) + 1n, "payload"),
+  );
+  expect(huge.failure).toMatchObject({
+    kind: "truncated",
+    offset: 1,
+    field: "payload",
+  });
+  expect(huge.failure).not.toHaveProperty("extent");
 });
 
 it("distinguishes a mapped string read allowance from malformed bytes", () => {
@@ -179,7 +207,6 @@ const outcome = (translate: () => number): number | string => {
   }
 };
 
-/** Deterministic xorshift so failures replay exactly. */
 const random = (seed: number) => {
   let state = seed;
   return (limit: number): number => {
@@ -199,7 +226,6 @@ it("indexes exactly the spans mappedFileOffset accepts, rejects and translates",
       offset: next(4) === 0 ? 0x400 : next(256),
       size: next(48),
     }));
-    // Some rounds alias one mapping at the same translation to cover consistent overlap.
     if (next(3) === 0 && mappings[0] !== undefined)
       mappings.push({
         address: mappings[0].address + 4n,
@@ -216,7 +242,6 @@ it("indexes exactly the spans mappedFileOffset accepts, rejects and translates",
     const lookup = createFileMappingIndex(mappings, zeroFills).offset;
     const indexed: (number | string)[] = [];
     const scanned: (number | string)[] = [];
-    // Exercise the bytes immediately before and at each backing transition.
     const starts = new Set([0xff8n, 0x10a7n]);
     for (const { address, size } of [...mappings, ...zeroFills]) {
       const end = address + BigInt(size);
@@ -323,6 +348,23 @@ it("reads strings across discontiguous file ranges up to the NUL before a zero-f
   expect(() => mappedFileOffset(ranges, 102n, 4)).toThrow(/ambiguous/);
 });
 
+it.each([
+  ["empty", () => Buffer.alloc(0)],
+  ["too long", (size: number) => Buffer.alloc(size + 1)],
+] as const)(
+  "refuses a positional string prefix that is %s",
+  async (_name, prefix) => {
+    const index = createFileMappingIndex(mappings);
+    await expect(
+      index.readCStringFromReader(
+        async (_offset, size) => prefix(size),
+        100n,
+        4,
+      ),
+    ).rejects.toMatchObject({ failure: { kind: "truncated" } });
+  },
+);
+
 it.each([0, -1, 0.5, Number.NaN, Number.POSITIVE_INFINITY])(
   "preserves zero-span and invalid-size semantics for %s",
   (size) => {
@@ -357,16 +399,24 @@ it.each([
   { magic: 0xcefaedfe, bits: 32, headerSize: 28 },
   { magic: 0xcffaedfe, bits: 64, headerSize: 32 },
 ])(
-  "retains thin-header truncation after recognizing magic $magic",
+  "reports a thin header cut before $headerSize bytes as truncated after recognizing magic $magic",
   ({ magic, bits, headerSize }) => {
-    const bytes = Buffer.alloc(4);
-    bytes.writeUInt32BE(magic);
-    expect(() => readBinaryContainer(bytes, "elf-directory")).toThrow(
-      new BinaryFormatFailure(
-        "malformed",
-        `truncated Mach-O header: a ${bits}-bit header needs ${headerSize} bytes; the file has 4`,
-      ),
-    );
+    for (const size of [4, 11, 12, headerSize - 1]) {
+      const bytes = Buffer.alloc(size);
+      bytes.writeUInt32BE(magic);
+      expect(() => readBinaryContainer(bytes, "elf-directory")).toThrow(
+        expect.objectContaining({
+          message: `truncated Mach-O header: a ${bits}-bit header needs ${headerSize} bytes; the file has ${size}`,
+          failure: expect.objectContaining({
+            kind: "truncated",
+            format: "macho",
+            field: "header",
+            extent: { availableBytes: size, requiredBytes: headerSize },
+            offset: 0,
+          }),
+        }),
+      );
+    }
   },
 );
 
@@ -382,7 +432,6 @@ it("keeps a JVM-sized FAT count unconfirmed while rejecting malformed zero-count
   );
   bytes.writeUInt32BE(0, 4);
   expect(() => readBinaryContainer(bytes, "elf-directory")).toThrow(
-    // The universal container's owner names its own format.
     new BinaryFormatFailure(
       "malformed",
       "FAT header declares no architectures",
@@ -414,17 +463,12 @@ it("requires an observed thin slice before identifying a FAT image", () => {
   );
 });
 
-/** An x86-64 ELF executable with one PT_LOAD declaring `fileSize` bytes. */
 const elfWithLoadSegment = (fileSize: bigint): Buffer => {
   const bytes = Buffer.alloc(64 + 56);
-  bytes.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]);
-  bytes.writeUInt16LE(2, 16); // ET_EXEC
-  bytes.writeUInt16LE(0x3e, 18); // EM_X86_64
-  bytes.writeUInt32LE(1, 20);
-  bytes.writeBigUInt64LE(64n, 32); // e_phoff
-  bytes.writeUInt16LE(64, 52);
+  writeMinimalElfHeader(bytes);
+  bytes.writeBigUInt64LE(64n, 32);
   bytes.writeUInt16LE(56, 54);
-  bytes.writeUInt16LE(1, 56); // e_phnum
+  bytes.writeUInt16LE(1, 56);
   bytes.writeUInt16LE(64, 58);
   bytes.writeUInt32LE(1, 64); // PT_LOAD
   bytes.writeUInt32LE(5, 68);
@@ -443,6 +487,38 @@ it("names a load segment that runs past the end of the file as truncated", () =>
   expect(() =>
     readBinaryContainer(elfWithLoadSegment(0x1000n), "elf-directory"),
   ).toThrow(
+    expect.objectContaining({
+      failure: {
+        kind: "truncated",
+        format: "elf",
+        detail: "ELF load segment range is outside the file",
+        offset: 0,
+        field: "ELF load segment",
+        extent: { availableBytes: 120, requiredBytes: 4096 },
+      },
+    }),
+  );
+});
+
+it("measures a short PT_LOAD from p_offset using p_filesz, not p_memsz", () => {
+  const bytes = elfWithLoadSegment(57n);
+  bytes.writeBigUInt64LE(64n, 72);
+  bytes.writeBigUInt64LE(4096n, 104);
+  bytes.writeBigUInt64LE(1n, 112);
+  expect(() => readBinaryContainer(bytes, "elf-directory")).toThrow(
+    expect.objectContaining({
+      failure: expect.objectContaining({
+        kind: "truncated",
+        offset: 64,
+        extent: { availableBytes: 56, requiredBytes: 57 },
+      }),
+    }),
+  );
+});
+
+it("omits an inexact PT_LOAD width without losing the failure site", () => {
+  const bytes = elfWithLoadSegment((1n << 53n) + 1n);
+  expect(() => readBinaryContainer(bytes, "elf-directory")).toThrow(
     expect.objectContaining({
       failure: {
         kind: "truncated",
@@ -494,3 +570,34 @@ it("keeps exact point mappings at shared endpoints", () => {
     ),
   ).toBe("ambiguous");
 });
+
+it.each([28, 32])(
+  "measures a short load-command table after a %i-byte Mach-O header",
+  async (headerSize) => {
+    const bytes = Buffer.alloc(headerSize + 8);
+    bytes.writeUInt32LE(headerSize === 28 ? 0xfeedface : 0xfeedfacf);
+    bytes.writeUInt32LE(1, 16);
+    bytes.writeUInt32LE(16, 20);
+    const failure = {
+      kind: "truncated",
+      format: "macho",
+      field: "Mach-O load commands",
+      offset: headerSize,
+      extent: { availableBytes: 8, requiredBytes: 16 },
+    };
+    expect(() => readBinaryContainer(bytes, "elf-directory")).toThrow(
+      expect.objectContaining({ failure: expect.objectContaining(failure) }),
+    );
+    await expect(
+      readBinaryContainerFromReader(
+        {
+          size: bytes.length,
+          readRange: async (offset, length) =>
+            bytes.subarray(offset, offset + length),
+        },
+        "elf-directory",
+        async () => {},
+      ),
+    ).rejects.toMatchObject({ failure });
+  },
+);

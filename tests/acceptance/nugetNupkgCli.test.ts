@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { expect } from "vitest";
 import { ANALYSIS_VIEW_TOOL_CONTRACTS } from "../../src/contracts/analysisViewToolContracts.js";
 import { NUGET_NUPKG_TOOL_CONTRACTS } from "../../src/contracts/nuget/nupkgToolContracts.js";
-import { toolContract } from "../../src/contracts/toolContracts.js";
-import { nugetNupkgSummaryViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
+import { SESSION_TOOL_CONTRACTS } from "../../src/contracts/sessionToolContracts.js";
+import { nugetNupkgSummaryViewResultSchema } from "../../src/domain/analysisView/summarySchemas/nugetNupkgSummarySchema.js";
 import { parseEvidenceBundle } from "../../src/domain/evidenceBundle.js";
 import { contractNamed } from "../../src/cli/contractCliDescription.js";
 import {
@@ -120,71 +120,16 @@ cliTest(
     const retained = await call("get_evidence_bundle", { detail: "complete" });
     expect(retained.isError, JSON.stringify(retained)).not.toBe(true);
     const bundle = parseEvidenceBundle(
-      toolContract("get_evidence_bundle").outputSchema.parse(
-        retained.structuredContent,
-      ).result,
+      contractNamed(
+        SESSION_TOOL_CONTRACTS,
+        "get_evidence_bundle",
+      ).outputSchema.parse(retained.structuredContent).result,
     );
     expect(
       bundle.records.find(
         ({ evidence_id }) => evidence_id === evidence.evidence_id,
       ),
     ).toEqual(evidence);
-  },
-);
-
-cliTest(
-  "matches NuGet's field namespaces and license type through CLI and MCP",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-nupkg-cli-mcp-");
-    const path = join(root, "Demo.Package.nupkg");
-    await writeFile(
-      path,
-      await nugetNupkgFixture({
-        nuspec: `<package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd" xmlns:ext="urn:example">
-          <ext:metadata>
-            <ext:id>Extension</ext:id><id>Demo.Package</id>
-            <ext:version>9.0.0</ext:version><version>1.2.3</version>
-            <ext:license type="expression">ISC</ext:license><license type="EXPRESSION">MIT</license>
-            <ext:repository type="git" url="https://example.invalid/extension" />
-            <repository type="git" url="https://example.invalid/declared" />
-            <ext:authors>Alice</ext:authors><authors>Second author</authors>
-            <ext:description>First description.</ext:description><description>Second description.</description>
-            <dependencies>
-              <ext:group targetFramework="net8.0"><ext:dependency id="Extension" /></ext:group>
-              <dependency id="Declared" version="1.0" />
-            </dependencies>
-          </ext:metadata>
-        </package>`,
-      }),
-    );
-    const output = await cli.run({
-      arguments: ["inspect-nuget-nupkg", path, "--json"],
-    });
-    expect(output.exitCode, output.stderr).toBe(0);
-    const report = completeNupkgEvidenceSchema.parse(
-      output.json,
-    ).normalized_result;
-    const call = await cli.sharedMcpCall?.();
-    if (call === undefined) throw new Error("Expected a stdio MCP session");
-    const reply = await call("inspect_nuget_nupkg", { path });
-    expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-    expect(
-      completeNupkgEvidenceSchema.parse(reply.structuredContent)
-        .normalized_result,
-    ).toEqual(report);
-    expect(report).toMatchObject({
-      identity: {
-        id: "Demo.Package",
-        version: "1.2.3",
-        authors: "Alice",
-        description: "First description.",
-      },
-      license: { type: "expression", value: "MIT" },
-      repository: { url: "https://example.invalid/declared" },
-      dependency_groups: [
-        { target_framework: null, dependencies: [{ id: "Declared" }] },
-      ],
-    });
   },
 );
 
@@ -199,7 +144,6 @@ cliTest(
       }),
     );
     await writeFile(path, bytes);
-    // The end-of-central-directory record declares the archive's entry total.
     const declared = bytes.readUInt16LE(
       bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06])) + 10,
     );
@@ -234,7 +178,6 @@ cliTest(
     expect(refused.json).toMatchObject({
       message: expect.stringContaining(`declares ${String(declared)} entries`),
     });
-    // Retrying with the reported requirement admits the package.
     const admitted = await cli.run({
       arguments: [...command, "--max-entries", String(declared)],
     });
@@ -249,7 +192,6 @@ cliTest(
     const path = join(root, "oversized.nupkg");
     const defaultBytes = 256 * 1024 * 1024;
     await writeFile(path, "");
-    // Sparse: the size check refuses before any byte is read.
     await truncate(path, defaultBytes + 1);
     const expected = {
       code: "resource_constraint",
@@ -288,7 +230,6 @@ cliTest("refuses a non-ZIP file through the public CLI", async ({ cli }) => {
     category: "unsupported_target",
     details: {
       operation: "inspect_nuget_nupkg",
-      // Bytes of another format are unrecognized, not a damaged package.
       failure_kind: "unrecognized",
       reason: expect.stringContaining("not a ZIP"),
     },

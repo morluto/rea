@@ -61,7 +61,10 @@ it("reports a binary source-size refusal as a typed resource limit", async () =>
   expect(result.error).toBeInstanceOf(AnalysisResourceConstraintError);
   expect(result.error).toMatchObject({
     resource: "file-size",
-    reportedLimits: { maximum_input_bytes: MAX_NATIVE_PLIST_BYTES },
+    reportedLimits: {
+      maximum_input_bytes: MAX_NATIVE_PLIST_BYTES,
+      observed_file_bytes: MAX_NATIVE_PLIST_BYTES + 1,
+    },
     retryable: false,
     fixedAllowance: {
       name: "The native plist input allowance",
@@ -83,7 +86,6 @@ it("reports a binary source-size refusal as a typed resource limit", async () =>
       },
     },
   });
-  // Guidance comes from the refusal's owning formatter, not a fixed sentence.
   expect(projected.remediation.action).toBe(
     analysisRefusalRemediation({
       kind: "fixed_ceiling",
@@ -99,14 +101,58 @@ it("reports a binary source-size refusal as a typed resource limit", async () =>
   expect(runner.tools).toEqual([]);
 });
 
+const afterNextRead = async (
+  path: string,
+  action: () => void | Promise<void>,
+) => {
+  const probe = await open(path, "r");
+  const prototype = Object.getPrototypeOf(probe) as FileHandle;
+  await probe.close();
+  const originalRead = prototype.read;
+  const read = vi
+    .spyOn(prototype, "read")
+    .mockImplementationOnce(async function (
+      this: FileHandle,
+      ...args: Parameters<FileHandle["read"]>
+    ) {
+      const result = await Reflect.apply(originalRead, this, args);
+      await action();
+      return result;
+    });
+  onTestFinished(() => read.mockRestore());
+};
+
+it("reports the final size when the plist grows beyond the input allowance during a read", async () => {
+  const { root, path } = await binaryPath();
+  const size = MAX_NATIVE_PLIST_BYTES + 17;
+  await afterNextRead(path, () => truncate(path, size));
+  const runner = new BinaryNativeRunner({
+    file: "Apple binary property list\n",
+  });
+  const result = await binaryClient(root, runner).execute("inspect_plist", {
+    path,
+  });
+  if (result.ok) throw new Error("Expected a file-size refusal");
+  expect(projectAnalysisError(result.error)).toMatchObject({
+    code: "resource_constraint",
+    details: {
+      resource: "file-size",
+      reported_limits: {
+        maximum_input_bytes: MAX_NATIVE_PLIST_BYTES,
+        observed_file_bytes: size,
+      },
+      refusal: { kind: "fixed_ceiling", limit: MAX_NATIVE_PLIST_BYTES },
+    },
+  });
+  expect(runner.tools).toEqual([]);
+});
+
 const nested = (depth: number): PlistValue =>
   depth === 0 ? 1 : [nested(depth - 1)];
 
 it.each([
   {
     budget: "decode",
-    // Three times the source length exceeds the 64 MiB decode estimate while
-    // the source stays below the separate 64 MiB input ceiling.
     value: { data: Buffer.alloc(22 * 1024 * 1024, 0x78) },
     limits: { boundary: "plist-decode-bytes", maximum: 64 * 1024 * 1024 },
     refusal: {
@@ -193,7 +239,6 @@ it("rejects a reachable binary date with an invalid marker before projection", a
   const bytes = Buffer.from(
     buildBinary({ date: new Date("2001-01-01T00:00:00.100Z") }),
   );
-  // Date marker followed by 0.1 seconds since the 2001 plist epoch.
   const encodedDate = Buffer.from("333fb999999999999a", "hex");
   const offset = bytes.indexOf(encodedDate);
   expect(offset).toBeGreaterThanOrEqual(0);
@@ -222,23 +267,9 @@ it("rejects a reachable binary date with an invalid marker before projection", a
 
 it("preserves the exact caller cancellation reason during a binary read", async () => {
   const { root, path } = await binaryPath();
-  const probe = await open(path, "r");
-  const prototype = Object.getPrototypeOf(probe) as FileHandle;
-  await probe.close();
-  const originalRead = prototype.read;
   const reason = { caller: "binary-plist-read" };
   const controller = new AbortController();
-  const read = vi
-    .spyOn(prototype, "read")
-    .mockImplementationOnce(async function (
-      this: FileHandle,
-      ...args: Parameters<FileHandle["read"]>
-    ) {
-      const result = await Reflect.apply(originalRead, this, args);
-      controller.abort(reason);
-      return result;
-    });
-  onTestFinished(() => read.mockRestore());
+  await afterNextRead(path, () => controller.abort(reason));
   const client = binaryClient(
     root,
     new BinaryNativeRunner({ file: "Apple binary property list\n" }),
@@ -335,4 +366,24 @@ it("retains the exact binary descriptor owner when reading and closing fail", as
   expect((await client.close()).ok).toBe(true);
   expect(attempts).toBe(3);
   expect(result.error.cleanupIncomplete).toBe(false);
+});
+
+it("reports a source that ends inside the binary plist magic as truncated without conversion", async () => {
+  const { root, path } = await binaryPath();
+  await writeFile(path, Buffer.from("bpli", "latin1"));
+  const runner = new BinaryNativeRunner({ file: "ASCII text\n" });
+  const client = binaryClient(root, runner);
+
+  const result = await client.execute("inspect_plist", { path });
+  if (result.ok) throw new Error("Expected a truncated binary plist header");
+  expect(result.error).toMatchObject({
+    failure: {
+      kind: "truncated",
+      format: "plist",
+      field: "header",
+      offset: 0,
+      extent: { availableBytes: 4, requiredBytes: 8 },
+    },
+  });
+  expect(runner.tools).toEqual(["file"]);
 });

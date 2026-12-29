@@ -15,7 +15,6 @@ const javascriptSummarySchema = z.strictObject({
   limitation_count: z.int().nonnegative(),
 });
 
-/** Summary `analyze_javascript_application` detail returns; no other view kind. */
 export const javascriptApplicationSummaryViewResultSchema = z.strictObject({
   ...summaryViewResultBase,
   summary: javascriptSummarySchema,

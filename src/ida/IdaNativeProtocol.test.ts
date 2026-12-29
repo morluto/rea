@@ -676,8 +676,6 @@ describe("native IDA literal matching", () => {
       if (name !== "find_regex") return undefined;
       if (typeof args.pattern !== "string")
         throw new Error("Invalid fixture pattern");
-      // Exercise a byte-oriented producer seam, including Unicode candidates
-      // whose final matching semantics belong to REA, not the upstream regex.
       const regex = new RegExp(
         Buffer.from(args.pattern).toString("latin1"),
         "i",
@@ -717,8 +715,6 @@ describe("native IDA literal matching", () => {
         case_sensitive: false,
         expected: ["İstanbul"],
       },
-      // Match the shared Unicode contract after the byte-oriented producer has
-      // returned candidates, including final sigma inside a word.
       ...["σ", "ς", "Σ"].map((pattern) => ({
         pattern,
         mode: "literal",

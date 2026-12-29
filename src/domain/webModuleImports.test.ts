@@ -340,7 +340,6 @@ describe("keyword-indexed traversal and indexed candidate matching", () => {
       },
     ];
     const matcher = createCapturedModuleMatcher(Object.freeze(scripts));
-    // 1st call (linear) and 2nd+ calls (indexed) must return identical order.
     expect(matcher("https://app.test/a.js#one")).toEqual(expected);
     expect(matcher("https://app.test/a.js#one")).toEqual(expected);
     expect(matcher("https://APP.test/a.js")).toEqual([

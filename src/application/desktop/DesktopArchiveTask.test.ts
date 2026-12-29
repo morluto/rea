@@ -5,6 +5,8 @@ import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+import type { DesktopTaskCheck } from "../../domain/desktop/appTask.js";
+import { evaluateTaskChecks } from "../../domain/desktop/appTaskChecks.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import type { DesktopApplicationCapture } from "../../domain/desktop/desktopCapture.js";
 import { desktopApplicationStateSchema } from "../../domain/desktop/desktopState.js";
@@ -33,11 +35,16 @@ const FREECAD = join(
 );
 const PLATE = "Documents/plate.FCStd";
 const LIST = "Documents/list.odt";
-/** The list's paragraphs, by their prefixed element names. */
+const listValueEquals = <T>(pointer: string, value: T) => ({
+  kind: "value_equals",
+  file: LIST,
+  pointer,
+  value,
+});
+
 const LIST_TEXT =
   "/entries/[name=content.xml]/view/root/children/[name=office:body]/children/[name=office:text]/children";
 
-/** FreeCAD's save of the plate, before and after the user cut the hole. */
 const plate = async (end: "before" | "after") =>
   zipArchive([
     {
@@ -47,7 +54,6 @@ const plate = async (end: "before" | "after") =>
     { name: "thumbnails/Thumbnail.png", data: Buffer.from([0x89, 0x50, 0]) },
   ]);
 
-/** The notes capture with a FreeCAD document and an OpenDocument list the user also edited, both named in window titles. */
 const archiveCapture = async (
   list: readonly [Buffer, Buffer] = [
     odtArchive("Buy bread"),
@@ -168,12 +174,7 @@ it.each([
       compression: "gzip",
     });
     const { result } = await exportTask(folder, [
-      {
-        kind: "value_equals",
-        file: LIST,
-        pointer: "/entries/[name=state.json]/view/title",
-        value: "done",
-      },
+      listValueEquals("/entries/[name=state.json]/view/title", "done"),
     ]);
     if (accepted) {
       if (result instanceof Error) throw result;
@@ -206,6 +207,66 @@ it("retains typed cancellation at the retained ZIP reader boundary", async () =>
   expect(failure.reason).toBe("cancelled");
   expect(failure.cause).toBe(reason);
   expect(failure.cancellation?.reason).toBe(reason);
+});
+
+it("rejects incomplete saves of the entries a draft reads, even when their text metadata matches", async () => {
+  const members = [
+    {
+      name: "state.json",
+      seed: '{"keep":1,"obsolete":true}',
+      end: '{"keep":1}',
+      partial: '{"keep":1,"obsolete":',
+    },
+    {
+      name: "notes/old~1.xml",
+      seed: '<settings obsolete="true" keep="yes"/>',
+      end: '<settings keep="yes"/>',
+      partial: '<settings obsolete="true"',
+    },
+    {
+      name: "options.ini",
+      seed: "[options]\nobsolete=true\nkeep=yes",
+      end: "[options]\nkeep=yes",
+      partial: "[options",
+    },
+    {
+      name: "totals.json",
+      seed: '{"line_count":3}',
+      end: '{"line_count":1}',
+      partial: '{"line_count":3,',
+    },
+  ];
+  const folder = await archiveCapture([
+    zipArchive(members.map(({ name, seed }) => ({ name, data: seed }))),
+    zipArchive(members.map(({ name, end }) => ({ name, data: end }))),
+  ]);
+  const drafted = await draftDesktopApplicationTask(folder, readers);
+  if (drafted instanceof Error) throw drafted;
+  const { task } = drafted.normalized_result as {
+    task: { checks: DesktopTaskCheck[] };
+  };
+  const checks = task.checks.filter(
+    (check) => "file" in check && check.file === LIST,
+  );
+  expect(checks).toHaveLength(members.length);
+  const { result } = await exportTask(folder, checks);
+  if (result instanceof Error) throw result;
+
+  const failures = async (damaged?: string) => {
+    const replay = members.map(({ name, end, partial }) => ({
+      name,
+      data: name === damaged ? partial : end,
+    }));
+    const view = await readZipView(zipArchive(replay.reverse()));
+    if (!view.ok) throw new Error(view.error);
+    return evaluateTaskChecks(
+      checks,
+      new Map([[LIST, { format: "zip", view: view.value }]]),
+    ).filter(({ passed }) => !passed);
+  };
+  expect(await failures()).toHaveLength(0);
+  for (const { name } of members)
+    expect.soft(await failures(name), name).toHaveLength(1);
 });
 
 const HOLE_ADDED =
@@ -288,33 +349,21 @@ describe("documents saved as zip archives", () => {
     const content = entries?.find(({ name }) => name === "content.xml");
     expect(entries).toHaveLength(3);
     if (content === undefined) throw new Error("Missing archived content.xml");
-    const milk = {
-      kind: "value_equals",
-      file: LIST,
-      pointer: `${LIST_TEXT}/[name=text:p]/children/0`,
-      value: "Buy milk",
-    };
+    const milk = listValueEquals(
+      `${LIST_TEXT}/[name=text:p]/children/0`,
+      "Buy milk",
+    );
     const { result, directory } = await exportTask(folder, [
       { ...HOLE, value: 5.005 },
       milk,
-      { kind: "value_equals", file: LIST, pointer: "/entries", value: entries },
-      {
-        kind: "value_equals",
-        file: LIST,
-        pointer: "/entries/[name=content.xml]/size",
-        value: content.size,
-      },
+      listValueEquals("/entries", entries),
+      listValueEquals("/entries/[name=content.xml]/size", content.size),
       {
         kind: "value_absent",
         file: LIST,
         pointer: "/entries/[name=comments.xml]",
       },
-      {
-        kind: "value_equals",
-        file: LIST,
-        pointer: "/entries/[name=content.xml]",
-        value: content,
-      },
+      listValueEquals("/entries/[name=content.xml]", content),
     ]);
     expect(
       result,
@@ -395,15 +444,9 @@ describe("paragraphs split into runs", () => {
 
     const first = await exportTask(folder, [
       HOLE,
-      {
-        kind: "value_equals",
-        file: LIST,
-        pointer: `${paragraph}/children/0`,
-        value: "Buy oat milk",
-      },
+      listValueEquals(`${paragraph}/children/0`, "Buy oat milk"),
     ]);
     expect(first.result).toBeInstanceOf(Error);
-    // The first run holds only the text before the first span.
     for (const fact of ['"check-2"', JSON.stringify("Buy ")])
       expect(
         (first.result as Error & { userMessage: string }).userMessage,

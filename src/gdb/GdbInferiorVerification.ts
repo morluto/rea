@@ -28,12 +28,6 @@ const containsResultNamed = (value: GdbMiValue, name: string): boolean => {
   }
 };
 
-/**
- * Read the live PIDs of a complete `-list-thread-groups` reply without
- * guessing. The record must hold exactly one top-level `groups` list of
- * tuples, each with one `id` constant, no nested `groups`, and at most one
- * decimal `pid`; a group without `pid` has no live process.
- */
 export const gdbThreadGroupPids = (
   mi: string,
 ): readonly string[] | undefined => {
@@ -60,13 +54,11 @@ export const gdbThreadGroupPids = (
   return pids;
 };
 
-/** Confirm live inferior stdout/stderr point to the selected TTY on Linux `/proc`. */
 export const verifyGdbInferiorOutputSink = async (
   pid: string,
   selectedTty: string,
   rememberIdentity: (identity: OwnedInferiorIdentity) => void,
 ): Promise<void> => {
-  // The descriptors live in this host's /proc, whichever host the manager models.
   if (HOST_PLATFORM.platform !== "linux")
     throw new Error(
       "GDB cannot confirm live inferior output descriptors outside Linux /proc.",
@@ -100,7 +92,6 @@ export const verifyGdbInferiorOutputSink = async (
   rememberIdentity({ pid, startTime: before });
 };
 
-/** Quote a string as a GDB/MI C-string literal. */
 export const miQuote = (value: string): string =>
   `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\r", "\\r").replaceAll("\n", "\\n").replaceAll("\t", "\\t")}"`;
 

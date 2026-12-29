@@ -1,3 +1,4 @@
+import { emptyBrowserScenarioEvents } from "../fixtures/browserScenarioEmptyEvents.mjs";
 import { createCommandCli } from "../support/cli/commandCli.js";
 import { EventEmitter } from "node:events";
 import { resolve } from "node:path";
@@ -61,8 +62,6 @@ const scenario = browserScenarioSchema.parse({
   capture: { after_each_step: ["url"], at_end: [], events: [] },
 });
 
-// Controlled session failures exercise the real provider and cleanup owner;
-// this fixture opens no browser process or profile directory.
 class RetrySession implements BrowserScenarioSessionPort {
   readonly mode = "launch";
   readonly processOwnership = "provider-owned";
@@ -108,16 +107,7 @@ class RetrySession implements BrowserScenarioSessionPort {
     return 0;
   }
   events() {
-    return {
-      retained: 0,
-      dropped: 0,
-      items: [],
-      omissions: {
-        by_kind: [],
-        network_transactions: [],
-        network_transaction_range: null,
-      },
-    };
+    return emptyBrowserScenarioEvents();
   }
   async perform(_action: BrowserScenarioAction) {}
   async capture(

@@ -7,6 +7,7 @@ import {
 import { parseJavaScriptSource } from "./javascriptSourceParser.js";
 import { moduleResolutionModeForJavaScriptReference } from "./javascriptModuleResolutionMode.js";
 import {
+  bindingsNamed,
   origin,
   topLevelBinding,
 } from "./javascriptSemanticAnalysis.fixture.js";
@@ -362,6 +363,51 @@ it.each([
     localName: null,
     exportedName: null,
   });
+});
+
+it("binds global augmentations inside ambient modules without a require link", () => {
+  const source = `declare module "host" {
+    global { const require: (specifier: string) => unknown; }
+  }
+  require("not-a-module");`;
+  const parsed = parseJavaScriptSource(source, "ambient.d.ts");
+  if (parsed === null) throw new Error("Expected parsed declaration file");
+  const ir = analyzeParsedJavaScriptSemantics(parsed);
+  expect(ir.moduleLinks).toEqual([]);
+  const [binding] = bindingsNamed(ir, "require");
+  expect(binding).toBeDefined();
+  expect(
+    ir.scopes.find(({ scopeId }) => scopeId === binding?.scopeId)?.kind,
+  ).toBe("namespace");
+});
+
+it("binds ambient function declarations in global augmentations without a require link", () => {
+  const source = `declare module "host" {
+    global { function require(specifier: string): unknown; }
+  }
+  require("not-a-module");`;
+  const parsed = parseJavaScriptSource(source, "ambient.d.ts");
+  if (parsed === null) throw new Error("Expected parsed declaration file");
+  const ir = analyzeParsedJavaScriptSemantics(parsed);
+  expect(ir.moduleLinks).toEqual([]);
+  const [binding] = bindingsNamed(ir, "require");
+  expect(binding).toBeDefined();
+  expect(
+    ir.scopes.find(({ scopeId }) => scopeId === binding?.scopeId)?.kind,
+  ).toBe("namespace");
+});
+
+it("resolves namespace export-import aliases in declaration files", () => {
+  const source = `namespace N { class C {} }
+namespace N { export import D = C; }
+void D;`;
+  const parsed = parseJavaScriptSource(source, "types.d.ts");
+  if (parsed === null) throw new Error("Expected parsed declaration file");
+  const ir = analyzeParsedJavaScriptSemantics(parsed);
+  const aliasTarget = ir.references.find(
+    ({ name, location }) => name === "C" && location.start.line === 2,
+  );
+  expect(aliasTarget?.resolution).toBe("resolved");
 });
 
 it("preserves unshadowed require origins through aliases and assignments", () => {

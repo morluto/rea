@@ -33,7 +33,6 @@ const fingerprint = (bytes: Uint8Array) =>
 const byKey = tlv(
   0x30,
   tlv(0x02, Uint8Array.of(3)),
-  // SubjectKeyIdentifier of the independently produced OpenSSL leaf fixture.
   tlv(0x80, Buffer.from("eeee4ca425e9750d7ab95429abcc7c66a10869f8", "hex")),
   tlv(0x30, oid(OID_SHA256)),
   tlv(0x30, oid(OID_ECDSA_SHA256)),
@@ -45,7 +44,6 @@ for (const mode of ["issuer-and-serial", "subject-key-identifier"] as const)
     `keeps distinct certificates matching one ${mode} unknown through public inspection`,
     async ({ cli }) => {
       const root = await createTestTempDirectory("rea-apk-v1-identity-");
-      // Different raw certificate identities can share either supported signer identifier.
       const original = new X509Certificate(LEAF_CERTIFICATE);
       const alternate = new X509Certificate(changed);
       expect(alternate.issuer).toBe(original.issuer);

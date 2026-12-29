@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import pino from "pino";
 import { expect, it } from "vitest";
 
-import { createManagedBinarySession } from "../../../src/composition/binary.js";
+import { createManagedBinarySession } from "../../../src/composition/managedSession.js";
 import { MCP_SHUTDOWN_FAILED } from "../../../src/main/messages.js";
 import { createShutdown } from "../../../src/main/shutdown.js";
 import {
@@ -20,9 +20,9 @@ import { observed } from "../../fixtures/analysisExecution.js";
 import { phaseGate, settledCause } from "../../support/lifecycleHarness.js";
 import {
   createBinarySessionTargets,
-  createDeferred,
   createTestBinarySession,
 } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 
 it("reports ordinary and retained debugger shutdown failures at their owning boundary", async () => {
   const retained = new OwnedDebuggerCleanupError(

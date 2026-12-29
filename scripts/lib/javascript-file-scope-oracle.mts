@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { jsonRecordSchema } from "../../src/domain/jsonRecord.js";
 
-/** Independent expected outcomes supplied by the verification scenario. */
 export const structuredScopeExpectationsSchema = jsonRecordSchema(
   z.strictObject({
     operation: z.enum([
@@ -28,7 +27,6 @@ export interface StructuredProcessingScope {
   };
 }
 
-/** Every retained gap must match the named phase and its unavailable status. */
 export const matchesStructuredScopeExpectation = (
   scopes: readonly StructuredProcessingScope[],
   expected: StructuredScopeExpectation | undefined,

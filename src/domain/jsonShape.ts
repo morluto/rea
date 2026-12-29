@@ -5,7 +5,7 @@ import { safeParseJson } from "./safeJson.js";
 import { jsonStringByteLength } from "./jsonStringByteLength.js";
 import { jsonValueByteLength } from "./jsonValueByteLength.js";
 import { err, ok, type Result } from "./result.js";
-import { strictUtf8Decoder } from "./strictUtf8.js";
+import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
 import { isRecord } from "../kernel/isRecord.js";
 
 const jsonValueTypeSchema = z.enum([
@@ -24,7 +24,6 @@ const jsonShapePathSegmentSchema = z.discriminatedUnion("kind", [
 ]);
 type JsonShapePathSegment = z.infer<typeof jsonShapePathSegmentSchema>;
 
-/** Value-free structural summary of one approved JSON payload. */
 export const jsonShapeSchema = z.object({
   root_type: jsonValueTypeSchema,
   node_count: z.int().min(1),
@@ -62,7 +61,6 @@ export type JsonShapeFailure =
 
 export interface AdmittedJsonShape {
   readonly shape: JsonShape;
-  /** Exact UTF-8 JSON bytes of the admitted shape, excluding any caller envelope. */
   readonly serializedBytes: number;
 }
 
@@ -73,7 +71,6 @@ const propertyBaseBytes = jsonValueByteLength({
 });
 const digits = (value: number): number => String(value).length;
 
-/** Infer complete value-free facts only within the caller's remaining output allowance. */
 export const inferJsonShape = (
   source: string | Uint8Array,
   maximumBytes: number,
@@ -82,15 +79,9 @@ export const inferJsonShape = (
     throw new RangeError(
       "JSON shape byte allowance must be a non-negative safe integer",
     );
-  let text: string;
-  try {
-    text =
-      typeof source === "string"
-        ? source
-        : strictUtf8Decoder("preserve").decode(source);
-  } catch {
-    return err({ kind: "invalid-json" });
-  }
+  const text =
+    typeof source === "string" ? source : decodeUtf8PreservingBomOrNull(source);
+  if (text === null) return err({ kind: "invalid-json" });
   const parsed = safeParseJson(text);
   if (!parsed.ok) return err({ kind: "invalid-json" });
   const root = parsed.value;
@@ -101,18 +92,15 @@ export const inferJsonShape = (
     max_depth_observed: 0,
     properties: [],
   });
-  let requiredBytesAtLeast = serializedBytes;
   const capacity = (): Result<never, JsonShapeFailure> =>
     err({
       kind: "capacity",
       maximumBytes,
-      requiredBytesAtLeast,
+      requiredBytesAtLeast: serializedBytes,
     });
   const reserve = (bytes: number): boolean => {
-    requiredBytesAtLeast = serializedBytes + bytes;
-    if (requiredBytesAtLeast > maximumBytes) return false;
-    serializedBytes = requiredBytesAtLeast;
-    return true;
+    serializedBytes += bytes;
+    return serializedBytes <= maximumBytes;
   };
   if (serializedBytes > maximumBytes) return capacity();
   const rootShape: ShapeNode = {
@@ -138,8 +126,6 @@ export const inferJsonShape = (
     );
     const pathBytes =
       parent.pathBytes + segmentBytes + (parent.depth === 0 ? 0 : 1);
-    // Admit the expanded serialized path before allocating its accumulator.
-    // Parent links retain one segment rather than every temporary full path.
     if (
       !reserve(
         propertyBaseBytes - 2 + pathBytes + (propertyCount === 0 ? 0 : 1),
@@ -212,8 +198,6 @@ export const inferJsonShape = (
     if (shape === undefined) return capacity();
     pending.push({ value, shape });
   }
-  // Every expanded output path was admitted above. Reconstruct each path once,
-  // preserving independently owned segments and canonical sibling ordering.
   const properties: JsonShape["properties"] = [];
   const shapes = orderedChildren(rootShape);
   while (shapes.length > 0) {
@@ -243,7 +227,6 @@ export const inferJsonShape = (
   });
 };
 
-/** Keep traversal scratch proportional to nesting rather than a wide input array. */
 function* shapeChildren(
   value: unknown,
 ): Generator<readonly [string | typeof arrayElementKey, unknown]> {
@@ -255,30 +238,21 @@ function* shapeChildren(
   }
 }
 
-/** Parse text as a JSON object; anything else, including invalid JSON, is null. */
 export const parseJsonObject = (
   text: string,
 ): Readonly<Record<string, unknown>> | null => {
   const parsed = safeParseJson(text);
   return parsed.ok && isRecord(parsed.value) ? parsed.value : null;
 };
-/** The JSON type name of one parsed value. */
 export const jsonValueType = (value: unknown): JsonValueType => {
   if (value === null) return "null";
   if (Array.isArray(value)) return "array";
-  switch (typeof value) {
-    case "string":
-      return "string";
-    case "number":
-      return "number";
-    case "boolean":
-      return "boolean";
-    default:
-      return "object";
-  }
+  const type = typeof value;
+  return type === "string" || type === "number" || type === "boolean"
+    ? type
+    : "object";
 };
 
-/** Reverse sibling order for the traversal stack; array elements sort first. */
 const orderedChildren = (node: ShapeNode): ShapeNode[] =>
   [...(node.children ?? [])]
     .sort(([left], [right]) =>

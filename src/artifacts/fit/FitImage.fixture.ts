@@ -5,10 +5,10 @@ import {
   cells,
   devicetreeFixture,
   dtString,
+  type FixtureMemoryReservation,
   type FixtureNode,
 } from "../../domain/firmware/devicetree.fixture.js";
 
-/** One /images node; `hashes` names algorithms whose values the fixture computes. */
 export interface FitFixtureImage {
   name: string;
   data: Buffer;
@@ -25,23 +25,20 @@ const hashValue = (algo: string, data: Buffer): Buffer =>
     ? cells(crc32(data))
     : createHash(algo).update(data).digest();
 
-/**
- * Synthetic FIT writer. External modes place each image at a multiple of
- * `align` in a data store that starts at ALIGN(totalsize, 4), as mkimage -E
- * does; position mode records absolute file offsets (mkimage -p).
- */
 export const fitFixture = ({
   images,
   configurations,
   mode = "embedded",
   align: boundary = 4,
   version = 17,
+  memoryReservations = [],
 }: {
   images: FitFixtureImage[];
   configurations?: FixtureNode;
   mode?: "embedded" | "offset" | "position";
   align?: number;
   version?: number;
+  memoryReservations?: readonly FixtureMemoryReservation[];
 }): Buffer => {
   const offsets: number[] = [];
   let storeBytes = 0;
@@ -64,7 +61,6 @@ export const fitFixture = ({
             name: "images",
             children: images.map((image, index) => ({
               name: image.name,
-              // Explicit properties override the generated data properties.
               properties: {
                 ...(mode === "embedded"
                   ? { data: image.data }
@@ -91,9 +87,10 @@ export const fitFixture = ({
         ],
       },
       version,
+      undefined,
+      memoryReservations,
     );
   if (mode === "embedded") return build(0);
-  // Cell values do not change the blob size, so a placeholder build fixes it.
   const store = align(build(0).length, 4);
   const fdt = build(mode === "position" ? store : 0);
   const file = Buffer.alloc(store + storeBytes);

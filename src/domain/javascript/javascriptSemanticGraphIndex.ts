@@ -1,5 +1,5 @@
 import { appendToMapList } from "../appendToMapList.js";
-import { isImmutableJsonSnapshot } from "../immutableJson.js";
+import { cachedImmutableJsonIndex } from "../immutableJson.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import type { JavaScriptSemanticGraph } from "./javascriptSemanticGraph.js";
 import type {
@@ -12,7 +12,6 @@ import { semanticCallLiteralValues } from "./javascriptSemanticCallLiterals.js";
 
 export type SemanticLiteralPrimitive = string | number | boolean | null;
 
-/** Directed relation lists grouped by endpoint node ID. */
 export interface SemanticAdjacency {
   readonly outgoingByNode: ReadonlyMap<
     string,
@@ -24,7 +23,6 @@ export interface SemanticAdjacency {
   >;
 }
 
-/** Unknown frontiers split into node-bound and graph-wide records. */
 export interface SemanticUnknownIndex {
   readonly byNodeId: ReadonlyMap<
     string,
@@ -33,7 +31,6 @@ export interface SemanticUnknownIndex {
   readonly global: readonly JavaScriptSemanticGraphUnknown[];
 }
 
-/** Pre-indexed seed candidate node IDs (sorted by Unicode code point). */
 export interface SemanticSeedIndex {
   readonly byApplicationNodeId: ReadonlyMap<string, readonly string[]>;
   readonly byFingerprint: ReadonlyMap<string, readonly string[]>;
@@ -44,7 +41,6 @@ export interface SemanticSeedIndex {
   readonly byBoundaryField: ReadonlyMap<string, readonly string[]>;
 }
 
-/** Lazily populated lookup indexes for an immutable JavaScriptSemanticGraph. */
 export interface SemanticGraphIndex {
   getNodesById(): ReadonlyMap<string, JavaScriptSemanticGraphNode>;
   getContextsById(): ReadonlyMap<string, JavaScriptSemanticEvidenceContext>;
@@ -54,25 +50,11 @@ export interface SemanticGraphIndex {
   getSeedIndex(): SemanticSeedIndex;
 }
 
-const semanticGraphIndexes = new WeakMap<
-  JavaScriptSemanticGraph,
-  SemanticGraphIndex
->();
+export const getSemanticGraphIndex = cachedImmutableJsonIndex(
+  (graph: JavaScriptSemanticGraph): SemanticGraphIndex =>
+    createSemanticGraphIndex(graph),
+);
 
-/** Return a cached structural index when `graph` is an authenticated immutable snapshot. */
-export const getSemanticGraphIndex = (
-  graph: JavaScriptSemanticGraph,
-): SemanticGraphIndex | undefined => {
-  if (!isImmutableJsonSnapshot(graph)) return undefined;
-  let index = semanticGraphIndexes.get(graph);
-  if (index === undefined) {
-    index = createSemanticGraphIndex(graph);
-    semanticGraphIndexes.set(graph, index);
-  }
-  return index;
-};
-
-/** Build outgoing and incoming relation adjacency lists in a single pass. */
 export const buildSemanticAdjacency = (
   relations: readonly JavaScriptSemanticGraphRelation[],
 ): SemanticAdjacency => {
@@ -296,11 +278,13 @@ const pushSetBucket = <Key>(
   bucket.add(value);
 };
 
+const sortBucket = (list: string[]): string[] =>
+  list.length > 1 ? list.sort(compareUnicodeCodePoints) : list;
+
 const sortStringBuckets = (
   buckets: Map<string, string[]>,
 ): ReadonlyMap<string, readonly string[]> => {
-  for (const list of buckets.values())
-    if (list.length > 1) list.sort(compareUnicodeCodePoints);
+  for (const list of buckets.values()) sortBucket(list);
   return buckets;
 };
 
@@ -308,10 +292,6 @@ const sortSetBuckets = <Key>(
   buckets: Map<Key, Set<string>>,
 ): ReadonlyMap<Key, readonly string[]> => {
   const sorted = new Map<Key, readonly string[]>();
-  for (const [key, set] of buckets) {
-    const list = [...set];
-    if (list.length > 1) list.sort(compareUnicodeCodePoints);
-    sorted.set(key, list);
-  }
+  for (const [key, set] of buckets) sorted.set(key, sortBucket([...set]));
   return sorted;
 };

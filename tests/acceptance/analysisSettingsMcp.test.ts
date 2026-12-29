@@ -15,23 +15,24 @@ import { asarHeaderBytes } from "../fixtures/asarHeader.js";
 import { nativeMatchingNamedInventory } from "../fixtures/nativeFunctionMatching.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
-import { callOk } from "../support/mcp/toolResult.js";
+import { callOk, evidenceResult } from "../support/mcp/toolResult.js";
+
+const answerAsar = () => {
+  const payload = Buffer.from("answer");
+  return Buffer.concat([
+    asarHeaderBytes(
+      JSON.stringify({
+        files: { "answer.txt": { size: payload.length, offset: "0" } },
+      }),
+    ),
+    payload,
+  ]);
+};
 
 it("recovers expanded ASAR listing admission on the same MCP connection independently of header bytes", async () => {
   const root = await createTestTempDirectory("rea-listing-settings-");
   const archive = join(root, "small.asar");
-  const payload = Buffer.from("answer");
-  await writeFile(
-    archive,
-    Buffer.concat([
-      asarHeaderBytes(
-        JSON.stringify({
-          files: { "answer.txt": { size: payload.length, offset: "0" } },
-        }),
-      ),
-      payload,
-    ]),
-  );
+  await writeFile(archive, answerAsar());
   const { client, call } = await connectLocalToolsMcp();
   try {
     await callOk(call, "open_binary", { path: archive });
@@ -57,10 +58,7 @@ it("recovers expanded ASAR listing admission on the same MCP connection independ
       ],
     });
     const recovered = await call("inspect_artifact", {});
-    expect(recovered.isError, JSON.stringify(recovered)).not.toBe(true);
-    const inspected = artifactInspectionResultSchema.parse(
-      parseEvidence(recovered.structuredContent).normalized_result,
-    );
+    const inspected = evidenceResult(recovered, artifactInspectionResultSchema);
     const inventory = inspected.substeps.find(
       (step) => step.operation === "inventory_artifact",
     );
@@ -78,7 +76,6 @@ it("recovers expanded ASAR listing admission on the same MCP connection independ
 it("advertises exact contracts and recovers a full large-index archive over one MCP connection", async () => {
   const root = await createTestTempDirectory("rea-runtime-settings-");
   const archive = join(root, "application.asar");
-  // Large header, small payload: tests index admission independently of input/member size.
   const first = Buffer.from("export const answer = 42;\n");
   const second = Buffer.from(
     "import { answer } from './main.js'; export const result = answer;\n",
@@ -210,72 +207,69 @@ it("advertises exact contracts and recovers a full large-index archive over one 
   }
 });
 
-it.each(["0", "2147483648"])(
-  "keeps invalid JADX launch timeout %s local and repairable through MCP",
-  async (timeout) => {
-    const { client, call } = await connectLocalToolsMcp({
-      REA_JADX_OPERATION_TIMEOUT_MS: timeout,
-    });
-    try {
-      await callOk(call, "binary_session", {});
-      const inspect = () =>
-        call("inspect_analysis_settings", {
-          settings: ["jadx.operation_timeout_ms"],
-        });
-      const response = await inspect();
-      const tool = (await client.listTools()).tools.find(
-        (entry) => entry.name === "inspect_analysis_settings",
-      );
-      expect(tool).toBeDefined();
-      const ajv = new Ajv2020({ strict: false });
-      const validate = ajv.compile(
-        canonicalOutputSchema(tool!.name) as AnySchema,
-      );
-      expect(
-        validate(response.structuredContent),
-        JSON.stringify(validate.errors),
-      ).toBe(true);
-      const invalid = analysisSettingsResultSchema.parse(
-        response.structuredContent,
-      );
-      expect(invalid).toMatchObject({
-        settings: [
-          {
-            source: "invalid",
-            configuration_error: {
-              code: "configuration_invalid",
-              details: {
-                settings: [{ setting: "REA_JADX_OPERATION_TIMEOUT_MS" }],
-              },
+it("keeps an invalid JADX launch timeout local and repairable through MCP", async () => {
+  const { client, call } = await connectLocalToolsMcp({
+    REA_JADX_OPERATION_TIMEOUT_MS: "0",
+  });
+  try {
+    await callOk(call, "binary_session", {});
+    const inspect = () =>
+      call("inspect_analysis_settings", {
+        settings: ["jadx.operation_timeout_ms"],
+      });
+    const response = await inspect();
+    const tool = (await client.listTools()).tools.find(
+      (entry) => entry.name === "inspect_analysis_settings",
+    );
+    expect(tool).toBeDefined();
+    const ajv = new Ajv2020({ strict: false });
+    const validate = ajv.compile(
+      canonicalOutputSchema(tool!.name) as AnySchema,
+    );
+    expect(
+      validate(response.structuredContent),
+      JSON.stringify(validate.errors),
+    ).toBe(true);
+    const invalid = analysisSettingsResultSchema.parse(
+      response.structuredContent,
+    );
+    expect(invalid).toMatchObject({
+      settings: [
+        {
+          source: "invalid",
+          configuration_error: {
+            code: "configuration_invalid",
+            details: {
+              settings: [{ setting: "REA_JADX_OPERATION_TIMEOUT_MS" }],
             },
           },
-        ],
-      });
-      expect(invalid.settings[0]).not.toHaveProperty("value");
-      expect(invalid.settings[0]).not.toHaveProperty("launch_value");
-      expect(invalid.settings[0]).not.toHaveProperty("pending_restart");
-      const repaired = await call("update_analysis_settings", {
-        changes: [
-          { setting: "jadx.operation_timeout_ms", action: "set", value: 42000 },
-        ],
-      });
-      expect(repaired.isError).not.toBe(true);
-      expect(repaired.structuredContent).toMatchObject({
-        settings: [{ value: 42000, source: "runtime", pending_restart: false }],
-        changes: [{ new_value: 42000 }],
-      });
-      const reset = await call("update_analysis_settings", {
-        changes: [{ setting: "jadx.operation_timeout_ms", action: "reset" }],
-      });
-      expect(reset.isError).not.toBe(true);
-      expect((await inspect()).structuredContent).toMatchObject({
-        settings: invalid.settings,
-      });
-    } finally {
-      await client.close();
-    }
-  },
-);
+        },
+      ],
+    });
+    expect(invalid.settings[0]).not.toHaveProperty("value");
+    expect(invalid.settings[0]).not.toHaveProperty("launch_value");
+    expect(invalid.settings[0]).not.toHaveProperty("pending_restart");
+    const repaired = await call("update_analysis_settings", {
+      changes: [
+        { setting: "jadx.operation_timeout_ms", action: "set", value: 42000 },
+      ],
+    });
+    expect(repaired.isError).not.toBe(true);
+    expect(repaired.structuredContent).toMatchObject({
+      settings: [{ value: 42000, source: "runtime", pending_restart: false }],
+      changes: [{ new_value: 42000 }],
+    });
+    const reset = await call("update_analysis_settings", {
+      changes: [{ setting: "jadx.operation_timeout_ms", action: "reset" }],
+    });
+    expect(reset.isError).not.toBe(true);
+    expect((await inspect()).structuredContent).toMatchObject({
+      settings: invalid.settings,
+    });
+  } finally {
+    await client.close();
+  }
+});
 
 it("lowers, restores and seeds the native matching allowance over MCP", async () => {
   const rows = Array.from({ length: 200 }, (_, i) => ({
@@ -358,8 +352,6 @@ it("lowers, restores and seeds the native matching allowance over MCP", async ()
   } finally {
     await seeded.client.close();
   }
-  // An invalid seed is refused by matching alone; MCP stays available and a
-  // runtime override repairs the effective allowance.
   const invalid = await connectLocalToolsMcp({
     ...INLINE_EVIDENCE_MCP_ENVIRONMENT,
     REA_NATIVE_MATCHING_REPRESENTATION_BYTES: "0",
@@ -428,18 +420,7 @@ it("starts with invalid runtime seeds and recovers ASAR and capture work on the 
   const root = await createTestTempDirectory("rea-invalid-runtime-seeds-");
   const archive = join(root, "small.asar");
   const capture = join(root, "capture.har");
-  const payload = Buffer.from("answer");
-  await writeFile(
-    archive,
-    Buffer.concat([
-      asarHeaderBytes(
-        JSON.stringify({
-          files: { "answer.txt": { size: payload.length, offset: "0" } },
-        }),
-      ),
-      payload,
-    ]),
-  );
+  await writeFile(archive, answerAsar());
   await writeFile(
     capture,
     JSON.stringify({

@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
 import type { AndroidAnalysisPort } from "../../../src/ports/android/AndroidAnalysisPort.js";
 import { ok } from "../../../src/domain/result.js";
+import { availableFixtureProvider } from "../../fixtures/analysisExecution.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { listedEvidenceCaller } from "../../support/mcp/listedEvidenceCaller.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -18,7 +19,6 @@ const engine = {
   heap_limit_mib: null,
 };
 
-/** `count` using nodes spread over three packages, five per top class. */
 const trace = (count: number) => ({
   engine,
   target_definition: "defined",
@@ -59,9 +59,7 @@ const connect = async (count: number) => {
   const path = join(root, "probe.apk");
   await writeOrderedZip(path, ["AndroidManifest.xml", "classes.dex"]);
   const provider: AndroidAnalysisPort = {
-    async inspectAvailability() {
-      return { status: "available", code: null, reason: null, diagnostics: {} };
-    },
+    inspectAvailability: async () => availableFixtureProvider(),
     async close() {},
     async execute(_target, request) {
       if (request.operation !== "trace_android_references")
@@ -71,7 +69,6 @@ const connect = async (count: number) => {
   };
   const { client } = await createApplicationMcpHarness({
     serverOptions: { androidAnalysis: provider },
-    // These cases cover the budget's choice for an omitted detail.
     testDelivery: "budgeted",
   });
   const { call, reply } = await listedEvidenceCaller(client);
@@ -182,6 +179,42 @@ it("returns a view page in the trace call and refuses a view without summary", a
     view: { kind: "android-references", facet: "references" },
   });
   expect(refused.isError).toBe(true);
+});
+
+it("pages exact top classes in index order with package and kind filters", async () => {
+  const { call, target } = await connect(300);
+  const summary = await call("trace_android_references", target);
+  const result = await call("inspect_analysis_view", {
+    source: {
+      kind: "retained-evidence",
+      evidence_id: summary.evidence_links[0],
+    },
+    view: {
+      kind: "android-references",
+      facet: "top-classes",
+      top_classes: [
+        "com.example.ui.Owner2",
+        "Owner0",
+        "Missing",
+        "com.example.ui.Owner0",
+        "com.example.ui.Owner2",
+      ],
+      packages: ["", "com.example.ui"],
+      kinds: ["method"],
+      offset: 1,
+      limit: 1,
+    },
+  });
+  expect(result.normalized_result).toMatchObject({
+    items: [
+      {
+        top_class: "com.example.ui.Owner2",
+        package: "com.example.ui",
+        references: 1,
+      },
+    ],
+    coverage: { total: 2, next_offset: null },
+  });
 });
 
 it("returns a small trace inline when detail is omitted", async () => {

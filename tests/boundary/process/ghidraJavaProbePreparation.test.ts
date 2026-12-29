@@ -19,7 +19,6 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { waitForProcessOwnershipInspection } from "../../../src/process/ProcessInspectionCancellation.js";
 import { releaseOwnedCleanup } from "../../support/cleanupRelease.js";
 
-// Long enough for an ordinary owned launch, short enough to keep the cold case quick.
 const PROBE_TIMEOUT_MS = 2_000;
 
 let inspectionResources = createInspectionResources();
@@ -29,10 +28,8 @@ afterEach(async () => {
   inspectionResources = createInspectionResources();
 });
 
-// Prepare the real inspector once; each case models its own first-time preparation.
 beforeAll(() => prepareProcessOwnershipInspection());
 
-/** Java-shaped Node command that records whether it was launched; not a JVM. */
 const writeJava = async () => {
   const home = await createTestTempDirectory("rea-java-preparation-");
   const launched = join(home, "launched");
@@ -65,7 +62,6 @@ it.runIf(process.platform === "darwin")(
     let cold = true;
     vi.spyOn(systemProcessOwnershipHost, "prepare").mockImplementation(
       async (signal) => {
-        // A cold Swift SDK cache makes the first preparation outlast the probe.
         if (cold) {
           await delay(PROBE_TIMEOUT_MS + 1_000, undefined, { signal });
           cold = false;
@@ -89,7 +85,6 @@ it.runIf(process.platform === "linux")(
   async () => {
     const java = await writeJava();
     vi.spyOn(systemProcessOwnershipHost, "prepare").mockImplementation(
-      // A stalled `ps` check has no time limit of its own.
       async (signal) => {
         await waitForProcessOwnershipInspection(60_000, signal);
       },

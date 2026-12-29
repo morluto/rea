@@ -1,3 +1,4 @@
+import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { access, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -38,8 +39,6 @@ const waiting = setInterval(() => {
 `;
 
 const writeUnavailableOwnershipCompiler = async (root: string) => {
-  // Controlled protocol facts force the refusal independently of native
-  // platform-binary visibility. No token ever authorizes a signal.
   const helper = `#!${process.execPath}
 const arguments_ = process.argv.slice(2);
 const identities = arguments_[0] === "--identities";
@@ -144,8 +143,6 @@ describe("process CLI cleanup errors", () => {
         }),
       );
       try {
-        // A retained PTY can keep its CLI process alive. Read the completed
-        // compiled command result before releasing the child and joining exit.
         const result = await cli.run({
           arguments: ["capture-process", scenario, "--json"],
           environment: {
@@ -179,8 +176,6 @@ describe("process CLI cleanup errors", () => {
           },
         });
       } finally {
-        // Release even when the CLI or an assertion fails. A target starting
-        // after this point also sees the release and exits without a signal.
         await writeFile(release, "release");
         const targetPid = await readFile(marker, "utf8").then(
           (value) => Number(value),
@@ -241,6 +236,7 @@ describe("process CLI errors", () => {
           analysisCliErrorEnvelopeSchema.safeParse(result.json).success,
         ).toBe(true);
         expect(result.json).toMatchObject({
+          error: "Process command failed",
           code: "invalid_request",
           category: "invalid_input",
           retryable: false,
@@ -256,7 +252,6 @@ describe("process CLI errors", () => {
         });
       }
 
-      // The comparison reads its captures as JSON inputs, naming the file.
       const missingLeft = join(root, "missing-left.json");
       const compared = await cli.run({
         arguments: [
@@ -320,8 +315,9 @@ describe("process CLI errors", () => {
       JSON.stringify({ executable: process.execPath, arguments: ["\0"] }),
     );
 
-    expect(await captureProcessScenarioFile(scenario)).toMatchObject({
-      error: "Process command failed",
+    const result = await captureProcessScenarioFile(scenario);
+    if (result.ok) throw new Error("Expected an input refusal");
+    expect(projectAnalysisError(result.error)).toMatchObject({
       code: "invalid_request",
       category: "invalid_input",
       details: {
@@ -353,8 +349,9 @@ describe("process CLI environment key diagnostics", () => {
       }),
     );
 
-    expect(await captureProcessScenarioFile(scenario)).toMatchObject({
-      error: "Process command failed",
+    const result = await captureProcessScenarioFile(scenario);
+    if (result.ok) throw new Error("Expected an input refusal");
+    expect(projectAnalysisError(result.error)).toMatchObject({
       code: "invalid_request",
       category: "invalid_input",
       details: {
@@ -383,7 +380,9 @@ describe("process CLI evidence validation", () => {
         arguments: ["-e", "process.stdout.write('minimal-capture')"],
       }),
     );
-    const evidence = await captureProcessScenarioFile(scenario);
+    const result = await captureProcessScenarioFile(scenario);
+    if (!result.ok) throw result.error;
+    const evidence = result.value;
     expect(evidence).toMatchObject({
       predicate_type: "rea.process-capture",
       operation: "capture_process_scenario",
@@ -413,7 +412,9 @@ describe("process CLI evidence validation", () => {
       }),
     );
 
-    const evidence = await captureProcessScenarioFile(scenario);
+    const result = await captureProcessScenarioFile(scenario);
+    if (!result.ok) throw result.error;
+    const evidence = result.value;
     expect(evidence).toMatchObject({
       predicate_type: "rea.process-scenario-plan",
       operation: "capture_process_scenario",
@@ -501,7 +502,7 @@ it("reports the JSON depth constraint through the compiled comparison CLI", asyn
   const root = await createTestTempDirectory("rea-process-cli-");
   const left = join(root, "left.json");
   const right = join(root, "right.json");
-  const input = INVESTIGATION_EXAMPLES.compare_process_captures.input;
+  const input = INVESTIGATION_EXAMPLES.compare_process_captures;
   await writeFile(left, JSON.stringify(input.left));
   await writeFile(right, JSON.stringify(input.right));
   const cli = fileURLToPath(

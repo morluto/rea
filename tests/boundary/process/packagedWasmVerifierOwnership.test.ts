@@ -29,7 +29,7 @@ export async function verifyPackagePack({ root, workspace, commands }) {
   appendFileSync(process.env.OWNERSHIP_EVENTS, JSON.stringify({ kind: "pack", root, workspace }) + "\\n");
   const tarball = join(workspace, "authored.tgz");
   writeFileSync(tarball, "authored archive boundary");
-  return { tarball };
+  return { tarball, installSpec: "rea-agents@" + tarball };
 }
 `;
 
@@ -39,7 +39,7 @@ import { appendFileSync } from "node:fs";
 const args = process.argv.slice(2);
 assert.equal(args[0], "install");
 assert.ok(args.includes("--ignore-scripts"));
-appendFileSync(process.env.OWNERSHIP_EVENTS, JSON.stringify({ kind: "install", prefix: args[args.indexOf("--prefix") + 1], home: process.env.HOME }) + "\\n");
+appendFileSync(process.env.OWNERSHIP_EVENTS, JSON.stringify({ kind: "install", spec: args.at(-1), prefix: args[args.indexOf("--prefix") + 1], home: process.env.HOME }) + "\\n");
 `;
 
 const PRIVATE_ROOT_OBSERVER = `
@@ -239,8 +239,6 @@ const expectHarnessFailureCleanup = async (
   expectOwnedCleanup(events, ready.runtime, [ready.leader, ready.descendant]);
 };
 
-// Packaging, installation, and WABT are authored boundaries. The copied verifier,
-// private runtime root, Node processes, ownership inspection, and cleanup are real.
 it.skipIf(process.platform === "win32").each([
   { denied: false, harnessFailure: false },
   { denied: true, harnessFailure: false },
@@ -254,8 +252,6 @@ it.skipIf(process.platform === "win32").each([
     const allow = workspace.path("allow-cleanup");
     const runtimeParent = await workspace.mkdir("runtime");
     await workspace.mkdir("scripts/lib");
-    // VerifierFixture loads src/process/PrivateRuntimeRoot.ts beside its
-    // copied scripts/lib, so the observer stands in for it there.
     await workspace.mkdir("src/process");
     await Promise.all([
       workspace.write("package.json", '{"type":"module"}\n'),
@@ -359,7 +355,11 @@ it.skipIf(process.platform === "win32").each([
           workspace: observed.runtime,
         }),
       ]);
-      expect(recorded.filter(({ kind }) => kind === "install")).toHaveLength(1);
+      expect(recorded.filter(({ kind }) => kind === "install")).toEqual([
+        expect.objectContaining({
+          spec: `rea-agents@${resolve(observed.runtime, "authored.tgz")}`,
+        }),
+      ]);
       expectOwnedCleanup(recorded, observed.runtime, observed.pids);
       expect(
         recorded.filter(

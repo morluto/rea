@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
 import { CdpConnection } from "../../../src/browser/CdpConnection.js";
+import { CdpTargetSessionOwner } from "../../../src/browser/CdpTargetSessionOwner.js";
 import { openCdpEndpoint } from "../../../src/browser/CdpTargetSession.js";
 import {
   PlaywrightScenarioServiceWorkers,
@@ -30,7 +31,6 @@ import { startFakeV8Inspector } from "../../fixtures/inspector/fakeV8Inspector.j
 import { phaseGate } from "../../support/lifecycleHarness.js";
 import { waitFor } from "../../support/testWait.js";
 
-// Keep real socket scheduling; expire only a timer whose owning phase is ready.
 beforeEach(() => {
   vi.spyOn(globalThis, "setTimeout");
   vi.spyOn(globalThis, "clearTimeout");
@@ -61,7 +61,6 @@ const expireTimer = (milliseconds: number): void => {
   try {
     timer.callback();
   } finally {
-    // The observation callback resolves naturally without cancelling its timer.
     clearTimeout(timer.timer);
   }
 };
@@ -476,11 +475,10 @@ it("stops a stalled blocked-service-worker check before discovery", async () => 
     } as unknown as ConstructorParameters<
       typeof PlaywrightScenarioServiceWorkers
     >[0],
-    browser.endpoint,
+    browserObservationEndpointSchema.parse(browser.endpoint),
     "allowed-page",
     commandTimeoutMs,
   );
-  // Keep the monotonic deadline and its explicitly expired timer in sync.
   const clock = vi.spyOn(performance, "now").mockReturnValue(1_000);
   const pending = workers.initialize();
   try {
@@ -532,7 +530,7 @@ it("keeps blocked service-worker attachment outside the discovery deadline", asy
     } as unknown as ConstructorParameters<
       typeof PlaywrightScenarioServiceWorkers
     >[0],
-    browser.endpoint,
+    browserObservationEndpointSchema.parse(browser.endpoint),
     "allowed-page",
     commandTimeoutMs,
   );
@@ -558,15 +556,13 @@ it("reports a stalled browser-socket handshake on the discovery deadline", async
   const commandTimeoutMs = 25_000;
   const server = await startStalledHandshake();
   const controller = new AbortController();
+  const owner = new CdpTargetSessionOwner();
   const pending = openCdpEndpoint(
     browserObservationEndpointSchema.parse(
       server.url("/devtools/browser/stalled"),
     ),
     "list_browser_targets",
-    controller.signal,
-    discoveryTimeoutMs,
-    undefined,
-    commandTimeoutMs,
+    { owner, signal: controller.signal, discoveryTimeoutMs, commandTimeoutMs },
   ).catch((cause: unknown) => cause);
   try {
     await waitFor(() => expect(server.sockets.size).toBe(1));
@@ -588,7 +584,7 @@ it("reports a stalled browser-socket handshake on the discovery deadline", async
   } finally {
     controller.abort();
     await pending;
-    await server.close();
+    await owner.close().finally(() => server.close());
   }
 });
 
@@ -814,28 +810,37 @@ it("clamps browser-socket handshake timers at MAX_NODE_TIMER_DELAY_MS without 32
   }
 
   const server = await startStalledHandshake();
+  const owner = new CdpTargetSessionOwner();
+  const stalledController = new AbortController();
+  const opening = openCdpEndpoint(
+    browserObservationEndpointSchema.parse(
+      server.url("/devtools/browser/max-deadline"),
+    ),
+    "list_browser_targets",
+    {
+      owner,
+      signal: stalledController.signal,
+      discoveryTimeoutMs: MAX_NODE_TIMER_DELAY_MS,
+    },
+  ).catch((cause: unknown) => cause);
   try {
-    const pending = openCdpEndpoint(
-      browserObservationEndpointSchema.parse(
-        server.url("/devtools/browser/max-deadline"),
-      ),
-      "list_browser_targets",
-      undefined,
-      MAX_NODE_TIMER_DELAY_MS,
-    ).catch((cause: unknown) => cause);
     await waitFor(() => expect(server.sockets.size).toBe(1));
     expireEveryTimer(MAX_NODE_TIMER_DELAY_MS);
-    const failure = await pending;
+    const failure = await opening;
     expect(failure).toBeInstanceOf(BrowserObservationError);
     if (!(failure instanceof BrowserObservationError))
       throw new Error("Expected maximum discovery deadline failure");
     expect(failure.userMessage).toContain(
       `CDP browser-socket discovery exceeded its ${String(MAX_NODE_TIMER_DELAY_MS)} ms discovery_timeout_ms deadline`,
     );
-    expect(failure.remediationAction).toContain(
-      `discovery_timeout_ms is already at the maximum ${String(MAX_NODE_TIMER_DELAY_MS)} ms`,
+    const projected = projectAnalysisError(failure);
+    expect(projected.remediation?.action).toContain(
+      "discovery_timeout_ms is already at its maximum",
     );
+    expect(projected.remediation?.action).not.toContain("Pass a larger");
   } finally {
-    await server.close();
+    stalledController.abort();
+    await opening;
+    await owner.close().finally(() => server.close());
   }
 });

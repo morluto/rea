@@ -1,56 +1,53 @@
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { ok } from "../../../src/domain/result.js";
 import { compactInstruction } from "../../../src/domain/native/nativeInstruction.fixture.js";
 import { connectGhidraMcp, sessionEvidence } from "./ghidraMcpHarness.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 
-it.each(["compact"] as const)(
-  "keeps the selected interior address and containing instruction separate (%s)",
-  async (profile) => {
-    const observed = {
-      ...compactInstruction(),
-      address: "overlay:0x1001",
-      status: "not-instruction-boundary",
-      procedure: null,
-      bytes: null,
-      length: null,
-      mnemonic: null,
-      raw_disassembly: null,
-      operands: [],
-      containing_instruction: {
-        address: "overlay:0x1000",
-        length: 4,
-        mnemonic: "sub",
-        raw_disassembly: "sub sp,sp,#0x10",
-        provenance: "ghidra-listing",
-      },
-    };
-    const harness = await connectGhidraMcp(
+it("keeps the selected interior address and containing instruction separate", async () => {
+  const observed = {
+    ...compactInstruction(),
+    address: "overlay:0x1001",
+    status: "not-instruction-boundary",
+    procedure: null,
+    bytes: null,
+    length: null,
+    mnemonic: null,
+    raw_disassembly: null,
+    operands: [],
+    containing_instruction: {
+      address: "overlay:0x1000",
+      length: 4,
+      mnemonic: "sub",
+      raw_disassembly: "sub sp,sp,#0x10",
+      provenance: "ghidra-listing",
+    },
+  };
+  const harness = closedAfterTest(
+    await connectGhidraMcp(
       "ghidra-containing-instruction",
       () => Promise.resolve(ok(observed)),
-      { environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: profile } },
-    );
-    try {
-      const result = await harness.mcp.callTool({
-        name: "inspect_native_instruction",
-        arguments: { address: observed.address },
-      });
-      expect(result.isError).not.toBe(true);
-      expect(
-        sessionEvidence(harness.session, result.structuredContent)
-          .normalized_result,
-      ).toMatchObject({
-        address: observed.address,
-        status: observed.status,
-        procedure: null,
-        bytes: null,
-        containing_instruction: observed.containing_instruction,
-      });
-    } finally {
-      await harness.close();
-    }
-  },
-);
+      { environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact" } },
+    ),
+  );
+  const result = await harness.mcp.callTool({
+    name: "inspect_native_instruction",
+    arguments: { address: observed.address },
+  });
+  expect(result.isError).not.toBe(true);
+  expect(
+    sessionEvidence(harness.session, result.structuredContent)
+      .normalized_result,
+  ).toMatchObject({
+    address: observed.address,
+    status: observed.status,
+    procedure: null,
+    bytes: null,
+    containing_instruction: observed.containing_instruction,
+  });
+});
 
 it.each(["missing", "unexpected"] as const)(
   "rejects a %s containing instruction at the Ghidra boundary",
@@ -71,21 +68,19 @@ it.each(["missing", "unexpected"] as const)(
           }
         : {}),
     };
-    const harness = await connectGhidraMcp("ghidra-invalid-containment", () =>
-      Promise.resolve(ok(observed)),
+    const harness = closedAfterTest(
+      await connectGhidraMcp("ghidra-invalid-containment", () =>
+        Promise.resolve(ok(observed)),
+      ),
     );
-    try {
-      const result = await harness.mcp.callTool({
-        name: "inspect_native_instruction",
-        arguments: { address: "0x1001" },
-      });
-      expect(parseMcpToolError(result).error).toMatchObject({
-        code: "unreadable_output",
-        details: { operation: "inspect_native_instruction" },
-      });
-    } finally {
-      await harness.close();
-    }
+    const result = await harness.mcp.callTool({
+      name: "inspect_native_instruction",
+      arguments: { address: "0x1001" },
+    });
+    expect(parseMcpToolError(result).error).toMatchObject({
+      code: "unreadable_output",
+      details: { operation: "inspect_native_instruction" },
+    });
   },
 );
 
@@ -109,67 +104,60 @@ it.each([
         provenance: "ghidra-listing",
       },
     };
-    const harness = await connectGhidraMcp("ghidra-invalid-coordinate", () =>
-      Promise.resolve(ok(observed)),
+    const harness = closedAfterTest(
+      await connectGhidraMcp("ghidra-invalid-coordinate", () =>
+        Promise.resolve(ok(observed)),
+      ),
     );
-    try {
-      const result = await harness.mcp.callTool({
-        name: "inspect_native_instruction",
-        arguments: { address: observed.address },
-      });
-      expect(parseMcpToolError(result).error).toMatchObject({
-        code: "unreadable_output",
-        details: { operation: "inspect_native_instruction" },
-      });
-    } finally {
-      await harness.close();
-    }
+    const result = await harness.mcp.callTool({
+      name: "inspect_native_instruction",
+      arguments: { address: observed.address },
+    });
+    expect(parseMcpToolError(result).error).toMatchObject({
+      code: "unreadable_output",
+      details: { operation: "inspect_native_instruction" },
+    });
   },
 );
 
-it.each(["compact"] as const)(
-  "retains a containing data identity without selecting a field (%s)",
-  async (profile) => {
-    const observed = {
-      ...compactInstruction(),
-      address: "overlay:0x1002",
-      status: "data",
-      procedure: null,
-      bytes: null,
-      length: null,
-      mnemonic: null,
-      raw_disassembly: null,
-      containing_data: {
-        address: "overlay:0x1000",
-        length: 5,
-        type_id: "/Record",
-        provenance: "ghidra-listing",
-      },
-    };
-    const harness = await connectGhidraMcp(
+it("retains a containing data identity without selecting a field", async () => {
+  const observed = {
+    ...compactInstruction(),
+    address: "overlay:0x1002",
+    status: "data",
+    procedure: null,
+    bytes: null,
+    length: null,
+    mnemonic: null,
+    raw_disassembly: null,
+    containing_data: {
+      address: "overlay:0x1000",
+      length: 5,
+      type_id: "/Record",
+      provenance: "ghidra-listing",
+    },
+  };
+  const harness = closedAfterTest(
+    await connectGhidraMcp(
       "ghidra-containing-data",
       () => Promise.resolve(ok(observed)),
-      { environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: profile } },
-    );
-    try {
-      const result = await harness.mcp.callTool({
-        name: "inspect_native_instruction",
-        arguments: { address: observed.address },
-      });
-      expect(result.isError).not.toBe(true);
-      expect(
-        sessionEvidence(harness.session, result.structuredContent)
-          .normalized_result,
-      ).toMatchObject({
-        address: observed.address,
-        status: "data",
-        containing_data: observed.containing_data,
-      });
-    } finally {
-      await harness.close();
-    }
-  },
-);
+      { environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact" } },
+    ),
+  );
+  const result = await harness.mcp.callTool({
+    name: "inspect_native_instruction",
+    arguments: { address: observed.address },
+  });
+  expect(result.isError).not.toBe(true);
+  expect(
+    sessionEvidence(harness.session, result.structuredContent)
+      .normalized_result,
+  ).toMatchObject({
+    address: observed.address,
+    status: "data",
+    containing_data: observed.containing_data,
+  });
+});
 
 it.each([
   ["missing", undefined],
@@ -226,19 +214,17 @@ it("rejects data containment on a decoded instruction", async () => {
       provenance: "ghidra-listing",
     },
   };
-  const harness = await connectGhidraMcp("ghidra-unexpected-data", () =>
-    Promise.resolve(ok(observed)),
+  const harness = closedAfterTest(
+    await connectGhidraMcp("ghidra-unexpected-data", () =>
+      Promise.resolve(ok(observed)),
+    ),
   );
-  try {
-    const result = await harness.mcp.callTool({
-      name: "inspect_native_instruction",
-      arguments: { address: observed.address },
-    });
-    expect(parseMcpToolError(result).error).toMatchObject({
-      code: "unreadable_output",
-      details: { operation: "inspect_native_instruction" },
-    });
-  } finally {
-    await harness.close();
-  }
+  const result = await harness.mcp.callTool({
+    name: "inspect_native_instruction",
+    arguments: { address: observed.address },
+  });
+  expect(parseMcpToolError(result).error).toMatchObject({
+    code: "unreadable_output",
+    details: { operation: "inspect_native_instruction" },
+  });
 });

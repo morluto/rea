@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { nativeDispatchMetadataInputSchema } from "../domain/native/objcSwiftMetadata.js";
 import { nativeProcedureInputSchema } from "../domain/native/nativeProcedureInput.js";
+import { inspectProcedureHardwareInstructionsInputSchema } from "../domain/firmware/hardwareInstructionChannels.js";
 import { decompileDirectoryInputSchema } from "./decompileDirectory.js";
 import { nativeValueTraceInputSchema } from "../domain/native/nativeValueTrace.js";
 import { nativeInvestigationTraceLimitsSchema } from "../domain/native/nativeInvestigationGraph.js";
@@ -8,6 +9,9 @@ const traceLiteralInputSchema = z.strictObject({
   query: z.string().min(1),
   case_sensitive: z.boolean().default(false),
 });
+
+export const OBJC_CLASS_PATTERN_GUIDANCE =
+  "Use pattern for a case-sensitive literal substring of the name or label. Empty matches all.";
 
 export const DEFAULT_CALL_RELATIONSHIP_DIRECTION = "forward";
 export const MAX_ENHANCED_RECORDS = 20_000;
@@ -18,19 +22,21 @@ export type CallRelationshipDirection = z.output<
   typeof callRelationshipDirectionSchema
 >;
 
-/** Input schemas shared by MCP registration and enhanced application dispatch. */
 export const enhancedInputSchemas = {
   trace_native_values: nativeValueTraceInputSchema,
   inspect_native_dispatch_metadata: nativeDispatchMetadataInputSchema,
-  get_objc_classes: z.strictObject({ pattern: z.string().default("") }),
+  get_objc_classes: z.strictObject({
+    pattern: z.string().default("").describe(OBJC_CLASS_PATTERN_GUIDANCE),
+    max_input_bytes: nativeDispatchMetadataInputSchema.shape.max_input_bytes,
+  }),
   get_objc_protocols: z.strictObject({}),
   batch_decompile: z.strictObject({
     addresses: z
       .array(
         z.string().min(1).describe("A provider-normalized procedure address"),
       )
-      .max(MAX_ENHANCED_RECORDS)
-      .default([]),
+      .min(1)
+      .max(MAX_ENHANCED_RECORDS),
   }),
   decompile_all: decompileDirectoryInputSchema,
   get_call_graph: z.strictObject({
@@ -93,9 +99,10 @@ export const enhancedInputSchemas = {
       .describe("Zero-based starting xref index; defaults to 0"),
   }),
   binary_overview: z.strictObject({}),
-  // Provider input excludes delivery detail, which belongs to the MCP tool contract.
   analyze_function: nativeProcedureInputSchema,
   inspect_native_api: nativeProcedureInputSchema,
+  inspect_procedure_hardware_instructions:
+    inspectProcedureHardwareInstructionsInputSchema,
   trace_feature: traceLiteralInputSchema,
   trace_call_path: z
     .strictObject({

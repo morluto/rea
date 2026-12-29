@@ -3,30 +3,18 @@ import { isRecord } from "../../kernel/isRecord.js";
 import { parseJsonWithDuplicatePolicy } from "../jsonDuplicateMember.js";
 import { err, ok, type Result } from "../result.js";
 
-/**
- * One `tshark -T json` packet's `_source.layers` record. Export metadata
- * (`_index`, `_score`) is not packet data and is dropped here.
- */
 export type TsharkPacketLayers = Record<string, unknown>;
 
-/**
- * Bounds on reading one `tshark -T json` document. `maxBytes` admits the
- * UTF-8 text; `maxDecodedBytes` bounds a conservative estimate of the object
- * graph `JSON.parse` would build, checked before parsing. `decodedBytes` is
- * shared across the acquisitions of one inspection.
- */
 export interface TsharkJsonBudget {
   readonly maxBytes: number;
   readonly maxDecodedBytes: number;
   decodedBytes: number;
 }
 
-/** Why a `tshark -T json` document is not a packet array. */
 export type TsharkJsonEnvelopeFailure =
   | { readonly kind: "malformed-json"; readonly cause: unknown }
   | { readonly kind: "malformed-packet"; readonly reason: string };
 
-/** Why a budgeted read of a `tshark -T json` document stopped. */
 export type TsharkJsonFailure =
   | TsharkJsonEnvelopeFailure
   | { readonly kind: "cancelled"; readonly cause: unknown }
@@ -35,11 +23,6 @@ export type TsharkJsonFailure =
 
 const YIELD_INTERVAL = 65_536;
 
-/**
- * Estimate the expanded graph of `text` and stop when it exceeds the budget.
- * The estimate charges every string, container and member separator before
- * `JSON.parse` allocates them.
- */
 const chargeExpansion = async (
   text: string,
   budget: TsharkJsonBudget,
@@ -88,17 +71,9 @@ const chargeExpansion = async (
   return undefined;
 };
 
-/**
- * Parse a `tshark -T json` document as the ordered `_source.layers` record of
- * each packet. This owns the export envelope; interpreting the layers (flat
- * `-e` fields or a protocol tree) belongs to the caller. The caller has
- * already bounded `text`; `readTsharkJsonPackets` also bounds its expansion.
- */
 export const parseTsharkJsonPackets = (
   text: string,
 ): Result<TsharkPacketLayers[], TsharkJsonEnvelopeFailure> => {
-  // Both tshark callers pass `--no-duplicate-keys`, so tshark merges repeated
-  // protocol and field names into arrays before REA parses the JSON document.
   const parsed = parseJsonWithDuplicatePolicy(text, "last-wins");
   if (!parsed.ok) return err({ kind: "malformed-json", cause: parsed.cause });
   const decoded = parsed.value;
@@ -124,11 +99,6 @@ export const parseTsharkJsonPackets = (
   return ok(packets);
 };
 
-/**
- * Admit a `tshark -T json` document against its byte and expansion budget,
- * yielding to the event loop and observing `signal` while estimating, then
- * parse it with `parseTsharkJsonPackets`.
- */
 export const readTsharkJsonPackets = async (
   text: string,
   budget: TsharkJsonBudget,

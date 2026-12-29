@@ -13,10 +13,11 @@ import {
 export const managedMetadataTokenSchema = z.string().regex(/^0x[0-9a-f]{8}$/u);
 const offsetSchema = z.int().min(0);
 
-/**
- * Parser coverage of one managed inspection. `unavailable` means the parser
- * examined nothing of that kind, unlike `partial`, which records a known gap.
- */
+const metadataRowCoordinates = {
+  token: managedMetadataTokenSchema,
+  row_offset: offsetSchema,
+};
+
 export const managedInspectionStateSchema = z.enum([
   ...knownCoverageStatusSchema.options,
   "unavailable",
@@ -25,11 +26,6 @@ export type ManagedInspectionState = z.infer<
   typeof managedInspectionStateSchema
 >;
 
-/**
- * What a result derived from one managed inspection can claim about its
- * coverage: an unavailable inspection examined nothing, so what it would cover
- * is unknown rather than partially known.
- */
 export const managedInspectionCoverage = (
   state: ManagedInspectionState,
 ): CoverageStatus => (state === "unavailable" ? "unknown" : state);
@@ -56,8 +52,7 @@ const assemblyIdentitySchema = z.object({
   flags: z.int().min(0).max(0xffff_ffff),
   hash_algorithm: z.int().min(0).max(0xffff_ffff),
   public_key: publicKeyIdentitySchema,
-  token: managedMetadataTokenSchema,
-  row_offset: offsetSchema,
+  ...metadataRowCoordinates,
 });
 
 const moduleRowCoordinates = {
@@ -65,8 +60,7 @@ const moduleRowCoordinates = {
   mvid: cliMetadataGuidSchema.nullable(),
   enc_id: cliMetadataGuidSchema.nullable(),
   enc_base_id: cliMetadataGuidSchema.nullable(),
-  token: managedMetadataTokenSchema,
-  row_offset: offsetSchema,
+  ...metadataRowCoordinates,
 };
 
 const moduleIdentitySchema = z.object({
@@ -86,10 +80,6 @@ export type UnresolvedManagedModuleName = z.infer<
   typeof unresolvedModuleNameSchema
 >;
 
-/**
- * What a managed inspection established about the CLI metadata: none present,
- * read in full or in part, or present but unreadable.
- */
 export const managedMetadataStatusSchema = z.enum([
   "absent",
   ...knownCoverageStatusSchema.options,
@@ -124,8 +114,7 @@ const assemblyReferenceSchema = z.object({
   public_key_or_token: publicKeyIdentitySchema,
   hash_value_sha256: digestSchema.nullable(),
   hash_value_length: z.int().min(0),
-  token: managedMetadataTokenSchema,
-  row_offset: offsetSchema,
+  ...metadataRowCoordinates,
 });
 
 const managedResourceSchema = z.object({
@@ -137,8 +126,7 @@ const managedResourceSchema = z.object({
   declared_offset: z.int().min(0).max(0xffff_ffff),
   data_length: z.int().min(0).nullable(),
   data_sha256: digestSchema.nullable(),
-  token: managedMetadataTokenSchema,
-  row_offset: offsetSchema,
+  ...metadataRowCoordinates,
 });
 
 const customAttributeSchema = z.object({
@@ -148,8 +136,7 @@ const customAttributeSchema = z.object({
   value_length: z.int().min(0),
   value_sha256: digestSchema,
   decoded_fixed_string: z.string().nullable(),
-  token: managedMetadataTokenSchema,
-  row_offset: offsetSchema,
+  ...metadataRowCoordinates,
 });
 
 const managedSignatureSchema = z.object({
@@ -172,8 +159,7 @@ const managedSignatureSchema = z.object({
 });
 
 const managedTypeSchema = z.object({
-  token: managedMetadataTokenSchema,
-  row_offset: offsetSchema,
+  ...metadataRowCoordinates,
   namespace: z.string(),
   name: z.string(),
   full_name: z.string(),
@@ -201,10 +187,8 @@ const managedTypeSchema = z.object({
   }),
 });
 
-/** One ExportedType row: a type this assembly exports from another module or forwards. */
 const managedExportedTypeSchema = z.object({
-  token: managedMetadataTokenSchema,
-  row_offset: offsetSchema,
+  ...metadataRowCoordinates,
   namespace: z.string(),
   name: z.string(),
   flags: z.int().min(0).max(0xffff_ffff),
@@ -214,8 +198,7 @@ const managedExportedTypeSchema = z.object({
 });
 
 const managedFieldSchema = z.object({
-  token: managedMetadataTokenSchema,
-  row_offset: offsetSchema,
+  ...metadataRowCoordinates,
   declaring_type_token: managedMetadataTokenSchema.nullable(),
   declaring_type: z.string().nullable(),
   name: z.string(),
@@ -239,7 +222,6 @@ const managedExceptionRegionSchema = z.object({
     .describe(
       "Raw build-local catch type token; not a cross-artifact identity",
     ),
-  /** Resolved from this artifact's own metadata; raw token remains build-local. */
   class_type: z.string().nullable(),
   class_type_name_sha256: digestSchema
     .nullable()
@@ -273,6 +255,19 @@ const managedInstructionAnchorSchema = z.object({
     "unknown",
   ]),
   operand: z.string().nullable(),
+  switch_targets: z
+    .array(z.int())
+    .exactOptional()
+    .describe(
+      "Ordered CIL byte offsets derived from signed switch displacements relative to the end of the complete table; targets are observed, not validated control-flow edges. Omitted in historical evidence.",
+    ),
+  switch_fallthrough: z
+    .int()
+    .min(0)
+    .exactOptional()
+    .describe(
+      "CIL byte offset immediately after the complete switch table; also the base for its signed displacements. Omitted in historical evidence.",
+    ),
 });
 
 const managedMethodBodySchema = z.object({
@@ -313,8 +308,7 @@ const managedMethodBodySchema = z.object({
 });
 
 const managedMethodSchema = z.object({
-  token: managedMetadataTokenSchema,
-  row_offset: offsetSchema,
+  ...metadataRowCoordinates,
   declaring_type_token: managedMetadataTokenSchema.nullable(),
   declaring_type: z.string().nullable(),
   name: z.string(),
@@ -325,13 +319,10 @@ const managedMethodSchema = z.object({
   body: managedMethodBodySchema,
 });
 
-// Declaring types are namespace-qualified like TypeDef `full_name`, nested
-// types keep bare names, and a generic instantiation names its generic type.
 const declaringTypeNameSchema = z.string().nullable();
 
 const managedMemberReferenceSchema = z.object({
-  token: managedMetadataTokenSchema,
-  row_offset: offsetSchema,
+  ...metadataRowCoordinates,
   parent_token: managedMetadataTokenSchema.nullable(),
   parent_name: declaringTypeNameSchema.describe(
     "Name of a TypeDef, TypeRef, or generic-instantiation TypeSpec parent; null for other parents or when unknown",
@@ -351,14 +342,12 @@ const managedUserStringSchema = z.object({
 });
 
 const managedModuleReferenceSchema = z.object({
-  token: managedMetadataTokenSchema,
-  row_offset: offsetSchema,
+  ...metadataRowCoordinates,
   name: z.string(),
 });
 
 export const managedNativeImportSchema = z.object({
-  token: managedMetadataTokenSchema,
-  row_offset: offsetSchema,
+  ...metadataRowCoordinates,
   mapping_flags: z.int().min(0).max(0xffff),
   mapping_flags_hex: z.string().regex(/^0x[0-9a-f]{4}$/u),
   member_token: managedMetadataTokenSchema.nullable(),
@@ -390,8 +379,7 @@ export const managedNativeImportSchema = z.object({
 });
 
 const managedNativeImplementationSchema = z.object({
-  token: managedMetadataTokenSchema,
-  row_offset: offsetSchema,
+  ...metadataRowCoordinates,
   name: z.string(),
   rva: z.int().min(0).max(0xffff_ffff),
   flags: z.int().min(0).max(0xffff),
@@ -481,11 +469,9 @@ const managedParseIssueSchema = z.object({
   scope: z.string().min(1),
   offset: offsetSchema.nullable(),
   detail: z.string().min(1),
-  /** The request parameter that bounded a resource-limit issue. */
   limit: analysisParameterLimitSchema.exactOptional(),
 });
 
-/** Provider-neutral, execution-free PE/CLI triage and identity result. */
 export const managedArtifactInspectionSchema = z.object({
   artifact: managedArtifactReferenceSchema,
   pe: z.object({
@@ -577,7 +563,6 @@ const UNEXAMINED_MEMBER_COLLECTIONS = [
   "field_accesses",
 ] as const;
 
-/** Provider-neutral, execution-free metadata/signature/IL member inspection. */
 export const managedMemberInspectionSchema = z
   .object({
     signature_resolution: z
@@ -592,24 +577,17 @@ export const managedMemberInspectionSchema = z
     metadata: managedMetadataSummarySchema,
     identity_scope: managedTokenIdentityScopeSchema,
     types: z.array(managedTypeSchema),
-    // False means a NestedClass row was unreadable or invalid, not that no
-    // nested types exist.
     nesting_read: z
       .boolean()
       .describe(
         "Whether all NestedClass rows were read and valid; false means nesting is incomplete. Individual name digests can remain unresolved for missing, cyclic or over-deep enclosing chains.",
       ),
-    // Null means the table was not examined (member decoding exceeded capacity),
-    // not that it was empty.
     exported_types: z.array(managedExportedTypeSchema).nullable(),
     fields: z.array(managedFieldSchema),
     methods: z.array(managedMethodSchema),
     member_refs: z.array(managedMemberReferenceSchema),
     call_edges: z.array(managedCallEdgeSchema),
     field_accesses: z.array(managedFieldAccessSchema),
-    // Distinct #US literals loaded by ldstr in the inspected method bodies, in
-    // token order, with their own coverage: #US issues never enter the member
-    // coverage. null means they were not examined, not that there were none.
     user_strings: z
       .object({
         state: knownCoverageStatusSchema,
@@ -617,7 +595,6 @@ export const managedMemberInspectionSchema = z
         issues: z.array(managedParseIssueSchema),
       })
       .nullable(),
-    /** Caller-selected declaring types; null when every type was inspected. */
     selection: z
       .object({
         type_names: z.array(z.string().min(1)).min(1),
@@ -648,8 +625,6 @@ export const managedMemberInspectionSchema = z
   .superRefine((result, context) => {
     validateUnresolvedDefinitions(result, context);
     if (result.signature_resolution !== null) return;
-    // Null resolution means member decoding exceeded capacity, so no member was
-    // examined; a member beside it would carry an unattested signature digest.
     for (const key of UNEXAMINED_MEMBER_COLLECTIONS)
       if (result[key].length > 0)
         context.addIssue({
@@ -660,7 +635,6 @@ export const managedMemberInspectionSchema = z
         });
   });
 
-/** Provider-neutral managed/native boundary observations from PE/CLI metadata. */
 export const managedNativeBoundaryInspectionSchema = z.object({
   artifact: managedArtifactReferenceSchema,
   module: moduleIdentitySchema.nullable(),

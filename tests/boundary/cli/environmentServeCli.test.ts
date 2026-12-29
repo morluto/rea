@@ -18,6 +18,7 @@ import {
 } from "../../fixtures/environmentServe.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+// distinct-adapter: CLI checks manifest parent refusal, missing --evidence usage error, unreadable manifest path and authenticated capture capacity refusal before listening. MCP boundary checks replay-only manifest tool listing, exact/best-effort replay records and replacement state loading through the data plane.
 
 describe("rea environment-serve refusals", () => {
   cliTest(

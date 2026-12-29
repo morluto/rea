@@ -7,7 +7,6 @@ import {
 import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.js";
 import type { Result } from "../../src/domain/result.js";
 
-/** Assert the service returned the same owner error and its cause. */
 export const expectOwnerError = <T>(
   result: Result<T, AnalysisError>,
   failure: AnalysisError,
@@ -20,7 +19,6 @@ export const expectOwnerError = <T>(
   return result.error;
 };
 
-/** A JSON-safe incomplete observation stays on the owner error. */
 export const expectKeptPartial = (
   error: AnalysisError,
   partial: unknown,
@@ -34,7 +32,6 @@ export const expectKeptPartial = (
   });
 };
 
-/** A completed value failed output validation, including after a late abort. */
 export const expectOutputError = (
   result: Result<unknown, AnalysisError>,
 ): void => {
@@ -45,7 +42,6 @@ export const expectOutputError = (
   if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisOutputError);
 };
 
-/** Cancellation won before the provider ran. */
 export const expectPreemptedCancellation = (
   result: Result<unknown, AnalysisError>,
   cause: unknown,
@@ -58,7 +54,6 @@ export const expectPreemptedCancellation = (
   expect(providerCalls).toBe(0);
 };
 
-/** A non-JSON partial is cleared and recorded as a secondary output failure. */
 export const expectDroppedPartial = (
   error: AnalysisError,
   reason: string,

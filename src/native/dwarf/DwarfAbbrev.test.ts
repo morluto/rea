@@ -1,19 +1,39 @@
 import { describe, expect, it } from "vitest";
 import { MAX_DWARF_ABBREV_ENTRIES } from "../../domain/native/dwarfUnits.js";
 import { DwarfAbbrevCache } from "./DwarfAbbrev.js";
-import { abbrevTable, uleb } from "./DwarfUnits.fixture.js";
+import { abbrevTable, compileUnitAbbrev, uleb } from "./DwarfUnits.fixture.js";
 
 const cache = (bytes: Buffer) => new DwarfAbbrevCache(bytes, true);
 
+it("distinguishes a DWARF table terminator from a null abbreviation tag", () => {
+  expect(cache(Buffer.of(0)).get(0)).toMatchObject({
+    kind: "ok",
+    end: 1,
+    entries: new Map(),
+  });
+  const bytes = abbrevTable([
+    { code: 1, tag: 0, children: false, attributes: [] },
+  ]);
+  expect(cache(bytes).get(0)).toMatchObject({
+    kind: "malformed",
+    message: "Abbreviation tag must be nonzero",
+  });
+});
+
 describe("DWARF abbreviation tables", () => {
-  it("parses implicit_const and caches the table", () => {
-    const bytes = abbrevTable([
-      {
-        code: 1,
+  const abbrevTableOfSize = (entries: number) =>
+    abbrevTable(
+      Array.from({ length: entries }, (_, index) => ({
+        code: index + 1,
         tag: 0x11,
         children: false,
-        attributes: [{ name: 0x13, form: 0x21, implicit: 0x1c }],
-      },
+        attributes: [],
+      })),
+    );
+
+  it("parses implicit_const and caches the table", () => {
+    const bytes = compileUnitAbbrev([
+      { name: 0x13, form: 0x21, implicit: 0x1c },
     ]);
     const table = cache(bytes);
     const first = table.get(0);
@@ -27,7 +47,7 @@ describe("DWARF abbreviation tables", () => {
     });
   });
 
-  it("rejects a duplicate code, a children flag other than 0 or 1, and an offset past the section", () => {
+  it("rejects duplicate codes and a children flag other than 0 or 1", () => {
     const entry = Buffer.concat([
       uleb(7),
       uleb(0x11),
@@ -50,10 +70,13 @@ describe("DWARF abbreviation tables", () => {
       kind: "malformed",
       message: "Abbreviation children flag is not 0 or 1",
     });
-    expect(cache(Buffer.from([0])).get(4)).toMatchObject({
-      kind: "malformed",
-      message: "Abbreviation offset is outside .debug_abbrev",
-    });
+  });
+
+  it("rejects offsets outside the section, including the exact end", () => {
+    const table = cache(Buffer.of(0));
+    for (const offset of [-1, 1, 4])
+      expect(table.get(offset)).toEqual({ kind: "out-of-range" });
+    expect(cache(Buffer.alloc(0)).get(0)).toEqual({ kind: "out-of-range" });
   });
 
   it("stops at the abbreviation entry budget", () => {
@@ -72,18 +95,28 @@ describe("DWARF abbreviation tables", () => {
     expect(parsed.kind).toBe("budget");
   });
 
-  it("applies the entry budget per table and evicts instead of refusing a later table", () => {
-    const full = abbrevTable(
-      Array.from({ length: MAX_DWARF_ABBREV_ENTRIES }, (_, index) => ({
-        code: index + 1,
-        tag: 0x11,
-        children: false,
-        attributes: [],
-      })),
-    );
-    const next = abbrevTable([
-      { code: 1, tag: 0x11, children: false, attributes: [] },
+  it.each([
+    { name: 0, form: 0x0b },
+    { name: 0x25, form: 0 },
+  ])("rejects a half-zero attribute pair $name/$form", (attribute) => {
+    expect(cache(compileUnitAbbrev([attribute])).get(0)).toMatchObject({
+      kind: "malformed",
+    });
+  });
+
+  it("accepts unknown nonzero attributes before the zero-pair terminator", () => {
+    const attribute = { name: 0x2001, form: 0x0b };
+    const parsed = cache(compileUnitAbbrev([attribute])).get(0);
+    expect(parsed.kind).toBe("ok");
+    if (parsed.kind !== "ok") return;
+    expect(parsed.entries.get(1)?.attributes).toEqual([
+      { ...attribute, implicit: null },
     ]);
+  });
+
+  it("applies the entry budget per table and evicts instead of refusing a later table", () => {
+    const full = abbrevTableOfSize(MAX_DWARF_ABBREV_ENTRIES);
+    const next = compileUnitAbbrev([]);
     const tables = cache(Buffer.concat([full, next]));
     const first = tables.get(0);
     expect(first.kind).toBe("ok");
@@ -95,18 +128,9 @@ describe("DWARF abbreviation tables", () => {
   });
 
   it("refreshes reused tables and evicts only the least recently used table", () => {
-    const table = (entries: number) =>
-      abbrevTable(
-        Array.from({ length: entries }, (_, index) => ({
-          code: index + 1,
-          tag: 0x11,
-          children: false,
-          attributes: [],
-        })),
-      );
-    const first = table(1);
-    const second = table(MAX_DWARF_ABBREV_ENTRIES - 1);
-    const third = table(1);
+    const first = abbrevTableOfSize(1);
+    const second = abbrevTableOfSize(MAX_DWARF_ABBREV_ENTRIES - 1);
+    const third = abbrevTableOfSize(1);
     const secondOffset = first.length;
     const thirdOffset = secondOffset + second.length;
     const tables = cache(Buffer.concat([first, second, third]));
@@ -128,25 +152,16 @@ describe("DWARF abbreviation tables", () => {
   });
 
   it("recognizes a section that holds exactly one table", () => {
-    const table = abbrevTable([
-      { code: 1, tag: 0x11, children: false, attributes: [] },
-    ]);
+    const table = compileUnitAbbrev([]);
     expect(cache(table).holdsOneTable()).toBe(true);
     expect(cache(Buffer.concat([table, table])).holdsOneTable()).toBe(false);
     expect(cache(Buffer.from([1])).holdsOneTable()).toBe(false);
   });
 
   it("bounds aggregate parsing work when overlapping tables evict each other", () => {
-    const full = abbrevTable(
-      Array.from({ length: MAX_DWARF_ABBREV_ENTRIES }, (_, index) => ({
-        code: index + 1,
-        tag: 0x11,
-        children: false,
-        attributes: [],
-      })),
-    );
+    const full = abbrevTableOfSize(MAX_DWARF_ABBREV_ENTRIES);
     const tables = cache(full);
-    const secondOffset = 5; // First entry: code, tag, children, and two zeroes.
+    const secondOffset = 5;
     expect(tables.get(0).kind).toBe("ok");
     let exhausted = false;
     for (let index = 0; index < 256; index += 1) {

@@ -6,42 +6,19 @@ import { absoluteLocalPathStringSchema } from "../localPath.js";
 import type { JsonValue } from "../jsonValue.js";
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
 
-/** Fixed SQLite value/record and complete-worker-reply allowance. */
 export const SQLITE_DATABASE_OUTPUT_BYTES = 16 * 1024 * 1024;
 
-/** SQLite exposes this table as a row source but omits its own catalog entry. */
 export const SQLITE_SCHEMA_TABLE_NAME = "sqlite_schema";
-/**
- * The only other spelling SQLite resolves in every schema.
- *
- * "Alternative Names" in the schema-table documentation: `sqlite_master` "works anywhere",
- * while `sqlite_temp_schema` and `sqlite_temp_master` only resolve for the TEMP database.
- * PRAGMA inventory and the stored catalog bytes use the canonical spelling only, so a caller
- * name has to be normalized before those lookups.
- */
 export const SQLITE_SCHEMA_TABLE_ALIAS = "sqlite_master";
-/** The canonical catalog spelling for a recognized caller spelling. */
 export const sqliteCatalogSpelling = (name: string): string =>
   name === SQLITE_SCHEMA_TABLE_ALIAS ? SQLITE_SCHEMA_TABLE_NAME : name;
 export const sqliteSchemaHasObjectDeclaration = (name: string): boolean =>
   sqliteCatalogSpelling(name) !== SQLITE_SCHEMA_TABLE_NAME;
 
-/** Default ordinary-table sample size when the caller selects a table. */
 export const SQLITE_ROW_LIMIT_DEFAULT = 20;
-/** Execution budget, bounded by the runtime's signed 32-bit timer range. */
 export const DEFAULT_SQLITE_WORKER_TIMEOUT_MS = 30_000;
-/**
- * Combined database and WAL bytes copied into the private snapshot when
- * producer_limits.input_bytes is omitted. The copy streams to disk, so a
- * larger value costs disk, not memory: up to this much private disk per
- * inspection, and the provider admits two at a time.
- */
 export const DEFAULT_SQLITE_INPUT_BYTES = 2 * 1024 * 1024 * 1024;
 
-/**
- * The snapshot input budget, as the per-call parameter that raises it, with
- * the combined database and WAL size the refused snapshot needs when known.
- */
 export const sqliteInputLimit = (
   effectiveValue: number,
   requiredValue?: number,
@@ -63,14 +40,12 @@ const artifactSchema = z.strictObject({
   bytes: nonnegative,
 });
 
-/** Fields that require the caller to select one ordinary table. */
 export const SQLITE_TABLE_REQUIRED_SELECTION_FIELDS = [
   "row_limit",
   "columns",
   "row_offset",
 ] as const;
 
-/** Shared row/schema selection constraints, independent of path transport. */
 export const sqliteTableSelectionSchema = requirePresence(
   z.strictObject({
     table: z
@@ -91,6 +66,12 @@ export const sqliteTableSelectionSchema = requirePresence(
       .optional()
       .describe(
         "Default: compact inventory without a table, or detailed selected-table schema with a table. selected_table requires table. Database explicitly expands all stored declarations and supported columns.",
+      ),
+    include_index_terms: z
+      .boolean()
+      .optional()
+      .describe(
+        "Include ordered index terms from pragma_index_xinfo for indexes in the requested schema scope; default false.",
       ),
     row_limit: z
       .int()
@@ -122,7 +103,6 @@ export const sqliteTableSelectionSchema = requirePresence(
   ],
 );
 
-/** Inspect one frozen database and its sibling WAL, with optional ordinary-table rows. */
 export const inspectSqliteDatabaseInputSchema = sqliteTableSelectionSchema
   .safeExtend({
     path: absoluteLocalPathStringSchema.describe(
@@ -143,7 +123,6 @@ export const inspectSqliteDatabaseInputSchema = sqliteTableSelectionSchema
   .describe("When schema_scope is selected_table, also provide table.")
   .meta(sqliteTableSelectionSchema.meta() ?? {});
 
-/** JSON-safe SQLite cells retain integers, binary content and special REAL values. */
 export const sqliteValueSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("null") }),
   z.strictObject({
@@ -163,7 +142,47 @@ export const sqliteValueSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("blob"), hex }),
 ]);
 
-/** Frozen schema facts and explicitly bounded selected records, without arbitrary SQL. */
+const sqliteIndexTermSchema = z.strictObject({
+  seqno: nonnegative,
+  cid: z
+    .int()
+    .min(-2)
+    .describe("Table column cid, -1 for rowid, or -2 for an expression term."),
+  name: z
+    .string()
+    .nullable()
+    .describe("Column name, or null for rowid and expression terms."),
+  desc: z.boolean(),
+  collation: z.string(),
+  key: z.boolean(),
+});
+
+export const sqliteRowWindowIssue = (
+  rows: {
+    readonly returned_rows: number;
+    readonly row_limit: number;
+    readonly truncated: boolean;
+    readonly order: "rowid" | "primary_key" | "unspecified";
+    readonly row_offset: number;
+    readonly next_row_offset: number | null;
+  },
+  valueCount: number,
+  rectangular: boolean,
+) =>
+  rows.returned_rows !== valueCount ||
+  rows.returned_rows > rows.row_limit ||
+  !rectangular ||
+  rows.next_row_offset !==
+    (rows.truncated && rows.order !== "unspecified"
+      ? rows.row_offset + rows.returned_rows
+      : null)
+    ? {
+        code: "custom" as const,
+        message:
+          "Selected row counts, column dimensions and the next window must match the retained values",
+      }
+    : undefined;
+
 export const sqliteDatabaseSchema = z.strictObject({
   artifact: artifactSchema,
   wal: artifactSchema.nullable(),
@@ -225,6 +244,7 @@ export const sqliteDatabaseSchema = z.strictObject({
         table: z.string(),
         sql: z.string().nullable().optional(),
         root_page: nonnegative,
+        terms: z.array(sqliteIndexTermSchema).optional(),
       }),
     ),
     views: z.array(
@@ -265,21 +285,13 @@ export const sqliteDatabaseSchema = z.strictObject({
     })
     .nullable()
     .superRefine((rows, context) => {
-      if (
-        rows !== null &&
-        (rows.returned_rows !== rows.values.length ||
-          rows.returned_rows > rows.row_limit ||
-          rows.values.some((row) => row.length !== rows.columns.length) ||
-          rows.next_row_offset !==
-            (rows.truncated && rows.order !== "unspecified"
-              ? rows.row_offset + rows.returned_rows
-              : null))
-      )
-        context.addIssue({
-          code: "custom",
-          message:
-            "Selected row counts, column dimensions and the next window must match the retained values",
-        });
+      if (rows === null) return;
+      const issue = sqliteRowWindowIssue(
+        rows,
+        rows.values.length,
+        rows.values.every((row) => row.length === rows.columns.length),
+      );
+      if (issue !== undefined) context.addIssue(issue);
     }),
   limitations: z.array(z.string()),
 });
@@ -290,7 +302,6 @@ export type InspectSqliteDatabaseInput = z.infer<
 export type SqliteDatabase = z.infer<typeof sqliteDatabaseSchema>;
 export type SqliteValue = z.infer<typeof sqliteValueSchema>;
 
-/** Preserve explicit caller selections while omitting absent optional values from JSON. */
 export const sqliteInspectionParameters = (
   input: InspectSqliteDatabaseInput,
 ): Readonly<Record<string, JsonValue>> => ({
@@ -303,6 +314,9 @@ export const sqliteInspectionParameters = (
   ...(input.schema_scope === undefined
     ? {}
     : { schema_scope: input.schema_scope }),
+  ...(input.include_index_terms === undefined
+    ? {}
+    : { include_index_terms: input.include_index_terms }),
   ...(input.row_limit === undefined ? {} : { row_limit: input.row_limit }),
   ...(input.row_offset === undefined ? {} : { row_offset: input.row_offset }),
   ...(input.producer_limits === undefined
@@ -315,7 +329,6 @@ export const sqliteInspectionParameters = (
       }),
 });
 
-/** One contract owner interprets omitted scope for adapters and selection checks. */
 export const sqliteSchemaScope = (
   input: InspectSqliteDatabaseInput,
 ): SqliteDatabase["schema"]["scope"] =>

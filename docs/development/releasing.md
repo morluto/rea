@@ -20,9 +20,15 @@ records authorization for that candidate, then publishes to npm. The public
 GitHub release and final tag are created only after the npm checks pass. MCP
 Registry publication follows GitHub. Every step uses the same reviewed commit.
 After qualification, a separate runner with read-only repository/actions
-permissions restores the retained tarball and verifier runtime. It installs
-that exact archive into an empty prefix, then exercises CLI help/discovery and
-the real stdio MCP catalog/session contract. Installation finishes before the
+permissions restores the retained tarball and verifier runtime. This runner
+and the published-package verifier are Ubuntu jobs with a shared sparse checkout.
+They keep root install inputs, patches, the preparation action, verifier scripts
+and their source dependencies. Unrelated application, adapter and composition
+trees, nested verifier and fixture scripts, Vitest suites, test helpers, authored
+skills and the changelog stay out of these checkouts. The rehearsal runner
+installs that exact archive into an empty
+prefix, then exercises CLI help/discovery and the real stdio MCP
+catalog/session contract. Installation finishes before the
 protocol deadline begins, with dependency lifecycle scripts disabled. The npm
 publisher downloads the original qualified archive and manifest, validates their
 source/run/attempt,
@@ -35,6 +41,12 @@ Pinned Node/npm, Actions and the runner remain trusted toolchain inputs. Neither
 job rebuilds or repacks the archive.
 This rehearsal checks package consumption on the Linux release runner;
 qualification retains its broader native-host and real-provider checks.
+
+The npm publisher checks out only its package metadata, configuration and
+built-in validation scripts. MCP publication keeps its metadata checker and
+local action. Recovery loads the current action separately from the verified
+release's `server.json`. Keep these sparse selections aligned with their script
+imports when changing publication helpers.
 
 Before publishing, npm lookup failures and malformed metadata stop the job.
 An existing version must match the qualified tarball's SHA-512 and intended
@@ -75,10 +87,14 @@ job checks the advertised catalog with every client engine and, in full qualific
 
 To check the archive itself, for example when auditing a release or
 investigating a client report, install the exact qualified archive: the
-`package.tgz` in the release run's `verified-release-package` artifact, which
-the publish job uploads unchanged. A root `npm pack` is not that archive; it
-lacks the release manifest, `npm-shrinkwrap.json` and bundled dependencies. The
-check needs Go and Python 3.10 or later on the host. It runs in a subshell, so
+`package.tgz` in the release run's `verified-release-package` artifact.
+The Linux x64 `package-e2e` job uploads it during full qualification with
+seven days of retention. The npm publisher downloads that same archive.
+If the artifact is missing, check the qualification job and artifact expiry.
+A root `npm pack` lacks the release manifest, `npm-shrinkwrap.json` and bundled
+dependencies.
+
+The check needs Go and Python 3.10 or later on the host. It runs in a subshell, so
 its cleanup trap removes the archive, installed package and Python engines on
 success or failure without replacing your shell's own trap.
 
@@ -152,6 +168,11 @@ gh workflow run release-recovery.yml --ref main \
   -f version=6.5.0 -f release_run_id=38564502044
 ```
 
+Recovery uses a sparse controller checkout with complete commit and tag history.
+It keeps source, scripts, install hooks and npm inputs, and omits docs, website
+and Vitest suites. The released-source checkout stays complete so its registry
+metadata checker runs from the selected release revision.
+
 Select the existing version and its original automatic Release run. Recovery
 requires that run's successful exact-source CI gate plus a successful npm write
 or registry-byte verification. It recognizes verification in either the older
@@ -183,8 +204,9 @@ the optional manual path below. It retains explicit prepare and publish phases.
 
 Automatic main proposals and manual checkpoint preparation use
 `scripts/release-proposal.mjs` with the pinned release-please dependency.
-The controller applies `patches/release-please+17.11.2.patch` only when invoked;
-normal dependency installation and published-package installation do not apply it.
+Source checkout preparation applies `patches/release-please+17.11.2.patch`.
+The controller also checks and applies it when invoked. After the patch changes,
+run `npm ci` to replace an older patched dependency in a source checkout.
 The patch avoids commit-file backfills, associated PR file lists and path splitting
 for a single root Node package with the default changelog, default or
 always-bump-minor versioning, no path exclusions and no explicit plugins. Other
@@ -194,6 +216,17 @@ and `BEGIN_COMMIT_OVERRIDE` needs the merged PR body. Skipped file lists remain
 unknown rather than being reported as empty. The controller sizes commit search
 from the complete selected Git history, and a missing known release boundary
 fails before proposal creation.
+
+When files are omitted, each history page requests one associated PR per commit
+and checks whether more exist. If any commit has more associations or lacks a
+definitive pagination result, the controller discards that page and reads the
+same cursor with the original limit of ten PRs per commit. This preserves
+page-wide merge attribution and the remaining retry budget. File attribution
+always uses the original limit.
+
+On pushes to main, the proposal job fetches every commit and only the current
+tree. Keep the local commit count independent of paths. Reading older trees
+would require another fetch after checkout has removed its credentials.
 
 History-page reads retry GitHub's canonical internal GraphQL response error within
 the existing five-retry budget and exponential backoff. Each retry uses the same
@@ -419,6 +452,11 @@ Record these outcomes separately:
 
 - GitHub release and tag, including the resolved commit SHA.
 - npm's exact version and integrity, with the published-package canary passed.
+- The Windows x64 addon SHA-256 from the published npm package. Verify the
+  archive against `dist.integrity`, hash `rea-windows-x64.node` and compare
+  the result with `artifactSha256` in its manifest. Add the version and
+  matching digest to the [Windows addon table](https://github.com/morluto/rea/blob/main/native/windows/README.md#published-windows-x64-addon-digests)
+  when updating main after publication.
 - MCP Registry's exact server version and matching npm package version.
 
 A GitHub tag alone does not establish npm or MCP Registry publication.

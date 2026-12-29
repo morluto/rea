@@ -11,6 +11,7 @@ import {
   GPU_TOKEN_BYTES_LIMIT,
   type GpuCodeObjectsBudgets,
 } from "../domain/gpu/gpuCodeObjectsBudgets.js";
+import { gpuLocation } from "./GpuObject.js";
 import { rejectGpu } from "./GpuSource.js";
 interface Token {
   readonly value: string;
@@ -32,7 +33,6 @@ const isWhitespaceAt = (text: string, at: number, code: number): boolean =>
     ? code === 0x20 || (code >= 0x09 && code <= 0x0d)
     : /\s/u.test(text[at]!);
 
-/** Byte coordinates are accumulated once, including non-ASCII comments and quoted strings. */
 function* tokens(
   text: string,
   maxTokenBytes: number | (() => number) = DEFAULT_GPU_TOKEN_BYTES,
@@ -104,8 +104,6 @@ function* tokens(
       continue;
     }
     if (isPtxWordChar(code)) {
-      // Dot-prefixed keywords remain separate when their whitespace is omitted.
-      // Internal dots in names, instruction mnemonics and version literals stay intact.
       const keyword = code === 0x2e;
       at += 1;
       byte += 1;
@@ -133,7 +131,6 @@ const integer = (token: string | undefined): number | null => {
   const value = Number(token);
   return Number.isSafeInteger(value) ? value : null;
 };
-/** Read a single nonnegative PTX integer literal used as an array extent. */
 const arrayExtent = (token: string | undefined): number | null => {
   if (token === undefined) return null;
   const digits = token.endsWith("U") ? token.slice(0, -1) : token;
@@ -148,7 +145,6 @@ const arrayExtent = (token: string | undefined): number | null => {
 };
 const alignmentValue = (token: string | undefined): number | null => {
   const value = integer(token);
-  // A logarithm can round a neighboring large integer to a whole exponent.
   return value !== null &&
     value > 0 &&
     2 ** Math.round(Math.log2(value)) === value
@@ -170,7 +166,6 @@ const sizeOf = (type: string | undefined): number | null => {
   return match === null ? null : Number(match[1]) / 8;
 };
 const identifier = /^(?:%?[A-Za-z_$][\w$@.]*|%[0-9][A-Za-z0-9_$]*)$/u;
-/** Stream register names/ranges without retaining the declaration token list. */
 const registerDeclaration = (
   next: () => Token,
 ): { type: string; count: number | null } => {
@@ -302,14 +297,11 @@ const declaration = (
       layoutKnown = false;
     else size *= count;
   }
-  // Explicit alignment was checked at admission. Natural alignment comes
-  // from the supported power-of-two scalar and vector sizes.
   if (align === null || !layoutKnown)
     return { name, type, size: null, align: null };
   return { name, type, size, align };
 };
 
-/** Entry declarations and virtual resources; no instruction semantics or physical register claims. */
 export function* readPtxKernels(
   text: string,
   objectId: string,
@@ -441,7 +433,6 @@ export function* readPtxKernels(
     } else if (t.value !== "{" && t.value !== ";" && !t.value.startsWith(".")) {
       rejectGpu("Malformed PTX entry name or parameters");
     }
-    // Entry directives can occur between the parameter list and body.
     let headerTokens = 0;
     while (t.value !== "{" && t.value !== ";") {
       if (++headerTokens > 65536) rejectGpu("PTX entry header is too large");
@@ -501,7 +492,6 @@ export function* readPtxKernels(
           end = t.end;
           continue;
         }
-        // Call prototypes contain formal .reg/.param declarations, not entry resources.
         if (t.value === ".callprototype") {
           for (t = next(); t.value !== ";"; t = next()) {
             if (t.value === "}") rejectGpu("Malformed PTX call prototype");
@@ -539,6 +529,11 @@ export function* readPtxKernels(
         }
       }
     }
+    const location = gpuLocation(
+      { containerId: objectId },
+      token.start,
+      end - token.start,
+    );
     const kernel: GpuKernel = {
       id: `${objectId}/entry@${token.start.toString(16)}`,
       object_id: objectId,
@@ -557,21 +552,9 @@ export function* readPtxKernels(
       },
       shared_bytes: shared,
       private_bytes: null,
-      location: {
-        container_id: objectId,
-        offset: token.start,
-        size: end - token.start,
-        section_index: null,
-        section_name: null,
-      },
+      location,
       sources: {
-        parameters: {
-          container_id: objectId,
-          offset: token.start,
-          size: end - token.start,
-          section_index: null,
-          section_name: null,
-        },
+        parameters: { ...location },
         registers: null,
         shared: null,
         private: null,
@@ -618,7 +601,6 @@ export interface PtxTargetFacts {
   readonly limitation: string | null;
 }
 
-/** Single-pass `.target` directive accumulator shared by target discovery and module parsing. */
 export interface PtxTargetTracker {
   observe(spelling: string | undefined): void;
   markMalformed(): void;
@@ -684,16 +666,9 @@ export const createPtxTargetTracker = (): PtxTargetTracker => {
   };
 };
 
-/** PTX's compute spelling is an alias for the corresponding baseline SM target. */
 export const ptxTargetIdentity = (target: string): string =>
   target.replace(/^compute_(\d+[a-z]?)$/u, "sm_$1");
 
-/**
- * Incremental standalone PTX candidate recognizer. Skips leading whitespace
- * (including UTF-8 BOM and Unicode whitespace) and `//` or `/* ... *\/` comments
- * across chunks to verify the first module token is `.version <major>.<minor>`
- * without applying caller object or token budgets to non-PTX inputs.
- */
 export const createPtxVersionScanner = (): {
   feed(chunk: Uint8Array): "yes" | "no" | "incomplete";
   finish(): "yes" | "no";
@@ -706,14 +681,11 @@ export const createPtxVersionScanner = (): {
     | "block-star"
     | "version-word"
     | "after-version"
-    | "after-slash"
-    | "after-line-comment"
-    | "after-block-comment"
-    | "after-block-star"
     | "version-major"
     | "version-minor";
   const VERSION_DIRECTIVE = ".version";
   let state: State = "leading";
+  let afterComment: "leading" | "after-version" = "leading";
   let wordIndex = 0;
   let majorValue = 0;
   let hasMajorDigit = false;
@@ -740,7 +712,6 @@ export const createPtxVersionScanner = (): {
         utf8Expected = 0;
         return ws ? "incomplete" : "no";
       }
-      // Invalid UTF-8 continuation sequence cannot be whitespace.
       utf8Pending = [];
       utf8Expected = 0;
       return "no";
@@ -757,7 +728,8 @@ export const createPtxVersionScanner = (): {
           return "incomplete";
         }
         if (byte === 0x2f) {
-          state = state === "leading" ? "slash" : "after-slash";
+          afterComment = state;
+          state = "slash";
           return "incomplete";
         }
         if (state === "leading") {
@@ -772,35 +744,23 @@ export const createPtxVersionScanner = (): {
         hasMajorDigit = true;
         return "incomplete";
       }
-      if (state === "slash" || state === "after-slash") {
-        if (byte === 0x2f) {
-          state = state === "slash" ? "line-comment" : "after-line-comment";
-          return "incomplete";
-        }
-        if (byte === 0x2a) {
-          state = state === "slash" ? "block-comment" : "after-block-comment";
-          return "incomplete";
-        }
-        return "no";
-      }
-      if (state === "line-comment" || state === "after-line-comment") {
-        if (byte === 0x0a)
-          state = state === "line-comment" ? "leading" : "after-version";
+      if (state === "slash") {
+        if (byte === 0x2f) state = "line-comment";
+        else if (byte === 0x2a) state = "block-comment";
+        else return "no";
         return "incomplete";
       }
-      if (state === "block-comment" || state === "after-block-comment") {
-        if (byte === 0x2a)
-          state = state === "block-comment" ? "block-star" : "after-block-star";
+      if (state === "line-comment") {
+        if (byte === 0x0a) state = afterComment;
         return "incomplete";
       }
-      if (state === "block-star" || state === "after-block-star") {
-        if (byte === 0x2f) {
-          state = state === "block-star" ? "leading" : "after-version";
-          return "incomplete";
-        }
-        if (byte !== 0x2a)
-          state =
-            state === "block-star" ? "block-comment" : "after-block-comment";
+      if (state === "block-comment") {
+        if (byte === 0x2a) state = "block-star";
+        return "incomplete";
+      }
+      if (state === "block-star") {
+        if (byte === 0x2f) state = afterComment;
+        else if (byte !== 0x2a) state = "block-comment";
         return "incomplete";
       }
       if (state === "version-word") {
@@ -831,7 +791,6 @@ export const createPtxVersionScanner = (): {
         }
         return "no";
       }
-      // state === "version-minor"
       if (byte >= 0x30 && byte <= 0x39) {
         minorValue = minorValue * 10 + (byte - 0x30);
         if (!Number.isSafeInteger(minorValue)) return "no";
@@ -859,7 +818,6 @@ export const createPtxVersionScanner = (): {
   };
 };
 
-/** Resolve all module-scope targets through the highest numbered architecture. */
 export const readPtxTarget = (
   text: string,
   maxTokenBytes: number = DEFAULT_GPU_TOKEN_BYTES,
@@ -900,9 +858,6 @@ export const readPtxTarget = (
         continue;
       }
       if (token.value === "}") {
-        // The kernel reader rejects an unmatched close as an unbalanced body.
-        // Keep scanning so the object stays recognized, but the target is not
-        // established from structure that inspection cannot accept.
         if (depth === 0) tracker.markMalformed();
         else depth--;
         continue;
@@ -912,7 +867,6 @@ export const readPtxTarget = (
       const value = stream.next();
       tracker.observe(value.done ? undefined : value.value.value);
     }
-    // A body still open at end of text is truncated, as kernel inspection reports.
     if (depth !== 0) tracker.markMalformed();
   } catch (cause) {
     if (!(cause instanceof BinaryFormatFailure)) throw cause;

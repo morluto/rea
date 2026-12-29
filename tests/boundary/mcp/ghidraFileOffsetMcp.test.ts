@@ -1,6 +1,8 @@
 import { access } from "node:fs/promises";
 
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { z } from "zod";
 
 import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
@@ -20,9 +22,6 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { GhidraFixtureLauncher } from "../providers/ghidra/ghidraClient.fixture.js";
 import { waitFor } from "../../support/testWait.js";
 
-// Only installation discovery and the Java bridge are simulated. The bridge
-// fixture answers with the production address_to_file_offset codes; requests
-// cross the real client socket, provider projection and public adapters.
 const ghidraSession = (launcher: GhidraFixtureLauncher) => {
   const config = parseConfig({ GHIDRA_INSTALL_DIR: "/fixture/ghidra" });
   if (!config.ok) throw config.error;
@@ -67,7 +66,6 @@ const sessionStatus = z.object({
   }),
 });
 
-/** Open the process executable through the fixture bridge and public MCP. */
 const connectFileOffsetMcp = async () => {
   const launcher = new GhidraFixtureLauncher();
   const harness = await createApplicationMcpHarness({
@@ -85,7 +83,6 @@ const connectFileOffsetMcp = async () => {
   };
   const refused = async (address: string) =>
     parseMcpToolError(await call(address)).error;
-  // A per-address outcome must not mark the operation unavailable.
   const runId = async () => {
     const status = sessionStatus.parse(
       (await tool("binary_session")).structuredContent,
@@ -122,82 +119,74 @@ const BSS_MESSAGE =
   "Address 0x2004 is in uninitialized Ghidra memory block .bss";
 
 it("reports file-backed, uninitialized and unmapped addresses through MCP without schema repair", async () => {
-  const mcp = await connectFileOffsetMcp();
-  try {
-    expect(await mcp.mapped("0x1005")).toEqual({
-      address: "0x1005",
-      file_offset: 5,
-    });
-    const run = await mcp.runId();
+  const mcp = closedAfterTest(await connectFileOffsetMcp());
+  expect(await mcp.mapped("0x1005")).toEqual({
+    address: "0x1005",
+    file_offset: 5,
+  });
+  const run = await mcp.runId();
 
-    // The caller's non-canonical spelling survives beside the canonical reason.
-    const bss = await mcp.refused("0X2004");
-    expect(bss).toMatchObject({
-      code: "invalid_request",
-      category: "invalid_input",
-      retryable: false,
-      details: {
-        operation: "address_to_file_offset",
-        issues: [
-          {
-            path: ["address"],
-            reason: "invalid_value",
-            message: BSS_MESSAGE,
-            observed: { address: "0X2004", file_mapping: "uninitialized" },
-          },
-        ],
-        diagnostics: {
-          diagnostic_scope: "request",
-          remote_code: "address_uninitialized",
+  const bss = await mcp.refused("0X2004");
+  expect(bss).toMatchObject({
+    code: "invalid_request",
+    category: "invalid_input",
+    retryable: false,
+    details: {
+      operation: "address_to_file_offset",
+      issues: [
+        {
+          path: ["address"],
+          reason: "invalid_value",
+          message: BSS_MESSAGE,
+          observed: { address: "0X2004", file_mapping: "uninitialized" },
         },
+      ],
+      diagnostics: {
+        diagnostic_scope: "request",
+        remote_code: "address_uninitialized",
       },
-    });
-    expect(bss.message.startsWith(`${BSS_MESSAGE}. `)).toBe(true);
-    expect(bss).not.toHaveProperty("recovery");
-    expect(bss.remediation.action).toContain("inspect_native_load_image");
-    expect(bss.remediation.action).not.toContain("tools/list");
-    expect(bss.details?.diagnostics).not.toHaveProperty("stdout");
+    },
+  });
+  expect(bss.message.startsWith(`${BSS_MESSAGE}. `)).toBe(true);
+  expect(bss).not.toHaveProperty("recovery");
+  expect(bss.remediation.action).toContain("inspect_native_load_image");
+  expect(bss.remediation.action).not.toContain("tools/list");
+  expect(bss.details?.diagnostics).not.toHaveProperty("stdout");
 
-    const unmapped = await mcp.refused("0x3000");
-    expect(unmapped).toMatchObject({
-      code: "invalid_request",
-      details: {
-        issues: [
-          {
-            message: "Address 0x3000 is outside every Ghidra memory block",
-            observed: { address: "0x3000", file_mapping: "unmapped" },
-          },
-        ],
-        diagnostics: { remote_code: "address_unmapped" },
-      },
-    });
-    expect(unmapped).not.toHaveProperty("recovery");
+  const unmapped = await mcp.refused("0x3000");
+  expect(unmapped).toMatchObject({
+    code: "invalid_request",
+    details: {
+      issues: [
+        {
+          message: "Address 0x3000 is outside every Ghidra memory block",
+          observed: { address: "0x3000", file_mapping: "unmapped" },
+        },
+      ],
+      diagnostics: { remote_code: "address_unmapped" },
+    },
+  });
+  expect(unmapped).not.toHaveProperty("recovery");
 
-    // Malformed syntax is still an input-contract violation.
-    expect(await mcp.refused("not-an-address")).toMatchObject({
-      code: "invalid_request",
-      message: expect.stringMatching(/input.*invalid/iu),
-      recovery: {
-        kind: "inspect_input_contract",
-        operation: "address_to_file_offset",
-      },
-      details: {
-        issues: [{ path: ["address"], reason: "invalid_format" }],
-      },
-    });
+  expect(await mcp.refused("not-an-address")).toMatchObject({
+    code: "invalid_request",
+    message: expect.stringMatching(/input.*invalid/iu),
+    recovery: {
+      kind: "inspect_input_contract",
+      operation: "address_to_file_offset",
+    },
+    details: {
+      issues: [{ path: ["address"], reason: "invalid_format" }],
+    },
+  });
 
-    // Refusals keep the same provider session and operation availability.
-    expect(await mcp.runId()).toBe(run);
-    expect(await mcp.mapped("0x1000")).toEqual({
-      address: "0x1000",
-      file_offset: 0,
-    });
-    expect(mcp.launcher.processes).toHaveLength(1);
-    // The malformed spelling never reached the bridge.
-    await waitFor(() => expect(mcp.bridgeCalls()).toHaveLength(4));
-  } finally {
-    await mcp.close();
-  }
+  expect(await mcp.runId()).toBe(run);
+  expect(await mcp.mapped("0x1000")).toEqual({
+    address: "0x1000",
+    file_offset: 0,
+  });
+  expect(mcp.launcher.processes).toHaveLength(1);
+  await waitFor(() => expect(mcp.bridgeCalls()).toHaveLength(4));
 });
 
 const segments = z.array(
@@ -213,53 +202,45 @@ const skippedCoverage = z.object({
 const hex = (value: bigint) => `0x${value.toString(16)}`;
 
 it("maps the last byte of a file-backed block and refuses the first address past each block", async () => {
-  const mcp = await connectFileOffsetMcp();
-  try {
-    // Take block edges from the bridge's own replies: list_segments ends are
-    // exclusive and byte-search coverage ends are inclusive.
-    const text = segments
-      .parse(
-        parseEvidence((await mcp.tool("list_segments")).structuredContent)
-          .normalized_result,
-      )
-      .find(({ name }) => name === ".text");
-    const bss = skippedCoverage
-      .parse(
-        parseEvidence(
-          (await mcp.tool("search_bytes", { pattern: "48 8b" }))
-            .structuredContent,
-        ).normalized_result,
-      )
-      .searched.skipped_uninitialized.find(({ segment }) => segment === ".bss");
-    expect(text).toMatchObject({ start: "0x1000", end: "0x1100" });
-    expect(bss).toMatchObject({ start: "0x2000", end: "0x200f" });
-    if (text === undefined || bss === undefined)
-      throw new Error("Fixture omitted its memory blocks");
+  const mcp = closedAfterTest(await connectFileOffsetMcp());
+  const text = segments
+    .parse(
+      parseEvidence((await mcp.tool("list_segments")).structuredContent)
+        .normalized_result,
+    )
+    .find(({ name }) => name === ".text");
+  const bss = skippedCoverage
+    .parse(
+      parseEvidence(
+        (await mcp.tool("search_bytes", { pattern: "48 8b" }))
+          .structuredContent,
+      ).normalized_result,
+    )
+    .searched.skipped_uninitialized.find(({ segment }) => segment === ".bss");
+  expect(text).toMatchObject({ start: "0x1000", end: "0x1100" });
+  expect(bss).toMatchObject({ start: "0x2000", end: "0x200f" });
+  if (text === undefined || bss === undefined)
+    throw new Error("Fixture omitted its memory blocks");
 
-    const lastText = BigInt(text.end) - 1n;
-    expect(await mcp.mapped(hex(lastText))).toEqual({
-      address: hex(lastText),
-      file_offset: Number(lastText - BigInt(text.start)),
+  const lastText = BigInt(text.end) - 1n;
+  expect(await mcp.mapped(hex(lastText))).toEqual({
+    address: hex(lastText),
+    file_offset: Number(lastText - BigInt(text.start)),
+  });
+  for (const [value, remoteCode, outcome] of [
+    [BigInt(text.end), "address_unmapped", "unmapped"],
+    [BigInt(bss.start), "address_uninitialized", "uninitialized"],
+    [BigInt(bss.end), "address_uninitialized", "uninitialized"],
+    [BigInt(bss.end) + 1n, "address_unmapped", "unmapped"],
+  ] as const)
+    expect(await mcp.refused(hex(value))).toMatchObject({
+      code: "invalid_request",
+      details: {
+        issues: [{ observed: { address: hex(value), file_mapping: outcome } }],
+        diagnostics: { remote_code: remoteCode },
+      },
     });
-    for (const [value, remoteCode, outcome] of [
-      [BigInt(text.end), "address_unmapped", "unmapped"],
-      [BigInt(bss.start), "address_uninitialized", "uninitialized"],
-      [BigInt(bss.end), "address_uninitialized", "uninitialized"],
-      [BigInt(bss.end) + 1n, "address_unmapped", "unmapped"],
-    ] as const)
-      expect(await mcp.refused(hex(value))).toMatchObject({
-        code: "invalid_request",
-        details: {
-          issues: [
-            { observed: { address: hex(value), file_mapping: outcome } },
-          ],
-          diagnostics: { remote_code: remoteCode },
-        },
-      });
-    await waitFor(() => expect(mcp.bridgeCalls()).toHaveLength(5));
-  } finally {
-    await mcp.close();
-  }
+  await waitFor(() => expect(mcp.bridgeCalls()).toHaveLength(5));
 });
 
 it("gives the CLI analysis path the same unbacked-address outcome as MCP", async () => {

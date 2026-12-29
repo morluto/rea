@@ -188,6 +188,23 @@ it("does not mistake an unsupported array extent identifier for the parameter na
   ]);
   expect(row!.coverage).toBe("partial");
 });
+it.each([
+  ["before the body", '.pragma "nounroll"; {'],
+  ["inside the body", '{ .pragma "nounroll";'],
+])("reads a percent-prefixed entry with a pragma %s", (_place, opening) => {
+  const entry = `.entry %k(.param .u32 input) ${opening} .reg .b32 %r<3>; ret; }`;
+  const [row] = [...readPtxKernels(entry, "object")];
+  expect(row).toMatchObject({
+    coverage: "complete",
+    kernel: {
+      name: "%k",
+      parameter_bytes: 4,
+      registers: { virtual: [{ type: ".b32", count: 3 }] },
+      location: { size: entry.length },
+    },
+  });
+});
+
 it("excludes call-prototype formals from entry virtual register counts", () => {
   const [row] = [
     ...readPtxKernels(
@@ -309,8 +326,6 @@ it("does not preempt non-PTX recognition with max_token_bytes but enforces it af
     ),
   ).toThrow("PTX token exceeds the string budget");
 
-  // Long leading-zero version numbers (> 32 bytes) must agree between the
-  // incremental scanner and readPtxTarget, and header tokens remain bounded by max_token_bytes.
   const longZeroVersion = `.version ${"0".repeat(40)}8.${"0".repeat(40)}0\n.target sm_80\n`;
   const scanner = createPtxVersionScanner();
   expect(scanner.feed(Buffer.from(longZeroVersion))).toBe("yes");

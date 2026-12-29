@@ -10,20 +10,22 @@ import {
   kunaExternalSpecRecordSchema,
   type KunaExternalSpecRecord,
 } from "./KunaSpecIdentity.js";
-import type {
-  KunaInventoryFunction,
-  KunaProjectFunction,
-} from "./KunaProjectFiles.js";
+import type { KunaInventory, KunaProjectFunction } from "./KunaProjectFiles.js";
 import type { KunaProjectFileStates } from "./KunaProjectState.js";
 
-/** A manifest names five files and their digests; anything larger is not ours. */
 export const MANIFEST_MAX_BYTES = 64 * 1024;
 
 export const KEY_PATTERN = /^[0-9a-f]{64}$/u;
 
 const SHA256_PATTERN = /^[0-9a-f]{64}$/u;
 
-/** Inputs that determine an export's content. Each one is part of the cache key. */
+const functionBoundsRecordSchema = z.strictObject({
+  sha256: z.string().regex(SHA256_PATTERN),
+  only: z.boolean(),
+});
+
+type KunaFunctionBoundsRecord = z.infer<typeof functionBoundsRecordSchema>;
+
 export interface KunaProjectKeyInputs {
   readonly targetSha256: string;
   readonly targetBasename: string;
@@ -31,26 +33,14 @@ export interface KunaProjectKeyInputs {
   readonly kunaCommand: string;
   readonly kunaExecutable: string;
   readonly kunaVersion: string;
-  /**
-   * `--jobs 1` is Kuna's reference answer; more jobs decompile without
-   * callee-first prototypes and change some bodies.
-   */
   readonly jobs: number;
-  /**
-   * Selected external specification trees. Empty keeps the historical key:
-   * a release executable with no `KUNA_SPECS` or `SLEIGHHOME` does not gain
-   * a new cache identity. A selected tree includes its path and content
-   * digest, or a per-inspection fence when that digest cannot be made.
-   */
   readonly externalSpecs: readonly KunaExternalSpecRecord[];
+  readonly functionBounds?: KunaFunctionBoundsRecord | undefined;
 }
 
-/** Content address of one export: every input that can change its bytes. */
 export const kunaProjectKey = (inputs: KunaProjectKeyInputs): string =>
   sha256Hex(
     serializeCanonicalValue({
-      // The entry layout and manifest meaning are REA's code: a new release
-      // keys new entries, and older ones are retired as foreign manifests.
       producer: releaseProducerIdentity(),
       target_sha256: inputs.targetSha256,
       target_basename: inputs.targetBasename,
@@ -62,6 +52,9 @@ export const kunaProjectKey = (inputs: KunaProjectKeyInputs): string =>
       ...(inputs.externalSpecs.length === 0
         ? {}
         : { external_specs: inputs.externalSpecs }),
+      ...(inputs.functionBounds === undefined
+        ? {}
+        : { function_bounds: inputs.functionBounds }),
     }) ?? "",
   );
 
@@ -83,10 +76,8 @@ const manifestSchema = z
       kuna_executable: z.string(),
       kuna_version: z.string().min(1),
       jobs: z.int().positive(),
-      // Absent on exports written before specification identity. Parsing
-      // supplies an empty list so those keys stay valid; a selected tree is
-      // stored explicitly.
       external_specs: z.array(kunaExternalSpecRecordSchema).default([]),
+      function_bounds: functionBoundsRecordSchema.exactOptional(),
     }),
     files: z.strictObject({
       c: fileSchema,
@@ -119,6 +110,7 @@ const manifestSchema = z
         kunaVersion: inputs.kuna_version,
         jobs: inputs.jobs,
         externalSpecs: inputs.external_specs ?? [],
+        functionBounds: inputs.function_bounds,
       })
     )
       context.addIssue({
@@ -151,20 +143,15 @@ const manifestSchema = z
         });
   });
 
-/** Immutable description of one published export, written once at publish. */
 export type KunaProjectManifest = z.infer<typeof manifestSchema>;
 
-/** One verified, published export. */
 export interface KunaProject {
   readonly fileStates: KunaProjectFileStates;
   readonly key: string;
-  /** Directory holding the export's `.c`, `.h`, `.asm`, README and inventory. */
   readonly directory: string;
   readonly manifest: KunaProjectManifest;
-  /** Decompiled function blocks in `.c` order. */
   readonly functions: readonly KunaProjectFunction[];
-  /** Every callable entry Kuna found, including imports it does not decompile. */
-  readonly inventory: readonly KunaInventoryFunction[];
+  readonly inventory: KunaInventory;
 }
 
 export const parseManifest = (

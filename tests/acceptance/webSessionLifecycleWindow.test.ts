@@ -2,7 +2,8 @@ import { expect, onTestFinished } from "vitest";
 import { z } from "zod";
 
 import { webObservationSessionSchema } from "../../src/domain/browserSession.js";
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../src/cli/contractCliDescription.js";
+import { BROWSER_TOOL_CONTRACTS } from "../../src/contracts/browserToolContracts.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { startFakeCdpBrowser } from "../fixtures/fakeCdpBrowser.js";
 import { cliTest } from "../support/cli/cliFixture.js";
@@ -104,9 +105,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
     } else {
       const { call } = await connectLocalToolsMcp();
       const response = await call("observe_web_session", {
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 5,
       });
       expect(response.isError, JSON.stringify(response)).not.toBe(true);
@@ -114,7 +113,10 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
     }
 
     expect(JSON.stringify(evidence)).not.toContain("discard-redirect-");
-    const contract = toolContract("observe_web_session");
+    const contract = contractNamed(
+      BROWSER_TOOL_CONTRACTS,
+      "observe_web_session",
+    );
     const sourceEvidence = contract.outputSchema.parse(evidence);
     const normalized = z
       .object({ normalized_result: webObservationSessionSchema })

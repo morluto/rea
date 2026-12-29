@@ -36,9 +36,6 @@ it.skipIf(process.platform === "win32")(
       runId: randomUUID(),
       stdin: "pipe",
     });
-    // Independent backstop keeps a broken ownership mutation from leaking its
-    // child. Supervise from launch: a supervisor attached after the child closed
-    // never observes that close and waits out the output-close grace.
     const safety = new ProviderProcessSupervisor(
       { ...launched, ownsProcessLifetime: true },
       { captureStdout: false, maxDiagnosticBytes: 0 },

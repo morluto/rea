@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import {
   AnalysisCleanupLease,
@@ -21,8 +22,8 @@ import {
 import { CdpConnection } from "./CdpConnection.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { RetryableClose } from "../kernel/RetryableClose.js";
 
-/** Typed ownership facts shared by transport errors and their adapter projections. */
 class CdpTransportCleanupFailure extends ProviderCleanupError {
   readonly transportCause: unknown;
 
@@ -54,7 +55,6 @@ const composedConnectCleanupFailures = new WeakMap<
   ComposedConnectCleanupFailure
 >();
 
-/** Bind a translated error without interpreting diagnostic cause chains. */
 export const bindCdpTransportCleanup = <Failure extends AnalysisError>(
   cause: unknown,
   failure: Failure,
@@ -110,7 +110,6 @@ interface PendingBrowserSocket {
   done: Promise<PendingBrowserSocketOutcome | undefined>;
 }
 
-/** Retains exact REA-owned CDP transports until their close is observed. */
 export class CdpTargetSessionOwner {
   readonly #connections = new Map<CdpConnection, OwnedConnection>();
   readonly #browserSockets = new Map<string, CdpConnection>();
@@ -118,10 +117,9 @@ export class CdpTargetSessionOwner {
   readonly #pendingBrowserSockets = new Map<string, PendingBrowserSocket>();
   #closing = false;
   #admissions = 0;
-  #closePromise: Promise<void> | undefined;
+  readonly #closeAttempt = new RetryableClose();
   readonly #admissionWaiters = new Set<() => void>();
 
-  /** Reuse an admitted healthy browser socket for `url`, or coalesce a cold connect. */
   async acquireBrowserSocket(
     url: string,
     operation: BrowserObservationOperation,
@@ -244,9 +242,8 @@ export class CdpTargetSessionOwner {
         }, reject);
       };
       if (options.signal !== undefined) {
-        options.signal.addEventListener("abort", onAbort, { once: true });
-        waiter.detachAbort = () =>
-          options.signal?.removeEventListener("abort", onAbort);
+        const subscription = addAbortListener(options.signal, onAbort);
+        waiter.detachAbort = () => subscription[Symbol.dispose]();
       }
       activePending.waiters.add(waiter);
       if (options.signal?.aborted === true) {
@@ -323,7 +320,6 @@ export class CdpTargetSessionOwner {
     }
   }
 
-  /** Publish a verified browser socket for reuse across subsequent operations. */
   admitBrowserSocket(url: string, connection: CdpConnection): void {
     const root = transportRoot(connection);
     const record = this.#connections.get(root);
@@ -372,7 +368,6 @@ export class CdpTargetSessionOwner {
     offProtocolFailure = root.onProtocolFailure(onUnusable);
   }
 
-  /** Release one operation's lease on a browser socket, closing it when tainted or closing. */
   async releaseBrowserSocket(
     connection: CdpConnection,
     cleanup?: () => Promise<boolean>,
@@ -418,12 +413,10 @@ export class CdpTargetSessionOwner {
     }
   }
 
-  /** Evict a browser socket after failed discovery or unconfirmed attachment state. */
   async evictBrowserSocket(connection: CdpConnection): Promise<void> {
     await this.releaseBrowserSocket(connection, async () => false);
   }
 
-  /** Admit and own one WebSocket from handshake completion onward. */
   async connect(
     url: string,
     operation: BrowserObservationOperation,
@@ -488,7 +481,6 @@ export class CdpTargetSessionOwner {
     }
   }
 
-  /** Register synchronously before awaiting the WebSocket handshake. */
   register(
     connection: CdpConnection,
     operation: BrowserObservationOperation,
@@ -518,7 +510,6 @@ export class CdpTargetSessionOwner {
     });
   }
 
-  /** Finish one admitted operation, retaining a failed transport for retry. */
   async finish(
     connection: CdpConnection,
     cleanup?: () => Promise<void>,
@@ -549,19 +540,13 @@ export class CdpTargetSessionOwner {
     }
   }
 
-  /** Close retained browser sockets and retry failed transports after active peers finish. */
   async close(): Promise<void> {
     this.#closing = true;
     this.#browserSockets.clear();
     this.#candidateBrowserSockets.clear();
-    this.#closePromise ??= this.#closeAll().catch((cause: unknown) => {
-      this.#closePromise = undefined;
-      throw cause;
-    });
-    return this.#closePromise;
+    return this.#closeAttempt.run(() => this.#closeAll());
   }
 
-  /** Retry retained failures, including failed shared-socket closes with active peers. */
   async retryPending(): Promise<void> {
     const failures: CdpTransportCleanupFailure[] = [];
     for (const record of this.#connections.values()) {

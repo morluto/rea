@@ -4,7 +4,6 @@ const hexByte = (value: number): string =>
 const sum = (bytes: readonly number[]): number =>
   bytes.reduce((total, byte) => total + byte, 0);
 
-/** One Intel HEX record with a computed two's-complement checksum. */
 export const intelHexRecord = (
   type: number,
   address: number,
@@ -28,7 +27,6 @@ const SREC_ADDRESS_BYTES: Readonly<Record<number, number>> = {
   9: 2,
 };
 
-/** One S-record with a computed ones'-complement checksum. */
 export const srecRecord = (
   type: number,
   address: number,
@@ -46,7 +44,6 @@ export const srecRecord = (
 const lines = (...records: readonly string[]): string =>
   `${records.join("\n")}\n`;
 
-/** 65,536 physically discontiguous records that merge into one full 16-bit span. */
 export const intelHexInterleavedRuns = (repeatFirst = false): string => {
   const records: string[] = [];
   for (const parity of [0, 1])
@@ -57,7 +54,6 @@ export const intelHexInterleavedRuns = (repeatFirst = false): string => {
   return `${records.join("\n")}\n`;
 };
 
-/** I32HEX with a gap, a start linear address and EOF. */
 export const INTEL_HEX_I32_GAP = lines(
   ":020000040800F2",
   ":10000000000102030405060708090A0B0C0D0E0F78",
@@ -76,7 +72,6 @@ export const INTEL_HEX_I16 = lines(
   ":00000001FF",
 );
 
-/** S19 with an S0 header, an S5 count and S9 termination. */
 export const SREC_S19 = lines(
   "S00600004844521B",
   "S1130000000102030405060708090A0B0C0D0E0F74",
@@ -87,7 +82,6 @@ export const SREC_S19 = lines(
 
 export const SREC_S37 = lines("S30908000000DEADBEEFB6", "S70508000101F0");
 
-/** The Wikipedia S19 sample, whose header carries NUL padding. */
 export const SREC_WIKIPEDIA = lines(
   "S00F000068656C6C6F202020202000003C",
   "S11F00007C0802A6900100049421FFF07C6C1B787C8C23783C6000003863000026",

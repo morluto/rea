@@ -2,19 +2,25 @@ import { erlangBeamSchema } from "../../src/domain/erlang/beam.js";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { gzipSync } from "node:zlib";
 import { expect } from "vitest";
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../src/cli/contractCliDescription.js";
+import { ERLANG_BEAM_TOOL_CONTRACTS } from "../../src/contracts/erlang/beamToolContracts.js";
 import {
   erlangBeamChunksFixture,
   erlangBeamFixture,
   erlangBeamLegacyAtomsFixture,
   erlangBeamOtp29Fixture,
 } from "../../src/erlang/Beam.fixture.js";
-import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
+import { lazyLocalToolsMcp } from "../fixtures/localToolsMcp.js";
+import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../support/cli/cliFixture.js";
 
-const completeBeamEvidenceSchema = toolContract(
+const sharedMcp = lazyLocalToolsMcp();
+
+const completeBeamEvidenceSchema = contractNamed(
+  ERLANG_BEAM_TOOL_CONTRACTS,
   "inspect_erlang_beam",
 ).outputSchema.safeExtend({ normalized_result: erlangBeamSchema });
 
@@ -72,6 +78,61 @@ const extendedFirstAtomLength = (): Buffer => {
   extended.writeUInt32BE(extended.length - 8, 4);
   return extended;
 };
+
+cliTest(
+  "identifies the decoded offset of a truncated module inside valid gzip",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-beam-gzip-errors-");
+    const module = erlangBeamFixture();
+    const plain = module.subarray(0, -4);
+    const compressed = gzipSync(plain);
+    const { call } = await sharedMcp();
+    const formExtent = {
+      offset: 8,
+      field: "form",
+      available_bytes: plain.length - 8,
+      required_bytes: module.length - 8,
+    };
+    for (const { label, bytes, extent, decoded } of [
+      { label: "module", bytes: plain, extent: formExtent, decoded: false },
+      {
+        label: "compressed-module",
+        bytes: compressed,
+        extent: formExtent,
+        decoded: true,
+      },
+      {
+        label: "gzip-framing",
+        bytes: compressed.subarray(0, -4),
+        extent: {},
+        decoded: false,
+      },
+    ]) {
+      const path = join(root, `${label}.beam`);
+      await writeFile(path, bytes);
+      const cliResult = await cli.run({
+        arguments: ["inspect-erlang-beam", path, "--json"],
+      });
+      expect(cliResult.exitCode).toBe(1);
+      const reply = await call("inspect_erlang_beam", { path });
+      const { error } = parseMcpToolError(reply);
+      expect(cliResult.json).toMatchObject({
+        code: error.code,
+        details: error.details,
+      });
+      expect(error).toMatchObject({
+        code: "unsupported_target",
+        details: { path, failure_kind: "truncated", format: "beam", ...extent },
+      });
+      if (decoded) {
+        expect(error.details).toHaveProperty("offset_space", "decompressed");
+        expect(error.message).toContain("Decompressed BEAM module");
+      } else {
+        expect(error.details).not.toHaveProperty("offset_space");
+      }
+    }
+  },
+);
 
 cliTest(
   "reports BEAM tables and code for a path relative to the CLI working directory",
@@ -140,12 +201,11 @@ cliTest(
   "inspects empty optional BEAM chunks through CLI and MCP without losing source evidence",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-beam-empty-chunks-");
-    // Append an inert chunk to the compiler fixture; no bytecode is executed.
     const original = erlangBeamOtp29Fixture();
     const extension = erlangBeamChunksFixture([["FunT", Buffer.alloc(0)]]);
     const emptyLambda = Buffer.concat([original, extension.subarray(12)]);
     emptyLambda.writeUInt32BE(emptyLambda.length - 8, 4);
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     for (const {
       label,
       bytes,
@@ -162,7 +222,6 @@ cliTest(
         atomEncoding: "utf8",
         exportedFunction: "hello",
       },
-      // This reduced legacy container asserts structural facts, not runtime loading.
       {
         label: "legacy-atoms",
         bytes: erlangBeamLegacyAtomsFixture(Buffer.alloc(0)),
@@ -260,7 +319,6 @@ cliTest(
 
     const control = await inspectBeam(cli, controlPath);
     const extended = await inspectBeam(cli, extendedPath);
-    // Golden facts from beam_lib:chunks/2 on the compiler-produced OTP 29 file.
     expect(control.normalized_result.module).toBe("rea_beam_fixture");
     expect(control.normalized_result.atoms?.map((atom) => atom.name)).toEqual([
       "rea_beam_fixture",
@@ -354,7 +412,6 @@ cliTest(
     const root = await createTestTempDirectory("rea-beam-table-tail-");
     const path = join(root, "table-tail.beam");
     const bytes = oneAtomBeam(0xab);
-    // Move one byte of alignment padding into the AtU8 payload.
     bytes.writeUInt32BE(7, 16);
     await writeFile(path, bytes);
     const { normalized_result: report } = await inspectBeam(cli, path);
@@ -366,7 +423,7 @@ cliTest(
     expect(report.limitations).toContain(
       "The selected AtU8 table has 1 trailing byte that was not examined.",
     );
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     const reply = await call("inspect_erlang_beam", { path });
     expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
     expect(
@@ -407,8 +464,6 @@ cliTest(
     expect(trailing.normalized_result.form.location.bytes).toBe(
       formBytes.length,
     );
-    // The declared form parses identically, but the surplus bytes are disclosed
-    // rather than silently folded into complete coverage.
     expect(control.normalized_result.coverage).toMatchObject({
       status: "complete",
       trailing_bytes: 0,
@@ -471,8 +526,6 @@ cliTest(
       },
     });
 
-    // Retain bytes beyond the declared form. They cannot supply the second
-    // chunk's payload even though the complete file contains it.
     bytes.writeUInt32BE(secondHeader, 4);
     await writeFile(path, bytes);
     const refused = await inspect();

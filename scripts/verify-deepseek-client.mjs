@@ -1,3 +1,4 @@
+import { clientSystemEnvironment } from "./verify/clients/system-environment.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -5,7 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { parse as parseYaml } from "yaml";
-import { TOOL_CONTRACTS } from "../dist/contracts/toolContracts.js";
+import { importSelectedRuntime } from "./verify/clients/selected-runtime.mjs";
 import { pathExists } from "./lib/verify-package-core.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { bindVerifierCommandInterruption } from "./lib/verifier-command-interruption.mjs";
@@ -49,6 +50,11 @@ const { assertClientSchemaPatterns } = await importVerifierSource(
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const runtimeRoot = process.env.REA_VERIFY_RUNTIME_ROOT ?? repo;
+const { TOOL_CONTRACTS, toolContract } = await importSelectedRuntime(
+  runtimeRoot,
+  "contracts/toolContracts.js",
+  ["TOOL_CONTRACTS", "toolContract"],
+);
 const command = process.env.REA_VERIFY_DEEPSEEK_COMMAND ?? "dsh";
 const { path: lab } = await VerifierFixture.keepArtifacts({
   prefix: "rea-deepseek-client-",
@@ -92,6 +98,7 @@ await withVerifierCleanup(async () => {
       mkdir(target, { recursive: true }),
     ]);
     const environment = {
+      ...clientSystemEnvironment,
       PATH: process.env.PATH ?? "",
       HOME: account,
       USERPROFILE: account,
@@ -149,7 +156,6 @@ await withVerifierCleanup(async () => {
       directory: lab,
       prefix: `deepseek-${mode}`,
       onRequest: async ({ body, tools, requestIndex }) => {
-        // Harness generates a session title in a separate, tool-free model request.
         if (tools.length === 0)
           return { role: "assistant", content: "REA validation" };
         assert(
@@ -201,6 +207,7 @@ await withVerifierCleanup(async () => {
           const { evidence } = await assertClientJavaScriptFixtureEvidence(
             found,
             target,
+            toolContract,
           );
           const text = JSON.stringify(evidence);
           await writeFile(join(lab, "evidence.json"), text);
@@ -228,8 +235,6 @@ await withVerifierCleanup(async () => {
         });
       },
     });
-    // Seed model settings and a stale registration; the public setup workflow
-    // must produce the registration this native client actually boots.
     const original = `
 - id: llm-pi-ai
   config:

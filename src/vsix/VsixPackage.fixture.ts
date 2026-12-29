@@ -1,9 +1,5 @@
-import {
-  TextReader,
-  Uint8ArrayReader,
-  Uint8ArrayWriter,
-  ZipWriter,
-} from "@zip.js/zip.js";
+import { Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
+import { addText } from "../domain/zip/zipTextMember.fixture.js";
 
 const CONTENT_TYPES = `<?xml version="1.0" encoding="utf-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -63,14 +59,6 @@ export const defaultPackageJson = `{
 }
 `;
 
-const addText = async (
-  writer: ZipWriter<Uint8Array>,
-  name: string,
-  text: string,
-): Promise<void> => {
-  await writer.add(name, new TextReader(text), { level: 0 });
-};
-
 const addBytes = async (
   writer: ZipWriter<Uint8Array>,
   name: string,
@@ -85,16 +73,13 @@ const addBytes = async (
   );
 };
 
-/** Inert OPC ZIP with a vsixmanifest, package.json, and conventional members. */
 export const vsixPackageFixture = async (
   options: {
     readonly vsixmanifest?: string;
     readonly packageJson?: string | null;
     readonly extraMembers?: Readonly<Record<string, string>>;
     readonly extraBinaryMembers?: Readonly<Record<string, Uint8Array>>;
-    /** Unix modes for named extra binary members. */
     readonly binaryMemberModes?: Readonly<Record<string, number>>;
-    /** Deflate the extra binary members instead of storing them. */
     readonly compressBinaryMembers?: boolean;
     readonly includeContentTypes?: boolean;
     readonly includeManifest?: boolean;
@@ -152,24 +137,20 @@ export const vsixPackageFixture = async (
   return writer.close();
 };
 
-/** ZIP that is a valid archive but has no vsixmanifest. */
 export const vsixPackageMissingManifestFixture =
   async (): Promise<Uint8Array> =>
     vsixPackageFixture({ includeManifest: false });
 
-/** ZIP whose vsixmanifest is not well-formed XML. */
 export const vsixPackageMalformedManifestFixture =
   async (): Promise<Uint8Array> =>
     vsixPackageFixture({
       vsixmanifest: "<PackageManifest><Metadata><Identity Id='broken'",
     });
 
-/** ZIP whose package.json is not well-formed JSON. */
 export const vsixPackageMalformedPackageJsonFixture =
   async (): Promise<Uint8Array> =>
     vsixPackageFixture({ packageJson: '{ "name": "broken",' });
 
-/** ZIP with a path-traversal member name. */
 export const vsixPackageTraversalFixture = async (): Promise<Uint8Array> =>
   vsixPackageFixture({
     extraMembers: { "../outside.js": "exports.x = 1;" },

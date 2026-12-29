@@ -8,7 +8,6 @@ import { ArtifactResourceRetryFailure } from "../../../src/resources/ArtifactRes
 import { releaseOwnedCleanup } from "../../support/cleanupRelease.js";
 
 it("retains every owned label without inventing a missing cleanup capability", async () => {
-  // Model unavailable capabilities only; these labels name no real resources.
   const resources = createInspectionResources();
   const labels = ["controlled-run", "controlled-leader", "controlled-group"];
   const cause = new OwnedCommandFailure(

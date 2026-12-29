@@ -316,7 +316,6 @@ const verifyManagedComparison = async ({
     throw new Error("packaged managed comparison CLI failed");
 };
 
-/** Exercise all packaged managed static and workflow CLIs. */
 export async function verifyManaged({ commands, cli, workspace, environment }) {
   const { managedPath, managedRightPath } =
     await buildManagedFixtures(workspace);

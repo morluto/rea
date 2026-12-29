@@ -3,7 +3,6 @@ import * as t from "@babel/types";
 import type { JavaScriptSemanticPrimitive } from "./javascriptSemanticValueTypes.js";
 import { semanticArrayIndex } from "./javascriptSemanticPropertyPaths.js";
 
-/** Computed definition keys use the surrounding evaluation environment. */
 export const javaScriptComputedDefinitionKey = (
   parent: t.Node | undefined,
   child: t.Node,
@@ -15,20 +14,17 @@ export const javaScriptComputedDefinitionKey = (
   parent.computed &&
   parent.key === child;
 
-/** Class decorators and computed definition keys use the enclosing environment. */
 export const javaScriptDefinitionExpression = (
   parent: t.Node | undefined,
   child: t.Node,
 ): boolean =>
   t.isDecorator(child) || javaScriptComputedDefinitionKey(parent, child);
 
-/** Type-only class fields neither initialize own slots nor shadow inherited members. */
 export const isRuntimeJavaScriptClassProperty = (
   node: t.Node,
 ): node is t.ClassProperty =>
   t.isClassProperty(node) && node.declare !== true && node.abstract !== true;
 
-/** TypeScript receiver annotations occupy no positional runtime parameter slot. */
 export const runtimeFunctionParameters = (
   node: t.Function,
 ): t.Function["params"] =>
@@ -36,7 +32,6 @@ export const runtimeFunctionParameters = (
     ? node.params.slice(1)
     : node.params;
 
-/** One erased syntax edge, without walking a potentially nested wrapper chain. */
 export const javaScriptExpressionWrapperTarget = (
   node: t.Node,
 ): t.Node | undefined =>
@@ -50,11 +45,6 @@ export const javaScriptExpressionWrapperTarget = (
     ? node.expression
     : undefined;
 
-/**
- * Remove wrappers that affect TypeScript or Flow checking but not runtime
- * expression identity. The returned depth lets bounded evaluators account for
- * syntax that normalization would otherwise skip.
- */
 export const unwrapJavaScriptExpression = (
   node: t.Node,
   options?: { readonly stopAtParentheses: boolean },
@@ -64,8 +54,6 @@ export const unwrapJavaScriptExpression = (
   for (;;) {
     const target = javaScriptExpressionWrapperTarget(current);
     if (target === undefined) break;
-    // Optional-chain grouping affects execution even when expression identity
-    // is transparent. Keep every grouping boundary available to that consumer.
     if (
       options?.stopAtParentheses === true &&
       (t.isParenthesizedExpression(current) ||
@@ -78,11 +66,6 @@ export const unwrapJavaScriptExpression = (
   return { node: current, depth };
 };
 
-/**
- * Whether evaluating `node` is provably free of runtime side effects and
- * abrupt errors, admitting only literal expressions, safe unary forms,
- * nested pure sequences, and caller-verified unshadowed `undefined`.
- */
 export const isPureJavaScriptLiteralExpression = (
   node: t.Node,
   isUnshadowedUndefined?: (node: t.Identifier) => boolean,
@@ -128,10 +111,6 @@ export const isPureJavaScriptLiteralExpression = (
   return true;
 };
 
-/**
- * Unwrap transparent expression wrappers and comma expressions with at least
- * two operands whose leading expressions (`0 .. n-2`) are provably pure.
- */
 export const unwrapPureJavaScriptSequenceExpression = (
   node: t.Node,
   isUnshadowedUndefined?: (node: t.Identifier) => boolean,
@@ -151,7 +130,6 @@ export const unwrapPureJavaScriptSequenceExpression = (
   return current;
 };
 
-/** Read one syntax-level primitive only when its value is exact. */
 export const readExactJavaScriptLiteral = (
   node: t.Node,
 ):
@@ -187,10 +165,6 @@ export const readExactJavaScriptLiteral = (
   return { found: false };
 };
 
-/**
- * Return a string literal value without evaluating an expression. A template
- * literal without substitutions denotes the same exact string.
- */
 export const stringValue = (
   node: t.Node | null | undefined,
 ): string | undefined => {
@@ -201,7 +175,6 @@ export const stringValue = (
     : undefined;
 };
 
-/** Read an identifier or literal property name without evaluating syntax. */
 export const propertyName = (node: t.Node): string => {
   if (t.isIdentifier(node)) return node.name;
   if (t.isStringLiteral(node) || t.isNumericLiteral(node))
@@ -209,13 +182,11 @@ export const propertyName = (node: t.Node): string => {
   return "";
 };
 
-/** Read a property name only when its syntax commits to one exact key. */
 export const semanticStaticPropertyName = (
   property: t.Node,
   computed: boolean,
 ): string => semanticStaticPropertyKey(property, computed) ?? "";
 
-/** Read an exact property key, preserving the legal empty-string key. */
 export const semanticStaticPropertyKey = (
   property: t.Node,
   computed: boolean,
@@ -250,7 +221,6 @@ export const semanticStaticPropertyKey = (
   return !computed && t.isIdentifier(property) ? property.name : null;
 };
 
-/** Determine value truthiness from syntax, without executing source or resolving bindings. */
 export const staticJavaScriptTruthiness = (
   node: t.Node,
 ): boolean | undefined => {
@@ -260,8 +230,6 @@ export const staticJavaScriptTruthiness = (
   if (t.isStringLiteral(value)) return value.value.length > 0;
   if (t.isNumericLiteral(value))
     return value.value !== 0 && !Number.isNaN(value.value);
-  // Babel exposes a BigIntLiteral value as a bigint or, in older versions, its
-  // source digits, which may carry a 0x/0o/0b prefix; BigInt reads both.
   if (t.isBigIntLiteral(value)) {
     try {
       return BigInt(value.value as string | bigint) !== 0n;
@@ -275,7 +243,6 @@ export const staticJavaScriptTruthiness = (
     t.isNumericLiteral(value.argument)
   )
     return value.argument.value !== 0 && !Number.isNaN(value.argument.value);
-  // Each of these evaluates to a fresh object, and every object is truthy.
   if (
     t.isObjectExpression(value) ||
     t.isArrayExpression(value) ||
@@ -288,7 +255,6 @@ export const staticJavaScriptTruthiness = (
   return undefined;
 };
 
-/** Syntax whose value cannot contribute own properties to an object spread. */
 export const isNullishJavaScriptSyntax = (node: t.Node): boolean => {
   node = unwrapJavaScriptExpression(node).node;
   return (
@@ -300,7 +266,6 @@ export type ObjectDataPropertyValue =
   | t.ObjectProperty["value"]
   | t.ObjectMethod;
 
-/** Preserve original data-value nodes; accessor reads remain unresolved. */
 export const objectDataPropertyValue = (
   property: t.ObjectProperty | t.ObjectMethod,
 ): ObjectDataPropertyValue | undefined =>
@@ -335,7 +300,6 @@ const PROPERTYLESS_BINARY = new Set([
   "instanceof",
 ]);
 
-/** Operator results are primitive even when their value is not statically known. */
 export const primitiveOwnKeys = (
   node: t.Node,
   isNullish?: (node: t.Node) => boolean,
@@ -383,7 +347,6 @@ type StaticObjectMember =
     }
   | StaticObjectIndexMember
   | {
-      // Keys one branch of a conditional spread may copy; any may stay absent.
       readonly kind: "conditional-keys";
       readonly keys: ReadonlySet<string>;
       readonly indices: readonly StaticObjectIndexMember[];
@@ -394,9 +357,11 @@ type StaticObjectMember =
       readonly key: string | null;
     };
 
+const isStaticObjectIndexMember = (member: StaticObjectMember) =>
+  member.kind === "primitive-indices" || member.kind === "array-indices";
+
 const UNKNOWN_STATIC_OBJECT_MEMBER: StaticObjectMember = { kind: "unknown" };
 
-/** Object-literal prototype setters are never ordinary own-property writes. */
 export const isObjectPrototypeSetter = (
   property: t.ObjectExpression["properties"][number],
   key: string | null = t.isSpreadElement(property)
@@ -408,7 +373,6 @@ export const isObjectPrototypeSetter = (
   !property.shorthand &&
   key === "__proto__";
 
-/** Iterate literal syntax once, preserving unknown writes and prototype order. */
 const appendStaticObjectMembers = (
   members: StaticObjectMember[],
   object: t.ObjectExpression,
@@ -430,8 +394,6 @@ const appendStaticObjectMembers = (
         t.isObjectProperty(property) &&
         isObjectPrototypeSetter(property, key)
       ) {
-        // A top-level setter changes lookup inheritance but is never an own
-        // key; one copied through object spread has no effect on the target.
         if (depth === 0) {
           const prototype = unwrapJavaScriptExpression(property.value).node;
           const primitive = primitiveOwnKeys(prototype, isNullish);
@@ -459,7 +421,6 @@ const appendStaticObjectMembers = (
   }
 };
 
-/** Record atomic own-key facts or return literal syntax for iterative copying. */
 const appendEnumerableSourceMembers = (
   members: StaticObjectMember[],
   source: t.Node,
@@ -523,24 +484,12 @@ const appendEnumerableSourceMembers = (
 
 type ConditionalSpreadSource = t.ConditionalExpression | t.LogicalExpression;
 
-/**
- * Sources whose branches syntax bounds. `||` and `??` can copy a left operand
- * whose keys syntax does not bound, so they stay unknown.
- */
 const isConditionalSpreadSource = (
   node: t.Node,
 ): node is ConditionalSpreadSource =>
   t.isConditionalExpression(node) ||
   t.isLogicalExpression(node, { operator: "&&" });
 
-/**
- * Record the keys any branch may copy, with one worklist so nesting depth never
- * recurses. The test runs before the branch and cannot reach the object under
- * construction, so the branches alone bound the copied keys; none of them is
- * known to be present. A falsy `&&` operand is copied itself and is bounded
- * like a branch: an unresolved operand may be document.all, the only falsy
- * object, which can carry expando properties with any key.
- */
 const appendConditionalSpreadMembers = (
   members: StaticObjectMember[],
   spread: ConditionalSpreadSource,
@@ -578,14 +527,12 @@ const appendConditionalSpreadMembers = (
         bounded = false;
         break;
       }
-      // A prototype setter copied through spread has no effect on the target.
       if (!isObjectPrototypeSetter(property, key)) keys.add(key);
     }
   }
   const indices: StaticObjectIndexMember[] = [];
   for (const member of copied) {
-    if (member.kind === "primitive-indices" || member.kind === "array-indices")
-      indices.push(member);
+    if (isStaticObjectIndexMember(member)) indices.push(member);
     else bounded = false;
   }
   if (!bounded) members.push(UNKNOWN_STATIC_OBJECT_MEMBER);
@@ -618,7 +565,6 @@ const staticObjectPropertySource = (
       ? staticObjectMembers(object, 0, isNullish)
       : "dynamic";
 
-/** Whether an index-only spread member may own the array index of a key. */
 const indexMemberMayOwn = (
   member: StaticObjectIndexMember,
   index: number | null,
@@ -628,6 +574,15 @@ const indexMemberMayOwn = (
     ? member.length === null || index < member.length
     : (member.firstSpread >= 0 && index >= member.firstSpread) ||
       (index < member.elements.length && member.elements[index] != null));
+
+const staticPropertyResult = (
+  property: t.ObjectProperty | t.ObjectMethod,
+): StaticObjectProperty => {
+  const value = objectDataPropertyValue(property);
+  return value === undefined
+    ? { status: "dynamic" }
+    : { status: "explicit", property, value };
+};
 
 const readStaticObjectProperty = (
   source: StaticObjectPropertySource,
@@ -643,15 +598,11 @@ const readStaticObjectProperty = (
       continue;
     }
     if (member.kind === "unknown") return { status: "dynamic" };
-    if (
-      member.kind === "primitive-indices" ||
-      member.kind === "array-indices"
-    ) {
+    if (isStaticObjectIndexMember(member)) {
       if (indexMemberMayOwn(member, nameIndex)) return { status: "dynamic" };
       continue;
     }
     if (member.kind === "conditional-keys") {
-      // The untaken branch may leave an earlier definition effective.
       if (
         member.keys.has(name) ||
         member.indices.some((entry) => indexMemberMayOwn(entry, nameIndex))
@@ -662,22 +613,17 @@ const readStaticObjectProperty = (
     const { property, key } = member;
     if (key === null) return { status: "dynamic" };
     if (key !== name) continue;
-    const value = objectDataPropertyValue(property);
-    return value === undefined
-      ? { status: "dynamic" }
-      : { status: "explicit", property, value };
+    return staticPropertyResult(property);
   }
   return prototypeMaySupply ? { status: "dynamic" } : { status: "missing" };
 };
 
-/** Index effective keys once for related property queries within one boundary. */
 export const staticObjectPropertyReader = (
   object: t.Node | undefined,
   isNullish?: (node: t.Node) => boolean,
 ): ((name: string) => StaticObjectProperty) =>
   indexStaticObjectProperties(staticObjectPropertySource(object, isNullish));
 
-/** Index values copied by object spread or Object.assign, excluding inheritance. */
 export const staticObjectCopyPropertyReader = (
   source: t.Node | undefined,
   isNullish?: (node: t.Node) => boolean,
@@ -701,13 +647,9 @@ const indexStaticObjectProperties = (
     const member = source[index]!;
     if (member.kind === "prototype-setter") {
       if (member.prototype === "unknown") fallback = "dynamic";
-    } else if (
-      member.kind === "primitive-indices" ||
-      member.kind === "array-indices"
-    ) {
+    } else if (isStaticObjectIndexMember(member)) {
       hasIndexedSpread = true;
     } else if (member.kind === "conditional-keys") {
-      // A possibly copied key leaves any earlier definition unresolved.
       for (const key of member.keys)
         if (!properties.has(key)) properties.set(key, { status: "dynamic" });
       if (member.indices.length > 0) hasIndexedSpread = true;
@@ -715,14 +657,7 @@ const indexStaticObjectProperties = (
       fallback = "dynamic";
       break;
     } else if (!properties.has(member.key)) {
-      const { property, key } = member;
-      const value = objectDataPropertyValue(property);
-      properties.set(
-        key,
-        value === undefined
-          ? { status: "dynamic" }
-          : { status: "explicit", property, value },
-      );
+      properties.set(member.key, staticPropertyResult(member.property));
     }
   }
   return (name) =>
@@ -731,7 +666,6 @@ const indexStaticObjectProperties = (
       : (properties.get(name) ?? { status: fallback });
 };
 
-/** Find the effective explicit property, preserving unresolved overrides. */
 export const staticObjectProperty = (
   object: t.Node | undefined,
   name: string,
@@ -739,7 +673,6 @@ export const staticObjectProperty = (
 ): StaticObjectProperty =>
   readStaticObjectProperty(staticObjectPropertySource(object, isNullish), name);
 
-/** Prove a literal's effective own member is a method, independent of its prototype. */
 export const staticObjectOwnMethodReader = (
   object: t.Node,
 ): ((name: string) => boolean) => {
@@ -751,7 +684,6 @@ export const staticObjectOwnMethodReader = (
     if (member.kind === "prototype-setter") continue;
     if (member.kind === "unknown") break;
     if (member.kind === "conditional-keys") {
-      // Neither branch proves which member is effective.
       for (const key of member.keys)
         if (!methods.has(key)) methods.set(key, false);
       continue;
@@ -772,7 +704,6 @@ export type StaticObjectPropertyNames =
   | { readonly status: "partial"; readonly names: readonly string[] }
   | { readonly status: "complete"; readonly names: readonly string[] };
 
-/** Retain known own names and report unresolved object membership separately. */
 export const staticObjectPropertyNames = (
   object: t.Node | undefined,
   isNullish?: (node: t.Node) => boolean,
@@ -785,13 +716,9 @@ export const staticObjectPropertyNames = (
     if (member.kind === "prototype-setter") continue;
     if (
       member.kind === "unknown" ||
-      member.kind === "primitive-indices" ||
-      member.kind === "array-indices" ||
+      isStaticObjectIndexMember(member) ||
       member.kind === "conditional-keys"
     ) {
-      // Indexed spread keys remain unenumerated; never claim a complete name
-      // inventory or expand the input into a potentially much larger key set.
-      // Conditionally copied keys are possible, not known, own names.
       complete = false;
       continue;
     }
@@ -807,7 +734,6 @@ export const staticObjectPropertyNames = (
     : { status: "partial", names: [...names] };
 };
 
-/** Later properties own a key; an intervening dynamic write leaves it unknown. */
 export const semanticFinalObjectProperty = (
   node: t.ObjectExpression,
   key: string,
@@ -821,7 +747,6 @@ export const semanticFinalObjectStringProperty = (
   key: string,
 ): string | undefined => stringValue(semanticFinalObjectProperty(node, key));
 
-/** Read exact consumed object-pattern keys, leaving dynamic keys unknown. */
 export const semanticObjectPatternKeys = (
   pattern: t.ObjectPattern,
 ): readonly string[] =>
@@ -831,7 +756,6 @@ export const semanticObjectPatternKeys = (
     return key === null ? [] : [key];
   });
 
-/** Return the syntactic node whose target this construct writes. */
 export const semanticWriteSiteTarget = (node: t.Node): t.Node | null => {
   if (t.isAssignmentExpression(node)) return node.left;
   if (t.isUpdateExpression(node)) return node.argument;
@@ -840,12 +764,10 @@ export const semanticWriteSiteTarget = (node: t.Node): t.Node | null => {
   return null;
 };
 
-/** Whether a write site reads the previous target value before writing. */
 export const semanticWriteSiteReadsFirst = (site: t.Node): boolean =>
   (t.isAssignmentExpression(site) && site.operator !== "=") ||
   t.isUpdateExpression(site);
 
-/** Find the owning write site through inert TypeScript and parenthesis wrappers. */
 export const semanticWrappedWriteSite = (
   node: t.Node,
   parent: t.Node,
@@ -866,7 +788,6 @@ export const semanticWrappedWriteSite = (
   return null;
 };
 
-/** Visit binding and member leaves in direct and destructuring write targets. */
 export function* semanticWriteTargets(
   root: t.Node,
 ): Generator<t.Identifier | t.MemberExpression | t.OptionalMemberExpression> {
@@ -895,15 +816,9 @@ export function* semanticWriteTargets(
   }
 }
 
-/**
- * Display an exact JavaScript string as nonempty label text. Graph labels and
- * artifact-local keys are nonempty, so the legal empty value is shown as `""`;
- * producers keep the exact value in their properties.
- */
 export const javascriptDisplayText = (value: string): string =>
   value === "" ? '""' : value;
 
-/** Strip a static member chain, returning its root expression and member path. */
 export const semanticMemberChain = (
   node: t.Node | null | undefined,
   admit?: (node: t.Node) => boolean,

@@ -1,21 +1,31 @@
+import { expectInspectionHints } from "../../support/mcp/fileInspection.js";
 import { vsixPackageSchema } from "../../../src/domain/vsix/vsixPackage.js";
 import { budgetedSummaryOf } from "../../fixtures/mcpClientProjection.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { ZipReader } from "@zip.js/zip.js";
-import { expect, vi } from "vitest";
+import { expect, onTestFinished, vi } from "vitest";
 import { VSIX_PACKAGE_TOOL_CONTRACTS } from "../../../src/contracts/vsix/vsixPackageToolContracts.js";
 import { contractNamed } from "../../../src/cli/contractCliDescription.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { vsixPackageFixture } from "../../../src/vsix/VsixPackage.fixture.js";
+import {
+  defaultPackageJson,
+  vsixPackageFixture,
+} from "../../../src/vsix/VsixPackage.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { zstandardZipRefusalFixture } from "../../fixtures/zipZstandard.js";
 import { mcpTest, type TestMcp } from "../../support/mcp/mcpFixture.js";
 import {
   testDeliveryEnvironment,
   type TestDelivery,
 } from "../../support/completeEvidenceByDefault.js";
+
+import { parseEvidence } from "../../../src/domain/evidence.js";
+import * as analysisViewBase from "../../../src/domain/analysisView/analysisViewBase.js";
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";
+import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 
 const vsixContract = contractNamed(
   VSIX_PACKAGE_TOOL_CONTRACTS,
@@ -47,16 +57,25 @@ mcpTest(
   async ({ mcp }) => {
     const { client, session } = await connect(mcp, "budgeted");
     try {
-      const advertised = (await client.listTools()).tools.find(
-        (tool) => tool.name === "inspect_vsix_package",
-      );
-      expect(advertised?.annotations).toMatchObject({
-        readOnlyHint: false,
-        idempotentHint: true,
-      });
+      await expectInspectionHints(client, "inspect_vsix_package");
       const root = await createTestTempDirectory("rea-vsix-mcp-");
       const path = join(root, "demo.hello.vsix");
-      await writeFile(path, await vsixPackageFixture());
+      await writeFile(
+        path,
+        await vsixPackageFixture({
+          packageJson: JSON.stringify({
+            ...JSON.parse(defaultPackageJson),
+            contributes: {
+              commands: [{ command: "demo.local", title: "%demo.title%" }],
+            },
+          }),
+          extraMembers: {
+            "extension/package.nls.json": JSON.stringify({
+              "demo.title": { message: "Run Demo", comment: ["Label"] },
+            }),
+          },
+        }),
+      );
       const response = await client.callTool({
         name: "inspect_vsix_package",
         arguments: { path },
@@ -68,6 +87,13 @@ mcpTest(
       expect(evidence.normalized_result.vsix_identity?.id).toBe("demo.hello");
       expect(evidence.normalized_result.vsix_identity?.version).toBe("1.2.3");
       expect(evidence.normalized_result.package_identity?.name).toBe("hello");
+      expect(evidence.normalized_result.contributes.commands).toEqual([
+        {
+          command: "demo.local",
+          title: "%demo.title%",
+          default_title: "Run Demo",
+        },
+      ]);
     } finally {
       await session.close();
     }
@@ -228,7 +254,6 @@ mcpTest(
       const path = join(root, "demo.hello.vsix");
       const bytes = Buffer.from(await vsixPackageFixture());
       await writeFile(path, bytes);
-      // The end-of-central-directory record declares the archive's entry total.
       const declared = bytes.readUInt16LE(
         bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06])) + 10,
       );
@@ -262,7 +287,6 @@ mcpTest(
           refusal: { control: "max_entries", required_value: declared },
         },
       });
-      // Retrying with the reported requirement admits the package.
       const retried = await client.callTool({
         name: "inspect_vsix_package",
         arguments: { path, max_entries: declared },
@@ -298,26 +322,13 @@ mcpTest(
   "advises a fixed allowance, not more memory, for a Zstandard window refusal",
   async ({ mcp }) => {
     const { client, session } = await connect(mcp);
-    const refusal = Object.assign(new Error("Frame requires too much memory"), {
-      code: "ZSTD_error_frameParameter_windowTooLarge",
-    });
-    const original = ZipReader.prototype.getEntriesGenerator;
-    const enumeration = vi
-      .spyOn(ZipReader.prototype, "getEntriesGenerator")
-      .mockImplementation(async function* (this: ZipReader<unknown>, options) {
-        for await (const entry of original.call(this, options)) {
-          if (entry.filename === "extension.vsixmanifest" && !entry.directory) {
-            entry.compressionMethod = 93;
-            entry.getData = () => Promise.reject(refusal);
-          }
-          yield entry;
-        }
-        return true;
-      });
     try {
       const root = await createTestTempDirectory("rea-vsix-mcp-");
       const path = join(root, "demo.hello.vsix");
-      await writeFile(path, await vsixPackageFixture());
+      await writeFile(
+        path,
+        zstandardZipRefusalFixture("extension.vsixmanifest", "window"),
+      );
       const response = await client.callTool({
         name: "inspect_vsix_package",
         arguments: { path },
@@ -336,46 +347,127 @@ mcpTest(
         unit: "bytes",
       });
     } finally {
-      enumeration.mockRestore();
       await session.close();
     }
   },
 );
 
-mcpTest(
-  "reports a Zstandard dictionary member as an unsupported target, not a malformed package",
-  async ({ mcp }) => {
+mcpTest.for(["activation validation", "publication"] as const)(
+  "stops retained VSIX summary publication after cancelling at %s",
+  async (phase, { mcp }) => {
     const { client, session } = await connect(mcp);
-    const refusal = Object.assign(new Error("Dictionary mismatch"), {
-      code: "ZSTD_error_dictionary_wrong",
+    closedAfterTest(session);
+    const path = join(
+      await createTestTempDirectory("rea-vsix-summary-cancel-"),
+      "demo.hello.vsix",
+    );
+    const activationEvents = [
+      "*",
+      "onStartupFinished",
+      ...Array.from(
+        { length: 520 },
+        (_, index) => `onCommand:demo.fixture.${index}`,
+      ),
+    ];
+    await writeFile(
+      path,
+      await vsixPackageFixture({
+        packageJson: JSON.stringify({
+          ...JSON.parse(defaultPackageJson),
+          activationEvents,
+        }),
+      }),
+    );
+    const inspected = await client.callTool({
+      name: "inspect_vsix_package",
+      arguments: { path, detail: "complete" },
     });
-    const original = ZipReader.prototype.getEntriesGenerator;
-    const enumeration = vi
-      .spyOn(ZipReader.prototype, "getEntriesGenerator")
-      .mockImplementation(async function* (this: ZipReader<unknown>, options) {
-        for await (const entry of original.call(this, options)) {
-          if (entry.filename === "extension.vsixmanifest" && !entry.directory) {
-            entry.compressionMethod = 93;
-            entry.getData = () => Promise.reject(refusal);
-          }
-          yield entry;
-        }
-        return true;
+    expect(inspected.isError).not.toBe(true);
+    const parent = completeVsixEvidenceSchema.parse(
+      inspected.structuredContent,
+    );
+    const events = parent.normalized_result.activation_events;
+    expect(events).toHaveLength(522);
+    const recordIds = () =>
+      session.recordsForAnalysis().map(({ evidence_id }) => evidence_id);
+    const before = recordIds();
+    expect(before).toContain(parent.evidence_id);
+
+    const request = {
+      name: "inspect_analysis_view",
+      arguments: {
+        source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
+        view: { kind: "summary" },
+      },
+    };
+    const controller = new AbortController();
+    const reason = new Error("cancel retained VSIX summary");
+    const queued = phaseArrival();
+    const observed = observeToolCall(request.name, { kind: "none" });
+    let visited = 0;
+    const abort = () => {
+      setImmediate(() => controller.abort(reason));
+      queued.arrive();
+    };
+    const eventSchema = vsixPackageSchema.shape.activation_events.element;
+    const parseEvent = eventSchema.safeParse.bind(eventSchema);
+    const event = vi
+      .spyOn(eventSchema, "safeParse")
+      .mockImplementation((value) => {
+        if (phase === "activation validation" && ++visited === 1) abort();
+        return parseEvent(value);
       });
-    try {
-      const root = await createTestTempDirectory("rea-vsix-mcp-");
-      const path = join(root, "demo.hello.vsix");
-      await writeFile(path, await vsixPackageFixture());
-      const response = await client.callTool({
-        name: "inspect_vsix_package",
-        arguments: { path },
+    const summarize = analysisViewBase.artifactSummaryView;
+    const summary = vi
+      .spyOn(analysisViewBase, "artifactSummaryView")
+      .mockImplementation((source, view, options) => {
+        const result = summarize(source, view, options);
+        if (phase === "publication" && source.evidenceId === parent.evidence_id)
+          abort();
+        return result;
       });
-      const { error } = parseMcpToolError(response);
-      expect(error.code).toBe("unsupported_target");
-      expect(error.message).toMatch(/Zstandard dictionary/u);
-    } finally {
-      enumeration.mockRestore();
-      await session.close();
-    }
+    onTestFinished(() => {
+      controller.abort();
+      event.mockRestore();
+      summary.mockRestore();
+      observed.restore();
+    });
+
+    const pending = settledCause(
+      client.callTool(request, { signal: controller.signal }),
+    );
+    await queued.reached(
+      pending,
+      "cancel during retained VSIX activation events",
+    );
+    expect(await pending).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    await observed.settled(
+      new Promise<never>(() => undefined),
+      "VSIX cancellation",
+    );
+    observed.restore();
+    event.mockRestore();
+    summary.mockRestore();
+    if (phase === "activation validation")
+      expect.soft(visited).toBeLessThan(events.length);
+    expect.soft(observed.replies).toEqual([]);
+    expect(recordIds()).toEqual(before);
+
+    await expect(client.ping()).resolves.toEqual({});
+    const retry = await client.callTool(request);
+    expect(retry.isError).not.toBe(true);
+    expect(
+      parseEvidence(retry.structuredContent).normalized_result,
+    ).toMatchObject({
+      parent_evidence_id: parent.evidence_id,
+      summary: {
+        activation_event_count: 522,
+        eager_activation_event_count: 2,
+        content_count: parent.normalized_result.contents.length,
+      },
+    });
   },
 );

@@ -14,7 +14,6 @@ import {
 } from "./HopperDownload.js";
 import { urlDeclaresQueryOrFragment } from "../domain/urlComponents.js";
 
-/** Vendor endpoints, shared by installation and existing-build inspection. */
 export const HOPPER_RELEASES_URL =
   "https://www.hopperapp.com/include/files-api.php?request=releases&public=true";
 export const HOPPER_PUBLIC_KEY_URL =
@@ -22,7 +21,6 @@ export const HOPPER_PUBLIC_KEY_URL =
 export const HOPPER_DOWNLOAD_PREFIX =
   "https://www.hopperapp.com:443/downloader/public/";
 
-/** Decode vendor/cache JSON while retaining their established initial UTF-8 BOM tolerance. */
 export const parseHopperReleaseJson = (
   bytes: Uint8Array,
 ): SafeJsonParseResult =>
@@ -32,7 +30,6 @@ export const parseHopperReleaseJson = (
       : bytes,
   );
 
-/** Package identity is shared by the platform-specific publisher verification workflows. */
 export const hopperArchiveIntegrityMatches = (
   bytes: Uint8Array,
   release: Readonly<{ file_length: string; file_hash: string }>,
@@ -66,7 +63,6 @@ const selectedPlatformsSchema = z.object({
   Arch: z.unknown().optional(),
 });
 
-/** Interpret channel identity once using the same URL semantics as the downloader. */
 const isPublicHopperDownload = (url: URL): boolean =>
   url.origin === "https://www.hopperapp.com" &&
   url.username === "" &&
@@ -74,7 +70,6 @@ const isPublicHopperDownload = (url: URL): boolean =>
   !urlDeclaresQueryOrFragment(url) &&
   url.pathname.startsWith("/downloader/public/");
 
-/** Admit the selected macOS row without projecting away vendor release metadata. */
 export const parseMacHopperReleases = (
   raw: unknown,
 ): Result<MacHopperRelease, HopperReleaseError> => {
@@ -100,11 +95,6 @@ export const parseMacHopperReleases = (
   return ok(retained);
 };
 
-/**
- * The minimum macOS version the selected release declares (`deployment_target`).
- * Undefined when the row declares none as text; the signed application's own
- * requirement is still checked before it is copied.
- */
 export const macHopperReleaseMinimumSystemVersion = (
   release: MacHopperRelease,
 ): string | undefined =>
@@ -112,7 +102,6 @@ export const macHopperReleaseMinimumSystemVersion = (
     ? release.deployment_target
     : undefined;
 
-/** Stable publisher identity; signing subkeys are admitted through this primary. */
 export const HOPPER_LINUX_PRIMARY_FINGERPRINT =
   "7C2D73BAFAF5B9A710A69DA1A26DF815099B1BCD";
 
@@ -126,14 +115,12 @@ const suffixes = { deb: ".deb", rpm: ".rpm", arch: ".pkg.tar.xz" } as const;
 
 export class HopperReleaseError extends Error {
   readonly _tag = "HopperReleaseError";
-  /** The vendor request whose transport failure produced this error. */
   readonly download: HopperRequestFailure | undefined;
   constructor(
     readonly reason:
       | "release_metadata"
       | "download"
       | "integrity"
-      /** The authenticated package's launcher differs from the feed's main_exe_hash. */
       | "launcher_digest_mismatch"
       | "publisher_verification_failed"
       | "verification_unavailable"
@@ -149,7 +136,6 @@ export class HopperReleaseError extends Error {
     this.download = options?.download;
   }
 
-  /** Describe a failed vendor request once, from the transport's observed facts. */
   static fromDownload(
     reason: HopperReleaseError["reason"],
     download: HopperRequestFailure,
@@ -175,7 +161,6 @@ const releaseSchema = archiveReleaseSchema.extend({
   beta: z.literal("0"),
 });
 
-/** Parsed once at the feed boundary; preserve the vendor's complete release row. */
 export type LinuxHopperRelease = z.infer<typeof releaseSchema> &
   Record<string, JsonValue>;
 export type LinuxHopperReleaseFeed = Readonly<

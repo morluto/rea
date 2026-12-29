@@ -14,7 +14,6 @@ import {
   webArtifactReadError,
 } from "../assets/WebArtifactReads.js";
 
-/** Add an explicitly selected import map to a verified captured-script source. */
 export class LocalWebModuleArtifacts implements WebModuleArtifactPort {
   readonly scripts: WebScriptArtifactPort;
   readonly #cleanup: WebArtifactCleanup;
@@ -35,12 +34,12 @@ export class LocalWebModuleArtifacts implements WebModuleArtifactPort {
     return this.#cleanup.close();
   }
 
-  /** Read selected source and optional map without website requests. */
   async load(input: WebModuleTraceInput, options?: ExecutionOptions) {
     const acquisition = new WebArtifactAcquisition();
     try {
-      return await this.#cleanup.resources.run(() =>
-        this.#load(input, acquisition, options),
+      return await this.#cleanup.resources.run(
+        () => this.#load(input, acquisition, options),
+        options?.signal,
       );
     } catch (cause: unknown) {
       return err(

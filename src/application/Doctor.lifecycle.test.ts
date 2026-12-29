@@ -13,8 +13,6 @@ import { createDoctorHostFixture } from "./Doctor.fixture.js";
 import { runDoctorOwned, systemDoctorHost } from "./Doctor.js";
 
 it("joins a late provider inspection and retries only its unresolved cleanup owners", async () => {
-  // The inspection is still running when close starts, then hands over two
-  // children with mixed cleanup outcomes; only the refused one is retried.
   const inspecting = phaseGate<AbortSignal>();
   const finishing = phaseGate();
   const successful = controlledCleanup();

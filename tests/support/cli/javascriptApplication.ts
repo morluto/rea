@@ -6,11 +6,23 @@ import { expect } from "vitest";
 import { z } from "zod";
 
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { writeFixtureFiles } from "../workspace/writeFixtureFiles.js";
 import { INLINE_EVIDENCE_MCP_ENVIRONMENT } from "../../../scripts/lib/mcp-verification-environment.mjs";
 import type { SharedMcpCall, TestCli } from "./cliFixture.js";
 
 const execute = promisify(execFile);
+
+export const writeSessionApp = async (prefix: string): Promise<string> => {
+  const root = await createTestTempDirectory(prefix);
+  await writeFixtureFiles(root, {
+    "package.json": JSON.stringify({ main: "main.cjs" }),
+    "main.cjs":
+      'const { BrowserWindow } = require("electron"); new BrowserWindow().loadFile("index.html");',
+    "index.html": "page",
+  });
+  return root;
+};
 
 export const runNodeJsonControl = async (
   root: string,
@@ -23,25 +35,58 @@ export const runNodeJsonControl = async (
   return JSON.parse(stdout) as unknown;
 };
 
-/**
- * Use an explicit caller when the test owns the server. Otherwise reuse the
- * file-scoped session from `cliTest`, and start a fresh server only for
- * drivers created outside that fixture.
- */
+const connectApplicationMcp = async (
+  environment?: Readonly<Record<string, string>>,
+) => {
+  const { connectLocalToolsMcp } =
+    await import("../../fixtures/localToolsMcp.js");
+  return connectLocalToolsMcp(environment);
+};
+
 export const resolveJavaScriptApplicationMcpCall = async (
   cli: TestCli,
   mcpCall: SharedMcpCall | undefined,
 ): Promise<SharedMcpCall> => {
   if (mcpCall !== undefined) return mcpCall;
   if (cli.sharedMcpCall !== undefined) return cli.sharedMcpCall();
-  return (await connectLocalToolsMcp(INLINE_EVIDENCE_MCP_ENVIRONMENT)).call;
+  return (await connectApplicationMcp(INLINE_EVIDENCE_MCP_ENVIRONMENT)).call;
 };
 
-/**
- * Analyze a directory. A supplied MCP caller reuses its test-owned connection.
- * CLI uses the driver's file-scoped process when present, and a fresh process
- * otherwise.
- */
+const analysisEnvelopeSchema = z.object({
+  normalized_result: javascriptApplicationAnalysisResultSchema,
+});
+
+export const parseApplicationResult = (document: unknown) =>
+  analysisEnvelopeSchema.parse(document).normalized_result;
+
+export const javascriptDirectoryCliArguments = (root: string): string[] => [
+  "analyze-javascript-application",
+  root,
+  "--artifact-format",
+  "directory",
+  "--json",
+];
+
+export const analyzeJavaScriptPath = async (
+  surface: "CLI" | "stdio MCP",
+  cli: TestCli,
+  path: string,
+) => {
+  if (surface === "CLI") {
+    const response = await cli.run({
+      arguments: ["analyze-javascript-application", path, "--json"],
+    });
+    expect(response.exitCode, response.stderr).toBe(0);
+    return parseApplicationResult(response.json);
+  }
+  const { call } = await connectApplicationMcp();
+  const response = await call("analyze_javascript_application", {
+    input_path: path,
+  });
+  expect(response.isError, JSON.stringify(response)).not.toBe(true);
+  return parseApplicationResult(response.structuredContent);
+};
+
 export const analyzeJavaScriptDirectory = async (
   surface: "CLI" | "stdio MCP",
   cli: TestCli,
@@ -79,9 +124,35 @@ export const analyzeJavaScriptDirectory = async (
     expect(response.isError, JSON.stringify(response)).not.toBe(true);
     document = response.structuredContent;
   }
-  return z
-    .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-    .parse(document).normalized_result;
+  return parseApplicationResult(document);
+};
+
+export const analyzeJavaScriptDirectoryWithMcpEvidence = async (
+  cli: TestCli,
+  root: string,
+) => {
+  const { JAVASCRIPT_APPLICATION_CONTRACT } =
+    await import("../../../src/contracts/javascript/javascriptApplicationContract.js");
+  const output = JAVASCRIPT_APPLICATION_CONTRACT.outputSchema;
+  const cliResponse = await cli.run({
+    arguments: javascriptDirectoryCliArguments(root),
+  });
+  expect(cliResponse.exitCode).toBe(0);
+  const cliEvidence = output.parse(cliResponse.json);
+  const { client } = await connectApplicationMcp();
+  const response = await client.callTool({
+    name: "analyze_javascript_application",
+    arguments: { input_path: root, format: "directory" },
+  });
+  expect(response.isError).not.toBe(true);
+  const evidence = output.parse(response.structuredContent);
+  expect(evidence.evidence_id).toBe(cliEvidence.evidence_id);
+  const text = response.content.find((item) => item.type === "text");
+  if (text?.type !== "text") throw new Error("Missing MCP text result");
+  expect(output.parse(JSON.parse(text.text)).evidence_id).toBe(
+    evidence.evidence_id,
+  );
+  return { client, evidence };
 };
 
 export const sourceEvidence = (

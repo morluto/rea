@@ -12,7 +12,6 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { writeFakeKuna } from "../providers/kuna/fakeKuna.js";
 
-/** Two fake-Kuna targets whose inventories share `main` and differ otherwise. */
 const createSides = async () => {
   const root = await createTestTempDirectory("rea-list-procedures-cli-");
   const side = async (
@@ -23,7 +22,6 @@ const createSides = async () => {
     await mkdir(directory);
     const kuna = await writeFakeKuna(directory, { functions });
     const target = join(directory, "target.elf");
-    // Distinct bytes give the two sides distinct target identities.
     await writeFile(target, Buffer.concat([elf(2, 1, 62), Buffer.from(name)]));
     return { directory, kuna, target };
   };
@@ -71,7 +69,6 @@ describe("list-procedures feeds match-native-functions", () => {
         return result.json;
       };
 
-      // Complete delivery: stdout is the list_procedures Evidence itself.
       const leftEvidence = parseEvidence(await list(left));
       expect(leftEvidence).toMatchObject({
         operation: "list_procedures",
@@ -81,7 +78,6 @@ describe("list-procedures feeds match-native-functions", () => {
         ]),
       });
 
-      // Summary delivery retains the complete inventory in a bundle.
       const bundlePath = join(root, "right-bundle.json");
       const delivered = (await list(
         right,
@@ -127,13 +123,11 @@ describe("list-procedures feeds match-native-functions", () => {
       const report = nativeFunctionMatchingSchema.parse(
         parseEvidence(matched.json).normalized_result,
       );
-      // Every row of both selected inventories is accounted for.
       const rows = (evidence: { normalized_result: unknown }) =>
         (evidence.normalized_result as unknown[]).length;
       const rightComplete = parseEvidence(
         bundle.records.find((record) => record.evidence_id === parentId),
       );
-      // Independently of matching: the bundled inventory kept the fixture rows.
       expect(rightComplete.normalized_result).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ address: "0x2000", value: "main" }),

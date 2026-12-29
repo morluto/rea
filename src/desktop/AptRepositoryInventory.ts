@@ -25,14 +25,11 @@ import {
 import { hostFileKind, readHostFile } from "./HostFileRead.js";
 import { queryUtf8Text, type QueryRunner } from "./HostQuery.js";
 
-/** APT configuration used for repository lookup and suite identity. */
 export interface AptLocations {
   readonly trustedParts: string;
   readonly trusted: string;
   readonly lists: string;
-  /** Omitted by injected hosts that use APT's default installed database. */
   readonly status?: string;
-  /** Omitted when apt-config did not establish the architecture. */
   readonly configuredArchitecture?: string;
 }
 
@@ -43,12 +40,6 @@ export const APT_LOCATIONS: AptLocations = {
   status: DEFAULT_DPKG_STATUS_SOURCE,
 };
 
-/**
- * apt's folders as `apt-config` resolves them under `Dir`, which an
- * `APT_CONFIG` file can move, as a user-space `apt-get update` does with its
- * lists. Each is the fallback's when apt-config is missing, fails or does not
- * name it. APT::Architecture requires a successful configuration query.
- */
 export const resolveAptLocations = async (
   runQuery: QueryRunner,
   signal: AbortSignal | undefined,
@@ -83,9 +74,6 @@ export const resolveAptLocations = async (
     trustedParts: value("PARTS") ?? fallback.trustedParts,
     trusted: value("TRUSTED") ?? fallback.trusted,
     status: value("STATUS") ?? fallback.status ?? DEFAULT_DPKG_STATUS_SOURCE,
-    // Debian architecture words use letters, digits, and hyphens. GNU CPU
-    // names such as x86_64 also use underscores. APT substitutes either form
-    // for $(ARCH). Dots, slashes, and whitespace are not architecture tokens.
     ...(architecture !== undefined &&
     /^[a-z0-9][a-z0-9_-]*$/u.test(architecture)
       ? { configuredArchitecture: architecture }
@@ -93,17 +81,14 @@ export const resolveAptLocations = async (
   };
 };
 
-/** The host commands and apt folders the repository check reads. */
 export interface AptRepositoryHost {
   readonly runQuery: QueryRunner;
   readonly apt: AptLocations;
 }
 
-/** The repositories, each verified key's retained bytes by sha256, and what could not be read. */
 export interface AptRepositoryFacts {
   readonly repositories: readonly AptRepository[];
   readonly keys: ReadonlyMap<string, Buffer>;
-  /** The Packages indexes apt lists; empty when it was not asked or could not list them. */
   readonly indexTargets: ReadonlyMap<string, AptIndexTarget>;
   readonly limitations: readonly string[];
 }
@@ -113,7 +98,6 @@ const MAX_CANDIDATE_KEYS = 64;
 const UBUNTU_PRO =
   "not checked: it is an Ubuntu Pro (ESM) repository, which apt reaches only with the host's Ubuntu Pro credentials, and the computer has none";
 
-/** apt's Packages indexes by the text `apt-cache policy` prints for each; undefined when apt-get could not list them. */
 const indexTargets = async (
   runQuery: QueryRunner,
   signal: AbortSignal | undefined,
@@ -143,7 +127,6 @@ const indexTargets = async (
   };
 };
 
-/** The stanzas of each sources file apt names, read once; files that could not be read are kept for the limitations. */
 const sourcesFiles = (signal: AbortSignal | undefined) => {
   const parsed = new Map<string, readonly AptSourceStanza[]>();
   const unreadable: string[] = [];
@@ -170,7 +153,6 @@ const sourcesFiles = (signal: AbortSignal | undefined) => {
 const fileNames = async (directory: string): Promise<readonly string[]> =>
   (await readdir(directory).catch(() => [] as string[])).sort();
 
-/** The entry's Signed-By keyrings, or every key apt trusts for all repositories. */
 const candidateKeys = async (
   entry: AptSourceEntry,
   apt: AptLocations,
@@ -184,11 +166,6 @@ const candidateKeys = async (
   ];
 };
 
-/**
- * The index's signed release beside it in apt's lists folder: InRelease, or
- * Release.gpg with the Release it signs; null when no release representation
- * could be established because a check could not tell.
- */
 const signedRelease = async (
   target: AptIndexTarget,
 ): Promise<readonly string[] | null | undefined> => {
@@ -198,23 +175,16 @@ const signedRelease = async (
   );
   const inRelease = await hostFileKind(`${prefix}InRelease`);
   if (inRelease) return [`${prefix}InRelease`];
-  // An InRelease that could not be probed does not rule out the detached pair,
-  // so keep looking rather than losing a signature apt still holds. It also
-  // rules out absence: only an InRelease known to be missing lets a missing
-  // detached pair settle that apt holds no signed release here.
   const noSignedRelease = (): null | undefined =>
     inRelease === false ? undefined : null;
   const signed = await hostFileKind(`${prefix}Release.gpg`);
   if (!signed && signed !== null) return noSignedRelease();
   const release = await hostFileKind(`${prefix}Release`);
-  // A detached release needs both members, so a Release known to be absent
-  // settles the pair even when Release.gpg could not be probed.
   if (release === false) return noSignedRelease();
   if (signed === null || release === null) return null;
   return [`${prefix}Release.gpg`, `${prefix}Release`];
 };
 
-/** The keys gpgv checks a release with: candidate key files, or the one key the sources entry holds. */
 type KeyCandidates = readonly string[] | HeldKey;
 
 interface RepositoryContext {
@@ -227,7 +197,6 @@ interface RepositoryContext {
   ) => Promise<VerifiedKey | { readonly reason: string }>;
 }
 
-/** Why a source's key could not be checked, or the release and candidate keys gpgv checks. */
 const keyCheck = async (
   target: AptIndexTarget | undefined,
   entry: AptSourceEntry | undefined,
@@ -266,7 +235,6 @@ const keyCheck = async (
     return {
       reason: `apt holds no signed release file for it in ${dirname(target.filename)}`,
     };
-  // apt trusts only the key an entry holds, never the keys it trusts for all repositories.
   if (entry.inlineKey !== null)
     return {
       release,
@@ -278,7 +246,6 @@ const keyCheck = async (
     : { release, candidates };
 };
 
-/** A repository's facts from apt's index target and the sources entry it names, before its key is checked. */
 const repositoryBase = (
   source: string,
   target: AptIndexTarget | undefined,
@@ -286,8 +253,6 @@ const repositoryBase = (
 ): Omit<AptRepository, "signing_key" | "signing_key_reason"> => ({
   source,
   sources_file: entry?.file ?? null,
-  // When APT decoded credentials that the authored token did not delimit,
-  // retaining that token could retain the encoded credentials.
   uri:
     target?.repoUriCredentialsRemoved === true && entry?.credentials !== true
       ? null
@@ -309,7 +274,6 @@ const repositoryBase = (
   release: target?.suite ?? target?.codename ?? null,
 });
 
-/** One vendor source with the entry apt read it from and the key gpgv verified its release with. */
 const repositoryFacts = async (
   vendor: { readonly source: string; readonly origin: string | null },
   context: RepositoryContext,
@@ -338,13 +302,6 @@ const repositoryFacts = async (
   };
 };
 
-/**
- * The apt repositories other than Ubuntu's that list the installed version.
- * `apt-get indextargets` names each source's sources entry, release and
- * signed release file; the key is the one whose signature over that release
- * gpgv verified: the key the entry's Signed-By holds, its Signed-By keyrings,
- * or every key apt trusts.
- */
 export const inspectAptRepositories = async (
   installed: {
     readonly sources: readonly string[];

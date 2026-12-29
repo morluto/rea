@@ -1,6 +1,6 @@
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
-import { expect, it } from "vitest";
+import { assert, expect, it } from "vitest";
 import {
   AnalysisCapabilityUnavailableError,
   AnalysisCancelledError,
@@ -49,15 +49,12 @@ it.each([false, true])(
       "native",
       "address_to_file_offset",
     );
-    expect(attributed).toBeInstanceOf(ProviderCleanupError);
-    if (!(attributed instanceof ProviderCleanupError))
-      throw new Error("Expected the cleanup subtype");
+    assert.instanceOf(attributed, ProviderCleanupError);
     expect(attributed.operation).toBe("address_to_file_offset");
     expect(attributed.completedObservation).toBe(observation);
     expect(attributed.cleanupIncomplete).toBe(!resolved);
     expect(attributed.cleanupResources).toEqual(["snapshot descriptor"]);
 
-    // Attribution must keep the source owner's later cleanup confirmation live.
     releaseOwnedCleanup(source);
     expect(attributed.cleanupIncomplete).toBe(false);
     if (!resolved) expect(attributed.cleanupResources).toEqual([]);
@@ -77,9 +74,7 @@ it("does not promote ordinary partial evidence into a completed result", () => {
     "native",
     "address_to_file_offset",
   );
-  expect(attributed).toBeInstanceOf(ProviderCleanupError);
-  if (!(attributed instanceof ProviderCleanupError))
-    throw new Error("Expected the cleanup subtype");
+  assert.instanceOf(attributed, ProviderCleanupError);
   expect(attributed.partialObservation).toBe(observation);
   expect(attributed.completedObservation).toBeUndefined();
 });
@@ -98,7 +93,6 @@ it("keeps a regex deadline's continuing-session guidance when attributing it to 
     expect(delivered.remediation).toEqual(owned.remediation);
     expect(delivered.details?.limit).toEqual(owned.details?.limit);
   }
-  // The two lifetimes receive different guidance from the same owner.
   expect(projectAnalysisError(attributed).remediation).not.toEqual(
     projectAnalysisError(attributed, "invocation").remediation,
   );
@@ -132,9 +126,7 @@ it("preserves sibling operations, sibling reasons, and remediation action when r
     "kuna",
     "procedure_assembly",
   );
-  expect(attributed).toBeInstanceOf(AnalysisCapabilityUnavailableError);
-  if (!(attributed instanceof AnalysisCapabilityUnavailableError))
-    throw new Error("Expected AnalysisCapabilityUnavailableError");
+  assert.instanceOf(attributed, AnalysisCapabilityUnavailableError);
   expect(attributed.siblingOperations).toEqual([
     "procedure_assembly",
     "analyze_function",
@@ -162,7 +154,6 @@ it("keeps the structured limit when a resource refusal changes operation", () =>
     "status exceeded the ceiling",
     { max_request_bytes: 8192 },
     {
-      remediationAction: "Raise the ceiling.",
       retryable: false,
       limit,
       related: {
@@ -176,12 +167,10 @@ it("keeps the structured limit when a resource refusal changes operation", () =>
     "ghidra",
     "binary_overview",
   );
-  expect(attributed).toBeInstanceOf(AnalysisResourceConstraintError);
-  if (!(attributed instanceof AnalysisResourceConstraintError))
-    throw new Error("expected a resource constraint");
+  assert.instanceOf(attributed, AnalysisResourceConstraintError);
   expect(attributed.operation).toBe("binary_overview");
   expect(attributed.retryable).toBe(false);
-  expect(attributed.limit).toEqual(source.limit);
+  expect(attributed.limit).toEqual(limit);
   expect(attributed.related).toEqual(source.related);
   expect(projectAnalysisError(attributed)).toMatchObject({
     code: "resource_constraint",

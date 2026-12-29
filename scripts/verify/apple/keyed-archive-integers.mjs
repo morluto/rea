@@ -58,7 +58,6 @@ const isUnsafeInteger = (row) =>
   (BigInt(row.literal) > BigInt(Number.MAX_SAFE_INTEGER) ||
     BigInt(row.literal) < BigInt(Number.MIN_SAFE_INTEGER));
 
-/** Verify the actual Foundation output and the production CLI/MCP result. */
 export async function verifyKeyedArchiveIntegerArchives(root) {
   const oracle = oracleSchema.parse(
     JSON.parse(await readFile(join(root, "oracle.json"), "utf8")),
@@ -89,7 +88,6 @@ export async function verifyKeyedArchiveIntegerArchives(root) {
   return archives;
 }
 
-/** Check every oracle numeric slot, preserving object-table identity lookups. */
 export function assertKeyedArchiveIntegerResult(
   result,
   format,

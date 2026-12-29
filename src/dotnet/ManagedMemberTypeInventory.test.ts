@@ -128,8 +128,6 @@ it("decodes a single selected type to completion on a game-scale assembly", () =
   expect(result.methods[0]?.body.status).toBe("present");
   expect(result.methods[0]?.body.instruction_count).toBe(4);
   expect(result.methods[0]?.body.decoded_instruction_count).toBe(4);
-  // The selected body references the selected field and a member reference;
-  // both resolve to their tokens instead of staying anonymous.
   expect(result.methods[0]?.body.anchors).toContainEqual(
     expect.objectContaining({
       opcode: "ldfld",
@@ -144,8 +142,6 @@ it("decodes a single selected type to completion on a game-scale assembly", () =
       operand: "0x0a000001",
     }),
   );
-  // The selection narrows member references to the rows its bodies use: the
-  // one call target, out of 11442 in the assembly.
   expect(result.member_refs).toEqual([
     expect.objectContaining({ token: "0x0a000001", name: "Member0" }),
   ]);
@@ -365,8 +361,6 @@ it("keeps later type identity, member ownership and constructor names at their o
     pe.cli.metadata.size,
   );
   expect(layout.stringIndexSize).toBe(2);
-  // Only the preceding empty type's name is unreadable; row 2 still owns
-  // FieldDef 1 and MethodDef 1, including the local attribute constructor.
   bytes.writeUInt16LE(0xffff, metadataRowOffset(layout, 2, 1) + 4);
   const target = managedPeFixtureTarget(bytes);
   const result = inspectManagedMembersBytes(bytes, target, {
@@ -392,8 +386,6 @@ it("keeps later type identity, member ownership and constructor names at their o
   expect(result.coverage.state).toBe("partial");
   expect(result.selection?.unmatched_type_names).toEqual(["Fixture.Empty0"]);
 
-  // Member inspection uses the parsed-type name owner for its metadata
-  // inventory, whose attribute names are not included in the member report.
   const issues: ManagedParseIssue[] = [];
   const memberLists = readTypeMemberListFacts(bytes, layout);
   const definitions = readTypeDefinitions(bytes, layout, issues, memberLists);

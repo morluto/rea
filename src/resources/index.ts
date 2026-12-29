@@ -1,13 +1,8 @@
-/**
- * Entry file of the shared provider toolkit. Production code outside
- * src/resources imports the toolkit only from here; verify:module-boundaries
- * counts any other import as an import past the entry file. Export a name
- * here when a new outside use needs it.
- */
 export {
   admitAsarHeader,
   asarHeaderAdmissionFailure,
   asarHeaderAdmissionRecovery,
+  asarHeaderSlack,
   createAsarHeaderSignatureProbe,
   readAsarHeader,
   resolveAsarHeaderAdmission,
@@ -56,8 +51,11 @@ export {
   artifactFixedLimitFailure,
   artifactFormatFailure,
   malformedArtifact,
+  malformedArtifactFor,
+  truncatedArtifactFor,
   truncatedArtifact,
   unsupportedArtifact,
+  assertArtifactReadLength,
   readFailureError,
   artifactPrimaryCleanupLeases,
   assertProducedEntry,
@@ -65,7 +63,15 @@ export {
   sameArtifactEntry,
   sameArtifactSourceIdentity,
 } from "./ArtifactReader.js";
-export { artifactReaderLimitFailure } from "./ArtifactReaderLimits.js";
+export {
+  artifactReaderLimitFailure,
+  zipPackageConstraint,
+} from "./ArtifactReaderLimits.js";
+export {
+  admitArtifactExpansion,
+  chargeArtifactExpansion,
+  createArtifactExpansionBudget,
+} from "./ArtifactExpansionAdmission.js";
 export type {
   ArtifactEntry,
   ArtifactFixedLimit,
@@ -99,9 +105,8 @@ export type {
 } from "./ArtifactResourceScope.js";
 export {
   selectedFileRequirement,
-  closeArtifactResources,
+  closeArtifactScope,
   artifactFileCleanupError,
-  projectArtifactCloseFailure,
   withArtifactCleanupFailure,
   artifactFileCancellationError,
   projectOwnedArtifactIdentityFailure,
@@ -113,14 +118,22 @@ export {
   stableArtifactInputOptions,
 } from "./StableArtifactFailure.js";
 export type { RequestField } from "./StableArtifactFailure.js";
-export { completedStableArtifactObservation } from "./StableArtifactObservation.js";
-export type { TextFileOverwrite } from "./TextFileWrite.js";
 export {
+  completedStableArtifactObservation,
+  type CompletedStableArtifact,
+} from "./StableArtifactObservation.js";
+export type {
+  TextFileOverwrite,
+  TextWriteCancellation,
+} from "./TextFileWrite.js";
+export {
+  checkTextFilePath,
   fileAccessFailureReason,
   writeTextFile,
   writeTextParts,
 } from "./TextFileWrite.js";
 export {
+  admittedByteSource,
   assertStableArtifactState,
   completedStableArtifact,
   completedStableArtifactStream,
@@ -136,10 +149,8 @@ export {
 export type {
   StableArtifactFileSystem,
   StableArtifactHandle,
-  StableArtifactHandleOptions,
   StableArtifactSnapshot,
   StableArtifactStream,
-  StableArtifactStreamOptions,
 } from "./readStableArtifact.js";
 export {
   ArtifactPathRegistry,
@@ -147,11 +158,22 @@ export {
   DestinationPathUnrepresentableFailure,
   absoluteArtifactPathBasename,
   annotateEnglishUnicodeCaseCollisions,
-  currentDirectoryPrefixLimitation,
+  redundantSegmentsLimitation,
   hasDestinationPath,
   normalizeArtifactPath,
-  withoutCurrentDirectoryPrefix,
+  withoutRedundantSegments,
 } from "./ArtifactPaths.js";
+export { readMachoTargetEncryptionLimitations } from "./MachoTargetEncryption.js";
+export {
+  MachoTargetSourceVerificationFailure,
+  withMachoTargetSource,
+} from "./MachoTargetSource.js";
+export type { MachoTargetSource } from "./MachoTargetSource.js";
+export {
+  assertPathIdentity,
+  readDirectoryIdentity,
+  type DirectoryIdentity,
+} from "./SafeOutputTreeIdentity.js";
 export { SafeOutputTree } from "./SafeOutputTree.js";
 export {
   SafeOutputTreeDestinationRefusal,
@@ -175,16 +197,22 @@ export {
 export {
   isZipFileEntry,
   readBoundedZipMember,
+  readZipMemberData,
   zipMemberSize,
 } from "./boundedZipMember.js";
+export { RandomAccessZipReader } from "./RandomAccessZipReader.js";
+export { Zip64TailReader } from "./Zip64TailReader.js";
 export {
   ZIP_READER_OPTIONS,
   ZipArtifactReader,
   decodeZipEntryText,
   zipEntryNameLimitations,
   zipEntryPath,
+  checkZipPackageShortfall,
   zipDirectoryRecords,
-  zipListingCoverage,
-  zipLocalRecord,
+  zipMemberCoverage,
+  zipReaderListingCoverage,
+  zipListingRecord,
   throwZipPackageFailure,
+  ZIP_ZSTANDARD_WINDOW_CEILING,
 } from "./ZipArtifactReader.js";

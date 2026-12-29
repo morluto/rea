@@ -7,6 +7,24 @@ const member = managedMemberInspectionSchema.shape;
 
 const rows = {
   types: member.types.element,
+  namespace_counts: z.strictObject({
+    namespace: member.types.element.shape.namespace,
+    type_count: z.int().positive(),
+  }),
+  type_member_counts: z.strictObject({
+    ...member.types.element.pick({
+      token: true,
+      row_offset: true,
+      full_name: true,
+    }).shape,
+    field_count: z.int().nonnegative(),
+    method_count: z.int().nonnegative(),
+    member_count: z.int().nonnegative(),
+  }),
+  user_string_lengths: z.strictObject({
+    utf16_code_units: z.int().nonnegative(),
+    literal_count: z.int().positive(),
+  }),
   exported_types: member.exported_types.unwrap().element,
   fields: member.fields.element,
   methods: member.methods.element,
@@ -24,6 +42,20 @@ const namedRequest = {
     .exactOptional()
     .describe(
       "Exact name, called-method target_name or accessed field_name; empty matches nothing.",
+    ),
+  name_contains: z
+    .string()
+    .min(1)
+    .exactOptional()
+    .describe("Case-sensitive literal substring of the same column as names."),
+};
+const typeRequest = {
+  ...namedRequest,
+  namespaces: z
+    .array(z.string())
+    .exactOptional()
+    .describe(
+      "Exact recorded namespaces. Use an empty string for the empty namespace.",
     ),
 };
 const declaredRequest = {
@@ -44,50 +76,43 @@ const fieldsOf = <S extends z.ZodEnum>(schema: S) =>
       "Project columns; source_index, row tokens and source offsets always remain. Omit for original full rows.",
     );
 
-/** Filters precede paging; omitted fields preserve the existing full rows. */
+const requestFor = <
+  Collection extends string,
+  Shape extends z.ZodRawShape,
+  Fields extends z.ZodEnum,
+>(
+  collection: Collection,
+  base: Shape,
+  fields: Fields,
+) =>
+  z.strictObject({
+    ...base,
+    collection: z.literal(collection),
+    fields: fieldsOf(fields),
+  });
+
+export type ManagedCountCollection =
+  | "namespace_counts"
+  | "type_member_counts"
+  | "user_string_lengths";
+
+const countRequest = <C extends ManagedCountCollection>(collection: C) =>
+  z.strictObject({ ...pageRequest, collection: z.literal(collection) });
+
 export const managedMembersViewRequestSchema = z.discriminatedUnion(
   "collection",
   [
-    z.strictObject({
-      ...namedRequest,
-      collection: z.literal("types"),
-      fields: fieldsOf(rows.types.keyof()),
-    }),
-    z.strictObject({
-      ...namedRequest,
-      collection: z.literal("exported_types"),
-      fields: fieldsOf(rows.exported_types.keyof()),
-    }),
-    z.strictObject({
-      ...declaredRequest,
-      collection: z.literal("fields"),
-      fields: fieldsOf(rows.fields.keyof()),
-    }),
-    z.strictObject({
-      ...declaredRequest,
-      collection: z.literal("methods"),
-      fields: fieldsOf(rows.methods.keyof()),
-    }),
-    z.strictObject({
-      ...declaredRequest,
-      collection: z.literal("member_refs"),
-      fields: fieldsOf(rows.member_refs.keyof()),
-    }),
-    z.strictObject({
-      ...declaredRequest,
-      collection: z.literal("call_edges"),
-      fields: fieldsOf(rows.call_edges.keyof()),
-    }),
-    z.strictObject({
-      ...declaredRequest,
-      collection: z.literal("field_accesses"),
-      fields: fieldsOf(rows.field_accesses.keyof()),
-    }),
-    z.strictObject({
-      ...pageRequest,
-      collection: z.literal("user_strings"),
-      fields: fieldsOf(rows.user_strings.keyof()),
-    }),
+    requestFor("types", typeRequest, rows.types.keyof()),
+    countRequest("namespace_counts"),
+    countRequest("type_member_counts"),
+    countRequest("user_string_lengths"),
+    requestFor("exported_types", typeRequest, rows.exported_types.keyof()),
+    requestFor("fields", declaredRequest, rows.fields.keyof()),
+    requestFor("methods", declaredRequest, rows.methods.keyof()),
+    requestFor("member_refs", declaredRequest, rows.member_refs.keyof()),
+    requestFor("call_edges", declaredRequest, rows.call_edges.keyof()),
+    requestFor("field_accesses", declaredRequest, rows.field_accesses.keyof()),
+    requestFor("user_strings", pageRequest, rows.user_strings.keyof()),
     z.strictObject({
       ...pageRequest,
       collection: z.literal("unresolved_definitions"),
@@ -95,8 +120,6 @@ export const managedMembersViewRequestSchema = z.discriminatedUnion(
   ],
 );
 
-// Filtered/projected rows always carry this coordinate. Historical unfiltered
-// pages keep their original full-row shape without it.
 const sourceIndex = { source_index: z.int().nonnegative().exactOptional() };
 const rowsOf = <C extends string, S extends z.ZodObject>(
   collection: C,
@@ -109,32 +132,30 @@ const rowsOf = <C extends string, S extends z.ZodObject>(
     unresolved_filter_rows: z.int().nonnegative().exactOptional(),
   });
 
+const tokenRow = { token: true, row_offset: true } as const;
+const declaredRow = { ...tokenRow, declaring_type_token: true } as const;
+
+const countPage = <C extends ManagedCountCollection>(collection: C) =>
+  z.strictObject({
+    collection: z.literal(collection),
+    rows: z.array(rows[collection]),
+    source_count: z.int().nonnegative(),
+  });
+
 export const managedMembersViewPageSchema = z.discriminatedUnion("collection", [
-  rowsOf(
-    "types",
-    rows.types.partial().required({ token: true, row_offset: true }),
-  ),
-  rowsOf(
-    "exported_types",
-    rows.exported_types.partial().required({ token: true, row_offset: true }),
-  ),
-  rowsOf(
-    "fields",
-    rows.fields
-      .partial()
-      .required({ token: true, row_offset: true, declaring_type_token: true }),
-  ),
-  rowsOf(
-    "methods",
-    rows.methods
-      .partial()
-      .required({ token: true, row_offset: true, declaring_type_token: true }),
-  ),
+  rowsOf("types", rows.types.partial().required(tokenRow)),
+  countPage("namespace_counts"),
+  countPage("type_member_counts").extend({
+    unassigned_fields: z.int().nonnegative(),
+    unassigned_methods: z.int().nonnegative(),
+  }),
+  countPage("user_string_lengths"),
+  rowsOf("exported_types", rows.exported_types.partial().required(tokenRow)),
+  rowsOf("fields", rows.fields.partial().required(declaredRow)),
+  rowsOf("methods", rows.methods.partial().required(declaredRow)),
   rowsOf(
     "member_refs",
-    rows.member_refs
-      .partial()
-      .required({ token: true, row_offset: true, parent_token: true }),
+    rows.member_refs.partial().required({ ...tokenRow, parent_token: true }),
   ),
   rowsOf(
     "call_edges",
@@ -168,7 +189,6 @@ export const managedMembersViewPageSchema = z.discriminatedUnion("collection", [
 
 const nullableCount = z.int().nonnegative().nullable();
 
-/** Keep identity, selection and coverage; member collections remain retained. */
 export const managedMemberSummarySchema = z.strictObject({
   signature_resolution: member.signature_resolution,
   nesting_read: member.nesting_read,

@@ -1,3 +1,4 @@
+import { hexLiteral as hexAddress } from "../../domain/hexLiteral.js";
 import type {
   NativeInitializerCoverage,
   NativeInitializerEntry,
@@ -16,13 +17,11 @@ import {
   type CoverageStatus,
 } from "../../domain/coverage.js";
 
-/** Page requested by the caller after schema defaults. */
 export interface InitializerPage {
   readonly offset: number;
   readonly limit: number;
 }
 
-/** A name known to exceed the byte limit, kept until an entry uses it. */
 export const withheldInitializerSymbolName = Symbol(
   "withheld initializer symbol name",
 );
@@ -30,18 +29,15 @@ export type InitializerSymbolName =
   | string
   | typeof withheldInitializerSymbolName;
 
-/** Keep a readable name in the existing preference order, even beside a withheld alias. */
 export const preferInitializerSymbolName = (
   preferred: InitializerSymbolName | null | undefined,
   fallback: InitializerSymbolName | null | undefined,
 ): InitializerSymbolName | null =>
   typeof preferred === "string" ? preferred : (fallback ?? preferred ?? null);
 
-/** One collected slot before paging. `index` is assigned from file order. */
 export interface CollectedInitializer {
   readonly index: number;
   readonly kind: NativeInitializerKind;
-  /** Null for DT_INIT / DT_FINI when the dynamic value field is outside every load segment. */
   readonly slotVa: bigint | null;
   readonly slotFileOffset: number | null;
   readonly slotBytes: 4 | 8;
@@ -54,15 +50,11 @@ export interface CollectedInitializer {
   readonly detail: string | null;
 }
 
-/** Lowercase `0x` hex without leading zeros other than `0x0`. */
-export const hexAddress = (value: bigint): string => `0x${value.toString(16)}`;
-
 const fitsName = (name: InitializerSymbolName | null): name is string =>
   typeof name === "string" &&
   name.length > 0 &&
   name.length <= MAX_NATIVE_INITIALIZER_NAME_BYTES;
 
-/** Target-derived text. Empty and over-long names are not reported. */
 const untrustedName = (
   name: InitializerSymbolName | null,
 ): NativeInitializerName | null =>
@@ -91,7 +83,6 @@ const pageOf = (
   };
 };
 
-/** Project one entry after completeness has accounted for all collected names. */
 const toEntry = (entry: CollectedInitializer): NativeInitializerEntry => ({
   index: entry.index,
   kind: entry.kind,
@@ -107,12 +98,6 @@ const toEntry = (entry: CollectedInitializer): NativeInitializerEntry => ({
   detail: untrustedName(entry.detail)?.name ?? null,
 });
 
-/**
- * Standing limitations first, then observations from this image. `examined`
- * counts every slot read, including omitted sentinels. `coverage` is the
- * scan's own: `partial` when it left declared slots or names unreported,
- * `unknown` when it could not determine whether the listed facts are complete.
- */
 export const finishInitializerReport = (
   body: Omit<
     NativeInitializerInspection,
@@ -140,7 +125,6 @@ export const finishInitializerReport = (
       )
         withheld += 1;
   }
-  // A withheld name is a known gap in this entry's reported facts.
   const status = joinCoverageStatus([
     coverage,
     withheld > 0 || indexedNameWithheld ? "partial" : "complete",

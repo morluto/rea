@@ -26,7 +26,6 @@ export type InitialLength =
       readonly reason: "truncated" | "reserved" | "overflow";
     };
 
-/** Bounded cursor over one DWARF section or unit payload. */
 export class DwarfCursor {
   offset = 0;
 
@@ -77,7 +76,6 @@ export class DwarfCursor {
     return readUint64At(this.bytes, offset, this.little);
   }
 
-  /** Read `size` bytes as an unsigned integer. Null when the cursor is short. */
   fixed(size: number): bigint | null {
     if (size === 0) return 0n;
     if (size === 1) {
@@ -112,10 +110,6 @@ export class DwarfCursor {
     return true;
   }
 
-  /**
-   * Read an unsigned LEB128 integer as a safe JS number.
-   * Returns `-1` when truncated/overlong and `-2` when exceeding `Number.MAX_SAFE_INTEGER`.
-   */
   ulebSafe(): number {
     const bytes = this.bytes;
     const limit = bytes.length;
@@ -198,10 +192,6 @@ export class DwarfCursor {
 const asSafeLength = (value: bigint): number | null =>
   value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER) ? null : Number(value);
 
-/**
- * Read a DWARF initial length. Advances past the length field only.
- * The caller frames the payload from the returned length.
- */
 export const readInitialLength = (cursor: DwarfCursor): InitialLength => {
   const first = cursor.u32();
   if (first === null) return { ok: false, reason: "truncated" };

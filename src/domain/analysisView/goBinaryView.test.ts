@@ -1,4 +1,5 @@
 import { freezeOwnedJsonTreeSnapshot } from "../immutableJson.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 import {
   changedEvidenceSubject,
   fileIdentity,
@@ -132,6 +133,33 @@ it("revalidates the parent subject after immutable Go report facts have been cac
   ).toBe(false);
 });
 
+const buildInfo = (
+  names: readonly string[],
+): NonNullable<GoBinary["build_info"]> => ({
+  header_offset: 0,
+  encoding: "inline",
+  go_version: null,
+  go_version_bytes_base64: "",
+  module_text: null,
+  module_bytes_base64: "",
+  version_location: { offset: 32, bytes: 0 },
+  module_location: { offset: 32, bytes: 0 },
+  module: {
+    path: null,
+    main: null,
+    dependencies: names.map((path) => ({
+      path,
+      version: "v1.0.0",
+      sum: null,
+      replacement: null,
+    })),
+    settings: names.map((key) => ({ key, value: "value" })),
+    unparsed_lines: [],
+    unparsed_line_bytes_base64: [],
+    complete: true,
+  },
+});
+
 it.each(["dependencies", "settings"] as const)(
   "reports decoded empty Go %s as fully examined",
   (collection) => {
@@ -140,25 +168,7 @@ it.each(["dependencies", "settings"] as const)(
         ...parent(),
         normalizedResult: {
           ...report,
-          build_info: {
-            header_offset: 0,
-            encoding: "inline",
-            go_version: null,
-            go_version_bytes_base64: "",
-            module_text: null,
-            module_bytes_base64: "",
-            version_location: { offset: 32, bytes: 0 },
-            module_location: { offset: 32, bytes: 0 },
-            module: {
-              path: null,
-              main: null,
-              dependencies: [],
-              settings: [],
-              unparsed_lines: [],
-              unparsed_line_bytes_base64: [],
-              complete: true,
-            },
-          },
+          build_info: buildInfo([]),
         },
       },
       { kind: "go", collection, offset: 3, limit: 1 },
@@ -181,30 +191,7 @@ it.each(["dependencies", "settings"] as const)(
 const indexedNames = ["keep-0", "drop-1", "keep-2", "keep-3", "keep-4"];
 const indexedReport: GoBinary = {
   ...report,
-  build_info: {
-    header_offset: 0,
-    encoding: "inline",
-    go_version: null,
-    go_version_bytes_base64: "",
-    module_text: null,
-    module_bytes_base64: "",
-    version_location: { offset: 32, bytes: 0 },
-    module_location: { offset: 32, bytes: 0 },
-    module: {
-      path: null,
-      main: null,
-      dependencies: indexedNames.map((path) => ({
-        path,
-        version: "v1.0.0",
-        sum: null,
-        replacement: null,
-      })),
-      settings: indexedNames.map((key) => ({ key, value: "value" })),
-      unparsed_lines: [],
-      unparsed_line_bytes_base64: [],
-      complete: true,
-    },
-  },
+  build_info: buildInfo(indexedNames),
   string_literals: {
     evidence_kind: "inferred",
     items: indexedNames.map((value, index) => ({
@@ -221,6 +208,31 @@ const indexedReport: GoBinary = {
 };
 
 const selectedNames = indexedNames.filter((name) => name.startsWith("keep-"));
+
+it("preserves uncertainty when older Go Evidence omits the truncation reason", () => {
+  const literals = indexedReport.string_literals;
+  if (literals === undefined) throw new Error("Expected string literals");
+  const result = projectAnalysisView(
+    {
+      ...parent(),
+      normalizedResult: {
+        ...indexedReport,
+        string_literals: { ...literals, truncated: true },
+      },
+    },
+    { kind: "summary" },
+  );
+  expect(result).toMatchObject({
+    ok: true,
+    value: {
+      source_coverage: { string_literals: "truncated" },
+      unknowns: expect.arrayContaining([
+        "Go string literals were truncated. The retained Evidence does not record which limits were reached.",
+      ]),
+    },
+  });
+});
+
 it.each([
   { collection: "dependencies", paths: selectedNames },
   { collection: "settings", keys: selectedNames },
@@ -273,6 +285,49 @@ it.each([
       total: 5,
       next_offset: 4,
       exhausted: false,
+    });
+  },
+);
+
+it("reports missing Go build information as unavailable", () => {
+  const result = projectAnalysisView(parent(), {
+    kind: "go",
+    collection: "dependencies",
+    offset: 0,
+    limit: 10,
+  });
+  expect(result).toMatchObject({
+    ok: true,
+    value: { kind: "go", coverage: { status: "unavailable" } },
+  });
+});
+
+it.each(["unavailable", "no-match", "single-match"] as const)(
+  "refuses Go pages when echoed filters exceed the byte budget: %s",
+  (scenario) => {
+    const oversized = "x".repeat(1_100_000);
+    const info =
+      scenario === "unavailable"
+        ? null
+        : buildInfo([scenario === "single-match" ? oversized : "other"]);
+    const result = projectAnalysisView(
+      { ...parent(), normalizedResult: { ...report, build_info: info } },
+      {
+        kind: "go",
+        collection: "dependencies",
+        paths: [oversized],
+        offset: 0,
+        limit: 1,
+      },
+    );
+    if (result.ok) throw new Error("Expected an oversized Go page error");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisResourceConstraintError",
+      reportedLimits: {
+        parent_evidence_id: parent().evidenceId,
+        collection: "dependencies",
+        limit_bytes: ANALYSIS_VIEW_PAGE_BYTES,
+      },
     });
   },
 );

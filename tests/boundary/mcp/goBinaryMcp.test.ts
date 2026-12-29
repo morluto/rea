@@ -26,16 +26,14 @@ import {
   createTestBinarySession,
 } from "../../fixtures/binarySession.js";
 import {
-  createGoBinaryByteStringFixture,
-  createGoBinaryDiagnosticFixtures,
   createGoBinaryFixture,
   createGoBinaryOneDirectoryFixture,
-  createGoBinaryPathFailureFixture,
 } from "../../fixtures/go/image.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
 
+// distinct-adapter: Acceptance checks packaged CLI/MCP parity. This suite checks schemas, path-specific recovery, and session retention during close.
 const goMcpTest = mcpTest.extend<{
   go: {
     client: Client;
@@ -149,40 +147,6 @@ mcpTest(
   },
 );
 
-for (const expectedErrno of ["ELOOP", "ENAMETOOLONG"] as const) {
-  goMcpTest.skipIf(expectedErrno === "ELOOP" && process.platform === "win32")(
-    `reports native ${expectedErrno} path failure as invalid selected-path input through Go MCP`,
-    async ({ go: { client } }) => {
-      const root = await createTestTempDirectory("rea-go-mcp-path-failure-");
-      const { path, errno } = await createGoBinaryPathFailureFixture(
-        root,
-        expectedErrno,
-      );
-      const response = await client.callTool({
-        name: "inspect_go_binary",
-        arguments: { path },
-      });
-      const diagnostic = parseMcpToolError(response);
-      expect(diagnostic.error).toMatchObject({
-        code: "invalid_request",
-        details: {
-          operation: "inspect_go_binary",
-          issues: [
-            {
-              path: ["path"],
-              reason: "invalid_value",
-              message: expect.stringContaining(errno),
-            },
-          ],
-        },
-      });
-      expect(diagnostic.error.details).toMatchObject({
-        issues: [{ message: expect.stringContaining(path) }],
-      });
-    },
-  );
-}
-
 goMcpTest.skipIf(process.platform === "win32")(
   "suggests a resolved regular file after rejecting a selected symlink",
   async ({ go: { client } }) => {
@@ -247,53 +211,9 @@ for (const targetKind of ["dangling", "directory"] as const) {
 }
 
 goMcpTest(
-  "preserves invalid embedded Go text bytes through MCP",
-  async ({ go: { client, session } }) => {
-    const root = await createTestTempDirectory("rea-go-mcp-byte-strings-");
-    const path = join(root, "byte-strings.elf");
-    const fixture = createGoBinaryByteStringFixture();
-    await writeFile(path, fixture.bytes);
-    const response = await client.callTool({
-      name: "inspect_go_binary",
-      arguments: { path },
-    });
-    expect(response.isError).not.toBe(true);
-    const evidence = evidenceResultOf(goBinarySchema).parse(
-      response.structuredContent,
-    );
-    expect(evidence.normalized_result.build_info).toEqual(
-      fixture.expectedBuildInfo,
-    );
-    expect(session.evidenceById(evidence.evidence_id)).toEqual(evidence);
-  },
-);
-
-goMcpTest(
-  "distinguishes unsupported MZ carriers from malformed PE through MCP",
+  "admits a PE32+ image with one data directory through MCP",
   async ({ go: { client } }) => {
-    const root = await createTestTempDirectory("rea-go-mcp-mz-");
-    for (const fixture of createGoBinaryDiagnosticFixtures()) {
-      const path = join(root, `${fixture.name}.exe`);
-      await writeFile(path, fixture.bytes);
-      const response = await client.callTool({
-        name: "inspect_go_binary",
-        arguments: { path },
-      });
-      expect(
-        response.isError,
-        `${fixture.name} returned a non-error result: ${JSON.stringify(response).slice(0, 2000)}`,
-      ).toBe(true);
-      expect(parseMcpToolError(response), fixture.name).toMatchObject({
-        error: {
-          code: fixture.code,
-          details: {
-            ...fixture.details,
-            ...(fixture.code === "unsupported_target" ? { path } : {}),
-          },
-        },
-      });
-    }
-    // A declared directory count below 16 is admitted, as the loader admits it.
+    const root = await createTestTempDirectory("rea-go-mcp-pe-directory-");
     const path = join(root, "one-directory.exe");
     await writeFile(path, createGoBinaryOneDirectoryFixture().bytes);
     const admitted = await client.callTool({

@@ -1,4 +1,3 @@
-/** Node launcher layouts emitted by npm cmd-shim. */
 export const npmCmdShim = (
   script: string,
   template: "legacy" | "v9" = "legacy",

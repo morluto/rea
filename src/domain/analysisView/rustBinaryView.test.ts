@@ -1,4 +1,5 @@
 import { freezeOwnedJsonTreeSnapshot } from "../immutableJson.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 import { expect, it } from "vitest";
 import {
   changedEvidenceSubject,
@@ -191,12 +192,9 @@ it("pages matching original indices and omits dependency vectors unless selected
     normalizedResult: freezeOwnedJsonTreeSnapshot(value),
     sealedResult: true,
   };
-  const first = projectAnalysisView(source, {
-    kind: "rust",
-    collection: "packages",
-    offset: 0,
-    limit: 1,
-  });
+  const packagePage = () =>
+    ({ kind: "rust", collection: "packages", offset: 0, limit: 1 }) as const;
+  const first = projectAnalysisView(source, packagePage());
   if (!first.ok || first.value.kind !== "rust")
     throw new Error("Rust page failed");
   expect(first.value.page.rows).toEqual([
@@ -216,10 +214,8 @@ it("pages matching original indices and omits dependency vectors unless selected
     next_offset: 1,
   });
   const next = projectAnalysisView(source, {
-    kind: "rust",
-    collection: "packages",
+    ...packagePage(),
     offset: 1,
-    limit: 1,
     fields: [],
   });
   if (!next.ok || next.value.kind !== "rust")
@@ -258,13 +254,7 @@ it("pages matching original indices and omits dependency vectors unless selected
       },
     });
   expect(
-    projectAnalysisView(source, {
-      kind: "rust",
-      collection: "packages",
-      offset: 0,
-      limit: 1,
-      versions: [],
-    }),
+    projectAnalysisView(source, { ...packagePage(), versions: [] }),
   ).toMatchObject({
     ok: true,
     value: {
@@ -304,3 +294,90 @@ it.each(["packages", "edges"] as const)(
     });
   },
 );
+
+it("refuses Rust pages when the echoed filters alone exceed the byte budget", () => {
+  const largeName = "é".repeat(600_000);
+  for (const [source, names] of [
+    [parent(), [largeName]],
+    [parent(), ["root", largeName]],
+    [parent({ ...report, auditable_metadata: null }), [largeName]],
+  ] as const) {
+    const result = projectAnalysisView(source, {
+      kind: "rust",
+      collection: "packages",
+      names: [...names],
+      offset: 0,
+      limit: 1,
+    });
+    if (result.ok) throw new Error("Expected an oversized Rust page error");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisResourceConstraintError",
+      reportedLimits: {
+        parent_evidence_id: source.evidenceId,
+        collection: "packages",
+        limit_bytes: ANALYSIS_VIEW_PAGE_BYTES,
+      },
+    });
+  }
+});
+
+it("fits a page of many small Rust edges to the byte budget", () => {
+  const edgeCount = 30_000;
+  const edgeTargets = Array.from(
+    { length: edgeCount },
+    (_, index) => (index % 15) + 1,
+  );
+  const edgePackages = Array.from({ length: 16 }, (_, index) => ({
+    name: `pkg-${String(index)}`,
+    version: "1.0.0",
+    source: "crates.io",
+    kind: null,
+    root: index === 0,
+    dependencies: index === 0 ? edgeTargets : [],
+    features: [],
+  }));
+  const edgeReport: RustBinary = {
+    ...report,
+    auditable_metadata: {
+      ...report.auditable_metadata!,
+      packages: edgePackages,
+      dependency_edges: edgeTargets.map((to_index) => ({
+        from_index: 0,
+        to_index,
+      })),
+      cyclic_dependency_indices: [],
+    },
+  };
+  const edgeSource = {
+    ...parent(edgeReport),
+    normalizedResult: freezeOwnedJsonTreeSnapshot(edgeReport),
+    sealedResult: true,
+  };
+  const edgeFirst = projectAnalysisView(edgeSource, {
+    kind: "rust",
+    collection: "edges",
+    offset: 0,
+    limit: edgeCount,
+  });
+  if (!edgeFirst.ok || edgeFirst.value.kind !== "rust")
+    throw new Error("Expected Rust edges page");
+  expect(
+    Buffer.byteLength(JSON.stringify(edgeFirst.value)),
+  ).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
+  expect(edgeFirst.value.page.rows.length).toBeLessThan(edgeCount);
+  expect(edgeFirst.value.coverage).toMatchObject({
+    total: edgeCount,
+    next_offset: edgeFirst.value.page.rows.length,
+    exhausted: false,
+  });
+});
+
+it("reports missing Rust audit metadata as unavailable", () => {
+  const unavailable = projectAnalysisView(
+    parent({ ...report, auditable_metadata: null }),
+    { kind: "rust", collection: "packages", offset: 0, limit: 10 },
+  );
+  if (!unavailable.ok || unavailable.value.kind !== "rust")
+    throw new Error("Expected unavailable Rust page");
+  expect(unavailable.value.coverage.status).toBe("unavailable");
+});

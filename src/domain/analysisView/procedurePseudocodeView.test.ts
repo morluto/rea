@@ -10,7 +10,11 @@ const parent = (normalizedResult: unknown): AnalysisViewParent => ({
   operation: "procedure_pseudo_code",
   predicateType: ANALYSIS_EVIDENCE_PREDICATE,
   normalizedResult,
-  parameters: { procedure: "file-offset:0x1000", document: "" },
+  parameters: {
+    procedure: "file-offset:0x1000",
+    document: "",
+    analysis: "independent_fresh",
+  },
   artifact: { path: "", sha256: "b".repeat(64) },
   limitations: ["Recorded provider limitation"],
 });
@@ -27,43 +31,31 @@ it("preserves the selected document and file-offset without inventing a canonica
     artifact: source.artifact,
     limitations: source.limitations,
   });
-  const first = projectAnalysisView(source, {
-    kind: "native",
-    facet: "pseudocode",
-    offset: 0,
-    limit: 2,
-  });
+  const pageAt = (offset: number) =>
+    projectAnalysisView(source, {
+      kind: "native",
+      facet: "pseudocode",
+      offset,
+      limit: 2,
+    });
+  const first = pageAt(0);
   if (!first.ok) throw first.error;
   expect(first.value).toMatchObject({
     procedure_address: null,
     item: { text: "A" },
     coverage: { next_offset: 1 },
   });
-  const second = projectAnalysisView(source, {
-    kind: "native",
-    facet: "pseudocode",
-    offset: 1,
-    limit: 2,
-  });
+  const second = pageAt(1);
   if (!second.ok) throw second.error;
   expect(second.value).toMatchObject({
     item: { text: "😀" },
     coverage: { next_offset: 3 },
   });
-  expect(
-    projectAnalysisView(source, {
-      kind: "native",
-      facet: "pseudocode",
-      offset: 2,
-      limit: 2,
-    }),
-  ).toMatchObject({ ok: false, error: { issues: [{ path: ["view"] }] } });
-  const beyond = projectAnalysisView(source, {
-    kind: "native",
-    facet: "pseudocode",
-    offset: 100,
-    limit: 2,
+  expect(pageAt(2)).toMatchObject({
+    ok: false,
+    error: { issues: [{ path: ["view", "offset"] }] },
   });
+  const beyond = pageAt(100);
   if (!beyond.ok) throw beyond.error;
   expect(beyond.value).toMatchObject({
     item: { text: "" },

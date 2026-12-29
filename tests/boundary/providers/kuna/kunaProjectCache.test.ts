@@ -65,11 +65,20 @@ const fixture = async (
     ...options.environment,
   });
   if (!installed.ok) throw new Error(installed.error.reason);
+  const installation = installed.value;
+  const cache = newCache(installation, options.maxBytes);
   return {
     kuna,
-    installation: installed.value,
-    cacheRoot: installed.value.configuration.cacheRoot,
-    cache: newCache(installed.value, options.maxBytes),
+    installation,
+    cacheRoot: installation.configuration.cacheRoot,
+    cache,
+    publish: async (input: Target | Promise<Target>, into = cache) => {
+      const built = await into.build(
+        withKunaProjectDeadline({ installation, ...(await input) }),
+      );
+      if (!built.ok) throw built.error;
+      return built.value;
+    },
     target: async (name: string, content = name): Promise<Target> => {
       const targetPath = join(root, name);
       await writeFile(targetPath, content);
@@ -107,18 +116,11 @@ const entries = (cacheRoot: string, area: string) =>
 it.each([1, 2, 3, "release"] as const)(
   "regenerates layout %s once and retires it without touching unrelated cache resources",
   async (layout) => {
-    const { kuna, installation, cacheRoot, cache, target } = await fixture(
-      "rea-kuna-cache-format-transition-",
-    );
+    const { kuna, installation, cacheRoot, cache, target, publish } =
+      await fixture("rea-kuna-cache-format-transition-");
     const input = await target("program");
-    const initial = await cache.build(
-      withKunaProjectDeadline({ installation, ...input }),
-    );
-    if (!initial.ok) throw initial.error;
+    const initial = await publish(input);
     expect((await cache.close()).ok).toBe(true);
-    // Seed the previously shipped manifest and content-key format using a real
-    // authored export; omitted launcher identity must never be invented or reused.
-    // "release": the current entry format written by another REA release.
     const marker =
       layout === "release"
         ? { producer: { rea_version: "0.0.0-another-release" } }
@@ -147,12 +149,12 @@ it.each([1, 2, 3, "release"] as const)(
       )
       .digest("hex");
     const legacyEntry = join(cacheRoot, "projects", legacyKey);
-    await rename(join(cacheRoot, "projects", initial.value.key), legacyEntry);
+    await rename(join(cacheRoot, "projects", initial.key), legacyEntry);
     await writeFile(
       join(legacyEntry, "manifest.json"),
       JSON.stringify({
         ...(({ producer: _producer, ...manifest }) => manifest)(
-          initial.value.manifest,
+          initial.manifest,
         ),
         ...marker,
         key: legacyKey,
@@ -181,15 +183,12 @@ it.each([1, 2, 3, "release"] as const)(
     await writeFile(join(unresolved, "sentinel"), "preserve");
     const migrated = newCache(installation);
     try {
-      const built = await migrated.build(
-        withKunaProjectDeadline({ installation, ...input }),
-      );
-      if (!built.ok) throw built.error;
+      const built = await publish(input, migrated);
       await expect(access(legacyEntry)).rejects.toMatchObject({
         code: "ENOENT",
       });
-      expect(built.value.key).not.toBe(legacyKey);
-      expect(built.value.manifest).toMatchObject({
+      expect(built.key).not.toBe(legacyKey);
+      expect(built.manifest).toMatchObject({
         producer: { rea_version: PRODUCT_IDENTITY.packageVersion },
         inputs: {
           kuna_command: installation.configuration.command,
@@ -199,11 +198,8 @@ it.each([1, 2, 3, "release"] as const)(
       expect(await callsOf(kuna, "decompile-project")).toHaveLength(2);
       const fresh = newCache(installation);
       try {
-        const reused = await fresh.build(
-          withKunaProjectDeadline({ installation, ...input }),
-        );
-        if (!reused.ok) throw reused.error;
-        expect(reused.value.manifest).toEqual(built.value.manifest);
+        const reused = await publish(input, fresh);
+        expect(reused.manifest).toEqual(built.manifest);
         expect(await callsOf(kuna, "decompile-project")).toHaveLength(2);
       } finally {
         expect((await fresh.close()).ok).toBe(true);
@@ -272,7 +268,6 @@ it("publishes a verified export and serves later requests from the cache", async
       },
       functions: [
         { name: "main", address: "0x1000", error: null },
-        // A name may itself contain " @ "; the address is the last field.
         { name: "parse @ table", address: "0x1040", error: null },
         {
           name: "broken",
@@ -280,13 +275,15 @@ it("publishes a verified export and serves later requests from the cache", async
           error: "Exceeded the instruction budget",
         },
       ],
-      // The inventory also names imports Kuna does not decompile.
-      inventory: [
-        { name: "main", address: "0x1000", size: 16 },
-        { name: "parse @ table", address: "0x1040", size: 16 },
-        { name: "broken", address: "0x1080", size: 16 },
-        { name: "puts", address: "0x2000", size: 0 },
-      ],
+      inventory: {
+        functions: [
+          { name: "main", address: "0x1000", size: 16 },
+          { name: "parse @ table", address: "0x1040", size: 16 },
+          { name: "broken", address: "0x1080", size: 16 },
+          { name: "puts", address: "0x2000", size: 0 },
+        ],
+        bounds: null,
+      },
     },
   });
   if (!built.ok) throw built.error;
@@ -303,7 +300,6 @@ it("publishes a verified export and serves later requests from the cache", async
     "// Function: broken @ 0x1080  (error: Exceeded the instruction budget)\n\n",
   );
 
-  // Kuna listed and decompiled a staged copy from REA's own HOME, in reference mode.
   const [listing] = await callsOf(kuna, "functions");
   const [exported] = await callsOf(kuna, "decompile-project");
   expect(exported?.argv[1]).toEqual(expect.any(String));
@@ -318,7 +314,6 @@ it("publishes a verified export and serves later requests from the cache", async
   expect(exported?.home).toBe(join(cacheRoot, "home"));
   expect(await entries(cacheRoot, "staging")).toEqual([]);
 
-  // The same process and a fresh one both reuse the published entry.
   await cache.build(withKunaProjectDeadline({ installation, ...input }));
   expect(await newCache(installation).lookup(built.value.key)).toMatchObject({
     functions: built.value.functions,
@@ -328,14 +323,11 @@ it("publishes a verified export and serves later requests from the cache", async
 });
 
 it("retains a failed warm-cache hash descriptor and retries it at cache close", async () => {
-  const { installation, cache, target } = await fixture(
+  const { installation, cache, target, publish } = await fixture(
     "rea-kuna-cache-hash-owner-",
   );
   const input = await target("program");
-  const built = await cache.build(
-    withKunaProjectDeadline({ installation, ...input }),
-  );
-  if (!built.ok) throw built.error;
+  const built = await publish(input);
   const closeCause = new Error("injected warm-cache descriptor close failure");
   const close = vi
     .spyOn(OwnedFileHandle.prototype, "close")
@@ -343,7 +335,7 @@ it("retains a failed warm-cache hash descriptor and retries it at cache close", 
   const warmCache = newCache(installation);
   try {
     const failure = await warmCache
-      .lookup(built.value.key)
+      .lookup(built.key)
       .catch((cause: unknown) => cause);
     expect(failure).toBeInstanceOf(ProviderCleanupError);
     if (!(failure instanceof ProviderCleanupError)) throw failure;
@@ -351,8 +343,8 @@ it("retains a failed warm-cache hash descriptor and retries it at cache close", 
     close.mockRestore();
     expect(await warmCache.close()).toEqual({ ok: true, value: null });
     expect(failure.cleanupIncomplete).toBe(false);
-    expect(await warmCache.lookup(built.value.key)).toMatchObject({
-      key: built.value.key,
+    expect(await warmCache.lookup(built.key)).toMatchObject({
+      key: built.key,
     });
   } finally {
     close.mockRestore();
@@ -364,14 +356,11 @@ it("retains a failed warm-cache hash descriptor and retries it at cache close", 
 it.each(["success", "failure"] as const)(
   "keeps hash cleanup bound to its exact owner when a concurrent lookup retry %s",
   async (retryOutcome) => {
-    const { installation, cache, target } = await fixture(
+    const { installation, cache, target, publish } = await fixture(
       `rea-kuna-cache-hash-race-${retryOutcome}-`,
     );
     const input = await target("program");
-    const built = await cache.build(
-      withKunaProjectDeadline({ installation, ...input }),
-    );
-    if (!built.ok) throw built.error;
+    const built = await publish(input);
 
     const warmCache = newCache(installation);
     const initialCloseFailure = new Error("initial descriptor close failure");
@@ -401,15 +390,13 @@ it.each(["success", "failure"] as const)(
       });
 
     const firstLookup = warmCache
-      .lookup(built.value.key)
+      .lookup(built.key)
       .catch((cause: unknown) => cause);
     try {
       await initialClose.reached(firstLookup, "initial descriptor close");
       initialClose.reject(initialCloseFailure);
-      // The failed descriptor is retained before the first lookup binds its
-      // originating error, so this lookup begins the retry in that window.
       concurrentLookup = Promise.resolve().then(() =>
-        warmCache.lookup(built.value.key).catch((cause: unknown) => cause),
+        warmCache.lookup(built.key).catch((cause: unknown) => cause),
       );
       await retryClose.reached(concurrentLookup, "descriptor close retry");
 
@@ -423,8 +410,7 @@ it.each(["success", "failure"] as const)(
       const retryResult = await concurrentLookup;
 
       if (retryOutcome === "success") {
-        expect(retryResult).toMatchObject({ key: built.value.key });
-        // Closing the retained owner resolves the already-bound operation error.
+        expect(retryResult).toMatchObject({ key: built.key });
         expect(firstFailure.cleanupIncomplete).toBe(false);
       } else {
         expect(retryResult).toBeInstanceOf(ProviderCleanupError);
@@ -436,11 +422,9 @@ it.each(["success", "failure"] as const)(
         expect(retryCauses).toContain(firstFailure);
         expect(retryCauses).toContain(retryCloseFailure);
 
-        // The next confirmed close recovers both errors without admitting an
-        // extra read in between the failed retry and recovery.
         close.mockRestore();
-        expect(await warmCache.lookup(built.value.key)).toMatchObject({
-          key: built.value.key,
+        expect(await warmCache.lookup(built.key)).toMatchObject({
+          key: built.key,
         });
         expect(firstFailure.cleanupIncomplete).toBe(false);
         expect(retryResult.cleanupIncomplete).toBe(false);
@@ -460,16 +444,10 @@ it.each(["success", "failure"] as const)(
 );
 
 it("resolves a hash failure delivered after its retained owner was released", async () => {
-  const { installation, cache, target } = await fixture(
+  const { installation, cache, target, publish } = await fixture(
     "rea-kuna-cache-late-hash-",
   );
-  const built = await cache.build(
-    withKunaProjectDeadline({
-      installation,
-      ...(await target("program")),
-    }),
-  );
-  if (!built.ok) throw built.error;
+  const built = await publish(target("program"));
   const warmCache = newCache(installation);
   const hashFailure = phaseGate();
   const hashFile = stableFileHash.observeStableFile;
@@ -489,13 +467,13 @@ it("resolves a hash failure delivered after its retained owner was released", as
     .spyOn(OwnedFileHandle.prototype, "close")
     .mockRejectedValueOnce(closeCause);
   const firstLookup = warmCache
-    .lookup(built.value.key)
+    .lookup(built.key)
     .catch((cause: unknown) => cause);
   try {
     await hashFailure.reached(firstLookup, "retained hash failure");
     expect(warmCache.hasPendingCleanup).toBe(true);
-    expect(await warmCache.lookup(built.value.key)).toMatchObject({
-      key: built.value.key,
+    expect(await warmCache.lookup(built.key)).toMatchObject({
+      key: built.key,
     });
     expect(warmCache.hasPendingCleanup).toBe(false);
     hashFailure.release();
@@ -518,22 +496,13 @@ it("resolves a hash failure delivered after its retained owner was released", as
 });
 
 it("blocks repeated cache reads while a retained hash descriptor cannot close", async () => {
-  const { installation, cache, target } = await fixture(
+  const { installation, cache, target, publish } = await fixture(
     "rea-kuna-cache-hash-admission-",
   );
   const input = await target("program");
-  const built = await cache.build(
-    withKunaProjectDeadline({ installation, ...input }),
-  );
-  if (!built.ok) throw built.error;
-  const otherBuilt = await cache.build(
-    withKunaProjectDeadline({
-      installation,
-      ...(await target("other")),
-    }),
-  );
-  if (!otherBuilt.ok) throw otherBuilt.error;
-  const keys = [built.value.key, otherBuilt.value.key] as const;
+  const built = await publish(input);
+  const otherBuilt = await publish(target("other"));
+  const keys = [built.key, otherBuilt.key] as const;
 
   const warmCache = newCache(installation);
   const owners = new Set<OwnedFileHandle>();
@@ -572,7 +541,6 @@ it("blocks repeated cache reads while a retained hash descriptor cannot close", 
       }
     }
 
-    // Each key retries its exact descriptor without admitting another read.
     expect(owners.size).toBe(2);
     expect(warmCache.hasPendingCleanup).toBe(true);
 
@@ -618,68 +586,71 @@ it("blocks repeated cache reads while a retained hash descriptor cannot close", 
   await cache.close();
 });
 
-it("keeps hash cleanup aggregates pending through retained staging removal", async () => {
-  const { installation, cacheRoot, cache, target } = await fixture(
-    "rea-kuna-cache-hash-staging-owner-",
-  );
-  const persistentCloseCause = new Error(
-    "persistent staging hash close failure",
-  );
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockRejectedValue(persistentCloseCause);
-  let stagingPath: string | undefined;
-  let retainedPath: string | undefined;
-  let buildFailure: AnalysisError | undefined;
-  const aggregates: ProviderCleanupError[] = [];
-  try {
-    const built = await cache.build(
-      withKunaProjectDeadline({
-        installation,
-        ...(await target("program")),
-      }),
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "keeps hash cleanup aggregates pending through retained staging removal",
+  async () => {
+    const { installation, cacheRoot, cache, target } = await fixture(
+      "rea-kuna-cache-hash-staging-owner-",
     );
-    if (built.ok) throw new Error("Expected the retained hash close to fail");
-    expect(built.error.cleanupIncomplete).toBe(true);
-    buildFailure = built.error;
+    const persistentCloseCause = new Error(
+      "persistent staging hash close failure",
+    );
+    const close = vi
+      .spyOn(OwnedFileHandle.prototype, "close")
+      .mockRejectedValue(persistentCloseCause);
+    let stagingPath: string | undefined;
+    let retainedPath: string | undefined;
+    let buildFailure: AnalysisError | undefined;
+    const aggregates: ProviderCleanupError[] = [];
+    try {
+      const built = await cache.build(
+        withKunaProjectDeadline({
+          installation,
+          ...(await target("program")),
+        }),
+      );
+      if (built.ok) throw new Error("Expected the retained hash close to fail");
+      expect(built.error.cleanupIncomplete).toBe(true);
+      buildFailure = built.error;
 
-    const [staging] = await entries(cacheRoot, "staging");
-    expect(staging).toBeDefined();
-    if (staging === undefined) throw new Error("Missing retained staging");
-    stagingPath = join(cacheRoot, "staging", staging);
-    await chmod(stagingPath, 0o500);
+      const [staging] = await entries(cacheRoot, "staging");
+      expect(staging).toBeDefined();
+      if (staging === undefined) throw new Error("Missing retained staging");
+      stagingPath = join(cacheRoot, "staging", staging);
+      await chmod(stagingPath, 0o500);
 
-    const firstClose = await cache.close();
-    if (firstClose.ok) throw new Error("Close lost the retained descriptor");
-    aggregates.push(firstClose.error);
+      const firstClose = await cache.close();
+      if (firstClose.ok) throw new Error("Close lost the retained descriptor");
+      aggregates.push(firstClose.error);
 
-    close.mockRestore();
-    const stagingClose = await cache.close();
-    if (stagingClose.ok) throw new Error("Close lost the retained staging");
-    aggregates.push(stagingClose.error);
-    retainedPath = stagingClose.error.cleanupResources[0];
-    expect(retainedPath).toBeDefined();
-    if (retainedPath === undefined)
-      throw new Error("Missing failed staging cleanup resource");
-    expect(buildFailure.cleanupIncomplete).toBe(false);
-    for (const failure of aggregates)
-      expect(failure.cleanupIncomplete).toBe(true);
+      close.mockRestore();
+      const stagingClose = await cache.close();
+      if (stagingClose.ok) throw new Error("Close lost the retained staging");
+      aggregates.push(stagingClose.error);
+      retainedPath = stagingClose.error.cleanupResources[0];
+      expect(retainedPath).toBeDefined();
+      if (retainedPath === undefined)
+        throw new Error("Missing failed staging cleanup resource");
+      expect(buildFailure.cleanupIncomplete).toBe(false);
+      for (const failure of aggregates)
+        expect(failure.cleanupIncomplete).toBe(true);
 
-    await chmod(retainedPath, 0o700);
-    expect(await cache.close()).toEqual({ ok: true, value: null });
-    expect(buildFailure.cleanupIncomplete).toBe(false);
-    expect(
-      aggregates.every(({ cleanupIncomplete }) => !cleanupIncomplete),
-    ).toBe(true);
-  } finally {
-    close.mockRestore();
-    if (stagingPath !== undefined)
-      await chmod(stagingPath, 0o700).catch(() => undefined);
-    if (retainedPath !== undefined)
-      await chmod(retainedPath, 0o700).catch(() => undefined);
-    await cache.close();
-  }
-});
+      await chmod(retainedPath, 0o700);
+      expect(await cache.close()).toEqual({ ok: true, value: null });
+      expect(buildFailure.cleanupIncomplete).toBe(false);
+      expect(
+        aggregates.every(({ cleanupIncomplete }) => !cleanupIncomplete),
+      ).toBe(true);
+    } finally {
+      close.mockRestore();
+      if (stagingPath !== undefined)
+        await chmod(stagingPath, 0o700).catch(() => undefined);
+      if (retainedPath !== undefined)
+        await chmod(retainedPath, 0o700).catch(() => undefined);
+      await cache.close();
+    }
+  },
+);
 
 it("shares one Kuna run between concurrent requests for one export", async () => {
   const { kuna, installation, cache, target } = await fixture(
@@ -757,7 +728,6 @@ it("stops the run only when every waiting request is cancelled", async () => {
     error: { _tag: "AnalysisCancelledError" },
   });
   if (firstResult.ok) throw new Error("Expected first waiter cancellation");
-  // The other request still owns the run.
   expect(await processHasStopped(pid)).toBe(false);
 
   const secondReason = { caller: "last waiter" };
@@ -909,32 +879,29 @@ it("removes its staging when the target disappears before the copy", async () =>
 });
 
 it("discards an entry whose files no longer match their manifest", async () => {
-  const { installation, cacheRoot, cache, target } =
+  const { installation, cacheRoot, target, publish } =
     await fixture("rea-kuna-tamper-");
   const input = await target("program");
-  const built = await cache.build(
-    withKunaProjectDeadline({ installation, ...input }),
-  );
-  if (!built.ok) throw built.error;
-  await appendFile(join(built.value.directory, "program.c"), "// edited\n");
+  const built = await publish(input);
+  await appendFile(join(built.directory, "program.c"), "// edited\n");
 
-  expect(await newCache(installation).lookup(built.value.key)).toBeUndefined();
+  expect(await newCache(installation).lookup(built.key)).toBeUndefined();
   expect(await entries(cacheRoot, "projects")).toEqual([]);
 });
 
 it("evicts least recently used entries above the cap, never a pinned one", async () => {
-  const { installation, cacheRoot, target } = await fixture("rea-kuna-evict-", {
-    asmPadding: 400 * 1024,
-  });
+  const { installation, cacheRoot, target, publish } = await fixture(
+    "rea-kuna-evict-",
+    {
+      asmPadding: 400 * 1024,
+    },
+  );
   const cache = newCache(installation, 1024 * 1024);
   const build = async (name: string, ageSeconds: number) => {
-    const result = await cache.build(
-      withKunaProjectDeadline({ installation, ...(await target(name)) }),
-    );
-    if (!result.ok) throw result.error;
+    const result = await publish(target(name), cache);
     const when = new Date(Date.now() - ageSeconds * 1000);
-    await utimes(join(cacheRoot, "projects", result.value.key), when, when);
-    return result.value.key;
+    await utimes(join(cacheRoot, "projects", result.key), when, when);
+    return result.key;
   };
 
   const oldest = await build("oldest", 30);
@@ -942,7 +909,6 @@ it("evicts least recently used entries above the cap, never a pinned one", async
   const release = cache.pin(pinned);
   const newest = await build("newest", 0);
 
-  // Three ~400 KiB entries exceed 1 MiB: the oldest unpinned entry goes.
   expect((await entries(cacheRoot, "projects")).sort()).toEqual(
     [pinned, newest].sort(),
   );
@@ -990,7 +956,6 @@ it("keeps the first publication when another process exports the same key", asyn
   );
   const input = await target("program");
 
-  // Two cache instances stand in for two REA processes sharing one root.
   const [first, second] = await Promise.all([
     newCache(installation).build(
       withKunaProjectDeadline({ installation, ...input }),
@@ -1024,14 +989,15 @@ it("reports each build phase to every waiting request", async () => {
 
   expect(result.ok).toBe(true);
   expect(
-    statuses.map(({ phase, inventory }) => [phase, inventory?.length ?? null]),
+    statuses.map(({ phase, inventory }) => [
+      phase,
+      inventory?.functions.length ?? null,
+    ]),
   ).toEqual([
     ["inventory", null],
     ["decompiling", 3],
     ["sealing", 3],
   ]);
-  // Waiters receive the export's own parsed inventory, and publishing keeps
-  // that one array rather than parsing a second copy.
   expect(statuses.at(-1)?.inventory).toBe(
     result.ok ? result.value.inventory : undefined,
   );
@@ -1063,10 +1029,12 @@ it("sweeps retired entries but preserves staging with unresolved process ownersh
   expect(await entries(cacheRoot, "trash")).toEqual([]);
 });
 
-it.each(["sweep", "close"] as const)(
+test
+  .skipIf(process.platform === "win32" || process.getuid?.() === 0)
+  .each(["sweep", "close"] as const)(
   "keeps failed file cleanup owned until recovery through %s",
   async (recovery) => {
-    const { installation, cacheRoot, cache, target } = await fixture(
+    const { installation, cacheRoot, cache, target, publish } = await fixture(
       "rea-kuna-trash-cleanup-",
     );
     const retired = join(cacheRoot, "trash", "retired");
@@ -1093,13 +1061,7 @@ it.each(["sweep", "close"] as const)(
       "retained export",
     );
     if (recovery === "sweep") {
-      const next = await cache.build(
-        withKunaProjectDeadline({
-          installation,
-          ...(await target("other")),
-        }),
-      );
-      if (!next.ok) throw next.error;
+      await publish(target("other"));
     }
     expect(await cache.close()).toEqual({ ok: true, value: null });
     expect(await entries(cacheRoot, "trash")).toEqual([]);
@@ -1107,11 +1069,10 @@ it.each(["sweep", "close"] as const)(
 );
 
 it("keeps staging owned when a cancelled Kuna process cannot be proven stopped", async () => {
-  const { kuna, installation, cacheRoot, target } = await fixture(
+  const { kuna, installation, cacheRoot, target, publish } = await fixture(
     "rea-kuna-retained-",
     { project: "hang" },
   );
-  // Stop the process for real, but report that ownership could not be revalidated.
   const cache = new KunaProjectCache(cacheRoot, {
     maxBytes: 64 * 1024 ** 2,
     launcher: async (options) => {
@@ -1123,8 +1084,6 @@ it("keeps staging owned when a cancelled Kuna process cannot be proven stopped",
         ...spawned,
         cleanup: async () => {
           await cleanupOwnedProcessGroup(spawned.ownership);
-          // A full disk or lost directory write access can prevent a final
-          // lifecycle marker. Cleanup must remain fail-closed across instances.
           await chmod(workspace, 0o500);
           return {
             cleaned: false,
@@ -1152,7 +1111,6 @@ it("keeps staging owned when a cancelled Kuna process cannot be proven stopped",
   const closed = await cache.close();
   const staged = await entries(cacheRoot, "staging");
   const retained = join(cacheRoot, "staging", staged[0] ?? "missing");
-  // Restore access before assertions so the fixture can always remove it.
   await chmod(retained, 0o700);
 
   expect(closed).toMatchObject({
@@ -1169,20 +1127,12 @@ it("keeps staging owned when a cancelled Kuna process cannot be proven stopped",
   await utimes(retained, twoDaysAgo, twoDaysAgo);
   await setFakeKunaBehavior(kuna, {});
   const other = newCache(installation);
-  const built = await other.build(
-    withKunaProjectDeadline({
-      installation,
-      ...(await target("other")),
-    }),
-  );
-  if (!built.ok) throw built.error;
+  await publish(target("other"), other);
   expect(await entries(cacheRoot, "staging")).toEqual(staged);
   expect(await readFile(join(retained, "input", "program"), "utf8")).toBe(
     "program",
   );
   expect(await other.close()).toEqual({ ok: true, value: null });
-  // The fake process really stopped, so the test can remove its files. File
-  // absence still does not resolve the deliberately unproven process record.
   await rm(retained, { recursive: true });
   expect(await cache.close()).toMatchObject({
     ok: false,
@@ -1191,29 +1141,24 @@ it("keeps staging owned when a cancelled Kuna process cannot be proven stopped",
 });
 
 it("rebuilds an entry another cache instance evicted after this one verified it", async () => {
-  const { kuna, installation, cacheRoot, cache, target } = await fixture(
-    "rea-kuna-evicted-elsewhere-",
-  );
+  const { kuna, installation, cacheRoot, cache, target, publish } =
+    await fixture("rea-kuna-evicted-elsewhere-");
   const input = await target("program");
-  const built = await cache.build(
-    withKunaProjectDeadline({ installation, ...input }),
-  );
-  if (!built.ok) throw built.error;
-  // Another process retires the entry the way #discard does.
+  const built = await publish(input);
   await mkdir(join(cacheRoot, "trash"), { recursive: true });
   await rename(
-    join(cacheRoot, "projects", built.value.key),
+    join(cacheRoot, "projects", built.key),
     join(cacheRoot, "trash", "evicted"),
   );
 
-  expect(await cache.lookup(built.value.key)).toBeUndefined();
+  expect(await cache.lookup(built.key)).toBeUndefined();
   const rebuilt = await cache.build(
     withKunaProjectDeadline({ installation, ...input }),
   );
 
   expect(rebuilt.ok).toBe(true);
   expect(await callsOf(kuna, "decompile-project")).toHaveLength(2);
-  expect(await entries(cacheRoot, "projects")).toEqual([built.value.key]);
+  expect(await entries(cacheRoot, "projects")).toEqual([built.key]);
 });
 
 it("reports an abandoned build's unproven cleanup even after a retry replaced it", async () => {
@@ -1229,7 +1174,6 @@ it("reports an abandoned build's unproven cleanup even after a retry replaced it
       const spawned = await spawnOwnedProviderProcess(options);
       if (options.arguments[0] !== "decompile-project" || ++exports > 1)
         return spawned;
-      // The first export stops slowly and cannot prove its group gone.
       return {
         ...spawned,
         cleanup: async () => {
@@ -1259,7 +1203,6 @@ it("reports an abandoned build's unproven cleanup even after a retry replaced it
     stopping = cache.settled(keyOf(installation, input));
     await exportCleanup.reached(stopping, "abandoned export cleanup");
 
-    // A retry for the same key starts while the first is still stopping.
     secondBuild = cache.build(
       withKunaProjectDeadline({
         installation,
@@ -1318,7 +1261,7 @@ it.each(["missing", "corrupt"])(
     await mkdir(join(intended, "nested"), { recursive: true });
     await symlink(join(intended, "nested"), join(root, "alias"));
     const selected = `${root}/alias/../cache`;
-    const { kuna, installation, cache, target } = await fixture(
+    const { kuna, installation, cache, target, publish } = await fixture(
       "rea-kuna-cache-input-",
       {},
       {
@@ -1344,15 +1287,12 @@ it.each(["missing", "corrupt"])(
       expect(await readFile(join(decoyEntry, "manifest.json"), "utf8")).toBe(
         "{}",
       );
-      const built = await cache.build(
-        withKunaProjectDeadline({ installation, ...input }),
-      );
-      if (!built.ok) throw built.error;
-      expect(built.value.directory).toBe(join(intendedEntry, "project"));
-      expect(await reopened.lookup(key)).toEqual(built.value);
+      const built = await publish(input);
+      expect(built.directory).toBe(join(intendedEntry, "project"));
+      expect(await reopened.lookup(key)).toEqual(built);
       expect(
         await readFile(
-          join(built.value.directory, built.value.manifest.files.c.path),
+          join(built.directory, built.manifest.files.c.path),
           "utf8",
         ),
       ).toContain("main");
@@ -1371,21 +1311,13 @@ it.each(["missing", "corrupt"])(
 );
 
 it("invalidates a warm export when same-length content changes", async () => {
-  const { cache, installation, target } = await fixture(
-    "rea-kuna-warm-integrity-",
-  );
+  const { cache, target, publish } = await fixture("rea-kuna-warm-integrity-");
   try {
-    const built = await cache.build(
-      withKunaProjectDeadline({
-        installation,
-        ...(await target("program")),
-      }),
-    );
-    if (!built.ok) throw built.error;
-    const file = join(built.value.directory, built.value.manifest.files.c.path);
+    const built = await publish(target("program"));
+    const file = join(built.directory, built.manifest.files.c.path);
     const original = await readFile(file, "utf8");
     await writeFile(file, original.replace("return 0", "return 9"));
-    expect(await cache.lookup(built.value.key)).toBeUndefined();
+    expect(await cache.lookup(built.key)).toBeUndefined();
     await expect(readFile(file)).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
     expect(await cache.close()).toMatchObject({ ok: true });
@@ -1393,33 +1325,27 @@ it("invalidates a warm export when same-length content changes", async () => {
 });
 
 it("refuses escaped manifest paths before reading export files and preserves the outside project", async () => {
-  const { installation, cacheRoot, cache, target } = await fixture(
+  const { installation, cacheRoot, cache, target, publish } = await fixture(
     "rea-kuna-escaped-manifest-",
   );
-  const built = await cache.build(
-    withKunaProjectDeadline({
-      installation,
-      ...(await target("program")),
-    }),
-  );
-  if (!built.ok) throw built.error;
+  const built = await publish(target("program"));
   expect((await cache.close()).ok).toBe(true);
   const outside = join(dirname(cacheRoot), "saved-project");
-  await rename(built.value.directory, outside);
-  await mkdir(built.value.directory);
-  const manifest = structuredClone(built.value.manifest);
+  await rename(built.directory, outside);
+  await mkdir(built.directory);
+  const manifest = structuredClone(built.manifest);
   for (const file of Object.values(manifest.files))
-    file.path = relative(built.value.directory, join(outside, file.path));
+    file.path = relative(built.directory, join(outside, file.path));
   await writeFile(
-    join(dirname(built.value.directory), "manifest.json"),
+    join(dirname(built.directory), "manifest.json"),
     JSON.stringify(manifest),
   );
   const hashes = vi.spyOn(stableFileHash, "observeStableFile");
   const reopened = newCache(installation);
   try {
-    expect(await reopened.lookup(built.value.key)).toBeUndefined();
+    expect(await reopened.lookup(built.key)).toBeUndefined();
     expect(hashes).not.toHaveBeenCalled();
-    await expect(access(dirname(built.value.directory))).rejects.toMatchObject({
+    await expect(access(dirname(built.directory))).rejects.toMatchObject({
       code: "ENOENT",
     });
     expect(await readFile(join(outside, "program.c"), "utf8")).toContain(
@@ -1434,28 +1360,22 @@ it("refuses escaped manifest paths before reading export files and preserves the
 it.each(["h", "readme", "inventory"] as const)(
   "refuses a manifest's mismatched %s role before hashing files",
   async (role) => {
-    const { installation, cache, target } = await fixture(
+    const { installation, cache, target, publish } = await fixture(
       "rea-kuna-role-manifest-",
     );
-    const built = await cache.build(
-      withKunaProjectDeadline({
-        installation,
-        ...(await target("program")),
-      }),
-    );
-    if (!built.ok) throw built.error;
+    const built = await publish(target("program"));
     expect((await cache.close()).ok).toBe(true);
-    const manifest = structuredClone(built.value.manifest);
+    const manifest = structuredClone(built.manifest);
     manifest.files[role].path =
       role === "h" ? "different.h" : `saved-${manifest.files[role].path}`;
     await writeFile(
-      join(dirname(built.value.directory), "manifest.json"),
+      join(dirname(built.directory), "manifest.json"),
       JSON.stringify(manifest),
     );
     const hashes = vi.spyOn(stableFileHash, "observeStableFile");
     const reopened = newCache(installation);
     try {
-      expect(await reopened.lookup(built.value.key)).toBeUndefined();
+      expect(await reopened.lookup(built.key)).toBeUndefined();
       expect(hashes).not.toHaveBeenCalled();
     } finally {
       hashes.mockRestore();
@@ -1468,26 +1388,19 @@ it.each(["entry", "project", "manifest"] as const)(
   "refuses a symlinked %s on cold and verified lookup without touching its target",
   async (kind) => {
     for (const verified of [false, true]) {
-      const { installation, cacheRoot, cache, target } = await fixture(
+      const { installation, cacheRoot, cache, target, publish } = await fixture(
         "rea-kuna-linked-entry-",
       );
-      const built = await cache.build(
-        withKunaProjectDeadline({
-          installation,
-          ...(await target("program")),
-        }),
-      );
-      if (!built.ok) throw built.error;
+      const built = await publish(target("program"));
       expect((await cache.close()).ok).toBe(true);
       const reopened = newCache(installation);
-      if (verified)
-        expect(await reopened.lookup(built.value.key)).toBeDefined();
-      const entry = dirname(built.value.directory);
+      if (verified) expect(await reopened.lookup(built.key)).toBeDefined();
+      const entry = dirname(built.directory);
       const selected =
         kind === "entry"
           ? entry
           : kind === "project"
-            ? built.value.directory
+            ? built.directory
             : join(entry, "manifest.json");
       const outside = join(dirname(cacheRoot), `saved-${kind}`);
       await rename(selected, outside);
@@ -1501,7 +1414,7 @@ it.each(["entry", "project", "manifest"] as const)(
       const before = await readFile(preserved);
       const hashes = vi.spyOn(stableFileHash, "observeStableFile");
       try {
-        expect(await reopened.lookup(built.value.key)).toBeUndefined();
+        expect(await reopened.lookup(built.key)).toBeUndefined();
         expect(hashes).not.toHaveBeenCalled();
         expect((await readFile(preserved)).equals(before)).toBe(true);
         await expect(access(entry)).rejects.toMatchObject({ code: "ENOENT" });
@@ -1514,16 +1427,10 @@ it.each(["entry", "project", "manifest"] as const)(
 );
 
 it("keeps an empty symlinked projects parent outside its removal authority", async () => {
-  const { installation, cacheRoot, cache, target } = await fixture(
+  const { installation, cacheRoot, cache, target, publish } = await fixture(
     "rea-kuna-linked-projects-",
   );
-  const built = await cache.build(
-    withKunaProjectDeadline({
-      installation,
-      ...(await target("program")),
-    }),
-  );
-  if (!built.ok) throw built.error;
+  const built = await publish(target("program"));
   expect((await cache.close()).ok).toBe(true);
   const outside = join(dirname(cacheRoot), "empty-projects");
   await mkdir(outside);
@@ -1531,34 +1438,26 @@ it("keeps an empty symlinked projects parent outside its removal authority", asy
   await symlink(outside, join(cacheRoot, "projects"));
   const reopened = newCache(installation);
   try {
-    await expect(reopened.lookup(built.value.key)).rejects.toMatchObject({
+    await expect(reopened.lookup(built.key)).rejects.toMatchObject({
       _tag: "ProviderAdapterError",
       userMessage: expect.stringContaining("ownership is unknown"),
     });
     expect(await readdir(outside)).toEqual([]);
-    await access(
-      join(cacheRoot, "saved-projects", built.value.key, "manifest.json"),
-    );
+    await access(join(cacheRoot, "saved-projects", built.key, "manifest.json"));
   } finally {
     expect((await reopened.close()).ok).toBe(true);
   }
 });
 
 it("preserves a legitimate POSIX backslash in the common export basename", async () => {
-  const { installation, cache, target } = await fixture(
+  const { installation, cache, target, publish } = await fixture(
     "rea-kuna-native-basename-",
   );
-  const built = await cache.build(
-    withKunaProjectDeadline({
-      installation,
-      ...(await target("program\\name")),
-    }),
-  );
-  if (!built.ok) throw built.error;
+  const built = await publish(target("program\\name"));
   expect((await cache.close()).ok).toBe(true);
   const reopened = newCache(installation);
   try {
-    expect(await reopened.lookup(built.value.key)).toMatchObject({
+    expect(await reopened.lookup(built.key)).toMatchObject({
       manifest: {
         files: {
           c: { path: "program\\name.c" },
@@ -1575,31 +1474,23 @@ it("preserves a legitimate POSIX backslash in the common export basename", async
 it.each(["invalid JSON", "changed producing inputs", "valid rewrite"] as const)(
   "revalidates a warm cache after manifest %s",
   async (change) => {
-    const { installation, cache, target } = await fixture(
-      "rea-kuna-warm-manifest-",
-    );
-    const built = await cache.build(
-      withKunaProjectDeadline({
-        installation,
-        ...(await target("program")),
-      }),
-    );
-    if (!built.ok) throw built.error;
-    expect(await cache.lookup(built.value.key)).toBeDefined();
-    const manifest = structuredClone(built.value.manifest);
+    const { cache, target, publish } = await fixture("rea-kuna-warm-manifest-");
+    const built = await publish(target("program"));
+    expect(await cache.lookup(built.key)).toBeDefined();
+    const manifest = structuredClone(built.manifest);
     if (change === "changed producing inputs")
       manifest.inputs.target_sha256 = "f".repeat(64);
     await writeFile(
-      join(dirname(built.value.directory), "manifest.json"),
+      join(dirname(built.directory), "manifest.json"),
       change === "invalid JSON"
         ? "{not JSON}"
         : JSON.stringify(manifest, null, 3),
     );
     const hashes = vi.spyOn(stableFileHash, "observeStableFile");
     try {
-      const found = await cache.lookup(built.value.key);
+      const found = await cache.lookup(built.key);
       if (change === "valid rewrite") {
-        expect(found).toMatchObject({ key: built.value.key });
+        expect(found).toMatchObject({ key: built.key });
         expect(hashes).toHaveBeenCalledTimes(5);
       } else {
         expect(found).toBeUndefined();
@@ -1613,7 +1504,7 @@ it.each(["invalid JSON", "changed producing inputs", "valid rewrite"] as const)(
 );
 
 it("separates equal target bytes whose native basenames change the export", async () => {
-  const { kuna, installation, cache, target } = await fixture(
+  const { kuna, installation, cache, target, publish } = await fixture(
     "rea-kuna-basename-key-",
   );
   const first = await cache.build(
@@ -1642,11 +1533,8 @@ it("separates equal target bytes whose native basenames change the export", asyn
   expect((await cache.close()).ok).toBe(true);
   const reopened = newCache(installation);
   try {
-    const reused = await reopened.build(
-      withKunaProjectDeadline({ installation, ...secondInput }),
-    );
-    if (!reused.ok) throw reused.error;
-    expect(reused.value.manifest).toEqual(second.value.manifest);
+    const reused = await publish(secondInput, reopened);
+    expect(reused.manifest).toEqual(second.value.manifest);
     expect(await callsOf(kuna, "decompile-project")).toHaveLength(2);
   } finally {
     expect((await reopened.close()).ok).toBe(true);

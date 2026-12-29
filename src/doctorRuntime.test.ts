@@ -1,6 +1,6 @@
 import { createFakeJdk } from "../tests/fixtures/android/jadxJavaHome.js";
 import { mkdir, realpath, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join, posix } from "node:path";
 
 import { expect, it as test, vi } from "vitest";
 import { withVerifierCleanup } from "../scripts/lib/verifier-cleanup.mjs";
@@ -24,7 +24,11 @@ import {
   createDoctorHostFixture,
   scopeChecksOf,
 } from "./application/Doctor.fixture.js";
-import { runDoctor, runDoctorOwned } from "./application/Doctor.js";
+import {
+  runDoctor,
+  runDoctorOwned,
+  systemDoctorHost,
+} from "./application/Doctor.js";
 import { MAC_HOPPER_SYSTEM_LAUNCHER } from "./hopperPaths/MacHopperPaths.js";
 import { waitForAbortable } from "./process/AbortablePromise.js";
 import * as commands from "./process/ExecFileOutput.js";
@@ -32,6 +36,9 @@ import { AnalysisCleanupLease } from "./resources/AnalysisCleanupLease.js";
 import { CURRENT_ENTRYPOINT_PATH } from "./process/CurrentEntrypointPath.js";
 import * as configurationFiles from "./application/ClientConfigurationFiles.js";
 import { RegularFileCleanupFailure } from "./filesystem/OwnedRegularFile.js";
+
+import { registeredEmptyRunner } from "../tests/support/desktopBuildDoctor.js";
+import { readDesktopBuildFacts } from "./desktop/DesktopBuildDoctorFacts.js";
 
 const readyDisplay = {
   ok: true,
@@ -384,6 +391,8 @@ test("joins display finalization before preserving a late cancellation", async (
 
 test("cancels Mastra Code's Git lookup and waits for the command to settle", async () => {
   const home = await createTestTempDirectory("rea-doctor-mastra-cancellation-");
+  const windowsGit = join(home, "git.exe");
+  if (process.platform === "win32") await writeFile(windowsGit, "");
   const controller = new AbortController();
   const reason = new Error("cancel client registration discovery");
   let enter!: () => void;
@@ -412,7 +421,7 @@ test("cancels Mastra Code's Git lookup and waits for the command to settle", asy
       return { stdout: Buffer.from(`${home}\n`), stderr: Buffer.alloc(0) };
     });
   const host = createSystemDoctorHost(
-    { HOME: home, USERPROFILE: home },
+    { HOME: home, USERPROFILE: home, PATH: home, PATHEXT: ".exe" },
     controller.signal,
   );
   let settled = false;
@@ -427,6 +436,9 @@ test("cancels Mastra Code's Git lookup and waits for the command to settle", asy
   await withVerifierCleanup(async () => {
     await awaitAcknowledgement(entered, pending, "Mastra Code Git query");
     controller.abort(reason);
+    expect(git.mock.calls[0]?.[0]).toBe(
+      process.platform === "win32" ? windowsGit : "git",
+    );
     expect(git.mock.calls[0]?.[2]?.signal?.reason).toBe(reason);
     await awaitAcknowledgement(stopping, pending, "Mastra Code Git shutdown");
     expect(settled).toBe(false);
@@ -583,6 +595,89 @@ it("carries a validated REA_KUNA_COMMAND into the provider registration environm
   });
 });
 
+test.each([
+  { idaTimeout: undefined, binaryNinjaTimeout: 600_000, expected: 600_000 },
+  { idaTimeout: 900_000, binaryNinjaTimeout: 600_000, expected: 900_000 },
+  {
+    idaTimeout: 900_000,
+    savedIda: true,
+    binaryNinjaTimeout: 600_000,
+    expected: 900_000,
+  },
+  { idaTimeout: 300_000, binaryNinjaTimeout: 600_000, expected: 600_000 },
+  { idaTimeout: 300_000, binaryNinjaTimeout: 0, expected: 300_000 },
+  { idaTimeout: 0, binaryNinjaTimeout: 600_000, expected: 600_000 },
+  { idaTimeout: 0, binaryNinjaTimeout: 0, expected: undefined },
+])(
+  "uses the largest valid auto provider request budget: %j",
+  async ({ idaTimeout, savedIda, binaryNinjaTimeout, expected }) => {
+    const root = await createTestTempDirectory("rea-auto-provider-budget-");
+    const binaryNinja = join(root, "binary-ninja.json");
+    const ida = join(root, "ida.json");
+    await writeFile(
+      binaryNinja,
+      JSON.stringify({
+        url: "http://127.0.0.1:9/mcp",
+        timeoutMs: binaryNinjaTimeout,
+      }),
+    );
+    await writeFile(
+      ida,
+      JSON.stringify({
+        command: "fixture",
+        protocol: "native",
+        timeoutMs: idaTimeout,
+      }),
+    );
+    if (savedIda) {
+      const directory = join(root, "rea");
+      await mkdir(directory);
+      await writeFile(
+        join(directory, "rea.json"),
+        JSON.stringify({ REA_IDA_MCP_CONFIG: ida }),
+      );
+    }
+    const environment = {
+      XDG_CONFIG_HOME: root,
+      REA_BINARY_NINJA_MCP_CONFIG: binaryNinja,
+      ...(idaTimeout === undefined || savedIda
+        ? {}
+        : { REA_IDA_MCP_CONFIG: ida }),
+    };
+    const host = createSystemDoctorHost(environment);
+    try {
+      expect(
+        await host.resolveProviderRequestBudget?.("auto", environment),
+      ).toEqual(ok(expected));
+    } finally {
+      await host.close?.();
+    }
+  },
+);
+
+test("carries a validated REA_BINARY_NINJA_MCP_CONFIG into the provider registration environment without connecting", async () => {
+  expect(DOCTOR_PROVIDER_IDS).toContain("binary-ninja");
+  const root = await createTestTempDirectory("rea-binary-ninja-registration-");
+  const registration = join(root, "binary-ninja-mcp.json");
+  await writeFile(
+    registration,
+    JSON.stringify({ url: "http://127.0.0.1:9/mcp" }),
+  );
+
+  const inspections = await createSystemDoctorHost({
+    REA_BINARY_NINJA_MCP_CONFIG: registration,
+  }).providerInspections?.([]);
+
+  expect(inspections?.find(({ id }) => id === "binary-ninja")).toMatchObject({
+    configured: true,
+    available: true,
+    checks: [{ name: "registration", ok: true, classification: "healthy" }],
+  });
+  expect(providerRegistrationEnvironment(inspections ?? [])).toMatchObject({
+    REA_BINARY_NINJA_MCP_CONFIG: registration,
+  });
+});
+
 it("does not save inherited cache defaults into a Kuna registration", async () => {
   const root = await createTestTempDirectory("rea-kuna-inherited-");
   const home = join(root, "home");
@@ -601,6 +696,18 @@ it("does not save inherited cache defaults into a Kuna registration", async () =
   expect(environment).not.toHaveProperty("HOME");
   expect(environment).not.toHaveProperty("XDG_CACHE_HOME");
 });
+
+const dshRegistrationHeader = [
+  "- insert:",
+  "    - id: rea-mcp",
+  '      name: "@deepseek-ai/dsh-mcp-client"',
+  "      config:",
+  "        serverName: rea",
+  "        transport: stdio",
+  "        command: rea",
+  "        args: [mcp]",
+  "        env:",
+] as const;
 
 const opencodeRegistration = (
   home: string,
@@ -641,6 +748,52 @@ test("probes the selected client's registration environment instead of the termi
     await host.close?.();
   }
 });
+
+test.each(["literal", "expression"] as const)(
+  "uses the selected client's Binary Ninja registration setting: %s",
+  async (mode) => {
+    const home = await createTestTempDirectory("rea-bn-selected-doctor-");
+    const registration = join(home, "binary-ninja.json");
+    await writeFile(
+      registration,
+      JSON.stringify({ url: "http://127.0.0.1:9/mcp" }),
+    );
+    await mkdir(join(home, ".qwen"), { recursive: true });
+    await writeFile(
+      join(home, ".qwen/settings.json"),
+      JSON.stringify({
+        mcpServers: {
+          rea: {
+            command: "node",
+            args: ["rea"],
+            env: {
+              REA_BINARY_NINJA_MCP_CONFIG:
+                mode === "literal"
+                  ? registration
+                  : "${REA_BINARY_NINJA_MCP_CONFIG}",
+            },
+          },
+        },
+      }),
+    );
+    const host = createSystemDoctorHost({
+      HOME: home,
+      REA_BINARY_NINJA_MCP_CONFIG:
+        mode === "literal" ? join(home, "missing.json") : registration,
+    });
+    try {
+      const inspections = await host.providerInspections?.(["qwen_code"]);
+      expect(
+        inspections?.find(({ id }) => id === "binary-ninja"),
+      ).toMatchObject({
+        configured: mode === "literal" ? true : null,
+        available: mode === "literal" ? true : null,
+      });
+    } finally {
+      await host.close?.();
+    }
+  },
+);
 
 test.each(["native", "legacy user alias"] as const)(
   "reports %s project provider settings without admitting them for probes",
@@ -729,13 +882,10 @@ test("keeps a selected client without a registration on the setup's settings", a
 });
 
 test("decides whether an unresolved setting is one the probe actually reads", () => {
-  // JADX resolves Java from an explicit JAVA_HOME, so a PATH it never consults
-  // must not make the whole provider unknown.
   expect(
     settingAffectsProbe("jadx", "PATH", { JAVA_HOME: "/opt/java" }, "linux"),
   ).toBe(false);
   expect(settingAffectsProbe("jadx", "PATH", {}, "linux")).toBe(true);
-  // Only Windows refuses an existing Ghidra project.
   expect(
     settingAffectsProbe("ghidra", "REA_GHIDRA_PROJECT_PATH", {}, "darwin"),
   ).toBe(false);
@@ -750,7 +900,6 @@ test("decides whether an unresolved setting is one the probe actually reads", ()
       "linux",
     ),
   ).toBe(true);
-  // Ghidra still looks either the install directory or the JDK up on PATH.
   expect(
     settingAffectsProbe(
       "ghidra",
@@ -767,7 +916,6 @@ test("decides whether an unresolved setting is one the probe actually reads", ()
       "linux",
     ),
   ).toBe(false);
-  // Kuna's cache root falls back to XDG_CACHE_HOME off Darwin and to HOME.
   expect(settingAffectsProbe("kuna", "XDG_CACHE_HOME", {}, "linux")).toBe(true);
   expect(settingAffectsProbe("kuna", "XDG_CACHE_HOME", {}, "darwin")).toBe(
     false,
@@ -780,8 +928,6 @@ test("decides whether an unresolved setting is one the probe actually reads", ()
       "linux",
     ),
   ).toBe(false);
-  // Only cache-location defaults are decided by a literal cache directory; an
-  // unresolved command or timeout still leaves the probe's answer unknown.
   expect(
     settingAffectsProbe(
       "kuna",
@@ -820,21 +966,11 @@ test("lets a selected client keep the terminal settings its registration omits",
 
 test("does not fill a registration's unresolvable expression from the terminal", async () => {
   const home = await createTestTempDirectory("rea-dsh-doctor-expression-");
-  // Harness keeps a Cordis expression in the patch, so this process cannot
-  // know what the client passes on; the terminal is not that value.
   await mkdir(join(home, ".dsh"), { recursive: true });
   await writeFile(
     join(home, ".dsh/cordis.patch.yml"),
     [
-      "- insert:",
-      "    - id: rea-mcp",
-      '      name: "@deepseek-ai/dsh-mcp-client"',
-      "      config:",
-      "        serverName: rea",
-      "        transport: stdio",
-      "        command: rea",
-      "        args: [mcp]",
-      "        env:",
+      ...dshRegistrationHeader,
       "          GHIDRA_INSTALL_DIR: !!js caller.ghidra",
       "          REA_JADX_MCP_JAR: /opt/jadx.jar",
       "",
@@ -858,10 +994,34 @@ test("does not fill a registration's unresolvable expression from the terminal",
   }
 });
 
+test.skipIf(process.platform === "win32")(
+  "accepts a registered empty runner in the scoped desktop doctor report",
+  async () => {
+    const { environment } = await registeredEmptyRunner();
+    const host = systemDoctorHost({
+      environment,
+      platform: "linux",
+      architecture: "x64",
+      desktopBuildFacts: readDesktopBuildFacts,
+    });
+    try {
+      const report = await runDoctor(undefined, host, {
+        providers: ["desktop_build"],
+        clients: ["claude_code"],
+      });
+      expect(
+        scopeChecksOf(report).find(
+          ({ name }) => name === "desktop_build-agent-env",
+        ),
+      ).toMatchObject({ ok: true });
+    } finally {
+      await host.close?.();
+    }
+  },
+);
+
 test("keeps a Qwen registration's variable expression out of the probe", async () => {
   const home = await createTestTempDirectory("rea-qwen-doctor-expression-");
-  // Qwen expands $VAR and ${VAR} from the environment it runs with, so a
-  // recorded ${PATH} is not the terminal PATH this process sees.
   await mkdir(join(home, ".qwen"), { recursive: true });
   await writeFile(
     join(home, ".qwen/settings.json"),
@@ -920,8 +1080,6 @@ test.each([["win32"], ["linux"]] as const)(
         OTHER: "kept",
       });
     } else {
-      // POSIX names are case-sensitive: the lowercase registration keys are
-      // separate settings and the terminal's uppercase ones survive.
       expect(settings).toEqual({
         GHIDRA_INSTALL_DIR: "/terminal/ghidra",
         REA_JADX_MCP_JAR: "/terminal/jadx.jar",
@@ -1074,15 +1232,7 @@ test("keeps a known provider configuration when only its Java setting is unresol
   await writeFile(
     join(home, ".dsh/cordis.patch.yml"),
     [
-      "- insert:",
-      "    - id: rea-mcp",
-      '      name: "@deepseek-ai/dsh-mcp-client"',
-      "      config:",
-      "        serverName: rea",
-      "        transport: stdio",
-      "        command: rea",
-      "        args: [mcp]",
-      "        env:",
+      ...dshRegistrationHeader,
       "          GHIDRA_INSTALL_DIR: /opt/ghidra",
       "          JAVA_HOME: !!js caller.java",
       "",
@@ -1150,11 +1300,12 @@ test.each([
   "keeps Hopper selection exact when $kind",
   async ({ homeUnknown, available, classification, timeout }) => {
     const home = await createTestTempDirectory("rea-dsh-hopper-home-");
-    const explicit = join(home, "explicit-hopper");
-    const literalHome = join(home, "client-home");
-    const fallbackHome = join(home, "fallback-home");
+    const macRoot = posix.join("/fixture", basename(home));
+    const explicit = posix.join(macRoot, "explicit-hopper");
+    const literalHome = posix.join(macRoot, "client-home");
+    const fallbackHome = posix.join(macRoot, "fallback-home");
     const userLauncher = (account: string) =>
-      join(
+      posix.join(
         account,
         "Applications",
         "Hopper Disassembler.app",
@@ -1172,16 +1323,8 @@ test.each([
     await writeFile(
       join(home, ".dsh", "cordis.patch.yml"),
       [
-        "- insert:",
-        "    - id: rea-mcp",
-        '      name: "@deepseek-ai/dsh-mcp-client"',
-        "      config:",
-        "        serverName: rea",
-        "        transport: stdio",
-        "        command: rea",
-        "        args: [mcp]",
-        "        env:",
-        `          XDG_CONFIG_HOME: ${JSON.stringify(join(home, "config"))}`,
+        ...dshRegistrationHeader,
+        `          XDG_CONFIG_HOME: ${JSON.stringify(posix.join(macRoot, "config"))}`,
         ...(homeUnknown
           ? [
               "          HOME: !!js caller.home",
@@ -1301,15 +1444,7 @@ it.each(["REA_KUNA_COMMAND", "REA_KUNA_JOBS", "USERPROFILE"] as const)(
     await writeFile(
       join(home, ".dsh/cordis.patch.yml"),
       [
-        "- insert:",
-        "    - id: rea-mcp",
-        '      name: "@deepseek-ai/dsh-mcp-client"',
-        "      config:",
-        "        serverName: rea",
-        "        transport: stdio",
-        "        command: rea",
-        "        args: [mcp]",
-        "        env:",
+        ...dshRegistrationHeader,
         ...(unknown === "USERPROFILE"
           ? ["          HOME: ''", "          USERPROFILE: !!js caller.home"]
           : [`          REA_KUNA_CACHE_DIR: ${join(home, "cache")}`]),
@@ -1351,15 +1486,7 @@ it.each([
     await writeFile(
       join(home, ".dsh/cordis.patch.yml"),
       [
-        "- insert:",
-        "    - id: rea-mcp",
-        '      name: "@deepseek-ai/dsh-mcp-client"',
-        "      config:",
-        "        serverName: rea",
-        "        transport: stdio",
-        "        command: rea",
-        "        args: [mcp]",
-        "        env:",
+        ...dshRegistrationHeader,
         "          HOME: !!js caller.home",
         `          XDG_CONFIG_HOME: ${JSON.stringify(join(home, "config"))}`,
         `          XDG_CACHE_HOME: ${JSON.stringify(absoluteCache ? cache : "relative")}`,
@@ -1405,15 +1532,7 @@ it("probes Kuna when only the unused client PATH is unresolved", async () => {
   await writeFile(
     join(home, ".dsh/cordis.patch.yml"),
     [
-      "- insert:",
-      "    - id: rea-mcp",
-      '      name: "@deepseek-ai/dsh-mcp-client"',
-      "      config:",
-      "        serverName: rea",
-      "        transport: stdio",
-      "        command: rea",
-      "        args: [mcp]",
-      "        env:",
+      ...dshRegistrationHeader,
       "          PATH: !!js caller.path",
       `          REA_KUNA_COMMAND: ${JSON.stringify(kuna)}`,
       `          REA_KUNA_CACHE_DIR: ${JSON.stringify(join(home, "cache"))}`,
@@ -1441,15 +1560,7 @@ test.skipIf(process.platform !== "win32")(
     await writeFile(
       join(home, ".dsh/cordis.patch.yml"),
       [
-        "- insert:",
-        "    - id: rea-mcp",
-        '      name: "@deepseek-ai/dsh-mcp-client"',
-        "      config:",
-        "        serverName: rea",
-        "        transport: stdio",
-        "        command: rea",
-        "        args: [mcp]",
-        "        env:",
+        ...dshRegistrationHeader,
         "          PATH: !!js caller.path",
         `          REA_KUNA_COMMAND: ${JSON.stringify(join(home, "kuna.exe"))}`,
         "",
@@ -1486,3 +1597,13 @@ test.each([
     ).toBe(expected);
   },
 );
+
+it("composes the macOS Hopper Python probe outside the shared doctor host", async () => {
+  const composed = createSystemDoctorHost({});
+  const shared = systemDoctorHost({ environment: {} });
+
+  expect(composed.macHopperPythonCheck).toBeTypeOf("function");
+  expect(shared.macHopperPythonCheck).toBeUndefined();
+  await composed.close?.();
+  await shared.close?.();
+});

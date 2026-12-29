@@ -7,6 +7,7 @@ import {
   AnalysisTimeoutError,
 } from "../../domain/analysisErrorCore.js";
 import { primaryAnalysisError } from "../../domain/analysisErrorBase.js";
+import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { spawnOwnedProviderProcess } from "../../process/ProviderProcess.js";
 import { WorkerFrameSignal } from "../../process/WorkerFrameSignal.js";
 import { EventEmitter } from "node:events";
@@ -16,7 +17,6 @@ import { processHasStopped } from "../../../tests/support/process/observePosixPr
 const file = javaScriptWorkerSource("app.mjs", "export const observed = 1;");
 const budget = { nodes: 100, unknowns: 100 };
 
-/** Launch a stand-in worker script under the real owned-process launcher. */
 const standInWorker = (script: string) => {
   const pids: number[] = [];
   const spawned = phaseArrival();
@@ -48,15 +48,17 @@ it("refuses a worker that emits facts before its ready frame and stops it", asyn
   expect(primary).toBeInstanceOf(AnalysisOutputError);
   expect(refused.error.error.cleanupIncomplete).toBe(false);
   expect(worker.canReuse()).toBe(false);
-  // The refusal itself stops the child; close() is only teardown.
   expect(fixture.pids).toHaveLength(1);
   expect(fixture.pids.length).toBeGreaterThan(0);
   for (const pid of fixture.pids)
     expect(await processHasStopped(pid)).toBe(true);
 });
 
-it("times out a worker whose ready frame never arrives and stops it", async () => {
-  const fixture = standInWorker("setInterval(() => {}, 1000);");
+const expectWorkerTimeout = async (
+  phase: "startup" | "parse",
+  script: string,
+): Promise<void> => {
+  const fixture = standInWorker(script);
   const timeoutMs = 500;
   const worker = new JavaScriptAnalysisWorker(
     { heapMb: 128, timeoutMs },
@@ -64,30 +66,52 @@ it("times out a worker whose ready frame never arrives and stops it", async () =
   );
   onTestFinished(() => worker.close());
 
-  // The startup budget also covers the launch. Hold the deadline clock until
-  // the stand-in is running, so a slow launch cannot end the test before the
-  // missing ready frame is what the deadline interrupts.
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   onTestFinished(() => {
     vi.useRealTimers();
   });
-  const analysis = worker.analyze(file, budget);
-  await fixture.spawned.reached(analysis, "stand-in worker launched");
+  const announced = phaseArrival();
+  const analysis = worker.analyze(file, budget, undefined, async (observed) => {
+    expect(observed).toBe(phase);
+    announced.arrive();
+  });
+  const reached = phase === "startup" ? fixture.spawned : announced;
+  await reached.reached(analysis, phase);
   vi.advanceTimersByTime(timeoutMs);
   vi.useRealTimers();
 
   const refused = await analysis;
-  if (refused.ok) throw new Error("Expected a startup deadline");
-  expect(primaryAnalysisError(refused.error.error)).toBeInstanceOf(
-    AnalysisTimeoutError,
-  );
+  if (refused.ok) throw new Error("Expected a source deadline");
+  const primary = primaryAnalysisError(refused.error.error);
+  expect(primary).toBeInstanceOf(AnalysisTimeoutError);
+  expect(projectAnalysisError(primary)).toMatchObject({
+    code: "provider_timeout",
+    message: expect.stringContaining(`The last observed phase was ${phase}.`),
+    details: { diagnostics: { phase } },
+  });
   expect(refused.error.error.cleanupIncomplete).toBe(false);
-  // The refusal itself stops the child; close() is only teardown.
   expect(fixture.pids).toHaveLength(1);
   expect(fixture.pids.length).toBeGreaterThan(0);
   for (const pid of fixture.pids)
     expect(await processHasStopped(pid)).toBe(true);
-});
+};
+
+it("times out a worker whose ready frame never arrives and stops it", () =>
+  expectWorkerTimeout("startup", "setInterval(() => {}, 1000);"));
+
+it("reports the parse phase and stops the worker on timeout", () =>
+  expectWorkerTimeout(
+    "parse",
+    String.raw`
+      const { createInterface } = require("node:readline");
+      const send = (frame) => process.stdout.write(JSON.stringify(frame) + "\n");
+      send({ kind: "ready", heap_limit_bytes: process.versions.bun ? null : 128 * 1024 * 1024 });
+      createInterface({ input: process.stdin }).once("line", (line) => {
+        const { id } = JSON.parse(line);
+        send({ kind: "phase", id, phase: "parse" });
+      });
+  `,
+  ));
 
 it("wakes a silent worker on an owned memory refusal before the deadline", async () => {
   const fixture = standInWorker("setInterval(() => {}, 1000);");

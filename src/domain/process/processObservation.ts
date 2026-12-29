@@ -5,28 +5,27 @@ import type {
   TerminalFrame,
   UnverifiedProcessCapture,
 } from "./processCapture.js";
+import { reportedProcessTreeEvent } from "./processTreeEvents.js";
 
-/** Project normalized PTY facts without source text used only for audit. */
 export const comparableTerminalFrame = (frame: TerminalFrame) => ({
   sequence: frame.sequence,
   at_ms: frame.at_ms,
   data: frame.data,
 });
 
-/** Process-capture observation families shared by live drivers and trace assertions. */
 export const processObservationSourceSchema = z.enum([
   "terminal_raw",
   "terminal_rendered",
   "interaction",
   "lifecycle",
   "process",
+  "process_events",
   "filesystem",
 ]);
 export type ProcessObservationSource = z.infer<
   typeof processObservationSourceSchema
 >;
 
-/** Stable raw-record location within one Process Capture observation journal. */
 export const processObservationLocationSchema = z.strictObject({
   collection: z.enum([
     "frames",
@@ -34,6 +33,7 @@ export const processObservationLocationSchema = z.strictObject({
     "interaction_events",
     "lifecycle",
     "process_samples",
+    "process_tree_events",
     "filesystem_checkpoints",
   ]),
   index: z.int().nonnegative(),
@@ -43,7 +43,6 @@ export type ProcessObservationLocation = z.infer<
   typeof processObservationLocationSchema
 >;
 
-/** Provider-neutral event projected into an offline trace assertion. */
 export interface ProcessObservation {
   readonly event_id: string;
   readonly source: ProcessObservationSource;
@@ -55,7 +54,6 @@ export interface ProcessObservation {
   readonly payload: JsonValue;
 }
 
-/** Remove only explicitly declared top-level volatile fields before matching. */
 export const comparableProcessObservationPayload = (
   value: unknown,
   ignoredFields: readonly string[] = [],
@@ -88,7 +86,6 @@ const atMilliseconds = (value: unknown): number | null => {
 const isSafeMillisecond = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value);
 
-/** Derive the stable capture-local identity for one normalized observation. */
 export const processObservationSubject = (
   source: ProcessObservationSource,
   value: unknown,
@@ -97,6 +94,12 @@ export const processObservationSubject = (
     return null;
   if (source === "process" && "pid" in value && typeof value.pid === "number")
     return `process:${String(value.pid)}`;
+  if (
+    source === "process_events" &&
+    "process" in value &&
+    typeof value.process === "number"
+  )
+    return `process-instance:${String(value.process)}`;
   if (
     source === "filesystem" &&
     "name" in value &&
@@ -147,6 +150,14 @@ const projectedRecord = (
           source: "process" as const,
           value: capture.process_samples[location.index],
         };
+      case "process_tree_events": {
+        const event = capture.process_tree?.events[location.index];
+        return {
+          source: "process_events" as const,
+          value:
+            event === undefined ? undefined : reportedProcessTreeEvent(event),
+        };
+      }
       case "filesystem_checkpoints":
         return {
           source: "filesystem" as const,
@@ -164,7 +175,6 @@ const projectedRecord = (
   };
 };
 
-/** Project one validated capture-journal reference into the shared observation shape. */
 export const projectProcessObservation = (
   capture: UnverifiedProcessCapture,
   location: ProcessObservationLocation,

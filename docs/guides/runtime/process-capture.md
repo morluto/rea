@@ -19,8 +19,10 @@ reserved `REA_PROCESS_RUN_ID` name also remains unavailable to scenario override
 
 ## Host support
 
-Capturing a new scenario currently requires Linux or macOS and a working
-native PTY backend. Native Windows capture is unavailable because the PTY
+Capturing a new scenario requires a working native PTY backend on macOS or
+Linux with a glibc-linked Node.js runtime. On musl distributions such as Alpine,
+run REA on a glibc-based Linux distribution or on macOS. Native Windows
+capture is unavailable because the PTY
 adapter does not yet verify descendant cleanup. The native Job Object controls
 used by other REA providers do not establish PTY capture support. Reinstalling
 the Windows PTY binary does not enable this workflow.
@@ -33,10 +35,14 @@ and does not launch a PTY or the captured target.
 On supported capture hosts, a missing or incompatible native PTY binary has a
 different recovery: reinstall REA for the active platform, architecture, and
 Node.js version with optional dependencies enabled. Capability diagnostics
-distinguish this from the Windows capture-adapter limitation.
+distinguish this from the Windows capture-adapter limitation. MCP
+`binary_session` checks that the native module loads without opening a
+terminal. A dry run validates a plan and can succeed even if the module
+is missing. Linux also needs a procps-compatible `ps` for child supervision.
 
 macOS also requires REA's process-inspection helper for ownership inspection.
-REA reuses a verified cached helper or compiles one with the selected Swift
+REA uses a helper shipped by the package when available. Otherwise, it reuses
+a verified cached helper or compiles one with the selected Swift
 toolchain before a capture or owned provider process starts; the same
 prerequisite applies to owned provider-process supervision on macOS.
 Per-process temporary helper directories are removed on exit; the verified
@@ -99,6 +105,15 @@ process observations under a shared comparison contract. It reports observed
 differences with their locations, while residual unknowns or truncated
 observations prevent a complete-equivalence claim. Matching scenario
 commitments do not reveal whether redacted sensitive inputs were equal.
+The `process` verdict compares retained samples. Even when two empty sample
+lists compare as `unchanged`, a short-lived child could have started and exited
+between observations. The comparison reports unknown process-tree event
+coverage in `limitations` and lists each distinct reason once. This also applies
+to saved captures that recorded sampling without a written warning.
+`process_events` is a separate verdict for captures that carry
+[process-tree events](#process-tree-events). It never changes the sampled
+`process` verdict.
+
 The MCP tool accepts each complete capture inline or as an exact
 `{"kind":"retained-evidence","evidence_id":"ev_..."}` reference to capture
 Evidence already retained by the current session.
@@ -464,7 +479,80 @@ run the same owned-process cleanup path. Settlement reports whether the
 sampled process group quiesced or whether cleanup was needed or unverifiable;
 sampling cannot prove that every short-lived or detached descendant was seen.
 
-The target is the session leader of the capture PTY. When that leader exits, the terminal delivers SIGHUP to processes that are still in its foreground process group, as `script -c` and `ssh -t` do. A child that should outlive the target has to leave the group, for example with `setsid`, or ignore SIGHUP. This hangup comes from the terminal, not from REA's owned-process cleanup, and the capture result does not record it.
+The target is the session leader of the capture PTY. When that leader exits, the terminal delivers SIGHUP to processes that are still in its foreground process group, as `script -c` and `ssh -t` do. A child that should outlive the target has to leave the group, for example with `setsid`, or ignore SIGHUP. This hangup comes from the terminal, not from REA's owned-process cleanup. POSIX
+captures record it as a limitation; native Windows capture is unavailable.
+
+### Process-tree events
+
+Sampling reads the process table at intervals, so it can miss a child that
+starts and exits between two reads. On Linux, REA can also record process starts,
+execs, and exits from kernel events. Captures keep samples in `process_samples`
+and reported events in `process_tree`.
+
+This requires the Linux process observer, a small helper built from
+`native/linux/src/process_observer.c` with
+`npm run build:linux-process-observer`. It is not part of the npm
+package, so an installed REA reports `observer_missing` and keeps sampling.
+The observer needs Linux 6.0 or later and a kernel that lets the current user
+open software performance events for its own processes, which
+`kernel.perf_event_paranoid` values of `2` or lower do. Some distributions
+default to a stricter value, and containers can block the call. REA does not
+change that setting, request privileges or trace other processes.
+
+With the observer available, REA starts the terminal with the helper. The helper
+waits until event collection is attached to its own process, then replaces itself
+with the selected command. The command keeps the same PID, arguments,
+environment, working directory and terminal, and its first child is observed. If
+collection is refused, the command runs with sampling only. If the observer fails
+before it confirms that the command started, the capture fails. A later failure
+keeps the capture without events. REA never starts the command a second time.
+
+`process_tree.coverage` states what the events can prove:
+
+| `state`       | `completeness` | Meaning                                                                                        |
+| ------------- | -------------- | ---------------------------------------------------------------------------------------------- |
+| `observed`    | `complete`     | Complete coverage of the reported event kinds from the target's first exec through settlement. |
+| `observed`    | `partial`      | Reported coverage has gaps, which are listed in `gaps`.                                        |
+| `unavailable` |                | The `reason` and `detail` fields explain why the observer is unavailable.                      |
+
+An empty `events` list proves that no child started only when completeness is
+`complete`. A capture without `process_tree` predates this observation, and its
+event coverage is unknown.
+
+| Unavailable `reason` | Meaning                                                     |
+| -------------------- | ----------------------------------------------------------- |
+| `unsupported_host`   | The host has no event observer, such as macOS.              |
+| `observer_missing`   | The helper is not installed.                                |
+| `observer_invalid`   | The helper does not match its manifest or this REA version. |
+| `observation_denied` | The kernel refused event collection.                        |
+| `observer_failed`    | The helper stopped or broke its protocol.                   |
+
+Each event names a `process`, an identifier within this capture. `1` is the
+command itself, whose own exit stays in `exit`. PIDs appear only with
+`normalization.pids: false`. `basis: "reported"` marks a kernel record.
+`parent_history.scope` is `endpoints_only`. An exit can include a
+`parent_endpoint_difference` with `basis: "derived"` when the recorded creator
+differs from the reported exit parent. Its timestamp belongs to the exit
+observation. Intermediate adoptions remain unknown, and
+`parent_history.unresolved_endpoints` records uncertainty about the endpoints.
+A descendant that runs a set-user-ID program leaves observation at that point,
+reported as `privileged_exec`. Collection keeps at most 16,384 records per
+capture, a fixed limit reported as `record_limit`.
+Thread creation and process renames are not events.
+
+Comparison matches events by their position in the process tree. An
+`unchanged` value for `process_events` establishes agreement of the normalized
+reported records and parent endpoints. Intermediate adoptions remain unknown.
+`process_events` is `unknown` unless both captures have complete reported
+coverage, and absent when neither capture observed events.
+When PID normalization is enabled, observed descendant PIDs in image names
+are replaced with `<pid>`.
+
+The journal records process-tree events together during finalization. It
+preserves their order within that stream. A trace constraint that depends on
+their order relative to other observations can return `unknown`.
+Events describe what happened; they never authorize REA to signal a process.
+Cleanup continues to use the ownership checks described below.
 
 ### Finalization interval
 
@@ -613,6 +701,10 @@ Every capture requires `truncation_details`, with separate accounting for:
   imply incomplete path enumeration.
 - `process`: sampling limit and whether sampling ended partially. Coverage
   remains `sampled`, including when that limit was not exhausted.
+  Filling `limits.processes` exactly leaves the sampler running. The first
+  new or changed sample that no longer fits sets `sample_limit_reached`
+  and stops further process polling. The capture keeps earlier samples,
+  continues recording the terminal and still performs process cleanup.
   `sampling_failures` counts failed read observations plus at most one
   unfinished pass interrupted by sampler shutdown. `first_sampling_failure`
   retains the first attributed read diagnostic, with shutdown context appended
@@ -631,7 +723,10 @@ The aggregate `truncated` flag summarizes these observations. Comparisons retain
 results for unaffected dimensions. If the hash budget omits a file's digest,
 different retained digests for another path still mark the filesystem dimension
 `changed`. Incomplete captures leave the first divergence across all dimensions
-unknown.
+unknown. If either capture has observed process-tree coverage, locating the first
+divergence requires comparable event coverage from both captures. Observed
+changes in other dimensions remain visible when that coverage is missing or
+incomplete.
 Trace assertions use coverage for the sources they select, so an assertion
 about complete raw terminal output need not fail because rendered snapshots
 were omitted. A trace difference applies to the dimensions identified by its
@@ -728,6 +823,13 @@ File-handle retry uses the exact retained owner. After a directory close rejects
 Node does not expose enough handle validity to authorize another native close;
 REA retains that unresolved owner and blocks further captures in the session.
 
+On Linux, Chromium-based apps can leave a readable process environment without
+`REA_PROCESS_RUN_ID`. Cleanup reports an absent token separately from a token
+belonging to another run. A different token always blocks cleanup. An absent
+token does too, unless REA started the process group itself and the process it
+started has not exited: only that process and its descendants can be in the
+group, so REA can stop the whole group.
+
 On macOS, changing a Node process's `process.title` can make its run token
 unreadable. Node documents that [setting the title overwrites argv memory](https://nodejs.org/download/release/v24.18.0/docs/api/process.html#processtitle).
 With the pinned toolchain, a live child retained a readable start identity
@@ -736,8 +838,16 @@ as well. A newly started unreadable process can prevent verified cleanup even
 after the selected command exits. REA preserves this uncertainty and leaves
 that process untouched.
 
-Reading those tokens requires compiling a small Swift helper with `xcrun swiftc`.
-By default that compilation reuses Swift's shared module cache, while the
+Reading those tokens uses a small Swift helper. Downstream packages can build it
+from the matching release sources and install it as
+`bridge/process/rea-process-token-reader` under the installed REA package. The
+packaged executable is outside REA's writable caches and temporary workspace.
+A package can also supply `bridge/native/rea-native-ui` from the matching release
+for native UI observation, which keeps the existing host permissions.
+
+Without a packaged ownership helper or with an explicit compiler or module
+cache selection, REA prepares the helper using the Swift toolchain. The default
+compiler is `xcrun swiftc`. By default compilation reuses Swift's shared module cache, while the
 compiler's intermediate objects stay inside the per-run temporary root that REA
 removes afterwards. Set `REA_DARWIN_MODULE_CACHE_PATH` to a writable directory
 when a shared cache is unavailable, for example under an enforced write

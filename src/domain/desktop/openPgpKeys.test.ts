@@ -6,7 +6,6 @@ import { transferablePublicKeys, verifyingKey } from "./openPgpKeys.js";
 
 const BOTH = Buffer.concat([VENDOR_A.key, VENDOR_B.key]);
 
-/** The same keys as OpenPGP.js writes them, with new-format packet headers. */
 const rewritten = async (key: Buffer) =>
   Buffer.from((await readKey({ binaryKey: key })).write());
 

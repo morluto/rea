@@ -5,6 +5,7 @@ import { getEventListeners, once } from "node:events";
 import { Readable } from "node:stream";
 import { finished } from "node:stream/promises";
 import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
+import { observeOutcome } from "../../../tests/support/lifecycleHarness.js";
 import { randomBytes } from "node:crypto";
 import { sha256 as hash } from "../../../tests/support/sha256.js";
 import { rename, unlink, writeFile, type FileHandle } from "node:fs/promises";
@@ -26,18 +27,16 @@ import {
   type ArtifactEntry,
 } from "../../resources/ArtifactReader.js";
 import {
-  cArchiveExecutable,
-  pyzArchive,
-  storedPyzMember,
   PYTHON_39_MAGIC,
+  cArchiveExecutable,
+  python309Archive,
+  pyzArchive,
+  storedMember,
+  storedPyzMember,
 } from "./CArchive.fixture.js";
 
 const archive = (body: Buffer) =>
-  cArchiveExecutable({
-    layout: "2.1",
-    pythonVersion: 309,
-    members: [{ name: "data", typeCode: "x", payload: body, compress: false }],
-  });
+  python309Archive(storedMember("data", "x", body));
 const members = async (
   reader: PyInstallerArtifactReader,
   signal?: AbortSignal,
@@ -67,12 +66,11 @@ it.each(
   async ({ compressed, stop, reason }) => {
     const payload = Buffer.from("buffered");
     await withPyInstallerReader(
-      cArchiveExecutable({
-        layout: "2.1",
-        pythonVersion: 309,
-        members: [
-          { name: "data", typeCode: "x", payload, compress: compressed },
-        ],
+      python309Archive({
+        name: "data",
+        typeCode: "x",
+        payload,
+        compress: compressed,
       }),
       async (reader) => {
         const controller = new AbortController();
@@ -85,7 +83,6 @@ it.each(
             retired,
             "PyInstaller writable finish",
           );
-          // The pipeline's completion callbacks have settled; no consumer has read.
           await setImmediate();
           expect(stream.readableLength).toBe(payload.length);
           expect(stream.closed).toBe(false);
@@ -117,6 +114,14 @@ it.each(
     const payload = Buffer.from("buffered");
     const stored = compressed ? deflateSync(payload) : payload;
     const controller = new AbortController();
+    if (stop === "cancel")
+      controller.signal.addEventListener(
+        "abort",
+        (event) => {
+          event.stopImmediatePropagation();
+        },
+        { once: true },
+      );
     const member = pyInstallerMemberStream(
       Readable.from([stored], { objectMode: false }),
       {
@@ -145,7 +150,9 @@ it.each(
       );
       await setImmediate();
       expect(settled).toBe(false);
-      expect(getEventListeners(controller.signal, "abort")).toHaveLength(1);
+      expect(getEventListeners(controller.signal, "abort")).toHaveLength(
+        stop === "cancel" ? 2 : 1,
+      );
       if (stop === "consume") {
         expect((await buffer(member.output)).equals(payload)).toBe(true);
         await member.completion;
@@ -227,7 +234,6 @@ it.each([false, true])(
     const consumed = buffer(member.output);
     void consumed.catch(() => undefined);
     source.destroy(io);
-    // destroyed/errored are already established; the error event has not fired.
     controller.abort({ stage: "before error forwarding" });
     try {
       await expect(consumed).rejects.toMatchObject({ reason: "io", cause: io });
@@ -252,7 +258,6 @@ it("forwards an established native inflate failure before cancellation", async (
       const result = nativeDestroy.call(this, error);
       if (error !== undefined && !controller.signal.aborted) {
         compressionFailure = error;
-        // Native zlib has failed; its error event has not forwarded the cause.
         controller.abort({ stage: "inflate error forwarding" });
       }
       return result;
@@ -293,14 +298,10 @@ it.each(["success", "io", "caller cancellation", "reader close"] as const)(
     const compressedBytes = deflateSync(payload).length;
     expect(compressedBytes).toBeGreaterThan(128 * 1024);
     await withPyInstallerReader(
-      cArchiveExecutable({
-        layout: "2.1",
-        pythonVersion: 309,
-        members: [
-          { name: "module", typeCode: "m", payload, compress: true },
-          storedPyzMember({ magic: PYTHON_39_MAGIC, modules: [] }),
-        ],
-      }),
+      python309Archive(
+        { name: "module", typeCode: "m", payload, compress: true },
+        storedPyzMember({ magic: PYTHON_39_MAGIC, modules: [] }),
+      ),
       async (reader, handle) => {
         const entered = deferred(),
           prefixStopped = deferred(),
@@ -329,7 +330,6 @@ it.each(["success", "io", "caller cancellation", "reader close"] as const)(
           .mockImplementation(async (...args: unknown[]) => {
             if (prefixSignal !== undefined) {
               memberReads++;
-              // Inflate can deliver this prefix while the next native read is pending.
               if (memberReads === 1) args[2] = 64;
               requestedMemberBytes += Number(args[2]);
               if (memberReads === 2) {
@@ -413,10 +413,8 @@ it.each([false, true])(
     const path = await createTestTempFile(
       "rea-pyi-cleanup-",
       "app",
-      cArchiveExecutable({
-        layout: "2.1",
-        pythonVersion: 309,
-        members: ["one", "two"].map((name) => ({
+      python309Archive(
+        ...["one", "two"].map((name) => ({
           name: `${name}.pyz`,
           typeCode: "z",
           compress: true,
@@ -425,7 +423,7 @@ it.each([false, true])(
             modules: [{ name: "app", typeCode: 0, body: Buffer.from(name) }],
           }),
         })),
-      }),
+      ),
     );
     const reader = new PyInstallerArtifactReader(path);
     const entries = (await members(reader)).filter((entry) =>
@@ -505,8 +503,6 @@ it("binds materialization to the inventoried digest and checks cached carrier fr
     );
     await reader.prepareContainer(hash(bytes));
     await reader.prepareContainer(hash(bytes));
-    // A same-length rewrite can keep the previous timestamp, which the
-    // cached carrier treats as unchanged. The replacement has to change size.
     await writeFile(path, archive(Buffer.from("other-content")));
     await expect(reader.prepareContainer(hash(bytes))).rejects.toMatchObject({
       reason: "integrity",
@@ -682,69 +678,52 @@ it.each([false, true])(
   },
 );
 
-it("preserves BOM characters in length-delimited UTF-8 fields", async () => {
-  const bytes = cArchiveExecutable({
-    layout: "2.1",
-    pythonVersion: 309,
-    pythonLibrary: "\ufefflibpython.so",
-    members: [
-      {
-        name: "\ufeffasset",
-        typeCode: "x",
-        payload: Buffer.from("data"),
-        compress: false,
-      },
-      storedPyzMember({
-        magic: PYTHON_39_MAGIC,
-        modules: [
-          { name: "\ufeffmodule", typeCode: 0, body: Buffer.from("module") },
-        ],
-      }),
-    ],
-  });
-  await withPyInstallerReader(bytes, async (reader) => {
-    const entries = await members(reader);
-    expect(reader.formatMetadata()).toMatchObject({
-      python_library: "\ufefflibpython.so",
+it.each([
+  ["padded", "\ufefflibpython.so"],
+  ["full", "\ufeff" + "a".repeat(61)],
+  ["empty", undefined],
+] as const)(
+  "preserves BOM characters in UTF-8 names with a %s library field",
+  async (_kind, pythonLibrary) => {
+    const bytes = cArchiveExecutable({
+      layout: "2.1",
+      pythonVersion: 309,
+      ...(pythonLibrary === undefined ? {} : { pythonLibrary }),
+      members: [
+        storedMember("\ufeffasset", "x", Buffer.from("data")),
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [
+            { name: "\ufeffmodule", typeCode: 0, body: Buffer.from("module") },
+          ],
+        }),
+      ],
     });
-    expect(entries.map((entry) => entry.path)).toContain("\ufeffasset");
-    expect(
-      entries.find((entry) => entry.path === "\ufeffasset")?.formatMetadata,
-    ).toMatchObject({ source_name: "\ufeffasset" });
-    expect(
-      entries.find((entry) => entry.path === "PYZ.pyz/\ufeffmodule.pyc")
-        ?.formatMetadata,
-    ).toMatchObject({ source_name: "\ufeffmodule" });
-  });
-});
+    await withPyInstallerReader(bytes, async (reader) => {
+      const entries = await members(reader);
+      expect(reader.formatMetadata()).toMatchObject({
+        python_library: pythonLibrary ?? null,
+      });
+      expect(entries.map((entry) => entry.path)).toContain("\ufeffasset");
+      expect(
+        entries.find((entry) => entry.path === "\ufeffasset")?.formatMetadata,
+      ).toMatchObject({ source_name: "\ufeffasset" });
+      expect(
+        entries.find((entry) => entry.path === "PYZ.pyz/\ufeffmodule.pyc")
+          ?.formatMetadata,
+      ).toMatchObject({ source_name: "\ufeffmodule" });
+    });
+  },
+);
 
 it("keeps runtime options as declarations with literal names and distinct source indices", async () => {
   const option = "pyi-runtime-tmpdir /tmp/../chosen";
   await withPyInstallerReader(
-    cArchiveExecutable({
-      layout: "2.1",
-      pythonVersion: 309,
-      members: [
-        {
-          name: option,
-          typeCode: "o",
-          payload: Buffer.alloc(0),
-          compress: false,
-        },
-        {
-          name: option,
-          typeCode: "o",
-          payload: Buffer.alloc(0),
-          compress: false,
-        },
-        {
-          name: "data",
-          typeCode: "x",
-          payload: Buffer.from("data"),
-          compress: false,
-        },
-      ],
-    }),
+    python309Archive(
+      storedMember(option, "o"),
+      storedMember(option, "o"),
+      storedMember("data", "x", Buffer.from("data")),
+    ),
     async (reader) => {
       const entries = await members(reader);
       const options = entries.filter((entry) => entry.kind === "metadata");
@@ -777,18 +756,7 @@ it("rejects metadata expansion before retaining every repeated long container pa
     })),
   });
   await withPyInstallerReader(
-    cArchiveExecutable({
-      layout: "2.1",
-      pythonVersion: 309,
-      members: [
-        {
-          name: "a".repeat(40000),
-          typeCode: "z",
-          payload: image,
-          compress: false,
-        },
-      ],
-    }),
+    python309Archive(storedMember("a".repeat(40000), "z", image)),
     async (reader) => {
       let failure: unknown;
       try {
@@ -807,10 +775,11 @@ it("rejects metadata expansion before retaining every repeated long container pa
 it("reports a truncated compressed member when reading its stream", async () => {
   const payload = Buffer.from("complete module payload");
   const encoded = deflateSync(payload);
-  const bytes = cArchiveExecutable({
-    layout: "2.1",
-    pythonVersion: 309,
-    members: [{ name: "data", typeCode: "x", payload, compress: true }],
+  const bytes = python309Archive({
+    name: "data",
+    typeCode: "x",
+    payload,
+    compress: true,
   });
   bytes.writeUInt32BE(encoded.length - 2, 64 + encoded.length + 8);
   await withPyInstallerReader(bytes, async (reader) => {
@@ -822,17 +791,11 @@ it("reports a truncated compressed member when reading its stream", async () => 
 });
 
 it("joins a late private-file close and retries its failed owner after cancellation", async () => {
-  const bytes = cArchiveExecutable({
-    layout: "2.1",
-    pythonVersion: 309,
-    members: [
-      {
-        name: "PYZ.pyz",
-        typeCode: "z",
-        payload: pyzArchive({ magic: PYTHON_39_MAGIC, modules: [] }),
-        compress: true,
-      },
-    ],
+  const bytes = python309Archive({
+    name: "PYZ.pyz",
+    typeCode: "z",
+    payload: pyzArchive({ magic: PYTHON_39_MAGIC, modules: [] }),
+    compress: true,
   });
   await withPyInstallerReader(bytes, async (reader, borrowed) => {
     const entered = deferred(),
@@ -892,22 +855,14 @@ for (const cancel of [false, true]) {
   it.each([false, true])(
     `awaits private member close before completion (cancel: ${cancel}, close failure: %s)`,
     async (failClose) => {
-      const bytes = cArchiveExecutable({
-        layout: "2.1",
-        pythonVersion: 309,
-        members: [
-          {
-            name: "PYZ.pyz",
-            typeCode: "z",
-            compress: true,
-            payload: pyzArchive({
-              magic: PYTHON_39_MAGIC,
-              modules: [
-                { name: "app", typeCode: 0, body: Buffer.from("body") },
-              ],
-            }),
-          },
-        ],
+      const bytes = python309Archive({
+        name: "PYZ.pyz",
+        typeCode: "z",
+        compress: true,
+        payload: pyzArchive({
+          magic: PYTHON_39_MAGIC,
+          modules: [{ name: "app", typeCode: 0, body: Buffer.from("body") }],
+        }),
       });
       await withPyInstallerReader(bytes, async (reader, borrowed) => {
         const entry = (await members(reader)).find((item) =>
@@ -933,10 +888,7 @@ for (const cancel of [false, true]) {
             await nativeClose.call(this);
           });
         const output = await reader.open(entry, signal.signal);
-        const reading = buffer(output).then(
-          (value) => ({ ok: true as const, value }),
-          (cause: unknown) => ({ ok: false as const, cause }),
-        );
+        const reading = observeOutcome(buffer(output));
         try {
           await awaitAcknowledgement(
             entered.promise,
@@ -982,20 +934,14 @@ for (const cancel of [false, true]) {
 }
 
 it("preserves a private-image read failure when its descriptor close also fails", async () => {
-  const bytes = cArchiveExecutable({
-    layout: "2.1",
-    pythonVersion: 309,
-    members: [
-      {
-        name: "PYZ.pyz",
-        typeCode: "z",
-        payload: pyzArchive({
-          magic: PYTHON_39_MAGIC,
-          modules: [{ name: "app", typeCode: 0, body: Buffer.from("body") }],
-        }),
-        compress: true,
-      },
-    ],
+  const bytes = python309Archive({
+    name: "PYZ.pyz",
+    typeCode: "z",
+    payload: pyzArchive({
+      magic: PYTHON_39_MAGIC,
+      modules: [{ name: "app", typeCode: 0, body: Buffer.from("body") }],
+    }),
+    compress: true,
   });
   await withPyInstallerReader(bytes, async (reader, borrowed) => {
     const entry = (await members(reader)).find((item) =>
@@ -1130,20 +1076,14 @@ it.each(
     const bytes =
       stage === "carrier"
         ? archive(payload)
-        : cArchiveExecutable({
-            layout: "2.1",
-            pythonVersion: 309,
-            members: [
-              {
-                name: "PYZ.pyz",
-                typeCode: "z",
-                compress: true,
-                payload: pyzArchive({
-                  magic: PYTHON_39_MAGIC,
-                  modules: [{ name: "app", typeCode: 0, body: payload }],
-                }),
-              },
-            ],
+        : python309Archive({
+            name: "PYZ.pyz",
+            typeCode: "z",
+            compress: true,
+            payload: pyzArchive({
+              magic: PYTHON_39_MAGIC,
+              modules: [{ name: "app", typeCode: 0, body: payload }],
+            }),
           });
     await withPyInstallerReader(bytes, async (reader, handle) => {
       const entered = deferred(),
@@ -1231,16 +1171,14 @@ it("does not charge a cancelled namespace projection against the next parse", as
     name,
     ...Array.from({ length: 256 }, (_, index) => `sibling-${index}`),
   ];
-  const bytes = cArchiveExecutable({
-    layout: "2.1",
-    pythonVersion: 309,
-    members: names.map((name) => ({
+  const bytes = python309Archive(
+    ...names.map((name) => ({
       name,
       typeCode: "x",
       payload: Buffer.alloc(0),
       compress: false,
     })),
-  });
+  );
   await withPyInstallerReader(bytes, async (reader) => {
     const caller = new AbortController();
     const reason = new Error("cancel after namespace reservation");
@@ -1250,7 +1188,6 @@ it("does not charge a cancelled namespace projection against the next parse", as
       .spyOn(artifactPaths, "normalizeArtifactPath")
       .mockImplementation((path) => {
         const result = normalize(path);
-        // The projection yields at its next batch after reserving this deep path.
         if (path === name && !scheduled) {
           scheduled = true;
           globalThis.setImmediate(() => caller.abort(reason));
@@ -1314,17 +1251,11 @@ it("keeps a physical parse failure primary despite simultaneous caller cancellat
 });
 
 it("retains failed cancelled-attempt cleanup and retries its exact private owner on close", async () => {
-  const bytes = cArchiveExecutable({
-    layout: "2.1",
-    pythonVersion: 309,
-    members: [
-      {
-        name: "PYZ.pyz",
-        typeCode: "z",
-        compress: true,
-        payload: pyzArchive({ magic: PYTHON_39_MAGIC, modules: [] }),
-      },
-    ],
+  const bytes = python309Archive({
+    name: "PYZ.pyz",
+    typeCode: "z",
+    compress: true,
+    payload: pyzArchive({ magic: PYTHON_39_MAGIC, modules: [] }),
   });
   await withPyInstallerReader(bytes, async (reader) => {
     const caller = new AbortController();

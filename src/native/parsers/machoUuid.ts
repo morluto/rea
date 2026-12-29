@@ -12,7 +12,6 @@ interface UuidArchitectureSelection {
   readonly dwarfdumpName: string;
 }
 
-/** Reconcile the selected slice's UUID observations from binary load commands and dwarfdump. */
 export const reconcileMachoUuid = (
   commands: BinaryMachoProjection["commands"],
   dwarfdumpOutput: string,
@@ -53,8 +52,6 @@ const parseDwarfdumpRows = (
 ): DwarfdumpRows => {
   if (output.trim().length === 0) return { kind: "rows", rows: [] };
 
-  // Frame the documented row header, then consume the exact operand path.
-  // Paths may contain newlines and text that resembles another UUID row.
   const header = /UUID:[ \t]*([^\s]+)[ \t]+\(([^)\r\n]+)\) /uy;
   const rows: DwarfdumpUuidRow[] = [];
   let offset = 0;
@@ -183,28 +180,23 @@ const reconcileObservations = (
       ],
     };
   }
-  if (dwarfdump.kind === "valid" && loadUuid.kind === "conflict")
-    return { value: null, limitations: [loadUuid.reason] };
-  if (loadUuid.kind === "valid" && dwarfdump.kind === "conflict")
-    return { value: null, limitations: [dwarfdump.reason] };
-  if (dwarfdump.kind === "valid")
+  const valid = dwarfdump.kind === "valid" ? dwarfdump : loadUuid;
+  const other = dwarfdump.kind === "valid" ? loadUuid : dwarfdump;
+  if (valid.kind === "valid") {
+    if (other.kind === "conflict")
+      return { value: null, limitations: [other.reason] };
+    const source =
+      dwarfdump.kind === "valid"
+        ? "dwarfdump UUID"
+        : "binary load commands LC_UUID";
     return {
-      value: dwarfdump.value,
+      value: valid.value,
       limitations:
-        loadUuid.kind === "invalid"
-          ? [`${loadUuid.reason}; using the unambiguous dwarfdump UUID.`]
+        other.kind === "invalid"
+          ? [`${other.reason}; using the unambiguous ${source}.`]
           : [],
     };
-  if (loadUuid.kind === "valid")
-    return {
-      value: loadUuid.value,
-      limitations:
-        dwarfdump.kind === "invalid"
-          ? [
-              `${dwarfdump.reason}; using the unambiguous binary load commands LC_UUID.`,
-            ]
-          : [],
-    };
+  }
 
   return {
     value: null,

@@ -5,13 +5,11 @@ export interface DevelopmentTestRequest {
   readonly dryRun: boolean;
 }
 
-/** Parse explicit test paths and an optional branch-comparison base. */
 export function parseDevelopmentTestRequest(
   mode: string,
   arguments_: readonly string[],
 ): DevelopmentTestRequest;
 
-/** Plan source feedback or explicit tests with runtime/artifact prerequisites. */
 export function developmentTestPlan(
   request: DevelopmentTestRequest,
   baseCommit?: string,

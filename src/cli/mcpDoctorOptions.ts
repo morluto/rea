@@ -2,7 +2,6 @@ import { z } from "zod";
 
 import { CLI_DOCUMENT_OUTPUT_FORMATS } from "./cliOutput.js";
 
-/** The options accepted by the production MCP doctor entry. */
 export const MCP_DOCTOR_OPTIONS = z.object({
   format: z
     .enum(CLI_DOCUMENT_OUTPUT_FORMATS)

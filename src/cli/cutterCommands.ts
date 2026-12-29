@@ -6,10 +6,9 @@ import { contractNamed } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import { analyzeWithService } from "./contractCommandRunners.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
-import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
+import { cliOutcomeFromResult } from "../cliLogging.js";
 import type { CliInstance } from "./types.js";
 
-/** Register commands that control an already-running Cutter instance. */
 export const registerCutterCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -25,7 +24,6 @@ export const registerCutterCommands = (
       description:
         "List live Cutter instances connected through the REA Python plugin bridge",
     },
-    // Discovery returns the session list itself, not Evidence.
     (_input, { operation, signal }) => {
       const cutter = createCutter();
       return finishAnalysisCommand(
@@ -34,7 +32,7 @@ export const registerCutterCommands = (
         "cutter",
         operation,
         signal,
-      ).then(projectCliAnalysisResult);
+      ).then(cliOutcomeFromResult);
     },
   );
   registerContractCommand(
@@ -55,7 +53,6 @@ export const registerCutterCommands = (
         command: {
           description: "One unrestricted Rizin command to run in Cutter.",
         },
-        // `--json` selects the CLI's own output format.
         json: {
           name: "jsonOutput",
           description:

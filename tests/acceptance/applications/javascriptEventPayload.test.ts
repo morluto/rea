@@ -3,12 +3,22 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { APPLICATION_TOOL_CONTRACTS } from "../../../src/contracts/applicationToolContracts.js";
+import { JAVASCRIPT_APPLICATION_CONTRACT } from "../../../src/contracts/javascript/javascriptApplicationContract.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { javaScriptSemanticTraceResultSchema } from "../../../src/domain/javascript/javascriptSemanticTraceSchemas.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import {
+  analyzeJavaScriptDirectoryWithMcpEvidence,
+  javascriptDirectoryCliArguments,
+} from "../../support/cli/javascriptApplication.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+
+const traceOutput = contractNamed(
+  APPLICATION_TOOL_CONTRACTS,
+  "trace_javascript_semantics",
+).outputSchema;
 
 cliTest(
   "retains large event names and emitter-scoped listener ownership through CLI and stdio MCP",
@@ -27,36 +37,8 @@ cliTest(
       "bus.on(getEventName(), handler);",
     ].join("\n");
     await writeFile(join(root, "main.js"), source);
-    const cliResponse = await cli.run({
-      arguments: [
-        "analyze-javascript-application",
-        root,
-        "--artifact-format",
-        "directory",
-        "--json",
-      ],
-    });
-    expect(cliResponse.exitCode).toBe(0);
-    const cliEvidence = toolContract(
-      "analyze_javascript_application",
-    ).outputSchema.parse(cliResponse.json);
-    const { client } = await connectLocalToolsMcp();
-    const response = await client.callTool({
-      name: "analyze_javascript_application",
-      arguments: { input_path: root, format: "directory" },
-    });
-    expect(response.isError).not.toBe(true);
-    const evidence = toolContract(
-      "analyze_javascript_application",
-    ).outputSchema.parse(response.structuredContent);
-    expect(evidence.evidence_id).toBe(cliEvidence.evidence_id);
-    const text = response.content.find((item) => item.type === "text");
-    if (text?.type !== "text") throw new Error("Missing MCP text result");
-    expect(
-      toolContract("analyze_javascript_application").outputSchema.parse(
-        JSON.parse(text.text),
-      ).evidence_id,
-    ).toBe(evidence.evidence_id);
+    const { client, evidence } =
+      await analyzeJavaScriptDirectoryWithMcpEvidence(cli, root);
     const graph = javascriptApplicationAnalysisResultSchema.parse(
       evidence.normalized_result,
     ).semantic_graph;
@@ -125,9 +107,7 @@ cliTest(
       },
     });
     expect(traceResponse.isError).not.toBe(true);
-    const traceEvidence = toolContract(
-      "trace_javascript_semantics",
-    ).outputSchema.parse(traceResponse.structuredContent);
+    const traceEvidence = traceOutput.parse(traceResponse.structuredContent);
     const trace = javaScriptSemanticTraceResultSchema.parse(
       traceEvidence.normalized_result,
     );
@@ -152,22 +132,15 @@ cliTest(
       'export const load = async () => (await fetch("")).json();\n',
     );
     const analyzed = await cli.run({
-      arguments: [
-        "analyze-javascript-application",
-        root,
-        "--artifact-format",
-        "directory",
-        "--json",
-      ],
+      arguments: javascriptDirectoryCliArguments(root),
     });
     expect(analyzed.exitCode, analyzed.stderr).toBe(0);
-    const application = toolContract(
-      "analyze_javascript_application",
-    ).outputSchema.parse(analyzed.json);
+    const application = JAVASCRIPT_APPLICATION_CONTRACT.outputSchema.parse(
+      analyzed.json,
+    );
     const graph = javascriptApplicationAnalysisResultSchema.parse(
       application.normalized_result,
     ).semantic_graph;
-    // Analysis keeps the complete literal endpoint, here the empty string.
     const retained = new Set(
       graph.nodes
         .filter(
@@ -194,8 +167,7 @@ cliTest(
     });
     expect(traced.exitCode, traced.stdout).toBe(0);
     const trace = javaScriptSemanticTraceResultSchema.parse(
-      toolContract("trace_javascript_semantics").outputSchema.parse(traced.json)
-        .normalized_result,
+      traceOutput.parse(traced.json).normalized_result,
     );
     expect(new Set(trace.seed_node_ids)).toEqual(retained);
   },

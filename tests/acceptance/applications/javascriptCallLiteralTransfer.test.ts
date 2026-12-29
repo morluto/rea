@@ -1,8 +1,10 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
+import { parseEvidence } from "../../../src/domain/evidence.js";
 import { evidenceBundleSchema } from "../../../src/domain/evidenceBundle.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
+import { JAVASCRIPT_ANALYSIS_TRANSFER_RECORD_BYTES } from "../../../src/domain/javascript/javascriptAnalysisResourceControls.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
@@ -55,5 +57,49 @@ cliTest(
         }),
       ]),
     );
+  },
+);
+
+cliTest(
+  "reports the fixed record ceiling when one module fact exceeds it",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-record-transfer-");
+    const name = "a".repeat(9 * 1024 * 1024);
+    await writeFile(join(root, "large.js"), `function f(){let ${name}=1;}`);
+    const response = await cli.run({
+      arguments: [
+        "analyze-javascript-application",
+        root,
+        "--analysis-timeout-ms",
+        "30000",
+        "--json",
+      ],
+    });
+    expect(response.exitCode, `${response.stdout}\n${response.stderr}`).toBe(0);
+    const result = javascriptApplicationAnalysisResultSchema.parse(
+      parseEvidence(response.json).normalized_result,
+    );
+    const failures = result.graph.nodes.flatMap(({ observations }) =>
+      observations.flatMap(({ properties }) =>
+        properties.analysis_failure === undefined
+          ? []
+          : [properties.analysis_failure],
+      ),
+    );
+    expect(failures).toEqual([
+      expect.objectContaining({
+        code: "resource_constraint",
+        retry_class: "never",
+        remediation: { action: expect.not.stringContaining("NODE_OPTIONS") },
+        details: expect.objectContaining({
+          refusal: expect.objectContaining({
+            kind: "fixed_ceiling",
+            allowance: "The JavaScript transfer record allowance",
+            limit: JAVASCRIPT_ANALYSIS_TRANSFER_RECORD_BYTES,
+            unit: "bytes",
+          }),
+        }),
+      }),
+    ]);
   },
 );

@@ -4,25 +4,16 @@ import type {
 } from "../../domain/binaryTargetTypes.js";
 
 import { liveBinaryTargetSummarySchema } from "../../domain/liveBinaryTargetSummary.js";
-import { isLegacyRawLoad } from "../../domain/rawBinary.js";
+import {
+  isLegacyRawLoad,
+  rawLoadAddressFields,
+} from "../../domain/rawBinary.js";
 
-/** A legacy-equivalent load reports only its entry, exactly as before. */
 const rawLoadSummary = (load: RawBinaryLoad) => ({
   entry_point: load.entryPoint,
-  ...(isLegacyRawLoad(load)
-    ? {}
-    : {
-        base_address: load.baseAddress,
-        ...(load.architectureVariant === undefined
-          ? {}
-          : { architecture_variant: load.architectureVariant }),
-        ...(load.entrySource.kind === "vector-table"
-          ? { vector_table_address: load.entrySource.address }
-          : {}),
-      }),
+  ...(isLegacyRawLoad(load) ? {} : rawLoadAddressFields(load)),
 });
 
-/** Preserve the admitted target interpretation in public lifecycle results. */
 export const binaryTargetSummary = (target: BinaryTarget) =>
   liveBinaryTargetSummarySchema.parse({
     path: target.path,
@@ -38,6 +29,17 @@ export const binaryTargetSummary = (target: BinaryTarget) =>
       : target.format === "gamecube-dol"
         ? { entry_point: target.entryPoint }
         : {}),
+    ...(target.format !== "mach-o" && target.format !== "mach-o-universal"
+      ? {}
+      : target.debugCompanion === undefined
+        ? {}
+        : {
+            debug_companion: {
+              source_path: target.debugCompanion.sourcePath,
+              uuid: target.debugCompanion.uuid,
+              member_sha256: target.debugCompanion.memberSha256,
+            },
+          }),
     ...(target.format === "esp-flash-image"
       ? {
           flash_offset: target.espFlash.flashOffset,

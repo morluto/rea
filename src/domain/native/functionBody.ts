@@ -2,7 +2,6 @@ import { z } from "zod";
 import { addressCoordinate } from "./addressCoordinate.js";
 import { unavailableNativeFactSchema } from "./nativeFactAvailability.js";
 
-/** Complete observed function-body ranges; every range endpoint is inclusive. */
 export const availableFunctionBodySchema = z
   .strictObject({
     available: z.literal(true),
@@ -51,6 +50,7 @@ export const availableFunctionBodySchema = z
           code: "custom",
           message:
             "Function body ranges must be ordered, disjoint and maximal within each address space",
+          params: { constraint: "ranges-ordered-disjoint-maximal" },
         });
         return;
       }
@@ -79,6 +79,7 @@ export const availableFunctionBodySchema = z
         code: "custom",
         message:
           "Function body counts, enclosing span or contiguity disagree with inclusive ranges",
+        params: { constraint: "totals-match-ranges" },
       });
   });
 
@@ -87,7 +88,6 @@ export const functionBodySchema = z.discriminatedUnion("available", [
   availableFunctionBodySchema,
 ]);
 
-/** Check the declared entry membership against complete, inclusive body ranges. */
 export const functionBodyEntryAgrees = (
   body: z.infer<typeof functionBodySchema>,
   address: string,

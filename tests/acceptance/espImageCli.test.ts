@@ -1,25 +1,29 @@
 import { createHash } from "node:crypto";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, onTestFinished } from "vitest";
+import { expect } from "vitest";
+import { readArtifactInspection } from "../support/cli/artifactInspection.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+import { readTemporaryArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
   ESP32C3_APP_SEGMENTS,
-  ESP32C3_BOOTLOADER_SEGMENTS,
   esp8266Image,
   espChecksum,
   espImage,
+  signedEspImage,
 } from "../fixtures/espImage.js";
 import { ESP8266_REFUSAL } from "../../src/domain/firmware/espImage.js";
-import { parseEvidence } from "../../src/domain/evidence.js";
-import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
-import {
-  artifactExtractionResultSchema,
-  artifactInventoryResultSchema,
-  type ArtifactInventoryResult,
-} from "../../src/domain/artifactGraph.js";
+import type { ArtifactInventoryResult } from "../../src/domain/artifactGraph.js";
 import { ESP_IMAGE_LIMITATIONS } from "../../src/domain/firmware/espImageFacts.js";
+import {
+  inspectInventorySummary,
+  inspectRetainedOccurrences,
+} from "../fixtures/artifactInventoryMcp.js";
+import { parseMcpToolError } from "../fixtures/mcpToolError.js";
+import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
+import { callOk, evidenceResult } from "../support/mcp/toolResult.js";
+import { artifactExtractionResultSchema } from "../../src/domain/artifactGraph.js";
 
 const assertAppFacts = (graph: ArtifactInventoryResult, bytes: Buffer) => {
   const digest = createHash("sha256")
@@ -103,90 +107,264 @@ const assertAppFacts = (graph: ArtifactInventoryResult, bytes: Buffer) => {
   expect(graph.limitations).toEqual([ESP_IMAGE_LIMITATIONS.inventoryScope]);
 };
 
-const cases = [
-  {
-    role: "app",
-    bytes: espImage({ segments: ESP32C3_APP_SEGMENTS }),
-    segments: [
-      "segment-00.bin",
-      "segment-01.bin",
-      "segment-02.bin",
-      "segment-03.bin",
-    ],
-  },
-  {
-    role: "bootloader",
-    bytes: espImage({ segments: ESP32C3_BOOTLOADER_SEGMENTS }),
-    segments: ["segment-00.bin", "segment-01.bin"],
-  },
-] as const;
+const APP = espImage({ segments: ESP32C3_APP_SEGMENTS });
+const SEGMENTS = [0, 1, 2, 3].map((index) => `segment-0${String(index)}.bin`);
 
-cliTest.for(cases)(
-  "inventories and extracts an ESP $role image through the compiled CLI",
-  async ({ role, bytes, segments }, { cli }) => {
+cliTest(
+  "inventories and extracts an ESP app image through the compiled CLI",
+  async ({ cli }) => {
     const directory = await createTestTempDirectory("rea-esp-cli-");
-    const source = join(directory, `${role}.bin`);
-    await writeFile(source, bytes);
+    const source = join(directory, "app.bin");
+    await writeFile(source, APP);
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
-    );
+    const { inspection, graph } = readArtifactInspection(inspected);
     expect(graph.manifest.root_format).toBe("esp-image");
     expect(graph.coverage.status).toBe("complete");
-    if (role === "app") assertAppFacts(graph, bytes);
-    expect(
-      graph.occurrences.find((row) => row.logical_path === ".")
-        ?.format_metadata,
-    ).toMatchObject({
-      kind: "esp-image",
-      descriptor: { kind: role },
-      checksum: { status: "valid" },
-    });
+    assertAppFacts(graph, APP);
     expect(
       graph.occurrences
         .filter((row) => row.logical_path !== ".")
         .map((row) => row.logical_path),
-    ).toEqual(segments);
-    expect(inspection.next_probes).toEqual([]);
+    ).toEqual(SEGMENTS);
+    expect(inspection.next_probes).toMatchObject([
+      {
+        operation: "inspect_artifact",
+        authority: "artifact-bytes",
+        rationale: expect.stringMatching(/ELF.*path.*app_elf_sha256/u),
+      },
+    ]);
     const extracted = await cli.run({
       arguments: ["extract-artifact", source, "--json"],
       environment: { TMPDIR: directory, TMP: directory, TEMP: directory },
     });
-    expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
-    const result = artifactExtractionResultSchema.parse(
-      parseEvidence(extracted.json).normalized_result,
-    );
-    onTestFinished(() =>
-      rm(result.output_root, { recursive: true, force: true }),
-    );
+    const result = readTemporaryArtifactExtraction(extracted);
     expect(result.containment_verified).toBe(true);
-    const first = graph.occurrences.find(
-      (row) => row.logical_path === segments[0],
-    )?.source_location;
-    if (first === null || first === undefined)
-      throw new Error("Missing segment location");
+    for (const { logical_path, source_location } of graph.occurrences) {
+      if (source_location === null) continue;
+      const { offset, length } = source_location;
+      expect(
+        (await readFile(join(result.output_root, logical_path))).equals(
+          APP.subarray(offset, offset + length),
+        ),
+      ).toBe(true);
+    }
+  },
+);
+
+cliTest(
+  "reads an ESP8266 image through the CLI only when the caller names the chip",
+  async ({ cli }) => {
+    const directory = await createTestTempDirectory("rea-esp8266-cli-");
+    const source = join(directory, "esp8266.bin");
+    const bytes = esp8266Image();
+    await writeFile(source, bytes);
+    const refused = await cli.run({
+      arguments: ["inspect-artifact", source, "--json"],
+    });
+    expect(refused.exitCode).not.toBe(0);
+    expect(refused.stdout + refused.stderr).toContain(ESP8266_REFUSAL);
+    const inspected = await cli.run({
+      arguments: [
+        "inspect-artifact",
+        source,
+        "--target-format",
+        "esp8266-image",
+        "--json",
+      ],
+    });
+    const { graph } = readArtifactInspection(inspected);
+    expect(graph.manifest.root_format).toBe("esp8266-image");
+    expect(graph.coverage.status).toBe("complete");
+    expect(
+      graph.occurrences.find((row) => row.logical_path === ".")
+        ?.format_metadata,
+    ).toMatchObject({ kind: "esp8266-image", checksum: { status: "valid" } });
+    const extracted = await cli.run({
+      arguments: [
+        "extract-artifact",
+        source,
+        "--target-format",
+        "esp8266-image",
+        "--json",
+      ],
+      environment: { TMPDIR: directory, TMP: directory, TEMP: directory },
+    });
+    const result = readTemporaryArtifactExtraction(extracted);
     expect(
       Buffer.compare(
-        await readFile(join(result.output_root, segments[0])),
-        bytes.subarray(first.offset, first.offset + first.length),
+        await readFile(join(result.output_root, "segment-01.bin")),
+        bytes.subarray(56, 72),
       ),
     ).toBe(0);
   },
 );
 
-cliTest("refuses an ESP8266 image through the CLI", async ({ cli }) => {
-  const directory = await createTestTempDirectory("rea-esp8266-cli-");
-  const source = join(directory, "esp8266.bin");
-  await writeFile(source, esp8266Image());
-  const result = await cli.run({
-    arguments: ["inspect-artifact", source, "--json"],
-  });
-  expect(result.exitCode).not.toBe(0);
-  expect(result.stdout + result.stderr).toContain(ESP8266_REFUSAL);
-});
+cliTest(
+  "exposes ESP image facts and segment extraction through packaged MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-esp-mcp-");
+    const path = join(root, "firmware.bin");
+    const image = signedEspImage(espImage({ segments: ESP32C3_APP_SEGMENTS }), [
+      "ecdsa-p256",
+    ]);
+    await writeFile(path, image);
+    const { call } = await connectLocalToolsMcp({
+      REA_MCP_TOOL_FAMILIES: "session,artifact,application",
+      REA_MCP_INPUT_SCHEMA_PROFILE: "compact",
+      REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
+    });
+    let outputRoot: string | undefined;
+    try {
+      const opened = await call("open_binary", { path });
+      expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
+      const summary = await inspectInventorySummary(call);
+      expect(summary.summary.root_format_metadata).toMatchObject({
+        kind: "esp-image",
+        chip: { target: "esp32c3", isa: "riscv", source: "ESP-IDF v6.1" },
+        checksum: { status: "valid" },
+        appended_sha256: { status: "valid" },
+        undescribed_trailing: [],
+        signature_sector_offset: 4096,
+        descriptor: { kind: "app", project_name: "rea_esp_fixture" },
+      });
+      expect(summary.summary.inspection?.unexplored_branches).toMatchObject([
+        { detail: "This inspection covered only the selected input." },
+      ]);
+      const mcpEspRoot = summary.summary.root_format_metadata;
+      const view = await inspectRetainedOccurrences(
+        call,
+        summary.parent_evidence_id,
+        {
+          logical_paths: ["segment-03.bin", "signature-block-0.bin"],
+          fields: ["logical_path", "format_metadata", "source_location"],
+        },
+      );
+      expect(view).toMatchObject({
+        kind: "inventory",
+        items: expect.arrayContaining([
+          expect.objectContaining({
+            logical_path: "segment-03.bin",
+            format_metadata: expect.objectContaining({
+              classification: "mapped",
+            }),
+          }),
+          expect.objectContaining({
+            logical_path: "signature-block-0.bin",
+            format_metadata: expect.objectContaining({
+              scheme: "ecdsa",
+              signature_status: "unverified",
+            }),
+          }),
+        ]),
+      });
+      const extracted = await call("extract_artifact", {});
+      const result = evidenceResult(extracted, artifactExtractionResultSchema);
+      outputRoot = result.output_root;
+      expect(
+        Buffer.compare(
+          await readFile(join(result.output_root, "segment-03.bin")),
+          image.subarray(392, 456),
+        ),
+      ).toBe(0);
+      await call("close_binary", {});
+      await rm(outputRoot, { recursive: true, force: true });
+      outputRoot = undefined;
+      const esp8266 = esp8266Image();
+      await writeFile(path, esp8266);
+      const refused = await call("open_binary", { path });
+      expect(JSON.stringify(parseMcpToolError(refused))).toContain(
+        ESP8266_REFUSAL,
+      );
+      const named = await call("open_binary", {
+        path,
+        format: "esp8266-image",
+      });
+      expect(named.isError, JSON.stringify(named)).not.toBe(true);
+      const mcpEsp8266Root = (await inspectInventorySummary(call)).summary
+        .root_format_metadata;
+      expect(mcpEsp8266Root).toMatchObject({
+        kind: "esp8266-image",
+        header: { segment_count: 2 },
+        checksum: { status: "valid" },
+        undescribed_trailing: [],
+      });
+      const segments = await call("extract_artifact", {});
+      const written = evidenceResult(segments, artifactExtractionResultSchema);
+      outputRoot = written.output_root;
+      expect(
+        Buffer.compare(
+          await readFile(join(written.output_root, "segment-00.bin")),
+          esp8266.subarray(16, 48),
+        ),
+      ).toBe(0);
+      await call("close_binary", {});
+
+      const cliRun = await cli.run({
+        arguments: [
+          "inspect-artifact",
+          path,
+          "--target-format",
+          "esp8266-image",
+          "--json",
+        ],
+      });
+      const { graph } = readArtifactInspection(cliRun);
+      const cliRoot = graph.occurrences.find(
+        (row) => row.logical_path === ".",
+      )?.format_metadata;
+      expect(cliRoot).toEqual(mcpEsp8266Root);
+
+      await writeFile(path, image);
+      const cliEspRun = await cli.run({
+        arguments: ["inspect-artifact", path, "--json"],
+      });
+      const { graph: cliEspGraph, inspection } =
+        readArtifactInspection(cliEspRun);
+      expect(
+        summary.summary.inspection?.unexplored_branches.map(
+          (branch) => branch.next_probe,
+        ),
+      ).toEqual(inspection.next_probes);
+      expect(
+        cliEspGraph.occurrences.find((row) => row.logical_path === ".")
+          ?.format_metadata,
+      ).toEqual(mcpEspRoot);
+    } finally {
+      if (outputRoot !== undefined)
+        await rm(outputRoot, { recursive: true, force: true });
+    }
+  },
+);
+
+cliTest(
+  "keeps ESP address overlap in the packaged MCP inventory summary",
+  async () => {
+    const root = await createTestTempDirectory("rea-esp-overlap-");
+    const path = join(root, "app.bin");
+    await writeFile(
+      path,
+      espImage({
+        chipId: 0,
+        hashAppended: false,
+        segments: [
+          { address: 0x3ffb_0200, data: Buffer.alloc(12, 7) },
+          { address: 0x3ffb_0208, data: Buffer.alloc(8, 8) },
+        ],
+      }),
+    );
+    const { call } = await connectLocalToolsMcp({
+      REA_MCP_TOOL_FAMILIES: "session,artifact,application",
+    });
+    await callOk(call, "open_binary", { path });
+    try {
+      const summary = await inspectInventorySummary(call);
+      expect(summary.limitations).toContain(
+        ESP_IMAGE_LIMITATIONS.addressOverlap(0, 1, 0x3ffb_0208),
+      );
+    } finally {
+      await callOk(call, "close_binary");
+    }
+  },
+);

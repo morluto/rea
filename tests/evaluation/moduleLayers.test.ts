@@ -9,7 +9,6 @@ import {
   compareLayerBaseline,
   layerGraphFacts,
   lowerLayerBaseline,
-  providerBoundaryFacts,
   sourceUnit,
 } from "../../scripts/lib/module-layers.mjs";
 
@@ -135,22 +134,21 @@ describe("top-level module layers", () => {
 
 describe("provider boundaries", () => {
   it("counts cross-provider imports and imports past a provider's entry files", () => {
-    expect(
-      providerBoundaryFacts([
-        edge("src/gpu/A.ts", "src/native/B.js"),
-        edge("src/gpu/A.ts", "src/native/NativeMacOSProvider.js"),
-        edge("src/gpu/A.ts", "src/providers/Core.js"),
-        edge("src/gpu/A.ts", "src/resources/index.js"),
-        edge("src/gpu/A.ts", "src/gpu/C.js"),
-        edge("src/composition/D.ts", "src/ghidra/E.js"),
-        edge("src/composition/D.ts", "src/ghidra/GhidraDoctor.js"),
-        edge("src/composition/D.ts", "src/ghidra/index.js"),
-        edge("src/application/G.ts", "src/ghidra/GhidraProvider.js"),
-        edge("src/server/F.ts", "src/ghidra/E.js"),
-        edge("src/providers/Core.ts", "src/ghidra/E.js"),
-        edge("src/composition/D.test.ts", "src/ghidra/E.js"),
-      ]),
-    ).toEqual({
+    const { crossProvider, entry } = layerGraphFacts([
+      edge("src/gpu/A.ts", "src/native/B.js"),
+      edge("src/gpu/A.ts", "src/native/NativeMacOSProvider.js"),
+      edge("src/gpu/A.ts", "src/providers/Core.js"),
+      edge("src/gpu/A.ts", "src/resources/index.js"),
+      edge("src/gpu/A.ts", "src/gpu/C.js"),
+      edge("src/composition/D.ts", "src/ghidra/E.js"),
+      edge("src/composition/D.ts", "src/ghidra/GhidraDoctor.js"),
+      edge("src/composition/D.ts", "src/ghidra/index.js"),
+      edge("src/application/G.ts", "src/ghidra/GhidraProvider.js"),
+      edge("src/server/F.ts", "src/ghidra/E.js"),
+      edge("src/providers/Core.ts", "src/ghidra/E.js"),
+      edge("src/composition/D.test.ts", "src/ghidra/E.js"),
+    ]);
+    expect({ crossProvider, entry }).toEqual({
       crossProvider: { "gpu -> native": 2 },
       entry: { "composition -> ghidra": 2, "server -> ghidra": 1 },
     });
@@ -171,7 +169,7 @@ describe("provider boundaries", () => {
 
   it("skips only declared provider dependency files for their pair", () => {
     expect(
-      providerBoundaryFacts([
+      layerGraphFacts([
         edge("src/inspector/A.ts", "src/browser/CdpConnection.js"),
         edge("src/inspector/A.ts", "src/browser/protocol/CdpEvents.js"),
         edge("src/inspector/A.ts", "src/browser/CdpBrowserProvider.js"),
@@ -182,7 +180,7 @@ describe("provider boundaries", () => {
 
   it("counts every outside import of a toolkit file past src/resources/index.ts", () => {
     expect(
-      providerBoundaryFacts([
+      layerGraphFacts([
         edge("src/gpu/A.ts", "src/resources/Reader.js"),
         edge("src/gpu/A.ts", "src/resources/index.js"),
         edge("src/process/B.ts", "src/resources/Scope.js"),

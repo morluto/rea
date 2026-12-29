@@ -1,7 +1,5 @@
 export interface ToolSummary {
-  /** A 16-hex digest of each advertised schema, keyed `<kind> <profile>`. */
   readonly schemas: Readonly<Record<string, string>>;
-  /** Patterns each schema kind advertises, sorted; empty kinds are omitted. */
   readonly patterns: Readonly<
     Partial<Record<"input" | "output", readonly string[]>>
   >;

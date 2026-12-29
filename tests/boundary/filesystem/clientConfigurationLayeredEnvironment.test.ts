@@ -30,11 +30,12 @@ const command = currentClientRegistrationCommand({
 const language = "x86:LE:32:default";
 const compiler = "borlandcpp";
 
-it.each(["missing", "empty", "legacy", "native"] as const)(
+it.concurrent.for(["missing", "empty", "legacy", "native"] as const)(
   "uses effective OpenCode native activation when the upper layer is %s",
-  async (shape) => {
+  async (shape, { onTestFinished }) => {
     const home = await createTestTempDirectory(
       "rea-opencode-effective-dialect-",
+      onTestFinished,
     );
     const root = join(home, ".config", "opencode");
     await mkdir(root, { recursive: true });
@@ -115,8 +116,15 @@ it.each(["missing", "empty", "legacy", "native"] as const)(
   },
 );
 
-const layered = async (lower: unknown, upper: unknown) => {
-  const home = await createTestTempDirectory("rea-layered-environment-");
+const layered = async (
+  lower: unknown,
+  upper: unknown,
+  registerCleanup?: Parameters<typeof createTestTempDirectory>[1],
+) => {
+  const home = await createTestTempDirectory(
+    "rea-layered-environment-",
+    registerCleanup,
+  );
   const directory = join(home, ".config/opencode");
   await mkdir(directory, { recursive: true });
   const paths = [
@@ -160,13 +168,13 @@ const layered = async (lower: unknown, upper: unknown) => {
   return { client, paths, sources, status, unchanged };
 };
 
-it.skipIf(process.platform !== "win32").each([
+it.skipIf(process.platform !== "win32").concurrent.for([
   { REA_ANALYSIS_PROVIDER: "ghidra", rea_analysis_provider: "hopper" },
   { rea_analysis_provider: "hopper", REA_ANALYSIS_PROVIDER: "ghidra" },
 ])(
   "keeps explicit overrides above inherited Windows aliases: %j",
-  async (lower) => {
-    const fixture = await layered(lower, {});
+  async (lower, { onTestFinished }) => {
+    const fixture = await layered(lower, {}, onTestFinished);
     expect(
       await configureClientConfiguration(
         fixture.client,
@@ -332,14 +340,18 @@ it("merges caller server names as own keys without inventing absent registration
   expect(effectiveClientServer(effective, "toString")).toBeUndefined();
 });
 
-it.each([
+it.concurrent.for([
   ["invalid JSON", { HOPPER_LOADER_ARGS_JSON: "{" }],
   ["invalid value type", { HOPPER_LOADER_ARGS_JSON: 42 }],
   ["invalid environment map", []],
 ])(
   "does not hide a lower-priority %s behind a valid override",
-  async (_name, lower) => {
-    const fixture = await layered(lower, { HOPPER_LOADER_ARGS_JSON: "[]" });
+  async ([, lower], { onTestFinished }) => {
+    const fixture = await layered(
+      lower,
+      { HOPPER_LOADER_ARGS_JSON: "[]" },
+      onTestFinished,
+    );
     expect(
       await inspectClientConfiguration(fixture.client, {}, command),
     ).toMatchObject({

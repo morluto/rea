@@ -3,7 +3,8 @@ import { join } from "node:path";
 
 import { expect } from "vitest";
 
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { ADB_TOOL_CONTRACTS } from "../../../src/contracts/adb/adbToolContracts.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
@@ -33,7 +34,6 @@ const processRow = (
   ppid,
   rss,
   state: "S",
-  // The final NAME column retains the exact suffix emitted by processLine.
   name: `${name}  \t`,
 });
 
@@ -76,7 +76,6 @@ const processListing = (variant: Variant) => {
       row: processRow("overflow-both", 45, null, null),
       bad: true,
     },
-    // Leading whitespace remains outside the existing process-row grammar.
     { line: " \tunexpected process row  \t", row: null, bad: true },
     {
       line: processLine("adjacent", 46, 1, 3),
@@ -220,7 +219,7 @@ process.stdout.write(require('node:fs').readFileSync(path));
         ["list_adb_features", features, featureListing(variant)],
       ] as const) {
         await writeFile(path, listing.stdout);
-        const contract = toolContract(operation);
+        const contract = contractNamed(ADB_TOOL_CONTRACTS, operation);
         const invocation = {
           arguments: [operation.replaceAll("_", "-"), SERIAL, "--json"],
           environment,

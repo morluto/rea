@@ -132,6 +132,13 @@ describe.each([
 });
 
 describe("recorded datetime facts", () => {
+  const spelling = (
+    separator: "T" | " ",
+    secondsPresent: boolean,
+    fractionDigits: number,
+    zone: string,
+  ) => ({ separator, secondsPresent, fractionDigits, zone });
+
   const epochSecond = Date.UTC(2026, 9, 20, 9) / 1000;
 
   it.each<{
@@ -142,96 +149,56 @@ describe("recorded datetime facts", () => {
       text: "2026-10-20T09:00:00.000100Z",
       expected: {
         instant: { epochSecond, fraction: "0001" },
-        spelling: {
-          separator: "T",
-          secondsPresent: true,
-          fractionDigits: 6,
-          zone: "Z",
-        },
+        spelling: spelling("T", true, 6, "Z"),
       },
     },
     {
       text: "2026-10-20 10:00:00.000100+0100",
       expected: {
         instant: { epochSecond, fraction: "0001" },
-        spelling: {
-          separator: " ",
-          secondsPresent: true,
-          fractionDigits: 6,
-          zone: "+0100",
-        },
+        spelling: spelling(" ", true, 6, "+0100"),
       },
     },
     {
       text: "2026-10-20T09:00:00.0000000002",
       expected: {
         instant: { epochSecond, fraction: "0000000002" },
-        spelling: {
-          separator: "T",
-          secondsPresent: true,
-          fractionDigits: 10,
-          zone: "",
-        },
+        spelling: spelling("T", true, 10, ""),
       },
     },
     {
       text: "2026-10-20T08:30:00.1234567890123456789000-00:30",
       expected: {
         instant: { epochSecond, fraction: "1234567890123456789" },
-        spelling: {
-          separator: "T",
-          secondsPresent: true,
-          fractionDigits: 22,
-          zone: "-00:30",
-        },
+        spelling: spelling("T", true, 22, "-00:30"),
       },
     },
     {
       text: "2026-10-20T09:00-00:00",
       expected: {
         instant: { epochSecond, fraction: "" },
-        spelling: {
-          separator: "T",
-          secondsPresent: false,
-          fractionDigits: 0,
-          zone: "-00:00",
-        },
+        spelling: spelling("T", false, 0, "-00:00"),
       },
     },
     {
       text: "2026-10-20 10:00+0100",
       expected: {
         instant: { epochSecond, fraction: "" },
-        spelling: {
-          separator: " ",
-          secondsPresent: false,
-          fractionDigits: 0,
-          zone: "+0100",
-        },
+        spelling: spelling(" ", false, 0, "+0100"),
       },
     },
     {
       text: "0001-01-01T01:00:00.0000000002+0100",
       expected: {
         instant: { epochSecond: -62_135_596_800, fraction: "0000000002" },
-        spelling: {
-          separator: "T",
-          secondsPresent: true,
-          fractionDigits: 10,
-          zone: "+0100",
-        },
+        spelling: spelling("T", true, 10, "+0100"),
       },
     },
     {
       text: "0000-02-29 00:00:00.000Z",
       expected: {
         instant: { epochSecond: -62_162_121_600, fraction: "" },
-        spelling: {
-          separator: " ",
-          secondsPresent: true,
-          fractionDigits: 3,
-          zone: "Z",
-        },
+        spelling: spelling(" ", true, 3, "Z"),
       },
     },
   ])(
@@ -254,6 +221,7 @@ describe("recorded datetime facts", () => {
     "2026-10-20T09:00:00+01",
     "2026-10-20T09:00.1Z",
     "2026-10-20t09:00:00Z",
+    " 2026-10-20 09:00:00 ",
     "2026-10-20T09:00:00z",
     "2026-10-20",
     "Tue, 20 Oct 2026 09:00:00 GMT",
@@ -289,6 +257,7 @@ it.each([
 
 it.each([
   "2026-02-30T09:00:00Z",
+  " 2026-02-30 09:00:00 ",
   "1900-02-29 09:00:00",
   "2026-10-20T24:00:00Z",
   "2026-10-20T09:00:00+24:00",
@@ -297,11 +266,34 @@ it.each([
   expect(readRecordedStart(value)).toBeUndefined();
 });
 
-it("keeps every ISO start fraction digit and treats its absent zone as UTC", () => {
-  const value = "2026-10-20 09:00:00.000000000123";
-  expect(readRecordedStart(value)).toEqual({
-    instant: readRecordedDateTime(`${value}Z`)!.instant,
-    interpretation: "recorded-iso",
-  });
-  expect(readRecordedStart(value)?.instant.fraction).toBe("000000000123");
-});
+it.each([
+  "2026-10-20 09:00:00.000000000123",
+  " \t2026-10-20 09:00:00.000000000123\r\n",
+])(
+  "keeps every ISO start fraction digit and treats an absent zone as UTC for %j",
+  (value) => {
+    expect(readRecordedStart(value)).toEqual({
+      instant: readRecordedDateTime("2026-10-20T09:00:00.000000000123Z")!
+        .instant,
+      interpretation: "recorded-iso",
+    });
+    expect(readRecordedStart(value)?.instant.fraction).toBe("000000000123");
+  },
+);
+
+it.each([
+  [1700000000123.456, 1700000000, "123456"],
+  [1000.1, 1, "0001"],
+  [-1000.1, -2, "9999"],
+  [-1e-14, -1, "99999999999999999"],
+  [-2000, -2, ""],
+  [0, 0, ""],
+] as const)(
+  "preserves the decimal epoch for %s milliseconds",
+  (input, epochSecond, fraction) => {
+    expect(offsetDateTimeInstantFromEpochMilliseconds(input)).toEqual({
+      epochSecond,
+      fraction,
+    });
+  },
+);

@@ -1,32 +1,35 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import type { JsonValue } from "../jsonValue.js";
 import {
   PLACEHOLDER_COVERAGE,
-  selectByteBoundedViewRows,
+  selectByteBoundedViewRowsWithSingleRowFallback,
 } from "./byteBoundedViewRows.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
+import {
+  filterSet,
+  pickSourceOrderedFields,
+  selectViewRowsSteps,
+} from "./selectViewRows.js";
 import { appendToMapList } from "../appendToMapList.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
+import { managedMemberCountPage } from "./managedMemberCounts.js";
 import {
   managedMemberInspectionSchema,
   type ManagedMemberInspection,
 } from "../managed/managedArtifact.js";
 import { ok } from "../result.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import {
-  completeWithinViewCoverage,
-  pageViewCoverage,
-} from "./analysisViewCoverage.js";
+import { pageViewCoverage } from "./analysisViewCoverage.js";
 import { z } from "zod";
-import { managedMembersViewRequestSchema } from "./managedMemberViewSchemas.js";
 import { managedViewIdentityUnknowns } from "./managedArtifactView.js";
 import {
+  type AnalysisViewParent,
   createAnalysisViewResultReader,
   validateAnalysisViewSubject,
 } from "./analysisViewParent.js";
@@ -56,7 +59,7 @@ type Selection<C extends MemberCollection, T extends Row, K extends keyof T> = {
   readonly identity: readonly K[];
   readonly name?: keyof T;
   readonly declaringType?: keyof T;
-  readonly cacheOwner?: object;
+  readonly namespace?: keyof T;
 };
 
 interface CollectionFilterIndex {
@@ -69,13 +72,13 @@ const managedViewIndexes = new WeakMap<
   Map<PropertyKey, CollectionFilterIndex>
 >();
 
-const getCollectionFilterIndex = <T extends Row>(
-  cacheOwner: object | undefined,
+function* collectionFilterIndexSteps<T extends Row>(
+  cacheOwner: object,
   rows: readonly T[],
   key: keyof T,
-): CollectionFilterIndex | undefined => {
-  if (cacheOwner === undefined || !isImmutableJsonSnapshot(cacheOwner))
-    return undefined;
+  rowsPerStep: number,
+): Generator<void, CollectionFilterIndex | undefined> {
+  if (!isImmutableJsonSnapshot(cacheOwner)) return undefined;
   let indexes = managedViewIndexes.get(rows);
   if (indexes === undefined) {
     indexes = new Map();
@@ -86,6 +89,7 @@ const getCollectionFilterIndex = <T extends Row>(
   const byValue = new Map<string, number[]>();
   let unresolved = 0;
   for (const [index, row] of rows.entries()) {
+    if (index > 0 && index % rowsPerStep === 0) yield;
     const value = row[key];
     if (typeof value !== "string") unresolved += 1;
     else {
@@ -95,92 +99,78 @@ const getCollectionFilterIndex = <T extends Row>(
   const built = { byValue, unresolved };
   indexes.set(key, built);
   return built;
-};
+}
 
-const collectionPage = (
+function* collectionPageSteps(
   report: ManagedMemberInspection,
   view: ManagedMembersViewRequest,
-) => {
+  rowsPerStep: number,
+) {
   const { collection } = view;
+  const select = <C extends MemberCollection, T extends Row, K extends keyof T>(
+    source: Selection<C, T, K>,
+  ) => selectRowsSteps(source, view, report, rowsPerStep);
   switch (collection) {
     case "types":
     case "exported_types":
-      return selectRows<
+      return yield* select<
         typeof collection,
         NonNullable<ManagedMemberInspection[typeof collection]>[number],
         "token" | "row_offset"
-      >(
-        {
-          collection,
-          rows: report[collection],
-          identity: ["token", "row_offset"],
-          name: "name",
-          cacheOwner: report,
-        },
-        view,
-      );
+      >({
+        collection,
+        rows: report[collection],
+        identity: ["token", "row_offset"],
+        name: "name",
+        namespace: "namespace",
+      });
     case "fields":
     case "methods":
-      return selectRows<
+      return yield* select<
         typeof collection,
         ManagedMemberInspection[typeof collection][number],
         "token" | "row_offset" | "declaring_type_token"
-      >(
-        {
-          collection,
-          rows: report[collection],
-          identity: ["token", "row_offset", "declaring_type_token"],
-          name: "name",
-          declaringType: "declaring_type",
-          cacheOwner: report,
-        },
-        view,
-      );
+      >({
+        collection,
+        rows: report[collection],
+        identity: ["token", "row_offset", "declaring_type_token"],
+        name: "name",
+        declaringType: "declaring_type",
+      });
     case "member_refs":
-      return selectRows(
-        {
-          collection,
-          rows: report.member_refs,
-          identity: ["token", "row_offset", "parent_token"],
-          name: "name",
-          declaringType: "parent_name",
-          cacheOwner: report,
-        },
-        view,
-      );
+      return yield* select({
+        collection,
+        rows: report.member_refs,
+        identity: ["token", "row_offset", "parent_token"],
+        name: "name",
+        declaringType: "parent_name",
+      });
     case "call_edges":
-      return selectRows(
-        {
-          collection,
-          rows: report.call_edges,
-          identity: ["caller_token", "il_offset", "target_token", "opcode"],
-          name: "target_name",
-          declaringType: "target_declaring_type",
-          cacheOwner: report,
-        },
-        view,
-      );
+      return yield* select({
+        collection,
+        rows: report.call_edges,
+        identity: ["caller_token", "il_offset", "target_token", "opcode"],
+        name: "target_name",
+        declaringType: "target_declaring_type",
+      });
     case "field_accesses":
-      return selectRows(
-        {
-          collection,
-          rows: report.field_accesses,
-          identity: ["method_token", "il_offset", "field_token", "opcode"],
-          name: "field_name",
-          declaringType: "field_declaring_type",
-          cacheOwner: report,
-        },
-        view,
-      );
+      return yield* select({
+        collection,
+        rows: report.field_accesses,
+        identity: ["method_token", "il_offset", "field_token", "opcode"],
+        name: "field_name",
+        declaringType: "field_declaring_type",
+      });
+    case "namespace_counts":
+    case "type_member_counts":
+    case "user_string_lengths":
+      return managedMemberCountPage(report, view);
     case "user_strings":
-      return selectRows(
-        {
-          collection,
-          rows: report.user_strings?.literals,
-          identity: ["token", "offset"],
-        },
-        view,
-      );
+      return yield* select({
+        collection,
+        rows: report.user_strings?.literals,
+        identity: ["token", "offset"],
+      });
     case "unresolved_definitions":
       return sliceMemberRows(
         collection,
@@ -188,7 +178,7 @@ const collectionPage = (
         view,
       );
   }
-};
+}
 
 const sliceMemberRows = <C extends MemberCollection, T extends Row>(
   collection: C,
@@ -205,162 +195,136 @@ const sliceMemberRows = <C extends MemberCollection, T extends Row>(
         total: rows.length,
       };
 
-/** Keep only one page while counting matches; never copy the matched inventory. */
-const selectRows = <
+type MemberFilter<T> = {
+  readonly key: keyof T | undefined;
+  readonly match: string | ReadonlySet<string>;
+};
+
+const memberFilters = <
   C extends MemberCollection,
   T extends Row,
   K extends keyof T,
 >(
   source: Selection<C, T, K>,
   view: ManagedMembersViewRequest,
-) => {
-  if (source.rows == null) return null;
-  const names =
-    "names" in view && view.names !== undefined
-      ? new Set(view.names)
-      : undefined;
-  const declaringTypes =
-    "declaring_types" in view && view.declaring_types !== undefined
-      ? new Set(view.declaring_types)
-      : undefined;
-  const fields =
-    "fields" in view && view.fields !== undefined
-      ? new Set<string>(view.fields)
-      : undefined;
-  const filtering = names !== undefined || declaringTypes !== undefined;
-  if (!filtering && fields === undefined)
-    return sliceMemberRows(source.collection, source.rows, view);
-  const selected: (Partial<T> & Pick<T, K> & { source_index: number })[] = [];
-  if (names?.size === 0 || declaringTypes?.size === 0)
-    return {
-      page: {
-        collection: source.collection,
-        rows: selected,
-        source_count: source.rows.length,
-        unresolved_filter_rows: 0,
-      },
-      total: 0,
-    };
+): MemberFilter<T>[] => {
+  const filters: MemberFilter<T>[] = [];
+  if ("names" in view && view.names !== undefined)
+    filters.push({ key: source.name, match: new Set(view.names) });
+  if ("name_contains" in view && view.name_contains !== undefined)
+    filters.push({ key: source.name, match: view.name_contains });
+  if ("namespaces" in view && view.namespaces !== undefined)
+    filters.push({ key: source.namespace, match: new Set(view.namespaces) });
+  if ("declaring_types" in view && view.declaring_types !== undefined)
+    filters.push({
+      key: source.declaringType,
+      match: new Set(view.declaring_types),
+    });
+  return filters;
+};
 
-  const filterKey =
-    declaringTypes === undefined
-      ? source.name
-      : names === undefined
-        ? source.declaringType
-        : undefined;
-  const filter = names ?? declaringTypes;
-  if (filterKey !== undefined && filter?.size === 1) {
-    const index = getCollectionFilterIndex(
-      source.cacheOwner,
-      source.rows,
-      filterKey,
+const matchesMember = <T extends Row>(
+  row: T,
+  filters: readonly MemberFilter<T>[],
+): boolean | null => {
+  let known = true;
+  for (const { key, match } of filters) {
+    const value = key === undefined ? undefined : row[key];
+    if (typeof value !== "string") known = false;
+    else if (
+      typeof match === "string" ? !value.includes(match) : !match.has(value)
+    )
+      return false;
+  }
+  return known ? true : null;
+};
+
+function* selectRowsSteps<
+  C extends MemberCollection,
+  T extends Row,
+  K extends keyof T,
+>(
+  source: Selection<C, T, K>,
+  view: ManagedMembersViewRequest,
+  cacheOwner: ManagedMemberInspection,
+  rowsPerStep: number,
+) {
+  const rows = source.rows;
+  if (rows == null) return null;
+  const filters = memberFilters(source, view);
+  const filtering = filters.length !== 0;
+  const fields = filterSet<string>("fields" in view ? view.fields : undefined);
+  if (!filtering && fields === undefined)
+    return sliceMemberRows(source.collection, rows, view);
+  if (fields !== undefined)
+    for (const key of source.identity) fields.add(String(key));
+  const project = (row: T, source_index: number) =>
+    Object.assign(
+      pickSourceOrderedFields(row, fields) as Partial<T> & Pick<T, K>,
+      { source_index },
     );
-    const value = filter.values().next().value;
-    if (index !== undefined && value !== undefined) {
-      const matches = index.byValue.get(value) ?? [];
-      const end = Math.min(view.offset + view.limit, matches.length);
-      for (let ordinal = view.offset; ordinal < end; ordinal += 1) {
-        const rowIndex = matches[ordinal]!;
-        selected.push(
-          projectRow(source.rows[rowIndex]!, rowIndex, fields, source.identity),
-        );
-      }
-      return {
-        page: {
-          collection: source.collection,
-          rows: selected,
-          source_count: source.rows.length,
-          unresolved_filter_rows: index.unresolved,
-        },
-        total: matches.length,
-      };
-    }
-  }
-  // Combined and multi-value filters count matches in a single source-order
-  // scan, with temporary storage bounded by the requested page.
-  const start = filtering ? 0 : Math.min(view.offset, source.rows.length);
-  const end = filtering
-    ? source.rows.length
-    : Math.min(view.offset + view.limit, source.rows.length);
-  let total = filtering ? 0 : source.rows.length;
-  let unresolved = 0;
-  for (let index = start; index < end; index++) {
-    const row = source.rows[index];
-    if (row === undefined) continue;
-    const matched = matchRow(row, source, { names, declaringTypes });
-    if (matched === false) continue;
-    if (matched === null) {
-      unresolved++;
-      continue;
-    }
-    const ordinal = filtering ? total++ : index;
-    if (ordinal < view.offset || selected.length >= view.limit) continue;
-    selected.push(projectRow(row, index, fields, source.identity));
-  }
-  return {
+  const page = (
+    selected: { rows: ReturnType<typeof project>[]; total: number },
+    unresolved: number,
+  ) => ({
     page: {
       collection: source.collection,
-      rows: selected,
-      source_count: source.rows.length,
+      rows: selected.rows,
+      source_count: rows.length,
       unresolved_filter_rows: unresolved,
     },
-    total,
-  };
-};
-
-const projectRow = <T extends Row, K extends keyof T>(
-  row: T,
-  index: number,
-  fields: ReadonlySet<string> | undefined,
-  identity: readonly K[],
-): Partial<T> & Pick<T, K> & { source_index: number } => {
-  const projected: Partial<T> & { source_index: number } = {
-    ...row,
-    source_index: index,
-  };
-  if (fields !== undefined) {
-    for (const key of Object.keys(row) as (keyof T & string)[])
-      if (!fields.has(key) && !identity.includes(key as K))
-        delete projected[key];
+    total: selected.total,
+  });
+  if (
+    filters.some(({ match }) => typeof match !== "string" && match.size === 0)
+  )
+    return page({ rows: [], total: 0 }, 0);
+  const only = filters.length === 1 ? filters[0] : undefined;
+  if (
+    only?.key !== undefined &&
+    typeof only.match !== "string" &&
+    only.match.size === 1
+  ) {
+    const index = yield* collectionFilterIndexSteps(
+      cacheOwner,
+      rows,
+      only.key,
+      rowsPerStep,
+    );
+    const value = only.match.values().next().value;
+    if (index !== undefined && value !== undefined)
+      return page(
+        yield* selectViewRowsSteps(
+          rows,
+          view,
+          undefined,
+          project,
+          index.byValue.get(value) ?? [],
+        ),
+        index.unresolved,
+      );
   }
-  // Keys in identity come from the parsed row and are never removed above.
-  return projected as Partial<T> & Pick<T, K> & { source_index: number };
-};
 
-const matchRow = <T extends Row>(
-  row: T,
-  source: { readonly name?: keyof T; readonly declaringType?: keyof T },
-  filters: {
-    readonly names: ReadonlySet<string> | undefined;
-    readonly declaringTypes: ReadonlySet<string> | undefined;
-  },
-): boolean | null => {
-  const name = matches(
-    filters.names,
-    source.name === undefined ? undefined : row[source.name],
+  let unresolved = 0;
+  const matches = filtering
+    ? (row: T) => {
+        const matched = matchesMember(row, filters);
+        if (matched !== null) return matched;
+        unresolved++;
+        return false;
+      }
+    : undefined;
+  const selected = yield* selectViewRowsSteps(
+    rows,
+    view,
+    matches,
+    project,
+    undefined,
+    rowsPerStep,
   );
-  const declaringType = matches(
-    filters.declaringTypes,
-    source.declaringType === undefined ? undefined : row[source.declaringType],
-  );
-  if (name === false || declaringType === false) return false;
-  return name === null || declaringType === null ? null : true;
-};
+  return page(selected, unresolved);
+}
 
-const matches = (
-  selection: ReadonlySet<string> | undefined,
-  value: unknown,
-): boolean | null => {
-  if (selection === undefined) return true;
-  if (selection.size === 0) return false;
-  return typeof value === "string" ? selection.has(value) : null;
-};
-
-const parseMemberReport = createAnalysisViewResultReader(
-  managedMemberInspectionSchema,
-);
-
-/** Everything but the member collections, which are replaced by their counts. */
 const summarizeMembers = (
   report: ManagedMemberInspection,
 ): ManagedMemberSummary => {
@@ -404,33 +368,68 @@ const summarizeMembers = (
   };
 };
 
-/** Project authenticated member Evidence without reading a path or invoking a provider. */
-export const projectManagedMemberView = (
-  parent: AnalysisViewParent,
-  admitted: AdmittedView,
+const memberPageContext = (
+  report: ManagedMemberInspection,
+  collection: MemberCollection,
 ) => {
-  const view = ownedView<
-    SummaryAnalysisView | z.output<typeof managedMembersViewRequestSchema>
-  >(admitted, "summary", "managed-members");
-  if (view === undefined)
-    return invalidAnalysisView(
-      "Managed member inspection supports summary and managed-members views.",
-    );
-  const parsed = parseMemberReport(parent);
-  if (!parsed.ok) return parsed;
-  const report = parsed.value;
-  // Match the public view boundary's subject check before scope validation.
+  const coordinates = report.unresolved_definitions;
+  return {
+    module: report.module,
+    signature_resolution: report.signature_resolution,
+    nesting_read: report.nesting_read,
+    identity_scope: report.identity_scope,
+    selection: report.selection,
+    method_rows: report.method_rows,
+    ...(collection === "unresolved_definitions" && coordinates !== undefined
+      ? {
+          unresolved_method_names_examined: coordinates.method_names_examined,
+        }
+      : {}),
+    source_metadata_status: report.metadata.status,
+    ...(report.metadata.unresolved_module_name === undefined
+      ? {}
+      : {
+          unresolved_module_name: report.metadata.unresolved_module_name,
+        }),
+  };
+};
+
+const validateMemberParent = (
+  parent: AnalysisViewParent,
+  report: ManagedMemberInspection,
+) => {
   const identity = validateAnalysisViewSubject(
     parent.subject,
     report.artifact.sha256,
   );
   if (!identity.ok) return identity;
-  const scope = validateManagedTokenScope(
-    report,
-    parent.operation,
-    parent.evidenceId,
+  return validateManagedTokenScope(report, parent.operation, parent.evidenceId);
+};
+
+const readManagedMemberReport = createAnalysisViewResultReader(
+  managedMemberInspectionSchema,
+);
+const MANAGED_MEMBER_ROWS_PER_STEP = 128;
+
+function* projectManagedMemberViewSteps(
+  parent: AnalysisViewParent,
+  admitted: AdmittedView,
+  rowsPerStep = Infinity,
+) {
+  const view = ownedView<SummaryAnalysisView | ManagedMembersViewRequest>(
+    admitted,
+    "summary",
+    "managed-members",
   );
-  if (!scope.ok) return scope;
+  if (view === undefined)
+    return invalidAnalysisView(
+      "Managed member inspection supports summary and managed-members views.",
+    );
+  const parsed = readManagedMemberReport(parent);
+  if (!parsed.ok) return parsed;
+  const report = parsed.value;
+  const identity = validateMemberParent(parent, report);
+  if (!identity.ok) return identity;
   const coordinates = report.unresolved_definitions;
   const shared = {
     ...viewParentIdentity(parent, "inspect_managed_members"),
@@ -461,15 +460,9 @@ export const projectManagedMemberView = (
       (sum, count) => sum + (count ?? 0),
       0,
     );
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary,
-      coverage: completeWithinViewCoverage(total),
-    });
+    return completeSummaryView(shared, view, summary, total);
   }
-  const selected = collectionPage(report, view);
+  const selected = yield* collectionPageSteps(report, view, rowsPerStep);
   if (selected === null)
     return invalidAnalysisView(
       view.collection === "unresolved_definitions"
@@ -490,26 +483,11 @@ export const projectManagedMemberView = (
     kind: "managed-members" as const,
     view,
     ...shared,
-    module: report.module,
-    signature_resolution: report.signature_resolution,
-    nesting_read: report.nesting_read,
-    identity_scope: report.identity_scope,
-    selection: report.selection,
-    method_rows: report.method_rows,
-    ...(view.collection === "unresolved_definitions" &&
-    coordinates !== undefined
-      ? {
-          unresolved_method_names_examined: coordinates.method_names_examined,
-        }
-      : {}),
-    source_metadata_status: report.metadata.status,
-    ...(report.metadata.unresolved_module_name === undefined
-      ? {}
-      : {
-          unresolved_module_name: report.metadata.unresolved_module_name,
-        }),
+    ...memberPageContext(report, view.collection),
     source_coverage:
-      view.collection === "user_strings" && report.user_strings !== null
+      (view.collection === "user_strings" ||
+        view.collection === "user_string_lengths") &&
+      report.user_strings !== null
         ? {
             state: report.user_strings.state,
             issues: report.user_strings.issues,
@@ -517,7 +495,10 @@ export const projectManagedMemberView = (
         : report.coverage,
   };
   type PageRow = (typeof page.rows)[number];
-  const bounded = selectByteBoundedViewRows<PageRow, PageRow>(
+  const bounded = selectByteBoundedViewRowsWithSingleRowFallback<
+    PageRow,
+    PageRow
+  >(
     page.rows,
     { offset: 0, limit: page.rows.length },
     { matches: undefined, project: (row) => row },
@@ -531,12 +512,32 @@ export const projectManagedMemberView = (
       facet: `managed ${view.collection}`,
     },
   );
-  if (!bounded.ok) return bounded;
-  // Every selection owns its row array. Keep the collection-specific row type.
-  page.rows.length = bounded.value.rows.length;
+  page.rows.length = bounded.rows.length;
   return ok({
     ...envelope,
     page,
     coverage: pageViewCoverage(view.offset, page.rows.length, total),
   });
+}
+
+export const projectManagedMemberView = (
+  parent: AnalysisViewParent,
+  view: AdmittedView,
+) => {
+  const result = projectManagedMemberViewSteps(parent, view).next();
+  if (!result.done)
+    throw new Error("Synchronous managed member projection yielded");
+  return result.value;
 };
+
+export function* prepareManagedMemberProjector(
+  parent: AnalysisViewParent,
+  view: ManagedMembersViewRequest,
+) {
+  const result = yield* projectManagedMemberViewSteps(
+    parent,
+    view,
+    MANAGED_MEMBER_ROWS_PER_STEP,
+  );
+  return () => result;
+}

@@ -20,18 +20,15 @@ export interface ElectronScriptDraft {
   readonly frameClaims: ElectronScriptFrameClaims;
 }
 
-/** Frame identity is retained separately from the document generation's admission. */
 export type ElectronScriptFrameScope =
   | { readonly state: "authorized"; readonly frameId: string }
   | { readonly state: "excluded" }
   | { readonly state: "unknown"; readonly frameId: string | null };
 
-/** Cumulative JSON bytes for this capture's retained draft array, starting at `[]`. */
 export interface ElectronScriptMetadataRetention {
   bytes: number;
 }
 
-/** Retain script/frame metadata from passive Electron events. */
 export const ingestElectronScriptEvent = (input: {
   readonly event: CdpReceivedEvent;
   readonly scripts: ElectronScriptDraft[];

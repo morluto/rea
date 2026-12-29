@@ -3,6 +3,18 @@ import { createWebTextArtifact } from "../../src/domain/webContentArtifact.js";
 import type { IncludedScript } from "../../src/domain/webBundleAnalyzerState.js";
 import type { WebBundleAnalysis } from "../../src/domain/webBundleAnalysis.js";
 
+export const webBundleContainmentSource = `
+  fetch("/api/orders");
+  navigator.modelContext.registerTool({
+    name: "search_orders",
+    description: "Search orders",
+    inputSchema: {
+      type: "object",
+      properties: { query: { type: "string" } }
+    }
+  });
+`;
+
 export const sampleWebBundleAnalysis = (): WebBundleAnalysis => ({
   capture: {
     target_url: "https://example.test/app",

@@ -47,7 +47,6 @@ describe("PE resource provider budget reporting", () => {
         required_read_bytes: expect.any(Number),
       },
     });
-    // The projected advice must not send the caller to worker write limits.
     expect(projectAnalysisError(error)).toMatchObject({
       retryable: false,
       remediation: { action: expect.stringContaining("max_file_bytes") },
@@ -92,12 +91,9 @@ describe("PE resource provider budget reporting", () => {
     });
   });
 
-  // Avoid reserving the file on filesystems without sparse truncation.
   it.skipIf(process.platform === "win32")(
     "admits a file above max_file_bytes when its headers and directories fit",
     async () => {
-      // The Godot 4.7.2 editor (181 MB) reads a few MiB of tables; the
-      // allowance bounds those reads, not the file size.
       const root = await createTestTempDirectory("rea-pe-sparse-");
       const sparse = join(root, "sparse.exe");
       const { bytes } = peResourceFixture();
@@ -136,19 +132,27 @@ describe("PE resource provider budget reporting", () => {
     });
     if (entries.ok) throw new Error("Expected entry-budget refusal");
     expect(entries.error).toBeInstanceOf(AnalysisResourceConstraintError);
-    const entryError = entries.error as AnalysisResourceConstraintError;
     expect(entries.error).toMatchObject({
       resource: "capacity",
       reportedLimits: { max_entries: MAX_INSPECT_PE_DIRECTORY_ENTRIES },
       retryable: false,
     });
-    expect(projectAnalysisError(entryError)).toMatchObject({
-      remediation: {
-        action: expect.stringContaining(
-          "max_entries is already at its maximum",
-        ),
+    const projected = projectAnalysisError(entries.error);
+    expect(projected.details).toMatchObject({
+      reported_limits: {
+        boundary: "max_entries",
+        maximum: MAX_INSPECT_PE_DIRECTORY_ENTRIES,
+        lower_bound: 65_537,
+      },
+      refusal: {
+        kind: "fixed_ceiling",
+        allowance: "max_entries maximum",
+        limit: MAX_INSPECT_PE_DIRECTORY_ENTRIES,
+        unit: "count",
       },
     });
+    expect(projected.details).not.toHaveProperty("limit");
+    expect(projected.remediation.action).toContain("max_entries");
     expect(
       inspectPeResourcesInputSchema.safeParse({
         path,
@@ -180,8 +184,6 @@ describe("PE resource provider budget reporting", () => {
 it("names max_metadata_bytes instead of host memory", async () => {
   const root = await createTestTempDirectory("rea-pe-metadata-budget-");
   const path = join(root, "resource.exe");
-  // Each name is retained as text and hex in both directory and resource rows.
-  // Long names reach the metadata limit with fewer file reads.
   const name = "n".repeat(12_000);
   const resources = Array.from({ length: 100 }, (_, index) => ({
     type: 10,

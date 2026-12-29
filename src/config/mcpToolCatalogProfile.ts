@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { optionalSettingParser } from "./optionalSetting.js";
 
-/** Full advertisement remains the default for clients without catalog refresh. */
 export const mcpToolCatalogProfileSchema = z.enum(["full", "hot-cold"]);
 export type McpToolCatalogProfile = z.infer<typeof mcpToolCatalogProfileSchema>;
 

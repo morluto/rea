@@ -6,11 +6,6 @@ import { pythonPycFixture } from "../../../src/python/PythonPyc.fixture.js";
 import { pythonPycLimit } from "../../../src/python/PythonPyc.errors.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-// The nested-code allowances are max_objects * max_depth, and no marshal
-// fixture can spend them: each code object costs dozens of objects, so the
-// object and depth budgets refuse first. The parser is therefore replaced
-// here so the provider's real classification and projection run on the
-// refusal it would raise.
 const parser = vi.hoisted(() => ({ limit: undefined as unknown }));
 vi.mock("../../../src/python/PythonPycParser.js", () => ({
   parsePythonPyc: () => {

@@ -1,9 +1,11 @@
 import { expect, it } from "vitest";
 import { unmarkedMatchCount } from "../../scripts/verify/reason-marker.mjs";
+import { blankComments } from "../../scripts/verify/source-tokens.mjs";
 
 const slice = /\.slice\(\s*0\s*,\s*[A-Z][A-Z0-9_]*\s*\)/gu;
 const names = ["generation-cap", "sample-cap"];
-const count = (raw: string) => unmarkedMatchCount(raw, slice, names);
+const count = (raw: string) =>
+  unmarkedMatchCount(raw, blankComments(raw).matchAll(slice), names);
 
 it("counts an unmarked slice", () => {
   expect(count("const a = items.slice(0, MAX);")).toBe(1);
@@ -74,7 +76,6 @@ it("reads regular expressions and template substitutions as code", () => {
   ).toBe(0);
   expect(count("const t = `${/* s.slice(0, MAX) */ 1}`;")).toBe(0);
   expect(count("const t = `${s.slice(0, MAX)}`;")).toBe(1);
-  // A regular expression opening a substitution does not hide later code.
   expect(
     count("const t = `${/[/*]/.test(v)}`;\nconst kept = items.slice(0, MAX);"),
   ).toBe(1);
@@ -87,10 +88,8 @@ it("reads a regular expression after a control head as a statement", () => {
         `${keyword} (ready) /[/*]/.test(value) && report(value);\nconst kept = items.slice(0, MAX);`,
       ),
     ).toBe(1);
-  // A call's closing parenthesis still ends an operand, so `/` divides.
   expect(count("const half = size(a) / 2; /* items.slice(0, MAX) */")).toBe(0);
   expect(count("const r = f(a) / g(b); items.slice(0, MAX);")).toBe(1);
-  // A keyword-named member call is a call: its `)` ends an operand.
   for (const call of ["policy.if(ready)", "policy?.for(ready)"])
     expect(count(`const r = ${call} / (w.n); /* items.slice(0, MAX) */`)).toBe(
       0,

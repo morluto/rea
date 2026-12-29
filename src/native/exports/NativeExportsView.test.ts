@@ -7,6 +7,7 @@ import {
 import { freezeJsonSnapshot } from "../../domain/immutableJson.js";
 import { digestCanonicalValue } from "../../domain/canonicalDigest.js";
 import { projectAnalysisView } from "../../domain/analysisView/analysisView.js";
+import { projectView } from "../../../tests/fixtures/projectAnalysisView.js";
 import type { AnalysisViewParent } from "../../domain/analysisView/analysisViewParent.js";
 import { analysisViewRequestSchema } from "../../domain/analysisView/analysisViewRequest.js";
 
@@ -22,14 +23,8 @@ const parent = (report: unknown): AnalysisViewParent => ({
   normalizedResult: report,
   limitations: [],
 });
-const project = (report: unknown, input: unknown) => {
-  const result = projectAnalysisView(
-    parent(report),
-    analysisViewRequestSchema.parse(input),
-  );
-  if (!result.ok) throw result.error;
-  return result.value;
-};
+const project = (report: unknown, input: unknown) =>
+  projectView(parent(report), input);
 const elf = () => {
   const report = parseNativeExports(
     elfExportImage({
@@ -432,7 +427,6 @@ it("counts ELF exports by UTF-8 name prefix without matching undecodable names",
       fields: ["name"],
       ...view,
     });
-  // Index 1 displays as Latin-1 "café" but its bytes are not UTF-8 text.
   expect(page({ name_prefixes: ["caf"] })).toMatchObject({
     items: [{ source_index: 0, name: "café", name_utf8_decodable: true }],
     coverage: { total: 1 },
@@ -524,7 +518,6 @@ it("matches no ELF export for a prefix that is not well-formed UTF-16 and accept
       name_prefixes,
       fields: ["name"],
     });
-  // Buffer.from would encode the lone surrogate as U+FFFD instead.
   expect(page(["\ud800"])).toMatchObject({ items: [], coverage: { total: 0 } });
   const many = Array.from(
     { length: 100 },

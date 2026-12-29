@@ -7,11 +7,20 @@ import {
 
 const FORMAT = "pyinstaller";
 
-/** Typed failure from a pure PyInstaller parser before the reader adapts it. */
 export type PyInstallerFailure =
   | {
-      readonly reason: "malformed" | "truncated" | "limit";
+      readonly reason: "malformed" | "limit";
       readonly message: string;
+    }
+  | {
+      readonly reason: "truncated";
+      readonly message: string;
+      readonly site: {
+        readonly field: string;
+        readonly offset?: number;
+        readonly availableBytes: number;
+        readonly requiredBytes: number;
+      };
     }
   | {
       readonly reason: "integrity";
@@ -19,7 +28,6 @@ export type PyInstallerFailure =
       readonly integrityCheck: ArtifactIntegrityCheck;
     };
 
-/** Adapt a parser failure, keeping the integrity check it names. */
 export const pyInstallerReaderFailure = (
   error: PyInstallerFailure,
 ): ArtifactReaderFailure => {
@@ -31,18 +39,17 @@ export const pyInstallerReaderFailure = (
     case "malformed":
       return malformedArtifact(FORMAT, error.message);
     case "truncated":
-      return truncatedArtifact(FORMAT, error.message);
+      return truncatedArtifact(FORMAT, error.message, error.site);
     case "limit":
       return new ArtifactReaderFailure(error.reason, error.message);
   }
 };
 
 export const pyInstallerFailure = (
-  reason: "malformed" | "truncated" | "limit",
+  reason: "malformed" | "limit",
   message: string,
 ): PyInstallerFailure => ({ reason, message });
 
-/** Table entries that disagree with each other or place a member outside its archive. */
 export const pyInstallerLayoutFailure = (
   message: string,
 ): PyInstallerFailure => ({

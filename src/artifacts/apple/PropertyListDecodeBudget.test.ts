@@ -6,7 +6,6 @@ import { preflightPropertyListDecode } from "../../domain/apple/propertyListDeco
 
 const NATIVE_DECODE_BUDGET_BYTES = 64 * 1024 * 1024;
 
-/** The preflight refusal: its resource, boundary and the budget it applied. */
 const expectDecodeBudgetRefusal = (source: Buffer, error: unknown): void => {
   expect(error).toBeInstanceOf(AnalysisResourceConstraintError);
   expect(error).toMatchObject({
@@ -17,7 +16,6 @@ const expectDecodeBudgetRefusal = (source: Buffer, error: unknown): void => {
       maximum: NATIVE_DECODE_BUDGET_BYTES,
     },
   });
-  // The preflight estimate alone exceeds the budget, so no DOM is built.
   expect(
     preflightPropertyListDecode(source, Number.MAX_SAFE_INTEGER).estimatedBytes,
   ).toBeGreaterThan(NATIVE_DECODE_BUDGET_BYTES);
@@ -29,7 +27,6 @@ const xmlPlist = (body: string): Buffer =>
   );
 
 it("refuses an XML plist whose DOM exceeds the native decode budget", () => {
-  // Real decode peaks near 110 MiB: about 1,100 bytes per element and text node.
   const parsed = parsePlistXmlSource(
     xmlPlist(`<array>\n${"<true/>\n".repeat(100_000)}</array>\n`),
   );
@@ -38,8 +35,6 @@ it("refuses an XML plist whose DOM exceeds the native decode budget", () => {
   expect(parsed.error.message).toContain("native plist decode budget");
 });
 
-// Saxes accepts any XML NameStartChar, and the DOM holds every element
-// before the plist decoder rejects an unknown tag.
 it.each(["é", "_", ":", "雪", "\u{1d4b3}"])(
   "refuses 100,000 elements whose names start with %s before building the DOM",
   (name) => {
@@ -59,7 +54,6 @@ it("refuses text whose entity references exceed the decode budget", () => {
   expectDecodeBudgetRefusal(source, parsed.error);
 });
 
-// Opaque sections hold literal ampersands, not references the parser expands.
 it.each([
   ["a CDATA string", `<string><![CDATA[${"&".repeat(1_000_000)}]]></string>`],
   ["a comment", `<!--${"&".repeat(1_000_000)}--><true/>`],
@@ -77,7 +71,6 @@ it("charges references only in text and attribute values", () => {
   const estimate = (body: string) =>
     preflightPropertyListDecode(xmlPlist(body), Number.MAX_SAFE_INTEGER)
       .estimatedBytes;
-  // Same length and nodes without any "&": only the three references differ.
   expect(estimate(mixed) - estimate(mixed.replaceAll("&", "x"))).toBe(3 * 64);
 });
 

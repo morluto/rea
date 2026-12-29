@@ -6,17 +6,18 @@ import {
   startFakeCdpBrowser,
   type FakeOptions,
 } from "../../fixtures/fakeCdpBrowser.js";
-import { frameNavigated, trackBrowser } from "./cdpBrowserProvider.support.js";
+import {
+  clockReply,
+  frameNavigated,
+  trackBrowser,
+} from "./cdpBrowserProvider.support.js";
 
 const observeDuringPreparation = async (
   commandEvents: NonNullable<FakeOptions["commandEvents"]>,
 ) => {
   return observeWithFake({
     eventsBeforeReply: ["Network.enable", "Performance.getMetrics"],
-    commandResult: (command) =>
-      command.method === "Performance.getMetrics"
-        ? { metrics: [{ name: "Timestamp", value: 20 }] }
-        : undefined,
+    commandResult: clockReply,
     commandEvents,
   });
 };
@@ -27,9 +28,7 @@ const observeWithFake = async (options: FakeOptions) => {
   const progress: number[] = [];
   const result = await new CdpBrowserProvider().observeSession(
     observeWebSessionInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 20,
     }),
     {
@@ -189,7 +188,6 @@ it("updates the main frame from a pre-arm root replacement without inventing a n
               timestamp: 21,
             },
           },
-          // The replaced root no longer scopes main-frame lifecycle rows.
           {
             method: "Page.lifecycleEvent",
             sessionId: command.sessionId,
@@ -252,12 +250,9 @@ it.each([
 ] as const)(
   "ends on buffered untimestamped %s before collecting later events",
   async (_method, endReason, eventType, terminalEvent) => {
-    const { observation } = await observeWithFake({
+    const { observation, browser } = await observeWithFake({
       eventsBeforeReply: ["Performance.getMetrics"],
-      commandResult: (command) =>
-        command.method === "Performance.getMetrics"
-          ? { metrics: [{ name: "Timestamp", value: 20 }] }
-          : undefined,
+      commandResult: clockReply,
       commandEvents: (command, origin) => {
         if (command.method !== "Performance.getMetrics") return undefined;
         return [
@@ -279,6 +274,11 @@ it.each([
     });
 
     expect(observation.window.end_reason).toBe(endReason);
+    expect(
+      browser.commands.some(
+        ({ method }) => method === "Page.setLifecycleEventsEnabled",
+      ),
+    ).toBe(false);
     expect(observation.timeline).toContainEqual(
       expect.objectContaining({
         type: eventType,
@@ -357,13 +357,9 @@ it("ends an armed observation at a fatal protocol failure without waiting out it
     malformedEventOnMethod: "Page.setLifecycleEventsEnabled",
   });
   trackBrowser(browser);
-  // The window outlasts every test deadline, so returning at all shows the
-  // fatal failure ended it; waiting it out turns into a deadline failure.
   const result = await new CdpBrowserProvider().observeSession(
     observeWebSessionInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 600_000,
     }),
   );

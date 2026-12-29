@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 
-/** Verify batch selector/entry separation against real source-owned Ghidra functions. */
 export async function verifyGhidraBatchIdentity(call, names) {
   const leaf = names.find((item) =>
     item.value.endsWith("rea_ghidra_inventory_leaf"),

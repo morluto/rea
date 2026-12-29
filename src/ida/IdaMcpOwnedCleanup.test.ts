@@ -3,6 +3,8 @@ import { PassThrough } from "node:stream";
 import { createInterface } from "node:readline";
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import type { OwnedMcpLauncher } from "../process/OwnedMcpStdioTransport.js";
 import type { ProviderProcessHandle } from "../process/ProviderProcess.js";
@@ -28,7 +30,6 @@ it("reports startup stderr drained after the handshake write fails", async () =>
     new PassThrough({
       write(_chunk, _encoding, done) {
         done(Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
-        // Closing the protocol input and draining stderr are separate events.
         setImmediate(() => {
           child.emit("exit", 2, null);
           child.stderr.write(diagnostic);
@@ -47,26 +48,24 @@ it("reports startup stderr drained after the handshake write fails", async () =>
     },
     cleanup: async () => ({ cleaned: true, signaled: false }),
   });
-  const connection = createIdaMcpConnection(
-    {
-      command: "/opt/ida-mcp/server",
-      args: [],
-      env: {},
-      protocol: "modern",
-      mode: "headless",
-      timeoutMs: 1000,
-    },
-    {},
-    { platform: "darwin", launcher },
+  const connection = closedAfterTest(
+    createIdaMcpConnection(
+      {
+        command: "/opt/ida-mcp/server",
+        args: [],
+        env: {},
+        protocol: "modern",
+        mode: "headless",
+        timeoutMs: 1000,
+      },
+      {},
+      { platform: "darwin", launcher },
+    ),
   );
-  try {
-    await expect(connection.connect()).rejects.toMatchObject({
-      _tag: "ProviderAdapterError",
-      capturedOutput: { stderr: diagnostic, truncated: false },
-    });
-  } finally {
-    await connection.close();
-  }
+  await expect(connection.connect()).rejects.toMatchObject({
+    _tag: "ProviderAdapterError",
+    capturedOutput: { stderr: diagnostic, truncated: false },
+  });
 });
 
 it("keeps a failed handshake's incomplete cleanup observable with the redacted server tail", async () => {
@@ -74,13 +73,10 @@ it("keeps a failed handshake's incomplete cleanup observable with the redacted s
   const credential = "cleanup-fixture-credential";
   let cleanupFails = true;
   let cleanupAttempts = 0;
-  // A launcher can finish while its process-family cleanup is still unverified.
   child.stdin.once("finish", () => {
     child.emit("exit", 0, null);
     child.emit("close", 0, null);
   });
-  // The server answers initialize with an unsupported protocol version, so the
-  // SDK starts close without awaiting it while owned cleanup stays incomplete.
   createInterface({ input: child.stdin }).on("line", (line) => {
     const request = JSON.parse(line) as { id?: number; method?: string };
     if (request.method !== "initialize") return;

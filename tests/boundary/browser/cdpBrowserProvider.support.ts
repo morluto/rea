@@ -24,6 +24,11 @@ export const frameNavigated = (
   params: { frame },
 });
 
+export const clockReply = ({ method }: { method: string }) =>
+  method === "Performance.getMetrics"
+    ? { metrics: [{ name: "Timestamp", value: 20 }] }
+    : undefined;
+
 export const waitFor = async (ready: () => boolean, description: string) => {
   const deadline = Date.now() + 5_000;
   while (!ready()) {

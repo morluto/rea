@@ -1,3 +1,4 @@
+import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
 import { strictUtf8Decoder } from "../domain/strictUtf8.js";
 import {
@@ -13,8 +14,10 @@ import {
   type Il2cppMetadata,
   type Il2cppMetadataSection,
   type IL2cppMetadataSectionName,
+  type Il2cppMetadataVersion,
 } from "../domain/il2cpp/il2cppMetadata.js";
 import {
+  IL2CPP_METADATA_MAGIC_BYTES,
   IL2CPP_METADATA_PREFIX_BYTES,
   observeIl2cppMetadataHeaderPrefix,
 } from "../domain/il2cpp/il2cppMetadataHeaderPrefix.js";
@@ -28,13 +31,21 @@ import {
   readIl2cppMemberTables,
   type MetadataOwnerRange,
 } from "./Il2cppMetadataMembers.js";
+import {
+  FIXED_INDEX_WIDTHS,
+  il2cppMemberRecords,
+  il2cppMetadataIndexing,
+  il2cppMetadataRecords,
+  selectEarlyV24Layout,
+  type Il2cppMetadataRecords,
+} from "./Il2cppMetadataLayout.js";
 import { invariantViolation } from "../domain/internalInvariant.js";
 
 const NESTED_TYPE_ENTRY_BYTES = 4;
+const EARLY_V24_HEADER_BYTES = 272;
 
 type SectionName = IL2cppMetadataSectionName;
 type IndexWidth = 1 | 2 | 4;
-export type Il2cppMetadataVersion = (typeof IL2CPP_METADATA_VERSIONS)[number];
 type RecordSection = "typeDefinitions" | "images" | "methods";
 export type Il2cppMetadataDecoded = Omit<
   Il2cppMetadata,
@@ -48,102 +59,32 @@ export type Il2cppMetadataDecoded = Omit<
   | "generic_method_instances"
 >;
 
-/**
- * Version-specific header and record shape. "fixed" headers hold
- * (offset, size) pairs and every index is a 4-byte int32; "counted" headers
- * hold (offset, size, count) triples whose counts select variable index widths.
- */
-interface VersionLayout {
-  readonly indexing: "fixed" | "counted";
-  /** Type index fields: version 24 adds byref, 24 to 31 add elementTypeIndex. */
-  readonly typeDefinitionTypeIndices: 3 | 4 | 5;
-  /** Version 31 added returnParameterToken to method records. */
-  readonly methodReturnParameterToken: boolean;
-}
-
-const VERSION_LAYOUTS: Readonly<Record<Il2cppMetadataVersion, VersionLayout>> =
-  {
-    27: {
-      indexing: "fixed",
-      typeDefinitionTypeIndices: 4,
-      methodReturnParameterToken: false,
-    },
-    24: {
-      indexing: "fixed",
-      typeDefinitionTypeIndices: 5,
-      methodReturnParameterToken: false,
-    },
-    29: {
-      indexing: "fixed",
-      typeDefinitionTypeIndices: 4,
-      methodReturnParameterToken: false,
-    },
-    31: {
-      indexing: "fixed",
-      typeDefinitionTypeIndices: 4,
-      methodReturnParameterToken: true,
-    },
-    39: {
-      indexing: "counted",
-      typeDefinitionTypeIndices: 3,
-      methodReturnParameterToken: true,
-    },
-  };
-
-const sectionEntryBytes = (layout: VersionLayout) =>
-  layout.indexing === "counted" ? 12 : 8;
-
-/** Magic, version and one entry per section. */
-export const il2cppMetadataHeaderBytes = (version: Il2cppMetadataVersion) =>
-  IL2CPP_METADATA_PREFIX_BYTES +
-  il2cppMetadataSectionNames(version).length *
-    sectionEntryBytes(VERSION_LAYOUTS[version]);
-
 const isSupportedVersion = (value: number): value is Il2cppMetadataVersion =>
   (IL2CPP_METADATA_VERSIONS as readonly number[]).includes(value);
 
-/** Width the runtime selects for an index into a collection of this many entries. */
 export const il2cppIndexWidth = (entries: number): IndexWidth =>
   entries <= 0xff ? 1 : entries <= 0xffff ? 2 : 4;
-
-/** Record sizes implied by the index widths of one metadata version. */
-export const il2cppMetadataRecordBytes = (
-  widths: {
-    readonly type_definition: IndexWidth;
-    readonly generic_container: IndexWidth;
-    readonly parameter: IndexWidth;
-    readonly type: IndexWidth;
-  },
-  version: Il2cppMetadataVersion,
-): Readonly<Record<RecordSection, number>> => {
-  const layout = VERSION_LAYOUTS[version];
-  return {
-    // Two string indices, the type indices, a generic container index,
-    // flags, eight int32 starts, eight uint16 counts, bitfield and token.
-    typeDefinitions:
-      68 +
-      layout.typeDefinitionTypeIndices * widths.type +
-      widths.generic_container,
-    // Name, assembly, two type-definition starts with uint32 counts, entry
-    // point, token, custom-attribute start and count.
-    images: 32 + 2 * widths.type_definition,
-    // Name, declaring type, return type, optional return token, parameter
-    // start, generic container, token and four uint16 fields.
-    methods:
-      16 +
-      (layout.methodReturnParameterToken ? 4 : 0) +
-      widths.type_definition +
-      widths.type +
-      widths.parameter +
-      widths.generic_container,
-  };
-};
 
 const isIndexWidth = (value: number): value is IndexWidth =>
   value === 1 || value === 2 || value === 4;
 
 const readHeader = (bytes: Buffer) => {
   const prefix = observeIl2cppMetadataHeaderPrefix(bytes);
+  if (prefix.kind === "partial-magic")
+    throw new Il2cppMetadataFormatFailure(
+      "truncated-header",
+      `the file has ${bytes.length} bytes and ends inside the ${IL2CPP_METADATA_MAGIC_BYTES}-byte IL2CPP global-metadata magic 0xFAB11BAF`,
+      {
+        site: {
+          offset: 0,
+          field: "magic",
+          extent: {
+            availableBytes: bytes.length,
+            requiredBytes: IL2CPP_METADATA_MAGIC_BYTES,
+          },
+        },
+      },
+    );
   if (prefix.kind !== "il2cpp")
     throw new Il2cppMetadataFormatFailure(
       "unrecognized-magic",
@@ -160,19 +101,22 @@ const readHeader = (bytes: Buffer) => {
       "unsupported-version",
       `metadata version ${version} is not supported; versions ${IL2CPP_METADATA_VERSIONS.join(", ")} are decoded`,
     );
-  const headerBytes = il2cppMetadataHeaderBytes(version);
+  const earlyV24 =
+    version === 24 &&
+    bytes.length >= IL2CPP_METADATA_PREFIX_BYTES + 4 &&
+    new BinaryReader(bytes, true, IL2CPP_METADATA_FORMAT).i32(
+      IL2CPP_METADATA_PREFIX_BYTES,
+    ) === EARLY_V24_HEADER_BYTES;
+  const names = il2cppMetadataSectionNames(earlyV24 ? "24.0" : version);
+  const entryBytes = il2cppMetadataIndexing(version) === "counted" ? 12 : 8;
+  const headerBytes = IL2CPP_METADATA_PREFIX_BYTES + names.length * entryBytes;
   if (bytes.length < headerBytes)
     throw new Il2cppMetadataFormatFailure(
       "truncated-header",
       `the file has ${bytes.length} bytes, fewer than the ${headerBytes}-byte version ${version} header`,
     );
-  const entryBytes = sectionEntryBytes(VERSION_LAYOUTS[version]);
-  const sections = readIl2cppSectionTable(
-    bytes,
-    il2cppMetadataSectionNames(version),
-    entryBytes,
-  );
-  return { magic, version, headerBytes, sections } as const;
+  const sections = readIl2cppSectionTable(bytes, names, entryBytes);
+  return { magic, version, earlyV24, headerBytes, sections } as const;
 };
 
 const checkSections = (
@@ -204,14 +148,12 @@ const checkSections = (
   );
 };
 
-/** A counted header's entry count; fixed headers record none. */
 const headerCount = (section: Il2cppMetadataSection) => {
   if (section.count === null)
     throw invariantViolation(`section ${section.name} has no header count`);
   return section.count;
 };
 
-/** Record size from a counted header; null for an empty section. */
 const recordBytes = (section: Il2cppMetadataSection): number | null => {
   const count = headerCount(section);
   if (count === 0) {
@@ -235,14 +177,6 @@ const recordBytes = (section: Il2cppMetadataSection): number | null => {
   return section.size / count;
 };
 
-const FIXED_WIDTHS: Il2cppMetadataDecoded["index_widths"] = {
-  type_definition: 4,
-  generic_container: 4,
-  parameter: 4,
-  type: 4,
-  type_width_source: "fixed-width-version",
-};
-
 const GENERIC_CONTAINER_RECORD_BYTES = 16;
 
 const resolveCountedTables = (
@@ -253,7 +187,6 @@ const resolveCountedTables = (
     headerCount(section("typeDefinitions")),
   );
   const generic_container = il2cppIndexWidth(genericContainerCount);
-  // TypeIndex counts native types, so its width is recovered from records.
   const interfaceOffset = recordBytes(section("interfaceOffsets"));
   let type: number;
   let type_width_source: Il2cppMetadataDecoded["index_widths"]["type_width_source"];
@@ -274,7 +207,7 @@ const resolveCountedTables = (
       `the ${type_width_source} does not imply a 1-, 2- or 4-byte TypeIndex`,
     );
   const members = readIl2cppMemberTables({
-    typeIndexWidth: type,
+    records: il2cppMemberRecords(type, 39),
     indexing: "counted",
     section,
   });
@@ -288,11 +221,10 @@ const resolveCountedTables = (
   return { widths, members };
 };
 
-/** Record counts checked against the record sizes the widths imply. */
 const recordCounts = (
-  version: Il2cppMetadataVersion,
+  indexing: MetadataTables["indexing"],
   section: (name: SectionName) => Il2cppMetadataSection,
-  expected: Readonly<Record<RecordSection, number>>,
+  records: Il2cppMetadataRecords,
   widths: Il2cppMetadataDecoded["index_widths"],
   genericContainers: number,
 ): Readonly<
@@ -305,13 +237,13 @@ const recordCounts = (
     section("genericParameters"),
     widths.generic_container + 12,
   );
-  if (VERSION_LAYOUTS[version].indexing === "fixed")
+  if (indexing === "fixed")
     checkedSectionCount(section("interfaceOffsets"), widths.type + 4);
   const names = ["typeDefinitions", "images", "methods"] as const;
   const sized = Object.fromEntries(
     names.map((name) => [
       name,
-      checkedSectionCount(section(name), expected[name]),
+      checkedSectionCount(section(name), records[name].bytes),
     ]),
   ) as Record<RecordSection, number>;
   return {
@@ -325,11 +257,6 @@ const recordCounts = (
   };
 };
 
-/**
- * Decode NUL-terminated UTF-8 names once each from the strings section. Indices
- * are byte offsets and may refer to a suffix of another stored name. Bounds,
- * termination, UTF-8 validity, and the total decoding budget remain enforced.
- */
 const createStringReader = (
   bytes: Buffer,
   strings: Il2cppMetadataSection,
@@ -364,16 +291,13 @@ const createStringReader = (
   };
 };
 
-/** Checked header facts shared by the record readers. */
 export interface MetadataTables {
   readonly reader: BinaryReader;
   readonly section: (name: SectionName) => Il2cppMetadataSection;
   readonly widths: Il2cppMetadataDecoded["index_widths"];
-  readonly recordBytes: ReturnType<typeof il2cppMetadataRecordBytes>;
+  readonly records: Il2cppMetadataRecords;
   readonly counts: ReturnType<typeof recordCounts>;
-  readonly typeDefinitionTypeIndices: number;
   readonly indexing: "fixed" | "counted";
-  readonly methodReturnParameterToken: boolean;
   readonly readString: ReturnType<typeof createStringReader>;
   readonly members: ReturnType<typeof readIl2cppMemberTables>;
   readonly beforeText: Il2cppMetadataReadOptions["beforeText"];
@@ -385,7 +309,7 @@ function* readImages({
   reader,
   section,
   widths,
-  recordBytes: sizes,
+  records,
   counts,
   readString,
   onRow,
@@ -396,7 +320,7 @@ function* readImages({
   const result: Il2cppMetadataDecoded["images"] = [];
   for (let index = 0; index < counts.images; index++) {
     if (index % 256 === 0) yield;
-    const at = images.offset + index * sizes.images;
+    const at = images.offset + index * records.images.bytes;
     const image = {
       name: readString(reader.i32(at), `image ${index} name`),
       type_start: readIndex(reader, at + 8, width),
@@ -414,7 +338,6 @@ function* readImages({
   return result;
 }
 
-/** Record each type's enclosing type from its declaring type's nestedTypes range. */
 function* assignNesting(
   { reader, section, counts }: MetadataTables,
   types: Il2cppMetadataDecoded["types"],
@@ -457,7 +380,6 @@ function* assignNesting(
   yield* rejectNestingCycles(types);
 }
 
-/** Each enclosing chain must reach a top-level type. */
 function* rejectNestingCycles(types: Il2cppMetadataDecoded["types"]) {
   const cycle = yield* firstDeclaringTypeCycle(types);
   if (cycle !== null)
@@ -478,8 +400,8 @@ function* readTypes(tables: MetadataTables): Generator<
     };
   }
 > {
-  const { reader, section, widths, recordBytes: sizes, counts } = tables;
-  const { readString, typeDefinitionTypeIndices } = tables;
+  const { reader, section, counts, readString } = tables;
+  const { bytes: typeBytes, memberStarts } = tables.records.typeDefinitions;
   const typeDefinitions = section("typeDefinitions");
   const methodTotal = counts.methods;
   const types: Il2cppMetadataDecoded["types"] = [];
@@ -492,14 +414,8 @@ function* readTypes(tables: MetadataTables): Generator<
     tables.linkFacts === undefined ? 0 : tables.counts.genericContainers;
   for (let index = 0; index < counts.typeDefinitions; index++) {
     if (index % 256 === 0) yield;
-    const at = typeDefinitions.offset + index * sizes.typeDefinitions;
-    // int32 starts follow both string indices, the type indices, the
-    // generic container index and flags.
-    const starts =
-      at +
-      12 +
-      typeDefinitionTypeIndices * widths.type +
-      widths.generic_container;
+    const at = typeDefinitions.offset + index * typeBytes;
+    const starts = at + memberStarts;
     if (tables.linkFacts !== undefined) {
       const genericContainerIndex = readTypeGenericContainer(tables, index);
       if (
@@ -562,10 +478,9 @@ function* readMethods({
   reader,
   section,
   widths,
-  recordBytes: sizes,
+  records: { methods: records },
   counts,
   readString,
-  methodReturnParameterToken,
   linkFacts,
   onRow,
 }: MetadataTables): Generator<
@@ -581,7 +496,7 @@ function* readMethods({
   const parameterRanges: MetadataOwnerRange[] = [];
   for (let index = 0; index < counts.methods; index++) {
     if (index % 256 === 0) yield;
-    const at = methods.offset + index * sizes.methods;
+    const at = methods.offset + index * records.bytes;
     const method = {
       name: readString(reader.i32(at), `method ${index} name`),
       declaring_type: readIndex(reader, at + 4, widths.type_definition),
@@ -592,25 +507,16 @@ function* readMethods({
         `method ${index} declares type ${method.declaring_type} outside the ${typeTotal} type definitions`,
       );
     if (linkFacts !== undefined) {
-      const returnAt = at + 4 + widths.type_definition;
-      linkFacts.returnTypes[index] = readIndex(reader, returnAt, widths.type);
-      linkFacts.methodTokens[index] = reader.u32(
-        at +
-          methodContainerAt({ widths, methodReturnParameterToken }) +
-          widths.generic_container,
+      linkFacts.returnTypes[index] = readIndex(
+        reader,
+        at + records.returnType,
+        widths.type,
       );
+      linkFacts.methodTokens[index] = reader.u32(at + records.token);
     }
     parameterRanges.push({
-      start: readIndex(
-        reader,
-        at +
-          4 +
-          widths.type_definition +
-          widths.type +
-          (methodReturnParameterToken ? 4 : 0),
-        widths.parameter,
-      ),
-      count: reader.u16(at + sizes.methods - 2),
+      start: readIndex(reader, at + records.parameterStart, widths.parameter),
+      count: reader.u16(at + records.bytes - 2),
     });
     onRow?.(method);
     result.push(method);
@@ -618,10 +524,6 @@ function* readMethods({
   return { methods: result, parameterRanges };
 }
 
-/**
- * Type method ranges and method declaring types must agree in both
- * directions, so a damaged range cannot strand or misattribute a method.
- */
 function* checkMethodOwners(
   types: Il2cppMetadataDecoded["types"],
   methods: Il2cppMetadataDecoded["methods"],
@@ -655,13 +557,6 @@ function* checkMethodOwners(
   }
 }
 
-/**
- * Native linking reads each image's methods by MethodDef row, so every method
- * an image owns must carry a nonzero MethodDef token that no other method in
- * that image uses. The images and tokens are both this file's own records, so
- * a violation makes the metadata malformed whichever binary is selected.
- * Reuse across images is allowed: each image numbers its own rows.
- */
 function* checkMethodTokens(
   images: Il2cppMetadataDecoded["images"],
   types: Il2cppMetadataDecoded["types"],
@@ -695,7 +590,6 @@ function* checkMethodTokens(
   }
 }
 
-/** Each type belongs to at most one image. */
 function* checkImageRanges(images: Il2cppMetadataDecoded["images"]) {
   const ranges: { start: number; end: number; index: number }[] = [];
   for (let index = 0; index < images.length; index++) {
@@ -721,7 +615,6 @@ function* checkImageRanges(images: Il2cppMetadataDecoded["images"]) {
   }
 }
 
-/** Row counts known from the header and record sizes, before rows are built. */
 export interface Il2cppMetadataRowCounts {
   readonly images: number;
   readonly types: number;
@@ -734,71 +627,36 @@ export interface Il2cppMetadataRowCounts {
 }
 
 export interface Il2cppMetadataReadOptions {
-  /** Called before any row is decoded; may throw to refuse the file. */
   readonly beforeRows?: (counts: Il2cppMetadataRowCounts) => void;
-  /** Guard raw text before allocating its decoded or base64 representation. */
   readonly beforeText?: (bytes: number) => void;
-  /** Admit each fact before retention, including repeated strings. */
   readonly onRow?: (
     row: Readonly<Record<string, string | number | null>>,
   ) => void;
 }
 
-/** Per-row typed fields the public inventory omits but native linking needs. */
 export interface Il2cppMetadataLinkFacts {
-  /** Method definition token per method index. */
   readonly methodTokens: Uint32Array;
-  /** Il2CppType table index of each method's return type. */
   readonly returnTypes: Int32Array;
   readonly fieldTypes: Int32Array;
   readonly parameterTypes: Int32Array;
-  /** Total class generic argument count per TypeDefinition, including enclosing types. */
   readonly genericTypeArgumentCounts: Int32Array;
-  /** Demand-read names from this stable metadata snapshot, by GenericParameterIndex. */
   readonly genericParameterName: (index: number) => string | undefined;
-  /**
-   * Demand-read GenericContainerIndex of a type definition: -1 for a
-   * non-generic type, undefined when the index or layout is not decoded.
-   */
   readonly typeGenericContainer: (index: number) => number | undefined;
-  /**
-   * Demand-read GenericContainerIndex of a method definition: -1 for a
-   * non-generic method, undefined when the index is out of range.
-   */
   readonly methodGenericContainer: (index: number) => number | undefined;
-  /**
-   * Demand-read argument count and first GenericParameterIndex of a generic
-   * container; undefined out of range and for the counted (version 39)
-   * layout, whose container records are not decoded.
-   */
   readonly genericContainer: (
     index: number,
   ) => { readonly count: number; readonly parameterStart: number } | undefined;
 }
 
-/** Byte offset of GenericContainerIndex in a method record; the token follows. */
-const methodContainerAt = ({
-  widths,
-  methodReturnParameterToken,
-}: Pick<MetadataTables, "widths" | "methodReturnParameterToken">) =>
-  4 +
-  widths.type_definition +
-  widths.type +
-  (methodReturnParameterToken ? 4 : 0) +
-  widths.parameter;
-
-/** Raw row interpretation; callers own index and layout admission. */
 const readTypeGenericContainer = (tables: MetadataTables, index: number) =>
   readIndex(
     tables.reader,
     tables.section("typeDefinitions").offset +
-      index * tables.recordBytes.typeDefinitions +
-      8 +
-      tables.typeDefinitionTypeIndices * tables.widths.type,
+      index * tables.records.typeDefinitions.bytes +
+      tables.records.typeDefinitions.genericContainer,
     tables.widths.generic_container,
   );
 
-/** ownerIndex, type_argc, is_method and genericParameterStart are int32. */
 const readGenericContainer = (tables: MetadataTables, index: number) => {
   const at =
     tables.section("genericContainers").offset +
@@ -809,7 +667,6 @@ const readGenericContainer = (tables: MetadataTables, index: number) => {
   };
 };
 
-/** Type and method container indices and container records, read on demand. */
 const createGenericContainerReaders = (tables: MetadataTables) => {
   const typeCount = tables.counts.typeDefinitions;
   const containerCount =
@@ -818,8 +675,7 @@ const createGenericContainerReaders = (tables: MetadataTables) => {
     Number.isInteger(index) && index >= 0 && index < count;
   const methods = tables.section("methods"),
     methodCount = tables.counts.methods,
-    methodBytes = tables.recordBytes.methods,
-    methodAt = methodContainerAt(tables);
+    { bytes: methodBytes, genericContainer: methodAt } = tables.records.methods;
   return {
     methodGenericContainer: (index: number): number | undefined =>
       !inRange(index, methodCount)
@@ -840,7 +696,6 @@ const createGenericContainerReaders = (tables: MetadataTables) => {
   };
 };
 
-/** Own the row layout once; unused generic names allocate no arrays or strings. */
 const createGenericParameterReader = (tables: MetadataTables) => {
   const parameters = tables.section("genericParameters"),
     width = tables.widths.generic_container + 12;
@@ -857,13 +712,11 @@ const createGenericParameterReader = (tables: MetadataTables) => {
   };
 };
 
-/** Decoded metadata plus the typed row facts that link it to a native binary. */
 export interface Il2cppMetadataForLinking {
   readonly metadata: Il2cppMetadataDecoded;
   readonly link: Il2cppMetadataLinkFacts;
 }
 
-/** Decode image, type, method and member names and string literals without native binaries or decryption. */
 export function* readIl2cppMetadataSteps(
   bytes: Buffer,
   options: Il2cppMetadataReadOptions = {},
@@ -871,7 +724,6 @@ export function* readIl2cppMetadataSteps(
   return (yield* readMetadataCoreSteps(bytes, options, false)).metadata;
 }
 
-/** Decode metadata and retain the typed row facts used for native linking. */
 export function* readIl2cppMetadataForLinkingSteps(
   bytes: Buffer,
   options: Il2cppMetadataReadOptions = {},
@@ -892,30 +744,38 @@ function* readMetadataCoreSteps(
   void,
   { metadata: Il2cppMetadataDecoded; link: Il2cppMetadataLinkFacts | undefined }
 > {
-  const { magic, version, headerBytes, sections } = readHeader(bytes);
+  const { magic, version, earlyV24, headerBytes, sections } = readHeader(bytes);
   checkSections(bytes, headerBytes, sections);
   const byName = new Map(sections.map((entry) => [entry.name, entry]));
   const section = (name: SectionName) => byName.get(name)!;
-  const layout = VERSION_LAYOUTS[version];
+  const earlyLayout = earlyV24 ? selectEarlyV24Layout(section) : undefined;
+  if (linking && earlyLayout !== undefined)
+    throw new AnalysisInputError("inspect_il2cpp_metadata", undefined, [
+      {
+        path: ["binary_path"],
+        reason: "invalid_value",
+        message: `Version 24 layout ${earlyLayout} builds keep one method pointer table for all images; only the per-module tables of later builds are linked. Omit binary_path to read the metadata tables.`,
+      },
+    ]);
+  const layout = earlyLayout ?? version;
+  const indexing = il2cppMetadataIndexing(layout);
   const genericContainers = checkedSectionCount(
     section("genericContainers"),
     GENERIC_CONTAINER_RECORD_BYTES,
   );
   const counted =
-    layout.indexing === "counted"
+    indexing === "counted"
       ? resolveCountedTables(section, genericContainers)
       : undefined;
-  const widths = counted?.widths ?? FIXED_WIDTHS;
-  const expected = il2cppMetadataRecordBytes(widths, version);
+  const widths = counted?.widths ?? FIXED_INDEX_WIDTHS;
+  const records = il2cppMetadataRecords(widths, layout);
   let tables: MetadataTables = {
     reader: new BinaryReader(bytes, true, IL2CPP_METADATA_FORMAT),
     section,
     widths,
-    recordBytes: expected,
-    counts: recordCounts(version, section, expected, widths, genericContainers),
-    typeDefinitionTypeIndices: layout.typeDefinitionTypeIndices,
-    indexing: layout.indexing,
-    methodReturnParameterToken: layout.methodReturnParameterToken,
+    records,
+    counts: recordCounts(indexing, section, records, widths, genericContainers),
+    indexing,
     readString: createStringReader(
       bytes,
       section("strings"),
@@ -924,8 +784,8 @@ function* readMetadataCoreSteps(
     members:
       counted?.members ??
       readIl2cppMemberTables({
-        typeIndexWidth: widths.type,
-        indexing: layout.indexing,
+        records,
+        indexing,
         section,
       }),
     beforeText: options.beforeText,
@@ -968,6 +828,7 @@ function* readMetadataCoreSteps(
     metadata: {
       magic,
       metadata_version: version,
+      ...(earlyLayout === undefined ? {} : { version_layout: earlyLayout }),
       index_widths: widths,
       sections,
       images,

@@ -6,7 +6,6 @@ import { evidenceResultOf } from "../toolOutputSchemaPrimitives.js";
 import type { ToolContract } from "../toolContractTypes.js";
 import { toolContractMetadata, evidenceEffects } from "../toolEffects.js";
 
-/** Static V8 code cache inspection is independent of active native-analysis providers. */
 export const V8_CODE_CACHE_TOOL_CONTRACTS = [
   {
     name: "inspect_v8_code_cache",

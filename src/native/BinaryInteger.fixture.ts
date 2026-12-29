@@ -18,6 +18,9 @@ export const write32 = (
   else bytes.writeUInt32BE(value, offset);
 };
 
+export const writeWrapped32: typeof write32 = (bytes, offset, value, little) =>
+  write32(bytes, offset, value >>> 0, little);
+
 export const write64 = (
   bytes: Buffer,
   offset: number,
@@ -39,9 +42,55 @@ export const writeWord = (
   else write32(bytes, offset, Number(value), little);
 };
 
+export const writeWrappedWord: typeof writeWord = (
+  bytes,
+  offset,
+  value,
+  bits,
+  little,
+) =>
+  writeWord(
+    bytes,
+    offset,
+    bits === 64 ? value : Number(value) >>> 0,
+    bits,
+    little,
+  );
+
+export const integerWriter = (
+  bytes: Buffer,
+  bits: 32 | 64,
+  little: boolean,
+) => ({
+  u16: (offset: number, value: number) => write16(bytes, offset, value, little),
+  u32: (offset: number, value: number) => write32(bytes, offset, value, little),
+  u64: (offset: number, value: number | bigint) =>
+    write64(bytes, offset, value, little),
+  ptr: (offset: number, value: number | bigint) =>
+    writeWord(bytes, offset, value, bits, little),
+});
+
+export const uint16LE = (value: number): Buffer => {
+  const bytes = Buffer.alloc(2);
+  bytes.writeUInt16LE(value);
+  return bytes;
+};
+
+export const int16LE = (value: number): Buffer => {
+  const bytes = Buffer.alloc(2);
+  bytes.writeInt16LE(value);
+  return bytes;
+};
+
 export const uint32LE = (value: number): Buffer => {
   const bytes = Buffer.alloc(4);
   bytes.writeUInt32LE(value);
+  return bytes;
+};
+
+export const uint32BE = (value: number): Buffer => {
+  const bytes = Buffer.alloc(4);
+  bytes.writeUInt32BE(value);
   return bytes;
 };
 
@@ -57,7 +106,6 @@ export const uint64LE = (value: number | bigint): Buffer => {
   return bytes;
 };
 
-/** Encode a nonnegative fixture integer as unsigned LEB128. */
 export const encodeUleb = (value: number | bigint): Buffer => {
   const bytes: number[] = [];
   let rest = BigInt(value);
@@ -68,4 +116,17 @@ export const encodeUleb = (value: number | bigint): Buffer => {
     bytes.push(byte);
   } while (rest !== 0n);
   return Buffer.from(bytes);
+};
+
+export const writeSleb = (
+  value: number,
+  emit: (byte: number) => void,
+): void => {
+  for (;;) {
+    const byte = value & 0x7f;
+    value >>= 7;
+    const complete = value === ((byte & 0x40) === 0 ? 0 : -1);
+    emit(complete ? byte : byte | 0x80);
+    if (complete) return;
+  }
 };

@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
+import { minimalElfImage } from "../../../tests/fixtures/nativeHeaders.js";
+import { recordedByteSource } from "../../../tests/fixtures/recordedByteSource.js";
+import { withElfExtendedNumbering } from "../../../tests/fixtures/elfExtendedNumbering.js";
 import { inspectElfNotesInputSchema } from "../../domain/native/elfNotes.js";
 import {
   decodeElfSectionNameRequest,
@@ -14,6 +17,7 @@ import {
   compressedElfNoteSectionFixture,
   coreAuxvNote,
   coreFileNote,
+  coreFileTableWithoutPaths,
   corePrpsinfoDescriptor,
   corePrpsinfoNote,
   coreSiginfoNote,
@@ -31,8 +35,104 @@ import {
   parseElfNotesFromHandle,
   readElfBuildIds,
   readElfBuildIdsFromHandle,
+  readGnuPropertyWordsSteps,
 } from "./ElfNoteParser.js";
 import { bufferByteSource } from "../../domain/byteSource.js";
+
+it.each([
+  { order: "descending", type: 0xc0000001, little: true },
+  { order: "duplicate", type: 0xc0000002, little: true },
+  { order: "descending", type: 0xc0000001, little: false },
+  { order: "duplicate", type: 0xc0000002, little: false },
+])(
+  "rejects $order GNU property types (little-endian: $little)",
+  ({ type, little }) => {
+    const note = gnuPropertyNote(little);
+    const words = () => {
+      const steps = readGnuPropertyWordsSteps(
+        note.length,
+        little,
+        [{ offset: 0, size: note.length, alignment: 8 }],
+        1,
+        8,
+      );
+      let next = steps.next();
+      while (!next.done)
+        next = steps.next(
+          note.subarray(
+            next.value.offset,
+            next.value.offset + next.value.length,
+          ),
+        );
+      return next.value;
+    };
+    expect(words().get(0xc0000002)?.value).toBe(3);
+    const secondPropertyOffset = note.length - 16;
+    if (little) note.writeUInt32LE(type, secondPropertyOffset);
+    else note.writeUInt32BE(type, secondPropertyOffset);
+    expect(words).toThrow(
+      expect.objectContaining({
+        failure: expect.objectContaining({ format: "elf", kind: "malformed" }),
+      }),
+    );
+  },
+);
+
+it("checks GNU property order across streamed read windows", () => {
+  const descriptor = Buffer.alloc(65552);
+  descriptor.writeUInt32LE(1, 0);
+  descriptor.writeUInt32LE(65528, 4);
+  descriptor.writeUInt32LE(0xc0000002, 65536);
+  descriptor.writeUInt32LE(4, 65540);
+  descriptor.writeUInt32LE(3, 65544);
+  const note = elfNote("GNU", 5, descriptor, true, 8);
+  const reads: number[] = [];
+  const words = () => {
+    const steps = readGnuPropertyWordsSteps(
+      note.length,
+      true,
+      [{ offset: 0, size: note.length, alignment: 8 }],
+      1,
+      8,
+    );
+    let next = steps.next();
+    while (!next.done) {
+      reads.push(next.value.offset);
+      next = steps.next(
+        note.subarray(next.value.offset, next.value.offset + next.value.length),
+      );
+    }
+    return next.value;
+  };
+  expect(words().get(0xc0000002)?.value).toBe(3);
+  expect(reads).toContain(16 + 65536);
+  note.writeUInt32LE(1, 16 + 65536);
+  expect(words).toThrow(
+    expect.objectContaining({
+      failure: expect.objectContaining({ format: "elf", kind: "malformed" }),
+    }),
+  );
+});
+
+it("restarts GNU property ordering for each note", () => {
+  const notes = Buffer.concat([gnuPropertyNote(), gnuPropertyNote()]);
+  const steps = readGnuPropertyWordsSteps(
+    notes.length,
+    true,
+    [{ offset: 0, size: notes.length, alignment: 8 }],
+    2,
+    8,
+  );
+  let next = steps.next();
+  while (!next.done)
+    next = steps.next(
+      notes.subarray(next.value.offset, next.value.offset + next.value.length),
+    );
+  expect(next.value.get(0xc0000002)).toMatchObject({
+    value: 3,
+    conflict: false,
+  });
+});
 
 const defaults = inspectElfNotesInputSchema.parse({
   path: "/artifacts/app",
@@ -49,6 +149,183 @@ const parse = (bytes: Buffer, input: typeof defaults = defaults) =>
     input,
     async () => {},
   );
+
+it.each(["sections", "programs"] as const)(
+  "bounds extended %s header reads and yields before completing the table",
+  async (kind) => {
+    const bytes = withElfExtendedNumbering(
+      elfNoteFixture({ ownership: "both" }),
+      kind,
+    );
+    const tableOffset = Number(
+      bytes.readBigUInt64LE(kind === "sections" ? 40 : 32),
+    );
+    const source = bufferByteSource(bytes, 64);
+    const reads: number[] = [];
+    let headerBytes = 0;
+    let firstPauseBytes: number | undefined;
+    const artifact = {
+      path: defaults.path,
+      sha256: "ab".repeat(32),
+      bytes: bytes.length,
+    };
+    const report = await parseElfNotesFromHandle(
+      {
+        ...source,
+        readRange: async (offset, length) => {
+          reads.push(length);
+          if (offset >= tableOffset) headerBytes += length;
+          return source.readRange(offset, length);
+        },
+      },
+      artifact,
+      defaults,
+      async () => {
+        firstPauseBytes ??= headerBytes;
+      },
+    );
+    expect(report.tables.map(({ kind }) => kind)).toEqual([
+      "program",
+      "section",
+    ]);
+    expect(Math.max(...reads)).toBeLessThanOrEqual(64 * 1024);
+    expect(firstPauseBytes).toBeGreaterThan(0);
+    expect(firstPauseBytes).toBeLessThan(headerBytes);
+    const cancelled = new Error("cancel extended header traversal");
+    await expect(
+      parseElfNotesFromHandle(
+        bufferByteSource(bytes),
+        artifact,
+        defaults,
+        async () => {
+          throw cancelled;
+        },
+      ),
+    ).rejects.toBe(cancelled);
+  },
+);
+
+it.each(["sections", "programs"] as const)(
+  "preserves the original note index in later %s header batches",
+  async (kind) => {
+    const original = elfNoteFixture({ ownership: "both" });
+    const control = await parse(original);
+    const bytes = withElfExtendedNumbering(original, kind);
+    const sectionZero = Number(bytes.readBigUInt64LE(40));
+    const table = Number(bytes.readBigUInt64LE(kind === "sections" ? 40 : 32));
+    const width = bytes.readUInt16LE(kind === "sections" ? 58 : 54);
+    const count =
+      kind === "sections"
+        ? Number(bytes.readBigUInt64LE(sectionZero + 32))
+        : bytes.readUInt32LE(sectionZero + 44);
+    const tableKind = kind === "sections" ? "section" : "program";
+    const sourceIndex = control.tables.find(
+      ({ kind }) => kind === tableKind,
+    )!.index;
+    const sourceHeader = table + sourceIndex * width;
+    bytes.copy(
+      bytes,
+      table + (count - 1) * width,
+      sourceHeader,
+      sourceHeader + width,
+    );
+    bytes.fill(0, sourceHeader, sourceHeader + width);
+    const report = await parse(bytes);
+    expect(report.tables).toContainEqual(
+      expect.objectContaining({ kind: tableKind, index: count - 1 }),
+    );
+    expect(report.entries.map(({ gnu }) => gnu?.build_id_hex)).toEqual(
+      control.entries.map(({ gnu }) => gnu?.build_id_hex),
+    );
+  },
+);
+
+it("cancels while processing notes after the extended section-header scan", async () => {
+  const bytes = withElfExtendedNumbering(
+    elfNoteFixture({ ownership: "section", notes: Buffer.alloc(0) }),
+    "sections",
+  );
+  const table = Number(bytes.readBigUInt64LE(40));
+  const width = bytes.readUInt16LE(58);
+  // Each empty note has its own four-byte padding range. These declarations
+  // consume no entry budget, but processing them must still allow cancellation.
+  for (let index = 3; index < 4099; index += 1) {
+    const at = table + index * width;
+    bytes.writeUInt32LE(7, at + 4);
+    bytes.writeBigUInt64LE(BigInt(at + 8), at + 24);
+    bytes.writeBigUInt64LE(4n, at + 32);
+  }
+  const source = bufferByteSource(bytes, 64);
+  let noteReads = 0;
+  const cancelled = new Error("cancel note sections after header traversal");
+  let observed: unknown;
+  try {
+    await parseElfNotesFromHandle(
+      {
+        ...source,
+        readRange: async (offset, length) => {
+          if (offset >= table && length === 4) noteReads += 1;
+          return source.readRange(offset, length);
+        },
+      },
+      { path: defaults.path, sha256: "ab".repeat(32), bytes: bytes.length },
+      defaults,
+      async () => {
+        if (noteReads > 0) throw cancelled;
+      },
+    );
+  } catch (cause) {
+    observed = cause;
+  }
+  expect(noteReads).toBeGreaterThan(0);
+  expect(observed).toBe(cancelled);
+  const retried = await parse(bytes);
+  expect(retried.entries).toHaveLength(0);
+  expect(retried.tables).toHaveLength(4097);
+  expect(retried.tables.at(-1)?.index).toBe(4098);
+});
+
+it.each([
+  { bits: 32, little: false, kind: "sections" },
+  { bits: 64, little: true, kind: "sections" },
+  { bits: 32, little: true, kind: "names" },
+  { bits: 64, little: false, kind: "names" },
+  { bits: 32, little: false, kind: "programs" },
+  { bits: 64, little: true, kind: "programs" },
+] as const)(
+  "retains notes with extended $kind numbering in ELF$bits (little=$little)",
+  async ({ bits, little, kind }) => {
+    const original = elfNoteFixture({ bits, little, ownership: "both" });
+    const control = await parse(original);
+    const report = await parse(withElfExtendedNumbering(original, kind));
+    expect({ ...report, artifact: control.artifact }).toEqual(control);
+    expect(report.tables.map(({ kind }) => kind)).toEqual([
+      "program",
+      "section",
+    ]);
+    expect(report.entries[0]?.gnu?.build_id_hex).toBe(
+      "0123456789abcdef0123456789abcdef01234567",
+    );
+  },
+);
+
+it.each([
+  { field: "type", at: 4, value: 1, reason: /inactive SHT_NULL/u },
+  {
+    field: "count",
+    at: 32,
+    value: 0xfeff,
+    reason: /invalid ELF extended section count/u,
+  },
+])(
+  "rejects an invalid section-zero $field before reading notes",
+  async ({ at, value, reason }) => {
+    const bytes = elfExtendedSectionCountFixture();
+    const sectionZero = Number(bytes.readBigUInt64LE(40));
+    bytes.writeUInt32LE(value, sectionZero + at);
+    await expect(parse(bytes)).rejects.toThrow(reason);
+  },
+);
 
 const noteTextLimit = (maximum: number) => ({
   failure: {
@@ -69,17 +346,9 @@ const elf64 = (
   },
   tail?: Buffer,
 ): Buffer => {
-  const header = Buffer.alloc(64);
-  header.write("\x7fELF", 0, "latin1");
-  header[4] = 2;
-  header[5] = 1;
-  header[6] = 1;
-  header.writeUInt16LE(2, 16);
-  header.writeUInt16LE(62, 18);
-  header.writeUInt32LE(1, 20);
+  const header = minimalElfImage();
   header.writeBigUInt64LE(BigInt(fields.phoff ?? 0), 32);
   header.writeBigUInt64LE(BigInt(fields.shoff ?? 0), 40);
-  header.writeUInt16LE(64, 52);
   header.writeUInt16LE(fields.phentsize ?? 56, 54);
   header.writeUInt16LE(fields.phnum ?? 0, 56);
   header.writeUInt16LE(fields.shentsize ?? 64, 58);
@@ -130,6 +399,55 @@ it("retains GNU build ID and ABI from program or section notes", async () => {
     });
   }
 });
+
+it.each([true, false])(
+  "reads an ABI tag only from a 16-byte GNU descriptor (little-endian: %s)",
+  async (little) => {
+    const abi = (os: number, bytes = 16) => {
+      const descriptor = Buffer.alloc(Math.max(bytes, 16));
+      const words = [os, 0x01020304, 0x10203040, 0x80010203];
+      for (const [index, word] of words.entries())
+        if (little) descriptor.writeUInt32LE(word, index * 4);
+        else descriptor.writeUInt32BE(word, index * 4);
+      return descriptor.subarray(0, bytes);
+    };
+    const report = await parse(
+      elfNoteFixture({
+        little,
+        ownership: "section",
+        notes: Buffer.concat([
+          elfNote("GNU", 1, abi(0), little),
+          elfNote("GNU", 1, abi(0x01000000), little),
+          elfNote("GNU", 1, abi(0, 12), little),
+          elfNote("GNU", 1, abi(0, 20), little),
+          elfNote("OTHER", 1, abi(0), little),
+        ]),
+      }),
+    );
+    const version = {
+      major: 0x01020304,
+      minor: 0x10203040,
+      subminor: 0x80010203,
+    };
+    expect(report.entries.map(({ gnu }) => gnu?.abi_tag ?? null)).toEqual([
+      { os: 0, os_name: "linux", ...version },
+      { os: 0x01000000, os_name: null, ...version },
+      null,
+      null,
+      null,
+    ]);
+    expect(report.entries.map(({ gnu }) => gnu === null)).toEqual([
+      false,
+      false,
+      false,
+      false,
+      true,
+    ]);
+    expect(report.entries.map(({ descriptor }) => descriptor.bytes)).toEqual([
+      16, 16, 12, 20, 16,
+    ]);
+  },
+);
 
 it.each([
   [32, true],
@@ -297,7 +615,6 @@ it("refuses a Zstandard frame requiring more than the decoder window allowance",
   const header = Buffer.alloc(24);
   header.writeUInt32LE(2, 0);
   header.writeBigUInt64LE(1n, 16);
-  // An empty last raw block with Window_Descriptor 0x90: a 2^28-byte window.
   const frame = Buffer.from("28b52ffd0090010000", "hex");
   expect(
     decodeElfSectionNameTable(
@@ -757,17 +1074,17 @@ it("rejects note text that repeats beyond the shared byte budget", async () => {
 it("rejects program and section header tables that do not fit", async () => {
   await expect(
     parse(elf64({ phoff: 64, phnum: 1 }, Buffer.from([1, 0, 0, 0]))),
-  ).rejects.toThrow(/leaves the artifact/u);
+  ).rejects.toThrow(/truncated ELF .* header table/u);
   await expect(
     parse(
       elf64({ shoff: 64, shnum: 1, shentsize: 64 }, Buffer.from([0, 0, 0, 0])),
     ),
-  ).rejects.toThrow(/leaves the artifact/u);
+  ).rejects.toThrow(/truncated ELF .* header table/u);
 });
 
-it("rejects an extended section count stored in section zero", async () => {
+it("rejects extended section numbering without section zero", async () => {
   await expect(parse(elf64({ shoff: 64, shnum: 0 }))).rejects.toThrow(
-    /extended numbering/u,
+    /truncated ELF section header table/u,
   );
 });
 
@@ -848,6 +1165,7 @@ it("checks extended ELF header size using the whole file for note and build-ID r
     defaults,
     64,
     async (request) => decodeElfSectionNameRequest(request),
+    async () => {},
   );
   expect(positional.sources).toEqual(expected);
 });
@@ -864,14 +1182,7 @@ it("reads aliased note tables once and retains each program header's evidence", 
     sha256: createHash("sha256").update(bytes).digest("hex"),
   };
   const report = await parseElfNotesFromHandle(
-    {
-      size: bytes.length,
-      prefix: bytes.subarray(0, 64),
-      readRange: async (offset, length) => {
-        reads.push({ offset, length });
-        return bytes.subarray(offset, offset + length);
-      },
-    },
+    recordedByteSource(bytes, bytes.subarray(0, 64), reads),
     artifact,
     defaults,
     async () => {},
@@ -949,8 +1260,6 @@ it("preserves interior NULs in GNU gold alongside a bounded trailing scan", asyn
   const started = process.cpuUsage();
   const report = await parse(image);
   const { user, system } = process.cpuUsage(started);
-  // The nonzero tail exposes quadratic NUL trimming. Measure CPU to avoid
-  // charging scheduler delays against the parser on loaded runners.
   expect(user + system).toBeLessThan(1_000_000);
   expect(report.entries.map(({ gnu }) => gnu?.gold_version)).toEqual([
     "gold\0\0x",
@@ -994,8 +1303,6 @@ it("fails when the entry budget is exhausted", async () => {
 });
 
 it("reads a glibc-sized note table with the default entry budget", async () => {
-  // Ubuntu's libc.so.6 has 79 SystemTap probe notes beside its build-id, ABI
-  // tag and GNU property notes; this table has the first two and the probes.
   const probes = Array.from({ length: 79 }, () =>
     elfNote("stapsdt", 3, Buffer.alloc(40)),
   );
@@ -1008,7 +1315,7 @@ it("reads a glibc-sized note table with the default entry budget", async () => {
   expect(report.entries).toHaveLength(81);
 });
 
-it("keeps unsafe table offsets ahead of unsupported extended numbering", async () => {
+it("rejects unsafe inactive table offsets beside extended numbering", async () => {
   const bytes = elfExtendedSectionCountFixture();
   bytes.writeBigUInt64LE(0xffffffffffffffffn, 32);
   await expect(parse(bytes)).rejects.toThrow(
@@ -1322,19 +1629,19 @@ it.each([
 });
 
 it("tolerates malformed core notes by returning null without throwing", async () => {
-  const truncatedPrpsinfo = elfNote("CORE", 3, Buffer.alloc(20)); // requires 136 for 64-bit
+  const truncatedPrpsinfo = elfNote("CORE", 3, Buffer.alloc(20));
   const truncatedFile = elfNote(
     "CORE",
     0x46494c45,
-    Buffer.from("01000000000000000010000000000000", "hex"), // count 1, page_size 4096, but no map entries or filenames
+    Buffer.from("01000000000000000010000000000000", "hex"),
   );
-  const truncatedSiginfo = elfNote("CORE", 0x53494749, Buffer.alloc(4)); // requires 12 bytes
+  const truncatedSiginfo = elfNote("CORE", 0x53494749, Buffer.alloc(4));
   const unterminatedAuxv = elfNote(
     "CORE",
     6,
-    Buffer.from("06000000000000000010000000000000", "hex"), // AT_PAGESZ=4096 but lacks AT_NULL terminator
+    Buffer.from("06000000000000000010000000000000", "hex"),
   );
-  const truncatedAuxv = elfNote("CORE", 6, Buffer.alloc(7)); // not multiple of entry size
+  const truncatedAuxv = elfNote("CORE", 6, Buffer.alloc(7));
   const notes = Buffer.concat([
     truncatedPrpsinfo,
     truncatedFile,
@@ -1383,9 +1690,9 @@ it("tolerates malformed core notes by returning null without throwing", async ()
 
 it("decodes siginfo using target ABI for MIPS machines", async () => {
   const desc = Buffer.alloc(128);
-  desc.writeInt32LE(11, 0); // signo = SIGSEGV
-  desc.writeInt32LE(1, 4); // code = SEGV_MAPERR (offset 4 on MIPS)
-  desc.writeInt32LE(0, 8); // errno = 0 (offset 8 on MIPS)
+  desc.writeInt32LE(11, 0);
+  desc.writeInt32LE(1, 4);
+  desc.writeInt32LE(0, 8);
   const mipsSiginfo = elfNote("CORE", 0x53494749, desc, true);
   const bytes = elfNoteFixture({
     bits: 32,
@@ -1472,7 +1779,6 @@ it.each([32, 64] as const)(
     const descriptorBytes = little
       ? file.readUInt32LE(4)
       : file.readUInt32BE(4);
-    // A five-byte CORE owner including its NUL pads to eight bytes.
     const descriptor = file.subarray(20, 20 + descriptorBytes);
     const inspect = (tail: Buffer) => {
       const payload = Buffer.concat([descriptor, tail]);
@@ -1516,16 +1822,56 @@ it.each([32, 64] as const)(
   },
 );
 
+it.each([32, 64] as const)(
+  "keeps raw ELF%d NT_FILE evidence for empty or reversed mapping ranges",
+  async (bits) => {
+    const little = bits === 32;
+    const start = bits === 32 ? 0xf0000000n : 0xf000000000000000n;
+    const mapping = {
+      start,
+      end: start + 4096n,
+      file_ofs: 0,
+      path: "/bin/app",
+    };
+    const valid = coreFileNote([mapping], 4096, bits, little);
+    for (const end of [mapping.end, start]) {
+      const invalid = coreFileNote(
+        [mapping, { ...mapping, start: mapping.end, end }],
+        4096,
+        bits,
+        little,
+      );
+      const { entries } = await parse(
+        elfNoteFixture({
+          bits,
+          little,
+          ownership: little ? "program" : "section",
+          notes: Buffer.concat([invalid, valid]),
+        }),
+      );
+      const size = little ? invalid.readUInt32LE(4) : invalid.readUInt32BE(4);
+      const descriptor = invalid.subarray(20, 20 + size);
+      expect(entries[0]).toMatchObject({
+        type_name: "core_file",
+        core: null,
+        descriptor: {
+          bytes: size,
+          sha256: createHash("sha256").update(descriptor).digest("hex"),
+        },
+      });
+      expect(entries[1]?.core?.file?.mappings).toMatchObject([
+        { path: mapping.path, start_address: `0x${start.toString(16)}` },
+      ]);
+    }
+  },
+);
+
 it("does not spend text budget on malformed or discarded NT_FILE paths", async () => {
-  const header = Buffer.alloc(16);
-  header.writeBigUInt64LE(32n, 0);
-  header.writeBigUInt64LE(4096n, 8); // page_size = 4096
-  const mappings = Buffer.alloc(32 * 24);
   const paths = Buffer.from(
     "/bin/app\0unterminated_path_without_null",
     "latin1",
   );
-  const malformed = Buffer.concat([header, mappings, paths]);
+  const malformed = Buffer.concat([coreFileTableWithoutPaths(32), paths]);
   const badFileNote = elfNote("CORE", 0x46494c45, malformed);
   const path = "p".repeat(512);
   const valid = coreFileNote([
@@ -1536,8 +1882,6 @@ it("does not spend text budget on malformed or discarded NT_FILE paths", async (
     ownership: "program",
     notes: Buffer.concat([badFileNote, valid]),
   });
-  // Two CORE owners use 14 bytes each; one ELF64 mapping uses 54, and
-  // the retained Latin-1 path plus its hex spelling uses 3 bytes per byte.
   const budget = 2 * 14 + 54 + path.length * 3;
   expect(image.length).toBeLessThanOrEqual(budget);
   const bytes = Buffer.concat([image, Buffer.alloc(budget - image.length)]);
@@ -1696,8 +2040,6 @@ it("degrades truncated, unterminated, or non-printable Android ident notes to nu
 });
 
 it("charges TextBudget for scanned and retained Android ident strings", async () => {
-  // 6 aliased headers over a 552-byte file: 128 scanned once <= 552, and
-  // 6 * (23 owner + 12 retained) = 210 <= 552 (un-cached 6 * 128 = 768 > 552).
   const typicalIdent = androidIdentNote({
     androidApi: 24,
     ndkVersion: "r27c",
@@ -1713,7 +2055,6 @@ it("charges TextBudget for scanned and retained Android ident strings", async ()
     ),
   ).toBe(true);
 
-  // 6 aliased headers * (23 owner + 126 retained) = 894 bytes > 552-byte file.
   const maxStrings = androidIdentNote({
     androidApi: 24,
     ndkVersion: "v".repeat(63),
@@ -1724,10 +2065,6 @@ it("charges TextBudget for scanned and retained Android ident strings", async ()
     noteTextLimit(retained.length),
   );
 
-  // Share one 132-byte descriptor range across a GNU gold-version header
-  // (namesz=24) and a nested Android ident header (namesz=8 at +16) so
-  // `hashed` stays 132 (cached by range) and `used` stays 148, while
-  // `scanned` reaches 132 (GNU) + 128 (Android) = 260 bytes.
   const identDescriptor = Buffer.alloc(132);
   identDescriptor.writeUInt32LE(24, 0);
   identDescriptor.write("r27c\0", 4, "latin1");
@@ -1775,3 +2112,78 @@ it("charges TextBudget for scanned and retained Android ident strings", async ()
     parse(sharedScanImage, { ...defaults, max_file_bytes: 259 }),
   ).rejects.toMatchObject(noteTextLimit(259));
 });
+
+it.each([
+  [3, 8],
+  [9, 16],
+])(
+  "reports a %i-byte GNU property cut inside its note, excluding note padding",
+  (size, requiredBytes) => {
+    const desc = Buffer.alloc(size);
+    if (size >= 8) desc.writeUInt32LE(1, 4);
+    const note = elfNote("GNU", 5, desc, true, 8);
+    const steps = readGnuPropertyWordsSteps(
+      note.length,
+      true,
+      [{ offset: 0, size: note.length, alignment: 8 }],
+      1,
+      8,
+    );
+    expect(() => {
+      let next = steps.next();
+      while (!next.done)
+        next = steps.next(
+          note.subarray(
+            next.value.offset,
+            next.value.offset + next.value.length,
+          ),
+        );
+    }).toThrow(
+      expect.objectContaining({
+        failure: expect.objectContaining({
+          kind: "truncated",
+          format: "elf",
+          field: "gnu_property",
+          offset: 16,
+          extent: { availableBytes: size, requiredBytes },
+        }),
+      }),
+    );
+  },
+);
+
+it.each(["program", "section"] as const)(
+  "refuses a short %s note read ending at a valid note boundary",
+  async (ownership) => {
+    const first = gnuAbiTagNote();
+    const notes = Buffer.concat([first, gnuBuildIdNote()]);
+    const bytes = elfNoteFixture({ ownership, notes });
+    const start = bytes.indexOf(notes);
+    const source = bufferByteSource(bytes, 64);
+    const short = {
+      ...source,
+      readRange: async (offset: number, length: number) =>
+        offset === start && length === notes.length
+          ? first
+          : source.readRange(offset, length),
+    };
+    const failure = { reason: "integrity", integrityCheck: "read-coverage" };
+    await expect(
+      parseElfNotesFromHandle(
+        short,
+        { path: defaults.path, sha256: "ab".repeat(32), bytes: bytes.length },
+        defaults,
+        async () => {},
+      ),
+    ).rejects.toMatchObject(failure);
+    await expect(
+      readElfBuildIdsFromHandle(
+        short,
+        defaults,
+        64,
+        async (request) => decodeElfSectionNameRequest(request),
+        async () => {},
+      ),
+    ).rejects.toMatchObject(failure);
+  },
+);

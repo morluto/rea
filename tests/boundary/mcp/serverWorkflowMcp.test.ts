@@ -1,3 +1,4 @@
+import { fixedAnalysisMcpConnector } from "../../fixtures/fixedAnalysisMcpConnector.js";
 import { structured } from "../../support/mcp/toolResult.js";
 import { describeToolPrerequisite } from "../../../src/contracts/toolAvailability.js";
 import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
@@ -9,10 +10,7 @@ import { ok as resultOk } from "../../../src/domain/result.js";
 import { afterEach, expect, it } from "vitest";
 
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
-import type {
-  AnalysisClient,
-  AnalysisOperationPort,
-} from "../../../src/ports/AnalysisProvider.js";
+import type { AnalysisClient } from "../../../src/ports/AnalysisProvider.js";
 import { observed as ok } from "../../fixtures/analysisExecution.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { advertiseTool } from "../../../src/contracts/advertisedTool.js";
@@ -32,17 +30,7 @@ afterEach(async () => {
   );
 });
 
-const connect = async (analysis: AnalysisOperationPort) => {
-  const server = createServer({ kind: "fixed", analysis });
-  return connectFixtureClient(
-    server,
-    {
-      name: "integration-test",
-      version: "1.0.0",
-    },
-    resources,
-  );
-};
+const connect = fixedAnalysisMcpConnector(resources, "integration-test");
 
 it("executes a realistic workflow: list methods, decompile selected, get xrefs", async () => {
   const client = await connect({
@@ -121,8 +109,6 @@ it("advertises the complete currently available inventory with a session", async
   );
   if (sessionTool === undefined)
     throw new Error("Missing advertised binary_session tool");
-  // Validate this reply with its canonical output schema. The SDK otherwise
-  // builds output validators for the entire catalog on the first cached call.
   const status = structured(
     await client.callTool(
       { name: "binary_session", arguments: {} },
@@ -157,8 +143,6 @@ it("advertises the complete currently available inventory with a session", async
     const contract = contracts.get(tool.name);
     expect(contract, tool.name).toBeDefined();
     expect(tool.title, tool.name).toBe(contract?.title);
-    // The default compact input profile moves input guidance from the schema
-    // to the end of the contract description.
     if (contract === undefined) continue;
     expect(tool.description, tool.name).toBe(
       advertiseTool(

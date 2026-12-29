@@ -88,7 +88,6 @@ it.each([
             if (name === "close_binary") {
               record("close_binary"); closed = true; fail("close_binary"); return {};
             }
-            // Stop after opening a session, before any real provider work.
             throw new Error("controlled analysis failure");
           }
           async close() { record("client"); fail("client"); }

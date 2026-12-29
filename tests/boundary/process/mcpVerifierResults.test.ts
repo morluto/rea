@@ -8,7 +8,11 @@ import {
   wasmArtifactFixture,
   wasmArtifactExecution,
 } from "../../fixtures/wasm/artifact.js";
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { SESSION_TOOL_CONTRACTS } from "../../../src/contracts/sessionToolContracts.js";
+import { OFFICIAL_TOOL_CONTRACTS } from "../../../src/contracts/officialToolContracts.js";
+import { INSPECT_WASM_ARTIFACT_CONTRACT } from "../../../src/contracts/wasm/wasmToolContracts.js";
+import { ARTIFACT_TOOL_CONTRACTS } from "../../../src/contracts/artifactToolContracts.js";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { runInNewContext } from "node:vm";
@@ -23,7 +27,11 @@ import {
 } from "../../../src/domain/evidenceBundle.js";
 import { expect, it, vi } from "vitest";
 
-/** A schema refusal with exactly one issue matching these facts. */
+const extractionOutput = contractNamed(
+  ARTIFACT_TOOL_CONTRACTS,
+  "extract_artifact",
+).outputSchema;
+
 const zodIssue = (issue: Readonly<Record<string, unknown>>) =>
   expect.objectContaining({ issues: [expect.objectContaining(issue)] });
 
@@ -65,7 +73,6 @@ interface VerifierResults {
   ) => void;
 }
 
-// The verifier helper imports the compiled contracts, so this runs after build.
 const verifierResults = (): Promise<VerifierResults> =>
   import(
     new URL("../../../scripts/lib/mcp-verifier-results.mjs", import.meta.url)
@@ -158,7 +165,6 @@ it("rejects duplicate retained record IDs instead of selecting the first matchin
     ...bundle,
     records: [...bundle.records, ...bundle.records],
   };
-  // The named wire contract admits this shape; authentication must reject it.
   expect(
     requireMcpLifecycleResult(bundleReply(duplicate), "get_evidence_bundle"),
   ).toEqual(duplicate);
@@ -350,19 +356,21 @@ it("decodes Ghidra verifier replies by operation and propagates call failures", 
   const evidence = ghidraEvidence();
   let response: unknown;
   const callTool = vi.fn(async () => response);
-  const options = { timeout: 240_000 };
+  const options = { timeout: 240_000, signal: new AbortController().signal };
   const operations = createGhidraVerifierMcpOperations(
     { connect: vi.fn(), callTool },
     options,
   );
   const decode = vi.fn(requireMcpAnalysisEvidenceOrSessionResult);
-  const call = operations.decodedCall(decode);
+  const beforeCall = vi.fn();
+  const call = operations.decodedCall(decode, beforeCall);
   response = { ...textReply(evidence), structuredContent: evidence };
   await expect(call("address_name")).resolves.toEqual(evidence);
   expect(callTool).toHaveBeenCalledWith(
     { name: "address_name", arguments: {} },
     options,
   );
+  expect(beforeCall).toHaveBeenCalledBefore(callTool);
   expect(decode).toHaveBeenCalledWith(response, "address_name");
   const args = { address: "0x401000" };
   await expect(
@@ -397,6 +405,15 @@ it("decodes Ghidra verifier replies by operation and propagates call failures", 
   decode.mockClear();
   await expect(call("address_name")).rejects.toBe(failure);
   expect(decode).not.toHaveBeenCalled();
+
+  const interrupted = new Error("verifier interrupted");
+  beforeCall.mockImplementationOnce(() => {
+    throw interrupted;
+  });
+  callTool.mockClear();
+  await expect(call("address_name")).rejects.toBe(interrupted);
+  expect(callTool).not.toHaveBeenCalled();
+  expect(decode).not.toHaveBeenCalled();
 });
 
 it("rejects disagreement in lifecycle envelope fields that the named schema would otherwise discard", async () => {
@@ -404,7 +421,7 @@ it("rejects disagreement in lifecycle envelope fields that the named schema woul
   const result = retainedBundle();
   const text = { result, vendor_note: "text observation" };
   const structuredContent = { result, vendor_note: "different observation" };
-  const contract = toolContract("get_evidence_bundle");
+  const contract = contractNamed(SESSION_TOOL_CONTRACTS, "get_evidence_bundle");
   expect(contract.outputSchema.parse(text)).toEqual(
     contract.outputSchema.parse(structuredContent),
   );
@@ -440,7 +457,7 @@ it("rejects mismatched named contracts, error-marked success and malformed norma
     requireMcpOutput(
       textReply(evidence),
       "address_name",
-      toolContract("set_address_name"),
+      contractNamed(OFFICIAL_TOOL_CONTRACTS, "set_address_name"),
     ),
   ).toThrow("received the set_address_name contract");
   expect(() =>
@@ -617,7 +634,7 @@ it.each(["transport disagreement", "malformed normalized result"])(
       );
       expect(
         parseEvidence(
-          toolContract("inspect_wasm_artifact").outputSchema.parse(structured),
+          INSPECT_WASM_ARTIFACT_CONTRACT.outputSchema.parse(structured),
         ),
       ).toEqual(structured);
       response = { ...textReply(evidence), structuredContent: structured };
@@ -693,10 +710,7 @@ it("preserves raw extraction manifest extensions for separate Evidence authentic
     ...textReply(value),
     structuredContent: value,
   });
-  // Shape projection discards the extension; it cannot authenticate its source ID.
-  expect(toolContract("extract_artifact").outputSchema.parse(tampered)).toEqual(
-    evidence,
-  );
+  expect(extractionOutput.parse(tampered)).toEqual(evidence);
   const admittedTampered = requireMcpOutput(
     reply(tampered),
     "extract_artifact",
@@ -705,8 +719,7 @@ it("preserves raw extraction manifest extensions for separate Evidence authentic
   expect(() => parseEvidence(admittedTampered)).toThrow(/semantic identifier/u);
 
   const authentic = evidenceFor(extendedResult);
-  const projected =
-    toolContract("extract_artifact").outputSchema.parse(authentic);
+  const projected = extractionOutput.parse(authentic);
   expect(projected).toEqual({ ...authentic, normalized_result: report });
   const admittedAuthentic = requireMcpOutput(
     reply(authentic),

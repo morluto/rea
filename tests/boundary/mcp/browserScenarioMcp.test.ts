@@ -102,64 +102,59 @@ const scenario = (origin = "https://app.example.test") => ({
   ],
 });
 
-test.each(["compact"] as const)(
-  "advertises portable browser action patterns (%s)",
-  async (profile) => {
-    const provider = new FakeBrowserScenarioProvider();
-    const session = createTestBinarySession(() => {
-      throw new Error("Schema discovery must not start a deep provider");
-    });
-    const { client } = await createApplicationMcpHarness({
-      session,
-      clientIdentity: { name: "browser-action-patterns", version: "1" },
-      serverOptions: {
-        browserScenarioCapture: provider,
-        environment: { REA_MCP_INPUT_SCHEMA_PROFILE: profile },
-      },
-    });
-    const tool = (await client.listTools()).tools.find(
-      ({ name }) => name === "capture_browser_scenario",
-    );
-    if (tool === undefined) throw new Error("Missing browser scenario tool");
-    const properties = z
-      .record(z.string(), z.unknown())
-      .parse(tool.inputSchema.properties);
-    const pending = [{ value: properties.actions, where: "actions" }];
-    const patterns: Array<{ where: string; pattern: string }> = [];
-    while (pending.length > 0) {
-      const selected = pending.pop();
-      if (
-        selected === undefined ||
-        selected.value === null ||
-        typeof selected.value !== "object"
-      )
-        continue;
-      for (const [key, value] of Object.entries(selected.value)) {
-        const where = `${selected.where}/${key}`;
-        if (key === "pattern" && typeof value === "string")
-          patterns.push({ where, pattern: value });
-        pending.push({ value, where });
-      }
+test("advertises portable browser action patterns", async () => {
+  const provider = new FakeBrowserScenarioProvider();
+  const session = createTestBinarySession(() => {
+    throw new Error("Schema discovery must not start a deep provider");
+  });
+  const { client } = await createApplicationMcpHarness({
+    session,
+    clientIdentity: { name: "browser-action-patterns", version: "1" },
+    serverOptions: {
+      browserScenarioCapture: provider,
+      environment: {},
+    },
+  });
+  const tool = (await client.listTools()).tools.find(
+    ({ name }) => name === "capture_browser_scenario",
+  );
+  if (tool === undefined) throw new Error("Missing browser scenario tool");
+  const properties = z
+    .record(z.string(), z.unknown())
+    .parse(tool.inputSchema.properties);
+  const pending = [{ value: properties.actions, where: "actions" }];
+  const patterns: Array<{ where: string; pattern: string }> = [];
+  while (pending.length > 0) {
+    const selected = pending.pop();
+    if (
+      selected === undefined ||
+      selected.value === null ||
+      typeof selected.value !== "object"
+    )
+      continue;
+    for (const [key, value] of Object.entries(selected.value)) {
+      const where = `${selected.where}/${key}`;
+      if (key === "pattern" && typeof value === "string")
+        patterns.push({ where, pattern: value });
+      pending.push({ value, where });
     }
-    const failures = patterns.flatMap(({ where, pattern }) =>
-      ["", "u", "v"].flatMap((flags) => {
-        try {
-          new RegExp(pattern, flags);
-          return [];
-        } catch (cause: unknown) {
-          return [`${where} /${pattern}/${flags}: ${String(cause)}`];
-        }
-      }),
-    );
-    expect(failures).toEqual([]);
-    expect(
-      patterns.filter(({ pattern }) =>
-        /\(\?<?[=!]|\\[1-9]|\\k</u.test(pattern),
-      ),
-    ).toEqual([]);
-    expect(provider.scenarios).toEqual([]);
-  },
-);
+  }
+  const failures = patterns.flatMap(({ where, pattern }) =>
+    ["", "u", "v"].flatMap((flags) => {
+      try {
+        new RegExp(pattern, flags);
+        return [];
+      } catch (cause: unknown) {
+        return [`${where} /${pattern}/${flags}: ${String(cause)}`];
+      }
+    }),
+  );
+  expect(failures).toEqual([]);
+  expect(
+    patterns.filter(({ pattern }) => /\(\?<?[=!]|\\[1-9]|\\k</u.test(pattern)),
+  ).toEqual([]);
+  expect(provider.scenarios).toEqual([]);
+});
 
 describe("browser scenario MCP tool", () => {
   test("runs the explicit scenario request without a permission grant", async () => {
@@ -268,7 +263,6 @@ describe("browser scenario MCP tool", () => {
         alignment: { status: "aligned", aligned_steps: 2 },
       },
     });
-    // The same capture named by its retained Evidence compares identically.
     const capturedId = Reflect.get(
       captured.structuredContent ?? {},
       "evidence_id",
@@ -408,7 +402,6 @@ test("delivers a retained summary and pages its exact steps", async () => {
     "scenario_start",
     "settle",
   ]);
-  // Delivery detail is neither sent to the provider nor recorded as a scenario parameter.
   expect(provider.scenarios[0]).not.toHaveProperty("detail");
   const parent = session.evidenceById(summary.parent_evidence_id);
   expect(parent?.operation).toBe("capture_browser_scenario");
@@ -449,4 +442,38 @@ test("delivers a retained summary and pages its exact steps", async () => {
     error: { code: "invalid_request" },
   });
   expect(provider.scenarios).toHaveLength(1);
+});
+
+test("admits a browser-socket connect scenario once and records its endpoint redacted", async () => {
+  const provider = new FakeBrowserScenarioProvider();
+  const session = createTestBinarySession(() => ({
+    execute: () => Promise.resolve(observed(null)),
+    close: () => Promise.resolve(ok(null)),
+  }));
+  const { client } = await createApplicationMcpHarness({
+    session,
+    clientIdentity: { name: "browser-scenario-socket", version: "1" },
+    serverOptions: { browserScenarioCapture: provider },
+  });
+  const socket = "ws://127.0.0.1:9222/devtools/browser/socket-id";
+  const redacted = "ws://127.0.0.1:9222/devtools/browser/[REDACTED]";
+  const captured = await client.callTool({
+    name: "capture_browser_scenario",
+    arguments: {
+      ...minimalScenario(),
+      browser: { mode: "connect", cdp_endpoint: socket, target_id: "page-1" },
+    },
+  });
+  expect(captured.isError, JSON.stringify(captured)).not.toBe(true);
+  expect(provider.scenarios[0]?.browser).toMatchObject({
+    mode: "connect",
+    cdp_endpoint: { transport: "browser_websocket", recorded: redacted },
+    target_id: "page-1",
+  });
+  expect(captured.structuredContent).toMatchObject({
+    parameters: {
+      browser: { mode: "connect", cdp_endpoint: redacted, target_id: "page-1" },
+    },
+  });
+  expect(JSON.stringify(captured.structuredContent)).not.toContain("socket-id");
 });

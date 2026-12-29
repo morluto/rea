@@ -16,6 +16,7 @@ import { webNetworkCaptureSchema } from "../../../src/domain/webNetworkCapture.j
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
+const silentCliEnv = { REA_LOG_LEVEL: "silent" } as const;
 const RULES = [
   "after-uid-literal",
   "opaque-token",
@@ -62,6 +63,7 @@ cliTest.for(["different-content", "wrong-role", "matching"] as const)(
     await writeFile(path, input);
     const result = await cli.run({
       arguments: ["environment-build", path, output, "--json"],
+      environment: silentCliEnv,
     });
     expect(result.exitCode, result.stderr).toBe(0);
     const report = environmentBuildReportSchema.parse(result.json);
@@ -111,6 +113,7 @@ cliTest(
     await writeFile(capture, "{");
     const result = await cli.run({
       arguments: ["environment-build", capture, join(root, "output"), "--json"],
+      environment: silentCliEnv,
     });
     expect(result.exitCode).toBe(1);
     expect(result.json).toMatchObject({
@@ -147,6 +150,7 @@ cliTest(
     });
 
     const inspected = await cli.run({
+      environment: silentCliEnv,
       arguments: [
         "inspect-web-network-capture",
         selectedCapture,
@@ -172,25 +176,27 @@ cliTest(
       }),
     );
     const projected = await cli.run({
+      environment: silentCliEnv,
       arguments: ["inspect-analysis-view", request, "--format", "json"],
     });
     expect(projected.exitCode, projected.stderr).toBe(0);
     const manifest = join(root, "manifest.json");
     await writeFile(manifest, projected.stdout);
-    // POSIX resolves the final dot-dot only after traversing the preceding components.
     if (process.platform !== "win32") {
       for (const command of [
         "environment-build",
         "environment-export",
       ] as const) {
         const parent = join(root, `${command}-refused`);
-        // Do not use join for the last segment: the caller's spelling matters.
         const destination = `${join(parent, "a", "b", "c")}${sep}..`;
         const args =
           command === "environment-build"
             ? [command, har, destination, "--json"]
             : [command, manifest, "--evidence", capture, destination, "--json"];
-        const refused = await cli.run({ arguments: args });
+        const refused = await cli.run({
+          arguments: args,
+          environment: silentCliEnv,
+        });
         expect(refused.exitCode, refused.stderr).toBe(1);
         expect(refused.json).toMatchObject({
           code: "invalid_request",
@@ -202,6 +208,7 @@ cliTest(
       }
     }
     const exported = await cli.run({
+      environment: silentCliEnv,
       arguments: [
         "environment-export",
         manifest,
@@ -245,6 +252,7 @@ cliTest(
       }),
     );
     const coverage = await cli.run({
+      environment: silentCliEnv,
       arguments: ["inspect-analysis-view", coverageRequest, "--format", "json"],
     });
     expect(coverage.exitCode, coverage.stderr).toBe(0);
@@ -269,6 +277,7 @@ cliTest(
     const har = join(root, "grafana.har");
     await writeFile(har, JSON.stringify(environmentManifestHar()));
     const planned = await cli.run({
+      environment: silentCliEnv,
       arguments: [
         "environment-build",
         har,
@@ -289,6 +298,7 @@ cliTest(
     const other = join(root, "grafana.saz");
     await writeFile(other, "not a capture");
     const unsupported = await cli.run({
+      environment: silentCliEnv,
       arguments: ["environment-build", other, join(root, "out"), "--json"],
     });
     expect(unsupported.exitCode).toBe(1);
@@ -298,6 +308,7 @@ cliTest(
     });
 
     const conflicting = await cli.run({
+      environment: silentCliEnv,
       arguments: [
         "environment-build",
         har,
@@ -311,13 +322,12 @@ cliTest(
     expect(conflicting.exitCode).toBe(1);
     expect(conflicting.json).toMatchObject({ code: "invalid_request" });
 
-    // Both capture readers share the field. Numeric coercion would read
-    // "0x1" as a 1 ms capture deadline.
     for (const command of [
       ["environment-build", har, "--dry-run"],
       ["inspect-web-network-capture", har, "har"],
     ]) {
       const hexDeadline = await cli.run({
+        environment: silentCliEnv,
         arguments: [...command, "--capture-timeout-ms=0x1", "--json"],
       });
       expect(hexDeadline.exitCode).toBe(1);
@@ -328,6 +338,7 @@ cliTest(
     }
 
     const noDirectory = await cli.run({
+      environment: silentCliEnv,
       arguments: ["environment-build", har, "--json"],
     });
     expect(noDirectory.exitCode).toBe(1);
@@ -338,6 +349,7 @@ cliTest(
     const emptyWorkingDirectory = join(root, "empty-cwd");
     await mkdir(emptyWorkingDirectory);
     const emptyDirectory = await cli.run({
+      environment: silentCliEnv,
       arguments: ["environment-build", har, "", "--json"],
       cwd: emptyWorkingDirectory,
     });
@@ -380,6 +392,7 @@ cliTest.for(["--dry-run=true", "--dry-run=false"] as const)(
     await writeFile(har, JSON.stringify(environmentManifestHar()));
     const result = await cli.run({
       arguments: ["environment-build", har, output, dryRun, "--json"],
+      environment: silentCliEnv,
     });
     expect(result.exitCode, result.stderr).toBe(0);
     expect(result.json).toMatchObject({
@@ -397,7 +410,6 @@ cliTest(
     const root = await createTestTempDirectory("rea-environment-build-logs-");
     const har = join(root, "grafana.har");
     await writeFile(har, JSON.stringify(environmentManifestHar()));
-    // Without REA_LOG_LEVEL the build logs its stages at info on stderr.
     const invocation = {
       arguments: ["environment-build", har, "--dry-run", "--json"],
     };

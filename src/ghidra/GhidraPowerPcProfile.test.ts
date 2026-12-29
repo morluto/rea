@@ -1,7 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { parseConfig } from "../config/parseConfig.js";
 import type {
   BinaryTarget,
   ElfFamilyMetadata,
@@ -16,11 +15,11 @@ import {
 } from "./GhidraAnalysisProfile.js";
 import { GhidraProvider } from "./GhidraProvider.js";
 import {
+  ghidraProfileConfig as configFor,
   ghidraProfileInstallationHost as host,
   simulatedInstallDirectory,
 } from "./GhidraInstallation.fixture.js";
 
-// Abbreviated from Ghidra 12.2 Processors/PowerPC/data/languages/ppc.ldefs.
 const PPC_LDEFS = `<?xml version="1.0" encoding="UTF-8"?>
 <language_definitions>
   <language processor="PowerPC" endian="big" size="32" variant="default"
@@ -38,11 +37,6 @@ const PPC_LDEFS = `<?xml version="1.0" encoding="UTF-8"?>
 </language_definitions>
 `;
 
-const configFor = (environment: NodeJS.ProcessEnv) => {
-  const parsed = parseConfig({ GHIDRA_INSTALL_DIR: "/ghidra", ...environment });
-  if (!parsed.ok) throw parsed.error;
-  return parsed.value;
-};
 const config = configFor({});
 const target = (change: Partial<ElfFamilyMetadata> = {}): BinaryTarget => ({
   path: "/fixture.elf",

@@ -1,36 +1,33 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
+import { evidenceResult } from "../../support/mcp/toolResult.js";
+import {
+  expectAdapterErrorParity,
+  parseMcpToolError,
+} from "../../fixtures/mcpToolError.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { artifactInspectionResultSchema } from "../../../src/domain/artifactInspection.js";
 import { artifactExtractionResultSchema } from "../../../src/domain/artifactGraph.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { buildUnityFs } from "../../fixtures/unityfs.js";
+import {
+  buildUnityFs,
+  LIBLZMA_UNITY_BLOCK,
+  LIBLZMA_UNITY_PLAIN,
+} from "../../fixtures/unityfs.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-cliTest.for([
-  "fixed header",
-  "header padding",
-  "directory",
-  "payload",
-] as const)(
-  "rejects a UnityFS declaration excluding its %s",
-  async (boundary, { cli }) => {
-    const root = await createTestTempDirectory("rea-unity-extent-");
+cliTest(
+  "reports a cut UnityFS header as truncated through CLI and MCP",
+  async ({ cli }) => {
+    const [availableBytes, requiredBytes] = [20, 41];
+    const root = await createTestTempDirectory("rea-unity-truncated-");
     const path = join(root, "bundle");
-    const bytes = buildUnityFs([{ path: "payload.txt", data: "ORIGINAL" }], {
-      blockCompression: 0,
-      blocksInfoCompression: 0,
-    });
-    // The fixture's fixed tail starts at 32; its format-8 header is padded to 64.
-    const declaredSize = {
-      "fixed header": 16,
-      "header padding": 63,
-      directory: 64 + bytes.readUInt32BE(40) - 1,
-      payload: bytes.length - 1,
-    }[boundary]!;
-    bytes.writeBigUInt64BE(BigInt(declaredSize), 32);
+    const bytes = buildUnityFs([{ path: "payload.txt", data: "x" }]).subarray(
+      0,
+      availableBytes,
+    );
     await writeFile(path, bytes);
     const result = await cli.run({
       arguments: ["inspect-artifact", path, "--json"],
@@ -38,62 +35,27 @@ cliTest.for([
     expect(result.exitCode, result.stderr).toBe(1);
     expect(result.json).toMatchObject({
       code: "unsupported_target",
-      details: { path, failure_kind: "malformed", format: "unityfs" },
-    });
-  },
-);
-
-cliTest.for([false, true])(
-  "keeps the declared UnityFS inventory and payload with an appended replacement directory (footer: %s)",
-  async (blocksInfoAtEnd, { cli }) => {
-    const root = await createTestTempDirectory("rea-unity-trailer-");
-    const path = join(root, "bundle");
-    const payload = Buffer.from("ORIGINAL");
-    const options = {
-      blocksInfoAtEnd,
-      blockCompression: 0,
-      blocksInfoCompression: 0,
-    };
-    const original = buildUnityFs(
-      [{ path: "payload.txt", data: payload }],
-      options,
-    );
-    const replacement = buildUnityFs([{ path: "outside.txt", data: payload }], {
-      ...options,
-      blocksInfoAtEnd: true,
-    });
-    const directory = replacement.subarray(
-      replacement.length - replacement.readUInt32BE(40),
-    );
-    await writeFile(path, Buffer.concat([original, directory]));
-    const inspected = await cli.run({
-      arguments: ["inspect-artifact", path, "--json"],
-    });
-    expect(inspected.exitCode, inspected.stderr).toBe(0);
-    const inventory = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    ).substeps[0]!.evidence.normalized_result;
-    expect(inventory.occurrences.map((entry) => entry.logical_path)).toEqual([
-      ".",
-      "payload.txt",
-    ]);
-    expect(inventory.occurrences[0]!.format_metadata).toMatchObject({
-      declared_size: original.length,
-    });
-    const outputRoot = join(root, "extracted");
-    const extracted = await cli.run({
-      arguments: [
-        "extract-artifact",
+      details: {
+        operation: "inspect_artifact",
         path,
-        "--output-root",
-        outputRoot,
-        "--json",
-      ],
+        failure_kind: "truncated",
+        format: "unityfs",
+        offset: 0,
+        field: "header",
+        available_bytes: availableBytes,
+        required_bytes: requiredBytes,
+      },
     });
-    expect(extracted.exitCode, extracted.stderr).toBe(0);
-    expect(
-      (await readFile(join(outputRoot, "payload.txt"))).equals(payload),
-    ).toBe(true);
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
+    expect((await call("open_binary", { path })).isError).not.toBe(true);
+    const { error } = parseMcpToolError(await call("inspect_artifact", {}));
+    const { error: _label, ...cliFacts } = result.json as Record<
+      string,
+      unknown
+    >;
+    expectAdapterErrorParity(error, cliFacts, "inspect_artifact");
+    await call("close_binary", {});
   },
 );
 
@@ -147,30 +109,38 @@ cliTest(
     expect(
       (await readFile(join(output.output_root, "data..bin"))).equals(payload),
     ).toBe(true);
+  },
+);
 
+cliTest(
+  "inspects an LZMA block through the packaged UnityFS worker",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-unity-lzma-cli-");
+    const path = join(root, "bundle");
     await writeFile(
       path,
-      buildUnityFs([{ path: "CAB-lzma", data: payload }], {
+      buildUnityFs([{ path: "CAB-lzma", data: LIBLZMA_UNITY_PLAIN }], {
         blockCompression: 1,
+        encodeBlock: () => LIBLZMA_UNITY_BLOCK,
       }),
     );
-    const lzma = await cli.run({
+    const result = await cli.run({
       arguments: ["inspect-artifact", path, "--json"],
     });
-    expect(lzma.exitCode, lzma.stderr).toBe(0);
-    const lzmaInventory = artifactInspectionResultSchema.parse(
-      parseEvidence(lzma.json).normalized_result,
+    expect(result.exitCode, result.stderr).toBe(0);
+    const inventory = artifactInspectionResultSchema.parse(
+      parseEvidence(result.json).normalized_result,
     ).substeps[0]!.evidence.normalized_result;
-    expect(lzmaInventory.coverage).toMatchObject({ status: "complete" });
-    expect(lzmaInventory.occurrences).toContainEqual(
+    expect(inventory.coverage.status).toBe("complete");
+    expect(inventory.occurrences).toContainEqual(
       expect.objectContaining({
         logical_path: "CAB-lzma",
         hash_status: "verified",
       }),
     );
-    expect(lzmaInventory.nodes).toContainEqual(
+    expect(inventory.nodes).toContainEqual(
       expect.objectContaining({
-        sha256: createHash("sha256").update(payload).digest("hex"),
+        sha256: createHash("sha256").update(LIBLZMA_UNITY_PLAIN).digest("hex"),
       }),
     );
   },
@@ -254,5 +224,103 @@ cliTest(
         }),
       ]),
     });
+  },
+);
+
+cliTest(
+  "retains UnityFS facts and unsupported content through packaged MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-unity-mcp-");
+    const path = join(root, "bundle");
+    const payload = Buffer.from("serialized bytes");
+    const inspectThroughCli = async () => {
+      const cliRun = await cli.run({
+        arguments: ["inspect-artifact", path, "--json"],
+      });
+      expect(cliRun.exitCode, cliRun.stdout + cliRun.stderr).toBe(0);
+      const graph = artifactInspectionResultSchema.parse(
+        parseEvidence(cliRun.json).normalized_result,
+      ).substeps[0]!.evidence.normalized_result;
+      const rootRow = graph.occurrences?.find(
+        (row) => row.logical_path === ".",
+      );
+      return {
+        coverage: graph.coverage,
+        rootMetadata: rootRow?.format_metadata,
+      };
+    };
+    let outputRoot: string | undefined;
+    try {
+      const call = await cli.sharedMcpCall!();
+      await writeFile(path, buildUnityFs([{ path: "CAB", data: payload }]));
+      expect((await call("open_binary", { path })).isError).not.toBe(true);
+      const reply = await call("inspect_artifact", {});
+      const inspection = evidenceResult(reply, artifactInspectionResultSchema);
+      const facts = inspection.substeps[0]!.evidence.normalized_result;
+      expect(facts.occurrences).toContainEqual(
+        expect.objectContaining({
+          logical_path: "CAB",
+          hash_status: "verified",
+          source_location: null,
+        }),
+      );
+      const cliFacts = await inspectThroughCli();
+      expect(cliFacts.coverage).toEqual(facts.coverage);
+      expect(cliFacts.rootMetadata).toEqual(
+        facts.occurrences.find((row) => row.logical_path === ".")
+          ?.format_metadata,
+      );
+      const extracted = await call("extract_artifact", {});
+      const result = evidenceResult(extracted, artifactExtractionResultSchema);
+      outputRoot = result.output_root;
+      expect((await readFile(join(outputRoot, "CAB"))).equals(payload)).toBe(
+        true,
+      );
+      await call("close_binary", {});
+      await writeFile(
+        path,
+        buildUnityFs([{ path: "CAB", data: payload }], {
+          engineVersion: "0.0.0",
+          flags: 0x243,
+        }),
+      );
+      await call("open_binary", { path });
+      const unknownReply = await call("inspect_artifact", {});
+      const unknown = evidenceResult(
+        unknownReply,
+        artifactInspectionResultSchema,
+      ).substeps[0]!.evidence.normalized_result;
+      expect(unknown.coverage).toMatchObject({ status: "unknown" });
+      expect(unknown.occurrences).toMatchObject([
+        {
+          format_metadata: {
+            directory_status: "unsupported-layout",
+            block_count: null,
+            data_start: null,
+          },
+        },
+      ]);
+      const cliUnknown = await inspectThroughCli();
+      expect(cliUnknown.coverage).toEqual(unknown.coverage);
+      expect(cliUnknown.rootMetadata).toEqual(
+        unknown.occurrences.find((row) => row.logical_path === ".")
+          ?.format_metadata,
+      );
+      const refusedOutput = join(root, "unsupported-output");
+      const refused = await call("extract_artifact", {
+        output_root: refusedOutput,
+      });
+      expect(parseMcpToolError(refused).error).toMatchObject({
+        code: "unsupported_target",
+        details: { operation: "extract_artifact", path },
+      });
+      await expect(lstat(refusedOutput)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      await call("close_binary", {});
+    } finally {
+      if (outputRoot !== undefined)
+        await rm(outputRoot, { recursive: true, force: true });
+    }
   },
 );

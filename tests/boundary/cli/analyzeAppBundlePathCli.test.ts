@@ -7,7 +7,6 @@ import { pe, thinMach } from "../../../src/domain/binaryTarget.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-// An unknown standing provider stops native analysis before any engine runs.
 const environment = {
   REA_LOG_LEVEL: "silent",
   REA_ANALYSIS_PROVIDER: "missing-provider",
@@ -82,7 +81,6 @@ cliTest(
     const root = await createTestTempDirectory("rea-analyze-native-dir-");
     const build = join(root, "build");
     await mkdir(join(build, "CMakeFiles"), { recursive: true });
-    // Native images only; no JavaScript, HTML, package.json or ASAR.
     await writeFile(join(build, "tool.exe"), pe(0x8664));
     await writeFile(join(build, "runtime.dll"), pe(0x8664, 64, 0x2002));
     await writeFile(join(build, "ctest.json"), '{"tests":[]}');

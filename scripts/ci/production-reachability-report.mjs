@@ -1,11 +1,11 @@
 import { spawnSync } from "node:child_process";
 import { mkdir, rm, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 
-const require = createRequire(import.meta.url);
+import { knipCli } from "../run-knip.mjs";
+
 const finding = z.object({
   name: z.string(),
   namespace: z.string().optional(),
@@ -29,11 +29,9 @@ const issue = z.strictObject({
 });
 const reportSchema = z.strictObject({ issues: z.array(issue) });
 
-/** Admit the installed Knip JSON reporter's candidate records. */
 export const parseProductionReachabilityReport = (text) =>
   reportSchema.parse(JSON.parse(text));
 
-/** Run production reachability without turning candidates into failures. */
 const recordProductionReachabilityReport = async (root = process.cwd()) => {
   const reportDirectory = join(root, ".cache", "static-checks");
   const reportPath = join(reportDirectory, "production-reachability.json");
@@ -45,7 +43,7 @@ const recordProductionReachabilityReport = async (root = process.cwd()) => {
   const result = spawnSync(
     process.execPath,
     [
-      join(dirname(require.resolve("knip")), "..", "bin", "knip.js"),
+      fileURLToPath(knipCli),
       "--config",
       "knip.production.json",
       "--production",

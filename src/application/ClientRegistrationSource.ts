@@ -3,7 +3,6 @@ import { err, ok, type Result } from "../domain/result.js";
 import { clientConfigurationRecordSchema } from "./ClientConfigurationValues.js";
 import type { ClientRegistrationProfile } from "./ClientRegistrationProfile.js";
 
-/** Native source placement is selected by the registration's connection profile. */
 export const clientRegistrationSource = (
   value: unknown,
   profile: ClientRegistrationProfile | undefined,
@@ -25,11 +24,6 @@ export const clientRegistrationSource = (
   return { source: parsed.data, connection: parsed.data, nested: false };
 };
 
-/**
- * Goose reads `env` as an alias of `envs`. The field is chosen by presence, so
- * a null alias stays a malformed environment rather than an absent one;
- * declaring both fields is ambiguous.
- */
 export const gooseEnvironmentField = (
   connection: Record<string, unknown> | undefined,
 ): Result<"env" | "envs", ConfigurationError> => {

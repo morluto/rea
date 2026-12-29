@@ -1,10 +1,13 @@
-import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
+import {
+  cliOutcomeFromResult,
+  cliFailureOutcome,
+  type CliOutcome,
+} from "../cliLogging.js";
 import { z } from "zod";
 
 import { FridaInstrumentationService } from "../application/frida/FridaInstrumentationService.js";
 import type { FridaInstrumentationPort } from "../ports/frida/FridaInstrumentationPort.js";
 import { createFridaInstrumentationProvider } from "../composition/frida.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type {
@@ -24,11 +27,9 @@ import type { Logger } from "pino";
 import type { CliInstance } from "./types.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
 
-/** Script sources stay optional in the options schema; exactly one is required. */
 const exactlyOneScriptSource =
   "Provide exactly one of --script or --script-file.";
 
-/** The CLI selects the local device when the caller selects none. */
 const localUnlessSelected = <
   Input extends { readonly device_id?: unknown; readonly remote?: unknown },
 >(
@@ -38,23 +39,17 @@ const localUnlessSelected = <
     ? { ...input, device_id: "local" }
     : input;
 
-/** Register Frida discovery and one-shot instrumentation CLI operations. */
 export const registerFridaCommands = (
   cli: CliInstance,
   logger: Logger,
   provider: FridaInstrumentationPort = createFridaInstrumentationProvider(),
 ): void => {
   const service = new FridaInstrumentationService(provider);
-  // CLI calls own a disposable provider; MCP retains its shared provider until
-  // server shutdown. Await cleanup here, including failed startup resources.
   const cleanup = { close: () => provider.closeAll() };
   const instrumentContract = contractNamed(
     FRIDA_TOOL_CONTRACTS,
     "instrument_with_frida",
   );
-  // Discovery commands take each remote member as its own option; any one
-  // supplies the whole `remote` object, so the contract names a missing
-  // address.
   const remoteMembers = {
     address: {
       name: "remoteAddress",
@@ -65,7 +60,6 @@ export const registerFridaCommands = (
     origin: { description: "Remote connection origin" },
     keepalive_interval: { name: "keepaliveInterval" },
   };
-  // Discovery admits the request MCP would send, then runs it.
   const discover =
     <Input, Value extends AnalysisPartialObservation>(
       contract: { readonly name: string; readonly inputSchema: z.ZodType },
@@ -91,7 +85,7 @@ export const registerFridaCommands = (
         "frida",
         contract.name,
         signal,
-      ).then(projectCliAnalysisResult);
+      ).then(cliOutcomeFromResult);
   const listDevices = contractNamed(FRIDA_TOOL_CONTRACTS, "list_frida_devices");
   const listProcesses = contractNamed(
     FRIDA_TOOL_CONTRACTS,
@@ -128,9 +122,6 @@ export const registerFridaCommands = (
       localUnlessSelected,
     ),
   );
-  // One target positional selects the PID or the program by mode, and the
-  // script option given selects source_kind; the handler fills those
-  // fields and the contract admits the request MCP would send.
   registerContractCommand(
     cli,
     logger,
@@ -146,8 +137,6 @@ export const registerFridaCommands = (
       },
       cliPositionals: ["target"],
       handlerFields: ["pid", "program", "source_kind"],
-      // The CLI resolves a relative script file against the caller's
-      // directory; the contract admits only absolute paths.
       callerPaths: ["path"],
       fields: {
         mode: { description: "Attach to a PID or spawn a program" },
@@ -196,12 +185,9 @@ export const registerFridaCommands = (
       },
     },
     (input, { signal, cliOptions: { target } }) => {
-      const refused = (
-        path: string,
-        message: string,
-      ): Promise<ReturnType<typeof projectAnalysisError>> =>
+      const refused = (path: string, message: string): Promise<CliOutcome> =>
         Promise.resolve(
-          projectAnalysisError(
+          cliFailureOutcome(
             new AnalysisInputError(instrumentContract.name, undefined, [
               { path: [path], reason: "invalid_value", message },
             ]),
@@ -235,11 +221,10 @@ export const registerFridaCommands = (
         ...(input.mode === "attach" ? { pid } : { program: target }),
         source_kind: input.path === undefined ? "inline" : "file",
       });
-      // The contract admits the request MCP would send.
       const admitted = instrumentContract.inputSchema.safeParse(candidate);
       if (!admitted.success)
         return Promise.resolve(
-          projectAnalysisError(
+          cliFailureOutcome(
             analysisInputErrorFromIssues(
               instrumentContract.name,
               admitted.error.issues,
@@ -262,7 +247,7 @@ export const registerFridaCommands = (
         "frida",
         instrumentContract.name,
         signal,
-      ).then(projectCliAnalysisResult);
+      ).then(cliOutcomeFromResult);
     },
   );
 };

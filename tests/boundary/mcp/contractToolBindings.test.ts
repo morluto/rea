@@ -154,8 +154,6 @@ mcpTest(
       { path, max_needed: 1024 },
     ]);
 
-    // The named binding type must accept a summary only for a detail-aware
-    // contract and must make handler variants mutually exclusive.
     type Operation = () => Promise<never>;
     type Devicetree = NonNullable<ContractToolBindings["inspect_devicetree"]>;
     type PeCertificates = NonNullable<

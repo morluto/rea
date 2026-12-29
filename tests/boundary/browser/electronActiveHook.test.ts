@@ -428,18 +428,85 @@ it("blocks shell effects, preserves return contracts, and keeps argument values 
     expect(evidence).not.toContain(value);
 });
 
+it.each([true, false])(
+  "denies main-process media consent requests and leaves status reads alone (askForMediaAccess present: %s)",
+  async (macOS) => {
+    const root = await createTestTempDirectory("rea-electron-hook-media-");
+    await writeElectronFixture(
+      root,
+      electronModuleSource +
+        `
+globalThis.__nativeMediaAccess = [];
+module.exports.systemPreferences = {
+  getMediaAccessStatus: () => "granted",
+  ...(${String(macOS)} ? { askForMediaAccess: (mediaType) => { globalThis.__nativeMediaAccess.push(mediaType); return Promise.resolve(true); } } : {}),
+};
+`,
+    );
+    const script = join(root, "media.cjs");
+    await writeFile(
+      script,
+      `const { systemPreferences } = require("electron");
+(async () => {
+  const ask = systemPreferences.askForMediaAccess;
+  const requests = typeof ask === "function" ? [ask("microphone"), ask("camera")] : [];
+  const invalid = typeof ask === "function" ? await Promise.allSettled([ask("screen")]) : [];
+  console.log(JSON.stringify({
+    present: typeof ask === "function",
+    promises: requests.map(request => request instanceof Promise),
+    granted: await Promise.all(requests),
+    invalid: invalid.map(outcome => ({
+      status: outcome.status,
+      name: outcome.status === "rejected" ? outcome.reason.name : null,
+      message: outcome.status === "rejected" ? outcome.reason.message : null,
+    })),
+    status: systemPreferences.getMediaAccessStatus("microphone"),
+    nativeCalls: globalThis.__nativeMediaAccess,
+    snapshot: globalThis.__reaElectronActiveSnapshot(),
+  }));
+})();
+`,
+    );
+    const execution = await runNode(script, root);
+    expect(execution.code, execution.stderr).toBe(0);
+    const { snapshot, ...outcomes } = JSON.parse(execution.stdout) as {
+      snapshot: { hook_error: boolean; events: unknown };
+    } & Record<string, unknown>;
+    expect(outcomes).toEqual({
+      present: macOS,
+      promises: macOS ? [true, true] : [],
+      granted: macOS ? [false, false] : [],
+      invalid: macOS
+        ? [{ status: "rejected", name: "Error", message: "Invalid media type" }]
+        : [],
+      status: "granted",
+      nativeCalls: [],
+    });
+    expect(snapshot.hook_error).toBe(false);
+    const events = electronActiveTimelineEventSchema
+      .array()
+      .parse(snapshot.events);
+    expect(events.filter(({ kind }) => kind === "permission")).toEqual(
+      Array.from({ length: macOS ? 3 : 0 }, () =>
+        expect.objectContaining({
+          event: "askForMediaAccess",
+          phase: "blocked",
+          argument_shapes: ["string"],
+          error: true,
+        }),
+      ),
+    );
+    expect(JSON.stringify(snapshot)).not.toMatch(/microphone|camera|screen/);
+  },
+);
+
 it.each([
   { held: true, refused: false },
   { held: false, refused: true },
 ])(
   "stops an application handed off by its single-instance lock (held: $held)",
   async ({ held, refused }) => {
-    const root = await createTestTempDirectory("rea-electron-hook-lock-");
-    await writeElectronFixture(root);
-    const script = join(root, "lock.cjs");
-    await writeFile(
-      script,
-      `const { app } = require("electron");
+    const execution = await runHookScript(`const { app } = require("electron");
 globalThis.__singleInstanceLockHeld = ${String(held)};
 setImmediate(async () => {
   const snapshot = globalThis.__reaElectronActiveSnapshot();
@@ -456,16 +523,11 @@ setImmediate(async () => {
 });
 const primary = app.requestSingleInstanceLock();
 process.stdout.write(JSON.stringify({ application_continued: primary }) + "\\n");
-`,
-    );
-    const execution = await runNode(script, root);
-    expect(execution.code, execution.stderr).toBe(0);
+`);
     const lines = execution.stdout
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line) as Record<string, unknown>);
-    // A refused launch belongs to the running instance: application code
-    // after the lock request must not run, and the process stays readable.
     expect(lines).toEqual([
       ...(held ? [{ application_continued: true }] : []),
       {
@@ -487,22 +549,13 @@ process.stdout.write(JSON.stringify({ application_continued: primary }) + "\\n")
 );
 
 it("classifies a dropped browser preload as preload configuration at capture", async () => {
-  const root = await createTestTempDirectory(
-    "rea-electron-hook-browser-preload-",
-  );
-  await writeElectronFixture(root);
-  const script = join(root, "browser-preload.cjs");
-  await writeFile(
-    script,
-    `Object.defineProperty(process, "type", { value: "browser" });
+  const execution =
+    await runHookScript(`Object.defineProperty(process, "type", { value: "browser" });
 const electron = require("electron");
 new electron.BrowserWindow({ webPreferences: { preload: "p".repeat(6 * 1024 * 1024) } });
 const snapshot = globalThis.__reaElectronActiveSnapshot();
 process.stdout.write(JSON.stringify(snapshot) + "\\n");
-`,
-  );
-  const execution = await runNode(script, root);
-  expect(execution.code, execution.stderr).toBe(0);
+`);
   const snapshot = JSON.parse(
     execution.stdout.trim().split("\n").at(-1) ?? "null",
   ) as {
@@ -526,12 +579,8 @@ process.stdout.write(JSON.stringify(snapshot) + "\\n");
 });
 
 it("removes observed ipcMain listeners through their original function", async () => {
-  const root = await createTestTempDirectory("rea-electron-hook-ipc-removal-");
-  await writeElectronFixture(root);
-  const script = join(root, "ipc-removal.cjs");
-  await writeFile(
-    script,
-    `const { ipcMain } = require("electron");
+  const execution =
+    await runHookScript(`const { ipcMain } = require("electron");
 const event = { sender: { id: 9 }, senderFrame: { routingId: 7 } };
 let calls = 0;
 const listener = () => { calls += 1; };
@@ -556,10 +605,7 @@ process.stdout.write(JSON.stringify({
   listeners: ["repeated", "pending-once", "fired-once"].map((channel) => ipcMain.listenerCount(channel)),
   invocations: snapshot.events.filter((item) => item.kind === "main-event-invocation").map((item) => item.channel),
 }) + "\\n");
-`,
-  );
-  const execution = await runNode(script, root);
-  expect(execution.code, execution.stderr).toBe(0);
+`);
   expect(JSON.parse(execution.stdout)).toEqual({
     calls: 2,
     repeated_after_first_removal: 1,
@@ -569,12 +615,8 @@ process.stdout.write(JSON.stringify({
 });
 
 it("removes the newest ipcMain registration across aliases and preserves the remaining callbacks", async () => {
-  const root = await createTestTempDirectory("rea-electron-hook-ipc-aliases-");
-  await writeElectronFixture(root);
-  const script = join(root, "ipc-aliases.cjs");
-  await writeFile(
-    script,
-    `const { ipcMain } = require("electron");
+  const execution =
+    await runHookScript(`const { ipcMain } = require("electron");
 const event = { sender: { id: 9 }, senderFrame: { routingId: 7 } };
 const mixed = (channel, customLink) => {
   const order = [];
@@ -603,10 +645,7 @@ console.log(JSON.stringify({
   once: { calls: onceCalls, listeners: ipcMain.listenerCount("once-then-add") },
   invocations: snapshot.events.filter((item) => item.kind === "main-event-invocation").map((item) => item.channel),
 }));
-`,
-  );
-  const execution = await runNode(script, root);
-  expect(execution.code, execution.stderr).toBe(0);
+`);
   expect(JSON.parse(execution.stdout)).toEqual({
     plain: { order: ["first", "middle"], listeners: 2 },
     linked: { order: ["first", "middle"], listeners: 2 },
@@ -616,12 +655,8 @@ console.log(JSON.stringify({
 });
 
 it("records ipcMain listeners registered by a newListener callback during once", async () => {
-  const root = await createTestTempDirectory("rea-electron-hook-ipc-nested-");
-  await writeElectronFixture(root);
-  const script = join(root, "ipc-nested.cjs");
-  await writeFile(
-    script,
-    `const { ipcMain } = require("electron");
+  const execution =
+    await runHookScript(`const { ipcMain } = require("electron");
 const event = { sender: { id: 9 }, senderFrame: { routingId: 7 } };
 let nestedCalls = 0;
 ipcMain.addListener("newListener", (channel) => {
@@ -635,10 +670,7 @@ process.stdout.write(JSON.stringify({
   nested_calls: nestedCalls,
   invocations: snapshot.events.filter((item) => item.kind === "main-event-invocation").map((item) => item.channel),
 }) + "\\n");
-`,
-  );
-  const execution = await runNode(script, root);
-  expect(execution.code, execution.stderr).toBe(0);
+`);
   expect(JSON.parse(execution.stdout)).toEqual({
     nested_calls: 1,
     invocations: ["nested", "outer"],
@@ -646,12 +678,8 @@ process.stdout.write(JSON.stringify({
 });
 
 it("keeps removal working after many fired ipcMain once registrations", async () => {
-  const root = await createTestTempDirectory("rea-electron-hook-ipc-repeat-");
-  await writeElectronFixture(root);
-  const script = join(root, "ipc-repeat.cjs");
-  await writeFile(
-    script,
-    `const { ipcMain } = require("electron");
+  const execution =
+    await runHookScript(`const { ipcMain } = require("electron");
 const event = { sender: { id: 9 }, senderFrame: { routingId: 7 } };
 let calls = 0;
 const listener = () => { calls += 1; };
@@ -668,10 +696,7 @@ process.stdout.write(JSON.stringify({
   after_once: afterOnce,
   listeners: ipcMain.listenerCount("repeated-once"),
 }) + "\\n");
-`,
-  );
-  const execution = await runNode(script, root);
-  expect(execution.code, execution.stderr).toBe(0);
+`);
   expect(JSON.parse(execution.stdout)).toEqual({
     calls: 200,
     after_once: 0,
@@ -680,12 +705,8 @@ process.stdout.write(JSON.stringify({
 });
 
 it("reports original ipcMain listeners to newListener and removeListener observers", async () => {
-  const root = await createTestTempDirectory("rea-electron-hook-ipc-meta-");
-  await writeElectronFixture(root);
-  const script = join(root, "ipc-meta.cjs");
-  await writeFile(
-    script,
-    `const { ipcMain } = require("electron");
+  const execution =
+    await runHookScript(`const { ipcMain } = require("electron");
 const event = { sender: { id: 9 }, senderFrame: { routingId: 7 } };
 const channels = new Set(["on", "removed-once", "fired-once"]);
 const added = [];
@@ -713,10 +734,7 @@ process.stdout.write(JSON.stringify({
   fired_calls: firedCalls,
   invocations: snapshot.events.filter((item) => item.kind === "main-event-invocation").map((item) => item.channel),
 }) + "\\n");
-`,
-  );
-  const execution = await runNode(script, root);
-  expect(execution.code, execution.stderr).toBe(0);
+`);
   expect(JSON.parse(execution.stdout)).toEqual({
     added_originals: true,
     removed_originals: true,
@@ -726,12 +744,8 @@ process.stdout.write(JSON.stringify({
 });
 
 it("registers and removes ipcMain once listeners through decorators installed after the hook", async () => {
-  const root = await createTestTempDirectory("rea-electron-hook-ipc-decor-");
-  await writeElectronFixture(root);
-  const script = join(root, "ipc-decorators.cjs");
-  await writeFile(
-    script,
-    `const { ipcMain } = require("electron");
+  const execution =
+    await runHookScript(`const { ipcMain } = require("electron");
 const event = { sender: { id: 9 }, senderFrame: { routingId: 7 } };
 const seen = [];
 const hookedOn = ipcMain.on;
@@ -759,10 +773,7 @@ process.stdout.write(JSON.stringify({
   calls,
   invocations: snapshot.events.filter((item) => item.kind === "main-event-invocation").map((item) => item.channel),
 }) + "\\n");
-`,
-  );
-  const execution = await runNode(script, root);
-  expect(execution.code, execution.stderr).toBe(0);
+`);
   expect(JSON.parse(execution.stdout)).toEqual({
     seen: ["on", "removeListener"],
     returns_emitter: true,
@@ -774,12 +785,8 @@ process.stdout.write(JSON.stringify({
 });
 
 it("keeps hooked ipcMain listener semantics identical to an unhooked EventEmitter", async () => {
-  const root = await createTestTempDirectory("rea-electron-hook-ipc-diff-");
-  await writeElectronFixture(root);
-  const script = join(root, "ipc-differential.cjs");
-  await writeFile(
-    script,
-    `const { ipcMain } = require("electron");
+  const execution =
+    await runHookScript(`const { ipcMain } = require("electron");
 const { EventEmitter } = require("node:events");
 const event = { sender: { id: 9 }, senderFrame: { routingId: 7 } };
 const scenario = (emitter) => {
@@ -844,10 +851,7 @@ process.stdout.write(JSON.stringify({
   plain: scenario(new EventEmitter()),
   hooked: scenario(ipcMain),
 }) + "\\n");
-`,
-  );
-  const execution = await runNode(script, root);
-  expect(execution.code, execution.stderr).toBe(0);
+`);
   const { plain, hooked } = JSON.parse(execution.stdout) as {
     plain: string[];
     hooked: string[];
@@ -921,14 +925,7 @@ console.log(JSON.stringify({ rows,
 });
 
 it("does not infer hook dispatch from an application's listener metadata", async () => {
-  const root = await createTestTempDirectory(
-    "rea-electron-hook-indirect-owner-",
-  );
-  await writeElectronFixture(root);
-  const script = join(root, "indirect-owner.cjs");
-  await writeFile(
-    script,
-    `const {ipcMain}=require("electron");
+  const execution = await runHookScript(`const {ipcMain}=require("electron");
 ipcMain.on("seed",()=>{});
 let calls=0;
 const outer=()=>{calls++;};
@@ -939,10 +936,7 @@ ipcMain.removeListener("outer",outer);
 const events=globalThis.__reaElectronActiveSnapshot().events;
 process.stdout.write(JSON.stringify({calls,remaining:ipcMain.listenerCount("outer"),
  invocations:events.filter(e=>e.kind==="main-event-invocation"&&e.channel==="outer").length,
- gaps:events.filter(e=>e.kind==="ipc-observation-gap"&&e.channel==="outer").map(e=>e.event)}));`,
-  );
-  const execution = await runNode(script, root);
-  expect(execution.code, execution.stderr).toBe(0);
+ gaps:events.filter(e=>e.kind==="ipc-observation-gap"&&e.channel==="outer").map(e=>e.event)}));`);
   expect(JSON.parse(execution.stdout)).toEqual({
     calls: 1,
     remaining: 0,
@@ -952,12 +946,8 @@ process.stdout.write(JSON.stringify({calls,remaining:ipcMain.listenerCount("oute
 });
 
 it("keeps ipcMain once self-removal through an on decorator that wraps the hook", async () => {
-  const root = await createTestTempDirectory("rea-electron-hook-ipc-wrap-");
-  await writeElectronFixture(root);
-  const script = join(root, "ipc-wrapping-decorator.cjs");
-  await writeFile(
-    script,
-    `const { ipcMain } = require("electron");
+  const execution =
+    await runHookScript(`const { ipcMain } = require("electron");
 const { EventEmitter } = require("node:events");
 const event = { sender: { id: 9 }, senderFrame: { routingId: 7 } };
 // Installed after the hook: wraps each listener and names it via .listener.
@@ -999,10 +989,7 @@ process.stdout.write(JSON.stringify({
   hooked,
   invocations: snapshot.events.filter((item) => item.kind === "main-event-invocation").map((item) => item.channel),
 }) + "\\n");
-`,
-  );
-  const execution = await runNode(script, root);
-  expect(execution.code, execution.stderr).toBe(0);
+`);
   const { plain, hooked, invocations } = JSON.parse(execution.stdout) as {
     plain: Record<string, unknown>;
     hooked: Record<string, unknown>;
@@ -1021,7 +1008,6 @@ process.stdout.write(JSON.stringify({
 });
 
 it("preserves native bulk removal through application decorators", async () => {
-  // The readonly registration is irreversible within this child.
   const modes = ["stable", "replaced", "getter", "proxy", "readonly"];
   const result = await runIpcHookFixture(`const scenario = (emitter, mode) => {
   const seen = [];
@@ -1157,17 +1143,10 @@ it("matches native once dispatch and retains only established invocations", asyn
 });
 
 const runIpcHookFixture = async (scenario: string): Promise<unknown> => {
-  const root = await createTestTempDirectory("rea-electron-hook-ipc-dispatch-");
-  await writeElectronFixture(root);
-  const script = join(root, "ipc-dispatch.cjs");
-  await writeFile(
-    script,
-    `const { ipcMain } = require("electron");
+  const execution =
+    await runHookScript(`const { ipcMain } = require("electron");
 const { EventEmitter } = require("node:events");
-${scenario}`,
-  );
-  const execution = await runNode(script, root);
-  expect(execution.code, execution.stderr).toBe(0);
+${scenario}`);
   return JSON.parse(execution.stdout);
 };
 
@@ -1205,7 +1184,6 @@ console.log(JSON.stringify(${JSON.stringify(modes)}.map(mode => ({
     hooked: Record<string, unknown>;
   }[];
   expect(rows.map(({ mode }) => mode)).toEqual(modes);
-  // Node owns whether it consults call/apply. Compare the whole trace.
   for (const { mode, plain, hooked } of rows) {
     expect(plain.remaining, mode).toBe(
       mode === "multiple-on" ? 2 : mode === "single-on" ? 1 : 0,
@@ -1269,14 +1247,8 @@ console.log(JSON.stringify(${JSON.stringify(modes)}.map(mode => ({
 });
 
 it("preserves the native once argument-list object passed to custom apply", async () => {
-  const root = await createTestTempDirectory(
-    "rea-electron-hook-ipc-once-args-",
-  );
-  await writeElectronFixture(root);
-  const script = join(root, "ipc-once-arguments.cjs");
-  await writeFile(
-    script,
-    `const { ipcMain } = require("electron");
+  const execution =
+    await runHookScript(`const { ipcMain } = require("electron");
 const { EventEmitter } = require("node:events");
 const scenario = (emitter) => {
   const event = { sender: { id: 9 } };
@@ -1293,18 +1265,13 @@ const scenario = (emitter) => {
   return { calls, argumentObject, correctReceiver, failure, remaining: emitter.listenerCount("ch") };
 };
 console.log(JSON.stringify({ plain: scenario(new EventEmitter()), hooked: scenario(ipcMain) }));
-`,
-  );
-  const execution = await runNode(script, root);
-  expect(execution.code, execution.stderr).toBe(0);
+`);
   const { plain, hooked } = JSON.parse(execution.stdout) as {
     plain: Record<string, unknown>;
     hooked: Record<string, unknown>;
   };
   expect(plain).toEqual({
     calls: 1,
-    // Newer runtimes bypass custom apply entirely. If native calls it, the
-    // callback's guard still requires its exact Arguments representation.
     argumentObject: expect.any(Boolean),
     correctReceiver: true,
     failure: null,
@@ -1319,14 +1286,8 @@ it.each([
   "object-setter",
   "object-readonly",
 ])("owns on-wrapper metadata despite inherited %s properties", async (mode) => {
-  const root = await createTestTempDirectory(
-    "rea-electron-hook-ipc-prototype-",
-  );
-  await writeElectronFixture(root);
-  const script = join(root, "ipc-inherited-listener.cjs");
-  await writeFile(
-    script,
-    `const { ipcMain } = require("electron");
+  const execution =
+    await runHookScript(`const { ipcMain } = require("electron");
 const { EventEmitter } = require("node:events");
 const mode = ${JSON.stringify(mode)};
 const scenario = (emitter) => {
@@ -1347,10 +1308,7 @@ const scenario = (emitter) => {
   return { calls, writes, failure, remaining: emitter.listenerCount("ch") };
 };
 console.log(JSON.stringify({ plain: scenario(new EventEmitter()), hooked: scenario(ipcMain) }));
-`,
-  );
-  const execution = await runNode(script, root);
-  expect(execution.code, execution.stderr).toBe(0);
+`);
   const { plain, hooked } = JSON.parse(execution.stdout) as {
     plain: Record<string, unknown>;
     hooked: Record<string, unknown>;
@@ -1506,14 +1464,8 @@ console.log(JSON.stringify({ rows,
 });
 
 it("uses the captured Array.isArray intrinsic while selecting a native listener entry", async () => {
-  const root = await createTestTempDirectory(
-    "rea-electron-hook-captured-array-is-array-",
-  );
-  await writeElectronFixture(root);
-  const script = join(root, "captured-array-is-array.cjs");
-  await writeFile(
-    script,
-    `const { EventEmitter } = require("node:events");
+  const execution =
+    await runHookScript(`const { EventEmitter } = require("node:events");
 const { ipcMain } = require("electron");
 const scenario = (emitter) => {
   const listener = function original() {};
@@ -1532,10 +1484,7 @@ const scenario = (emitter) => {
 };
 console.log(JSON.stringify({ plain: scenario(new EventEmitter()), hooked: scenario(ipcMain),
   hook_error: globalThis.__reaElectronActiveSnapshot().hook_error }));
-`,
-  );
-  const execution = await runNode(script, root);
-  expect(execution.code, execution.stderr).toBe(0);
+`);
   const result = JSON.parse(execution.stdout);
   expect(result.hook_error).toBe(false);
   expect(result.hooked).toEqual(result.plain);
@@ -1561,14 +1510,8 @@ it("keeps listener registration and removal independent of late intrinsic replac
     "Set.has",
     "Set.add",
   ];
-  const root = await createTestTempDirectory(
-    "rea-electron-hook-late-intrinsic-",
-  );
-  await writeElectronFixture(root);
-  const script = join(root, "ipc-late-intrinsic.cjs");
-  await writeFile(
-    script,
-    `const { ipcMain } = require("electron");
+  const execution =
+    await runHookScript(`const { ipcMain } = require("electron");
 const { EventEmitter } = require("node:events");
 const row = (specification) => {
   const [constructor, member] = specification.split(".");
@@ -1608,10 +1551,7 @@ const row = (specification) => {
     invocations: snapshot.events.filter(e => e.kind === "main-event-invocation" && (e.channel === onChannel || e.channel === onceChannel)).length };
 };
 console.log(JSON.stringify(${JSON.stringify(intrinsics)}.map(row)));
-`,
-  );
-  const execution = await runNode(script, root);
-  expect(execution.code, execution.stderr).toBe(0);
+`);
   const rows = JSON.parse(execution.stdout) as {
     specification: string;
     plain: Record<string, unknown>;
@@ -1649,14 +1589,8 @@ it("preserves native dispatch across bounded listener and prototype chains", asy
     remaining: 0,
     ...entry,
   }));
-  const root = await createTestTempDirectory(
-    "rea-electron-hook-chain-coverage-",
-  );
-  await writeElectronFixture(root);
-  const script = join(root, "ipc-chain-coverage.cjs");
-  await writeFile(
-    script,
-    `const { ipcMain } = require("electron");
+  const execution =
+    await runHookScript(`const { ipcMain } = require("electron");
 const { EventEmitter } = require("node:events");
 const scenario = (target, channel, { mode, once, depth, prototypeDepth }) => {
   const prior = Object.getOwnPropertyDescriptor(target, "on");
@@ -1704,10 +1638,7 @@ const rows = ${JSON.stringify(cases)}.map((entry, index) => {
     gaps: events.filter(e => e.kind === "ipc-observation-gap").map(e => ({event: e.event, channel: e.channel})) };
 });
 console.log(JSON.stringify(rows));
-`,
-  );
-  const execution = await runNode(script, root);
-  expect(execution.code, execution.stderr).toBe(0);
+`);
   const rows = JSON.parse(execution.stdout) as {
     channel: string;
     plain: Record<string, unknown>;
@@ -1740,14 +1671,8 @@ console.log(JSON.stringify(rows));
 it.each(["array", "map"])(
   "snapshots retained state without application %s iterators",
   async (kind) => {
-    const root = await createTestTempDirectory(
-      "rea-electron-hook-snapshot-iterator-",
-    );
-    await writeElectronFixture(root);
-    const script = join(root, "ipc-snapshot-iterator.cjs");
-    await writeFile(
-      script,
-      `const { ipcMain } = require("electron");
+    const execution =
+      await runHookScript(`const { ipcMain } = require("electron");
 let calls = 0, reads = 0, failure = null, snapshot;
 ipcMain.on("ch", () => { calls++; });
 ipcMain.emit("ch", { sender: { id: 9 } }, 42);
@@ -1763,10 +1688,7 @@ const copied = snapshot?.events.find(e => e.kind === "main-event-invocation");
 if (copied) { copied.channel = "changed"; copied.argument_shapes[0] = "changed"; }
 const retained = globalThis.__reaElectronActiveSnapshot().events.find(e => e.kind === "main-event-invocation");
 console.log(JSON.stringify({ calls, reads, failure, copied: !!copied, retained: {channel: retained.channel, shapes: retained.argument_shapes} }));
-`,
-    );
-    const execution = await runNode(script, root);
-    expect(execution.code, execution.stderr).toBe(0);
+`);
     expect(JSON.parse(execution.stdout)).toEqual({
       calls: 1,
       reads: 0,
@@ -1778,12 +1700,7 @@ console.log(JSON.stringify({ calls, reads, failure, copied: !!copied, retained: 
 );
 
 it("invokes handle callbacks without reading callable method properties", async () => {
-  const root = await createTestTempDirectory("rea-electron-hook-ipc-callable-");
-  await writeElectronFixture(root);
-  const script = join(root, "ipc-callable-properties.cjs");
-  await writeFile(
-    script,
-    `"use strict";
+  const execution = await runHookScript(`"use strict";
 const { ipcMain } = require("electron");
 const { EventEmitter } = require("node:events");
 const scenario = async (emitter, observed) => {
@@ -1819,10 +1736,7 @@ const scenario = async (emitter, observed) => {
   process.stdout.write(JSON.stringify({ plain: await scenario(new EventEmitter(), false),
     hooked: await scenario(ipcMain, true) }) + "\\n");
 })();
-`,
-  );
-  const execution = await runNode(script, root);
-  expect(execution.code, execution.stderr).toBe(0);
+`);
   const { plain, hooked } = JSON.parse(execution.stdout) as {
     plain: Record<string, unknown>;
     hooked: Record<string, unknown>;
@@ -1840,14 +1754,8 @@ const scenario = async (emitter, observed) => {
 it.each(["accessor", "proxy"])(
   "does not evaluate %s listener metadata while classifying ipcMain wrappers",
   async (kind) => {
-    const root = await createTestTempDirectory(
-      "rea-electron-hook-ipc-accessor-",
-    );
-    await writeElectronFixture(root);
-    const script = join(root, "ipc-listener-accessor.cjs");
-    await writeFile(
-      script,
-      `const { ipcMain } = require("electron");
+    const execution =
+      await runHookScript(`const { ipcMain } = require("electron");
 const { EventEmitter } = require("node:events");
 const event = { sender: { id: 9 } };
 const scenario = (emitter) => {
@@ -1880,10 +1788,7 @@ const scenario = (emitter) => {
   return { reads, calls, registered, failure };
 };
 process.stdout.write(JSON.stringify({ plain: scenario(new EventEmitter()), hooked: scenario(ipcMain) }) + "\\n");
-`,
-    );
-    const execution = await runNode(script, root);
-    expect(execution.code, execution.stderr).toBe(0);
+`);
     const { plain, hooked } = JSON.parse(execution.stdout) as {
       plain: Record<string, unknown>;
       hooked: Record<string, unknown>;
@@ -2010,14 +1915,8 @@ console.log(JSON.stringify({ reads: globalThis.__removeListenerReads(),
 });
 
 it("preserves native last-registration order when the last raw listener link is mutated", async () => {
-  const root = await createTestTempDirectory(
-    "rea-electron-hook-removal-mutated-lifo-",
-  );
-  await writeElectronFixture(root);
-  const script = join(root, "removal-mutated-lifo.cjs");
-  await writeFile(
-    script,
-    `const { EventEmitter } = require("node:events");
+  const execution =
+    await runHookScript(`const { EventEmitter } = require("node:events");
 const { ipcMain } = require("electron");
 const scenario = (emitter) => {
   const calls = [];
@@ -2048,10 +1947,7 @@ process.stdout.write(JSON.stringify({
   hooked: scenario(ipcMain),
   hook_error: globalThis.__reaElectronActiveSnapshot().hook_error,
 }) + "\\n");
-`,
-  );
-  const execution = await runNode(script, root);
-  expect(execution.code, execution.stderr).toBe(0);
+`);
   const result = JSON.parse(
     execution.stdout.trim().split("\n").at(-1) ?? "null",
   ) as {
@@ -2151,14 +2047,8 @@ console.log(JSON.stringify({ rows, hookError: globalThis.__reaElectronActiveSnap
 });
 
 it("preserves native direct-removal cleanup with throwing listener metadata", async () => {
-  const root = await createTestTempDirectory(
-    "rea-electron-hook-removal-accessor-gap-",
-  );
-  await writeElectronFixture(root);
-  const script = join(root, "removal-accessor-gap.cjs");
-  await writeFile(
-    script,
-    `const { ipcMain } = require("electron");
+  const execution =
+    await runHookScript(`const { ipcMain } = require("electron");
 const marker = new Error("listener metadata getter");
 let reads = 0;
 const listener = function original() {};
@@ -2174,10 +2064,7 @@ console.log(JSON.stringify({ reads, sameFailure: failure === marker,
   remaining: ipcMain.listenerCount("ch"),
   gaps: snapshot.events.filter((event) => event.kind === "ipc-observation-gap"),
   hook_error: snapshot.hook_error }));
-`,
-  );
-  const execution = await runNode(script, root);
-  expect(execution.code, execution.stderr).toBe(0);
+`);
   const result = JSON.parse(execution.stdout) as {
     readonly reads: number;
     readonly sameFailure: boolean;
@@ -2185,8 +2072,6 @@ console.log(JSON.stringify({ reads, sameFailure: failure === marker,
     readonly gaps: readonly Record<string, unknown>[];
     readonly hook_error: boolean;
   };
-  // Pinned Node24.18 removes the exact callback without reading its public
-  // metadata when no removeListener observer is registered.
   expect(result).toMatchObject({
     reads: 0,
     sameFailure: false,
@@ -2197,14 +2082,8 @@ console.log(JSON.stringify({ reads, sameFailure: failure === marker,
 });
 
 it("forwards native direct-removal bookkeeping to the real emitter", async () => {
-  const root = await createTestTempDirectory(
-    "rea-electron-hook-removal-bookkeeping-",
-  );
-  await writeElectronFixture(root);
-  const script = join(root, "removal-bookkeeping.cjs");
-  await writeFile(
-    script,
-    `const { EventEmitter } = require("node:events");
+  const execution =
+    await runHookScript(`const { EventEmitter } = require("node:events");
 const { ipcMain } = require("electron");
 const scenario = (emitter) => {
   const listener = function original() {};
@@ -2221,10 +2100,7 @@ const scenario = (emitter) => {
 };
 console.log(JSON.stringify({ plain: scenario(new EventEmitter()), hooked: scenario(ipcMain),
   hook_error: globalThis.__reaElectronActiveSnapshot().hook_error }));
-`,
-  );
-  const execution = await runNode(script, root);
-  expect(execution.code, execution.stderr).toBe(0);
+`);
   const result = JSON.parse(execution.stdout) as {
     readonly plain: {
       readonly payloads: readonly string[];
@@ -2262,14 +2138,8 @@ console.log(JSON.stringify({ plain: scenario(new EventEmitter()), hooked: scenar
 it.each([1, 2] as const)(
   "preserves owned listener accessor meta-event behavior with %s registration(s)",
   async (registrationCount) => {
-    const root = await createTestTempDirectory(
-      "rea-electron-hook-removal-meta-accessor-",
-    );
-    await writeElectronFixture(root);
-    const script = join(root, "removal-meta-accessor.cjs");
-    await writeFile(
-      script,
-      `const { EventEmitter } = require("node:events");
+    const execution =
+      await runHookScript(`const { EventEmitter } = require("node:events");
 const { ipcMain } = require("electron");
 const registrationCount = ${JSON.stringify(registrationCount)};
 const scenario = (emitter) => {
@@ -2296,10 +2166,7 @@ const plain = scenario(new EventEmitter());
 const hooked = scenario(ipcMain);
 console.log(JSON.stringify({ plain, hooked,
   hook_error: globalThis.__reaElectronActiveSnapshot().hook_error }));
-`,
-    );
-    const execution = await runNode(script, root);
-    expect(execution.code, execution.stderr).toBe(0);
+`);
     const result = JSON.parse(execution.stdout) as {
       readonly plain: {
         readonly reads: number;
@@ -2332,14 +2199,8 @@ console.log(JSON.stringify({ plain, hooked,
 );
 
 it("keeps listener ownership when native function prototype metadata changes", async () => {
-  const root = await createTestTempDirectory(
-    "rea-electron-hook-wrapper-constructor-",
-  );
-  await writeElectronFixture(root);
-  const script = join(root, "wrapper-constructor.cjs");
-  await writeFile(
-    script,
-    `const { EventEmitter } = require("node:events");
+  const execution =
+    await runHookScript(`const { EventEmitter } = require("node:events");
 const { ipcMain } = require("electron");
 const scenario = (emitter) => {
   const listener = function original() {};
@@ -2354,10 +2215,7 @@ const scenario = (emitter) => {
 };
 console.log(JSON.stringify({ plain: scenario(new EventEmitter()), hooked: scenario(ipcMain),
   hook_error: globalThis.__reaElectronActiveSnapshot().hook_error }));
-`,
-  );
-  const execution = await runNode(script, root);
-  expect(execution.code, execution.stderr).toBe(0);
+`);
   const result = JSON.parse(execution.stdout);
   expect(result.hook_error).toBe(false);
   expect(result.hooked).toEqual(result.plain);
@@ -2368,14 +2226,8 @@ console.log(JSON.stringify({ plain: scenario(new EventEmitter()), hooked: scenar
 });
 
 it("matches native custom inspection that mutates the raw listener", async () => {
-  const root = await createTestTempDirectory(
-    "rea-electron-hook-removal-inspect-mutation-",
-  );
-  await writeElectronFixture(root);
-  const script = join(root, "removal-inspect-mutation.cjs");
-  await writeFile(
-    script,
-    `const { inspect } = require("node:util");
+  const execution =
+    await runHookScript(`const { inspect } = require("node:util");
 const { EventEmitter } = require("node:events");
 const { ipcMain } = require("electron");
 const scenario = (emitter) => {
@@ -2396,10 +2248,7 @@ const scenario = (emitter) => {
 };
 console.log(JSON.stringify({ plain: scenario(new EventEmitter()), hooked: scenario(ipcMain),
   hook_error: globalThis.__reaElectronActiveSnapshot().hook_error }));
-`,
-  );
-  const execution = await runNode(script, root);
-  expect(execution.code, execution.stderr).toBe(0);
+`);
   const result = JSON.parse(execution.stdout);
   expect(result.hook_error).toBe(false);
   expect(result.hooked).toEqual(result.plain);
@@ -2670,14 +2519,8 @@ console.log(JSON.stringify({ plain: plain.calls, hooked: hooked.calls,
 });
 
 it("forwards borrowed on and once registrations without attributing calls to ipcMain", async () => {
-  const root = await createTestTempDirectory(
-    "rea-electron-hook-borrowed-registration-",
-  );
-  await writeElectronFixture(root);
-  const script = join(root, "borrowed-registration.cjs");
-  await writeFile(
-    script,
-    `const { EventEmitter } = require("node:events");
+  const execution =
+    await runHookScript(`const { EventEmitter } = require("node:events");
 const { ipcMain } = require("electron");
 const scenario = (hooked) => {
   const target = new EventEmitter();
@@ -2720,10 +2563,7 @@ console.log(JSON.stringify({ plain, hooked, failures,
   })),
   invocations: snapshot.events.filter((event) => event.kind === "main-event-invocation").length,
   hook_error: snapshot.hook_error }));
-`,
-  );
-  const execution = await runNode(script, root);
-  expect(execution.code, execution.stderr).toBe(0);
+`);
   const result = JSON.parse(execution.stdout);
   expect(result.hook_error).toBe(false);
   expect(result.hooked).toEqual(result.plain);
@@ -2765,14 +2605,8 @@ console.log(JSON.stringify({ plain, hooked, failures,
 });
 
 it("does not inspect object event channels while recording registration gaps", async () => {
-  const root = await createTestTempDirectory(
-    "rea-electron-hook-object-channel-gap-",
-  );
-  await writeElectronFixture(root);
-  const script = join(root, "object-channel-gap.cjs");
-  await writeFile(
-    script,
-    `const { EventEmitter } = require("node:events");
+  const execution =
+    await runHookScript(`const { EventEmitter } = require("node:events");
 const { ipcMain } = require("electron");
 const scenario = (hooked) => {
   const target = new EventEmitter();
@@ -2793,10 +2627,7 @@ console.log(JSON.stringify({ plain, hooked,
   gaps: snapshot.events.filter((event) => event.kind === "ipc-observation-gap").map((event) => ({
     channel: event.channel, event: event.event, target: event.target,
   })), hook_error: snapshot.hook_error }));
-`,
-  );
-  const execution = await runNode(script, root);
-  expect(execution.code, execution.stderr).toBe(0);
+`);
   const result = JSON.parse(execution.stdout);
   expect(result.hook_error).toBe(false);
   expect(result.hooked).toEqual(result.plain);
@@ -2808,14 +2639,8 @@ console.log(JSON.stringify({ plain, hooked,
 });
 
 it("preserves borrowed removeAllListeners callback identity", async () => {
-  const root = await createTestTempDirectory(
-    "rea-electron-hook-borrowed-remove-all-identity-",
-  );
-  await writeElectronFixture(root);
-  const script = join(root, "borrowed-remove-all-identity.cjs");
-  await writeFile(
-    script,
-    `const { EventEmitter } = require("node:events");
+  const execution =
+    await runHookScript(`const { EventEmitter } = require("node:events");
 const { ipcMain } = require("electron");
 const publicListener = (() => {
   const listener = function original() {};
@@ -2851,10 +2676,7 @@ console.log(JSON.stringify({
   failure,
   hook_error: globalThis.__reaElectronActiveSnapshot().hook_error,
 }));
-`,
-  );
-  const execution = await runNode(script, root);
-  expect(execution.code, execution.stderr).toBe(0);
+`);
   expect(JSON.parse(execution.stdout)).toEqual({
     controlReceivedPublic: true,
     borrowedReceivedPublic: true,
@@ -2866,14 +2688,8 @@ console.log(JSON.stringify({
 });
 
 it("does not coerce object channels before native listener removal", async () => {
-  const root = await createTestTempDirectory(
-    "rea-electron-hook-object-channel-",
-  );
-  await writeElectronFixture(root);
-  const script = join(root, "object-channel.cjs");
-  await writeFile(
-    script,
-    `const { EventEmitter } = require("node:events");
+  const execution =
+    await runHookScript(`const { EventEmitter } = require("node:events");
 const { ipcMain } = require("electron");
 const scenario = (emitter) => {
   let conversions = 0;
@@ -2888,10 +2704,7 @@ const scenario = (emitter) => {
 };
 console.log(JSON.stringify({ plain: scenario(new EventEmitter()), hooked: scenario(ipcMain),
   hook_error: globalThis.__reaElectronActiveSnapshot().hook_error }));
-`,
-  );
-  const execution = await runNode(script, root);
-  expect(execution.code, execution.stderr).toBe(0);
+`);
   const result = JSON.parse(execution.stdout) as {
     readonly plain: {
       readonly conversions: number;
@@ -2909,14 +2722,8 @@ console.log(JSON.stringify({ plain: scenario(new EventEmitter()), hooked: scenar
 });
 
 it("removes observed ipcMain registrations after the public listener link is deleted", async () => {
-  const root = await createTestTempDirectory(
-    "rea-electron-hook-removal-deleted-link-",
-  );
-  await writeElectronFixture(root);
-  const script = join(root, "removal-deleted-link.cjs");
-  await writeFile(
-    script,
-    `const { EventEmitter } = require("node:events");
+  const execution =
+    await runHookScript(`const { EventEmitter } = require("node:events");
 const { ipcMain } = require("electron");
 const scenario = (emitter) => {
   const listener = () => {};
@@ -2939,10 +2746,7 @@ process.stdout.write(JSON.stringify({
   hooked: scenario(ipcMain),
   hook_error: globalThis.__reaElectronActiveSnapshot().hook_error,
 }) + "\\n");
-`,
-  );
-  const execution = await runNode(script, root);
-  expect(execution.code, execution.stderr).toBe(0);
+`);
   const result = JSON.parse(
     execution.stdout.trim().split("\n").at(-1) ?? "null",
   ) as {
@@ -3027,14 +2831,8 @@ console.log(JSON.stringify({ rows, hookError: globalThis.__reaElectronActiveSnap
 });
 
 it("preserves direct removeListener and off cleanup for changed or deleted raw listener links", async () => {
-  const root = await createTestTempDirectory(
-    "rea-electron-hook-removal-direct-link-",
-  );
-  await writeElectronFixture(root);
-  const script = join(root, "removal-direct-link.cjs");
-  await writeFile(
-    script,
-    `const { EventEmitter } = require("node:events");
+  const execution =
+    await runHookScript(`const { EventEmitter } = require("node:events");
 const { ipcMain } = require("electron");
 const scenario = (emitter, method, link) => {
   const channel = method + "-" + link;
@@ -3060,10 +2858,7 @@ console.log(JSON.stringify({
   outcomes,
   hook_error: globalThis.__reaElectronActiveSnapshot().hook_error,
 }));
-`,
-  );
-  const execution = await runNode(script, root);
-  expect(execution.code, execution.stderr).toBe(0);
+`);
   const removed = { remaining: 0, returnedEmitter: true };
   const unchangedNativeOutcome = {
     changed: { plain: removed, hooked: removed },
@@ -3314,7 +3109,6 @@ it("rejects a file URL whose hostname is not empty", async () => {
   );
   const result = await runNode(script, root);
   expect(result.code, result.stderr).toBe(0);
-  // The URL standard ignores a localhost file host, so this URL is a local path.
   expect(JSON.parse(result.stdout)).toEqual({
     remote: "External navigation is blocked",
     localhost: "allowed",
@@ -3404,7 +3198,6 @@ it.each([
   `,
   );
 
-  // Establish Electron's observed argv before loading the hook.
   const result = await runNode(script, root, undefined, [], false);
   expect(result.code, result.stderr).toBe(0);
   expect(JSON.parse(result.stdout)).toEqual({
@@ -3416,6 +3209,16 @@ it.each([
     hook_error: !restored && mode !== "absent",
   });
 });
+
+const runHookScript = async (scriptSource: string, moduleSource?: string) => {
+  const root = await createTestTempDirectory("rea-electron-hook-");
+  await writeElectronFixture(root, moduleSource);
+  const script = join(root, "scenario.cjs");
+  await writeFile(script, scriptSource);
+  const execution = await runNode(script, root);
+  expect(execution.code, execution.stderr).toBe(0);
+  return execution;
+};
 
 const writeElectronFixture = async (
   root: string,

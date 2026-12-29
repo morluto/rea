@@ -31,7 +31,7 @@ import {
 import { ArtifactResourceScope } from "./ArtifactResourceScope.js";
 import { artifactFileAdmissionFailure } from "./ArtifactFileAdmission.js";
 import { NonRegularFileReadError } from "../filesystem/RegularFile.js";
-import { artifactReaderLimitFailure } from "./index.js";
+import { artifactReaderLimitFailure, readAdmittedRange } from "./index.js";
 import { targetDigestChangedFailure } from "./withArtifactTargetIdentity.js";
 import {
   malformedInput,
@@ -45,6 +45,17 @@ import {
   type FormatTargetFailure,
 } from "../domain/targetFailure.js";
 import { AnalysisTargetFailureError } from "../domain/analysisErrorCore.js";
+
+const projectSelectedArtifactFailure = (operation: string, cause: unknown) =>
+  projectAnalysisError(
+    translateArtifactFailure(operation, "/selected/artifact", cause),
+  );
+
+const withFailedClose = (failure: ArtifactReaderFailure) =>
+  ArtifactReaderFailure.withCleanup(failure, {
+    reason: "close failed",
+    resources: ["handle"],
+  });
 
 it("projects a Zstandard frame-cap as an adjustable artifact limit", () => {
   expect(
@@ -167,7 +178,6 @@ it.each([
     expectPending();
     await scope.close();
     expect(descriptor.fd).toBe(-1);
-    // Malformed, truncated and unsupported bytes are all target refusals.
     expect(projectAnalysisError(selected)).toMatchObject({
       code: "unsupported_target",
       category: "unsupported_target",
@@ -180,8 +190,6 @@ it.each([
         partial_observation: observation,
       },
     });
-    // An inventory refusal of the same bytes is the same target failure of
-    // the selected path, with the format owner's facts.
     expect(projectAnalysisError(generic)).toMatchObject({
       code: "unsupported_target",
       category: "unsupported_target",
@@ -233,12 +241,9 @@ it.each([
       "bytes",
       required,
     );
-    const projected = projectAnalysisError(
-      translateArtifactFailure(
-        "inspect_artifact",
-        "/selected/artifact",
-        failure,
-      ),
+    const projected = projectSelectedArtifactFailure(
+      "inspect_artifact",
+      failure,
     );
     expect(projected).toMatchObject({
       retryable: false,
@@ -252,6 +257,29 @@ it.each([
   },
 );
 
+it("preserves an oversized lower bound without suggesting an impossible increase", () => {
+  const lowerBound = BigInt(Number.MAX_SAFE_INTEGER) + 1n;
+  const failure = artifactReaderLimitFailure(
+    "artifact_limits.expanded_bytes",
+    10,
+    "bytes",
+    { lowerBound },
+  );
+  const projected = projectSelectedArtifactFailure("inspect_artifact", failure);
+  expect(projected).toMatchObject({
+    details: {
+      reader_limit: { lower_bound: lowerBound.toString(), can_increase: false },
+    },
+  });
+  expect(projected).not.toHaveProperty("details.reader_limit.required_value");
+  expect(projected.remediation.action).not.toContain(projected.message);
+  expect(projected.remediation.action).toContain("No supported increase");
+  expect(projected.message).not.toContain("No supported increase");
+  expect(failure.message).toContain(
+    "at least " + lowerBound.toString() + " bytes",
+  );
+});
+
 it("preserves adjustable reader admission facts and gives cleanup priority", () => {
   const failure = artifactReaderLimitFailure(
     "artifact_limits.node_sea.argument_count",
@@ -259,10 +287,10 @@ it("preserves adjustable reader admission facts and gives cleanup priority", () 
     "count",
     2,
   );
-  const adjustable = projectAnalysisError(
-    translateArtifactFailure("inspect_artifact", "/selected/artifact", failure),
+  const adjustable = projectSelectedArtifactFailure(
+    "inspect_artifact",
+    failure,
   );
-  // The same arguments hit the same limit: the caller raises it first.
   expect(adjustable).toMatchObject({
     code: "resource_constraint",
     retryable: false,
@@ -281,13 +309,13 @@ it("preserves adjustable reader admission facts and gives cleanup priority", () 
   expect(adjustable.remediation.action).toContain(
     "retry the same complete artifact",
   );
+  expect(adjustable.remediation.action).not.toContain(adjustable.message);
+  expect(adjustable.message).not.toContain("retry");
   const wrapped = ArtifactReaderFailure.withCleanup(failure, {
     reason: "Reader descriptor release failed",
     resources: ["owned input descriptor"],
   });
-  const projected = projectAnalysisError(
-    translateArtifactFailure("inspect_artifact", "/selected/artifact", wrapped),
-  );
+  const projected = projectSelectedArtifactFailure("inspect_artifact", wrapped);
   expect(projected.retryable).toBe(false);
   expect(projected.details).toMatchObject({
     reader_limit: adjustable.details?.reader_limit,
@@ -304,12 +332,9 @@ it.each(["capacity", "file-size", "memory"] as const)(
       "The specific reader allowance was exceeded",
       { boundary },
     );
-    const result = projectAnalysisError(
-      translateArtifactFailure(
-        "inventory_artifact",
-        "/selected/artifact",
-        failure,
-      ),
+    const result = projectSelectedArtifactFailure(
+      "inventory_artifact",
+      failure,
     );
     expect(result).toMatchObject({
       code: "partial",
@@ -317,18 +342,9 @@ it.each(["capacity", "file-size", "memory"] as const)(
       message: failure.message,
       details: { boundary, detail: failure.message },
     });
-    const wrapped = ArtifactReaderFailure.withCleanup(failure, {
-      reason: "close failed",
-      resources: ["handle"],
-    });
+    const wrapped = withFailedClose(failure);
     expect(
-      projectAnalysisError(
-        translateArtifactFailure(
-          "inventory_artifact",
-          "/selected/artifact",
-          wrapped,
-        ),
-      ),
+      projectSelectedArtifactFailure("inventory_artifact", wrapped),
     ).toMatchObject({
       code: "cleanup_incomplete",
       details: { boundary, cleanup: "incomplete", resources: ["handle"] },
@@ -340,18 +356,9 @@ it("reports a parser limit even when artifact cleanup also fails", () => {
   const failure = new ArtifactReaderFailure("limit", "Plist decode limit", {
     parserLimit: { name: "plist-decode-bytes", maximum: 512 },
   });
-  const wrapped = ArtifactReaderFailure.withCleanup(failure, {
-    reason: "close failed",
-    resources: ["handle"],
-  });
+  const wrapped = withFailedClose(failure);
   expect(
-    projectAnalysisError(
-      translateArtifactFailure(
-        "inspect_keyed_archive",
-        "/selected/artifact",
-        wrapped,
-      ),
-    ),
+    projectSelectedArtifactFailure("inspect_keyed_archive", wrapped),
   ).toMatchObject({
     code: "cleanup_incomplete",
     details: {
@@ -381,26 +388,15 @@ it("keeps a fixed reader ceiling's refusal through cleanup wrapping and public p
     unit: "records",
   };
   expect(
-    projectAnalysisError(
-      translateArtifactFailure(
-        "inspect_artifact",
-        "/selected/artifact",
-        failure,
-      ),
-    ),
+    projectSelectedArtifactFailure("inspect_artifact", failure),
   ).toMatchObject({
     code: "resource_constraint",
     retryable: false,
     message: failure.message,
     details: { refusal },
   });
-  const wrapped = ArtifactReaderFailure.withCleanup(failure, {
-    reason: "close failed",
-    resources: ["handle"],
-  });
-  const projected = projectAnalysisError(
-    translateArtifactFailure("inspect_artifact", "/selected/artifact", wrapped),
-  );
+  const wrapped = withFailedClose(failure);
+  const projected = projectSelectedArtifactFailure("inspect_artifact", wrapped);
   expect(projected).toMatchObject({
     code: "cleanup_incomplete",
     retryable: false,
@@ -421,9 +417,7 @@ it("keeps producer-owned recovery through cleanup wrapping and public projection
     reason: "Owned staging cleanup needs retry",
     resources: ["owned staging"],
   });
-  const projected = projectAnalysisError(
-    translateArtifactFailure("inspect_artifact", "/selected/artifact", wrapped),
-  );
+  const projected = projectSelectedArtifactFailure("inspect_artifact", wrapped);
   expect(projected.message).toBe(userMessage);
   expect(projected.remediation.action).toBe(userMessage);
   expect(projected.details?.detail).toBe("Exact command diagnostic");
@@ -461,28 +455,13 @@ it("names the failed integrity check through cleanup wrapping and public project
     { integrityCheck: "container-identity" },
   );
   expect(
-    projectAnalysisError(
-      translateArtifactFailure(
-        "inventory_artifact",
-        "/selected/artifact",
-        failure,
-      ),
-    ),
+    projectSelectedArtifactFailure("inventory_artifact", failure),
   ).toMatchObject({
     details: { reason: "integrity", integrity_check: "container-identity" },
   });
-  const wrapped = ArtifactReaderFailure.withCleanup(failure, {
-    reason: "close failed",
-    resources: ["handle"],
-  });
+  const wrapped = withFailedClose(failure);
   expect(
-    projectAnalysisError(
-      translateArtifactFailure(
-        "inventory_artifact",
-        "/selected/artifact",
-        wrapped,
-      ),
-    ),
+    projectSelectedArtifactFailure("inventory_artifact", wrapped),
   ).toMatchObject({
     code: "cleanup_incomplete",
     details: {
@@ -499,13 +478,7 @@ it("names the failed integrity check through cleanup wrapping and public project
     artifactIntegrityDetails("main.js", null, null, true),
   );
   expect(
-    projectAnalysisError(
-      translateArtifactFailure(
-        "extract_artifact",
-        "/selected/artifact",
-        unpacked,
-      ),
-    ),
+    projectSelectedArtifactFailure("extract_artifact", unpacked),
   ).toMatchObject({
     details: {
       logical_path: "main.js",
@@ -526,24 +499,47 @@ it("keeps the named integrity check through descriptor cleanup", async () => {
       },
     ),
   );
-  expect(
-    projectAnalysisError(
-      translateArtifactFailure(
-        "extract_artifact",
-        "/selected/artifact",
-        wrapped,
-      ),
-    ),
-  ).toMatchObject({
+  const error = translateArtifactFailure("extract_artifact", path, wrapped);
+  expect(projectAnalysisError(error)).toMatchObject({
     code: "cleanup_incomplete",
     details: { integrity_check: "read-coverage", resources: [path] },
   });
   await scope.close();
+  expect(error.cleanupIncomplete).toBe(false);
+  expect(projectAnalysisError(error)).toMatchObject({
+    details: { reason: "integrity", integrity_check: "read-coverage" },
+  });
 });
 
-// A changed check is retryable after backoff; any other check, such as a
-// session target that no longer matches its admitted digest, fails the same
-// way on an unchanged retry and keeps the reader's reopen recovery.
+it.each([
+  [1, "1 byte"],
+  [5, "5 bytes"],
+] as const)(
+  "reports the actual count when a four-byte read returns %i",
+  async (received, count) => {
+    const result = await readAdmittedRange(
+      "Metadata",
+      { readRange: async () => Buffer.alloc(received) },
+      10,
+      4,
+    ).catch((cause: unknown) => {
+      if (!(cause instanceof ArtifactReaderFailure)) throw cause;
+      return projectAnalysisError(
+        readerIntegrityFailure("inspect_artifact", "/artifacts/data", cause),
+      );
+    });
+    expect(result).toMatchObject({
+      code: "artifact_changed",
+      retry_class: "same_call",
+      details: {
+        path: "/artifacts/data",
+        integrity_check: "read-coverage",
+        reason: `Metadata read at byte offset 10 returned ${count} instead of 4.`,
+      },
+    });
+  },
+);
+
 it("reports a reader integrity failure as changed only for a changed check", () => {
   const failure = new ArtifactReaderFailure("integrity", "container moved", {
     integrityCheck: "container-identity",
@@ -596,8 +592,6 @@ it("reports a reader integrity failure as changed only for a changed check", () 
   expect(stale.retry_class).not.toBe("same_call");
 });
 
-// A reader's target reasons mean the bytes; only `path` names the
-// caller's selection. A non-regular source is a path-kind refusal at its owner.
 it("keeps only a path-kind reader refusal a selection error", () => {
   const operation = "inspect_erlang_beam";
   const path = "/artifacts/app.beam";
@@ -624,7 +618,6 @@ it("keeps only a path-kind reader refusal a selection error", () => {
   });
 });
 
-/** One owner failure of each format kind, with every shared fact set. */
 const formatFailure = (
   kind: (typeof FORMAT_TARGET_FAILURE_KINDS)[number],
 ): FormatTargetFailure => {

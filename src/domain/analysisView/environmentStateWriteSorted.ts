@@ -1,3 +1,4 @@
+import type { StateRecordFacts } from "../environment/StateRecordChronology.js";
 import type { JsonValue } from "../jsonValue.js";
 import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js";
 import {
@@ -13,7 +14,6 @@ import {
   type StateEntity,
   type StateItemView,
   type StateListView,
-  type StateRecordFacts,
   type StateView,
 } from "./environmentStateRules.js";
 import {
@@ -24,58 +24,53 @@ import {
 import type { WriteIo } from "./environmentStateWriteEffects.js";
 import { ENTRY_BYTES, textBytes } from "./webNetworkRouteTemplates.js";
 
-/** Whether a string array is in code-point order. */
 const inOrder = (values: readonly string[]): boolean =>
   values.every(
     (value, index) => index === 0 || compare(values[index - 1]!, value) <= 0,
   );
 
-/** A string array with at least two distinct values, the only kind that shows an order. */
 const ordered = (value: JsonValue | undefined): value is string[] =>
   value !== undefined && isStringArray(value) && new Set(value).size >= 2;
 
-/** Whether no object a read shows lists the field as a string array out of order. */
 const listedSorted = (shown: readonly JsonObject[], field: string): boolean =>
   shown.every((object) => {
     const value = ownMember(object, field);
     return !ordered(value) || inOrder(value);
   });
 
-/** An entity's value of a field as one view shows it: its own recorded value, else the stored one. */
 const shownBy = (
   entity: StateEntity,
-  tool: string,
+  own: JsonObject | undefined,
   field: string,
 ): JsonValue | undefined => {
-  const own = entity.view_fields.find(
-    (candidate) => candidate.tool === tool,
-  )?.fields;
   return own !== undefined && Object.hasOwn(own, field)
     ? own[field]
     : ownMember(entity.fields, field);
 };
 
-/** Fields every initial entity shows, as the view renders it, as a sorted string array or null, one with two distinct strings. */
 export const sortableFields = (
   view: Pick<StateItemView | StateListView, "tool" | "fields">,
   entities: readonly StateEntity[],
-): string[] =>
-  view.fields.filter((field) => {
+): string[] => {
+  const projections: (JsonObject | undefined)[] = [];
+  return view.fields.filter((field) => {
     let distinct = false;
-    for (const entity of entities) {
-      const value = shownBy(entity, view.tool, field);
+    for (const [index, entity] of entities.entries()) {
+      if (index === projections.length) {
+        projections.push(
+          entity.view_fields.find((candidate) => candidate.tool === view.tool)
+            ?.fields,
+        );
+      }
+      const value = shownBy(entity, projections[index], field);
       if (value === undefined || value === null) continue;
       if (!isStringArray(value) || !inOrder(value)) return false;
       distinct ||= new Set(value).size >= 2;
     }
     return distinct;
   });
+};
 
-/**
- * Whether a sorted read of a written array could as well list values by when the application first
- * held them: those the initial state held first, then the rest in written order, as an application
- * ordering by tag id or creation would.
- */
 const creationOrderFits = (
   shown: readonly string[],
   written: readonly string[],
@@ -95,20 +90,10 @@ interface Candidates {
   readonly fields: string[];
 }
 
-/**
- * Array fields a view lists sorted however they were written, as APIs that keep tags as sets do.
- * A field is learned only from a read the gate counts that fails with the stored order and passes
- * with it sorted, where the order could not be the written one or the order the application first
- * held the values in; one counted read listing it unsorted rules it out for that view, learned or
- * not. The stored value keeps the written order, so a write's response still echoes it; every view
- * of the type that could sort the field sorts it once one does.
- */
 export class SortedArrays {
   readonly #candidates = new Map<string, Candidates>();
   readonly #adopted = new Map<string, string[]>();
-  /** Retired views retain their former sort fields only for checking later values. */
   readonly #retired = new Map<string, string[]>();
-  /** Values each type's initial entities held, per candidate field. */
   readonly #existing = new Map<string, Set<string>>();
 
   constructor(
@@ -134,10 +119,13 @@ export class SortedArrays {
     }
   }
 
-  /** The serving projection: recorded after ordering was disproved, otherwise with learned sorts. */
+  isRetired(tool: string): boolean {
+    return this.#retired.has(tool);
+  }
+
   view(view: StateView): StateView {
     if (view.shape !== "item" && view.shape !== "list") return view;
-    if (this.#retired.has(view.tool))
+    if (this.isRetired(view.tool))
       return {
         tool: view.tool,
         shape: "recorded",
@@ -146,24 +134,12 @@ export class SortedArrays {
     return this.comparisonView(view);
   }
 
-  /** A retired view still describes where values were observed, but cannot supply serving proof. */
   comparisonView(view: StateView): StateView {
     if (view.shape !== "item" && view.shape !== "list") return view;
     const fields = this.#retired.get(view.tool) ?? this.#adopted.get(view.tool);
     return fields === undefined ? view : { ...view, sorted_arrays: fields };
   }
 
-  /** The serving projections exported after simulation. */
-  views(views: readonly StateView[]): StateView[] {
-    return views.map((view) => this.view(view));
-  }
-
-  /**
-   * Note what a read the gate counts shows, then retry it if it failed: the outcome with the fewest
-   * candidate fields sorted that make it pass, which the type's views then keep; the outcome as it
-   * was, without any learned field the read lists unsorted, when none does, the passing check is
-   * blocked or the read's order is ambiguous.
-   */
   retry(
     view: StateView,
     read: { readonly record: StateRecordFacts; readonly outcome: CheckOutcome },
@@ -181,13 +157,11 @@ export class SortedArrays {
         : (check({ ...view, sorted_arrays: retired }, (body) =>
             this.#comparisonBody(view, retired, body),
           ) ?? read.outcome);
-    // A view with no candidate or learned field left has nothing to note or retry, so its read is never parsed.
     if (!this.#candidates.has(view.tool) && !this.#adopted.has(view.tool))
       return read.outcome;
     const shown = this.#shown(view, read.record);
     this.#ruleOut(view.tool, shown);
     const adopted = this.#adopted.get(view.tool) ?? [];
-    // Retire ordering proof, but still check values independently of the withdrawn array order.
     if (this.#unlearn(view.tool, shown))
       return (
         check({ ...view, sorted_arrays: adopted }, (body) =>
@@ -223,7 +197,6 @@ export class SortedArrays {
     return outcome;
   }
 
-  /** Compare a retired view's values as multisets only for its formerly sorted string-array fields. */
   #comparisonBody(
     view: StateItemView | StateListView,
     fields: readonly string[],
@@ -250,7 +223,6 @@ export class SortedArrays {
     );
   }
 
-  /** The entity objects a read recorded at the view's pointer. */
   #shown(view: StateItemView | StateListView, record: StateRecordFacts) {
     return this.facts.io.withBody(record.ordinal, (body): JsonObject[] => {
       if (body === undefined || body === null) return [];
@@ -261,7 +233,6 @@ export class SortedArrays {
     });
   }
 
-  /** A read listing a candidate field unsorted shows its view does not sort it. */
   #ruleOut(tool: string, shown: readonly JsonObject[]): void {
     const entry = this.#candidates.get(tool);
     if (entry === undefined) return;
@@ -271,7 +242,6 @@ export class SortedArrays {
       this.#candidates.set(tool, { ...entry, fields: left });
   }
 
-  /** Contradictory ordering makes the view recorded and invalidates its earlier confirmations. */
   #unlearn(tool: string, shown: readonly JsonObject[]): boolean {
     const adopted = this.#adopted.get(tool) ?? [];
     const kept = adopted.filter((field) => listedSorted(shown, field));
@@ -282,7 +252,6 @@ export class SortedArrays {
     return true;
   }
 
-  /** Whether a read shows a written array of an entity it covers in an order neither the written one nor the order the values were first held in. */
   #telling(
     view: StateItemView | StateListView,
     shown: readonly JsonObject[],
@@ -311,14 +280,16 @@ export class SortedArrays {
     });
   }
 
-  /** Sort the fields in every view of the type that could sort them. */
   #adopt(type: string, fields: readonly string[]): void {
+    const adopting = new Set(fields);
     for (const [tool, entry] of this.#candidates) {
       if (entry.type !== type) continue;
-      const taken = entry.fields.filter((field) => fields.includes(field));
+      const taken: string[] = [];
+      const left: string[] = [];
+      for (const field of entry.fields)
+        (adopting.has(field) ? taken : left).push(field);
       if (taken.length === 0) continue;
       this.#adopted.set(tool, [...(this.#adopted.get(tool) ?? []), ...taken]);
-      const left = entry.fields.filter((field) => !taken.includes(field));
       if (left.length === 0) this.#candidates.delete(tool);
       else this.#candidates.set(tool, { ...entry, fields: left });
     }
