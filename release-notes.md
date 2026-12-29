@@ -6670,6 +6670,7 @@
 * **mcp:** synchronize stdio drain checks with stream events ([#24789](https://github.com/morluto/rea/issues/24789)) ([0cb481e](https://github.com/morluto/rea/commit/0cb481e9de73421eb590f14b609090530f6afb04))
 * **mcp:** traverse only schema-valued JSON Schema positions ([#10458](https://github.com/morluto/rea/issues/10458)) ([20edead](https://github.com/morluto/rea/commit/20edeadb3776710d022bbfec73b42d9abde814dd))
 * **mcp:** use the provider-free session in browser runtime cases ([#26411](https://github.com/morluto/rea/issues/26411)) ([71d704c](https://github.com/morluto/rea/commit/71d704c8320aea6a096a7173cea47b6d712a548a))
+* **mcp:** use the shared contract for five more cancelled scans ([#26539](https://github.com/morluto/rea/issues/26539)) ([f5c2a1e](https://github.com/morluto/rea/commit/f5c2a1ee71151ce3252a31b6710e48d4f60398cb))
 * **mcp:** verify browser cleanup with fresh connections ([#20021](https://github.com/morluto/rea/issues/20021)) ([99fc1e1](https://github.com/morluto/rea/commit/99fc1e104f1f14e7a077c339d8a5f470c60f34b5))
 * **mcp:** verify cancellation during JavaScript reply encoding ([#25676](https://github.com/morluto/rea/issues/25676)) ([6a676ec](https://github.com/morluto/rea/commit/6a676eccd2310d815c5267f8d05f9394f6ae99e4))
 * **mcp:** verify event delivery at the HTTP message limit ([#24794](https://github.com/morluto/rea/issues/24794)) ([1494906](https://github.com/morluto/rea/commit/14949067f3030048bfee99a89c457c348ef56b36))
