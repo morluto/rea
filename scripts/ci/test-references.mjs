@@ -178,7 +178,7 @@ export const referencesOf = (path, source) => {
   };
 };
 
-export const mayImport = (file, source, targets) => {
+export const mayImport = (file, source, targets, kind = "file") => {
   let decoded;
   if (/%[\da-fA-F]{2}/u.test(source)) {
     try {
@@ -197,7 +197,9 @@ export const mayImport = (file, source, targets) => {
         posix.dirname(file).includes(".test.");
       if (!mentionsTest) continue;
     }
-    const stem = posix.basename(target).replace(/\.m?ts$/u, ".");
+    const name = posix.basename(target);
+    const stem =
+      kind === "directory" ? name + "/" : name.replace(/\.m?ts$/u, ".");
     if (source.includes(stem) || file.includes(stem) || decoded?.includes(stem))
       return true;
   }
