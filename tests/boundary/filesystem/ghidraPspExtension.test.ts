@@ -67,6 +67,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const inspectExtension = (root: string) =>
+  inspectGhidraPspExtension(root, INSTALL_VERSION, new ArtifactResourceScope());
+
 const pspAbiFlags: MipsAbiFlags = {
   version: 0,
   isaLevel: 2,
@@ -226,11 +229,7 @@ describe.skipIf(process.platform === "win32")(
 
     it("fails before starting a provider after resolved extension bytes change", async () => {
       const { directory, root } = await installation();
-      const extension = await inspectGhidraPspExtension(
-        root,
-        INSTALL_VERSION,
-        new ArtifactResourceScope(),
-      );
+      const extension = await inspectExtension(root);
       await writeFile(join(root, "lib/extension.jar"), "changed loader");
       const spawn = vi.fn();
       const launcher = new GhidraHeadlessLauncher({
@@ -298,13 +297,7 @@ describe.skipIf(process.platform === "win32")(
       async (properties, code, parserCode) => {
         const { root } = await installation();
         await writeFile(join(root, "extension.properties"), properties);
-        await expect(
-          inspectGhidraPspExtension(
-            root,
-            INSTALL_VERSION,
-            new ArtifactResourceScope(),
-          ),
-        ).rejects.toMatchObject({
+        await expect(inspectExtension(root)).rejects.toMatchObject({
           diagnostics: {
             code,
             ...(parserCode === undefined
@@ -321,13 +314,7 @@ describe.skipIf(process.platform === "win32")(
         join(root, "Module.manifest"),
         join(root, "Module.manifest.uninstalled"),
       );
-      await expect(
-        inspectGhidraPspExtension(
-          root,
-          INSTALL_VERSION,
-          new ArtifactResourceScope(),
-        ),
-      ).rejects.toMatchObject({
+      await expect(inspectExtension(root)).rejects.toMatchObject({
         diagnostics: {
           code: "component_missing",
           component: "Module.manifest",
@@ -340,13 +327,7 @@ describe.skipIf(process.platform === "win32")(
       const path = join(root, "lib/extension.jar");
       await rename(path, join(directory, "external.jar"));
       await symlink(join(directory, "external.jar"), path);
-      await expect(
-        inspectGhidraPspExtension(
-          root,
-          INSTALL_VERSION,
-          new ArtifactResourceScope(),
-        ),
-      ).rejects.toMatchObject({
+      await expect(inspectExtension(root)).rejects.toMatchObject({
         diagnostics: { code: "entry_kind", relative: "lib/extension.jar" },
       });
     });
@@ -354,13 +335,7 @@ describe.skipIf(process.platform === "win32")(
     it("bounds sparse extension input before reading or allocating its declared extent", async () => {
       const { root } = await installation();
       await truncate(join(root, "lib/extension.jar"), 64 * 1024 * 1024 + 1);
-      await expect(
-        inspectGhidraPspExtension(
-          root,
-          INSTALL_VERSION,
-          new ArtifactResourceScope(),
-        ),
-      ).rejects.toMatchObject({
+      await expect(inspectExtension(root)).rejects.toMatchObject({
         diagnostics: {
           code: "bytes_exceed_limit",
           max_bytes: 64 * 1024 * 1024,
@@ -386,13 +361,7 @@ describe.skipIf(process.platform === "win32")(
             ),
           );
         }
-        await expect(
-          inspectGhidraPspExtension(
-            root,
-            INSTALL_VERSION,
-            new ArtifactResourceScope(),
-          ),
-        ).rejects.toMatchObject({
+        await expect(inspectExtension(root)).rejects.toMatchObject({
           diagnostics: { code: "inventory_exceeds_limit", max_entries: 1024 },
         });
       },
@@ -707,21 +676,13 @@ describe.skipIf(process.platform === "win32")(
       "accepts Java Properties $form and hashes raw bytes",
       async ({ properties }) => {
         const { root } = await installation();
-        const canonical = await inspectGhidraPspExtension(
-          root,
-          INSTALL_VERSION,
-          new ArtifactResourceScope(),
-        );
+        const canonical = await inspectExtension(root);
         const latin1Properties = Buffer.from(
           `${properties}author=caf\u00e9\n`,
           "latin1",
         );
         await writeFile(join(root, "extension.properties"), latin1Properties);
-        const extension = await inspectGhidraPspExtension(
-          root,
-          INSTALL_VERSION,
-          new ArtifactResourceScope(),
-        );
+        const extension = await inspectExtension(root);
         expect(extension.id).toBe("ghidra-allegrex");
         expect(extension.sha256).not.toBe(canonical.sha256);
       },
@@ -849,11 +810,7 @@ describe.skipIf(process.platform === "win32")(
   () => {
     it("keeps the launch inspection failure through client finalization and retries its exact descriptor", async () => {
       const { directory, root } = await installation();
-      const extension = await inspectGhidraPspExtension(
-        root,
-        INSTALL_VERSION,
-        new ArtifactResourceScope(),
-      );
+      const extension = await inspectExtension(root);
       const controller = new AbortController();
       const readFailure = new Error(
         "controlled launch inspection read failure",
@@ -940,11 +897,7 @@ describe.skipIf(process.platform === "win32")(
         hash.update(JSON.stringify([path, bytes.length]));
         hash.update(bytes);
       }
-      const extension = await inspectGhidraPspExtension(
-        root,
-        INSTALL_VERSION,
-        new ArtifactResourceScope(),
-      );
+      const extension = await inspectExtension(root);
       expect(extension.sha256).toBe(hash.digest("hex"));
     });
 
