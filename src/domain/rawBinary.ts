@@ -30,6 +30,7 @@ export const BINARY_ARCHITECTURES = [
   "6502",
   "m68k",
   "8051",
+  "mcs96",
 ] as const satisfies readonly BinaryArchitecture[];
 
 const RAW_BINARY_ARCHITECTURE_LIST = new Intl.ListFormat("en", {
@@ -175,7 +176,7 @@ export const rawLoadIdentity = (
       };
 
 const addressWidth = (architecture: BinaryArchitecture): bigint =>
-  architecture === "6502" || architecture === "8051"
+  architecture === "6502" || architecture === "8051" || architecture === "mcs96"
     ? 0xffffn
     : architecture === "x86" ||
         architecture === "arm" ||
