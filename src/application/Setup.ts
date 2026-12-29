@@ -204,33 +204,17 @@ export const runSetup = async (
 };
 
 const selectToolPack = async (
-  options: SetupOptions,
+  { toolPack, chooseToolPack, toolFamilies, signal }: SetupOptions,
   selectedClientIds: readonly string[],
-  clientStates: readonly SetupClientState[],
-  environment: SetupProviderEnvironment,
 ): Promise<McpToolPackId | "keep" | "cancel"> => {
-  const { toolPack, chooseToolPack } = options;
-  if (toolPack !== undefined && toolPack !== "choose") return toolPack;
+  if (toolPack !== "choose") return toolPack ?? "keep";
   if (
     chooseToolPack === undefined ||
     selectedClientIds.length === 0 ||
-    options.toolFamilies !== undefined
+    toolFamilies !== undefined
   )
     return "keep";
-  if (toolPack === "choose") return chooseToolPack(options.signal);
-  if (
-    environment.REA_MCP_TOOL_FAMILIES !== undefined ||
-    environment.REA_MCP_TOOL_CATALOG_PROFILE !== undefined
-  )
-    return "keep";
-  const clineOnly = selectedClientIds.every((id) =>
-    clientStates.some(
-      ({ client }) =>
-        client.name === id &&
-        client.registrationProfile.connection.kind === "cline",
-    ),
-  );
-  return clineOnly ? chooseToolPack(options.signal) : "keep";
+  return chooseToolPack(signal);
 };
 
 const runSetupWorkflow = async (
@@ -366,12 +350,7 @@ const runSetupWorkflow = async (
       (options.installSkill !== false && selectedClientIds.length > 0);
     selectedSkillClientIds = selectedClientIds;
   }
-  const pack = await selectToolPack(
-    options,
-    selectedClientIds,
-    clientStates,
-    providerEnvironment,
-  );
+  const pack = await selectToolPack(options, selectedClientIds);
   assertSetupActive(options.signal);
   if (pack === "cancel")
     return setupCancelled([], clients, clientStates, discovery.initialDoctor);
