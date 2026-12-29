@@ -325,6 +325,21 @@ const completedReport = {
   })),
 };
 
+it("retains later staged Evidence in manifest order when the first read fails", async () => {
+  const { options, directory } = batchFixture();
+  const readError = Object.assign(new Error("read failed"), { code: "EIO" });
+  vi.spyOn(options.host, "readFile").mockRejectedValueOnce(readError);
+  const outcome = await runArtifactBatch(manifest, options);
+  await expectRemoved(directory());
+  if (outcome.ok) throw new Error("Expected readback failure");
+  expect(outcome.error).toBeInstanceOf(AnalysisOutputError);
+  expect(outcome.error.cause).toBe(readError);
+  expect(outcome.error.partialObservation).toEqual({
+    summary: completedReport.summary,
+    items: completedReport.items.slice(1),
+  });
+});
+
 it("keeps sibling Evidence when cancellation is secondary to the last inspection failure", async () => {
   const { options, controller, directory } = batchFixture();
   const outcome = await runArtifactBatch(

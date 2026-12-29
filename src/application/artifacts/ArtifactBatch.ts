@@ -221,12 +221,13 @@ const readStagedRecords = async (
   mode: "report" | "recover",
 ) => {
   const abortedBeforeReadback = signal.aborted;
+  let firstFailure: { cause: unknown } | undefined;
   let recoveredBytes = 0;
   for (const [index, size] of sizes.entries()) {
     if (!abortedBeforeReadback && signal.aborted) break;
     if (size === undefined) continue;
     try {
-      if (mode === "recover")
+      if (mode === "recover" || firstFailure !== undefined)
         requireReportHeadroom(recoveredBytes + size, host);
       const path = stagedFile(directory, index);
       const parsed = parseUtf8Json(await host.readFile(path), operation, path);
@@ -234,10 +235,11 @@ const readStagedRecords = async (
       items.push(recordSchema.parse(parsed.value));
       recoveredBytes += size;
     } catch (cause: unknown) {
-      if (mode === "report" || cause instanceof InternalInvariantError)
-        throw cause;
+      if (cause instanceof InternalInvariantError) throw cause;
+      if (mode === "report") firstFailure ??= { cause };
     }
   }
+  if (firstFailure !== undefined) throw firstFailure.cause;
 };
 
 export const runArtifactBatch = async (
