@@ -6639,6 +6639,7 @@
 * **pcap:** assert the applicable capture prerequisite on each host ([#19952](https://github.com/morluto/rea/issues/19952)) ([b1ecf92](https://github.com/morluto/rea/commit/b1ecf9201d4725a0c53cc5e878675c5a43f8e4b3))
 * **pcap:** document distinct CLI and MCP pcap coverage ([#19913](https://github.com/morluto/rea/issues/19913)) ([58c8700](https://github.com/morluto/rea/commit/58c8700740b9bcd46fa49e7aac772fd74ca5aba7))
 * **pcap:** model host admission in cancellation fixtures ([#20056](https://github.com/morluto/rea/issues/20056)) ([c8a6a7b](https://github.com/morluto/rea/commit/c8a6a7b7e6f3692212ab5406203245bf00c8a189))
+* **pcap:** share provider calls and fix a masked field row ([#26420](https://github.com/morluto/rea/issues/26420)) ([b023c4b](https://github.com/morluto/rea/commit/b023c4b54b6997deeb72ca1e90222e01051014c4))
 * **pe:** check certificate decoding on the parser ([#25350](https://github.com/morluto/rea/issues/25350)) ([ffab178](https://github.com/morluto/rea/commit/ffab1783e665ca904c465da7a54b0e6b1bd2aabd))
 * **pe:** check resource tree rules on the inventory function ([5c6e5e4](https://github.com/morluto/rea/commit/5c6e5e436ded624af3dee03235948018696c2095))
 * **pe:** compare overlay evidence across CLI and MCP ([#20014](https://github.com/morluto/rea/issues/20014)) ([e360efd](https://github.com/morluto/rea/commit/e360efd1b8f4bf7f49398ef3ca1cab68662f6756))
