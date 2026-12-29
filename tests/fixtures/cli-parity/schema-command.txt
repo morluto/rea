@@ -58,6 +58,897 @@ globals:
       default: false
       type: boolean
   additionalProperties: false
+outputSchemas:
+  "inspect-byte-entropy":
+    "$schema": "https://json-schema.org/draft/2020-12/schema"
+    anyOf[2]{"$ref"}:
+      "#/$defs/__schema0"
+      "#/$defs/__schema64"
+    type: object
+    "$defs":
+      __schema0:
+        type: object
+        properties[20:]{"$ref"}:
+          evidence_id: "#/$defs/__schema1"
+          evidence_format: "#/$defs/__schema2"
+          subject: "#/$defs/__schema3"
+          provider: "#/$defs/__schema20"
+          analysis_profile: "#/$defs/__schema21"
+          predicate_type: "#/$defs/__schema18"
+          operation: "#/$defs/__schema18"
+          parameters: "#/$defs/__schema23"
+          caller_input_path: "#/$defs/__schema26"
+          caller_input_paths: "#/$defs/__schema27"
+          provider_selection: "#/$defs/__schema29"
+          raw_result: "#/$defs/__schema34"
+          normalized_result: "#/$defs/__schema35"
+          confidence: "#/$defs/__schema44"
+          authority: "#/$defs/__schema45"
+          environment: "#/$defs/__schema46"
+          limitations: "#/$defs/__schema47"
+          relationship_coverage: "#/$defs/__schema48"
+          locations: "#/$defs/__schema62"
+          evidence_links: "#/$defs/__schema63"
+        required[17]: evidence_id,evidence_format,subject,provider,analysis_profile,predicate_type,operation,parameters,raw_result,normalized_result,confidence,authority,environment,limitations,relationship_coverage,locations,evidence_links
+        additionalProperties: false
+      __schema1:
+        type: string
+        pattern: "^ev_[0-9a-f]{64}$"
+      __schema2:
+        type: number
+        const: 2
+      __schema3:
+        anyOf[3]:
+          - type: object
+            properties:
+              identity:
+                "$ref": "#/$defs/__schema4"
+              name:
+                type: string
+                minLength: 1
+              local_path:
+                "$ref": "#/$defs/__schema15"
+            required[3]: identity,name,local_path
+            additionalProperties: false
+          - type: object
+            properties:
+              identity:
+                type: object
+                properties:
+                  kind:
+                    type: string
+                    const: directory
+                  algorithm:
+                    type: string
+                    const: rea-directory-tree
+                  version:
+                    type: number
+                    const: 1
+                  sha256:
+                    "$ref": "#/$defs/__schema7"
+                required[4]: kind,algorithm,version,sha256
+                additionalProperties: false
+              name:
+                type: string
+                minLength: 1
+              local_path:
+                "$ref": "#/$defs/__schema15"
+            required[3]: identity,name,local_path
+            additionalProperties: false
+          - "$ref": "#/$defs/__branch0"
+      __schema4:
+        oneOf[3]{"$ref"}:
+          "#/$defs/__schema5"
+          "#/$defs/__schema13"
+          "#/$defs/__schema14"
+      __schema5:
+        type: object
+        properties:
+          kind:
+            "$ref": "#/$defs/__schema6"
+          sha256:
+            "$ref": "#/$defs/__schema7"
+          selection:
+            "$ref": "#/$defs/__schema8"
+          format:
+            type: string
+            enum[114]: hopper,analysis-database,mach-o,elf,pe,dos-mz,dos-com,zip,ipa,apk,msix,appx,hap,hsp,app-pack,jar,war,ear,asar,ines,game-boy-rom,gba-rom,nds,renpy-archive,anvil-region,lua-bytecode,mega-drive-rom,n64-rom,psx-exe,godot-pck,qt-rcc,unityfs,wxapkg,jimage,tar,ar,dotnet-resources,dds,glb,ktx,ktx2,ogg-opus,riff-xma2,bink2,vulkan-pipeline-cache,uimage,nso,nro,android-boot-image,android-dtbo,android-ota-payload,android-vbmeta,android-sparse-image,android-super-image,ubi-image,romfs,ext4,erofs,iso9660,qualcomm-mbn,apple-img4,apple-pef,mql-program,dmg,pkg,plist,javascript,uefi,evtx,nettrace,windows-minidump,sqlite,windows-shortcut,python-pyc,delphi-map,maven-pom,openapi-json,jvm-class,baml,devicetree,esp-nvs,deb,labview-rsrc,hermes-bytecode,source-map,directory,file,unknown,mach-o-universal,javascript-bundle,entitlements,pyinstaller,node-sea,dotnet-bundle,dotnet-assembly,bun-standalone,deno-standalone,intel-hex,srec,esp-image,uf2,dfuse,amiga-hunk,bflt,esp-flash-image,fit,windows-prefetch,swf,mcuboot,esp8266-image,ntfs-mft,systemd-journal,auditd-log,kubernetes-audit-log
+          architecture:
+            anyOf[2]:
+              - type: string
+                enum[10]: x86,x86_64,arm,arm64,arm64_32,mips,riscv,powerpc,hexagon,xtensa
+              - type: "null"
+        required[5]: kind,sha256,selection,format,architecture
+        additionalProperties: false
+      __schema6:
+        type: string
+        const: file
+      __schema7:
+        type: string
+        pattern: "^[0-9a-f]{64}$"
+      __schema8:
+        anyOf[2]:
+          - "$ref": "#/$defs/__branch1"
+          - type: "null"
+      __schema9:
+        type: string
+        pattern: "^0x[0-9A-Fa-f]{1,16}$"
+      __schema10:
+        type: object
+        properties:
+          address:
+            "$ref": "#/$defs/__schema9"
+          isa_mode:
+            type: string
+            enum[1]: thumb
+          role:
+            type: string
+            enum[2]: entry,reset
+          basis:
+            type: string
+            enum[2]: caller,vector-table
+        required[3]: address,role,basis
+        additionalProperties: false
+      __schema11:
+        anyOf[2]:
+          - type: integer
+            minimum: 0
+            maximum: 4294967295
+          - type: "null"
+      __schema13:
+        type: object
+        properties:
+          kind:
+            "$ref": "#/$defs/__schema6"
+          sha256:
+            "$ref": "#/$defs/__schema7"
+          selection:
+            "$ref": "#/$defs/__schema8"
+          format:
+            type: string
+            const: raw-binary
+          architecture:
+            anyOf[2]:
+              - type: string
+                enum[13]: "6502","8051",x86,x86_64,arm,arm64,arm64_32,mips,riscv,powerpc,m68k,hexagon,xtensa
+              - type: "null"
+        required[5]: kind,sha256,selection,format,architecture
+        additionalProperties: false
+      __schema14:
+        type: object
+        properties:
+          kind:
+            "$ref": "#/$defs/__schema6"
+          sha256:
+            "$ref": "#/$defs/__schema7"
+          selection:
+            "$ref": "#/$defs/__schema8"
+          format:
+            type: string
+            const: gamecube-dol
+          architecture:
+            type: string
+            const: powerpc
+        required[5]: kind,sha256,selection,format,architecture
+        additionalProperties: false
+      __schema15:
+        type: string
+        pattern: "^[^\\x00]*$"
+      __schema16:
+        type: object
+        properties:
+          kind:
+            type: string
+            const: unknown
+          reason:
+            type: string
+            enum[4]: derived-from-linked-evidence,not-observed,unsupported-subject,withheld-by-caller
+        required[2]: kind,reason
+        additionalProperties: false
+      __schema17:
+        type: string
+        const: url
+      __schema18:
+        type: string
+        minLength: 1
+      __schema19:
+        anyOf[2]:
+          - type: string
+            minLength: 1
+          - type: "null"
+      __schema20:
+        type: object
+        properties:
+          id:
+            type: string
+            minLength: 1
+          name:
+            type: string
+            minLength: 1
+          version:
+            type[2]: string,"null"
+        required[3]: id,name,version
+        additionalProperties: false
+      __schema21:
+        anyOf[2]:
+          - type: object
+            properties[3:]{"$ref"}:
+              provider: "#/$defs/__schema22"
+              parameters: "#/$defs/__schema23"
+              digest: "#/$defs/__schema7"
+            required[3]: provider,parameters,digest
+            additionalProperties: false
+          - type: "null"
+      __schema22:
+        type: object
+        properties[3:]{type,minLength}:
+          id: string,1
+          name: string,1
+          version: string,1
+        required[3]: id,name,version
+        additionalProperties: false
+      __schema23:
+        type: object
+        additionalProperties:
+      __schema26:
+        description: Verbatim direct-request path; not part of semantic identity.
+        "$ref": "#/$defs/__schema15"
+      __schema27:
+        description: Verbatim auxiliary input paths keyed by argument name; repeated selections retain their order. Caller assertions are outside semantic identity.
+        "$ref": "#/$defs/__schema28"
+      __schema28:
+        type: object
+        propertyNames:
+          "$ref": "#/$defs/__schema15"
+        additionalProperties:
+          anyOf[2]:
+            - "$ref": "#/$defs/__schema15"
+            - type: array
+              items:
+                "$ref": "#/$defs/__schema15"
+      __schema29:
+        description: Provider selection provenance of the recording session; absent on older records and outside semantic identity.
+        "$ref": "#/$defs/__schema30"
+      __schema30:
+        type: object
+        properties[2:]{"$ref"}:
+          selection_source: "#/$defs/__schema31"
+          candidates: "#/$defs/__schema32"
+        required[2]: selection_source,candidates
+        additionalProperties: false
+        description: Selected-session provider provenance; excluded from Evidence semantic identity.
+      __schema31:
+        type: string
+        enum[3]: request,environment,auto-single-candidate
+      __schema32:
+        type: array
+        items:
+          "$ref": "#/$defs/__schema33"
+      __schema33:
+        type: object
+        properties:
+          provider:
+            "$ref": "#/$defs/__schema20"
+          selected:
+            type: boolean
+          availability:
+            type: string
+            enum[3]: available,unavailable,unknown
+          target_support:
+            type: string
+            enum[3]: supported,unsupported,unknown
+          rejection_codes:
+            type: array
+            items:
+              type: string
+              minLength: 1
+        required[5]: provider,selected,availability,target_support,rejection_codes
+        additionalProperties: false
+      __schema34:
+        anyOf[2]:
+          -
+          - type: "null"
+      __schema35:
+        anyOf[2]:
+          - type: object
+            properties:
+              artifact:
+                "$ref": "#/$defs/__schema36"
+              block_size:
+                "$ref": "#/$defs/__schema38"
+              window:
+                "$ref": "#/$defs/__schema39"
+              file_entropy:
+                "$ref": "#/$defs/__schema40"
+              thresholds:
+                "$ref": "#/$defs/__schema41"
+              blocks:
+                type: array
+                items:
+                  type: object
+                  properties[3:]{"$ref"}:
+                    offset: "#/$defs/__schema37"
+                    length: "#/$defs/__schema37"
+                    entropy: "#/$defs/__schema40"
+                  required[3]: offset,length,entropy
+                  additionalProperties: false
+              runs:
+                "$ref": "#/$defs/__schema42"
+              limitations:
+                type: array
+                items:
+                  type: string
+            required[8]: artifact,block_size,window,file_entropy,thresholds,blocks,runs,limitations
+            additionalProperties: false
+          - "$ref": "#/$defs/__branch2"
+      __schema36:
+        type: object
+        properties:
+          path:
+            type: string
+          bytes:
+            "$ref": "#/$defs/__schema37"
+          sha256:
+            type: string
+            pattern: "^[0-9a-f]{64}$"
+        required[3]: path,bytes,sha256
+        additionalProperties: false
+      __schema37:
+        type: integer
+        minimum: 0
+        maximum: 9007199254740991
+      __schema38:
+        type: integer
+        minimum: 256
+        maximum: 65536
+      __schema39:
+        type: object
+        properties[2:]{"$ref"}:
+          offset: "#/$defs/__schema37"
+          length: "#/$defs/__schema37"
+        required[2]: offset,length
+        additionalProperties: false
+      __schema40:
+        type: number
+        minimum: 0
+        maximum: 8
+      __schema41:
+        type: object
+        properties[2:]{"$ref"}:
+          high: "#/$defs/__schema40"
+          low: "#/$defs/__schema40"
+        required[2]: high,low
+        additionalProperties: false
+      __schema42:
+        type: array
+        items:
+          "$ref": "#/$defs/__schema43"
+      __schema43:
+        type: object
+        properties:
+          offset:
+            "$ref": "#/$defs/__schema37"
+          length:
+            "$ref": "#/$defs/__schema37"
+          classification:
+            type: string
+            enum[2]: high,low
+        required[3]: offset,length,classification
+        additionalProperties: false
+      __schema44:
+        type: string
+        enum[3]: observed,derived,inferred
+      __schema45:
+        type: string
+        enum[5]: shipped-artifact,controlled-replay,historical-reference,external-service,analyst-inference
+      __schema46:
+        anyOf[2]:
+          - type: object
+            properties:
+              id:
+                type: string
+                minLength: 1
+              platform:
+                type: string
+                minLength: 1
+              architecture:
+                type: string
+                minLength: 1
+              isolation:
+                type: string
+                enum[4]: none,process,container,virtual-machine
+            required[4]: id,platform,architecture,isolation
+            additionalProperties: false
+          - type: "null"
+      __schema47:
+        type: array
+        items:
+          type: string
+      __schema48:
+        anyOf[2]:
+          - oneOf[3]:
+              - type: object
+                properties:
+                  status:
+                    type: string
+                    const: complete
+                  diagnostics:
+                    "$ref": "#/$defs/__schema49"
+                  discovery:
+                    "$ref": "#/$defs/__schema51"
+                required[1]: status
+                additionalProperties: false
+              - type: object
+                properties:
+                  status:
+                    type: string
+                    const: partial
+                  limitations:
+                    minItems: 1
+                    type: array
+                    items:
+                      "$ref": "#/$defs/__schema18"
+                  limited_directions:
+                    "$ref": "#/$defs/__schema54"
+                  diagnostics:
+                    "$ref": "#/$defs/__schema49"
+                  discovery:
+                    "$ref": "#/$defs/__schema51"
+                required[2]: status,limitations
+                additionalProperties: false
+              - type: object
+                properties:
+                  status:
+                    type: string
+                    const: unknown
+                  reason:
+                    type: string
+                    minLength: 1
+                  limited_directions:
+                    "$ref": "#/$defs/__schema54"
+                  diagnostics:
+                    "$ref": "#/$defs/__schema49"
+                  discovery:
+                    "$ref": "#/$defs/__schema51"
+                required[2]: status,reason
+                additionalProperties: false
+          - type: "null"
+      __schema49:
+        minItems: 1
+        type: array
+        items:
+          "$ref": "#/$defs/__schema18"
+      __schema51:
+        type: object
+        properties[2:]{"$ref"}:
+          callers: "#/$defs/__schema52"
+          callees: "#/$defs/__schema52"
+        additionalProperties: false
+      __schema52:
+        type: object
+        properties:
+          status:
+            type: string
+            enum[3]: complete,partial,unknown
+          reason:
+            type: string
+            minLength: 1
+        required[1]: status
+        additionalProperties: false
+      __schema54:
+        anyOf[3]:
+          - type: array
+            prefixItems[1]{"$ref"}:
+              "#/$defs/__schema55"
+            items:
+              "$ref": "#/$defs/__schema56"
+            minItems: 1
+            maxItems: 1
+          - type: array
+            prefixItems[1]{"$ref"}:
+              "#/$defs/__schema57"
+            items:
+              "$ref": "#/$defs/__schema58"
+            minItems: 1
+            maxItems: 1
+          - type: array
+            prefixItems[2]{"$ref"}:
+              "#/$defs/__schema55"
+              "#/$defs/__schema57"
+            items:
+              "$ref": "#/$defs/__schema61"
+            minItems: 2
+            maxItems: 2
+      __schema55:
+        type: string
+        const: callers
+      __schema56:
+        anyOf[1]{"$ref"}:
+          "#/$defs/__schema55"
+      __schema57:
+        type: string
+        const: callees
+      __schema58:
+        anyOf[1]{"$ref"}:
+          "#/$defs/__schema57"
+      __schema61:
+        anyOf[2]{"$ref"}:
+          "#/$defs/__schema55"
+          "#/$defs/__schema57"
+      __schema62:
+        type: array
+        items:
+          oneOf[5]:
+            - type: object
+              properties:
+                kind:
+                  type: string
+                  const: address
+                address:
+                  type: string
+                  minLength: 1
+              required[2]: kind,address
+              additionalProperties: false
+            - type: object
+              properties:
+                kind:
+                  type: string
+                  const: address-range
+                start:
+                  type: string
+                  minLength: 1
+                end:
+                  type: string
+                  minLength: 1
+              required[3]: kind,start,end
+              additionalProperties: false
+            - type: object
+              properties:
+                kind:
+                  type: string
+                  const: artifact-path
+                path:
+                  type: string
+                  minLength: 1
+              required[2]: kind,path
+              additionalProperties: false
+            - type: object
+              properties:
+                kind:
+                  type: string
+                  const: file-offset
+                offset:
+                  type: integer
+                  minimum: 0
+                  maximum: 9007199254740991
+              required[2]: kind,offset
+              additionalProperties: false
+            - type: object
+              properties:
+                kind:
+                  type: string
+                  const: file-offset-range
+                start:
+                  type: integer
+                  minimum: 0
+                  maximum: 9007199254740991
+                end:
+                  type: integer
+                  minimum: 0
+                  maximum: 9007199254740991
+              required[3]: kind,start,end
+              additionalProperties: false
+      __schema63:
+        type: array
+        items:
+          type: string
+          pattern: "^ev_[0-9a-f]{64}$"
+      __schema64:
+        type: object
+        properties:
+          summary:
+            "$ref": "#/$defs/__schema0"
+          delivery:
+            type: object
+            properties:
+              kind:
+                type: string
+                const: agent-budget-summary
+              setting:
+                type: string
+                const: delivery.agent_result_budget_bytes
+              budget_bytes:
+                type: integer
+                exclusiveMinimum: 0
+                maximum: 9007199254740991
+              budget_source:
+                type: string
+                enum[3]: default,setting,runtime
+              budget_minimum:
+                type: integer
+                exclusiveMinimum: 0
+                maximum: 9007199254740991
+              budget_maximum:
+                type: integer
+                exclusiveMinimum: 0
+                maximum: 9007199254740991
+              complete_bytes:
+                type: integer
+                exclusiveMinimum: 0
+                maximum: 9007199254740991
+              estimated_complete_tokens:
+                type: integer
+                exclusiveMinimum: 0
+                maximum: 9007199254740991
+              evidence_id:
+                type: string
+                minLength: 1
+              retained:
+                type: string
+                enum[4]: session,evidence-file,cache-file,not-retained
+              next:
+                type: object
+                properties:
+                  operation:
+                    type: string
+                    const: inspect_analysis_view
+                  arguments:
+                    type: object
+                    properties:
+                      source:
+                        type: object
+                        propertyNames:
+                          type: string
+                        additionalProperties:
+                          type: string
+                      retain_page:
+                        type: boolean
+                        const: false
+                      view:
+                        type: object
+                        properties[2:]{type,const}:
+                          kind: string,evidence-json
+                          offset: number,0
+                        required[2]: kind,offset
+                        additionalProperties: false
+                    required[2]: source,view
+                    additionalProperties: false
+                required[2]: operation,arguments
+                additionalProperties: false
+              rerun:
+                type: object
+                properties[2:]{readOnly,type,items{type}}:
+                  complete: true,array,string
+                  retained: true,array,string
+                required[2]: complete,retained
+                additionalProperties: false
+              retention_failure:
+                type: string
+              note:
+                type: string
+                minLength: 1
+            required[11]: kind,setting,budget_bytes,budget_source,budget_minimum,budget_maximum,complete_bytes,estimated_complete_tokens,evidence_id,retained,note
+            additionalProperties: false
+        required[2]: summary,delivery
+        additionalProperties: false
+      __branch0:
+        type: object
+        properties:
+          identity:
+            oneOf[2]:
+              - oneOf[3]:
+                  - "$ref": "#/$defs/__schema16"
+                  - type: object
+                    properties[3:]{"$ref"}:
+                      kind: "#/$defs/__schema17"
+                      url: "#/$defs/__schema18"
+                      origin: "#/$defs/__schema19"
+                    required[3]: kind,url,origin
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      kind:
+                        type: string
+                        const: process
+                      pid:
+                        type: integer
+                        exclusiveMinimum: 0
+                        maximum: 9007199254740991
+                      start_time:
+                        type: string
+                        minLength: 1
+                      executable_sha256:
+                        anyOf[2]:
+                          - "$ref": "#/$defs/__schema7"
+                          - type: "null"
+                    required[4]: kind,pid,start_time,executable_sha256
+                    additionalProperties: false
+              - type: object
+                properties:
+                  kind:
+                    type: string
+                    const: session
+                  session_kind:
+                    type: string
+                    enum[2]: rizin,gdb
+                  id:
+                    type: string
+                    minLength: 1
+                  target:
+                    oneOf[2]{"$ref"}:
+                      "#/$defs/__schema4"
+                      "#/$defs/__schema16"
+                required[4]: kind,session_kind,id,target
+                additionalProperties: false
+          name:
+            type: "null"
+          local_path:
+            type: "null"
+        required[3]: identity,name,local_path
+        additionalProperties: false
+      __branch1:
+        oneOf[3]:
+          - type: object
+            properties:
+              kind:
+                type: string
+                const: entry-point
+              entry_point:
+                "$ref": "#/$defs/__schema9"
+              raw_load:
+                type: object
+                properties:
+                  version:
+                    type: number
+                    const: 1
+                  base_address:
+                    type: string
+                    pattern: "^0x[0-9A-Fa-f]{1,16}$"
+                  architecture_variant:
+                    type: string
+                    enum[6]: armv6-m,armv7-m,armv7e-m,armv8-m.base,armv8-m.main,armv8.1-m.main
+                  vector_table_address:
+                    type: string
+                    pattern: "^0x[0-9A-Fa-f]{1,16}$"
+                  entries:
+                    minItems: 1
+                    type: array
+                    items:
+                      "$ref": "#/$defs/__schema10"
+                required[3]: version,base_address,entries
+                additionalProperties: false
+            required[2]: kind,entry_point
+            additionalProperties: false
+          - type: object
+            properties:
+              kind:
+                type: string
+                const: esp-flash
+              flash_offset:
+                "$ref": "#/$defs/__schema11"
+              partition_table_offset:
+                "$ref": "#/$defs/__schema11"
+            required[3]: kind,flash_offset,partition_table_offset
+            additionalProperties: false
+          - type: object
+            properties:
+              kind:
+                type: string
+                const: universal-slice
+              offset:
+                type: integer
+                minimum: 0
+                maximum: 9007199254740991
+              size:
+                type: integer
+                minimum: 1
+                maximum: 9007199254740991
+              cpu_type:
+                "$ref": "#/$defs/__schema11"
+              cpu_subtype:
+                "$ref": "#/$defs/__schema11"
+            required[5]: kind,offset,size,cpu_type,cpu_subtype
+            additionalProperties: false
+      __branch2:
+        type: object
+        properties:
+          kind:
+            type: string
+            const: summary
+          view:
+            type: object
+            properties:
+              kind:
+                type: string
+                const: summary
+            required[1]: kind
+            additionalProperties: false
+          parent_evidence_id:
+            type: string
+            pattern: "^ev_[0-9a-f]{64}$"
+          parent_digest:
+            "$ref": "#/$defs/__schema7"
+          view_digest:
+            "$ref": "#/$defs/__schema7"
+          artifact:
+            type: object
+            properties:
+              path:
+                type: string
+                description: "Selected artifact path, or the canonical resource root when resource-only Evidence has no executable subject."
+              sha256:
+                anyOf[2]:
+                  - "$ref": "#/$defs/__schema7"
+                  - type: "null"
+            required[2]: path,sha256
+            additionalProperties: false
+          coverage:
+            type: object
+            properties:
+              status:
+                type: string
+                enum[3]: complete-within-view,page,empty
+              examined:
+                type: integer
+                minimum: 0
+                maximum: 9007199254740991
+              total:
+                type: integer
+                minimum: 0
+                maximum: 9007199254740991
+              next_offset:
+                anyOf[2]:
+                  - type: integer
+                    minimum: 0
+                    maximum: 9007199254740991
+                  - type: "null"
+              exhausted:
+                type: boolean
+            required[5]: status,examined,total,next_offset,exhausted
+            additionalProperties: false
+          limitations:
+            type: array
+            items:
+              type: string
+          unknowns:
+            type: array
+            items:
+              type: string
+          summary:
+            type: object
+            properties:
+              artifact:
+                "$ref": "#/$defs/__schema36"
+              block_size:
+                "$ref": "#/$defs/__schema38"
+              window:
+                "$ref": "#/$defs/__schema39"
+              file_entropy:
+                "$ref": "#/$defs/__schema40"
+              thresholds:
+                "$ref": "#/$defs/__schema41"
+              block_count:
+                type: integer
+                minimum: 0
+                maximum: 9007199254740991
+              run_count:
+                type: integer
+                minimum: 0
+                maximum: 9007199254740991
+              runs:
+                description: "The first 64 runs in offset order; when run_count is larger, page the rest with view {kind:\"byte-entropy\",collection:\"runs\",offset:64}."
+                "$ref": "#/$defs/__schema42"
+              top_runs:
+                description: "The 10 longest runs, longest first, ties by offset."
+                "$ref": "#/$defs/__schema42"
+            required[9]: artifact,block_size,window,file_entropy,thresholds,block_count,run_count,runs,top_runs
+            additionalProperties: false
+          parent_operation:
+            type: string
+            const: inspect_byte_entropy
+        required[11]: kind,view,parent_evidence_id,parent_digest,view_digest,artifact,coverage,limitations,unknowns,summary,parent_operation
+        additionalProperties: false
+    "$id": "urn:rea:tool-output:sha256:9990906f52b0268917f84d546ed6d9984433dde0a425f9d53f4d622480e4c213"
 <end>
 --- stderr
 <end>

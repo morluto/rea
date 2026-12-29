@@ -23,6 +23,7 @@ export interface DocumentContract<Name extends string = string> {
   readonly name: Name;
   readonly cli?: true;
   readonly inputSchema: z.ZodType;
+  readonly outputSchema?: z.ZodType;
 }
 
 export type ContractField<Contract extends DocumentContract> =

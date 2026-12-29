@@ -1,0 +1,166 @@
+import { Ajv2020 } from "ajv/dist/2020.js";
+import type { AnySchema } from "ajv";
+import { beforeAll, expect, it } from "vitest";
+
+import { createCli } from "../../../src/cli.js";
+import { cliCommands } from "../../../src/cli/commandRegistry.js";
+import type { CliInstance } from "../../../src/cli/types.js";
+import { advertisedOutputPatternViolations } from "../../../src/contracts/advertisedDialect.js";
+import { TOOL_CONTRACTS } from "../../../src/contracts/toolContracts.js";
+import { advertisedOutputJsonSchema } from "../../../src/contracts/toolSchemaMetadata.js";
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
+
+const DRAFT_2020_12 = "https://json-schema.org/draft/2020-12/schema";
+
+const contractByName = new Map<string, (typeof TOOL_CONTRACTS)[number]>(
+  TOOL_CONTRACTS.map((contract) => [contract.name, contract] as const),
+);
+
+const canonicalOutputSchema = (operation: string): Record<string, unknown> => {
+  const contract = contractByName.get(operation);
+  if (contract === undefined)
+    throw new Error(`Missing canonical contract ${operation}`);
+  return advertisedOutputJsonSchema(contract);
+};
+
+let cli: CliInstance;
+
+beforeAll(() => {
+  cli = createCli();
+});
+
+const schemaJson = async (
+  command: string,
+): Promise<Record<string, unknown>> => {
+  const reply = await serveInProcessCli(cli, [
+    command,
+    "--schema",
+    "--format",
+    "json",
+  ]);
+  expect(reply.exitCode).toBe(0);
+  return JSON.parse(reply.stdout) as Record<string, unknown>;
+};
+
+it("exposes the canonical output schema under the CLI command name for a single-contract command", async () => {
+  const document = await schemaJson("inspect-byte-entropy");
+  expect(document).toHaveProperty("args.type", "object");
+  expect(document).toHaveProperty("options.type", "object");
+  expect(document).toHaveProperty("globals.type", "object");
+
+  const outputSchemas = document.outputSchemas as Record<
+    string,
+    Record<string, unknown>
+  >;
+  expect(Object.keys(outputSchemas)).toEqual(["inspect-byte-entropy"]);
+  expect(outputSchemas["inspect-byte-entropy"]).toEqual(
+    canonicalOutputSchema("inspect_byte_entropy"),
+  );
+  expect(outputSchemas["inspect-byte-entropy"]?.$schema).toBe(DRAFT_2020_12);
+
+  const help = await serveInProcessCli(cli, ["inspect-byte-entropy", "--help"]);
+  expect(help.exitCode).toBe(0);
+  expect(help.stdout).not.toContain("outputSchemas");
+});
+
+it("maps routed multi-operation commands by canonical operation name", async () => {
+  const analyze = await schemaJson("analyze");
+  const analyzeOutputs = analyze.outputSchemas as Record<
+    string,
+    Record<string, unknown>
+  >;
+  expect(Object.keys(analyzeOutputs)).toEqual([
+    "analyze_javascript_application",
+    "binary_overview",
+  ]);
+  expect(analyzeOutputs.analyze_javascript_application).toEqual(
+    canonicalOutputSchema("analyze_javascript_application"),
+  );
+  expect(analyzeOutputs.binary_overview).toEqual(
+    canonicalOutputSchema("binary_overview"),
+  );
+
+  const search = await schemaJson("search");
+  const searchOutputs = search.outputSchemas as Record<
+    string,
+    Record<string, unknown>
+  >;
+  expect(Object.keys(searchOutputs)).toEqual([
+    "search_strings",
+    "search_procedures",
+  ]);
+  expect(searchOutputs.search_strings).toEqual(
+    canonicalOutputSchema("search_strings"),
+  );
+  expect(searchOutputs.search_procedures).toEqual(
+    canonicalOutputSchema("search_procedures"),
+  );
+});
+
+it("deduplicates single-contract routed commands and exposes document command output schemas", async () => {
+  const compared = await schemaJson("compare-web-captures");
+  const comparedOutputs = compared.outputSchemas as Record<
+    string,
+    Record<string, unknown>
+  >;
+  expect(Object.keys(comparedOutputs)).toEqual(["compare-web-captures"]);
+  expect(comparedOutputs["compare-web-captures"]).toEqual(
+    canonicalOutputSchema("compare_web_captures"),
+  );
+
+  const traced = await schemaJson("trace-application-feature");
+  const tracedOutputs = traced.outputSchemas as Record<
+    string,
+    Record<string, unknown>
+  >;
+  expect(Object.keys(tracedOutputs)).toEqual(["trace-application-feature"]);
+  expect(tracedOutputs["trace-application-feature"]).toEqual(
+    canonicalOutputSchema("trace_application_feature"),
+  );
+});
+
+it.for(["config", "doctor", "setup", "guidance", "batch"])(
+  "omits outputSchemas for host command %s without an owned output contract",
+  async (command) => {
+    const document = await schemaJson(command);
+    expect(document).toHaveProperty("globals.type", "object");
+    expect(document).not.toHaveProperty("outputSchemas");
+  },
+);
+
+it("validates every emitted CLI output schema against draft 2020-12 and portable patterns", async () => {
+  const ajv = new Ajv2020({ strict: false, validateFormats: false });
+  const compiled = new Set<string>();
+  let checked = 0;
+  for (const entry of cliCommands(cli)) {
+    const document = await schemaJson(entry.name);
+    if (!Object.hasOwn(document, "outputSchemas")) continue;
+    const outputSchemas = document.outputSchemas as Record<
+      string,
+      Record<string, unknown>
+    >;
+    const keys = Object.keys(outputSchemas);
+    expect(keys.length, entry.name).toBeGreaterThan(0);
+    for (const [key, schema] of Object.entries(outputSchemas)) {
+      expect(schema.$schema, `${entry.name}.${key}`).toBe(DRAFT_2020_12);
+      const id = typeof schema.$id === "string" ? schema.$id : undefined;
+      if (id === undefined || !compiled.has(id)) {
+        expect(
+          () => ajv.compile(schema as AnySchema),
+          `${entry.name}.${key}`,
+        ).not.toThrow();
+        if (id !== undefined) compiled.add(id);
+      }
+      expect(
+        advertisedOutputPatternViolations({
+          name: key,
+          inputSchema: {},
+          outputSchema: schema,
+        }),
+        `${entry.name}.${key}`,
+      ).toEqual([]);
+      checked += 1;
+    }
+  }
+  expect(checked).toBeGreaterThan(0);
+});

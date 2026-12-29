@@ -1517,6 +1517,14 @@ manifests before token counting or slicing. For example,
 `rea config --schema --json --filter-output options.type` prints
 `{"options":{"type":"object"}}`. The Markdown command index stays intact.
 
+`rea <command> --schema --format json` returns the command's input and global
+schemas (`args`, `options`, `globals`). When a command owns one or more
+canonical REA result contracts, it also includes an additive `outputSchemas`
+object mapping the CLI command name (or each canonical REA operation name when
+a command routes across several operations, such as `analyze` or `search`) to
+its JSON Schema Draft 2020-12 success result schema. Commands without an owned
+result contract omit `outputSchemas`.
+
 Check key presence separately from the command's exit status. For example:
 
 ```sh

@@ -48,7 +48,11 @@ export interface CliCommandDefinition<
 }
 
 export type CliCommandSource =
-  | { readonly kind: "contract"; readonly description: ContractCliDescription }
+  | {
+      readonly kind: "contract";
+      readonly description: ContractCliDescription;
+      readonly choices?: readonly ContractCliDescription[] | undefined;
+    }
   | {
       readonly kind: "routed";
       readonly descriptions: readonly ContractCliDescription[];

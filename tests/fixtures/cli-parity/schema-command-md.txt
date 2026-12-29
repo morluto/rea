@@ -107,6 +107,1502 @@ object
 ## globals.additionalProperties
 
 false
+
+## outputSchemas.inspect-byte-entropy.$schema
+
+https&#58;//json-schema.org/draft/2020-12/schema
+
+## outputSchemas.inspect-byte-entropy.anyOf
+
+| $ref                  |
+|-----------------------|
+| \#/$defs/\_\_schema0  |
+| \#/$defs/\_\_schema64 |
+
+## outputSchemas.inspect-byte-entropy.type
+
+object
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema0.type
+
+object
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema0.properties.evidence_id
+
+| Key  | Value                |
+|------|----------------------|
+| $ref | \#/$defs/\_\_schema1 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema0.properties.evidence_format
+
+| Key  | Value                |
+|------|----------------------|
+| $ref | \#/$defs/\_\_schema2 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema0.properties.subject
+
+| Key  | Value                |
+|------|----------------------|
+| $ref | \#/$defs/\_\_schema3 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema0.properties.provider
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema20 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema0.properties.analysis_profile
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema21 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema0.properties.predicate_type
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema18 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema0.properties.operation
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema18 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema0.properties.parameters
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema23 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema0.properties.caller_input_path
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema26 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema0.properties.caller_input_paths
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema27 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema0.properties.provider_selection
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema29 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema0.properties.raw_result
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema34 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema0.properties.normalized_result
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema35 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema0.properties.confidence
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema44 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema0.properties.authority
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema45 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema0.properties.environment
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema46 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema0.properties.limitations
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema47 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema0.properties.relationship_coverage
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema48 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema0.properties.locations
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema62 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema0.properties.evidence_links
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema63 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema0.required
+
+\["evidence_id","evidence_format","subject","provider","analysis_profile","predicate_type","operation","parameters","raw_result","normalized_result","confidence","authority","environment","limitations","relationship_coverage","locations","evidence_links"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema0.additionalProperties
+
+false
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema1
+
+| Key     | Value                  |
+|---------|------------------------|
+| type    | string                 |
+| pattern | ^ev\_\[0-9a-f\]\{64\}$ |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema2
+
+| Key   | Value  |
+|-------|--------|
+| type  | number |
+| const | 2      |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema3.anyOf
+
+| type   | properties                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | required                           | additionalProperties | $ref                 |
+|--------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------|----------------------|----------------------|
+| object | \{"identity"&#58;\{"$ref"&#58;"\#/$defs/\_\_schema4"\},"name"&#58;\{"type"&#58;"string","minLength"&#58;1\},"local_path"&#58;\{"$ref"&#58;"\#/$defs/\_\_schema15"\}\}                                                                                                                                                                                                                                                                                                                                             | \["identity","name","local_path"\] | false                |                      |
+| object | \{"identity"&#58;\{"type"&#58;"object","properties"&#58;\{"kind"&#58;\{"type"&#58;"string","const"&#58;"directory"\},"algorithm"&#58;\{"type"&#58;"string","const"&#58;"rea-directory-tree"\},"version"&#58;\{"type"&#58;"number","const"&#58;1\},"sha256"&#58;\{"$ref"&#58;"\#/$defs/\_\_schema7"\}\},"required"&#58;\["kind","algorithm","version","sha256"\],"additionalProperties"&#58;false\},"name"&#58;\{"type"&#58;"string","minLength"&#58;1\},"local_path"&#58;\{"$ref"&#58;"\#/$defs/\_\_schema15"\}\} | \["identity","name","local_path"\] | false                |                      |
+|        |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |                                    |                      | \#/$defs/\_\_branch0 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema4.oneOf
+
+| $ref                  |
+|-----------------------|
+| \#/$defs/\_\_schema5  |
+| \#/$defs/\_\_schema13 |
+| \#/$defs/\_\_schema14 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema5.type
+
+object
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema5.properties.kind
+
+| Key  | Value                |
+|------|----------------------|
+| $ref | \#/$defs/\_\_schema6 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema5.properties.sha256
+
+| Key  | Value                |
+|------|----------------------|
+| $ref | \#/$defs/\_\_schema7 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema5.properties.selection
+
+| Key  | Value                |
+|------|----------------------|
+| $ref | \#/$defs/\_\_schema8 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema5.properties.format.type
+
+string
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema5.properties.format.enum
+
+\["hopper","analysis-database","mach-o","elf","pe","dos-mz","dos-com","zip","ipa","apk","msix","appx","hap","hsp","app-pack","jar","war","ear","asar","ines","game-boy-rom","gba-rom","nds","renpy-archive","anvil-region","lua-bytecode","mega-drive-rom","n64-rom","psx-exe","godot-pck","qt-rcc","unityfs","wxapkg","jimage","tar","ar","dotnet-resources","dds","glb","ktx","ktx2","ogg-opus","riff-xma2","bink2","vulkan-pipeline-cache","uimage","nso","nro","android-boot-image","android-dtbo","android-ota-payload","android-vbmeta","android-sparse-image","android-super-image","ubi-image","romfs","ext4","erofs","iso9660","qualcomm-mbn","apple-img4","apple-pef","mql-program","dmg","pkg","plist","javascript","uefi","evtx","nettrace","windows-minidump","sqlite","windows-shortcut","python-pyc","delphi-map","maven-pom","openapi-json","jvm-class","baml","devicetree","esp-nvs","deb","labview-rsrc","hermes-bytecode","source-map","directory","file","unknown","mach-o-universal","javascript-bundle","entitlements","pyinstaller","node-sea","dotnet-bundle","dotnet-assembly","bun-standalone","deno-standalone","intel-hex","srec","esp-image","uf2","dfuse","amiga-hunk","bflt","esp-flash-image","fit","windows-prefetch","swf","mcuboot","esp8266-image","ntfs-mft","systemd-journal","auditd-log","kubernetes-audit-log"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema5.properties.architecture.anyOf
+
+| type   | enum                                                                                    |
+|--------|-----------------------------------------------------------------------------------------|
+| string | \["x86","x86_64","arm","arm64","arm64_32","mips","riscv","powerpc","hexagon","xtensa"\] |
+| null   |                                                                                         |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema5.required
+
+\["kind","sha256","selection","format","architecture"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema5.additionalProperties
+
+false
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema6
+
+| Key   | Value  |
+|-------|--------|
+| type  | string |
+| const | file   |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema7
+
+| Key     | Value              |
+|---------|--------------------|
+| type    | string             |
+| pattern | ^\[0-9a-f\]\{64\}$ |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema8.anyOf
+
+| $ref                 | type |
+|----------------------|------|
+| \#/$defs/\_\_branch1 |      |
+|                      | null |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema9
+
+| Key     | Value                     |
+|---------|---------------------------|
+| type    | string                    |
+| pattern | ^0x\[0-9A-Fa-f\]\{1,16\}$ |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema10.type
+
+object
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema10.properties.address
+
+| Key  | Value                |
+|------|----------------------|
+| $ref | \#/$defs/\_\_schema9 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema10.properties.isa_mode.type
+
+string
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema10.properties.isa_mode.enum
+
+\["thumb"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema10.properties.role.type
+
+string
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema10.properties.role.enum
+
+\["entry","reset"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema10.properties.basis.type
+
+string
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema10.properties.basis.enum
+
+\["caller","vector-table"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema10.required
+
+\["address","role","basis"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema10.additionalProperties
+
+false
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema11.anyOf
+
+| type    | minimum | maximum    |
+|---------|---------|------------|
+| integer | 0       | 4294967295 |
+| null    |         |            |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema13.type
+
+object
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema13.properties.kind
+
+| Key  | Value                |
+|------|----------------------|
+| $ref | \#/$defs/\_\_schema6 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema13.properties.sha256
+
+| Key  | Value                |
+|------|----------------------|
+| $ref | \#/$defs/\_\_schema7 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema13.properties.selection
+
+| Key  | Value                |
+|------|----------------------|
+| $ref | \#/$defs/\_\_schema8 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema13.properties.format
+
+| Key   | Value      |
+|-------|------------|
+| type  | string     |
+| const | raw-binary |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema13.properties.architecture.anyOf
+
+| type   | enum                                                                                                         |
+|--------|--------------------------------------------------------------------------------------------------------------|
+| string | \["6502","8051","x86","x86_64","arm","arm64","arm64_32","mips","riscv","powerpc","m68k","hexagon","xtensa"\] |
+| null   |                                                                                                              |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema13.required
+
+\["kind","sha256","selection","format","architecture"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema13.additionalProperties
+
+false
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema14.type
+
+object
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema14.properties.kind
+
+| Key  | Value                |
+|------|----------------------|
+| $ref | \#/$defs/\_\_schema6 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema14.properties.sha256
+
+| Key  | Value                |
+|------|----------------------|
+| $ref | \#/$defs/\_\_schema7 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema14.properties.selection
+
+| Key  | Value                |
+|------|----------------------|
+| $ref | \#/$defs/\_\_schema8 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema14.properties.format
+
+| Key   | Value        |
+|-------|--------------|
+| type  | string       |
+| const | gamecube-dol |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema14.properties.architecture
+
+| Key   | Value   |
+|-------|---------|
+| type  | string  |
+| const | powerpc |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema14.required
+
+\["kind","sha256","selection","format","architecture"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema14.additionalProperties
+
+false
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema15
+
+| Key     | Value          |
+|---------|----------------|
+| type    | string         |
+| pattern | ^\[^\\x00\]\*$ |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema16.type
+
+object
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema16.properties.kind
+
+| Key   | Value   |
+|-------|---------|
+| type  | string  |
+| const | unknown |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema16.properties.reason.type
+
+string
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema16.properties.reason.enum
+
+\["derived-from-linked-evidence","not-observed","unsupported-subject","withheld-by-caller"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema16.required
+
+\["kind","reason"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema16.additionalProperties
+
+false
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema17
+
+| Key   | Value  |
+|-------|--------|
+| type  | string |
+| const | url    |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema18
+
+| Key       | Value  |
+|-----------|--------|
+| type      | string |
+| minLength | 1      |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema19.anyOf
+
+| type   | minLength |
+|--------|-----------|
+| string | 1         |
+| null   |           |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema20.type
+
+object
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema20.properties.id
+
+| Key       | Value  |
+|-----------|--------|
+| type      | string |
+| minLength | 1      |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema20.properties.name
+
+| Key       | Value  |
+|-----------|--------|
+| type      | string |
+| minLength | 1      |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema20.properties.version.type
+
+\["string","null"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema20.required
+
+\["id","name","version"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema20.additionalProperties
+
+false
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema21.anyOf
+
+| type   | properties                                                                                                                                                           | required                             | additionalProperties |
+|--------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------|----------------------|
+| object | \{"provider"&#58;\{"$ref"&#58;"\#/$defs/\_\_schema22"\},"parameters"&#58;\{"$ref"&#58;"\#/$defs/\_\_schema23"\},"digest"&#58;\{"$ref"&#58;"\#/$defs/\_\_schema7"\}\} | \["provider","parameters","digest"\] | false                |
+| null   |                                                                                                                                                                      |                                      |                      |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema22.type
+
+object
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema22.properties.id
+
+| Key       | Value  |
+|-----------|--------|
+| type      | string |
+| minLength | 1      |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema22.properties.name
+
+| Key       | Value  |
+|-----------|--------|
+| type      | string |
+| minLength | 1      |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema22.properties.version
+
+| Key       | Value  |
+|-----------|--------|
+| type      | string |
+| minLength | 1      |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema22.required
+
+\["id","name","version"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema22.additionalProperties
+
+false
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema23.type
+
+object
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema23.additionalProperties
+
+| Key | Value |
+|-----|-------|
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema26
+
+| Key         | Value                                                        |
+|-------------|--------------------------------------------------------------|
+| description | Verbatim direct-request path; not part of semantic identity. |
+| $ref        | \#/$defs/\_\_schema15                                        |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema27
+
+| Key         | Value                                                                                                                                           |
+|-------------|-------------------------------------------------------------------------------------------------------------------------------------------------|
+| description | Verbatim auxiliary input paths keyed by argument name; repeated selections retain their order. Caller assertions are outside semantic identity. |
+| $ref        | \#/$defs/\_\_schema28                                                                                                                           |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema28.type
+
+object
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema28.propertyNames
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema15 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema28.additionalProperties.anyOf
+
+| $ref                  | type  | items                                  |
+|-----------------------|-------|----------------------------------------|
+| \#/$defs/\_\_schema15 |       |                                        |
+|                       | array | \{"$ref"&#58;"\#/$defs/\_\_schema15"\} |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema29
+
+| Key         | Value                                                                                                          |
+|-------------|----------------------------------------------------------------------------------------------------------------|
+| description | Provider selection provenance of the recording session; absent on older records and outside semantic identity. |
+| $ref        | \#/$defs/\_\_schema30                                                                                          |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema30.type
+
+object
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema30.properties.selection_source
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema31 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema30.properties.candidates
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema32 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema30.required
+
+\["selection_source","candidates"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema30.additionalProperties
+
+false
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema30.description
+
+Selected-session provider provenance; excluded from Evidence semantic identity.
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema31.type
+
+string
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema31.enum
+
+\["request","environment","auto-single-candidate"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema32.type
+
+array
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema32.items
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema33 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema33.type
+
+object
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema33.properties.provider
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema20 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema33.properties.selected
+
+| Key  | Value   |
+|------|---------|
+| type | boolean |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema33.properties.availability.type
+
+string
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema33.properties.availability.enum
+
+\["available","unavailable","unknown"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema33.properties.target_support.type
+
+string
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema33.properties.target_support.enum
+
+\["supported","unsupported","unknown"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema33.properties.rejection_codes.type
+
+array
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema33.properties.rejection_codes.items
+
+| Key       | Value  |
+|-----------|--------|
+| type      | string |
+| minLength | 1      |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema33.required
+
+\["provider","selected","availability","target_support","rejection_codes"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema33.additionalProperties
+
+false
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema34.anyOf
+
+| type |
+|------|
+|      |
+| null |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema35.anyOf
+
+| type   | properties                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | required                                                                                       | additionalProperties | $ref                 |
+|--------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------|----------------------|----------------------|
+| object | \{"artifact"&#58;\{"$ref"&#58;"\#/$defs/\_\_schema36"\},"block_size"&#58;\{"$ref"&#58;"\#/$defs/\_\_schema38"\},"window"&#58;\{"$ref"&#58;"\#/$defs/\_\_schema39"\},"file_entropy"&#58;\{"$ref"&#58;"\#/$defs/\_\_schema40"\},"thresholds"&#58;\{"$ref"&#58;"\#/$defs/\_\_schema41"\},"blocks"&#58;\{"type"&#58;"array","items"&#58;\{"type"&#58;"object","properties"&#58;\{"offset"&#58;\{"$ref"&#58;"\#/$defs/\_\_schema37"\},"length"&#58;\{"$ref"&#58;"\#/$defs/\_\_schema37"\},"entropy"&#58;\{"$ref"&#58;"\#/$defs/\_\_schema40"\}\},"required"&#58;\["offset","length","entropy"\],"additionalProperties"&#58;false\}\},"runs"&#58;\{"$ref"&#58;"\#/$defs/\_\_schema42"\},"limitations"&#58;\{"type"&#58;"array","items"&#58;\{"type"&#58;"string"\}\}\} | \["artifact","block_size","window","file_entropy","thresholds","blocks","runs","limitations"\] | false                |                      |
+|        |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |                                                                                                |                      | \#/$defs/\_\_branch2 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema36.type
+
+object
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema36.properties.path
+
+| Key  | Value  |
+|------|--------|
+| type | string |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema36.properties.bytes
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema37 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema36.properties.sha256
+
+| Key     | Value              |
+|---------|--------------------|
+| type    | string             |
+| pattern | ^\[0-9a-f\]\{64\}$ |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema36.required
+
+\["path","bytes","sha256"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema36.additionalProperties
+
+false
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema37
+
+| Key     | Value            |
+|---------|------------------|
+| type    | integer          |
+| minimum | 0                |
+| maximum | 9007199254740991 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema38
+
+| Key     | Value   |
+|---------|---------|
+| type    | integer |
+| minimum | 256     |
+| maximum | 65536   |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema39.type
+
+object
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema39.properties.offset
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema37 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema39.properties.length
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema37 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema39.required
+
+\["offset","length"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema39.additionalProperties
+
+false
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema40
+
+| Key     | Value  |
+|---------|--------|
+| type    | number |
+| minimum | 0      |
+| maximum | 8      |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema41.type
+
+object
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema41.properties.high
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema40 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema41.properties.low
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema40 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema41.required
+
+\["high","low"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema41.additionalProperties
+
+false
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema42.type
+
+array
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema42.items
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema43 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema43.type
+
+object
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema43.properties.offset
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema37 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema43.properties.length
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema37 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema43.properties.classification.type
+
+string
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema43.properties.classification.enum
+
+\["high","low"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema43.required
+
+\["offset","length","classification"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema43.additionalProperties
+
+false
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema44.type
+
+string
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema44.enum
+
+\["observed","derived","inferred"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema45.type
+
+string
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema45.enum
+
+\["shipped-artifact","controlled-replay","historical-reference","external-service","analyst-inference"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema46.anyOf
+
+| type   | properties                                                                                                                                                                                                                                                                         | required                                       | additionalProperties |
+|--------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------|----------------------|
+| object | \{"id"&#58;\{"type"&#58;"string","minLength"&#58;1\},"platform"&#58;\{"type"&#58;"string","minLength"&#58;1\},"architecture"&#58;\{"type"&#58;"string","minLength"&#58;1\},"isolation"&#58;\{"type"&#58;"string","enum"&#58;\["none","process","container","virtual-machine"\]\}\} | \["id","platform","architecture","isolation"\] | false                |
+| null   |                                                                                                                                                                                                                                                                                    |                                                |                      |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema47.type
+
+array
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema47.items
+
+| Key  | Value  |
+|------|--------|
+| type | string |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema48.anyOf
+
+| oneOf                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | type |
+|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------|
+| \[\{"type"&#58;"object","properties"&#58;\{"status"&#58;\{"type"&#58;"string","const"&#58;"complete"\},"diagnostics"&#58;\{"$ref"&#58;"\#/$defs/\_\_schema49"\},"discovery"&#58;\{"$ref"&#58;"\#/$defs/\_\_schema51"\}\},"required"&#58;\["status"\],"additionalProperties"&#58;false\},\{"type"&#58;"object","properties"&#58;\{"status"&#58;\{"type"&#58;"string","const"&#58;"partial"\},"limitations"&#58;\{"minItems"&#58;1,"type"&#58;"array","items"&#58;\{"$ref"&#58;"\#/$defs/\_\_schema18"\}\},"limited_directions"&#58;\{"$ref"&#58;"\#/$defs/\_\_schema54"\},"diagnostics"&#58;\{"$ref"&#58;"\#/$defs/\_\_schema49"\},"discovery"&#58;\{"$ref"&#58;"\#/$defs/\_\_schema51"\}\},"required"&#58;\["status","limitations"\],"additionalProperties"&#58;false\},\{"type"&#58;"object","properties"&#58;\{"status"&#58;\{"type"&#58;"string","const"&#58;"unknown"\},"reason"&#58;\{"type"&#58;"string","minLength"&#58;1\},"limited_directions"&#58;\{"$ref"&#58;"\#/$defs/\_\_schema54"\},"diagnostics"&#58;\{"$ref"&#58;"\#/$defs/\_\_schema49"\},"discovery"&#58;\{"$ref"&#58;"\#/$defs/\_\_schema51"\}\},"required"&#58;\["status","reason"\],"additionalProperties"&#58;false\}\] |      |
+|                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | null |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema49.minItems
+
+1
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema49.type
+
+array
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema49.items
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema18 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema51.type
+
+object
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema51.properties.callers
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema52 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema51.properties.callees
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema52 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema51.additionalProperties
+
+false
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema52.type
+
+object
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema52.properties.status.type
+
+string
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema52.properties.status.enum
+
+\["complete","partial","unknown"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema52.properties.reason
+
+| Key       | Value  |
+|-----------|--------|
+| type      | string |
+| minLength | 1      |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema52.required
+
+\["status"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema52.additionalProperties
+
+false
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema54.anyOf
+
+| type  | prefixItems                                                                       | items                                  | minItems | maxItems |
+|-------|-----------------------------------------------------------------------------------|----------------------------------------|----------|----------|
+| array | \[\{"$ref"&#58;"\#/$defs/\_\_schema55"\}\]                                        | \{"$ref"&#58;"\#/$defs/\_\_schema56"\} | 1        | 1        |
+| array | \[\{"$ref"&#58;"\#/$defs/\_\_schema57"\}\]                                        | \{"$ref"&#58;"\#/$defs/\_\_schema58"\} | 1        | 1        |
+| array | \[\{"$ref"&#58;"\#/$defs/\_\_schema55"\},\{"$ref"&#58;"\#/$defs/\_\_schema57"\}\] | \{"$ref"&#58;"\#/$defs/\_\_schema61"\} | 2        | 2        |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema55
+
+| Key   | Value   |
+|-------|---------|
+| type  | string  |
+| const | callers |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema56.anyOf
+
+| $ref                  |
+|-----------------------|
+| \#/$defs/\_\_schema55 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema57
+
+| Key   | Value   |
+|-------|---------|
+| type  | string  |
+| const | callees |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema58.anyOf
+
+| $ref                  |
+|-----------------------|
+| \#/$defs/\_\_schema57 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema61.anyOf
+
+| $ref                  |
+|-----------------------|
+| \#/$defs/\_\_schema55 |
+| \#/$defs/\_\_schema57 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema62.type
+
+array
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema62.items.oneOf
+
+| type   | properties                                                                                                                                                                                                                                   | required                 | additionalProperties |
+|--------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------|----------------------|
+| object | \{"kind"&#58;\{"type"&#58;"string","const"&#58;"address"\},"address"&#58;\{"type"&#58;"string","minLength"&#58;1\}\}                                                                                                                         | \["kind","address"\]     | false                |
+| object | \{"kind"&#58;\{"type"&#58;"string","const"&#58;"address-range"\},"start"&#58;\{"type"&#58;"string","minLength"&#58;1\},"end"&#58;\{"type"&#58;"string","minLength"&#58;1\}\}                                                                 | \["kind","start","end"\] | false                |
+| object | \{"kind"&#58;\{"type"&#58;"string","const"&#58;"artifact-path"\},"path"&#58;\{"type"&#58;"string","minLength"&#58;1\}\}                                                                                                                      | \["kind","path"\]        | false                |
+| object | \{"kind"&#58;\{"type"&#58;"string","const"&#58;"file-offset"\},"offset"&#58;\{"type"&#58;"integer","minimum"&#58;0,"maximum"&#58;9007199254740991\}\}                                                                                        | \["kind","offset"\]      | false                |
+| object | \{"kind"&#58;\{"type"&#58;"string","const"&#58;"file-offset-range"\},"start"&#58;\{"type"&#58;"integer","minimum"&#58;0,"maximum"&#58;9007199254740991\},"end"&#58;\{"type"&#58;"integer","minimum"&#58;0,"maximum"&#58;9007199254740991\}\} | \["kind","start","end"\] | false                |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema63.type
+
+array
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema63.items
+
+| Key     | Value                  |
+|---------|------------------------|
+| type    | string                 |
+| pattern | ^ev\_\[0-9a-f\]\{64\}$ |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.type
+
+object
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.summary
+
+| Key  | Value                |
+|------|----------------------|
+| $ref | \#/$defs/\_\_schema0 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.type
+
+object
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.kind
+
+| Key   | Value                |
+|-------|----------------------|
+| type  | string               |
+| const | agent-budget-summary |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.setting
+
+| Key   | Value                              |
+|-------|------------------------------------|
+| type  | string                             |
+| const | delivery.agent_result_budget_bytes |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.budget_bytes
+
+| Key              | Value            |
+|------------------|------------------|
+| type             | integer          |
+| exclusiveMinimum | 0                |
+| maximum          | 9007199254740991 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.budget_source.type
+
+string
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.budget_source.enum
+
+\["default","setting","runtime"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.budget_minimum
+
+| Key              | Value            |
+|------------------|------------------|
+| type             | integer          |
+| exclusiveMinimum | 0                |
+| maximum          | 9007199254740991 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.budget_maximum
+
+| Key              | Value            |
+|------------------|------------------|
+| type             | integer          |
+| exclusiveMinimum | 0                |
+| maximum          | 9007199254740991 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.complete_bytes
+
+| Key              | Value            |
+|------------------|------------------|
+| type             | integer          |
+| exclusiveMinimum | 0                |
+| maximum          | 9007199254740991 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.estimated_complete_tokens
+
+| Key              | Value            |
+|------------------|------------------|
+| type             | integer          |
+| exclusiveMinimum | 0                |
+| maximum          | 9007199254740991 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.evidence_id
+
+| Key       | Value  |
+|-----------|--------|
+| type      | string |
+| minLength | 1      |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.retained.type
+
+string
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.retained.enum
+
+\["session","evidence-file","cache-file","not-retained"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.next.type
+
+object
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.next.properties.operation
+
+| Key   | Value                 |
+|-------|-----------------------|
+| type  | string                |
+| const | inspect_analysis_view |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.next.properties.arguments.type
+
+object
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.next.properties.arguments.properties.source.type
+
+object
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.next.properties.arguments.properties.source.propertyNames
+
+| Key  | Value  |
+|------|--------|
+| type | string |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.next.properties.arguments.properties.source.additionalProperties
+
+| Key  | Value  |
+|------|--------|
+| type | string |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.next.properties.arguments.properties.retain_page
+
+| Key   | Value   |
+|-------|---------|
+| type  | boolean |
+| const | false   |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.next.properties.arguments.properties.view.type
+
+object
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.next.properties.arguments.properties.view.properties.kind
+
+| Key   | Value         |
+|-------|---------------|
+| type  | string        |
+| const | evidence-json |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.next.properties.arguments.properties.view.properties.offset
+
+| Key   | Value  |
+|-------|--------|
+| type  | number |
+| const | 0      |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.next.properties.arguments.properties.view.required
+
+\["kind","offset"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.next.properties.arguments.properties.view.additionalProperties
+
+false
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.next.properties.arguments.required
+
+\["source","view"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.next.properties.arguments.additionalProperties
+
+false
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.next.required
+
+\["operation","arguments"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.next.additionalProperties
+
+false
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.rerun.type
+
+object
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.rerun.properties.complete.readOnly
+
+true
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.rerun.properties.complete.type
+
+array
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.rerun.properties.complete.items
+
+| Key  | Value  |
+|------|--------|
+| type | string |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.rerun.properties.retained.readOnly
+
+true
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.rerun.properties.retained.type
+
+array
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.rerun.properties.retained.items
+
+| Key  | Value  |
+|------|--------|
+| type | string |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.rerun.required
+
+\["complete","retained"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.rerun.additionalProperties
+
+false
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.retention_failure
+
+| Key  | Value  |
+|------|--------|
+| type | string |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.properties.note
+
+| Key       | Value  |
+|-----------|--------|
+| type      | string |
+| minLength | 1      |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.required
+
+\["kind","setting","budget_bytes","budget_source","budget_minimum","budget_maximum","complete_bytes","estimated_complete_tokens","evidence_id","retained","note"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.properties.delivery.additionalProperties
+
+false
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.required
+
+\["summary","delivery"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_schema64.additionalProperties
+
+false
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch0.type
+
+object
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch0.properties.identity.oneOf
+
+| oneOf                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | type   | properties                                                                                                                                                                                                                                                                                            | required                                | additionalProperties |
+|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-----------------------------------------|----------------------|
+| \[\{"$ref"&#58;"\#/$defs/\_\_schema16"\},\{"type"&#58;"object","properties"&#58;\{"kind"&#58;\{"$ref"&#58;"\#/$defs/\_\_schema17"\},"url"&#58;\{"$ref"&#58;"\#/$defs/\_\_schema18"\},"origin"&#58;\{"$ref"&#58;"\#/$defs/\_\_schema19"\}\},"required"&#58;\["kind","url","origin"\],"additionalProperties"&#58;false\},\{"type"&#58;"object","properties"&#58;\{"kind"&#58;\{"type"&#58;"string","const"&#58;"process"\},"pid"&#58;\{"type"&#58;"integer","exclusiveMinimum"&#58;0,"maximum"&#58;9007199254740991\},"start_time"&#58;\{"type"&#58;"string","minLength"&#58;1\},"executable_sha256"&#58;\{"anyOf"&#58;\[\{"$ref"&#58;"\#/$defs/\_\_schema7"\},\{"type"&#58;"null"\}\]\}\},"required"&#58;\["kind","pid","start_time","executable_sha256"\],"additionalProperties"&#58;false\}\] |        |                                                                                                                                                                                                                                                                                                       |                                         |                      |
+|                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | object | \{"kind"&#58;\{"type"&#58;"string","const"&#58;"session"\},"session_kind"&#58;\{"type"&#58;"string","enum"&#58;\["rizin","gdb"\]\},"id"&#58;\{"type"&#58;"string","minLength"&#58;1\},"target"&#58;\{"oneOf"&#58;\[\{"$ref"&#58;"\#/$defs/\_\_schema4"\},\{"$ref"&#58;"\#/$defs/\_\_schema16"\}\]\}\} | \["kind","session_kind","id","target"\] | false                |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch0.properties.name
+
+| Key  | Value |
+|------|-------|
+| type | null  |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch0.properties.local_path
+
+| Key  | Value |
+|------|-------|
+| type | null  |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch0.required
+
+\["identity","name","local_path"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch0.additionalProperties
+
+false
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch1.oneOf
+
+| type   | properties                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | required                                            | additionalProperties |
+|--------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-----------------------------------------------------|----------------------|
+| object | \{"kind"&#58;\{"type"&#58;"string","const"&#58;"entry-point"\},"entry_point"&#58;\{"$ref"&#58;"\#/$defs/\_\_schema9"\},"raw_load"&#58;\{"type"&#58;"object","properties"&#58;\{"version"&#58;\{"type"&#58;"number","const"&#58;1\},"base_address"&#58;\{"type"&#58;"string","pattern"&#58;"^0x\[0-9A-Fa-f\]\{1,16\}$"\},"architecture_variant"&#58;\{"type"&#58;"string","enum"&#58;\["armv6-m","armv7-m","armv7e-m","armv8-m.base","armv8-m.main","armv8.1-m.main"\]\},"vector_table_address"&#58;\{"type"&#58;"string","pattern"&#58;"^0x\[0-9A-Fa-f\]\{1,16\}$"\},"entries"&#58;\{"minItems"&#58;1,"type"&#58;"array","items"&#58;\{"$ref"&#58;"\#/$defs/\_\_schema10"\}\}\},"required"&#58;\["version","base_address","entries"\],"additionalProperties"&#58;false\}\} | \["kind","entry_point"\]                            | false                |
+| object | \{"kind"&#58;\{"type"&#58;"string","const"&#58;"esp-flash"\},"flash_offset"&#58;\{"$ref"&#58;"\#/$defs/\_\_schema11"\},"partition_table_offset"&#58;\{"$ref"&#58;"\#/$defs/\_\_schema11"\}\}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | \["kind","flash_offset","partition_table_offset"\]  | false                |
+| object | \{"kind"&#58;\{"type"&#58;"string","const"&#58;"universal-slice"\},"offset"&#58;\{"type"&#58;"integer","minimum"&#58;0,"maximum"&#58;9007199254740991\},"size"&#58;\{"type"&#58;"integer","minimum"&#58;1,"maximum"&#58;9007199254740991\},"cpu_type"&#58;\{"$ref"&#58;"\#/$defs/\_\_schema11"\},"cpu_subtype"&#58;\{"$ref"&#58;"\#/$defs/\_\_schema11"\}\}                                                                                                                                                                                                                                                                                                                                                                                                                | \["kind","offset","size","cpu_type","cpu_subtype"\] | false                |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.type
+
+object
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.kind
+
+| Key   | Value   |
+|-------|---------|
+| type  | string  |
+| const | summary |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.view.type
+
+object
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.view.properties.kind
+
+| Key   | Value   |
+|-------|---------|
+| type  | string  |
+| const | summary |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.view.required
+
+\["kind"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.view.additionalProperties
+
+false
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.parent_evidence_id
+
+| Key     | Value                  |
+|---------|------------------------|
+| type    | string                 |
+| pattern | ^ev\_\[0-9a-f\]\{64\}$ |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.parent_digest
+
+| Key  | Value                |
+|------|----------------------|
+| $ref | \#/$defs/\_\_schema7 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.view_digest
+
+| Key  | Value                |
+|------|----------------------|
+| $ref | \#/$defs/\_\_schema7 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.artifact.type
+
+object
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.artifact.properties.path
+
+| Key         | Value                                                                                                         |
+|-------------|---------------------------------------------------------------------------------------------------------------|
+| type        | string                                                                                                        |
+| description | Selected artifact path, or the canonical resource root when resource-only Evidence has no executable subject. |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.artifact.properties.sha256.anyOf
+
+| $ref                 | type |
+|----------------------|------|
+| \#/$defs/\_\_schema7 |      |
+|                      | null |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.artifact.required
+
+\["path","sha256"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.artifact.additionalProperties
+
+false
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.coverage.type
+
+object
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.coverage.properties.status.type
+
+string
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.coverage.properties.status.enum
+
+\["complete-within-view","page","empty"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.coverage.properties.examined
+
+| Key     | Value            |
+|---------|------------------|
+| type    | integer          |
+| minimum | 0                |
+| maximum | 9007199254740991 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.coverage.properties.total
+
+| Key     | Value            |
+|---------|------------------|
+| type    | integer          |
+| minimum | 0                |
+| maximum | 9007199254740991 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.coverage.properties.next_offset.anyOf
+
+| type    | minimum | maximum          |
+|---------|---------|------------------|
+| integer | 0       | 9007199254740991 |
+| null    |         |                  |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.coverage.properties.exhausted
+
+| Key  | Value   |
+|------|---------|
+| type | boolean |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.coverage.required
+
+\["status","examined","total","next_offset","exhausted"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.coverage.additionalProperties
+
+false
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.limitations.type
+
+array
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.limitations.items
+
+| Key  | Value  |
+|------|--------|
+| type | string |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.unknowns.type
+
+array
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.unknowns.items
+
+| Key  | Value  |
+|------|--------|
+| type | string |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.summary.type
+
+object
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.summary.properties.artifact
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema36 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.summary.properties.block_size
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema38 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.summary.properties.window
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema39 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.summary.properties.file_entropy
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema40 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.summary.properties.thresholds
+
+| Key  | Value                 |
+|------|-----------------------|
+| $ref | \#/$defs/\_\_schema41 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.summary.properties.block_count
+
+| Key     | Value            |
+|---------|------------------|
+| type    | integer          |
+| minimum | 0                |
+| maximum | 9007199254740991 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.summary.properties.run_count
+
+| Key     | Value            |
+|---------|------------------|
+| type    | integer          |
+| minimum | 0                |
+| maximum | 9007199254740991 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.summary.properties.runs
+
+| Key         | Value                                                                                                                                                 |
+|-------------|-------------------------------------------------------------------------------------------------------------------------------------------------------|
+| description | The first 64 runs in offset order; when run_count is larger, page the rest with view \{kind&#58;"byte-entropy",collection&#58;"runs",offset&#58;64\}. |
+| $ref        | \#/$defs/\_\_schema42                                                                                                                                 |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.summary.properties.top_runs
+
+| Key         | Value                                               |
+|-------------|-----------------------------------------------------|
+| description | The 10 longest runs, longest first, ties by offset. |
+| $ref        | \#/$defs/\_\_schema42                               |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.summary.required
+
+\["artifact","block_size","window","file_entropy","thresholds","block_count","run_count","runs","top_runs"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.summary.additionalProperties
+
+false
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.properties.parent_operation
+
+| Key   | Value                |
+|-------|----------------------|
+| type  | string               |
+| const | inspect_byte_entropy |
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.required
+
+\["kind","view","parent_evidence_id","parent_digest","view_digest","artifact","coverage","limitations","unknowns","summary","parent_operation"\]
+
+## outputSchemas.inspect-byte-entropy.$defs.\_\_branch2.additionalProperties
+
+false
+
+## outputSchemas.inspect-byte-entropy.$id
+
+urn&#58;rea&#58;tool-output&#58;sha256&#58;9990906f52b0268917f84d546ed6d9984433dde0a425f9d53f4d622480e4c213
 <end>
 --- stderr
 <end>
