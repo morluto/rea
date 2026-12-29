@@ -3690,6 +3690,7 @@
 * **ci:** reuse Node bytecode within multi-shard test selections ([#26114](https://github.com/morluto/rea/issues/26114)) ([1f42fc6](https://github.com/morluto/rea/commit/1f42fc6b0dfbef96497b002cabf3dbc3411ea89a))
 * **ci:** reuse Node bytecode within SQLite runtime jobs ([#24597](https://github.com/morluto/rea/issues/24597)) ([703a426](https://github.com/morluto/rea/commit/703a42643f9d1ccd140cb2cc4c2a376295243d07))
 * **ci:** reuse normalized paths when loading shard timings ([#23560](https://github.com/morluto/rea/issues/23560)) ([79486b1](https://github.com/morluto/rea/commit/79486b118a0b8b2bee5636eb1090d9d884fb3154))
+* **ci:** reuse normalized test paths in reports and shard planning ([#26536](https://github.com/morluto/rea/issues/26536)) ([414e7d6](https://github.com/morluto/rea/commit/414e7d660bcd2dae237224e2692afdff169c486c))
 * **ci:** reuse npm downloads for Windows client registration ([#26376](https://github.com/morluto/rea/issues/26376)) ([1c71f9a](https://github.com/morluto/rea/commit/1c71f9a997f234b670b9695cd959e1673be22f5c))
 * **ci:** reuse package cleanup workers on Linux ([#26480](https://github.com/morluto/rea/issues/26480)) ([4210489](https://github.com/morluto/rea/commit/4210489e5ab7a6f3bd861ec8f302b5b53ca511d6))
 * **ci:** reuse packed branch location arrays during coverage merges ([#23548](https://github.com/morluto/rea/issues/23548)) ([0102260](https://github.com/morluto/rea/commit/010226079946c3b147d4e9cb1feb7d768fc2917c))
