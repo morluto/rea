@@ -188,12 +188,14 @@ export function* collectGraphqlIntrospectionFacts(
       if (++examined % 128 === 0) yield;
       continue;
     }
-    if (declared.has(name))
+    if (declared.has(name)) {
+      inventory.ambiguousTypeNames.add(name);
       diagnose(
         "introspection-type-duplicate",
         `The introspection result declares type ${name} more than once; occurrences are retained and bindings to it stay ambiguous.`,
         pointer,
       );
+    }
     declared.add(name);
     const interfaces: string[] = [];
     if (kind === "object" || kind === "interface") {

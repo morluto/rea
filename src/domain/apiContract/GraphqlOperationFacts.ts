@@ -130,18 +130,22 @@ function* collectSelections(
 ): Generator<void> {
   const { info, inventory } = context;
   info?.enter(set);
+  const scopeAmbiguous =
+    ambiguousScope ||
+    (info?.getParentType() != null &&
+      inventory.ambiguousTypeNames.has(info.getParentType()!.name));
   try {
     for (const node of set.selections) {
       info?.enter(node);
       try {
         let childParent = parentId;
-        let childAmbiguousScope = ambiguousScope;
+        let childAmbiguousScope = scopeAmbiguous;
         if (node.kind === Kind.FIELD) {
-          const row = reference(node, parentId, ambiguousScope, context);
+          const row = reference(node, parentId, scopeAmbiguous, context);
           inventory.retain(inventory.references, row);
           childParent = row.reference_id;
           childAmbiguousScope =
-            ambiguousScope || row.reason === "ambiguous-field-declaration";
+            scopeAmbiguous || row.reason === "ambiguous-field-declaration";
         } else if (node.kind === Kind.FRAGMENT_SPREAD) {
           spread(node, parentId, context);
         }

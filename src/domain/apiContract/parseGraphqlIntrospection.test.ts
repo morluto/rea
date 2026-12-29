@@ -339,6 +339,51 @@ it("keeps duplicate field declarations and their nested selections ambiguous", (
   expect(report.source_coverage.status).toBe("partial");
 });
 
+it("keeps duplicate type declarations ambiguous in operation and fragment scopes", () => {
+  const document = introspection();
+  const user = document.__schema.types.find((type) => type.name === "User")!;
+  const duplicate = JSON.parse(JSON.stringify(user)) as Record<string, unknown>;
+  duplicate.fields = [
+    {
+      name: "b",
+      args: [],
+      type: { kind: "SCALAR", name: "String", ofType: null },
+      isDeprecated: false,
+      deprecationReason: null,
+    },
+  ];
+  document.__schema.types.push(duplicate);
+  const report = successful(
+    document,
+    "query Q { viewer { b } node { ... on User { b } } } fragment F on User { name }",
+  );
+  expect(report.types.filter((row) => row.name === "User")).toHaveLength(2);
+  expect(report.diagnostics.map((row) => row.code)).toContain(
+    "introspection-type-duplicate",
+  );
+  expect(
+    report.references.map((row) => [
+      row.field_name,
+      row.parent_type_name,
+      row.state,
+      row.reason,
+      row.schema_field_id,
+      row.result_type,
+    ]),
+  ).toEqual([
+    ["viewer", "Root", "resolved", null, expect.any(String), "User"],
+    ["b", null, "unknown", "ambiguous-parent-scope", null, null],
+    ["node", "Root", "resolved", null, expect.any(String), "Node"],
+    ["b", null, "unknown", "ambiguous-parent-scope", null, null],
+    ["name", null, "unknown", "ambiguous-parent-scope", null, null],
+  ]);
+  expect(report.summary).toMatchObject({
+    unknown_references: 3,
+    model_only_references: 0,
+  });
+  expect(report.source_coverage.status).toBe("partial");
+});
+
 it("refuses JSON without a __schema object and retains partial provenance", () => {
   const result = parse({ data: { viewer: { name: "x" } } });
   if (result.ok) throw new Error("Expected an input refusal");
