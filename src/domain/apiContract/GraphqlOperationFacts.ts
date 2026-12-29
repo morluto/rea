@@ -31,47 +31,65 @@ interface DefinitionContext {
 const reference = (
   node: FieldNode,
   parentId: string | null,
+  ambiguousScope: boolean,
   { definitionId, input, inventory, info }: DefinitionContext,
 ): GraphqlReference => {
   const field = info?.getFieldDef(),
     parent = info?.getParentType();
+  const fieldKey =
+    field == null || parent == null
+      ? undefined
+      : parent.name + "." + field.name;
+  const ambiguousField =
+    !ambiguousScope &&
+    fieldKey !== undefined &&
+    inventory.fieldIdsByKey.has(fieldKey) &&
+    inventory.fieldIdsByKey.get(fieldKey) === null;
   const position = field?.astNode?.loc?.start;
   const fieldId =
-    (position === undefined
+    ambiguousScope || ambiguousField
       ? undefined
-      : inventory.fieldIdsByStart.get(position)) ??
-    (field == null || parent == null
-      ? undefined
-      : (inventory.fieldIdsByKey.get(parent.name + "." + field.name) ??
-        undefined));
+      : ((position === undefined
+          ? undefined
+          : inventory.fieldIdsByStart.get(position)) ??
+        (fieldKey === undefined
+          ? undefined
+          : (inventory.fieldIdsByKey.get(fieldKey) ?? undefined)));
   const source = graphqlSource(input.artifact, "operations", node);
   const state =
     fieldId !== undefined
       ? "resolved"
-      : field != null
+      : !ambiguousScope && !ambiguousField && field != null
         ? "model-only"
         : "unknown";
   const reason =
     fieldId !== undefined
       ? null
-      : field != null
-        ? inventory.format === "graphql-introspection-json"
-          ? "no-schema-source"
-          : "no-sdl-source"
-        : info === undefined
-          ? "schema-model-unavailable"
-          : parent == null
-            ? "parent-type-unavailable"
-            : "unknown-field";
+      : ambiguousScope
+        ? "ambiguous-parent-scope"
+        : ambiguousField
+          ? "ambiguous-field-declaration"
+          : field != null
+            ? inventory.format === "graphql-introspection-json"
+              ? "no-schema-source"
+              : "no-sdl-source"
+            : info === undefined
+              ? "schema-model-unavailable"
+              : parent == null
+                ? "parent-type-unavailable"
+                : "unknown-field";
   return {
     reference_id: prefixedCanonicalId("graphql_reference", source),
     definition_id: definitionId,
     parent_reference_id: parentId,
     field_name: node.name.value,
     response_key: node.alias?.value ?? node.name.value,
-    parent_type_name: parent?.name ?? null,
+    parent_type_name: ambiguousScope ? null : (parent?.name ?? null),
     schema_field_id: fieldId ?? null,
-    result_type: field == null ? null : String(field.type),
+    result_type:
+      ambiguousScope || ambiguousField || field == null
+        ? null
+        : String(field.type),
     state,
     reason,
     source,
@@ -108,6 +126,7 @@ function* collectSelections(
   set: SelectionSetNode,
   context: DefinitionContext,
   parentId: string | null,
+  ambiguousScope = false,
 ): Generator<void> {
   const { info, inventory } = context;
   info?.enter(set);
@@ -116,10 +135,13 @@ function* collectSelections(
       info?.enter(node);
       try {
         let childParent = parentId;
+        let childAmbiguousScope = ambiguousScope;
         if (node.kind === Kind.FIELD) {
-          const row = reference(node, parentId, context);
+          const row = reference(node, parentId, ambiguousScope, context);
           inventory.retain(inventory.references, row);
           childParent = row.reference_id;
+          childAmbiguousScope =
+            ambiguousScope || row.reason === "ambiguous-field-declaration";
         } else if (node.kind === Kind.FRAGMENT_SPREAD) {
           spread(node, parentId, context);
         }
@@ -128,7 +150,12 @@ function* collectSelections(
           node.kind !== Kind.FRAGMENT_SPREAD &&
           node.selectionSet !== undefined
         )
-          yield* collectSelections(node.selectionSet, context, childParent);
+          yield* collectSelections(
+            node.selectionSet,
+            context,
+            childParent,
+            childAmbiguousScope,
+          );
       } finally {
         info?.leave(node);
       }

@@ -316,7 +316,10 @@ members (explicit `null` still means the root does not exist), missing
 `types`/`fields`/`inputFields`/`interfaces`/`possibleTypes`/`enumValues`
 members, malformed or duplicate type and field entries, and referenced types
 the result never declares each produce coverage diagnostics with partial
-source coverage. Declarations that are present remain available
+source coverage. A field declared more than once binds as
+`ambiguous-field-declaration`, and selections beneath it stay
+`ambiguous-parent-scope` instead of resolving against whichever declaration
+the schema model kept. Declarations that are present remain available
 even when the result cannot construct a schema model; operation bindings then
 stay unknown instead of guessing missing definitions.
 

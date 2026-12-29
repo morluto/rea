@@ -79,6 +79,8 @@ export const graphqlReferenceSchema = z.strictObject({
       "unknown-field",
       "no-sdl-source",
       "no-schema-source",
+      "ambiguous-field-declaration",
+      "ambiguous-parent-scope",
     ])
     .nullable(),
   source: graphqlSourceSchema,

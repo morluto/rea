@@ -299,6 +299,46 @@ it("yields while scanning a large interface list", () => {
   expect(yields).toBeGreaterThanOrEqual(2);
 });
 
+it("keeps duplicate field declarations and their nested selections ambiguous", () => {
+  const document = introspection();
+  const root = document.__schema.types.find((type) => type.name === "Root")!;
+  const viewer = (root.fields as Record<string, unknown>[]).find(
+    (field) => field.name === "viewer",
+  )!;
+  const duplicate = JSON.parse(JSON.stringify(viewer)) as Record<
+    string,
+    unknown
+  >;
+  duplicate.type = { kind: "OBJECT", name: "Mut", ofType: null };
+  (root.fields as unknown[]).push(duplicate);
+  const report = successful(document, "query Q { viewer { rename { name } } }");
+  expect(
+    report.fields.filter((row) => row.field_key === "Root.viewer"),
+  ).toHaveLength(2);
+  expect(report.diagnostics.map((row) => row.code)).toContain(
+    "introspection-field-duplicate",
+  );
+  expect(
+    report.references.map((row) => [
+      row.field_name,
+      row.parent_type_name,
+      row.state,
+      row.reason,
+      row.schema_field_id,
+      row.result_type,
+    ]),
+  ).toEqual([
+    ["viewer", "Root", "unknown", "ambiguous-field-declaration", null, null],
+    ["rename", null, "unknown", "ambiguous-parent-scope", null, null],
+    ["name", null, "unknown", "ambiguous-parent-scope", null, null],
+  ]);
+  expect(report.summary).toMatchObject({
+    unknown_references: 3,
+    model_only_references: 0,
+  });
+  expect(report.source_coverage.status).toBe("partial");
+});
+
 it("refuses JSON without a __schema object and retains partial provenance", () => {
   const result = parse({ data: { viewer: { name: "x" } } });
   if (result.ok) throw new Error("Expected an input refusal");
