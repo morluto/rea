@@ -777,7 +777,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       cleanup: covered(
         test(
           "tests/boundary/process/jadxIntegration.test.ts",
-          "retains an uncertain workspace and blocks later launches after cleanup cannot be verified",
+          "blocks only its own provider while cleanup is pending and keeps the execution failure",
         ),
       ),
       retry: covered(
