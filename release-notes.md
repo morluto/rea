@@ -3487,6 +3487,7 @@
 * **ci:** limit JVM matrix checkouts to shared test helpers and Java fixtures ([#26208](https://github.com/morluto/rea/issues/26208)) ([adf21fb](https://github.com/morluto/rea/commit/adf21fbe14744a35ddb2b95602c9a0b46d57f9ae))
 * **ci:** limit npm workers on warm ARM64 test shards ([#23928](https://github.com/morluto/rea/issues/23928)) ([a121526](https://github.com/morluto/rea/commit/a121526a7fa9ea1e0651ff4b8d4e116026b55d12))
 * **ci:** limit release proposal checkouts to controller inputs ([#26012](https://github.com/morluto/rea/issues/26012)) ([29b6bbb](https://github.com/morluto/rea/commit/29b6bbba41b525314bbdaf8898bed7610645fc05))
+* **ci:** limit repeated helper import scans to newly reached paths ([#26479](https://github.com/morluto/rea/issues/26479)) ([f54519d](https://github.com/morluto/rea/commit/f54519dd99a30c2e895baf336e49568d1f6638dc))
 * **ci:** limit session and view tests to their contract groups ([#26360](https://github.com/morluto/rea/issues/26360)) ([13c483c](https://github.com/morluto/rea/commit/13c483c94a21ac2ed248d20a98f15f27333873f7))
 * **ci:** limit source test checkouts to their suites and cited tests ([#26134](https://github.com/morluto/rea/issues/26134)) ([7255435](https://github.com/morluto/rea/commit/72554355541f64e81e4c04c51703a2a630eb89c4))
 * **ci:** limit SQLite test triggers to runtime suites ([#26377](https://github.com/morluto/rea/issues/26377)) ([1d9390d](https://github.com/morluto/rea/commit/1d9390d422bb814aed4a5bcb7c4c4d336c1b899d))
