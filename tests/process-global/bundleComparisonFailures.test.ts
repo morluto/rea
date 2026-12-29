@@ -34,6 +34,7 @@ import { createServer } from "../../src/server/createServer.js";
 import { createTestBinarySession } from "../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { createMcpSchemaValidation } from "../fixtures/mcpSchemaValidation.js";
+import { interceptFileCloses } from "../support/interceptFileCloses.js";
 
 const unexpectedBundleFailure = new TypeError("bundle authentication failed");
 
@@ -65,21 +66,14 @@ it.each(["missing", "invalid", "cleanup"])(
     if (leftFailure === "cleanup")
       await validBundleFile(directory, "left.json");
     const rightIdentity = await stat(rightPath);
-    const original = OwnedFileHandle.prototype.close;
     const owners = new Set<OwnedFileHandle>();
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        const identity = await this.handle.stat();
-        if (identity.ino === rightIdentity.ino || leftFailure === "cleanup") {
-          owners.add(this);
-          throw new Error("injected bundle descriptor close failure");
-        }
-        await original.call(this);
-      });
-    onTestFinished(async () => {
-      close.mockRestore();
-      for (const owner of owners) await owner.close();
+    const close = interceptFileCloses(async ({ owner, close }) => {
+      const identity = await owner.handle.stat();
+      if (identity.ino === rightIdentity.ino || leftFailure === "cleanup") {
+        owners.add(owner);
+        throw new Error("injected bundle descriptor close failure");
+      }
+      await close();
     });
 
     const result = await compareEvidenceBundlesCommand({ leftPath, rightPath });
@@ -372,19 +366,12 @@ it.each([
     );
     const { path } = await validBundleFile(directory);
     const output = join(directory, "output.json");
-    const original = OwnedFileHandle.prototype.close;
     const attempts = new Map<OwnedFileHandle, number>();
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        const attempt = (attempts.get(this) ?? 0) + 1;
-        attempts.set(this, attempt);
-        if (attempt < 3) throw new Error("retryable descriptor close failure");
-        return original.call(this);
-      });
-    onTestFinished(async () => {
-      close.mockRestore();
-      for (const owner of attempts.keys()) await owner.close();
+    interceptFileCloses(async ({ owner, close }) => {
+      const attempt = (attempts.get(owner) ?? 0) + 1;
+      attempts.set(owner, attempt);
+      if (attempt < 3) throw new Error("retryable descriptor close failure");
+      return close();
     });
     let stdout = "";
     const previousExitCode = process.exitCode;
@@ -426,16 +413,12 @@ it.each([
   );
   const { path } = await validBundleFile(directory);
   const output = join(directory, "output.json");
-  const original = OwnedFileHandle.prototype.close;
   const owners = new Set<OwnedFileHandle>();
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      owners.add(this);
-      await original.call(this);
-      process.emit("SIGINT");
-    });
-  onTestFinished(() => close.mockRestore());
+  interceptFileCloses(async ({ owner, close }) => {
+    owners.add(owner);
+    await close();
+    process.emit("SIGINT");
+  });
   const before = process.listenerCount("SIGINT");
   const previousExitCode = process.exitCode;
   let stdout = "";

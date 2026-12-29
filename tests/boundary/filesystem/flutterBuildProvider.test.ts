@@ -63,6 +63,7 @@ import {
   zstandardZipFixture,
 } from "../../fixtures/zipZstandard.js";
 import { ZipArtifactReader } from "../../../src/resources/index.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
 
 vi.mock("node:fs", async (importOriginal) => {
   const original = await importOriginal<typeof import("node:fs")>();
@@ -624,17 +625,14 @@ it.each(["close", "elf", "pool", "zip-library", "cleanup"] as const)(
           imageWriter = handle;
         return handle;
       });
-      const originalClose = OwnedFileHandle.prototype.close;
-      vi.spyOn(OwnedFileHandle.prototype, "close").mockImplementation(
-        async function (this: OwnedFileHandle) {
-          await originalClose.call(this);
-          if (this.handle === imageWriter && !writerCloseObserved) {
-            writerCloseObserved = true;
-            if (stage === "close") controller.abort(reason);
-            else setImmediate(() => controller.abort(reason));
-          }
-        },
-      );
+      interceptFileCloses(async ({ owner, close }) => {
+        await close();
+        if (owner.handle === imageWriter && !writerCloseObserved) {
+          writerCloseObserved = true;
+          if (stage === "close") controller.abort(reason);
+          else setImmediate(() => controller.abort(reason));
+        }
+      });
     }
     if (stage === "pool") {
       const original = dartElf.readElfSymbols;
@@ -1485,16 +1483,13 @@ it.each([0, 1, 2, 3])(
       { path: "lib/arm64-v8a/libapp.so", bytes: aotImage() },
     ]);
     const owners: OwnedFileHandle[] = [];
-    const originalClose = OwnedFileHandle.prototype.close;
     let failing = true;
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        if (!owners.includes(this)) owners.push(this);
-        if (failing && owners[stage] === this)
-          throw new Error("handle close refused");
-        await originalClose.call(this);
-      });
+    interceptFileCloses(async ({ owner, close }) => {
+      if (!owners.includes(owner)) owners.push(owner);
+      if (failing && owners[stage] === owner)
+        throw new Error("handle close refused");
+      await close();
+    });
     const removeRoot = vi.fn((root: string) =>
       realRm(root, { recursive: true, force: true }),
     );
@@ -1503,8 +1498,6 @@ it.each([0, 1, 2, 3])(
     onTestFinished(async () => {
       failing = false;
       await provider.close();
-      for (const owner of owners) await originalClose.call(owner);
-      close.mockRestore();
     });
     const result = await provider.execute({
       operation: "inspect_dart_aot",

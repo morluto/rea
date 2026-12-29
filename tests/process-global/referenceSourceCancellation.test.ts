@@ -9,6 +9,7 @@ import { ArtifactResourceScope } from "../../src/resources/ArtifactResourceScope
 import { OwnedFileHandle } from "../../src/filesystem/OwnedFileHandle.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { holdFirstFileRead } from "../support/holdFirstFileRead.js";
+import { interceptFileCloses } from "../support/interceptFileCloses.js";
 
 it.each([
   { signal: "SIGINT", exitCode: 130, phase: "read", format: "json" },
@@ -28,13 +29,10 @@ it.each([
     const closed = createDeferred<void>();
     const closeGate = createDeferred<void>();
     const owners = new Set<OwnedFileHandle>();
-    const closeFile = OwnedFileHandle.prototype.close;
-    const fileClose = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        owners.add(this);
-        await closeFile.call(this);
-      });
+    const fileClose = interceptFileCloses(async ({ owner, close }) => {
+      owners.add(owner);
+      await close();
+    });
     const closeScope = ArtifactResourceScope.prototype.close;
     const scopeClose = vi
       .spyOn(ArtifactResourceScope.prototype, "close")
@@ -151,22 +149,19 @@ it("keeps the import failure and both close failures when SIGTERM arrives during
   const scopes = new Set<ArtifactResourceScope>();
   const owners = new Set<OwnedFileHandle>();
   let finalizing = false;
-  const closeFile = OwnedFileHandle.prototype.close;
-  const fileClose = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      const identity = await this.handle.stat();
-      if (
-        identity.dev === sourceIdentity.dev &&
-        identity.ino === sourceIdentity.ino
-      ) {
-        owners.add(this);
-        throw new Error(
-          finalizing ? "retained close denied" : "initial close denied",
-        );
-      }
-      await closeFile.call(this);
-    });
+  const fileClose = interceptFileCloses(async ({ owner, close }) => {
+    const identity = await owner.handle.stat();
+    if (
+      identity.dev === sourceIdentity.dev &&
+      identity.ino === sourceIdentity.ino
+    ) {
+      owners.add(owner);
+      throw new Error(
+        finalizing ? "retained close denied" : "initial close denied",
+      );
+    }
+    await close();
+  });
   const closeScope = ArtifactResourceScope.prototype.close;
   const scopeClose = vi
     .spyOn(ArtifactResourceScope.prototype, "close")

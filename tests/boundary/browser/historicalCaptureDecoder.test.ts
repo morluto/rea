@@ -37,6 +37,7 @@ import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { expectResultError } from "../../support/expectResultValue.js";
 import { waitFor } from "../../support/testWait.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
 
 const linux = it.skipIf(process.platform !== "linux");
 
@@ -882,30 +883,27 @@ it.each([
     const sha256 = createHash("sha256").update(text).digest("hex");
     const controller = new AbortController();
     const reason = { caller: "reply descriptor close" };
-    const originalClose = OwnedFileHandle.prototype.close;
     let replyPath: string | undefined;
     let replyCloses = 0;
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        let isReply = false;
-        if (replyPath !== undefined) {
-          try {
-            const named = await stat(replyPath);
-            const opened = await this.handle.stat();
-            isReply = named.dev === opened.dev && named.ino === opened.ino;
-          } catch (cause) {
-            if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw cause;
-          }
+    const close = interceptFileCloses(async ({ owner, close }) => {
+      let isReply = false;
+      if (replyPath !== undefined) {
+        try {
+          const named = await stat(replyPath);
+          const opened = await owner.handle.stat();
+          isReply = named.dev === opened.dev && named.ino === opened.ino;
+        } catch (cause) {
+          if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw cause;
         }
-        if (isReply) replyCloses += 1;
-        if (isReply && replyCloses === 1 && closeFails) {
-          controller.abort(reason);
-          throw new Error("controlled reply close denial");
-        }
-        await originalClose.call(this);
-        if (isReply && replyCloses === 1) controller.abort(reason);
-      });
+      }
+      if (isReply) replyCloses += 1;
+      if (isReply && replyCloses === 1 && closeFails) {
+        controller.abort(reason);
+        throw new Error("controlled reply close denial");
+      }
+      await close();
+      if (isReply && replyCloses === 1) controller.abort(reason);
+    });
     const decoder = harDecoder(async (_, runtimePath) => {
       replyPath = join(runtimePath, "reply.json");
       const content =

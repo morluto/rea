@@ -8,6 +8,7 @@ import { projectAnalysisError } from "../../../src/domain/analysisErrorProjectio
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
 import { createJadxProtocolFixture } from "../../fixtures/android/jadx.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
 
 it.each(
   (["caller", "deadline"] as const).flatMap((first) =>
@@ -40,28 +41,25 @@ it.each(
     const cleanupCause = new Error(
       "controlled mapping descriptor close failure",
     );
-    const originalClose = OwnedFileHandle.prototype.close;
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        const observed = await this.handle.stat();
-        if (
-          observed.dev === identity.dev &&
-          observed.ino === identity.ino &&
-          owners.length === 0
-        ) {
-          owners.push(this);
-          closing.resolve();
-          await held.promise;
-        }
-        if (
-          observed.dev === identity.dev &&
-          observed.ino === identity.ino &&
-          failClose
-        )
-          throw cleanupCause;
-        await originalClose.call(this);
-      });
+    const close = interceptFileCloses(async ({ owner, close }) => {
+      const observed = await owner.handle.stat();
+      if (
+        observed.dev === identity.dev &&
+        observed.ino === identity.ino &&
+        owners.length === 0
+      ) {
+        owners.push(owner);
+        closing.resolve();
+        await held.promise;
+      }
+      if (
+        observed.dev === identity.dev &&
+        observed.ino === identity.ino &&
+        failClose
+      )
+        throw cleanupCause;
+      await close();
+    });
     const clock = vi
       .spyOn(AbortSignal, "timeout")
       .mockReturnValueOnce(deadline.signal);

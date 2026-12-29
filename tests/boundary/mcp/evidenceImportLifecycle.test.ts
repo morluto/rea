@@ -7,12 +7,12 @@ import { phaseArrival, phaseGate } from "../../support/lifecycleHarness.js";
 
 import { createEvidence } from "../../../src/domain/evidence.js";
 import { createEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
-import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { fixtureClient } from "../../support/mcp/mcpFixture.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
 
 const connectImportSession = async () => {
   const root = await createTestTempDirectory("rea-mcp-import-lifecycle-");
@@ -28,12 +28,12 @@ const connectImportSession = async () => {
     { jsonSchemaValidator: createMcpSchemaValidation() },
   );
   const importRead = phaseGate();
-  const originalFileClose = OwnedFileHandle.prototype.close;
-  vi.spyOn(OwnedFileHandle.prototype, "close").mockImplementationOnce(
-    async function (this: OwnedFileHandle) {
-      await originalFileClose.call(this);
+  interceptFileCloses(
+    async ({ close }) => {
+      await close();
       await importRead.hold();
     },
+    { once: true },
   );
   const closeStart = phaseArrival();
   const originalSessionClose = session.close.bind(session);

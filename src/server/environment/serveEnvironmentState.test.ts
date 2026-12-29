@@ -7,7 +7,7 @@ import {
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   phaseArrival,
   phaseGate,
@@ -138,15 +138,11 @@ const renamedStateUri = async (): Promise<string> => {
 
 const failFirstFileClose = (failing: () => boolean = () => true) => {
   const owners: OwnedFileHandle[] = [];
-  const spy = interceptFileCloses(async ({ owner, close }) => {
+  interceptFileCloses(async ({ owner, close }) => {
     if (owners.length === 0) owners.push(owner);
     if (owner === owners[0] && failing())
       throw new Error("injected state file close failure");
     await close();
-  });
-  onTestFinished(async () => {
-    spy.mockRestore();
-    for (const owner of owners) if (owner.handle.fd >= 0) await owner.close();
   });
   return owners;
 };

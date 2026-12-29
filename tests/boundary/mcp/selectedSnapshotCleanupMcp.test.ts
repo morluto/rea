@@ -21,6 +21,7 @@ import {
   readInventory,
   type SessionMcpHarness,
 } from "./sessionMcpHarness.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
 
 const query = {
   name: "address_name",
@@ -193,26 +194,23 @@ it("retains a selected snapshot descriptor through MCP cleanup discovery and sam
     const selectedIdentity = await stat(snapshotPath);
     const priorCalls = [...calls];
     const priorStarts = starts;
-    const nativeClose = OwnedFileHandle.prototype.close;
     const closeFailure = new Error("Selected snapshot close refused");
     let denied = true;
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        if (this.handle.fd >= 0) {
-          const identity = await this.handle.stat();
-          if (
-            identity.dev === selectedIdentity.dev &&
-            identity.ino === selectedIdentity.ino &&
-            denied
-          ) {
-            retained ??= this;
-            expect(this).toBe(retained);
-            throw closeFailure;
-          }
+    const close = interceptFileCloses(async ({ owner, close }) => {
+      if (owner.handle.fd >= 0) {
+        const identity = await owner.handle.stat();
+        if (
+          identity.dev === selectedIdentity.dev &&
+          identity.ino === selectedIdentity.ino &&
+          denied
+        ) {
+          retained ??= owner;
+          expect(owner).toBe(retained);
+          throw closeFailure;
         }
-        return nativeClose.call(this);
-      });
+      }
+      return close();
+    });
     restoreClose = () => close.mockRestore();
     const failed = parseMcpToolError(
       await mcp.callTool({
