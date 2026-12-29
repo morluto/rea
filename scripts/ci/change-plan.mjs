@@ -176,12 +176,20 @@ const selectTypedLintFiles = (files, isCheckedOut) => {
     : null;
 };
 
+const TEST_PATHSPEC_MAX_BYTES = 8 * 1024;
+
 const readChangedTests = (repository, head, files) => {
   const changedTests = files.filter((file) =>
     /^(src|tests)\/.*\.test\.ts$/u.test(file),
   );
   if (changedTests.length === 0) return new Map();
-  const present = new Set(repository.listFiles(head, []));
+  const paths = changedTests.join("\0");
+  const useLiteralPaths =
+    !paths.includes("\uFFFD") &&
+    Buffer.byteLength(paths) <= TEST_PATHSPEC_MAX_BYTES;
+  const present = new Set(
+    repository.listFiles(head, useLiteralPaths ? changedTests : []),
+  );
   return repository.readFiles(
     head,
     changedTests.filter((file) => present.has(file)),
