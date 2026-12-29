@@ -302,6 +302,32 @@ const selectClientsAccessibly = async (
     const included = await confirm({
       ...promptStreams,
       ...(signal === undefined ? {} : { signal }),
+): Promise<readonly string[] | undefined> => {
+  const found = states.filter(
+    ({ client, detected, configured }) =>
+      detected || configured || initial.has(client.name),
+  );
+  const others = states.filter((state) => !found.includes(state));
+  const selected = await confirmClients(found, initial, signal);
+  if (selected === undefined || others.length === 0) return selected;
+  const showOthers = await confirm({
+    ...promptStreams,
+    ...(signal === undefined ? {} : { signal }),
+    message:
+      "Set up an agent that was not found on this computer? If you choose Yes, setup asks about each one.",
+    initialValue: found.length === 0,
+    vertical: true,
+  });
+  if (isCancel(showOthers)) return undefined;
+  if (!showOthers) return selected;
+  const added = await confirmClients(others, initial, signal);
+  return added === undefined ? undefined : [...selected, ...added];
+};
+
+const confirmClients = async (
+  states: readonly SetupClientState[],
+  initial: ReadonlySet<string>,
+  signal?: AbortSignal,
       message: `Configure ${clientDisplayName(state.client.name)}? ${clientHint(state)}`,
       initialValue: initial.has(state.client.name),
       vertical: true,
