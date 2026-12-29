@@ -404,6 +404,49 @@ describe("PNG visual diff", () => {
 });
 
 describe("isOneColourPng", () => {
+  it("checks indexed and RGB frames without a full RGBA allocation", () => {
+    const width = 1024;
+    const frame = (colorType: number, channels: number, palette?: Buffer) =>
+      pngFromIdat(
+        width,
+        1,
+        colorType,
+        deflateSync(Buffer.alloc(1 + width * channels)),
+        undefined,
+        8,
+        palette,
+      ).toString("base64");
+    const indexed = frame(3, 1, Buffer.alloc(6));
+    const rgb = frame(2, 3);
+    const pixels = vi.spyOn(globalThis, "Uint32Array");
+    const bytes = vi.spyOn(Buffer, "alloc");
+    try {
+      expect(isOneColourPng(indexed)).toBe(true);
+      expect(isOneColourPng(rgb)).toBe(true);
+      expect(pixels).not.toHaveBeenCalledWith(width);
+      expect(bytes).not.toHaveBeenCalledWith(width * 4);
+    } finally {
+      bytes.mockRestore();
+      pixels.mockRestore();
+    }
+  });
+
+  it("checks all used indexes even when the same packed byte ends a row", () => {
+    const frame = (...row: number[]) =>
+      pngFromIdat(
+        5,
+        1,
+        3,
+        deflateSync(Buffer.of(0, ...row)),
+        undefined,
+        4,
+        Buffer.of(0, 0, 0, 1, 1, 1, 2, 2, 2),
+      ).toString("base64");
+    expect(isOneColourPng(frame(0x11, 0x11, 0x13))).toBe(true);
+    expect(isOneColourPng(frame(0x12, 0x11, 0x12))).toBe(false);
+    expect(isOneColourPng(frame(0x12, 0x13, 0x13))).toBeUndefined();
+  });
+
   it("compares palette colors and alpha even when their indexes differ", () => {
     const frame = (alpha?: Buffer) =>
       pngFromIdat(

@@ -210,15 +210,18 @@ export const comparePngScreenshots = ({
 };
 
 export const isOneColourPng = (dataBase64: string): boolean | undefined => {
-  let rgba: Buffer;
   try {
     const plan = parsePng({ data_base64: dataBase64 }, "image");
     admitPngPair(plan, plan, SCREENSHOT_WORKING_MEMORY_BUDGET.default_value);
-    rgba = decodePng(plan, "temporary").rgba;
+    const samples = readSamples(plan, "temporary");
+    if (plan.indexed !== undefined)
+      return inspectPaletteSamples(samples, plan, plan.indexed).oneColour;
+    return samples
+      .subarray(plan.channels)
+      .equals(samples.subarray(0, -plan.channels));
   } catch {
     return undefined;
   }
-  return rgba.subarray(4).equals(rgba.subarray(0, -4));
 };
 
 const parsePng = (
@@ -388,24 +391,34 @@ const readSamples = (
   return samples;
 };
 
-const validatePaletteIndexes = (
+const inspectPaletteSamples = (
   samples: Buffer,
   { field, width, rowBytes }: ParsedPng,
-  { palette, bitDepth }: IndexedPng,
-): void => {
-  const entries = palette.length / 3;
-  const mask = (1 << bitDepth) - 1;
-  const invalid = new Uint8Array(256);
-  for (let byte = 1; byte < invalid.length; byte++)
-    invalid[byte] = (byte & mask) >= entries ? 1 : invalid[byte >>> bitDepth]!;
+  indexed: IndexedPng,
+) => {
+  const { bitDepth } = indexed;
+  const lastByteBits = width * bitDepth - (rowBytes - 1) * 8;
+  const longestPrefixBits = new Uint8Array(256);
+  for (let row = 0; row < samples.length; row += rowBytes) {
+    const last = row + rowBytes - 1;
+    for (let i = row; i < last; i++) longestPrefixBits[samples[i]!] = 8;
+    const byte = samples[last]!;
+    longestPrefixBits[byte] = Math.max(longestPrefixBits[byte]!, lastByteBits);
+  }
 
-  const padding = 8 * rowBytes - width * bitDepth;
-  if (padding > 0)
-    for (let end = rowBytes - 1; end < samples.length; end += rowBytes)
-      samples[end] = samples[end]! & (0xff << padding);
-  for (let i = 0; i < samples.length; i++)
-    if (invalid[samples[i]!] === 1)
-      throw new InvalidPngError(field, "Invalid PNG palette index");
+  const colors = paletteColors(indexed);
+  const mask = (1 << bitDepth) - 1;
+  const first = colors[samples[0]! >>> (8 - bitDepth)];
+  let oneColour = true;
+  for (let byte = 0; byte < longestPrefixBits.length; byte++) {
+    for (let bit = 0; bit < longestPrefixBits[byte]!; bit += bitDepth) {
+      const color = colors[(byte >>> (8 - bit - bitDepth)) & mask];
+      if (color === undefined)
+        throw new InvalidPngError(field, "Invalid PNG palette index");
+      if (color !== first) oneColour = false;
+    }
+  }
+  return { oneColour };
 };
 
 const validatePngPixels = (plan: ParsedPng): void => {
@@ -414,7 +427,7 @@ const validatePngPixels = (plan: ParsedPng): void => {
     indexed !== undefined &&
     indexed.palette.length / 3 < 2 ** indexed.bitDepth
   ) {
-    validatePaletteIndexes(readSamples(plan, "temporary"), plan, indexed);
+    inspectPaletteSamples(readSamples(plan, "temporary"), plan, indexed);
     return;
   }
   unfilter(readScanlines(plan), undefined, plan);
@@ -702,11 +715,7 @@ const unfilter = (
   }
 };
 
-const expandPalette = (
-  samples: Buffer,
-  { field, width, rowBytes, rgbaBytes }: ParsedPng,
-  { bitDepth, palette, alpha }: IndexedPng,
-): Buffer => {
+const paletteColors = ({ palette, alpha }: IndexedPng): Uint32Array => {
   const colors = new Uint32Array(palette.length / 3);
   const channels = new Uint8Array(colors.buffer);
   for (let index = 0; index < colors.length; index += 1) {
@@ -715,6 +724,16 @@ const expandPalette = (
     channels[index * 4 + 2] = palette[index * 3 + 2]!;
     channels[index * 4 + 3] = alpha?.[index] ?? 255;
   }
+  return colors;
+};
+
+const expandPalette = (
+  samples: Buffer,
+  { field, width, rowBytes, rgbaBytes }: ParsedPng,
+  indexed: IndexedPng,
+): Buffer => {
+  const { bitDepth } = indexed;
+  const colors = paletteColors(indexed);
   const pixels = new Uint32Array(Number(rgbaBytes) / 4);
   const mask = (1 << bitDepth) - 1;
   let target = 0;
