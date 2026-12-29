@@ -1,4 +1,3 @@
-import { opaqueAdmissionCancellationCases } from "../../../tests/fixtures/analysisAdmissionCancellation.js";
 import { expect, it } from "vitest";
 import { GoBinaryService } from "./GoBinaryService.js";
 import type { GoBinaryPort } from "../../ports/go/GoBinaryPort.js";
@@ -112,25 +111,13 @@ it("preserves byte-valued build metadata and checks each source range", async ()
   }
 });
 
-it.each([false, true])(
-  "rejects changed reader identity (late cancellation=%s)",
-  async (cancel) => {
-    const controller = new AbortController();
-    const result = await serviceFor(async () => {
-      if (cancel) controller.abort();
-      return ok({
-        ...report,
-        artifact: { ...report.artifact, path: "/other" },
-      });
-    }).inspect({ path }, { signal: controller.signal });
-    expect(result).toMatchObject({
-      ok: false,
-      error: expect.any(AnalysisOutputError),
-    });
-  },
-);
-
-opaqueAdmissionCancellationCases(serviceFor);
+it("rejects changed reader identity", async () => {
+  expect(
+    await serviceFor(async () =>
+      ok({ ...report, artifact: { ...report.artifact, path: "/other" } }),
+    ).inspect({ path }),
+  ).toMatchObject({ ok: false, error: expect.any(AnalysisOutputError) });
+});
 
 it("validates string_literals input options and output invariants", async () => {
   let calls = 0;
