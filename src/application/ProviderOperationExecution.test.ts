@@ -20,6 +20,7 @@ import { err, ok, type Result } from "../domain/result.js";
 import {
   createAnalysisExecution,
   type AnalysisExecution,
+  type ExecutionOptions,
 } from "../ports/AnalysisProvider.js";
 import { releaseOwnedCleanup } from "../../tests/support/cleanupRelease.js";
 
@@ -28,7 +29,10 @@ const readRequestSchema = z.strictObject({
   input: z.strictObject({ path: z.string() }),
 });
 const readService = (
-  execute: () => Promise<Result<AnalysisExecution, AnalysisError>>,
+  execute: (
+    request: unknown,
+    options?: ExecutionOptions,
+  ) => Promise<Result<AnalysisExecution, AnalysisError>>,
 ) => new ProviderOperationService({ execute }, readRequestSchema);
 const readExecution = createAnalysisExecution(
   { rows: 1 },
@@ -50,7 +54,8 @@ it("honours cancellation before validating input or calling the provider", async
 
 it("keeps completed Evidence when the caller cancels as the provider completes", async () => {
   const controller = new AbortController();
-  const result = await readService(async () => {
+  const result = await readService(async (_request, options) => {
+    expect(options?.signal).toBe(controller.signal);
     controller.abort(reason);
     return ok(readExecution);
   }).execute("read", { path: "/a" }, { signal: controller.signal });
