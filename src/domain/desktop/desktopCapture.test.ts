@@ -132,6 +132,21 @@ const checkpoint = (changes: DesktopStateChange[]): DesktopCheckpoint => ({
 });
 
 describe("checkpointTaken", () => {
+  it("keeps the file named by a linked path ahead of ten other index.ts files", () => {
+    const physical = `${HOME}/work/current`;
+    const others = Array.from({ length: 10 }, (_, i) =>
+      change(`${HOME}/archive/${String(i)}/index.ts`),
+    );
+    const taken = checkpointTaken(
+      checkpoint([...others, change(`${physical}/index.ts`)]),
+      HOME,
+      [{ path: `${HOME}/project`, physical }],
+      ["~/project/index.ts - Editor"],
+    );
+    expect(taken.changed_files?.[0]).toBe("work/current/index.ts");
+    expect(taken.more_changed_files).toBe(1);
+  });
+
   it.each([
     ["current.mscz", "blob.mscz", "", "current.mscz"],
     ["project", "versions", "/Makefile", "~/project/Makefile"],

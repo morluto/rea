@@ -188,6 +188,26 @@ describe("stateReasons", () => {
     ).toBe(true);
   });
 
+  it.each(["/home/ada/project", "~/project"])(
+    "does not attribute %s/index.ts to a different open file of the same name",
+    (folder) => {
+      const other = "/home/ada/archive/index.ts";
+      const facts = desktopRoleFacts({
+        titles: [`${folder}/index.ts - Editor`],
+        openedFiles: new Set([other]),
+      });
+      expect(facts.namedInTitle("/home/ada/project/index.ts")).toBe(true);
+      const reasons = stateReasons(facts, other, [], false);
+      expect(reasons).toEqual(["opened_by_application"]);
+      expect(stateRole(reasons)).toBe("application_state");
+    },
+  );
+
+  it("still matches a standalone name after another path with that name", () => {
+    const named = titleMatcher("/home/ada", ["/tmp/index.ts vs index.ts"], []);
+    expect(named("/home/ada/project/index.ts")).toBe(true);
+  });
+
   it("matches the selected symlink spelling when the window names it", () => {
     const physical = "/home/ada/Music/blob.mscz";
     const selected = "/home/ada/.scores/current.mscz";

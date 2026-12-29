@@ -166,7 +166,7 @@ const FILENAME_CHARACTER = /[\p{L}\p{M}\p{N}._~-]/u;
 
 const NEVER_NAMED = [".cache", ".config/dconf"];
 
-const spelledIn = (title: string, spelling: string, bare = false): boolean => {
+const spelledIn = (title: string, spelling: string): boolean => {
   for (
     let at = title.indexOf(spelling);
     at >= 0;
@@ -179,7 +179,7 @@ const spelledIn = (title: string, spelling: string, bare = false): boolean => {
       (before === undefined || !FILENAME_CHARACTER.test(before)) &&
       (after === undefined || !FILENAME_CHARACTER.test(after)) &&
       after !== "/" &&
-      !(bare && before === "/")
+      (before !== "/" || spelling.startsWith("/"))
     )
       return true;
   }
@@ -194,11 +194,10 @@ const namedInTitles = (
   const relative = relativeHomePath(path, home);
   if (relative !== null && isWithinAny(relative, NEVER_NAMED)) return false;
   const name = path.slice(path.lastIndexOf("/") + 1);
-  const bare = name.lastIndexOf(".") <= 0;
   return titles.some(
     (title) =>
       title.includes(name) &&
-      ((name.length >= 3 && spelledIn(title, name, bare)) ||
+      ((name.length >= 3 && spelledIn(title, name)) ||
         (relative !== null && spelledIn(title, `~/${relative}`)) ||
         spelledIn(title, path)),
   );
