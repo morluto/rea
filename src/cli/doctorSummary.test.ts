@@ -126,6 +126,17 @@ describe("doctor summary for a person", () => {
     expect(text).toContain("Next: ask your agent to fix this");
   });
 
+  it("keeps the requested checks in the command for the details", async () => {
+    const text = await summary(
+      { providerInspections: async () => [ghidra(false)] },
+      { clients: ["codex"], providers: ["ghidra"] },
+    );
+
+    expect(text).toContain(
+      "All details: `npx rea-agents doctor --client codex --provider ghidra --json`",
+    );
+  });
+
   it("reports only what was asked about", async () => {
     const text = await summary(
       { providerInspections: async () => [ghidra(false)] },
@@ -135,5 +146,6 @@ describe("doctor summary for a person", () => {
     expect(text).toContain("REA's guide for AI agents is up to date.");
     expect(text).toContain("Everything you asked about is ready.");
     expect(text).not.toContain("No AI agent can use REA");
+    expect(text).toContain("`npx rea-agents doctor --skill --json`");
   });
 });
