@@ -14082,17 +14082,17 @@ msgctxt "runtime"
 msgid "For multiplication, 10 becomes 0.1. Press = to multiply."
 msgstr "ഗുണനത്തിന്, 10 എന്നത് 0.1 ആകുന്നു. ഗുണിക്കാൻ = അമർത്തുക."
 
-#: website/public/assets/main.js:319
+#: website/public/assets/main.js:331
 msgctxt "runtime"
 msgid "Copy section as Markdown"
 msgstr "വിഭാഗം Markdown ആയി പകർത്തുക"
 
-#: website/public/assets/main.js:346
+#: website/public/assets/main.js:358
 msgctxt "runtime"
 msgid "Copy manually"
 msgstr "സ്വമേധയാ പകർത്തുക"
 
-#: website/public/assets/main.js:121 website/public/assets/main.js:331
+#: website/public/assets/main.js:121 website/public/assets/main.js:343
 msgctxt "runtime"
 msgid "Copied"
 msgstr "കോപ്പി ചെയ്തു"
@@ -15726,19 +15726,6 @@ msgstr "{ph0}സംഭാവകർ{ph1}"
 msgctxt "shared"
 msgid "{ph0}MIT license{ph1}"
 msgstr "{ph0}MIT ലൈസൻസ്{ph1}"
-
-#: website/public/get-started/index.html:1623
-msgctxt "page:get-started/index.html"
-msgid ""
-"On macOS or Linux, prepare Node.js first. Review an installer from a release"
-" tag before running it. This example uses 6.10.1. The default-branch script "
-"tracks main and is not a pinned release."
-msgstr ""
-"macOS അല്ലെങ്കിൽ Linux-ൽ ആദ്യം Node.js സജ്ജമാക്കുക. ഒരു റിലീസ് ടാഗിൽ "
-"നിന്നുള്ള ഇൻസ്റ്റാളർ പ്രവർത്തിപ്പിക്കുന്നതിന് മുമ്പ് അത് പരിശോധിക്കുക. ഈ "
-"ഉദാഹരണത്തിൽ 6.10.1 ആണ് ഉപയോഗിക്കുന്നത്. ഡിഫോൾട്ട് ബ്രാഞ്ചിലെ സ്ക്രിപ്റ്റ് "
-"main-ലെ മാറ്റങ്ങൾ പിന്തുടരുന്നു. അത് ഒരു പ്രത്യേക റിലീസിൽ "
-"സ്ഥിരപ്പെടുത്തിയതല്ല."
 
 #: website/public/first-investigation/index.html:6
 msgctxt "page:first-investigation/index.html"
@@ -18587,17 +18574,17 @@ msgctxt "runtime"
 msgid "Search guides"
 msgstr "ഗൈഡുകളിൽ തിരയുക"
 
-#: website/public/assets/guide-search.js:105
+#: website/public/assets/guide-search.js:110
 msgctxt "runtime"
 msgid "No matching guides"
 msgstr "പൊരുത്തപ്പെടുന്ന ഗൈഡുകളില്ല"
 
-#: website/public/assets/guide-search.js:112
+#: website/public/assets/guide-search.js:117
 msgctxt "runtime"
 msgid "Guide search unavailable"
 msgstr "ഗൈഡുകളിൽ തിരയാൻ കഴിയില്ല"
 
-#: website/public/assets/guide-search.js:100
+#: website/public/assets/guide-search.js:105
 #, python-brace-format
 msgctxt "runtime"
 msgid "Results ({count})"
@@ -18705,6 +18692,33 @@ msgstr ""
 msgctxt "page:guides/javascript/index.html"
 msgid "Trace the export channel"
 msgstr "എക്സ്പോർട്ട് ചാനൽ ട്രേസ് ചെയ്യുക"
+
+#. {ph0}: <code>latest</code>
+#: website/public/get-started/index.html:1623
+#, python-brace-format
+msgctxt "page:get-started/index.html"
+msgid ""
+"On macOS or Linux, prepare Node.js first. Review an installer from a release"
+" tag before running it. This example uses {ph0}. The default-branch script "
+"tracks main and is not a pinned release."
+msgstr ""
+"macOS അല്ലെങ്കിൽ Linux-ൽ ആദ്യം Node.js സജ്ജമാക്കുക. ഒരു റിലീസ് ടാഗിൽ "
+"നിന്നുള്ള ഇൻസ്റ്റാളർ പ്രവർത്തിപ്പിക്കുന്നതിന് മുമ്പ് അത് പരിശോധിക്കുക. ഈ "
+"ഉദാഹരണത്തിൽ {ph0} ആണ് ഉപയോഗിക്കുന്നത്. ഡിഫോൾട്ട് ബ്രാഞ്ചിലെ സ്ക്രിപ്റ്റ് "
+"main-ലെ മാറ്റങ്ങൾ പിന്തുടരുന്നു. അത് ഒരു പ്രത്യേക റിലീസിൽ "
+"സ്ഥിരപ്പെടുത്തിയതല്ല."
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "On macOS or Linux, prepare Node.js first. Review an installer from a release"
+#~ " tag before running it. This example uses 6.10.1. The default-branch script "
+#~ "tracks main and is not a pinned release."
+#~ msgstr ""
+#~ "macOS അല്ലെങ്കിൽ Linux-ൽ ആദ്യം Node.js സജ്ജമാക്കുക. ഒരു റിലീസ് ടാഗിൽ "
+#~ "നിന്നുള്ള ഇൻസ്റ്റാളർ പ്രവർത്തിപ്പിക്കുന്നതിന് മുമ്പ് അത് പരിശോധിക്കുക. ഈ "
+#~ "ഉദാഹരണത്തിൽ 6.10.1 ആണ് ഉപയോഗിക്കുന്നത്. ഡിഫോൾട്ട് ബ്രാഞ്ചിലെ സ്ക്രിപ്റ്റ് "
+#~ "main-ലെ മാറ്റങ്ങൾ പിന്തുടരുന്നു. അത് ഒരു പ്രത്യേക റിലീസിൽ "
+#~ "സ്ഥിരപ്പെടുത്തിയതല്ല."
 
 #~ msgctxt "page:get-started/index.html"
 #~ msgid "Client"

@@ -1,5 +1,7 @@
 import { SOLC_JSON_LIMITS } from "./solcCompilerJson.js";
 import { describe, expect, it } from "vitest";
+
+import { issueFacts } from "../../../tests/support/issueFacts.js";
 import { solcArtifactSchema, type CompilerSelection } from "./solcArtifact.js";
 import { selectSolcArtifact } from "./solcArtifactSelection.js";
 
@@ -29,6 +31,11 @@ const successful = (text: string, chosen = selection) => {
   return result.value;
 };
 
+const refusedAt = (artifact: unknown) => {
+  const { error } = solcArtifactSchema.safeParse(artifact);
+  return error === undefined ? [] : issueFacts(error);
+};
+
 describe("retained compiler provenance", () => {
   it.each(
     [{}, [], null, 42, true, "{}", "{broken"].map((metadata) => ({ metadata })),
@@ -42,7 +49,7 @@ describe("retained compiler provenance", () => {
           },
         }),
       ).artifact;
-      expect(solcArtifactSchema.safeParse(artifact).success).toBe(true);
+      expect(refusedAt(artifact)).toEqual([]);
       expect(artifact.metadata).toMatchObject({
         source_kind: typeof metadata === "string" ? "string" : "non-string",
         parse_status: metadata === "{}" ? "valid" : "malformed",
@@ -54,10 +61,10 @@ describe("retained compiler provenance", () => {
     "rejects undersized object string ranges: %j",
     (object) => {
       const artifact = successful(carrier(object)).artifact;
-      expect(solcArtifactSchema.safeParse(artifact).success).toBe(true);
+      expect(refusedAt(artifact)).toEqual([]);
       artifact.object_range!.end =
         artifact.object_range!.start + object.length + 1;
-      expect(solcArtifactSchema.safeParse(artifact).success).toBe(false);
+      expect(refusedAt(artifact)).toEqual(["object_range"]);
     },
   );
 
@@ -73,13 +80,13 @@ describe("retained compiler provenance", () => {
           },
         }),
       ).artifact;
-      expect(solcArtifactSchema.safeParse(artifact).success).toBe(true);
+      expect(refusedAt(artifact)).toEqual([]);
       const range =
         kind === "contract"
           ? artifact.contract_range
           : artifact.bytecode_range!;
       range.end = range.start;
-      expect(solcArtifactSchema.safeParse(artifact).success).toBe(false);
+      expect(refusedAt(artifact)).toEqual(["#range-holds-an-object"]);
     },
   );
 
@@ -95,21 +102,19 @@ describe("retained compiler provenance", () => {
               : { "0": spans },
         }),
       ).artifact;
-      expect(solcArtifactSchema.safeParse(artifact).success).toBe(true);
-      const reference = (
-        facet === "linkReferences"
-          ? artifact.link_references
-          : artifact.immutable_references
-      )![0]!;
+      expect(refusedAt(artifact)).toEqual([]);
+      const field =
+        facet === "linkReferences" ? "link_references" : "immutable_references";
+      const reference = artifact[field]![0]!;
       reference.source_range.end = reference.source_range.start;
-      expect(solcArtifactSchema.safeParse(artifact).success).toBe(false);
+      expect(refusedAt(artifact)).toEqual([`${field}.0`]);
     },
   );
 
   it("accepts longer escaped tokens and preserves opaque numeric diagnostic lexemes", () => {
     const text = String.raw`{"contracts":{"src/雪~.sol":{"C":{"metadata":"{\u0022compiler\u0022:{}}","evm":{"bytecode":{"object":"\u0036\u0030\u0030\u0030"}}}}},"errors":[{"severity":"warning","number":9007199254740993}]}`;
     const artifact = successful(text).artifact;
-    expect(solcArtifactSchema.safeParse(artifact).success).toBe(true);
+    expect(refusedAt(artifact)).toEqual([]);
   });
 });
 
@@ -376,14 +381,24 @@ describe("malformed compiler carriers", () => {
 it("rejects placeholder spans without a source compiler object", () => {
   const result = successful(carrier(undefined));
   expect(
-    solcArtifactSchema.safeParse({
+    refusedAt({
       ...result.artifact,
       placeholders: [
         { start: 0, length: 20, value: `__$${"a".repeat(34)}$__` },
       ],
-    }).success,
-  ).toBe(false);
+    }),
+  ).toEqual(["#placeholders-match-status"]);
 });
+
+const CONTAINMENT_FACTS: Readonly<Record<string, string>> = {
+  bytecode: "#bytecode-inside-contract",
+  deployed: "#bytecode-inside-contract",
+  object: "#object-inside-bytecode",
+  metadata: "#metadata-inside-contract",
+  reference: "link_references.0.source_range",
+  link: "link_references.0.source_range",
+  immutable: "immutable_references.0.source_range",
+};
 
 describe("nested compiler syntax containment", () => {
   it.each(
@@ -407,7 +422,7 @@ describe("nested compiler syntax containment", () => {
         },
       }),
     ).artifact;
-    expect(solcArtifactSchema.safeParse(artifact).success).toBe(true);
+    expect(refusedAt(artifact)).toEqual([]);
     const parent =
       facet === "metadata" || facet === "bytecode"
         ? artifact.contract_range
@@ -422,7 +437,7 @@ describe("nested compiler syntax containment", () => {
             : artifact.link_references![0]!.source_range;
     if (boundary === "start") child.start = parent.start;
     else child.end = parent.end;
-    expect(solcArtifactSchema.safeParse(artifact).success).toBe(false);
+    expect(refusedAt(artifact)).toEqual([CONTAINMENT_FACTS[facet]]);
   });
 });
 
@@ -468,7 +483,7 @@ describe("compiler property wrapper ranges", () => {
       }),
       chosen,
     ).artifact;
-    expect(solcArtifactSchema.safeParse(artifact).success).toBe(true);
+    expect(refusedAt(artifact)).toEqual([]);
     const parent = ["bytecode", "deployed", "metadata"].includes(facet)
       ? artifact.contract_range
       : artifact.bytecode_range!;
@@ -484,7 +499,7 @@ describe("compiler property wrapper ranges", () => {
               : artifact.bytecode_range!;
     if (side === "prefix") child.start = parent.start + 1;
     else child.end = parent.end - 1;
-    expect(solcArtifactSchema.safeParse(artifact).success).toBe(false);
+    expect(refusedAt(artifact)).toEqual([CONTAINMENT_FACTS[facet]]);
   });
 });
 
@@ -500,13 +515,15 @@ describe("diagnostic and contract wrapper syntax", () => {
         },
       }),
     ).artifact;
-    expect(solcArtifactSchema.safeParse(artifact).success).toBe(true);
+    expect(refusedAt(artifact)).toEqual([]);
     artifact.diagnostics![0]!.source_range = {
       start: artifact.contract_range.start - 2,
       end: artifact.contract_range.start,
       unit: "utf16-code-unit",
     };
-    expect(solcArtifactSchema.safeParse(artifact).success).toBe(false);
+    expect(refusedAt(artifact)).toEqual([
+      "diagnostics#diagnostics-leave-wrapper-room",
+    ]);
   });
 
   it("rejects a following diagnostic that leaves less than the wrappers after its contract", () => {
@@ -523,7 +540,7 @@ describe("diagnostic and contract wrapper syntax", () => {
         },
       },
     ];
-    expect(solcArtifactSchema.safeParse(artifact).success).toBe(true);
+    expect(refusedAt(artifact)).toEqual([]);
     artifact.diagnostics = [
       {
         raw_json: "{}",
@@ -536,6 +553,8 @@ describe("diagnostic and contract wrapper syntax", () => {
         },
       },
     ];
-    expect(solcArtifactSchema.safeParse(artifact).success).toBe(false);
+    expect(refusedAt(artifact)).toEqual([
+      "diagnostics#diagnostics-leave-wrapper-room",
+    ]);
   });
 });

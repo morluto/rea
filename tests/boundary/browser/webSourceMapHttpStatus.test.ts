@@ -1,4 +1,4 @@
-import { once } from "node:events";
+import { listenOnLoopback } from "../../support/listenOnLoopback.js";
 import { createServer } from "node:http";
 
 import { expect, it } from "vitest";
@@ -50,12 +50,7 @@ it("follows only redirect statuses and requires a complete map response", async 
     } else response.end();
   });
   try {
-    const listening = once(server, "listening");
-    server.listen(0, "127.0.0.1");
-    await listening;
-    const address = server.address();
-    if (address === null || typeof address === "string")
-      throw new TypeError("Expected TCP listener");
+    const address = await listenOnLoopback(server);
     const origin = `http://127.0.0.1:${address.port}`;
     const input = analyzeWebBundleInputSchema.parse({
       cdp_endpoint: "http://127.0.0.1:9222",

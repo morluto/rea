@@ -10,7 +10,7 @@ import { ArtifactReaderFailure } from "../../../../src/resources/ArtifactReader.
 import { AsarArtifactReader } from "../../../../src/artifacts/AsarArtifactReader.js";
 import { SafeOutputTree } from "../../../../src/resources/SafeOutputTree.js";
 import { ProviderCleanupError } from "../../../../src/domain/providerCleanupError.js";
-import { createDeferred } from "../../../fixtures/binarySession.js";
+import { createDeferred } from "../../../fixtures/deferred.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 
 const createArchive = async () => {

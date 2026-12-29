@@ -199,15 +199,18 @@ describe("macOS Hopper installer tools", () => {
         () => Promise.resolve(undefined),
       );
       const app = join(root, "Hopper Disassembler.app");
-      const [verification] = await Promise.allSettled([
+      const invalidOption = "--invalid-test-option";
+      const [verification, mount, open] = await Promise.allSettled([
         installer.validBundle(app),
-        installer.mount(join(root, "hopper.dmg"), join(root, "mount")),
-        installer.openApplication(app),
+        installer.mount(invalidOption, join(root, "mount")),
+        installer.openApplication(invalidOption),
       ]);
       expect(verification).not.toEqual({
         status: "fulfilled",
         value: "verified",
       });
+      expect(mount.status).toBe("rejected");
+      expect(open.status).toBe("rejected");
       await expect(readFile(ran, "utf8")).rejects.toMatchObject({
         code: "ENOENT",
       });

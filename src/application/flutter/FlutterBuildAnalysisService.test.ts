@@ -4,7 +4,6 @@ import { expect, it } from "vitest";
 
 import { createFlutterBuildAnalysisService } from "../ProviderOperationServices.js";
 import { createAnalysisExecution } from "../../ports/AnalysisProvider.js";
-import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
 import { parseEvidence } from "../../domain/evidence.js";
 import { ok } from "../../domain/result.js";
 
@@ -69,15 +68,5 @@ it("forwards the selected APK and seals observed evidence", async () => {
     operation,
     parameters: input,
     normalized_result: execution.result,
-  });
-});
-
-it("cancels before execution", async () => {
-  const result = await service.execute(operation, input, {
-    signal: AbortSignal.abort(),
-  });
-  expect(result).toMatchObject({
-    ok: false,
-    error: expect.any(AnalysisCancelledError),
   });
 });

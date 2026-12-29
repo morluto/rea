@@ -3,7 +3,8 @@ import { expect, it } from "vitest";
 import { writeFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../src/cli/contractCliDescription.js";
+import { GPU_TOOL_CONTRACTS } from "../../src/contracts/gpu/gpuToolContracts.js";
 import { gpuCodeObjectsSchema } from "../../src/domain/gpu/gpuCodeObjects.js";
 import {
   gpuCodeObjectsPageViewResultSchema,
@@ -31,7 +32,10 @@ const connectLocalToolsMcp = lazyLocalToolsMcp();
 
 const readGpuCliEvidence = (response: CliResult) =>
   parseEvidence(
-    toolContract("inspect_gpu_code_objects").outputSchema.parse(response.json),
+    contractNamed(
+      GPU_TOOL_CONTRACTS,
+      "inspect_gpu_code_objects",
+    ).outputSchema.parse(response.json),
   );
 
 const kernelReportArgs = (path: string) => [

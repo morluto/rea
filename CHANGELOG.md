@@ -2,7 +2,10 @@
 
 ## Unreleased
 
+- Shorten the refusal you get when no analysis engine is set up, from about 7 KB to about 4 KB. Each setup instruction now appears once, in `remediation.action`, and `details.omitted_fields` says when diagnostics of engines nobody has configured are left out. [#26516](https://github.com/morluto/rea/issues/26516).
 - Rank `uimage-header` firmware architecture candidates by CRC-verified header count, so an architecture with more verified headers outranks one that only appears first in the file. Equal counts keep the earlier file offset first, and `uimage_headers.items` stays in file order. [#25841](https://github.com/morluto/rea/issues/25841).
+
+- Shorten the descriptions of 26 tools that repeated how results over the agent budget are delivered. The `detail` argument of each tool still explains it. [#13302](https://github.com/morluto/rea/issues/13302).
 
 - Accept literal filenames and other positional arguments after `--` in registered CLI commands. [#25985](https://github.com/morluto/rea/issues/25985).
 

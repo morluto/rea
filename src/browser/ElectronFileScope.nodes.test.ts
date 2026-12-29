@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../../tests/support/listenOnLoopback.js";
 import { listElectronTargetsInputSchema } from "../domain/javascript/electronObservation.js";
 import { createServer } from "node:http";
 import { writeFile } from "node:fs/promises";
@@ -70,12 +71,7 @@ it("lists only ASAR members with regular-file declarations while preserving unre
   const provider = new CdpElectronProvider();
   try {
     await writeFile(archive, asarHeaderBytes(JSON.stringify({ files })));
-    await new Promise<void>((resolve) =>
-      server.listen(0, "127.0.0.1", resolve),
-    );
-    const address = server.address();
-    if (address === null || typeof address === "string")
-      throw new Error("Missing port");
+    const address = await listenOnLoopback(server);
     endpoint = `http://127.0.0.1:${address.port}`;
     const result = await provider.listTargets(
       listElectronTargetsInputSchema.parse({ cdp_endpoint: endpoint }),

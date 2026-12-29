@@ -1,3 +1,4 @@
+import { cancelledToolCall } from "../support/mcp/cancelledToolCall.js";
 import {
   TextReader,
   Uint8ArrayReader,
@@ -23,9 +24,7 @@ import {
 import { createTestTempFile } from "../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../support/cli/cliFixture.js";
 import { closedAfterTest } from "../support/closedAfterTest.js";
-import { phaseArrival, settledCause } from "../support/lifecycleHarness.js";
 import { callStructured, mcpTest } from "../support/mcp/mcpFixture.js";
-import { observeToolCall } from "../support/mcpToolCallObserver.js";
 
 const contract = contractNamed(
   JVM_DEBUG_METADATA_TOOL_CONTRACTS,
@@ -63,10 +62,7 @@ mcpTest(
       name: "inspect_jvm_debug_metadata",
       arguments: { path, row_limit: count },
     };
-    const controller = new AbortController();
-    const reason = new Error("cancel local-variable projection");
-    const queued = phaseArrival();
-    const observed = observeToolCall(request.name, { kind: "none" });
+    const cancelled = cancelledToolCall(client, request);
     const delivery = vi.spyOn(
       ToolResultDelivery.prototype,
       "toPartialErrorToolResult",
@@ -88,8 +84,7 @@ mcpTest(
         row.start_pc === row.slot - 2
       ) {
         if (visited.size === 0) {
-          setImmediate(() => controller.abort(reason));
-          queued.arrive();
+          cancelled.cancelNextTurn();
         }
         visited.add(row.slot);
       }
@@ -98,26 +93,14 @@ mcpTest(
     const restore = () => {
       scan.mockRestore();
       delivery.mockRestore();
-      observed.restore();
     };
-    onTestFinished(() => {
-      controller.abort();
-      restore();
-    });
+    onTestFinished(restore);
 
-    const pending = settledCause(
-      client.callTool(request, { signal: controller.signal }),
-    );
-    await queued.reached(pending, reason.message);
-    expect.soft(await pending).toMatchObject({
-      code: "REQUEST_TIMEOUT",
-      message: expect.stringContaining(reason.message),
-    });
-    await observed.settled(new Promise<never>(() => undefined), request.name);
+    await cancelled.run();
     const [prepared] = delivery.mock.results;
     restore();
     expect.soft(visited.size).toBeLessThan(count);
-    expect(observed.replies).toHaveLength(0);
+    expect(cancelled.replies).toHaveLength(0);
     if (prepared?.type !== "return")
       throw new Error("Expected cancellation delivery");
     const error = parseCancelledMcpDelivery(await prepared.value);

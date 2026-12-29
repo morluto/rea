@@ -1,7 +1,7 @@
 import { stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { expect, vi, type OnTestFinishedHandler } from "vitest";
+import { expect, type OnTestFinishedHandler } from "vitest";
 
 import { closeVerifierResources } from "../../../scripts/lib/verifier-cleanup.mjs";
 import { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
@@ -11,6 +11,7 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { openArtifactTarget } from "../../support/mcp/artifactSession.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
 import { openProductionTarget } from "../../support/mcp/productionSession.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
 
 mcpTest.for([
   { name: "production", open: openProductionTarget },
@@ -39,22 +40,19 @@ mcpTest.for([
       );
       if (cleanup === undefined)
         throw new Error("Session fixture did not register teardown");
-      const nativeClose = OwnedFileHandle.prototype.close;
       const closeFailure = new Error("controlled fixture target close denial");
-      const close = vi
-        .spyOn(OwnedFileHandle.prototype, "close")
-        .mockImplementation(async function (this: OwnedFileHandle) {
-          if (retained === undefined && this.handle.fd >= 0) {
-            const observed = await this.handle.stat();
-            if (observed.dev === identity.dev && observed.ino === identity.ino)
-              retained = this;
-          }
-          if (this === retained && denied) {
-            deniedAttempts += 1;
-            throw closeFailure;
-          }
-          await nativeClose.call(this);
-        });
+      const close = interceptFileCloses(async ({ owner, close }) => {
+        if (retained === undefined && owner.handle.fd >= 0) {
+          const observed = await owner.handle.stat();
+          if (observed.dev === identity.dev && observed.ino === identity.ino)
+            retained = owner;
+        }
+        if (owner === retained && denied) {
+          deniedAttempts += 1;
+          throw closeFailure;
+        }
+        await close();
+      });
       restoreClose = () => close.mockRestore();
 
       const failedOpen = parseMcpToolError(

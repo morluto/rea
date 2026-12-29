@@ -164,8 +164,6 @@ export class ControllableAnalysisClient implements AnalysisClient {
   }
 }
 
-export { createDeferred } from "./deferred.js";
-
 const cacheCapability = (
   provider: CapabilityDescriptor["provider"],
   operation: "address_name" | "set_address_name",

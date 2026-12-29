@@ -19,7 +19,7 @@ import {
 import { createEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import { RECREATE_EVIDENCE_GUIDANCE } from "../../../src/domain/evidenceFormat.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { withArtifactResourceScope } from "../../fixtures/artifactInventory.js";
+import { withArtifactResourceScope } from "../../fixtures/artifactResourceScope.js";
 
 const emptySnapshot = () => ({
   target: snapshotTarget(ANALYSIS_SNAPSHOT_TARGET),

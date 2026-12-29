@@ -1,13 +1,9 @@
-import { open, type FileHandle } from "node:fs/promises";
-import { expect, onTestFinished, vi } from "vitest";
+import { stat } from "node:fs/promises";
+import { expect } from "vitest";
 import type { AnalysisError } from "../../src/domain/analysisErrorBase.js";
 import { AnalysisCancelledError } from "../../src/domain/analysisErrorCore.js";
 import type { Result } from "../../src/domain/result.js";
-
-type FileHandleRead = (
-  this: FileHandle,
-  ...args: unknown[]
-) => Promise<{ readonly bytesRead: number; readonly buffer: unknown }>;
+import { interceptFileHandles } from "./interceptFileHandles.js";
 
 export const cancelReadWithFailingClose = async (
   path: string,
@@ -15,24 +11,17 @@ export const cancelReadWithFailingClose = async (
   reason: unknown,
   holdClose?: () => Promise<void>,
 ) => {
-  const probe = await open(path, "r");
-  const identity = await probe.stat();
-  const prototype = Object.getPrototypeOf(probe) as { read: FileHandleRead };
-  await probe.close();
-  const originalRead = prototype.read;
+  const identity = await stat(path);
   let intercepted = false;
   let failing = true;
   const state = { closeAttempts: 0 };
-  const reads = vi.spyOn(prototype, "read").mockImplementation(async function (
-    this: FileHandle,
-    ...args: unknown[]
-  ) {
+  interceptFileHandles("read", async ({ handle, args, run }) => {
     if (!intercepted) {
-      const current = await this.stat();
+      const current = await handle.stat();
       if (current.dev === identity.dev && current.ino === identity.ino) {
         intercepted = true;
-        const close = this.close.bind(this);
-        this.close = async () => {
+        const close = handle.close.bind(handle);
+        handle.close = async () => {
           state.closeAttempts += 1;
           if (state.closeAttempts === 1) await holdClose?.();
           if (failing) throw new Error("controlled descriptor close failure");
@@ -41,9 +30,8 @@ export const cancelReadWithFailingClose = async (
         controller.abort(reason);
       }
     }
-    return originalRead.call(this, ...args);
+    return run(...args);
   });
-  onTestFinished(() => reads.mockRestore());
   return {
     state,
     release: () => {

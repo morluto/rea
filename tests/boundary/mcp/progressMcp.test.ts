@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { InMemoryTransport } from "@modelcontextprotocol/client";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 
@@ -178,10 +179,7 @@ describe("ordinary MCP progress and cancellation", () => {
   it("propagates client cancellation to the active provider request", async () => {
     let providerObservedCancellation = false;
     let providerWasStarted = false;
-    let markProviderFinished!: () => void;
-    const providerFinished = new Promise<void>((resolve) => {
-      markProviderFinished = resolve;
-    });
+    const providerFinished = createDeferred<void>();
     const providerRequest = phaseGate();
     const analysis: AnalysisOperationPort = {
       execute: async (operation, _parameters, options) => {
@@ -196,7 +194,7 @@ describe("ordinary MCP progress and cancellation", () => {
           return err(new AnalysisCancelledError(operation));
         } finally {
           options?.signal?.removeEventListener("abort", onAbort);
-          markProviderFinished();
+          providerFinished.resolve();
         }
       },
     };
@@ -219,7 +217,7 @@ describe("ordinary MCP progress and cancellation", () => {
     }, [
       async () => {
         providerRequest.release();
-        if (providerWasStarted) await providerFinished;
+        if (providerWasStarted) await providerFinished.promise;
       },
       () => client.close(),
       () => server.close(),

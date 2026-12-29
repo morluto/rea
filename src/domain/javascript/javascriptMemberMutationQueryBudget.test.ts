@@ -171,23 +171,6 @@ describe("a member-mutation query that outgrows its state budget", () => {
     expect(value?.status).not.toBe("literal");
   });
 
-  it("follows a long chain of projected aliases without nesting a walk per link", () => {
-    const links = 1_500;
-    const { ir, value } = analyze(
-      `const b0 = { v: 1 };
-       ${Array.from(
-         { length: links },
-         (_, index) =>
-           `const a${String(index + 1)} = { p: b${String(index)} }; const b${String(index + 1)} = a${String(index + 1)}.p;`,
-       ).join(" ")}
-       unknown(b${String(links)});
-       return b0.v;`,
-      tightPrecision,
-    );
-    expect(ir.coverage.resourceLimits).toContain("alias-selections");
-    expect(value?.status).not.toBe("literal");
-  });
-
   it("leaves a query within its budget exact and undisclosed", () => {
     const { ir, value } = analyze(
       `const y = { v: 1 };

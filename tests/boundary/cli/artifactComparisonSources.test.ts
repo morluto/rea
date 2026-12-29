@@ -27,11 +27,7 @@ const retained = (evidenceId: string) => ({
   evidence_id: evidenceId,
 });
 
-const inspectedPair = async (
-  prefix: string,
-  profile: "compact" = "compact",
-  families = "session,artifact",
-) => {
+const inspectedPair = async (prefix: string, families = "session,artifact") => {
   const root = await createTestTempDirectory(prefix);
   const one = join(root, "one.zip");
   const two = join(root, "two.zip");
@@ -39,8 +35,7 @@ const inspectedPair = async (
   await writeZip(two, { "a.txt": "same", "b.txt": "new" });
   const { call, client } = await connectLocalToolsMcp({
     REA_MCP_TOOL_FAMILIES: families,
-    REA_MCP_INPUT_SCHEMA_PROFILE: profile,
-    REA_MCP_OUTPUT_SCHEMA_PROFILE: profile,
+    REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
     NODE_OPTIONS: "--max-old-space-size=2048",
     RAYON_NUM_THREADS: "2",
   });
@@ -59,11 +54,11 @@ const inspectedPair = async (
   return { root, one, call, client, inspect, left, right };
 };
 
-cliTest.for(["compact"] as const)(
-  "gives one comparison for retained, inline, file and mixed sources through MCP and the CLI (%s)",
-  async (profile, { cli }) => {
+cliTest(
+  "gives one comparison for retained, inline, file and mixed sources through MCP and the CLI",
+  async ({ cli }) => {
     const { root, one, call, client, inspect, left, right } =
-      await inspectedPair("rea-artifact-sources-", profile);
+      await inspectedPair("rea-artifact-sources-");
     const compare = async (input: Record<string, unknown>) => {
       const compared = await call("compare_artifacts", input);
       expect(compared.isError, JSON.stringify(compared)).not.toBe(true);
@@ -168,8 +163,7 @@ cliTest.for(["compact"] as const)(
     await writeFile(summaryOnly, JSON.stringify(summary));
     const { call: freshCall } = await connectLocalToolsMcp({
       REA_MCP_TOOL_FAMILIES: "session,artifact",
-      REA_MCP_INPUT_SCHEMA_PROFILE: profile,
-      REA_MCP_OUTPUT_SCHEMA_PROFILE: profile,
+      REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
       NODE_OPTIONS: "--max-old-space-size=2048",
     });
     const missingParent = await freshCall("compare_artifacts", {
@@ -266,7 +260,6 @@ cliTest(
   async ({ cli }) => {
     const { root, left, right, call } = await inspectedPair(
       "rea-comparison-summary-",
-      "compact",
       "session,artifact,application",
     );
     const request = { left, right };

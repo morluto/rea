@@ -1,7 +1,8 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../src/cli/contractCliDescription.js";
+import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../../src/contracts/native/binaryDiagnosticsToolContracts.js";
 import {
   elfHardeningFixture,
   peHardeningImage,
@@ -43,7 +44,10 @@ cliTest(
     expect(elfResponse.isError, JSON.stringify(elfResponse.content)).not.toBe(
       true,
     );
-    const outputSchema = toolContract("inspect_binary_hardening").outputSchema;
+    const outputSchema = contractNamed(
+      BINARY_DIAGNOSTICS_TOOL_CONTRACTS,
+      "inspect_binary_hardening",
+    ).outputSchema;
     const elfEvidence = outputSchema.parse(elfResult.json);
     const report = elfEvidence.normalized_result;
     expect(

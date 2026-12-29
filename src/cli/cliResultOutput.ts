@@ -65,6 +65,7 @@ export interface CliResultOutputMetadata {
   readonly duration: string;
   readonly cta?: CallToAction | undefined;
   readonly renderOutput?: boolean;
+  readonly terminalText?: string | undefined;
   readonly failure?: boolean;
   readonly cliControls?: CliResultControls | undefined;
   readonly collectCliControls?: () => CliResultControls | undefined;
@@ -497,8 +498,14 @@ export const createCliResultOutput = (
       format !== "jsonl" &&
       !options.fullOutput &&
       !options.tokenCount
-    )
+    ) {
+      const { terminalText } = metadata;
+      if (terminalText !== undefined)
+        await writeOwnedOutput(() =>
+          writeOutputText(destination, terminalText),
+        );
       return false;
+    }
     if (format === "csv" || format === "tsv") {
       const meta = resultMeta(metadata);
       if (failureReported) {

@@ -181,6 +181,7 @@ export const byteSearchResultSchema = z
       context.addIssue({
         code: "custom",
         message: "Byte search coverage and continuation disagree",
+        params: { constraint: "coverage-matches-continuation" },
       });
     const ranges = value.searched.blocks.map((block) => ({
       segment: block.segment,

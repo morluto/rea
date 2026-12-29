@@ -34,6 +34,10 @@ function matchingBranchCounts(left, right, packed) {
   );
 }
 
+function compareStarts(left, right) {
+  return left.line - right.line || left.column - right.column;
+}
+
 function recordRange(range, seen) {
   const { start, end } = range ?? {};
   if (
@@ -50,11 +54,13 @@ function recordRange(range, seen) {
       seen.byLine.set(start.line, range);
       return true;
     }
-  } else if (!first || start.line > first.start.line) {
-    seen.last = range;
-    return true;
-  } else if (start.line < first.start.line) {
-    return undefined;
+  } else {
+    const order = first ? compareStarts(start, first.start) : 1;
+    if (order < 0) return undefined;
+    if (order > 0) {
+      seen.last = range;
+      return true;
+    }
   }
   if (
     first.start.column === start.column &&
@@ -63,6 +69,7 @@ function recordRange(range, seen) {
   )
     return false;
   const key = `${start.line}:${start.column}-${end.line}:${end.column}`;
+  seen.additionalRanges ??= new Set();
   if (seen.additionalRanges.has(key)) return false;
   seen.additionalRanges.add(key);
   return true;
@@ -72,8 +79,12 @@ function counterId(table, index) {
   return table.sparse?.[index] ?? index;
 }
 
-function hasCanonicalLocations(hits, map, { size, sparse }) {
-  if (sparse || Array.isArray(map) || Object.keys(map).length !== size)
+function hasCanonicalLocations(hits, map, { size, sparse, complete }) {
+  if (
+    sparse ||
+    Array.isArray(map) ||
+    (!complete && Object.keys(map).length !== size)
+  )
     return false;
   return (
     checkLocations(hits, map, size) ??
@@ -82,12 +93,13 @@ function hasCanonicalLocations(hits, map, { size, sparse }) {
 }
 
 function checkLocations(hits, map, size, byLine) {
-  const seen = { last: undefined, byLine, additionalRanges: new Set() };
-  const names = new Set();
+  const seen = { last: undefined, byLine, additionalRanges: undefined };
+  let names;
   for (let id = 0; id < size; id++) {
     const entry = map[id];
     let range = entry;
     if (hits === "f") {
+      names ??= new Set();
       if (typeof entry.name !== "string" || names.has(entry.name)) return false;
       names.add(entry.name);
       range = entry.loc;
@@ -161,10 +173,14 @@ function addHits(merged, file, ids) {
   }
 }
 
-function decode(encoded, maxOutputLength = constants.MAX_STRING_LENGTH) {
+function decode(
+  encoded,
+  maxOutputLength = constants.MAX_STRING_LENGTH,
+  chunkSize = 128 * 1024,
+) {
   return zstdDecompressSync(Buffer.from(encoded, "base64"), {
     maxOutputLength,
-    chunkSize: 128 * 1024,
+    chunkSize,
   });
 }
 
@@ -347,11 +363,17 @@ function counterRows(files, previous) {
 }
 
 function createCoverageMerger(coverage, reportCount) {
+  let previous;
   const alignmentByTable = new WeakMap();
   const expandCounts = (values, locations) => {
     const counts = expand(values);
-    if (locations && values.every((_, i) => locations[i]))
-      alignmentByTable.set(counts, { locations, size: values.length });
+    const size = values.length;
+    const complete =
+      previous.grouped &&
+      (size === 0 || Object.hasOwn(locations, size - 1)) &&
+      !Object.hasOwn(locations, size);
+    if (complete || (locations && values.every((_, i) => locations[i])))
+      alignmentByTable.set(counts, { locations, size, complete });
     return counts;
   };
   const counterIds = (table, current, next, size) => {
@@ -374,7 +396,6 @@ function createCoverageMerger(coverage, reportCount) {
       alignmentByTable.set(table, alignment);
     return alignment;
   };
-  let previous;
   return (report) => {
     if (typeof report !== "string") return coverage.merge(report);
     const [version, encoded, counters] = report.split(":");
@@ -382,7 +403,8 @@ function createCoverageMerger(coverage, reportCount) {
       throw new Error("Unsupported coverage report version");
     if (counters === undefined) throw new Error("Missing coverage counters");
     previous = readLocations(previous, encoded, version === "v20");
-    const files = JSON.parse(decode(counters, previous.remaining).toString());
+    const raw = decode(counters, previous.remaining, 2 * 1024 * 1024);
+    const files = JSON.parse(raw.toString());
     const { names, rows } = counterRows(files, previous);
     const targets =
       previous.merged > 0 && previous.keyedByPath

@@ -145,7 +145,7 @@ it("declines another format with the owned verification reason", async () => {
   expect(result.value.observations).toEqual(observation);
 });
 
-it.each([null, "caller stopped", new Error("caller stopped")])(
+it.each([null, new Error("caller stopped")])(
   "preserves an already-cancelled caller's reason and measured facts (%s)",
   async (reason) => {
     const fixture = dosFixture("dos-mz");

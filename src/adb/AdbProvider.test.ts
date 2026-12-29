@@ -1499,38 +1499,6 @@ exit 1`,
   });
 });
 
-it("retains failed snapshot cleanup with completed push Evidence until close retries", async () => {
-  const { binary, root } = await writeDeviceStub(
-    () => `if [ "$1" = "-s" ] && [ "$4" = "test" ]; then exit 1; fi
-if [ "$1" = "-s" ] && [ "$3" = "push" ]; then exit 0; fi
-if [ "$1" = "-s" ] && [ "$4" = "sha256sum" ]; then exit 1; fi
-exit 1`,
-  );
-  const localFile = join(root, "cleanup-payload.bin");
-  await writeFile(localFile, "payload");
-  let closeAttempts = 0;
-  const provider = providerWithRuntimeClose(binary, () => {
-    closeAttempts += 1;
-    if (closeAttempts === 1) throw new Error("controlled cleanup fault");
-  });
-  const error = expectResultError(
-    await provider.execute(
-      pushRequest(localFile, {
-        device_path: "/data/local/tmp/cleanup-payload.bin",
-      }),
-    ),
-  );
-  expect(error.cleanupResources).toEqual([
-    expect.stringMatching(/[/\\]rea-adb-input-[^/\\]+$/u),
-  ]);
-  expect(error.partialObservation).toMatchObject({
-    operation: "push_adb_file",
-    normalized_result: { bytes: 7 },
-  });
-  await provider.close();
-  expect(closeAttempts).toBe(2);
-});
-
 it.each([false, true])(
   "retains failed push and late cancellation when runtime cleanup fails: %s",
   async (cleanupFails) => {

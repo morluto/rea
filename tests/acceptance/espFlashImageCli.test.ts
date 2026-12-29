@@ -204,6 +204,11 @@ cliTest(
       scope: "container-entries",
       status: "unknown",
     });
+    expect(graph.occurrences.map(({ logical_path }) => logical_path)).toEqual([
+      ".",
+      "partition-table.bin",
+      "partitions/data.bin",
+    ]);
     expect(root).toMatchObject({
       chip: { target: "esp32" },
       bootloader: null,

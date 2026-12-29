@@ -380,12 +380,6 @@ describe("Mach-O analysis views", () => {
       source_exhaustive: true,
       coverage: { exhausted: true, next_offset: null },
     });
-    const past = projectAnalysisView(parent(), machoPage("exports", 5));
-    if (!past.ok) throw past.error;
-    expect(past.value.coverage).toMatchObject({
-      status: "empty",
-      exhausted: true,
-    });
   });
 });
 

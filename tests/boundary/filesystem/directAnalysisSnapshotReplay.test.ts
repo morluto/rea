@@ -16,7 +16,7 @@ import { parseConfig } from "../../../src/config/parseConfig.js";
 import { readFile, symlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { z } from "zod";
@@ -50,7 +50,7 @@ import {
   createAnalysisSnapshotWorkflowEntry,
   type AnalysisSnapshot,
 } from "../../../src/domain/analysisSnapshot.js";
-import { withArtifactResourceScope } from "../../fixtures/artifactInventory.js";
+import { withArtifactResourceScope } from "../../fixtures/artifactResourceScope.js";
 import {
   createTestBinarySession,
   createTestProviderRouter,
@@ -304,9 +304,13 @@ type RunArguments = Parameters<typeof runDirectAnalysis>;
 
 const createSnapshotReplayFixture = async (
   directoryPrefix: string,
+  registerCleanup: typeof onTestFinished = onTestFinished,
   snapshotRelativePath = "snapshot.json",
 ) => {
-  const directory = await createTestTempDirectory(directoryPrefix);
+  const directory = await createTestTempDirectory(
+    directoryPrefix,
+    registerCleanup,
+  );
   const path = join(directory, "fixture.hop");
   const snapshotPath = join(directory, snapshotRelativePath);
   await writeFile(path, "fixture");
@@ -341,8 +345,10 @@ const createSnapshotReplayFixture = async (
       destination = snapshotPath,
       replace = true,
     ): Promise<void> {
-      const written = await withArtifactResourceScope((resources) =>
-        writeAnalysisSnapshot(snapshot, destination, replace, resources),
+      const written = await withArtifactResourceScope(
+        (resources) =>
+          writeAnalysisSnapshot(snapshot, destination, replace, resources),
+        registerCleanup,
       );
       if (!written.ok) throw written.error;
     },
@@ -1003,7 +1009,7 @@ const verifyWindowsSnapshotAdmission = async (
   ).toHaveLength(1);
 };
 
-it.each([
+it.concurrent.for([
   { tool: "binary_overview", arguments: {}, priorRevision: 5 },
   { tool: "binary_overview", arguments: {}, priorRevision: 4 },
   {
@@ -1013,8 +1019,11 @@ it.each([
   },
 ] as const)(
   "refreshes unattributed $tool Evidence and replays the current revision",
-  async (scenario) => {
-    const fixture = await createSnapshotReplayFixture("rea-prior-coverage-");
+  async (scenario, { onTestFinished }) => {
+    const fixture = await createSnapshotReplayFixture(
+      "rea-prior-coverage-",
+      onTestFinished,
+    );
     const limitation = "Original PDB names may be missing.";
     const provider = fixture.createProvider({
       supportedOperations: workflowProviderOperations,
@@ -1070,7 +1079,7 @@ describe("direct analysis composed snapshot replay", () => {
     () => verifyWindowsSnapshotAdmission("direct"),
   );
 
-  it.each([
+  it.concurrent.for([
     {
       tool: "search_strings",
       arguments: { pattern: "uncached", document: "fixture" },
@@ -1078,9 +1087,10 @@ describe("direct analysis composed snapshot replay", () => {
     { tool: "inspect_native_api", arguments: { procedure: "0x2000" } },
   ] as const)(
     "reuses the previewed profile on a $tool snapshot miss",
-    async (scenario) => {
+    async (scenario, { onTestFinished }) => {
       const fixture = await createSnapshotReplayFixture(
         "rea-snapshot-miss-route-",
+        onTestFinished,
       );
       const profile = createAnalysisProfile(IDENTITY, { fixture: true });
       const provider = fixture.createProvider({
@@ -1114,7 +1124,7 @@ describe("direct analysis composed snapshot replay", () => {
     },
   );
 
-  for (const scenario of [
+  it.concurrent.for([
     {
       tool: "inspect_native_api",
       arguments: { procedure: "0x1000" },
@@ -1131,10 +1141,12 @@ describe("direct analysis composed snapshot replay", () => {
       tool: "trace_native_values",
       arguments: { procedure: "0x1000" },
     },
-  ] as const) {
-    it(`persists and replays ${scenario.tool} without provider startup`, async () => {
+  ] as const)(
+    "persists and replays $tool without provider startup",
+    async (scenario, { onTestFinished }) => {
       const fixture = await createSnapshotReplayFixture(
         "rea-workflow-command-",
+        onTestFinished,
       );
       const provider = fixture.createProvider({
         identity: IDENTITY,
@@ -1172,19 +1184,22 @@ describe("direct analysis composed snapshot replay", () => {
       expect(second).toEqual(first);
       expect(fixture.calls).toEqual(callsAfterFirst);
       expect(fixture.starts).toEqual(startsAfterFirst);
-    });
-  }
+    },
+  );
 });
 
 describe("Ghidra composed workflow runtime-budget admission", () => {
-  it.each([
+  it.concurrent.for([
     { tool: "binary_overview", arguments: {} },
     { tool: "inspect_native_api", arguments: { procedure: "0x1000" } },
     { tool: "trace_feature", arguments: { query: "fixture" } },
   ] as const)(
     "recomputes $tool with production Ghidra capability policies",
-    async ({ tool, arguments: parameters }) => {
-      const fixture = await createSnapshotReplayFixture("rea-ghidra-workflow-");
+    async ({ tool, arguments: parameters }, { onTestFinished }) => {
+      const fixture = await createSnapshotReplayFixture(
+        "rea-ghidra-workflow-",
+        onTestFinished,
+      );
       const profile = ghidraProfile();
       const provider: AnalysisProvider = {
         ...fixture.createProvider({
@@ -1430,7 +1445,7 @@ it.skipIf(process.platform === "win32")(
 );
 
 describe("preview and active route policies", () => {
-  it.each([
+  it.concurrent.for([
     {
       tool: "search_strings",
       arguments: { pattern: "fixture", document: "fixture" },
@@ -1439,9 +1454,10 @@ describe("preview and active route policies", () => {
     { tool: "binary_overview", arguments: {}, replayed: false },
   ] as const)(
     "keeps $tool replay policy consistent across a composite route",
-    async ({ tool, arguments: arguments_, replayed }) => {
+    async ({ tool, arguments: arguments_, replayed }, { onTestFinished }) => {
       const fixture = await createSnapshotReplayFixture(
         "rea-composite-replay-policy-",
+        onTestFinished,
       );
       const provider = fixture.createProvider({
         supportedOperations: [...operations, "search_strings"],
@@ -1631,6 +1647,7 @@ describe("snapshot replay provider identity", () => {
 const assertEvidenceSurvivesSnapshotSaveFailure = async (): Promise<void> => {
   const fixture = await createSnapshotReplayFixture(
     "rea-workflow-save-error-",
+    onTestFinished,
     join("missing", "snapshot.json"),
   );
   const provider = fixture.createProvider();
@@ -1992,11 +2009,12 @@ it("retains a native dispatch workflow snapshot without a deep provider profile"
   );
 });
 
-it.each([false, true])(
+it.concurrent.for([false, true])(
   "does not replay a fresh decompile from a selected snapshot (document supplied: %s)",
-  async (withDocument) => {
+  async (withDocument, { onTestFinished }) => {
     const fixture = await createSnapshotReplayFixture(
       "rea-fresh-decompile-snapshot-",
+      onTestFinished,
     );
     const original = fixture.createProvider({
       supportedOperations: ["procedure_pseudo_code"],
@@ -2040,11 +2058,12 @@ it.each([false, true])(
   },
 );
 
-it.each([true, false])(
+it.concurrent.for([true, false])(
   "does not replay an imported fresh decompile (provider declares support: %s)",
-  async (declared) => {
+  async (declared, { onTestFinished }) => {
     const fixture = await createSnapshotReplayFixture(
       "rea-fresh-imported-snapshot-",
+      onTestFinished,
     );
     const original = fixture.createProvider({
       supportedOperations: ["procedure_pseudo_code"],

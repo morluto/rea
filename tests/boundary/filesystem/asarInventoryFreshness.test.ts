@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { lstat, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { Readable } from "node:stream";
@@ -151,18 +152,12 @@ describe("ASAR inventory freshness", () => {
 describe("ASAR snapshot operation ownership", () => {
   it("waits for preparation before close and cancels a queued caller", async () => {
     const fixture = await archiveFixture();
-    let allowRemoval: (() => void) | undefined;
-    let removalStarted: (() => void) | undefined;
-    const removalGate = new Promise<void>((resolve) => {
-      allowRemoval = resolve;
-    });
-    const removalStartedPromise = new Promise<void>((resolve) => {
-      removalStarted = resolve;
-    });
+    const removalGate = createDeferred<void>();
+    const removalStartedPromise = createDeferred<void>();
     const reader = new AsarArtifactReader(fixture.archive, {
       removeSnapshot: async (path) => {
-        removalStarted?.();
-        await removalGate;
+        removalStartedPromise.resolve();
+        await removalGate.promise;
         await rm(path, { recursive: true, force: true });
       },
     });
@@ -177,7 +172,7 @@ describe("ASAR snapshot operation ownership", () => {
     });
     try {
       const closeReachedRemoval = Promise.race([
-        removalStartedPromise,
+        removalStartedPromise.promise,
         closing.then(() => {
           throw new Error("close completed before snapshot removal began");
         }),
@@ -187,11 +182,11 @@ describe("ASAR snapshot operation ownership", () => {
       const queued = reader.prepareContainer(undefined, controller.signal);
       controller.abort();
       await expect(queued).rejects.toMatchObject({ reason: "cancelled" });
-      allowRemoval?.();
+      removalGate.resolve();
       await Promise.all([preparing, closing]);
       await expect(reader.prepareContainer()).resolves.toBeUndefined();
     } finally {
-      allowRemoval?.();
+      removalGate.resolve();
       await reader.close();
     }
   });

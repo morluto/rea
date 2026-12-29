@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { artifactPreparationRecoveryCases } from "../../tests/fixtures/artifactReaderLifecycle.js";
 import type { Readable } from "node:stream";
 import { buffer } from "node:stream/consumers";
@@ -545,10 +546,7 @@ it.each([
     const nativeRead = admitted.handle.read.bind(admitted.handle);
     let release: ((failure: Error) => void) | undefined;
     let holding = false;
-    let heldStarted: (() => void) | undefined;
-    const started = new Promise<void>((resolve) => {
-      heldStarted = resolve;
-    });
+    const started = createDeferred<void>();
     let retiring: Promise<void> | undefined;
     const reads = vi.spyOn(admitted.handle, "read");
     try {
@@ -557,7 +555,7 @@ it.each([
       reads.mockImplementation(((...args: Parameters<typeof nativeRead>) => {
         if (!holding) return nativeRead(...args);
         holding = false;
-        heldStarted!();
+        started.resolve();
         return new Promise((_resolve, reject) => {
           release = reject;
         });
@@ -566,7 +564,7 @@ it.each([
       const closed = new Promise<unknown>((resolve) => {
         stream!.once("close", () => resolve(stream!.errored));
       });
-      await awaitAcknowledgement(started, closed, "held RAW read");
+      await awaitAcknowledgement(started.promise, closed, "held RAW read");
       let retired = false;
       retiring = retire(reader, controller).then(() => {
         retired = true;

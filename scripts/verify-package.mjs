@@ -16,10 +16,9 @@ import { verifyPackagePlatform } from "./verify-package-platform.mjs";
 import { verifyRepositorySkill } from "./verify-repository-skill.mjs";
 import { verifyManaged } from "./verify-package-managed.mjs";
 import { verifyUnknownProvider } from "./verify-package-unknown-provider.mjs";
-import { createPackageVerifierCommands } from "./lib/verify-package-commands.mjs";
+import { withPackageVerifierCommands } from "./lib/verify-package-commands.mjs";
 import { verifySkillToolCount } from "./lib/packaged-skill.mjs";
 import { runSettledConcurrent } from "./lib/verify-package-core.mjs";
-import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 import { completeVerifierRun, createVerifierRun } from "./lib/verifier-run.mjs";
 import {
   createVerifiedPackageMetadata,
@@ -33,16 +32,18 @@ import {
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 import { removePackageSubdirectories } from "./lib/package-workspace-cleanup.mjs";
 
+async function openPackageWorkspace(prefix) {
+  const fixture = await VerifierFixture.open({ prefix, private: false });
+  if (process.platform === "darwin" || process.platform === "linux")
+    fixture.releaseAfter(() => removePackageSubdirectories(fixture.path));
+  return { path: fixture.path, close: () => fixture.release() };
+}
+
 const root = process.cwd();
 const retentionDirectory = process.env.REA_VERIFIED_PACKAGE_DIRECTORY;
 const verifierRun = createVerifierRun();
-const fixture = await VerifierFixture.open({
-  prefix: "rea-package-",
-  private: false,
-});
-const workspace = fixture.path;
-if (process.platform === "darwin")
-  fixture.releaseAfter(() => removePackageSubdirectories(workspace));
+const { path: workspace, close: closeWorkspace } =
+  await openPackageWorkspace("rea-package-");
 const evidenceRoot = join(workspace, "evidence");
 const referenceRoot = join(workspace, "reference-source");
 let mcpStartup;
@@ -52,9 +53,6 @@ let repositorySkill;
 let report;
 let retainedPackage;
 let retentionMetadata;
-let commands;
-const releaseWorkspace = () =>
-  runStage("workspace cleanup", () => fixture.release());
 
 const runStage = async (name, action) => {
   const started = performance.now();
@@ -66,10 +64,11 @@ const runStage = async (name, action) => {
   return result;
 };
 
-await withVerifierCleanup(async () => {
-  commands = await createPackageVerifierCommands({
-    workspace: { path: workspace, close: releaseWorkspace },
-  });
+const packageWorkspace = {
+  path: workspace,
+  close: () => runStage("workspace cleanup", closeWorkspace),
+};
+await withPackageVerifierCommands(packageWorkspace, async (commands) => {
   if (retentionDirectory !== undefined && retentionDirectory !== "") {
     const sourceSha = (
       await commands.exec("git", ["rev-parse", "HEAD"], { cwd: root })
@@ -98,9 +97,16 @@ await withVerifierCleanup(async () => {
   await runSettledConcurrent(
     [
       async () => {
-        repositorySkill = await runStage("repository skill", () =>
-          verifyRepositorySkill({ commands, root, workspace }),
-        );
+        repositorySkill = await runStage("repository skill", async () => {
+          const skill = await openPackageWorkspace("rea-package-skill-");
+          return withPackageVerifierCommands(skill, (skillCommands) =>
+            verifyRepositorySkill({
+              commands: skillCommands,
+              root,
+              workspace: skill.path,
+            }),
+          );
+        });
       },
       async () => {
         archive = await runStage("package archive", () =>
@@ -225,6 +231,7 @@ await withVerifierCleanup(async () => {
       commands,
       cli,
       packageRunnerCli,
+      expectedToolCount: mcpTools,
       environment: cliEnvironment,
       home: environmentData.home,
       npxLog: environmentData.npxLog,
@@ -291,7 +298,7 @@ await withVerifierCleanup(async () => {
       metadata: retentionMetadata,
     });
   }
-}, [() => (commands === undefined ? releaseWorkspace() : commands.close())]);
+});
 const verifierLineage = await runStage("verifier lineage", () =>
   completeVerifierRun(verifierRun),
 );

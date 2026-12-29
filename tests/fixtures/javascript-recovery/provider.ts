@@ -72,11 +72,21 @@ export const recoveryFixture = async (
       return child;
     },
   );
+  const service = new JavaScriptRecoveryService(provider);
+  const output = join(root, "output");
   return {
     provider,
-    service: new JavaScriptRecoveryService(provider),
+    service,
+    recover: (
+      request: Readonly<{
+        path?: string;
+        additional_paths?: readonly string[];
+      }> = {},
+      options?: Parameters<typeof service.recover>[1],
+    ) =>
+      service.recover({ path, output_directory: output, ...request }, options),
     path,
-    output: join(root, "output"),
+    output,
     root,
     launches,
   };

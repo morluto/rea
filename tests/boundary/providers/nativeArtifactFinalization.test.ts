@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { inspectPeResourcesInputSchema } from "../../../src/domain/native/peResources.js";
@@ -32,6 +32,7 @@ import { WindowsShortcutProvider } from "../../../src/native/windows/WindowsShor
 import { ApkSignatureProvider } from "../../../src/apkSignature/ApkSignatureProvider.js";
 import { peResourceFixture } from "../../../src/domain/pe/peResources.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
 
 const inspectionFactory =
   <Input, Inspection>(
@@ -156,17 +157,17 @@ it.each(cases.flatMap((entry) => modes.map((mode) => ({ ...entry, mode }))))(
     const closeFailure = Object.assign(new Error("controlled close EIO"), {
       code: "EIO",
     });
-    const original = OwnedFileHandle.prototype.close;
     let owner: OwnedFileHandle | undefined;
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementationOnce(async function (this: OwnedFileHandle) {
-        owner = this;
+    const close = interceptFileCloses(
+      async ({ owner: file, close }) => {
+        owner = file;
         if (mode !== "close-failure") controller.abort(reason);
         if (mode === "close-failure" || mode === "close-both")
           throw closeFailure;
-        await original.call(this);
-      });
+        await close();
+      },
+      { once: true },
+    );
     const provider = make();
     try {
       const result = await provider.inspect(path, controller.signal);

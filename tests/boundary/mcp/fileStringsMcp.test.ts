@@ -1,13 +1,11 @@
 import { createHash } from "node:crypto";
 import { unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it, onTestFinished, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
-import {
-  createDeferred,
-  createTestBinarySession,
-} from "../../fixtures/binarySession.js";
+import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { analysisParameterLimitSchema } from "../../../src/domain/analysisSettingDefinitions.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
@@ -26,10 +24,10 @@ import {
   MAX_FILE_STRINGS,
 } from "../../../src/domain/native/fileStrings.js";
 import { createServer } from "../../../src/server/createServer.js";
-import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { fixtureClient } from "../../support/mcp/mcpFixture.js";
 import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 
-const connect = async (name: string, agentBudgetBytes?: number) => {
+const connect = async (agentBudgetBytes?: number) => {
   const session = createTestBinarySession(() => {
     throw new Error("No provider needed");
   });
@@ -43,12 +41,7 @@ const connect = async (name: string, agentBudgetBytes?: number) => {
           },
         },
   );
-  const client = await linkFixtureClient(server, { name, version: "1" });
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-    await session.close();
-  });
+  const client = await fixtureClient(server, session);
   return { client, session };
 };
 
@@ -92,7 +85,6 @@ it.each(["producer", "retained view", "agent budget"] as const)(
     const path = await writeFixtureStrings(count);
     const agentBudgetBytes = 16 * 1024;
     const { client, session } = await connect(
-      "file-strings-cancel-summary",
       route === "agent budget" ? agentBudgetBytes : undefined,
     );
     const args = { path, encodings: ["utf-8"] };
@@ -202,7 +194,7 @@ const fileStringsPage = (evidenceId: string, offset = 0) => ({
 it("stops a cold retained file-strings read before selecting a cancelled page", async () => {
   const count = 8_193;
   const parent = await inspectFixtureStrings(count);
-  const { client, session } = await connect("file-strings-cancel-view");
+  const { client, session } = await connect();
   expect(session.recordEvidence(parent).ok).toBe(true);
   const controller = new AbortController();
   const reachedCancellation = createDeferred<void>();
@@ -279,7 +271,7 @@ it("stops a cold retained file-strings read before selecting a cancelled page", 
 
 it("keeps strict file-strings errors for report fields and rows outside the page", async () => {
   const parent = await inspectFixtureStrings(2);
-  const { client, session } = await connect("file-strings-invalid-view");
+  const { client, session } = await connect();
   const report = fileStringsSchema.parse(parent.normalized_result);
   const { strings, ...header } = report;
   expect(strings).toHaveLength(2);
@@ -333,7 +325,7 @@ it("lists strings of an unrecognized file with exact offsets and read-only effec
     Buffer.from([0x00, 0x00]),
   ]);
   await writeFile(path, bytes);
-  const { client, session } = await connect("file-strings-contract");
+  const { client, session } = await connect();
 
   for (const [options, issuePath, reason] of [
     [{ surprise: true }, ["surprise"], "unknown_argument"],
@@ -462,7 +454,7 @@ it("summarizes many strings and pages the retained list", async () => {
     path,
     Buffer.concat(names.map((name) => Buffer.from(`${name}\0`, "latin1"))),
   );
-  const { client } = await connect("file-strings-view");
+  const { client } = await connect();
   const summary = await client.callTool({
     name: "inspect_file_strings",
     arguments: { path, encodings: ["utf-8"], detail: "summary" },
@@ -508,7 +500,7 @@ it("continues a byte-limited page of retained printable strings without rescanni
   );
   const bytes = Buffer.from(names.join("\0") + "\0");
   await writeFile(path, bytes);
-  const { client } = await connect("file-strings-byte-pages");
+  const { client } = await connect();
   const summary = await client.callTool({
     name: "inspect_file_strings",
     arguments: { path, encodings: ["utf-8"], detail: "summary" },
@@ -576,7 +568,7 @@ it("refuses a window over the string cap and names a length that fits", async ()
     path,
     Buffer.from("abcd\0".repeat(MAX_FILE_STRINGS + 1), "latin1"),
   );
-  const { client } = await connect("file-strings-cap");
+  const { client } = await connect();
   const refused = await client.callTool({
     name: "inspect_file_strings",
     arguments: { path, encodings: ["utf-8"] },
@@ -615,7 +607,7 @@ it("retries an overlapping-encoding cap with a positive window and advances", as
   const path = join(root, "overlap.bin");
   const bytes = Buffer.from("a".repeat(MAX_FILE_STRINGS + 1), "utf16le");
   await writeFile(path, bytes);
-  const { client } = await connect("file-strings-overlap");
+  const { client } = await connect();
   const arguments_ = { path, min_length: 1, encodings: ["utf-8", "utf-16le"] };
   const refused = await client.callTool({
     name: "inspect_file_strings",

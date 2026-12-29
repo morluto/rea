@@ -5,8 +5,9 @@ import {
   mkdir,
   readFile,
   readdir,
+  writeFile,
 } from "node:fs/promises";
-import { dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 
 import {
   pathExists,
@@ -23,7 +24,66 @@ const installSkillsCli = async (commands, root, tool) => {
   );
 };
 
-async function copySnapshot({ root, snapshot, consumer, home, tracked }) {
+async function cloneSnapshotFiles(
+  { commands, root, snapshot, installationSettled },
+  paths,
+) {
+  const entries = new Set(["."]);
+  for (const path of paths) {
+    let entry = "./" + path;
+    while (!entries.has(entry)) {
+      entries.add(entry);
+      entry = dirname(entry);
+    }
+  }
+  const list = join(dirname(snapshot), "snapshot-paths");
+  const bom = join(dirname(snapshot), "snapshot.bom");
+  await writeFile(list, [...entries].sort().join("\n") + "\n");
+  await installationSettled;
+  await commands.exec("/usr/bin/mkbom", ["-s", "-i", list, bom]);
+  await commands.exec("/usr/bin/ditto", [
+    "--clone",
+    "--norsrc",
+    "--noacl",
+    "--noqtn",
+    "--noextattr",
+    "--bom",
+    bom,
+    root,
+    snapshot,
+  ]);
+  const missing = [];
+  const groups = Map.groupBy(paths, dirname);
+  await runSettledConcurrent([...groups], 32, async ([directory, files]) => {
+    const copied = new Set(await readdir(join(snapshot, directory)));
+    for (const path of files) {
+      if (!copied.has(basename(path))) missing.push(path);
+    }
+  });
+  await runSettledConcurrent(missing, 32, async (path) => {
+    const destination = join(snapshot, path);
+    if (!(await pathExists(destination)))
+      await copyFile(join(root, path), destination);
+  });
+}
+
+async function regularSnapshotSources(root, paths) {
+  const regular = new Set();
+  const groups = Map.groupBy(paths, dirname);
+  await runSettledConcurrent([...groups], 32, async ([directory, files]) => {
+    if (files.length === 1) return;
+    const entries = await readdir(join(root, directory), {
+      withFileTypes: true,
+    }).catch(() => []);
+    const names = new Set();
+    for (const entry of entries) if (entry.isFile()) names.add(entry.name);
+    for (const path of files) if (names.has(basename(path))) regular.add(path);
+  });
+  return regular;
+}
+
+async function copySnapshot(options) {
+  const { root, snapshot, consumer, home, tracked } = options;
   const directories = new Set();
   const filesToCopy = [];
   for (const entry of tracked) {
@@ -45,12 +105,23 @@ async function copySnapshot({ root, snapshot, consumer, home, tracked }) {
     32,
     (directory) => mkdir(directory, { recursive: true }),
   );
+  const clones = [];
+  const regular =
+    process.platform === "darwin" || process.platform === "linux"
+      ? await regularSnapshotSources(root, filesToCopy)
+      : undefined;
   await runSettledConcurrent(filesToCopy, 32, async (path) => {
     const source = join(root, path);
+    const file = regular?.has(path) || (await lstat(source)).isFile();
+    if (file && process.platform === "darwin" && !/[\r\n\t]/u.test(path)) {
+      clones.push(path);
+      return;
+    }
     const destination = join(snapshot, path);
-    if ((await lstat(source)).isFile()) await copyFile(source, destination);
+    if (file) await copyFile(source, destination);
     else await cp(source, destination, { verbatimSymlinks: true });
   });
+  if (clones.length > 0) await cloneSnapshotFiles(options, clones);
   if (await pathExists(join(snapshot, "skills")))
     throw new Error("repository skill check must run without generated skills");
 }
@@ -69,10 +140,20 @@ export async function verifyRepositorySkill({ root, workspace, commands }) {
     .split("\0")
     .filter(Boolean);
   const tool = join(workspace, "skills-cli");
+  const installation = installSkillsCli(commands, root, tool);
   await runSettledConcurrent(
     [
-      () => copySnapshot({ root, snapshot, consumer, home, tracked }),
-      () => installSkillsCli(commands, root, tool),
+      () =>
+        copySnapshot({
+          root,
+          snapshot,
+          consumer,
+          home,
+          tracked,
+          commands,
+          installationSettled: Promise.allSettled([installation]),
+        }),
+      () => installation,
     ],
     2,
     (prepare) => prepare(),

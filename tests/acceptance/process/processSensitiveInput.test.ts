@@ -4,7 +4,8 @@ import { fileURLToPath } from "node:url";
 import { expect } from "vitest";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { parseProcessCapture } from "../../../src/domain/process/processCaptureParsing.js";
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { SESSION_TOOL_CONTRACTS } from "../../../src/contracts/sessionToolContracts.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -79,9 +80,10 @@ itWithCaptureCapability(
     expect(result.isError).not.toBe(true);
     expect(JSON.stringify(result)).not.toContain(literal);
     verify(
-      toolContract("capture_process_scenario").outputSchema.parse(
-        result.structuredContent,
-      ),
+      contractNamed(
+        SESSION_TOOL_CONTRACTS,
+        "capture_process_scenario",
+      ).outputSchema.parse(result.structuredContent),
     );
   },
   30_000,

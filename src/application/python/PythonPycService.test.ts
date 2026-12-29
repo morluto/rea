@@ -74,19 +74,12 @@ it.each([
   ],
   ["header facts", { ...report, header: { ...report.header, flags: 1 } }],
 ] as const)(
-  "preserves a provider %s failure instead of relabeling it as a late abort",
+  "rejects a report with contradictory %s",
   async (_name, badReport) => {
-    const controller = new AbortController();
-    const service = serviceWithInspect(async () => {
-      controller.abort(new Error("later caller stop"));
-      return ok(badReport);
-    });
-    const result = await service.inspect(
-      { path: report.artifact.path },
-      { signal: controller.signal },
-    );
-    if (result.ok) throw new Error("Expected output failure");
-    expect(result.error).toBeInstanceOf(AnalysisOutputError);
-    expect(result.error.partialObservation).toBeUndefined();
+    expect(
+      await serviceWithInspect(async () => ok(badReport)).inspect({
+        path: report.artifact.path,
+      }),
+    ).toMatchObject({ ok: false, error: expect.any(AnalysisOutputError) });
   },
 );

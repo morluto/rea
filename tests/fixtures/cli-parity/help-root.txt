@@ -5,6 +5,12 @@ rea@<version> — Reverse engineer anything from your terminal or agent.
 
 Usage: rea <command>
 
+Set up and maintain REA:
+  setup      Configure agent integrations and optional analysis providers
+  doctor     Check whether REA is ready
+  update     Update this REA installation and verify the installed release
+  uninstall  Remove REA-owned agent configuration and skill files
+
 Commands:
   address-to-file-offset  Map one analysis address to a file offset; memory bytes may differ and ranges may not be contiguous
   <registered command rows elided>
@@ -13,8 +19,6 @@ Commands:
   decompile  Read one part of an app as code. Supply at least one of the positional address or --procedure. Alternatively, use --file-offset alone. Equal positional and --procedure values are accepted; conflicts fail. With Ghidra, a space-qualified address such as ram:0x... avoids file-offset fallback; inspect-native-load-image reports the observed default space.
   <registered command rows elided>
   inspect-byte-entropy  Inspect file-wide and block byte entropy without executing the file
-  <registered command rows elided>
-  setup  Configure agent integrations and optional analysis providers
   <registered command rows elided>
   xrefs  List bounded, untyped references to an analyzed address. For typed incoming references, use inspect-native-instruction at the target address where supported. Supply at least one of the positional address or --address. Equal values are accepted; conflicts fail.
 
@@ -41,6 +45,8 @@ Global Options:
   --token-offset <n>                          Skip first n tokens of output
   --update                                    Update to latest version
   --version                                   Show version
+
+New to REA? Run `rea setup` to connect it to your AI agent.
 <end>
 --- stderr
 <end>

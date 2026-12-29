@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { expect } from "vitest";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../src/cli/contractCliDescription.js";
+import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../../src/contracts/native/binaryDiagnosticsToolContracts.js";
 import {
   separateStackMinidumpFixture,
   windowsMinidumpFixture,
@@ -12,7 +13,10 @@ import {
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
-const contract = toolContract("inspect_windows_minidump");
+const contract = contractNamed(
+  BINARY_DIAGNOSTICS_TOOL_CONTRACTS,
+  "inspect_windows_minidump",
+);
 
 cliTest(
   "agrees on recorded minidump evidence across CLI and stdio MCP",

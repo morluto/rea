@@ -23,6 +23,7 @@ import {
 } from "../../../src/filesystem/OwnedRegularFile.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { closedAfterTest } from "../../support/closedAfterTest.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -47,17 +48,14 @@ it.each(
     const controller = new AbortController();
     const reason = { caller: "cancel during final close" };
     const primary = new Error("physical read refused");
-    const nativeClose = OwnedFileHandle.prototype.close;
     let denied = true;
     const owners: OwnedFileHandle[] = [];
-    vi.spyOn(OwnedFileHandle.prototype, "close").mockImplementation(
-      async function (this: OwnedFileHandle) {
-        owners.push(this);
-        if (owners.length === abortAttempt) controller.abort(reason);
-        if (denied) throw new Error("controlled close denial");
-        await nativeClose.call(this);
-      },
-    );
+    interceptFileCloses(async ({ owner, close }) => {
+      owners.push(owner);
+      if (owners.length === abortAttempt) controller.abort(reason);
+      if (denied) throw new Error("controlled close denial");
+      await close();
+    });
     const failure: unknown = await withRegularFile(
       path,
       async (handle) => {
@@ -354,15 +352,12 @@ it("observes cancellation during a recovered descriptor close", async () => {
   const controller = new AbortController();
   const reason = new Error("cancel during close retry");
   const resources = closedAfterTest(new ArtifactResourceScope());
-  const nativeClose = OwnedFileHandle.prototype.close;
   let attempts = 0;
-  vi.spyOn(OwnedFileHandle.prototype, "close").mockImplementation(
-    async function (this: OwnedFileHandle) {
-      if (++attempts === 1) throw new Error("transient close failure");
-      await nativeClose.call(this);
-      controller.abort(reason);
-    },
-  );
+  interceptFileCloses(async ({ close }) => {
+    if (++attempts === 1) throw new Error("transient close failure");
+    await close();
+    controller.abort(reason);
+  });
   await expect(
     withRegularFile(path, (handle) => handle.readFile(), {
       signal: controller.signal,
@@ -432,14 +427,11 @@ it.each(
     const path = await inputFile("file bytes");
     const controller = new AbortController();
     const resources = closedAfterTest(new ArtifactResourceScope());
-    const nativeClose = OwnedFileHandle.prototype.close;
     let allowClose = false;
-    vi.spyOn(OwnedFileHandle.prototype, "close").mockImplementation(
-      async function (this: OwnedFileHandle) {
-        if (!allowClose) throw new Error("close unavailable");
-        await nativeClose.call(this);
-      },
-    );
+    interceptFileCloses(async ({ close }) => {
+      if (!allowClose) throw new Error("close unavailable");
+      await close();
+    });
     const failure: unknown = await withRegularFile(
       path,
       async () => {

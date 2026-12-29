@@ -14,10 +14,10 @@ import { reconcileJavaScriptRuntimeInputSchema } from "../../../../src/domain/ja
 import { collectStaticRuntimeCandidates } from "../../../../src/domain/javascript/javascriptRuntimeStaticCandidates.js";
 import {
   SOURCE,
-  analyzeFixture,
   applicationFixture,
   electronRuntimeEvidence,
 } from "../../../fixtures/javascriptRuntimeReconciliation.js";
+import { analyzeJavaScriptFixture as analyzeFixture } from "../../../support/javascriptApplicationScope.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 
 const CAPTURED = "export const observed = 'different';\n";

@@ -61,7 +61,6 @@ cliTest(
     ] as const) {
       const failure = await cli.run({
         arguments: ["--format", "jsonl", "batch", ...values],
-        input: "not JSON",
       });
       expect(failure.exitCode).toBe(1);
       expect(failure.json).toMatchObject({
@@ -117,10 +116,7 @@ cliTest(
         ["batch", "-", ...controls],
         [...controls, "batch", "-"],
       ]) {
-        const result = await cli.run({
-          arguments: arguments_,
-          input: "not JSON",
-        });
+        const result = await cli.run({ arguments: arguments_ });
         expect(result.exitCode).toBe(1);
         const failure = {
           ok: false,

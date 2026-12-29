@@ -35,7 +35,7 @@ import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { retainedEvidenceUri } from "../../../src/server/retainedEvidenceResource.js";
 import { phaseGate, type PhaseGate } from "../../support/lifecycleHarness.js";
 import { observeTrackedToolCall } from "../../support/mcpToolCallObserver.js";
-import { createDeferred } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { connectBudgetedLayout } from "./budgetedLayout.js";

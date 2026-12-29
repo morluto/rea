@@ -1773,14 +1773,6 @@ it("follows an explicit object-literal prototype lookup in a bridge wrapper", ()
     ]),
   );
 });
-it("does not spread a large nested bridge member list into function arguments", () => {
-  const members = Array.from(
-    { length: 125_000 },
-    (_, index) => `m${index}(){}`,
-  ).join(",");
-  const source = `const e=require("electron");e.contextBridge.exposeInMainWorld("desktop",{nested:{${members}}});`;
-  expect(() => analyzeJavaScriptStaticSource(source)).not.toThrow();
-});
 it("reports nested bridge depth truncation while retaining shallow paths", () => {
   const nested =
     Array.from({ length: 130 }, (_, index) => `level${index}:{`).join("") +

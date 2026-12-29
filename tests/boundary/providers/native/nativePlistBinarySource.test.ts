@@ -1,14 +1,13 @@
-import { open, truncate, writeFile, type FileHandle } from "node:fs/promises";
+import { truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { expect, it, onTestFinished, vi } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 
 import {
   AnalysisCancelledError,
   AnalysisInputError,
   AnalysisResourceConstraintError,
 } from "../../../../src/domain/analysisErrorCore.js";
-import { ArtifactFileCleanupFailure } from "../../../../src/resources/ArtifactFileOperation.js";
 import { ProviderAdapterError } from "../../../../src/domain/providerAdapterError.js";
 import { buildBinary, type PlistValue } from "plist";
 import { NativeMacOSProvider } from "../../../../src/native/NativeMacOSProvider.js";
@@ -21,6 +20,7 @@ import {
   nativeMachoTarget,
 } from "../../../fixtures/nativeCommands.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
+import { interceptFileHandles } from "../../../support/interceptFileHandles.js";
 
 class BinaryNativeRunner extends NativeFixtureRunner {
   readonly tools: string[] = [];
@@ -101,31 +101,22 @@ it("reports a binary source-size refusal as a typed resource limit", async () =>
   expect(runner.tools).toEqual([]);
 });
 
-const afterNextRead = async (
-  path: string,
-  action: () => void | Promise<void>,
-) => {
-  const probe = await open(path, "r");
-  const prototype = Object.getPrototypeOf(probe) as FileHandle;
-  await probe.close();
-  const originalRead = prototype.read;
-  const read = vi
-    .spyOn(prototype, "read")
-    .mockImplementationOnce(async function (
-      this: FileHandle,
-      ...args: Parameters<FileHandle["read"]>
-    ) {
-      const result = await Reflect.apply(originalRead, this, args);
+const afterNextRead = (action: () => void | Promise<void>) => {
+  interceptFileHandles(
+    "read",
+    async ({ args, run }) => {
+      const result = await run(...args);
       await action();
       return result;
-    });
-  onTestFinished(() => read.mockRestore());
+    },
+    { once: true },
+  );
 };
 
 it("reports the final size when the plist grows beyond the input allowance during a read", async () => {
   const { root, path } = await binaryPath();
   const size = MAX_NATIVE_PLIST_BYTES + 17;
-  await afterNextRead(path, () => truncate(path, size));
+  afterNextRead(() => truncate(path, size));
   const runner = new BinaryNativeRunner({
     file: "Apple binary property list\n",
   });
@@ -269,7 +260,7 @@ it("preserves the exact caller cancellation reason during a binary read", async 
   const { root, path } = await binaryPath();
   const reason = { caller: "binary-plist-read" };
   const controller = new AbortController();
-  await afterNextRead(path, () => controller.abort(reason));
+  afterNextRead(() => controller.abort(reason));
   const client = binaryClient(
     root,
     new BinaryNativeRunner({ file: "Apple binary property list\n" }),
@@ -287,21 +278,19 @@ it("preserves the exact caller cancellation reason during a binary read", async 
 
 it("preserves a physical EIO when a pending binary read is then aborted", async () => {
   const { root, path } = await binaryPath();
-  const probe = await open(path, "r");
-  const prototype = Object.getPrototypeOf(probe) as FileHandle;
-  await probe.close();
   const reason = { caller: "abort-then-eio" };
   const primary = Object.assign(new Error("controlled binary read EIO"), {
     code: "EIO",
   });
   const controller = new AbortController();
-  const read = vi
-    .spyOn(prototype, "read")
-    .mockImplementationOnce(async function (this: FileHandle) {
+  interceptFileHandles(
+    "read",
+    async () => {
       controller.abort(reason);
       throw primary;
-    });
-  onTestFinished(() => read.mockRestore());
+    },
+    { once: true },
+  );
   const client = binaryClient(
     root,
     new BinaryNativeRunner({ file: "Apple binary property list\n" }),
@@ -316,56 +305,6 @@ it("preserves a physical EIO when a pending binary read is then aborted", async 
   if (result.ok) throw new Error("Expected physical read failure");
   expect(result.error).toBeInstanceOf(ProviderAdapterError);
   expect(result.error.cause).toBe(primary);
-});
-
-it("retains the exact binary descriptor owner when reading and closing fail", async () => {
-  const { root, path } = await binaryPath();
-  const probe = await open(path, "r");
-  const prototype = Object.getPrototypeOf(probe) as FileHandle;
-  await probe.close();
-  const primary = Object.assign(new Error("controlled binary read failure"), {
-    code: "EIO",
-  });
-  const cleanup = new Error("controlled binary descriptor close failure");
-  let attempts = 0;
-  let release: (() => Promise<void>) | undefined;
-  const read = vi
-    .spyOn(prototype, "read")
-    .mockImplementationOnce(async function (this: FileHandle) {
-      release = this.close.bind(this);
-      this.close = async () => {
-        attempts += 1;
-        if (attempts < 3) throw cleanup;
-        await release!();
-      };
-      throw primary;
-    });
-  onTestFinished(async () => {
-    read.mockRestore();
-    await release?.();
-  });
-  const client = binaryClient(
-    root,
-    new BinaryNativeRunner({ file: "Apple binary property list\n" }),
-  );
-
-  const result = await client.execute("inspect_plist", { path });
-  if (result.ok) throw new Error("Expected failed read and close");
-  expect(result.error.cleanupIncomplete).toBe(true);
-  expect(result.error.cleanupResources).toContain(path);
-  expect(result.error.cause).toBeInstanceOf(ArtifactFileCleanupFailure);
-  const failure = result.error.cause as ArtifactFileCleanupFailure;
-  expect(failure.fileCleanupFailure.outcome).toEqual({
-    kind: "failed",
-    cause: primary,
-  });
-  expect(failure.fileCleanupFailure.cleanupCause).toBe(cleanup);
-
-  expect((await client.close()).ok).toBe(false);
-  expect(attempts).toBe(2);
-  expect((await client.close()).ok).toBe(true);
-  expect(attempts).toBe(3);
-  expect(result.error.cleanupIncomplete).toBe(false);
 });
 
 it("reports a source that ends inside the binary plist magic as truncated without conversion", async () => {

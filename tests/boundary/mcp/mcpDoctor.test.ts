@@ -1,6 +1,7 @@
 import { TOOL_FAMILY_IDS } from "../../../src/contracts/toolFamilyIds.js";
 import { MAX_NODE_TIMER_DELAY_MS } from "../../../src/domain/analysisResourceLimits.js";
 import { contractsForToolFamilies } from "../../../src/contracts/toolFamilies.js";
+import { SerialTaskQueue } from "../../../src/kernel/SerialTaskQueue.js";
 import {
   HOT_TOOL_NAMES,
   progressiveCatalogIdentity,
@@ -14,11 +15,11 @@ import { promisify } from "node:util";
 
 import {
   afterAll,
-  afterEach,
   beforeAll,
   describe,
   expect,
   it,
+  onTestFinished,
   vi,
 } from "vitest";
 
@@ -58,6 +59,7 @@ import { COMPACT_INPUT_SCHEMA_PRESENTATION } from "../../../src/contracts/mcpSch
 
 const schemaValidation = createMcpSchemaValidation();
 const cliSession = createCliCommandSession();
+const catalogComparisons = new SerialTaskQueue();
 let compileCacheRoot = "";
 let compileCache = "";
 beforeAll(async () => {
@@ -136,32 +138,38 @@ const captureProductionCli = async (
     });
   });
 
-afterEach(() => vi.useRealTimers());
+const useFakeTimeouts = () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+};
 
-const assertCliCatalogIdentity = async (
+const assertCliCatalogIdentity = (
   environment: NodeJS.ProcessEnv,
   identity: ReturnType<typeof createCatalogIdentity>,
-) => {
-  const sessionEnvironment = definedCliEnvironment(
-    cliProcessEnvironment(
-      { ...environment, REA_LOG_LEVEL: "silent" },
-      compileCache,
-    ),
-  );
-  for (const command of ["capabilities", "providers"]) {
-    const result = await cliSession.run({
-      arguments: [command, "--json"],
-      cwd: process.cwd(),
-      environment: sessionEnvironment,
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    expect(result.json, command).toMatchObject({
-      server_identity: {
-        catalog: { counts: identity.counts, digests: identity.digests },
-      },
-    });
-  }
-};
+) =>
+  catalogComparisons.run(async () => {
+    const sessionEnvironment = definedCliEnvironment(
+      cliProcessEnvironment(
+        { ...environment, REA_LOG_LEVEL: "silent" },
+        compileCache,
+      ),
+    );
+    for (const command of ["capabilities", "providers"]) {
+      const result = await cliSession.run({
+        arguments: [command, "--json"],
+        cwd: process.cwd(),
+        environment: sessionEnvironment,
+      });
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(result.json, command).toMatchObject({
+        server_identity: {
+          catalog: { counts: identity.counts, digests: identity.digests },
+        },
+      });
+    }
+  });
 
 const assertStatusCatalogIdentity = async (
   environment: NodeJS.ProcessEnv,
@@ -264,7 +272,7 @@ it("recognizes a hot/cold initial catalog and its inventory identity", async () 
 });
 
 describe("production MCP doctor catalog identity", () => {
-  it("reuses immutable compiled profile digests and preserves custom-budget identity", async () => {
+  it.concurrent("reuses immutable compiled profile digests and preserves custom-budget identity", async () => {
     await promisify(execFile)(
       process.execPath,
       [
@@ -298,7 +306,7 @@ describe("production MCP doctor catalog identity", () => {
     );
   });
 
-  it("reuses compiled digests only for complete named packs at the recorded budget", async () => {
+  it.concurrent("reuses compiled digests only for complete named packs at the recorded budget", async () => {
     await promisify(execFile)(
       process.execPath,
       [
@@ -375,7 +383,7 @@ describe("production MCP doctor", () => {
     });
   });
 
-  it.each(catalogProfiles)(
+  it.concurrent.for(catalogProfiles)(
     "verifies the $name catalog through production stdio and status",
     async ({ environment, identity, cliParity }) => {
       const result = await runCachedMcpDoctor({
@@ -483,13 +491,13 @@ describe("production MCP doctor catalog recovery", () => {
 });
 
 describe("production MCP doctor family scopes", () => {
-  it.each([
+  it.concurrent.for([
     { families: "session", output: "off", cliParity: false },
     { families: "session,managed", output: "compact", cliParity: true },
     { families: "managed,session,views", output: "compact", cliParity: true },
     { families: "session,application", output: "compact", cliParity: true },
   ] as const)(
-    "reports a selected family scope healthy with its own inventory and digest ($output)",
+    "reports a selected family scope healthy with its own inventory and digest ($families, $output)",
     async ({ families, output, cliParity }) => {
       const environment = {
         ...process.env,
@@ -965,7 +973,7 @@ describe("production MCP doctor child lifecycle", () => {
   it("applies the configured startup deadline and kills the child", async () => {
     const root = await createTestTempDirectory("rea-mcp-doctor-");
     const pidPath = join(root, "pid");
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    useFakeTimeouts();
     const pending = runCachedMcpDoctor({
       command: process.execPath,
       args: [resolve("tests/fixtures/mcpDoctorHang.mjs")],
@@ -1027,7 +1035,7 @@ describe("production MCP doctor child ownership", () => {
     async (_case, detached) => {
       const root = await createTestTempDirectory("rea-mcp-doctor-descendant-");
       const pidPath = join(root, "pids.json");
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      useFakeTimeouts();
       const pending = runCachedMcpDoctor({
         command: process.execPath,
         args: [resolve("tests/fixtures/mcpDoctorForkDescendant.mjs")],
@@ -1062,7 +1070,7 @@ describe("production MCP doctor request-flow deadline", () => {
   it("names the applied deadline when binary_session exceeds it after the catalog", async () => {
     const root = await createTestTempDirectory("rea-mcp-doctor-session-");
     const readyPath = join(root, "ready");
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    useFakeTimeouts();
     const pending = runCachedMcpDoctor({
       command: process.execPath,
       args: [resolve("tests/fixtures/mcpStartupProbeChild.mjs")],

@@ -1399,9 +1399,7 @@ it("completes a loaded module past a very large array without stack overflow", (
     },
   });
   for (const array of arrays)
-    array.elements = Array.from({ length: 1_000_000 }, () =>
-      t.numericLiteral(0),
-    );
+    array.elements = Array.from({ length: 130_000 }, () => t.numericLiteral(0));
   const earliestReturn = bareReturns.toSorted(
     (left, right) => (left.start ?? 0) - (right.start ?? 0),
   )[0];

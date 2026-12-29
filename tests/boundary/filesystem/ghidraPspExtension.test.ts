@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
 import { composeBinarySession } from "../../../src/application/binary/BinarySessionComposition.js";
 import { createHash } from "node:crypto";
@@ -65,6 +66,9 @@ afterEach(() => {
   controls.directory = undefined;
   vi.restoreAllMocks();
 });
+
+const inspectExtension = (root: string) =>
+  inspectGhidraPspExtension(root, INSTALL_VERSION, new ArtifactResourceScope());
 
 const pspAbiFlags: MipsAbiFlags = {
   version: 0,
@@ -225,11 +229,7 @@ describe.skipIf(process.platform === "win32")(
 
     it("fails before starting a provider after resolved extension bytes change", async () => {
       const { directory, root } = await installation();
-      const extension = await inspectGhidraPspExtension(
-        root,
-        INSTALL_VERSION,
-        new ArtifactResourceScope(),
-      );
+      const extension = await inspectExtension(root);
       await writeFile(join(root, "lib/extension.jar"), "changed loader");
       const spawn = vi.fn();
       const launcher = new GhidraHeadlessLauncher({
@@ -297,13 +297,7 @@ describe.skipIf(process.platform === "win32")(
       async (properties, code, parserCode) => {
         const { root } = await installation();
         await writeFile(join(root, "extension.properties"), properties);
-        await expect(
-          inspectGhidraPspExtension(
-            root,
-            INSTALL_VERSION,
-            new ArtifactResourceScope(),
-          ),
-        ).rejects.toMatchObject({
+        await expect(inspectExtension(root)).rejects.toMatchObject({
           diagnostics: {
             code,
             ...(parserCode === undefined
@@ -320,13 +314,7 @@ describe.skipIf(process.platform === "win32")(
         join(root, "Module.manifest"),
         join(root, "Module.manifest.uninstalled"),
       );
-      await expect(
-        inspectGhidraPspExtension(
-          root,
-          INSTALL_VERSION,
-          new ArtifactResourceScope(),
-        ),
-      ).rejects.toMatchObject({
+      await expect(inspectExtension(root)).rejects.toMatchObject({
         diagnostics: {
           code: "component_missing",
           component: "Module.manifest",
@@ -339,13 +327,7 @@ describe.skipIf(process.platform === "win32")(
       const path = join(root, "lib/extension.jar");
       await rename(path, join(directory, "external.jar"));
       await symlink(join(directory, "external.jar"), path);
-      await expect(
-        inspectGhidraPspExtension(
-          root,
-          INSTALL_VERSION,
-          new ArtifactResourceScope(),
-        ),
-      ).rejects.toMatchObject({
+      await expect(inspectExtension(root)).rejects.toMatchObject({
         diagnostics: { code: "entry_kind", relative: "lib/extension.jar" },
       });
     });
@@ -353,13 +335,7 @@ describe.skipIf(process.platform === "win32")(
     it("bounds sparse extension input before reading or allocating its declared extent", async () => {
       const { root } = await installation();
       await truncate(join(root, "lib/extension.jar"), 64 * 1024 * 1024 + 1);
-      await expect(
-        inspectGhidraPspExtension(
-          root,
-          INSTALL_VERSION,
-          new ArtifactResourceScope(),
-        ),
-      ).rejects.toMatchObject({
+      await expect(inspectExtension(root)).rejects.toMatchObject({
         diagnostics: {
           code: "bytes_exceed_limit",
           max_bytes: 64 * 1024 * 1024,
@@ -385,13 +361,7 @@ describe.skipIf(process.platform === "win32")(
             ),
           );
         }
-        await expect(
-          inspectGhidraPspExtension(
-            root,
-            INSTALL_VERSION,
-            new ArtifactResourceScope(),
-          ),
-        ).rejects.toMatchObject({
+        await expect(inspectExtension(root)).rejects.toMatchObject({
           diagnostics: { code: "inventory_exceeds_limit", max_entries: 1024 },
         });
       },
@@ -706,21 +676,13 @@ describe.skipIf(process.platform === "win32")(
       "accepts Java Properties $form and hashes raw bytes",
       async ({ properties }) => {
         const { root } = await installation();
-        const canonical = await inspectGhidraPspExtension(
-          root,
-          INSTALL_VERSION,
-          new ArtifactResourceScope(),
-        );
+        const canonical = await inspectExtension(root);
         const latin1Properties = Buffer.from(
           `${properties}author=caf\u00e9\n`,
           "latin1",
         );
         await writeFile(join(root, "extension.properties"), latin1Properties);
-        const extension = await inspectGhidraPspExtension(
-          root,
-          INSTALL_VERSION,
-          new ArtifactResourceScope(),
-        );
+        const extension = await inspectExtension(root);
         expect(extension.id).toBe("ghidra-allegrex");
         expect(extension.sha256).not.toBe(canonical.sha256);
       },
@@ -848,11 +810,7 @@ describe.skipIf(process.platform === "win32")(
   () => {
     it("keeps the launch inspection failure through client finalization and retries its exact descriptor", async () => {
       const { directory, root } = await installation();
-      const extension = await inspectGhidraPspExtension(
-        root,
-        INSTALL_VERSION,
-        new ArtifactResourceScope(),
-      );
+      const extension = await inspectExtension(root);
       const controller = new AbortController();
       const readFailure = new Error(
         "controlled launch inspection read failure",
@@ -939,11 +897,7 @@ describe.skipIf(process.platform === "win32")(
         hash.update(JSON.stringify([path, bytes.length]));
         hash.update(bytes);
       }
-      const extension = await inspectGhidraPspExtension(
-        root,
-        INSTALL_VERSION,
-        new ArtifactResourceScope(),
-      );
+      const extension = await inspectExtension(root);
       expect(extension.sha256).toBe(hash.digest("hex"));
     });
 
@@ -989,14 +943,8 @@ describe.skipIf(process.platform === "win32")(
 
     it("joins active final close before provider cleanup retries the same descriptor", async () => {
       const { root, provider } = await installation();
-      let markClosing: (() => void) | undefined;
-      let releaseClose: (() => void) | undefined;
-      const closing = new Promise<void>((resolve) => {
-        markClosing = resolve;
-      });
-      const finishClose = new Promise<void>((resolve) => {
-        releaseClose = resolve;
-      });
+      const closing = createDeferred<void>();
+      const finishClose = createDeferred<void>();
       let closes = 0;
       controls.file = (handle, path) => {
         if (path !== join(root, "Module.manifest")) return;
@@ -1005,15 +953,15 @@ describe.skipIf(process.platform === "win32")(
         vi.spyOn(handle, "close").mockImplementation(async () => {
           closes++;
           if (closes === 1) {
-            markClosing?.();
-            await finishClose;
+            closing.resolve();
+            await finishClose.promise;
             throw new Error("controlled active close rejection");
           }
           await close();
         });
       };
       const inspecting = provider.resolveAnalysisProfile(target);
-      await closing;
+      await closing.promise;
       let cleanupSettled = false;
       const cleaning = provider.closeOwnedResources().then((result) => {
         cleanupSettled = true;
@@ -1023,7 +971,7 @@ describe.skipIf(process.platform === "win32")(
         await Promise.resolve();
         expect(cleanupSettled).toBe(false);
         expect(closes).toBe(1);
-        releaseClose?.();
+        finishClose.resolve();
         const result = await inspecting;
         expect(result.ok).toBe(false);
         expect((await cleaning).ok).toBe(true);
@@ -1032,7 +980,7 @@ describe.skipIf(process.platform === "win32")(
         expect(closes).toBe(2);
         expect(provider.hasPendingOwnedResources()).toBe(false);
       } finally {
-        releaseClose?.();
+        finishClose.resolve();
         await cleaning;
         await provider.closeOwnedResources();
       }

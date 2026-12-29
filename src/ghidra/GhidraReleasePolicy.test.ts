@@ -71,7 +71,7 @@ describe("Ghidra release admission", () => {
     for (const raw of ["12.2.1", "12.3", "12.2-DEV"]) {
       expect(ghidraReleaseCompatibility(raw).status).toBe("compatible");
       expect(ghidraReleaseAccepted(raw)).toBe(true);
-      expect(unverifiedGhidraBuildLimitation(raw)).toBeTypeOf("string");
+      expect(unverifiedGhidraBuildLimitation(raw)).toContain(raw);
       expect(ghidraVersionDetail(raw)).toBe(
         `${raw}; compatible ${ghidraReleaseLine()} release (verified build ${SUPPORTED_GHIDRA_VERSION})`,
       );

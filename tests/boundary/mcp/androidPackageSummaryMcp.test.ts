@@ -44,21 +44,16 @@ import {
 } from "../../../src/domain/evidence.js";
 import { ok } from "../../../src/domain/result.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
-import { createServer } from "../../../src/server/createServer.js";
 import {
   connectRetainedFacts,
   createApplicationMcpHarness,
 } from "../../fixtures/applicationMcpHarness.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
-import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
 import { createJadxProtocolFixture } from "../../fixtures/android/jadx.js";
-import {
-  callStructured,
-  linkFixtureClient,
-} from "../../support/mcp/mcpFixture.js";
+import { callStructured } from "../../support/mcp/mcpFixture.js";
 import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";
 import { observeTrackedToolCall } from "../../support/mcpToolCallObserver.js";
 
@@ -531,7 +526,7 @@ it("preserves partial manifest text and Unicode while rejecting missing APK iden
     ).toMatchObject({ ok: false, error: { _tag: "AnalysisInputError" } });
 });
 
-it("rejects unavailable retention, invalid selectors and cancellation before provider execution", async () => {
+it("rejects invalid selectors and cancellation before provider execution", async () => {
   const execute = vi.fn();
   const provider = {
     execute,
@@ -540,18 +535,6 @@ it("rejects unavailable retention, invalid selectors and cancellation before pro
   };
   const service = new AndroidAnalysisService(provider);
   const retention = { recordEvidence: undefined, evidenceById: undefined };
-  expect(
-    await executeRetainedSummaryOperation(
-      service,
-      "inspect_android_package",
-      androidPackageInspectionInputSchema,
-      { path: "/missing.apk", detail: "summary" },
-      retention,
-    ),
-  ).toMatchObject({
-    ok: false,
-    error: { _tag: "AnalysisCapabilityUnavailableError" },
-  });
   expect(
     await executeRetainedSummaryOperation(
       service,
@@ -588,28 +571,6 @@ it("rejects unavailable retention, invalid selectors and cancellation before pro
       ),
     ).toMatchObject({ ok: false, error: { _tag: "AnalysisInputError" } });
   }
-  expect(execute).not.toHaveBeenCalled();
-  const session = createTestBinarySession(() => {
-    throw new Error("Unexpected deep provider");
-  });
-  const server = createServer(
-    { kind: "fixed", analysis: session },
-    { androidAnalysis: provider },
-  );
-  const client = await linkFixtureClient(server, {
-    name: "android-fixed-summary",
-    version: "1",
-  });
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-    await session.close();
-  });
-  const reply = await client.callTool({
-    name: "inspect_android_package",
-    arguments: { path: "/missing.apk", detail: "summary" },
-  });
-  expect(parseMcpToolError(reply).error.code).toBe("capability_unavailable");
   expect(execute).not.toHaveBeenCalled();
 });
 

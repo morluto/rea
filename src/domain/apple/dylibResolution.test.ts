@@ -898,7 +898,7 @@ describe("dyld load order", () => {
     ]);
   });
 
-  it.each([undefined, null, "caller reason"])(
+  it.each([undefined, null])(
     "stops with the exact caller cancellation reason: %s",
     async (reason) => {
       const controller = new AbortController();

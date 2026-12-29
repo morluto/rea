@@ -1,4 +1,4 @@
-import { open, writeFile, type FileHandle } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
@@ -18,6 +18,7 @@ import {
 } from "../../tests/fixtures/nativeCommands.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { inspectionImage } from "./NativeMachoInspection.fixture.js";
+import { interceptFileHandles } from "../../tests/support/interceptFileHandles.js";
 
 const commandBudgetFailure = () =>
   decodeLimit("macho", "Controlled load-command record allowance", {
@@ -55,21 +56,15 @@ const interceptClose = async (
   path: string,
   onClose: (close: () => Promise<void>) => Promise<void>,
 ) => {
-  const probe = await open(path, "r");
-  const prototype = Object.getPrototypeOf(probe) as FileHandle;
-  await probe.close();
-  const original = prototype.stat;
-  const stat = vi
-    .spyOn(prototype, "stat")
-    .mockImplementationOnce(async function (
-      this: FileHandle,
-      ...args: Parameters<FileHandle["stat"]>
-    ) {
-      const close = this.close.bind(this);
-      this.close = () => onClose(close);
-      return Reflect.apply(original, this, args);
-    });
-  onTestFinished(() => stat.mockRestore());
+  interceptFileHandles(
+    "stat",
+    async ({ handle, args, run }) => {
+      const close = handle.close.bind(handle);
+      handle.close = () => onClose(close);
+      return run(...args);
+    },
+    { once: true },
+  );
 };
 
 it.each(

@@ -6023,12 +6023,14 @@ msgid ""
 "must be configured first."
 msgstr ""
 
+#. {ph0}: <code>latest</code>
 #: website/public/get-started/index.html:1623
+#, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
 "On macOS or Linux, prepare Node.js first. Review an installer from a release tag "
-"before running it. This example uses 6.10.1. The default-branch script tracks main and"
-" is not a pinned release."
+"before running it. This example uses {ph0}. The default-branch script tracks main and "
+"is not a pinned release."
 msgstr ""
 
 #. {ph0}: <code>rea setup</code>

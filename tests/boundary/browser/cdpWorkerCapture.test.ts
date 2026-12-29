@@ -12,10 +12,8 @@ import {
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { reconcileJavaScriptRuntimeEvidence } from "../../../src/application/javascript/JavaScriptRuntimeReconciliationService.js";
 import { javascriptRuntimeReconciliationResultSchema } from "../../../src/domain/javascript/javascriptRuntimeReconciliationSchemas.js";
-import {
-  applicationFixture,
-  analyzeFixture,
-} from "../../fixtures/javascriptRuntimeReconciliation.js";
+import { applicationFixture } from "../../fixtures/javascriptRuntimeReconciliation.js";
+import { analyzeJavaScriptFixture as analyzeFixture } from "../../support/javascriptApplicationScope.js";
 import { execFile } from "node:child_process";
 import { access, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -84,6 +82,21 @@ const createBrowserEvidence = (
     provider,
   );
 
+const attachEvent = (
+  sessionId: unknown,
+  target: { targetId: string; type: string; url: string },
+): CdpEvent => ({
+  method: "Target.attachedToTarget",
+  sessionId: "session-1",
+  params: { sessionId, targetInfo: { ...target, attached: true } },
+});
+
+const versionsEvent = (versions: readonly unknown[]): CdpEvent => ({
+  method: "ServiceWorker.workerVersionUpdated",
+  sessionId: "session-1",
+  params: { versions },
+});
+
 const source = 'postMessage("worker 🧪");';
 
 it("checks selection for queued work and again before retaining a reply", async () => {
@@ -149,7 +162,7 @@ it("requires retained version history for service worker control", async () => {
 it.each([false, true])(
   "reports availability for a related inventory-only worker with a missing URL: %s",
   async (missing) => {
-    const { provider, input } = await fixture({
+    const { inspect } = await fixture({
       commandResult: (command, origin) =>
         command.method === "Target.getTargets"
           ? {
@@ -165,14 +178,11 @@ it.each([false, true])(
             }
           : undefined,
     });
-    const result = await provider.inspectPage(input);
-    if (!result.ok) throw result.error;
+    const result = await inspect();
     expect(
-      result.value.workers.some(
-        ({ target_id }) => target_id === "inventory-only",
-      ),
+      result.workers.some(({ target_id }) => target_id === "inventory-only"),
     ).toBe(!missing);
-    const coverage = result.value.completeness;
+    const coverage = result.completeness;
     expect(
       coverage.excluded.some(
         ({ section, reason }) =>
@@ -187,7 +197,7 @@ it.each([false, true])(
   "marks worker script coverage incomplete when setup finishes after the window (sources %s)",
   async (includeSources) => {
     let inventories = 0;
-    const { browser, provider, input } = await fixture({
+    const { input, browser, inspect } = await fixture({
       eventsBeforeReply: ["Target.getTargets"],
       commandEvents(command, origin) {
         if (command.method === "Target.getTargets" && ++inventories === 2)
@@ -215,12 +225,11 @@ it.each([false, true])(
         return undefined;
       },
     });
-    const result = await provider.inspectPage({
+    const result = await inspect({
       ...input,
       include_script_sources: includeSources,
     });
-    if (!result.ok) throw result.error;
-    const late = result.value.workers.find(
+    const late = result.workers.find(
       ({ target_id }) => target_id === "late",
     )!.observation!;
     expect(
@@ -258,7 +267,7 @@ it.each(["JavaScript", "WebAssembly"])(
       },
     });
     let releasedSource = false;
-    const { browser, provider, input } = await fixture({
+    const { provider, input, browser, record } = await fixture({
       eventsBeforeReply: ["Page.getFrameTree"],
       commandEvents: (command, origin) =>
         releasedSource && command.method === "Page.getFrameTree"
@@ -313,12 +322,7 @@ it.each(["JavaScript", "WebAssembly"])(
           method === "Debugger.getScriptSource" && sessionId === "worker-own",
       ),
     ).toHaveLength(1);
-    const evidence = createBrowserEvidence(
-      "inspect_web_page",
-      input,
-      result.value,
-      provider.identity(),
-    );
+    const evidence = record(result.value);
     const coverage = selectScriptCapture(evidence).workerCoverage?.find(
       ({ target_id }) => target_id === "own",
     )?.completeness;
@@ -353,7 +357,7 @@ it.each(["JavaScript", "WebAssembly"])(
 );
 
 it("emits MCP observation readiness after enabling worker events", async () => {
-  const { browser, provider, input } = await fixture();
+  const { input, browser, inspect } = await fixture();
   const observedReadyCommands: string[] = [];
   const notify: McpProgressContext["mcpReq"]["notify"] = async (
     notification,
@@ -377,8 +381,7 @@ it("emits MCP observation readiness after enabling worker events", async () => {
       signal: new AbortController().signal,
     },
   });
-  const result = await provider.inspectPage(input, { progress });
-  if (!result.ok) throw result.error;
+  await inspect(input, { progress });
   expect(observedReadyCommands).toContain("Debugger.enable");
 });
 
@@ -386,7 +389,7 @@ it.each([false, true])(
   "reports the worker discovery gap for a late attached iframe (late=%s)",
   async (late) => {
     let inventories = 0;
-    const { browser, provider, input } = await fixture({
+    const { browser, inspect, record } = await fixture({
       eventsBeforeReply: ["Page.getFrameTree"],
       commandResult(command) {
         if (command.method === "Target.getTargets") {
@@ -415,12 +418,11 @@ it.each([false, true])(
         return undefined;
       },
     });
-    const captured = await provider.inspectPage(input);
-    if (!captured.ok) throw captured.error;
-    expect(captured.value.workers).toEqual([]);
-    expect(
-      captured.value.completeness.unavailable_sections.includes("workers"),
-    ).toBe(late);
+    const captured = await inspect();
+    expect(captured.workers).toEqual([]);
+    expect(captured.completeness.unavailable_sections.includes("workers")).toBe(
+      late,
+    );
     expect(
       browser.commands.some(
         ({ sessionId, method }) =>
@@ -434,12 +436,7 @@ it.each([false, true])(
           params.sessionId === "late-iframe",
       ),
     ).toBe(late);
-    const evidence = createBrowserEvidence(
-      "inspect_web_page",
-      input,
-      captured.value,
-      provider.identity(),
-    );
+    const evidence = record(captured);
     expect(
       parseRuntimeCaptures([evidence])[0]?.scriptsCompleteWithinScope,
     ).toBe(!late);
@@ -456,7 +453,7 @@ it("ends page WebSocket evidence before worker teardown", async () => {
     },
   });
   let sentDuringCleanup = false;
-  const { provider, input } = await fixture({
+  const { input, inspect } = await fixture({
     eventsBeforeReply: ["ServiceWorker.enable", "Target.setAutoAttach"],
     commandEvents(command, origin) {
       if (command.sessionId !== "session-1") return undefined;
@@ -482,23 +479,21 @@ it("ends page WebSocket evidence before worker teardown", async () => {
       return undefined;
     },
   });
-  const result = await provider.inspectPage({
+  const result = await inspect({
     ...input,
     include_websocket_shapes: true,
   });
-  if (!result.ok) throw result.error;
   expect(sentDuringCleanup).toBe(true);
-  const socket = result.value.network.websocket_connections.find((item) =>
+  const socket = result.network.websocket_connections.find((item) =>
     item.url.endsWith("/fixture-socket"),
   );
   expect(socket?.events.map((event) => event.payload_bytes)).toEqual([1]);
 });
 
 it("requires common content evidence to prove worker scripts unchanged", async () => {
-  const { provider, input } = await fixture();
-  const result = await provider.inspectPage(input);
-  if (!result.ok) throw result.error;
-  const before = result.value;
+  const { inspect } = await fixture();
+  const result = await inspect();
+  const before = result;
   before.workers = before.workers.filter(
     (worker) => worker.target_id === "own",
   );
@@ -549,10 +544,9 @@ it("requires common content evidence to prove worker scripts unchanged", async (
 });
 
 it("treats a filtered worker source-map declaration as unknown in either direction", async () => {
-  const { provider, input } = await fixture();
-  const result = await provider.inspectPage(input);
-  if (!result.ok) throw result.error;
-  const before = result.value;
+  const { inspect } = await fixture();
+  const result = await inspect();
+  const before = result;
   const after = structuredClone(before);
   const own = (capture: typeof before) =>
     capture.workers.find((w) => w.target_id === "own")!.observation!;
@@ -620,10 +614,9 @@ it("keeps a worker command pending until the caller cancels under a longer deadl
 it.each(["length", "cdp_hash", "is_module", "language"] as const)(
   "compares worker metadata only when mutually known: %s",
   async (field) => {
-    const { provider, input } = await fixture();
-    const captured = await provider.inspectPage(input);
-    if (!captured.ok) throw captured.error;
-    const before = captured.value;
+    const { inspect } = await fixture();
+    const captured = await inspect();
+    const before = captured;
     before.workers = before.workers.filter(
       (worker) => worker.target_id === "own",
     );
@@ -711,7 +704,7 @@ it.each([
 ] as const)(
   "rejects inconsistent captured page Evidence in both consumers: %s",
   async (mismatch, path) => {
-    const { provider, input } = await fixture();
+    const { provider, input, record } = await fixture();
     const captured = await provider.inspectPage(input);
     if (!captured.ok) throw captured.error;
     for (const keepWorkers of [true, false]) {
@@ -730,19 +723,14 @@ it.each([
         url.username = "user";
         inspection.target.url = url.href;
       }
-      const evidence = createBrowserEvidence(
-        "inspect_web_page",
-        {
-          ...input,
-          allowed_origins: [captured.value.target.origin],
-          include_script_sources:
-            mismatch === "page-source-selection"
-              ? false
-              : input.include_script_sources,
-        },
-        inspection,
-        provider.identity(),
-      );
+      const evidence = record(inspection, {
+        ...input,
+        allowed_origins: [captured.value.target.origin],
+        include_script_sources:
+          mismatch === "page-source-selection"
+            ? false
+            : input.include_script_sources,
+      });
       expect(() => parseEvidence(evidence)).not.toThrow();
       expectCaptureScopeIssue(evidence, path);
       expect(() => selectScriptCapture(inspection)).not.toThrow();
@@ -753,7 +741,7 @@ it.each([
 it.each(["WebAssembly", "JavaScript", undefined, "Other"])(
   "respects worker script language before reading or matching: %s",
   async (scriptLanguage) => {
-    const { provider, input, browser } = await fixture({
+    const { provider, input, browser, record } = await fixture({
       commandEvents: (command, origin) =>
         command.method === "Debugger.enable" &&
         command.sessionId === "worker-own"
@@ -795,12 +783,7 @@ it.each(["WebAssembly", "JavaScript", undefined, "Other"])(
       included: true,
       artifact: createWebTextArtifact("", "text/javascript"),
     };
-    const evidence = createBrowserEvidence(
-      "inspect_web_page",
-      input,
-      captured.value,
-      provider.identity(),
-    );
+    const evidence = record(captured.value);
     const projection = projectRuntimeCaptures(parseRuntimeCaptures([evidence]));
     expect(
       projection.entities.filter((entity) => entity.parentWorkerKey === "own"),
@@ -815,11 +798,10 @@ it.each(["WebAssembly", "JavaScript", undefined, "Other"])(
 );
 
 it("retains worker length through capture, reconciliation and passive diff", async () => {
-  const { provider, input } = await fixture();
+  const { input, inspect, record } = await fixture();
   const selected = { ...input, include_script_sources: false };
-  const result = await provider.inspectPage(selected);
-  if (!result.ok) throw result.error;
-  const before = result.value;
+  const result = await inspect(selected);
+  const before = result;
   const script = before.workers.find((w) => w.target_id === "own")!.observation!
     .scripts[0]!;
   expect(script.length).toBe(source.length);
@@ -828,12 +810,7 @@ it("retains worker length through capture, reconciliation and passive diff", asy
   after.workers.find(
     (w) => w.target_id === "own",
   )!.observation!.scripts[0]!.length = source.length + 1;
-  const evidence = createBrowserEvidence(
-    "inspect_web_page",
-    selected,
-    before,
-    provider.identity(),
-  );
+  const evidence = record(before, selected);
   expect(
     projectRuntimeCaptures(parseRuntimeCaptures([evidence])).entities.find(
       (e) => e.parentWorkerKey === "own",
@@ -845,16 +822,7 @@ it("retains worker length through capture, reconciliation and passive diff", asy
   });
   expect(diff.dimensions.scripts.total_changes).toBe(1);
   delete script.length;
-  expect(() =>
-    parseRuntimeCaptures([
-      createBrowserEvidence(
-        "inspect_web_page",
-        selected,
-        before,
-        provider.identity(),
-      ),
-    ]),
-  ).not.toThrow();
+  expect(() => parseRuntimeCaptures([record(before, selected)])).not.toThrow();
 });
 
 it("rejects a repeated worker script identity with a changed length", async () => {
@@ -877,7 +845,7 @@ it("rejects a repeated worker script identity with a changed length", async () =
 it.each([-32601, -32000, -32001])(
   "bounds unsupported worker source requests while preserving per-script failures: %s",
   async (code) => {
-    const { provider, input, browser } = await fixture({
+    const { input, browser, inspect } = await fixture({
       commandEvents: (command, origin) =>
         command.method === "Debugger.enable" &&
         command.sessionId === "worker-own"
@@ -900,12 +868,11 @@ it.each([-32601, -32000, -32001])(
             }
           : undefined,
     });
-    const captured = await provider.inspectPage({
+    const captured = await inspect({
       ...input,
       worker_target_ids: ["shared"],
     });
-    if (!captured.ok) throw captured.error;
-    const observation = captured.value.workers.find(
+    const observation = captured.workers.find(
       (w) => w.target_id === "own",
     )!.observation!;
     expect(
@@ -930,7 +897,7 @@ it.each([-32601, -32000, -32001])(
       ),
     ).toHaveLength(code === -32601 ? 1 : 0);
     expect(
-      captured.value.workers.find((w) => w.target_id === "shared")!.observation!
+      captured.workers.find((w) => w.target_id === "shared")!.observation!
         .scripts[0]!.source.included,
     ).toBe(true);
   },
@@ -946,13 +913,8 @@ it.each(["revoked", "selected", "controlled"])(
         "Network.enable",
       ],
       commandEvents(command, origin) {
-        const version = (clients: string[]): CdpEvent => ({
-          method: "ServiceWorker.workerVersionUpdated",
-          sessionId: "session-1",
-          params: {
-            versions: [{ targetId: "service", controlledClients: clients }],
-          },
-        });
+        const version = (clients: string[]): CdpEvent =>
+          versionsEvent([{ targetId: "service", controlledClients: clients }]);
         if (command.method === "ServiceWorker.enable")
           return [version(["allowed-page"])];
         if (
@@ -961,19 +923,11 @@ it.each(["revoked", "selected", "controlled"])(
           command.sessionId === "session-1"
         )
           return [
-            {
-              method: "Target.attachedToTarget",
-              sessionId: "session-1",
-              params: {
-                sessionId: "worker-service",
-                targetInfo: {
-                  targetId: "service",
-                  type: "service_worker",
-                  url: origin + "/service.js",
-                  attached: true,
-                },
-              },
-            },
+            attachEvent("worker-service", {
+              targetId: "service",
+              type: "service_worker",
+              url: origin + "/service.js",
+            }),
           ];
         if (
           command.method === "Network.enable" &&
@@ -1028,7 +982,7 @@ it.each(["revoked", "selected", "controlled"])(
 
 it("bounds queued worker source reads with one collection deadline", async () => {
   const ids = ["first", "second", "third", "fourth", "fifth"];
-  const { provider, input, browser } = await fixture({
+  const { provider, input, browser, inspect } = await fixture({
     commandResult: (command, origin) =>
       command.method === "Target.getTargets"
         ? {
@@ -1076,13 +1030,12 @@ it("bounds queued worker source reads with one collection deadline", async () =>
     ...input,
     cdp_endpoint: browser.browserWebSocketUrl,
   });
-  const result = await provider.inspectPage({
+  const result = await inspect({
     ...selected,
     observation_ms: 1400,
     command_timeout_ms: 1000,
   });
-  if (!result.ok) throw result.error;
-  const observation = result.value.workers.find(
+  const observation = result.workers.find(
     ({ target_id }) => target_id === "own",
   )!.observation!;
   expect(observation.scripts.map(({ script_id }) => script_id)).toEqual(ids);
@@ -1119,11 +1072,10 @@ it("bounds queued worker source reads with one collection deadline", async () =>
         params.sessionId === "worker-own",
     ),
   ).toBe(true);
-  const next = await provider.inspectPage({
+  await inspect({
     ...selected,
     include_script_sources: false,
   });
-  if (!next.ok) throw next.error;
   expect(browser.openedConnectionCount()).toBe(1);
 });
 
@@ -1166,23 +1118,17 @@ it("reports the aggregate worker source limit separately from the event budget",
 it.each(["missing", "observation"] as const)(
   "rejects an explicitly selected worker without retained %s",
   async (kind) => {
-    const { provider, input } = await fixture();
+    const { input, inspect, record } = await fixture();
     const selected = { ...input, worker_target_ids: ["shared"] };
-    const captured = await provider.inspectPage(selected);
-    if (!captured.ok) throw captured.error;
+    const captured = await inspect(selected);
     if (kind === "missing")
-      captured.value.workers = captured.value.workers.filter(
+      captured.workers = captured.workers.filter(
         (w) => w.target_id !== "shared",
       );
     else
-      delete captured.value.workers.find((w) => w.target_id === "shared")!
+      delete captured.workers.find((w) => w.target_id === "shared")!
         .observation;
-    const evidence = createBrowserEvidence(
-      "inspect_web_page",
-      selected,
-      captured.value,
-      provider.identity(),
-    );
+    const evidence = record(captured, selected);
     expect(() => parseRuntimeCaptures([evidence])).toThrow(
       expect.objectContaining({
         _tag: "AnalysisInputError",
@@ -1215,7 +1161,7 @@ it.each([
 ])(
   "preserves anonymous worker discovery history: $versions",
   async ({ versions, complete }) => {
-    const { provider, input } = await fixture({
+    const { inspect, record } = await fixture({
       commandResult: (command) =>
         command.method === "Target.getTargets"
           ? { targetInfos: [] }
@@ -1223,24 +1169,14 @@ it.each([
       eventsBeforeReply: ["ServiceWorker.enable"],
       commandEvents: (command) =>
         command.method === "ServiceWorker.enable"
-          ? versions.map((version) => ({
-              method: "ServiceWorker.workerVersionUpdated",
-              sessionId: "session-1",
-              params: { versions: [version] },
-            }))
+          ? versions.map((version) => versionsEvent([version]))
           : undefined,
     });
-    const captured = await provider.inspectPage(input);
-    if (!captured.ok) throw captured.error;
-    expect(
-      captured.value.completeness.unavailable_sections.includes("workers"),
-    ).toBe(!complete);
-    const evidence = createBrowserEvidence(
-      "inspect_web_page",
-      input,
-      captured.value,
-      provider.identity(),
+    const captured = await inspect();
+    expect(captured.completeness.unavailable_sections.includes("workers")).toBe(
+      !complete,
     );
+    const evidence = record(captured);
     expect(
       parseRuntimeCaptures([evidence])[0]?.scriptsCompleteWithinScope,
     ).toBe(complete);
@@ -1258,7 +1194,7 @@ it.each(
 )(
   "marks malformed controlled clients incomplete: %j",
   async ({ controlledClients, targetId }) => {
-    const { provider, input } = await fixture({
+    const { inspect, record } = await fixture({
       commandResult: (command) =>
         command.method === "Target.getTargets"
           ? { targetInfos: [] }
@@ -1267,37 +1203,23 @@ it.each(
       commandEvents: (command) =>
         command.method === "ServiceWorker.enable"
           ? [
-              {
-                method: "ServiceWorker.workerVersionUpdated",
-                sessionId: "session-1",
-                params: {
-                  versions: [
-                    {
-                      ...(targetId === undefined ? {} : { targetId }),
-                      runningStatus: "running",
-                      controlledClients,
-                      status: "activated",
-                    },
-                  ],
+              versionsEvent([
+                {
+                  ...(targetId === undefined ? {} : { targetId }),
+                  runningStatus: "running",
+                  controlledClients,
+                  status: "activated",
                 },
-              },
+              ]),
             ]
           : undefined,
     });
-    const captured = await provider.inspectPage(input);
-    if (!captured.ok) throw captured.error;
-    expect(captured.value.completeness.unavailable_sections).toContain(
-      "workers",
-    );
-    expect(JSON.stringify(captured.value.completeness)).toContain(
+    const captured = await inspect();
+    expect(captured.completeness.unavailable_sections).toContain("workers");
+    expect(JSON.stringify(captured.completeness)).toContain(
       "invalid_protocol_value",
     );
-    const evidence = createBrowserEvidence(
-      "inspect_web_page",
-      input,
-      captured.value,
-      provider.identity(),
-    );
+    const evidence = record(captured);
     expect(
       parseRuntimeCaptures([evidence])[0]?.scriptsCompleteWithinScope,
     ).toBe(false);
@@ -1307,7 +1229,7 @@ it.each(
 it.each([undefined, null, 42, []].map((targetInfo) => ({ targetInfo })))(
   "records malformed auto-attachment target info: %j",
   async ({ targetInfo }) => {
-    const { provider, input, browser } = await fixture({
+    const { browser, inspect, record } = await fixture({
       commandEvents: (command) =>
         command.method === "Target.setAutoAttach" &&
         command.params.autoAttach === true &&
@@ -1321,23 +1243,13 @@ it.each([undefined, null, 42, []].map((targetInfo) => ({ targetInfo })))(
             ]
           : undefined,
     });
-    const captured = await provider.inspectPage(input);
-    if (!captured.ok) throw captured.error;
-    expect(captured.value.completeness.unavailable_sections).toContain(
-      "workers",
-    );
-    expect(JSON.stringify(captured.value.completeness)).toContain(
+    const captured = await inspect();
+    expect(captured.completeness.unavailable_sections).toContain("workers");
+    expect(JSON.stringify(captured.completeness)).toContain(
       "invalid_protocol_value",
     );
     expect(
-      parseRuntimeCaptures([
-        createBrowserEvidence(
-          "inspect_web_page",
-          input,
-          captured.value,
-          provider.identity(),
-        ),
-      ])[0]?.scriptsCompleteWithinScope,
+      parseRuntimeCaptures([record(captured)])[0]?.scriptsCompleteWithinScope,
     ).toBe(false);
     expect(
       browser.commands.some((c) => c.sessionId === "malformed-worker"),
@@ -1348,10 +1260,9 @@ it.each([undefined, null, 42, []].map((targetInfo) => ({ targetInfo })))(
 it.each(["changed", "same", "before-only", "after-only", "neither"] as const)(
   "compares mutually retained worker bytes: %s",
   async (kind) => {
-    const { provider, input } = await fixture();
-    const captured = await provider.inspectPage(input);
-    if (!captured.ok) throw captured.error;
-    const before = captured.value,
+    const { inspect } = await fixture();
+    const captured = await inspect();
+    const before = captured,
       after = structuredClone(before);
     const left = before.workers.find((w) => w.target_id === "own")!.observation!
       .scripts[0]!;
@@ -1381,16 +1292,15 @@ it.each(["changed", "same", "before-only", "after-only", "neither"] as const)(
 );
 
 it("retains selected worker metadata with explicit coverage limits on direct page transports", async () => {
-  const { provider, input, browser } = await fixture({
+  const { input, browser, inspect } = await fixture({
     pageScopedVersionWebSocket: true,
     omitTargetWebSocket: true,
   });
-  const result = await provider.inspectPage({
+  const result = await inspect({
     ...input,
     worker_target_ids: ["shared"],
   });
-  if (!result.ok) throw result.error;
-  const worker = result.value.workers.find(
+  const worker = result.workers.find(
     ({ target_id }) => target_id === "shared",
   )!.observation!;
   expect(worker.selected_explicitly).toBe(true);
@@ -1425,19 +1335,11 @@ it.each(["explicit", "auto"] as const)(
         command.method === "Target.setAutoAttach" &&
         command.params.autoAttach === true
           ? [
-              {
-                method: "Target.attachedToTarget",
-                sessionId: "session-1",
-                params: {
-                  sessionId: "",
-                  targetInfo: {
-                    targetId: "own",
-                    type: "worker",
-                    url: origin + "/same.js",
-                    attached: true,
-                  },
-                },
-              },
+              attachEvent("", {
+                targetId: "own",
+                type: "worker",
+                url: origin + "/same.js",
+              }),
             ]
           : undefined,
     });
@@ -1464,7 +1366,7 @@ it.each([
 ] as const)(
   "retains the exclusion reason for worker URL %s",
   async (url, reason) => {
-    const { provider, input } = await fixture({
+    const { inspect } = await fixture({
       commandResult: (command) =>
         command.method === "Target.getTargets"
           ? {
@@ -1480,9 +1382,8 @@ it.each([
             }
           : undefined,
     });
-    const result = await provider.inspectPage(input);
-    if (!result.ok) throw result.error;
-    expect(result.value.completeness.excluded).toContainEqual({
+    const result = await inspect();
+    expect(result.completeness.excluded).toContainEqual({
       section: "workers",
       reason,
       count: 1,
@@ -1498,7 +1399,7 @@ it.each(
     })),
   ),
 )("preserves coverage for a transient target: %j", async ({ type, url }) => {
-  const { provider, input, browser } = await fixture({
+  const { browser, inspect, record } = await fixture({
     commandResult: (command) =>
       command.method === "Target.getTargets" ? { targetInfos: [] } : undefined,
     commandEvents: (command) =>
@@ -1506,35 +1407,21 @@ it.each(
       command.params.autoAttach === true &&
       command.sessionId === "session-1"
         ? [
-            {
-              method: "Target.attachedToTarget",
-              sessionId: "session-1",
-              params: {
-                sessionId: "transient-session",
-                targetInfo: {
-                  targetId: "transient",
-                  type,
-                  url,
-                  attached: true,
-                },
-              },
-            },
+            attachEvent("transient-session", {
+              targetId: "transient",
+              type,
+              url,
+            }),
           ]
         : [],
   });
-  const result = await provider.inspectPage(input);
-  if (!result.ok) throw result.error;
+  const result = await inspect();
   const excludedByOrigin = url.startsWith("https:");
-  expect(result.value.workers).toEqual([]);
-  expect(
-    result.value.completeness.unavailable_sections.includes("workers"),
-  ).toBe(!excludedByOrigin);
-  const evidence = createBrowserEvidence(
-    "inspect_web_page",
-    input,
-    result.value,
-    provider.identity(),
+  expect(result.workers).toEqual([]);
+  expect(result.completeness.unavailable_sections.includes("workers")).toBe(
+    !excludedByOrigin,
   );
+  const evidence = record(result);
   expect(parseRuntimeCaptures([evidence])[0]?.scriptsCompleteWithinScope).toBe(
     excludedByOrigin,
   );
@@ -1544,17 +1431,14 @@ it.each(
 });
 
 it("preserves worker coverage and warnings through CLI export even without worker scripts", async () => {
-  const { provider, input } = await fixture({
+  const { inspect } = await fixture({
     commandError: (command) =>
       command.method === "Debugger.enable" && command.sessionId === "worker-own"
         ? { code: -32601, message: "Debugger is unavailable" }
         : undefined,
   });
-  const result = await provider.inspectPage(input);
-  if (!result.ok) throw result.error;
-  const own = result.value.workers.find(
-    ({ target_id }) => target_id === "own",
-  )!;
+  const result = await inspect();
+  const own = result.workers.find(({ target_id }) => target_id === "own")!;
   const observation = own.observation!;
   expect(observation.scripts).toEqual([]);
   expect(observation.network_requests).toEqual([]);
@@ -1564,14 +1448,14 @@ it("preserves worker coverage and warnings through CLI export even without worke
     count: null,
   });
   expect(observation.completeness.unavailable_sections).toContain("scripts");
-  result.value.workers.push({
+  result.workers.push({
     ...own,
     target_id: "legacy",
     observation: undefined,
   });
   const root = await createTestTempDirectory("rea-worker-export-coverage-");
   const capture = join(root, "capture.json");
-  await writeFile(capture, JSON.stringify(result.value));
+  await writeFile(capture, JSON.stringify(result));
   const { stdout } = await promisify(execFile)(
     process.execPath,
     [
@@ -1606,13 +1490,12 @@ it("preserves worker coverage and warnings through CLI export even without worke
 it.each([false, true])(
   "retains worker JSON-shape selection with no requests: %s",
   async (selected) => {
-    const { provider, input } = await fixture();
-    const result = await provider.inspectPage({
+    const { input, inspect } = await fixture();
+    const result = await inspect({
       ...input,
       include_json_body_shapes: selected,
     });
-    if (!result.ok) throw result.error;
-    const own = result.value.workers.find(
+    const own = result.workers.find(
       ({ target_id }) => target_id === "own",
     )!.observation!;
     expect(own.network_requests).toEqual([]);
@@ -1677,7 +1560,7 @@ it.each(["", "https://foreign.example/changed.js"])(
 );
 
 it("settles unfetched worker JSON responses as partial while retaining the request shape", async () => {
-  const { provider, input } = await fixture({
+  const { input, inspect } = await fixture({
     commandEvents: (command, origin) =>
       command.method === "Network.enable" && command.sessionId === "worker-own"
         ? [
@@ -1717,12 +1600,11 @@ it("settles unfetched worker JSON responses as partial while retaining the reque
           ]
         : undefined,
   });
-  const result = await provider.inspectPage({
+  const result = await inspect({
     ...input,
     include_json_body_shapes: true,
   });
-  if (!result.ok) throw result.error;
-  const observed = result.value.workers.find(
+  const observed = result.workers.find(
     (worker) => worker.target_id === "own",
   )!.observation!;
   expect(observed.network_requests[0]?.body_shapes).toMatchObject({
@@ -1873,18 +1755,34 @@ async function fixture(extra: FakeOptions = {}, workerSourceMapUrl?: string) {
     observation_ms: 0,
     include_script_sources: true,
   });
-  return { browser, input, provider: new CdpBrowserProvider() };
+  const provider = new CdpBrowserProvider();
+  const inspect = async (
+    request: typeof input = input,
+    options?: Parameters<typeof provider.inspectPage>[1],
+  ) => {
+    const result = await provider.inspectPage(request, options);
+    if (!result.ok) throw result.error;
+    return result.value;
+  };
+  const record = (
+    facts: Parameters<typeof createBrowserEvidence>[2],
+    request: Parameters<typeof createBrowserEvidence>[1] = input,
+  ) =>
+    createBrowserEvidence(
+      "inspect_web_page",
+      request,
+      facts,
+      provider.identity(),
+    );
+  return { browser, input, provider, inspect, record };
 }
 it("omits unattributed same-origin siblings while retaining the attached worker", async () => {
-  const { provider, input, browser } = await fixture();
-  const result = await provider.inspectPage(input);
-  if (!result.ok) throw result.error;
-  expect(result.value.workers.map((w) => w.target_id)).toEqual(["own"]);
-  expect(JSON.stringify(result.value.workers)).not.toContain("/shared.js");
+  const { browser, inspect } = await fixture();
+  const result = await inspect();
+  expect(result.workers.map((w) => w.target_id)).toEqual(["own"]);
+  expect(JSON.stringify(result.workers)).not.toContain("/shared.js");
   expect(
-    result.value.completeness.excluded.filter(
-      ({ section }) => section === "workers",
-    ),
+    result.completeness.excluded.filter(({ section }) => section === "workers"),
   ).toEqual([
     { section: "workers", reason: "disallowed_origin", count: 1 },
     { section: "workers", reason: "unattributed_target", count: 2 },
@@ -1897,7 +1795,7 @@ it("omits unattributed same-origin siblings while retaining the attached worker"
     ),
   ).toBe(false);
   expect(
-    result.value.workers.find((w) => w.target_id === "own")?.observation,
+    result.workers.find((w) => w.target_id === "own")?.observation,
   ).toMatchObject({
     ownership: "page_related",
     page_target_id: "allowed-page",
@@ -1911,14 +1809,13 @@ it("omits unattributed same-origin siblings while retaining the attached worker"
   });
 });
 it("explicitly selected shared workers remain ownership-unknown", async () => {
-  const { provider, input } = await fixture();
-  const result = await provider.inspectPage({
+  const { input, inspect } = await fixture();
+  const result = await inspect({
     ...input,
     worker_target_ids: ["shared"],
   });
-  if (!result.ok) throw result.error;
   expect(
-    result.value.workers.find((w) => w.target_id === "shared")?.observation,
+    result.workers.find((w) => w.target_id === "shared")?.observation,
   ).toMatchObject({
     ownership: "unknown",
     page_target_id: null,
@@ -1990,19 +1887,18 @@ it("cancellation releases an in-flight source read and attached sessions", async
   ).toBe(false);
 });
 it("does not request worker sources when source capture is disabled", async () => {
-  const { provider, input, browser } = await fixture();
-  const result = await provider.inspectPage({
+  const { input, browser, inspect } = await fixture();
+  const result = await inspect({
     ...input,
     include_script_sources: false,
   });
-  if (!result.ok) throw result.error;
   expect(
-    result.value.workers.find((w) => w.target_id === "own")?.observation
-      ?.scripts[0]?.source,
+    result.workers.find((w) => w.target_id === "own")?.observation?.scripts[0]
+      ?.source,
   ).toMatchObject({ included: false });
   expect(
-    result.value.workers.find((w) => w.target_id === "own")?.observation
-      ?.completeness.excluded,
+    result.workers.find((w) => w.target_id === "own")?.observation?.completeness
+      .excluded,
   ).toContainEqual({
     section: "script_sources",
     reason: "not_approved",
@@ -2019,26 +1915,19 @@ it("does not request worker sources when source capture is disabled", async () =
 it.each([undefined, null, "", 42])(
   "distinguishes inactive service versions from malformed target IDs: %j",
   async (targetId) => {
-    const { provider, input } = await fixture({
+    const { inspect } = await fixture({
       commandEvents: (command) =>
         command.method === "ServiceWorker.enable"
           ? [
-              {
-                method: "ServiceWorker.workerVersionUpdated",
-                sessionId: "session-1",
-                params: {
-                  versions: [
-                    { targetId, runningStatus: "stopped", status: "installed" },
-                  ],
-                },
-              },
+              versionsEvent([
+                { targetId, runningStatus: "stopped", status: "installed" },
+              ]),
             ]
           : undefined,
     });
-    const captured = await provider.inspectPage(input);
-    if (!captured.ok) throw captured.error;
+    const captured = await inspect();
     expect(
-      captured.value.completeness.excluded.some(
+      captured.completeness.excluded.some(
         (entry) =>
           entry.section === "workers" &&
           entry.reason === "invalid_protocol_value",
@@ -2050,20 +1939,15 @@ it.each([undefined, null, "", 42])(
 it.each(["Runtime.enable", "Network.enable"] as const)(
   "resumes only unfinished setup after control is lost during %s",
   async (revokeAt) => {
-    const version = (controls: boolean): CdpEvent => ({
-      method: "ServiceWorker.workerVersionUpdated",
-      sessionId: "session-1",
-      params: {
-        versions: [
-          {
-            targetId: "service",
-            controlledClients: controls ? ["allowed-page"] : [],
-            status: "activated",
-          },
-        ],
-      },
-    });
-    const { browser, input, provider } = await fixture({
+    const version = (controls: boolean): CdpEvent =>
+      versionsEvent([
+        {
+          targetId: "service",
+          controlledClients: controls ? ["allowed-page"] : [],
+          status: "activated",
+        },
+      ]);
+    const { input, browser, inspect } = await fixture({
       eventsBeforeReply: [
         revokeAt,
         "ServiceWorker.enable",
@@ -2077,19 +1961,11 @@ it.each(["Runtime.enable", "Network.enable"] as const)(
         ) {
           if (command.sessionId !== "session-1") return [];
           return [
-            {
-              method: "Target.attachedToTarget",
-              sessionId: "session-1",
-              params: {
-                sessionId: "worker-service",
-                targetInfo: {
-                  targetId: "service",
-                  type: "service_worker",
-                  url: origin + "/service.js",
-                  attached: true,
-                },
-              },
-            },
+            attachEvent("worker-service", {
+              targetId: "service",
+              type: "service_worker",
+              url: origin + "/service.js",
+            }),
           ];
         }
         if (
@@ -2111,15 +1987,14 @@ it.each(["Runtime.enable", "Network.enable"] as const)(
         return undefined;
       },
     });
-    const result = await provider.inspectPage(input, {
+    const result = await inspect(input, {
       progress: {
         report: async ({ completed }) => {
           if (completed === 2) browser.emitEvent(version(true));
         },
       },
     });
-    if (!result.ok) throw result.error;
-    const observation = result.value.workers.find(
+    const observation = result.workers.find(
       ({ target_id }) => target_id === "service",
     )!.observation!;
     expect(
@@ -2158,70 +2033,50 @@ it.each(["Runtime.enable", "Network.enable"] as const)(
 it.each([false, true, null])(
   "retains service worker client evidence before attachment (controls page: %s)",
   async (controls) => {
-    const { provider, input, browser } = await fixture({
+    const { browser, inspect } = await fixture({
       eventsBeforeReply: ["ServiceWorker.enable", "Target.setAutoAttach"],
       commandEvents(command, origin) {
         if (command.method === "ServiceWorker.enable")
           return [
-            {
-              method: "ServiceWorker.workerVersionUpdated",
-              sessionId: "session-1",
-              params: {
-                versions: [
-                  {
-                    targetId: "service",
-                    ...(controls === null
-                      ? {}
-                      : {
-                          controlledClients: controls
-                            ? ["allowed-page"]
-                            : ["another-page"],
-                        }),
-                    runningStatus: "running",
-                    status: "activated",
-                  },
-                ],
+            versionsEvent([
+              {
+                targetId: "service",
+                ...(controls === null
+                  ? {}
+                  : {
+                      controlledClients: controls
+                        ? ["allowed-page"]
+                        : ["another-page"],
+                    }),
+                runningStatus: "running",
+                status: "activated",
               },
-            },
+            ]),
           ];
         if (
           command.method === "Target.setAutoAttach" &&
           command.params.autoAttach === true
         )
           return [
-            {
-              method: "Target.attachedToTarget",
-              sessionId: "session-1",
-              params: {
-                sessionId: "worker-service",
-                targetInfo: {
-                  targetId: "service",
-                  type: "service_worker",
-                  url: origin + "/service.js",
-                  attached: true,
-                },
-              },
-            },
+            attachEvent("worker-service", {
+              targetId: "service",
+              type: "service_worker",
+              url: origin + "/service.js",
+            }),
           ];
         if (
           command.method === "Network.enable" &&
           command.sessionId === "worker-service"
         )
           return [
-            {
-              method: "ServiceWorker.workerVersionUpdated",
-              sessionId: "session-1",
-              params: {
-                versions: [
-                  {
-                    targetId: "service",
-                    controlledClients: [],
-                    runningStatus: "running",
-                    status: "activated",
-                  },
-                ],
+            versionsEvent([
+              {
+                targetId: "service",
+                controlledClients: [],
+                runningStatus: "running",
+                status: "activated",
               },
-            },
+            ]),
             {
               method: "Debugger.scriptParsed",
               sessionId: "worker-service",
@@ -2235,9 +2090,8 @@ it.each([false, true, null])(
         return undefined;
       },
     });
-    const result = await provider.inspectPage(input);
-    if (!result.ok) throw result.error;
-    const service = result.value.workers.find((w) => w.target_id === "service");
+    const result = await inspect();
+    const service = result.workers.find((w) => w.target_id === "service");
     if (!controls) {
       expect(service).toBeUndefined();
       expect(
@@ -2269,48 +2123,32 @@ it.each([false, true, null])(
 it.each([undefined, "malformed", [42], []])(
   "retains ordered pre-admission transitions and distinguishes unknown clients from revocation: %j",
   async (clients) => {
-    const { provider, input } = await fixture({
+    const { inspect } = await fixture({
       eventsBeforeReply: ["ServiceWorker.enable", "Target.setAutoAttach"],
       commandEvents(command, origin) {
         if (command.method === "ServiceWorker.enable")
-          return [["allowed-page"], clients].map((controlledClients) => ({
-            method: "ServiceWorker.workerVersionUpdated",
-            sessionId: "session-1",
-            params: {
-              versions: [
-                { targetId: "service", controlledClients, status: "activated" },
-              ],
-            },
-          }));
+          return [["allowed-page"], clients].map((controlledClients) =>
+            versionsEvent([
+              { targetId: "service", controlledClients, status: "activated" },
+            ]),
+          );
         if (
           command.method === "Target.setAutoAttach" &&
           command.params.autoAttach === true
         )
           return [
-            {
-              method: "Target.attachedToTarget",
-              sessionId: "session-1",
-              params: {
-                sessionId: "worker-service",
-                targetInfo: {
-                  targetId: "service",
-                  type: "service_worker",
-                  url: origin + "/service.js",
-                  attached: true,
-                },
-              },
-            },
+            attachEvent("worker-service", {
+              targetId: "service",
+              type: "service_worker",
+              url: origin + "/service.js",
+            }),
           ];
         if (
           command.method === "Network.enable" &&
           command.sessionId === "worker-service"
         )
           return [
-            {
-              method: "ServiceWorker.workerVersionUpdated",
-              sessionId: "session-1",
-              params: { versions: [{ targetId: "service" }] },
-            },
+            versionsEvent([{ targetId: "service" }]),
             {
               method: "Debugger.scriptParsed",
               sessionId: "worker-service",
@@ -2324,9 +2162,8 @@ it.each([undefined, "malformed", [42], []])(
         return undefined;
       },
     });
-    const result = await provider.inspectPage(input);
-    if (!result.ok) throw result.error;
-    const observed = result.value.workers.find(
+    const result = await inspect();
+    const observed = result.workers.find(
       (w) => w.target_id === "service",
     )!.observation!;
     const revoked = Array.isArray(clients) && clients.length === 0;
@@ -2347,15 +2184,14 @@ it.each([
 ] as const)(
   "retains worker identity when source retrieval becomes unavailable (%s)",
   async (code, message) => {
-    const { provider, input } = await fixture({
+    const { inspect } = await fixture({
       commandError: (c) =>
         c.method === "Debugger.getScriptSource" && c.sessionId === "worker-own"
           ? { code, message }
           : undefined,
     });
-    const result = await provider.inspectPage(input);
-    if (!result.ok) throw result.error;
-    const observed = result.value.workers.find(
+    const result = await inspect();
+    const observed = result.workers.find(
       (w) => w.target_id === "own",
     )!.observation!;
     expect(observed.scripts[0]?.source.included).toBe(false);
@@ -2371,17 +2207,16 @@ it.each([
   "Debugger.enable",
   "Network.enable",
 ])("retains page evidence when a worker exits during %s", async (method) => {
-  const { provider, input, browser } = await fixture({
+  const { input, browser, inspect } = await fixture({
     commandError: (command) =>
       command.method === method && command.sessionId === "worker-own"
         ? { code: -32_001, message: "Session with given id not found." }
         : undefined,
   });
-  const result = await provider.inspectPage(input);
-  if (!result.ok) throw result.error;
-  expect(result.value.target.target_id).toBe(input.target_id);
-  expect(result.value.scripts.items.length).toBeGreaterThan(0);
-  const observed = result.value.workers.find(
+  const result = await inspect();
+  expect(result.target.target_id).toBe(input.target_id);
+  expect(result.scripts.items.length).toBeGreaterThan(0);
+  const observed = result.workers.find(
     (worker) => worker.target_id === "own",
   )!.observation!;
   expect(observed.completeness.unavailable_sections).toContain("workers");
@@ -2426,15 +2261,9 @@ it("rejects one session ID assigned to two workers", async () => {
 });
 
 it("reconciliation retains unknown workers without asserting page containment", async () => {
-  const { provider, input } = await fixture();
-  const result = await provider.inspectPage(input);
-  if (!result.ok) throw result.error;
-  const evidence = createBrowserEvidence(
-    "inspect_web_page",
-    input,
-    result.value,
-    provider.identity(),
-  );
+  const { inspect, record } = await fixture();
+  const result = await inspect();
+  const evidence = record(result);
   const projected = projectRuntimeCaptures(parseRuntimeCaptures([evidence]));
   for (const worker of projected.entities.filter(
     ({ kind }) => kind === "worker",
@@ -2451,15 +2280,9 @@ it("reconciliation retains unknown workers without asserting page containment", 
 });
 
 it("reconciles retained worker sources against static artifacts", async () => {
-  const { provider, input } = await fixture();
-  const captured = await provider.inspectPage(input);
-  if (!captured.ok) throw captured.error;
-  const evidence = createBrowserEvidence(
-    "inspect_web_page",
-    input,
-    captured.value,
-    provider.identity(),
-  );
+  const { inspect, record } = await fixture();
+  const captured = await inspect();
+  const evidence = record(captured);
   const projection = projectRuntimeCaptures(parseRuntimeCaptures([evidence]));
   const workerScript = projection.entities.find(
     (entity) => entity.parentWorkerKey === "own",
@@ -2500,14 +2323,13 @@ it("reconciles retained worker sources against static artifacts", async () => {
 });
 
 it("preserves page-script export from legacy unidentified workers", async () => {
-  const { provider, input } = await fixture();
-  const captured = await provider.inspectPage(input);
-  if (!captured.ok) throw captured.error;
-  const original = captured.value.workers[0];
+  const { inspect } = await fixture();
+  const captured = await inspect();
+  const original = captured.workers[0];
   if (original === undefined) throw new Error("Expected an inventoried worker");
   const { observation: _observation, ...metadata } = original;
   const legacy = {
-    ...captured.value,
+    ...captured,
     workers: [{ ...metadata, target_id: "" }],
   };
   const selected = selectScriptCapture(legacy);
@@ -2527,19 +2349,11 @@ it.each([undefined, null, 42])(
         command.sessionId === "session-1" &&
         command.params.autoAttach === true
           ? [
-              {
-                method: "Target.attachedToTarget",
-                sessionId: "session-1",
-                params: {
-                  sessionId,
-                  targetInfo: {
-                    targetId: "own",
-                    type: "worker",
-                    url: origin + "/same.js",
-                    attached: true,
-                  },
-                },
-              },
+              attachEvent(sessionId, {
+                targetId: "own",
+                type: "worker",
+                url: origin + "/same.js",
+              }),
             ]
           : undefined,
     });
@@ -2552,7 +2366,7 @@ it.each([undefined, null, 42])(
 );
 
 it("records and excludes empty worker script identifiers at ingestion", async () => {
-  const { provider, input } = await fixture({
+  const { inspect } = await fixture({
     commandEvents: (command, origin) =>
       command.method === "Debugger.enable" && command.sessionId === "worker-own"
         ? [
@@ -2568,11 +2382,8 @@ it("records and excludes empty worker script identifiers at ingestion", async ()
           ]
         : undefined,
   });
-  const result = await provider.inspectPage(input);
-  if (!result.ok) throw result.error;
-  const worker = result.value.workers.find(
-    ({ target_id }) => target_id === "own",
-  );
+  const result = await inspect();
+  const worker = result.workers.find(({ target_id }) => target_id === "own");
   expect(worker?.observation?.scripts).toEqual([]);
   expect(worker?.observation?.completeness.excluded).toContainEqual({
     section: "scripts",
@@ -2585,7 +2396,7 @@ it.each(["attached", "detached", "gone"] as const)(
   "reports worker coverage through the observation window when the target is %s",
   async (state) => {
     let inventories = 0;
-    const { provider, input } = await fixture({
+    const { inspect, record } = await fixture({
       eventsBeforeReply: ["Target.getTargets"],
       commandEvents(command) {
         if (command.method !== "Target.getTargets" || ++inventories !== 2)
@@ -2616,14 +2427,8 @@ it.each(["attached", "detached", "gone"] as const)(
         };
       },
     });
-    const captured = await provider.inspectPage(input);
-    if (!captured.ok) throw captured.error;
-    const evidence = createBrowserEvidence(
-      "inspect_web_page",
-      input,
-      captured.value,
-      provider.identity(),
-    );
+    const captured = await inspect();
+    const evidence = record(captured);
     expect(
       parseRuntimeCaptures([evidence])[0]?.scriptsCompleteWithinScope,
     ).toBe(state === "attached");
@@ -2644,7 +2449,7 @@ it.each(["attached", "detached", "gone"] as const)(
         state !== "attached",
       );
     expect(
-      captured.value.workers[0]?.observation?.scripts.map(
+      captured.workers[0]?.observation?.scripts.map(
         ({ script_id }) => script_id,
       ),
     ).toEqual(["1"]);
@@ -2654,7 +2459,7 @@ it.each(["attached", "detached", "gone"] as const)(
 it.each(["Target.setAutoAttach", "Runtime.enable", "Debugger.enable"])(
   "marks worker domains not enabled before detachment at %s",
   async (stage) => {
-    const { provider, input } = await fixture({
+    const { inspect } = await fixture({
       eventsBeforeReply: [stage],
       commandEvents: (command) =>
         command.sessionId === "worker-own" && command.method === stage
@@ -2667,9 +2472,8 @@ it.each(["Target.setAutoAttach", "Runtime.enable", "Debugger.enable"])(
             ]
           : undefined,
     });
-    const captured = await provider.inspectPage(input);
-    if (!captured.ok) throw captured.error;
-    const observation = captured.value.workers.find(
+    const captured = await inspect();
+    const observation = captured.workers.find(
       (w) => w.target_id === "own",
     )!.observation!;
     expect(observation.completeness.unavailable_sections).toContain(
@@ -2706,7 +2510,7 @@ it.each([undefined, null, 42, ""])(
 );
 
 it("observes workers reached through an allowed iframe session and releases it", async () => {
-  const { provider, input, browser } = await fixture({
+  const { browser, inspect } = await fixture({
     commandEvents: (command, origin) => {
       if (
         command.method !== "Target.setAutoAttach" ||
@@ -2715,19 +2519,11 @@ it("observes workers reached through an allowed iframe session and releases it",
         return undefined;
       if (command.sessionId === "session-1")
         return [
-          {
-            method: "Target.attachedToTarget",
-            sessionId: "session-1",
-            params: {
-              sessionId: "iframe-session",
-              targetInfo: {
-                targetId: "iframe-target",
-                type: "iframe",
-                url: origin + "/frame",
-                attached: true,
-              },
-            },
-          },
+          attachEvent("iframe-session", {
+            targetId: "iframe-target",
+            type: "iframe",
+            url: origin + "/frame",
+          }),
         ];
       if (command.sessionId === "iframe-session")
         return [
@@ -2748,10 +2544,9 @@ it("observes workers reached through an allowed iframe session and releases it",
       return [];
     },
   });
-  const captured = await provider.inspectPage(input);
-  if (!captured.ok) throw captured.error;
+  const captured = await inspect();
   expect(
-    captured.value.workers.find((w) => w.target_id === "child")?.observation,
+    captured.workers.find((w) => w.target_id === "child")?.observation,
   ).toMatchObject({
     ownership: "page_related",
     page_target_id: "allowed-page",
@@ -2777,7 +2572,7 @@ it.each([
 ] as const)(
   "scopes service worker clients to owned iframe targets (%s)",
   async (order) => {
-    const { provider, input, browser } = await fixture({
+    const { browser, inspect } = await fixture({
       commandResult: (c) =>
         c.method === "Target.getTargets" ? { targetInfos: [] } : undefined,
       commandEvents: (command, origin) => {
@@ -2787,48 +2582,26 @@ it.each([
           command.sessionId !== "session-1"
         )
           return undefined;
-        const frame = {
-          method: "Target.attachedToTarget",
-          sessionId: "session-1",
-          params: {
-            sessionId: "iframe-session",
-            targetInfo: {
-              targetId: "iframe-target",
-              type: "iframe",
-              url:
-                order === "foreign"
-                  ? "https://foreign.example/frame"
-                  : origin + "/frame",
-              attached: true,
-            },
+        const frame = attachEvent("iframe-session", {
+          targetId: "iframe-target",
+          type: "iframe",
+          url:
+            order === "foreign"
+              ? "https://foreign.example/frame"
+              : origin + "/frame",
+        });
+        const version = versionsEvent([
+          {
+            targetId: "service",
+            controlledClients: ["iframe-target"],
+            status: "activated",
           },
-        };
-        const version = {
-          method: "ServiceWorker.workerVersionUpdated",
-          sessionId: "session-1",
-          params: {
-            versions: [
-              {
-                targetId: "service",
-                controlledClients: ["iframe-target"],
-                status: "activated",
-              },
-            ],
-          },
-        };
-        const service = {
-          method: "Target.attachedToTarget",
-          sessionId: "session-1",
-          params: {
-            sessionId: "worker-service",
-            targetInfo: {
-              targetId: "service",
-              type: "service_worker",
-              url: origin + "/service.js",
-              attached: true,
-            },
-          },
-        };
+        ]);
+        const service = attachEvent("worker-service", {
+          targetId: "service",
+          type: "service_worker",
+          url: origin + "/service.js",
+        });
         const versions: CdpEvent[] = [version];
         if (
           order.includes("unknown") ||
@@ -2866,9 +2639,8 @@ it.each([
           : events;
       },
     });
-    const result = await provider.inspectPage(input);
-    if (!result.ok) throw result.error;
-    const observation = result.value.workers.find(
+    const result = await inspect();
+    const observation = result.workers.find(
       (w) => w.target_id === "service",
     )?.observation;
     const enabled = browser.commands.some(
@@ -2881,9 +2653,7 @@ it.each([
           .map((event) => event.controls_page),
       ).toEqual([true, null]);
     if (order === "before-unknown")
-      expect(result.value.completeness.unavailable_sections).not.toContain(
-        "workers",
-      );
+      expect(result.completeness.unavailable_sections).not.toContain("workers");
     if (order === "before-revoked") {
       expect(observation?.ownership).toBe("service_worker_client");
       expect(
@@ -2895,9 +2665,9 @@ it.each([
     } else if (order === "foreign" || order.startsWith("detached")) {
       if (order === "foreign") {
         expect(enabled).toBe(false);
-        expect(
-          result.value.workers.some((w) => w.target_id === "service"),
-        ).toBe(false);
+        expect(result.workers.some((w) => w.target_id === "service")).toBe(
+          false,
+        );
       } else {
         expect(observation?.scripts).toEqual([]);
         expect(observation?.completeness.unavailable_sections).toContain(
@@ -2963,21 +2733,15 @@ it("bounds worker source requests while retaining cancellation cleanup", async (
 });
 
 it("authenticates explicit worker selections in retained Evidence", async () => {
-  const { provider, input } = await fixture();
+  const { input, inspect, record } = await fixture();
   const selected = { ...input, worker_target_ids: ["shared"] };
-  const captured = await provider.inspectPage(selected);
-  if (!captured.ok) throw captured.error;
-  const evidence = createBrowserEvidence(
-    "inspect_web_page",
-    selected,
-    captured.value,
-    provider.identity(),
-  );
+  const captured = await inspect(selected);
+  const evidence = record(captured, selected);
   expect(() => parseRuntimeCaptures([evidence])).not.toThrow();
   expect(selectScriptCapture(evidence).sourceEvidenceId).toBe(
     evidence.evidence_id,
   );
-  const sharedIndex = captured.value.workers.findIndex(
+  const sharedIndex = captured.workers.findIndex(
     (worker) => worker.target_id === "shared",
   );
   const workerPath = [
@@ -2987,22 +2751,12 @@ it("authenticates explicit worker selections in retained Evidence", async () => 
     "observation",
   ];
   for (const worker_target_ids of [undefined, [], ["other"]]) {
-    const inconsistent = createBrowserEvidence(
-      "inspect_web_page",
-      { ...input, worker_target_ids },
-      captured.value,
-      provider.identity(),
-    );
+    const inconsistent = record(captured, { ...input, worker_target_ids });
     expectCaptureScopeIssue(inconsistent, workerPath);
   }
-  const unknown = captured.value.workers[sharedIndex]!.observation!;
+  const unknown = captured.workers[sharedIndex]!.observation!;
   unknown.selected_explicitly = false;
-  const unselected = createBrowserEvidence(
-    "inspect_web_page",
-    input,
-    captured.value,
-    provider.identity(),
-  );
+  const unselected = record(captured);
   expectCaptureScopeIssue(unselected, workerPath);
 });
 
@@ -3022,19 +2776,11 @@ it.each(["explicit", "worker", "iframe"] as const)(
         c.params.autoAttach === true &&
         c.sessionId === "session-1"
           ? [
-              {
-                method: "Target.attachedToTarget",
-                sessionId: "session-1",
-                params: {
-                  sessionId: "session-1",
-                  targetInfo: {
-                    targetId: "child",
-                    type: kind,
-                    url: origin + "/child",
-                    attached: true,
-                  },
-                },
-              },
+              attachEvent("session-1", {
+                targetId: "child",
+                type: kind,
+                url: origin + "/child",
+              }),
             ]
           : undefined,
     });
@@ -3058,17 +2804,16 @@ it.each(["explicit", "worker", "iframe"] as const)(
 it.each([undefined, { length: 1 }, []])(
   "distinguishes unknown worker inventories from explicit empty arrays: %j",
   async (targetInfos) => {
-    const { provider, input } = await fixture({
+    const { inspect } = await fixture({
       commandResult: (command) =>
         command.method === "Target.getTargets" ? { targetInfos } : undefined,
       commandEvents: () => [],
     });
-    const captured = await provider.inspectPage(input);
-    if (!captured.ok) throw captured.error;
-    expect(captured.value.workers).toEqual([]);
-    expect(
-      captured.value.completeness.unavailable_sections.includes("workers"),
-    ).toBe(!Array.isArray(targetInfos));
+    const captured = await inspect();
+    expect(captured.workers).toEqual([]);
+    expect(captured.completeness.unavailable_sections.includes("workers")).toBe(
+      !Array.isArray(targetInfos),
+    );
   },
 );
 
@@ -3086,7 +2831,7 @@ it.each([
 ])(
   "admits worker facts before applying origin or ownership policy: %j",
   async (override) => {
-    const { provider, input } = await fixture({
+    const { inspect } = await fixture({
       commandEvents: () => [],
       commandResult: (command) =>
         command.method === "Target.getTargets"
@@ -3105,14 +2850,11 @@ it.each([
             }
           : undefined,
     });
-    const captured = await provider.inspectPage(input);
-    if (!captured.ok) throw captured.error;
-    expect(captured.value.workers).toEqual([]);
-    expect(captured.value.completeness.unavailable_sections).toContain(
-      "workers",
-    );
+    const captured = await inspect();
+    expect(captured.workers).toEqual([]);
+    expect(captured.completeness.unavailable_sections).toContain("workers");
     expect(
-      captured.value.completeness.excluded.filter(
+      captured.completeness.excluded.filter(
         ({ section }) => section === "workers",
       ),
     ).toEqual([
@@ -3122,7 +2864,7 @@ it.each([
 );
 
 it("retains valid worker records beside malformed inventory entries", async () => {
-  const { provider, input } = await fixture({
+  const { inspect } = await fixture({
     commandEvents: () => [],
     commandResult: (command, origin) =>
       command.method === "Target.getTargets"
@@ -3158,12 +2900,11 @@ it("retains valid worker records beside malformed inventory entries", async () =
           }
         : undefined,
   });
-  const captured = await provider.inspectPage(input);
-  if (!captured.ok) throw captured.error;
-  expect(captured.value.workers.map((worker) => worker.target_id)).toEqual([
+  const captured = await inspect();
+  expect(captured.workers.map((worker) => worker.target_id)).toEqual([
     "worker-1",
   ]);
-  expect(captured.value.completeness.excluded).toContainEqual({
+  expect(captured.completeness.excluded).toContainEqual({
     section: "workers",
     reason: "invalid_protocol_value",
     count: 5,
@@ -3221,15 +2962,9 @@ it.each(["attached", "url", "type"] as const)(
 it.each(["target_id", "allowed_origins", "include_script_sources"] as const)(
   "reports contradictory page %s at its caller parameter in both Evidence consumers",
   async (field) => {
-    const { provider, input } = await fixture();
-    const captured = await provider.inspectPage(input);
-    if (!captured.ok) throw captured.error;
-    const original = createBrowserEvidence(
-      "inspect_web_page",
-      input,
-      captured.value,
-      provider.identity(),
-    );
+    const { inspect, record } = await fixture();
+    const captured = await inspect();
+    const original = record(captured);
     const evidence = createEvidence(
       evidenceSubjectInput(original.subject),
       original.provider,
@@ -3257,16 +2992,11 @@ it.each(["target_id", "allowed_origins", "include_script_sources"] as const)(
 );
 
 it("reports a contradictory page origin at the captured target", async () => {
-  const { provider, input } = await fixture();
+  const { provider, input, record } = await fixture();
   const captured = await provider.inspectPage(input);
   if (!captured.ok) throw captured.error;
   captured.value.target.origin = "https://foreign.example";
-  const evidence = createBrowserEvidence(
-    "inspect_web_page",
-    input,
-    captured.value,
-    provider.identity(),
-  );
+  const evidence = record(captured.value);
   const checked = browserWorkerEvidenceScopeSchema.safeParse(evidence);
   expect(checked.success).toBe(false);
   if (checked.success) throw new Error("Expected contradictory origin");
@@ -3289,13 +3019,10 @@ it("reports a contradictory page origin at the captured target", async () => {
 it.each(["target", "script", "origin", "source-map"] as const)(
   "rejects out-of-scope worker %s in Evidence consumers",
   async (changed) => {
-    const { provider, input } = await fixture();
+    const { input, inspect, record } = await fixture();
     const selected = { ...input, worker_target_ids: ["shared"] };
-    const captured = await provider.inspectPage(selected);
-    if (!captured.ok) throw captured.error;
-    const worker = captured.value.workers.find(
-      (w) => w.target_id === "shared",
-    )!;
+    const captured = await inspect(selected);
+    const worker = captured.workers.find((w) => w.target_id === "shared")!;
     if (changed === "target") {
       worker.url = "https://foreign.example/worker.js";
       worker.origin = "https://foreign.example";
@@ -3305,12 +3032,7 @@ it.each(["target", "script", "origin", "source-map"] as const)(
         "https://foreign.example/child.js.map";
     else
       worker.observation!.scripts[0]!.url = "https://foreign.example/child.js";
-    const evidence = createBrowserEvidence(
-      "inspect_web_page",
-      selected,
-      captured.value,
-      provider.identity(),
-    );
+    const evidence = record(captured, selected);
     expect(() => parseEvidence(evidence)).not.toThrow();
     expect(() => parseRuntimeCaptures([evidence])).toThrow(
       expect.objectContaining({
@@ -3335,25 +3057,22 @@ it.each([
 ] as const)(
   "rejects contradictory worker ownership %s / %s in Evidence consumers",
   async (ownership, pageTargetId) => {
-    const { provider, input } = await fixture();
-    const captured = await provider.inspectPage({
+    const { input, inspect, record } = await fixture();
+    const captured = await inspect({
       ...input,
       worker_target_ids: ["shared"],
     });
-    if (!captured.ok) throw captured.error;
-    const observation = captured.value.workers.find(
+    const observation = captured.workers.find(
       (w) => w.target_id === "shared",
     )!.observation!;
     observation.ownership = ownership;
     observation.page_target_id = pageTargetId;
     observation.selected_explicitly = ownership === "unknown";
-    const evidence = createBrowserEvidence(
-      "inspect_web_page",
+    const evidence = record(
+      captured,
       ownership === "unknown"
         ? { ...input, worker_target_ids: ["shared"] }
         : input,
-      captured.value,
-      provider.identity(),
     );
     expect(() => parseEvidence(evidence)).not.toThrow();
     expect(() => parseRuntimeCaptures([evidence])).toThrow(
@@ -3380,10 +3099,9 @@ it.each([
 ] as const)(
   "uses retained %s worker %s coverage for static absence and reconciliation (%s, attach limited %s)",
   async (scope, coverage, expected, attachLimited) => {
-    const { provider, input } = await fixture();
-    const captured = await provider.inspectPage(input);
-    if (!captured.ok) throw captured.error;
-    const inspection = captured.value;
+    const { input, inspect, record } = await fixture();
+    const captured = await inspect();
+    const inspection = captured;
     const worker = inspection.workers.find(
       ({ target_id }) => target_id === "own",
     )!;
@@ -3428,15 +3146,10 @@ it.each([
           : {}),
     };
     if (scope === "legacy") delete worker.observation;
-    const evidence = createBrowserEvidence(
-      "inspect_web_page",
-      {
-        ...input,
-        worker_target_ids: scope === "selected" ? [worker.target_id] : [],
-      },
-      inspection,
-      provider.identity(),
-    );
+    const evidence = record(inspection, {
+      ...input,
+      worker_target_ids: scope === "selected" ? [worker.target_id] : [],
+    });
     const root = await applicationFixture();
     const analysis = await analyzeFixture(root);
     const staticAsset = javascriptApplicationAnalysisResultSchema
@@ -3535,28 +3248,22 @@ it.each([
 ] as const)(
   "keeps script absence unknown after failed %s discovery",
   async (failed) => {
-    const { provider, input } = await fixture({
+    const { inspect, record } = await fixture({
       commandResult: (c) =>
         c.method === "Target.getTargets" ? { targetInfos: [] } : undefined,
       commandEvents: (command) =>
         (failed === "clients" || failed === "unresolved-version") &&
         command.method === "ServiceWorker.enable"
           ? [
-              {
-                method: "ServiceWorker.workerVersionUpdated",
-                sessionId: "session-1",
-                params: {
-                  versions: [
-                    {
-                      targetId: "service",
-                      status: "activated",
-                      ...(failed === "unresolved-version"
-                        ? { controlledClients: ["allowed-page"] }
-                        : {}),
-                    },
-                  ],
+              versionsEvent([
+                {
+                  targetId: "service",
+                  status: "activated",
+                  ...(failed === "unresolved-version"
+                    ? { controlledClients: ["allowed-page"] }
+                    : {}),
                 },
-              },
+              ]),
             ]
           : undefined,
       commandError: (c) =>
@@ -3576,16 +3283,10 @@ it.each([
           ? { code: -32601, message: "Unavailable" }
           : undefined,
     });
-    const captured = await provider.inspectPage(input);
-    if (!captured.ok) throw captured.error;
+    const captured = await inspect();
     if (failed === "legacy")
-      for (const worker of captured.value.workers) delete worker.observation;
-    const evidence = createBrowserEvidence(
-      "inspect_web_page",
-      input,
-      captured.value,
-      provider.identity(),
-    );
+      for (const worker of captured.workers) delete worker.observation;
+    const evidence = record(captured);
     expect(
       parseRuntimeCaptures([evidence])[0]?.scriptsCompleteWithinScope,
     ).toBe(failed === "none");
@@ -3598,7 +3299,7 @@ it.each([
           runtime_mappings: [
             {
               kind: "url-prefix",
-              prefix: captured.value.target.origin + "/",
+              prefix: captured.target.origin + "/",
               artifact_prefix: "",
             },
           ],
@@ -3631,7 +3332,7 @@ it.each(
 )(
   "retains unknown worker coverage after a malformed version update: %j",
   async ({ versions }) => {
-    const { provider, input } = await fixture({
+    const { inspect, record } = await fixture({
       commandEvents: (command) =>
         command.method === "ServiceWorker.enable"
           ? [
@@ -3643,17 +3344,9 @@ it.each(
             ]
           : undefined,
     });
-    const captured = await provider.inspectPage(input);
-    if (!captured.ok) throw captured.error;
-    expect(captured.value.completeness.unavailable_sections).toContain(
-      "workers",
-    );
-    const evidence = createBrowserEvidence(
-      "inspect_web_page",
-      input,
-      captured.value,
-      provider.identity(),
-    );
+    const captured = await inspect();
+    expect(captured.completeness.unavailable_sections).toContain("workers");
+    const evidence = record(captured);
     expect(
       parseRuntimeCaptures([evidence])[0]?.scriptsCompleteWithinScope,
     ).toBe(false);
@@ -3666,7 +3359,7 @@ it.each(
           runtime_mappings: [
             {
               kind: "url-prefix",
-              prefix: captured.value.target.origin + "/",
+              prefix: captured.target.origin + "/",
               artifact_prefix: "",
             },
           ],
@@ -3693,25 +3386,17 @@ it.each(
 );
 
 it("keeps unselected unknown-owner workers out of runtime matching", async () => {
-  const { provider, input } = await fixture();
-  const captured = await provider.inspectPage(input);
-  if (!captured.ok) throw captured.error;
-  const evidence = createBrowserEvidence(
-    "inspect_web_page",
-    input,
-    captured.value,
-    provider.identity(),
-  );
+  const { inspect, record } = await fixture();
+  const captured = await inspect();
+  const evidence = record(captured);
   const projected = projectRuntimeCaptures(parseRuntimeCaptures([evidence]));
   expect(
     projected.entities
       .filter((e) => e.kind === "worker")
       .map((e) => e.runtimeKey),
   ).toEqual(["own"]);
-  expect(captured.value.workers.some((w) => w.target_id === "other")).toBe(
-    false,
-  );
-  expect(captured.value.completeness.excluded).toContainEqual(
+  expect(captured.workers.some((w) => w.target_id === "other")).toBe(false);
+  expect(captured.completeness.excluded).toContainEqual(
     expect.objectContaining({
       section: "workers",
       reason: "unattributed_target",
@@ -3722,14 +3407,13 @@ it("keeps unselected unknown-owner workers out of runtime matching", async () =>
 it.each(["cdp_hash", "is_module", "source_map_url"] as const)(
   "compares observed worker script %s while preserving incomplete absence",
   async (field) => {
-    const { provider, input } = await fixture();
-    const captured = await provider.inspectPage(input);
-    if (!captured.ok) throw captured.error;
+    const { inspect } = await fixture();
+    const captured = await inspect();
     if (field === "is_module")
-      captured.value.workers.find(
+      captured.workers.find(
         (w) => w.target_id === "own",
       )!.observation!.scripts[0]!.is_module = false;
-    const before = captured.value,
+    const before = captured,
       after = structuredClone(before);
     const observation = after.workers.find(
       (w) => w.target_id === "own",
@@ -3752,10 +3436,9 @@ it.each(["cdp_hash", "is_module", "source_map_url"] as const)(
 it.each(["target", "script", "source-map"] as const)(
   "rejects unsanitized worker %s URLs",
   async (location) => {
-    const { provider, input } = await fixture();
-    const captured = await provider.inspectPage(input);
-    if (!captured.ok) throw captured.error;
-    const worker = captured.value.workers.find((w) => w.target_id === "own")!;
+    const { inspect, record } = await fixture();
+    const captured = await inspect();
+    const worker = captured.workers.find((w) => w.target_id === "own")!;
     const selected =
       location === "target" ? worker : worker.observation!.scripts[0]!;
     const url = new URL(selected.url);
@@ -3764,12 +3447,7 @@ it.each(["target", "script", "source-map"] as const)(
     if (location === "source-map")
       worker.observation!.scripts[0]!.source_map_url = url.href + ".map";
     else selected.url = url.href;
-    const evidence = createBrowserEvidence(
-      "inspect_web_page",
-      input,
-      captured.value,
-      provider.identity(),
-    );
+    const evidence = record(captured);
     expect(() => parseRuntimeCaptures([evidence])).toThrow(
       expect.objectContaining({
         _tag: "AnalysisInputError",
@@ -3799,22 +3477,16 @@ it.each([
 ])(
   "preserves a permitted worker source-map declaration: $kind",
   async ({ declaration, recorded }) => {
-    const { provider, input, browser } = await fixture({}, declaration);
-    const captured = await provider.inspectPage(input);
-    if (!captured.ok) throw captured.error;
-    const worker = captured.value.workers.find((w) => w.target_id === "own")!;
+    const { browser, inspect, record } = await fixture({}, declaration);
+    const captured = await inspect();
+    const worker = captured.workers.find((w) => w.target_id === "own")!;
     const script = worker.observation!.scripts[0]!;
     const mapUrl = recorded?.startsWith("/")
       ? browser.allowedOrigin + recorded
       : recorded;
     expect(script.source_map_url).toBe(mapUrl);
     script.language = "JavaScript";
-    const evidence = createBrowserEvidence(
-      "inspect_web_page",
-      input,
-      captured.value,
-      provider.identity(),
-    );
+    const evidence = record(captured);
     expect(selectScriptCapture(evidence).scripts).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -3849,19 +3521,13 @@ it.each([
 ] as const)(
   "rejects inline data in the wrong retained worker field or form: %s",
   async (field, url) => {
-    const { provider, input } = await fixture();
-    const captured = await provider.inspectPage(input);
-    if (!captured.ok) throw captured.error;
-    const worker = captured.value.workers.find(
+    const { inspect, record } = await fixture();
+    const captured = await inspect();
+    const worker = captured.workers.find(
       ({ target_id }) => target_id === "own",
     )!;
     worker.observation!.scripts[0]![field] = url;
-    const evidence = createBrowserEvidence(
-      "inspect_web_page",
-      input,
-      captured.value,
-      provider.identity(),
-    );
+    const evidence = record(captured);
     expect(() => selectScriptCapture(evidence)).toThrow(
       /outside its recorded origin scope/u,
     );
@@ -3883,7 +3549,7 @@ it.each([
 it.each([false, true])(
   "retains worker console and websocket evidence with selected content=%s",
   async (selected) => {
-    const { provider, input } = await fixture({
+    const { input, inspect } = await fixture({
       commandEvents(command, origin) {
         if (
           command.method !== "Network.enable" ||
@@ -3924,13 +3590,12 @@ it.each([false, true])(
         ];
       },
     });
-    const captured = await provider.inspectPage({
+    const captured = await inspect({
       ...input,
       include_console_text: selected,
       include_websocket_shapes: selected,
     });
-    if (!captured.ok) throw captured.error;
-    const observation = captured.value.workers.find(
+    const observation = captured.workers.find(
       (w) => w.target_id === "own",
     )!.observation!;
     expect(observation).toMatchObject({
@@ -3955,7 +3620,7 @@ it.each([false, true])(
 it.each(["before", "after", "detached", "foreign"] as const)(
   "recognizes page-owned dedicated clients of service workers: %s",
   async (order) => {
-    const { provider, input, browser } = await fixture({
+    const { browser, inspect } = await fixture({
       commandEvents(command, origin) {
         if (
           command.method !== "Target.setAutoAttach" ||
@@ -3963,32 +3628,19 @@ it.each(["before", "after", "detached", "foreign"] as const)(
           command.sessionId !== "session-1"
         )
           return undefined;
-        const attached = (id: string, type: string): CdpEvent => ({
-          method: "Target.attachedToTarget",
-          sessionId: "session-1",
-          params: {
-            sessionId: "worker-" + id,
-            targetInfo: {
-              targetId: id,
-              type,
-              url: origin + "/" + id + ".js",
-              attached: true,
-            },
+        const attached = (id: string, type: string): CdpEvent =>
+          attachEvent("worker-" + id, {
+            targetId: id,
+            type,
+            url: origin + "/" + id + ".js",
+          });
+        const version: CdpEvent = versionsEvent([
+          {
+            targetId: "service",
+            controlledClients: [order === "foreign" ? "unowned" : "client"],
+            status: "activated",
           },
-        });
-        const version: CdpEvent = {
-          method: "ServiceWorker.workerVersionUpdated",
-          sessionId: "session-1",
-          params: {
-            versions: [
-              {
-                targetId: "service",
-                controlledClients: [order === "foreign" ? "unowned" : "client"],
-                status: "activated",
-              },
-            ],
-          },
-        };
+        ]);
         const events =
           order === "before"
             ? [
@@ -4010,11 +3662,8 @@ it.each(["before", "after", "detached", "foreign"] as const)(
         return events;
       },
     });
-    const captured = await provider.inspectPage(input);
-    if (!captured.ok) throw captured.error;
-    const service = captured.value.workers.find(
-      (w) => w.target_id === "service",
-    );
+    const captured = await inspect();
+    const service = captured.workers.find((w) => w.target_id === "service");
     if (order === "foreign") {
       expect(service).toBeUndefined();
       expect(
@@ -4055,20 +3704,17 @@ it.each(["before", "after", "detached", "foreign"] as const)(
 it.each(["own", "shared"])(
   "rejects worker %s source bytes contrary to recorded source selection",
   async (targetId) => {
-    const { provider, input } = await fixture();
+    const { input, inspect, record } = await fixture();
     const selected = { ...input, worker_target_ids: ["shared"] };
-    const captured = await provider.inspectPage(selected);
-    if (!captured.ok) throw captured.error;
-    captured.value.scripts = { total: 0, items: [] };
-    captured.value.workers = captured.value.workers.filter(
+    const captured = await inspect(selected);
+    captured.scripts = { total: 0, items: [] };
+    captured.workers = captured.workers.filter(
       (worker) => worker.target_id === targetId,
     );
-    const evidence = createBrowserEvidence(
-      "inspect_web_page",
-      { ...selected, include_script_sources: false },
-      captured.value,
-      provider.identity(),
-    );
+    const evidence = record(captured, {
+      ...selected,
+      include_script_sources: false,
+    });
     expect(() => parseEvidence(evidence)).not.toThrow();
     expect(() => parseRuntimeCaptures([evidence])).toThrow(
       expect.objectContaining({
@@ -4081,25 +3727,19 @@ it.each(["own", "shared"])(
       }),
     );
     expect(() => selectScriptCapture(evidence)).toThrow(/source/u);
-    expect(() => selectScriptCapture(captured.value)).not.toThrow();
+    expect(() => selectScriptCapture(captured)).not.toThrow();
   },
 );
 
 it("rejects inconsistent worker Evidence through CLI and MCP without publishing", async () => {
-  const { provider, input } = await fixture();
-  const captured = await provider.inspectPage({
+  const { input, inspect, record } = await fixture();
+  const captured = await inspect({
     ...input,
     worker_target_ids: ["shared"],
   });
-  if (!captured.ok) throw captured.error;
   const root = await createTestTempDirectory("rea-worker-selection-boundary-");
   const { call, client } = await connectLocalToolsMcp();
-  const evidence = createBrowserEvidence(
-    "inspect_web_page",
-    input,
-    captured.value,
-    provider.identity(),
-  );
+  const evidence = record(captured);
   const capture = join(root, "capture.json");
   const bytes = JSON.stringify(evidence);
   await writeFile(capture, bytes);
@@ -4129,14 +3769,11 @@ it("rejects inconsistent worker Evidence through CLI and MCP without publishing"
 });
 
 it("checks worker source selection before retaining an inline script capture", async () => {
-  const { provider, input } = await fixture();
-  const captured = await provider.inspectPage(input);
-  if (!captured.ok) throw captured.error;
-  const evidence = createBrowserEvidence(
-    "inspect_web_page",
+  const { input, inspect, record } = await fixture();
+  const captured = await inspect();
+  const evidence = record(
+    { ...captured, scripts: { total: 0, items: [] } },
     { ...input, include_script_sources: false },
-    { ...captured.value, scripts: { total: 0, items: [] } },
-    provider.identity(),
   );
   const root = await createTestTempDirectory("rea-worker-inline-capture-");
   const output = join(root, "export");
@@ -4160,15 +3797,9 @@ it("checks worker source selection before retaining an inline script capture", a
 });
 
 it("retains attach-limited worker node and containment coverage", async () => {
-  const { provider, input } = await fixture();
-  const captured = await provider.inspectPage(input);
-  if (!captured.ok) throw captured.error;
-  const evidence = createBrowserEvidence(
-    "inspect_web_page",
-    input,
-    captured.value,
-    provider.identity(),
-  );
+  const { inspect, record } = await fixture();
+  const captured = await inspect();
+  const evidence = record(captured);
   const projected = projectRuntimeCaptures(parseRuntimeCaptures([evidence]));
   const worker = projected.entities.find(
     (e) => e.kind === "worker" && e.runtimeKey === "own",
@@ -4208,7 +3839,7 @@ async function verifyUnresolved(
     scope === "anonymous-foreign" ||
     scope === "anonymous-late-foreign";
   const incomplete = !foreign && scope !== "anonymous-stopped";
-  const { provider, input } = await fixture({
+  const { inspect, record } = await fixture({
     commandResult: (c) =>
       c.method === "Target.getTargets" ? { targetInfos: [] } : undefined,
     eventsBeforeReply: ["ServiceWorker.enable", "Target.setAutoAttach"],
@@ -4218,77 +3849,53 @@ async function verifyUnresolved(
       command.params.autoAttach === true &&
       command.sessionId === "session-1"
         ? [
-            {
-              method: "Target.attachedToTarget",
-              sessionId: "session-1",
-              params: {
-                sessionId: "owned-client-session",
-                targetInfo: {
-                  targetId: "late-client",
-                  type: scope === "anonymous-late-iframe" ? "iframe" : "worker",
-                  url: origin + "/client.js",
-                  attached: true,
-                },
-              },
-            },
+            attachEvent("owned-client-session", {
+              targetId: "late-client",
+              type: scope === "anonymous-late-iframe" ? "iframe" : "worker",
+              url: origin + "/client.js",
+            }),
           ]
         : command.method === "ServiceWorker.enable"
           ? [
-              {
-                method: "ServiceWorker.workerVersionUpdated",
-                sessionId: "session-1",
-                params: {
-                  versions: [
-                    {
-                      ...(anonymous ? {} : { targetId: "vanished" }),
-                      versionId: "hidden-version-marker",
-                      scriptURL: "https://unpublished.invalid/hidden-script.js",
-                      runningStatus:
-                        scope === "anonymous-stopped" ? "stopped" : "running",
-                      controlledClients: [
-                        foreign
-                          ? "other-page"
-                          : lateClient
-                            ? "late-client"
-                            : "allowed-page",
-                      ],
-                      status: "activated",
-                    },
-                    ...(scope === "revoked"
-                      ? [
-                          {
-                            targetId: "vanished",
-                            controlledClients: [],
-                            status: "redundant",
-                          },
-                        ]
-                      : []),
+              versionsEvent([
+                {
+                  ...(anonymous ? {} : { targetId: "vanished" }),
+                  versionId: "hidden-version-marker",
+                  scriptURL: "https://unpublished.invalid/hidden-script.js",
+                  runningStatus:
+                    scope === "anonymous-stopped" ? "stopped" : "running",
+                  controlledClients: [
+                    foreign
+                      ? "other-page"
+                      : lateClient
+                        ? "late-client"
+                        : "allowed-page",
                   ],
+                  status: "activated",
                 },
-              },
+                ...(scope === "revoked"
+                  ? [
+                      {
+                        targetId: "vanished",
+                        controlledClients: [],
+                        status: "redundant",
+                      },
+                    ]
+                  : []),
+              ]),
             ]
           : undefined,
   });
-  const captured = await provider.inspectPage(input);
-  if (!captured.ok) throw captured.error;
-  expect(captured.value.workers.some((w) => w.target_id === "vanished")).toBe(
-    false,
+  const captured = await inspect();
+  expect(captured.workers.some((w) => w.target_id === "vanished")).toBe(false);
+  expect(captured.completeness.unavailable_sections.includes("workers")).toBe(
+    incomplete,
   );
-  expect(
-    captured.value.completeness.unavailable_sections.includes("workers"),
-  ).toBe(incomplete);
   if (anonymous) {
-    expect(JSON.stringify(captured.value)).not.toContain(
-      "hidden-version-marker",
-    );
-    expect(JSON.stringify(captured.value)).not.toContain("hidden-script.js");
+    expect(JSON.stringify(captured)).not.toContain("hidden-version-marker");
+    expect(JSON.stringify(captured)).not.toContain("hidden-script.js");
   }
-  const evidence = createBrowserEvidence(
-    "inspect_web_page",
-    input,
-    captured.value,
-    provider.identity(),
-  );
+  const evidence = record(captured);
   expect(parseRuntimeCaptures([evidence])[0]?.scriptsCompleteWithinScope).toBe(
     !incomplete,
   );
@@ -4298,7 +3905,7 @@ it.each(["worker", "shared_worker"] as const)(
   "rejects Service Worker ownership on a %s across event orders",
   async (type) => {
     for (const before of [true, false]) {
-      const { provider, input, browser } = await fixture({
+      const { provider, input, browser, record } = await fixture({
         commandEvents(command, origin) {
           if (
             command.method !== "Target.setAutoAttach" ||
@@ -4306,32 +3913,18 @@ it.each(["worker", "shared_worker"] as const)(
             command.sessionId !== "session-1"
           )
             return undefined;
-          const version: CdpEvent = {
-            method: "ServiceWorker.workerVersionUpdated",
-            sessionId: "session-1",
-            params: {
-              versions: [
-                {
-                  targetId: "mismatch",
-                  controlledClients: ["allowed-page"],
-                  status: "activated",
-                },
-              ],
+          const version: CdpEvent = versionsEvent([
+            {
+              targetId: "mismatch",
+              controlledClients: ["allowed-page"],
+              status: "activated",
             },
-          };
-          const attached: CdpEvent = {
-            method: "Target.attachedToTarget",
-            sessionId: "session-1",
-            params: {
-              sessionId: "worker-mismatch",
-              targetInfo: {
-                targetId: "mismatch",
-                type,
-                url: origin + "/mismatch.js",
-                attached: true,
-              },
-            },
-          };
+          ]);
+          const attached: CdpEvent = attachEvent("worker-mismatch", {
+            targetId: "mismatch",
+            type,
+            url: origin + "/mismatch.js",
+          });
           return before ? [version, attached] : [attached, version];
         },
       });
@@ -4373,12 +3966,7 @@ it.each(["worker", "shared_worker"] as const)(
       );
       observation.ownership = "service_worker_client";
       observation.page_target_id = input.target_id;
-      const evidence = createBrowserEvidence(
-        "inspect_web_page",
-        selection,
-        selected.value,
-        provider.identity(),
-      );
+      const evidence = record(selected.value, selection);
       expect(() => parseRuntimeCaptures([evidence])).toThrow(
         expect.objectContaining({
           _tag: "AnalysisInputError",
@@ -4399,21 +3987,15 @@ it.each(["worker", "shared_worker"] as const)(
 it.each(["shared_worker", "service_worker"] as const)(
   "rejects forged page-related ownership for %s in both retained consumers",
   async (type) => {
-    const { provider, input } = await fixture();
+    const { input, inspect, record } = await fixture();
     const selected = { ...input, worker_target_ids: ["shared"] };
-    const capture = await provider.inspectPage(selected);
-    if (!capture.ok) throw capture.error;
-    const worker = capture.value.workers.find((w) => w.target_id === "shared")!;
+    const capture = await inspect(selected);
+    const worker = capture.workers.find((w) => w.target_id === "shared")!;
     worker.type = type;
     worker.observation!.ownership = "page_related";
     worker.observation!.page_target_id = input.target_id;
     worker.observation!.selected_explicitly = false;
-    const evidence = createBrowserEvidence(
-      "inspect_web_page",
-      input,
-      capture.value,
-      provider.identity(),
-    );
+    const evidence = record(capture);
     expect(() => parseRuntimeCaptures([evidence])).toThrow(
       expect.objectContaining({
         _tag: "AnalysisInputError",
@@ -4429,7 +4011,7 @@ it.each(["shared_worker", "service_worker"] as const)(
 );
 
 it("retains safe worker response metadata and untrusted agent hints through Evidence parsing", async () => {
-  const { provider, input } = await fixture({
+  const { inspect, record } = await fixture({
     commandEvents(command, origin) {
       if (
         command.method !== "Network.enable" ||
@@ -4470,9 +4052,8 @@ it("retains safe worker response metadata and untrusted agent hints through Evid
       ];
     },
   });
-  const capture = await provider.inspectPage(input);
-  if (!capture.ok) throw capture.error;
-  const metadata = capture.value.workers.find(
+  const capture = await inspect();
+  const metadata = capture.workers.find(
     (w) => w.target_id === "own",
   )!.observation!;
   expect(metadata).toMatchObject({
@@ -4488,12 +4069,7 @@ it("retains safe worker response metadata and untrusted agent hints through Evid
       agent_hints: [{ declaration: "mcp", trust: "page-declared-untrusted" }],
     },
   });
-  const evidence = createBrowserEvidence(
-    "inspect_web_page",
-    input,
-    capture.value,
-    provider.identity(),
-  );
+  const evidence = record(capture);
   const retained = parseEvidence(JSON.parse(JSON.stringify(evidence)));
   expect(JSON.stringify(retained)).toContain("headers_allowlisted");
   expect(JSON.stringify(metadata)).not.toMatch(
@@ -4523,19 +4099,13 @@ it.each(["complete", "abort", "failure", "detach"] as const)(
           c.params.autoAttach === true &&
           c.sessionId === "session-1"
         )
-          return Array.from({ length: total }, (_, i) => ({
-            method: "Target.attachedToTarget",
-            sessionId: "session-1",
-            params: {
-              sessionId: `burst-${i}`,
-              targetInfo: {
-                targetId: `burst-target-${i}`,
-                type: i < 16 ? "worker" : "iframe",
-                url: origin + `/burst-${i}.js`,
-                attached: true,
-              },
-            },
-          }));
+          return Array.from({ length: total }, (_, i) =>
+            attachEvent(`burst-${i}`, {
+              targetId: `burst-target-${i}`,
+              type: i < 16 ? "worker" : "iframe",
+              url: origin + `/burst-${i}.js`,
+            }),
+          );
         if (c.sessionId?.startsWith("burst-")) return [];
         return undefined;
       },

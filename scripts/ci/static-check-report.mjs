@@ -5,7 +5,6 @@ import { createRequire } from "node:module";
 import { availableParallelism } from "node:os";
 import { dirname, isAbsolute, join, normalize, sep } from "node:path";
 import { parseArgs } from "node:util";
-import { z } from "zod";
 
 import { duplicateReportPath } from "./duplicate-report-path.mjs";
 
@@ -13,35 +12,6 @@ const require = createRequire(import.meta.url);
 const mode = process.argv[2];
 const reportRoot = join(".cache", "static-checks");
 const extraArguments = process.argv.slice(3);
-const lintReport = z.object({
-  number_of_files: z.number(),
-  diagnostics: z.array(
-    z.object({
-      message: z.string(),
-      code: z.string().optional(),
-      severity: z.enum(["error", "warning", "advice"]),
-      filename: z.string().optional(),
-      labels: z.array(
-        z.object({
-          span: z.object({ line: z.number(), column: z.number() }),
-        }),
-      ),
-    }),
-  ),
-});
-const cloneFile = z.looseObject({ name: z.string() });
-const duplicateReport = z.looseObject({
-  duplicates: z.array(
-    z.looseObject({ firstFile: cloneFile, secondFile: cloneFile }),
-  ),
-  statistics: z.looseObject({
-    total: z.looseObject({
-      sources: z.number(),
-      clones: z.number(),
-      percentage: z.number(),
-    }),
-  }),
-});
 
 const run = (
   packageName,
@@ -65,10 +35,11 @@ const run = (
   return result;
 };
 
-const parseChangedLintFiles = () => {
+const parseChangedLintFiles = async () => {
   const raw = process.env.CI_TYPED_LINT_FILES;
   if (raw === undefined)
     throw new Error("CI_TYPED_LINT_FILES is required for typed-lint-changed");
+  const { z } = await import("zod");
   const files = z.array(z.string().min(1)).nullable().parse(JSON.parse(raw));
   if (files === null) return null;
   for (const file of files) {
@@ -135,8 +106,8 @@ try {
   const duplicateInformationQuery =
     mode === "duplicates" &&
     options.some((argument) => duplicateInformationFlags.has(argument));
-  if (!informationQuery && !duplicateInformationQuery)
-    await mkdir(reportRoot, { recursive: true });
+  const query = informationQuery || duplicateInformationQuery;
+  if (!query) await mkdir(reportRoot, { recursive: true });
   const changed = mode === "typed-lint-changed";
   const typeAwareFlags =
     changed || (mode === "typed-lint" && values["type-aware"] !== true)
@@ -144,17 +115,33 @@ try {
       : [];
   const typedReportPath = join(reportRoot, "typed-oxlint.json");
   if (changed) await rm(typedReportPath, { force: true });
-  const changedFiles = changed ? parseChangedLintFiles() : null;
-  if (informationQuery) {
-    const result = run("oxlint", "bin/oxlint", [
-      ...typeAwareFlags,
-      ...extraArguments,
-    ]);
+  const changedFiles = changed ? await parseChangedLintFiles() : null;
+  if (query) {
+    const result = informationQuery
+      ? run("oxlint", "bin/oxlint", [...typeAwareFlags, ...extraArguments])
+      : run("jscpd", "run-jscpd.js", extraArguments);
     process.stdout.write(result.stdout);
     process.exitCode = result.status;
   } else if (changedFiles?.length === 0) {
     console.log("Typed lint: 0 changed files to check.");
-  } else if (mode === "lint" || mode === "typed-lint" || changed) {
+  } else if (lintWithArguments || changed) {
+    const { z } = await import("zod");
+    const lintReport = z.object({
+      number_of_files: z.number(),
+      diagnostics: z.array(
+        z.object({
+          message: z.string(),
+          code: z.string().optional(),
+          severity: z.enum(["error", "warning", "advice"]),
+          filename: z.string().optional(),
+          labels: z.array(
+            z.object({
+              span: z.object({ line: z.number(), column: z.number() }),
+            }),
+          ),
+        }),
+      ),
+    });
     const typed = mode !== "lint";
     const reportPath = join(
       reportRoot,
@@ -166,8 +153,10 @@ try {
         "Changed file list exceeds the CI output limit. Running full typed lint.",
       );
     const configuredThreads = Number(process.env.REA_OXLINT_THREADS);
+    const githubActions = process.env.GITHUB_ACTIONS === "true";
+    const changedInActions = githubActions && changedFiles !== null;
     const defaultUntypedThreads = Math.min(
-      process.env.GITHUB_ACTIONS === "true" ? 4 : 2,
+      githubActions ? 4 : 2,
       availableParallelism(),
     );
     const untypedThreads =
@@ -203,8 +192,10 @@ try {
                 "../../node_modules/.bin",
                 process.platform === "win32" ? "tsgolint.cmd" : "tsgolint",
               ),
-            GOMAXPROCS: process.env.GOMAXPROCS ?? "1",
-            GOMEMLIMIT: process.env.GOMEMLIMIT ?? "1024MiB",
+            GOMAXPROCS:
+              process.env.GOMAXPROCS ?? (changedInActions ? "2" : "1"),
+            GOMEMLIMIT:
+              process.env.GOMEMLIMIT ?? (changedInActions ? "3GiB" : "1024MiB"),
           }
         : process.env,
     );
@@ -248,11 +239,21 @@ try {
       `Full diagnostics: ${reportPath}${typed ? "" : "; npm run lint:details"}`,
     );
     process.exitCode = result.status;
-  } else if (duplicateInformationQuery) {
-    const result = run("jscpd", "run-jscpd.js", extraArguments);
-    process.stdout.write(result.stdout);
-    process.exitCode = result.status;
   } else if (mode === "duplicates") {
+    const { z } = await import("zod");
+    const cloneFile = z.looseObject({ name: z.string() });
+    const duplicateReport = z.looseObject({
+      duplicates: z.array(
+        z.looseObject({ firstFile: cloneFile, secondFile: cloneFile }),
+      ),
+      statistics: z.looseObject({
+        total: z.looseObject({
+          sources: z.number(),
+          clones: z.number(),
+          percentage: z.number(),
+        }),
+      }),
+    });
     const output = join(reportRoot, "jscpd");
     const reportPath = join(output, "jscpd-report.json");
     await rm(reportPath, { force: true });

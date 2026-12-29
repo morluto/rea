@@ -325,6 +325,7 @@ const containingProcedure = z.discriminatedUnion("found", [
           code: "custom",
           message:
             "Found containing procedure body does not contain the query address",
+          params: { constraint: "body-contains-query" },
         });
     }),
   z

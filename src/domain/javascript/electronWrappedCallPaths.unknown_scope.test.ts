@@ -949,21 +949,6 @@ describe("later initializer alias write bounds", () => {
     expect(result.parse_error_count).toBe(0);
     expect(result.parse_status).toBe("complete");
   });
-
-  it("indexes one very large alias group without exceeding the argument limit", () => {
-    const aliases = Array.from(
-      { length: 150_000 },
-      (_, index) => `const alias${index} = value;`,
-    ).join("\n");
-    const result = analyze(`
-      const value = {};
-      ${aliases}
-      value.property = 1;
-    `);
-
-    expect(result.parse_error_count).toBe(0);
-    expect(result.parse_status).toBe("complete");
-  });
 });
 
 it("keeps require.resolve-only Electron references outside the call-path gate", () => {

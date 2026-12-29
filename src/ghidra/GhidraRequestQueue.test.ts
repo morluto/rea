@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { ghidraCancelGraceFacts } from "../config/ghidraCancelGrace.js";
 import { describe, expect, it, vi } from "vitest";
 
@@ -73,13 +74,10 @@ describe("Ghidra request queue cancellation", () => {
       { reason: cause.message },
       { cause },
     );
-    let release: (() => void) | undefined;
-    const completed = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const completed = createDeferred<void>();
     const queue = new GhidraRequestQueue(
       async () => {
-        await completed;
+        await completed.promise;
         return err(
           failure("cancelled", "Request cancelled", undefined, {
             cancellation: { reason: null },
@@ -92,7 +90,7 @@ describe("Ghidra request queue cancellation", () => {
     const active = queue.run("active", {}, { signal: controller.signal });
     const queued = queue.run("queued", {}, {});
     controller.abort();
-    release?.();
+    completed.resolve();
     const result = await active;
     expect(result).toMatchObject({
       ok: false,
@@ -127,13 +125,10 @@ describe("Ghidra request queue cancellation", () => {
         cancellationCause,
         { cancellation: { reason: cancellationCause } },
       );
-      let release: (() => void) | undefined;
-      const completed = new Promise<void>((resolve) => {
-        release = resolve;
-      });
+      const completed = createDeferred<void>();
       const queue = new GhidraRequestQueue(
         async () => {
-          await completed;
+          await completed.promise;
           return err(original);
         },
         failure,
@@ -143,7 +138,7 @@ describe("Ghidra request queue cancellation", () => {
       );
       const active = queue.run("active", {}, { signal: controller.signal });
       controller.abort();
-      release?.();
+      completed.resolve();
 
       const result = await active;
       expect(result).toMatchObject({

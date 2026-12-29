@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { win32 } from "node:path";
 
-import { CI_FLAGS, CI_LANES, testShardJob } from "./scopes.mjs";
+import { CI_FLAGS, CI_LANES, testShardJob } from "./lanes.mjs";
 import { recordQualification } from "./qualification.mjs";
 import { isGitHubId } from "./workflow-run.mjs";
 
@@ -89,7 +89,12 @@ const matrix = testShardJob(
   process.env.GITHUB_EVENT_NAME,
   outputs.tier,
   testMode,
+  outputs.test_shard_job === "test-shard-source" &&
+    outputs.package === "false" &&
+    outputs.apple === "false",
 );
+if (outputs.test_shard_job !== undefined && outputs.test_shard_job !== matrix)
+  throw new Error(`CI classification requires test shard job ${matrix}`);
 const failed = [...new Set(required)]
   .map((name) => (name === "test-shard" ? matrix : name))
   .filter((name) => jobs[name]?.result !== "success");

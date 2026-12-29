@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { access, readFile, writeFile } from "node:fs/promises";
@@ -6,7 +7,8 @@ import { fileURLToPath } from "node:url";
 import { expect, onTestFinished } from "vitest";
 
 import { parseEvidence } from "../../../src/domain/evidence.js";
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { SESSION_TOOL_CONTRACTS } from "../../../src/contracts/sessionToolContracts.js";
 import { partialProcessCaptureObservationSchema } from "../../../src/domain/process/processCapture.js";
 import { observeProcessStartIdentity } from "../../../src/process/ProcessOwnershipObservation.js";
 import {
@@ -110,9 +112,10 @@ const captureViaMcp = async (
     kind: "capture",
     capture: parseProcessCapture(
       parseEvidence(
-        toolContract("capture_process_scenario").outputSchema.parse(
-          response.structuredContent,
-        ),
+        contractNamed(
+          SESSION_TOOL_CONTRACTS,
+          "capture_process_scenario",
+        ).outputSchema.parse(response.structuredContent),
       ).normalized_result,
     ),
   };
@@ -471,17 +474,14 @@ captureTest(
     );
     const { client, call: callTool } = await connectLocalToolsMcp();
     const controller = new AbortController();
-    let reportStarted: (() => void) | undefined;
-    const captureStarted = new Promise<void>((resolve) => {
-      reportStarted = resolve;
-    });
+    const captureStarted = createDeferred<void>();
     const call = callTool(
       "capture_process_scenario",
       captureScenario("delayed-ignoring", mcpRoot, {
         timeout_ms: 1_500,
         finalization_ms: 20_000,
       }),
-      { signal: controller.signal, onprogress: () => reportStarted?.() },
+      { signal: controller.signal, onprogress: () => captureStarted.resolve() },
     );
     // Observe rejection immediately: a failed readiness wait must not leave a
     // pending request to reject unhandled when the fixture closes its client.
@@ -492,7 +492,7 @@ captureTest(
       await observedCall;
     });
     await Promise.race([
-      captureStarted,
+      captureStarted.promise,
       call.then(() => {
         throw new Error("MCP capture completed before reporting startup");
       }),

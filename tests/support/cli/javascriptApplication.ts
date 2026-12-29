@@ -131,9 +131,9 @@ export const analyzeJavaScriptDirectoryWithMcpEvidence = async (
   cli: TestCli,
   root: string,
 ) => {
-  const { toolContract } =
-    await import("../../../src/contracts/toolContracts.js");
-  const output = toolContract("analyze_javascript_application").outputSchema;
+  const { JAVASCRIPT_APPLICATION_CONTRACT } =
+    await import("../../../src/contracts/javascript/javascriptApplicationContract.js");
+  const output = JAVASCRIPT_APPLICATION_CONTRACT.outputSchema;
   const cliResponse = await cli.run({
     arguments: javascriptDirectoryCliArguments(root),
   });

@@ -402,7 +402,6 @@ const ROOT_HELP_ROWS: ReadonlySet<string> = new Set([
   "build-reconstruction-obligation-ledger",
   "decompile",
   "inspect-byte-entropy",
-  "setup",
   "xrefs",
 ]);
 const ELIDED_ROWS = "  <registered command rows elided>";

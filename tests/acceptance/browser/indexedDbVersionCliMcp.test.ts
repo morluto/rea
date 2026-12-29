@@ -1,6 +1,7 @@
 import { expect } from "vitest";
 
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { BROWSER_TOOL_CONTRACTS } from "../../../src/contracts/browserToolContracts.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { webPageInspectionSchema } from "../../../src/domain/browserObservationSchemas.js";
 import { webCaptureDiffSchema } from "../../../src/domain/webCaptureDiffSchemas.js";
@@ -34,7 +35,10 @@ cliTest(
 
     try {
       const { call } = await connectLocalToolsMcp();
-      const inspectionContract = toolContract("inspect_web_page");
+      const inspectionContract = contractNamed(
+        BROWSER_TOOL_CONTRACTS,
+        "inspect_web_page",
+      );
       const cliResponse = await cli.run({
         arguments: [
           "inspect-web-page",
@@ -124,9 +128,10 @@ cliTest(
       ).not.toBe(true);
       const comparison = webCaptureDiffSchema.parse(
         parseEvidence(
-          toolContract("compare_web_captures").outputSchema.parse(
-            comparisonResponse.structuredContent,
-          ),
+          contractNamed(
+            BROWSER_TOOL_CONTRACTS,
+            "compare_web_captures",
+          ).outputSchema.parse(comparisonResponse.structuredContent),
         ).normalized_result,
       );
       expect(comparison.dimensions.storage).toEqual({
