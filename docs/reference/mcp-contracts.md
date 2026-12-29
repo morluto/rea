@@ -1736,6 +1736,15 @@ candidate capabilities and an explicit `open_binary` provider choice. A
 candidate's availability does not guarantee support for the selected target;
 switching may discard provider session edits, and retained Evidence does not restore them.
 
+`open_binary` with `analysis_mode: "background"` explicitly starts Ghidra
+analysis for the selected target and returns once the binary session owns that
+one startup attempt; the open result and `binary_session` report
+`analysis_start` as `preparing`, `ready` or `failed`. Default opens stay lazy.
+A later analysis call joins the same attempt, and cancelling that call releases
+only its own wait. `close_binary`, switching target and server shutdown stop
+and clean up the attempt through the existing provider lifecycle. Background
+start is refused when the selected provider is not Ghidra.
+
 When the selected provider reports `release_verification` in its binding,
 the status compares its reported release version at binding with the provider's
 verified baseline. It does not recheck the executable, authenticate its bytes,

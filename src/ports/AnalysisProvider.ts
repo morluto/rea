@@ -268,6 +268,9 @@ export interface ProviderRequestActivitySnapshot {
 }
 
 export interface AnalysisClient extends AnalysisOperationPort {
+  prepareAnalysis?(options?: {
+    readonly signal?: AbortSignal;
+  }): Promise<Result<null, AnalysisError>>;
   executeIfReady?(
     operation: AnalysisOperation,
     parameters: Readonly<Record<string, JsonValue>>,

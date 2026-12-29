@@ -44,6 +44,7 @@ export interface BinarySessionOpenOptions {
   readonly snapshot?: AnalysisSnapshot;
   readonly loadSnapshot?: AnalysisSnapshotLoader;
   readonly providerId?: AnalysisProviderSelector;
+  readonly analysisMode?: "foreground" | "background";
 }
 
 interface CurrentOpenBinding {

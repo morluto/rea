@@ -536,6 +536,9 @@ const SERVICE_TOOL_BINDINGS = {
           ...(input.provider_id === undefined
             ? {}
             : { providerId: input.provider_id }),
+          ...(input.analysis_mode === undefined
+            ? {}
+            : { analysisMode: input.analysis_mode }),
           ...(snapshotPath === undefined
             ? {}
             : {
@@ -546,7 +549,17 @@ const SERVICE_TOOL_BINDINGS = {
               }),
         });
         return opened.ok
-          ? ok(binaryTargetSummary(opened.value))
+          ? ok({
+              ...binaryTargetSummary(opened.value),
+              ...(opened.analysisStart === undefined
+                ? {}
+                : {
+                    analysis_start: {
+                      state: opened.analysisStart.state,
+                      provider_id: opened.analysisStart.providerId,
+                    },
+                  }),
+            })
           : err(
               new DetailedFailure(opened.error, {
                 selection_at_failure: opened.selection,

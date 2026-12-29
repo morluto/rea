@@ -147,6 +147,13 @@ interface SessionBinding extends SessionRun {
   readonly profile: AnalysisProfileCommitment | null;
   readonly profilelessWorkflowProfile?: AnalysisProfileCommitment;
   nativeSourceAdmitted: boolean;
+  analysisStart?: AnalysisStartState;
+}
+
+export interface AnalysisStartState {
+  readonly state: "preparing" | "ready" | "failed";
+  readonly providerId: string;
+  readonly error?: AnalysisError;
 }
 
 interface CleanupFailureTracker {
@@ -404,18 +411,59 @@ export class BinarySession
   async #tryRetainedFastPath(
     retained: SessionBinding,
     target: BinaryTarget,
-    options: Pick<BinarySessionOpenOptions, "signal" | "snapshot">,
+    options: Pick<
+      BinarySessionOpenOptions,
+      "signal" | "snapshot" | "analysisMode"
+    >,
   ): Promise<Result<BinaryTarget, AnalysisError> | undefined> {
-    const live = await this.#retainedClientLive(retained.client, options);
-    if (isAborted(options.signal))
+    const background = options.analysisMode === "background";
+    if (!background || retained.analysisStart?.state === "ready") {
+      const live = await this.#retainedClientLive(retained.client, options);
+      if (isAborted(options.signal))
+        return err(cancelledBy("open_binary", options.signal));
+      if (!live) return undefined;
+    } else if (isAborted(options.signal))
       return err(cancelledBy("open_binary", options.signal));
-    if (!live) return undefined;
     if (options.snapshot !== undefined) {
       const imported = this.importAnalysisSnapshot(options.snapshot);
       if (!imported.ok) return imported;
     }
     this.#active = { ...retained, target };
+    if (
+      background &&
+      this.#active.analysisStart?.state !== "preparing" &&
+      this.#active.analysisStart?.state !== "ready"
+    )
+      this.#startBackgroundAnalysis(this.#active);
     return ok(target);
+  }
+
+  #startBackgroundAnalysis(binding: SessionBinding): void {
+    const providerId = binding.route.binding?.identity.id ?? "ghidra";
+    binding.analysisStart = { state: "preparing", providerId };
+    const runId = binding.runId;
+    const settle = (result: Result<null, AnalysisError>): void => {
+      const active = this.#active;
+      if (active === undefined || active.runId !== runId) return;
+      active.analysisStart = result.ok
+        ? { state: "ready", providerId }
+        : { state: "failed", providerId, error: result.error };
+    };
+    const attempt = (async (): Promise<Result<null, AnalysisError>> => {
+      if (binding.client.prepareAnalysis !== undefined)
+        return binding.client.prepareAnalysis();
+      const health = await binding.client.execute("health", {});
+      return health.ok ? ok(null) : health;
+    })();
+    void attempt.then(settle, (cause: unknown) =>
+      settle(
+        err(
+          cause instanceof AnalysisError
+            ? cause
+            : new ProviderAdapterError(providerId, "health", { cause }),
+        ),
+      ),
+    );
   }
 
   providerIdentity(operation?: AnalysisOperation): ProviderIdentity {
@@ -550,7 +598,13 @@ export class BinarySession
         );
       };
       const result = await attempt();
-      if (result.ok) return result;
+      if (result.ok) {
+        const analysisStart = this.#active?.analysisStart;
+        return options.analysisMode === "background" &&
+          analysisStart !== undefined
+          ? { ...result, analysisStart }
+          : result;
+      }
       return {
         ...result,
         selection: this.#openSelectionReceipt(),
@@ -598,7 +652,10 @@ export class BinarySession
   async #openWithinTransition(
     admittedThrough: number,
     resolve: () => Promise<Result<ResolvedSessionOpen, AnalysisError>>,
-    options: Pick<BinarySessionOpenOptions, "signal" | "snapshot">,
+    options: Pick<
+      BinarySessionOpenOptions,
+      "signal" | "snapshot" | "analysisMode"
+    >,
   ): Promise<Result<BinaryTarget, AnalysisError>> {
     if (this.#externalMutationCleanupFailure?.cleanupIncomplete === true)
       return err(this.#externalMutationCleanupFailure);
@@ -611,6 +668,18 @@ export class BinarySession
     let { profile } = route;
     if (isAborted(options.signal))
       return err(cancelledBy("open_binary", options.signal));
+    if (
+      options.analysisMode === "background" &&
+      route.binding?.identity.id !== "ghidra"
+    )
+      return err(
+        new AnalysisCapabilityUnavailableError(
+          route.binding?.identity.id ?? route.identity.id,
+          "open_binary",
+          "Background analysis start is only available for the selected Ghidra target. Omit analysis_mode to open lazily, or select provider_id ghidra.",
+          { retry: "change_first" },
+        ),
+      );
     const activeProfile = this.#active?.profile;
     const sameProfile =
       activeProfile === null || activeProfile === undefined
@@ -694,9 +763,11 @@ export class BinarySession
       runId,
     });
     const run: SessionRun = { client, route, runId };
-    const started = await client.execute("health", {}, options);
-    if (!started.ok) {
-      return err(await this.#failedOpen(run, previous, started.error));
+    if (options.analysisMode !== "background") {
+      const started = await client.execute("health", {}, options);
+      if (!started.ok) {
+        return err(await this.#failedOpen(run, previous, started.error));
+      }
     }
     if (isAborted(options.signal)) {
       return err(
@@ -760,6 +831,8 @@ export class BinarySession
         return err(await this.#failedOpen(run, previous, imported.error));
       }
     }
+    if (options.analysisMode === "background")
+      this.#startBackgroundAnalysis(this.#active);
     return ok(target);
   }
 
@@ -1373,6 +1446,9 @@ export class BinarySession
       runtimeLineageSnapshots: client?.runtimeLineageSnapshots?.() ?? [],
       requestActivitySnapshots: client?.requestActivitySnapshots?.() ?? [],
       providerOperationHealth: client?.operationHealthSnapshot?.() ?? null,
+      ...(this.#active?.analysisStart === undefined
+        ? {}
+        : { analysisStart: this.#active.analysisStart }),
       cleanup: this.#statusCleanup(),
     });
   }
@@ -1701,8 +1777,17 @@ export class BinarySession
       capability.provider.id === "ghidra" &&
       currentBinding !== undefined &&
       currentBinding.runId === sessionBinding?.runId
-    )
+    ) {
       currentBinding.nativeSourceAdmitted = true;
+      if (
+        currentBinding.analysisStart !== undefined &&
+        currentBinding.analysisStart.state !== "ready"
+      )
+        currentBinding.analysisStart = {
+          state: "ready",
+          providerId: currentBinding.analysisStart.providerId,
+        };
+    }
     if (
       this.#runtimeAvailability.observe(
         dispatch,

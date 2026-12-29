@@ -158,13 +158,17 @@ export class CompositeProvider implements AnalysisProvider {
     AnalysisProviderBoundClientFactory
   >;
 
+  readonly #deepProviderId: string | undefined;
+
   constructor(
     readonly providers: readonly AnalysisProvider[],
     boundClientFactories: ReadonlyMap<
       string,
       AnalysisProviderBoundClientFactory
     > = new Map(),
+    deepProviderId?: string,
   ) {
+    this.#deepProviderId = deepProviderId;
     this.#boundClientFactories = boundClientFactories;
     if (providers.length === 0)
       throw new RangeError("CompositeProvider requires at least one provider");
@@ -229,6 +233,32 @@ export class CompositeProvider implements AnalysisProvider {
       return closeClients(options);
     };
     return {
+      prepareAnalysis: async (options) => {
+        if (closed)
+          return err(closedAnalysisClientError(this.#identity.id, "health"));
+        const bound = this.providers.filter(
+          (provider) => provider.identity().id === this.#deepProviderId,
+        );
+        if (bound.length === 0) {
+          const health = await executeCompositeHealth(
+            this.#identity,
+            clients,
+            options,
+          );
+          return health.ok ? ok(null) : health;
+        }
+        for (const provider of bound) {
+          const client = clientFor(provider);
+          const prepared =
+            client.prepareAnalysis === undefined
+              ? await client
+                  .execute("health", {}, options)
+                  .then((health) => (health.ok ? ok(null) : health))
+              : await client.prepareAnalysis(options);
+          if (!prepared.ok) return prepared;
+        }
+        return ok(null);
+      },
       executeIfReady: (operation, parameters, options) => {
         const provider = this.#providerByOperation.get(operation);
         const client =

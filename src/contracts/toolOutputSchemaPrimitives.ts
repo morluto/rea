@@ -649,6 +649,21 @@ export const sessionProviderFacts = z
     analysis_run: analysisRun,
     analysis_activity: analysisActivity,
     provider_operation_health: providerOperationHealth,
+    analysis_start: z
+      .strictObject({
+        state: z.enum(["preparing", "ready", "failed"]),
+        provider_id: z.string().min(1),
+        error: z
+          .strictObject({
+            code: z.string().min(1),
+            message: z.string().min(1),
+          })
+          .optional(),
+      })
+      .optional()
+      .describe(
+        "Present only after open_binary analysis_mode=background: whether the session-owned Ghidra startup attempt is preparing, ready or failed. Absence means no background attempt was requested and opens stayed lazy.",
+      ),
     analysis_provider_candidates_observed: z
       .enum(["status_request", "target_selection", "not_applicable"])
       .describe(

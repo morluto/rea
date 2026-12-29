@@ -1,0 +1,307 @@
+import { describe, expect, it, onTestFinished } from "vitest";
+
+import { createSessionExecutable } from "../../../tests/fixtures/sessionExecutable.js";
+import {
+  availableFixtureProvider,
+  noProviderEffects,
+  supportedFixtureTarget,
+} from "../../../tests/fixtures/analysisExecution.js";
+import { createAnalysisProfile } from "../../domain/analysisProfile.js";
+import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
+import { err, ok, type Result } from "../../domain/result.js";
+import type { AnalysisError } from "../../domain/analysisErrorBase.js";
+import { createAnalysisExecution } from "../../ports/AnalysisProvider.js";
+import type {
+  AnalysisClient,
+  AnalysisProviderCandidate,
+  ProviderIdentity,
+} from "../../ports/AnalysisProvider.js";
+import { DeferredAnalysisClient } from "../../providers/DeferredAnalysisClient.js";
+import { SharedStartupAttempt } from "../../process/SharedStartupAttempt.js";
+import { openBinaryInputSchema } from "../../contracts/sessionLifecycleInputs.js";
+import { AnalysisProviderRegistry } from "./AnalysisProviderRegistry.js";
+import { BinarySession } from "./BinarySession.js";
+import { SessionProviderRouter } from "./SessionProviderRouter.js";
+
+const ghidraIdentity = {
+  id: "ghidra",
+  name: "Ghidra",
+  version: "12.2",
+} as const satisfies ProviderIdentity;
+
+class FakeGhidraClient implements AnalysisClient {
+  constructor(private readonly identity: ProviderIdentity) {}
+  starts = 0;
+  closed = 0;
+  startSignal: AbortSignal | undefined;
+  #attempt: SharedStartupAttempt<Result<null, AnalysisError>> | undefined;
+  #release: (() => void) | undefined;
+  #fail: ((error: Error) => void) | undefined;
+  failNextStart = false;
+
+  releaseStart(): void {
+    this.#release?.();
+  }
+
+  failStart(): void {
+    this.#fail?.(new Error("analysis exploded"));
+  }
+
+  async #start(
+    signal: AbortSignal | undefined,
+  ): Promise<Result<null, AnalysisError>> {
+    if (this.#attempt === undefined) {
+      this.starts += 1;
+      const fail = this.failNextStart;
+      this.failNextStart = false;
+      this.#attempt = new SharedStartupAttempt(async (ownerSignal) => {
+        this.startSignal = ownerSignal;
+        try {
+          await new Promise<void>((resolve, reject) => {
+            this.#release = resolve;
+            this.#fail = reject;
+            ownerSignal.addEventListener(
+              "abort",
+              () => reject(new Error("startup aborted")),
+              { once: true },
+            );
+            if (fail) reject(new Error("analysis exploded"));
+          });
+          return ok(null);
+        } catch (cause) {
+          return err(new ProviderAdapterError("ghidra", "health", { cause }));
+        }
+      });
+      const attempt = this.#attempt;
+      void attempt.promise.then((result) => {
+        if (!result.ok && this.#attempt === attempt) this.#attempt = undefined;
+      });
+    }
+    const waited = await this.#attempt.wait(signal);
+    if (waited.status === "completed") return waited.value;
+    if (waited.status === "stopped") return waited.value;
+    return err(new ProviderAdapterError("ghidra", "health"));
+  }
+
+  execute: AnalysisClient["execute"] = async (
+    operation,
+    _parameters,
+    options,
+  ) => {
+    const started = await this.#start(options?.signal);
+    if (!started.ok) return started;
+    return ok(
+      createAnalysisExecution(
+        operation === "health" ? null : `fake:${operation}`,
+        this.identity,
+      ),
+    );
+  };
+
+  close: AnalysisClient["close"] = async () => {
+    this.closed += 1;
+    this.#attempt?.close();
+    await this.#attempt?.promise.catch(() => undefined);
+    return ok(null);
+  };
+}
+
+const createSession = (
+  identity: ProviderIdentity & { readonly version: string } = ghidraIdentity,
+) => {
+  const clients: FakeGhidraClient[] = [];
+  const candidate: AnalysisProviderCandidate = {
+    identity: () => identity,
+    capabilities: () => [
+      {
+        provider: identity,
+        operation: "address_name",
+        available: true,
+        reason: null,
+        effects: noProviderEffects(),
+        limitations: [],
+      },
+    ],
+    inspectAvailability: availableFixtureProvider,
+    inspectTargetSupport: supportedFixtureTarget,
+    resolveAnalysisProfile: () =>
+      Promise.resolve(
+        ok({
+          profile: createAnalysisProfile(identity, { fixture: true }),
+        }),
+      ),
+    createClient: () =>
+      new DeferredAnalysisClient(async () => {
+        const client = new FakeGhidraClient(identity);
+        clients.push(client);
+        return client;
+      }, identity.id),
+  };
+  const session = new BinarySession(
+    SessionProviderRouter.selectable(
+      new AnalysisProviderRegistry([candidate]),
+      [],
+    ),
+  );
+  onTestFinished(async () => {
+    await session.dispose();
+  });
+  return { session, clients };
+};
+
+const analysisStart = async (session: BinarySession) => {
+  const status = (await session.status()) as Record<string, unknown>;
+  return status["analysis_start"] as
+    | { state: string; error?: { message: string } }
+    | undefined;
+};
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+describe("background analysis start", () => {
+  it("accepts analysis_mode in the open_binary input", () => {
+    const parsed = openBinaryInputSchema.parse({
+      path: "/tmp/target",
+      analysis_mode: "background",
+    });
+    expect(parsed.analysis_mode).toBe("background");
+  });
+
+  it("keeps default opens lazy and reports no background attempt", async () => {
+    const { session, clients } = createSession();
+    const target = await createSessionExecutable();
+    const opened = await session.open(target);
+    expect(opened.ok, opened.ok ? undefined : opened.error.message).toBe(true);
+    expect(clients).toHaveLength(0);
+    expect(await analysisStart(session)).toBeUndefined();
+  });
+
+  it("returns from open while startup is preparing, then reports ready", async () => {
+    const { session, clients } = createSession();
+    const target = await createSessionExecutable();
+    const opened = await session.open(target, { analysisMode: "background" });
+    expect(opened.ok, opened.ok ? undefined : opened.error.message).toBe(true);
+    await settle();
+    expect(clients).toHaveLength(1);
+    expect(clients[0]?.starts).toBe(1);
+    expect((await analysisStart(session))?.state).toBe("preparing");
+    clients[0]?.releaseStart();
+    await settle();
+    expect((await analysisStart(session))?.state).toBe("ready");
+    const executed = await session.execute("address_name", {});
+    expect(executed.ok, executed.ok ? undefined : executed.error.message).toBe(
+      true,
+    );
+    expect(clients[0]?.starts).toBe(1);
+  });
+
+  it("releases a cancelled waiter and joins the same attempt later", async () => {
+    const { session, clients } = createSession();
+    const target = await createSessionExecutable();
+    expect(
+      (await session.open(target, { analysisMode: "background" })).ok,
+    ).toBe(true);
+    await settle();
+    const controller = new AbortController();
+    const waiting = session.execute(
+      "address_name",
+      {},
+      {
+        signal: controller.signal,
+      },
+    );
+    await settle();
+    controller.abort();
+    const cancelled = await waiting;
+    expect(cancelled.ok).toBe(false);
+    expect(clients[0]?.startSignal?.aborted).toBe(false);
+    expect((await analysisStart(session))?.state).toBe("preparing");
+    clients[0]?.releaseStart();
+    await settle();
+    const joined = await session.execute("address_name", {});
+    expect(joined.ok, joined.ok ? undefined : joined.error.message).toBe(true);
+    expect(clients[0]?.starts).toBe(1);
+    expect((await analysisStart(session))?.state).toBe("ready");
+  });
+
+  it("reports a failed attempt and retries on a later explicit start", async () => {
+    const { session, clients } = createSession();
+    const target = await createSessionExecutable();
+    expect(
+      (await session.open(target, { analysisMode: "background" })).ok,
+    ).toBe(true);
+    await settle();
+    clients[0]?.failStart();
+    await settle();
+    const failed = await analysisStart(session);
+    expect(failed?.state).toBe("failed");
+    expect(failed?.error?.message).toContain("ghidra");
+    expect(
+      (await session.open(target, { analysisMode: "background" })).ok,
+    ).toBe(true);
+    await settle();
+    expect(clients[0]?.starts).toBe(2);
+    expect((await analysisStart(session))?.state).toBe("preparing");
+    clients[0]?.releaseStart();
+    await settle();
+    expect((await analysisStart(session))?.state).toBe("ready");
+  });
+
+  it("close_binary stops and cleans up a preparing attempt", async () => {
+    const { session, clients } = createSession();
+    const target = await createSessionExecutable();
+    expect(
+      (await session.open(target, { analysisMode: "background" })).ok,
+    ).toBe(true);
+    await settle();
+    const closed = await session.close();
+    expect(closed.ok).toBe(true);
+    expect(clients[0]?.closed).toBe(1);
+    expect(clients[0]?.startSignal?.aborted).toBe(true);
+    const status = (await session.status()) as Record<string, unknown>;
+    expect(status["open"]).toBe(false);
+  });
+
+  it("dispose stops and cleans up a preparing attempt", async () => {
+    const { session, clients } = createSession();
+    const target = await createSessionExecutable();
+    expect(
+      (await session.open(target, { analysisMode: "background" })).ok,
+    ).toBe(true);
+    await settle();
+    const disposed = await session.dispose();
+    expect(disposed.ok).toBe(true);
+    expect(clients[0]?.closed).toBe(1);
+    expect(clients[0]?.startSignal?.aborted).toBe(true);
+  });
+
+  it("switching target stops the preparing attempt", async () => {
+    const { session, clients } = createSession();
+    const target = await createSessionExecutable();
+    const other = await createSessionExecutable();
+    expect(
+      (await session.open(target, { analysisMode: "background" })).ok,
+    ).toBe(true);
+    await settle();
+    expect((await session.open(other)).ok).toBe(true);
+    expect(clients[0]?.closed).toBe(1);
+    expect(clients[0]?.startSignal?.aborted).toBe(true);
+    expect(await analysisStart(session)).toBeUndefined();
+  });
+
+  it("refuses background start for a non-Ghidra provider without dropping the session", async () => {
+    const identity = {
+      id: "fixture",
+      name: "Fixture",
+      version: "1",
+    };
+    const { session } = createSession(identity);
+    const target = await createSessionExecutable();
+    expect((await session.open(target)).ok).toBe(true);
+    const refused = await session.open(target, {
+      analysisMode: "background",
+    });
+    expect(refused.ok).toBe(false);
+    expect(session.activeTarget()?.path).toBe(target);
+  });
+});
