@@ -871,6 +871,7 @@ describe("interactive setup journey", () => {
     const result = await runJourney(
       [
         step("Configure Codex?", "\r"),
+        step("Set up an agent that was not found", "\u001b[A\r"),
         step("Configure OpenCode?", "\u001b[A\r"),
         step("Apply this change?", "\r"),
       ],
@@ -880,6 +881,22 @@ describe("interactive setup journey", () => {
     expect(result.decision.selectedActionIds).toEqual([
       "configure_client:opencode",
     ]);
+  });
+
+  it("asks only about agents it found in accessible mode", async () => {
+    const result = await runJourney(
+      [
+        step("Configure Codex?", "\u001b[A\r"),
+        step("Set up an agent that was not found", "\r"),
+        step("Apply these 2 changes?", "\r"),
+      ],
+      true,
+    );
+    expect(result.decision.selectedActionIds).toEqual([
+      "configure_client:codex",
+      "install_skill",
+    ]);
+    expect(result.output).not.toContain("Configure OpenCode?");
   });
 
   it("starts from the clients setup preselects", async () => {
