@@ -3629,6 +3629,7 @@
 * **ci:** reuse Node bytecode within multi-shard test selections ([#26114](https://github.com/morluto/rea/issues/26114)) ([1f42fc6](https://github.com/morluto/rea/commit/1f42fc6b0dfbef96497b002cabf3dbc3411ea89a))
 * **ci:** reuse Node bytecode within SQLite runtime jobs ([#24597](https://github.com/morluto/rea/issues/24597)) ([703a426](https://github.com/morluto/rea/commit/703a42643f9d1ccd140cb2cc4c2a376295243d07))
 * **ci:** reuse normalized paths when loading shard timings ([#23560](https://github.com/morluto/rea/issues/23560)) ([79486b1](https://github.com/morluto/rea/commit/79486b118a0b8b2bee5636eb1090d9d884fb3154))
+* **ci:** reuse npm downloads for Windows client registration ([#26376](https://github.com/morluto/rea/issues/26376)) ([1c71f9a](https://github.com/morluto/rea/commit/1c71f9a997f234b670b9695cd959e1673be22f5c))
 * **ci:** reuse packed branch location arrays during coverage merges ([#23548](https://github.com/morluto/rea/issues/23548)) ([0102260](https://github.com/morluto/rea/commit/010226079946c3b147d4e9cb1feb7d768fc2917c))
 * **ci:** reuse passing Windows tests for fully covered selections ([#26048](https://github.com/morluto/rea/issues/26048)) ([4773bb7](https://github.com/morluto/rea/commit/4773bb7687d676221384d7ff9188abd86c8bd0a1))
 * **ci:** reuse qualification test inputs ([#23562](https://github.com/morluto/rea/issues/23562)) ([0741589](https://github.com/morluto/rea/commit/0741589b7cc53f32b6c930fe73aab36b1922ce10))
