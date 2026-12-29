@@ -1621,13 +1621,18 @@ it("traces UTF-8 imports beside invalid escapes and literal percent names", () =
   const sources = {
     [decoded]: "",
     [literal]: "",
-    [direct]: 'import "../../fixtures/caf%C3%A9.mjs";',
+    [direct]: 'import "../../fixtures/caf%C3%A9%2Emjs";',
     [mixed]: 'const data = "%FF"; import("../../fixtures/caf%C3%A9.mjs");',
     [common]: 'import "../../fixtures/read.cjs";',
     "tests/fixtures/read.cjs": 'require("./caf%C3%A9.mjs");',
   };
   expect(selectedFiles(plan([decoded], sources))).toEqual([direct, mixed]);
   expect(selectedFiles(plan([literal], sources))).toEqual([common]);
+  expect(selectedFiles(plan([literal, decoded], sources))).toEqual([
+    common,
+    direct,
+    mixed,
+  ]);
 });
 
 it("adds possible fixture URL readers without using them as proof of coverage", () => {
