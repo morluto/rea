@@ -108,9 +108,12 @@ operation `describe_desktop_application_task` and predicate type
   tag. For example, importing 15 cards of three kinds and replaying only 14
   fails the total even if the individual card checks all pass.
   When one list fills the 100 displayed paths, the draft can still check
-  a second list. For example, an import of 100 cards and 15 links must
-  also save the links. The draft samples up to 100 additional paths per
-  direction for counts only, one per array or XML tag in each list.
+  a second list. For example, start with a JSON Canvas document with
+  one node and no `edges` field. After importing 100 nodes and 100 edges,
+  the draft checks for 101 nodes and 100 edges. It samples arrays added
+  directly to existing JSON objects, including those in readable ZIP
+  entries. The draft samples up to 100 additional paths per direction for
+  counts only, one per array or XML tag in each list.
   A text file gains `lines_present` for its new lines and `lines_absent` for
   lines it lost (when either is at most ten), and `line_count` for each line
   holding a letter whose count changed. If a new line containing a letter

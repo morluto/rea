@@ -161,6 +161,49 @@ it.each(["json", "zip", "xml"] as const)(
   },
 );
 
+it.each(["json", "zip"] as const)(
+  "rejects a %s canvas import that saves the nodes but omits the new edges array",
+  (format) => {
+    const file =
+      format === "json" ? "Documents/board.canvas" : "Documents/board.zip";
+    const nodes = Array.from({ length: 101 }, (_, i) => ({
+      id: String(i),
+      type: "text",
+      text: `Step ${String(i)}`,
+      x: i * 200,
+      y: 0,
+      width: 180,
+      height: 80,
+    }));
+    const edges = Array.from({ length: 100 }, (_, i) => ({
+      id: `edge-${String(i)}`,
+      fromNode: String(i),
+      toNode: String(i + 1),
+    }));
+    const view = (items: typeof nodes, connections?: typeof edges) => {
+      const board = {
+        nodes: items,
+        ...(connections && { edges: connections }),
+      };
+      return format === "json" ? board : jsonStateArchive(board);
+    };
+    const after = view(nodes, edges);
+    const { suggested, guards } = draftFile(
+      file,
+      format,
+      view(nodes.slice(0, 1)),
+      after,
+    );
+    const accepts = (saved: typeof after) =>
+      passing(file, saved, [...suggested, ...guards], format).every(Boolean);
+    expect(accepts(after)).toBe(true);
+    expect(accepts(view(nodes))).toBe(false);
+    expect(accepts(view(nodes, edges.slice(1)))).toBe(false);
+    expect(accepts(view(nodes.slice(1), edges))).toBe(false);
+    expect(suggested.length).toBeLessThanOrEqual(10);
+  },
+);
+
 describe("bulk edits beyond the draft's suggestion limit", () => {
   const board = (format: "json" | "zip" | "xml", types: string[]) => {
     const cards = types.map((type, i) => ({ id: `card-${String(i)}`, type }));

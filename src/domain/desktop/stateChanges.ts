@@ -180,6 +180,21 @@ const keyedMembers = (
   });
 };
 
+const sampleAddedArray = (into: Noting, list: string, value: JsonValue) => {
+  const added = into.unlisted?.added;
+  if (
+    into.older ||
+    !added ||
+    added.length === MAX_LISTED ||
+    !Array.isArray(value) ||
+    value.length < 2 ||
+    into.format?.(list, false) !== "json"
+  )
+    return;
+  const first = `${list}/0`;
+  if (first.length <= MAX_LISTED_POINTER) added.push(first);
+};
+
 const walk = (
   from: JsonValue,
   other: JsonValue | undefined,
@@ -188,7 +203,10 @@ const walk = (
 ): void => {
   if (other === undefined) {
     note(into.missing, path);
-    if (into.outermost === true) return;
+    if (into.outermost === true) {
+      sampleAddedArray(into, path.text, from);
+      return;
+    }
   } else if (into.changed !== undefined && ownEntry(from) !== ownEntry(other))
     note(into.changed, path);
   const parent = path.text;
