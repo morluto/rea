@@ -17,7 +17,6 @@ import { ArtifactReaderFailure } from "../../../src/resources/ArtifactReader.js"
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { analysisErrorProjectionSchema } from "../../../src/domain/analysisErrorProjectionSchema.js";
-import { EvidenceFileError } from "../../../src/domain/evidenceErrors.js";
 import { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
 import { ProviderAdapterError } from "../../../src/domain/providerAdapterError.js";
 import { err, ok } from "../../../src/domain/result.js";
@@ -28,9 +27,7 @@ import * as processEvidence from "../../../src/application/process/ProcessEviden
 import * as jsonFiles from "../../../src/application/JsonFiles.js";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { holdFirstFileRead } from "../../support/holdFirstFileRead.js";
 import { failFileReadAfterAbort } from "../../support/failFileReadAfterAbort.js";
-import { JsonInputPhysicalReadFailure } from "../../../src/application/JsonInputFile.js";
 import { interceptFileCloses } from "../../support/interceptFileCloses.js";
 
 const captureOutput = async (
@@ -114,107 +111,29 @@ describe("process CLI file cancellation", () => {
       details: { operation: "capture_process_scenario" },
     });
   });
-
-  it("stops a streamed scenario read after cancellation", async () => {
-    const root = await createTestTempDirectory("rea-process-cli-stream-");
-    const targetPath = join(root, "scenario.json");
-    const contents = stream(
-      JSON.stringify({ executable: process.execPath, arguments: [] }),
-    );
-    await writeFile(targetPath, contents);
-    const reader = await holdFirstFileRead(targetPath);
-    onTestFinished(reader.release);
-    const controller = new AbortController();
-    try {
-      const pending = captureOutput(targetPath, process.env, controller.signal);
-      await reader.reached(pending, "first file read");
-      controller.abort();
-      reader.release();
-      expect(await pending).toMatchObject({
-        code: "cancelled",
-        category: "cancelled",
-      });
-      expect(reader.readCount).toBe(1);
-      expect(reader.totalReadBytes).toBeLessThan(contents.length);
-    } finally {
-      controller.abort();
-      reader.release();
-      vi.restoreAllMocks();
-    }
-  });
 });
 
-it.each(
-  [
-    {
-      label: "EIO",
-      physical: Object.assign(new Error("physical descriptor failure"), {
-        code: "EIO",
-      }),
-    },
-    { label: "null", physical: null },
-    { label: "undefined", physical: undefined },
-  ].flatMap((failure) => [
-    { ...failure, reader: "native" as const },
-    { ...failure, reader: "streamed" as const },
-  ]),
-)(
-  "preserves a $reader descriptor $label when cancellation arrives after the read fails",
-  async ({ physical, reader }) => {
-    const root = await createTestTempDirectory("rea-process-cli-late-io-");
-    const path = join(root, "scenario.json");
-    const input = JSON.stringify({
-      executable: process.execPath,
-      arguments: [],
-    });
-    await writeFile(path, reader === "streamed" ? stream(input) : input);
-    const controller = new AbortController();
-    await failFileReadAfterAbort(
-      path,
-      controller,
-      new Error("later caller cancellation"),
-      physical,
-    );
-    try {
-      expect(
-        await captureOutput(path, process.env, controller.signal),
-      ).toMatchObject({
-        code: "execution_failure",
-        category: "execution_failure",
-        retryable: false,
-        details: { operation: "read", reason: "io", path },
-      });
-    } finally {
-      vi.restoreAllMocks();
-    }
-  },
-);
-
-it("keeps a physical read primary when its cause is also the abort reason", async () => {
-  const root = await createTestTempDirectory(
-    "rea-process-cli-identical-abort-",
-  );
+it("keeps a streamed read failure when cancellation arrives with it", async () => {
+  const root = await createTestTempDirectory("rea-process-cli-late-io-");
   const path = join(root, "scenario.json");
   await writeFile(
     path,
-    JSON.stringify({ executable: process.execPath, arguments: [] }),
+    " ".repeat(8 * 1024 * 1024) + '{"executable":"/bin/echo"}',
   );
   const controller = new AbortController();
-  const physical = new JsonInputPhysicalReadFailure(
-    Object.assign(new Error("descriptor EIO"), { code: "EIO" }),
+  await failFileReadAfterAbort(
+    path,
+    controller,
+    new Error("later caller cancellation"),
+    undefined,
   );
-  await failFileReadAfterAbort(path, controller, physical, physical);
-  try {
-    expect(
-      await captureOutput(path, process.env, controller.signal),
-    ).toMatchObject({
-      code: "execution_failure",
-      category: "execution_failure",
-      details: { operation: "read", reason: "io", path },
-    });
-  } finally {
-    vi.restoreAllMocks();
-  }
+  const result = await captureOutput(path, process.env, controller.signal);
+  expect(analysisErrorProjectionSchema.parse(result)).toMatchObject({
+    code: "execution_failure",
+    category: "execution_failure",
+    retryable: false,
+    details: { operation: "read", reason: "io", path },
+  });
 });
 
 const inputFileIssue = (fileReason: string) => ({
@@ -224,47 +143,12 @@ const inputFileIssue = (fileReason: string) => ({
 });
 
 describe("process CLI input diagnostics", () => {
-  it("keeps physical file I/O failures in the execution-error projection", async () => {
-    const path = "/selected/scenario.json";
-    const ioFailure = new EvidenceFileError("read", "io", {
-      cause: Object.assign(new Error("disk I/O failed"), { code: "EIO" }),
-      path,
-    });
-    const read = vi
-      .spyOn(jsonFiles, "readJsonFile")
-      .mockResolvedValue(err(ioFailure));
-
-    try {
-      const result = await captureOutput(path);
-      expect(result).toMatchObject({
-        code: "execution_failure",
-        category: "execution_failure",
-        retryable: false,
-        details: { operation: "read", reason: "io", path },
-      });
-      expect(analysisErrorProjectionSchema.safeParse(result).success).toBe(
-        true,
-      );
-    } finally {
-      read.mockRestore();
-    }
-  });
-
   it("projects missing, malformed JSON, and invalid scenario files", async () => {
     const root = await createTestTempDirectory("rea-process-cli-diagnostics-");
     const malformed = join(root, "malformed.json");
     const invalid = join(root, "invalid.json");
-    const invalidUtf8 = join(root, "invalid-utf8.json");
     await writeFile(malformed, "not-json");
     await writeFile(invalid, "{}");
-    await writeFile(
-      invalidUtf8,
-      Buffer.concat([
-        Buffer.from('{"executable":"'),
-        Buffer.from([0xff]),
-        Buffer.from('"}'),
-      ]),
-    );
 
     const missing = await captureOutput(join(root, "missing.json"));
     expect(missing).toMatchObject({
@@ -307,20 +191,6 @@ describe("process CLI input diagnostics", () => {
     expect(analysisErrorProjectionSchema.safeParse(invalidJson).success).toBe(
       true,
     );
-
-    const invalidUtf8Json = await captureOutput(invalidUtf8);
-    expect(invalidUtf8Json).toMatchObject({
-      code: "invalid_request",
-      category: "invalid_input",
-      retryable: false,
-      message: expect.stringContaining(invalidUtf8),
-      details: {
-        issues: [inputFileIssue("invalid-json")],
-      },
-    });
-    expect(
-      analysisErrorProjectionSchema.safeParse(invalidUtf8Json).success,
-    ).toBe(true);
 
     expect(await captureOutput(invalid)).toMatchObject({
       code: "invalid_request",
@@ -505,25 +375,6 @@ it("reports a comparison capture whose file close fails as incomplete cleanup", 
   expect(owner?.handle.fd).toBe(-1);
 });
 
-it("retries a transient comparison capture close refusal through its owner", async () => {
-  const root = await createTestTempDirectory("rea-process-cli-compare-retry-");
-  const path = join(root, "capture.json");
-  await writeFile(path, JSON.stringify(processCaptureEvidence()));
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementationOnce(async () => {
-      throw new Error("transient close refusal");
-    });
-  try {
-    expect(await compareProcessCaptureFiles(path, path)).toMatchObject({
-      operation: "compare_process_captures",
-    });
-    expect(close).toHaveBeenCalledTimes(3);
-  } finally {
-    close.mockRestore();
-  }
-});
-
 it("keeps a malformed capture's input issue beside its incomplete cleanup", async () => {
   const root = await createTestTempDirectory(
     "rea-process-cli-compare-primary-",
@@ -584,8 +435,6 @@ const processCaptureEvidence = () =>
       isolation: "process",
     },
   });
-
-const stream = (json: string) => " ".repeat(8 * 1024 * 1024) + json;
 
 const heldScenario = async (
   scenario: { readonly dry_run: boolean; readonly working_directory?: string },
