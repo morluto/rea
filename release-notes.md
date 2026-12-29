@@ -6633,6 +6633,7 @@
 * **managed:** table the member contention cases ([#25979](https://github.com/morluto/rea/issues/25979)) ([7dc76f1](https://github.com/morluto/rea/commit/7dc76f1ca61840e126579eb1995cb98f014c34e9))
 * **mcp:** assert requested and remaining items after batch cleanup failure ([#22108](https://github.com/morluto/rea/issues/22108)) ([f8148f1](https://github.com/morluto/rea/commit/f8148f1b17c679281cd93e5b9d47da3d9e05eb46))
 * **mcp:** assert zero remaining items for a completed batch ([#22101](https://github.com/morluto/rea/issues/22101)) ([5e65a76](https://github.com/morluto/rea/commit/5e65a76a926b6f28c3da54c6f74544a8ef37b667))
+* **mcp:** check altered and unrelated Evidence across the catalog ([#26538](https://github.com/morluto/rea/issues/26538)) ([3652f14](https://github.com/morluto/rea/commit/3652f147de4654e68a5c592e08412aeab00acdfd))
 * **mcp:** check cancellation during Unknown sorting, paging and completion ([#24521](https://github.com/morluto/rea/issues/24521)) ([7034e2a](https://github.com/morluto/rea/commit/7034e2a13309982330055d2ae101749ac5bc659b))
 * **mcp:** check family recommendations on the refusal function ([#25615](https://github.com/morluto/rea/issues/25615)) ([8d4477d](https://github.com/morluto/rea/commit/8d4477db99c4fbcd0beb1a1d46bdbdb3ed52b497))
 * **mcp:** check summary retention across the tool catalog ([#26513](https://github.com/morluto/rea/issues/26513)) ([c132e2b](https://github.com/morluto/rea/commit/c132e2b6b53c94fff0f37a90af8a602f4e67a3ae))
