@@ -11,6 +11,7 @@ import jadx.core.dex.nodes.*;
 import java.lang.reflect.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.security.MessageDigest;
 import java.util.*;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -1120,8 +1121,22 @@ public class ReaJadxMetadataRegression {
       require(states.size() == decompiler.getRoot().getClasses().size(), "Metadata changed class inventory");
       require(apiSummary.getAsJsonArray("fields").get(0).getAsJsonObject().get("type").getAsString().contains("Comparator"),
           "Generic field type was truncated");
+      require(apiSummary.get("superclass").getAsString().equals("android.app.ListActivity")
+          && apiSummary.getAsJsonArray("interfaces").isEmpty(),
+          "ApiDemos superclass/interfaces mismatch: " + apiSummary);
+      JsonObject captureVideoSummary = call(handle, bridge, "get_class_summary",
+          arguments("androidx.activity.result.contract.ActivityResultContracts$CaptureVideo"));
+      require(captureVideoSummary.get("superclass").getAsString()
+          .equals("androidx.activity.result.contract.ActivityResultContract"),
+          "Generic superclass did not erase type arguments: " + captureVideoSummary);
       JsonObject componentArgs = arguments("androidx.activity.ComponentActivity");
       JsonObject componentSummary = call(handle, bridge, "get_class_summary", componentArgs);
+      require(componentSummary.get("superclass").getAsString().equals("androidx.core.app.ComponentActivity"),
+          "ComponentActivity superclass mismatch: " + componentSummary);
+      JsonArray componentInterfaces = componentSummary.getAsJsonArray("interfaces");
+      require(componentInterfaces.contains(new JsonPrimitive("androidx.lifecycle.LifecycleOwner"))
+          && componentInterfaces.contains(new JsonPrimitive("androidx.savedstate.SavedStateRegistryOwner")),
+          "ComponentActivity interfaces missing expected entries: " + componentInterfaces);
       List<String> signatures = new ArrayList<>();
       List<String> descriptors = new ArrayList<>();
       for (JsonElement entry : componentSummary.getAsJsonArray("methods")) {
@@ -1178,6 +1193,7 @@ public class ReaJadxMetadataRegression {
           Path.of(args[3]), Path.of(args[2]));
       verifyJnaRegistrations(Path.of(args[4]), Path.of(args[2]));
       verifyLargeOverloadedClass(holder, config, constructor, handle, Path.of(args[2]));
+      verifyClassHierarchy(holder, config, constructor, handle, Path.of(args[2]));
       verifyRootManifests(holder, config, constructor, handle, Path.of(args[2]));
     } finally {
       BuildersKt.runBlocking(EmptyCoroutineContext.INSTANCE,
@@ -1245,5 +1261,287 @@ public class ReaJadxMetadataRegression {
     require(xrefs.get("count").getAsInt() == 1
         && xrefs.getAsJsonArray("items").get(0).getAsJsonObject().get("name").getAsString().equals("usePick"),
         "Overloaded xref resolution failed in 2500-method class: " + xrefs);
+  }
+
+  private static void verifyClassHierarchy(SessionHolder holder, SessionConfig config,
+      Constructor<?> constructor, Method handle, Path output) throws Exception {
+    Path objectSource = output.resolve("HierarchyObject.smali");
+    Files.writeString(objectSource,
+        ".class public Ljava/lang/Object;\n"
+            + ".field public static final ROOT_TAG:I = 0x1\n",
+        StandardCharsets.UTF_8);
+    Path ifaceSource = output.resolve("HierarchyOuterCallback.smali");
+    Files.writeString(ifaceSource,
+        ".class public interface abstract Lfixture/Outer$Callback;\n.super Ljava/lang/Object;\n",
+        StandardCharsets.UTF_8);
+    Path childSource = output.resolve("HierarchyBaseHandler.smali");
+    Files.writeString(childSource,
+        ".class public Lfixture/BaseHandler;\n.super Ljava/lang/Object;\n"
+            + ".implements Ljava/lang/Runnable;\n"
+            + ".implements Lfixture/Outer$Callback;\n"
+            + ".field public static final FLAG:I = 0x7\n"
+            + ".method public constructor <init>()V\n.registers 1\ninvoke-direct {p0}, Ljava/lang/Object;-><init>()V\nreturn-void\n.end method\n"
+            + ".method public run()V\n.registers 1\nreturn-void\n.end method\n",
+        StandardCharsets.UTF_8);
+    Path genericChildSource = output.resolve("HierarchyGenericChild.smali");
+    Files.writeString(genericChildSource,
+        ".class public Lfixture/GenericChild;\n.super Lfixture/GenericBase;\n"
+            + ".implements Lfixture/Outer$Callback;\n"
+            + ".implements Ljava/lang/Runnable;\n"
+            + ".annotation system Ldalvik/annotation/Signature;\n"
+            + "    value = {\n"
+            + "        \"Lfixture/GenericBase<\",\n"
+            + "        \"Ljava/lang/String;\",\n"
+            + "        \">;\",\n"
+            + "        \"Lfixture/Outer$Callback<\",\n"
+            + "        \"Ljava/lang/Integer;\",\n"
+            + "        \">;\",\n"
+            + "        \"Ljava/lang/Runnable;\"\n"
+            + "    }\n"
+            + ".end annotation\n",
+        StandardCharsets.UTF_8);
+    Path conflictingSignatureSource = output.resolve("HierarchyConflictingSignature.smali");
+    Files.writeString(conflictingSignatureSource,
+        ".class public Lfixture/ConflictingSignature;\n.super Lfixture/RealBase;\n"
+            + ".implements Lfixture/FirstIface;\n"
+            + ".implements Lfixture/SecondIface;\n"
+            + ".annotation system Ldalvik/annotation/Signature;\n"
+            + "    value = {\n"
+            + "        \"Lfixture/FakeSuper<\",\n"
+            + "        \"Ljava/lang/String;\",\n"
+            + "        \">;\",\n"
+            + "        \"Lfixture/SecondIface;\",\n"
+            + "        \"Lfixture/FakeIface;\"\n"
+            + "    }\n"
+            + ".end annotation\n",
+        StandardCharsets.UTF_8);
+    Path dex = output.resolve("class-hierarchy.dex");
+    SmaliOptions options = new SmaliOptions();
+    options.apiLevel = 28;
+    options.jobs = 1;
+    options.outputDexFile = dex.toString();
+    require(Smali.assemble(options, List.of(
+        objectSource.toString(), ifaceSource.toString(), childSource.toString(),
+        genericChildSource.toString(), conflictingSignatureSource.toString())),
+        "Class hierarchy assembly failed");
+    Path apk = output.resolve("class-hierarchy.apk");
+    try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(apk))) {
+      zip.putNextEntry(new ZipEntry("classes.dex"));
+      Files.copy(dex, zip);
+      zip.closeEntry();
+    }
+    BuildersKt.runBlocking(EmptyCoroutineContext.INSTANCE,
+        (scope, continuation) -> holder.unload(continuation));
+    BuildersKt.runBlocking(EmptyCoroutineContext.INSTANCE,
+        (scope, continuation) -> holder.load(apk.toString(), config, continuation));
+    Object bridge = constructor.newInstance(holder);
+    JadxSession session = holder.current();
+    IdentityHashMap<ClassNode, ProcessState> states = new IdentityHashMap<>();
+    ClassNode conflictingNode = null;
+    for (JavaClass cls : session.getClasses()) {
+      ClassNode node = cls.getClassNode();
+      require(node.getState() == ProcessState.NOT_LOADED, "Hierarchy preload generated source");
+      states.put(node, node.getState());
+      if (cls.getFullName().equals("fixture.ConflictingSignature")) conflictingNode = node;
+    }
+    require(conflictingNode != null
+        && conflictingNode.getSuperClass() != null
+        && conflictingNode.getSuperClass().getObject().equals("fixture.FakeSuper"),
+        "Expected SignatureProcessor to rewrite ClassNode superclass in fixture: "
+            + (conflictingNode == null ? "missing" : conflictingNode.getSuperClass()));
+    JsonObject objectSummary = call(handle, bridge, "get_class_summary", arguments("java.lang.Object"));
+    require(objectSummary.has("superclass") && objectSummary.get("superclass").isJsonNull()
+        && objectSummary.getAsJsonArray("interfaces").isEmpty(),
+        "Root Object summary did not report explicit null superclass: " + objectSummary);
+    JsonObject valuedObjectArgs = arguments("java.lang.Object");
+    valuedObjectArgs.addProperty("dex_static_values", true);
+    JsonObject valuedObjectSummary = call(handle, bridge, "get_class_summary", valuedObjectArgs);
+    require(valuedObjectSummary.has("superclass") && valuedObjectSummary.get("superclass").isJsonNull()
+        && valuedObjectSummary.getAsJsonArray("interfaces").isEmpty(),
+        "Valued root Object summary lost explicit null superclass: " + valuedObjectSummary);
+    JsonObject childSummary = call(handle, bridge, "get_class_summary", arguments("fixture.BaseHandler"));
+    require(childSummary.get("superclass").getAsString().equals("java.lang.Object")
+        && childSummary.getAsJsonArray("interfaces").equals(
+            JsonParser.parseString("[\"java.lang.Runnable\",\"fixture.Outer$Callback\"]")),
+        "BaseHandler superclass or interfaces mismatch: " + childSummary);
+    JsonObject valuedArgs = arguments("fixture.BaseHandler");
+    valuedArgs.addProperty("dex_static_values", true);
+    JsonObject valuedSummary = call(handle, bridge, "get_class_summary", valuedArgs);
+    require(valuedSummary.get("superclass").getAsString().equals("java.lang.Object")
+        && valuedSummary.getAsJsonArray("interfaces").equals(childSummary.getAsJsonArray("interfaces")),
+        "Valued summary lost superclass or interfaces: " + valuedSummary);
+    JsonObject genericSummary = call(handle, bridge, "get_class_summary", arguments("fixture.GenericChild"));
+    require(genericSummary.get("superclass").getAsString().equals("fixture.GenericBase")
+        && genericSummary.getAsJsonArray("interfaces").equals(
+            JsonParser.parseString("[\"fixture.Outer$Callback\",\"java.lang.Runnable\"]")),
+        "GenericChild did not preserve erased DEX hierarchy: " + genericSummary);
+    JsonObject conflictSummary = call(handle, bridge, "get_class_summary", arguments("fixture.ConflictingSignature"));
+    require(conflictSummary.get("superclass").getAsString().equals("fixture.RealBase")
+        && conflictSummary.getAsJsonArray("interfaces").equals(
+            JsonParser.parseString("[\"fixture.FirstIface\",\"fixture.SecondIface\"]")),
+        "Conflicting Signature annotation overrode raw DEX hierarchy: " + conflictSummary);
+    for (var entry : states.entrySet())
+      require(entry.getKey().getState() == entry.getValue(),
+          "Hierarchy inspection generated source: " + entry.getKey().getRawName());
+    ClassNode placeholder = ClassNode.addSyntheticClass(
+        session.getClasses().get(0).getClassNode().root(),
+        "fixture.SyntheticPlaceholder",
+        0);
+    require(placeholder.getClsData() == null, "Expected synthetic placeholder without clsData");
+    ProcessState placeholderState = placeholder.getState();
+    Object bridgeWithPlaceholder = constructor.newInstance(holder);
+    var placeholderInput = (kotlinx.serialization.json.JsonObject)
+        kotlinx.serialization.json.Json.Default.parseToJsonElement(
+            arguments("fixture.SyntheticPlaceholder").toString());
+    CallToolResult placeholderResult = (CallToolResult) handle.invoke(
+        bridgeWithPlaceholder, "get_class_summary", placeholderInput);
+    require(Boolean.TRUE.equals(placeholderResult.isError())
+        && placeholderResult.getContent().size() == 1
+        && placeholderResult.getContent().get(0) instanceof TextContent
+        && ((TextContent) placeholderResult.getContent().get(0)).getText()
+            .contains("Class definition metadata is unavailable"),
+        "Synthetic placeholder was not explicitly refused: " + placeholderResult);
+    JsonObject unaffectedChild = call(handle, bridgeWithPlaceholder,
+        "get_class_summary", arguments("fixture.BaseHandler"));
+    require(unaffectedChild.equals(childSummary),
+        "Synthetic placeholder broke unrelated class summary: " + unaffectedChild);
+    JsonObject unaffectedObject = call(handle, bridgeWithPlaceholder,
+        "get_class_summary", arguments("java.lang.Object"));
+    require(unaffectedObject.equals(objectSummary),
+        "Synthetic placeholder broke root Object summary: " + unaffectedObject);
+    for (var entry : states.entrySet())
+      require(entry.getKey().getState() == entry.getValue(),
+          "Placeholder check generated source: " + entry.getKey().getRawName());
+    require(placeholder.getState() == placeholderState,
+        "Placeholder class state changed: " + placeholder.getState());
+    Method decodeDescriptor = constructor.getDeclaringClass()
+        .getDeclaredMethod("descriptorToBinaryName", String.class);
+    decodeDescriptor.setAccessible(true);
+    require("android.app.ListActivity".equals(decodeDescriptor.invoke(null, "Landroid/app/ListActivity;"))
+        && "fixture.Outer$Callback".equals(decodeDescriptor.invoke(null, "Lfixture/Outer$Callback;"))
+        && "pkg.日本語$内部_1-a".equals(decodeDescriptor.invoke(null, "Lpkg/日本語$内部_1-a;"))
+        && "pkg.OK Name".equals(decodeDescriptor.invoke(null, "Lpkg/OK Name;"))
+        && "pkg.OK\u00a0Name".equals(decodeDescriptor.invoke(null, "Lpkg/OK\u00a0Name;"))
+        && "pkg.OK\u202fName".equals(decodeDescriptor.invoke(null, "Lpkg/OK\u202fName;"))
+        && "pkg.OK\uD83D\uDE00Name".equals(decodeDescriptor.invoke(null, "Lpkg/OK\uD83D\uDE00Name;")),
+        "Valid DEX descriptors failed conversion");
+    for (String badDescriptor : List.of(
+        "Landroid.app/ListActivity;", "Lpkg//Type;", "L/;", "L/Type;", "Lpkg/;",
+        "L;", "", "[Ljava/lang/String;", "La;Lb;", "Lfoo<I>;", "Lfoo(I)V;",
+        "Lpkg/Bad:Name;", "Lpkg/Bad\u0085Name;", "Lpkg/Bad\u200BName;",
+        "Lpkg/Bad\u202EName;", "Lpkg/Bad\uD800Name;", "Lpkg/Bad\uDC00Name;",
+        "Lpkg/Bad\uFFFDName;")) {
+      require(decodeDescriptor.invoke(null, badDescriptor) == null,
+          "Malformed descriptor was accepted: " + badDescriptor);
+    }
+    verifyMalformedHierarchyDescriptors(holder, config, constructor, handle, output);
+    System.out.println("CLASS_HIERARCHY_REGRESSION_PASS superclass=true interfaces=true null_super=true generic_erased=true raw_dex=true placeholder_refused=true malformed_refused=true no_codegen=true");
+  }
+
+  private static void verifyMalformedHierarchyDescriptors(SessionHolder holder, SessionConfig config,
+      Constructor<?> constructor, Method handle, Path output) throws Exception {
+    Path badSuperSource = output.resolve("HierarchyBadSuper.smali");
+    Files.writeString(badSuperSource,
+        ".class public Lfixture/BadSuper;\n.super Lfixture/BadSuperPlaceholder;\n",
+        StandardCharsets.UTF_8);
+    Path badIfaceSource = output.resolve("HierarchyBadIface.smali");
+    Files.writeString(badIfaceSource,
+        ".class public Lfixture/BadIface;\n.super Ljava/lang/Object;\n"
+            + ".implements Lfixture/BadIfacePlaceholder;\n",
+        StandardCharsets.UTF_8);
+    Path healthyPeerSource = output.resolve("HierarchyHealthyPeer.smali");
+    Files.writeString(healthyPeerSource,
+        ".class public Lfixture/HealthyPeer;\n.super Ljava/lang/Object;\n"
+            + ".implements Ljava/lang/Runnable;\n",
+        StandardCharsets.UTF_8);
+    Path dex = output.resolve("malformed-hierarchy.dex");
+    SmaliOptions options = new SmaliOptions();
+    options.apiLevel = 28;
+    options.jobs = 1;
+    options.outputDexFile = dex.toString();
+    require(Smali.assemble(options, List.of(
+        badSuperSource.toString(), badIfaceSource.toString(), healthyPeerSource.toString())),
+        "Malformed hierarchy assembly failed");
+    byte[] dexBytes = Files.readAllBytes(dex);
+    replaceExactAscii(dexBytes, "Lfixture/BadSuperPlaceholder;", "Lfixture.Bad/SuperPlaceholde;");
+    replaceExactAscii(dexBytes, "Lfixture/BadIfacePlaceholder;", "Lfixture//BadIfacePlaceholde;");
+    updateDexIntegrity(dexBytes);
+    Files.write(dex, dexBytes);
+    Path apk = output.resolve("malformed-hierarchy.apk");
+    try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(apk))) {
+      zip.putNextEntry(new ZipEntry("classes.dex"));
+      Files.copy(dex, zip);
+      zip.closeEntry();
+    }
+    BuildersKt.runBlocking(EmptyCoroutineContext.INSTANCE,
+        (scope, continuation) -> holder.unload(continuation));
+    BuildersKt.runBlocking(EmptyCoroutineContext.INSTANCE,
+        (scope, continuation) -> holder.load(apk.toString(), config, continuation));
+    Object bridge = constructor.newInstance(holder);
+    JadxSession session = holder.current();
+    IdentityHashMap<ClassNode, ProcessState> states = new IdentityHashMap<>();
+    for (JavaClass cls : session.getClasses()) {
+      ClassNode node = cls.getClassNode();
+      require(node.getState() == ProcessState.NOT_LOADED, "Malformed hierarchy preload generated source");
+      states.put(node, node.getState());
+    }
+    var badSuperInput = (kotlinx.serialization.json.JsonObject)
+        kotlinx.serialization.json.Json.Default.parseToJsonElement(
+            arguments("fixture.BadSuper").toString());
+    CallToolResult badSuperResult = (CallToolResult) handle.invoke(bridge, "get_class_summary", badSuperInput);
+    require(Boolean.TRUE.equals(badSuperResult.isError())
+        && badSuperResult.getContent().size() == 1
+        && badSuperResult.getContent().get(0) instanceof TextContent
+        && ((TextContent) badSuperResult.getContent().get(0)).getText()
+            .contains("Invalid superclass descriptor"),
+        "Malformed superclass descriptor was not refused: " + badSuperResult);
+    var badIfaceInput = (kotlinx.serialization.json.JsonObject)
+        kotlinx.serialization.json.Json.Default.parseToJsonElement(
+            arguments("fixture.BadIface").toString());
+    CallToolResult badIfaceResult = (CallToolResult) handle.invoke(bridge, "get_class_summary", badIfaceInput);
+    require(Boolean.TRUE.equals(badIfaceResult.isError())
+        && badIfaceResult.getContent().size() == 1
+        && badIfaceResult.getContent().get(0) instanceof TextContent
+        && ((TextContent) badIfaceResult.getContent().get(0)).getText()
+            .contains("Invalid interface descriptor"),
+        "Malformed interface descriptor was not refused: " + badIfaceResult);
+    JsonObject healthySummary = call(handle, bridge, "get_class_summary", arguments("fixture.HealthyPeer"));
+    require(healthySummary.get("superclass").getAsString().equals("java.lang.Object")
+        && healthySummary.getAsJsonArray("interfaces").equals(
+            JsonParser.parseString("[\"java.lang.Runnable\"]")),
+        "Malformed sibling broke healthy class summary: " + healthySummary);
+    for (var entry : states.entrySet())
+      require(entry.getKey().getState() == entry.getValue(),
+          "Malformed hierarchy inspection generated source: " + entry.getKey().getRawName());
+  }
+
+  private static void replaceExactAscii(byte[] data, String target, String replacement) {
+    byte[] from = target.getBytes(StandardCharsets.US_ASCII);
+    byte[] to = replacement.getBytes(StandardCharsets.US_ASCII);
+    require(from.length == to.length, "Replacement length mismatch");
+    int found = -1;
+    for (int i = 0; i <= data.length - from.length; i++) {
+      boolean match = true;
+      for (int j = 0; j < from.length; j++) {
+        if (data[i + j] != from[j]) { match = false; break; }
+      }
+      if (match) { found = i; break; }
+    }
+    require(found >= 0, "Could not locate DEX string: " + target);
+    System.arraycopy(to, 0, data, found, to.length);
+  }
+
+  private static void updateDexIntegrity(byte[] dex) throws Exception {
+    MessageDigest sha1 = MessageDigest.getInstance("SHA-1");
+    sha1.update(dex, 32, dex.length - 32);
+    byte[] digest = sha1.digest();
+    System.arraycopy(digest, 0, dex, 12, 20);
+    Adler32 adler = new Adler32();
+    adler.update(dex, 12, dex.length - 12);
+    long checksum = adler.getValue();
+    dex[8] = (byte) (checksum & 0xff);
+    dex[9] = (byte) ((checksum >>> 8) & 0xff);
+    dex[10] = (byte) ((checksum >>> 16) & 0xff);
+    dex[11] = (byte) ((checksum >>> 24) & 0xff);
   }
 }
