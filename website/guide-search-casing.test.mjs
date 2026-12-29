@@ -91,6 +91,9 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
             ["Pingüino", "es-penguin"],
             ["Configuração e atualizações", "pt-setup"],
             ["Solução de problemas", "pt-troubleshooting"],
+            ["Configurare și actualizări", "setup-ro"],
+            ["De unde descarc REA în siguranță?", "official"],
+            ["Trebuie să pornesc mai întâi Hopper?", "hopper"],
           ],
         },
       ],
@@ -222,7 +225,25 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
     );
   }
   assert.deepEqual(await lookup("solucao problemas"), ["#pt-troubleshooting"]);
+  assert.deepEqual(await lookup("actualizari"), []);
+  document.documentElement.lang = "ro";
+  for (const query of [
+    "SI ACTUALIZARI",
+    "şi actualizări",
+    "și actualizări".normalize("NFD"),
+  ]) {
+    assert.deepEqual(await lookup(query), ["#setup-ro"], query);
+    assert.match(
+      list.children[0].children[0].textContent,
+      /^Configurare și actualizări/,
+    );
+  }
+  document.documentElement.lang = "ro-RO";
+  assert.deepEqual(await lookup("in siguranta"), ["#official"]);
+  assert.deepEqual(await lookup("în siguranţă"), ["#official"]);
+  assert.deepEqual(await lookup("intai hopper"), ["#hopper"]);
   document.documentElement.lang = "fr-CA";
+  assert.deepEqual(await lookup("actualizari"), []);
   assert.deepEqual(await lookup("solucao"), []);
   for (const query of [
     "exécuter aperçu",
