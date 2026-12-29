@@ -6639,6 +6639,7 @@
 * **kuna:** share the cache export setup ([#26383](https://github.com/morluto/rea/issues/26383)) ([f6e9147](https://github.com/morluto/rea/commit/f6e91479c5c7151b467437273a3789b88785bfce))
 * **kuna:** share the spec hash spy and check a cancelled call ([#26456](https://github.com/morluto/rea/issues/26456)) ([4b15d15](https://github.com/morluto/rea/commit/4b15d1500cecc84a9d67f39f6a0431e207badf74))
 * **kuna:** skip read-only directory cases when the suite runs as root ([#11811](https://github.com/morluto/rea/issues/11811)) ([2039c3b](https://github.com/morluto/rea/commit/2039c3b8256559c11707fadfbc890fe5cb6b3ce7))
+* **limits:** drop budget refusals repeated on every surface ([#26583](https://github.com/morluto/rea/issues/26583)) ([e747e16](https://github.com/morluto/rea/commit/e747e16e31f68c8847c69f64c0caea42507741ec))
 * **lint:** decouple counted rules from production exceptions ([#24461](https://github.com/morluto/rea/issues/24461)) ([65b01ed](https://github.com/morluto/rea/commit/65b01edf5786ce33676c7727c8224d3723ddbde4))
 * **linux:** compare journal record header paging across CLI and MCP ([#20088](https://github.com/morluto/rea/issues/20088)) ([59b71c1](https://github.com/morluto/rea/commit/59b71c1905fc67d1ca066fbc7fe374316775f441))
 * **macho:** check load resolution rules below the CLI ([#25226](https://github.com/morluto/rea/issues/25226)) ([7382a8f](https://github.com/morluto/rea/commit/7382a8faef6bf5b51be5334f4332b1a48a7bf842))
