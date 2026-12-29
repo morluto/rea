@@ -131,6 +131,10 @@ Run `npx rea-agents doctor` after `npx rea-agents setup`. If you installed
 the `rea` command, run `rea doctor`. Doctor checks your installation
 without changing it. You can also ask your agent to run the check.
 
+In a terminal, doctor prints a short summary: which agents can use REA, what
+needs attention, and the command to run next. Add `--json` for the full report.
+Piped output always contains the full report.
+
 | What to check                      | Command                                                  |
 | ---------------------------------- | -------------------------------------------------------- |
 | One analysis engine                | `rea doctor --provider ghidra --json`                    |
@@ -281,6 +285,9 @@ Updates leave dependency lifecycle scripts disabled. Check the
 `optionalProviderReadiness` result if you use Frida. It reports whether the
 binding loads under Node.js. Follow the diagnostic if it fails, or reinstall
 with optional dependencies if the package is absent.
+
+In a terminal, update prints a short summary with the next step. Use
+`rea update --json`, or pipe the output, for the full result.
 
 Update may return a maintenance plan for existing registrations and skills.
 Run the scoped setup command it reports, review the plan, and restart the
