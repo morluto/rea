@@ -1943,6 +1943,7 @@
 * **mcp:** skip selected view encoding after cancellation ([#22420](https://github.com/morluto/rea/issues/22420)) ([4d73446](https://github.com/morluto/rea/commit/4d73446c7057e5478c86042762372b837fb92c5f))
 * **mcp:** skip session drain retries for cancelled HTTP initializers ([#24567](https://github.com/morluto/rea/issues/24567)) ([f7b580a](https://github.com/morluto/rea/commit/f7b580a90c8c6530cec160ca051ea450fa8ba906))
 * **mcp:** skip successful Evidence delivery after cancellation ([#22384](https://github.com/morluto/rea/issues/22384)) ([1b0cbd8](https://github.com/morluto/rea/commit/1b0cbd802c46b34772dccac44c52acfbc19842aa))
+* **mcp:** state each engine's setup steps once when none is ready ([a033440](https://github.com/morluto/rea/commit/a033440ae1a4e2295d17418b6a68528acf41bed9)), refs [#26516](https://github.com/morluto/rea/issues/26516)
 * **mcp:** stop budgeting cancelled error replies ([#25184](https://github.com/morluto/rea/issues/25184)) ([974c0d3](https://github.com/morluto/rea/commit/974c0d3dad10f3a72a0e5a0eb1b2b29596e97ea2))
 * **mcp:** stop building generic summaries after cancellation ([#24606](https://github.com/morluto/rea/issues/24606)) ([6a4f19b](https://github.com/morluto/rea/commit/6a4f19bac51c7d36e621168fe8f1f0bcaa01c377))
 * **mcp:** stop cancelled artifact clustering before computation ([#24544](https://github.com/morluto/rea/issues/24544)) ([c8f4172](https://github.com/morluto/rea/commit/c8f4172848d72fee3b3eb7d71bf92bd5f8536ad3))
