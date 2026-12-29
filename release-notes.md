@@ -6246,6 +6246,8 @@
 * **contracts:** share Evidence union and diagnostic fixtures ([#24965](https://github.com/morluto/rea/issues/24965)) ([0d7bead](https://github.com/morluto/rea/commit/0d7bead2cae30c74b48845f8daf12f42a32884bd))
 * **contracts:** share portable pattern validators and caret comparisons ([#24948](https://github.com/morluto/rea/issues/24948)) ([8bbb61b](https://github.com/morluto/rea/commit/8bbb61b6a0fec2f3e3073dfa9b9f114f21960d21))
 * **contracts:** share schema validation fixtures and remove manual output interception ([#24958](https://github.com/morluto/rea/issues/24958)) ([dca351d](https://github.com/morluto/rea/commit/dca351d65ece92dc8bb184b688d71aaeb988922e))
+* **cutter:** check bridge failures in one place ([#26510](https://github.com/morluto/rea/issues/26510)) ([dbc2cdc](https://github.com/morluto/rea/commit/dbc2cdc3dcc123040fd8d5288e1f36f8a84a7a29))
+* **cutter:** share the bridge client setup ([#26508](https://github.com/morluto/rea/issues/26508)) ([a141df5](https://github.com/morluto/rea/commit/a141df5547381064ba200ee16bd9afaa5f721c71))
 * **deb:** exceed the relationship limit in a single Depends field ([#25622](https://github.com/morluto/rea/issues/25622)) ([8cbcbae](https://github.com/morluto/rea/commit/8cbcbaea6da3f8387f0a8eb432d658613ac015da))
 * **deb:** share xz and malformed archive parity coverage ([#20646](https://github.com/morluto/rea/issues/20646)) ([4569144](https://github.com/morluto/rea/commit/45691446678d5c6642c7cdbe1222dad2d12ab767))
 * **deb:** trim the service fixture and check exact caller limits ([#25078](https://github.com/morluto/rea/issues/25078)) ([a73d782](https://github.com/morluto/rea/commit/a73d782ead51d4c1631d9eba8a72e3965cda37f5))
