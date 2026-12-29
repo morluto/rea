@@ -495,6 +495,7 @@ napi_value inspect(napi_env env, std::unique_ptr<Runtime>& pending) {
   set(env, result, "configPathOwnership", boolean(env, true));
   set(env, result, "loadedImageBinding", boolean(env, true));
   if (probeNativeUi()) set(env, result, "nativeUi", boolean(env, true));
+  set(env, result, "runtimeKeepFiles", boolean(env, true));
   return result;
 }
 

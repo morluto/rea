@@ -111,10 +111,12 @@ export const executeArtifactPathInspection = async (
       retained === undefined
         ? undefined
         : {
-            scope: retained,
-            resource: `artifact inspection session for ${path}`,
-            translateFailure: (cause) =>
-              translateArtifactFailure("inspect_artifact", path, cause),
+            retained: {
+              scope: retained,
+              resource: `artifact inspection session for ${path}`,
+              translateFailure: (cause) =>
+                translateArtifactFailure("inspect_artifact", path, cause),
+            },
           },
     );
     if (!finalized.ok && completedInspection !== undefined) {

@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { digestSchema } from "../domain/digests.js";
+import { retainedDatabaseReceiptSchema } from "../domain/engineCloseReport.js";
 import { absoluteLocalPathStringSchema } from "../domain/localPath.js";
 import { analysisSourceDescriptorSchema } from "../domain/analysisSource.js";
 import { pseudocodeAbsenceSchema } from "../domain/native/pseudocodeAbsence.js";
@@ -209,6 +210,11 @@ export const decompileDirectoryManifestSchema = z
         "Limits of this export directory. The body-coverage caveat counts every retained function record, including records earlier runs wrote. Pseudocode is not included.",
       ),
     resume: z.boolean().describe("Whether this call continued a journal."),
+    retained_database: retainedDatabaseReceiptSchema
+      .exactOptional()
+      .describe(
+        "Private database workspace kept after a one-shot export hit a provider error.",
+      ),
   })
   .superRefine((manifest, context) => {
     const { counts } = manifest;

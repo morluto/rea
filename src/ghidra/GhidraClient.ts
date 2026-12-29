@@ -37,6 +37,7 @@ import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
   retainCloseOutcome,
+  type CheckpointCloseReport,
   type EngineCloseReport,
 } from "../domain/engineCloseReport.js";
 import { silentLogger } from "../logger.js";
@@ -217,7 +218,7 @@ export class GhidraClient {
     | undefined;
   #checkpointRestore: GhidraPackedProgram | undefined;
   #checkpointSaveRefused = false;
-  #releasedUnsaved: EngineCloseReport | undefined;
+  #releasedUnsaved: CheckpointCloseReport | undefined;
   #cleanupRelease = new AnalysisCleanupRelease();
   #targetAdmission: JsonValue | undefined;
   #importedSha256: string | undefined;
@@ -911,13 +912,13 @@ export class GhidraClient {
     }
   }
 
-  #takeReleasedUnsaved(): EngineCloseReport | null {
+  #takeReleasedUnsaved(): CheckpointCloseReport | null {
     const report = this.#releasedUnsaved ?? null;
     this.#releasedUnsaved = undefined;
     return report;
   }
 
-  #discardReport(): EngineCloseReport | null {
+  #discardReport(): CheckpointCloseReport | null {
     return this.#checkpoint === undefined
       ? null
       : {
@@ -929,7 +930,7 @@ export class GhidraClient {
         };
   }
 
-  unsavedCloseReport(): EngineCloseReport | null {
+  unsavedCloseReport(): CheckpointCloseReport | null {
     return (
       this.#releasedUnsaved ??
       (this.#checkpointSaveRefused ? this.#discardReport() : null)

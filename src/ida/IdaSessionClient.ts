@@ -33,6 +33,11 @@ import {
   type JsonValue,
 } from "../domain/jsonValue.js";
 import { err, ok, type Result } from "../domain/result.js";
+import {
+  retainCloseOutcome,
+  type EngineCloseReport,
+  type RetainedDatabaseReceipt,
+} from "../domain/engineCloseReport.js";
 import type { IdaConfiguration } from "./IdaConfiguration.js";
 import { IdaToolRejection, type IdaMcpConnection } from "./IdaMcpConnection.js";
 import {
@@ -313,7 +318,10 @@ export class IdaSessionClient implements AnalysisClient {
   #startup: Promise<void> | undefined;
   #closed = false;
   #closing = false;
-  #closePromise: Promise<Result<null, AnalysisError>> | undefined;
+  #closePromise:
+    | Promise<Result<EngineCloseReport | null, AnalysisError>>
+    | undefined;
+  #closeReport: EngineCloseReport | null = null;
   #workspace: IdaWorkspace | undefined;
   #database: string | undefined;
   #expectedSession: string | undefined;
@@ -323,6 +331,12 @@ export class IdaSessionClient implements AnalysisClient {
   #openAttempted = false;
   #openOutcome: "unverified" | "reply_received" | "no_worker" = "unverified";
   #ready = false;
+  #analysisCompleted = false;
+  #retainCompletedDatabase = false;
+  #databaseIdentityCurrent = false;
+  #completedDatabasePath: string | undefined;
+  #databaseSaveOutcome: "pending" | RetainedDatabaseReceipt["save"] = "pending";
+  #savedCloseRequested = false;
   #blockingSessions: readonly UpstreamSession[] | undefined;
   #callGraphAdvertised = false;
   #surveyAdvertised = false;
@@ -685,7 +699,81 @@ export class IdaSessionClient implements AnalysisClient {
         }),
       );
     }
+    this.#noteCompletedDatabaseRetention(failure);
     return err(failure);
+  }
+
+  #noteCompletedDatabaseRetention(failure: AnalysisError): void {
+    if (
+      !this.#analysisCompleted ||
+      this.config.mode !== "headless" ||
+      this.#workspace === undefined
+    )
+      return;
+    this.#retainCompletedDatabase = true;
+    if (
+      !this.#databaseIdentityCurrent ||
+      (idaCompatibilityProfile(this.config).protocol !== "hexrays" &&
+        this.#completedDatabasePath === undefined)
+    )
+      this.#databaseSaveOutcome = "not_requested";
+    failure.retainDiagnostics({
+      retained_database: this.#retainedDatabaseDiagnostic(
+        this.#workspace.directory,
+        this.#databaseSaveOutcome,
+      ),
+    });
+  }
+
+  async #requestSavedClose(workspace: IdaWorkspace): Promise<boolean> {
+    if (
+      !this.#retainCompletedDatabase ||
+      !this.#databaseIdentityCurrent ||
+      idaCompatibilityProfile(this.config).protocol === "hexrays"
+    )
+      return false;
+    if (
+      this.#completedDatabasePath !== undefined &&
+      (await workspace.canSaveDatabaseAt(this.#completedDatabasePath))
+    )
+      return true;
+    this.#completedDatabasePath = undefined;
+    this.#databaseSaveOutcome = this.#savedCloseRequested
+      ? "unknown"
+      : "not_requested";
+    return false;
+  }
+
+  #retainedDatabaseDiagnostic<
+    Save extends "pending" | RetainedDatabaseReceipt["save"],
+  >(
+    workspace: string,
+    save: Save,
+  ): {
+    readonly workspace: string;
+    readonly idb_path?: string;
+    readonly save: Save;
+    readonly reason: string;
+  } {
+    return {
+      workspace,
+      ...(this.#completedDatabasePath === undefined
+        ? {}
+        : { idb_path: this.#completedDatabasePath }),
+      save,
+      reason:
+        save === "unknown"
+          ? this.#savedCloseRequested
+            ? "Auto-analysis completed before this later tool call failed. The worker was released, but REA could not confirm that the retained database was saved."
+            : "Auto-analysis completed before this later tool call failed. Hex-Rays close_database has no save argument, so the saved state of the retained database is unconfirmed."
+          : save === "not_requested"
+            ? this.#databaseIdentityCurrent
+              ? "Auto-analysis completed before this later tool call failed. REA could not verify a private save destination, so it keeps the workspace without requesting a save."
+              : "Auto-analysis completed before this later tool call failed. The current database identity is unverified, so REA keeps the workspace without requesting a save."
+            : save === "saved"
+              ? "Auto-analysis completed before this later tool call failed. The worker confirmed saving the database before release."
+              : "Auto-analysis completed before this later tool call failed. REA keeps the workspace and requests a save only when it can verify the private destination.",
+    };
   }
 
   async #start(operation: string): Promise<void> {
@@ -949,7 +1037,9 @@ export class IdaSessionClient implements AnalysisClient {
     options?: ExecutionOptions,
     onObserved?: (metadata: JsonValue) => void,
   ): Promise<JsonValue> {
+    if (this.config.mode === "headless") this.#databaseIdentityCurrent = false;
     let identity: string;
+    let completedDatabasePath: string | undefined;
     if (this.config.mode === "attached") {
       const raw = await this.#nativeMetadata(options?.signal);
       const metadata = attachedMetadataSchema.parse(raw);
@@ -996,12 +1086,14 @@ export class IdaSessionClient implements AnalysisClient {
               metadata.input_sha256.toLowerCase() !==
                 this.#workspace.inputSha256) ||
             !(await this.#workspace.verifyInputUnchanged())
-      )
+      ) {
+        this.#databaseIdentityCurrent = false;
         throw new IdaIdentityRefusal(
           "IDA headless input identity changed after target admission.",
           "Close the REA analysis session, confirm private-worker cleanup, then reopen the selected original target.",
           "headless_input",
         );
+      }
       if (metadata.auto_analysis_ready !== true)
         throw new AnalysisCapabilityUnavailableError(
           "ida",
@@ -1021,6 +1113,12 @@ export class IdaSessionClient implements AnalysisClient {
             diagnostics: { auto_analysis_ready: metadata.auto_analysis_ready },
           },
         );
+      this.#analysisCompleted = true;
+      if (
+        metadata.idb_path !== null &&
+        this.#workspace.containsPath(metadata.idb_path)
+      )
+        completedDatabasePath = metadata.idb_path;
       identity = JSON.stringify([
         this.#database,
         metadata.input_path,
@@ -1031,17 +1129,24 @@ export class IdaSessionClient implements AnalysisClient {
     if (
       this.#initialIdentity !== undefined &&
       identity !== this.#initialIdentity
-    )
+    ) {
+      this.#databaseIdentityCurrent = false;
       throw new IdaIdentityRefusal(
         "The IDA target or image base changed during the REA session; reopen the target.",
         "Close the REA analysis session and reopen the selected target after confirming the intended input and image base in IDA.",
         "session_identity",
       );
+    }
     this.#initialIdentity = identity;
+    if (this.config.mode === "headless") {
+      this.#databaseIdentityCurrent = true;
+      if (completedDatabasePath !== undefined)
+        this.#completedDatabasePath = completedDatabasePath;
+    }
     return this.#metadata;
   }
 
-  async close(): Promise<Result<null, AnalysisError>> {
+  async close(): Promise<Result<EngineCloseReport | null, AnalysisError>> {
     if (this.#closePromise !== undefined) return this.#closePromise;
     const closing = this.#closeOnce();
     const shared = closing.finally(() => {
@@ -1087,7 +1192,7 @@ export class IdaSessionClient implements AnalysisClient {
     return entries.length > 0;
   }
 
-  async #closeDatabase(database: string): Promise<boolean> {
+  async #closeDatabase(database: string, save = false): Promise<boolean> {
     if (idaCompatibilityProfile(this.config).protocol === "hexrays") {
       try {
         this.#hexRaysCloseReceipt = hexRaysCloseSchema.parse(
@@ -1101,29 +1206,37 @@ export class IdaSessionClient implements AnalysisClient {
         return false;
       }
     }
+    if (save) this.#savedCloseRequested = true;
     const response = await this.connection.call("idb_close", {
       database,
-      save: false,
+      save,
     });
     const closed = closeDatabaseSchema.safeParse(response);
     if (!closed.success) {
       if (!absentDatabaseCloseSchema(database).safeParse(response).success)
         throw closed.error;
+      if (save) this.#databaseSaveOutcome = "unknown";
       return true;
     }
+    const savedAsRequested = save
+      ? closed.data.saved === true
+      : closed.data.saved !== true;
     if (
       closed.data.session_id !== database ||
-      closed.data.saved === true ||
+      !savedAsRequested ||
       closed.data.owned !== true ||
       closed.data.backend !== "worker"
     )
       throw new AnalysisProtocolError(
-        "IDA database close did not confirm the requested owned, unsaved session release.",
+        save
+          ? "IDA database close did not confirm the requested owned, saved session release."
+          : "IDA database close did not confirm the requested owned, unsaved session release.",
       );
+    if (save) this.#databaseSaveOutcome = "saved";
     return true;
   }
 
-  async #closeOnce(): Promise<Result<null, AnalysisError>> {
+  async #closeOnce(): Promise<Result<EngineCloseReport | null, AnalysisError>> {
     const closed = await this.#closeSession();
     try {
       await this.#sourceReads.retryCleanup();
@@ -1135,22 +1248,27 @@ export class IdaSessionClient implements AnalysisClient {
         "close_binary",
       );
       return err(
-        closed.ok
-          ? descriptors
-          : analysisErrorWithCleanupDependencies(
-              closed.error,
-              descriptors,
-              "close_binary",
-            ),
+        retainCloseOutcome(
+          closed.ok
+            ? descriptors
+            : analysisErrorWithCleanupDependencies(
+                closed.error,
+                descriptors,
+                "close_binary",
+              ),
+          closed,
+        ),
       );
     }
     return closed;
   }
 
-  async #closeSession(): Promise<Result<null, AnalysisError>> {
+  async #closeSession(): Promise<
+    Result<EngineCloseReport | null, AnalysisError>
+  > {
     this.#closing = true;
     await this.#operations.drain();
-    if (this.#closed) return ok(null);
+    if (this.#closed) return ok(this.#closeReport);
     try {
       const workspace = this.#workspace;
       if (workspace !== undefined && this.#openAttempted) {
@@ -1190,7 +1308,10 @@ export class IdaSessionClient implements AnalysisClient {
         if (this.#database !== undefined) {
           if (
             !this.#databaseCloseCompleted &&
-            (await this.#closeDatabase(this.#database))
+            (await this.#closeDatabase(
+              this.#database,
+              await this.#requestSavedClose(workspace),
+            ))
           ) {
             this.#databaseCloseCompleted = true;
             this.#forgetReleasedSession(this.#database);
@@ -1222,9 +1343,23 @@ export class IdaSessionClient implements AnalysisClient {
         this.#openAttempted = false;
       }
       await this.connection.close();
-      await this.#workspace?.remove();
+      if (this.#retainCompletedDatabase && workspace !== undefined) {
+        await workspace.retain();
+        const save =
+          this.#databaseSaveOutcome !== "pending"
+            ? this.#databaseSaveOutcome
+            : idaCompatibilityProfile(this.config).protocol === "hexrays"
+              ? "unknown"
+              : "not_requested";
+        this.#closeReport = {
+          retained_database: this.#retainedDatabaseDiagnostic(
+            workspace.directory,
+            save,
+          ),
+        };
+      } else await workspace?.remove();
       this.#closed = true;
-      return ok(null);
+      return ok(this.#closeReport);
     } catch (cause: unknown) {
       this.connection.detach();
       const path = this.#workspace?.directory ?? "IDA MCP connection";

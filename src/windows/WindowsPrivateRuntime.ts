@@ -81,6 +81,22 @@ export const windowsRuntimeWriteTransientFailure = (
     ? undefined
     : new WindowsRuntimeWriteTransientUnavailableError();
 
+export class WindowsRuntimeKeepFilesUnavailableError extends RuntimeControlUnavailableError {
+  readonly code = "windows-native-control-unavailable";
+  readonly control = "runtime-keep-files";
+
+  constructor() {
+    super(
+      "The Windows native artifact does not support releasing a private runtime without deleting its directory.",
+      {
+        remediationAction:
+          "Matching package version alone is insufficient for a source checkout. Build the Windows native artifact from this exact source checkout using native/windows/README.md, or use the matching published release's source and artifact together. Repeating this request with the unchanged artifact will not succeed.",
+      },
+    );
+    this.name = "WindowsRuntimeKeepFilesUnavailableError";
+  }
+}
+
 const RUNTIME_CLEANUP_ATTEMPTS = 10;
 const RUNTIME_CLEANUP_RETRY_DELAY_MS = 100;
 
@@ -89,6 +105,9 @@ export class WindowsPrivateRuntime {
   #closed = false;
   #closing = false;
   readonly #closeAttempt = new RetryableClose();
+  #activeClose: Promise<void> | undefined;
+  #keepFilesPromise: Promise<void> | undefined;
+  #keepRequested = false;
   #unreleasedFiles: AnalysisCleanupLease[] = [];
   private constructor(
     readonly observation: z.infer<typeof runtimeSchema>,
@@ -249,8 +268,26 @@ export class WindowsPrivateRuntime {
   }
 
   close(): Promise<void> {
+    if (this.#keepRequested) return this.keepFiles();
     this.#closing = true;
-    return this.#closeAttempt.run(() => this.#remove());
+    const attempt = this.#closeAttempt.run(() => this.#remove());
+    this.#activeClose = attempt;
+    void attempt.catch(() => {
+      if (this.#activeClose === attempt) this.#activeClose = undefined;
+    });
+    return attempt;
+  }
+
+  keepFiles(): Promise<void> {
+    if (!this.#keepRequested && this.#activeClose !== undefined)
+      return this.#activeClose;
+    this.#keepRequested = true;
+    this.#closing = true;
+    this.#keepFilesPromise ??= this.#keepFiles().catch((cause: unknown) => {
+      this.#keepFilesPromise = undefined;
+      throw cause;
+    });
+    return this.#keepFilesPromise;
   }
 
   #assertOpen(): void {
@@ -266,6 +303,19 @@ export class WindowsPrivateRuntime {
       this.authority.call("runtime_snapshot_cancel", [this.observation.handle]);
     await this.#pending?.catch(() => undefined);
     await this.#closeRuntime();
+    this.#closed = true;
+    runtimes.delete(windowsRuntimeIdentityKey(this.observation));
+  }
+
+  async #keepFiles(): Promise<void> {
+    if (this.#closed) return;
+    if (this.authority.inspection.runtimeKeepFiles !== true)
+      throw new WindowsRuntimeKeepFilesUnavailableError();
+    if (this.#pending !== undefined)
+      this.authority.call("runtime_snapshot_cancel", [this.observation.handle]);
+    await this.#pending?.catch(() => undefined);
+    await this.#releaseAdmittedFiles();
+    this.authority.call("runtime_keep_files", [this.observation.handle]);
     this.#closed = true;
     runtimes.delete(windowsRuntimeIdentityKey(this.observation));
   }

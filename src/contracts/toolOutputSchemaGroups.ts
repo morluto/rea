@@ -2,7 +2,10 @@ import { artifactComparisonSummaryViewResultSchema } from "../domain/analysisVie
 import { bundleComparisonSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/bundleComparisonSummarySchema.js";
 import { artifactFamilyClusteringSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/artifactFamilyClusteringSummarySchema.js";
 import { coverageStatusSchema } from "../domain/coverage.js";
-import { discardedCheckpointEditsSchema } from "../domain/engineCloseReport.js";
+import {
+  discardedCheckpointEditsSchema,
+  retainedDatabaseReceiptSchema,
+} from "../domain/engineCloseReport.js";
 import { procedureReferencesSchema } from "../domain/native/procedureReferences.js";
 import {
   nativeAddressListSchema,
@@ -480,8 +483,13 @@ export const sessionOutputSchemas = {
             "All retained Evidence records, including observations without replay bindings.",
           ),
         checkpoint: discardedCheckpointEditsSchema.optional(),
+        retained_database: retainedDatabaseReceiptSchema.optional(),
       }),
-      z.strictObject({ checkpoint: discardedCheckpointEditsSchema }),
+      z.strictObject({
+        checkpoint: discardedCheckpointEditsSchema,
+        retained_database: retainedDatabaseReceiptSchema.optional(),
+      }),
+      z.strictObject({ retained_database: retainedDatabaseReceiptSchema }),
     ]),
   ),
   binary_session: lifecycleResultOf(

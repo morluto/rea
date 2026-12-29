@@ -9,7 +9,7 @@ import fs, { type BigIntStats } from "node:fs";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { lstat, open, realpath, stat, type FileHandle } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, isAbsolute, join, normalize } from "node:path";
+import { basename, dirname, isAbsolute, join, normalize } from "node:path";
 import {
   absoluteCallerPath,
   isQualifiedCallerPath,
@@ -71,6 +71,20 @@ export class IdaWorkspace {
     return (
       isQualifiedCallerPath(path) && isPathWithinRoot(this.directory, path)
     );
+  }
+
+  async canSaveDatabaseAt(path: string): Promise<boolean> {
+    if (!this.containsPath(path)) return false;
+    const parent = await realpath(dirname(path)).catch(() => undefined);
+    if (parent === undefined || !this.containsPath(parent)) return false;
+    try {
+      const destination = await lstat(path, { bigint: true });
+      return isRegularInputFile(destination) && destination.nlink === 1n;
+    } catch (cause: unknown) {
+      return (
+        cause instanceof Error && "code" in cause && cause.code === "ENOENT"
+      );
+    }
   }
 
   get inputSha256(): string | undefined {
@@ -207,6 +221,11 @@ export class IdaWorkspace {
         this.#inputStat = fileStatStamp(after);
     }
     return true;
+  }
+
+  async retain(): Promise<void> {
+    await this.#files.close();
+    await this.runtime.keepFiles();
   }
 
   async remove(): Promise<void> {

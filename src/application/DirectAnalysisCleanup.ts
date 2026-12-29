@@ -10,6 +10,10 @@ import { jsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { err, ok, type Result } from "../domain/result.js";
+import {
+  retainCloseOutcome,
+  type EngineCloseReport,
+} from "../domain/engineCloseReport.js";
 import type {
   AnalysisExecution,
   RetainedResourceScope,
@@ -57,12 +61,16 @@ export const withSessionCleanup = async <Value, CleanupFailure = Value>(
     error: AnalysisError,
     release?: AnalysisCleanupRelease,
   ) => CleanupFailure,
-  retained?: {
-    readonly scope: RetainedResourceScope;
-    readonly resource: string;
-    readonly translateFailure: (cause: unknown) => AnalysisError;
-  },
+  options: {
+    readonly retained?: {
+      readonly scope: RetainedResourceScope;
+      readonly resource: string;
+      readonly translateFailure: (cause: unknown) => AnalysisError;
+    };
+    readonly onClosed?: (report: EngineCloseReport | null) => void;
+  } = {},
 ): Promise<Value | CleanupFailure> => {
+  const { retained } = options;
   const release =
     retained === undefined ? undefined : new AnalysisCleanupRelease();
   const close = async () => {
@@ -126,9 +134,9 @@ export const withSessionCleanup = async <Value, CleanupFailure = Value>(
       cause,
     );
   }
-  return closed.ok
-    ? outcome.value
-    : onCleanupFailure(outcome.value, closed.error, release);
+  if (!closed.ok) return onCleanupFailure(outcome.value, closed.error, release);
+  options.onClosed?.(closed.value);
+  return outcome.value;
 };
 
 const failedFinalization = (
@@ -154,7 +162,10 @@ const failedFinalization = (
       ),
     },
   );
-  return withInheritedCleanupOwnership(failure, error);
+  return retainCloseOutcome(
+    withInheritedCleanupOwnership(failure, error),
+    err(error),
+  );
 };
 
 const failedOperation = (
