@@ -106,11 +106,18 @@ export const discoverSetupState = async (input: {
                 : detectedIds.has(client.name)
                   ? "needs_configuration"
                   : "missing";
+    const detected = detectedIds.has(client.name);
+    const remediation =
+      client.configPathError ??
+      (status === "invalid" || status === "foreign" || status === "unknown"
+        ? registration?.remediation
+        : undefined);
     return {
       client,
-      detected: detectedIds.has(client.name),
+      detected,
       configured,
       status,
+      ...(detected && remediation ? { remediation } : {}),
     };
   });
   const defaultClientIds = registrations
@@ -140,12 +147,14 @@ export const discoverSetupState = async (input: {
 const blockedSetupPlan = (
   selectedClients: readonly SetupClient[],
   blocker: string,
+  blockedClientIds: readonly string[] = [],
 ) => ({
   plannedActions: [],
   selectedClients,
   clientsToConfigure: [],
   skillClientsToInstall: [],
   blocker,
+  blockedClientIds,
 });
 
 export const planSetupActions = async (input: {
@@ -165,6 +174,7 @@ export const planSetupActions = async (input: {
   readonly clientsToConfigure: readonly SetupClient[];
   readonly skillClientsToInstall: readonly string[];
   readonly blocker?: string;
+  readonly blockedClientIds?: readonly string[];
 }> => {
   const byId = new Map(
     input.discovery.clients.map((client) => [client.name, client]),
@@ -197,7 +207,11 @@ export const planSetupActions = async (input: {
   });
   const inspections = await inspectSelectedClients(input, writeClients);
   if ("blocker" in inspections)
-    return blockedSetupPlan(selectedClients, inspections.blocker);
+    return blockedSetupPlan(
+      selectedClients,
+      inspections.blocker,
+      inspections.clientIds,
+    );
   const skillDestinations: SkillDestination[] = [];
   try {
     if (input.skillMode !== "skip") {
@@ -282,6 +296,12 @@ export const plannableClientIds = async (
     .map(({ client }) => client.name);
 };
 
+const sentence = (text: string): string => {
+  const trimmed = text.trimEnd();
+  if (trimmed.includes("\n")) return `${trimmed}\n`;
+  return /[.!?]$/u.test(trimmed) ? trimmed : `${trimmed}.`;
+};
+
 type ClientInspections = readonly {
   readonly client: SetupClient;
   readonly inspection: ClientConfigurationInspection;
@@ -290,7 +310,10 @@ type ClientInspections = readonly {
 const inspectSelectedClients = async (
   input: Parameters<typeof planSetupActions>[0],
   selectedClients: readonly SetupClient[],
-): Promise<ClientInspections | { readonly blocker: string }> => {
+): Promise<
+  | ClientInspections
+  | { readonly blocker: string; readonly clientIds: readonly string[] }
+> => {
   const inspections = await Promise.all(
     selectedClients.map(async (client) => ({
       client,
@@ -301,14 +324,22 @@ const inspectSelectedClients = async (
       ),
     })),
   );
-  const invalid = inspections.find(
-    ({ inspection }) => inspection.status === "invalid",
+  const invalid = inspections.flatMap(({ client, inspection }) =>
+    inspection.status === "invalid"
+      ? [{ client, remediation: inspection.remediation }]
+      : [],
   );
-  return invalid?.inspection.status === "invalid"
-    ? {
-        blocker: `${invalid.client.displayName ?? invalid.client.name}: ${invalid.inspection.remediation}`,
-      }
-    : inspections;
+  return invalid.length === 0
+    ? inspections
+    : {
+        blocker: invalid
+          .map(
+            ({ client, remediation }) =>
+              `${client.displayName ?? client.name}: ${sentence(remediation)}`,
+          )
+          .join(" "),
+        clientIds: invalid.map(({ client }) => client.name),
+      };
 };
 
 export const clientEnvironment = (

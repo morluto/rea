@@ -142,7 +142,9 @@ describe("setup workflow", () => {
     );
 
     expect(result.status).toBe("needs_human");
-    expect(result.remediation).toBe("Codex: Repair the existing TOML.");
+    expect(result.remediation).toBe(
+      "Codex: Repair the existing TOML. Setup made no changes.",
+    );
     expect(host.hopperInstalls).toBe(0);
     expect(host.configurations).toBe(0);
     expect(host.skillInstalls).toBe(0);
@@ -174,7 +176,7 @@ describe("setup workflow", () => {
 
     expect(result.status).toBe("needs_human");
     expect(result.remediation).toBe(
-      "Claude Desktop: Repair the existing JSON.",
+      "Claude Desktop: Repair the existing JSON. Setup made no changes.",
     );
     expect(host.configurations).toBe(0);
     expect(host.skillInstalls).toBe(0);
