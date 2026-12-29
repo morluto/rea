@@ -5977,6 +5977,7 @@
 * **analysisview:** mark the CLI and MCP boundary suites as distinct adapters ([3cd266f](https://github.com/morluto/rea/commit/3cd266f001f2b69102dba2a4bb19f1f9323982ec))
 * **android-ota:** check payload field rules on the reader ([#25345](https://github.com/morluto/rea/issues/25345)) ([3e7a16f](https://github.com/morluto/rea/commit/3e7a16f5606b5112611c1002d25a1a4b4d205364))
 * **android:** add unit tests for androidBootImageFormat ([a7a3aff](https://github.com/morluto/rea/commit/a7a3affc91f291c1dad751fa943f8d94af40f49e))
+* **android:** check JADX answers where they are interpreted ([#26497](https://github.com/morluto/rea/issues/26497)) ([5c581d2](https://github.com/morluto/rea/commit/5c581d2f49cca621a7f4c468981d7f41969858fd))
 * **android:** compare boot image facts across CLI and MCP ([#20166](https://github.com/morluto/rea/issues/20166)) ([40c9959](https://github.com/morluto/rea/commit/40c99596b2a3af0661693c0ba286827976c462c4))
 * **android:** compare retained OTA inventories and extraction across CLI and MCP ([#20476](https://github.com/morluto/rea/issues/20476)) ([dfd3c46](https://github.com/morluto/rea/commit/dfd3c463bd364eb0c23ff76fc964997eb1b1a3f4))
 * **android:** compare vbmeta facts across CLI and MCP ([#20114](https://github.com/morluto/rea/issues/20114)) ([fc9c916](https://github.com/morluto/rea/commit/fc9c9162271d4a4ccb3ba903c2421cd091d0ea2a))
