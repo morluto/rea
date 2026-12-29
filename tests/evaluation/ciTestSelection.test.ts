@@ -1495,13 +1495,14 @@ it("traces shared script modules to their tests and falls back for other consume
     }),
     "Input is not traced to tests: tests/fixtures/unreferenced.bin",
   );
-  expectFullPlan(
-    plan(["scripts/lib/shared.mjs"], {
-      ...sources,
-      "scripts/ci/scopes.mjs": 'import "../lib/shared.mjs";',
-    }),
-    "Script consumer is not traced: scripts/ci/scopes.mjs uses scripts/lib/shared.mjs",
-  );
+  for (const specifier of ["../lib/shared.mjs", "../lib/%73hared.mjs"])
+    expectFullPlan(
+      plan(["scripts/lib/shared.mjs"], {
+        ...sources,
+        "scripts/ci/scopes.mjs": `import "${specifier}";`,
+      }),
+      "Script consumer is not traced: scripts/ci/scopes.mjs uses scripts/lib/shared.mjs",
+    );
   expectFullPlan(
     plan(["scripts/build.mjs"], sources),
     "Input is not traced to tests: scripts/build.mjs",

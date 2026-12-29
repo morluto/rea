@@ -941,6 +941,7 @@ export function traceAffectedTests({ files, snapshot }) {
     const consumerSources = snapshot.read(consumers);
     for (const consumer of consumers) {
       const source = consumerSources.get(consumer) ?? "";
+      if (!mayImport(consumer, source, libraries)) continue;
       const targets = new Set(referencesOf(consumer, source).imports);
       const library = libraries.find(
         (path) =>
