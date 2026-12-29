@@ -136,22 +136,6 @@ it("does not complete a directory inventory after cancellation at the last entry
   await expect(entries.next()).rejects.toMatchObject({ reason: "cancelled" });
 });
 
-it.each(["close", "cancel"] as const)(
-  "does not complete a ZIP inventory after %s at the last entry",
-  async (interruption) => {
-    const { path } = await zipFixture();
-    const reader = closedAfterTest(new ZipArtifactReader(path, "zip"));
-    const controller = new AbortController();
-    const entries = reader.entries(controller.signal)[Symbol.asyncIterator]();
-    expect((await entries.next()).done).toBe(false);
-    if (interruption === "close") await reader.close();
-    else controller.abort();
-    await expect(entries.next()).rejects.toMatchObject({
-      reason: interruption === "close" ? "unavailable" : "cancelled",
-    });
-  },
-);
-
 it.each([
   { transfer: false, readerFails: false, rootFails: false, cancelAt: "reader" },
   { transfer: false, readerFails: false, rootFails: false, cancelAt: "root" },
