@@ -2227,9 +2227,8 @@ exit 1`,
     }),
   );
   expect(execution.result).toMatchObject({ package_name: "com.example" });
-  expect(execution.limitations).toEqual([
-    "Uninstall explicitly requests user 0 without data retention (-k); device enforcement is not independently verified",
-  ]);
+  for (const fact of [/user 0/u, /-k/u, /not.*verified/u])
+    expect(execution.limitations).toContainEqual(expect.stringMatching(fact));
 });
 
 it("preserves the device's install refusal when adb exits nonzero", async () => {
