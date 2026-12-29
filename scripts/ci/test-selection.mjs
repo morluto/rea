@@ -799,8 +799,8 @@ export function traceAffectedTests({ files, snapshot }) {
       references.set(file, referencesOf(file, sourceOf(file)));
     return references.get(file);
   };
-  const candidateImports = (file, targets) =>
-    references.has(file) || mayImport(file, sourceOf(file), targets)
+  const candidateImports = (file, targets, kind) =>
+    references.has(file) || mayImport(file, sourceOf(file), targets, kind)
       ? referencesFor(file).imports
       : undefined;
   const importsAny = (file, targets, pending = targets) =>
@@ -969,7 +969,7 @@ export function traceAffectedTests({ files, snapshot }) {
       helpers.filter((path) => LAUNCHES_BUILT_RUNTIME.test(sourceOf(path))),
     );
     for (const test of tests) {
-      const targets = candidateImports(test, changedOwners);
+      const targets = candidateImports(test, changedOwners, "directory");
       if (
         targets?.some((target) => changedOwners.has(posix.dirname(target))) &&
         (LAUNCHES_BUILT_RUNTIME.test(sourceOf(test)) ||
