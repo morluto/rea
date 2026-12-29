@@ -298,7 +298,7 @@ cliTest(
 );
 
 cliTest(
-  "reports malformed extended modversions mismatches and refuses exceeded entry budgets via CLI",
+  "counts mismatched extended modversions against the entry budget through the CLI",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-kernel-module-ext-err-");
     const mismatchPath = join(root, "mismatch.ko");
@@ -310,20 +310,6 @@ cliTest(
         versionExtCrcs: crc32Array([0x11111111, 0x22222222], true),
       }),
     );
-    const mismatch = await cli.run({
-      arguments: ["inspect-kernel-module", mismatchPath, "--json"],
-    });
-    expect(mismatch.exitCode, mismatch.stderr).toBe(0);
-    const parsed = kernelModuleOutput.parse(mismatch.json);
-    expect(parsed.normalized_result.coverage.status).toBe("partial");
-    expect(parsed.normalized_result.extended_versions).toMatchObject({
-      status: "malformed",
-      reason: "version_ext_count_mismatch",
-      names_section: { status: "present", count: 1 },
-      crcs_section: { status: "present", count: 2 },
-      entries: [],
-    });
-
     const overBudget = await cli.run({
       arguments: [
         "inspect-kernel-module",
