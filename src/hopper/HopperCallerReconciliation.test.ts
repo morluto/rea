@@ -4,14 +4,7 @@ import type { HopperClient } from "./HopperClient.js";
 import { procedureIdentity as identity } from "./HopperReplyContracts.fixture.js";
 import { reconcileHopperCallers } from "./HopperCallerReconciliation.js";
 import { AnalysisWorkScope } from "../ports/AnalysisWorkScope.js";
-import {
-  formatHopperCallerScanReason,
-  HOPPER_CALLER_SCAN_RETENTION_BYTES,
-} from "../domain/native/hopperCallerReconciliation.js";
-import {
-  hopperCallerScanBudgetForMilliseconds,
-  hopperCallerScanRecovery,
-} from "../config/hopperCallerScanBudget.js";
+import { HOPPER_CALLER_SCAN_RETENTION_BYTES } from "../domain/native/hopperCallerReconciliation.js";
 import {
   AnalysisOutputError,
   AnalysisResourceConstraintError,
@@ -76,31 +69,57 @@ const referenceResult = {
   references: [],
 };
 
-it("builds one forward index for successive queries in a workflow", async () => {
-  const callTool = vi
-    .fn()
-    .mockImplementation((method, args: { start: number }) =>
-      Promise.resolve(ok(reply(method, args.start))),
-    );
-  const client = { callTool } as unknown as HopperClient;
-  const scope = new AnalysisWorkScope();
-  const options = { workScope: scope };
-  const first = await reconcileHopperCallers(
-    client,
+type ScanClient = { readonly callTool: ReturnType<typeof vi.fn> };
+type ScanOptions = Parameters<typeof reconcileHopperCallers>[4];
+const scanCallers = (
+  client: ScanClient,
+  { native = base, options }: { native?: object; options?: ScanOptions } = {},
+) =>
+  reconcileHopperCallers(
+    client as unknown as HopperClient,
     "procedure_callers",
     { procedure: "name" },
-    ok(base),
+    ok(native) as Parameters<typeof reconcileHopperCallers>[3],
     options,
     250,
   );
-  const second = await reconcileHopperCallers(
-    client,
+const scanReferences = (
+  client: ScanClient,
+  { options }: { options?: ScanOptions } = {},
+) =>
+  reconcileHopperCallers(
+    client as unknown as HopperClient,
     "procedure_references",
     { procedure: "name", direction: "incoming" },
     ok(referenceResult),
     options,
     250,
   );
+const pagedScan = (pageAt: (start: number) => object = page) =>
+  vi.fn((method: string, args: { start: number }) =>
+    Promise.resolve(
+      ok(
+        method === "rea_caller_scan_target"
+          ? reply(method)
+          : pageAt(args.start),
+      ),
+    ),
+  );
+const onlyPage = (...items: readonly object[]) => ({
+  start: 0,
+  next: items.length,
+  total: items.length,
+  oversized: false,
+  items,
+});
+
+it("builds one forward index for successive queries in a workflow", async () => {
+  const callTool = pagedScan();
+  const client = { callTool };
+  const scope = new AnalysisWorkScope();
+  const options = { workScope: scope };
+  const first = await scanCallers(client, { options });
+  const second = await scanReferences(client, { options });
   if (!first.ok) throw first.error;
   expect(first.value.result).toEqual(["0x3000"]);
   expect(first.value.rawResult).toMatchObject({
@@ -148,14 +167,7 @@ it("builds one forward index for successive queries in a workflow", async () => 
     callTool.mock.calls.filter(([method]) => method === "rea_caller_scan_page"),
   ).toHaveLength(2);
   scope.clear();
-  await reconcileHopperCallers(
-    client,
-    "procedure_callers",
-    { procedure: "name" },
-    ok(base),
-    options,
-    250,
-  );
+  await scanCallers(client, { options });
   expect(
     callTool.mock.calls.filter(([method]) => method === "rea_caller_scan_page"),
   ).toHaveLength(4);
@@ -167,36 +179,17 @@ it("links each compact call site to its owning caller address", async () => {
     source_address: "0x5004",
     source_procedure: "caller" as const,
   };
-  const callTool = vi.fn().mockImplementation((method: string) =>
-    Promise.resolve(
-      ok(
-        method === "rea_caller_scan_target"
-          ? reply(method)
-          : {
-              start: 0,
-              next: 2,
-              total: 2,
-              oversized: false,
-              items: [
-                { caller, callees: [], references: [compactEdge] },
-                {
-                  caller: other,
-                  callees: [target.address],
-                  references: [otherEdge],
-                },
-              ],
-            },
-      ),
+  const callTool = pagedScan(() =>
+    onlyPage(
+      { caller, callees: [], references: [compactEdge] },
+      {
+        caller: other,
+        callees: [target.address],
+        references: [otherEdge],
+      },
     ),
   );
-  const result = await reconcileHopperCallers(
-    { callTool } as unknown as HopperClient,
-    "procedure_callers",
-    { procedure: "name" },
-    ok(base),
-    undefined,
-    250,
-  );
+  const result = await scanCallers({ callTool });
   if (!result.ok) throw result.error;
   expect(result.value.rawResult).toMatchObject({
     forward_observations: {
@@ -222,20 +215,8 @@ it("links each compact call site to its owning caller address", async () => {
 });
 
 it("merges paged call sites and pins the selected target", async () => {
-  const callTool = vi
-    .fn()
-    .mockImplementation((method, args: { start: number }) =>
-      Promise.resolve(ok(reply(method, args.start))),
-    );
-  const client = { callTool } as unknown as HopperClient;
-  const result = await reconcileHopperCallers(
-    client,
-    "procedure_references",
-    { procedure: "name", direction: "incoming" },
-    ok(referenceResult),
-    undefined,
-    250,
-  );
+  const callTool = pagedScan();
+  const result = await scanReferences({ callTool });
   if (!result.ok) throw result.error;
   expect(result.value.result).toMatchObject({ references: [edge] });
   expect(result.value.scan).toMatchObject({
@@ -245,27 +226,12 @@ it("merges paged call sites and pins the selected target", async () => {
     instructions_complete: true,
     native_callers_complete: null,
   });
-  if (result.value.scan === undefined) throw new Error("missing scan facts");
-  expect(result.value.reason).toBe(
-    formatHopperCallerScanReason(result.value.scan),
-  );
+  expect(result.value.reason).toContain("examined 65 of 65 procedures");
   expect(callTool.mock.calls[2]?.[1]).toMatchObject({ start: 64 });
 });
 it("does not reuse a previous scan", async () => {
-  const callTool = vi
-    .fn()
-    .mockImplementation((method, args: { start: number }) =>
-      Promise.resolve(ok(reply(method, args.start))),
-    );
-  const client = { callTool } as unknown as HopperClient;
-  const result = await reconcileHopperCallers(
-    client,
-    "procedure_callers",
-    { procedure: "name" },
-    ok(base),
-    undefined,
-    250,
-  );
+  const callTool = pagedScan();
+  const result = await scanCallers({ callTool });
   expect(result.ok && result.value.result).toEqual(["0x3000"]);
   callTool.mockImplementation((method, args: { start: number }) =>
     Promise.resolve(
@@ -283,14 +249,7 @@ it("does not reuse a previous scan", async () => {
       ),
     ),
   );
-  const changed = await reconcileHopperCallers(
-    client,
-    "procedure_callers",
-    { procedure: "name" },
-    ok(base),
-    undefined,
-    250,
-  );
+  const changed = await scanCallers({ callTool });
   if (!changed.ok) throw changed.error;
   expect(changed.value.result).toEqual([]);
 });
@@ -300,13 +259,11 @@ it("stops between pages on cancellation", async () => {
     controller.abort("test cancellation");
     return Promise.resolve(ok(reply(method)));
   });
-  const result = await reconcileHopperCallers(
-    { callTool } as unknown as HopperClient,
-    "procedure_callers",
-    {},
-    ok(base),
-    { signal: controller.signal },
-    250,
+  const result = await scanCallers(
+    { callTool },
+    {
+      options: { signal: controller.signal },
+    },
   );
   if (result.ok) throw new Error("expected the caller scan to fail");
   expect(result.error._tag).toBe("AnalysisCancelledError");
@@ -325,29 +282,22 @@ it("stops between pages on cancellation", async () => {
 });
 it("preserves cancellation while reporting the last page", async () => {
   const controller = new AbortController();
-  const callTool = vi
-    .fn()
-    .mockImplementation((method: string) =>
-      Promise.resolve(
-        ok(
-          method === "rea_caller_scan_target"
-            ? reply(method)
-            : { ...page(64), start: 0, next: 1, total: 1 },
-        ),
-      ),
-    );
+  const callTool = pagedScan(() => ({
+    ...page(64),
+    start: 0,
+    next: 1,
+    total: 1,
+  }));
   const progress = {
     report: async () => {
       controller.abort("cancelled in progress");
     },
   };
-  const result = await reconcileHopperCallers(
-    { callTool } as unknown as HopperClient,
-    "procedure_callers",
-    {},
-    ok(base),
-    { signal: controller.signal, progress },
-    250,
+  const result = await scanCallers(
+    { callTool },
+    {
+      options: { signal: controller.signal, progress },
+    },
   );
   if (result.ok) throw new Error("expected the caller scan to fail");
   expect(result.error.cause).toBe("cancelled in progress");
@@ -384,14 +334,7 @@ it("retains completed pages when a later scan page fails", async () => {
       ),
     );
   });
-  const result = await reconcileHopperCallers(
-    { callTool } as unknown as HopperClient,
-    "procedure_callers",
-    {},
-    ok(base),
-    undefined,
-    250,
-  );
+  const result = await scanCallers({ callTool });
   if (result.ok) throw new Error("expected the caller scan to fail");
   expect(result.error).toMatchObject({ _tag: "AnalysisOutputError" });
   expect(result.error.partialObservation).toMatchObject({
@@ -406,35 +349,19 @@ it("retains completed pages when a later scan page fails", async () => {
   });
 });
 it("reports a changing inventory as incomplete", async () => {
-  const callTool = vi
-    .fn()
-    .mockImplementation((method, args: { start: number }) =>
-      Promise.resolve(
-        ok(
-          method === "rea_caller_scan_target"
-            ? reply(method)
-            : { ...page(args.start), total: args.start === 0 ? 65 : 66 },
-        ),
-      ),
-    );
-  const result = await reconcileHopperCallers(
-    { callTool } as unknown as HopperClient,
-    "procedure_callers",
-    {},
-    ok(base),
-    undefined,
-    250,
-  );
+  const callTool = pagedScan((start) => ({
+    ...page(start),
+    total: start === 0 ? 65 : 66,
+  }));
+  const result = await scanCallers({ callTool });
   if (!result.ok) throw result.error;
   expect(result.value.scan).toMatchObject({
     examined_procedures: 64,
     procedure_total: 65,
     stop: { code: "inventory_changed" },
   });
-  if (result.value.scan === undefined) throw new Error("missing scan facts");
-  expect(result.value.reason).toBe(
-    formatHopperCallerScanReason(result.value.scan),
-  );
+  expect(result.value.reason).toContain("examined 64 of 65 procedures");
+  expect(result.value.reason).toContain("inventory changed");
 });
 
 it("retains original callers and reports a procedure that exceeds the page allowance", async () => {
@@ -443,13 +370,11 @@ it("retains original callers and reports a procedure that exceeds the page allow
     .mockResolvedValue(
       ok({ start: 0, next: 0, total: 65, oversized: true, items: [] }),
     );
-  const result = await reconcileHopperCallers(
-    { callTool } as unknown as HopperClient,
-    "procedure_callers",
-    {},
-    ok({ ...base, callers: ["0x1000"] }),
-    undefined,
-    250,
+  const result = await scanCallers(
+    { callTool },
+    {
+      native: { ...base, callers: ["0x1000"] },
+    },
   );
   if (!result.ok) throw result.error;
   expect(result.value.result).toEqual(["0x1000"]);
@@ -461,10 +386,10 @@ it("retains original callers and reports a procedure that exceeds the page allow
       allowance_bytes: 512 * 1024,
     },
   });
-  if (result.value.scan === undefined) throw new Error("missing scan facts");
-  expect(result.value.reason).toBe(
-    `${formatHopperCallerScanReason(result.value.scan)} ${hopperCallerScanRecovery(result.value.scan, hopperCallerScanBudgetForMilliseconds(250))}`,
+  expect(result.value.reason).toContain(
+    "a single procedure exceeded the 524288 byte page allowance",
   );
+  expect(result.value.reason).toContain("no runtime override");
 });
 
 it("refuses expanded reference copies that exceed the retained scan budget", async () => {
@@ -498,14 +423,7 @@ it("refuses expanded reference copies that exceed the retained scan budget", asy
       ),
     ),
   );
-  const result = await reconcileHopperCallers(
-    { callTool } as unknown as HopperClient,
-    "procedure_references",
-    { procedure: "name", direction: "incoming" },
-    ok(referenceResult),
-    undefined,
-    250,
-  );
+  const result = await scanReferences({ callTool });
   if (result.ok) throw new Error("expected the caller scan to fail");
   expect(result.error).toBeInstanceOf(AnalysisResourceConstraintError);
   expect(result.error).toMatchObject({
@@ -546,13 +464,15 @@ it("reports truncated target instructions and native callers", async () => {
     .mockResolvedValue(
       ok({ start: 0, next: 0, total: 0, oversized: false, items: [] }),
     );
-  const result = await reconcileHopperCallers(
-    { callTool } as unknown as HopperClient,
-    "procedure_callers",
-    {},
-    ok({ ...base, instructions_complete: false, callers_complete: false }),
-    undefined,
-    250,
+  const result = await scanCallers(
+    { callTool },
+    {
+      native: {
+        ...base,
+        instructions_complete: false,
+        callers_complete: false,
+      },
+    },
   );
   if (!result.ok) throw result.error;
   expect(result.value.scan).toMatchObject({
@@ -562,10 +482,13 @@ it("reports truncated target instructions and native callers", async () => {
     instructions_complete: false,
     native_callers_complete: false,
   });
-  if (result.value.scan === undefined) throw new Error("missing scan facts");
-  expect(result.value.reason).toBe(
-    `${formatHopperCallerScanReason(result.value.scan)} ${hopperCallerScanRecovery(result.value.scan, hopperCallerScanBudgetForMilliseconds(250))}`,
+  expect(result.value.reason).toContain(
+    "Target instruction enumeration reached the 524288 byte allowance",
   );
+  expect(result.value.reason).toContain(
+    "Native caller enumeration reached the 524288 byte allowance",
+  );
+  expect(result.value.reason).toContain("no runtime override");
 });
 
 it("counts UTF-8 JSON bytes on compact pages and shared expanded references against the retention budget", async () => {
@@ -574,35 +497,14 @@ it("counts UTF-8 JSON bytes on compact pages and shared expanded references agai
     ...compactEdge,
     source_address: `0x${(0x3000 + index * 4).toString(16)}`,
   }));
-  const callTool = vi.fn().mockImplementation((method: string) =>
-    Promise.resolve(
-      ok(
-        method === "rea_caller_scan_target"
-          ? reply(method)
-          : {
-              start: 0,
-              next: 1,
-              total: 1,
-              oversized: false,
-              items: [
-                {
-                  caller: utf8Caller,
-                  callees: [target.address],
-                  references: refs,
-                },
-              ],
-            },
-      ),
-    ),
+  const callTool = pagedScan(() =>
+    onlyPage({
+      caller: utf8Caller,
+      callees: [target.address],
+      references: refs,
+    }),
   );
-  const result = await reconcileHopperCallers(
-    { callTool } as unknown as HopperClient,
-    "procedure_references",
-    { procedure: "name", direction: "incoming" },
-    ok(referenceResult),
-    undefined,
-    250,
-  );
+  const result = await scanReferences({ callTool });
   if (result.ok)
     throw new Error("expected expanded references to exceed retention");
   expect(result.error).toBeInstanceOf(AnalysisResourceConstraintError);
@@ -617,29 +519,10 @@ it("counts UTF-8 JSON bytes on compact pages and shared expanded references agai
   });
 
   const hugePageCaller = { ...caller, name: "😀".repeat(1_100_000) };
-  const pageOverCall = vi.fn().mockImplementation((method: string) =>
-    Promise.resolve(
-      ok(
-        method === "rea_caller_scan_target"
-          ? reply(method)
-          : {
-              start: 0,
-              next: 1,
-              total: 1,
-              oversized: false,
-              items: [{ caller: hugePageCaller, callees: [], references: [] }],
-            },
-      ),
-    ),
+  const pageOverCall = pagedScan(() =>
+    onlyPage({ caller: hugePageCaller, callees: [], references: [] }),
   );
-  const pageStop = await reconcileHopperCallers(
-    { callTool: pageOverCall } as unknown as HopperClient,
-    "procedure_callers",
-    { procedure: "name" },
-    ok(base),
-    undefined,
-    250,
-  );
+  const pageStop = await scanCallers({ callTool: pageOverCall });
   if (!pageStop.ok) throw pageStop.error;
   expect(pageStop.value.scan).toMatchObject({
     examined_procedures: 0,
