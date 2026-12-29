@@ -6383,6 +6383,7 @@
 * **electron:** reuse fuse architecture coverage across adapters ([#20657](https://github.com/morluto/rea/issues/20657)) ([64e8658](https://github.com/morluto/rea/commit/64e8658521ddd6edbb1e5693428457b42f6e408e))
 * **electron:** table the unknown call-path attribution cases ([#24122](https://github.com/morluto/rea/issues/24122)) ([fdf2e81](https://github.com/morluto/rea/commit/fdf2e81e219799fefeda3c30673f392ede3edc8c))
 * **elf:** align target refusal conformance with ELF diagnostics ([#21175](https://github.com/morluto/rea/issues/21175)) ([ee592a6](https://github.com/morluto/rea/commit/ee592a61f3b64717d52e7b21d586a93a9279b659))
+* **elf:** check debug link note rules on the parser ([#26570](https://github.com/morluto/rea/issues/26570)) ([fe4daf7](https://github.com/morluto/rea/commit/fe4daf77b607ff6863d301cbfcd4ab3c2535f68a))
 * **elf:** compare kernel build config evidence across CLI and MCP ([#19961](https://github.com/morluto/rea/issues/19961)) ([3a98825](https://github.com/morluto/rea/commit/3a988251f6f92fd6f87d9b0bb06a7e2b7df9d7ea))
 * **elf:** compare note evidence and recovery across CLI and MCP ([#20483](https://github.com/morluto/rea/issues/20483)) ([b058e86](https://github.com/morluto/rea/commit/b058e864411fcfa4bb102e298624137399d8e78b))
 * **elf:** compare unmapped initializer evidence across CLI and MCP ([#20728](https://github.com/morluto/rea/issues/20728)) ([21702b3](https://github.com/morluto/rea/commit/21702b3654b22dbc9300a8c7982e93d82479da9f))
