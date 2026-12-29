@@ -1,9 +1,19 @@
-export const unsupportedRuntimeMessage = (range, version) => {
+const OLDEST_SUPPORTED_BUN = "1.5.0";
+
+export const unsupportedRuntimeMessage = (range, version, bunVersion) => {
   if (typeof range !== "string" || range.length === 0) return undefined;
   if (satisfiesNodeRange(range, version)) return undefined;
+  if (bunVersion !== undefined)
+    return (
+      `REA requires Bun ${OLDEST_SUPPORTED_BUN} or later; this is Bun ${bunVersion}. ` +
+      "Update Bun, for example with `bun upgrade`, then retry. " +
+      `You can also use ${supportedReleaseProse(range)} from https://nodejs.org/en/download. ` +
+      "You can ask your agent to help."
+    );
   return (
     `REA requires ${supportedReleaseProse(range)}; this process runs Node.js ${version}. ` +
-    "Install a supported release, then retry."
+    "Install a supported release from https://nodejs.org/en/download, then retry. " +
+    "You can ask your agent to help."
   );
 };
 

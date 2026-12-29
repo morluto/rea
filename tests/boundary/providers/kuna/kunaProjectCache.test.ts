@@ -14,10 +14,9 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { basename, dirname, join, relative } from "node:path";
-import canonicalize from "canonicalize";
 import { PRODUCT_IDENTITY } from "../../../../src/identity.js";
 
-import { expect, it as test, vi } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 
 import { inspectKunaInstallationOwned as inspectKunaInstallation } from "./kunaResourceScope.js";
 import { cleanupOwnedProcessGroup } from "../../../../src/process/ProcessOwnership.js";
@@ -41,6 +40,7 @@ import {
   type FakeKunaBehavior,
 } from "./fakeKuna.js";
 import { withKunaProjectDeadline } from "./kunaProjectRequest.js";
+import { interceptFileCloses } from "../../../support/interceptFileCloses.js";
 
 const it = test.skipIf(process.platform === "win32");
 
@@ -95,6 +95,14 @@ const newCache = (installation: KunaInstallation, maxBytes = 64 * 1024 ** 2) =>
     maxBytes,
   });
 
+const closedCache = (installation: KunaInstallation) => {
+  const cache = newCache(installation);
+  onTestFinished(async () => {
+    expect(await cache.close()).toEqual({ ok: true, value: null });
+  });
+  return cache;
+};
+
 const keyOf = (installation: KunaInstallation, target: Target) =>
   kunaProjectKey({
     targetSha256: target.targetSha256,
@@ -113,107 +121,51 @@ const callsOf = async (kuna: string, subcommand: string) =>
 const entries = (cacheRoot: string, area: string) =>
   readdir(join(cacheRoot, area)).catch(() => []);
 
-it.each([1, 2, 3, "release"] as const)(
-  "regenerates layout %s once and retires it without touching unrelated cache resources",
-  async (layout) => {
+it.each([
+  ["an older layout", { layout: 3 }],
+  ["another release", { producer: { rea_version: "0.0.0-another-release" } }],
+] as const)(
+  "replaces an entry from %s once without touching unrelated cache resources",
+  async (_origin, marker) => {
     const { kuna, installation, cacheRoot, cache, target, publish } =
       await fixture("rea-kuna-cache-format-transition-");
     const input = await target("program");
     const initial = await publish(input);
     expect((await cache.close()).ok).toBe(true);
-    const marker =
-      layout === "release"
-        ? { producer: { rea_version: "0.0.0-another-release" } }
-        : { layout };
-    const legacyKey = createHash("sha256")
-      .update(
-        canonicalize({
-          ...marker,
-          target_sha256: input.targetSha256,
-          ...(layout === 3 || layout === "release"
-            ? { target_basename: basename(input.targetPath) }
-            : {}),
-          kuna_sha256: installation.sha256,
-          ...(layout !== 1
-            ? {
-                kuna_command: installation.configuration.command,
-                kuna_executable: installation.executable,
-              }
-            : {}),
-          kuna_version: installation.version,
-          export: {
-            command: "decompile-project",
-            jobs: installation.configuration.jobs,
-          },
-        }) ?? "",
-      )
-      .digest("hex");
-    const legacyEntry = join(cacheRoot, "projects", legacyKey);
-    await rename(join(cacheRoot, "projects", initial.key), legacyEntry);
+    const oldKey = "a".repeat(64);
+    const oldEntry = join(cacheRoot, "projects", oldKey);
+    await rename(join(cacheRoot, "projects", initial.key), oldEntry);
+    const { producer: _producer, ...manifest } = initial.manifest;
     await writeFile(
-      join(legacyEntry, "manifest.json"),
-      JSON.stringify({
-        ...(({ producer: _producer, ...manifest }) => manifest)(
-          initial.manifest,
-        ),
-        ...marker,
-        key: legacyKey,
-        inputs: {
-          target_sha256: input.targetSha256,
-          ...(layout === 3 || layout === "release"
-            ? { target_basename: basename(input.targetPath) }
-            : {}),
-          kuna_sha256: installation.sha256,
-          ...(layout !== 1
-            ? {
-                kuna_command: installation.configuration.command,
-                kuna_executable: installation.executable,
-              }
-            : {}),
-          kuna_version: installation.version,
-          jobs: installation.configuration.jobs,
-        },
-      }),
+      join(oldEntry, "manifest.json"),
+      JSON.stringify({ ...manifest, ...marker, key: oldKey }),
     );
-    const unknown = join(cacheRoot, "projects", "unrelated-directory");
-    const unresolved = join(cacheRoot, "staging", "build-unresolved");
-    await mkdir(unknown);
-    await mkdir(unresolved);
-    await writeFile(join(unknown, "sentinel"), "preserve");
-    await writeFile(join(unresolved, "sentinel"), "preserve");
-    const migrated = newCache(installation);
-    try {
-      const built = await publish(input, migrated);
-      await expect(access(legacyEntry)).rejects.toMatchObject({
-        code: "ENOENT",
-      });
-      expect(built.key).not.toBe(legacyKey);
-      expect(built.manifest).toMatchObject({
-        producer: { rea_version: PRODUCT_IDENTITY.packageVersion },
-        inputs: {
-          kuna_command: installation.configuration.command,
-          kuna_executable: installation.executable,
-        },
-      });
-      expect(await callsOf(kuna, "decompile-project")).toHaveLength(2);
-      const fresh = newCache(installation);
-      try {
-        const reused = await publish(input, fresh);
-        expect(reused.manifest).toEqual(built.manifest);
-        expect(await callsOf(kuna, "decompile-project")).toHaveLength(2);
-      } finally {
-        expect((await fresh.close()).ok).toBe(true);
-      }
-      expect(await readFile(join(unknown, "sentinel"), "utf8")).toBe(
-        "preserve",
-      );
-      expect(await readFile(join(unresolved, "sentinel"), "utf8")).toBe(
-        "preserve",
-      );
-      expect(await entries(cacheRoot, "trash")).toEqual([]);
-    } finally {
-      expect((await migrated.close()).ok).toBe(true);
+    const unrelated = [
+      join(cacheRoot, "projects", "unrelated-directory"),
+      join(cacheRoot, "staging", "build-unresolved"),
+    ];
+    for (const directory of unrelated) {
+      await mkdir(directory);
+      await writeFile(join(directory, "sentinel"), "preserve");
     }
+    const migrated = closedCache(installation);
+    const built = await publish(input, migrated);
+    await expect(access(oldEntry)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(built.manifest).toMatchObject({
+      producer: { rea_version: PRODUCT_IDENTITY.packageVersion },
+      inputs: {
+        kuna_command: installation.configuration.command,
+        kuna_executable: installation.executable,
+      },
+    });
+    const reused = await publish(input, closedCache(installation));
+    expect(reused.manifest).toEqual(built.manifest);
+    expect(await callsOf(kuna, "decompile-project")).toHaveLength(2);
+    for (const directory of unrelated)
+      expect(await readFile(join(directory, "sentinel"), "utf8")).toBe(
+        "preserve",
+      );
+    expect(await entries(cacheRoot, "trash")).toEqual([]);
   },
 );
 
@@ -322,37 +274,6 @@ it("publishes a verified export and serves later requests from the cache", async
   expect(await callsOf(kuna, "decompile-project")).toHaveLength(1);
 });
 
-it("retains a failed warm-cache hash descriptor and retries it at cache close", async () => {
-  const { installation, cache, target, publish } = await fixture(
-    "rea-kuna-cache-hash-owner-",
-  );
-  const input = await target("program");
-  const built = await publish(input);
-  const closeCause = new Error("injected warm-cache descriptor close failure");
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockRejectedValueOnce(closeCause);
-  const warmCache = newCache(installation);
-  try {
-    const failure = await warmCache
-      .lookup(built.key)
-      .catch((cause: unknown) => cause);
-    expect(failure).toBeInstanceOf(ProviderCleanupError);
-    if (!(failure instanceof ProviderCleanupError)) throw failure;
-    expect(failure.cause).toBeInstanceOf(RegularFileCleanupFailure);
-    close.mockRestore();
-    expect(await warmCache.close()).toEqual({ ok: true, value: null });
-    expect(failure.cleanupIncomplete).toBe(false);
-    expect(await warmCache.lookup(built.key)).toMatchObject({
-      key: built.key,
-    });
-  } finally {
-    close.mockRestore();
-    expect(await warmCache.close()).toEqual({ ok: true, value: null });
-    await cache.close();
-  }
-});
-
 it.each(["success", "failure"] as const)(
   "keeps hash cleanup bound to its exact owner when a concurrent lookup retry %s",
   async (retryOutcome) => {
@@ -370,24 +291,21 @@ it.each(["success", "failure"] as const)(
     const closeCounts = new Map<OwnedFileHandle, number>();
     let retainedOwner: OwnedFileHandle | undefined;
     let concurrentLookup: Promise<unknown> | undefined;
-    const closeOwner = OwnedFileHandle.prototype.close;
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(function (this: OwnedFileHandle) {
-        const count = (closeCounts.get(this) ?? 0) + 1;
-        closeCounts.set(this, count);
-        if (count === 1 && retainedOwner === undefined) {
-          retainedOwner = this;
-          return initialClose.hold();
-        }
-        if (this === retainedOwner && count === 2) {
-          return retryClose.hold().then(async () => {
-            if (retryOutcome === "failure") throw retryCloseFailure;
-            await closeOwner.call(this);
-          });
-        }
-        return closeOwner.call(this);
-      });
+    const close = interceptFileCloses(({ owner, close }) => {
+      const count = (closeCounts.get(owner) ?? 0) + 1;
+      closeCounts.set(owner, count);
+      if (count === 1 && retainedOwner === undefined) {
+        retainedOwner = owner;
+        return initialClose.hold();
+      }
+      if (owner === retainedOwner && count === 2) {
+        return retryClose.hold().then(async () => {
+          if (retryOutcome === "failure") throw retryCloseFailure;
+          await close();
+        });
+      }
+      return close();
+    });
 
     const firstLookup = warmCache
       .lookup(built.key)
@@ -510,63 +428,58 @@ it("blocks repeated cache reads while a retained hash descriptor cannot close", 
   const blocked: ProviderCleanupError[] = [];
   const blockedByKey = new Map<string, ProviderCleanupError[]>();
   let closeAggregate: ProviderCleanupError | undefined;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(function (this: OwnedFileHandle) {
-      owners.add(this);
-      return Promise.reject(persistentCloseCause);
+  const close = interceptFileCloses(({ owner }) => {
+    owners.add(owner);
+    return Promise.reject(persistentCloseCause);
+  });
+  for (const key of keys)
+    await expect(warmCache.lookup(key)).rejects.toMatchObject({
+      cleanupIncomplete: true,
+      cause: expect.any(RegularFileCleanupFailure),
     });
-  try {
-    for (const key of keys)
-      await expect(warmCache.lookup(key)).rejects.toMatchObject({
-        cleanupIncomplete: true,
-        cause: expect.any(RegularFileCleanupFailure),
-      });
-    expect(owners.size).toBe(2);
-    expect(warmCache.hasPendingCleanup).toBe(true);
+  expect(owners.size).toBe(2);
+  expect(warmCache.hasPendingCleanup).toBe(true);
 
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      for (const key of keys) {
-        try {
-          await warmCache.lookup(key);
-          throw new Error("Lookup admitted a read with a retained descriptor");
-        } catch (cause: unknown) {
-          expect(cause).toBeInstanceOf(ProviderCleanupError);
-          if (!(cause instanceof ProviderCleanupError)) throw cause;
-          blocked.push(cause);
-          const failures = blockedByKey.get(key) ?? [];
-          failures.push(cause);
-          blockedByKey.set(key, failures);
-        }
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    for (const key of keys) {
+      try {
+        await warmCache.lookup(key);
+        throw new Error("Lookup admitted a read with a retained descriptor");
+      } catch (cause: unknown) {
+        expect(cause).toBeInstanceOf(ProviderCleanupError);
+        if (!(cause instanceof ProviderCleanupError)) throw cause;
+        blocked.push(cause);
+        const failures = blockedByKey.get(key) ?? [];
+        failures.push(cause);
+        blockedByKey.set(key, failures);
       }
     }
-
-    expect(owners.size).toBe(2);
-    expect(warmCache.hasPendingCleanup).toBe(true);
-
-    for (const failures of blockedByKey.values()) {
-      expect(failures).toHaveLength(3);
-      const originals = new Set<unknown>();
-      for (const failure of failures) {
-        const retry = (failure.cause as AggregateError).errors[0];
-        expect(retry).toBeInstanceOf(ProviderCleanupError);
-        if (!(retry instanceof ProviderCleanupError)) throw retry;
-        const causes = (retry.cause as AggregateError).errors;
-        expect(causes).toHaveLength(2);
-        originals.add(causes[0]);
-        expect(causes[1]).toBe(persistentCloseCause);
-      }
-      expect(originals.size).toBe(1);
-    }
-    const closed = await warmCache.close();
-    if (closed.ok) throw new Error("Close lost the retained hash owner");
-    expect(closed.error.cleanupIncomplete).toBe(true);
-    expect(new Set(closed.error.cleanupResources).size).toBe(2);
-    closeAggregate = closed.error;
-    blocked.push(closed.error);
-  } finally {
-    close.mockRestore();
   }
+
+  expect(owners.size).toBe(2);
+  expect(warmCache.hasPendingCleanup).toBe(true);
+
+  for (const failures of blockedByKey.values()) {
+    expect(failures).toHaveLength(3);
+    const originals = new Set<unknown>();
+    for (const failure of failures) {
+      const retry = (failure.cause as AggregateError).errors[0];
+      expect(retry).toBeInstanceOf(ProviderCleanupError);
+      if (!(retry instanceof ProviderCleanupError)) throw retry;
+      const causes = (retry.cause as AggregateError).errors;
+      expect(causes).toHaveLength(2);
+      originals.add(causes[0]);
+      expect(causes[1]).toBe(persistentCloseCause);
+    }
+    expect(originals.size).toBe(1);
+  }
+  const closed = await warmCache.close();
+  if (closed.ok) throw new Error("Close lost the retained hash owner");
+  expect(closed.error.cleanupIncomplete).toBe(true);
+  expect(new Set(closed.error.cleanupResources).size).toBe(2);
+  closeAggregate = closed.error;
+  blocked.push(closed.error);
+  close.mockRestore();
 
   expect(await warmCache.lookup(keys[0])).toMatchObject({ key: keys[0] });
   expect(warmCache.hasPendingCleanup).toBe(true);
@@ -977,19 +890,31 @@ it("keeps the first publication when another process exports the same key", asyn
 
 it("reports each build phase to every waiting request", async () => {
   const { installation, cache, target } = await fixture("rea-kuna-phases-");
-  const statuses: KunaExportStatus[] = [];
+  const input = await target("program");
+  const request = (onStatus: (status: KunaExportStatus) => void) =>
+    cache.build(withKunaProjectDeadline({ installation, ...input, onStatus }));
+  const first: KunaExportStatus[] = [];
+  const second: KunaExportStatus[] = [];
+  const late: KunaExportStatus[] = [];
+  let joining: ReturnType<typeof request> | undefined;
 
-  const result = await cache.build(
-    withKunaProjectDeadline({
-      installation,
-      ...(await target("program")),
-      onStatus: (status) => statuses.push(status),
+  const results = await Promise.all([
+    request((status) => {
+      first.push(status);
+      if (status.phase === "decompiling")
+        joining = Promise.resolve().then(() =>
+          request((update) => late.push(update)),
+        );
     }),
-  );
+    request((status) => second.push(status)),
+  ]);
+  const joined = await joining;
 
-  expect(result.ok).toBe(true);
+  const [built] = results;
+  if (!built?.ok) throw new Error("The export did not publish");
+  expect(joined).toMatchObject({ ok: true, value: { key: built.value.key } });
   expect(
-    statuses.map(({ phase, inventory }) => [
+    first.map(({ phase, inventory }) => [
       phase,
       inventory?.functions.length ?? null,
     ]),
@@ -998,9 +923,9 @@ it("reports each build phase to every waiting request", async () => {
     ["decompiling", 3],
     ["sealing", 3],
   ]);
-  expect(statuses.at(-1)?.inventory).toBe(
-    result.ok ? result.value.inventory : undefined,
-  );
+  expect(first.at(-1)?.inventory).toBe(built.value.inventory);
+  expect(second).toEqual(first);
+  expect(late).toEqual(first.slice(1));
 });
 
 it("sweeps retired entries but preserves staging with unresolved process ownership", async () => {

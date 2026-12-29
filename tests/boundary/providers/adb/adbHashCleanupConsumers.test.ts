@@ -6,10 +6,10 @@ import { adbDouble } from "../../../support/adb/adbProcessDouble.js";
 
 import { AdbProvider } from "../../../../src/adb/AdbProvider.js";
 import * as regularFile from "../../../../src/filesystem/RegularFile.js";
-import { OwnedFileHandle } from "../../../../src/filesystem/OwnedFileHandle.js";
 import { AnalysisCancelledError } from "../../../../src/domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../../../src/domain/analysisErrorProjection.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
+import { interceptFileCloses } from "../../../support/interceptFileCloses.js";
 
 vi.mock("../../../../src/adb/AdbProcess.js", async (importOriginal) => ({
   ...(await importOriginal<
@@ -87,7 +87,6 @@ const watchDigestHandle = (
   },
 ) => {
   const nativeOpen = regularFile.openRegularFile;
-  const nativeClose = OwnedFileHandle.prototype.close;
   let opened: FileHandle | undefined;
   let closeFails = options.closeFails;
   vi.spyOn(regularFile, "openRegularFile").mockImplementation(
@@ -101,15 +100,13 @@ const watchDigestHandle = (
       return descriptor;
     },
   );
-  vi.spyOn(OwnedFileHandle.prototype, "close").mockImplementation(
-    async function (this: OwnedFileHandle) {
-      if (this.handle === opened) {
-        options.onClose?.();
-        if (closeFails) throw new Error("digest close denied");
-      }
-      await nativeClose.call(this);
-    },
-  );
+  interceptFileCloses(async ({ owner, close }) => {
+    if (owner.handle === opened) {
+      options.onClose?.();
+      if (closeFails) throw new Error("digest close denied");
+    }
+    await close();
+  });
   const allowClose = () => {
     closeFails = false;
   };

@@ -8,6 +8,7 @@ import { expect, it } from "vitest";
 import { z } from "zod";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { scriptImportClosure } from "../../support/scriptImportClosure.js";
 import {
   createTestWorkspace,
   removeTestWorkspace,
@@ -132,7 +133,11 @@ const runTurbo = (
     [
       "run",
       ...(typeof tasks === "string" ? [tasks] : tasks),
-      ...(dryRun ? ["--dry=json"] : ["--output-logs=errors-only"]),
+      ...(dryRun
+        ? ["--dry=json"]
+        : typeof tasks === "string"
+          ? ["--output-logs=errors-only"]
+          : ["--output-logs=new-only", "--concurrency=1"]),
       "--cache=local:rw,remote:r",
       "--cache-dir",
       cacheDirectory,
@@ -614,11 +619,11 @@ compilerTest.for(compilerCases)(
     await linkCompilerDependencies(root);
     await cp(compilerBaseline.cache, cache, { recursive: true });
     expect(taskHashes(root, compilerTasks, cache)).toEqual(hashes);
-    for (const task of compilerTasks) {
-      const warm = runTurbo(root, task, cache);
-      expect(warm.status, warm.stdout + warm.stderr).toBe(0);
-      expect(warm.stdout).toMatch(/Cached:\s+1 cached/u);
-    }
+    const warm = runTurbo(root, compilerTasks, cache);
+    expect(warm.status, warm.stdout + warm.stderr).toBe(0);
+    expect(warm.stdout, warm.stderr).toMatch(
+      /Cached:\s+2 cached,\s+2 total\b/u,
+    );
     await writeFile(join(root, path), content);
     const changed = taskHashes(root, compilerTasks, cache);
     for (const task of compilerTasks) {
@@ -640,6 +645,19 @@ compilerTest.for(compilerCases)(
     }
   },
 );
+
+it("keys the product catalog on its generator imports and compiled sources", async () => {
+  const config = await readRootConfig();
+  const task = config.tasks["artifacts:product-catalog"];
+  const sources = await scriptImportClosure([
+    "scripts/generate-product-catalog.mjs",
+  ]);
+  expect(task?.dependsOn).toContain("compile");
+  const inputs = z.array(z.string()).parse(task?.inputs);
+  expect(inputs.toSorted()).toEqual(
+    ["package.json", "package-lock.json", ...sources].toSorted(),
+  );
+});
 
 it("invalidates checker task hashes for Node, ignore, and VitePress config changes", async () => {
   const root = await createTestTempDirectory("rea-static-cache-inputs-");

@@ -201,28 +201,27 @@ export const callOpenAfterTypeArguments = (tokens, start) => {
 
 const whitespace = /\s+/uy;
 const isWhitespace = (char) =>
-  char === " " || char === "\n" || char === "\t" || /\s/u.test(char);
+  char === " " ||
+  char === "\n" ||
+  char === "\t" ||
+  ((char < " " || char > "~") && /\s/u.test(char));
 
-const wordPatterns = [
-  ["id", identifier],
-  ["number", number],
-  ["punct", punctuator],
-];
+const matchingToken = (source, at, pattern, kind) => {
+  pattern.lastIndex = at;
+  if (pattern.test(source))
+    return { kind, text: source.slice(at, pattern.lastIndex), start: at };
+};
 
 const wordToken = (source, at) => {
   const char = source[at];
   if (singlePunctuation.includes(char))
     return { kind: "punct", text: char, start: at };
-  for (const [tokenKind, pattern] of wordPatterns) {
-    pattern.lastIndex = at;
-    if (pattern.test(source))
-      return {
-        kind: tokenKind,
-        text: source.slice(at, pattern.lastIndex),
-        start: at,
-      };
-  }
-  return undefined;
+  return (
+    (char === "." || (char >= "0" && char <= "9")
+      ? matchingToken(source, at, number, "number")
+      : matchingToken(source, at, identifier, "id")) ??
+    matchingToken(source, at, punctuator, "punct")
+  );
 };
 
 const controlHead = (tokens) => {

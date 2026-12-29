@@ -320,6 +320,43 @@ it("runs only assigned tests and preserves weights when Git requires a full chec
   );
 });
 
+it("checks the original path and mode of every test before narrowing fast shards", async ({
+  onTestFinished,
+}) => {
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  const { root, vitest, plan } = await timedCheckout(
+    "fast",
+    Array.from({ length: 108 }, (_, i) => `tests/boundary/${i}.test.ts`),
+  );
+  const head = await workflowGit(root, ["rev-parse", "HEAD"]);
+  const addGitlink = async (path: string) => {
+    await workflowGit(root, [
+      "update-index",
+      "--add",
+      "--cacheinfo",
+      `160000,${head},${path}`,
+    ]);
+    await workflowGit(root, ["commit", "-qm", "add gitlink"]);
+  };
+  await workflowGit(root, [
+    "update-index",
+    "--chmod=+x",
+    "tests/boundary/0.test.ts",
+  ]);
+  await addGitlink("tests/fixture");
+  await expect(planTestShardInputs(vitest, "fast")).resolves.toBe(
+    JSON.stringify(plan),
+  );
+  await workflowGit(root, ["config", "core.quotePath", "true"]);
+  for (const path of ["src/linked.test.ts", "src/café.test.ts"]) {
+    await addGitlink(path);
+    await expect(planTestShardInputs(vitest, "fast")).resolves.toBeUndefined();
+    await workflowGit(root, ["update-index", "--force-remove", path]);
+  }
+});
+
 it("requires a successful v1 timing report and finite durations", () => {
   const root = resolve("/workspace/rea");
   const files = [{ name: "tests/valid.test.ts", durationMs: 10 }];

@@ -137,14 +137,20 @@ const DOCS_CHECK_SCRIPTS = [
   "test:local",
   "verify:docs:routes",
 ];
+const isLiteralPath = (path) =>
+  /^[\w.-]+(?:\/[\w.-]+)*$/u.test(path) &&
+  !/(?:^|\/)\.{1,2}(?:\/|$)/u.test(path);
+
 const literalTopDirectory = (path) =>
   path.includes("..") ? undefined : /^[a-z0-9_-]+\//u.exec(path)?.[0];
 
 const matchesAny = (file, patterns) => {
+  const literal = isLiteralPath(file);
   const directory = literalTopDirectory(file);
   return patterns.some((pattern) => {
     const required = literalTopDirectory(pattern);
     if (directory && required && directory !== required) return false;
+    if (literal && isLiteralPath(pattern)) return file === pattern;
     return matchesGlob(file, pattern);
   });
 };

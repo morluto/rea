@@ -9,7 +9,6 @@ import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
 
 import { malformedArtifact } from "../../resources/ArtifactReader.js";
 import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
-import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
 import { openRegularFile } from "../../filesystem/RegularFile.js";
 import {
   ZipArtifactReader,
@@ -18,6 +17,7 @@ import {
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { asarHeaderBytes } from "../../../tests/fixtures/asarHeader.js";
 import { extractArtifact } from "./ArtifactExtraction.js";
+import { interceptFileCloses } from "../../../tests/support/interceptFileCloses.js";
 
 const zipBytes = async (content?: string): Promise<Buffer> => {
   const writer = new ZipWriter(new Uint8ArrayWriter());
@@ -391,16 +391,13 @@ it("keeps the detection error primary and reports a failed detection close", asy
   const path = join(directory, "target.elf");
   await writeFile(path, Buffer.from("not an archive"));
   const resourceScope = new ArtifactResourceScope();
-  const originalClose = OwnedFileHandle.prototype.close;
   const closeFailure = new Error("detection close failed");
   let attempts = 0;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      attempts += 1;
-      if (attempts === 1) throw closeFailure;
-      await originalClose.call(this);
-    });
+  const close = interceptFileCloses(async ({ close }) => {
+    attempts += 1;
+    if (attempts === 1) throw closeFailure;
+    await close();
+  });
   try {
     await expect(
       extractArtifact({

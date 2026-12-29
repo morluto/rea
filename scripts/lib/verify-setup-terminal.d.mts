@@ -14,5 +14,5 @@ export function verifyInteractiveSetup(
   options: SetupTerminalOptions,
 ): Promise<void>;
 export function verifyRedirectedStdoutSetup(
-  options: SetupTerminalOptions,
+  options: SetupTerminalOptions & { readonly timeoutMs?: number },
 ): Promise<void>;

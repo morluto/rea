@@ -178,11 +178,30 @@ export const referencesOf = (path, source) => {
   };
 };
 
-export const mayImport = (file, source, targets) => {
-  if (/%[\da-fA-F]{2}/u.test(source)) return true;
+export const mayImport = (file, source, targets, kind = "file") => {
+  let decoded;
+  if (/%[\da-fA-F]{2}/u.test(source)) {
+    try {
+      decoded = source.replace(/(?:%[\da-fA-F]{2})+/gu, decodeURIComponent);
+    } catch {
+      return true;
+    }
+  }
+  const multiple = (targets.size ?? targets.length) > 1;
+  let mentionsTest;
   for (const target of targets) {
-    const stem = posix.basename(target).replace(/\.m?ts$/u, ".");
-    if (source.includes(stem) || file.includes(stem)) return true;
+    if (multiple && target.endsWith(".test.ts")) {
+      mentionsTest ??=
+        source.includes(".test.") ||
+        decoded?.includes(".test.") ||
+        posix.dirname(file).includes(".test.");
+      if (!mentionsTest) continue;
+    }
+    const name = posix.basename(target);
+    const stem =
+      kind === "directory" ? name + "/" : name.replace(/\.m?ts$/u, ".");
+    if (source.includes(stem) || file.includes(stem) || decoded?.includes(stem))
+      return true;
   }
   return false;
 };

@@ -38,6 +38,8 @@ export class FakeSetupHost implements SetupHost {
   }
   registrationCommand: readonly string[];
   registrationCommandBlocker?: string;
+  cliInvocation = "npx rea-agents@latest";
+  elevatedSetupNotice?: string;
   nodeVersion = "24.22.1";
   version: string | undefined = "14.5";
   distribution: LinuxDistribution | undefined;

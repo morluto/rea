@@ -23,6 +23,7 @@ import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { analysisCliErrorEnvelopeSchema } from "../../../src/contracts/errorSchemas.js";
 import { readWithoutFifoWriter } from "../../fixtures/fifoInput.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
 
 const runCli = async (arguments_: readonly string[]): Promise<unknown> => {
   const { stdout } = await serveInProcessCli(createCli({}), [
@@ -475,16 +476,10 @@ describe("CLI JSON stdin cancellation and encoding", () => {
 describe("CLI JSON file cleanup", () => {
   const refuseCloses = (onClose?: () => void) => {
     const owners = new Set<OwnedFileHandle>();
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        owners.add(this);
-        onClose?.();
-        throw new Error("injected file close failure");
-      });
-    onTestFinished(async () => {
-      close.mockRestore();
-      for (const owner of owners) await owner.close();
+    const close = interceptFileCloses(async ({ owner }) => {
+      owners.add(owner);
+      onClose?.();
+      throw new Error("injected file close failure");
     });
     return { owners, close };
   };

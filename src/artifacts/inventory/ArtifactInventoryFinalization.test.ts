@@ -29,6 +29,7 @@ import {
   scanCanonicalArtifactInventoryForExtractionInScope,
   scanCanonicalArtifactInventoryInScope,
 } from "./scanCanonical.js";
+import { interceptFileCloses } from "../../../tests/support/interceptFileCloses.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -161,14 +162,11 @@ it.each([
           throw new Error("reader close denied");
         await readerClose.call(this);
       });
-    const rootClose = OwnedFileHandle.prototype.close;
-    const root = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        if (scenario.cancelAt === "root") controller.abort(reason);
-        if (scenario.rootFails && !retry) throw new Error("root close denied");
-        await rootClose.call(this);
-      });
+    const root = interceptFileCloses(async ({ close }) => {
+      if (scenario.cancelAt === "root") controller.abort(reason);
+      if (scenario.rootFails && !retry) throw new Error("root close denied");
+      await close();
+    });
     const options = { resourceScope: scope, signal: controller.signal };
     const failure: unknown = await scope
       .run(async () => {

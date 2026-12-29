@@ -12,8 +12,10 @@ import {
   AnalysisCleanupLeaseGroup,
   type AnalysisCleanupLease,
 } from "../resources/index.js";
+import { PRODUCT_IDENTITY } from "../identity.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import {
+  cliInvocation,
   currentClientRegistrationCommand,
   defaultClientRegistrationBlocker,
 } from "./ClientRegistrationIdentity.js";
@@ -120,6 +122,21 @@ export const hostRemediation = (host: SetupHost): string | undefined =>
     ? undefined
     : `Install ${SUPPORTED_NODE_VERSION_PROSE} and rerun setup.`;
 
+export const elevatedSetupNotice = (
+  environment: Readonly<NodeJS.ProcessEnv>,
+  userId: number | undefined,
+  homeDirectory: string,
+  command: string,
+): string | undefined => {
+  const person = environment.SUDO_USER;
+  return userId === 0 &&
+    person !== undefined &&
+    person !== "" &&
+    person !== "root"
+    ? `Setup was started with sudo, so it runs as the administrator account (root) and uses the agent settings in ${homeDirectory}. The agents you use as ${person} may not get REA, or may not be able to change their settings afterwards. To set up your own agents, run \`${command} setup\` without sudo.`
+    : undefined;
+};
+
 export const systemSetupHost = (
   selectedDoctorHost: DoctorHost | undefined = undefined,
   environment: Readonly<NodeJS.ProcessEnv> = process.env,
@@ -157,6 +174,17 @@ export const systemSetupHost = (
       await linuxHopperHost.close?.();
     },
   };
+  const setupInvocation = cliInvocation(
+    environment,
+    platform,
+    PRODUCT_IDENTITY.packageSpecifier,
+  );
+  const elevated = elevatedSetupNotice(
+    environment,
+    process.getuid?.(),
+    homeDirectory,
+    setupInvocation,
+  );
   const registration = setupRegistration(platform, homeDirectory, environment);
   const cleanup = new SetupCleanupOwner([
     macCleanup,
@@ -181,6 +209,8 @@ export const systemSetupHost = (
     skillDestinations: (clientIds) =>
       skillDestinations(homeDirectory, clientIds, environment, platform),
     ...registration,
+    cliInvocation: setupInvocation,
+    ...(elevated === undefined ? {} : { elevatedSetupNotice: elevated }),
     nodeVersion: process.versions.node,
     macosVersion: () => doctorHost.macosVersion(),
     linuxDistribution,

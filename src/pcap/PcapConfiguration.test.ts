@@ -420,7 +420,7 @@ describe("prepareTsharkBaseOutput", () => {
     "{}",
     "null",
     "[null]",
-    '[{"_source":{"layers":{"ip.src":[3]}}}]',
+    '[{"_source":{"layers":{"frame.number":["1"],"frame.protocols":["ip"],"ip.src":[3]}}}]',
   ])("rejects malformed producer output %s", async (text) => {
     await expect(prepareTsharkBaseOutput(text)).rejects.toMatchObject({
       _tag: "AnalysisProtocolError",

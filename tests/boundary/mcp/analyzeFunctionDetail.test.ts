@@ -1,6 +1,6 @@
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import pino from "pino";
-import { expect, it, onTestFinished, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
@@ -21,7 +21,7 @@ import { parseGhidraFunctionInput } from "../../../src/ghidra/GhidraFunctionValu
 import { InvestigationRecords } from "../../../src/application/investigation/InvestigationRecords.js";
 import { registerServiceTools } from "../../../src/server/serviceToolBindings.js";
 import { recordsWorkflowSession } from "../../fixtures/workflowSession.js";
-import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { fixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const dossier = functionDossierSchema.parse(ghidraFunctionDossier());
 const partialCallees = {
@@ -91,14 +91,7 @@ const connect = async (
       withAdmittedAnalysis: withAdmittedAnalysis({ kind: "fixed", analysis }),
     },
   );
-  const client = await linkFixtureClient(server, {
-    name: "fn-detail-client",
-    version: "1",
-  });
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-  });
+  const client = await fixtureClient(server);
   return { client, records, execute };
 };
 

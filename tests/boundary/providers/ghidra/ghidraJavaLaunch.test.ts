@@ -11,7 +11,7 @@ import {
 import { existsSync, statSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { ArtifactFileCleanupFailure } from "../../../../src/resources/ArtifactFileOperation.js";
 import {
   GhidraLaunchSupportError,
@@ -53,6 +53,7 @@ import { analysisErrorProjectionSchema } from "../../../../src/domain/analysisEr
 import type { BinaryTarget } from "../../../../src/domain/binaryTargetTypes.js";
 import { elf } from "../../../../src/domain/binaryTarget.fixture.js";
 import { silentLogger } from "../../../../src/logger.js";
+import { interceptFileCloses } from "../../../support/interceptFileCloses.js";
 
 const warning =
   "[0.004s][warning][os,container] Cgroup limits may be inaccurate: /tmp/password-fixture?token=public-value";
@@ -792,19 +793,16 @@ describe.skipIf(process.platform === "win32")(
         );
         const { session, launcher, resources, analysisArguments } =
           await fixture(`env-injection:JDK_JAVA_OPTIONS=@${path}`);
-        const close = OwnedFileHandle.prototype.close;
         let denied: OwnedFileHandle | undefined;
         const calls: OwnedFileHandle[] = [];
-        const spy = vi
-          .spyOn(OwnedFileHandle.prototype, "close")
-          .mockImplementation(async function (this: OwnedFileHandle) {
-            calls.push(this);
-            if (denied === undefined) {
-              denied = this;
-              throw new Error("controlled file close denial");
-            }
-            await close.call(this);
-          });
+        const spy = interceptFileCloses(async ({ owner, close }) => {
+          calls.push(owner);
+          if (denied === undefined) {
+            denied = owner;
+            throw new Error("controlled file close denial");
+          }
+          await close();
+        });
         try {
           const result = await launcher.launch(session, {
             resourceScope: resources,
@@ -848,13 +846,10 @@ describe.skipIf(process.platform === "win32")(
       const { session, launcher, resources, analysisArguments, controller } =
         await fixture(`env-injection:JDK_JAVA_OPTIONS=@${path}`);
       const reason = { phase: "argument-file close" };
-      const close = OwnedFileHandle.prototype.close;
-      const spy = vi
-        .spyOn(OwnedFileHandle.prototype, "close")
-        .mockImplementation(async function (this: OwnedFileHandle) {
-          await close.call(this);
-          controller.abort(reason);
-        });
+      const spy = interceptFileCloses(async ({ close }) => {
+        await close();
+        controller.abort(reason);
+      });
       try {
         const result = await launcher.launch(session, {
           resourceScope: resources,

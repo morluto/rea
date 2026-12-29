@@ -1351,10 +1351,7 @@ const uiPage = (responses: readonly FakeResponse[], clickFails = false) => {
   const order: string[] = [];
   const reads = { count: 0 };
   const listeners = new Set<(request: unknown) => void>();
-  let acted: () => void = () => undefined;
-  const clicked = new Promise<void>((resolve) => {
-    acted = resolve;
-  });
+  const clicked = createDeferred<void>();
   const answers = responses.map((response) => {
     const request = {
       method: () => response.method,
@@ -1397,7 +1394,7 @@ const uiPage = (responses: readonly FakeResponse[], clickFails = false) => {
         for (const { response, request } of answers)
           if (response.earlier !== true)
             for (const listener of listeners) listener(request);
-        acted();
+        clicked.resolve();
       },
     }),
     waitForResponse: async (
@@ -1405,7 +1402,7 @@ const uiPage = (responses: readonly FakeResponse[], clickFails = false) => {
       options: { timeout?: number },
     ) => {
       order.push(`wait ${String(options.timeout)}`);
-      await clicked;
+      await clicked.promise;
       const found = answers.map(({ answer }) => answer).find(names);
       if (found === undefined) throw new Error("Timeout exceeded");
       return found;

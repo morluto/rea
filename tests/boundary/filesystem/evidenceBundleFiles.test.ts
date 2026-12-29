@@ -68,6 +68,7 @@ import { EMPTY_PROCESS_CAPTURE_EXAMPLE } from "../../../src/domain/process/proce
 import { PROCESS_PROVIDER } from "../../../src/domain/process/processEvidenceProvider.js";
 import * as processCaptureParsing from "../../../src/domain/process/processCaptureParsing.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
 
 vi.mock("node:v8", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:v8")>();
@@ -465,7 +466,9 @@ it("preserves the caller cancellation reason during an active bundle read", asyn
   await writeFile(path, JSON.stringify(bundle()));
   const reader = await holdFirstFileRead(path);
   const controller = new AbortController();
-  const reason = new Error("stop bundle import");
+  const reason = new JsonInputPhysicalReadFailure(
+    new Error("stop bundle import"),
+  );
   try {
     const pending = readImmutableEvidenceBundle(path, controller.signal);
     await reader.reached(pending, "first file read");
@@ -545,13 +548,11 @@ it("preserves the failed-close owner when import is also cancelled", async () =>
   );
   let owner: OwnedFileHandle | undefined;
   const resources = new ArtifactResourceScope();
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      owner = this;
-      controller.abort(cancellationReason);
-      throw cleanupCause;
-    });
+  const close = interceptFileCloses(async ({ owner: file }) => {
+    owner = file;
+    controller.abort(cancellationReason);
+    throw cleanupCause;
+  });
   try {
     const result = await readImmutableEvidenceBundle(
       path,

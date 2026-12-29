@@ -24,7 +24,10 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { connectGhidraMcp } from "./ghidraMcpHarness.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
-import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
+import {
+  linkFixtureClient,
+  fixtureClient,
+} from "../../support/mcp/mcpFixture.js";
 
 const procedureRows = [
   {
@@ -646,14 +649,7 @@ it("inlines a small inventory, summarizes a large one, and keeps it complete whe
         ),
     },
   });
-  const client = await linkFixtureClient(server, {
-    name: "unretained-size-aware",
-    version: "1",
-  });
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-  });
+  const client = await fixtureClient(server);
   const unretained = await client.callTool({
     name: "list_procedures",
     arguments: {},
@@ -744,14 +740,7 @@ it("refuses summary before provider work when no retaining session is configured
       },
     },
   });
-  const client = await linkFixtureClient(server, {
-    name: "unretained-native-summary",
-    version: "1",
-  });
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-  });
+  const client = await fixtureClient(server);
   for (const [name, parameters] of [
     ["list_procedures", {}],
     ["inspect_native_load_image", {}],
