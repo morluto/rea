@@ -6723,6 +6723,7 @@
 * **reconstruction:** reuse the file target fixture helper ([#18801](https://github.com/morluto/rea/issues/18801)) ([6142486](https://github.com/morluto/rea/commit/61424864292d23774110daad78f33c3118dd5de0))
 * **reconstruction:** run the full proof table once ([#25948](https://github.com/morluto/rea/issues/25948)) ([06c2994](https://github.com/morluto/rea/commit/06c2994150a35604167e366df75788634b6ad3ae))
 * record scoped rollback fixture checks ([#22579](https://github.com/morluto/rea/issues/22579)) ([abfca3e](https://github.com/morluto/rea/commit/abfca3e3c64c4d24aba3d664079b839b320e9850))
+* **recovery:** share output folder failures ([#26389](https://github.com/morluto/rea/issues/26389)) ([be0fa3b](https://github.com/morluto/rea/commit/be0fa3bdab7a9db490bc1abb3423768e30b725c7))
 * **reference:** distinguish dot-prefixed bare module imports ([#17937](https://github.com/morluto/rea/issues/17937)) ([57d2708](https://github.com/morluto/rea/commit/57d2708eb529d8af16d0a22774dc05e2c2318a8f))
 * **release-exposure:** consolidate Electron host cases ([#24112](https://github.com/morluto/rea/issues/24112)) ([e537a27](https://github.com/morluto/rea/commit/e537a2719f36da1d60299776725546ba3d659b12))
 * **release:** check candidate docs validation by behavior ([#23172](https://github.com/morluto/rea/issues/23172)) ([60e2d04](https://github.com/morluto/rea/commit/60e2d04bcf97dbaf2660a872baa931de6415d0d3))
