@@ -6265,6 +6265,7 @@
 * **deb:** exceed the relationship limit in a single Depends field ([#25622](https://github.com/morluto/rea/issues/25622)) ([8cbcbae](https://github.com/morluto/rea/commit/8cbcbaea6da3f8387f0a8eb432d658613ac015da))
 * **deb:** share xz and malformed archive parity coverage ([#20646](https://github.com/morluto/rea/issues/20646)) ([4569144](https://github.com/morluto/rea/commit/45691446678d5c6642c7cdbe1222dad2d12ab767))
 * **deb:** trim the service fixture and check exact caller limits ([#25078](https://github.com/morluto/rea/issues/25078)) ([a73d782](https://github.com/morluto/rea/commit/a73d782ead51d4c1631d9eba8a72e3965cda37f5))
+* **debugger:** keep stop rules with their session registry ([#26517](https://github.com/morluto/rea/issues/26517)) ([6af1082](https://github.com/morluto/rea/commit/6af10821691adb1950ab821f73bd7d3bc01f899f))
 * **decompile:** bound header fixtures and verify isolated stage discard ([#25080](https://github.com/morluto/rea/issues/25080)) ([475bd60](https://github.com/morluto/rea/commit/475bd60c83a5582bd89ddaaa396dbab24036df11))
 * **deno:** assert the PE entry count lower bound ([#25576](https://github.com/morluto/rea/issues/25576)) ([83c834b](https://github.com/morluto/rea/commit/83c834b98646271650f9f7d2303e22453c1e0899))
 * **desktop:** assert renamed draft IDs by pointer ([#20606](https://github.com/morluto/rea/issues/20606)) ([671cabd](https://github.com/morluto/rea/commit/671cabdfb1011be0994c618678e4ed2a05c9d2c6))
