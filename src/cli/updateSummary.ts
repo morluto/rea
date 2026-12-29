@@ -1,4 +1,4 @@
-import { doctorShellArgument } from "../application/DoctorShellArgument.js";
+import { doctorShellCommand } from "../application/DoctorShellArgument.js";
 import { clientDisplayName } from "../application/SupportedClients.js";
 import type { UpdateResult } from "../application/Update.js";
 import { unresolvedMaintenanceClients } from "../application/UpdateMaintenance.js";
@@ -45,7 +45,7 @@ const updatedLines = (
     case "planned":
       return {
         notes,
-        next: `Next: run this command to refresh your AI agents, then restart them. You can ask your agent to help.\n  ${maintenance.command.map((part) => doctorShellArgument(part, platform)).join(" ")}`,
+        next: `Next: run this command to refresh your AI agents, then restart them. You can ask your agent to help.\n  ${doctorShellCommand(maintenance.command, platform)}`,
       };
     case "unavailable":
       return {

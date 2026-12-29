@@ -2,7 +2,7 @@ import { NATIVE_ANALYSIS_PROVIDER_IDS } from "../domain/providerSelection.js";
 import { uniqueSorted } from "../domain/canonicalOrdering.js";
 import type { DoctorDiagnostics } from "./DoctorDiagnostics.js";
 import { blocksProcessStart } from "../config/processStart.js";
-import { doctorShellArgument } from "./DoctorShellArgument.js";
+import { doctorShellCommand } from "./DoctorShellArgument.js";
 import type { ClientRegistrationStatus } from "./ClientRegistrationStatus.js";
 import { manualRegistrationRemediation } from "./SupportedClients.js";
 import { isDesktopBuildInformationalCheck } from "./DesktopBuildDoctor.js";
@@ -215,9 +215,7 @@ export const configuredDoctorScope = (
     skill,
     healthy: judged.healthy,
     argv,
-    command: argv
-      .map((argument) => doctorShellArgument(argument, input.platform))
-      .join(" "),
+    command: doctorShellCommand(argv, input.platform),
     failing_checks: judged.scopeChecks.filter(({ ok }) => !ok),
   };
 };

@@ -52,6 +52,22 @@ describe("update summary for a person", () => {
     expect(text).toContain("'/home/a b/rea' setup --client codex");
   });
 
+  it("gives a command PowerShell can run when the path has spaces", () => {
+    const text = updateSummary(
+      updated({
+        status: "planned",
+        scope: { clients: ["codex"], skill: false },
+        command: ["C:\\Program Files\\nodejs\\node.exe", "rea.mjs", "setup"],
+        plannedActions: [],
+      }),
+      { invocation: "rea", platform: "win32" },
+    );
+
+    expect(text).toContain(
+      "& 'C:\\Program Files\\nodejs\\node.exe' rea.mjs setup",
+    );
+  });
+
   it("names agents that the update could not refresh", () => {
     const text = summary(
       updated({
