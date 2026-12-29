@@ -61,11 +61,11 @@ describe("raw-binary Ghidra language binding", () => {
       defaultAddressSpace: "CODE",
     });
   });
-  it("maps mcs96 to the little-endian MCS96 language in the ram space", () => {
+  it("maps mcs96 to the little-endian MCS96 language in the RAM space", () => {
     expect(ghidraRawBinaryLanguage("mcs96")).toEqual({
       languageId: "MCS96:LE:16:default",
       compilerSpecId: "default",
-      defaultAddressSpace: "ram",
+      defaultAddressSpace: "RAM",
     });
   });
   it("maps the four admitted families to little-endian generic languages", () => {
@@ -142,7 +142,7 @@ describe("raw-binary mapped-block state", () => {
     ["6502", "6502:LE:16:default", "0x8001", "0x8004", "RAM", "ram"],
     ["8051", "8051:BE:16:default", "0x0", "0x3", "CODE", "ram"],
     ["m68k", "68000:BE:32:default", "0x1000", "0x1003", "ram", "RAM"],
-    ["mcs96", "MCS96:LE:16:default", "0x2080", "0x2083", "ram", "RAM"],
+    ["mcs96", "MCS96:LE:16:default", "0x2080", "0x2083", "RAM", "ram"],
   ] as const)(
     "requires the bound address space for %s observations",
     (architecture, language, entry, end, bound, other) => {
