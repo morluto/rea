@@ -13,7 +13,7 @@ import { ASK_BEFORE_INSTALLING } from "../domain/toolSetupRemediation.js";
 import type { DoctorCheck } from "../ports/DoctorProviderInspection.js";
 import { providerDisplayName } from "./providerDisplayName.js";
 
-type Repair = "settings" | "setup" | "agent";
+type Repair = "steps" | "agent";
 
 interface Problem {
   readonly text: string;
@@ -71,46 +71,27 @@ const registrationProblem = (
   report: DoctorReport,
 ): Problem => {
   const client = check.name.slice(REGISTRATION_CHECK.length);
-  const name = clientDisplayName(client);
   const state = report.identity?.registrations.find(
     (registration) => registration.client === client,
   )?.state;
-  switch (state) {
-    case undefined:
-      return {
-        text: `${name} is not connected to REA: ${check.remediation ?? "it was not found on this computer."}`,
-        repair: "agent",
-      };
-    case "missing":
-      return { text: `${name} is not connected to REA yet.`, repair: "setup" };
-    case "stale":
-      return {
-        text: `${name} can't use REA: its REA settings are out of date.`,
-        repair: "setup",
-      };
-    default:
-      return {
-        text: `${name} can't use REA yet: ${check.remediation ?? "its settings could not be read."}`,
-        repair: state === "manual" ? "agent" : "settings",
-      };
-  }
+  const problem =
+    state === undefined || state === "missing"
+      ? "is not connected to REA"
+      : "can't use REA yet";
+  return {
+    text: `${clientDisplayName(client)} ${problem}. ${check.remediation ?? ""}`,
+    repair: "steps",
+  };
 };
 
 const problemFor = (check: DoctorCheck, report: DoctorReport): Problem => {
   if (check.name.startsWith(REGISTRATION_CHECK))
     return registrationProblem(check, report);
-  if (check.name === SKILL_CHECK) {
-    const state = report.identity?.skill.state;
-    if (state === "missing" || state === "stale")
-      return {
-        text: `REA's guide for AI agents is ${state === "missing" ? "missing" : "out of date"}.`,
-        repair: "setup",
-      };
+  if (check.name === SKILL_CHECK)
     return {
-      text: `REA's guide for AI agents needs attention: ${checkText(check)}`,
-      repair: "agent",
+      text: `REA's guide for AI agents needs attention. ${check.remediation ?? check.detail ?? ""}`,
+      repair: "steps",
     };
-  }
   const provider = checkProvider(check, report);
   return {
     text:
@@ -141,10 +122,8 @@ const nextStep = (
   detailsCommand: string,
 ): string => {
   const repairs = new Set(problems.map(({ repair }) => repair));
-  if (repairs.has("settings"))
-    return `Next: fix the settings named above, then run \`${invocation} setup\`. You can ask your agent to help.`;
-  if (repairs.has("setup"))
-    return `Next: run \`${invocation} setup\` to repair this, then restart your agent. You can ask your agent to help.`;
+  if (repairs.has("steps"))
+    return "Next: follow the steps above. You can ask your agent to help.";
   if (repairs.has("agent"))
     return `Next: ask your agent to fix this with the details from \`${detailsCommand}\`.`;
   if (needsAgent)
