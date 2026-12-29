@@ -86,28 +86,45 @@ describe("doctor summary for a person", () => {
         state: "invalid",
         remediation: "Line 3 is broken.",
       },
-      problem: "Codex can't use REA yet: Line 3 is broken.",
-      next: "Next: fix the settings named above, then run `npx rea-agents setup`",
+      problem: "Codex can't use REA yet. Line 3 is broken.",
     },
     {
       registration: {
         ...codex,
         state: "stale",
-        remediation: "Run rea setup --client codex.",
+        remediation: "Quit Codex fully, then run npx rea-agents setup.",
       },
-      problem: "Codex can't use REA: its REA settings are out of date.",
-      next: "Next: run `npx rea-agents setup` to repair this",
+      problem:
+        "Codex can't use REA yet. Quit Codex fully, then run npx rea-agents setup.",
     },
   ] as const)(
-    "names an agent whose registration is $registration.state",
-    async ({ registration, problem, next }) => {
+    "keeps the repair steps for a $registration.state registration",
+    async ({ registration, problem }) => {
       const text = await summary({
         clientRegistrations: async () => [registration],
       });
 
       expect(text).toContain(problem);
-      expect(text).toContain(next);
+      expect(text).toContain("Next: follow the steps above.");
       expect(text).not.toContain("Agents that can use REA");
+    },
+  );
+
+  it.each([
+    [undefined, "Run rea setup --skill-client shared --skill"],
+    ["npx", "Run npx rea-agents setup --skill-client shared --skill"],
+  ] as const)(
+    "names a setup command that exists when REA runs through %s",
+    async (packageRunner, command) => {
+      const text = await summary(
+        {
+          installedSkillIdentity: async () => undefined,
+          ...(packageRunner === undefined ? {} : { packageRunner }),
+        },
+        { skill: true },
+      );
+
+      expect(text).toContain(command);
     },
   );
 
