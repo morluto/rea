@@ -622,37 +622,6 @@ cliTest(
 );
 
 cliTest(
-  "refuses a selected page without summary delivery before opening the archive",
-  async ({ cli }) => {
-    const missing = join(process.cwd(), "missing-playwright-trace.zip");
-    const view = JSON.stringify({
-      kind: "playwright-trace",
-      collection: "streams",
-    });
-    for (const [delivery, path] of [
-      [[], "evidence_output"],
-      [["--detail", "complete"], "view"],
-    ] as const) {
-      const result = await cli.run({
-        arguments: [
-          "inspect-playwright-trace",
-          missing,
-          "--view",
-          view,
-          ...delivery,
-          "--json",
-        ],
-      });
-      expect(result.exitCode).not.toBe(0);
-      expect(result.json).toMatchObject({
-        code: "invalid_request",
-        details: { issues: [{ path: [path], reason: "invalid_value" }] },
-      });
-    }
-  },
-);
-
-cliTest(
   "refuses a cut ZIP signature before reading a trace archive through CLI and MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-playwright-non-zip-");

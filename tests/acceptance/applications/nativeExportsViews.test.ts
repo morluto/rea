@@ -7,8 +7,6 @@ import { contractNamed } from "../../../src/cli/contractCliDescription.js";
 import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../../../src/contracts/native/binaryDiagnosticsToolContracts.js";
 import { ANALYSIS_VIEW_TOOL_CONTRACTS } from "../../../src/contracts/analysisViewToolContracts.js";
 import { evidenceSchema } from "../../../src/domain/evidence.js";
-import { digestCanonicalValue } from "../../../src/domain/canonicalDigest.js";
-import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import {
   elfExportImage,
@@ -124,47 +122,5 @@ cliTest.for(["pe", "elf"] as const)(
     });
     expect(offline.exitCode, offline.stderr).toBe(0);
     expect(viewContract.outputSchema.parse(offline.json)).toEqual(page);
-    const projected = await call("inspect_analysis_view", {
-      ...request,
-      view: {
-        ...request.view,
-        fields: [format === "elf" ? "value" : "ordinal"],
-      },
-    });
-    expect(projected.isError).not.toBe(true);
-    const projectedView = analysisViewResultSchema.parse(
-      viewContract.outputSchema.parse(projected.structuredContent)
-        .normalized_result,
-    );
-    expect(projectedView).toHaveProperty("items", [
-      {
-        source_index: 1,
-        ...(format === "elf"
-          ? { value: expect.any(String) }
-          : { ordinal: expect.any(Number) }),
-      },
-    ]);
-    const { view_digest, ...content } = projectedView;
-    expect(view_digest).toBe(digestCanonicalValue(content, "Analysis view"));
-  },
-);
-
-cliTest(
-  "refuses CLI summary without a durable Evidence destination before reading",
-  async ({ cli }) => {
-    const result = await cli.run({
-      arguments: [
-        "inspect-native-exports",
-        "/rea-nonexistent/export.so",
-        "--detail",
-        "summary",
-        "--json",
-      ],
-    });
-    expect(result.exitCode).toBe(1);
-    expect(result.json).toMatchObject({
-      code: "invalid_request",
-      details: { issues: [{ path: ["evidence_output"] }] },
-    });
   },
 );

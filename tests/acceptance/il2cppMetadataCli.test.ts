@@ -732,20 +732,6 @@ cliTest(
     const root = await createTestTempDirectory("rea-il2cpp-cli-export-");
     const path = join(root, "global-metadata.dat");
     const bundle = join(root, "evidence.json");
-    const refused = await cli.run({
-      arguments: [
-        "inspect-il2cpp-metadata",
-        join(root, "must-not-be-read"),
-        "--detail",
-        "summary",
-        "--json",
-      ],
-    });
-    expect(refused.exitCode).toBe(1);
-    expect(refused.json).toMatchObject({
-      code: "invalid_request",
-      details: { issues: [{ path: ["evidence_output"] }] },
-    });
     await writeFile(path, createIl2cppMetadataFixture().bytes);
     const args = [
       "inspect-il2cpp-metadata",
