@@ -4,7 +4,7 @@ import {
   type HostPlatform,
 } from "../../../src/platform/HostPlatform.js";
 import { createTestArtifactResourceScope } from "../../fixtures/artifactResourceScope.js";
-import { chmod, mkdir, realpath, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, it as test } from "vitest";
@@ -27,316 +27,196 @@ const inspectJadxProvider = (
 
 const it = test.skipIf(process.platform === "win32");
 
-const createDoctorInstallation = async (prefix: string) => {
-  const root = await createTestTempDirectory(prefix);
+const createInstallation = async (jdk: { readonly major?: number } = {}) => {
+  const root = await createTestTempDirectory("rea-jadx-doctor-");
   const jar = join(root, "jadx-headless-mcp.jar");
-  const javaHome = await createFakeJdk(root);
+  const javaHome = await createFakeJdk(root, jdk);
   await writeJadxJarInventory(jar);
-  return { jar, javaHome };
+  return { root, environment: { REA_JADX_MCP_JAR: jar, JAVA_HOME: javaHome } };
 };
 
-it("publishes the validated JAR and Java home with a healthy configuration check", async () => {
-  const { jar, javaHome } = await createDoctorInstallation("rea-jadx-doctor-");
+it.each([
+  { settings: {}, timeoutMs: 120_000 },
+  {
+    settings: {
+      REA_JADX_HEAP_MIB: "4096",
+      REA_JADX_ACTIVE_PROCESSOR_COUNT: "8",
+      REA_JADX_OPERATION_TIMEOUT_MS: "900000",
+    },
+    timeoutMs: 900_000,
+  },
+])(
+  "publishes the validated selection for registration ($settings)",
+  async ({ settings, timeoutMs }) => {
+    const { root, environment } = await createInstallation();
+    const link = join(root, "current.jar");
+    await symlink(environment.REA_JADX_MCP_JAR, link);
+    const selected = { ...environment, REA_JADX_MCP_JAR: link, ...settings };
 
-  const inspection = await inspectJadxProvider({
-    REA_JADX_MCP_JAR: jar,
-    JAVA_HOME: javaHome,
-  });
+    const inspection = await inspectJadxProvider({
+      ...selected,
+      UNRELATED_SETTING: "ignored",
+    });
 
-  expect(inspection).toMatchObject({
-    id: "jadx",
-    configured: true,
-    available: true,
-    providerVersion: null,
-    registrationEnvironment: { REA_JADX_MCP_JAR: await realpath(jar) },
-    checks: [
-      {
-        name: "configuration",
-        ok: true,
-        code: null,
-        classification: "healthy",
-        details: { operation_timeout_ms: 120_000 },
-      },
-    ],
-  });
-  expect(inspection.registrationEnvironment).toEqual({
-    REA_JADX_MCP_JAR: jar,
-    JAVA_HOME: javaHome,
-  });
-});
+    expect(inspection).toMatchObject({
+      id: "jadx",
+      configured: true,
+      available: true,
+      providerVersion: null,
+      checks: [
+        {
+          name: "configuration",
+          ok: true,
+          code: null,
+          classification: "healthy",
+          details: { operation_timeout_ms: timeoutMs },
+        },
+      ],
+    });
+    expect(inspection.registrationEnvironment).toEqual(selected);
+  },
+);
 
-it("preserves the caller-selected JAR path when it is a symlink", async () => {
-  const root = await createTestTempDirectory("rea-jadx-doctor-symlink-");
-  const jar = join(root, "jadx-headless-mcp.jar");
-  const link = join(root, "current.jar");
-  const javaHome = await createFakeJdk(root);
-  await writeJadxJarInventory(jar);
-  await symlink(jar, link);
-
-  const inspection = await inspectJadxProvider({
-    REA_JADX_MCP_JAR: link,
-    JAVA_HOME: javaHome,
-  });
-
-  expect(inspection.available).toBe(true);
-  expect(inspection.registrationEnvironment["REA_JADX_MCP_JAR"]).toBe(link);
-});
-
-it("classifies a missing Java runtime and directs recovery to JAVA_HOME", async () => {
-  const root = await createTestTempDirectory("rea-jadx-doctor-remediation-");
-  const jar = join(root, "jadx-headless-mcp.jar");
-  await writeJadxJarInventory(jar);
-
-  const inspection = await inspectJadxProvider({
-    REA_JADX_MCP_JAR: jar,
-    JAVA_HOME: join(root, "missing-jdk"),
-  });
-
-  expect(inspection).toMatchObject({
-    configured: true,
-    available: false,
-    registrationEnvironment: {},
-    checks: [
-      {
-        name: "configuration",
-        ok: false,
-        code: "runtime_missing",
-        classification: "missing_dependency",
-      },
-    ],
-  });
-  expect(inspection.checks[0]?.remediation).toContain("JAVA_HOME");
-  expect(inspection.checks[0]?.remediation).not.toContain("REA_JADX_MCP_JAR");
-});
-
-it("classifies a relative JAVA_HOME as configuration drift and directs recovery", async () => {
-  const root = await createTestTempDirectory("rea-jadx-doctor-options-");
-  const jar = join(root, "jadx-headless-mcp.jar");
-  await writeJadxJarInventory(jar);
-
-  const inspection = await inspectJadxProvider({
-    REA_JADX_MCP_JAR: jar,
-    JAVA_HOME: "relative/path",
-  });
-
-  expect(inspection.checks[0]?.classification).toBe("config_drift");
-  expect(inspection.checks[0]?.code).toBe("open_options_invalid");
-  expect(inspection.checks[0]?.remediation).toContain("JAVA_HOME");
-  expect(inspection.checks[0]?.remediation).not.toContain("REA_JADX_MCP_JAR");
-});
-
-it("publishes no registration environment when REA_JADX_MCP_JAR is unset", async () => {
-  const inspection = await inspectJadxProvider({});
-
-  expect(inspection).toMatchObject({
-    id: "jadx",
-    configured: false,
-    available: false,
-    providerVersion: null,
-    registrationEnvironment: {},
-    checks: [
-      {
-        name: "configuration",
-        ok: false,
-        code: "not_configured",
-        classification: "missing_analysis_engine",
-      },
-    ],
-  });
-  expect(inspection.checks[0]?.remediation).toContain(JADX_RELEASE.url);
-  expect(inspection.checks[0]?.remediation).toContain(JADX_RELEASE.sha256);
-});
-
-it("reports a relative REA_JADX_MCP_JAR as a rejected selection, not an unset one", async () => {
-  const inspection = await inspectJadxProvider({
-    REA_JADX_MCP_JAR: "tools/jadx-headless-mcp.jar",
-  });
-
-  expect(inspection).toMatchObject({
-    id: "jadx",
-    configured: true,
-    available: false,
-    registrationEnvironment: {},
-    checks: [
-      {
-        name: "configuration",
-        ok: false,
-        code: "open_options_invalid",
-        classification: "config_drift",
-      },
-    ],
-  });
-  expect(inspection.checks[0]?.detail).toContain(
-    'REA_JADX_MCP_JAR must be an absolute path; received "tools/jadx-headless-mcp.jar".',
-  );
-  expect(inspection.checks[0]?.remediation).toContain("REA_JADX_MCP_JAR");
-});
-
-it("publishes no registration environment when the configured JAR fails validation", async () => {
-  const root = await createTestTempDirectory("rea-jadx-doctor-invalid-");
-  const jar = join(root, "engine.jar");
-  const javaHome = await createFakeJdk(root);
-  await writeFile(jar, "not a Java archive");
-
-  const inspection = await inspectJadxProvider({
-    REA_JADX_MCP_JAR: jar,
-    JAVA_HOME: javaHome,
-  });
-
-  expect(inspection).toMatchObject({
-    id: "jadx",
-    configured: true,
-    available: false,
-    registrationEnvironment: {},
-    checks: [
-      {
-        name: "configuration",
-        ok: false,
-        code: "version_unresolved",
-        classification: "config_drift",
-      },
-    ],
-  });
-  expect(inspection.checks[0]?.detail).toContain("REA_JADX_MCP_JAR");
-});
-
-it("guides JVM option correction when REA_JADX_HEAP_MIB is invalid", async () => {
-  const { jar, javaHome } = await createDoctorInstallation(
-    "rea-jadx-doctor-heap-",
-  );
-
-  const inspection = await inspectJadxProvider({
-    REA_JADX_MCP_JAR: jar,
-    JAVA_HOME: javaHome,
-    REA_JADX_HEAP_MIB: "not-a-number",
-  });
-
-  expect(inspection.checks[0]?.code).toBe("open_options_invalid");
-  expect(inspection.checks[0]?.remediation).toContain("REA_JADX_HEAP_MIB");
-  expect(inspection.checks[0]?.remediation).not.toContain("JAVA_HOME");
-});
-
-it("publishes validated JVM resource overrides in the registration environment", async () => {
-  const { jar, javaHome } = await createDoctorInstallation(
-    "rea-jadx-doctor-overrides-",
-  );
-
-  const inspection = await inspectJadxProvider({
-    REA_JADX_MCP_JAR: jar,
-    JAVA_HOME: javaHome,
-    REA_JADX_HEAP_MIB: "4096",
-    REA_JADX_ACTIVE_PROCESSOR_COUNT: "8",
-  });
-
-  expect(inspection.available).toBe(true);
-  expect(inspection.registrationEnvironment).toEqual({
-    REA_JADX_MCP_JAR: jar,
-    JAVA_HOME: javaHome,
-    REA_JADX_HEAP_MIB: "4096",
-    REA_JADX_ACTIVE_PROCESSOR_COUNT: "8",
-  });
-});
-
-it("publishes and reports a validated operation deadline", async () => {
-  const { jar, javaHome } = await createDoctorInstallation(
-    "rea-jadx-doctor-deadline-",
-  );
-
-  const inspection = await inspectJadxProvider({
-    REA_JADX_MCP_JAR: jar,
-    JAVA_HOME: javaHome,
-    REA_JADX_OPERATION_TIMEOUT_MS: "900000",
-  });
-
-  expect(inspection.registrationEnvironment).toEqual({
-    REA_JADX_MCP_JAR: jar,
-    JAVA_HOME: javaHome,
-    REA_JADX_OPERATION_TIMEOUT_MS: "900000",
-  });
-  expect(inspection.checks[0]).toMatchObject({
-    ok: true,
-    details: { operation_timeout_ms: 900_000 },
-  });
-});
-
-it("guides deadline correction when REA_JADX_OPERATION_TIMEOUT_MS is invalid", async () => {
-  const { jar, javaHome } = await createDoctorInstallation(
-    "rea-jadx-doctor-bad-deadline-",
-  );
-
-  const inspection = await inspectJadxProvider({
-    REA_JADX_MCP_JAR: jar,
-    JAVA_HOME: javaHome,
-    REA_JADX_OPERATION_TIMEOUT_MS: "2147483648",
-  });
-
-  expect(inspection.available).toBe(false);
-  expect(inspection.registrationEnvironment).toEqual({});
-  expect(inspection.checks[0]).toMatchObject({
-    ok: false,
+const refusals: readonly {
+  readonly selection: string;
+  readonly change: Readonly<Record<string, string | undefined>>;
+  readonly host?: HostPlatform;
+  readonly jdk?: { readonly major: number };
+  readonly jar?: "malformed" | "partial";
+  readonly code: string;
+  readonly classification: string;
+  readonly detail?: string;
+  readonly repairs: readonly string[];
+  readonly avoids?: string;
+}[] = [
+  {
+    selection: "a missing Java runtime",
+    change: { JAVA_HOME: "/missing-jdk" },
+    code: "runtime_missing",
+    classification: "missing_dependency",
+    repairs: ["JAVA_HOME"],
+    avoids: "REA_JADX_MCP_JAR",
+  },
+  {
+    selection: "a relative JAVA_HOME",
+    change: { JAVA_HOME: "relative/path" },
     code: "open_options_invalid",
     classification: "config_drift",
-  });
-  expect(inspection.checks[0]?.remediation).toContain(
-    "REA_JADX_OPERATION_TIMEOUT_MS",
-  );
-  expect(inspection.checks[0]?.remediation).not.toContain("REA_JADX_MCP_JAR");
-});
+    repairs: ["JAVA_HOME"],
+    avoids: "REA_JADX_MCP_JAR",
+  },
+  {
+    selection: "an unset JAR",
+    change: { REA_JADX_MCP_JAR: undefined },
+    code: "not_configured",
+    classification: "missing_analysis_engine",
+    repairs: [JADX_RELEASE.url, JADX_RELEASE.sha256],
+  },
+  {
+    selection: "a relative JAR",
+    change: { REA_JADX_MCP_JAR: "tools/jadx-headless-mcp.jar" },
+    code: "open_options_invalid",
+    classification: "config_drift",
+    detail: '"tools/jadx-headless-mcp.jar"',
+    repairs: ["REA_JADX_MCP_JAR"],
+  },
+  {
+    selection: "a file that is not a JAR",
+    change: {},
+    jar: "malformed",
+    code: "version_unresolved",
+    classification: "config_drift",
+    detail: "REA_JADX_MCP_JAR",
+    repairs: ["REA_JADX_MCP_JAR"],
+  },
+  {
+    selection: "a JAR without the bridge classes",
+    change: {},
+    jar: "partial",
+    code: "unsupported_version",
+    classification: "config_drift",
+    repairs: ["REA_JADX_MCP_JAR"],
+  },
+  {
+    selection: "an invalid heap",
+    change: { REA_JADX_HEAP_MIB: "not-a-number" },
+    code: "open_options_invalid",
+    classification: "config_drift",
+    repairs: ["REA_JADX_HEAP_MIB"],
+    avoids: "JAVA_HOME",
+  },
+  {
+    selection: "an invalid deadline",
+    change: { REA_JADX_OPERATION_TIMEOUT_MS: "2147483648" },
+    code: "open_options_invalid",
+    classification: "config_drift",
+    repairs: ["REA_JADX_OPERATION_TIMEOUT_MS"],
+    avoids: "REA_JADX_MCP_JAR",
+  },
+  {
+    selection: "a Java runtime older than 17",
+    change: {},
+    jdk: { major: 11 },
+    code: "unsupported_version",
+    classification: "missing_dependency",
+    repairs: ["JDK"],
+    avoids: "REA_JADX_MCP_JAR",
+  },
+  {
+    selection: "an unsupported host",
+    change: {},
+    host: { platform: "sunos", architecture: "x64" },
+    code: "unsupported_host",
+    classification: "unsupported_host",
+    repairs: ["Linux"],
+  },
+  {
+    selection: "missing Windows native controls",
+    change: {},
+    host: { platform: "win32", architecture: "x64" },
+    code: "runtime_missing",
+    classification: "missing_dependency",
+    repairs: ["Windows x64 REA package"],
+    avoids: "JAVA_HOME",
+  },
+];
 
-it("guides JDK selection when the Java runtime is older than 17", async () => {
-  const root = await createTestTempDirectory("rea-jadx-doctor-oldjdk-");
-  const jar = join(root, "jadx-headless-mcp.jar");
-  const javaHome = await createFakeJdk(root, { major: 11 });
-  await writeJadxJarInventory(jar);
+it.each(refusals)(
+  "classifies $selection and names its own repair",
+  async (refusal) => {
+    const { environment } = await createInstallation(refusal.jdk);
+    if (refusal.jar === "malformed")
+      await writeFile(environment.REA_JADX_MCP_JAR, "not a Java archive");
+    if (refusal.jar === "partial")
+      await writeOrderedZip(environment.REA_JADX_MCP_JAR, [
+        "com/atxx/jhmcp/JadxSession.class",
+      ]);
+    const selected = { ...environment, ...refusal.change };
 
-  const inspection = await inspectJadxProvider({
-    REA_JADX_MCP_JAR: jar,
-    JAVA_HOME: javaHome,
-  });
+    const inspection = await inspectJadxProvider(selected, refusal.host);
 
-  expect(inspection.checks[0]?.code).toBe("unsupported_version");
-  expect(inspection.checks[0]?.remediation).toContain("JDK");
-  expect(inspection.checks[0]?.remediation).not.toContain("REA_JADX_MCP_JAR");
-});
-
-it("guides JAR replacement when the JAR misses bridge classes", async () => {
-  const root = await createTestTempDirectory("rea-jadx-doctor-classes-");
-  const jar = join(root, "jadx-headless-mcp.jar");
-  const javaHome = await createFakeJdk(root);
-  await writeOrderedZip(jar, ["com/atxx/jhmcp/JadxSession.class"]);
-
-  const inspection = await inspectJadxProvider({
-    REA_JADX_MCP_JAR: jar,
-    JAVA_HOME: javaHome,
-  });
-
-  expect(inspection.checks[0]?.code).toBe("unsupported_version");
-  expect(inspection.checks[0]?.remediation).toContain("REA_JADX_MCP_JAR");
-});
-
-it("remediates an unsupported host with platform guidance", async () => {
-  const inspection = await inspectJadxProvider(
-    { REA_JADX_MCP_JAR: "/opt/jadx-headless-mcp.jar" },
-    { platform: "sunos", architecture: "x64" },
-  );
-
-  expect(inspection.checks[0]?.code).toBe("unsupported_host");
-  expect(inspection.checks[0]?.remediation).toContain("Linux");
-});
-
-it("classifies missing Windows native controls and directs package recovery", async () => {
-  const inspection = await inspectJadxProvider(
-    { REA_JADX_MCP_JAR: "/opt/jadx-headless-mcp.jar" },
-    { platform: "win32", architecture: "x64" },
-  );
-
-  expect(inspection.checks[0]?.classification).toBe("missing_dependency");
-  expect(inspection.checks[0]?.code).toBe("runtime_missing");
-  expect(inspection.checks[0]?.remediation).toContain(
-    "Windows x64 REA package",
-  );
-  expect(inspection.checks[0]?.remediation).not.toContain("JAVA_HOME");
-});
+    expect(inspection).toMatchObject({
+      id: "jadx",
+      configured: selected.REA_JADX_MCP_JAR !== undefined,
+      available: false,
+      providerVersion: null,
+      checks: [
+        {
+          name: "configuration",
+          ok: false,
+          code: refusal.code,
+          classification: refusal.classification,
+          detail: expect.stringContaining(refusal.detail ?? ""),
+        },
+      ],
+    });
+    expect(inspection.registrationEnvironment).toEqual({});
+    const remediation = inspection.checks[0]?.remediation;
+    for (const repair of refusal.repairs) expect(remediation).toContain(repair);
+    if (refusal.avoids !== undefined)
+      expect(remediation).not.toContain(refusal.avoids);
+  },
+);
 
 it("retains Java probe diagnostics and directs recovery for unparseable modules", async () => {
   const root = await createTestTempDirectory("rea-jadx-doctor-unparseable-");
