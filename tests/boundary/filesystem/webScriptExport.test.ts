@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { execFile } from "node:child_process";
 import { constants } from "node:fs";
 import { createHash } from "node:crypto";
@@ -1341,26 +1342,20 @@ describe("capture handle ownership", () => {
 
   it("makes scope close wait for an admitted capture read", async () => {
     const { input, resources } = await setup();
-    let notifyOpen!: () => void;
-    let releaseOpen!: () => void;
-    const opened = new Promise<void>((resolve) => {
-      notifyOpen = resolve;
-    });
-    const openGate = new Promise<void>((resolve) => {
-      releaseOpen = resolve;
-    });
+    const opened = createDeferred<void>();
+    const openGate = createDeferred<void>();
     openMock.mockImplementation(async (...args) => {
       const handle = await actualFs.open(...args);
       if (String(args[0]) === input.capture_path) {
-        notifyOpen();
-        await openGate;
+        opened.resolve();
+        await openGate.promise;
       }
       return handle;
     });
 
     const exporting = exportWebScripts(input, resources);
     try {
-      await opened;
+      await opened.promise;
       let closeFinished = false;
       const closing = resources.close().then(() => {
         closeFinished = true;
@@ -1368,7 +1363,7 @@ describe("capture handle ownership", () => {
       await new Promise<void>((resolve) => setImmediate(resolve));
       expect(closeFinished).toBe(false);
 
-      releaseOpen();
+      openGate.resolve();
       await closing;
       const result = await exporting;
       if (result.ok)
@@ -1378,7 +1373,7 @@ describe("capture handle ownership", () => {
         code: "ENOENT",
       });
     } finally {
-      releaseOpen();
+      openGate.resolve();
       await resources.close().catch(() => undefined);
     }
   });

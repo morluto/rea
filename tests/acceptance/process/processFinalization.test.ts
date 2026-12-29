@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { access, readFile, writeFile } from "node:fs/promises";
@@ -473,17 +474,14 @@ captureTest(
     );
     const { client, call: callTool } = await connectLocalToolsMcp();
     const controller = new AbortController();
-    let reportStarted: (() => void) | undefined;
-    const captureStarted = new Promise<void>((resolve) => {
-      reportStarted = resolve;
-    });
+    const captureStarted = createDeferred<void>();
     const call = callTool(
       "capture_process_scenario",
       captureScenario("delayed-ignoring", mcpRoot, {
         timeout_ms: 1_500,
         finalization_ms: 20_000,
       }),
-      { signal: controller.signal, onprogress: () => reportStarted?.() },
+      { signal: controller.signal, onprogress: () => captureStarted.resolve() },
     );
     // Observe rejection immediately: a failed readiness wait must not leave a
     // pending request to reject unhandled when the fixture closes its client.
@@ -494,7 +492,7 @@ captureTest(
       await observedCall;
     });
     await Promise.race([
-      captureStarted,
+      captureStarted.promise,
       call.then(() => {
         throw new Error("MCP capture completed before reporting startup");
       }),

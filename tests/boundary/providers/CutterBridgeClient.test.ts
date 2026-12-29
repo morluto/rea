@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { emptyCutterDiscovery } from "../../fixtures/cutterDiscovery.js";
 import {
   authenticatedServer,
@@ -102,11 +103,8 @@ const verifyCutterCancellationAfterDispatch = async (): Promise<void> => {
   const directory = await createTestTempDirectory("rea-cutter-cancel-test-");
   const sessionId = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
   const token = "synthetic-cutter-bridge-token-for-test";
-  let markDispatched: (() => void) | undefined;
   let closed = false;
-  const dispatched = new Promise<void>((resolve) => {
-    markDispatched = resolve;
-  });
+  const dispatched = createDeferred<void>();
   const server = authenticatedServer(
     token,
     sessionId,
@@ -115,7 +113,7 @@ const verifyCutterCancellationAfterDispatch = async (): Promise<void> => {
       connection.once("close", () => {
         closed = true;
       });
-      markDispatched?.();
+      dispatched.resolve();
     },
   );
   try {
@@ -134,7 +132,7 @@ const verifyCutterCancellationAfterDispatch = async (): Promise<void> => {
       json: false,
       signal: controller.signal,
     });
-    await dispatched;
+    await dispatched.promise;
     const cancelledAt = performance.now();
     controller.abort();
     await expect(execution).resolves.toMatchObject({
@@ -166,14 +164,11 @@ it
     });
     const reason = new Error("opaque caller cancellation after response");
     let commandReplied = false;
-    let accepted!: () => void;
-    const connected = new Promise<void>((resolve) => {
-      accepted = resolve;
-    });
+    const connected = createDeferred<void>();
     const peer =
       operation !== "command"
         ? createServer((socket) => {
-            socket.once("data", accepted);
+            socket.once("data", connected.resolve);
           })
         : authenticatedServer(token, sessionId, (request, respond) => {
             if (request.kind === "ack") {
@@ -223,7 +218,7 @@ it
       );
       if (operation !== "command") {
         const discovery = service.listSessions({ signal: controller.signal });
-        await connected;
+        await connected.promise;
         const cancelledAt = performance.now();
         controller.abort(reason);
         expect(await discovery).toMatchObject({
@@ -1013,14 +1008,11 @@ describe("CutterBridgeClient: scenario group 5", () => {
   it("times out a dispatched bridge request without claiming completion", async () => {
     directory = await createTestTempDirectory("rea-cutter-timeout-");
     const sessionId = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
-    let markDispatched: (() => void) | undefined;
-    const dispatched = new Promise<void>((resolve) => {
-      markDispatched = resolve;
-    });
+    const dispatched = createDeferred<void>();
     server = authenticatedServer(
       "synthetic-cutter-bridge-token-for-test",
       sessionId,
-      (_request, _respond) => markDispatched?.(),
+      (_request, _respond) => dispatched.resolve(),
     );
     const port = await listen(server);
     await writeDescriptor(
@@ -1039,7 +1031,7 @@ describe("CutterBridgeClient: scenario group 5", () => {
         command: "pd 1",
         json: false,
       });
-      await dispatched;
+      await dispatched.promise;
       await vi.advanceTimersByTimeAsync(25_000);
       await expect(execution).resolves.toMatchObject({
         executionState: "unknown",

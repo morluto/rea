@@ -1,3 +1,4 @@
+import { createDeferred } from "../fixtures/deferred.js";
 import { holdFirstFileRead } from "../support/holdFirstFileRead.js";
 import { AnalysisCancelledError } from "../../src/domain/analysisErrorCore.js";
 import { writeFile } from "node:fs/promises";
@@ -178,10 +179,7 @@ it.each(["validation", "comparison"] as const)(
         return compared;
       });
     }
-    let settle: (() => void) | undefined;
-    const settled = new Promise<void>((resolve) => {
-      settle = resolve;
-    });
+    const settled = createDeferred<void>();
     const errorDelivery = ToolResultDelivery.prototype.toErrorToolResult;
     vi.spyOn(
       ToolResultDelivery.prototype,
@@ -196,7 +194,7 @@ it.each(["validation", "comparison"] as const)(
         error instanceof AnalysisCancelledError &&
         error.operation === "compare_source_to_bundle"
       )
-        settle?.();
+        settled.resolve();
       return result;
     });
     const evidenceDelivery = ToolResultDelivery.prototype.toEvidenceToolResult;
@@ -205,7 +203,7 @@ it.each(["validation", "comparison"] as const)(
       "toEvidenceToolResult",
     ).mockImplementation(function (this: ToolResultDelivery, ...args) {
       const result = evidenceDelivery.apply(this, args);
-      if (args[1].name === "compare_source_to_bundle") settle?.();
+      if (args[1].name === "compare_source_to_bundle") settled.resolve();
       return result;
     });
     const pending = client
@@ -225,7 +223,7 @@ it.each(["validation", "comparison"] as const)(
         (cause: unknown) => cause,
       );
     expect(await pending).toBeInstanceOf(Error);
-    await settled;
+    await settled.promise;
     expect(session.exportEvidenceBundle()).toEqual(before);
     await expect(client.ping()).resolves.toEqual({});
   },

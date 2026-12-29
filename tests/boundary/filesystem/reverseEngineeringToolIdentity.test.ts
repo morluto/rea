@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { createHash } from "node:crypto";
 import {
   access,
@@ -63,11 +64,8 @@ const within = async <Value>(
 };
 
 const gate = () => {
-  let open: (() => void) | undefined;
-  const opened = new Promise<void>((resolve) => {
-    open = resolve;
-  });
-  return { opened, open: () => open?.() };
+  const opened = createDeferred<void>();
+  return { opened: opened.promise, open: () => opened.resolve() };
 };
 
 const posix = it.skipIf(process.platform === "win32");

@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { channel } from "node:diagnostics_channel";
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
@@ -88,12 +89,9 @@ const protocols = [
 ] as const;
 
 const deferred = <Value>() => {
-  let resolve!: (value: Value) => void;
-  const promise = new Promise<Value>((finish) => {
-    resolve = finish;
-  });
+  const promise = createDeferred<Value>();
 
-  return { promise, resolve };
+  return { promise: promise.promise, resolve: promise.resolve };
 };
 
 const bounded = async <Value>(

@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { EventEmitter } from "node:events";
 import { spawn } from "node:child_process";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -542,39 +543,30 @@ it("preserves cancellation and cleanup details when startup stop is uncertain", 
 it("keeps manager-close cancellation primary when caller abort arrives during startup cleanup", async () => {
   const caller = new AbortController();
   const callerReason = { source: "late caller abort", token: Symbol("opaque") };
-  let commandEntered!: () => void;
-  const commandStarted = new Promise<void>((resolve) => {
-    commandEntered = resolve;
-  });
-  let cleanupEntered!: () => void;
-  const cleanupStarted = new Promise<void>((resolve) => {
-    cleanupEntered = resolve;
-  });
-  let releaseCleanup!: () => void;
-  const cleanupGate = new Promise<void>((resolve) => {
-    releaseCleanup = resolve;
-  });
+  const commandStarted = createDeferred<void>();
+  const cleanupStarted = createDeferred<void>();
+  const cleanupGate = createDeferred<void>();
   let stopCalls = 0;
   const fake = createFakeSpawner((_child, _token, command) => {
-    if (command.includes("auto-load off")) commandEntered();
+    if (command.includes("auto-load off")) commandStarted.resolve();
   });
   const manager = managerWithFakeSpawner(fake.spawnProcess, {
     stopProcess: async () => {
       stopCalls += 1;
       if (stopCalls === 1) {
-        cleanupEntered();
-        await cleanupGate;
+        cleanupStarted.resolve();
+        await cleanupGate.promise;
       }
       return incompleteStop("held fake cleanup remains uncertain");
     },
   });
 
   const starting = manager.start(caller.signal);
-  await commandStarted;
+  await commandStarted.promise;
   const closing = manager.closeAll().catch(() => undefined);
-  await cleanupStarted;
+  await cleanupStarted.promise;
   caller.abort(callerReason);
-  releaseCleanup();
+  cleanupGate.resolve();
   const started = await starting;
 
   expect(started.ok).toBe(false);
@@ -597,16 +589,13 @@ it("keeps manager-close cancellation primary when caller abort arrives during st
 
 it("classifies cancellation while asynchronous GDB ownership preparation is pending", async () => {
   const controller = new AbortController();
-  let entered!: () => void;
-  const spawnEntered = new Promise<void>((resolve) => {
-    entered = resolve;
-  });
+  const spawnEntered = createDeferred<void>();
   const manager = new GdbSessionManager({
     platform: "linux",
     environment: {},
     spawnProcess: async (options) =>
       new Promise<never>((_resolve, reject) => {
-        entered();
+        spawnEntered.resolve();
         options.signal?.addEventListener(
           "abort",
           () => reject(options.signal?.reason),
@@ -615,7 +604,7 @@ it("classifies cancellation while asynchronous GDB ownership preparation is pend
       }),
   });
   const starting = manager.start(controller.signal);
-  await spawnEntered;
+  await spawnEntered.promise;
   controller.abort();
   const started = await starting;
   expect(started).toMatchObject({
@@ -733,16 +722,13 @@ it.each(["close", "retryCleanupFailures"] as const)(
       if (command.includes("held command")) heldToken = token;
       else acknowledge(child, token, command);
     });
-    let finishStop!: () => void;
-    const stopHeld = new Promise<void>((resolve) => {
-      finishStop = resolve;
-    });
+    const stopHeld = createDeferred<void>();
     let stopCalls = 0;
     const manager = managerWithFakeSpawner(fake.spawnProcess, {
       stopProcess: async () => {
         stopCalls += 1;
         if (stopCalls === 1) {
-          await stopHeld;
+          await stopHeld.promise;
           return incompleteStop("simulated cleanup uncertainty");
         }
         return STOPPED;
@@ -766,7 +752,7 @@ it.each(["close", "retryCleanupFailures"] as const)(
       },
     };
     const duringStop = manager.execute(id, "run");
-    finishStop();
+    stopHeld.resolve();
     const closed = await closing;
     expect(closed).toMatchObject({
       ok: false,

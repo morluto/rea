@@ -1,3 +1,4 @@
+import { createDeferred } from "../fixtures/deferred.js";
 import { createCommandCli } from "../support/cli/commandCli.js";
 import { readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -99,15 +100,14 @@ const cutterDiscoveryFixture = () =>
   });
 
 const finalCloseGate = () => {
-  let enter!: () => void;
-  let release!: () => void;
-  const entered = new Promise<void>((resolve) => {
-    enter = resolve;
-  });
-  const pending = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return { enter, release, entered, pending };
+  const entered = createDeferred<void>();
+  const pending = createDeferred<void>();
+  return {
+    enter: entered.resolve,
+    release: pending.resolve,
+    entered: entered.promise,
+    pending: pending.promise,
+  };
 };
 
 it.each([

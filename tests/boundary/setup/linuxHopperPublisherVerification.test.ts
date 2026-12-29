@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { linuxHopperReleaseCacheDirectory } from "../../../src/application/LinuxHopperCacheDirectory.js";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -598,15 +599,12 @@ linux.each([false, true])(
         }),
       ]);
       expect(ready).toEqual({ held: true });
-      let notifyBusy: (() => void) | undefined;
-      const busy = new Promise<void>((resolve) => {
-        notifyBusy = resolve;
-      });
+      const busy = createDeferred<void>();
       const acquire = leases.acquireHopperReleaseCacheLease;
       vi.spyOn(leases, "acquireHopperReleaseCacheLease").mockImplementation(
         async (input) => {
           const observed = await acquire(input);
-          if (!observed.acquired) notifyBusy?.();
+          if (!observed.acquired) busy.resolve();
           return observed;
         },
       );
@@ -616,7 +614,7 @@ linux.each([false, true])(
         controller.signal,
       );
       await Promise.race([
-        busy,
+        busy.promise,
         retention.then(() => {
           throw new Error("Retention bypassed the other process's cache lease");
         }),

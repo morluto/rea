@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { abortXzDecodeOnPull } from "../../../src/deb/xzDecoder.fixture.js";
 import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { truncate, writeFile } from "node:fs/promises";
@@ -270,15 +271,8 @@ it("waits for an in-flight async XZ parse before close resolves", async () => {
     dataCompression: "xz",
   });
   await writeFile(path, fixture);
-
-  let enteredXzDecode!: () => void;
-  const xzStarted = new Promise<void>((resolve) => {
-    enteredXzDecode = resolve;
-  });
-  let finishXzDecode!: () => void;
-  const xzGate = new Promise<void>((resolve) => {
-    finishXzDecode = resolve;
-  });
+  const xzStarted = createDeferred<void>();
+  const xzGate = createDeferred<void>();
 
   replaceXzBindingForTests({
     status: "ready",
@@ -288,8 +282,8 @@ it("waits for an in-flight async XZ parse before close resolves", async () => {
       decompressStream: () =>
         new ReadableStream<Buffer>({
           async pull(controller) {
-            enteredXzDecode();
-            await xzGate;
+            xzStarted.resolve();
+            await xzGate.promise;
             controller.enqueue(Buffer.alloc(1024));
             controller.close();
           },
@@ -302,7 +296,7 @@ it("waits for an in-flight async XZ parse before close resolves", async () => {
   let closePromise: Promise<void> | undefined;
   try {
     await awaitAcknowledgement(
-      xzStarted,
+      xzStarted.promise,
       inspectPromise,
       "XZ data decode entry",
     );
@@ -315,12 +309,12 @@ it("waits for an in-flight async XZ parse before close resolves", async () => {
     await new Promise((resolve) => setTimeout(resolve, 25));
     expect(closeResolved).toBe(false);
 
-    finishXzDecode();
+    xzGate.resolve();
     const [inspectResult] = await Promise.all([inspectPromise, closePromise]);
     expect(closeResolved).toBe(true);
     expect(inspectResult.ok).toBe(true);
   } finally {
-    finishXzDecode();
+    xzGate.resolve();
     await Promise.allSettled([inspectPromise, closePromise ?? service.close()]);
   }
 });
