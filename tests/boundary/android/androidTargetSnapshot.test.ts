@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { stat, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 
 import { snapshotAndroidTarget } from "../../../src/android/AndroidTargetSnapshot.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
@@ -11,6 +11,7 @@ import {
   regularFileCancellation,
 } from "../../../src/filesystem/OwnedRegularFile.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
 
 it.each(["close-failure", "final-cancellation", "retention-throws"] as const)(
   "retains the exact failed snapshot owner for retry: %s",
@@ -24,18 +25,15 @@ it.each(["close-failure", "final-cancellation", "retention-throws"] as const)(
     const closeFailure = new Error("snapshot descriptor close denied");
     const retentionFailure = new Error("retention callback failed");
     const retained = new Map<OwnedFileHandle, string>();
-    const originalClose = OwnedFileHandle.prototype.close;
     let failedOwner: OwnedFileHandle | undefined;
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(function (this: OwnedFileHandle) {
-        if (failedOwner === undefined) {
-          failedOwner = this;
-          if (scenario === "final-cancellation") controller.abort(reason);
-        }
-        if (this === failedOwner) return Promise.reject(closeFailure);
-        return originalClose.call(this);
-      });
+    const close = interceptFileCloses(({ owner, close }) => {
+      if (failedOwner === undefined) {
+        failedOwner = owner;
+        if (scenario === "final-cancellation") controller.abort(reason);
+      }
+      if (owner === failedOwner) return Promise.reject(closeFailure);
+      return close();
+    });
     try {
       const failure = await snapshotAndroidTarget(
         source,
@@ -83,12 +81,10 @@ it("retains both snapshot owners when the copy fails and both closes fail", asyn
   const retained = new Map<OwnedFileHandle, string>();
   const attempted = new Set<OwnedFileHandle>();
   const closeFailure = new Error("snapshot descriptor close denied");
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(function (this: OwnedFileHandle) {
-      attempted.add(this);
-      return Promise.reject(closeFailure);
-    });
+  const close = interceptFileCloses(({ owner }) => {
+    attempted.add(owner);
+    return Promise.reject(closeFailure);
+  });
   try {
     const failure = await snapshotAndroidTarget(
       source,

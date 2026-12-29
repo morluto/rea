@@ -31,6 +31,7 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { holdFirstFileRead } from "../../support/holdFirstFileRead.js";
 import { failFileReadAfterAbort } from "../../support/failFileReadAfterAbort.js";
 import { JsonInputPhysicalReadFailure } from "../../../src/application/JsonInputFile.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
 
 const captureOutput = async (
   ...args: Parameters<typeof captureProcessScenarioFile>
@@ -415,12 +416,13 @@ describe("process CLI file cleanup", () => {
     const path = join(root, "scenario.json");
     await writeFile(path, "{}");
     let owner: OwnedFileHandle | undefined;
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementationOnce(async function (this: OwnedFileHandle) {
-        owner = this;
+    const close = interceptFileCloses(
+      async ({ owner: file }) => {
+        owner = file;
         throw new Error("transient close refusal");
-      });
+      },
+      { once: true },
+    );
     try {
       expect(await captureOutput(path)).toMatchObject({
         code: "invalid_request",
@@ -442,13 +444,11 @@ describe("process CLI file cleanup", () => {
       const controller = new AbortController();
       const cleanupCause = new Error("injected file close failure");
       let owner: OwnedFileHandle | undefined;
-      const close = vi
-        .spyOn(OwnedFileHandle.prototype, "close")
-        .mockImplementation(async function (this: OwnedFileHandle) {
-          owner = this;
-          if (cancelDuringClose) controller.abort();
-          throw cleanupCause;
-        });
+      const close = interceptFileCloses(async ({ owner: file }) => {
+        owner = file;
+        if (cancelDuringClose) controller.abort();
+        throw cleanupCause;
+      });
       let failure: unknown;
       try {
         const signal = cancelDuringClose ? controller.signal : undefined;
@@ -482,12 +482,10 @@ it("reports a comparison capture whose file close fails as incomplete cleanup", 
   const path = join(root, "capture.json");
   await writeFile(path, JSON.stringify(processCaptureEvidence()));
   let owner: OwnedFileHandle | undefined;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      owner = this;
-      throw new Error("injected file close failure");
-    });
+  const close = interceptFileCloses(async ({ owner: file }) => {
+    owner = file;
+    throw new Error("injected file close failure");
+  });
   try {
     expect(await compareProcessCaptureFiles(path, path)).toMatchObject({
       code: "cleanup_incomplete",
@@ -533,12 +531,10 @@ it("keeps a malformed capture's input issue beside its incomplete cleanup", asyn
   const path = join(root, "capture.json");
   await writeFile(path, "{not json");
   let owner: OwnedFileHandle | undefined;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      owner = this;
-      throw new Error("injected file close failure");
-    });
+  const close = interceptFileCloses(async ({ owner: file }) => {
+    owner = file;
+    throw new Error("injected file close failure");
+  });
   try {
     const result = await compareProcessCaptureFiles(path, path);
     expect(result).toMatchObject({
@@ -606,13 +602,10 @@ const heldScenario = async (
     }),
   );
   const owner = new OwnedFileHandle(await open(path, "r"));
-  const closeFile = OwnedFileHandle.prototype.close;
-  const fileClose = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      if (this === owner) onClose?.();
-      return closeFile.call(this);
-    });
+  const fileClose = interceptFileCloses(async ({ owner: file, close }) => {
+    if (file === owner) onClose?.();
+    return close();
+  });
   const closeScope = ArtifactResourceScope.prototype.close;
   const scopeClose = vi
     .spyOn(ArtifactResourceScope.prototype, "close")

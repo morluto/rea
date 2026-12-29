@@ -39,6 +39,7 @@ import { fakeKunaCalls, writeFakeKuna } from "./fakeKuna.js";
 import { inspectKunaInstallationOwned } from "./kunaResourceScope.js";
 import { withKunaProjectDeadline } from "./kunaProjectRequest.js";
 import { session } from "./kunaSessionFixture.js";
+import { interceptFileCloses } from "../../../support/interceptFileCloses.js";
 
 const it = test.skipIf(process.platform === "win32");
 
@@ -473,17 +474,14 @@ it("reports a spec close that fails after its wait is cancelled", async () => {
       if (String(path).endsWith(".sla")) watching = true;
       return originalHash(path, options);
     });
-  const originalClose = OwnedFileHandle.prototype.close;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      if (!watching) return originalClose.call(this);
-      watching = false;
-      closeReached.resolve();
-      await closeUnblocked.promise;
-      await originalClose.call(this);
-      throw new Error("spec file close failed");
-    });
+  interceptFileCloses(async ({ close }) => {
+    if (!watching) return close();
+    watching = false;
+    closeReached.resolve();
+    await closeUnblocked.promise;
+    await close();
+    throw new Error("spec file close failed");
+  });
   const caller = new AbortController();
   const run = client.execute(
     "procedure_pseudo_code",
@@ -517,7 +515,6 @@ it("reports a spec close that fails after its wait is cancelled", async () => {
       ...(closing === undefined ? [] : [closing]),
     ]);
     hash.mockRestore();
-    close.mockRestore();
   }
 });
 
@@ -652,21 +649,18 @@ it("keeps a spec-file close failure on the timeout that stopped the read", async
       if (String(path).endsWith(".sla")) scanSignal = options.signal;
       return originalHash(path, options);
     });
-  const originalClose = OwnedFileHandle.prototype.close;
   let failClose = true;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      const signal = scanSignal;
-      if (signal === undefined || !failClose) return originalClose.call(this);
-      failClose = false;
-      await new Promise<void>((resolve) => {
-        void closeReleased.promise.then(resolve);
-        if (signal.aborted) resolve();
-        signal.addEventListener("abort", () => resolve(), { once: true });
-      });
-      throw new Error("spec file close failed");
+  const close = interceptFileCloses(async ({ close }) => {
+    const signal = scanSignal;
+    if (signal === undefined || !failClose) return close();
+    failClose = false;
+    await new Promise<void>((resolve) => {
+      void closeReleased.promise.then(resolve);
+      if (signal.aborted) resolve();
+      signal.addEventListener("abort", () => resolve(), { once: true });
     });
+    throw new Error("spec file close failed");
+  });
   let failure: { readonly cleanupIncomplete: boolean } | undefined;
   try {
     const refused = await runWithAnalysisOperationSnapshot(
@@ -712,17 +706,14 @@ it("keeps a shared export's spec-close lease after the starting client closes", 
       if (String(path).endsWith(".sla")) hashingSpec = true;
       return originalHash(path, options);
     });
-  const originalClose = OwnedFileHandle.prototype.close;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      if (!hashingSpec) return originalClose.call(this);
-      hashingSpec = false;
-      scanWaiting.resolve();
-      await closeUnblocked.promise;
-      await originalClose.call(this);
-      throw new Error("spec file close failed");
-    });
+  interceptFileCloses(async ({ close }) => {
+    if (!hashingSpec) return close();
+    hashingSpec = false;
+    scanWaiting.resolve();
+    await closeUnblocked.promise;
+    await close();
+    throw new Error("spec file close failed");
+  });
   const firstRun = first.execute("procedure_assembly", { procedure: "main" });
   const secondRun = second.execute("procedure_assembly", { procedure: "main" });
   try {
@@ -746,7 +737,6 @@ it("keeps a shared export's spec-close lease after the starting client closes", 
     closeUnblocked.resolve();
     await Promise.allSettled([firstRun, secondRun]);
     hash.mockRestore();
-    close.mockRestore();
   }
 });
 

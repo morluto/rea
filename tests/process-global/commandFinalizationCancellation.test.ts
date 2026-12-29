@@ -23,7 +23,6 @@ import { parseEvidence } from "../../src/domain/evidence.js";
 import { createEvidenceBundle } from "../../src/domain/evidenceBundle.js";
 import { ProviderCleanupError } from "../../src/domain/providerCleanupError.js";
 import { err, ok } from "../../src/domain/result.js";
-import { OwnedFileHandle } from "../../src/filesystem/OwnedFileHandle.js";
 import { silentLogger } from "../../src/logger.js";
 import { analysisViewLayoutEvidence } from "../fixtures/analysisView.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
@@ -31,6 +30,7 @@ import {
   wasmArtifactExecution,
   wasmArtifactFixture,
 } from "../fixtures/wasm/artifact.js";
+import { interceptFileCloses } from "../support/interceptFileCloses.js";
 
 const discoverySchema = contractNamed(
   CUTTER_TOOL_CONTRACTS,
@@ -479,15 +479,12 @@ it.each([
         if (phase === "source-resolution-failure") queueInterrupt();
         return resolved;
       });
-    const originalClose = OwnedFileHandle.prototype.close;
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        await originalClose.call(this);
-        expect(this.handle.fd).toBe(-1);
-        if (signal !== "control" && phase === "close") interrupt();
-        if (phase.startsWith("authentication")) queueInterrupt();
-      });
+    const close = interceptFileCloses(async ({ owner, close }) => {
+      await close();
+      expect(owner.handle.fd).toBe(-1);
+      if (signal !== "control" && phase === "close") interrupt();
+      if (phase.startsWith("authentication")) queueInterrupt();
+    });
     const cli = createCommandCli();
     registerAnalysisViewCommands(cli, silentLogger);
     let output = "";

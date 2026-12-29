@@ -3,12 +3,13 @@ import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
 import { inspectJadxProvider } from "../../../src/android/JadxDoctor.js";
 import { createInspectionResources } from "../../fixtures/inspectionResources.js";
 import { stat, writeFile } from "node:fs/promises";
-import { expect, it as test, vi } from "vitest";
+import { expect, it as test } from "vitest";
 import { createJadxProtocolFixture } from "../../fixtures/android/jadx.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
 
 const it = test.skipIf(process.platform === "win32");
 
@@ -20,21 +21,18 @@ it.each(["valid", "malformed", "missing-classes"] as const)(
     if (inventory === "missing-classes")
       await writeOrderedZip(f.jar, ["unrelated/Library.class"]);
     const identity = await stat(f.jar);
-    const original = OwnedFileHandle.prototype.close;
     const handles = new Set<OwnedFileHandle>();
     let allowClose = false;
     const closeFailure = new Error("injected archive descriptor close failure");
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        if (!handles.has(this) && this.handle.fd >= 0) {
-          const observed = await this.handle.stat();
-          if (observed.dev === identity.dev && observed.ino === identity.ino)
-            handles.add(this);
-        }
-        if (handles.has(this) && !allowClose) throw closeFailure;
-        await original.call(this);
-      });
+    const close = interceptFileCloses(async ({ owner, close }) => {
+      if (!handles.has(owner) && owner.handle.fd >= 0) {
+        const observed = await owner.handle.stat();
+        if (observed.dev === identity.dev && observed.ino === identity.ino)
+          handles.add(owner);
+      }
+      if (handles.has(owner) && !allowClose) throw closeFailure;
+      await close();
+    });
     try {
       const error: unknown = await f.provider
         .inspectAvailability()
@@ -87,7 +85,6 @@ it.each(["valid", "malformed", "missing-classes"] as const)(
       allowClose = true;
       close.mockRestore();
       await f.provider.close();
-      for (const owner of handles) await original.call(owner);
     }
   },
 );
@@ -105,21 +102,18 @@ it.each([
     const caller = new AbortController();
     const reason = { caller: "during final archive close" };
     const identity = await stat(f.jar);
-    const original = OwnedFileHandle.prototype.close;
     let owner: OwnedFileHandle | undefined;
     let allowClose = false;
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        const observed = await this.handle.stat();
-        if (observed.dev === identity.dev && observed.ino === identity.ino) {
-          owner = this;
-          caller.abort(reason);
-          if (failsClose && !allowClose)
-            throw new Error("injected close failure after cancellation");
-        }
-        await original.call(this);
-      });
+    const close = interceptFileCloses(async ({ owner: file, close }) => {
+      const observed = await file.handle.stat();
+      if (observed.dev === identity.dev && observed.ino === identity.ino) {
+        owner = file;
+        caller.abort(reason);
+        if (failsClose && !allowClose)
+          throw new Error("injected close failure after cancellation");
+      }
+      await close();
+    });
     try {
       const outcome: unknown = await f.provider
         .inspectAvailability(caller.signal)
@@ -158,7 +152,6 @@ it.each([
       allowClose = true;
       close.mockRestore();
       await f.provider.close();
-      if (owner !== undefined) await original.call(owner);
     }
   },
 );
@@ -166,29 +159,26 @@ it.each([
 it("resolves mixed archive owners independently without reclosing a released peer", async () => {
   const f = await createJadxProtocolFixture();
   const identity = await stat(f.jar);
-  const original = OwnedFileHandle.prototype.close;
   const handles: OwnedFileHandle[] = [];
   const attempts = new Map<OwnedFileHandle, number>();
   const allowed = new Set<OwnedFileHandle>();
   const held = createDeferred<void>();
   const bothClosing = createDeferred<void>();
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      if (!handles.includes(this) && this.handle.fd >= 0) {
-        const observed = await this.handle.stat();
-        if (observed.dev === identity.dev && observed.ino === identity.ino)
-          handles.push(this);
-      }
-      if (handles.includes(this)) {
-        attempts.set(this, (attempts.get(this) ?? 0) + 1);
-        if (handles.length === 2) bothClosing.resolve();
-        await held.promise;
-        if (!allowed.has(this))
-          throw new Error("injected concurrent archive close failure");
-      }
-      await original.call(this);
-    });
+  const close = interceptFileCloses(async ({ owner, close }) => {
+    if (!handles.includes(owner) && owner.handle.fd >= 0) {
+      const observed = await owner.handle.stat();
+      if (observed.dev === identity.dev && observed.ino === identity.ino)
+        handles.push(owner);
+    }
+    if (handles.includes(owner)) {
+      attempts.set(owner, (attempts.get(owner) ?? 0) + 1);
+      if (handles.length === 2) bothClosing.resolve();
+      await held.promise;
+      if (!allowed.has(owner))
+        throw new Error("injected concurrent archive close failure");
+    }
+    await close();
+  });
   const first = f.provider
     .inspectAvailability()
     .catch((cause: unknown) => cause);
@@ -241,7 +231,6 @@ it("resolves mixed archive owners independently without reclosing a released pee
     close.mockRestore();
     await Promise.allSettled([first, second]);
     await f.provider.close();
-    for (const owner of handles) await original.call(owner);
   }
 });
 
@@ -249,24 +238,21 @@ it("joins independent doctor archive finalization and retries its exact failed c
   const f = await createJadxProtocolFixture();
   const resources = createInspectionResources();
   const identity = await stat(f.jar);
-  const original = OwnedFileHandle.prototype.close;
   let owner: OwnedFileHandle | undefined;
   let allowClose = false;
   const closing = createDeferred<void>();
   const held = createDeferred<void>();
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      const observed = await this.handle.stat();
-      if (observed.dev === identity.dev && observed.ino === identity.ino) {
-        owner = this;
-        closing.resolve();
-        await held.promise;
-        if (!allowClose)
-          throw new Error("injected independent doctor archive close failure");
-      }
-      await original.call(this);
-    });
+  const close = interceptFileCloses(async ({ owner: file, close }) => {
+    const observed = await file.handle.stat();
+    if (observed.dev === identity.dev && observed.ino === identity.ino) {
+      owner = file;
+      closing.resolve();
+      await held.promise;
+      if (!allowClose)
+        throw new Error("injected independent doctor archive close failure");
+    }
+    await close();
+  });
   const inspection = inspectJadxProvider(
     f.environment,
     resources.owner,
@@ -310,7 +296,6 @@ it("joins independent doctor archive finalization and retries its exact failed c
     await inspection;
     await shutdown;
     await resources.close();
-    if (owner !== undefined) await original.call(owner);
   }
 });
 
@@ -320,24 +305,21 @@ it("clears an analysis admission error once its prerequisite archive descriptor 
   const target = await parseBinaryTarget(f.apk);
   if (!target.ok) throw target.error;
   const identity = await stat(f.jar);
-  const original = OwnedFileHandle.prototype.close;
   const seen = new Set<OwnedFileHandle>();
   const handles = new Set<OwnedFileHandle>();
   let allowClose = false;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      if (!seen.has(this) && this.handle.fd >= 0) {
-        const observed = await this.handle.stat();
-        if (observed.dev === identity.dev && observed.ino === identity.ino) {
-          if (seen.size > 0) handles.add(this);
-          seen.add(this);
-        }
+  const close = interceptFileCloses(async ({ owner, close }) => {
+    if (!seen.has(owner) && owner.handle.fd >= 0) {
+      const observed = await owner.handle.stat();
+      if (observed.dev === identity.dev && observed.ino === identity.ino) {
+        if (seen.size > 0) handles.add(owner);
+        seen.add(owner);
       }
-      if (handles.has(this) && !allowClose)
-        throw new Error("injected archive descriptor close failure");
-      await original.call(this);
-    });
+    }
+    if (handles.has(owner) && !allowClose)
+      throw new Error("injected archive descriptor close failure");
+    await close();
+  });
   try {
     const result = await f.provider.execute(target.value, {
       operation: "inspect_android_package",
@@ -359,6 +341,5 @@ it("clears an analysis admission error once its prerequisite archive descriptor 
     allowClose = true;
     close.mockRestore();
     await f.provider.close();
-    for (const owner of handles) await original.call(owner);
   }
 });

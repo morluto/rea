@@ -41,6 +41,7 @@ import {
   type FakeKunaBehavior,
 } from "./fakeKuna.js";
 import { withKunaProjectDeadline } from "./kunaProjectRequest.js";
+import { interceptFileCloses } from "../../../support/interceptFileCloses.js";
 
 const it = test.skipIf(process.platform === "win32");
 
@@ -370,24 +371,21 @@ it.each(["success", "failure"] as const)(
     const closeCounts = new Map<OwnedFileHandle, number>();
     let retainedOwner: OwnedFileHandle | undefined;
     let concurrentLookup: Promise<unknown> | undefined;
-    const closeOwner = OwnedFileHandle.prototype.close;
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(function (this: OwnedFileHandle) {
-        const count = (closeCounts.get(this) ?? 0) + 1;
-        closeCounts.set(this, count);
-        if (count === 1 && retainedOwner === undefined) {
-          retainedOwner = this;
-          return initialClose.hold();
-        }
-        if (this === retainedOwner && count === 2) {
-          return retryClose.hold().then(async () => {
-            if (retryOutcome === "failure") throw retryCloseFailure;
-            await closeOwner.call(this);
-          });
-        }
-        return closeOwner.call(this);
-      });
+    const close = interceptFileCloses(({ owner, close }) => {
+      const count = (closeCounts.get(owner) ?? 0) + 1;
+      closeCounts.set(owner, count);
+      if (count === 1 && retainedOwner === undefined) {
+        retainedOwner = owner;
+        return initialClose.hold();
+      }
+      if (owner === retainedOwner && count === 2) {
+        return retryClose.hold().then(async () => {
+          if (retryOutcome === "failure") throw retryCloseFailure;
+          await close();
+        });
+      }
+      return close();
+    });
 
     const firstLookup = warmCache
       .lookup(built.key)
@@ -510,63 +508,58 @@ it("blocks repeated cache reads while a retained hash descriptor cannot close", 
   const blocked: ProviderCleanupError[] = [];
   const blockedByKey = new Map<string, ProviderCleanupError[]>();
   let closeAggregate: ProviderCleanupError | undefined;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(function (this: OwnedFileHandle) {
-      owners.add(this);
-      return Promise.reject(persistentCloseCause);
+  const close = interceptFileCloses(({ owner }) => {
+    owners.add(owner);
+    return Promise.reject(persistentCloseCause);
+  });
+  for (const key of keys)
+    await expect(warmCache.lookup(key)).rejects.toMatchObject({
+      cleanupIncomplete: true,
+      cause: expect.any(RegularFileCleanupFailure),
     });
-  try {
-    for (const key of keys)
-      await expect(warmCache.lookup(key)).rejects.toMatchObject({
-        cleanupIncomplete: true,
-        cause: expect.any(RegularFileCleanupFailure),
-      });
-    expect(owners.size).toBe(2);
-    expect(warmCache.hasPendingCleanup).toBe(true);
+  expect(owners.size).toBe(2);
+  expect(warmCache.hasPendingCleanup).toBe(true);
 
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      for (const key of keys) {
-        try {
-          await warmCache.lookup(key);
-          throw new Error("Lookup admitted a read with a retained descriptor");
-        } catch (cause: unknown) {
-          expect(cause).toBeInstanceOf(ProviderCleanupError);
-          if (!(cause instanceof ProviderCleanupError)) throw cause;
-          blocked.push(cause);
-          const failures = blockedByKey.get(key) ?? [];
-          failures.push(cause);
-          blockedByKey.set(key, failures);
-        }
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    for (const key of keys) {
+      try {
+        await warmCache.lookup(key);
+        throw new Error("Lookup admitted a read with a retained descriptor");
+      } catch (cause: unknown) {
+        expect(cause).toBeInstanceOf(ProviderCleanupError);
+        if (!(cause instanceof ProviderCleanupError)) throw cause;
+        blocked.push(cause);
+        const failures = blockedByKey.get(key) ?? [];
+        failures.push(cause);
+        blockedByKey.set(key, failures);
       }
     }
-
-    expect(owners.size).toBe(2);
-    expect(warmCache.hasPendingCleanup).toBe(true);
-
-    for (const failures of blockedByKey.values()) {
-      expect(failures).toHaveLength(3);
-      const originals = new Set<unknown>();
-      for (const failure of failures) {
-        const retry = (failure.cause as AggregateError).errors[0];
-        expect(retry).toBeInstanceOf(ProviderCleanupError);
-        if (!(retry instanceof ProviderCleanupError)) throw retry;
-        const causes = (retry.cause as AggregateError).errors;
-        expect(causes).toHaveLength(2);
-        originals.add(causes[0]);
-        expect(causes[1]).toBe(persistentCloseCause);
-      }
-      expect(originals.size).toBe(1);
-    }
-    const closed = await warmCache.close();
-    if (closed.ok) throw new Error("Close lost the retained hash owner");
-    expect(closed.error.cleanupIncomplete).toBe(true);
-    expect(new Set(closed.error.cleanupResources).size).toBe(2);
-    closeAggregate = closed.error;
-    blocked.push(closed.error);
-  } finally {
-    close.mockRestore();
   }
+
+  expect(owners.size).toBe(2);
+  expect(warmCache.hasPendingCleanup).toBe(true);
+
+  for (const failures of blockedByKey.values()) {
+    expect(failures).toHaveLength(3);
+    const originals = new Set<unknown>();
+    for (const failure of failures) {
+      const retry = (failure.cause as AggregateError).errors[0];
+      expect(retry).toBeInstanceOf(ProviderCleanupError);
+      if (!(retry instanceof ProviderCleanupError)) throw retry;
+      const causes = (retry.cause as AggregateError).errors;
+      expect(causes).toHaveLength(2);
+      originals.add(causes[0]);
+      expect(causes[1]).toBe(persistentCloseCause);
+    }
+    expect(originals.size).toBe(1);
+  }
+  const closed = await warmCache.close();
+  if (closed.ok) throw new Error("Close lost the retained hash owner");
+  expect(closed.error.cleanupIncomplete).toBe(true);
+  expect(new Set(closed.error.cleanupResources).size).toBe(2);
+  closeAggregate = closed.error;
+  blocked.push(closed.error);
+  close.mockRestore();
 
   expect(await warmCache.lookup(keys[0])).toMatchObject({ key: keys[0] });
   expect(warmCache.hasPendingCleanup).toBe(true);
