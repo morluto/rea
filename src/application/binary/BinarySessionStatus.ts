@@ -250,10 +250,7 @@ export const binarySessionStatus = async ({
             ...(analysisStart.error === undefined
               ? {}
               : {
-                  error: {
-                    code: projectAnalysisError(analysisStart.error).code,
-                    message: projectAnalysisError(analysisStart.error).message,
-                  },
+                  error: projectAnalysisError(analysisStart.error),
                 }),
           },
         }),

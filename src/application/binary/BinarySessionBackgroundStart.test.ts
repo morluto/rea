@@ -38,6 +38,8 @@ class FakeGhidraClient implements AnalysisClient {
   #release: (() => void) | undefined;
   #fail: ((error: Error) => void) | undefined;
   failNextStart = false;
+  dead = false;
+  closeGate: Promise<void> | undefined;
 
   releaseStart(): void {
     this.#release?.();
@@ -83,11 +85,17 @@ class FakeGhidraClient implements AnalysisClient {
     return err(new ProviderAdapterError("ghidra", "health"));
   }
 
+  prepareAnalysis: NonNullable<AnalysisClient["prepareAnalysis"]> = (options) =>
+    this.#start(options?.signal);
+
   execute: AnalysisClient["execute"] = async (
     operation,
     _parameters,
     options,
   ) => {
+    if (this.dead) return err(new ProviderAdapterError("ghidra", operation));
+    if ((operation as string) === "health")
+      return ok(createAnalysisExecution(null, this.identity));
     const started = await this.#start(options?.signal);
     if (!started.ok) return started;
     return ok(
@@ -99,6 +107,7 @@ class FakeGhidraClient implements AnalysisClient {
   };
 
   close: AnalysisClient["close"] = async () => {
+    await this.closeGate;
     this.closed += 1;
     this.#attempt?.close();
     await this.#attempt?.promise.catch(() => undefined);
@@ -152,7 +161,16 @@ const createSession = (
 const analysisStart = async (session: BinarySession) => {
   const status = (await session.status()) as Record<string, unknown>;
   return status["analysis_start"] as
-    | { state: string; error?: { message: string } }
+    | {
+        state: string;
+        error?: {
+          code: string;
+          message: string;
+          remediation: { action: string };
+          retry_class?: string;
+          details?: Record<string, unknown>;
+        };
+      }
     | undefined;
 };
 
@@ -236,13 +254,68 @@ describe("background analysis start", () => {
     const failed = await analysisStart(session);
     expect(failed?.state).toBe("failed");
     expect(failed?.error?.message).toContain("ghidra");
+    expect(failed?.error?.code).toBeTruthy();
+    expect(failed?.error?.remediation.action).toBeTruthy();
     expect(
       (await session.open(target, { analysisMode: "background" })).ok,
     ).toBe(true);
     await settle();
-    expect(clients[0]?.starts).toBe(2);
+    expect(clients).toHaveLength(2);
+    expect(clients[0]?.closed).toBe(1);
+    expect(clients[1]?.starts).toBe(1);
     expect((await analysisStart(session))?.state).toBe("preparing");
+    clients[1]?.releaseStart();
+    await settle();
+    expect((await analysisStart(session))?.state).toBe("ready");
+  });
+
+  it("probes a retained lazy client before opting into background start", async () => {
+    const { session, clients } = createSession();
+    const target = await createSessionExecutable();
+    expect((await session.open(target)).ok).toBe(true);
+    const waiting = session.execute("address_name", {});
+    await settle();
     clients[0]?.releaseStart();
+    expect((await waiting).ok).toBe(true);
+    if (clients[0] !== undefined) clients[0].dead = true;
+    expect(
+      (await session.open(target, { analysisMode: "background" })).ok,
+    ).toBe(true);
+    await settle();
+    expect(clients).toHaveLength(2);
+    expect(clients[0]?.closed).toBe(1);
+    expect(clients[1]?.starts).toBe(1);
+    expect((await analysisStart(session))?.state).toBe("preparing");
+    clients[1]?.releaseStart();
+    await settle();
+    expect((await analysisStart(session))?.state).toBe("ready");
+  });
+
+  it("restarts preparation on the restored client after a cancelled switch", async () => {
+    const { session, clients } = createSession();
+    const target = await createSessionExecutable();
+    const other = await createSessionExecutable();
+    expect(
+      (await session.open(target, { analysisMode: "background" })).ok,
+    ).toBe(true);
+    await settle();
+    let releaseClose: (() => void) | undefined;
+    if (clients[0] !== undefined)
+      clients[0].closeGate = new Promise<void>((resolve) => {
+        releaseClose = resolve;
+      });
+    const controller = new AbortController();
+    const switching = session.open(other, { signal: controller.signal });
+    await settle();
+    controller.abort();
+    releaseClose?.();
+    expect((await switching).ok).toBe(false);
+    await settle();
+    expect(session.activeTarget()?.path).toBe(target);
+    expect(clients).toHaveLength(2);
+    expect(clients[1]?.starts).toBe(1);
+    expect((await analysisStart(session))?.state).toBe("preparing");
+    clients[1]?.releaseStart();
     await settle();
     expect((await analysisStart(session))?.state).toBe("ready");
   });

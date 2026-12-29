@@ -46,6 +46,7 @@ import { toolContract } from "../contracts/toolContracts.js";
 import { redactExplicitFailure } from "../domain/explicitSensitiveFailure.js";
 import { parseAnalysisInput } from "../application/AnalysisInput.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { ownedJsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
 import {
   readGuidanceSection,
@@ -557,6 +558,13 @@ const SERVICE_TOOL_BINDINGS = {
                     analysis_start: {
                       state: opened.analysisStart.state,
                       provider_id: opened.analysisStart.providerId,
+                      ...(opened.analysisStart.error === undefined
+                        ? {}
+                        : {
+                            error: projectAnalysisError(
+                              opened.analysisStart.error,
+                            ),
+                          }),
                     },
                   }),
             })

@@ -417,7 +417,9 @@ export class BinarySession
     >,
   ): Promise<Result<BinaryTarget, AnalysisError> | undefined> {
     const background = options.analysisMode === "background";
-    if (!background || retained.analysisStart?.state === "ready") {
+    if (background && retained.analysisStart?.state === "failed")
+      return undefined;
+    if (!background || retained.analysisStart?.state !== "preparing") {
       const live = await this.#retainedClientLive(retained.client, options);
       if (isAborted(options.signal))
         return err(cancelledBy("open_binary", options.signal));
@@ -2120,13 +2122,16 @@ export class BinarySession
     const run: SessionRun = { client, route, runId };
     const started = await client.execute("health", {});
     if (started.ok) {
+      const { analysisStart: retiredStart, ...restored } = previous;
       this.#active = {
-        ...previous,
+        ...restored,
         profile: route.profile,
         ...run,
         nativeSourceAdmitted: false,
       };
       this.#clearRuntimeAvailability();
+      if (retiredStart?.state === "preparing")
+        this.#startBackgroundAnalysis(this.#active);
       return ok(null);
     }
     const closed = await this.#retireClient(run);

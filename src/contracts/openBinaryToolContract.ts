@@ -4,12 +4,10 @@ import { openBinaryInputSchema } from "./sessionLifecycleInputs.js";
 import { examplesFor } from "./toolContractHelpers.js";
 import type { ToolContract } from "./toolContractTypes.js";
 import { toolContractMetadata, toolEffects } from "./toolEffects.js";
-import { lifecycleResultOf } from "./toolOutputSchemaPrimitives.js";
-
-const analysisStartSchema = z.strictObject({
-  state: z.enum(["preparing", "ready", "failed"]),
-  provider_id: z.string().min(1),
-});
+import {
+  analysisStartSchema,
+  lifecycleResultOf,
+} from "./toolOutputSchemaPrimitives.js";
 
 export const openBinaryOutputSchema = lifecycleResultOf(
   z.union([
