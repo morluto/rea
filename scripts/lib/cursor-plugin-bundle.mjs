@@ -120,7 +120,7 @@ export const cursorPluginBundleIssues = ({
 
 const SETUP_ARGUMENT = /^[ \t]+setup(?=[ \t\r\n`"';&|()]|$)/u;
 const PACKAGE_NAME_CHARACTER = /[A-Za-z0-9_@./-]/u;
-const pinnedSkillText = (content, packageName, packageVersion) => {
+export const pinnedSkillText = (content, packageName, packageVersion) => {
   const latest = packageName + "@latest";
   const pinned = packageName + "@" + packageVersion;
   return content.replaceAll(latest, (specifier, offset, source) => {
