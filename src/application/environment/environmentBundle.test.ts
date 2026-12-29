@@ -1,12 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import { timedCaptureEvidence } from "../../../tests/fixtures/analysisView.js";
-import {
-  scenarioHeaderOnlyCaptureEvidence,
-  scenarioServeFixture,
-} from "../../../tests/fixtures/browserScenarioCapture.js";
+import { scenarioHeaderOnlyCaptureEvidence } from "../../../tests/fixtures/browserScenarioCapture.js";
 import {
   environmentServeFixture,
+  environmentServeFromCapture,
   environmentServeServed,
   environmentStateServeFixture,
 } from "../../../tests/fixtures/environmentServe.js";
@@ -344,7 +342,7 @@ describe("planEnvironmentBundle served check", () => {
 describe("planEnvironmentBundle without a state", () => {
   it("predicts replay, with every manifest tool and a replayed status, when the export cannot derive the state", async () => {
     const fallback = await environmentServeServed(
-      scenarioServeFixture(scenarioHeaderOnlyCaptureEvidence()),
+      environmentServeFromCapture(scenarioHeaderOnlyCaptureEvidence()),
     );
     expect(fallback.served.report).toMatchObject({
       served: false,

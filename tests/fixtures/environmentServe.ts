@@ -34,22 +34,39 @@ export interface EnvironmentServeFixture {
   readonly capture: Evidence;
 }
 
-export const environmentServeFixture = (
-  templateRules: readonly (typeof ALL_TEMPLATE_RULES)[number][] = ALL_TEMPLATE_RULES,
-): EnvironmentServeFixture => {
-  const capture = analysisViewCaptureEvidence(
-    environmentManifestCaptureFixture(),
-  );
-  const manifest = inspectAnalysisViewValidated({
+type TemplateRules = readonly (typeof ALL_TEMPLATE_RULES)[number][];
+
+const projectEnvironment = (
+  capture: Evidence,
+  kind: "environment-manifest" | "environment-state",
+  templateRules: TemplateRules = ALL_TEMPLATE_RULES,
+): Evidence => {
+  const projected = inspectAnalysisViewValidated({
     source: { kind: "inline", evidence: capture },
     view: analysisViewRequestSchema.parse({
-      kind: "environment-manifest",
+      kind,
       template_rules: [...templateRules],
     }),
   });
-  if (!manifest.ok) throw manifest.error;
-  return { manifest: manifest.value, capture };
+  if (!projected.ok) throw projected.error;
+  return projected.value;
 };
+
+export const environmentServeFromCapture = (
+  capture: Evidence,
+  templateRules?: TemplateRules,
+): EnvironmentServeFixture => ({
+  manifest: projectEnvironment(capture, "environment-manifest", templateRules),
+  capture,
+});
+
+export const environmentServeFixture = (
+  templateRules?: TemplateRules,
+): EnvironmentServeFixture =>
+  environmentServeFromCapture(
+    analysisViewCaptureEvidence(environmentManifestCaptureFixture()),
+    templateRules,
+  );
 
 export const environmentServeSource = (
   fixture: EnvironmentServeFixture = environmentServeFixture(),
@@ -112,24 +129,10 @@ export const environmentStateServeFixture = (
   capture: Evidence = analysisViewCaptureEvidence(
     environmentStateCaptureFixture(),
   ),
-): EnvironmentStateServeFixture => {
-  const project = (kind: "environment-manifest" | "environment-state") => {
-    const projected = inspectAnalysisViewValidated({
-      source: { kind: "inline", evidence: capture },
-      view: analysisViewRequestSchema.parse({
-        kind,
-        template_rules: [...ALL_TEMPLATE_RULES],
-      }),
-    });
-    if (!projected.ok) throw projected.error;
-    return projected.value;
-  };
-  return {
-    manifest: project("environment-manifest"),
-    capture,
-    state: project("environment-state"),
-  };
-};
+): EnvironmentStateServeFixture => ({
+  ...environmentServeFromCapture(capture),
+  state: projectEnvironment(capture, "environment-state"),
+});
 
 export const environmentStateServeInputs = (
   fixture: EnvironmentStateServeFixture = environmentStateServeFixture(),
