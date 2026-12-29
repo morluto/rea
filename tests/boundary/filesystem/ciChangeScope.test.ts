@@ -1499,6 +1499,41 @@ it("retains affected Windows tests alongside package verification", async () => 
   );
 });
 
+it("skips SQLite runtimes only for selected tests outside the compatibility suites", async () => {
+  const { directory, base } = await fixture();
+  const paths = [
+    "src/domain/jsonValue.test.ts",
+    "src/sqlite/SqliteDatabaseFailures.test.ts",
+  ];
+  const tests = await change(directory, paths, portableTest);
+  expect(await classify(directory, base, tests)).toMatchObject({
+    code: true,
+    sqlite: false,
+    testSelection: { mode: "selected", files: paths },
+  });
+  expect(
+    await classify(directory, base, tests, "pull_request", true),
+  ).toMatchObject({ sqlite: true });
+  const mixed = await change(directory, ["tests/fixtures/deferred.ts"]);
+  expect(await classify(directory, base, mixed)).toMatchObject({
+    sqlite: true,
+  });
+});
+
+it.each([
+  "src/application/sqlite/SqliteDatabaseService.test.ts",
+  "tests/boundary/sqlite/sqliteDatabaseCleanup.test.ts",
+  "tests/acceptance/sqliteDatabaseCli.test.ts",
+  "tests/boundary/mcp/serverLifecycleMcp.test.ts",
+])("keeps SQLite runtimes for selected suite input %s", async (path) => {
+  const { directory, base } = await fixture();
+  const head = await change(directory, [path], portableTest);
+  expect(await classify(directory, base, head)).toMatchObject({
+    sqlite: true,
+    testSelection: { mode: "selected", files: [path] },
+  });
+});
+
 it("keeps installed packages, the Windows compiler and affected tests on selected test-only PRs", async () => {
   const { directory, base } = await fixture();
   const path = "src/windows/WindowsOwnedProcess.test.ts";

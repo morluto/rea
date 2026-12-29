@@ -931,6 +931,8 @@ it("requires each named SQLite compatibility test while retaining both directory
     "scripts/verify/managed/manifest.mjs",
     "src/domain/desktop/zipArchive.fixture.ts",
     "src/application/unrelated.test.ts",
+    "src/domain/jsonValue.test.ts",
+    "src/sqlite/SqliteDatabaseFailures.test.ts",
     "tests/acceptance/unrelated.test.ts",
     "tests/boundary/mcp/unrelated.test.ts",
     "docs/releases/notes.json",
