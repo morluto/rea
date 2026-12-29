@@ -3418,6 +3418,7 @@
 * **ci:** focus schema imports in session and artifact acceptance tests ([#26358](https://github.com/morluto/rea/issues/26358)) ([0d105c7](https://github.com/morluto/rea/commit/0d105c76f7e1429f6aa4e7f5a8eb75e390ee1c9f))
 * **ci:** focus shared job parser changes on both report suites ([#26156](https://github.com/morluto/rea/issues/26156)) ([785cbb6](https://github.com/morluto/rea/commit/785cbb66cd2dc2e529ad10411c1b34040cd96836))
 * **ci:** focus tests for isolated changes to the change planner ([#26143](https://github.com/morluto/rea/issues/26143)) ([107f5fb](https://github.com/morluto/rea/commit/107f5fbad62f78f53d603dc42457292e5581f480))
+* **ci:** focus tests for isolated release and comment checks ([#26381](https://github.com/morluto/rea/issues/26381)) ([e9d7ceb](https://github.com/morluto/rea/commit/e9d7ceb020917515e36bee28352776529e936bc1))
 * **ci:** focus tests for maintenance workflows and platform detection ([#26124](https://github.com/morluto/rea/issues/26124)) ([e5cf665](https://github.com/morluto/rea/commit/e5cf6653e5ae003971738302ba8d95de004600ca))
 * **ci:** give changed-file typed lint two Go workers and a 3 GiB target ([#26165](https://github.com/morluto/rea/issues/26165)) ([20c6553](https://github.com/morluto/rea/commit/20c65530b21b4709c4b48a2903e4ef144844ac6b))
 * **ci:** give full coverage merges more young-generation space ([#26131](https://github.com/morluto/rea/issues/26131)) ([e715a71](https://github.com/morluto/rea/commit/e715a711f122c1d3f344f25bb5bfd39edf05d53d))
