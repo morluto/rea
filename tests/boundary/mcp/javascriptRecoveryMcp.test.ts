@@ -1,3 +1,4 @@
+import { providerlessMcp } from "../../support/mcp/providerlessMcp.js";
 import {
   canonicalOutputSchema,
   withCanonicalOutputSchema,
@@ -8,12 +9,9 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, it, onTestFinished } from "vitest";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
-import { createServer } from "../../../src/server/createServer.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
 import { recoveryFixture } from "../../fixtures/javascript-recovery/provider.js";
-import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 it
   .skipIf(process.platform !== "linux" || process.arch !== "x64")
@@ -21,23 +19,8 @@ it
   "advertises and executes recovery through the named SDK contract (multiple inputs: %s)",
   async (multiple) => {
     const fixture = await recoveryFixture();
-    const session = createTestBinarySession(() => {
-      throw new Error("no binary provider should start");
-    });
-    const server = createServer(
-      { kind: "session", session },
-      {
-        javascriptRecovery: fixture.provider,
-      },
-    );
-    const client = await linkFixtureClient(server, {
-      name: "recovery-contract",
-      version: "1",
-    });
-    onTestFinished(async () => {
-      await client.close();
-      await server.close();
-      await session.close();
+    const { client, session } = await providerlessMcp({
+      javascriptRecovery: fixture.provider,
     });
     const tools = await client.listTools();
     const advertised = tools.tools.find(
@@ -99,23 +82,8 @@ it.skipIf(process.platform !== "linux" || process.arch !== "x64")(
     );
     if (denial === undefined) context.skip();
     expect(denial).toMatchObject({ code: "EACCES" });
-    const session = createTestBinarySession(() => {
-      throw new Error("no binary provider should start");
-    });
-    const server = createServer(
-      { kind: "session", session },
-      {
-        javascriptRecovery: fixture.provider,
-      },
-    );
-    const client = await linkFixtureClient(server, {
-      name: "recovery-denied",
-      version: "1",
-    });
-    onTestFinished(async () => {
-      await client.close();
-      await server.close();
-      await session.close();
+    const { client } = await providerlessMcp({
+      javascriptRecovery: fixture.provider,
     });
     const result = await client.callTool({
       name: "recover_javascript_sources",

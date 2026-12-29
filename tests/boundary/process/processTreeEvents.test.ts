@@ -1,3 +1,4 @@
+import { providerlessMcp } from "../../support/mcp/providerlessMcp.js";
 import { execFile, spawn } from "node:child_process";
 import {
   access,
@@ -15,7 +16,6 @@ import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished, vi } from "vitest";
 
 import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
@@ -29,9 +29,6 @@ import {
 import { ProcessCaptureResourceScope } from "../../../src/process/capture/ProcessCaptureLifecycle.js";
 import { captureProcessScenario } from "../../../src/process/capture/ProcessHarness.js";
 import type { StartProcessObserver } from "../../../src/process/capture/ProcessTreeCapture.js";
-import { createServer } from "../../../src/server/createServer.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { waitFor } from "../../support/testWait.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
@@ -104,26 +101,9 @@ const createFixture = async () => {
 };
 
 const connect = async () => {
-  const session = createTestBinarySession(() => {
-    throw new Error("Process capture must not launch a binary provider");
+  const { client } = await providerlessMcp({
+    environment: { REA_MCP_MAX_INPUT_ELEMENTS: "4096" },
   });
-  const server = createServer(
-    { kind: "session", session },
-    { environment: { REA_MCP_MAX_INPUT_ELEMENTS: "4096" } },
-  );
-  const client = new Client(
-    { name: "process-tree-events", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-    await session.close();
-  });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   return async (name: string, args: Record<string, unknown>) => {
     const response = await client.callTool({ name, arguments: args });
     expect(response.isError, JSON.stringify(response)).not.toBe(true);
