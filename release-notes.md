@@ -6358,6 +6358,7 @@
 * **ghidra:** expire startup after the fixture launches ([#25325](https://github.com/morluto/rea/issues/25325)) ([a62b746](https://github.com/morluto/rea/commit/a62b7463dfa91e047912498aa10d7345b72fb94e))
 * **ghidra:** force new work before the decompile deadline checks ([#24007](https://github.com/morluto/rea/issues/24007)) ([dfa529a](https://github.com/morluto/rea/commit/dfa529a0e7bab6e5d6c423dc47f0133babf997a9))
 * **ghidra:** give client startup the budget its sibling suites use ([#24845](https://github.com/morluto/rea/issues/24845)) ([5e49fe8](https://github.com/morluto/rea/commit/5e49fe84c146d3a4d598377318dab94cb37e846f))
+* **ghidra:** group launch and checkpoint refusals ([#26393](https://github.com/morluto/rea/issues/26393)) ([848d6e3](https://github.com/morluto/rea/commit/848d6e390988c1e98bbde4b443cee09f9e9844f5))
 * **ghidra:** name the field each function value refusal is about ([#26299](https://github.com/morluto/rea/issues/26299)) ([5b14499](https://github.com/morluto/rea/commit/5b14499096c784fdcbeffd7333097f2a5987dce6))
 * **ghidra:** name the launch preparation calls ([#25890](https://github.com/morluto/rea/issues/25890)) ([1d73f53](https://github.com/morluto/rea/commit/1d73f53073f29bcaa1e098cb17ec58a286951f0d))
 * **ghidra:** name why a saved MIPS profile is refused ([#26318](https://github.com/morluto/rea/issues/26318)) ([0eaf546](https://github.com/morluto/rea/commit/0eaf546a71b73cf432ef2f6c6da058b5bafd25d1))
