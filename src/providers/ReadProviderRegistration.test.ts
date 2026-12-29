@@ -185,6 +185,7 @@ describe("registration descriptor ownership", () => {
   it("preserves the caller's reason without opening the file", async () => {
     const path = await registrationFile(REGISTRATION);
     const reason = new Error("stop registration inspection");
+    vi.mocked(fs.open).mockClear();
     await expect(
       read(path, { signal: AbortSignal.abort(reason) }),
     ).rejects.toMatchObject({ _tag: "AnalysisCancelledError", cause: reason });
