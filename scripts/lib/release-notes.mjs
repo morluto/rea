@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import { valid } from "semver";
 import { z } from "zod";
+import { pinnedSkillText } from "./cursor-plugin-bundle.mjs";
 import {
   githubReleaseReference,
   plainReleaseNumbers,
@@ -376,6 +377,7 @@ export function verifyReleaseNotes(raw, text, body) {
 }
 
 const GITHUB_ACTIONS_EXAMPLE = "examples/github-actions/rea-analysis.yml";
+const CURSOR_SKILL = ".cursor-plugin/skills/reverse-engineer-anything/SKILL.md";
 const GITHUB_ACTIONS_EXAMPLE_PIN =
   /(?<=--save-exact rea-agents@)\S+(?= # x-release-please-version$)/mu;
 
@@ -414,10 +416,36 @@ function pluginMetadataWithoutVersions(path, text) {
   return JSON.stringify(manifest);
 }
 
+const withLfLineEndings = (text) => text.replaceAll("\r\n", "\n");
+
 async function changesOnlyReleaseVersions(run, path, from, to, version) {
   try {
     const before = await run("git", ["show", `${from}:${path}`]);
     const after = await run("git", ["show", `${to}:${path}`]);
+    if (path === CURSOR_SKILL) {
+      const basePackage = z
+        .object({
+          name: z.literal("rea-agents"),
+          version: releaseInventorySchema.shape.version,
+        })
+        .parse(JSON.parse(await run("git", ["show", `${from}:package.json`])));
+      const authored = await run("git", [
+        "show",
+        `${from}:.agents/skills/reverse-engineer-anything/SKILL.md`,
+      ]);
+      const authoredText = withLfLineEndings(authored);
+      return (
+        basePackage.version !== version &&
+        withLfLineEndings(before) ===
+          pinnedSkillText(
+            authoredText,
+            basePackage.name,
+            basePackage.version,
+          ) &&
+        withLfLineEndings(after) ===
+          pinnedSkillText(authoredText, basePackage.name, version)
+      );
+    }
     if (path === GITHUB_ACTIONS_EXAMPLE) {
       const pin = GITHUB_ACTIONS_EXAMPLE_PIN.exec(before)?.[0];
       return (
@@ -500,7 +528,8 @@ export async function verifyInventoryHistory(run, raw, source) {
       if (allowed.has(path)) continue;
       if (
         (VERSION_ONLY_PLUGIN_METADATA.has(path) ||
-          path === GITHUB_ACTIONS_EXAMPLE) &&
+          path === GITHUB_ACTIONS_EXAMPLE ||
+          path === CURSOR_SKILL) &&
         (await changesOnlyReleaseVersions(
           run,
           path,

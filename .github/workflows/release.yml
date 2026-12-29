@@ -98,6 +98,8 @@ jobs:
             /patches/
             /scripts/prepare.mjs
             /scripts/release-proposal.mjs
+            /scripts/lib/cursor-plugin-bundle.mjs
+            /scripts/lib/generated-file.mjs
             /scripts/lib/release-*.mjs
             /src/main.ts
           persist-credentials: false
