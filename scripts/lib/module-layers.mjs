@@ -363,6 +363,7 @@ export const ENTRY_FILES = Object.freeze(
         "apple/AppleDeclarationReader.ts",
         "apple/AppleIpsProvider.ts",
         "apple/MachoFunctionStartsProvider.ts",
+        "apple/MachoUnwindRangesProvider.ts",
         "apple/PrivacyManifestProvider.ts",
         "apple/ProvisioningProfileProvider.ts",
         "cpp/CppClassesProvider.ts",

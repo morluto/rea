@@ -64,6 +64,8 @@ For runtime instrumentation, see the [Frida guide](guides/runtime/frida-instrume
   partitions Verified Boot names, and the key and digest recorded for each.
 - [Report a PE overlay](guides/native/pe-overlay.md) to see where a Windows image ends on
   disk and what follows it.
+- [List Mach-O function ranges](guides/native/macho-unwind-ranges.md) from the
+  unwind table that a stripped macOS or iOS binary still carries.
 - [Read the evidence model](rea-guide.md).
 
 Browse the [documentation directory](README.md) for formats, provider

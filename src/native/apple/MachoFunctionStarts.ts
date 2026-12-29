@@ -17,7 +17,6 @@ import {
   BinaryResourceFailure,
 } from "../../domain/binaryContainer.js";
 import { firstKeyed, keyedBy } from "../../domain/keyedCollection.js";
-import type { MachoSegmentDeclaration } from "../../domain/binaryContainer.js";
 import { readLeb128, ULEB64 } from "../../domain/leb128.js";
 import {
   MACHO_FUNCTION_STARTS_LIMITATIONS as TEXT,
@@ -36,6 +35,11 @@ import {
   type IntervalIndex,
   type SectionSpan,
 } from "./MachoAddressIndex.js";
+import {
+  executableSegment,
+  machHeaderAddress,
+  MH_OBJECT,
+} from "./MachoSegmentFacts.js";
 import { binaryMetadataArchitecture } from "../../domain/binaryMetadataArchitecture.js";
 import {
   assertArtifactReadActive,
@@ -49,8 +53,6 @@ const DATA_ENTRY_BYTES = 8;
 const YIELD_EVERY = 4096;
 const addressMask = (bits: 32 | 64): bigint => (1n << BigInt(bits)) - 1n;
 const CPU_TYPE_ARM = 12;
-const VM_PROT_EXECUTE = 4;
-const MH_OBJECT = 1;
 const NO_ISSUES: MachoFunctionStart["issues"] = Object.freeze([]) as never;
 
 interface LinkeditRange {
@@ -333,15 +335,6 @@ const walkStarts = async (
   };
 };
 
-const machHeaderAddress = (
-  fileType: number,
-  mappings: IntervalIndex<bigint | null>,
-): bigint | null => {
-  if (fileType === MH_OBJECT) return 0n;
-  const delta = lookupInterval(mappings, 0n);
-  return delta === undefined || delta === null ? null : delta;
-};
-
 type PagedDataInCode = Omit<MachoDataInCode, "owner"> & {
   readonly address: bigint | null;
 };
@@ -454,9 +447,6 @@ class OwnerResolver {
     return this.#owners;
   }
 }
-
-const executableSegment = (segment: MachoSegmentDeclaration): boolean =>
-  (segment.protection & VM_PROT_EXECUTE) !== 0 && segment.name !== "__PAGEZERO";
 
 const pageRange = (
   included: boolean,

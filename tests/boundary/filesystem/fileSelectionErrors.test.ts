@@ -14,6 +14,7 @@ import { createNativeToolchainService } from "../../../src/composition/binaryDia
 import { createPeCertificatesService } from "../../../src/composition/binaryDiagnostics/peCertificates.js";
 import { createPeImportsService } from "../../../src/composition/binaryDiagnostics/peImports.js";
 import { createPeLoadConfigService } from "../../../src/composition/binaryDiagnostics/peLoadConfig.js";
+import { createMachoUnwindRangesService } from "../../../src/composition/binaryDiagnostics/machoUnwindRanges.js";
 import { createPeOverlayService } from "../../../src/composition/binaryDiagnostics/peOverlay.js";
 import { createPeResourcesService } from "../../../src/composition/binaryDiagnostics/peResources.js";
 import { createPythonPycService } from "../../../src/composition/pythonPyc.js";
@@ -38,6 +39,7 @@ it.each([
   ["inspect_erlang_beam", createBeamService],
   ["inspect_kernel_build_config", createKernelBuildConfigService],
   ["inspect_kernel_module", createKernelModuleService],
+  ["inspect_macho_unwind_ranges", createMachoUnwindRangesService],
   ["inspect_native_initializers", createNativeInitializersService],
   ["identify_native_toolchain", createNativeToolchainService],
   ["inspect_pe_certificates", createPeCertificatesService],

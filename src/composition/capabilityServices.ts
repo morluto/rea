@@ -103,6 +103,7 @@ import { createPeLoadConfigService } from "./binaryDiagnostics/peLoadConfig.js";
 import { createCppClassesService } from "./binaryDiagnostics/cppClasses.js";
 import { createPeUnwindRangesService } from "./binaryDiagnostics/peUnwindRanges.js";
 import { createMachoFunctionStartsService } from "./binaryDiagnostics/machoFunctionStarts.js";
+import { createMachoUnwindRangesService } from "./binaryDiagnostics/machoUnwindRanges.js";
 import { createPeOverlayService } from "./binaryDiagnostics/peOverlay.js";
 import { createBinaryHardeningService } from "./binaryDiagnostics/binaryHardening.js";
 import { createPeCertificatesService } from "./binaryDiagnostics/peCertificates.js";
@@ -472,6 +473,7 @@ const modules = {
   cppClasses: service(() => createCppClassesService()),
   peUnwindRanges: service(() => createPeUnwindRangesService()),
   machoFunctionStarts: service(() => createMachoFunctionStartsService()),
+  machoUnwindRanges: service(() => createMachoUnwindRangesService()),
   binaryHardening: service(() => createBinaryHardeningService()),
   peCertificates: service(() => createPeCertificatesService()),
   peImports: service(() => createPeImportsService()),

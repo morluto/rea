@@ -915,6 +915,17 @@ const delimitedPage = ({
       next_offset: page.next_offset,
     };
   }
+  if (
+    operation === "inspect_macho_unwind_ranges" &&
+    rows === (page.kind === "pages" ? "pages" : "functions")
+  )
+    return {
+      ...bounds,
+      kind: page.kind,
+      returned: page.returned,
+      total: page.total,
+      next_offset: page.next_offset,
+    };
   if (operation !== "inspect_macho_function_starts") return undefined;
   if (rows === "starts")
     return {

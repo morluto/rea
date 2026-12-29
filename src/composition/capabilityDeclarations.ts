@@ -55,6 +55,7 @@ import {
   KERNEL_BUILD_CONFIG_PROVIDER,
   KERNEL_MODULE_PROVIDER,
   MACHO_FUNCTION_STARTS_PROVIDER,
+  MACHO_UNWIND_RANGES_PROVIDER,
   MANAGED_STATIC_PROVIDER,
   MANAGED_WORKFLOW_PROVIDER,
   NATIVE_EXPORTS_PROVIDER,
@@ -476,6 +477,10 @@ export const CAPABILITY_DECLARATIONS = {
   machoFunctionStarts: singleOperation(
     MACHO_FUNCTION_STARTS_PROVIDER,
     "inspect_macho_function_starts",
+  ),
+  machoUnwindRanges: singleOperation(
+    MACHO_UNWIND_RANGES_PROVIDER,
+    "inspect_macho_unwind_ranges",
   ),
   managedStatic: {
     providers: [

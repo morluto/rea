@@ -42,6 +42,10 @@ import {
   machoFunctionStartsSchema,
 } from "../../domain/native/machoFunctionStarts.js";
 import {
+  inspectMachoUnwindRangesInputSchema,
+  machoUnwindRangesSchema,
+} from "../../domain/native/machoUnwindRanges.js";
+import {
   binaryHardeningSchema,
   inspectBinaryHardeningInputSchema,
 } from "../../domain/native/binaryHardening.js";
@@ -367,7 +371,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_elf_unwind_ranges", evidenceEffects),
     kind: "native-provider",
     description:
-      "Inspect ELF32/64 .eh_frame and .eh_frame_hdr for paged FDE function ranges, associated CIE facts, LSDA/personality pointers, symbol matches and search-table agreement. No execution or disassembler. Missing unwind declarations do not prove no functions; truncated records remain incomplete. .debug_frame is detected but not decoded, CFA instructions are not evaluated, and indirect EH pointers are not dereferenced. Malformed headers or exhausted CIE/FDE budgets fail without partial success.",
+      "Inspect ELF32/64 .eh_frame and .eh_frame_hdr for paged FDE function ranges, associated CIE facts, LSDA/personality pointers, symbol matches and search-table agreement. Missing unwind declarations do not prove no functions; truncated records remain incomplete. .debug_frame is detected but not decoded, CFA instructions are not evaluated, and indirect EH pointers are not dereferenced. Malformed headers or exhausted CIE/FDE budgets fail without partial success.",
     inputSchema: inspectElfUnwindRangesInputSchema,
     outputSchema: evidenceResultOf(elfUnwindRangesSchema),
     examples: [
@@ -429,6 +433,31 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
       {
         title: "Count starts in one universal slice",
         input: { path: "/artifacts/program", architecture: "arm64", limit: 0 },
+      },
+    ],
+  },
+  {
+    name: "inspect_macho_unwind_ranges",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_macho_unwind_ranges", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "List function ranges from compact unwind (__TEXT,__unwind_info) of a thin Mach-O or one universal slice (architecture required): paged ranges with encodings, personality, LSDA and DWARF fallbacks. x86_64/arm64 only. One range may cover several functions. Malformed tables fail.",
+    inputSchema: inspectMachoUnwindRangesInputSchema,
+    outputSchema: evidenceResultOf(machoUnwindRangesSchema),
+    examples: [
+      {
+        title: "List compact unwind function ranges",
+        input: { path: "/artifacts/program" },
+      },
+      {
+        title: "List LSDA functions in one universal slice",
+        input: {
+          path: "/artifacts/program",
+          architecture: "arm64",
+          kind: "lsda",
+        },
       },
     ],
   },

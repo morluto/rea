@@ -79,7 +79,9 @@ paths must be absolute.
 The starts are the addresses the linker recorded. A stripped image can still
 carry the list. A missing command is `absent`, and the standing limitations
 say what that absence leaves unknown. Compare a provider procedure address
-with `starts[].vmaddr`.
+with `starts[].vmaddr`. Starts carry no lengths; for ranges and
+exception-handling data, use
+[`inspect_macho_unwind_ranges`](macho-unwind-ranges.md).
 
 A mapped data-in-code entry before the first function start has
 `owner: null` even with complete coverage. Check `vmaddr` and `issues`

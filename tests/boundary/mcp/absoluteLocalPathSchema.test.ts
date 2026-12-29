@@ -247,6 +247,7 @@ const relativeInspectionPaths = [
   ["inspect_elf_dependencies", "program"],
   ["inspect_elf_notes", "program"],
   ["inspect_elf_unwind_ranges", "program"],
+  ["inspect_macho_unwind_ranges", "program"],
   ["inspect_cpp_classes", "program.exe"],
   ["inspect_erlang_beam", "app.beam"],
   ["inspect_kernel_build_config", "vmlinux"],
