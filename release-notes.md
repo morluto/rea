@@ -6321,6 +6321,7 @@
 * **filesystem:** close test resources with the shared helper ([#24866](https://github.com/morluto/rea/issues/24866)) ([bc459b8](https://github.com/morluto/rea/commit/bc459b8d584e57eab4c42b3fae2d738e82b29a8c))
 * **filesystem:** share cancelled file read setup ([#25032](https://github.com/morluto/rea/issues/25032)) ([0283224](https://github.com/morluto/rea/commit/0283224db95d7bdafe47b72502f23cc57cf10c95))
 * **filesystem:** share the failed close check ([#26386](https://github.com/morluto/rea/issues/26386)) ([bf06bc5](https://github.com/morluto/rea/commit/bf06bc53bb41f77678acb26e7a72b5a3c536463a))
+* **filesystem:** share the file setup of the stable hash suite ([#26432](https://github.com/morluto/rea/issues/26432)) ([d5e9325](https://github.com/morluto/rea/commit/d5e932582fd304b1bc9e2e1f57e92ab34282c490))
 * finish moving held steps to createDeferred ([#26410](https://github.com/morluto/rea/issues/26410)) ([9c47856](https://github.com/morluto/rea/commit/9c47856b92e4b1f656a2256494826ec4e60fb8b2))
 * **firmware:** build UBI eraseblocks from defaults ([#25094](https://github.com/morluto/rea/issues/25094)) ([a9ddf07](https://github.com/morluto/rea/commit/a9ddf076bff1b9cfc94f9491559e2f49413c484c))
 * **firmware:** check boot, vbmeta and devicetree rules on the parsers ([#25399](https://github.com/morluto/rea/issues/25399)) ([731dae2](https://github.com/morluto/rea/commit/731dae2dcda458010b21488959ad55014764f930))
