@@ -2,7 +2,7 @@
 ---
 
 
-## [7.2.0](https://github.com/morluto/rea/compare/rea-agents-7.1.0...rea-agents-7.2.0) (2026-12-28)
+## [7.2.0](https://github.com/morluto/rea/compare/rea-agents-7.1.0...rea-agents-7.2.0) (2026-12-29)
 
 
 ### ⚠ BREAKING CHANGES
@@ -3408,6 +3408,7 @@
 * **ci:** focus portable tests for independent CI job steps ([#26234](https://github.com/morluto/rea/issues/26234)) ([fc3d3c5](https://github.com/morluto/rea/commit/fc3d3c5836121f97cbfcea4ea2a2069c47a69823))
 * **ci:** focus portable tests for Nix and CodeQL workflows ([#26212](https://github.com/morluto/rea/issues/26212)) ([acac0fa](https://github.com/morluto/rea/commit/acac0fa49f3af72c806227c55ab222b56848483a))
 * **ci:** focus portable tests for Nix and provider workflow updates ([#26174](https://github.com/morluto/rea/issues/26174)) ([3a6422c](https://github.com/morluto/rea/commit/3a6422c112a47c94be454f13d26ff38a15f258be))
+* **ci:** focus portable tests for release workflow edits ([#26371](https://github.com/morluto/rea/issues/26371)) ([64145da](https://github.com/morluto/rea/commit/64145da0dd361202ad03bbc8771fef995423d652))
 * **ci:** focus portable tests for website workflows and verifier changelogs ([#26119](https://github.com/morluto/rea/issues/26119)) ([f8427e7](https://github.com/morluto/rea/commit/f8427e700b8c6b17ff716ea498db172d11155345))
 * **ci:** focus portable tests on lane path changes ([#26096](https://github.com/morluto/rea/issues/26096)) ([978a0ac](https://github.com/morluto/rea/commit/978a0ac34f2a45bfb6c9dc1499fce2ec56e3aee9))
 * **ci:** focus portable tests on Nix check changes ([#26106](https://github.com/morluto/rea/issues/26106)) ([d90379e](https://github.com/morluto/rea/commit/d90379ed20cbc854ab82516c15eb03ece1f260cd))
