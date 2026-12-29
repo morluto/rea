@@ -930,7 +930,7 @@ it("sets ZIP compression by suite for shards and merged test results", async () 
     expect(step?.with?.["compression-level"]).toBe(compression);
   for (const [tier, test_mode, level] of [
     ["fast", "selected", 6],
-    ["fast", "full", 5],
+    ["fast", "full", 4],
     ["full", "full", 2],
   ] as const) {
     const context = { needs: { changes: { outputs: { tier, test_mode } } } };

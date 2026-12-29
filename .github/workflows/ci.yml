@@ -619,7 +619,7 @@ jobs:
           name: vitest-report-source
           compression-level: &report-compression >-
             ${{ needs.changes.outputs.tier == 'full' && 2 ||
-                needs.changes.outputs.test_mode == 'full' && 5 || 6 }}
+                needs.changes.outputs.test_mode == 'full' && 4 || 6 }}
           overwrite: true
           path: .vitest/blob/*
           include-hidden-files: true
