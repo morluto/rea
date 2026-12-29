@@ -760,6 +760,7 @@
 * **ci:** include fixture URL template readers in affected test plans ([#22360](https://github.com/morluto/rea/issues/22360)) ([073f0ae](https://github.com/morluto/rea/commit/073f0ae904afd4630449b9cd88e24f99253bda4e))
 * **ci:** include nested selection tests in sparse checkouts ([#26172](https://github.com/morluto/rea/issues/26172)) ([35627ad](https://github.com/morluto/rea/commit/35627ad9fdcef7cf09ab03e453e0514f624d9385))
 * **ci:** include scheduled runs in timing reports ([#21086](https://github.com/morluto/rea/issues/21086)) ([0f1d85e](https://github.com/morluto/rea/commit/0f1d85e5145d9782340eb9d70a1fa52dc948eb25))
+* **ci:** isolate the wide JavaScript load-state test from reused CLI workers ([#26519](https://github.com/morluto/rea/issues/26519)) ([89dd79a](https://github.com/morluto/rea/commit/89dd79a919e51335147a8c83d57edd6f1bf61e87))
 * **ci:** keep a complete 100-run failure listing complete ([#21027](https://github.com/morluto/rea/issues/21027)) ([daf8a31](https://github.com/morluto/rea/commit/daf8a31d3e7cdebd3979e1904ec7d0e8af549f93))
 * **ci:** keep a complete 100-run timing inventory complete ([#21088](https://github.com/morluto/rea/issues/21088)) ([b6782c7](https://github.com/morluto/rea/commit/b6782c76d964d62e4a01722ae305487d37ed445a))
 * **ci:** keep a restorable cache generation across duplicate saves ([#21751](https://github.com/morluto/rea/issues/21751)) ([df1c3b0](https://github.com/morluto/rea/commit/df1c3b00eed147c7c27875920287341f786e2412))
