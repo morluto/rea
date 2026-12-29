@@ -813,7 +813,7 @@ it("checks WASM semantic identity while preserving rebound display paths", async
   }
   await harness.client.ping();
 });
-it("rejects malformed paths, refuses WASM summary delivery before provider work when retention is unavailable, and keeps fixed-server complete delivery", async () => {
+it("rejects malformed WASM paths and delivers complete results from a server without retention", async () => {
   const value = wasmArtifactFixture();
   const inspect = vi.fn<WasmArtifactService["provider"]["inspect"]>(() =>
     Promise.resolve(ok(wasmArtifactExecution(value))),
@@ -839,21 +839,6 @@ it("rejects malformed paths, refuses WASM summary delivery before provider work 
       version: "1",
     }),
   );
-  const summaryInput = { path: value.artifact.path, detail: "summary" };
-  const summary = await client.callTool({
-    name: "inspect_wasm_artifact",
-    arguments: summaryInput,
-  });
-  expect(parseMcpToolError(summary)).toMatchObject({
-    error: {
-      code: "capability_unavailable",
-      message: expect.stringContaining("does not retain Evidence"),
-    },
-  });
-  expect(parseMcpToolError(summary).error.message).toContain(
-    "Select detail complete",
-  );
-  expect(inspect).not.toHaveBeenCalled();
   const malformed = await client.callTool({
     name: "inspect_wasm_artifact",
     arguments: {

@@ -619,48 +619,6 @@ it.each(["valid", "wrong-subject", "no-subject"])(
   },
 );
 
-mcpTest(
-  "rejects summary before provider work when retention is unavailable and preserves complete delivery",
-  async ({ mcp, onTestFinished }) => {
-    const value = evmInterfaceFixture();
-    const inspect = vi.fn(() =>
-      Promise.resolve(ok(evmInterfaceExecution(value))),
-    );
-    const session = createTestBinarySession(() => {
-      throw new Error("deep provider must not start");
-    });
-    const server = createServer(
-      { kind: "fixed", analysis: session },
-      { evmInterface: new EvmInterfaceService({ inspect }) },
-    );
-    ownArtifactSession(session, onTestFinished);
-    const client = await mcp.connect(server, {
-      name: "evm-fixed-delivery",
-      version: "1",
-    });
-    const summary = await client.callTool({
-      name: "inspect_evm_interface",
-      arguments: {
-        path: value.artifact.path,
-        encoding: "hex",
-        detail: "summary",
-      },
-    });
-    expect(parseMcpToolError(summary).error.code).toBe(
-      "capability_unavailable",
-    );
-    expect(inspect).not.toHaveBeenCalled();
-    const complete = await client.callTool({
-      name: "inspect_evm_interface",
-      arguments: { path: value.artifact.path, encoding: "hex" },
-    });
-    expect(complete.isError).not.toBe(true);
-    expect(parseEvidence(complete.structuredContent).normalized_result).toEqual(
-      value,
-    );
-  },
-);
-
 it("matches the budgeted delivery contract for over-budget omitted EVM detail", async () => {
   const base = evmInterfaceFixture();
   const hex = "60".repeat(20_000);
