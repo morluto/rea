@@ -221,6 +221,84 @@ it("skips malformed type and field entries with diagnostics", () => {
   expect(report.source_coverage.status).toBe("partial");
 });
 
+it("treats inherited property names as malformed kinds and keeps siblings", () => {
+  const document = introspection();
+  document.__schema.types.push(
+    { name: "Broken", kind: "constructor" },
+    { name: "AlsoBroken", kind: "toString" },
+  );
+  const report = successful(document);
+  expect(
+    report.diagnostics.filter(
+      (row) => row.code === "introspection-type-malformed",
+    ),
+  ).toHaveLength(2);
+  expect(report.types.some((row) => row.name === "Broken")).toBe(false);
+  expect(report.types.some((row) => row.name === "Root")).toBe(true);
+  expect(report.source_coverage).toMatchObject({
+    status: "partial",
+    schema_declarations: "partial",
+  });
+});
+
+it("distinguishes omitted roots from explicitly absent roots", () => {
+  const omitted = introspection();
+  delete omitted.__schema.mutationType;
+  delete omitted.__schema.subscriptionType;
+  const report = successful(omitted);
+  expect(
+    report.diagnostics.filter(
+      (row) => row.code === "introspection-root-unavailable",
+    ),
+  ).toHaveLength(2);
+  expect(report.model_roots).toMatchObject({
+    mutation: null,
+    subscription: null,
+  });
+  expect(report.source_coverage).toMatchObject({
+    status: "partial",
+    schema_declarations: "partial",
+  });
+
+  const absent = introspection();
+  absent.__schema.mutationType = null;
+  absent.__schema.subscriptionType = null;
+  const absentReport = successful(absent);
+  expect(absentReport.diagnostics).toEqual([]);
+  expect(absentReport.source_coverage).toMatchObject({
+    status: "complete-within-scope",
+    schema_declarations: "complete",
+  });
+});
+
+it("reports a malformed errors member as partial coverage", () => {
+  for (const errors of [[], null, { message: "partial result" }]) {
+    const report = successful({ data: introspection(), errors });
+    expect(report.diagnostics.map((row) => row.code)).toContain(
+      "introspection-errors-malformed",
+    );
+    expect(report.source_coverage).toMatchObject({
+      status: "partial",
+      schema_declarations: "partial",
+    });
+  }
+});
+
+it("yields while scanning a large interface list", () => {
+  const document = introspection();
+  const user = document.__schema.types.find((type) => type.name === "User")!;
+  user.interfaces = Array.from({ length: 300 }, () => ({ name: "Node" }));
+  const text = JSON.stringify(document);
+  const steps = parseGraphqlIntrospectionSteps(document, artifactFor(text));
+  let yields = 0;
+  for (;;) {
+    const step = steps.next();
+    if (step.done) break;
+    yields++;
+  }
+  expect(yields).toBeGreaterThanOrEqual(2);
+});
+
 it("refuses JSON without a __schema object and retains partial provenance", () => {
   const result = parse({ data: { viewer: { name: "x" } } });
   if (result.ok) throw new Error("Expected an input refusal");

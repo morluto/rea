@@ -8,15 +8,15 @@ import type {
 } from "./graphqlContract.js";
 import type { GraphqlInventory } from "./GraphqlInventory.js";
 
-const typeKinds: Readonly<Record<string, GraphqlType["kind"]>> = {
-  OBJECT: "object",
-  INTERFACE: "interface",
-  INPUT_OBJECT: "input-object",
-  SCALAR: "scalar",
-  ENUM: "enum",
-  UNION: "union",
-};
-const namedKinds = new Set(Object.keys(typeKinds));
+const typeKinds: ReadonlyMap<string, GraphqlType["kind"]> = new Map([
+  ["OBJECT", "object"],
+  ["INTERFACE", "interface"],
+  ["INPUT_OBJECT", "input-object"],
+  ["SCALAR", "scalar"],
+  ["ENUM", "enum"],
+  ["UNION", "union"],
+]);
+const namedKinds = new Set(typeKinds.keys());
 
 const pointerSource = (
   artifact: ApiContractArtifact,
@@ -87,12 +87,20 @@ export function* collectGraphqlIntrospectionFacts(
     );
     return undefined;
   }
-  if (Array.isArray(document.errors) && document.errors.length > 0)
-    diagnose(
-      "introspection-errors-present",
-      "The introspection result carries errors alongside its data; the schema view may be incomplete.",
-      "/errors",
-    );
+  if (Object.hasOwn(document, "errors")) {
+    if (Array.isArray(document.errors) && document.errors.length > 0)
+      diagnose(
+        "introspection-errors-present",
+        "The introspection result carries errors alongside its data; the schema view may be incomplete.",
+        "/errors",
+      );
+    else
+      diagnose(
+        "introspection-errors-malformed",
+        "The introspection result carries an errors member that is not a non-empty array; the schema view may be incomplete.",
+        "/errors",
+      );
+  }
   const data = isRecord(document.data) ? document.data : undefined;
   const schema = isRecord(document.__schema)
     ? document.__schema
@@ -122,8 +130,17 @@ export function* collectGraphqlIntrospectionFacts(
     ["mutation", "mutationType"],
     ["subscription", "subscriptionType"],
   ] as const) {
+    if (!Object.hasOwn(schema, member)) {
+      if (key !== "query")
+        diagnose(
+          "introspection-root-unavailable",
+          `The introspection result does not supply ${member}; whether a ${key} root exists is unknown.`,
+          `${base}/${member}`,
+        );
+      continue;
+    }
     const value = schema[member];
-    if (value === null || value === undefined) continue;
+    if (value === null) continue;
     const name = nameOf(value);
     if (name === undefined) {
       diagnose(
@@ -160,7 +177,7 @@ export function* collectGraphqlIntrospectionFacts(
     const name = nameOf(entry);
     const kind =
       isRecord(entry) && typeof entry.kind === "string"
-        ? typeKinds[entry.kind]
+        ? typeKinds.get(entry.kind)
         : undefined;
     if (!isRecord(entry) || name === undefined || kind === undefined) {
       diagnose(
@@ -181,8 +198,12 @@ export function* collectGraphqlIntrospectionFacts(
     const interfaces: string[] = [];
     if (kind === "object" || kind === "interface") {
       if (Array.isArray(entry.interfaces)) {
-        entry.interfaces.forEach((member: unknown, memberIndex: number) => {
-          const memberName = nameOf(member);
+        for (
+          let memberIndex = 0;
+          memberIndex < entry.interfaces.length;
+          memberIndex++
+        ) {
+          const memberName = nameOf(entry.interfaces[memberIndex]);
           if (memberName === undefined)
             diagnose(
               "introspection-interface-malformed",
@@ -193,7 +214,8 @@ export function* collectGraphqlIntrospectionFacts(
             interfaces.push(memberName);
             reference(memberName, `${pointer}/interfaces/${memberIndex}`);
           }
-        });
+          if (++examined % 128 === 0) yield;
+        }
       } else
         diagnose(
           "introspection-interfaces-unavailable",
@@ -204,8 +226,12 @@ export function* collectGraphqlIntrospectionFacts(
     const members: string[] = [];
     if (kind === "union" || kind === "interface") {
       if (Array.isArray(entry.possibleTypes)) {
-        entry.possibleTypes.forEach((member: unknown, memberIndex: number) => {
-          const memberName = nameOf(member);
+        for (
+          let memberIndex = 0;
+          memberIndex < entry.possibleTypes.length;
+          memberIndex++
+        ) {
+          const memberName = nameOf(entry.possibleTypes[memberIndex]);
           if (memberName === undefined)
             diagnose(
               "introspection-possible-type-malformed",
@@ -216,7 +242,8 @@ export function* collectGraphqlIntrospectionFacts(
             reference(memberName, `${pointer}/possibleTypes/${memberIndex}`);
             if (kind === "union") members.push(memberName);
           }
-        });
+          if (++examined % 128 === 0) yield;
+        }
       } else
         diagnose(
           "introspection-possible-types-unavailable",
@@ -303,13 +330,15 @@ export function* collectGraphqlIntrospectionFacts(
     }
     if (++examined % 128 === 0) yield;
   }
-  for (const [name, pointer] of referenced)
+  for (const [name, pointer] of referenced) {
     if (!declared.has(name))
       diagnose(
         "introspection-type-missing",
         `The introspection result references type ${name} without declaring it; the schema view is incomplete and no definition was guessed.`,
         pointer,
       );
+    if (++examined % 128 === 0) yield;
+  }
   if (!partial) inventory.schemaDeclarations = "complete";
   return schema;
 }

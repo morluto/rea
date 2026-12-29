@@ -310,11 +310,13 @@ defaults, descriptions, deprecations, directive behavior, enum value
 inventory, federation composition and version comparison remain outside these
 profiles.
 
-Partial introspection stays explicit: an `errors` member beside the data,
-missing `types`/`fields`/`inputFields`/`interfaces`/`possibleTypes`/
-`enumValues` members, malformed or duplicate type and field entries, and
-referenced types the result never declares each produce coverage diagnostics
-with partial source coverage. Declarations that are present remain available
+Partial introspection stays explicit: an `errors` member beside the data
+(including a malformed one), missing `mutationType`/`subscriptionType` root
+members (explicit `null` still means the root does not exist), missing
+`types`/`fields`/`inputFields`/`interfaces`/`possibleTypes`/`enumValues`
+members, malformed or duplicate type and field entries, and referenced types
+the result never declares each produce coverage diagnostics with partial
+source coverage. Declarations that are present remain available
 even when the result cannot construct a schema model; operation bindings then
 stay unknown instead of guessing missing definitions.
 
