@@ -6079,6 +6079,7 @@
 * **artifacts:** compare uImage Evidence across CLI and MCP ([#19499](https://github.com/morluto/rea/issues/19499)) ([61ec070](https://github.com/morluto/rea/commit/61ec07024d465917a0dba0a75aeeaa2ccf6568d6))
 * **artifacts:** consolidate inventory summary checks and preserve member attribution ([#25021](https://github.com/morluto/rea/issues/25021)) ([4fbf0ea](https://github.com/morluto/rea/commit/4fbf0eaf62dc64ddeaacca17c2666f00cdf89f30))
 * **artifacts:** consolidate ZIP traversal shutdown and member limits ([#24828](https://github.com/morluto/rea/issues/24828)) ([37dd832](https://github.com/morluto/rea/commit/37dd832cea1dc50a954396d37a860b8170e07a9c))
+* **artifacts:** drop repeated plist and ASAR header cases ([#26577](https://github.com/morluto/rea/issues/26577)) ([596b7fb](https://github.com/morluto/rea/commit/596b7fbc901818aad9a87bb7e5c294243f8af83f))
 * **artifacts:** join classification before restoring test state ([#24731](https://github.com/morluto/rea/issues/24731)) ([4e65d22](https://github.com/morluto/rea/commit/4e65d22437a5f652b8ff10e956c06b0e8a34a507))
 * **artifacts:** keep recognition and budget rules off the surface suites ([#26565](https://github.com/morluto/rea/issues/26565)) ([975a8a1](https://github.com/morluto/rea/commit/975a8a1bbc0ae6c304cc764de0c73809ce77d9b4))
 * **artifacts:** require read-only disk image mounts ([#24661](https://github.com/morluto/rea/issues/24661)) ([be67773](https://github.com/morluto/rea/commit/be677738ffc9d061ab20166d25e6b744cc1fbec0))
