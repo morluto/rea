@@ -860,15 +860,18 @@ export function traceAffectedTests({ files, snapshot }) {
   const hasLiteralPath = (file, path) =>
     sourceOf(file).includes(path) && referencesFor(file).literalPaths.has(path);
   const matchNames = (paths, matches = mentionsPath) => {
-    const otherPaths = paths.filter(
+    let marker = TEST_SUFFIX;
+    let otherPaths = paths.filter(
       (path) => !isTest(path) || isFixturePath(path),
     );
-    const multipleTests = paths.length - otherPaths.length > 1;
+    if (paths.length > 1 && paths.length - otherPaths.length < 2) {
+      marker = "scripts/";
+      otherPaths = paths.filter((path) => !path.startsWith(marker));
+    }
+    const multiple = paths.length - otherPaths.length > 1;
     return (file) => {
       const candidates =
-        multipleTests && !sourceOf(file).includes(TEST_SUFFIX)
-          ? otherPaths
-          : paths;
+        multiple && !sourceOf(file).includes(marker) ? otherPaths : paths;
       return candidates.some((path) => matches(file, path));
     };
   };
