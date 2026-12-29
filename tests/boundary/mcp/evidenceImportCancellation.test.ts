@@ -33,6 +33,7 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
 
 const bundleInput = (bundle: EvidenceBundle, snapshot: boolean) =>
   snapshot
@@ -552,14 +553,11 @@ it.each([false, true])(
 
     let allowClose = false;
     let retainedOwner: OwnedFileHandle | undefined;
-    const originalClose = OwnedFileHandle.prototype.close;
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        retainedOwner ??= this;
-        if (!allowClose) throw new Error("persistent file close failure");
-        return originalClose.call(this);
-      });
+    const close = interceptFileCloses(async ({ owner, close }) => {
+      retainedOwner ??= owner;
+      if (!allowClose) throw new Error("persistent file close failure");
+      return close();
+    });
 
     const server = createServer({ kind: "session", session });
     const client = await linkFixtureClient(server, {

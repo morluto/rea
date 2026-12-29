@@ -44,6 +44,7 @@ import * as leases from "../../../src/process/HopperLease.js";
 import * as nativeCommands from "../../../src/process/ExecFileOutput.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createTestProcessRegistry } from "../../support/process/processFixture.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
 
 const run = promisify(execFile);
 const verifySignature = signatures.verifyDetachedPgpSignature;
@@ -894,20 +895,17 @@ portableTar(
     let failTargetClose = true;
     const targetSize = (await stat(f.launcher)).size;
     let temporaryRoot: string | undefined;
-    const originalFileClose = OwnedFileHandle.prototype.close;
-    const fileClose = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        if ((await this.handle.stat()).size === targetSize) {
-          targetCloseAttempts += 1;
-          if (failTargetClose) {
-            events.push(`hash-close-failed-${targetCloseAttempts}`);
-            throw new Error("Fixture extracted launcher close unavailable");
-          }
-          events.push("hash-close-retried");
+    const fileClose = interceptFileCloses(async ({ owner, close }) => {
+      if ((await owner.handle.stat()).size === targetSize) {
+        targetCloseAttempts += 1;
+        if (failTargetClose) {
+          events.push(`hash-close-failed-${targetCloseAttempts}`);
+          throw new Error("Fixture extracted launcher close unavailable");
         }
-        return originalFileClose.call(this);
-      });
+        events.push("hash-close-retried");
+      }
+      return close();
+    });
     const originalRootClose = PrivateRuntimeRoot.prototype.close;
     const originalRootCreate = PrivateRuntimeRoot.create;
     const rootCreate = vi
@@ -1044,14 +1042,11 @@ it("retries a launcher hash descriptor after a transient close failure", async (
   const publisher = new LinuxHopperPublisher({}, async () => undefined);
   const closeCause = new Error("Fixture hash descriptor close unavailable");
   const owners: OwnedFileHandle[] = [];
-  const originalClose = OwnedFileHandle.prototype.close;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      owners.push(this);
-      if (owners.length === 1) throw closeCause;
-      return originalClose.call(this);
-    });
+  const close = interceptFileCloses(async ({ owner, close }) => {
+    owners.push(owner);
+    if (owners.length === 1) throw closeCause;
+    return close();
+  });
   try {
     await expect(publisher.hashLauncher(launcher)).resolves.toBe(sha256(bytes));
     expect(close).toHaveBeenCalledTimes(2);
@@ -1085,32 +1080,30 @@ portableTar(
     let allowHashClose = false;
     let hashCloseAttempts = 0;
     const originalClose = OwnedFileHandle.prototype.close;
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        const observed = await this.handle.stat();
-        if (
-          metadataOwner === undefined &&
-          observed.dev === metadataIdentity.dev &&
-          observed.ino === metadataIdentity.ino
-        ) {
-          metadataOwner = this;
-          await metadataClose.hold();
-        }
-        if (
-          hashActive &&
-          hashOwner === undefined &&
-          observed.dev === launcherIdentity.dev &&
-          observed.ino === launcherIdentity.ino
-        )
-          hashOwner = this;
-        if (this === hashOwner) {
-          hashCloseAttempts += 1;
-          if (!allowHashClose)
-            throw new Error("Fixture descriptor close temporarily unavailable");
-        }
-        return await originalClose.apply(this);
-      });
+    const close = interceptFileCloses(async ({ owner }) => {
+      const observed = await owner.handle.stat();
+      if (
+        metadataOwner === undefined &&
+        observed.dev === metadataIdentity.dev &&
+        observed.ino === metadataIdentity.ino
+      ) {
+        metadataOwner = owner;
+        await metadataClose.hold();
+      }
+      if (
+        hashActive &&
+        hashOwner === undefined &&
+        observed.dev === launcherIdentity.dev &&
+        observed.ino === launcherIdentity.ino
+      )
+        hashOwner = owner;
+      if (owner === hashOwner) {
+        hashCloseAttempts += 1;
+        if (!allowHashClose)
+          throw new Error("Fixture descriptor close temporarily unavailable");
+      }
+      return await originalClose.apply(owner);
+    });
     const inspection = f.publisher.inspectLauncher(f.launcher);
     await withVerifierCleanup(async () => {
       await metadataClose.reached(inspection, "metadata close");

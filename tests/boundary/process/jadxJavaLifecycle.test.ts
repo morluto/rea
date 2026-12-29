@@ -1,7 +1,6 @@
 import { createDeferred } from "../../fixtures/deferred.js";
 import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
-import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
-import { beforeAll, expect, it as test, vi } from "vitest";
+import { beforeAll, expect, it as test } from "vitest";
 import { inspectJadxJava } from "../../../src/android/JadxJavaProbe.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
@@ -19,6 +18,7 @@ import { dirname, join } from "node:path";
 import { createJadxProtocolFixture } from "../../fixtures/android/jadx.js";
 import { inspectJadxProvider } from "../../../src/android/JadxDoctor.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
 
 beforeAll(() => prepareProcessOwnershipInspection());
 const it = test.skipIf(process.platform === "win32");
@@ -458,17 +458,14 @@ it("joins the whole availability call while its final archive close is held", as
   const closingArchive = createDeferred<void>();
   const held = createDeferred<void>();
   const identity = await stat(f.jar);
-  const original = OwnedFileHandle.prototype.close;
-  const archive = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      const observed = await this.handle.stat();
-      if (observed.dev === identity.dev && observed.ino === identity.ino) {
-        closingArchive.resolve();
-        await held.promise;
-      }
-      await original.call(this);
-    });
+  const archive = interceptFileCloses(async ({ owner, close }) => {
+    const observed = await owner.handle.stat();
+    if (observed.dev === identity.dev && observed.ino === identity.ino) {
+      closingArchive.resolve();
+      await held.promise;
+    }
+    await close();
+  });
   const availability = f.provider
     .inspectAvailability()
     .catch((cause: unknown) => cause);

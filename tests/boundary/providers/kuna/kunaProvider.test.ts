@@ -18,7 +18,6 @@ import type { BinaryTarget } from "../../../../src/domain/binaryTargetTypes.js";
 import type { JsonValue } from "../../../../src/domain/jsonValue.js";
 import type { KunaProcessLauncher } from "../../../../src/kuna/KunaCommand.js";
 import type { AnalysisError } from "../../../../src/domain/analysisErrorBase.js";
-import { OwnedFileHandle } from "../../../../src/filesystem/OwnedFileHandle.js";
 import { AnalysisProviderRegistry } from "../../../../src/application/binary/AnalysisProviderRegistry.js";
 import { composeBinarySession } from "../../../../src/application/binary/BinarySessionComposition.js";
 import { projectAnalysisError } from "../../../../src/domain/analysisErrorProjection.js";
@@ -45,6 +44,7 @@ import {
   unprovenCleanupLauncher,
   awaitKunaCommand,
 } from "./kunaSessionFixture.js";
+import { interceptFileCloses } from "../../../support/interceptFileCloses.js";
 
 const it = test.skipIf(process.platform === "win32");
 
@@ -118,20 +118,16 @@ it("waits for an aborted pre-session hash before retrying its late close owner",
   const binary = composeBinarySession(
     new AnalysisProviderRegistry([fixture.provider], "kuna"),
   );
-  const nativeClose = OwnedFileHandle.prototype.close;
   let closeCalls = 0;
   const hashClose = phaseGate();
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      closeCalls += 1;
-      if (closeCalls === 1) {
-        await hashClose.hold();
-      }
-      if (closeCalls <= 2)
-        throw new Error("injected Kuna profile close failure");
-      return nativeClose.call(this);
-    });
+  const close = interceptFileCloses(async ({ close }) => {
+    closeCalls += 1;
+    if (closeCalls === 1) {
+      await hashClose.hold();
+    }
+    if (closeCalls <= 2) throw new Error("injected Kuna profile close failure");
+    return close();
+  });
   try {
     const controller = new AbortController();
     let previewSettled = false;

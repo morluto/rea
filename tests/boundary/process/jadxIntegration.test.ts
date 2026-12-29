@@ -46,6 +46,7 @@ import { writeJadxJarInventory } from "../../fixtures/android/jadxJar.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { phaseArrival } from "../../support/lifecycleHarness.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
 
 const it = test.skipIf(process.platform === "win32");
 
@@ -158,13 +159,11 @@ const failInputHashCloses = (path: string, failures: number) => {
         hashingInput = false;
       }
     });
-  const closing = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      if (!hashingInput && !retained.has(this)) return originalClose.call(this);
-      retained.add(this);
-      return close(this);
-    });
+  const closing = interceptFileCloses(async ({ owner, close: closeFile }) => {
+    if (!hashingInput && !retained.has(owner)) return closeFile();
+    retained.add(owner);
+    return close(owner);
+  });
   return {
     close,
     owners,
@@ -316,17 +315,17 @@ it("preserves cancellation cause when hashing succeeded but descriptor close fai
   const closeCause = new Error("fixture hash descriptor close failed");
   const owners: OwnedFileHandle[] = [];
   const originalClose = OwnedFileHandle.prototype.close;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementationOnce(async function (this: OwnedFileHandle) {
-      owners.push(this);
+  const close = interceptFileCloses(
+    async ({ owner }) => {
+      owners.push(owner);
       controller.abort(abortCause);
       throw closeCause;
-    })
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      owners.push(this);
-      return originalClose.call(this);
-    });
+    },
+    { once: true },
+  ).mockImplementation(async function (this: OwnedFileHandle) {
+    owners.push(this);
+    return originalClose.call(this);
+  });
   try {
     const result = await provider.execute(
       target.value,

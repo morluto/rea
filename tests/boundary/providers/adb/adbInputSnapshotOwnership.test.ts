@@ -18,6 +18,7 @@ import { PrivateRuntimeRoot } from "../../../../src/process/PrivateRuntimeRoot.j
 import { AdbInputSnapshotFailure } from "../../../../src/adb/AdbInputSnapshot.js";
 import { AnalysisOutputError } from "../../../../src/domain/analysisErrorCore.js";
 import { OwnedFileHandle } from "../../../../src/filesystem/OwnedFileHandle.js";
+import { interceptFileCloses } from "../../../support/interceptFileCloses.js";
 
 vi.mock("../../../../src/adb/AdbProcess.js", async (importOriginal) => ({
   ...(await importOriginal<
@@ -234,22 +235,19 @@ test("retries the same retained snapshot owner before removing its root", async 
   let retainedSourceOwner: OwnedFileHandle | undefined;
   const sourceOwnerAttempts: OwnedFileHandle[] = [];
   const destinationOwnerAttempts: OwnedFileHandle[] = [];
-  const originalOwnerClose = OwnedFileHandle.prototype.close;
-  const ownerClose = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      if (this.handle === rawHandles.get(f.source)) {
-        retainedSourceOwner ??= this;
-        sourceOwnerAttempts.push(this);
-        if (sourceCloseDenials > 0) {
-          sourceCloseDenials -= 1;
-          throw new Error("controlled persistent snapshot close fault");
-        }
-      } else if (this.handle === rawHandles.get(snapshotPath)) {
-        destinationOwnerAttempts.push(this);
+  const ownerClose = interceptFileCloses(async ({ owner, close }) => {
+    if (owner.handle === rawHandles.get(f.source)) {
+      retainedSourceOwner ??= owner;
+      sourceOwnerAttempts.push(owner);
+      if (sourceCloseDenials > 0) {
+        sourceCloseDenials -= 1;
+        throw new Error("controlled persistent snapshot close fault");
       }
-      return originalOwnerClose.call(this);
-    });
+    } else if (owner.handle === rawHandles.get(snapshotPath)) {
+      destinationOwnerAttempts.push(owner);
+    }
+    return close();
+  });
   vi.mocked(open).mockImplementation(async (...args) => {
     const path = String(args[0]);
     const handle = await actualFs.open(...args);

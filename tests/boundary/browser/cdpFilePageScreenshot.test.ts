@@ -11,7 +11,7 @@ import type { Stats } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import {
@@ -27,6 +27,7 @@ import {
 } from "../../fixtures/fakeCdpBrowser.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { phaseGate } from "../../support/lifecycleHarness.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
 import { interceptFileHandles } from "../../support/interceptFileHandles.js";
 
 const pageFile = async (contents = "<h1>local</h1>") => {
@@ -252,22 +253,19 @@ describe("file: page screenshots", () => {
     const browser = await fakeWithFilePage(page.url);
     const identity = await stat(page.path);
     const controller = new AbortController();
-    const close = OwnedFileHandle.prototype.close;
     let injected = false;
-    const closeSpy = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        if (!injected) {
-          const current = await this.handle.stat();
-          if (current.dev === identity.dev && current.ino === identity.ino) {
-            injected = true;
-            await close.call(this);
-            controller.abort("cancelled during completed file close");
-            return;
-          }
+    interceptFileCloses(async ({ owner, close }) => {
+      if (!injected) {
+        const current = await owner.handle.stat();
+        if (current.dev === identity.dev && current.ino === identity.ino) {
+          injected = true;
+          await close();
+          controller.abort("cancelled during completed file close");
+          return;
         }
-        await close.call(this);
-      });
+      }
+      await close();
+    });
     const provider = new CdpBrowserProvider();
     try {
       const result = await capture(
@@ -294,11 +292,7 @@ describe("file: page screenshots", () => {
         ).limitations.some((limitation) => limitation.includes("Closing ")),
       ).toBe(false);
     } finally {
-      try {
-        await provider.close();
-      } finally {
-        closeSpy.mockRestore();
-      }
+      await provider.close();
     }
   });
 
@@ -333,18 +327,14 @@ describe("file: page screenshots", () => {
     const page = await pageFile(contents);
     const browser = await fakeWithFilePage(page.url);
     const identity = await stat(page.path);
-    const close = OwnedFileHandle.prototype.close;
     let calls = 0;
-    const closeSpy = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        if (await sameFile(this.handle, identity)) {
-          calls += 1;
-          if (calls === 1) throw new Error("close failed");
-        }
-        await close.call(this);
-      });
-    onTestFinished(() => closeSpy.mockRestore());
+    interceptFileCloses(async ({ owner, close }) => {
+      if (await sameFile(owner.handle, identity)) {
+        calls += 1;
+        if (calls === 1) throw new Error("close failed");
+      }
+      await close();
+    });
     const provider = new CdpBrowserProvider();
     await unrelatedFileIo(page.directory);
     expect(calls).toBe(0);
@@ -395,17 +385,14 @@ it("drains an active file hash before retrying its failed close at shutdown", as
       return await run(...args);
     },
   );
-  const close = OwnedFileHandle.prototype.close;
   let closeCalls = 0;
-  const closeSpy = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      if (await sameFile(this.handle, identity)) {
-        closeCalls += 1;
-        if (closeCalls === 1) throw new Error("first file close failed");
-      }
-      await close.call(this);
-    });
+  const closeSpy = interceptFileCloses(async ({ owner, close }) => {
+    if (await sameFile(owner.handle, identity)) {
+      closeCalls += 1;
+      if (closeCalls === 1) throw new Error("first file close failed");
+    }
+    await close();
+  });
   const provider = new CdpBrowserProvider();
   await unrelatedFileIo(page.directory);
   expect(held).toBe(false);
@@ -443,18 +430,15 @@ it("retries retained page files before admitting another capture", async () => {
   const browser = await fakeWithFilePage(page.url);
   const identity = await stat(page.path);
   const provider = new CdpBrowserProvider();
-  const close = OwnedFileHandle.prototype.close;
   let selectedCloses = 0;
   let refuseClose = true;
-  const spy = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      if (await sameFile(this.handle, identity)) {
-        selectedCloses += 1;
-        if (refuseClose) throw new Error("selected page close failed");
-      }
-      await close.call(this);
-    });
+  interceptFileCloses(async ({ owner, close }) => {
+    if (await sameFile(owner.handle, identity)) {
+      selectedCloses += 1;
+      if (refuseClose) throw new Error("selected page close failed");
+    }
+    await close();
+  });
   try {
     const first = await capture(browser.endpoint, [page.path], {}, provider);
     expect(first.ok).toBe(true);
@@ -478,11 +462,7 @@ it("retries retained page files before admitting another capture", async () => {
     expect(selectedCloses).toBe(4);
   } finally {
     refuseClose = false;
-    try {
-      await provider.close();
-    } finally {
-      spy.mockRestore();
-    }
+    await provider.close();
   }
 });
 
@@ -496,23 +476,20 @@ it.each([false, true])(
     const controller = new AbortController();
     const reason = new Error("cancel during retained page cleanup");
     const retry = phaseGate();
-    const close = OwnedFileHandle.prototype.close;
     let closes = 0;
     let releaseCleanup = false;
-    const spy = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        if (await sameFile(this.handle, identity)) {
-          closes += 1;
-          if (closes === 1) throw new Error("initial close failed");
-          if (closes === 2) {
-            await retry.hold();
-            if (retryFails && !releaseCleanup)
-              throw new Error("retry close failed");
-          }
+    interceptFileCloses(async ({ owner, close }) => {
+      if (await sameFile(owner.handle, identity)) {
+        closes += 1;
+        if (closes === 1) throw new Error("initial close failed");
+        if (closes === 2) {
+          await retry.hold();
+          if (retryFails && !releaseCleanup)
+            throw new Error("retry close failed");
         }
-        await close.call(this);
-      });
+      }
+      await close();
+    });
     let pending: ReturnType<typeof capture> | undefined;
     try {
       const first = await capture(browser.endpoint, [page.path], {}, provider);
@@ -553,11 +530,7 @@ it.each([false, true])(
       releaseCleanup = true;
       retry.release();
       await pending?.catch(() => undefined);
-      try {
-        await provider.close();
-      } finally {
-        spy.mockRestore();
-      }
+      await provider.close();
     }
   },
 );

@@ -28,6 +28,7 @@ import * as boundedFileBytes from "../../../../src/process/BoundedFileBytes.js";
 import type { AnalysisError } from "../../../../src/domain/analysisErrorBase.js";
 import { buildManagedMemberCapacityFixture } from "../../../fixtures/managedMemberCapacity.js";
 import { managedComparisonCommand } from "../../../fixtures/managedComparisonCommand.js";
+import { interceptFileCloses } from "../../../support/interceptFileCloses.js";
 
 it("keeps missing members unknown when the opposite inspection retains only types", async () => {
   const directory = await createTestTempDirectory(
@@ -785,12 +786,10 @@ it("stops at a left cleanup failure and retains its exact owner", async () => {
   await writeFile(rightPath, buildManagedPeFixture({ methodName: "B" }));
   const { compare, targets, failures } = observedComparison();
   const owners = new Set<OwnedFileHandle>();
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      owners.add(this);
-      throw new Error("injected persistent close failure");
-    });
+  const close = interceptFileCloses(async ({ owner }) => {
+    owners.add(owner);
+    throw new Error("injected persistent close failure");
+  });
   try {
     const result = await compare(leftPath, rightPath);
 
