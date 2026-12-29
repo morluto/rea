@@ -254,7 +254,7 @@ const registerMaintenanceCommands = (
         .describe("Remove without asking first in a terminal"),
     }),
     alias: { yes: "y" },
-    run: ({ options, structuredOutput, stdoutIsTerminal, presentInTerminal }) =>
+    run: ({ options, stdoutIsTerminal, presentInTerminal }) =>
       logCliCommand(
         logger,
         "uninstall",
@@ -276,7 +276,7 @@ const registerMaintenanceCommands = (
               options.project,
             ),
             !options.yes &&
-              !structuredOutput &&
+              presentInTerminal !== undefined &&
               hasInteractiveTerminal(stdoutIsTerminal)
               ? confirmUninstall
               : undefined,
