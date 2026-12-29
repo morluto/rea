@@ -3826,6 +3826,7 @@
 * **ci:** skip recompressing portable build cache archives ([#23369](https://github.com/morluto/rea/issues/23369)) ([70d8c2d](https://github.com/morluto/rea/commit/70d8c2d7903403051cc4e61c282bcb37624488f7))
 * **ci:** skip recompressing the verified package during upload ([#23354](https://github.com/morluto/rea/issues/23354)) ([7d7b4d4](https://github.com/morluto/rea/commit/7d7b4d4a1b143b928e9a5e76febb29bfb54aaf7f))
 * **ci:** skip repeated source scans when tracing test launchers ([#20859](https://github.com/morluto/rea/issues/20859)) ([6af8ce8](https://github.com/morluto/rea/commit/6af8ce84f07cd40e32e45961cfb24da5ff3ed1cb))
+* **ci:** skip report schemas for lint and duplicate information queries ([#26511](https://github.com/morluto/rea/issues/26511)) ([fc4417c](https://github.com/morluto/rea/commit/fc4417c599abd631d2c0dbebac61a651ebecd4ed))
 * **ci:** skip resolving normalized relative timing paths ([#23885](https://github.com/morluto/rea/issues/23885)) ([67b7f74](https://github.com/morluto/rea/commit/67b7f745c61946d857410bfca07794ffc3612375))
 * **ci:** skip routing for cancelled PR title runs ([#20308](https://github.com/morluto/rea/issues/20308)) ([e5d113b](https://github.com/morluto/rea/commit/e5d113b51d7ecc92621b0ec312fda636bff7440a))
 * **ci:** skip schema summaries in portable and native test checkouts ([#26232](https://github.com/morluto/rea/issues/26232)) ([ead116c](https://github.com/morluto/rea/commit/ead116c269f5854e76d623cf4d6160bed2c2bd91))
