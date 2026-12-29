@@ -41,6 +41,7 @@ import {
   defaultBuildComputerArchive,
   resolveBuildComputerEnvironment,
 } from "./BuildComputerEnvironment.js";
+import { interceptFileCloses } from "../../tests/support/interceptFileCloses.js";
 
 const execute = promisify(execFile);
 
@@ -245,24 +246,21 @@ it.skipIf(process.platform === "win32").each([false, true])(
     const closeFailure = new Error(
       "controlled config descriptor close failure",
     );
-    const close = OwnedFileHandle.prototype.close;
     let retained: OwnedFileHandle | undefined;
     let explained = false;
-    const closeSpy = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        const actual = await this.handle.stat();
-        if (
-          retained === undefined &&
-          actual.dev === selected.dev &&
-          actual.ino === selected.ino
-        ) {
-          retained = this;
-          if (cancelled) controller.abort(reason);
-          throw closeFailure;
-        }
-        await close.call(this);
-      });
+    const closeSpy = interceptFileCloses(async ({ owner, close }) => {
+      const actual = await owner.handle.stat();
+      if (
+        retained === undefined &&
+        actual.dev === selected.dev &&
+        actual.ino === selected.ino
+      ) {
+        retained = owner;
+        if (cancelled) controller.abort(reason);
+        throw closeFailure;
+      }
+      await close();
+    });
     try {
       const failure: unknown = await readDesktopBuildFacts({
         environment: {

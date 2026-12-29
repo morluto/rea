@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
 import { deflateSync } from "node:zlib";
 
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 
 import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
 
@@ -37,6 +37,7 @@ import {
   storedPyzMember,
   type CArchiveFixtureMember,
 } from "./CArchive.fixture.js";
+import { interceptFileCloses } from "../../../tests/support/interceptFileCloses.js";
 
 const PYTHON_313_MAGIC = Buffer.from("f30d0d0a", "hex");
 
@@ -584,18 +585,15 @@ it.each([false, true])(
     );
     const reader = new PyInstallerArtifactReader(path);
     for await (const entry of reader.entries()) void entry;
-    const originalClose = OwnedFileHandle.prototype.close;
     const owners: OwnedFileHandle[] = [];
     const closeFailure = new Error("close failed");
     let attempts = 0;
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        owners.push(this);
-        attempts += 1;
-        if (attempts === 1) throw closeFailure;
-        await originalClose.call(this);
-      });
+    const close = interceptFileCloses(async ({ owner, close }) => {
+      owners.push(owner);
+      attempts += 1;
+      if (attempts === 1) throw closeFailure;
+      await close();
+    });
     try {
       await expect(reader.close()).rejects.toMatchObject({
         cleanup: { reason: closeFailure.message, resources: [path] },
@@ -613,18 +611,15 @@ it.each([false, true])(
 it("retains the descriptor owner when admission cleanup fails", async () => {
   const directory = await createTestTempDirectory("rea-pyinstaller-admission-");
   const reader = new PyInstallerArtifactReader(directory);
-  const originalClose = OwnedFileHandle.prototype.close;
   const owners: OwnedFileHandle[] = [];
   const closeFailure = new Error("admission close failed");
   let attempts = 0;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      owners.push(this);
-      attempts += 1;
-      if (attempts === 1) throw closeFailure;
-      await originalClose.call(this);
-    });
+  const close = interceptFileCloses(async ({ owner, close }) => {
+    owners.push(owner);
+    attempts += 1;
+    if (attempts === 1) throw closeFailure;
+    await close();
+  });
   try {
     await expect(
       reader.entries()[Symbol.asyncIterator]().next(),
@@ -1120,13 +1115,10 @@ it("closes each spooled PYZ image after listing and reopens it for a requested m
     ),
   );
   const closed = new Set<OwnedFileHandle>();
-  const originalClose = OwnedFileHandle.prototype.close;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      await originalClose.call(this);
-      closed.add(this);
-    });
+  const close = interceptFileCloses(async ({ owner, close }) => {
+    await close();
+    closed.add(owner);
+  });
   const rootHandle = await open(path, "r");
   const reader = new PyInstallerArtifactReader(path, {
     handle: rootHandle,
@@ -1178,16 +1170,13 @@ it.each([1, 2])(
         compress: true,
       }),
     );
-    const originalClose = OwnedFileHandle.prototype.close;
     const owners: OwnedFileHandle[] = [];
     const closeFailure = new Error("spool close failed");
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        owners.push(this);
-        if (owners.length === failedStage) throw closeFailure;
-        await originalClose.call(this);
-      });
+    const close = interceptFileCloses(async ({ owner, close }) => {
+      owners.push(owner);
+      if (owners.length === failedStage) throw closeFailure;
+      await close();
+    });
     const reader = new PyInstallerArtifactReader(path);
     try {
       await expect(

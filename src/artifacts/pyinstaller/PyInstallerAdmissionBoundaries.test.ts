@@ -14,6 +14,7 @@ import {
   pyzArchive,
   PYTHON_39_MAGIC,
 } from "./CArchive.fixture.js";
+import { interceptFileCloses } from "../../../tests/support/interceptFileCloses.js";
 
 const compressedImages = (count: number, modules = false) =>
   cArchiveExecutable({
@@ -78,8 +79,7 @@ it.each([false, true])(
         if (selected === undefined) throw new Error("Missing child");
         const admission = phaseGate();
         const prototype = Object.getPrototypeOf(root) as FileHandle;
-        const nativeStat = prototype.stat,
-          nativeClose = OwnedFileHandle.prototype.close;
+        const nativeStat = prototype.stat;
         let admitted: FileHandle | undefined,
           retained: OwnedFileHandle | undefined;
         const cancelled = new Error("cancel private-image admission"),
@@ -101,13 +101,11 @@ it.each([false, true])(
             }
             return Reflect.apply(nativeStat, this, args);
           });
-        const close = vi
-          .spyOn(OwnedFileHandle.prototype, "close")
-          .mockImplementation(async function (this: OwnedFileHandle) {
-            if (this.handle !== admitted) return nativeClose.call(this);
-            retained = this;
-            return admittedClose.close(() => nativeClose.call(this));
-          });
+        const close = interceptFileCloses(async ({ owner, close }) => {
+          if (owner.handle !== admitted) return close();
+          retained = owner;
+          return admittedClose.close(close);
+        });
         const opening = reader.open(selected, signal.signal);
         void opening.catch(() => undefined);
         try {
