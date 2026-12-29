@@ -218,7 +218,7 @@ it("revisits earlier helpers as encoded imports reach new module names", () => {
     [consumer]: 'import "../support/wrapper.mjs";',
     "tests/support/wrapper.mts": 'export { read } from "./reader.mjs";',
     "tests/support/reader.mts":
-      'export { read } from "../../src/domain/%69nput.js";',
+      'const bit = 3 % 2; export { read } from "../../src/domain/%69nput.js";',
     "tests/evaluation/unrelated.test.ts": 'import "../other/wrapper.mjs";',
   });
   expect(selectedFiles(result)).toEqual([consumer]);
