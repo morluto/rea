@@ -14,7 +14,7 @@ import {
   writeFile,
   type FileHandle,
 } from "node:fs/promises";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { phaseGate } from "../../support/lifecycleHarness.js";
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import { parseConfig } from "../../../src/config/parseConfig.js";
@@ -70,6 +70,76 @@ const configured = (
   return result.value;
 };
 
+const PROFILE_FILES = {
+  seed: { name: "seeds.tsv", bytes: Buffer.from("0x1000\tcode\n") },
+  extension: {
+    name: "extension.jar",
+    bytes: Buffer.from([0x50, 0x4b, 3, 4, 0]),
+  },
+};
+type ProfileKind = keyof typeof PROFILE_FILES;
+
+const profileFile = async (
+  kind: ProfileKind,
+  bytes: Buffer | string = PROFILE_FILES[kind].bytes,
+) => {
+  const root = await createTestTempDirectory("rea-profile-file-");
+  const path = join(root, PROFILE_FILES[kind].name);
+  await writeFile(path, bytes);
+  const resources = new ArtifactResourceScope();
+  const resolveSeeds = (signal?: AbortSignal) =>
+    resolveGhidraAnalysisSeeds(path, resources, signal);
+  const resolveExtensions = (signal?: AbortSignal) =>
+    resolveGhidraExtensions(
+      configured(path),
+      target,
+      "linux",
+      resources,
+      signal,
+    );
+  const commit = async () => {
+    const seeds = kind === "seed" ? await resolveSeeds() : undefined;
+    const extensions =
+      kind === "extension" ? await resolveExtensions() : undefined;
+    if (seeds?.ok === false || extensions?.ok === false)
+      throw new Error("Failed fixture commitment");
+    return { seeds: seeds?.value, extensions: extensions?.value ?? [] };
+  };
+  return {
+    root,
+    path,
+    resources,
+    commit,
+    resolve: kind === "seed" ? resolveSeeds : resolveExtensions,
+  };
+};
+
+const refuseClose = (
+  selected: (path: string) => boolean,
+  reason: string,
+  options: {
+    readonly onClose?: () => void;
+    readonly prepare?: (handle: FileHandle) => void;
+  } = {},
+) => {
+  const state = { closes: 0, allow: false, path: "" };
+  controls.file = (handle, opened) => {
+    if (!selected(opened)) return;
+    controls.file = undefined;
+    state.path = opened;
+    options.prepare?.(handle);
+    const close = handle.close.bind(handle);
+    onTestFinished(close);
+    vi.spyOn(handle, "close").mockImplementation(async () => {
+      state.closes++;
+      options.onClose?.();
+      if (!state.allow) throw new Error(reason);
+      await close();
+    });
+  };
+  return state;
+};
+
 it("reports a seed extent over its resource budget without reading the payload", async () => {
   const root = await createTestTempDirectory("rea-profile-capacity-");
   const path = join(root, "seeds.tsv");
@@ -110,42 +180,23 @@ it.each(
 )(
   "retains $kind read failure and exact close owner through retry (late abort: $lateAbort)",
   async ({ kind, lateAbort }) => {
-    const root = await createTestTempDirectory("rea-profile-file-");
-    const path = join(root, kind === "seed" ? "seeds.tsv" : "extension.jar");
-    await writeFile(
-      path,
-      kind === "seed" ? "0x1000\tcode\n" : Buffer.from([0x50, 0x4b, 3, 4, 0]),
-    );
-    const resources = new ArtifactResourceScope();
+    const { path, resources, resolve } = await profileFile(kind);
     const controller = new AbortController();
     const physical = new Error("controlled profile read failure");
-    let allowClose = false;
-    let closeActual: (() => Promise<void>) | undefined;
-    let closes = 0;
-    controls.file = (handle, opened) => {
-      if (opened !== path) return;
-      controls.file = undefined;
-      closeActual = handle.close.bind(handle);
-      vi.spyOn(handle, "read").mockRejectedValue(physical);
-      vi.spyOn(handle, "close").mockImplementation(async () => {
-        closes++;
-        if (lateAbort)
-          controller.abort({ caller: "after physical profile failure" });
-        if (!allowClose) throw new Error("controlled profile close failure");
-        await closeActual?.();
-      });
-    };
+    const held = refuseClose(
+      (opened) => opened === path,
+      "controlled profile close failure",
+      {
+        prepare: (handle) =>
+          vi.spyOn(handle, "read").mockRejectedValue(physical),
+        onClose: () => {
+          if (lateAbort)
+            controller.abort({ caller: "after physical profile failure" });
+        },
+      },
+    );
     try {
-      const result =
-        kind === "seed"
-          ? await resolveGhidraAnalysisSeeds(path, resources, controller.signal)
-          : await resolveGhidraExtensions(
-              configured(path),
-              target,
-              "linux",
-              resources,
-              controller.signal,
-            );
+      const result = await resolve(controller.signal);
       if (result.ok) throw new Error("Expected profile read failure");
       expect(
         result.error.message + JSON.stringify(result.error.diagnostics),
@@ -160,37 +211,25 @@ it.each(
           resources: [path],
         },
       });
-      expect(closes).toBe(2);
+      expect(held.closes).toBe(2);
       let extraOpens = 0;
       controls.file = () => {
         extraOpens++;
       };
-      const refused =
-        kind === "seed"
-          ? await resolveGhidraAnalysisSeeds(path, resources)
-          : await resolveGhidraExtensions(
-              configured(path),
-              target,
-              "linux",
-              resources,
-            );
-      expect(refused).toMatchObject({
-        ok: false,
-        error: { cleanupIncomplete: true },
-      });
-      expect(extraOpens).toBe(0);
-      expect(closes).toBe(3);
-      allowClose = true;
-      await resources.retryCleanup();
-      expect(closes).toBe(4);
-      expect(result.error.cleanupIncomplete).toBe(false);
+      const refused = await resolve();
       if (refused.ok) throw new Error("Unexpected admission");
+      expect(refused.error.cleanupIncomplete).toBe(true);
+      expect(extraOpens).toBe(0);
+      expect(held.closes).toBe(3);
+      held.allow = true;
+      await resources.retryCleanup();
+      expect(held.closes).toBe(4);
+      expect(result.error.cleanupIncomplete).toBe(false);
       expect(refused.error.cleanupIncomplete).toBe(false);
       expect(resources.hasPending).toBe(false);
     } finally {
-      allowClose = true;
+      held.allow = true;
       await resources.close();
-      await closeActual?.();
     }
   },
 );
@@ -233,118 +272,65 @@ it.each(["grow", "replace"])(
 it.each(["seed", "extension"] as const)(
   "retains %s cleanup and exact cancellation during final close",
   async (kind) => {
-    const root = await createTestTempDirectory("rea-profile-cancel-close-");
-    const path = join(root, kind === "seed" ? "seeds.tsv" : "extension.jar");
-    await writeFile(
-      path,
-      kind === "seed" ? "0x1000\tcode\n" : Buffer.from([0x50, 0x4b, 3, 4, 0]),
-    );
-    const resources = new ArtifactResourceScope();
+    const { path, resources, resolve } = await profileFile(kind);
     const controller = new AbortController();
     const reason = { caller: "final profile close" };
-    let allowClose = false;
-    controls.file = (handle, opened) => {
-      if (opened !== path) return;
-      controls.file = undefined;
-      const close = handle.close.bind(handle);
-      vi.spyOn(handle, "close").mockImplementation(async () => {
-        controller.abort(reason);
-        if (!allowClose)
-          throw new Error("controlled final profile close failure");
-        await close();
-      });
-    };
+    const held = refuseClose(
+      (opened) => opened === path,
+      "controlled final profile close failure",
+      { onClose: () => controller.abort(reason) },
+    );
     try {
-      const result =
-        kind === "seed"
-          ? await resolveGhidraAnalysisSeeds(path, resources, controller.signal)
-          : await resolveGhidraExtensions(
-              configured(path),
-              target,
-              "linux",
-              resources,
-              controller.signal,
-            );
-      expect(result).toMatchObject({
-        ok: false,
-        error: {
-          _tag: "AnalysisCancelledError",
-          cause: reason,
-          cleanupIncomplete: true,
-          cleanupResources: [path],
-        },
-      });
+      const result = await resolve(controller.signal);
       if (result.ok) throw new Error("Expected cancelled finalization");
-      allowClose = true;
+      expect(result.error).toMatchObject({
+        _tag: "AnalysisCancelledError",
+        cause: reason,
+        cleanupIncomplete: true,
+        cleanupResources: [path],
+      });
+      held.allow = true;
       await resources.retryCleanup();
       expect(result.error.cleanupIncomplete).toBe(false);
     } finally {
-      allowClose = true;
+      held.allow = true;
       await resources.close();
     }
   },
 );
 
-it.each(["seed", "extension"] as const)(
+it.each([
+  ["seed", "seeds/seeds.tsv"],
+  ["extension", "extensions/nativeaot.jar"],
+] as const)(
   "retains %s snapshot output owner after cancellation during close",
-  async (kind) => {
-    const root = await createTestTempDirectory("rea-profile-output-close-");
-    const path = join(root, kind === "seed" ? "seeds.tsv" : "extension.jar");
-    const bytes =
-      kind === "seed"
-        ? Buffer.from("0x1000\tcode\n")
-        : Buffer.from([0x50, 0x4b, 3, 4, 0]);
-    await writeFile(path, bytes);
-    const resources = new ArtifactResourceScope();
-    const seeds = await resolveGhidraAnalysisSeeds(
-      kind === "seed" ? path : undefined,
-      resources,
-    );
-    const extensions =
-      kind === "extension"
-        ? await resolveGhidraExtensions(
-            configured(path),
-            target,
-            "linux",
-            resources,
-          )
-        : ({ ok: true, value: [] } as const);
-    if (!seeds.ok || !extensions.ok)
-      throw new Error("Failed fixture commitment");
-    const output = join(
-      root,
-      kind === "seed" ? "seeds/seeds.tsv" : "extensions/nativeaot.jar",
-    );
+  async (kind, snapshot) => {
+    const { root, resources, commit } = await profileFile(kind);
+    const { seeds, extensions } = await commit();
+    const output = join(root, snapshot);
     const controller = new AbortController();
     const reason = { caller: "snapshot output close" };
-    let allowClose = false;
-    controls.file = (handle, opened) => {
-      if (opened !== output) return;
-      controls.file = undefined;
-      const close = handle.close.bind(handle);
-      vi.spyOn(handle, "close").mockImplementation(async () => {
-        controller.abort(reason);
-        if (!allowClose)
-          throw new Error("controlled snapshot output close failure");
-        await close();
-      });
-    };
+    const held = refuseClose(
+      (opened) => opened === output,
+      "controlled snapshot output close failure",
+      { onClose: () => controller.abort(reason) },
+    );
     try {
-      const error = await (
-        kind === "seed" && seeds.value !== undefined
-          ? snapshotGhidraAnalysisSeeds(
-              seeds.value,
+      const writing =
+        seeds === undefined
+          ? snapshotGhidraExtensions(
+              extensions,
               root,
               resources,
               controller.signal,
             )
-          : snapshotGhidraExtensions(
-              extensions.value,
+          : snapshotGhidraAnalysisSeeds(
+              seeds,
               root,
               resources,
               controller.signal,
-            )
-      ).then(
+            );
+      const error: unknown = await writing.then(
         () => {
           throw new Error("Expected snapshot failure");
         },
@@ -356,12 +342,14 @@ it.each(["seed", "extension"] as const)(
         cleanupIncomplete: true,
         cleanupResources: [output],
       });
-      expect(Buffer.compare(await readFile(output), bytes)).toBe(0);
-      allowClose = true;
+      expect(
+        Buffer.compare(await readFile(output), PROFILE_FILES[kind].bytes),
+      ).toBe(0);
+      held.allow = true;
       await resources.retryCleanup();
       expect(error).toMatchObject({ cleanupIncomplete: false });
     } finally {
-      allowClose = true;
+      held.allow = true;
       await resources.close();
     }
   },
@@ -434,45 +422,27 @@ it("joins whole provider resolution before shutdown and gates the next admission
   }
 });
 
-it.each(["seed", "extension"] as const)(
+it.each([
+  ["seed", "seeds.tsv"],
+  ["extension", "nativeaot.jar"],
+] as const)(
   "preserves %s snapshot write failure through client cancellation and cleanup retry",
-  async (kind) => {
-    const root = await createTestTempDirectory("rea-profile-client-write-");
-    const source = join(root, kind === "seed" ? "input.tsv" : "input.jar");
-    await writeFile(
-      source,
-      kind === "seed" ? "0x1000\tcode\n" : Buffer.from([0x50, 0x4b, 3, 4, 0]),
-    );
-    const scope = new ArtifactResourceScope();
-    const seeds = await resolveGhidraAnalysisSeeds(
-      kind === "seed" ? source : undefined,
-      scope,
-    );
-    const extensions =
-      kind === "extension"
-        ? await resolveGhidraExtensions(
-            configured(source),
-            target,
-            "linux",
-            scope,
-          )
-        : ({ ok: true, value: [] } as const);
-    if (!seeds.ok || !extensions.ok)
-      throw new Error("Failed fixture commitment");
+  async (kind, snapshot) => {
+    const { root, path, resources, commit } = await profileFile(kind);
+    const { seeds, extensions } = await commit();
     const targetPath = join(root, "target.bin");
     await writeFile(targetPath, "synthetic target");
     const spawn = vi.fn();
-    const launcher = new GhidraHeadlessLauncher({
-      environment: {},
-      analyzeHeadlessPath: join(root, "support/analyzeHeadless"),
-      configurationDirectoryName: "ghidra_12.1.4_PUBLIC",
-      bridgeScriptPath: "/packaged/ReaGhidraBridge.java",
-      ...(seeds.value === undefined ? {} : { analysisSeeds: seeds.value }),
-      analysisExtensions: extensions.value,
-      spawnProcess: spawn,
-    });
     const client = new GhidraClient({
-      launcher,
+      launcher: new GhidraHeadlessLauncher({
+        environment: {},
+        analyzeHeadlessPath: join(root, "support/analyzeHeadless"),
+        configurationDirectoryName: "ghidra_12.1.4_PUBLIC",
+        bridgeScriptPath: "/packaged/ReaGhidraBridge.java",
+        ...(seeds === undefined ? {} : { analysisSeeds: seeds }),
+        analysisExtensions: extensions,
+        spawnProcess: spawn,
+      }),
       targetPath,
       targetSha256: createHash("sha256")
         .update("synthetic target")
@@ -481,47 +451,38 @@ it.each(["seed", "extension"] as const)(
       profileDigest: "b".repeat(64),
     });
     const controller = new AbortController();
-    let allowClose = false;
-    let closes = 0;
-    let outputPath = "";
     const physical = new Error("controlled snapshot physical write failure");
-    controls.file = (handle, opened) => {
-      if (
-        basename(opened) !== (kind === "seed" ? "seeds.tsv" : "nativeaot.jar")
-      )
-        return;
-      controls.file = undefined;
-      outputPath = opened;
-      const close = handle.close.bind(handle);
-      vi.spyOn(handle, "writeFile").mockRejectedValue(physical);
-      vi.spyOn(handle, "close").mockImplementation(async () => {
-        closes++;
-        controller.abort({ caller: "after snapshot write failure" });
-        if (!allowClose) throw new Error("controlled snapshot close failure");
-        await close();
-      });
-    };
+    const held = refuseClose(
+      (opened) => opened !== path && basename(opened) === snapshot,
+      "controlled snapshot close failure",
+      {
+        prepare: (handle) =>
+          vi.spyOn(handle, "writeFile").mockRejectedValue(physical),
+        onClose: () =>
+          controller.abort({ caller: "after snapshot write failure" }),
+      },
+    );
     try {
       const result = await client.start(controller.signal);
       if (result.ok) throw new Error("Failed snapshot admitted");
       expect(result.error.kind).toBe("start");
       expect(result.error.cleanupFailure?.cleanupIncomplete).toBe(true);
       expect(result.error.cleanupFailure?.cleanupResources).toContain(
-        outputPath,
+        held.path,
       );
       expect(result.error.cause).toMatchObject({
         primaryFailure: { diagnostics: { reason: physical.message } },
       });
       expect(spawn).not.toHaveBeenCalled();
-      expect(closes).toBe(2);
-      allowClose = true;
+      expect(held.closes).toBe(2);
+      held.allow = true;
       await client.close();
-      expect(closes).toBe(3);
+      expect(held.closes).toBe(3);
       expect(result.error.cleanupFailure?.cleanupIncomplete).toBe(false);
     } finally {
-      allowClose = true;
+      held.allow = true;
       await client.close();
-      await scope.close();
+      await resources.close();
     }
   },
 );
@@ -561,68 +522,57 @@ it("preserves the exact cancellation reason between extension completion and pro
   }
 });
 
-it.each(["seed", "extension"] as const)(
-  "preserves malformed %s facts before final close failure and late cancellation",
-  async (kind) => {
-    const root = await createTestTempDirectory("rea-profile-format-close-");
-    const path = join(root, kind === "seed" ? "seeds.tsv" : "extension.jar");
-    await writeFile(
-      path,
-      kind === "seed" ? "0x1000\tinvalid\n" : "invalid jar",
-    );
-    const scope = new ArtifactResourceScope();
+it.each([
+  {
+    kind: "seed",
+    bytes: "0x1000\tinvalid\n",
+    facts: {
+      primary_error: {
+        code: "configuration_invalid",
+        details: {
+          settings: [
+            {
+              setting: "REA_GHIDRA_SEED_FILE",
+              constraint: expect.stringContaining("kind must be"),
+            },
+          ],
+        },
+      },
+    },
+  },
+  {
+    kind: "extension",
+    bytes: "invalid jar",
+    facts: { code: "not_jar", reason: "not_jar" },
+  },
+] as const)(
+  "preserves malformed $kind facts before final close failure and late cancellation",
+  async ({ kind, bytes, facts }) => {
+    const { path, resources, resolve } = await profileFile(kind, bytes);
     const controller = new AbortController();
-    let allowClose = false;
-    controls.file = (handle, opened) => {
-      if (opened !== path) return;
-      controls.file = undefined;
-      const close = handle.close.bind(handle);
-      vi.spyOn(handle, "close").mockImplementation(async () => {
-        controller.abort({ caller: "after format interpretation" });
-        if (!allowClose)
-          throw new Error("controlled malformed artifact close failure");
-        await close();
-      });
-    };
+    const held = refuseClose(
+      (opened) => opened === path,
+      "controlled malformed artifact close failure",
+      {
+        onClose: () =>
+          controller.abort({ caller: "after format interpretation" }),
+      },
+    );
     try {
-      const result =
-        kind === "seed"
-          ? await resolveGhidraAnalysisSeeds(path, scope, controller.signal)
-          : await resolveGhidraExtensions(
-              configured(path),
-              target,
-              "linux",
-              scope,
-              controller.signal,
-            );
+      const result = await resolve(controller.signal);
       if (result.ok) throw new Error("Malformed artifact admitted");
       expect(result.error._tag).toBe("ProviderAdapterError");
       expect(result.error.cleanupIncomplete).toBe(true);
       expect(result.error.cleanupResources).toEqual([path]);
-      if (kind === "seed")
-        expect(result.error.diagnostics?.primary_error).toMatchObject({
-          code: "configuration_invalid",
-          details: {
-            settings: [
-              {
-                setting: "REA_GHIDRA_SEED_FILE",
-                constraint: expect.stringContaining("kind must be"),
-              },
-            ],
-          },
-        });
-      else
-        expect(result.error.diagnostics).toMatchObject({
-          code: "not_jar",
-          reason: "not_jar",
-          path,
-        });
-      allowClose = true;
-      await scope.retryCleanup();
+      expect(result.error.diagnostics).toMatchObject(facts);
+      if (kind === "extension")
+        expect(result.error.diagnostics).toMatchObject({ path });
+      held.allow = true;
+      await resources.retryCleanup();
       expect(result.error.cleanupIncomplete).toBe(false);
     } finally {
-      allowClose = true;
-      await scope.close();
+      held.allow = true;
+      await resources.close();
     }
   },
 );

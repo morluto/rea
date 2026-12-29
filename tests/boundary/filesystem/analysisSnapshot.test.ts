@@ -17,7 +17,7 @@ import { getHeapStatistics } from "node:v8";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import canonicalize from "canonicalize";
 
-import { withArtifactResourceScope } from "../../fixtures/artifactInventory.js";
+import { withArtifactResourceScope } from "../../fixtures/artifactResourceScope.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { holdFirstFileRead } from "../../support/holdFirstFileRead.js";
 

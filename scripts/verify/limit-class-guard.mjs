@@ -3,6 +3,10 @@ import { traverseFast } from "@babel/types";
 
 const limitName = /Limit|Budget|Exhausted|Exceeded/u;
 
+/** @param {string} source */
+const mayDeclareSubclass = (source) =>
+  source.includes("class") && source.includes("extends");
+
 /** @param {import("@babel/types").Expression | null | undefined} node */
 const isLimitBase = (node) =>
   node?.type === "Identifier" &&
@@ -10,7 +14,7 @@ const isLimitBase = (node) =>
 
 /** @param {string} source */
 export const localLimitErrorClassCount = (source) => {
-  if (!source.includes("class") || !source.includes("extends")) return 0;
+  if (!mayDeclareSubclass(source)) return 0;
 
   const classes = new Set();
   const tree = parse(source, {
@@ -18,7 +22,8 @@ export const localLimitErrorClassCount = (source) => {
     plugins: ["typescript"],
     attachComment: false,
   });
-  traverseFast(tree, (node) => {
+  /** @param {import("@babel/types").Node} node */
+  const visit = (node) => {
     if (
       (node.type === "ClassDeclaration" || node.type === "ClassExpression") &&
       node.id &&
@@ -36,6 +41,17 @@ export const localLimitErrorClassCount = (source) => {
     ) {
       classes.add(node.init);
     }
-  });
+  };
+  for (const statement of tree.program.body) {
+    const text = source.slice(
+      statement.start ?? 0,
+      statement.end ?? source.length,
+    );
+    if (
+      text.includes("\\u") ||
+      (mayDeclareSubclass(text) && limitName.test(text))
+    )
+      traverseFast(statement, visit);
+  }
   return classes.size;
 };

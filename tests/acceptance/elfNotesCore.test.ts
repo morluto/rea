@@ -3,10 +3,13 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../src/cli/contractCliDescription.js";
+import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../../src/contracts/native/binaryDiagnosticsToolContracts.js";
 import {
   coreAuxvNote,
   coreFileNote,
+  coreFileTableWithoutPaths,
+  elf32ProcessIdentityFixture,
   corePrpsinfoNote,
   coreSiginfoNote,
   elfNote,
@@ -153,9 +156,7 @@ cliTest(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-elf-core-notes-");
     const path = join(root, "core.elf");
-    const mappingsWithoutPaths = Buffer.alloc(16 + 40 * 24);
-    mappingsWithoutPaths.writeBigUInt64LE(40n, 0);
-    mappingsWithoutPaths.writeBigUInt64LE(4096n, 8);
+    const mappingsWithoutPaths = coreFileTableWithoutPaths(40);
     const notes = Buffer.concat([
       elfNote("CORE", 0x46494c45, mappingsWithoutPaths),
       buildCoreNotes(),
@@ -178,7 +179,10 @@ cliTest(
     const response = await call("inspect_elf_notes", { path });
     expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
 
-    const schema = toolContract("inspect_elf_notes").outputSchema;
+    const schema = contractNamed(
+      BINARY_DIAGNOSTICS_TOOL_CONTRACTS,
+      "inspect_elf_notes",
+    ).outputSchema;
     for (const raw of [output.json, response.structuredContent]) {
       const evidence = schema.parse(raw);
       expect(evidence.subject).toMatchObject({

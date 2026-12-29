@@ -74,23 +74,30 @@ it("uploads the test runtime when portable tests or SQLite need it", async () =>
   const condition = z
     .string()
     .parse(steps.find((step) => step.with?.name === "rea-test-runtime")?.if);
-  for (const [tier, code, sqlite, expected] of [
-    ["fast", "false", "false", false],
-    ["fast", "true", "false", true],
-    ["fast", "false", "true", true],
-    ["warm", "true", "false", false],
-    ["full", "true", "true", true],
+  for (const [tier, code, sqlite, test_shard_job, expected] of [
+    ["fast", "false", "false", "test-shard-broad", false],
+    ["fast", "true", "false", "test-shard", true],
+    ["fast", "true", "false", "test-shard-broad", true],
+    ["fast", "true", "false", "test-shard-source", false],
+    ["fast", "true", "true", "test-shard-source", true],
+    ["fast", "false", "true", "test-shard-broad", true],
+    ["warm", "true", "false", "test-shard", false],
+    ["full", "true", "true", "test-shard", true],
   ] as const) {
     expect(
       evaluateCondition(condition, {
-        needs: { changes: { outputs: { tier, code, sqlite } } },
+        needs: { changes: { outputs: { tier, code, sqlite, test_shard_job } } },
       }),
     ).toBe(expected);
   }
 });
 
 it("looks up a baseline only when main selection can use it", async () => {
-  const steps = (await workflow()).changes!.steps!;
+  const changes = (await workflow()).changes!;
+  const steps = changes.steps!;
+  const { CI_COMPARE_MAIN } = z
+    .object({ CI_COMPARE_MAIN: z.string() })
+    .parse(changes.env);
   const qualification = steps.findIndex((step) => step.id === "qualification");
   const baseline = steps.findIndex((step) => step.id === "baseline");
   const plan = steps.findIndex((step) => step.id === "plan");
@@ -110,12 +117,15 @@ it("looks up a baseline only when main selection can use it", async () => {
     ["push", "", "", "true", "caller-sha", false],
     ["pull_request", "", "", "", "", false],
   ] as const) {
+    const compare = evaluateCondition(CI_COMPARE_MAIN, {
+      github: { event_name: event, event: { schedule } },
+      inputs: { source_sha: sourceSha },
+      vars: { REA_CI_FULL_ON_PUSH: fullOnPush },
+    });
     expect(
       evaluateCondition(condition, {
-        github: { event_name: event, event: { schedule } },
-        inputs: { source_sha: sourceSha },
+        env: { CI_COMPARE_MAIN: String(compare) },
         steps: { qualification: { outputs: { run_full: runFull } } },
-        vars: { REA_CI_FULL_ON_PUSH: fullOnPush },
       }),
     ).toBe(expected);
   }
@@ -372,7 +382,7 @@ it("starts source feedback before build and requires both groups without waiving
   const sourceStep = sourceJob?.steps?.find(
     (step) =>
       step.run ===
-      "node --run test:fast -- --reporter=default --reporter=./scripts/ci/coverage-blob-reporter.mjs",
+      "node --run test:fast -- --reporter=default --reporter=./scripts/ci/test-blob-reporter.mjs",
   );
   const minutes = z.number().int().positive();
   expect(minutes.parse(sourceJob?.["timeout-minutes"])).toBeGreaterThan(
@@ -395,7 +405,10 @@ it("records the actual static task graph with explicit source identity and no am
   });
   const head = await executeWorkflowFixture("git", ["rev-parse", "HEAD"]);
   expect(context.sourceSha).toBe(head.stdout.trim());
-  expect(context.taskHashes.lint).toMatch(/^[a-f0-9]{16}$/u);
+  expect(context.taskHashes["verify:module-boundaries"]).toMatch(
+    /^[a-f0-9]{16}$/u,
+  );
+  expect(context.taskHashes["lint:checks"]).toMatch(/^[a-f0-9]{16}$/u);
   expect(context.taskHashes.typecheck).toMatch(/^[a-f0-9]{16}$/u);
   expect(context.taskHashes["format:check"]).toMatch(/^[a-f0-9]{16}$/u);
   expect(context.taskHashes).not.toHaveProperty("jscpd");
@@ -408,7 +421,8 @@ it("records the actual static task graph with explicit source identity and no am
   expect(deep.taskHashes.jscpd).toMatch(/^[a-f0-9]{16}$/u);
   expect(deep.taskHashes).not.toHaveProperty("knip");
   expect(deep.taskHashes.compile).toMatch(/^[a-f0-9]{16}$/u);
-  expect(deep.taskHashes).not.toHaveProperty("lint");
+  expect(deep.taskHashes).not.toHaveProperty("lint:checks");
+  expect(deep.taskHashes).not.toHaveProperty("verify:module-boundaries");
   await expect(
     recordStaticTaskContext({
       outputDirectory: directory,
@@ -454,6 +468,49 @@ it("removes old static task context when recording the new graph fails", async (
   });
 });
 
+it("installs only locked Zod for CI failure attribution", async () => {
+  const root = await createTestTempDirectory("rea-failure-install-");
+  const tools = {
+    dependencies: { zod: "4.0.0" },
+    engines: { node: ">=22" },
+    overrides: { example: "1.0.0" },
+  };
+  const source = JSON.stringify({
+    ...tools,
+    dependencies: { ...tools.dependencies, runtime: "2.0.0" },
+    optionalDependencies: { native: "3.0.0" },
+    devDependencies: { compiler: "4.0.0" },
+  });
+  await writeFile(join(root, "package.json"), source);
+  await writeFile(join(root, "package-lock.json"), "locked");
+  await writeFile(join(root, ".npmrc"), "engine-strict=true");
+  const steps = (await workflow("ci-timings.yml")).report!.steps!;
+  const install = steps.find((step) => step.id === "failure-deps");
+  await executeWorkflowFixture(
+    "bash",
+    [
+      "-ec",
+      `
+      npm() {
+        test "$*" = "ci --omit=dev --ignore-scripts"
+        test "$(cat package-lock.json)" = locked
+        test "$(cat .npmrc)" = engine-strict=true
+        mkdir node_modules
+        cp package.json node_modules/
+      }
+      ${z.string().parse(install?.run)}
+    `,
+    ],
+    { cwd: root, env: workflowFixtureEnvironment() },
+  );
+  const installed = await readFile(
+    join(root, "node_modules/package.json"),
+    "utf8",
+  );
+  expect(JSON.parse(installed)).toEqual(tools);
+  expect(await readFile(join(root, "package.json"), "utf8")).toBe(source);
+});
+
 it("collects basic CI telemetry independently of optional failure attribution", async () => {
   const steps = (await workflow("ci-timings.yml")).report!.steps!;
   const command = (run: string) => {
@@ -471,7 +528,9 @@ it("collects basic CI telemetry independently of optional failure attribution", 
     expect(uploads[0]?.with?.overwrite, name).toBe(true);
     return uploads[0]!;
   };
-  const install = command("npm ci --omit=dev --ignore-scripts");
+  const installs = steps.filter((step) => step.id === "failure-deps");
+  expect(installs).toHaveLength(1);
+  const install = installs[0]!;
   const report = command("node scripts/ci/failure-report.mjs");
   const diagnostics = upload("ci-health-diagnostics");
   const batch = command("node scripts/ci/job-timings-batch.mjs");
@@ -525,19 +584,36 @@ it("collects basic CI telemetry independently of optional failure attribution", 
   }
 });
 
-it("limits job-local Node bytecode reuse to the complete fast suite", async () => {
+it("reuses job-local Node bytecode in complete fast runs and multi-shard selections", async () => {
   const jobs = await workflow();
   for (const [job, id] of [
     ["test-source", "source"],
     ["test-shard", "built"],
     ["test-shard-broad", "built"],
   ] as const) {
-    const cached = jobs[job]?.steps?.filter(
+    const cached = jobs[job]!.steps!.filter(
       (step) => step.env?.NODE_COMPILE_CACHE !== undefined,
     );
-    expect(cached, job).toMatchObject([
-      { id, env: { NODE_COMPILE_CACHE: "${{ runner.temp }}/vitest-bytecode" } },
-    ]);
+    expect(
+      cached.map((step) => step.id),
+      job,
+    ).toEqual(id === "source" ? [id] : [id, "selected"]);
+    expect(cached[0]!.env?.NODE_COMPILE_CACHE, job).toBe(
+      "${{ runner.temp }}/vitest-bytecode",
+    );
+    if (id === "source") continue;
+    const expression = cached[1]!.env?.NODE_COMPILE_CACHE;
+    for (const shard of ["1/1", "1/2", "2/2", "8/8"]) {
+      const cache = conditionValue(expression, {
+        matrix: { shard },
+        runner: { temp: "/runner/temp" },
+        format: (template: string, value: string) =>
+          template.replace("{0}", value),
+      });
+      expect(cache, shard).toBe(
+        shard === "1/1" ? "" : "/runner/temp/vitest-bytecode",
+      );
+    }
   }
 });
 
@@ -605,7 +681,7 @@ it("merges source and built reports exactly once using the workflow's shard matr
     new URL("../../../node_modules/vitest/vitest.mjs", import.meta.url),
   );
   const blobReporter = fileURLToPath(
-    new URL("../../../scripts/ci/coverage-blob-reporter.mjs", import.meta.url),
+    new URL("../../../scripts/ci/test-blob-reporter.mjs", import.meta.url),
   );
   const progressReporter = fileURLToPath(
     new URL("../../../scripts/ci/test-progress-reporter.mjs", import.meta.url),

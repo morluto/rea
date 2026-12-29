@@ -27,6 +27,28 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/docs/
+            !/website/
+            /website/README.md
+            /website/public/assets/licenses/
+            !/CHANGELOG.md
+            !/scripts/*website*.py
+            !/scripts/verify-real-*.mjs
+            !/scripts/*/
+            /scripts/lib/
+            /scripts/ci/archive-build-sources.sh
+            /scripts/ci/install-npm-toolchain.mjs
+            /scripts/ci/npm-toolchain-integrity.json
+            /scripts/verify/clients/
+            /scripts/verify/termux/
+            !/src/**/*.fixture.ts
+            !/src/**/*.test.ts
+            !/tests/
+            /tests/fixtures/jvm/Probe.java
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: inputs.verify_jvm
         with:

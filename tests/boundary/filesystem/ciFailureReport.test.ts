@@ -160,6 +160,32 @@ it("attributes only an identical structured lint failure with matching task, con
   });
 });
 
+it("compares lint reports by the diagnostic producer across the module check split", () => {
+  const input = comparison();
+  const current = (sourceSha: string, hash: string) => ({
+    ...context(sourceSha),
+    taskHashes: {
+      "lint:checks": hash,
+      "verify:module-boundaries": sourceSha.slice(0, 16),
+    },
+  });
+  const pr = current(sha("a"), "a".repeat(16));
+  const main = current(sha("c"), "a".repeat(16));
+  expect(
+    classifyFailure({ ...input, context: pr, mainContext: main })
+      .classification,
+  ).toBe("matching-main-diagnostics");
+  for (const pair of [
+    { context: pr, mainContext: current(sha("c"), "b".repeat(16)) },
+    { context: pr, mainContext: input.mainContext },
+    { context: input.context, mainContext: main },
+  ])
+    expect(classifyFailure({ ...input, ...pair })).toMatchObject({
+      classification: "unknown",
+      reason: "owning_task_hash_differs",
+    });
+});
+
 it.each(["context", "mainContext"] as const)(
   "keeps mixed legacy and canonical lint receipts unknown when %s uses the old task",
   (side) => {

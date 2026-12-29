@@ -4,7 +4,9 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { APPLICATION_TOOL_CONTRACTS } from "../../../src/contracts/applicationToolContracts.js";
+import { JAVASCRIPT_APPLICATION_CONTRACT } from "../../../src/contracts/javascript/javascriptApplicationContract.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { applicationVersionComparisonResultSchema } from "../../../src/domain/javascript/javascriptApplicationVersionComparisonSchemas.js";
 import { applicationFeatureTraceResultSchema } from "../../../src/domain/javascript/javascriptFeatureTraceSchemas.js";
@@ -149,7 +151,8 @@ const verifyEndpointWorkflows = async ({
     },
   });
   expect(featureResponse.isError).not.toBe(true);
-  const featureEvidence = toolContract(
+  const featureEvidence = contractNamed(
+    APPLICATION_TOOL_CONTRACTS,
     "trace_application_feature",
   ).outputSchema.parse(featureResponse.structuredContent);
   const feature = applicationFeatureTraceResultSchema.parse(
@@ -170,7 +173,8 @@ const verifyEndpointWorkflows = async ({
     },
   });
   expect(traceResponse.isError).not.toBe(true);
-  const traceEvidence = toolContract(
+  const traceEvidence = contractNamed(
+    APPLICATION_TOOL_CONTRACTS,
     "trace_javascript_semantics",
   ).outputSchema.parse(traceResponse.structuredContent);
   const trace = javaScriptSemanticTraceResultSchema.parse(
@@ -187,9 +191,9 @@ const verifyEndpointWorkflows = async ({
     arguments: { input_path: root, format: "directory" },
   });
   expect(nextResponse.isError).not.toBe(true);
-  const nextEvidence = toolContract(
-    "analyze_javascript_application",
-  ).outputSchema.parse(nextResponse.structuredContent);
+  const nextEvidence = JAVASCRIPT_APPLICATION_CONTRACT.outputSchema.parse(
+    nextResponse.structuredContent,
+  );
   const next = javascriptApplicationAnalysisResultSchema.parse(
     nextEvidence.normalized_result,
   );
@@ -210,7 +214,8 @@ const verifyEndpointWorkflows = async ({
     },
   });
   expect(comparisonResponse.isError).not.toBe(true);
-  const comparisonEvidence = toolContract(
+  const comparisonEvidence = contractNamed(
+    APPLICATION_TOOL_CONTRACTS,
     "compare_application_versions",
   ).outputSchema.parse(comparisonResponse.structuredContent);
   const comparison = applicationVersionComparisonResultSchema.parse(

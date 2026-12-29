@@ -6,9 +6,10 @@ const fixture = fileURLToPath(
   new URL("../../fixtures/promptOccurrenceCompletion.ts", import.meta.url),
 );
 
-processTest.for([3, 130_000])(
-  "completes an authenticated inventory with %i child occurrences on the server stack",
-  async (count, { processes }) => {
+processTest(
+  "completes an authenticated inventory with 130,000 child occurrences on the server stack",
+  async ({ processes }) => {
+    const count = 130_000;
     const result = await processes.run(process.execPath, [
       "--max-old-space-size=4096",
       "--import",
@@ -17,36 +18,43 @@ processTest.for([3, 130_000])(
       String(count),
     ]);
     expect(result.exitCode, result.stderr).toBe(0);
-    expect(JSON.parse(result.stdout)).toMatchObject({
-      values: Math.min(count + 1, 100),
+    expect(JSON.parse(result.stdout).control).toMatchObject({
+      values: 100,
       total: count + 1,
-      hasMore: count + 1 > 100,
+      hasMore: true,
     });
   },
 );
 
-processTest.for([
-  { phase: "a cached occurrence scan", mode: "cancel" },
-  { phase: "the first inventory assembly", mode: "cancel-cold" },
-])(
-  "stops $phase on SDK cancellation and returns the exact page on retry",
-  async ({ mode }, { processes }) => {
+processTest(
+  "completes a small inventory and retries cancelled cold assembly and cached scans",
+  async ({ processes }) => {
+    const small = 3;
     const count = 2_048;
     const result = await processes.run(process.execPath, [
       "--import",
       "tsx",
       fixture,
+      String(small),
       String(count),
-      mode,
     ]);
     expect(result.exitCode, result.stderr).toBe(0);
-    const report = JSON.parse(result.stdout);
-    expect(report).toMatchObject({
-      values: 100,
-      total: count + 1,
-      hasMore: true,
+    const { control, cancellation } = JSON.parse(result.stdout);
+    expect(control).toMatchObject({
+      values: small + 1,
+      total: small + 1,
+      hasMore: false,
     });
-    expect(report.cancelled_after).toBeGreaterThan(0);
-    expect(report.cancelled_after).toBeLessThan(count + 1);
+    for (const phase of ["cold", "cached"]) {
+      const report = cancellation[phase];
+      expect(report, phase).toMatchObject({
+        phase,
+        values: 100,
+        total: count + 1,
+        hasMore: true,
+      });
+      expect(report.cancelled_after, phase).toBeGreaterThan(0);
+      expect(report.cancelled_after, phase).toBeLessThan(count + 1);
+    }
   },
 );

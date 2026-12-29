@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, expect, onTestFinished, vi } from "vitest";
@@ -6,7 +7,10 @@ import { managedFeatureInventorySchema } from "../../src/domain/managed/managedF
 import { isRecord } from "../../src/kernel/isRecord.js";
 import { expectCliMcpEvidenceParity } from "../fixtures/cliMcpEvidenceParity.js";
 import { featureAssembly } from "../fixtures/featureAssembly.js";
-import { parseMcpToolError } from "../fixtures/mcpToolError.js";
+import {
+  parseCancelledMcpDelivery,
+  parseMcpToolError,
+} from "../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { createSharedCliRunner } from "../support/cli/cliFixture.js";
 import {
@@ -15,6 +19,7 @@ import {
 } from "../support/mcp/fileInspection.js";
 import { callStructured, mcpTest } from "../support/mcp/mcpFixture.js";
 import { createServer } from "../../src/server/createServer.js";
+import { ToolResultDelivery } from "../../src/server/ToolResultDelivery.js";
 import { createTestBinarySession } from "../fixtures/binarySession.js";
 import { closedAfterTest } from "../support/closedAfterTest.js";
 import { phaseArrival, settledCause } from "../support/lifecycleHarness.js";
@@ -106,6 +111,101 @@ fileInspectionTest(
     const exact = await inventory(6);
     expect(exact.parameters).toMatchObject({ max_entries: 6 });
     expect(exact.normalized_result).toEqual(report);
+  },
+);
+
+mcpTest(
+  "stops attributing managed enum calls when the MCP caller cancels",
+  async ({ mcp }) => {
+    const session = createTestBinarySession(() => {
+      throw new Error(
+        "Managed feature inspection must not start a deep provider",
+      );
+    });
+    closedAfterTest(session);
+    const client = await mcp.connect(
+      createServer({ kind: "session", session }),
+    );
+    const count = 520;
+    const bytes = featureAssembly({ extraEnumCalls: count });
+    const path = join(
+      await createTestTempDirectory("rea-managed-inventory-cancel-"),
+      "Demo.dll",
+    );
+    await writeFile(path, bytes);
+    const request = {
+      name: operation,
+      arguments: { path, detail: "complete" },
+    };
+    const controller = new AbortController();
+    const reason = new Error("cancel managed enum attribution");
+    const queued = phaseArrival();
+    const observed = observeToolCall(request.name, { kind: "none" });
+    const delivery = vi.spyOn(
+      ToolResultDelivery.prototype,
+      "toPartialErrorToolResult",
+    );
+    const push = Array.prototype.push;
+    const visited = new Set<number>();
+    const scan = vi.spyOn(Array.prototype, "push").mockImplementation(function (
+      this: unknown[],
+      ...values: unknown[]
+    ) {
+      const row = values.length === 1 ? values[0] : undefined;
+      if (
+        isRecord(row) &&
+        row.method_token === "0x06000002" &&
+        row.enum === "Demo.Mode" &&
+        row.callee === "Demo.Program.Use" &&
+        typeof row.il_offset === "number" &&
+        row.il_offset >= 37
+      ) {
+        if (visited.size === 0) {
+          setImmediate(() => controller.abort(reason));
+          queued.arrive();
+        }
+        visited.add(row.il_offset);
+      }
+      return Reflect.apply(push, this, values) as number;
+    });
+    const restore = () => {
+      scan.mockRestore();
+      delivery.mockRestore();
+      observed.restore();
+    };
+    onTestFinished(() => {
+      controller.abort();
+      restore();
+    });
+
+    const pending = settledCause(
+      client.callTool(request, { signal: controller.signal }),
+    );
+    await queued.reached(pending, reason.message);
+    expect.soft(await pending).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    await observed.settled(new Promise<never>(() => undefined), request.name);
+    const [prepared] = delivery.mock.results;
+    restore();
+    expect.soft(visited.size).toBeLessThan(count);
+    expect(observed.replies).toHaveLength(0);
+    if (prepared?.type !== "return")
+      throw new Error("Expected cancellation delivery");
+    const error = parseCancelledMcpDelivery(await prepared.value);
+    expect(error.details?.partial_observation).toEqual({
+      kind: "file-snapshot-hash",
+      path,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+      bytes: bytes.length,
+    });
+    await expect(client.ping()).resolves.toEqual({});
+
+    const retry = completeEvidenceSchema.parse(
+      await callStructured(client, request.name, request.arguments),
+    );
+    expect(retry.normalized_result.enum_arguments).toHaveLength(523);
   },
 );
 

@@ -16,6 +16,9 @@ export async function readWorkflow(filename = "ci.yml"): Promise<unknown> {
   return structuredClone(ciWorkflow.value);
 }
 
+export const packageVerificationCommand =
+  "node --run build:cached && node scripts/verify-package.mjs";
+
 export const stepsSchema = z.array(
   z.object({
     name: z.string().optional(),
@@ -33,6 +36,13 @@ export function* packageScriptNames(command: string) {
     /\b(?:npm run (?:--silent\s+)?|node --run )(?!--)([\w:.-]+)/gu,
   ))
     if (name) yield name;
+}
+
+export function workflowTestPaths(steps: z.infer<typeof stepsSchema>) {
+  const paths = steps.flatMap(
+    (step) => step.run?.match(/\b(?:src|tests)\/[\w./-]+\.test\.ts\b/gu) ?? [],
+  );
+  return [...new Set(paths)];
 }
 
 export function conditionValue(
@@ -56,6 +66,19 @@ export function conditionValue(
     { timeout: 1_000 },
   );
 }
+
+export const workflowCheckoutRules = (
+  rules: string,
+  context: Record<string, unknown>,
+) =>
+  rules
+    .trim()
+    .split("\n")
+    .map((line) =>
+      line.startsWith("${{") ? conditionValue(line, context) : line,
+    )
+    .filter(Boolean)
+    .join("\n");
 
 export function stepConditionValue(
   condition: string | undefined,

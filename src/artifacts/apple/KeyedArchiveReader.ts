@@ -208,7 +208,7 @@ export const inspectBundleKeyedArchive = (input: BundleKeyedArchiveInput) => {
     return withBundleReader(
       "inspect_keyed_archive",
       resources,
-      input.bundlePath,
+      input,
       (reader) => readSelectedKeyedArchive(input, reader, selected),
     );
   });

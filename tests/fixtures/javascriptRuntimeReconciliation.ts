@@ -29,8 +29,6 @@ export const applicationFixture = async (): Promise<string> => {
   return root;
 };
 
-export { analyzeJavaScriptFixture as analyzeFixture } from "../support/javascriptApplicationScope.js";
-
 export const electronRuntimeEvidence = (
   root: string,
   source: string,

@@ -9,9 +9,15 @@ import {
   thinFuseImage,
   OBSIDIAN_FUSE_BYTES,
 } from "../../fixtures/electron/fuseImage.js";
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { ELECTRON_TOOL_CONTRACTS } from "../../../src/contracts/javascript/electronToolContracts.js";
 import { analysisErrorProjectionSchema } from "../../../src/domain/analysisErrorProjectionSchema.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
+
+const electronFusesOutput = contractNamed(
+  ELECTRON_TOOL_CONTRACTS,
+  "inspect_electron_fuses",
+).outputSchema;
 
 cliTest.for([
   "normal",
@@ -57,9 +63,7 @@ cliTest.for([
       expect(result.exitCode, result.stderr).toBe(0);
       expect(
         fileIdentity(
-          toolContract("inspect_electron_fuses").outputSchema.parse(
-            JSON.parse(result.stdout),
-          ).subject,
+          electronFusesOutput.parse(JSON.parse(result.stdout)).subject,
         ).architecture,
       ).toBe("arm64");
     } else {

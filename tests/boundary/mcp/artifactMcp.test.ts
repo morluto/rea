@@ -1080,127 +1080,65 @@ it("returns full artifact graphs inline and compares changed inventories", async
   onTestFinished,
 }) => {
   const directory = await createTestTempDirectory("rea-artifact-mcp-");
-  const archive = join(directory, "fixture.ipa");
-  const changedArchive = join(directory, "changed.ipa");
-  await writeFile(
-    archive,
-    await createSingleEntryZip("Payload/Fixture.app/main.js", "main();"),
-  );
-  await writeFile(
-    changedArchive,
-    await createSingleEntryZip("Payload/Fixture.app/main.js", "changed();"),
-  );
+  const member = "Payload/Fixture.app/main.js";
   const session = createTestBinarySession(new ArtifactProvider(process.env));
   ownArtifactSession(session, onTestFinished);
   const client = await connect(mcp, session, "artifact-mcp-test");
   try {
-    const opened = await client.callTool({
-      name: "open_binary",
-      arguments: { path: archive },
-    });
-    expect(opened.isError).not.toBe(true);
-    const inspected = await client.callTool({
-      name: "inspect_artifact",
-      arguments: {},
-    });
-    expect(inspected.isError).not.toBe(true);
-    const inspectionResult = toolEvidence(inspected.structuredContent);
-    const inspectionEvidence = session.evidenceById(
-      inspectionResult.evidence_id,
-    );
-    if (inspectionEvidence === undefined)
-      throw new Error("missing inspection Evidence");
-    const inspection = z
-      .object({
-        substeps: z.array(
-          z.object({
-            evidence_id: z.string(),
-            status: z.literal("completed"),
-          }),
-        ),
-        coverage: z.object({
-          status: z.literal("complete-within-substeps"),
-          substeps_completed: z.literal(1),
-        }),
-      })
-      .parse(inspectionResult.normalized_result);
-    expect(inspection.substeps).toHaveLength(1);
-    expect(
-      session.evidenceById(inspection.substeps[0]?.evidence_id ?? ""),
-    ).toMatchObject({ operation: "inventory_artifact" });
-    expect(inspectionEvidence.evidence_links).toEqual([
-      inspection.substeps[0]?.evidence_id,
-    ]);
-    const inventory = await client.callTool({
-      name: "inspect_artifact",
-      arguments: {},
-    });
-    expect(inventory.isError).not.toBe(true);
-    const inventoryResult = toolEvidence(inventory.structuredContent);
-    const evidence = session.evidenceById(inventoryResult.evidence_id);
-    if (evidence === undefined) throw new Error("missing inventory Evidence");
-    expect(evidence).toMatchObject({
-      provider: { id: "rea-artifact-graph" },
-      subject: { identity: { format: "ipa" } },
-    });
-    const inventoryInspection = z
-      .object({
-        substeps: z.array(z.object({ evidence: z.unknown() })),
-      })
-      .parse(inventoryResult.normalized_result);
-    const inventoryEvidence = z
-      .object({
-        normalized_result: z.object({
-          manifest: z.object({ root_format: z.literal("ipa") }),
-          occurrences: z.array(z.object({ logical_path: z.string() })),
-        }),
-      })
-      .parse(inventoryInspection.substeps[0]?.evidence);
-    expect(inventoryEvidence.normalized_result.occurrences).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          logical_path: "Payload/Fixture.app/main.js",
-        }),
-      ]),
-    );
-    const openedChanged = await client.callTool({
-      name: "open_binary",
-      arguments: { path: changedArchive },
-    });
-    expect(openedChanged.isError).not.toBe(true);
-    const changedInventory = await client.callTool({
-      name: "inspect_artifact",
-      arguments: {},
-    });
-    const changedResult = toolEvidence(changedInventory.structuredContent);
-    const changedInspection = z
-      .object({
-        substeps: z.array(z.object({ evidence: z.unknown() })),
-      })
-      .parse(changedResult.normalized_result);
-    const compared = await client.callTool({
-      name: "compare_artifacts",
-      arguments: {
-        left: inventoryInspection.substeps[0]?.evidence,
-        right: changedInspection.substeps[0]?.evidence,
-      },
-    });
-    expect(compared.isError).not.toBe(true);
+    const inventories = [];
+    for (const content of ["main();", "changed();"]) {
+      const archive = join(directory, `${content.length}.ipa`);
+      await writeFile(archive, await createSingleEntryZip(member, content));
+      await callOk(client, "open_binary", { path: archive });
+      const reply = await callOk(client, "inspect_artifact");
+      const inspected = toolEvidence(reply.structuredContent);
+      expect(inspected).toMatchObject({
+        provider: { id: "rea-artifact-graph" },
+        subject: { identity: { format: "ipa" } },
+        normalized_result: {
+          coverage: {
+            status: "complete-within-substeps",
+            substeps_completed: 1,
+          },
+        },
+      });
+      const { substeps } = artifactInspectionResultSchema.parse(
+        inspected.normalized_result,
+      );
+      expect(substeps).toMatchObject([
+        {
+          status: "completed",
+          evidence: {
+            normalized_result: {
+              manifest: { root_format: "ipa" },
+              occurrences: expect.arrayContaining([
+                expect.objectContaining({ logical_path: member }),
+              ]),
+            },
+          },
+        },
+      ]);
+      const [substep] = substeps;
+      if (substep === undefined) throw new Error("missing inventory substep");
+      expect(session.evidenceById(inspected.evidence_id)).toMatchObject({
+        evidence_links: [substep.evidence_id],
+      });
+      expect(session.evidenceById(substep.evidence_id)).toMatchObject({
+        operation: "inventory_artifact",
+      });
+      inventories.push(substep.evidence);
+    }
+    const [left, right] = inventories;
+    const compared = await callOk(client, "compare_artifacts", { left, right });
     expect(toolEvidence(compared.structuredContent)).toMatchObject({
       normalized_result: { status: "changed" },
-      evidence_id: expect.stringMatching(/^ev_/u),
     });
-    const unknowns = await client.callTool({
-      name: "list_unknowns",
-      arguments: { domain: "artifact-comparison" },
+    const unknowns = await callOk(client, "list_unknowns", {
+      domain: "artifact-comparison",
     });
     expect(unknowns.structuredContent).toMatchObject({
       result: {
-        items: [
-          expect.objectContaining({
-            domain: "artifact-comparison",
-          }),
-        ],
+        items: [expect.objectContaining({ domain: "artifact-comparison" })],
       },
     });
   } finally {
@@ -1227,16 +1165,10 @@ it("compares summary Evidence through retained complete inspection parents", asy
   try {
     const summaries = [];
     for (const path of [archive, changedArchive]) {
-      const opened = await client.callTool({
-        name: "open_binary",
-        arguments: { path },
+      await callOk(client, "open_binary", { path });
+      const inspected = await callOk(client, "inspect_artifact", {
+        detail: "summary",
       });
-      expect(opened.isError).not.toBe(true);
-      const inspected = await client.callTool({
-        name: "inspect_artifact",
-        arguments: { detail: "summary" },
-      });
-      expect(inspected.isError).not.toBe(true);
       summaries.push(toolEvidence(inspected.structuredContent));
     }
     const [left, right] = summaries;
@@ -1244,20 +1176,15 @@ it("compares summary Evidence through retained complete inspection parents", asy
       throw new Error("missing artifact summary Evidence");
     expect(left.operation).toBe("inspect_analysis_view");
     expect(right.operation).toBe("inspect_analysis_view");
-    const compared = await client.callTool({
-      name: "compare_artifacts",
-      arguments: { left, right },
-    });
-    expect(compared.isError).not.toBe(true);
+    const compared = await callOk(client, "compare_artifacts", { left, right });
     const result = toolEvidence(compared.structuredContent);
     expect(result.normalized_result).toMatchObject({ status: "changed" });
-    const leftParentId = z
-      .object({ parent_evidence_id: z.string() })
-      .parse(left.normalized_result).parent_evidence_id;
-    const rightParentId = z
-      .object({ parent_evidence_id: z.string() })
-      .parse(right.normalized_result).parent_evidence_id;
-    expect(result.evidence_links).toEqual([leftParentId, rightParentId]);
+    const parents = [left, right].map(
+      ({ normalized_result }) =>
+        z.object({ parent_evidence_id: z.string() }).parse(normalized_result)
+          .parent_evidence_id,
+    );
+    expect(result.evidence_links).toEqual(parents);
   } finally {
     await mcp.close();
   }

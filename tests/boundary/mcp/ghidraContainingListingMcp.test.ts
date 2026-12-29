@@ -6,51 +6,48 @@ import { compactInstruction } from "../../../src/domain/native/nativeInstruction
 import { connectGhidraMcp, sessionEvidence } from "./ghidraMcpHarness.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 
-it.each(["compact"] as const)(
-  "keeps the selected interior address and containing instruction separate (%s)",
-  async (profile) => {
-    const observed = {
-      ...compactInstruction(),
-      address: "overlay:0x1001",
-      status: "not-instruction-boundary",
-      procedure: null,
-      bytes: null,
-      length: null,
-      mnemonic: null,
-      raw_disassembly: null,
-      operands: [],
-      containing_instruction: {
-        address: "overlay:0x1000",
-        length: 4,
-        mnemonic: "sub",
-        raw_disassembly: "sub sp,sp,#0x10",
-        provenance: "ghidra-listing",
-      },
-    };
-    const harness = closedAfterTest(
-      await connectGhidraMcp(
-        "ghidra-containing-instruction",
-        () => Promise.resolve(ok(observed)),
-        { environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: profile } },
-      ),
-    );
-    const result = await harness.mcp.callTool({
-      name: "inspect_native_instruction",
-      arguments: { address: observed.address },
-    });
-    expect(result.isError).not.toBe(true);
-    expect(
-      sessionEvidence(harness.session, result.structuredContent)
-        .normalized_result,
-    ).toMatchObject({
-      address: observed.address,
-      status: observed.status,
-      procedure: null,
-      bytes: null,
-      containing_instruction: observed.containing_instruction,
-    });
-  },
-);
+it("keeps the selected interior address and containing instruction separate", async () => {
+  const observed = {
+    ...compactInstruction(),
+    address: "overlay:0x1001",
+    status: "not-instruction-boundary",
+    procedure: null,
+    bytes: null,
+    length: null,
+    mnemonic: null,
+    raw_disassembly: null,
+    operands: [],
+    containing_instruction: {
+      address: "overlay:0x1000",
+      length: 4,
+      mnemonic: "sub",
+      raw_disassembly: "sub sp,sp,#0x10",
+      provenance: "ghidra-listing",
+    },
+  };
+  const harness = closedAfterTest(
+    await connectGhidraMcp(
+      "ghidra-containing-instruction",
+      () => Promise.resolve(ok(observed)),
+      { environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact" } },
+    ),
+  );
+  const result = await harness.mcp.callTool({
+    name: "inspect_native_instruction",
+    arguments: { address: observed.address },
+  });
+  expect(result.isError).not.toBe(true);
+  expect(
+    sessionEvidence(harness.session, result.structuredContent)
+      .normalized_result,
+  ).toMatchObject({
+    address: observed.address,
+    status: observed.status,
+    procedure: null,
+    bytes: null,
+    containing_instruction: observed.containing_instruction,
+  });
+});
 
 it.each(["missing", "unexpected"] as const)(
   "rejects a %s containing instruction at the Ghidra boundary",
@@ -123,47 +120,44 @@ it.each([
   },
 );
 
-it.each(["compact"] as const)(
-  "retains a containing data identity without selecting a field (%s)",
-  async (profile) => {
-    const observed = {
-      ...compactInstruction(),
-      address: "overlay:0x1002",
-      status: "data",
-      procedure: null,
-      bytes: null,
-      length: null,
-      mnemonic: null,
-      raw_disassembly: null,
-      containing_data: {
-        address: "overlay:0x1000",
-        length: 5,
-        type_id: "/Record",
-        provenance: "ghidra-listing",
-      },
-    };
-    const harness = closedAfterTest(
-      await connectGhidraMcp(
-        "ghidra-containing-data",
-        () => Promise.resolve(ok(observed)),
-        { environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: profile } },
-      ),
-    );
-    const result = await harness.mcp.callTool({
-      name: "inspect_native_instruction",
-      arguments: { address: observed.address },
-    });
-    expect(result.isError).not.toBe(true);
-    expect(
-      sessionEvidence(harness.session, result.structuredContent)
-        .normalized_result,
-    ).toMatchObject({
-      address: observed.address,
-      status: "data",
-      containing_data: observed.containing_data,
-    });
-  },
-);
+it("retains a containing data identity without selecting a field", async () => {
+  const observed = {
+    ...compactInstruction(),
+    address: "overlay:0x1002",
+    status: "data",
+    procedure: null,
+    bytes: null,
+    length: null,
+    mnemonic: null,
+    raw_disassembly: null,
+    containing_data: {
+      address: "overlay:0x1000",
+      length: 5,
+      type_id: "/Record",
+      provenance: "ghidra-listing",
+    },
+  };
+  const harness = closedAfterTest(
+    await connectGhidraMcp(
+      "ghidra-containing-data",
+      () => Promise.resolve(ok(observed)),
+      { environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact" } },
+    ),
+  );
+  const result = await harness.mcp.callTool({
+    name: "inspect_native_instruction",
+    arguments: { address: observed.address },
+  });
+  expect(result.isError).not.toBe(true);
+  expect(
+    sessionEvidence(harness.session, result.structuredContent)
+      .normalized_result,
+  ).toMatchObject({
+    address: observed.address,
+    status: "data",
+    containing_data: observed.containing_data,
+  });
+});
 
 it.each([
   ["missing", undefined],

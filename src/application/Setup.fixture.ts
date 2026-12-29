@@ -20,7 +20,6 @@ import type {
 } from "../ports/DoctorProviderInspection.js";
 import type { LinuxDistribution } from "./LinuxHopper.js";
 import { PRODUCT_IDENTITY, SDK_IDENTITY } from "../identity.js";
-import { DEFAULT_CATALOG_IDENTITY } from "../contracts/catalog/catalogIdentity.js";
 import type { ClientRegistrationStatus } from "./ClientRegistrationStatus.js";
 import { currentClientRegistrationCommand } from "./ClientRegistrationIdentity.js";
 
@@ -238,7 +237,14 @@ export class FakeSetupHost implements SetupHost {
         cli_package_version: PRODUCT_IDENTITY.packageVersion,
         expected_skill_version: PRODUCT_IDENTITY.skillVersion,
         sdk: SDK_IDENTITY,
-        catalog: DEFAULT_CATALOG_IDENTITY,
+        catalog: {
+          counts: { cli_commands: 0, mcp_tools: 0, mcp_prompts: 0 },
+          digests: {
+            tools_sha256: "0".repeat(64),
+            prompts_sha256: "1".repeat(64),
+            combined_sha256: "2".repeat(64),
+          },
+        },
         live_server: {
           state: "unknown",
           remediation: "Inspect the running server.",

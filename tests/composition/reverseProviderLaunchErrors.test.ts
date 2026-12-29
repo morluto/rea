@@ -37,7 +37,7 @@ import {
   providerSnapshot,
 } from "../support/reverseEngineeringCompositionFixtures.js";
 import { TestReverseEngineeringService } from "../support/reverseEngineeringService.js";
-import { createDeferred } from "../fixtures/binarySession.js";
+import { createDeferred } from "../fixtures/deferred.js";
 import { awaitAcknowledgement } from "../fixtures/lifecycleAcknowledgement.js";
 
 const ownedArtifact = async () => {

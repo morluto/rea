@@ -22,6 +22,8 @@ it("runs real JVM archive checks for changes to debug metadata and manifest owne
     "src/application/java/JvmDebugMetadataService.ts",
     "src/cli/jvmDebugMetadataCommands.ts",
     "src/composition/jvmDebugMetadata.ts",
+    "src/contracts/java/jvmDebugMetadataToolContracts.ts",
+    "src/contracts/java/mavenGradleMetadataToolContracts.ts",
     "src/resources/ZipArtifactReader.ts",
     "src/resources/zipJarManifest.ts",
     "src/artifacts/ZipArtifactReader.test.ts",
@@ -34,6 +36,7 @@ it("runs real JVM archive checks for changes to debug metadata and manifest owne
     "src/application/java/JvmDebugMetadataService.ts",
     "src/cli/jvmDebugMetadataCommands.ts",
     "src/composition/jvmDebugMetadata.ts",
+    "src/contracts/java/jvmDebugMetadataToolContracts.ts",
     "src/resources/ZipArtifactReader.ts",
     "src/resources/zipJarManifest.ts",
   ]);

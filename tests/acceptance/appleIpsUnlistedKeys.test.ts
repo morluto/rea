@@ -2,7 +2,8 @@ import { writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { expect } from "vitest";
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../src/cli/contractCliDescription.js";
+import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../../src/contracts/native/binaryDiagnosticsToolContracts.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
@@ -39,10 +40,10 @@ cliTest(
     const mcp = await call("inspect_apple_ips", { path });
     expect(mcp.isError, JSON.stringify(mcp.content)).not.toBe(true);
     for (const reply of [result.json, mcp.structuredContent]) {
-      const report =
-        toolContract("inspect_apple_ips").outputSchema.parse(
-          reply,
-        ).normalized_result;
+      const report = contractNamed(
+        BINARY_DIAGNOSTICS_TOOL_CONTRACTS,
+        "inspect_apple_ips",
+      ).outputSchema.parse(reply).normalized_result;
       expect(report.artifact.sha256).toBe(
         createHash("sha256").update(bytes).digest("hex"),
       );

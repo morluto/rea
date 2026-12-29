@@ -1,57 +1,37 @@
-import { setImmediate } from "node:timers/promises";
-
-import {
-  BinaryFormatFailure,
-  BinaryResourceFailure,
-} from "../../domain/binaryContainer.js";
 import type { PrefixedByteSource } from "../../domain/byteSource.js";
 import { hexLiteral as hex } from "../../domain/hexLiteral.js";
 import {
   MFC_CLASS_LIMITATIONS,
-  type InspectMfcClassesInput,
   type MfcBaseClass,
   type MfcClass,
   type MfcClasses,
-  type MfcImportTarget,
+  type PeImportTarget,
   type MfcSerializeTarget,
   type MfcVftable,
 } from "../../domain/native/mfcClasses.js";
-import { readPeImageFromReader } from "../../domain/native/peImage.js";
+import type { InspectCppClassesInput } from "../../domain/native/cppClasses.js";
+import { resolvePeCodeStub, type PeCodeStub } from "./PeCodeStub.js";
+import { cppRecordBudget } from "../cpp/CppRecordBudget.js";
+import { readRttiLocator, readRttiTypeName } from "./MsvcRtti.js";
 import {
-  inspectPeImportsInputSchema,
-  PE_IMPORT_BUDGETS,
-} from "../../domain/native/peImports.js";
-import { assertArtifactReadActive } from "../../resources/index.js";
-import {
-  peCodeStubMachine,
-  resolvePeCodeStub,
-  type PeCodeStub,
-} from "./PeCodeStub.js";
-import { parsePeImportsFromHandle } from "./PeImportParser.js";
-import { fitsPeRvaSpan } from "./PeRvaSpans.js";
-import { PeSectionBytes, type PeLoadedSection } from "./PeSectionBytes.js";
+  isPeImportSlot,
+  NO_PE_IMPORTS,
+  peImportTarget,
+  readPeImportSlots,
+  type PeImportSlots,
+} from "./PeImportSlots.js";
+import type {
+  PeCodeSections,
+  PeLoadedSection,
+  PeSectionBytes,
+} from "./PeSectionBytes.js";
 
-export const MFC_RECORD_LIMIT = "records";
-const SLOTS_PER_YIELD = 65536;
 const NO_SCHEMA = 0xffff;
 const VERSIONABLE_SCHEMA = 0x80000000;
 const MAXIMUM_OBJECT_BYTES = 1 << 28;
 const MAXIMUM_NAME_BYTES = 1024;
 const SERIALIZE_SLOT = 2;
 const CLASS_NAME = /^[A-Za-z_][A-Za-z0-9_:<>*&, ]*$/u;
-
-interface Imports {
-  readonly complete: boolean;
-  readonly slots: ReadonlyMap<
-    number,
-    Omit<MfcImportTarget, "kind" | "iat_rva">
-  >;
-}
-
-const NO_IMPORTS: Imports = { complete: true, slots: new Map() };
-
-const isImportSlot = ({ complete, slots }: Imports, rva: number): boolean =>
-  slots.has(rva) || (!complete && fitsPeRvaSpan(rva, 1));
 
 type Base =
   | { readonly kind: "root" }
@@ -90,23 +70,6 @@ class MfcImage {
   stub(rva: number): PeCodeStub {
     return resolvePeCodeStub(this.sections, this.machine, rva);
   }
-
-  async eachSlot(
-    visit: (section: PeLoadedSection, offset: number) => void,
-  ): Promise<void> {
-    let slots = 0;
-    for (const section of this.sections.sections) {
-      const { pointerBytes } = this.sections;
-      const last = section.end - section.start - pointerBytes;
-      for (let offset = 0; offset <= last; offset += pointerBytes) {
-        if (++slots % SLOTS_PER_YIELD === 0) {
-          await setImmediate();
-          assertArtifactReadActive(this.signal);
-        }
-        visit(section, offset);
-      }
-    }
-  }
 }
 
 const isRootClass = (
@@ -117,9 +80,12 @@ const isRootClass = (
 const mayUseImport = ({ kind }: PeCodeStub): boolean =>
   kind === "indirect-jump" || kind === "returns-loaded";
 
-const importedSlot = (imports: Imports, stub: PeCodeStub): number | null => {
+const importedSlot = (
+  imports: PeImportSlots,
+  stub: PeCodeStub,
+): number | null => {
   const imported =
-    (stub.kind === "indirect-jump" && isImportSlot(imports, stub.slotRva)) ||
+    (stub.kind === "indirect-jump" && isPeImportSlot(imports, stub.slotRva)) ||
     (stub.kind === "returns-loaded" && imports.slots.has(stub.slotRva));
   return imported ? stub.slotRva : null;
 };
@@ -127,7 +93,7 @@ const importedSlot = (imports: Imports, stub: PeCodeStub): number | null => {
 const resolveBase = (
   image: MfcImage,
   candidates: ReadonlyMap<number, Candidate>,
-  imports: Imports,
+  imports: PeImportSlots,
   candidate: Candidate,
 ): ResolvedBase => {
   const { baseRva } = candidate;
@@ -167,8 +133,8 @@ const candidateAt = (
   if ((schema & ~VERSIONABLE_SCHEMA) >>> 0 > NO_SCHEMA) return null;
   const nameRva = sections.pointerIn(section, offset);
   if (nameRva === null) return null;
-  const name = sections.cString(nameRva, MAXIMUM_NAME_BYTES);
-  if (name === null || !CLASS_NAME.test(name)) return null;
+  const name = sections.cString(nameRva, MAXIMUM_NAME_BYTES)?.text;
+  if (name === undefined || !CLASS_NAME.test(name)) return null;
   const rva = section.start + offset;
   if (sections.sectionAt(rva, recordBytes) !== section) return null;
   const createField = rva + pointerBytes + 8;
@@ -200,22 +166,9 @@ const candidateAt = (
   };
 };
 
-const recordBudget = (maximum: number) => {
-  let used = 0;
-  return (): void => {
-    if (++used > maximum)
-      throw new BinaryResourceFailure(
-        "structure",
-        maximum,
-        `The image has more possible MFC class records and vftables than the max_records allowance (${String(maximum)})`,
-        MFC_RECORD_LIMIT,
-      );
-  };
-};
-
 const collectCandidates = async (image: MfcImage, admit: () => void) => {
   const candidates = new Map<number, Candidate>();
-  await image.eachSlot((section, offset) => {
+  await image.sections.eachPointerSlot(image.signal, (section, offset) => {
     const candidate = candidateAt(image, section, offset);
     if (candidate === null) return;
     admit();
@@ -232,7 +185,7 @@ const collectVftables = async (
   const vftables = new Map<number, Vftable[]>();
   if (candidates.size === 0) return vftables;
   const { sections } = image;
-  await image.eachSlot((section, offset) => {
+  await image.sections.eachPointerSlot(image.signal, (section, offset) => {
     const getter = sections.pointerIn(section, offset);
     if (getter === null || !sections.executable(getter)) return;
     const stub = image.stub(getter);
@@ -259,7 +212,7 @@ const acceptClasses = (
   image: MfcImage,
   candidates: ReadonlyMap<number, Candidate>,
   vftables: ReadonlyMap<number, readonly Vftable[]>,
-  imports: Imports,
+  imports: PeImportSlots,
 ): readonly AcceptedClass[] => {
   const resolved = new Map(
     [...candidates.values()].map((candidate) => [
@@ -291,61 +244,12 @@ const acceptClasses = (
     .sort((left, right) => left.candidate.rva - right.candidate.rva);
 };
 
-const readImports = async (
-  source: PrefixedByteSource,
-  artifact: MfcClasses["artifact"],
-  signal: AbortSignal | undefined,
-): Promise<Imports> => {
-  const slots = new Map<
-    number,
-    { module: string | null; name: string | null; ordinal: number | null }
-  >();
-  try {
-    const report = await parsePeImportsFromHandle(
-      source,
-      artifact,
-      inspectPeImportsInputSchema.parse({
-        path: artifact.path,
-        max_dlls: PE_IMPORT_BUDGETS.max_dlls.maximum,
-        max_functions: PE_IMPORT_BUDGETS.max_functions.maximum,
-      }),
-      signal,
-    );
-    for (const { name: module, functions } of [
-      ...report.imports,
-      ...report.delay_imports,
-    ])
-      for (const { iat_rva: iatRva, name, ordinal } of functions)
-        slots.set(iatRva, { module, name, ordinal });
-    return { complete: report.coverage.status === "complete", slots };
-  } catch (cause) {
-    if (
-      cause instanceof BinaryFormatFailure ||
-      cause instanceof BinaryResourceFailure
-    )
-      return { complete: false, slots };
-    throw cause;
-  }
-};
-
 const rttiType = (sections: PeSectionBytes, vftable: number): string | null => {
-  const locator = sections.pointer(vftable - sections.pointerBytes);
-  if (locator === null) return null;
-  const signature = sections.u32(locator);
-  const descriptor =
-    sections.pointerBytes === 8
-      ? sections.u32(locator + 12)
-      : sections.pointer(locator + 12);
-  if (
-    signature !== (sections.pointerBytes === 8 ? 1 : 0) ||
-    descriptor === null
-  )
-    return null;
-  const name = sections.cString(
-    descriptor + 2 * sections.pointerBytes,
-    MAXIMUM_NAME_BYTES,
-  );
-  return name?.startsWith(".?A") === true ? name : null;
+  const rva = sections.pointer(vftable - sections.pointerBytes);
+  const locator = rva === null ? null : readRttiLocator(sections, rva);
+  return locator === null
+    ? null
+    : (readRttiTypeName(sections, locator.descriptorRva)?.text ?? null);
 };
 
 const namesClass = (type: string | null, name: string): boolean =>
@@ -390,19 +294,12 @@ const serializeUsers = (
 export const parseMfcClassesFromHandle = async (
   source: PrefixedByteSource,
   artifact: MfcClasses["artifact"],
-  input: InspectMfcClassesInput,
+  { pe, sections }: PeCodeSections,
+  input: InspectCppClassesInput & { readonly kind: MfcClasses["page"]["kind"] },
   signal?: AbortSignal,
 ): Promise<MfcClasses> => {
-  assertArtifactReadActive(signal);
-  const pe = await readPeImageFromReader(source);
-  if (!peCodeStubMachine(pe.pe_machine))
-    throw new BinaryFormatFailure(
-      "unsupported",
-      `MFC classes are read from x86, x64 and ARM64 images; this image is for machine ${hex(pe.pe_machine)}`,
-    );
-  const sections = await PeSectionBytes.load(source, pe);
   const image = new MfcImage(sections, pe.pe_machine, signal);
-  const admit = recordBudget(input.max_records);
+  const admit = cppRecordBudget(input.max_records);
   const candidates = await collectCandidates(image, admit);
   const vftables = await collectVftables(image, candidates, admit);
   const serializeStub = (vftable: Vftable): PeCodeStub | null => {
@@ -424,24 +321,16 @@ export const parseMfcClassesFromHandle = async (
       found.some((vftable) => serializeStub(vftable)?.kind === "indirect-jump"),
     );
   const imports = mayImport
-    ? await readImports(source, artifact, signal)
-    : NO_IMPORTS;
+    ? await readPeImportSlots(source, artifact, signal)
+    : NO_PE_IMPORTS;
   const accepted = acceptClasses(image, candidates, vftables, imports);
   const acceptedNames = new Map(
     accepted.map(({ candidate }) => [candidate.rva, candidate.name]),
   );
   const importedRvas = new Set<number>();
-  const importTarget = (iatRva: number): MfcImportTarget => {
+  const importTarget = (iatRva: number): PeImportTarget => {
     importedRvas.add(iatRva);
-    return {
-      kind: "import",
-      iat_rva: hex(iatRva),
-      ...(imports.slots.get(iatRva) ?? {
-        module: null,
-        name: null,
-        ordinal: null,
-      }),
-    };
+    return peImportTarget(imports, iatRva);
   };
 
   const baseFact = (base: Base): MfcBaseClass => {
@@ -457,7 +346,7 @@ export const parseMfcClassesFromHandle = async (
       ? { kind: "unknown" }
       : stub.kind !== "indirect-jump"
         ? { kind: "code", rva: hex(stub.rva) }
-        : isImportSlot(imports, stub.slotRva)
+        : isPeImportSlot(imports, stub.slotRva)
           ? importTarget(stub.slotRva)
           : { kind: "unknown" };
   const vftableFact = (vftable: Vftable): MfcVftable => ({
@@ -512,10 +401,11 @@ export const parseMfcClassesFromHandle = async (
     accepted.flatMap(({ link }) => (link === null ? [] : [link])),
   );
   const [baseLink = null] = baseLinks;
-  const selected =
-    input.kind === "all"
-      ? classes
-      : classes.filter(({ schema }) => schema !== null);
+  const { name: text = "" } = input;
+  const selected = classes.filter(
+    ({ name, schema }) =>
+      (input.kind === "mfc" || schema !== null) && name.includes(text),
+  );
   const page = selected.slice(input.offset, input.offset + input.limit);
   const next = input.offset + page.length;
   const importedSlots = [...importedRvas].map((iatRva) =>
@@ -528,6 +418,7 @@ export const parseMfcClassesFromHandle = async (
   const countLinks = (link: MfcClass["vftable_link"]): number =>
     classes.filter((row) => row.vftable_link === link).length;
   return {
+    source: "mfc",
     artifact,
     format: pe.bits === 64 ? "pe32-plus" : "pe32",
     machine: pe.pe_machine,

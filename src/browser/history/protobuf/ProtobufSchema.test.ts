@@ -6,6 +6,7 @@ import {
   FileDescriptorProtoSchema,
   FileDescriptorSetSchema,
   FileOptionsSchema,
+  OneofDescriptorProtoSchema,
   ServiceDescriptorProtoSchema,
 } from "@bufbuild/protobuf/wkt";
 import { BinaryWriter, WireType } from "@bufbuild/protobuf/wire";
@@ -311,4 +312,159 @@ it("keeps empty-package, package, parent and case-sensitive names distinct", asy
     expect((await decode(bytes, messageType, "0801")).fields).toMatchObject([
       { number: 1, schema_name: fieldName, schema_value: "1" },
     ]);
+});
+
+const fieldDefinition = () =>
+  create(FileDescriptorSetSchema, {
+    file: [
+      {
+        name: "identity.proto",
+        package: "capture",
+        syntax: "proto3",
+        messageType: [
+          {
+            name: "Message",
+            field: [
+              { name: "first", number: 1, type: 5, label: 3 },
+              { name: "second", number: 2, type: 5, label: 1 },
+              {
+                name: "child",
+                number: 3,
+                type: 11,
+                typeName: ".capture.Message.Child",
+                label: 1,
+              },
+            ],
+            nestedType: [
+              {
+                name: "Child",
+                field: [{ name: "value", number: 1, type: 5, label: 1 }],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+
+type MessageDefinition = ReturnType<
+  typeof fieldDefinition
+>["file"][number]["messageType"][number];
+const alias = (name: string, number: number, oneofIndex?: number) =>
+  create(FieldDescriptorProtoSchema, {
+    name,
+    number,
+    type: 5,
+    label: 1,
+    ...(oneofIndex === undefined ? {} : { oneofIndex }),
+  });
+
+it.each<[string, string, (message: MessageDefinition) => void]>([
+  [
+    "a repeated number",
+    "Duplicate field number 1",
+    ({ field }) => {
+      field[1]!.number = 1;
+    },
+  ],
+  [
+    "a repeated number in reverse order",
+    "Duplicate field number 1",
+    ({ field }) => {
+      field[1]!.number = 1;
+      field.reverse();
+    },
+  ],
+  [
+    "a repeated number in a nested message",
+    "Duplicate field number 1",
+    ({ nestedType }) => {
+      nestedType[0]!.field.push(alias("alias", 1));
+    },
+  ],
+  [
+    "a repeated number in a oneof",
+    "Duplicate field number 1",
+    (message) => {
+      message.oneofDecl.push(
+        create(OneofDescriptorProtoSchema, { name: "choice" }),
+      );
+      message.field.push(alias("alias", 1, 0));
+    },
+  ],
+  [
+    "a repeated name",
+    "Duplicate field name first",
+    ({ field }) => {
+      field[1]!.name = "first";
+    },
+  ],
+  [
+    "a repeated name in reverse order",
+    "Duplicate field name first",
+    ({ field }) => {
+      field[1]!.name = "first";
+      field.reverse();
+    },
+  ],
+  [
+    "a repeated name in a nested message",
+    "Duplicate field name value",
+    ({ nestedType }) => {
+      nestedType[0]!.field.push(alias("value", 2));
+    },
+  ],
+  ...[0, -1, 19000, 19999, 536870912].map(
+    (number): [string, string, (message: MessageDefinition) => void] => [
+      `the number ${number}`,
+      `Invalid field number ${number}`,
+      ({ field }) => {
+        field[1]!.number = number;
+      },
+    ],
+  ),
+])("refuses a message field with %s", async (_, diagnostic, change) => {
+  const definition = fieldDefinition();
+  change(definition.file[0]!.messageType[0]!);
+  expect(
+    await readSchema(
+      toBinary(FileDescriptorSetSchema, definition),
+      "capture.Message",
+    ),
+  ).toMatchObject({
+    ok: false,
+    error: {
+      kind: "malformed-descriptor",
+      message: expect.stringContaining(diagnostic),
+    },
+  });
+});
+
+it("admits numbers beside the reserved range and reuses them in nested messages", async () => {
+  const definition = fieldDefinition();
+  const message = definition.file[0]!.messageType[0]!;
+  message.nestedType[0]!.field[0]!.name = "first";
+  message.field.push(
+    alias("before_reserved", 18999),
+    alias("after_reserved", 20000),
+    alias("last_legal", 536870911),
+  );
+  const { fields } = await decode(
+    toBinary(FileDescriptorSetSchema, definition),
+    "capture.Message",
+    "0801080210031a020804",
+  );
+  expect(fields).toHaveLength(5);
+  expect(fields).toMatchObject([
+    { offset: 0, number: 1, schema_name: "first", schema_value: "1" },
+    { offset: 2, number: 1, schema_name: "first", schema_value: "2" },
+    { offset: 4, number: 2, schema_name: "second", schema_value: "3" },
+    {
+      offset: 6,
+      number: 3,
+      schema_name: "child",
+      schema_type: "capture.Message.Child",
+    },
+    { offset: 8, number: 1, schema_name: "first", schema_value: "4" },
+  ]);
 });

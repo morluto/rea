@@ -11,7 +11,10 @@ import { isAbsolute, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
-import { inspectLinuxApplication } from "./LinuxApplicationInventory.js";
+import {
+  inspectLinuxApplication,
+  type LinuxInventoryHost,
+} from "./LinuxApplicationInventory.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { ArtifactFileCleanupFailure } from "../resources/ArtifactFileOperation.js";
 import { desktopOperationFailure } from "../application/desktop/DesktopCaptureRefusals.js";
@@ -871,6 +874,15 @@ describe.skipIf(process.platform === "win32")(
   },
 );
 
+const withoutPackageTools = (home: string): LinuxInventoryHost => ({
+  runQuery: async () => "missing",
+  apt: {
+    trusted: join(home, "trusted"),
+    trustedParts: join(home, "trusted.d"),
+    lists: join(home, "lists"),
+  },
+});
+
 const inventoryOf = async (
   desktopEntry: string,
   {
@@ -881,14 +893,18 @@ const inventoryOf = async (
     environment: Readonly<Record<string, string | undefined>>;
   },
 ) => {
-  const inspected = await inspectLinuxApplication({
-    desktopEntry,
-    executable: undefined,
-    arguments: [],
-    environment,
-    home,
-    callerDirectory: home,
-  });
+  const inspected = await inspectLinuxApplication(
+    {
+      desktopEntry,
+      executable: undefined,
+      arguments: [],
+      environment,
+      home,
+      callerDirectory: home,
+    },
+    undefined,
+    withoutPackageTools(home),
+  );
   if (!inspected.ok) throw new Error(inspected.error.reason);
   return inspected.value.inventory;
 };
@@ -1349,14 +1365,7 @@ it.skipIf(process.platform === "win32").each([
           callerDirectory: home,
         },
         controller.signal,
-        {
-          runQuery: async () => "missing",
-          apt: {
-            trusted: join(home, "trusted"),
-            trustedParts: join(home, "trusted.d"),
-            lists: join(home, "lists"),
-          },
-        },
+        withoutPackageTools(home),
       ).catch((cause: unknown) => cause);
       expect(retained).toBeDefined();
       if (!(failure instanceof ArtifactFileCleanupFailure))

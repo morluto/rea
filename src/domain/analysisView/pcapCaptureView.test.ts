@@ -1,9 +1,12 @@
+import {
+  PAGED_TEXTS,
+  readProjectedPages,
+} from "../../../tests/support/viewPages.js";
 import { emptyPcapCaptureFields } from "../../../tests/fixtures/pcap/emptyPcapCaptureFields.js";
 import { expect, it, vi } from "vitest";
 import { createEvidence } from "../evidence.js";
 import { freezeJsonSnapshot } from "../immutableJson.js";
 import { pcapResultSchemas } from "../pcap/pcapAnalysis.js";
-import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 import { projectAnalysisView } from "./analysisView.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import type { AnalysisViewRequest } from "./analysisViewRequest.js";
@@ -248,76 +251,13 @@ it("caches sealed pcap parents and matches query_index and query_labels_hex pari
   }
 });
 
-it("continues byte-limited URI pages without dropping or truncating rows", () => {
-  const uris = Array.from(
-    { length: 48 },
-    (_, index) => `/item/${String(index)}?${"x".repeat(30_000)}`,
-  );
-  const parent = capture("", [], uris);
-  const request = (offset: number) =>
-    projectAnalysisView(parent, {
-      kind: "pcap",
-      facet: "http-uris",
-      limit: uris.length,
-      offset,
-    });
-  const first = request(0);
-  if (!first.ok) throw first.error;
-  if (first.value.kind !== "pcap" || first.value.page.facet !== "http-uris")
-    throw new Error("Expected a PCAP HTTP URI page");
-  const next = first.value.coverage.next_offset;
-  expect(next).toBe(first.value.page.items.length);
-  expect(next).toBeGreaterThan(0);
-  expect(next).toBeLessThan(uris.length);
-  expect(first.value.coverage.total).toBe(uris.length);
-  expect(Buffer.byteLength(JSON.stringify(first.value))).toBeLessThanOrEqual(
-    ANALYSIS_VIEW_PAGE_BYTES,
-  );
-  if (next === null) throw new Error("Expected continuation");
-  const second = request(next);
-  if (!second.ok) throw second.error;
-  if (second.value.kind !== "pcap" || second.value.page.facet !== "http-uris")
-    throw new Error("Expected a PCAP HTTP URI page");
-  expect([...first.value.page.items, ...second.value.page.items]).toEqual(uris);
-  expect(second.value.coverage.next_offset).toBeNull();
-  expect(Buffer.byteLength(JSON.stringify(second.value))).toBeLessThanOrEqual(
-    ANALYSIS_VIEW_PAGE_BYTES,
-  );
-});
-
-it("continues through a retained HTTP URI larger than the page allowance", () => {
-  const uris = [
-    "/before",
-    "/query?" + "x".repeat(ANALYSIS_VIEW_PAGE_BYTES),
-    "/after",
-  ];
-  const parent = capture("", [], uris);
-  const read = (offset: number) =>
-    projectAnalysisView(parent, {
-      kind: "pcap",
-      facet: "http-uris",
-      offset,
-      limit: uris.length,
-    });
-  expect(read(0)).toMatchObject({
-    ok: true,
-    value: {
-      page: { items: [uris[0]] },
-      coverage: { total: 3, next_offset: 1 },
-    },
-  });
-  expect(read(1)).toMatchObject({
-    ok: true,
-    value: {
-      page: { items: [uris[1]] },
-      coverage: { total: 3, next_offset: 2 },
-    },
-  });
-  expect(read(2)).toMatchObject({
-    ok: true,
-    value: {
-      page: { items: [uris[2]] },
-      coverage: { total: 3, next_offset: null },
-    },
-  });
+it("keeps every HTTP URI across byte-bounded pages", () => {
+  const uris = PAGED_TEXTS.map((text) => `/item?${text}`);
+  expect(
+    readProjectedPages(
+      capture("", [], uris),
+      { kind: "pcap", facet: "http-uris" },
+      "page.items",
+    ),
+  ).toEqual(uris);
 });

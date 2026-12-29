@@ -2,7 +2,8 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { SESSION_TOOL_CONTRACTS } from "../../../src/contracts/sessionToolContracts.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { parseProcessCapture } from "../../../src/domain/process/processCaptureParsing.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
@@ -82,9 +83,10 @@ captureTest(
     expect(response.isError).not.toBe(true);
     const capture = parseProcessCapture(
       parseEvidence(
-        toolContract("capture_process_scenario").outputSchema.parse(
-          response.structuredContent,
-        ),
+        contractNamed(
+          SESSION_TOOL_CONTRACTS,
+          "capture_process_scenario",
+        ).outputSchema.parse(response.structuredContent),
       ).normalized_result,
     );
     expect(capture.exit).toMatchObject({

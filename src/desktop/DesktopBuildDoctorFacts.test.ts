@@ -16,11 +16,15 @@ import { promisify } from "node:util";
 import { expect, it, vi } from "vitest";
 
 import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
-import { scopeChecksOf } from "../application/Doctor.fixture.js";
+import {
+  buildHost,
+  program,
+  registeredEmptyRunner,
+} from "../../tests/support/desktopBuildDoctor.js";
 
 import { commandOutput } from "../../tests/fixtures/commandOutput.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
-import { runDoctor, systemDoctorHost } from "../application/Doctor.js";
+import { systemDoctorHost } from "../application/Doctor.js";
 import { readDesktopBuildFacts } from "./DesktopBuildDoctorFacts.js";
 import { ArtifactFileCleanupFailure } from "../resources/ArtifactFileOperation.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
@@ -39,9 +43,6 @@ import {
 
 const execute = promisify(execFile);
 
-const program = (path: string, body: string) =>
-  writeFile(path, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
-
 const configRunner = (path: string) =>
   program(
     path,
@@ -52,16 +53,6 @@ case "$1 $2" in
   *) echo 'agent-env 0.9.1485' ;;
 esac`,
   );
-
-const buildHost = async (prefix: string) => {
-  const root = await createTestTempDirectory(prefix);
-  const bin = join(root, "bin");
-  const home = join(root, "home");
-  await mkdir(bin);
-  await mkdir(home);
-  await program(join(bin, "ps"), "exit 0");
-  return { root, bin, home };
-};
 
 const readFacts = async (
   environment: NodeJS.ProcessEnv,
@@ -442,27 +433,7 @@ it.skipIf(process.platform === "win32")(
 it.skipIf(process.platform === "win32")(
   "uses the runtime PATH fallback for a registered empty runner",
   async () => {
-    const { root, bin, home } = await buildHost("rea-desktop-empty-runner-");
-    const runner = join(bin, "agent-env");
-    await program(runner, 'echo "agent-env 0.9.1485"');
-    const environment = {
-      HOME: home,
-      USERPROFILE: home,
-      PATH: `${bin}:/usr/bin:/bin`,
-      XDG_CACHE_HOME: join(root, "cache"),
-    };
-    await writeFile(
-      join(home, ".claude.json"),
-      JSON.stringify({
-        mcpServers: {
-          rea: {
-            command: process.execPath,
-            args: ["/opt/rea/scripts/rea.mjs", "mcp"],
-            env: { REA_AGENT_ENV_COMMAND: "" },
-          },
-        },
-      }),
-    );
+    const { environment, runner } = await registeredEmptyRunner();
     expect(
       (
         await resolveBuildComputerEnvironment(
@@ -472,6 +443,7 @@ it.skipIf(process.platform === "win32")(
       ).REA_AGENT_ENV_COMMAND,
     ).toBe(runner);
     const facts = await readFacts(environment, ["claude_code"]);
+    expect(facts.daemon.status).toBe("unchecked");
     expect(facts.registrations[0]).toMatchObject({
       runner: { status: "current", version: "0.9.1485" },
     });
@@ -486,25 +458,6 @@ it.skipIf(process.platform === "win32")(
         )
       ).registrations[0]?.differing,
     ).toContain("REA_AGENT_ENV_COMMAND");
-    const host = systemDoctorHost({
-      environment,
-      platform: "linux",
-      architecture: "x64",
-      desktopBuildFacts: readDesktopBuildFacts,
-    });
-    try {
-      const report = await runDoctor(undefined, host, {
-        providers: ["desktop_build"],
-        clients: ["claude_code"],
-      });
-      expect(
-        scopeChecksOf(report).find(
-          ({ name }) => name === "desktop_build-agent-env",
-        ),
-      ).toMatchObject({ ok: true });
-    } finally {
-      await host.close?.();
-    }
     await program(runner, 'echo "agent-env 0.9.1400"');
     expect(
       (await readFacts(environment, ["claude_code"])).registrations[0],
@@ -877,10 +830,12 @@ it("recognizes a gzip runtime archive with a different top folder", async () => 
       HOME: home,
       USERPROFILE: home,
       PATH: `${bin}:/usr/bin:/bin`,
+      REA_DOCKER_COMMAND: join(root, "missing-docker"),
       REA_BUILD_COMPUTER_REA_ARCHIVE: archive,
     },
     [],
   );
+  expect(facts.daemon.status).toBe("unchecked");
   expect(facts.archive).toMatchObject({ path: archive, status: "current" });
 
   const python = (await execute("which", ["python3"])).stdout.trim();

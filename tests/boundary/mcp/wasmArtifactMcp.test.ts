@@ -1,4 +1,5 @@
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
+import { INSPECT_WASM_ARTIFACT_CONTRACT } from "../../../src/contracts/wasm/wasmToolContracts.js";
 import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import {
   advertisedMcpToolSchemas,
@@ -246,7 +247,7 @@ it("records inline WASM evidence with compact inputs and canonical option checks
   );
   assertRecordedMcpEvidence(
     response,
-    "inspect_wasm_artifact",
+    INSPECT_WASM_ARTIFACT_CONTRACT,
     session,
     value,
     "observed",

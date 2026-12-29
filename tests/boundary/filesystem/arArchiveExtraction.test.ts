@@ -5,10 +5,8 @@ import { expect, it } from "vitest";
 import { arMember } from "../../../src/artifacts/ar.fixture.js";
 import { extractArtifact } from "../../../src/artifacts/extraction/ArtifactExtraction.js";
 import { AR_MAGIC } from "../../../src/domain/arFormat.js";
-import {
-  inventoryArtifact,
-  withArtifactResourceScope,
-} from "../../fixtures/artifactInventory.js";
+import { inventoryArtifact } from "../../fixtures/artifactInventory.js";
+import { withArtifactResourceScope } from "../../fixtures/artifactResourceScope.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const extract = (inputPath: string, outputRoot: string) =>

@@ -48,11 +48,7 @@ const httpRequest = (
     pending.end();
   });
 
-const observeRegistry = async (
-  archive: string,
-  observe: (registry: URL, tarball: string) => Promise<HttpReply>,
-  expectedFailure?: Error | RegExp,
-): Promise<HttpReply> => {
+const updateFixture = async (archive: string) => {
   const root = await createTestTempDirectory("rea-registry-http-");
   const packageRoot = join(root, "package");
   const tarball = join(root, "release.tgz");
@@ -68,20 +64,82 @@ const observeRegistry = async (
     ),
     writeFile(tarball, archive),
   ]);
-  const finished = new Error("HTTP observation completed");
-  let reply: HttpReply | undefined;
-  const operation = verifyPackageUpdate({
+  return {
     prefix: join(root, "prefix"),
     packageRoot,
     tarball,
     workspace: root,
     environment: {},
+  };
+};
+
+it("settles updated CLI probes together on macOS and stops at the first failure elsewhere", async () => {
+  const fixture = await updateFixture("archive");
+  const probes: string[] = [];
+  let updated = false;
+  const verification = verifyPackageUpdate({
+    ...fixture,
+    commands: {
+      async exec(_command, args) {
+        if (args[0] === join(fixture.workspace, "verify-update.mjs")) {
+          updated = true;
+          return {
+            stdout: JSON.stringify({
+              status: "updated",
+              installedVersion: "6.0.0",
+              command: ["rea-agents@6.0.0"],
+              maintenance: {
+                status: "planned",
+                scope: { clients: ["codex"], skill: false },
+              },
+            }),
+            stderr: "",
+          };
+        }
+        if (!updated) return { stdout: "0.0.0", stderr: "" };
+        if (args[1] === "--version")
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        probes.push(args[1]!);
+        return { stdout: "stale", stderr: "" };
+      },
+    },
+  });
+  if (process.platform === "darwin") {
+    await expect(verification).rejects.toMatchObject({
+      errors: [
+        expect.objectContaining({
+          message: expect.stringContaining("Updated CLI"),
+        }),
+        expect.objectContaining({
+          message: "Updated executable reported stale",
+        }),
+      ],
+    });
+    expect(probes).toEqual(["--help", "--version"]);
+  } else {
+    await expect(verification).rejects.toThrow(
+      "Updated executable reported stale",
+    );
+    expect(probes).toEqual(["--version"]);
+  }
+});
+
+const observeRegistry = async (
+  archive: string,
+  observe: (registry: URL, tarball: string) => Promise<HttpReply>,
+  expectedFailure?: Error | RegExp,
+): Promise<HttpReply> => {
+  const fixture = await updateFixture(archive);
+  const finished = new Error("HTTP observation completed");
+  let reply: HttpReply | undefined;
+  const operation = verifyPackageUpdate({
+    ...fixture,
     commands: {
       async exec(_command, _arguments, options) {
         const selected = options?.env?.npm_config_registry;
         if (selected === undefined)
           throw new Error("Verifier did not select its local registry");
-        reply = await observe(new URL(selected), tarball);
+        reply = await observe(new URL(selected), fixture.tarball);
         throw finished;
       },
     },
@@ -138,6 +196,50 @@ it("rejects a changed archive before serving the first download", async () => {
     /Package archive changed during update verification/u,
   );
   expect(reply.status).toBe(500);
+});
+
+it.each(["public, max-age=300", "no-store"])(
+  "preserves upstream cache policy %s for decoded registry responses",
+  async (policy) => {
+    const freshness = {
+      "cache-control": policy,
+      date: "Wed, 21 Oct 2015 07:28:00 GMT",
+      age: "42",
+      expires: "Wed, 21 Oct 2015 07:33:00 GMT",
+      vary: "Accept-Encoding, Accept",
+    };
+    const upstream = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response("decoded", {
+        headers: {
+          ...freshness,
+          "content-encoding": "gzip",
+          "content-length": "1234",
+          "set-cookie": "fixture=1",
+        },
+      }),
+    );
+    onTestFinished(() => upstream.mockRestore());
+
+    const reply = await registryRequest("/dependency");
+    expect(reply.body).toBe("decoded");
+    expect(reply.headers).toMatchObject(freshness);
+    expect(reply.headers["content-encoding"]).toBeUndefined();
+    expect(reply.headers["content-length"]).not.toBe("1234");
+    expect(reply.headers["set-cookie"]).toBeUndefined();
+  },
+);
+
+it("keeps failed dependency responses out of the freshness optimization", async () => {
+  const upstream = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    new Response("unavailable", {
+      status: 503,
+      headers: { "cache-control": "max-age=300" },
+    }),
+  );
+  onTestFinished(() => upstream.mockRestore());
+  const reply = await registryRequest("/dependency");
+  expect(reply.status).toBe(503);
+  expect(reply.headers["cache-control"]).toBeUndefined();
 });
 
 it.each([

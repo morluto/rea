@@ -22,10 +22,8 @@ import {
   artifactOccurrenceAt,
   fixtureArtifact,
 } from "../../fixtures/artifactEvidence.js";
-import {
-  inventoryArtifact,
-  withArtifactResourceScope,
-} from "../../fixtures/artifactInventory.js";
+import { inventoryArtifact } from "../../fixtures/artifactInventory.js";
+import { withArtifactResourceScope } from "../../fixtures/artifactResourceScope.js";
 import {
   createTestTempDirectory,
   createTestTempFile,

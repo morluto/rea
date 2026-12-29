@@ -9,7 +9,7 @@ import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { z } from "zod";
 
 import { startJebMcpFixture } from "../../fixtures/jebMcp.js";
-import { createDeferred } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const physicalRequestSchema = z.object({

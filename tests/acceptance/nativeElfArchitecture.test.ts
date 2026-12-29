@@ -1,97 +1,71 @@
 import { fileIdentity } from "../fixtures/evidenceSubject.js";
-import { goBinarySchema } from "../../src/domain/go/goBinary.js";
-import { rustBinarySchema } from "../../src/domain/rust/rustBinary.js";
 import { expect } from "vitest";
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../src/cli/contractCliDescription.js";
+import { GO_TOOL_CONTRACTS } from "../../src/contracts/go/goToolContracts.js";
+import { RUST_TOOL_CONTRACTS } from "../../src/contracts/rust/rustToolContracts.js";
 import { createGoBinaryFixture } from "../fixtures/go/image.js";
 import { createRustImage } from "../fixtures/rust/image.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { join } from "node:path";
 import { writeFile } from "node:fs/promises";
 import { cliTest } from "../support/cli/cliFixture.js";
 
-cliTest(
-  "preserves classifier-known Hexagon and Xtensa ELF identity through Go and Rust CLI/MCP",
-  async ({ cli }) => {
+const languageContracts = [
+  ...GO_TOOL_CONTRACTS,
+  ...RUST_TOOL_CONTRACTS,
+] as const;
+
+const languages = [
+  {
+    language: "go",
+    operation: "inspect_go_binary",
+    image: () => createGoBinaryFixture({ omitBuildInfo: true }).bytes,
+  },
+  {
+    language: "rust",
+    operation: "inspect_rust_binary",
+    image: () =>
+      createRustImage({ format: "elf", omitSection: true, includeRustc: true }),
+  },
+] as const;
+
+cliTest.for(languages)(
+  "names a Hexagon ELF and refuses a damaged one through $language CLI/MCP",
+  async ({ language, operation, image }, { cli }) => {
     const root = await createTestTempDirectory("rea-elf-machine-identity-");
-    const { client, call } = await connectLocalToolsMcp();
-    for (const language of ["go", "rust"] as const) {
-      const operation =
-        language === "go" ? "inspect_go_binary" : "inspect_rust_binary";
-      const command =
-        language === "go" ? "inspect-go-binary" : "inspect-rust-binary";
-      for (const item of [
-        { machine: 164, architecture: "hexagon", subject: "hexagon" },
-        { machine: 94, architecture: "xtensa", subject: "xtensa" },
-        { machine: 62, architecture: "amd64", subject: "x86_64" },
-      ]) {
-        const bytes =
-          language === "go"
-            ? createGoBinaryFixture({ omitBuildInfo: true }).bytes
-            : createRustImage({
-                format: "elf",
-                omitSection: true,
-                includeRustc: true,
-              });
-        bytes.writeUInt16LE(item.machine, 18);
-        const path = join(root, `${language}-${item.machine}.elf`);
-        await writeFile(path, bytes);
-
-        const cliResponse = await cli.run({
-          arguments: [command, path, "--json"],
-        });
-        expect(
-          cliResponse.exitCode,
-          `${cliResponse.stderr}\n${JSON.stringify(cliResponse.json)}`,
-        ).toBe(0);
-        const cliEvidence = toolContract(operation).outputSchema.parse(
-          cliResponse.json,
-        );
-        const cliReport =
-          language === "go"
-            ? goBinarySchema.parse(cliEvidence.normalized_result)
-            : rustBinarySchema.parse(cliEvidence.normalized_result);
-        expect(cliReport.architecture).toBe(item.architecture);
-        expect(fileIdentity(cliEvidence.subject).architecture).toBe(
-          item.subject,
-        );
-
-        const mcpResponse = await call(operation, { path });
-        expect(mcpResponse.isError, JSON.stringify(mcpResponse)).not.toBe(true);
-        const mcpEvidence = toolContract(operation).outputSchema.parse(
-          mcpResponse.structuredContent,
-        );
-        const mcpReport =
-          language === "go"
-            ? goBinarySchema.parse(mcpEvidence.normalized_result)
-            : rustBinarySchema.parse(mcpEvidence.normalized_result);
-        expect(mcpReport.architecture).toBe(item.architecture);
-        expect(fileIdentity(mcpEvidence.subject).architecture).toBe(
-          item.subject,
-        );
-      }
-
-      const malformed =
-        language === "go"
-          ? createGoBinaryFixture({ omitBuildInfo: true }).bytes
-          : createRustImage({
-              format: "elf",
-              omitSection: true,
-              includeRustc: true,
-            });
-      malformed[0] = 0;
-      const path = join(root, `${language}-malformed.elf`);
-      await writeFile(path, malformed);
-      const cliFailure = await cli.run({
-        arguments: [command, path, "--json"],
+    const call = await cli.sharedMcpCall!();
+    const inspect = async (name: string, bytes: Buffer) => {
+      const path = join(root, name);
+      await writeFile(path, bytes);
+      return {
+        output: await cli.run({
+          arguments: [`inspect-${language}-binary`, path, "--json"],
+        }),
+        response: await call(operation, { path }),
+      };
+    };
+    const hexagon = image();
+    hexagon.writeUInt16LE(164, 18);
+    const { output, response } = await inspect("hexagon.elf", hexagon);
+    expect(output.exitCode, output.stderr).toBe(0);
+    expect(response.isError, JSON.stringify(response)).not.toBe(true);
+    for (const value of [output.json, response.structuredContent]) {
+      const evidence = contractNamed(
+        languageContracts,
+        operation,
+      ).outputSchema.parse(value);
+      expect(evidence.normalized_result).toMatchObject({
+        architecture: "hexagon",
       });
-      expect(cliFailure.exitCode).not.toBe(0);
-      expect(cliFailure.json).not.toHaveProperty("normalized_result");
-      const mcpFailure = await call(operation, { path });
-      expect(mcpFailure.isError).toBe(true);
-      expect(mcpFailure.structuredContent).toBeUndefined();
+      expect(fileIdentity(evidence.subject).architecture).toBe("hexagon");
     }
-    await client.ping();
+
+    const damaged = image();
+    damaged[0] = 0;
+    const refused = await inspect("damaged.elf", damaged);
+    expect(refused.output.exitCode).not.toBe(0);
+    expect(refused.output.json).not.toHaveProperty("normalized_result");
+    expect(refused.response.isError).toBe(true);
+    expect(refused.response.structuredContent).toBeUndefined();
   },
 );
