@@ -624,7 +624,11 @@ For ELF, read `architecture`, `bits` and `byte_order` together from the
 complete Evidence's `normalized_result` or the summary Evidence's
 `normalized_result.summary`. For example, `riscv` alone does not distinguish
 RV32 from RV64. These header facts are available even when
-`subject.identity.architecture` is null.
+`subject.identity.architecture` is null. A static Xtensa executable can
+report `xtensa`, `32` and `little` with complete coverage and zero dynamic
+exports. An empty export list does not mean the file contains no code.
+In CLI JSON with `--detail summary --evidence_output`, the outer `summary`
+field holds the Evidence: read `summary.normalized_result.summary`.
 
 For a small initial MCP reply, select
 `detail: "summary"`; this retains the complete Evidence and

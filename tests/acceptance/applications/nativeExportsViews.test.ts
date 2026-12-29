@@ -141,18 +141,25 @@ cliTest.for(["pe", "elf"] as const)(
   },
 );
 
-cliTest(
-  "preserves ELF machine, class and byte order in a RISC-V export summary",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-export-rv32-");
+const EM_RISCV = 243;
+const EM_XTENSA = 94;
+const ET_EXEC = 2;
+
+cliTest.for([
+  { architecture: "riscv", machine: EM_RISCV, dynamicSymbols: true },
+  { architecture: "xtensa", machine: EM_XTENSA, dynamicSymbols: false },
+] as const)(
+  "preserves ELF machine, class and byte order in a $architecture export summary",
+  async ({ architecture, machine, dynamicSymbols }, { cli }) => {
+    const root = await createTestTempDirectory("rea-export-elf32-");
     const path = join(root, "example.elf");
-    const EM_RISCV = 243;
-    const ET_EXEC = 2;
+    const symbols = dynamicSymbols ? [{ name: "example" }] : [];
     const bytes = elfExportImage({
       bits: 32,
       little: true,
-      machine: EM_RISCV,
-      symbols: [{ name: "example" }],
+      machine,
+      dynamicSymbols,
+      symbols,
     });
     bytes.writeUInt16LE(ET_EXEC, 16);
     await writeFile(path, bytes);
@@ -162,18 +169,21 @@ cliTest(
     const parent = exportsContract.outputSchema.parse(complete.json);
     const identity = {
       format: "elf",
-      architecture: "riscv",
+      architecture,
       bits: 32,
       byte_order: "little",
     };
-    expect(parent.normalized_result).toMatchObject(identity);
+    expect(parent.normalized_result).toMatchObject({
+      ...identity,
+      coverage: { status: "complete", exports: symbols.length },
+    });
     const result = await cli.run({
       arguments: [
         ...args,
         "--detail",
         "summary",
         "--evidence_output",
-        join(root, "rv32.bundle.json"),
+        join(root, "elf32.bundle.json"),
       ],
     });
     expect(result.exitCode, result.stderr).toBe(0);
@@ -181,7 +191,7 @@ cliTest(
       summary: {
         normalized_result: {
           parent_evidence_id: parent.evidence_id,
-          summary: { ...identity, export_count: 1 },
+          summary: { ...identity, export_count: symbols.length },
         },
       },
     });
