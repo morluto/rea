@@ -232,6 +232,11 @@ describe("a registration of another copy of the running REA build", () => {
       ...reaManifest,
       version: "7.2.0",
       dependencies: { [dependency]: "1.0.0" },
+      files: [
+        "dist",
+        "npm-shrinkwrap.json",
+        "scripts/lib/runtime-admission.mjs",
+      ],
     });
     await mkdir(join(root, "dist", "mcp"), { recursive: true });
     await writeFile(join(root, "dist", "mcp", "main.js"), mcpEntry);
@@ -257,6 +262,7 @@ describe("a registration of another copy of the running REA build", () => {
   ) => {
     const home = await createTestTempDirectory("rea-same-build-");
     const running = await installBuild(cacheEntry(home, "af752b90495482d7"));
+    await writeFile(join(dirname(running), "unpublished-build-step.mjs"), "");
     const script = await installBuild(
       cacheEntry(home, "9b9809298fe40d2c"),
       saved,
