@@ -114,6 +114,7 @@ export interface SetupHost extends HostPlatform {
   skillDestinations(clientIds: readonly string[]): readonly SkillDestination[];
   readonly registrationCommand: readonly string[];
   readonly registrationCommandBlocker?: string;
+  readonly cliInvocation: string;
   readonly nodeVersion: string;
   macosVersion(): Promise<string | undefined>;
   linuxDistribution(): Promise<LinuxDistribution | undefined>;
