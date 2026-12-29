@@ -1,14 +1,10 @@
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
-import {
-  canonicalOutputSchema,
-  withCanonicalOutputSchema,
-} from "../../fixtures/canonicalOutputSchema.js";
+import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import {
   advertisedMcpToolSchemas,
   assertRecordedMcpEvidence,
 } from "../../fixtures/advertisedMcpTool.js";
 import { createHash } from "node:crypto";
-import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { phaseArrival } from "../../support/lifecycleHarness.js";
 import { EvmInterfaceService } from "../../../src/application/evm/EvmInterfaceService.js";
@@ -457,17 +453,10 @@ it("returns the exact inferred interface summary while preserving complete defau
     serverOptions: { evmInterface: new EvmInterfaceService({ inspect }) },
   });
   onTestFinished(harness.close);
-  const definition = (await harness.client.listTools()).tools.find(
-    (tool) => tool.name === "inspect_evm_interface",
+  const { advertised: definition } = await advertisedMcpToolSchemas(
+    harness.client,
+    "inspect_evm_interface",
   );
-  if (definition === undefined) throw new Error("Missing EVM output schema");
-  const ajv = new Ajv2020({ strict: false, validateFormats: false });
-  const inputSchema: Record<string, unknown> = definition.inputSchema;
-  const outputSchema: Record<string, unknown> = canonicalOutputSchema(
-    definition.name,
-  );
-  expect(ajv.validateSchema(inputSchema)).toBe(true);
-  expect(ajv.validateSchema(outputSchema)).toBe(true);
   const input = { path: value.artifact.path, encoding: "hex" };
   let original;
   for (const detail of [undefined, "complete"] as const) {

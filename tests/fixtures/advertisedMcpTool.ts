@@ -44,6 +44,7 @@ export const advertisedMcpToolSchemas = async (
   expect(ajv.validateSchema(canonicalInput)).toBe(true);
   expect(ajv.validateSchema(outputSchema)).toBe(true);
   return {
+    advertised,
     name: advertised.name,
     toolDefinition: withCanonicalOutputSchema(advertised),
     ajv,
