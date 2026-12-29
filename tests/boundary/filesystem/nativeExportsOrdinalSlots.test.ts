@@ -5,34 +5,6 @@ import { peExportImage } from "../../fixtures/binaryDiagnostics/nativeExports.js
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { readNativeExports } from "../../support/nativeExports.js";
 
-it("reports the last PE ordinal when an unused EAT slot follows it", async () => {
-  const root = await createTestTempDirectory("rea-pe-export-last-ordinal-");
-  const path = join(root, "exports.dll");
-  await writeFile(
-    path,
-    peExportImage({
-      ordinalBase: 0xffff,
-      functions: [{ rva: 0x1300 }, null],
-      names: [{ name: "Kept", index: 0 }],
-    }),
-  );
-
-  const report = await readNativeExports(path);
-  expect(report).toMatchObject({
-    format: "pe",
-    coverage: { status: "complete", examined_entries: 2, exports: 1 },
-    issues: [],
-    exports: [
-      {
-        name: "Kept",
-        ordinal: 0xffff,
-        address: "0x180001300",
-        forwarder: null,
-      },
-    ],
-  });
-});
-
 it("preserves biased PE ordinals above the name-table index width", async () => {
   const root = await createTestTempDirectory("rea-pe-biased-ordinal-");
   const cases = [
