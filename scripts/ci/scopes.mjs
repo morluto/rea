@@ -177,6 +177,14 @@ const VERIFIER_COMMAND_INPUTS = [
   VERIFIER_COMMAND_OWNER,
 ];
 
+export const SQLITE_TEST_INPUTS = [
+  "src/application/sqlite/**",
+  "tests/boundary/sqlite/**",
+  "tests/fixtures/sqlite/**",
+  "tests/acceptance/sqliteDatabaseCli.test.ts",
+  "tests/boundary/mcp/serverLifecycleMcp.test.ts",
+];
+
 export const PATH_SCOPES = {
   python: [
     "bridge/**/*.py",
@@ -674,7 +682,7 @@ export const PATH_SCOPES = {
     "src/domain/sqlite/**",
     "src/domain/sqliteFormat.ts",
     "src/contracts/sqlite/**",
-    "src/application/sqlite/**",
+    ...SQLITE_TEST_INPUTS,
     "src/ports/sqlite/**",
     "src/composition/capabilityServices.ts",
     "src/composition/sqlite.ts",
@@ -716,10 +724,6 @@ export const PATH_SCOPES = {
     "src/contracts/cliCommandNames.ts",
     "src/cliLogging.ts",
     "src/cli/commandCancellation.ts",
-    "tests/boundary/sqlite/**",
-    "tests/fixtures/sqlite/**",
-    "tests/acceptance/sqliteDatabaseCli.test.ts",
-    "tests/boundary/mcp/serverLifecycleMcp.test.ts",
     ".github/workflows/sqlite-runtime.yml",
   ],
   browser: [
