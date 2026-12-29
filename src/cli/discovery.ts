@@ -27,7 +27,10 @@ import {
   type LlmsSource,
 } from "./commandManifests.js";
 import { cliCommand, cliCommands } from "./commandRegistry.js";
-import { suggestRootCommand } from "./rootCommandSuggestion.js";
+import {
+  LIFECYCLE_COMMANDS,
+  suggestRootCommand,
+} from "./rootCommandSuggestion.js";
 import { cliInvocation } from "../application/ClientRegistrationIdentity.js";
 import { unknownCommandReply } from "./unknownCommandReply.js";
 import { cliFailurePresentation, renderFailure } from "./outputEnvelope.js";
@@ -100,12 +103,17 @@ const publicInvocation = ({ variables, platform }: UpdateEnvironment): string =>
   cliInvocation(variables, platform);
 
 const rootPage = (cli: CliInstance, invocation: Invocation): string =>
-  formatRootHelp(cli.name, invocation.rootCommands ?? rootHelpCommands(cli));
+  formatRootHelp(
+    cli.name,
+    invocation.rootCommands ?? rootHelpCommands(cli),
+    invocation.environment,
+  );
 
 export const recordedDiscoveryPage = (
   global: CliGlobalArguments,
   controls: ParsedCliOutputArguments,
   stdoutIsTerminal: boolean,
+  environment: UpdateEnvironment,
 ): { readonly text: string; readonly exitCode: number } | undefined => {
   const commands = recordedCliRootCommands();
   if (commands === undefined) return undefined;
@@ -119,7 +127,7 @@ export const recordedDiscoveryPage = (
         : commands.filter((row) => row.name === scope);
     if (recorded.length === 0) return undefined;
     page = llmsPage(name, { recorded }, controls);
-  } else page = answer(formatRootHelp(name, commands));
+  } else page = answer(formatRootHelp(name, commands, environment));
   return {
     text: presentDiscoveryAnswer(page, controls, stdoutIsTerminal),
     exitCode: page.exitCode,
@@ -134,11 +142,21 @@ const byCommandName = (
 const formatRootHelp = (
   name: string,
   commands: readonly HelpCommandRow[],
+  environment: UpdateEnvironment,
 ): string =>
   formatCommandListHelp(name, {
     version: PRODUCT_IDENTITY.packageVersion,
     description: CLI_DESCRIPTION,
-    commands: commands.toSorted(byCommandName),
+    leading: {
+      title: "Set up and maintain REA",
+      commands: LIFECYCLE_COMMANDS.flatMap((lifecycle) =>
+        commands.filter((command) => command.name === lifecycle),
+      ),
+    },
+    commands: commands
+      .filter((command) => !LIFECYCLE_COMMANDS.includes(command.name))
+      .toSorted(byCommandName),
+    hint: `New to REA? Run \`${publicInvocation(environment)} setup\` to connect it to your AI agent.`,
     globalOptions: {
       ...commandGlobalOptions,
       root: {
