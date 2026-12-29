@@ -8,7 +8,7 @@ import { expect, it, vi } from "vitest";
 
 import TestProgressReporter from "../../../scripts/ci/test-progress-reporter.mjs";
 import { execFileOutput } from "../../../src/process/ExecFileOutput.js";
-import { createDeferred } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 import { awaitAcknowledgement } from "../../fixtures/lifecycleAcknowledgement.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { copyScriptsWithImports } from "../../support/scriptImportClosure.js";

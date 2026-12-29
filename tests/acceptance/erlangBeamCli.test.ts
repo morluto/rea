@@ -4,7 +4,8 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { expect } from "vitest";
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../src/cli/contractCliDescription.js";
+import { ERLANG_BEAM_TOOL_CONTRACTS } from "../../src/contracts/erlang/beamToolContracts.js";
 import {
   erlangBeamChunksFixture,
   erlangBeamFixture,
@@ -18,7 +19,8 @@ import { cliTest, type TestCli } from "../support/cli/cliFixture.js";
 
 const sharedMcp = lazyLocalToolsMcp();
 
-const completeBeamEvidenceSchema = toolContract(
+const completeBeamEvidenceSchema = contractNamed(
+  ERLANG_BEAM_TOOL_CONTRACTS,
   "inspect_erlang_beam",
 ).outputSchema.safeExtend({ normalized_result: erlangBeamSchema });
 

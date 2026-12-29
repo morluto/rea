@@ -12,6 +12,7 @@ import {
 } from "../domain/desktop/zipArchive.fixture.js";
 import {
   APPLET_AID,
+  extendedJavaCardComponents,
   javaCardApplets,
   javaCardHeader,
   PACKAGE_AID,
@@ -64,6 +65,27 @@ it("reports package, applets and component sizes", async () => {
       { name: "Applet", path: APPLET.name, size: javaCardApplets().length },
       { name: "Method", path: METHOD.name, size: 300 },
     ],
+  });
+});
+
+it("reports an extended Applet as unsupported and keeps directory facts", async () => {
+  const { header, applet } = extendedJavaCardComponents();
+  const extendedHeader = { ...HEADER, data: header };
+  const extendedApplet = { ...APPLET, data: applet };
+  expect(await observe([extendedHeader, extendedApplet])).toMatchObject({
+    header_status: "unsupported",
+    format_version: "2.3",
+    applet_status: "unsupported",
+    applets: [],
+    component_count: 2,
+  });
+  expect(await observe([extendedHeader])).toMatchObject({
+    applet_status: "absent",
+  });
+  expect(
+    await observe([extendedHeader, { ...extendedApplet, crc: 0 }]),
+  ).toMatchObject({
+    applet_status: "unreadable",
   });
 });
 

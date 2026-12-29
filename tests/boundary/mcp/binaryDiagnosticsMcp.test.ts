@@ -23,10 +23,8 @@ import { withAdmittedAnalysis } from "../../../src/server/analysisAdmission.js";
 import { silentLogger } from "../../../src/logger.js";
 import { ArtifactResourceScope } from "../../../src/resources/index.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import {
-  createDeferred,
-  createTestBinarySession,
-} from "../../fixtures/binarySession.js";
+import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 import {
   binaryLayoutFixture,
   BINARY_LAYOUT_TEST_PROVIDER,
@@ -457,7 +455,7 @@ it("records inline layout with compact schemas and canonical path checks", async
   );
   const evidence = assertRecordedMcpEvidence(
     response,
-    "inspect_binary_layout",
+    toolContract("inspect_binary_layout"),
     session,
     value,
     "observed",
@@ -622,7 +620,7 @@ it("records a portable export inventory through MCP without a binary target", as
   });
   assertRecordedMcpEvidence(
     response,
-    "inspect_native_exports",
+    toolContract("inspect_native_exports"),
     session,
     parseNativeExports(bytes, {
       path,

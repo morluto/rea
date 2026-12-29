@@ -18,7 +18,19 @@ const sourcePathsByDestination = (diff) => {
   return changes;
 };
 
-export const gitRepository = (cwd = process.cwd()) => {
+const prefetchBlobs = (cwd, paths, ...command) => {
+  const lines = paths.filter((path) => !/[\r\n]/u.test(path));
+  if (lines.length < 2) return;
+  execFileSync("git", ["--literal-pathspecs", ...command], {
+    cwd,
+    input: "--\n" + lines.join("\n") + "\n",
+  });
+};
+
+export const gitRepository = (
+  cwd = process.cwd(),
+  { prefetch = false } = {},
+) => {
   const maxBuffer = 512 * 1024 * 1024;
   const git = (...args) =>
     execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer }).trimEnd();
@@ -86,14 +98,56 @@ export const gitRepository = (cwd = process.cwd()) => {
       return changes;
     },
     readFile: (revision, path) => git("show", `${revision}:${path}`),
+    regularFilesAtHead: (paths) => {
+      const modes = git(
+        "--literal-pathspecs",
+        "ls-tree",
+        "-rz",
+        "--format=%(objectmode)",
+        "HEAD",
+        "--",
+        ...paths,
+      )
+        .split("\0")
+        .filter(Boolean);
+      return (
+        modes.length === paths.length &&
+        modes.every((mode) => mode === "100644" || mode === "100755")
+      );
+    },
     listFiles: (revision, directories) =>
       git("ls-tree", "-r", "-z", "--name-only", revision, "--", ...directories)
         .split("\0")
         .filter(Boolean),
-    readChangedBlobs: (ids, staged) =>
-      readBlobs("diff", ids, ids, staged ? maxBuffer * 2 : maxBuffer),
+    readChangedBlobs: (base, staged, pathsById) => {
+      if (prefetch && staged)
+        prefetchBlobs(
+          cwd,
+          [...pathsById.values()],
+          "diff",
+          "--cached",
+          "--no-renames",
+          "--shortstat",
+          "--stdin",
+          "--end-of-options",
+          base,
+        );
+      const ids = [...pathsById.keys()];
+      return readBlobs("diff", ids, ids, staged ? maxBuffer * 2 : maxBuffer);
+    },
     readFiles: (revision, paths) => {
       if (!paths.length) return new Map();
+      if (prefetch)
+        prefetchBlobs(
+          cwd,
+          paths,
+          "backfill",
+          "--no-sparse",
+          "--no-walk",
+          "--children",
+          revision,
+          "--stdin",
+        );
       const objects = new Map();
       const smallSnapshot =
         paths.length <= 32 && /^[0-9a-f]{40}$/iu.test(revision);

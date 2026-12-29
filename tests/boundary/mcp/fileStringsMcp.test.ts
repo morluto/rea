@@ -4,10 +4,8 @@ import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
-import {
-  createDeferred,
-  createTestBinarySession,
-} from "../../fixtures/binarySession.js";
+import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { analysisParameterLimitSchema } from "../../../src/domain/analysisSettingDefinitions.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";

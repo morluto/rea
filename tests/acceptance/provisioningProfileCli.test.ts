@@ -2,7 +2,8 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../src/cli/contractCliDescription.js";
+import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../../src/contracts/native/binaryDiagnosticsToolContracts.js";
 import { lazyLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import {
@@ -41,7 +42,10 @@ cliTest(
       }),
     ]);
     expect(command.exitCode, command.stderr).toBe(0);
-    const contract = toolContract("inspect_provisioning_profile");
+    const contract = contractNamed(
+      BINARY_DIAGNOSTICS_TOOL_CONTRACTS,
+      "inspect_provisioning_profile",
+    );
     const [fromCli, fromMcp] = [command.json, response.structuredContent].map(
       (value) => contract.outputSchema.parse(value).normalized_result,
     );

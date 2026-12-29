@@ -5,7 +5,9 @@ import { gzipSync } from "node:zlib";
 import { expect } from "vitest";
 import { z } from "zod";
 import { readEvidenceBundle } from "../../../src/application/EvidenceBundleFiles.js";
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { ERLANG_BEAM_TOOL_CONTRACTS } from "../../../src/contracts/erlang/beamToolContracts.js";
+import { ANALYSIS_VIEW_TOOL_CONTRACTS } from "../../../src/contracts/analysisViewToolContracts.js";
 import { erlangBeamSchema } from "../../../src/domain/erlang/beam.js";
 import { evidenceSchema } from "../../../src/domain/evidence.js";
 import { digestCanonicalValue } from "../../../src/domain/canonicalDigest.js";
@@ -18,11 +20,17 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest, type SharedMcpCall } from "../../support/cli/cliFixture.js";
 import { inspectViewBundleArgs } from "../../support/cli/inspectEvidenceView.js";
 
-const contract = toolContract("inspect_erlang_beam");
+const contract = contractNamed(
+  ERLANG_BEAM_TOOL_CONTRACTS,
+  "inspect_erlang_beam",
+);
 const completeSchema = contract.outputSchema.safeExtend({
   normalized_result: erlangBeamSchema,
 });
-const viewContract = toolContract("inspect_analysis_view");
+const viewContract = contractNamed(
+  ANALYSIS_VIEW_TOOL_CONTRACTS,
+  "inspect_analysis_view",
+);
 const deliveredSchema = z.object({ summary: evidenceSchema });
 
 const checkSelectors = async (

@@ -2425,6 +2425,23 @@ const runtime = (members: JsonObject) => (document: JsonObject) => {
 
 it.each<[string, (document: JsonObject) => void, string[], JsonObject]>([
   [
+    "a missing operating system and blank architecture",
+    (document) => {
+      delete document.os;
+      document.architecture = "  ";
+    },
+    ["lacks nonempty os, architecture."],
+    { os: null, architecture: null, user: "nobody" },
+  ],
+  [
+    "a null architecture",
+    (document) => {
+      document.architecture = null;
+    },
+    ["lacks nonempty architecture."],
+    { architecture: null, user: "nobody" },
+  ],
+  [
     "invalid rootfs.diff_ids members",
     (document) => {
       document.rootfs = { diff_ids: ["", "sha256:kept", 7, ""] };

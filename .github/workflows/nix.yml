@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/nix.yml
+      - scripts/ci/archive-build-sources.sh
       - flake.nix
       - flake.lock
       - nix/**
@@ -43,10 +44,29 @@ jobs:
           - runner: ubuntu-24.04-arm
             system: aarch64-linux
     steps:
+      - name: Detect path-limited Git backfill
+        if: github.event.repository.visibility == 'public'
+        run: |
+          if [[ $(git version) =~ ^git\ version\ ([0-9]+)\.([0-9]+) ]] &&
+            (( BASH_REMATCH[1] > 2 || (BASH_REMATCH[1] == 2 && BASH_REMATCH[2] >= 55) )); then
+            echo "CI_PREFETCH_ARCHIVE=true" >> "$GITHUB_ENV"
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Check the flake and boot the NixOS guest
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/docs/
+            !/website/
+            /website/public/assets/licenses/
+            !/tests/
+            /tests/boundary/filesystem/nixToolchain.test.ts
+            ${{ env.CI_PREFETCH_ARCHIVE == 'true' && '!/**' || '' }}
+            /.gitattributes
+            /.nvmrc
+            /scripts/ci/archive-build-sources.sh
+      - name: Check the flake and boot both NixOS guests
         env:
           NIX_IMAGE: nixos/nix:2.36.1@sha256:c6d705b3a31501522d4492c4c136d785618a593ea0f30a6be1cbf3e5d8e0fc90
           NIX_CONFIG: |
@@ -56,7 +76,7 @@ jobs:
           EXPECTED_SYSTEM: ${{ matrix.system }}
         shell: bash
         run: |
-          git archive HEAD | docker run --rm -i -w /source -e NIX_CONFIG -e EXPECTED_SYSTEM "$NIX_IMAGE" bash -euc '
+          bash scripts/ci/archive-build-sources.sh nix | docker run --rm -i -w /source -e NIX_CONFIG -e EXPECTED_SYSTEM "$NIX_IMAGE" bash -euc '
             tar -xf -
             test "$(nix eval --impure --raw --expr builtins.currentSystem)" = "$EXPECTED_SYSTEM"
             nix flake check --no-write-lock-file -L
@@ -78,6 +98,16 @@ jobs:
               sha256sum --check "$HOME/client.sha256"
             )
             nix build --no-link -L --file nix/test-home-manager.nix
-            nix build --no-link -L --file nix/test-home-manager.nix vm
-            nix build --no-write-lock-file --no-link -L .#nixos-test
+            home_vm=$(nix path-info --derivation --file nix/test-home-manager.nix vm)
+            system_vm=$(nix path-info --derivation --no-write-lock-file .#nixos-test)
+            test "$home_vm" != "$system_vm"
+            time nix build --no-link -L "$home_vm^*" "$system_vm^*"
+            if [[ -r /sys/fs/cgroup/memory.peak && -r /sys/fs/cgroup/memory.stat ]]; then
+              printf "Peak container memory %s bytes\n" "$(</sys/fs/cgroup/memory.peak)"
+              while read -r kind bytes; do
+                case "$kind" in
+                  anon|file) printf "Post-build %s memory %s bytes\n" "$kind" "$bytes" ;;
+                esac
+              done < /sys/fs/cgroup/memory.stat
+            fi
           '

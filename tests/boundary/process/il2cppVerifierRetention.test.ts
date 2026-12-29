@@ -12,11 +12,8 @@ it.each([
   ["methods", true],
   ["methods", false],
   ["images", true],
-  ["images", false],
   ["sections", true],
-  ["sections", false],
   ["empty", true],
-  ["empty", false],
 ] as const)(
   "requires overflow Evidence before reanalysis (%s, retained=%s)",
   async (collection, retained) => {

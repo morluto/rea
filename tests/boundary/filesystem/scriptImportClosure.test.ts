@@ -75,16 +75,34 @@ it("follows package imports to the file Node loads and leaves build output to th
       "scripts/entry.mjs": [
         'import "#helper";',
         'const worker = await import("#worker");',
+        'import "#dist/domain/evidenceBundle.js";',
+        'import "#dist/local.js";',
       ].join("\n"),
       "scripts/lib/helper.mjs": "export const helper = 1;\n",
       "src/worker.ts": "export const worker = 1;\n",
+      "scripts/local.mjs": "export const local = 1;\n",
     },
-    { "#helper": "./scripts/lib/helper.mjs", "#worker": "./dist/worker.js" },
+    {
+      "#helper": "./scripts/lib/helper.mjs",
+      "#worker": "./dist/worker.js",
+      "#dist/*": "./dist/*",
+      "#dist/local.js": "./scripts/local.mjs",
+    },
   );
   expect(await scriptImportClosure(["scripts/entry.mjs"], root)).toEqual([
     "scripts/entry.mjs",
     "scripts/lib/helper.mjs",
+    "scripts/local.mjs",
   ]);
+});
+
+it("does not assume a build alias without its package mapping", async () => {
+  const root = await repository({
+    "scripts/entry.mjs": 'import "#dist/domain/evidenceBundle.js";\n',
+  });
+  await expect(
+    scriptImportClosure(["scripts/entry.mjs"], root),
+  ).rejects.toThrow("Cannot resolve package import");
 });
 
 it("refuses a missing import or one outside the repository", async () => {

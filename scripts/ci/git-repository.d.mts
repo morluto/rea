@@ -1,10 +1,15 @@
 import type { ChangePlanRepository } from "./change-plan.mjs";
 
-export function gitRepository(cwd?: string): ChangePlanRepository & {
+export function gitRepository(
+  cwd?: string,
+  options?: { readonly prefetch?: boolean },
+): ChangePlanRepository & {
+  readonly regularFilesAtHead: (paths: readonly string[]) => boolean;
   readonly gitPath: (path: string) => string;
   readonly readChangedBlobs: (
-    ids: readonly string[],
+    base: string,
     staged: boolean,
+    pathsById: ReadonlyMap<string, string>,
   ) => ReadonlyMap<string, string>;
   readonly changedSources: (
     base: string,

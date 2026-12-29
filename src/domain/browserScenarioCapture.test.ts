@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 
 import { expect, it } from "vitest";
 
+import { refusedAt } from "../../tests/support/issueFacts.js";
+
 import { sanitizeBrowserUrl } from "./browserObservation.js";
 import { browserScenarioCaptureSchema } from "./browserScenarioCapture.js";
 import { DEFAULT_BROWSER_SCENARIO_CAPTURE_LIMITS } from "./browserScenarioCaptureLimits.js";
@@ -36,25 +38,35 @@ it("keeps unobserved redirect predecessors distinct from linked transactions", (
     redirected_from_transaction_id: "request-0",
   };
   expect(browserScenarioEventSchema.parse(linked)).toEqual(linked);
-  for (const invalid of [
-    { transaction_id: undefined },
-    { redirected_from_transaction_id: undefined },
-    { redirected_from_transaction_id: linked.redirected_from_transaction_id },
-    { redirected_from_transaction_state: undefined },
-  ]) {
+  for (const [invalid, path] of [
+    [{ transaction_id: undefined }, ""],
+    [{ redirected_from_transaction_id: undefined }, ""],
+    [
+      { redirected_from_transaction_id: "request-0" },
+      "redirected_from_transaction_state",
+    ],
+    [
+      { redirected_from_transaction_state: undefined },
+      "redirected_from_transaction_state",
+    ],
+  ] as const) {
     expect(
-      browserScenarioEventSchema.safeParse({ ...unknown, ...invalid }).success,
-    ).toBe(false);
+      refusedAt(browserScenarioEventSchema, { ...unknown, ...invalid }),
+    ).toEqual([path]);
   }
 });
 
 it("requires a three-digit status on responses and a failure reason on failed requests", () => {
   const response = { ...request, kind: "response", status: 999 };
   expect(browserScenarioEventSchema.parse(response)).toEqual(response);
-  for (const status of [null, 99, 1000]) {
+  for (const [status, path] of [
+    [null, ""],
+    [99, "status"],
+    [1000, "status"],
+  ] as const) {
     expect(
-      browserScenarioEventSchema.safeParse({ ...response, status }).success,
-    ).toBe(false);
+      refusedAt(browserScenarioEventSchema, { ...response, status }),
+    ).toEqual([path]);
   }
   const failed = {
     ...request,
@@ -63,11 +75,11 @@ it("requires a three-digit status on responses and a failure reason on failed re
   };
   expect(browserScenarioEventSchema.parse(failed)).toEqual(failed);
   expect(
-    browserScenarioEventSchema.safeParse({ ...failed, failure: null }).success,
-  ).toBe(false);
+    refusedAt(browserScenarioEventSchema, { ...failed, failure: null }),
+  ).toEqual([""]);
   expect(
-    browserScenarioEventSchema.safeParse({ ...failed, status: 500 }).success,
-  ).toBe(false);
+    refusedAt(browserScenarioEventSchema, { ...failed, status: 500 }),
+  ).toEqual([""]);
 });
 
 it("keeps WebSocket payload representation tied to its payload type", () => {
@@ -84,11 +96,11 @@ it("keeps WebSocket payload representation tied to its payload type", () => {
   expect(browserScenarioEventSchema.parse(text)).toEqual(text);
   expect(browserScenarioEventSchema.parse(binary)).toEqual(binary);
   expect(
-    browserScenarioEventSchema.safeParse({
+    refusedAt(browserScenarioEventSchema, {
       ...binary,
       payload_text: text.payload_text,
-    }).success,
-  ).toBe(false);
+    }),
+  ).toEqual([""]);
 });
 
 const notRequested = { state: "not_requested" } as const;
@@ -121,9 +133,9 @@ it("requires a null fingerprint for redacted storage secrets", () => {
   expect(browserStepArtifactsSchema.parse(artifacts(null))).toEqual(
     artifacts(null),
   );
-  expect(browserStepArtifactsSchema.safeParse(artifacts(digest)).success).toBe(
-    false,
-  );
+  expect(refusedAt(browserStepArtifactsSchema, artifacts(digest))).toEqual([
+    "storage.value.local_storage.0.value_sha256",
+  ]);
 });
 
 const captureFixture = (artifacts: BrowserStepArtifacts = noArtifacts) => ({
@@ -317,17 +329,17 @@ it("requires resolved event limits and accounts for dropped events by kind", () 
 
 it("derives equality eligibility from exact completeness state", () => {
   expect(
-    browserScenarioCompletenessSchema.safeParse({
+    refusedAt(browserScenarioCompletenessSchema, {
       ...complete,
       equality_eligible: false,
-    }).success,
-  ).toBe(false);
+    }),
+  ).toEqual(["equality_eligible"]);
   expect(
-    browserScenarioCompletenessSchema.safeParse({
+    refusedAt(browserScenarioCompletenessSchema, {
       status: "incomplete",
       equality_eligible: false,
       missing_sections: ["dom"],
       truncated_sections: ["events"],
-    }).success,
-  ).toBe(false);
+    }),
+  ).toEqual(["truncated_sections"]);
 });

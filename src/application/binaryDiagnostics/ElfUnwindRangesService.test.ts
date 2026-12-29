@@ -252,6 +252,9 @@ it.each([
     "short page",
     (value: ElfUnwindRanges) => {
       value.ranges.pop();
+      value.cies = value.cies.filter(
+        ({ index }) => index === value.ranges[0]!.cie_index,
+      );
       value.page.returned = 1;
       value.page.next_offset = 1;
     },

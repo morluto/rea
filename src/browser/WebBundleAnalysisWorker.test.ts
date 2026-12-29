@@ -213,6 +213,29 @@ const delayedReadyProgram = `
 
 const exitBeforeReadyProgram = `process.exit(0);`;
 
+const workerArguments = (mode: TestMode): string[] => {
+  const inline = (program: string) => ["--input-type=module", "-e", program];
+  const withTypeScript = (program: string) => [
+    "--import",
+    import.meta.resolve("tsx"),
+    ...inline(program),
+  ];
+  switch (mode.kind) {
+    case "source":
+      return withTypeScript(
+        sourceWorkerProgram(mode.hangMarker, mode.oomMarker, mode.stderrMarker),
+      );
+    case "result":
+      return withTypeScript(resultWorkerProgram(mode.encoding));
+    case "delayed-ready":
+      return inline(delayedReadyProgram);
+    case "exit-before-ready":
+      return inline(exitBeforeReadyProgram);
+    case "protocol":
+      return inline(protocolWorkerProgram(mode.failure));
+  }
+};
+
 interface SpawnedTestProcess {
   readonly process: ProviderProcessHandle;
   readonly root: string | undefined;
@@ -227,31 +250,9 @@ const launcherFor = (
 ): typeof spawnOwnedProviderProcess => {
   let failCleanup = options.failCleanupOnce ?? false;
   return async (request) => {
-    const loader = import.meta.resolve("tsx");
-    const program =
-      mode.kind === "source"
-        ? sourceWorkerProgram(
-            mode.hangMarker,
-            mode.oomMarker,
-            mode.stderrMarker,
-          )
-        : mode.kind === "delayed-ready"
-          ? delayedReadyProgram
-          : mode.kind === "exit-before-ready"
-            ? exitBeforeReadyProgram
-            : mode.kind === "result"
-              ? resultWorkerProgram(mode.encoding)
-              : protocolWorkerProgram(mode.failure);
     const spawned = await spawnOwnedProviderProcess({
       ...request,
-      arguments: [
-        ...request.arguments.slice(0, -1),
-        "--import",
-        loader,
-        "--input-type=module",
-        "-e",
-        program,
-      ],
+      arguments: [...request.arguments.slice(0, -1), ...workerArguments(mode)],
     });
     options.onSpawn?.({ process: spawned.process, root: request.cwd });
     return {

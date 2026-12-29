@@ -15,7 +15,9 @@ import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { inesFixture, nes2Fixture } from "../fixtures/ines.js";
 import { writeOrderedZip } from "../fixtures/artifactEntryOrder.js";
 import { ZIP_PACKAGE_FORMATS } from "../../src/domain/zipPackageFormat.js";
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../src/cli/contractCliDescription.js";
+import { OPEN_BINARY_TOOL_CONTRACT } from "../../src/contracts/openBinaryToolContract.js";
+import { SESSION_TOOL_CONTRACTS } from "../../src/contracts/sessionToolContracts.js";
 import { buildBinary } from "plist";
 
 cliTest(
@@ -31,7 +33,7 @@ cliTest(
       true,
     );
     expect(
-      toolContract("open_binary").outputSchema.parse(opened.structuredContent)
+      OPEN_BINARY_TOOL_CONTRACT.outputSchema.parse(opened.structuredContent)
         .result,
     ).toMatchObject({ format: "plist" });
     const bytes = inesFixture();
@@ -66,7 +68,7 @@ cliTest(
         JSON.stringify({ format, response: refreshed }),
       ).not.toBe(true);
       expect(
-        toolContract("open_binary").outputSchema.parse(
+        OPEN_BINARY_TOOL_CONTRACT.outputSchema.parse(
           refreshed.structuredContent,
         ).result,
       ).toMatchObject({ kind: "archive", format });
@@ -76,9 +78,10 @@ cliTest(
         JSON.stringify(session.structuredContent),
       ).not.toBe(true);
       expect(
-        toolContract("binary_session").outputSchema.parse(
-          session.structuredContent,
-        ).result,
+        contractNamed(
+          SESSION_TOOL_CONTRACTS,
+          "binary_session",
+        ).outputSchema.parse(session.structuredContent).result,
       ).toMatchObject({ open: true, kind: "archive", format });
     }
   },

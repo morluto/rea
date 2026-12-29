@@ -19,11 +19,49 @@ const withSemiSpace = (environment, sizeMiB) => ({
     .join(" "),
 });
 
-export const tarballEnvironment = (environment) =>
-  isActionsRunner(environment, "macOS") ||
-  (isActionsRunner(environment, "Linux") && environment.RUNNER_ARCH === "ARM64")
-    ? withSemiSpace(environment, 16)
-    : environment;
+export const tarballEnvironment = (
+  environment,
+  { linuxArm64SemiSpace = 16 } = {},
+) => {
+  if (isActionsRunner(environment, "macOS"))
+    return withSemiSpace(environment, 16);
+  if (
+    isActionsRunner(environment, "Linux") &&
+    environment.RUNNER_ARCH === "ARM64"
+  )
+    return withSemiSpace(environment, linuxArm64SemiSpace);
+  return environment;
+};
+
+export const runInstalledProbes = (first, second) =>
+  runSettledConcurrent(
+    [first, second],
+    process.platform === "darwin" ? 2 : 1,
+    (probe) => probe(),
+  );
+
+const readInstalledCapability = async (
+  commands,
+  environment,
+  installedPrefix,
+) => {
+  const capabilityUrl = pathToFileURL(
+    join(
+      installedPrefix,
+      "lib/node_modules/rea-agents/dist/process/capture/ProcessCaptureCapability.js",
+    ),
+  ).href;
+  const { stdout } = await commands.exec(
+    process.execPath,
+    [
+      "--input-type=module",
+      "--eval",
+      `const { probeProcessCaptureCapability } = await import(${JSON.stringify(capabilityUrl)}); process.stdout.write(JSON.stringify(await probeProcessCaptureCapability()));`,
+    ],
+    { env: environment },
+  );
+  return JSON.parse(stdout);
+};
 
 export async function verifyPackageInstall({
   installSpec,
@@ -32,29 +70,10 @@ export async function verifyPackageInstall({
   environment,
   commands,
 }) {
-  const readInstalledCapability = async (installedPrefix) => {
-    const capabilityUrl = pathToFileURL(
-      join(
-        installedPrefix,
-        "lib/node_modules/rea-agents/dist/process/capture/ProcessCaptureCapability.js",
-      ),
-    ).href;
-    const { stdout } = await commands.exec(
-      process.execPath,
-      [
-        "--input-type=module",
-        "--eval",
-        `const { probeProcessCaptureCapability } = await import(${JSON.stringify(capabilityUrl)}); process.stdout.write(JSON.stringify(await probeProcessCaptureCapability()));`,
-      ],
-      { env: environment },
-    );
-    return JSON.parse(stdout);
-  };
-
   const cli = join(prefix, "bin", "rea");
   const packageRunnerCli = join(prefix, "bin", "rea-agents");
-  const npmEnvironment = tarballEnvironment(environment);
-  const installEnvironment = packageInstallEnvironment(npmEnvironment);
+  const npmEnv = tarballEnvironment(environment, { linuxArm64SemiSpace: 8 });
+  const installEnvironment = packageInstallEnvironment(npmEnv);
   const install = (destination, ...options) =>
     commands.execNpm(
       [
@@ -70,16 +89,28 @@ export async function verifyPackageInstall({
       ],
       { env: installEnvironment },
     );
+  const readHelp = (executable) =>
+    commands.run(executable, ["--help"], environment);
   const verifyInstalledPackage = async () => {
     await install(prefix, "--omit=dev", "--install-strategy=nested");
-    const help = await commands.run(packageRunnerCli, ["--help"], environment);
-    if (!help.includes("setup"))
-      throw new Error("packaged rea-agents alias did not expose setup");
-    const processCaptureCapability = await readInstalledCapability(prefix);
-    if (processCaptureCapability.available !== true)
-      throw new Error(
-        `packaged PTY backend failed without lifecycle scripts: ${JSON.stringify(processCaptureCapability)}`,
-      );
+    await runInstalledProbes(
+      async () => {
+        const help = await readHelp(packageRunnerCli);
+        if (!help.includes("setup"))
+          throw new Error("packaged rea-agents alias did not expose setup");
+      },
+      async () => {
+        const capability = await readInstalledCapability(
+          commands,
+          environment,
+          prefix,
+        );
+        if (capability.available !== true)
+          throw new Error(
+            `packaged PTY backend failed without lifecycle scripts: ${JSON.stringify(capability)}`,
+          );
+      },
+    );
   };
   const verifyWithoutOptionalPty = async () => {
     const noOptionalPrefix = join(workspace, "prefix-no-optional");
@@ -93,14 +124,20 @@ export async function verifyPackageInstall({
       ),
       { recursive: true, force: true },
     );
-    const noOptionalCapability =
-      await readInstalledCapability(noOptionalPrefix);
-    if (
-      !(await commands.run(noOptionalCli, ["--help"], environment)).includes(
-        "setup",
-      ) ||
-      noOptionalCapability.available !== false
-    )
+    let noOptionalCapability, help;
+    await runInstalledProbes(
+      async () => {
+        noOptionalCapability = await readInstalledCapability(
+          commands,
+          environment,
+          noOptionalPrefix,
+        );
+      },
+      async () => {
+        help = await readHelp(noOptionalCli);
+      },
+    );
+    if (!help.includes("setup") || noOptionalCapability.available !== false)
       throw new Error(
         `packaged CLI did not degrade without the optional PTY binary: ${JSON.stringify(noOptionalCapability)}`,
       );
@@ -134,7 +171,7 @@ const verifyInstalledPackageCanRepack = async (
 ) => {
   const repackEnvironment = isActionsRunner(environment, "macOS")
     ? { ...withSemiSpace(environment, 8), UV_THREADPOOL_SIZE: "1" }
-    : tarballEnvironment(environment);
+    : tarballEnvironment(environment, { linuxArm64SemiSpace: 4 });
   const installedPackageRoot = join(prefix, "lib/node_modules/rea-agents");
   const repackedTarball = (
     await commands.execNpm(["pack", "--silent"], {

@@ -143,13 +143,18 @@ operation `describe_desktop_application_task` and predicate type
   arrays whose members were added or removed, of the members' kind where
   records share a `type`, `kind`, `format` or `category` field, as `/nodes`
   matching `[format=BOOK]`, and a count guard of the innermost array an edit
-  went through, as for XML; SQLite tables gain rows added,
+  went through, as for XML. When an edit clears a named JSON array or a
+  root array, including in a ZIP entry, the draft checks that the array
+  still exists and has zero members of any kind. SQLite tables gain rows added,
   changed and removed, plus their new row count. When an edit empties a
   table, the draft checks for zero rows and a complete view of that table
   together. A missing table also counts as zero rows, so the second check
   keeps a dropped table from passing. These two checks replace the individual
-  removals, even when hundreds of rows were cleared. A primary key identifies
-  a row only when all its columns are non-null. For example, a SQLite
+  removals, even when hundreds of rows were cleared. When a bulk edit changes
+  the row count and leaves rows in the table, the draft reserves one check
+  for the total. This catches extra deletions and incomplete inserts even
+  when the individual row checks fill the remaining slots. A primary key
+  identifies a row only when all its columns are non-null. For example, a SQLite
   table `items(id TEXT PRIMARY KEY, body TEXT NOT NULL)` can contain both
   `(NULL, 'alpha')` and `(NULL, 'beta')`. Replacing `alpha` with `gamma`
   produces a removal and an addition. The draft can suggest `row_absent`

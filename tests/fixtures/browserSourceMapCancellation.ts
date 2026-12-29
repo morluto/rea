@@ -1,6 +1,6 @@
 import type { ServerResponse } from "node:http";
 
-import { createDeferred } from "./binarySession.js";
+import { createDeferred } from "./deferred.js";
 import { startFakeCdpBrowser } from "./fakeCdpBrowser.js";
 
 export const startSourceMapCancellationBrowser = async () => {

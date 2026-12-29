@@ -793,64 +793,55 @@ cliTest(
   },
 );
 
-it.each(["compact"] as const)(
-  "records a browser-socket endpoint redacted and reconciles its Evidence (%s)",
-  async (profile) => {
-    const browser = await startFakeCdpBrowser();
-    retainBrowser(browser);
-    const connected = await connectBrowser(profile);
-    const listed = await connected.client.callTool({
-      name: "list_browser_targets",
-      arguments: {
-        cdp_endpoint: browser.browserWebSocketUrl,
-        discovery_timeout_ms: 15_000,
-      },
-    });
-    expect(listed.isError).not.toBe(true);
-    expect(listed.structuredContent).toMatchObject({
-      parameters: {
-        cdp_endpoint: browser.browserWebSocketUrl.replace(
-          /fake$/u,
-          "[REDACTED]",
-        ),
-        discovery_timeout_ms: 15_000,
-      },
-    });
-    const inspected = await connected.client.callTool({
-      name: "inspect_web_page",
-      arguments: {
-        cdp_endpoint: browser.browserWebSocketUrl,
-        target_id: "allowed-page",
-        observation_ms: 0,
-        include_script_sources: true,
-      },
-    });
-    expect(inspected.isError).not.toBe(true);
-    expect(browser.openedConnectionCount()).toBe(1);
-    expect(inspected.structuredContent).toMatchObject({
-      parameters: {
-        cdp_endpoint: browser.browserWebSocketUrl.replace(
-          /fake$/u,
-          "[REDACTED]",
-        ),
-      },
-    });
-    expect(JSON.stringify(inspected.structuredContent)).not.toContain(
-      "/devtools/browser/fake",
-    );
-    const reconciled = await connected.client.callTool({
-      name: "reconcile_javascript_runtime",
-      arguments: {
-        static_layers: JAVASCRIPT_RUNTIME_RECONCILIATION_EXAMPLE.static_layers,
-        runtime_observations: [evidenceFor(inspected.structuredContent)],
-      },
-    });
-    expect(reconciled.isError).not.toBe(true);
-    expect(reconciled.structuredContent).toMatchObject({
-      normalized_result: { summary: { runtime_scripts: 1 } },
-    });
-  },
-);
+it("records a browser-socket endpoint redacted and reconciles its Evidence", async () => {
+  const browser = await startFakeCdpBrowser();
+  retainBrowser(browser);
+  const connected = await connectBrowser();
+  const listed = await connected.client.callTool({
+    name: "list_browser_targets",
+    arguments: {
+      cdp_endpoint: browser.browserWebSocketUrl,
+      discovery_timeout_ms: 15_000,
+    },
+  });
+  expect(listed.isError).not.toBe(true);
+  expect(listed.structuredContent).toMatchObject({
+    parameters: {
+      cdp_endpoint: browser.browserWebSocketUrl.replace(/fake$/u, "[REDACTED]"),
+      discovery_timeout_ms: 15_000,
+    },
+  });
+  const inspected = await connected.client.callTool({
+    name: "inspect_web_page",
+    arguments: {
+      cdp_endpoint: browser.browserWebSocketUrl,
+      target_id: "allowed-page",
+      observation_ms: 0,
+      include_script_sources: true,
+    },
+  });
+  expect(inspected.isError).not.toBe(true);
+  expect(browser.openedConnectionCount()).toBe(1);
+  expect(inspected.structuredContent).toMatchObject({
+    parameters: {
+      cdp_endpoint: browser.browserWebSocketUrl.replace(/fake$/u, "[REDACTED]"),
+    },
+  });
+  expect(JSON.stringify(inspected.structuredContent)).not.toContain(
+    "/devtools/browser/fake",
+  );
+  const reconciled = await connected.client.callTool({
+    name: "reconcile_javascript_runtime",
+    arguments: {
+      static_layers: JAVASCRIPT_RUNTIME_RECONCILIATION_EXAMPLE.static_layers,
+      runtime_observations: [evidenceFor(inspected.structuredContent)],
+    },
+  });
+  expect(reconciled.isError).not.toBe(true);
+  expect(reconciled.structuredContent).toMatchObject({
+    normalized_result: { summary: { runtime_scripts: 1 } },
+  });
+});
 
 it.each([
   ["inspect_web_page", 0],
@@ -952,7 +943,7 @@ it("projects legal oversized PNG dimensions as a memory constraint", async () =>
   });
 });
 
-const connectBrowser = async (profile?: "compact") => {
+const connectBrowser = async () => {
   const session = createTestBinarySession(() => ({
     execute: () => Promise.resolve(observed(null)),
     close: () => Promise.resolve(resultOk(null)),
@@ -966,7 +957,6 @@ const connectBrowser = async (profile?: "compact") => {
   const server = createServer(
     { kind: "session", session },
     {
-      environment: { ...process.env, REA_MCP_INPUT_SCHEMA_PROFILE: profile },
       browserObservation: new CdpBrowserProvider(),
       availabilityPolicy: () => ({
         processCaptureEnabled: false,

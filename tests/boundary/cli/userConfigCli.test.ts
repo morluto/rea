@@ -6,6 +6,9 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { registrationEnvironment } from "../../support/cli/registrationEnvironment.js";
 
+const needsSavedDefaultsAtStartup = (args: readonly string[]) =>
+  args[0] !== "config";
+
 cliTest(
   "bare help checks the saved configuration while explicit help remains available",
   async ({ cli }) => {
@@ -75,7 +78,6 @@ cliTest(
         ],
         cwd: home,
         environment: { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: xdg },
-        freshProcess: true,
       });
     for (const format of ["csv", "tsv"]) {
       const result = await run(
@@ -115,7 +117,7 @@ cliTest(
           XDG_CONFIG_HOME: xdg,
           REA_WABT_BIN_DIRECTORY: wabt,
         },
-        freshProcess: true,
+        freshProcess: needsSavedDefaultsAtStartup(args),
       });
 
     const setting = "REA_WABT_BIN_DIRECTORY";
@@ -172,7 +174,7 @@ cliTest(
           XDG_CONFIG_HOME: xdg,
           [setting]: kuna,
         },
-        freshProcess: true,
+        freshProcess: needsSavedDefaultsAtStartup(args),
       });
 
     const set = await run(["config", "--set", `${setting}=${saved}`]);
@@ -227,7 +229,7 @@ cliTest(
         arguments: arguments_,
         cwd: home,
         environment: env,
-        freshProcess: true,
+        freshProcess: needsSavedDefaultsAtStartup(arguments_),
       });
 
     const set = await run(["config", "--set", `JAVA_HOME=${saved}`, "--json"]);
@@ -374,7 +376,7 @@ cliTest(
         arguments: arguments_,
         cwd: home,
         environment: env,
-        freshProcess: true,
+        freshProcess: needsSavedDefaultsAtStartup(arguments_),
       });
     const save = async (path: string) => {
       const result = await run([
@@ -719,7 +721,6 @@ describe("rea config request recovery", () => {
           ],
           cwd: home,
           environment: { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home },
-          freshProcess: true,
         });
       const other = `JAVA_HOME=${join(home, "other")}`;
       const conflict = await run(other, ghidra, java);
@@ -746,7 +747,6 @@ describe("rea config request recovery", () => {
         arguments: ["config", ...args, "--unset", "JAVA_HOME", "--json"],
         cwd: home,
         environment: { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home },
-        freshProcess: true,
       });
     const get = await run("--get", "JAVA_HOME");
     expect(get.exitCode).toBe(1);
@@ -781,7 +781,7 @@ describe("rea config request recovery", () => {
             JAVA_HOME: java,
             ...extra,
           },
-          freshProcess: true,
+          freshProcess: needsSavedDefaultsAtStartup(args),
         });
       const invalid = await run(
         ["config", "--set", "JAVA_HOME=relative"],

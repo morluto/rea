@@ -13,6 +13,9 @@ import type {
 const modelEvidenceParameters = (parameters: ModelArtifactInput) => ({
   path: parameters.path,
   hash: parameters.hash,
+  ...(parameters.max_report_bytes === undefined
+    ? {}
+    : { max_report_bytes: parameters.max_report_bytes }),
   ...(parameters.max_pickle_opcodes === undefined
     ? {}
     : { max_pickle_opcodes: parameters.max_pickle_opcodes }),

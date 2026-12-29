@@ -1,11 +1,17 @@
 import { expect } from "vitest";
 
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { BROWSER_TOOL_CONTRACTS } from "../../../src/contracts/browserToolContracts.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { webPageInspectionSchema } from "../../../src/domain/browserObservationSchemas.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+
+const webPageOutput = contractNamed(
+  BROWSER_TOOL_CONTRACTS,
+  "inspect_web_page",
+).outputSchema;
 
 const consoleTimestampCases = [
   { label: "missing", timestamp: undefined, expected: null, incomplete: true },
@@ -93,9 +99,7 @@ cliTest(
           ],
         });
         expect(cliResponse.exitCode, cliResponse.stdout).toBe(0);
-        const cliContract = toolContract("inspect_web_page").outputSchema.parse(
-          cliResponse.json,
-        );
+        const cliContract = webPageOutput.parse(cliResponse.json);
         const cliEvidence = parseEvidence(cliContract);
 
         const mcpResponse = await call("inspect_web_page", {
@@ -106,9 +110,7 @@ cliTest(
         });
         expect(mcpResponse.isError).not.toBe(true);
         const mcpEvidence = parseEvidence(
-          toolContract("inspect_web_page").outputSchema.parse(
-            mcpResponse.structuredContent,
-          ),
+          webPageOutput.parse(mcpResponse.structuredContent),
         );
 
         for (const evidence of [cliEvidence, mcpEvidence]) {

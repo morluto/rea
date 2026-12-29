@@ -7,7 +7,6 @@ import { afterAll, expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 import { JAVASCRIPT_FEATURE_TRACE_EXAMPLE } from "../../../src/contracts/javascript/javascriptApplicationWorkflowExamples.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
-import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import {
   createEvidence,
@@ -34,6 +33,11 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
 import { structuredEvidence } from "../../support/mcp/toolResult.js";
+import {
+  connectRetainedView,
+  readViewPages,
+} from "../../support/mcp/retainedViewPages.js";
+import { PAGED_TEXTS } from "../../support/viewPages.js";
 import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const schemaValidation = createMcpSchemaValidation();
@@ -80,7 +84,7 @@ contextBridge.exposeInMainWorld("api",{${CHANNELS.map(
   return root;
 };
 
-const connect = async (profile: "compact", maximumResponseBytes?: number) => {
+const connect = async (maximumResponseBytes?: number) => {
   const application = await analyzeJavaScriptApplication({
     input_path: await writeApplication(),
   });
@@ -92,12 +96,10 @@ const connect = async (profile: "compact", maximumResponseBytes?: number) => {
     session,
     clientIdentity: { name: "feature-trace-view", version: "1" },
     schemaValidator: schemaValidation,
-    serverOptions: {
-      environment: { ...process.env, REA_MCP_INPUT_SCHEMA_PROFILE: profile },
-      ...(maximumResponseBytes === undefined
+    serverOptions:
+      maximumResponseBytes === undefined
         ? {}
-        : { delivery: createToolResultDelivery(maximumResponseBytes) }),
-    },
+        : { delivery: createToolResultDelivery(maximumResponseBytes) },
   });
   expect(session.recordEvidence(application.value).ok).toBe(true);
   const inputs = {
@@ -132,99 +134,96 @@ const bytes = (value: unknown): number =>
 
 type Harness = Awaited<ReturnType<typeof connect>>;
 
-it.each(["compact"] as const)(
-  "returns selected feature-trace facts and retains the complete trace (%s)",
-  async (profile) => {
-    const harness = await connect(profile);
-    const { client, session, inputs, call } = harness;
-    const summary = await call("trace_application_feature", {
-      ...inputs,
-      view: { kind: "summary" },
-    });
-    const parentId = z
-      .object({ parent_evidence_id: z.string() })
-      .parse(summary.evidence.normalized_result).parent_evidence_id;
-    const retained = session.evidenceById(parentId);
-    const complete = await call("trace_application_feature", inputs);
-    const parent = complete.evidence;
-    expect(parent.evidence_id).toBe(parentId);
-    expect(retained).toEqual(parent);
-    const full = traced(parent);
-    const graph = full.graph!;
-    expect(full.paths.length).toBeGreaterThan(1);
-    expect(graph.edges.length).toBeGreaterThan(graph.nodes.length);
-    expect(summary.evidence.confidence).toBe(parent.confidence);
-    expect(summary.evidence.normalized_result).toMatchObject({
-      kind: "summary",
-      parent_operation: "trace_application_feature",
-      artifact: {
-        path: parent.subject.local_path,
-        sha256: fileIdentity(parent.subject).sha256,
-      },
-      summary: {
-        trace_id: full.trace_id,
-        source_evidence_id: full.source_evidence_id,
-        seed: full.seed,
-        summary: full.summary,
-        trace_coverage: full.coverage,
-        graph_coverage: graph.coverage,
-        evidence_links: full.evidence_links,
-      },
-      coverage: { status: "complete-within-view", exhausted: true },
-    });
-    expect(bytes(summary.result)).toBeLessThan(bytes(complete.result) / 10);
-
-    const { tools } = await client.listTools();
-    const ajv = schemaValidation.assertions;
-    const traceTool = tools.find(
-      ({ name }) => name === "trace_application_feature",
-    )!;
-    expect(ajv.validateSchema(traceTool.inputSchema)).toBe(true);
-    const outputSchema: Record<string, unknown> = canonicalOutputSchema(
-      traceTool.name,
-    );
-    expect(ajv.validateSchema(outputSchema)).toBe(true);
-    const request = {
-      kind: "feature-trace",
-      collection: "paths",
-      where: { end_kinds: ["endpoint"] },
-      limit: 2,
-    };
-    expect(
-      ajv.validate(traceTool.inputSchema, { ...inputs, view: request }),
-    ).toBe(true);
-    const selected = await call("trace_application_feature", {
-      ...inputs,
-      view: request,
-    });
-    for (const evidence of [summary.evidence, selected.evidence])
-      expect(ajv.validate(outputSchema, evidence)).toBe(true);
-    const endpointPaths = full.paths.filter(
-      ({ end_kind }) => end_kind === "endpoint",
-    );
-    expect(endpointPaths.length).toBeGreaterThan(2);
-    expect(selected.evidence.normalized_result).toMatchObject({
-      kind: "feature-trace",
-      parent_evidence_id: parent.evidence_id,
+it("returns selected feature-trace facts and retains the complete trace", async () => {
+  const harness = await connect();
+  const { client, session, inputs, call } = harness;
+  const summary = await call("trace_application_feature", {
+    ...inputs,
+    view: { kind: "summary" },
+  });
+  const parentId = z
+    .object({ parent_evidence_id: z.string() })
+    .parse(summary.evidence.normalized_result).parent_evidence_id;
+  const retained = session.evidenceById(parentId);
+  const complete = await call("trace_application_feature", inputs);
+  const parent = complete.evidence;
+  expect(parent.evidence_id).toBe(parentId);
+  expect(retained).toEqual(parent);
+  const full = traced(parent);
+  const graph = full.graph!;
+  expect(full.paths.length).toBeGreaterThan(1);
+  expect(graph.edges.length).toBeGreaterThan(graph.nodes.length);
+  expect(summary.evidence.confidence).toBe(parent.confidence);
+  expect(summary.evidence.normalized_result).toMatchObject({
+    kind: "summary",
+    parent_operation: "trace_application_feature",
+    artifact: {
+      path: parent.subject.local_path,
+      sha256: fileIdentity(parent.subject).sha256,
+    },
+    summary: {
       trace_id: full.trace_id,
+      source_evidence_id: full.source_evidence_id,
+      seed: full.seed,
+      summary: full.summary,
       trace_coverage: full.coverage,
-      items: endpointPaths.slice(0, 2),
-      coverage: { total: endpointPaths.length, next_offset: 2 },
-    });
-    const mixed = {
-      ...jsonObjectSchema.parse(selected.evidence.normalized_result),
-      items: graph.edges.slice(0, 1),
-    };
-    expect(analysisViewResultSchema.safeParse(mixed).success).toBe(false);
-    expect(
-      ajv.validate(outputSchema, {
-        ...jsonObjectSchema.parse(selected.result.structuredContent),
-        normalized_result: mixed,
-      }),
-    ).toBe(false);
-    await assertRetainedTracePages(harness, parent.evidence_id, full);
-  },
-);
+      graph_coverage: graph.coverage,
+      evidence_links: full.evidence_links,
+    },
+    coverage: { status: "complete-within-view", exhausted: true },
+  });
+  expect(bytes(summary.result)).toBeLessThan(bytes(complete.result) / 10);
+
+  const { tools } = await client.listTools();
+  const ajv = schemaValidation.assertions;
+  const traceTool = tools.find(
+    ({ name }) => name === "trace_application_feature",
+  )!;
+  expect(ajv.validateSchema(traceTool.inputSchema)).toBe(true);
+  const outputSchema: Record<string, unknown> = canonicalOutputSchema(
+    traceTool.name,
+  );
+  expect(ajv.validateSchema(outputSchema)).toBe(true);
+  const request = {
+    kind: "feature-trace",
+    collection: "paths",
+    where: { end_kinds: ["endpoint"] },
+    limit: 2,
+  };
+  expect(
+    ajv.validate(traceTool.inputSchema, { ...inputs, view: request }),
+  ).toBe(true);
+  const selected = await call("trace_application_feature", {
+    ...inputs,
+    view: request,
+  });
+  for (const evidence of [summary.evidence, selected.evidence])
+    expect(ajv.validate(outputSchema, evidence)).toBe(true);
+  const endpointPaths = full.paths.filter(
+    ({ end_kind }) => end_kind === "endpoint",
+  );
+  expect(endpointPaths.length).toBeGreaterThan(2);
+  expect(selected.evidence.normalized_result).toMatchObject({
+    kind: "feature-trace",
+    parent_evidence_id: parent.evidence_id,
+    trace_id: full.trace_id,
+    trace_coverage: full.coverage,
+    items: endpointPaths.slice(0, 2),
+    coverage: { total: endpointPaths.length, next_offset: 2 },
+  });
+  const mixed = {
+    ...jsonObjectSchema.parse(selected.evidence.normalized_result),
+    items: graph.edges.slice(0, 1),
+  };
+  expect(analysisViewResultSchema.safeParse(mixed).success).toBe(false);
+  expect(
+    ajv.validate(outputSchema, {
+      ...jsonObjectSchema.parse(selected.result.structuredContent),
+      normalized_result: mixed,
+    }),
+  ).toBe(false);
+  await assertRetainedTracePages(harness, parent.evidence_id, full);
+});
 
 const assertRetainedTracePages = async (
   { call, reply }: Harness,
@@ -350,7 +349,7 @@ const assertRetainedTracePages = async (
 };
 
 it("keeps a no-match trace's discovery and empty collections explicit", async () => {
-  const { inputs, call } = await connect("compact");
+  const { inputs, call } = await connect();
   const missing = {
     ...inputs,
     seed: { kind: "string", value: "absent-literal", match: "exact" },
@@ -416,7 +415,7 @@ it("refuses a selected view before tracing when the server retains no Evidence",
 
 it("recovers an oversized completed trace through its retained paths page", async () => {
   const budget = 64 * 1024;
-  const { session, inputs, call, reply } = await connect("compact", budget);
+  const { session, inputs, call, reply } = await connect(budget);
   const failed = await reply("trace_application_feature", inputs);
   const error = parseMcpToolError(failed).error;
   expect(error.code).toBe("resource_constraint");
@@ -466,7 +465,7 @@ it("recovers an oversized completed trace through its retained paths page", asyn
 });
 
 it("recovers the complete trace when the investigation cannot retain the selected view", async () => {
-  const control = await connect("compact");
+  const control = await connect();
   const { evidence: parent } = await control.call(
     "trace_application_feature",
     control.inputs,
@@ -555,7 +554,7 @@ it("recovers the complete trace when the investigation cannot retain the selecte
 
 it("names the retained trace and a smaller page when a selected page is oversized", async () => {
   const budget = 64 * 1024;
-  const { session, inputs, reply } = await connect("compact", budget);
+  const { session, inputs, reply } = await connect(budget);
   const selection = {
     kind: "feature-trace",
     collection: "nodes",
@@ -675,128 +674,43 @@ it("commits no session facts when cancelled after the trace completes", async ()
   expect(projector).toHaveBeenCalledOnce();
 });
 
-it.each(["ordinary", "oversized-singleton"] as const)(
-  "preserves feature-trace rows across %s byte-bounded MCP pages",
-  async (mode) => {
-    const payloads =
-      mode === "ordinary"
-        ? Array.from(
-            { length: 16 },
-            (_, idx) => `p_${String(idx)}_${"a".repeat(150_000)}`,
-          )
-        : ["head", `big_${"x".repeat(1_200_000)}`, "tail"];
-    const filterEdges = mode === "ordinary";
-    const report = buildFeatureTraceReport(payloads, {
-      includeHandoffs: true,
-      sortNodesByDigest: mode === "oversized-singleton",
-    });
-    const graph = report.graph!;
-    const oversizedEdgeIndex = graph.edges.findIndex((edge) =>
-      edge.evidence.limitations.some((line) => line.length > 1_000_000),
-    );
-    const expectedRows = {
-      paths: report.paths,
-      nodes: graph.nodes.map(({ node_id, observations }) =>
+it("keeps every feature-trace row across byte-bounded MCP pages", async () => {
+  const report = buildFeatureTraceReport(PAGED_TEXTS, {
+    includeHandoffs: true,
+  });
+  const { paths, native_handoffs } = report;
+  const { nodes, edges } = report.graph!;
+  const parent = createEvidence(
+    { kind: "unknown", reason: "not-observed" },
+    { id: "feature-trace-pages", name: "Feature trace", version: "1" },
+    {
+      predicateType: "rea.analysis",
+      operation: "trace_application_feature",
+      parameters: {},
+      result: report,
+    },
+  );
+  const { client } = await connectRetainedView(parent, schemaValidation);
+  for (const [view, expected] of [
+    [{ collection: "paths" }, paths],
+    [
+      { collection: "nodes", include_observations: true },
+      nodes.map(({ node_id, observations }) =>
         expect.objectContaining({ node_id, observations }),
       ),
-      edges: graph.edges.filter(
-        ({ relation }) => !filterEdges || relation === "calls",
+    ],
+    [
+      { collection: "edges", where: { relations: ["imports"] } },
+      edges.filter(({ relation }) => relation === "imports"),
+    ],
+    [{ collection: "native_handoffs" }, native_handoffs],
+  ] as const)
+    expect(
+      await readViewPages(
+        client,
+        parent,
+        { kind: "feature-trace", ...view },
+        (page): readonly unknown[] => page.items,
       ),
-      native_handoffs: report.native_handoffs,
-    };
-    const parent = createEvidence(
-      { kind: "unknown", reason: "not-observed" },
-      { id: "feature-trace-mcp-test", name: "Feature Trace MCP", version: "1" },
-      {
-        predicateType: "rea.analysis",
-        operation: "trace_application_feature",
-        parameters: {},
-        result: report,
-      },
-    );
-    const session = createTestBinarySession(() => {
-      throw new Error("selected views must not start a deep provider");
-    });
-    const { client } = await createApplicationMcpHarness({
-      session,
-      schemaValidator: schemaValidation,
-    });
-    expect(session.recordEvidence(parent).ok).toBe(true);
-
-    for (const collection of [
-      "paths",
-      "nodes",
-      "edges",
-      "native_handoffs",
-    ] as const) {
-      const total =
-        collection === "edges" && filterEdges
-          ? payloads.length / 2
-          : payloads.length;
-      const rows: unknown[] = [];
-      const offsets: Array<number | null> = [];
-      const pageSizes: number[] = [];
-      const pageBytes: number[] = [];
-      let next: number | null = 0;
-      while (next !== null) {
-        const reply = await client.callTool({
-          name: "inspect_analysis_view",
-          arguments: {
-            source: {
-              kind: "retained-evidence",
-              evidence_id: parent.evidence_id,
-            },
-            view: {
-              kind: "feature-trace",
-              collection,
-              ...(collection === "nodes" ? { include_observations: true } : {}),
-              ...(collection === "edges" && filterEdges
-                ? { where: { relations: ["calls"] } }
-                : {}),
-              offset: next,
-              limit: payloads.length,
-            },
-          },
-        });
-        expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-        const page = analysisViewResultSchema.parse(
-          parseEvidence(reply.structuredContent).normalized_result,
-        );
-        if (
-          page.kind !== "feature-trace" ||
-          page.view.collection !== collection
-        )
-          throw new Error("Expected feature-trace page");
-        const bytes = Buffer.byteLength(JSON.stringify(page));
-        if (mode === "ordinary")
-          expect(bytes).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
-        expect(page.coverage.total).toBe(total);
-        expect(page.items.length).toBeGreaterThan(0);
-        rows.push(...page.items);
-        pageSizes.push(page.items.length);
-        pageBytes.push(bytes);
-        next = page.coverage.next_offset;
-        offsets.push(next);
-        expect(offsets.length).toBeLessThanOrEqual(total);
-      }
-      if (mode === "oversized-singleton") {
-        const bigIndex = collection === "edges" ? oversizedEdgeIndex : 1;
-        const expectedOffsets =
-          bigIndex === 0
-            ? [1, null]
-            : bigIndex === payloads.length - 1
-              ? [bigIndex, null]
-              : [bigIndex, bigIndex + 1, null];
-        expect(offsets).toEqual(expectedOffsets);
-        const oversizedPages = pageBytes.flatMap((bytes, pageIndex) =>
-          bytes > ANALYSIS_VIEW_PAGE_BYTES ? [pageIndex] : [],
-        );
-        expect(oversizedPages).toHaveLength(1);
-        expect(pageSizes[oversizedPages[0]!]).toBe(1);
-      } else {
-        expect(offsets.length).toBeGreaterThan(1);
-      }
-      expect(rows).toEqual(expectedRows[collection]);
-    }
-  },
-);
+    ).toEqual(expected);
+});

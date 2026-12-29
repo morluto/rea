@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { expect, it } from "vitest";
+import { z } from "zod";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { copyScriptsWithImports } from "../../support/scriptImportClosure.js";
@@ -11,6 +12,9 @@ import {
   executeWorkflowFixture,
   workflowGit,
 } from "../../support/workflowGit.js";
+import { readWorkflow, stepsSchema } from "../../support/workflowSteps.js";
+import { listFixtureFiles } from "../../support/workspace/listFixtureFiles.js";
+import { writeFixtureFiles } from "../../support/workspace/writeFixtureFiles.js";
 
 const validator = fileURLToPath(
   new URL("../../../scripts/ci/verified-package.mjs", import.meta.url),
@@ -22,6 +26,7 @@ type FixtureOptions = {
   writeManifest?: boolean;
   version?: string;
   tag?: string;
+  publication?: boolean;
 };
 
 it("validates a tarball against the exact checkout and current workflow attempt", async () => {
@@ -155,6 +160,7 @@ async function createFixture({
   writeManifest = true,
   version = "1.2.3",
   tag = "latest",
+  publication = false,
 }: FixtureOptions = {}) {
   const directory = await createTestTempDirectory("rea-verified-package-");
   await workflowGit(directory, ["init", "--initial-branch=main"]);
@@ -162,13 +168,58 @@ async function createFixture({
     join(directory, "package.json"),
     JSON.stringify({ name: "fixture", version }),
   );
-  await workflowGit(directory, ["add", "package.json"]);
+  const inputs = ["package.json"];
+  if (publication) {
+    inputs.push(
+      ".gitattributes",
+      ".nvmrc",
+      ".npmrc",
+      ...(await copyScriptsWithImports(
+        ["scripts/ci/prepare-npm-publication.mjs"],
+        directory,
+      )),
+    );
+    await writeFixtureFiles(directory, {
+      ".gitattributes": "* text=auto eol=lf\n",
+      ".nvmrc": `${process.versions.node}\n`,
+      ".npmrc": "engine-strict=true\n",
+      "src/main.ts": "excluded source",
+      "nested/package.json": "excluded duplicate",
+      "nested/scripts/ci/prepare-npm-publication.mjs": "excluded duplicate",
+    });
+  }
+  await workflowGit(directory, ["add", "."]);
   await workflowGit(directory, [
     "commit",
     "-m",
     "test: verified package fixture",
   ]);
   const sourceSha = await workflowGit(directory, ["rev-parse", "HEAD"]);
+  if (publication) {
+    const { jobs } = z
+      .object({ jobs: z.object({ publish: z.object({ steps: stepsSchema }) }) })
+      .parse(await readWorkflow("release.yml"));
+    const checkout = jobs.publish.steps.find((step) =>
+      step.uses?.startsWith("actions/checkout@"),
+    )?.with;
+    expect(checkout).toMatchObject({
+      ref: "${{ github.sha }}",
+      "persist-credentials": false,
+      "sparse-checkout-cone-mode": false,
+    });
+    await workflowGit(directory, [
+      "sparse-checkout",
+      "set",
+      "--no-cone",
+      ...z.string().parse(checkout?.["sparse-checkout"]).trim().split("\n"),
+    ]);
+    expect(
+      (await listFixtureFiles(directory)).filter(
+        (path) => !path.startsWith(".git/"),
+      ),
+    ).toEqual(inputs.toSorted());
+    expect(await workflowGit(directory, ["rev-parse", "HEAD"])).toBe(sourceSha);
+  }
   const artifactDirectory = join(directory, ".cache", "verified-package");
   await mkdir(artifactDirectory, { recursive: true });
   const archive = "verified tarball fixture";
@@ -223,10 +274,6 @@ function validate(fixture: Fixture, sourceSha = fixture.sourceSha) {
 
 async function preparePublication(fixture: Fixture, published = "false") {
   const scripts = join(fixture.directory, "scripts", "ci");
-  await copyScriptsWithImports(
-    ["scripts/ci/prepare-npm-publication.mjs"],
-    fixture.directory,
-  );
   if (published !== "retain")
     await writeFile(
       join(fixture.directory, "registry-state.json"),
@@ -282,7 +329,7 @@ it.each([
 ])(
   "prepares $tag publication without installed dependencies (already published: $published)",
   async ({ version, tag, published }) => {
-    const fixture = await createFixture({ version, tag });
+    const fixture = await createFixture({ version, tag, publication: true });
     await preparePublication(fixture, published);
     expect(await readFile(fixture.output, "utf8")).toBe(
       `tag=${tag}\npublished=${published}\n`,
@@ -314,7 +361,7 @@ it.each([
 ] as const)(
   "refuses issuer-side %s without installed dependencies",
   async (_label, override, diagnostic) => {
-    const fixture = await createFixture({ override });
+    const fixture = await createFixture({ override, publication: true });
     await expectFailure(fixture, preparePublication(fixture), diagnostic);
   },
 );
@@ -323,7 +370,7 @@ it.each([
   { version: "1.2.3", tag: "next" },
   { version: "1.2.3-rc.1", tag: "latest" },
 ])("refuses $version on $tag before querying npm", async ({ version, tag }) => {
-  const fixture = await createFixture({ version, tag });
+  const fixture = await createFixture({ version, tag, publication: true });
   await expectFailure(
     fixture,
     preparePublication(fixture, "unknown"),
@@ -332,7 +379,10 @@ it.each([
 });
 
 it("retains same-run reuse and rejects failed registry lookups", async () => {
-  const fixture = await createFixture({ override: { runAttempt: 1 } });
+  const fixture = await createFixture({
+    override: { runAttempt: 1 },
+    publication: true,
+  });
   await expectFailure(
     fixture,
     preparePublication(fixture, "unknown"),
@@ -345,7 +395,7 @@ it("retains same-run reuse and rejects failed registry lookups", async () => {
 });
 
 it("refreshes registry identity when an accepted upload reports a failed command", async () => {
-  const fixture = await createFixture();
+  const fixture = await createFixture({ publication: true });
   await preparePublication(fixture, "false");
   expect(await readFile(fixture.output, "utf8")).toBe(
     "tag=latest\npublished=false\n",
@@ -387,7 +437,7 @@ it.each([
 ])(
   "refuses existing registry %s drift before returning publication intent",
   async (kind, diagnostic) => {
-    const fixture = await createFixture();
+    const fixture = await createFixture({ publication: true });
     if (kind === "integrity") fixture.integrity = "sha512-wrong";
     else fixture.tag = "next";
     await expectFailure(

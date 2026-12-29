@@ -31,10 +31,8 @@ import { registerServiceTools } from "../../../src/server/serviceToolBindings.js
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
 import { ownArtifactSession } from "../../support/mcp/artifactSession.js";
-import {
-  createDeferred,
-  createTestBinarySession,
-} from "../../fixtures/binarySession.js";
+import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { wasmArtifactExecution } from "../../fixtures/wasm/artifact.js";
 import {
@@ -199,7 +197,7 @@ mcpTest(
     );
     assertRecordedMcpEvidence(
       response,
-      "inspect_evm_interface",
+      toolContract("inspect_evm_interface"),
       session,
       value,
       "inferred",
