@@ -3,6 +3,7 @@ import { pageViewCoverage } from "./analysisViewCoverage.js";
 
 it.each([
   { offset: 0, examined: 2, total: 5, status: "page", next_offset: 2 },
+  { offset: 1, examined: 2, total: 5, status: "page", next_offset: 3 },
   { offset: 3, examined: 2, total: 5, status: "page", next_offset: null },
   { offset: 0, examined: 0, total: 5, status: "empty", next_offset: 0 },
   { offset: 5, examined: 0, total: 5, status: "empty", next_offset: null },
