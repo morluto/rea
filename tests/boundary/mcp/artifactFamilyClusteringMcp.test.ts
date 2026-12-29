@@ -1,3 +1,4 @@
+import { cancelledToolCall } from "../../support/mcp/cancelledToolCall.js";
 import { copyFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
@@ -27,7 +28,6 @@ import {
 import { clientProjections } from "../../fixtures/mcpClientProjection.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";
 import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 import {
   evidenceResult,
@@ -242,10 +242,7 @@ it("stops building the member index when the MCP caller cancels", async () => {
       detail: "complete",
     },
   };
-  const controller = new AbortController();
-  const reason = new Error("cancel artifact member indexing");
-  const queued = phaseArrival();
-  const observed = observeToolCall(request.name, { kind: "none" });
+  const cancelled = cancelledToolCall(client, request);
   const set = Map.prototype.set;
   let inserted = 0;
   const indexed = vi.spyOn(Map.prototype, "set").mockImplementation(function (
@@ -262,29 +259,18 @@ it("stops building the member index when the MCP caller cancels", async () => {
       Array.isArray(value.observations) &&
       ++inserted === 1
     ) {
-      setImmediate(() => controller.abort(reason));
-      queued.arrive();
+      cancelled.cancelNextTurn();
     }
     return set.call(this, key, value);
   });
   onTestFinished(() => {
-    controller.abort();
     indexed.mockRestore();
-    observed.restore();
   });
 
-  const pending = settledCause(
-    client.callTool(request, { signal: controller.signal }),
-  );
-  await queued.reached(pending, reason.message);
-  expect(await pending).toMatchObject({
-    code: "REQUEST_TIMEOUT",
-    message: expect.stringContaining(reason.message),
-  });
-  await observed.settled(new Promise<never>(() => undefined), request.name);
+  await cancelled.run();
   indexed.mockRestore();
   expect.soft(inserted).toBeLessThan(keys.size);
-  expect(observed.replies).toEqual([]);
+  expect(cancelled.replies).toEqual([]);
   expect(session.evidenceInspectionRecords(request.name).records).toHaveLength(
     0,
   );

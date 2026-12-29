@@ -1,3 +1,4 @@
+import { cancelledToolCall } from "../../support/mcp/cancelledToolCall.js";
 import { createHash } from "node:crypto";
 import { expectInspectionHints } from "../../support/mcp/fileInspection.js";
 import { nugetNupkgSchema } from "../../../src/domain/nuget/nupkg.js";
@@ -25,8 +26,6 @@ import { mcpTest, type TestMcp } from "../../support/mcp/mcpFixture.js";
 import { testDeliveryEnvironment } from "../../support/completeEvidenceByDefault.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { isRecord } from "../../../src/kernel/isRecord.js";
-import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";
-import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 
 // distinct-adapter: Packaged acceptance checks identity parity. This suite covers advertised hints, refusals, and retained delivery.
 const nupkgContract = contractNamed(
@@ -235,10 +234,7 @@ mcpTest(
       name: "inspect_nuget_nupkg",
       arguments: { path, detail: "complete" },
     };
-    const controller = new AbortController();
-    const reason = new Error("cancel fresh NuGet dependency reading");
-    const queued = phaseArrival();
-    const observed = observeToolCall(request.name, { kind: "none" });
+    const cancelled = cancelledToolCall(client, request);
     const delivery = vi.spyOn(
       ToolResultDelivery.prototype,
       "toPartialErrorToolResult",
@@ -258,8 +254,7 @@ mcpTest(
         ) {
           visited.add(value);
           if (visited.size === 1) {
-            setImmediate(() => controller.abort(reason));
-            queued.arrive();
+            cancelled.cancelNextTurn();
           }
         }
         return value;
@@ -267,26 +262,14 @@ mcpTest(
     const restore = () => {
       scan.mockRestore();
       delivery.mockRestore();
-      observed.restore();
     };
-    onTestFinished(() => {
-      controller.abort();
-      restore();
-    });
+    onTestFinished(restore);
 
-    const pending = settledCause(
-      client.callTool(request, { signal: controller.signal }),
-    );
-    await queued.reached(pending, reason.message);
-    expect.soft(await pending).toMatchObject({
-      code: "REQUEST_TIMEOUT",
-      message: expect.stringContaining(reason.message),
-    });
-    await observed.settled(new Promise<never>(() => undefined), request.name);
+    await cancelled.run();
     const [prepared] = delivery.mock.results;
     restore();
     expect.soft(visited.size).toBeLessThan(names.length);
-    expect(observed.replies).toEqual([]);
+    expect(cancelled.replies).toEqual([]);
     expect(recordIds()).toEqual(before);
     if (prepared?.type !== "return")
       throw new Error("Expected cancellation delivery");
@@ -354,10 +337,7 @@ mcpTest(
         view: { kind: "summary" },
       },
     };
-    const controller = new AbortController();
-    const reason = new Error("cancel retained NuGet summary");
-    const queued = phaseArrival();
-    const observed = observeToolCall(request.name, { kind: "none" });
+    const cancelled = cancelledToolCall(client, request);
     const matchesGroups = (rows: readonly unknown[]) =>
       rows.length === retainedGroups.length &&
       [0, 259, 519].every((index) => {
@@ -370,8 +350,7 @@ mcpTest(
     let visited = 0;
     const visit = () => {
       if (++visited !== 1) return;
-      setImmediate(() => controller.abort(reason));
-      queued.arrive();
+      cancelled.cancelNextTurn();
     };
     const reduceRows = Array.prototype.reduce;
     const reduce = vi
@@ -402,28 +381,14 @@ mcpTest(
         return iterator;
       });
     onTestFinished(() => {
-      controller.abort();
       reduce.mockRestore();
       values.mockRestore();
-      observed.restore();
     });
-    const pending = settledCause(
-      client.callTool(request, { signal: controller.signal }),
-    );
-    await queued.reached(pending, "cancel during NuGet dependency counting");
-    expect(await pending).toMatchObject({
-      code: "REQUEST_TIMEOUT",
-      message: expect.stringContaining(reason.message),
-    });
-    await observed.settled(
-      new Promise<never>(() => undefined),
-      "NuGet summary cancellation",
-    );
-    observed.restore();
+    await cancelled.run();
     reduce.mockRestore();
     values.mockRestore();
     expect.soft(visited).toBeLessThan(retainedGroups.length);
-    expect.soft(observed.replies).toEqual([]);
+    expect.soft(cancelled.replies).toEqual([]);
     expect(recordIds()).toEqual(before);
 
     await expect(client.ping()).resolves.toEqual({});

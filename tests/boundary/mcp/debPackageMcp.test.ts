@@ -1,3 +1,4 @@
+import { cancelledToolCall } from "../../support/mcp/cancelledToolCall.js";
 import { rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -13,9 +14,7 @@ import { createServer } from "../../../src/server/createServer.js";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { budgetedSummaryOf } from "../../fixtures/mcpClientProjection.js";
 import { testDeliveryEnvironment } from "../../support/completeEvidenceByDefault.js";
-import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
-import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
@@ -100,10 +99,7 @@ mcpTest(
         view: { kind: "summary" },
       },
     };
-    const controller = new AbortController();
-    const reason = new Error("cancel retained Debian package summary");
-    const queued = phaseArrival();
-    const observed = observeToolCall(request.name, { kind: "none" });
+    const cancelled = cancelledToolCall(client, request);
     const visited = new Set<string>();
     const entryPath = (value: unknown) =>
       isRecord(value) && typeof value.path === "string" && paths.has(value.path)
@@ -113,8 +109,7 @@ mcpTest(
       const name = entryPath(row);
       if (name === undefined) return;
       if (visited.size === 0) {
-        setImmediate(() => controller.abort(reason));
-        queued.arrive();
+        cancelled.cancelNextTurn();
       }
       visited.add(name);
     };
@@ -141,27 +136,12 @@ mcpTest(
     const restore = () => {
       scan.mockRestore();
       compare.mockRestore();
-      observed.restore();
     };
-    onTestFinished(() => {
-      controller.abort();
-      restore();
-    });
-    const pending = settledCause(
-      client.callTool(request, { signal: controller.signal }),
-    );
-    await queued.reached(pending, "Debian package entry scan");
-    expect(await pending).toMatchObject({
-      code: "REQUEST_TIMEOUT",
-      message: expect.stringContaining(reason.message),
-    });
-    await observed.settled(
-      new Promise<never>(() => undefined),
-      "Debian summary cancellation",
-    );
+    onTestFinished(restore);
+    await cancelled.run();
     restore();
     expect.soft(visited.size).toBeLessThan(paths.size);
-    expect.soft(observed.replies).toEqual([]);
+    expect.soft(cancelled.replies).toEqual([]);
     expect(recordIds()).toEqual(before);
 
     await expect(client.ping()).resolves.toEqual({});

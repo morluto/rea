@@ -1,3 +1,4 @@
+import { cancelledToolCall } from "../../support/mcp/cancelledToolCall.js";
 import { expectInspectionHints } from "../../support/mcp/fileInspection.js";
 import { vsixPackageSchema } from "../../../src/domain/vsix/vsixPackage.js";
 import { budgetedSummaryOf } from "../../fixtures/mcpClientProjection.js";
@@ -24,8 +25,6 @@ import {
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import * as analysisViewBase from "../../../src/domain/analysisView/analysisViewBase.js";
 import { closedAfterTest } from "../../support/closedAfterTest.js";
-import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";
-import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 
 const vsixContract = contractNamed(
   VSIX_PACKAGE_TOOL_CONTRACTS,
@@ -400,14 +399,10 @@ mcpTest.for(["activation validation", "publication"] as const)(
         view: { kind: "summary" },
       },
     };
-    const controller = new AbortController();
-    const reason = new Error("cancel retained VSIX summary");
-    const queued = phaseArrival();
-    const observed = observeToolCall(request.name, { kind: "none" });
+    const cancelled = cancelledToolCall(client, request);
     let visited = 0;
     const abort = () => {
-      setImmediate(() => controller.abort(reason));
-      queued.arrive();
+      cancelled.cancelNextTurn();
     };
     const eventSchema = vsixPackageSchema.shape.activation_events.element;
     const parseEvent = eventSchema.safeParse.bind(eventSchema);
@@ -427,33 +422,16 @@ mcpTest.for(["activation validation", "publication"] as const)(
         return result;
       });
     onTestFinished(() => {
-      controller.abort();
       event.mockRestore();
       summary.mockRestore();
-      observed.restore();
     });
 
-    const pending = settledCause(
-      client.callTool(request, { signal: controller.signal }),
-    );
-    await queued.reached(
-      pending,
-      "cancel during retained VSIX activation events",
-    );
-    expect(await pending).toMatchObject({
-      code: "REQUEST_TIMEOUT",
-      message: expect.stringContaining(reason.message),
-    });
-    await observed.settled(
-      new Promise<never>(() => undefined),
-      "VSIX cancellation",
-    );
-    observed.restore();
+    await cancelled.run();
     event.mockRestore();
     summary.mockRestore();
     if (phase === "activation validation")
       expect.soft(visited).toBeLessThan(events.length);
-    expect.soft(observed.replies).toEqual([]);
+    expect.soft(cancelled.replies).toEqual([]);
     expect(recordIds()).toEqual(before);
 
     await expect(client.ping()).resolves.toEqual({});
