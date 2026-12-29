@@ -101,6 +101,20 @@ describe("canonical test-project ownership", () => {
     );
   });
 
+  it("matches only the listed directories in grouped source globs", () => {
+    expect(projectForTest("src//domain/sub/example.test.ts")).toBe(
+      projectForTest("src/domain/sub/example.test.ts"),
+    );
+    expect(projectForTest("src/cli/example.test.ts").name).toBe("adapters");
+    for (const path of [
+      "src/clients/example.test.ts",
+      "src/domain/.hidden/example.test.ts",
+    ])
+      expect(() => projectForTest(path)).toThrow(
+        `No test project owns ${path}`,
+      );
+  });
+
   it("owns the Hopper real-provider conformance test as built and requires preparation", () => {
     const testPath =
       "tests/conformance/providers/hopper/realHopperSearch.test.ts";
