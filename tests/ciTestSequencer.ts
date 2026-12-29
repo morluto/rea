@@ -1,31 +1,13 @@
 import { readFile } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isAbsolute, join } from "node:path";
 
 import {
   BaseSequencer,
   type TestSpecification,
   type Vitest,
 } from "vitest/node";
+import { relativeTestPath } from "../scripts/lib/test-projects.mjs";
 import { isRecord } from "../src/kernel/isRecord.js";
-
-function testPath(root: string, name: string): string {
-  const posixRoot = sep === "/" && root.startsWith("/");
-  if (
-    posixRoot &&
-    !name.startsWith("/") &&
-    !name.startsWith(".") &&
-    !name.endsWith("/") &&
-    !name.includes("//") &&
-    !name.includes("/.")
-  )
-    return name;
-  const absolute = resolve(root, name);
-  if (posixRoot) {
-    const prefix = root + "/";
-    if (absolute.startsWith(prefix)) return absolute.slice(prefix.length);
-  }
-  return relative(root, absolute).replaceAll(sep, "/");
-}
 
 export function parseTestDurations(
   contents: string,
@@ -58,7 +40,7 @@ export function parseTestDurations(
       durationMs <= 0
     )
       continue;
-    const path = testPath(root, name);
+    const path = relativeTestPath(root, name);
     if (
       path === "" ||
       path === ".." ||
@@ -345,7 +327,7 @@ export class CiTestSequencer extends BaseSequencer {
     if (assignment) {
       const byPath = new Map(
         files.map((file) => [
-          testPath(this.ctx.config.root, file.moduleId),
+          relativeTestPath(this.ctx.config.root, file.moduleId),
           file,
         ]),
       );
@@ -394,7 +376,7 @@ export class CiTestSequencer extends BaseSequencer {
 
     const parallelDurations = new WeakMap<TestSpecification, number>();
     const weighted = files.map((item) => {
-      const path = testPath(root, item.moduleId);
+      const path = relativeTestPath(root, item.moduleId);
       const projectWorkers = item.project.config.maxWorkers;
       const laneWidth =
         typeof projectWorkers === "number" &&

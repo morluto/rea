@@ -7,8 +7,9 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, sep } from "node:path";
 
+import { relativeTestPath } from "../lib/test-projects.mjs";
 import { compareSelectionShadow } from "./selection-shadow.mjs";
 import { summaryCell, summaryTextLine } from "./summary-text.mjs";
 import { historyDirectory, writeTestHistory } from "./test-history-file.mjs";
@@ -70,15 +71,15 @@ await rm(windowsSelectionPath, { force: true });
 const report = parseTimingReport(await readFile("test-timings.json", "utf8"));
 
 const files = report.files.map(({ name, durationMs, state }) => {
-  const path = relative(root, resolve(root, name));
+  const path = relativeTestPath(root, name);
   if (
     path === "" ||
     path === ".." ||
-    path.startsWith(".." + sep) ||
+    path.startsWith("../") ||
     isAbsolute(path)
   )
     throw new Error(`Test report path is outside the checkout: ${name}`);
-  return { name: path.split(sep).join("/"), durationMs, state };
+  return { name: path, durationMs, state };
 });
 const groupResults = [
   process.env.SHARD_RESULT,

@@ -477,6 +477,8 @@ describe("CI test history", () => {
             name: resolve(root, "../outside.test.ts"),
             durationMs: 990,
           },
+          { name: `${root}/tests//slow.test.ts`, durationMs: 70 },
+          { name: `${root}/tests/../../outside.test.ts`, durationMs: 990 },
           { name: "tests/sub/../slow.test.ts", durationMs: 90 },
           { name: "./tests/slow.test.ts", durationMs: 80 },
           { name: "tests/slow.test.ts", durationMs: 75 },
