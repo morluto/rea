@@ -145,6 +145,27 @@ describe.each(versions)("parseLuaBytecode %s", (version) => {
   });
 });
 
+describe("Lua 5.1 OpenWrt integer-size header byte", () => {
+  it("names the separate integer type instead of calling the numbers integral", () => {
+    const bytes = chunk("5.1");
+    bytes[11] = 4;
+    const error = refusal(bytes);
+    expect(error.failure).toMatchObject({
+      kind: "unsupported",
+      format: "lua-bytecode",
+      field: "integral_numbers",
+    });
+    expect(error.message).toContain("separate 4-byte integer type");
+    expect(error.message).not.toContain("integral lua_Number");
+  });
+
+  it("still refuses a Lua 5.1 chunk that declares integral lua_Number values", () => {
+    const bytes = chunk("5.1");
+    bytes[11] = 1;
+    expect(refusal(bytes).failure).toMatchObject({ kind: "unsupported" });
+  });
+});
+
 describe("parseLuaBytecode refusals", () => {
   it("refuses bytes without the signature", () => {
     expect(refusal(Buffer.from("not a chunk")).failure).toMatchObject({

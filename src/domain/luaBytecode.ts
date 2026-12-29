@@ -444,7 +444,18 @@ const parseHeader = (bytes: Uint8Array): HeaderFacts => {
     sizes.instruction = readSize("instruction");
     sizes.number = readSize("number");
     sizeOffsets.set("integral_numbers", cursor.at);
-    integralNumbers = cursor.byte("integral_numbers") !== 0;
+    const integralByte = cursor.byte("integral_numbers");
+    if (integralByte > 1)
+      throw unsupportedInput(
+        LUA_BYTECODE_FORMAT,
+        `Lua ${version} chunk declares a separate ${String(integralByte)}-byte integer type; only floating-point numbers without a separate integer type are decoded`,
+        {
+          offset: sizeOffsets.get("integral_numbers") ?? 0,
+          field: "integral_numbers",
+          undecodedContent: true,
+        },
+      );
+    integralNumbers = integralByte === 1;
     if (version === "5.2") checks = { ...checks, data: dataCheck(cursor) };
   } else {
     checks = { ...checks, data: dataCheck(cursor) };
