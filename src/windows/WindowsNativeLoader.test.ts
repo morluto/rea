@@ -274,6 +274,11 @@ describe("packaged Windows native compatibility", () => {
         ),
       });
       if (result.available) throw new Error("Expected a missing file");
+      for (const recovery of [
+        result.reason,
+        windowsNativeFailureRemediation("artifact"),
+      ])
+        expect(recovery).toMatch(/version alone.*source checkout/u);
       expect(inspectWindowsNativeReadiness("win32", result)).toMatchObject({
         failureStage: "artifact",
         code: "runtime_missing",
