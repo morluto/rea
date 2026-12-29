@@ -6539,6 +6539,7 @@
 * **mcp:** release nested request gates when drain assertions fail ([#19358](https://github.com/morluto/rea/issues/19358)) ([b579036](https://github.com/morluto/rea/commit/b5790366c6b01ee3a3093d16d412c35afb031ba8))
 * **mcp:** restore named delivery options in cancellation checks ([#25192](https://github.com/morluto/rea/issues/25192)) ([33332cb](https://github.com/morluto/rea/commit/33332cbf208c5b8b8062603b17f7faa939fe1f91))
 * **mcp:** restore the harness import for retained metadata cases ([#24281](https://github.com/morluto/rea/issues/24281)) ([6c724fd](https://github.com/morluto/rea/commit/6c724fd1d606af2a4fea6f72153609c65679b5cc))
+* **mcp:** reuse the published schema check ([#26399](https://github.com/morluto/rea/issues/26399)) ([299a54d](https://github.com/morluto/rea/commit/299a54d32e47706fb5c53b2911720c81fad181af))
 * **mcp:** share one stdio server per file ([#24094](https://github.com/morluto/rea/issues/24094)) ([0be0c60](https://github.com/morluto/rea/commit/0be0c60322b82f7a9388996d0e52fbd424769cf7))
 * **mcp:** share provider selection wiring ([#24203](https://github.com/morluto/rea/issues/24203)) ([773ff53](https://github.com/morluto/rea/commit/773ff53ab5674a90e640f7ffdaa3ab4a5006b28f))
 * **mcp:** share scoped servers within a file ([#24104](https://github.com/morluto/rea/issues/24104)) ([5926ffc](https://github.com/morluto/rea/commit/5926ffc6aa0cf6bd312ff4b92063228b01c53f54))
