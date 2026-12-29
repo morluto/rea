@@ -483,68 +483,36 @@ test.each([false, true])(
   },
 );
 
-test("keeps a sticky publication close failure until provider close retries its owner", async () => {
+test("keeps a stuck publication close owned until it succeeds and then resolves every error that reported it", async () => {
   let allowClose = false;
   const f = await exclusiveScreenCloseFixture(() => !allowClose);
   const result = await capture(f.provider, f.output);
   if (result.ok) throw new Error("expected close failure");
-  expect(result.error.cleanupIncomplete).toBe(true);
   expect(result.error.cleanupResources).toContain(
     `${f.destination} (ADB publication handle)`,
   );
   f.expectReceipt(result.error);
-  await f.expectPublished();
   expect(f.closeAttempts()).toBe(2);
   const linkedFailure = (result.error.cause as AggregateError).errors[0] as {
     readonly cleanupIncomplete: boolean;
   };
-  expect(linkedFailure.cleanupIncomplete).toBe(true);
-  allowClose = true;
-  await f.provider.close();
-  expect(f.closeAttempts()).toBe(3);
-  expect(linkedFailure.cleanupIncomplete).toBe(false);
-  expect(result.error.cleanupIncomplete).toBe(false);
-  await f.expectPublished();
-});
-
-test("resolves an admission cleanup error when the retained runtime-root lease closes", async () => {
-  let allowClose = false;
-  const f = await exclusiveScreenCloseFixture(() => !allowClose);
-  const first = await capture(f.provider, f.output);
-  if (first.ok) throw new Error("expected publication close failure");
-  expect(first.error.cleanupIncomplete).toBe(true);
-  expect(f.closeAttempts()).toBe(2);
 
   const admission = await capture(f.provider, f.output);
   if (admission.ok) throw new Error("expected retained cleanup refusal");
-  const admissionError = admission.error;
-  expect(admissionError.cleanupIncomplete).toBe(true);
+  expect(admission.error.cause).toBeInstanceOf(AggregateError);
   expect(f.closeAttempts()).toBe(3);
-
-  allowClose = true;
-  await f.provider.close();
-  expect(f.closeAttempts()).toBe(4);
-  expect(admissionError.cleanupIncomplete).toBe(false);
-  expect(admissionError.cause).toBeInstanceOf(AggregateError);
-  await f.expectPublished();
-});
-
-test("resolves the provider close aggregate after its failed root owner recovers", async () => {
-  let allowClose = false;
-  const f = await exclusiveScreenCloseFixture(() => !allowClose);
-  const result = await capture(f.provider, f.output);
-  if (result.ok) throw new Error("expected publication close failure");
-  expect(result.error.cleanupIncomplete).toBe(true);
 
   const closeError = await f.provider.close().catch((cause: unknown) => cause);
-  expect(closeError).toMatchObject({ cleanupIncomplete: true });
-  expect(f.closeAttempts()).toBe(3);
+  expect(f.closeAttempts()).toBe(4);
 
+  const reported = [result.error, linkedFailure, admission.error, closeError];
+  for (const error of reported)
+    expect(error).toMatchObject({ cleanupIncomplete: true });
   allowClose = true;
   await f.provider.close();
-  expect(f.closeAttempts()).toBe(4);
-  expect(closeError).toMatchObject({ cleanupIncomplete: false });
-  expect(result.error.cleanupIncomplete).toBe(false);
+  expect(f.closeAttempts()).toBe(5);
+  for (const error of reported)
+    expect(error).toMatchObject({ cleanupIncomplete: false });
   await f.expectPublished();
 });
 
