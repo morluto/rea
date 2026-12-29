@@ -3790,6 +3790,7 @@
 * **ci:** skip translation catalogs and images in CodeQL checkouts ([#26309](https://github.com/morluto/rea/issues/26309)) ([31f6dd6](https://github.com/morluto/rea/commit/31f6dd61f8ed1db0c5623d7b09c6918f23c0d180))
 * **ci:** skip unformatted publication files in static checks ([#26323](https://github.com/morluto/rea/issues/26323)) ([5ddd99f](https://github.com/morluto/rea/commit/5ddd99f3a05887ba1adeda9ae2a8208a054b5bc5))
 * **ci:** skip unrelated Apple format checks for isolated Ghidra changes ([#26112](https://github.com/morluto/rea/issues/26112)) ([c8b1ac3](https://github.com/morluto/rea/commit/c8b1ac3036da826c120d1f1a43bb910b8860f649))
+* **ci:** skip unrelated encoded data when tracing test imports ([#26448](https://github.com/morluto/rea/issues/26448)) ([e1d6531](https://github.com/morluto/rea/commit/e1d653173f858360d5e0d75efb6621c716d34e8e))
 * **ci:** skip unrelated files in the fixed ceiling guard ([#22225](https://github.com/morluto/rea/issues/22225)) ([d1e7f87](https://github.com/morluto/rea/commit/d1e7f87f023f43148d0c89fa479671589dfb3384))
 * **ci:** skip unrelated fixtures in documentation checkouts ([#26240](https://github.com/morluto/rea/issues/26240)) ([46e5a8a](https://github.com/morluto/rea/commit/46e5a8aff15bf805e1eaa3bb20e9efb4f913b074))
 * **ci:** skip unrelated fixtures in mutation checkouts and sandboxes ([#26235](https://github.com/morluto/rea/issues/26235)) ([f36da72](https://github.com/morluto/rea/commit/f36da7262cae5db5d8cb2fbd1b1e0c48503035e4))
