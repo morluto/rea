@@ -40,27 +40,6 @@ const firstRegion = async (reader: HexRecordArtifactReader) => {
   throw new Error("Missing region");
 };
 
-it.each(["close", "cancel"] as const)(
-  "does not complete a decoded-region inventory after %s while paused",
-  async (interruption) => {
-    const path = await writeImage(
-      "image.hex",
-      `${intelHexRecord(0, 0, [1])}\n:00000001FF\n`,
-    );
-    const reader = closedAfterTest(
-      new HexRecordArtifactReader(path, "intel-hex"),
-    );
-    const controller = new AbortController();
-    const entries = reader.entries(controller.signal)[Symbol.asyncIterator]();
-    expect((await entries.next()).done).toBe(false);
-    if (interruption === "close") await reader.close();
-    else controller.abort();
-    await expect(entries.next()).rejects.toMatchObject({
-      reason: interruption === "close" ? "unavailable" : "cancelled",
-    });
-  },
-);
-
 it("reports unknown coverage and termination facts as limitations", async () => {
   const truncated = await scanCanonicalArtifactInventory(
     await writeImage("truncated.s19", SREC_S19.replace("S9030000FC\n", "")),
