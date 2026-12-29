@@ -101,6 +101,7 @@ import { persistentDebuggerHostSupported } from "../process/PersistentDebuggerHo
 import { pcapCaptureHostSupported } from "../domain/pcap/pcapAnalysis.js";
 import { createPeLoadConfigService } from "./binaryDiagnostics/peLoadConfig.js";
 import { createCppClassesService } from "./binaryDiagnostics/cppClasses.js";
+import { createKernelSymbolsService } from "./binaryDiagnostics/kernelSymbols.js";
 import { createPeUnwindRangesService } from "./binaryDiagnostics/peUnwindRanges.js";
 import { createMachoFunctionStartsService } from "./binaryDiagnostics/machoFunctionStarts.js";
 import { createPeOverlayService } from "./binaryDiagnostics/peOverlay.js";
@@ -470,6 +471,7 @@ const modules = {
   peLoadConfig: service(() => createPeLoadConfigService()),
   peOverlay: service(() => createPeOverlayService()),
   cppClasses: service(() => createCppClassesService()),
+  kernelSymbols: service(() => createKernelSymbolsService()),
   peUnwindRanges: service(() => createPeUnwindRangesService()),
   machoFunctionStarts: service(() => createMachoFunctionStartsService()),
   binaryHardening: service(() => createBinaryHardeningService()),

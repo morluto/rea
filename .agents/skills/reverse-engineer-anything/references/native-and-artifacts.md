@@ -300,6 +300,15 @@ plus SizeOfRawData; the loader's 512-byte rounded pointer is recorded per
 section and does not shorten that end. See
 [PE overlay](https://github.com/morluto/rea/blob/main/docs/guides/native/pe-overlay.md).
 
+## Kernel kallsyms tables
+
+Use `inspect_kernel_symbols` for an explicit local uncompressed kernel image
+(`vmlinux` or raw `Image`) to name functions in a stripped kernel. The CLI
+equivalent is `inspect-kernel-symbols PATH`. `status: not_found` does not prove
+the kernel has no symbols; compressed payloads are not decompressed. Addresses
+are not decoded. See
+[Kernel kallsyms tables](https://github.com/morluto/rea/blob/main/docs/guides/native/kernel-symbols.md).
+
 ## Binary hardening
 
 Use `inspect_binary_hardening` for an explicit local ELF, PE, or Mach-O file

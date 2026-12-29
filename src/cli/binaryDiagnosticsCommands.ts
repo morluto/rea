@@ -222,6 +222,25 @@ export const registerBinaryDiagnosticsCommands = (
   registerContractCommand(
     cli,
     logger,
+    contract("inspect_kernel_symbols"),
+    {
+      description:
+        "Locate the kallsyms tables in an uncompressed kernel image and list symbol names",
+      positionals: ["path"],
+      callerPaths: ["path"],
+      fields: { path: { description: "Local uncompressed kernel image" } },
+    },
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/kernelSymbols.js")
+        ).createKernelSymbolsService(),
+      "rea-kernel-symbols",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
     contract("inspect_macho_function_starts"),
     {
       description:

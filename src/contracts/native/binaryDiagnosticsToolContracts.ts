@@ -34,6 +34,10 @@ import {
   inspectPeLoadConfigInputSchema,
 } from "../../domain/native/peLoadConfig.js";
 import {
+  inspectKernelSymbolsInputSchema,
+  kernelSymbolsSchema,
+} from "../../domain/native/kernelSymbols.js";
+import {
   peUnwindRangesSchema,
   inspectPeUnwindRangesInputSchema,
 } from "../../domain/native/peUnwindRanges.js";
@@ -408,6 +412,27 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
       {
         title: "Find the class that owns a virtual function",
         input: { path: "/artifacts/program.exe", function_address: "0x1c5a0" },
+      },
+    ],
+  },
+  {
+    name: "inspect_kernel_symbols",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_kernel_symbols", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Locate the kallsyms tables in an uncompressed Linux kernel image (vmlinux or raw Image, 5.10 layout onward) and page symbol types and names, with byte order and pointer width evidence. Addresses are not decoded. status not_found is not proof of no symbols; bzImage is not decompressed. Inconsistent tables fail without partial success.",
+    inputSchema: inspectKernelSymbolsInputSchema,
+    outputSchema: evidenceResultOf(kernelSymbolsSchema),
+    examples: [
+      {
+        title: "Check whether a kernel carries kallsyms",
+        input: { path: "/artifacts/vmlinux", limit: 0 },
+      },
+      {
+        title: "Page the symbol names",
+        input: { path: "/artifacts/vmlinux", offset: 0, limit: 200 },
       },
     ],
   },

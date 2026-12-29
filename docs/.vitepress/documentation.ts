@@ -168,6 +168,11 @@ export const documentationSections = [
       ),
       guideAtRoute("C++ and MFC classes", "/cpp-classes", "guides/native/"),
       guideAtRoute("PE overlay", "/pe-overlay", "guides/native/"),
+      guideAtRoute(
+        "Kernel kallsyms tables",
+        "/kernel-symbols",
+        "guides/native/",
+      ),
       guideAtRoute("Qt resources", "/qt-resources", "guides/native/"),
       guideAtRoute(
         "Amiga Hunk executables",

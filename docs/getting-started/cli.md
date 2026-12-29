@@ -1665,6 +1665,11 @@ available fields, and read limits.
 See [PE overlay](../guides/native/pe-overlay.md) for the command and how it
 reports bytes after a PE image.
 
+### Kernel kallsyms tables
+
+See [Kernel kallsyms tables](../guides/native/kernel-symbols.md) for
+`inspect-kernel-symbols` and what `not_found` means.
+
 ### Binary hardening
 
 See [binary hardening](../binary-hardening.md) for the command and how to

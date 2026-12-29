@@ -22,6 +22,7 @@ import { pytorchZipFixture } from "../../../fixtures/model/pytorch.js";
 import { peOverlayImage } from "../../../../src/native/pe/PeOverlay.fixture.js";
 import { devicetreeFixture } from "../../../../src/domain/firmware/devicetree.fixture.js";
 import { pythonPycFixture } from "../../../../src/python/PythonPyc.fixture.js";
+import { kallsymsImage } from "../../../../src/native/kernel/KernelSymbols.fixture.js";
 import { targetFailureReaders, type TargetFailureCase } from "../registry.js";
 
 const elfMagicOnly = {
@@ -208,6 +209,18 @@ const safetensorsWeight = (): Buffer =>
   ).bytes;
 
 export default targetFailureReaders([
+  {
+    operation: "inspect_kernel_symbols",
+    cases: [
+      {
+        name: "inconsistent-tables",
+        kind: "malformed",
+        bytes: () => kallsymsImage({ numSyms: 900 }),
+        facts: { format: "kallsyms" },
+        identity: true,
+      },
+    ],
+  },
   {
     operation: "inspect_devicetree",
     cases: [
