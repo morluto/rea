@@ -7,9 +7,7 @@ import { writeFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { settledCause } from "../../support/lifecycleHarness.js";
 import * as mapLists from "../../../src/domain/appendToMapList.js";
-import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 import { inspectAnalysisView } from "../../../src/application/analysisView/AnalysisViewService.js";
 import { buildManagedPeFixture } from "../../../src/dotnet/ManagedPe.fixture.js";
 import {
@@ -33,6 +31,7 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE } from "../../../src/contracts/managed/managedWorkflowExamples.js";
 import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
+import { cancelledViewScan } from "../../support/mcp/cancelledViewScan.js";
 
 const COLLECTIONS = [
   "types",
@@ -337,78 +336,42 @@ it.each(["substring", "exact"] as const)(
     );
     expect(receipt.summary.reported_counts.methods).toBe(methodCount);
     const parent = session.evidenceById(receipt.parent_evidence_id);
-    expect(parent).toBeDefined();
-    const before = session.recordsForAnalysis();
-    const request = {
-      name: "inspect_analysis_view",
-      arguments: {
-        source: {
-          kind: "retained-evidence",
-          evidence_id: receipt.parent_evidence_id,
-        },
-        view: {
-          kind: "managed-members",
-          collection: "methods",
-          ...(filter === "substring"
-            ? { name_contains: search }
-            : { names: [methodName] }),
-          fields: ["name"],
-          limit: 1,
-        },
+    if (parent === undefined) throw new Error("Missing retained members");
+    const retry = await cancelledViewScan({
+      client,
+      session,
+      parent,
+      total: methodCount / 2,
+      view: {
+        kind: "managed-members",
+        collection: "methods",
+        ...(filter === "substring"
+          ? { name_contains: search }
+          : { names: [methodName] }),
+        fields: ["name"],
+        limit: 1,
       },
-    };
-    const controller = new AbortController();
-    const reason = new Error("cancel during retained method filtering");
-    const observed = observeToolCall(request.name, { kind: "none" });
-    const includes = String.prototype.includes;
-    const append = mapLists.appendToMapList;
-    let examined = 0;
-    const visited = () => {
-      if (++examined === 1) setImmediate(() => controller.abort(reason));
-    };
-    const instrument =
-      filter === "substring"
-        ? vi.spyOn(String.prototype, "includes").mockImplementation(function (
-            this: string,
-            value,
-            position,
-          ) {
-            if (this === methodName && value === search) visited();
-            return includes.call(this, value, position);
-          })
-        : vi
-            .spyOn(mapLists, "appendToMapList")
-            .mockImplementation((map, key, item) => {
-              if (key === methodName) visited();
-              return append(map, key, item);
-            });
-    const call = settledCause(
-      client.callTool(request, { signal: controller.signal }),
-    );
-    try {
-      expect(await call).toMatchObject({
-        code: "REQUEST_TIMEOUT",
-        message: expect.stringContaining(reason.message),
-      });
-      await observed.settled(
-        new Promise<never>(() => undefined),
-        "managed method cancellation",
-      );
-      expect(examined).toBeGreaterThan(0);
-      expect(examined).toBeLessThan(methodCount / 2);
-      expect(observed.replies).toEqual([]);
-      expect(session.recordsForAnalysis()).toEqual(before);
-      expect(session.evidenceById(receipt.parent_evidence_id)).toEqual(parent);
-    } finally {
-      controller.abort();
-      await call;
-      instrument.mockRestore();
-      observed.restore();
-    }
-
-    const retry = await client.callTool(request);
-    expect(retry.isError).not.toBe(true);
-    expect(parseEvidence(retry.structuredContent)).toMatchObject({
+      watch: (visit) => {
+        const includes = String.prototype.includes;
+        const append = mapLists.appendToMapList;
+        const scan =
+          filter === "substring"
+            ? vi
+                .spyOn(String.prototype, "includes")
+                .mockImplementation(function (this: string, value, position) {
+                  if (this === methodName && value === search) visit();
+                  return includes.call(this, value, position);
+                })
+            : vi
+                .spyOn(mapLists, "appendToMapList")
+                .mockImplementation((map, key, item) => {
+                  if (key === methodName) visit();
+                  return append(map, key, item);
+                });
+        return [() => scan.mockRestore()];
+      },
+    });
+    expect(retry).toMatchObject({
       evidence_links: [receipt.parent_evidence_id],
       normalized_result: {
         page: {
