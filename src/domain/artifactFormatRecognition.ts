@@ -19,6 +19,7 @@ import {
   endsInsideBinaryPlistMagic,
   hasBinaryPlistHeaderPrefix,
 } from "./apple/appleArchiveFormat.js";
+import { hasAxmlHeader } from "./axmlFormat.js";
 import { hasImage4Prefix, image4TruncatedMagicPrefix } from "./apple/image4.js";
 import { hasApplePefMagic, hasTruncatedApplePefMagic } from "./apple/pef.js";
 import {
@@ -304,6 +305,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     jimageByteOrder(prefix) === undefined
       ? undefined
       : { state: "recognized", format: "jimage" },
+  when("axml", hasAxmlHeader),
   ({ prefix, fileSize }) =>
     hasImage4Prefix(prefix) ||
     image4TruncatedMagicPrefix(prefix, fileSize) !== undefined
