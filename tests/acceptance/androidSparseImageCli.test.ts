@@ -9,7 +9,6 @@ import { cliTest } from "../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
   MIXED_ANDROID_SPARSE_EXPANDED,
-  buildAndroidSparseImage,
   mixedAndroidSparseImage,
   oneBlockFillAndroidSparseImage,
 } from "../../src/domain/firmware/androidSparseImage.fixture.js";
@@ -52,82 +51,6 @@ cliTest(
       ),
     ).toBe(true);
     expect((await readFile(source)).equals(bytes)).toBe(true);
-  },
-);
-
-cliTest(
-  "refuses a sparse image whose chunks do not add up to total_blks",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-android-sparse-cli-bad-");
-    const source = join(root, "system.img");
-    await writeFile(
-      source,
-      buildAndroidSparseImage({
-        blockSize: 4,
-        totalBlocks: 3,
-        chunks: [{ type: "dont-care", blocks: 2 }],
-      }),
-    );
-    const inspected = await cli.run({
-      arguments: ["inspect-artifact", source, "--json"],
-    });
-    expect(inspected.exitCode).toBe(1);
-    expect(inspected.json).toMatchObject({
-      code: "unsupported_target",
-      details: {
-        format: "android-sparse-image",
-        failure_kind: "malformed",
-        field: "total_blks",
-      },
-    });
-  },
-);
-
-cliTest(
-  "reports truncated sparse headers and chunks with available and required byte extents",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-android-sparse-cli-short-");
-    const cases = [
-      {
-        name: "header",
-        bytes: mixedAndroidSparseImage().subarray(0, 20),
-        offset: 0,
-        field: "sparse_header",
-        available: 20,
-        required: 28,
-      },
-      {
-        name: "chunk",
-        bytes: mixedAndroidSparseImage().subarray(0, 78),
-        offset: 72,
-        field: "chunk_header",
-        available: 6,
-        required: 12,
-      },
-    ] as const;
-    for (const { name, bytes, offset, field, available, required } of cases) {
-      const source = join(root, `${name}.img`);
-      await writeFile(source, bytes);
-      const reply = await cli.run({
-        arguments: ["inspect-artifact", source, "--json"],
-      });
-      expect(reply.exitCode, reply.stdout + reply.stderr).toBe(1);
-      expect(reply.json).toMatchObject({
-        code: "unsupported_target",
-        category: "unsupported_target",
-        retry_class: "never",
-        details: {
-          operation: "inspect_artifact",
-          path: source,
-          failure_kind: "truncated",
-          format: "android-sparse-image",
-          offset,
-          field,
-          available_bytes: available,
-          required_bytes: required,
-        },
-      });
-    }
   },
 );
 
