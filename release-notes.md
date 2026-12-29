@@ -3592,6 +3592,7 @@
 * **ci:** reduce ZIP compression for fast test reports ([#23949](https://github.com/morluto/rea/issues/23949)) ([6cf82d2](https://github.com/morluto/rea/commit/6cf82d2be674dfbe571862ac4234440c3736b2d5))
 * **ci:** reduce ZIP compression for full coverage reports ([#23358](https://github.com/morluto/rea/issues/23358)) ([0621212](https://github.com/morluto/rea/commit/06212122edbb47011262a7f9b83a29e140836fad))
 * **ci:** reduce ZIP compression for full coverage shard reports ([#23368](https://github.com/morluto/rea/issues/23368)) ([8555c4d](https://github.com/morluto/rea/commit/8555c4d448fe8ffce53cff655f5a99ea6ddefb80))
+* **ci:** reduce ZIP work for fast portable suite reports ([#26433](https://github.com/morluto/rea/issues/26433)) ([aa0fc66](https://github.com/morluto/rea/commit/aa0fc660aeac43a10464cca7875d926a8c22596e))
 * **ci:** reduce ZIP work for full coverage results ([#26270](https://github.com/morluto/rea/issues/26270)) ([11de934](https://github.com/morluto/rea/commit/11de9346a9e8d2989e8dd240b89c9a9ee23a1063))
 * **ci:** reduce ZIP work on full coverage shards ([#26157](https://github.com/morluto/rea/issues/26157)) ([aa35a77](https://github.com/morluto/rea/commit/aa35a77363664ac179370c500caea60f6c20d77f))
 * **ci:** reduce Zstandard compression work for indexed coverage reports ([#26142](https://github.com/morluto/rea/issues/26142)) ([c9bda78](https://github.com/morluto/rea/commit/c9bda782df38457f4a6355ade2a6a65bc313af52))
