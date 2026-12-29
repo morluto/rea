@@ -87,6 +87,17 @@ Coordinate expensive checks across agents. If a test unexpectedly consumes heavy
 
 `docs/public/product-catalog.json`, `docs/verification/managed-conformance-*.json`, and `skills/` are ignored outputs. Edit source contracts and `.agents/skills/reverse-engineer-anything/`, then regenerate as needed. Never commit binaries, provider project documents, credentials, `dist/`, `node_modules/`, or local planning artifacts.
 
+## Contributor Skills
+
+Before starting one of these tasks, read the matching `SKILL.md`. Some clients do not discover `.agents/skills/` on their own.
+
+- Tool, contract, or Evidence design: [rea-tool-design](.agents/skills/rea-tool-design/SKILL.md)
+- Reproduced defect: [rea-bug-fix](.agents/skills/rea-bug-fix/SKILL.md)
+- New or changed artifact format: [rea-artifact-format](.agents/skills/rea-artifact-format/SKILL.md)
+- Slow or token-heavy analysis: [rea-analysis-optimization](.agents/skills/rea-analysis-optimization/SKILL.md)
+- CI or test-suite audit: [rea-ci-tests-audit](.agents/skills/rea-ci-tests-audit/SKILL.md)
+- Release notes: [rea-changelog-update](.agents/skills/rea-changelog-update/SKILL.md)
+
 ## Tool and Test Changes
 
 For tool design, follow [docs/development/tool-design.md](docs/development/tool-design.md): start from the analyst question, reuse existing contracts, preserve caller choices, and return useful evidence inline. Admission limits, which refuse or stop work, must follow real format, protocol, authority, or resource constraints; delivery budgets size inline output for the consumer, never refuse, and keep the complete result retrievable. Account for representation expansion before allocation; derive completeness from examined coverage.

@@ -1,6 +1,6 @@
 ---
 name: rea-tool-design
-description: Audit, investigate, design, or change REA investigation tools, CLI/MCP contracts, provider capabilities, and Evidence semantics.
+description: Audit, investigate, design, or change REA investigation tools, CLI/MCP contracts, provider capabilities, and Evidence semantics. Use when adding or changing a tool, its description, schema or results; not for analyzing a target with REA, and a reproduced defect belongs to rea-bug-fix.
 ---
 
 # REA tool design
