@@ -6269,6 +6269,7 @@
 * **config:** share Goose YAML command edits ([#19349](https://github.com/morluto/rea/issues/19349)) ([41e9984](https://github.com/morluto/rea/commit/41e9984f9de6a60549c669184ac73e8de0a3d523))
 * **conformance:** table late cancellation of completed output ([#25900](https://github.com/morluto/rea/issues/25900)) ([83fc6f4](https://github.com/morluto/rea/commit/83fc6f40a2df018d1393c2c26f40068a86299f79))
 * consolidate Rizin executable identity checks ([#24178](https://github.com/morluto/rea/issues/24178)) ([049c00f](https://github.com/morluto/rea/commit/049c00f8cba5444da3c669c770db61d36999416c))
+* **contracts:** check GraphQL views on the projector ([#26574](https://github.com/morluto/rea/issues/26574)) ([e349d75](https://github.com/morluto/rea/commit/e349d75dbf4309234333c3b5af8f39eb4f073637))
 * **contracts:** check recorded output after live schema compaction ([#24951](https://github.com/morluto/rea/issues/24951)) ([2adf2ad](https://github.com/morluto/rea/commit/2adf2ad5d9176a0e678a4e4495aabd6894a27ad7))
 * **contracts:** consolidate batch decompile address checks ([#24967](https://github.com/morluto/rea/issues/24967)) ([ff881d4](https://github.com/morluto/rea/commit/ff881d4f220f569993c9c10b9f5d699f8c74b47a))
 * **contracts:** consolidate catalog ownership and effect checks ([#24959](https://github.com/morluto/rea/issues/24959)) ([123161a](https://github.com/morluto/rea/commit/123161a97d83017aa51d7753dc77bcf5c06f8cea))
