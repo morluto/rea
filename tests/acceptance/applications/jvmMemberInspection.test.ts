@@ -126,7 +126,7 @@ cliTest(
     const root = await createTestTempDirectory("rea-jvm-selection-");
     const path = join(root, "Hello.class");
     const { call } = await sharedMcp();
-    for (const { bytes, input, flags, total } of [
+    for (const { bytes, input, flags, expected } of [
       {
         bytes: javaClassFileWithReferences(),
         input: {
@@ -143,20 +143,32 @@ cliTest(
           "--descriptor",
           "()I",
         ],
-        total: 2,
+        expected: {
+          items: [
+            { constant_pool_index: 7, owner: "sample/Targets", name: "read" },
+            { constant_pool_index: 11, owner: "sample/Targets", name: "read" },
+          ],
+        },
       },
       {
         bytes: javaClassFileWithCode(),
         input: { table: "methods", name: "value", include_bytecode: true },
         flags: ["--name", "value", "--include-bytecode"],
-        total: 1,
+        expected: {
+          items: [
+            {
+              name: "value",
+              bytecode: { status: "present", bytes_hex: "08ac" },
+            },
+          ],
+        },
       },
     ]) {
       await writeFile(path, bytes);
       await callOk(call, "open_binary", { path });
       const reply = await callOk(call, "inspect_jvm_members", input);
       const selected = parseEvidence(reply.structuredContent).normalized_result;
-      expect(selected).toMatchObject({ coverage: { total } });
+      expect(selected).toMatchObject(expected);
       const output = await cli.run({
         arguments: [
           "inspect-jvm-members",
