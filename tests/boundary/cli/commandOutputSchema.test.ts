@@ -145,9 +145,35 @@ it("exposes owned output schemas for hand-built commands that return canonical r
   expect(guidanceOutputs.read_guidance_section).toEqual(
     canonicalOutputSchema("read_guidance_section"),
   );
+
+  const searchResult = await serveInProcessCli(cli, [
+    "guidance",
+    "--action",
+    "search",
+    "--query",
+    "entropy",
+    "--limit",
+    "1",
+    "--format",
+    "json",
+  ]);
+  expect(searchResult.exitCode).toBe(0);
+  const ajv = new Ajv2020({ strict: false, validateFormats: false });
+  const validateSearch = ajv.compile(
+    guidanceOutputs.search_guidance as AnySchema,
+  );
+  expect(validateSearch(JSON.parse(searchResult.stdout))).toBe(true);
 });
 
-it.for(["config", "doctor", "setup", "batch"])(
+it.for([
+  "config",
+  "doctor",
+  "setup",
+  "batch",
+  "evidence-export",
+  "compare",
+  "inspect-evidence-bundle",
+])(
   "omits outputSchemas for host command %s without an owned output contract",
   async (command) => {
     const document = await schemaJson(command);
