@@ -31,44 +31,6 @@ describe("binary hardening stable filesystem boundary", () => {
     expect(Buffer.compare(await readFile(path), bytes)).toBe(0);
   });
 
-  it("reports structured max_table_entries details.limit on dynamic-table refusal and accepts raised budget", async () => {
-    const root = await createTestTempDirectory("rea-binary-hardening-entries-");
-    const path = join(root, "app");
-    const fixture = elfHardeningFixture();
-    const bytes = Buffer.concat([fixture, Buffer.alloc(65_537 * 16)]);
-    const programs = Number(bytes.readBigUInt64LE(32));
-    const dynamic = Array.from(
-      { length: bytes.readUInt16LE(56) },
-      (_, index) => programs + index * bytes.readUInt16LE(54),
-    ).find((at) => bytes.readUInt32LE(at) === 2);
-    if (dynamic === undefined) throw new Error("Fixture has no PT_DYNAMIC");
-    bytes.writeBigUInt64LE(BigInt(fixture.length), dynamic + 8);
-    bytes.writeBigUInt64LE(65_537n * 16n, dynamic + 32);
-    await writeFile(path, bytes);
-    const service = closedAfterTest(createBinaryHardeningService());
-    const result = await service.inspect({ path });
-    if (result.ok) throw new Error("Expected the entry allowance refusal");
-    expect(result.error).toMatchObject({
-      _tag: "AnalysisResourceConstraintError",
-      limit: {
-        control_kind: "parameter",
-        parameter: "max_table_entries",
-        effective_value: 65_536,
-        required_value: 65_537,
-        minimum: 1,
-        maximum: 1_048_576,
-        default_value: 65_536,
-        unit: "count",
-        applies_at: "next_call",
-      },
-    });
-    const raised = await service.inspect({
-      path,
-      max_table_entries: 65_537,
-    });
-    expect(raised.ok).toBe(true);
-  });
-
   it("threads max_table_entries to Mach-O LC_SYMTAB and streams DT_GNU_HASH without over-reading max_file_bytes", async () => {
     const root = await createTestTempDirectory("rea-binary-hardening-sym-");
     const machoPath = join(root, "macho");

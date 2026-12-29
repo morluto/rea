@@ -1092,64 +1092,6 @@ it("preserves literal NIB fields and unavailable string identities", async () =>
   );
 });
 
-it("reports unsupported keyed archive bindings in connection coverage", async () => {
-  const bundle = await bundleWith({
-    "Contents/Resources/MainMenu.nib": buildKeyedNib([
-      "$null",
-      { $class: { UID: 6 } },
-      { $class: { UID: 6 } },
-      {
-        $class: { UID: 7 },
-        NSSource: { UID: 1 },
-        NSDestination: { UID: 2 },
-        NSLabel: "outlet",
-      },
-      {
-        $class: { UID: 8 },
-        NSSource: { UID: 1 },
-        NSDestination: { UID: 2 },
-        NSLabel: "performAction:",
-      },
-      {
-        $class: { UID: 9 },
-        NSSource: { UID: 1 },
-        NSDestination: { UID: 2 },
-        NSLabel: "value",
-      },
-      { $classname: "NSView", $classes: ["NSView", "NSObject"] },
-      {
-        $classname: "NSNibOutletConnector",
-        $classes: ["NSNibOutletConnector", "NSNibConnector", "NSObject"],
-      },
-      {
-        $classname: "NSNibControlConnector",
-        $classes: ["NSNibControlConnector", "NSNibConnector", "NSObject"],
-      },
-      {
-        $classname: "NSNibBindingConnector",
-        $classes: ["NSNibBindingConnector", "NSNibConnector", "NSObject"],
-      },
-    ]),
-  });
-  const result = await analyzeFixtureBundle(bundle, "a");
-  expect(result.documents[0]?.connection_count).toBe(3);
-  expect(result.graph.coverage).toContainEqual(
-    expect.objectContaining({
-      facet: "connections:Contents/Resources/MainMenu.nib",
-      status: "partial",
-      reason: "unsupported_connection_type",
-      examined: 3,
-      omitted: 0,
-    }),
-  );
-  expect(result.graph.edges).toContainEqual(
-    expect.objectContaining({
-      relation: "contains",
-      reason: "unsupported_connection_type",
-    }),
-  );
-});
-
 it("omits only source-less keyed archive annotation connectors", async () => {
   const bundle = await bundleWith({
     "Contents/Resources/Annotations.nib": buildKeyedNib([

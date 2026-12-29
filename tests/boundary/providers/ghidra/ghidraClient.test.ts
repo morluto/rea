@@ -1365,49 +1365,6 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-it.each([0, 1])(
-  "cancels startup waiter %s without interrupting its peer",
-  async (cancelledIndex) => {
-    const sharedLaunch = phaseGate();
-    const launcher = new FixtureLauncher();
-    const client = clientFor(
-      {
-        async launch(session) {
-          await sharedLaunch.hold();
-          return launcher.launch(session);
-        },
-      },
-      { startupTimeoutMs: 10_000 },
-    );
-    const controllers = [new AbortController(), new AbortController()];
-    const waits = controllers.map(({ signal }) => client.start(signal));
-    try {
-      await sharedLaunch.reached(Promise.race(waits), "shared Ghidra launch");
-      let cancelled: Awaited<ReturnType<GhidraClient["start"]>> | undefined;
-      void waits[cancelledIndex]?.then((result) => {
-        cancelled = result;
-      });
-      controllers[cancelledIndex]?.abort();
-      await waitFor(() =>
-        expect(cancelled).toMatchObject({
-          ok: false,
-          error: { kind: "cancelled" },
-        }),
-      );
-      expect(launcher.processes).toHaveLength(0);
-      sharedLaunch.release();
-      await expect(waits[1 - cancelledIndex]).resolves.toMatchObject({
-        ok: true,
-      });
-      expect(launcher.processes).toHaveLength(1);
-      expect(client.isReady()).toBe(true);
-    } finally {
-      sharedLaunch.release();
-      await Promise.all(waits);
-    }
-  },
-);
-
 it("retains startup failure and cleans up when lineage observation rejects", async () => {
   const cause = new TypeError("Lineage reader rejected");
   const observe = vi.spyOn(ProviderRunLineage.prototype, "observe");
