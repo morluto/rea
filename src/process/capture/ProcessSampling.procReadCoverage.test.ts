@@ -437,7 +437,6 @@ it("awaits issued proc reads through stop, retaining a late I/O failure but excl
   const readdirStarted = deferred();
   const commandStarted = deferred();
   const commandAborted = deferred();
-  const releaseReaddir = readdirGate.resolve;
   try {
     fixture.holdReaddirPath = "/proc/100/task";
     fixture.readdirGate = readdirGate.promise;
@@ -460,7 +459,7 @@ it("awaits issued proc reads through stop, retaining a late I/O failure but excl
     await commandAborted.promise;
     expect(stopSettled).toBe(false);
     fixture.failures.set("/proc/100/task", "EIO");
-    releaseReaddir();
+    readdirGate.resolve();
     const result = await stopping;
     expect(fixture.readdirCount).toBe(1);
     expect(result.partial).toBe(true);
@@ -470,7 +469,7 @@ it("awaits issued proc reads through stop, retaining a late I/O failure but excl
     expect(result.coverage.first_sampling_failure).toMatch(/interrupted/iu);
     expect(result.coverage.first_sampling_failure).not.toContain("AbortError");
   } finally {
-    releaseReaddir();
+    readdirGate.resolve();
   }
 });
 

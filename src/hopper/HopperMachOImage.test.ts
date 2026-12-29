@@ -782,10 +782,7 @@ it("retains an owned partial thin image and exact cancellation reason after a wr
   expect(copiedBytes).toBeGreaterThan(0);
   expect(copiedBytes).toBeLessThan(bytes.length);
   controller.abort(reason);
-  const finishWrite = writeGate.resolve;
-  if (finishWrite === undefined)
-    throw new Error("Copy barrier was not created");
-  finishWrite();
+  writeGate.resolve();
 
   const prepared = await preparing;
   if (prepared.ok) throw new Error("Cancelled partial copy was accepted");
