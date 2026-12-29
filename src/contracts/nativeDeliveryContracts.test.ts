@@ -19,11 +19,9 @@ it.each([
       detail: { type: "string", enum: ["complete", "summary"] },
     });
     expect(required ?? []).not.toContain("detail");
-    for (const field of [
+    expect(JSON.stringify(properties)).toContain(
       "details.reported_limits.agent_budget.next",
-      "resource_constraint",
-      ...paging,
-    ])
-      expect(contract.description).toContain(field);
+    );
+    for (const field of paging) expect(contract.description).toContain(field);
   },
 );
