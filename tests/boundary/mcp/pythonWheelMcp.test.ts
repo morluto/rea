@@ -29,8 +29,11 @@ import {
   type TestMcp,
 } from "../../support/mcp/mcpFixture.js";
 import { testDeliveryEnvironment } from "../../support/completeEvidenceByDefault.js";
-import { parseEvidence } from "../../../src/domain/evidence.js";
 import { isRecord } from "../../../src/kernel/isRecord.js";
+import {
+  cancelledViewScan,
+  watchRows,
+} from "../../support/mcp/cancelledViewScan.js";
 
 const wheelContract = contractNamed(
   PYTHON_WHEEL_TOOL_CONTRACTS,
@@ -298,76 +301,22 @@ mcpTest(
     );
     const contents = parent.normalized_result.contents;
     expect(contents).toHaveLength(527);
-    const recordIds = () =>
-      owner.recordsForAnalysis().map(({ evidence_id }) => evidence_id);
-    const before = recordIds();
-    expect(before).toContain(parent.evidence_id);
-    const request = {
-      name: "inspect_analysis_view",
-      arguments: {
-        source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
-        view: { kind: "summary" },
-      },
-    };
-    const cancelled = cancelledToolCall(client, request);
-    const sampleIndexes = [
-      0,
-      Math.floor(contents.length / 2),
-      contents.length - 1,
-    ];
-    const isContents = (rows: readonly unknown[]) =>
-      rows.length === contents.length &&
-      sampleIndexes.every((index) => {
-        const row = rows[index];
-        return isRecord(row) && row.path === contents[index]?.path;
-      });
-    let visited = 0;
-    const visit = () => {
-      if (++visited !== 1) return;
-      cancelled.cancelNextTurn();
-    };
-    const filterRows = Array.prototype.filter;
-    const filter = vi
-      .spyOn(Array.prototype, "filter")
-      .mockImplementation(function (this: unknown[], predicate, receiver) {
-        if (!isContents(this))
-          return filterRows.call(this, predicate, receiver);
-        return filterRows.call(this, (row, index, rows) => {
-          visit();
-          return predicate.call(receiver, row, index, rows);
-        });
-      });
-    const enumerateRows = Array.prototype.values;
-    const values = vi
-      .spyOn(Array.prototype, "values")
-      .mockImplementation(function (this: unknown[]) {
-        const iterator = enumerateRows.call(this);
-        if (!isContents(this)) return iterator;
-        const next = iterator.next.bind(iterator);
-        iterator.next = () => {
-          const step = next();
-          if (!step.done) visit();
-          return step;
-        };
-        return iterator;
-      });
-    onTestFinished(() => {
-      filter.mockRestore();
-      values.mockRestore();
+    const retry = await cancelledViewScan({
+      client,
+      session: owner,
+      parent,
+      total: contents.length,
+      watch: (visit) =>
+        (["filter", "values"] as const).map((method) =>
+          watchRows(
+            contents,
+            method,
+            (row) => (isRecord(row) ? row.path : undefined),
+            visit,
+          ),
+        ),
     });
-    await cancelled.run();
-    values.mockRestore();
-    filter.mockRestore();
-    expect.soft(visited).toBeLessThan(contents.length);
-    expect.soft(cancelled.replies).toEqual([]);
-    expect(recordIds()).toEqual(before);
-    await expect(client.ping()).resolves.toEqual({});
-
-    const retry = await client.callTool(request);
-    expect(retry.isError).not.toBe(true);
-    expect(
-      parseEvidence(retry.structuredContent).normalized_result,
-    ).toMatchObject({
+    expect(retry.normalized_result).toMatchObject({
       parent_evidence_id: parent.evidence_id,
       summary: {
         native_extension_count: 2,

@@ -1,16 +1,15 @@
-import { expect, it, onTestFinished, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import { connectRetainedFacts } from "../../fixtures/applicationMcpHarness.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import { callStructured } from "../../support/mcp/mcpFixture.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
-import { phaseArrival } from "../../support/lifecycleHarness.js";
-import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 import {
   desktopFile,
   desktopFilesReport,
 } from "../../fixtures/desktopFilesReport.js";
+import { cancelledViewScan } from "../../support/mcp/cancelledViewScan.js";
 
 it("continues filtered desktop files after a large retained diagnostic through MCP", async () => {
   const files = [
@@ -76,65 +75,30 @@ it("stops counting retained desktop diagnostics when an MCP summary is cancelled
     },
   );
   expect(session.recordEvidence(parent).ok).toBe(true);
-  const args = {
-    source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
-    view: { kind: "summary" },
-  };
-  const request = { name: "inspect_analysis_view", arguments: args };
-  const controller = new AbortController();
-  const reason = new Error("cancel desktop diagnostic count");
-  const queued = phaseArrival();
-  const observed = observeToolCall(request.name, { kind: "none" });
   const paths = new Map(files.map(({ file_id, path }) => [file_id, path]));
-  const set = Map.prototype.set;
-  let visited = 0;
-  const fileVisit = vi.spyOn(Map.prototype, "set").mockImplementation(function (
-    this: Map<unknown, unknown>,
-    key: unknown,
-    value: unknown,
-  ) {
-    if (
-      typeof key === "string" &&
-      typeof value === "string" &&
-      paths.get(key) === value &&
-      ++visited === 1
-    ) {
-      setImmediate(() => controller.abort(reason));
-      queued.arrive();
-    }
-    return set.call(this, key, value);
+  const summary = await cancelledViewScan({
+    client,
+    session,
+    parent,
+    total: files.length,
+    watch: (visit) => {
+      const set = Map.prototype.set;
+      const scan = vi.spyOn(Map.prototype, "set").mockImplementation(function (
+        this: Map<unknown, unknown>,
+        key: unknown,
+        value: unknown,
+      ) {
+        if (
+          typeof key === "string" &&
+          typeof value === "string" &&
+          paths.get(key) === value
+        )
+          visit(key);
+        return set.call(this, key, value);
+      });
+      return [() => scan.mockRestore()];
+    },
   });
-  onTestFinished(() => {
-    controller.abort();
-    fileVisit.mockRestore();
-    observed.restore();
-  });
-
-  const pending = client.callTool(request, { signal: controller.signal }).then(
-    () => "fulfilled",
-    (error: unknown) => error,
-  );
-  await queued.reached(pending, "cancel during the desktop summary file scan");
-  expect(await pending).toMatchObject({
-    code: "REQUEST_TIMEOUT",
-    message: expect.stringContaining(reason.message),
-  });
-  await observed.settled(
-    new Promise<never>(() => undefined),
-    "desktop summary cancellation",
-  );
-  fileVisit.mockRestore();
-  observed.restore();
-  expect.soft(visited).toBeLessThan(files.length);
-  expect.soft(observed.replies).toEqual([]);
-  expect(
-    session.recordsForAnalysis().map(({ evidence_id }) => evidence_id),
-  ).toEqual([parent.evidence_id]);
-  await expect(client.ping()).resolves.toEqual({});
-
-  const summary = parseEvidence(
-    await callStructured(client, request.name, args),
-  );
   expect(summary.normalized_result).toMatchObject({
     kind: "summary",
     parent_evidence_id: parent.evidence_id,
