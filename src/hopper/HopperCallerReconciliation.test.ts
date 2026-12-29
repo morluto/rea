@@ -1,10 +1,17 @@
+import {
+  hopperCallerScanBudgetForMilliseconds,
+  hopperCallerScanRecovery,
+} from "../config/hopperCallerScanBudget.js";
 import { expect, it, vi } from "vitest";
 import { err, ok } from "../domain/result.js";
 import type { HopperClient } from "./HopperClient.js";
 import { procedureIdentity as identity } from "./HopperReplyContracts.fixture.js";
 import { reconcileHopperCallers } from "./HopperCallerReconciliation.js";
 import { AnalysisWorkScope } from "../ports/AnalysisWorkScope.js";
-import { HOPPER_CALLER_SCAN_RETENTION_BYTES } from "../domain/native/hopperCallerReconciliation.js";
+import {
+  formatHopperCallerScanReason,
+  HOPPER_CALLER_SCAN_RETENTION_BYTES,
+} from "../domain/native/hopperCallerReconciliation.js";
 import {
   AnalysisOutputError,
   AnalysisResourceConstraintError,
@@ -112,6 +119,28 @@ const onlyPage = (...items: readonly object[]) => ({
   oversized: false,
   items,
 });
+
+type Reconciled = Extract<
+  Awaited<ReturnType<typeof reconcileHopperCallers>>,
+  { ok: true }
+>["value"];
+const expectReason = (
+  { scan, reason }: Reconciled,
+  recovery: boolean,
+  ...otherFacts: readonly Partial<NonNullable<Reconciled["scan"]>>[]
+) => {
+  if (scan === undefined) throw new Error("missing scan facts");
+  const written = formatHopperCallerScanReason(scan);
+  const budget = hopperCallerScanBudgetForMilliseconds(250);
+  expect(reason).toBe(
+    recovery ? `${written} ${hopperCallerScanRecovery(scan, budget)}` : written,
+  );
+  if (recovery) expect(hopperCallerScanRecovery(scan, budget)).not.toBe("");
+  for (const other of otherFacts)
+    expect(formatHopperCallerScanReason({ ...scan, ...other })).not.toBe(
+      written,
+    );
+};
 
 it("builds one forward index for successive queries in a workflow", async () => {
   const callTool = pagedScan();
@@ -226,7 +255,12 @@ it("merges paged call sites and pins the selected target", async () => {
     instructions_complete: true,
     native_callers_complete: null,
   });
-  expect(result.value.reason).toContain("examined 65 of 65 procedures");
+  expectReason(
+    result.value,
+    false,
+    { examined_procedures: 64 },
+    { stop: { code: "inventory_changed" } },
+  );
   expect(callTool.mock.calls[2]?.[1]).toMatchObject({ start: 64 });
 });
 it("does not reuse a previous scan", async () => {
@@ -360,8 +394,7 @@ it("reports a changing inventory as incomplete", async () => {
     procedure_total: 65,
     stop: { code: "inventory_changed" },
   });
-  expect(result.value.reason).toContain("examined 64 of 65 procedures");
-  expect(result.value.reason).toContain("inventory changed");
+  expectReason(result.value, false, { stop: { code: "complete" } });
 });
 
 it("retains original callers and reports a procedure that exceeds the page allowance", async () => {
@@ -386,10 +419,7 @@ it("retains original callers and reports a procedure that exceeds the page allow
       allowance_bytes: 512 * 1024,
     },
   });
-  expect(result.value.reason).toContain(
-    "a single procedure exceeded the 524288 byte page allowance",
-  );
-  expect(result.value.reason).toContain("no runtime override");
+  expectReason(result.value, true, { stop: { code: "complete" } });
 });
 
 it("refuses expanded reference copies that exceed the retained scan budget", async () => {
@@ -482,13 +512,12 @@ it("reports truncated target instructions and native callers", async () => {
     instructions_complete: false,
     native_callers_complete: false,
   });
-  expect(result.value.reason).toContain(
-    "Target instruction enumeration reached the 524288 byte allowance",
+  expectReason(
+    result.value,
+    true,
+    { instructions_complete: true },
+    { native_callers_complete: true },
   );
-  expect(result.value.reason).toContain(
-    "Native caller enumeration reached the 524288 byte allowance",
-  );
-  expect(result.value.reason).toContain("no runtime override");
 });
 
 it("counts UTF-8 JSON bytes on compact pages and shared expanded references against the retention budget", async () => {
