@@ -91,7 +91,20 @@ export const BUILT_TEST_PROJECTS = groupedProjects("built", [
   },
 ]);
 
-const ALL_TEST_PROJECTS = [...SOURCE_TEST_PROJECTS, ...BUILT_TEST_PROJECTS];
+const matchTestPath = (pattern) => {
+  const prefix = /^[\w./-]*\//u.exec(pattern)?.[0] ?? "";
+  return (path) =>
+    (path.startsWith(prefix) || path.includes("//")) &&
+    matchesGlob(path, pattern);
+};
+
+const projects = [...SOURCE_TEST_PROJECTS, ...BUILT_TEST_PROJECTS].map(
+  (project) => ({
+    project,
+    include: project.include.map(matchTestPath),
+    exclude: project.exclude?.map(matchTestPath),
+  }),
+);
 
 export const projectForTest = (testPath) => {
   if (
@@ -103,11 +116,13 @@ export const projectForTest = (testPath) => {
   )
     throw new Error(`Expected a normalized repository test path: ${testPath}`);
 
-  const owners = ALL_TEST_PROJECTS.filter(
-    ({ include, exclude = [] }) =>
-      include.some((pattern) => matchesGlob(testPath, pattern)) &&
-      !exclude.some((pattern) => matchesGlob(testPath, pattern)),
-  );
+  const owners = projects
+    .filter(
+      ({ include, exclude }) =>
+        include.some((matches) => matches(testPath)) &&
+        !exclude?.some((matches) => matches(testPath)),
+    )
+    .map(({ project }) => project);
   if (owners.length !== 1)
     throw new Error(
       owners.length === 0
