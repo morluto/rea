@@ -6248,6 +6248,7 @@
 * **dotnet:** remove a fixture-only signature check ([#24211](https://github.com/morluto/rea/issues/24211)) ([aabebfb](https://github.com/morluto/rea/commit/aabebfb843a60875730b5959dddd915c4827fd78))
 * drop absence checks for retired wording ([#24121](https://github.com/morluto/rea/issues/24121)) ([e182618](https://github.com/morluto/rea/commit/e182618f7fbe0c80339c57e3d3d466faa09e46eb))
 * drop Mac CLI cases that repeat portable decoding checks ([#26218](https://github.com/morluto/rea/issues/26218)) ([8590c8c](https://github.com/morluto/rea/commit/8590c8c37311681e498ac83d5ad08cd51aa6154c))
+* drop nine cases another layer already covers ([#26404](https://github.com/morluto/rea/issues/26404)) ([693493c](https://github.com/morluto/rea/commit/693493ced5e46bebf8a80e38bca0ee268445944a))
 * drop reader cases covered by a harder neighbour ([#24127](https://github.com/morluto/rea/issues/24127)) ([e8c405f](https://github.com/morluto/rea/commit/e8c405f2f2c5867557484ea421b4c27119d63bbc))
 * drop repeated macOS package checks ([#25433](https://github.com/morluto/rea/issues/25433)) ([8a3a1d6](https://github.com/morluto/rea/commit/8a3a1d678e3193d1b4a6d6e88cf4414ea3b1b669))
 * drop temporary directory removals the shared helper already makes ([#24550](https://github.com/morluto/rea/issues/24550)) ([46eb92c](https://github.com/morluto/rea/commit/46eb92cee53644d4c4c4447cb906a4297cc65442))
