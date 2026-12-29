@@ -20,7 +20,11 @@ import { analysisErrorProjectionSchema } from "../../../src/domain/analysisError
 import { EvidenceFileError } from "../../../src/domain/evidenceErrors.js";
 import { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
 import { ProviderAdapterError } from "../../../src/domain/providerAdapterError.js";
-import { err } from "../../../src/domain/result.js";
+import { err, ok } from "../../../src/domain/result.js";
+import { AnalysisCleanupLease } from "../../../src/resources/AnalysisCleanupLease.js";
+import { ProcessCaptureError } from "../../../src/process/capture/ProcessCaptureError.js";
+import * as harness from "../../../src/process/capture/ProcessHarness.js";
+import * as processEvidence from "../../../src/application/process/ProcessEvidence.js";
 import * as jsonFiles from "../../../src/application/JsonFiles.js";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -587,186 +591,167 @@ const processCaptureEvidence = () =>
 
 const stream = (json: string) => " ".repeat(8 * 1024 * 1024) + json;
 
-it.each([
-  { cleanupFails: false, cancel: false },
-  { cleanupFails: true, cancel: false },
-  { cleanupFails: true, cancel: true },
-])(
-  "keeps the typed plan failure through final input close (fails: $cleanupFails; cancelled: $cancel)",
-  async ({ cleanupFails, cancel }) => {
-    mockDryRunHostAdmission();
-    const root = await createTestTempDirectory(
-      "rea-process-cli-primary-close-",
-    );
-    const path = join(root, "scenario.json");
-    await writeFile(
-      path,
-      JSON.stringify({
-        executable: process.execPath,
-        working_directory: join(root, "missing-directory"),
-        dry_run: true,
-      }),
-    );
-    const owner = new OwnedFileHandle(await open(path, "r"));
-    const controller = new AbortController();
-    const reason = { caller: "stop during failed input cleanup" };
-    const cleanupCause = new Error("retained input descriptor close failure");
-    const realPrepare = scenarioPreparation.prepareProcessScenarioPlan;
-    let primary: unknown;
-    const preparing = vi
-      .spyOn(scenarioPreparation, "prepareProcessScenarioPlan")
-      .mockImplementation(async (...args) => {
-        const result = await realPrepare(...args);
-        if (!result.ok) primary = result.error;
-        return result;
-      });
-    const realFileClose = OwnedFileHandle.prototype.close;
-    const closingFile = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        if (this !== owner || !cleanupFails) return realFileClose.call(this);
-        if (cancel) controller.abort(reason);
-        throw cleanupCause;
-      });
-    const realScopeClose = ArtifactResourceScope.prototype.close;
-    const closingScope = vi
-      .spyOn(ArtifactResourceScope.prototype, "close")
-      .mockImplementationOnce(async function (this: ArtifactResourceScope) {
-        this.retain({ kind: "file-handle", resource: path, handle: owner });
-        await realScopeClose.call(this);
-      });
-    let failure: unknown;
-    try {
-      const result = await captureProcessScenarioFile(
-        path,
-        process.env,
-        controller.signal,
-      );
-      expect(primary).toMatchObject({ _tag: "AnalysisInputError" });
-      if (!cleanupFails) {
-        if (result.ok) throw new Error("Expected an input refusal");
-        expect(result.error).toBe(primary);
-        expect(projectAnalysisError(result.error)).toMatchObject({
-          code: "invalid_request",
-          details: { issues: [{ path: ["working_directory"] }] },
-        });
-        return;
-      }
-      failure = inputCleanupFailure(result);
-      expect(failure).toBeInstanceOf(ArtifactReaderFailure);
-      if (!(failure instanceof ArtifactReaderFailure))
-        throw new Error("Expected retained input cleanup failure");
-      const causes = new Set<unknown>();
-      const pending = [failure as unknown];
-      while (pending.length > 0) {
-        const cause = pending.pop();
-        if (causes.has(cause)) continue;
-        causes.add(cause);
-        if (cause instanceof Error) pending.push(cause.cause);
-        if (cause instanceof AggregateError)
-          for (const nested of cause.errors) pending.push(nested);
-      }
-      expect(causes.has(primary)).toBe(true);
-      expect(failure.cleanupLeases).toHaveLength(1);
-      expect(owner.handle.fd).toBeGreaterThanOrEqual(0);
-      expect(controller.signal.aborted).toBe(cancel);
-    } finally {
-      preparing.mockRestore();
-      closingScope.mockRestore();
-      closingFile.mockRestore();
-      if (failure instanceof ArtifactReaderFailure)
-        for (const lease of failure.cleanupLeases ?? []) await lease.release();
-      await owner.close();
-      expect(owner.handle.fd).toBe(-1);
-    }
-  },
-);
-
-it.each(["plan", "invalid"] as const)(
-  "retains %s and cancellation while final descriptor cleanup fails",
-  async (kind) => {
-    mockDryRunHostAdmission();
-    const root = await createTestTempDirectory("rea-process-mixed-final-");
-    const path = join(root, "scenario.json");
-    await writeFile(
-      path,
-      JSON.stringify({
-        executable: process.execPath,
-        working_directory: kind === "plan" ? root : join(root, "missing"),
-        dry_run: true,
-      }),
-    );
-    const owner = new OwnedFileHandle(await open(path, "r"));
-    const controller = new AbortController();
-    const reason = { caller: "late cancellation" };
-    const failureCause = new Error("descriptor close failed");
-    const realFileClose = OwnedFileHandle.prototype.close;
-    const fileClose = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        if (this !== owner) return realFileClose.call(this);
-        controller.abort(reason);
-        throw failureCause;
-      });
-    const realScopeClose = ArtifactResourceScope.prototype.close;
-    const scopeClose = vi
-      .spyOn(ArtifactResourceScope.prototype, "close")
-      .mockImplementationOnce(async function (this: ArtifactResourceScope) {
-        this.retain({ kind: "file-handle", resource: path, handle: owner });
-        await realScopeClose.call(this);
-      });
-    let retained: unknown;
-    try {
-      retained = inputCleanupFailure(
-        await captureProcessScenarioFile(path, process.env, controller.signal),
-      );
-      expect(retained).toBeInstanceOf(ArtifactReaderFailure);
-      if (!(retained instanceof ArtifactReaderFailure))
-        throw new Error("expected retained cleanup");
-      if (kind === "plan")
-        expect(retained.partialObservation).toMatchObject({
-          operation: "capture_process_scenario",
-          predicate_type: "rea.process-scenario-plan",
-        });
-      const seen = new Set<unknown>();
-      const pending: unknown[] = [retained];
-      while (pending.length > 0) {
-        const value = pending.pop();
-        if (seen.has(value)) continue;
-        seen.add(value);
-        if (value instanceof Error) pending.push(value.cause);
-        if (value instanceof AggregateError) pending.push(...value.errors);
-        if (value instanceof AnalysisError)
-          pending.push(...value.secondaryFailures);
-      }
-      expect(seen.has(reason)).toBe(true);
-      expect(retained.cleanupLeases).toHaveLength(1);
-    } finally {
-      scopeClose.mockRestore();
-      fileClose.mockRestore();
-      if (retained instanceof ArtifactReaderFailure)
-        for (const lease of retained.cleanupLeases ?? []) await lease.release();
-      await owner.close();
-    }
-  },
-);
-
-it("retains both prior process and input cleanup authority", async () => {
-  const { AnalysisCleanupLease } =
-    await import("../../../src/resources/AnalysisCleanupLease.js");
-  const { ProcessCaptureError } =
-    await import("../../../src/process/capture/ProcessCaptureError.js");
-  const root = await createTestTempDirectory("rea-process-cli-mixed-owners-");
+const heldScenario = async (
+  scenario: { readonly dry_run: boolean; readonly working_directory?: string },
+  onClose?: () => void,
+) => {
+  const root = await createTestTempDirectory("rea-process-cli-owners-");
   const path = join(root, "scenario.json");
   await writeFile(
     path,
     JSON.stringify({
       executable: process.execPath,
-      working_directory: root,
-      dry_run: true,
+      ...scenario,
+      working_directory: join(root, scenario.working_directory ?? "."),
     }),
   );
   const owner = new OwnedFileHandle(await open(path, "r"));
+  const closeFile = OwnedFileHandle.prototype.close;
+  const fileClose = vi
+    .spyOn(OwnedFileHandle.prototype, "close")
+    .mockImplementation(async function (this: OwnedFileHandle) {
+      if (this === owner) onClose?.();
+      return closeFile.call(this);
+    });
+  const closeScope = ArtifactResourceScope.prototype.close;
+  const scopeClose = vi
+    .spyOn(ArtifactResourceScope.prototype, "close")
+    .mockImplementationOnce(async function (this: ArtifactResourceScope) {
+      this.retain({ kind: "file-handle", resource: path, handle: owner });
+      await closeScope.call(this);
+    });
+  onTestFinished(async () => {
+    scopeClose.mockRestore();
+    fileClose.mockRestore();
+    await owner.close();
+    expect(owner.handle.fd).toBe(-1);
+  });
+  return { path, owner, allowClose: () => fileClose.mockRestore() };
+};
+
+const descriptorRetained = (): never => {
+  throw new Error("descriptor retained");
+};
+
+const retainedFailure = async (
+  ...args: Parameters<typeof captureProcessScenarioFile>
+): Promise<ArtifactReaderFailure> => {
+  const failure = inputCleanupFailure(
+    await captureProcessScenarioFile(...args),
+  );
+  if (!(failure instanceof ArtifactReaderFailure))
+    throw new Error("Expected retained input cleanup failure");
+  return failure;
+};
+
+const releaseLeases = async (failure: ArtifactReaderFailure) => {
+  for (const lease of failure.cleanupLeases ?? []) await lease.release();
+};
+
+const observePlanFailure = () => {
+  const prepare = scenarioPreparation.prepareProcessScenarioPlan;
+  const observed: { error?: AnalysisError } = {};
+  const preparing = vi
+    .spyOn(scenarioPreparation, "prepareProcessScenarioPlan")
+    .mockImplementation(async (...args) => {
+      const result = await prepare(...args);
+      if (!result.ok) observed.error = result.error;
+      return result;
+    });
+  onTestFinished(() => preparing.mockRestore());
+  return observed;
+};
+
+const captureRetaining = (
+  lease: AnalysisCleanupLease,
+  result: Awaited<ReturnType<typeof harness.captureProcessScenario>>,
+) => {
+  const capturing = vi
+    .spyOn(harness, "captureProcessScenario")
+    .mockImplementation(async (...args) => {
+      const scope = args[7];
+      if (!scope) throw new Error("missing process scope");
+      scope.retain(lease);
+      return result;
+    });
+  onTestFinished(async () => {
+    capturing.mockRestore();
+    await lease.release();
+  });
+};
+
+const reachableCauses = (failure: unknown): ReadonlySet<unknown> => {
+  const seen = new Set<unknown>();
+  const pending: unknown[] = [failure];
+  while (pending.length > 0) {
+    const value = pending.pop();
+    if (seen.has(value)) continue;
+    seen.add(value);
+    if (value instanceof Error) pending.push(value.cause);
+    if (value instanceof AggregateError) pending.push(...value.errors);
+    if (value instanceof AnalysisError)
+      pending.push(...value.secondaryFailures);
+  }
+  return seen;
+};
+
+it("closes the input before returning a typed plan failure", async () => {
+  mockDryRunHostAdmission();
+  const { path, owner } = await heldScenario({
+    dry_run: true,
+    working_directory: "missing",
+  });
+  const plan = observePlanFailure();
+  const result = await captureProcessScenarioFile(path);
+  if (result.ok) throw new Error("Expected an input refusal");
+  expect(plan.error).toMatchObject({ _tag: "AnalysisInputError" });
+  expect(result.error).toBe(plan.error);
+  expect(projectAnalysisError(result.error)).toMatchObject({
+    code: "invalid_request",
+    details: { issues: [{ path: ["working_directory"] }] },
+  });
+  expect(owner.handle.fd).toBe(-1);
+});
+
+it.each([
+  { outcome: "a plan failure", working_directory: "missing", cancel: false },
+  { outcome: "a plan failure", working_directory: "missing", cancel: true },
+  { outcome: "a finished plan", working_directory: ".", cancel: true },
+])(
+  "retains $outcome while the final input close fails (cancelled: $cancel)",
+  async ({ working_directory, cancel }) => {
+    mockDryRunHostAdmission();
+    const controller = new AbortController();
+    const reason = { caller: "stop during failed input cleanup" };
+    const { path, owner, allowClose } = await heldScenario(
+      { dry_run: true, working_directory },
+      () => {
+        if (cancel) controller.abort(reason);
+        descriptorRetained();
+      },
+    );
+    const plan = observePlanFailure();
+    const failure = await retainedFailure(path, process.env, controller.signal);
+    const causes = reachableCauses(failure);
+    expect(causes.has(reason)).toBe(cancel);
+    if (working_directory === "missing") {
+      expect(plan.error).toMatchObject({ _tag: "AnalysisInputError" });
+      expect(causes.has(plan.error)).toBe(true);
+    } else
+      expect(failure.partialObservation).toMatchObject({
+        operation: "capture_process_scenario",
+        predicate_type: "rea.process-scenario-plan",
+      });
+    expect(failure.cleanupLeases).toHaveLength(1);
+    expect(owner.handle.fd).toBeGreaterThanOrEqual(0);
+    allowClose();
+    await releaseLeases(failure);
+    expect(owner.handle.fd).toBe(-1);
+  },
+);
+
+it("retains both prior process and input cleanup authority", async () => {
+  const { path } = await heldScenario({ dry_run: true }, descriptorRetained);
   const processLease = new AnalysisCleanupLease(async () => {}, [
     "owned process",
   ]);
@@ -778,347 +763,140 @@ it("retains both prior process and input cleanup authority", async () => {
   const preparing = vi
     .spyOn(scenarioPreparation, "prepareProcessScenarioPlan")
     .mockResolvedValue(err(primary));
-  const realClose = OwnedFileHandle.prototype.close;
-  const fileClose = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      if (this === owner) throw new Error("descriptor retained");
-      return realClose.call(this);
-    });
-  const realScopeClose = ArtifactResourceScope.prototype.close;
-  const scopeClose = vi
-    .spyOn(ArtifactResourceScope.prototype, "close")
-    .mockImplementationOnce(async function (this: ArtifactResourceScope) {
-      this.retain({ kind: "file-handle", resource: path, handle: owner });
-      await realScopeClose.call(this);
-    });
-  let failure: unknown;
-  try {
-    failure = inputCleanupFailure(await captureProcessScenarioFile(path));
-    expect(failure).toBeInstanceOf(ArtifactReaderFailure);
-    if (!(failure instanceof ArtifactReaderFailure))
-      throw new Error("missing failure");
-    expect(failure.cleanup?.resources).toContain("owned process");
-    expect(failure.cleanupLeases).toBeUndefined();
-  } finally {
+  onTestFinished(async () => {
     preparing.mockRestore();
-    fileClose.mockRestore();
-    scopeClose.mockRestore();
-    if (failure instanceof ArtifactReaderFailure)
-      for (const lease of failure.cleanupLeases ?? []) await lease.release();
-    await owner.close();
     await processLease.release();
-  }
+  });
+  const failure = await retainedFailure(path);
+  expect(failure.cleanup?.resources).toContain("owned process");
+  expect(failure.cleanupLeases).toBeUndefined();
 });
 
 it("retains prior error and late cancellation with successful cleanup", async () => {
   mockDryRunHostAdmission();
-  const root = await createTestTempDirectory("rea-process-cli-late-success-");
-  const path = join(root, "scenario.json");
-  await writeFile(
-    path,
-    JSON.stringify({
-      executable: process.execPath,
-      working_directory: join(root, "missing"),
-      dry_run: true,
-    }),
-  );
   const controller = new AbortController();
   const reason = { caller: "stop during final cleanup" };
-  let primary: AnalysisError | undefined;
-  const prepare = scenarioPreparation.prepareProcessScenarioPlan;
-  const preparing = vi
-    .spyOn(scenarioPreparation, "prepareProcessScenarioPlan")
-    .mockImplementation(async (...args) => {
-      const result = await prepare(...args);
-      if (!result.ok) primary = result.error;
-      return result;
-    });
-  const close = ArtifactResourceScope.prototype.close;
-  const closing = vi
-    .spyOn(ArtifactResourceScope.prototype, "close")
-    .mockImplementationOnce(async function (this: ArtifactResourceScope) {
-      controller.abort(reason);
-      await close.call(this);
-    });
-  try {
-    const result = await captureOutput(path, process.env, controller.signal);
-    expect(result).toMatchObject({ code: "invalid_request" });
-    expect(primary).toBeDefined();
-    expect(
-      primary?.secondaryFailures.some(
-        (failure) =>
-          failure._tag === "AnalysisCancelledError" && failure.cause === reason,
-      ),
-    ).toBe(true);
-  } finally {
-    preparing.mockRestore();
-    closing.mockRestore();
-  }
+  const { path } = await heldScenario(
+    { dry_run: true, working_directory: "missing" },
+    () => controller.abort(reason),
+  );
+  const plan = observePlanFailure();
+  const result = await captureOutput(path, process.env, controller.signal);
+  expect(result).toMatchObject({ code: "invalid_request" });
+  expect(plan.error?.secondaryFailures).toContainEqual(
+    expect.objectContaining({ _tag: "AnalysisCancelledError", cause: reason }),
+  );
 });
 
 it("retains independent process and input owners after mixed cleanup failure", async () => {
-  const { AnalysisCleanupLease } =
-    await import("../../../src/resources/AnalysisCleanupLease.js");
-  const { ProcessCaptureError } =
-    await import("../../../src/process/capture/ProcessCaptureError.js");
-  const harness =
-    await import("../../../src/process/capture/ProcessHarness.js");
-  const root = await createTestTempDirectory("rea-process-cli-mixed-owners-");
-  const path = join(root, "scenario.json");
-  await writeFile(
-    path,
-    JSON.stringify({
-      executable: process.execPath,
-      working_directory: root,
-      dry_run: false,
-    }),
+  const { path, owner, allowClose } = await heldScenario(
+    { dry_run: false },
+    descriptorRetained,
   );
-  const owner = new OwnedFileHandle(await open(path, "r"));
   let failProcess = true;
   const processLease = new AnalysisCleanupLease(async () => {
     if (failProcess) throw new Error("process cleanup failed");
   }, ["owned process"]);
-  const primary = new ProcessCaptureError("capture refused");
-  const capturing = vi
-    .spyOn(harness, "captureProcessScenario")
-    .mockImplementation(async (...args) => {
-      const scope = args[7];
-      if (!scope) throw new Error("missing process scope");
-      scope.retain(processLease);
-      return err(primary);
-    });
-  const realClose = OwnedFileHandle.prototype.close;
-  const fileClose = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      if (this === owner) throw new Error("descriptor retained");
-      return realClose.call(this);
-    });
-  const realScopeClose = ArtifactResourceScope.prototype.close;
-  const scopeClose = vi
-    .spyOn(ArtifactResourceScope.prototype, "close")
-    .mockImplementationOnce(async function (this: ArtifactResourceScope) {
-      this.retain({ kind: "file-handle", resource: path, handle: owner });
-      await realScopeClose.call(this);
-    });
-  let failure: unknown;
-  try {
-    failure = inputCleanupFailure(await captureProcessScenarioFile(path));
-    expect(failure).toBeInstanceOf(ArtifactReaderFailure);
-    if (!(failure instanceof ArtifactReaderFailure))
-      throw new Error("missing failure");
-    expect(failure.cleanup?.resources).toEqual(
-      expect.arrayContaining(["owned process", path]),
-    );
-    expect(failure.cleanupLeases).toHaveLength(2);
-    failProcess = false;
-    fileClose.mockRestore();
-    for (const lease of failure.cleanupLeases ?? []) await lease.release();
-    expect(processLease.released).toBe(true);
-    expect(owner.handle.fd).toBe(-1);
-  } finally {
-    failProcess = false;
-    capturing.mockRestore();
-    fileClose.mockRestore();
-    scopeClose.mockRestore();
-    await owner.close();
-    await processLease.release();
-  }
+  captureRetaining(processLease, err(new ProcessCaptureError("refused")));
+  const failure = await retainedFailure(path);
+  failProcess = false;
+  expect(failure.cleanup?.resources).toEqual(
+    expect.arrayContaining(["owned process", path]),
+  );
+  expect(failure.cleanupLeases).toHaveLength(2);
+  allowClose();
+  await releaseLeases(failure);
+  expect(processLease.released).toBe(true);
+  expect(owner.handle.fd).toBe(-1);
 });
 
-it.each(["completed", "failed"] as const)(
-  "retries transient process cleanup after %s capture",
-  async (outcome) => {
-    const { AnalysisCleanupLease } =
-      await import("../../../src/resources/AnalysisCleanupLease.js");
-    const { ProcessCaptureError } =
-      await import("../../../src/process/capture/ProcessCaptureError.js");
-    const { ok } = await import("../../../src/domain/result.js");
-    const harness =
-      await import("../../../src/process/capture/ProcessHarness.js");
-    const root = await createTestTempDirectory(
-      "rea-process-cli-transient-close-",
-    );
-    const path = join(root, "scenario.json");
-    await writeFile(
-      path,
-      JSON.stringify({
-        executable: process.execPath,
-        working_directory: root,
-        dry_run: false,
-      }),
-    );
+const emptyCapture = ok(EMPTY_PROCESS_CAPTURE_EXAMPLE as never);
+
+it.each([
+  {
+    outcome: "completed",
+    captured: emptyCapture,
+    reported: { predicate_type: "rea.process-capture" },
+  },
+  {
+    outcome: "failed",
+    captured: err(new ProcessCaptureError("capture refused")),
+    reported: { message: "capture refused" },
+  },
+])(
+  "retries transient process cleanup after $outcome capture",
+  async ({ captured, reported }) => {
+    const { path } = await heldScenario({ dry_run: false });
     let attempts = 0;
     const processLease = new AnalysisCleanupLease(async () => {
       if (++attempts === 1) throw new Error("transient process cleanup");
     }, ["owned process"]);
-    const primary = new ProcessCaptureError("capture refused");
-    const capturing = vi
-      .spyOn(harness, "captureProcessScenario")
-      .mockImplementation(async (...args) => {
-        const scope = args[7];
-        if (!scope) throw new Error("missing process scope");
-        scope.retain(processLease);
-        return outcome === "completed"
-          ? ok(EMPTY_PROCESS_CAPTURE_EXAMPLE as never)
-          : err(primary);
-      });
-    try {
-      const result = await captureOutput(path);
-      expect(attempts).toBe(2);
-      expect(processLease.released).toBe(true);
-      if (outcome === "completed")
-        expect(result).toMatchObject({ predicate_type: "rea.process-capture" });
-      else expect(result).toMatchObject({ message: "capture refused" });
-    } finally {
-      capturing.mockRestore();
-      await processLease.release();
-    }
+    captureRetaining(processLease, captured);
+    expect(await captureOutput(path)).toMatchObject(reported);
+    expect(attempts).toBe(2);
+    expect(processLease.released).toBe(true);
   },
 );
 
 it("closes the actual process owner when capture Evidence assembly throws", async () => {
-  const { AnalysisCleanupLease } =
-    await import("../../../src/resources/AnalysisCleanupLease.js");
-  const { ok } = await import("../../../src/domain/result.js");
-  const harness =
-    await import("../../../src/process/capture/ProcessHarness.js");
-  const processEvidence =
-    await import("../../../src/application/process/ProcessEvidence.js");
-  const root = await createTestTempDirectory("rea-process-evidence-finalize-");
-  const path = join(root, "scenario.json");
-  await writeFile(
-    path,
-    JSON.stringify({
-      executable: process.execPath,
-      working_directory: root,
-      dry_run: false,
-    }),
-  );
+  const { path } = await heldScenario({ dry_run: false });
   let closes = 0;
-  const owner = new AnalysisCleanupLease(async () => {
+  const processLease = new AnalysisCleanupLease(async () => {
     closes += 1;
   }, ["owned process"]);
-  const physical = new Error("Evidence assembly failed");
-  const capturing = vi
-    .spyOn(harness, "captureProcessScenario")
-    .mockImplementation(async (...args) => {
-      if (args[7] === undefined) throw new Error("missing process scope");
-      args[7].retain(owner);
-      return ok(EMPTY_PROCESS_CAPTURE_EXAMPLE as never);
-    });
+  captureRetaining(processLease, emptyCapture);
   const projecting = vi
     .spyOn(processEvidence, "createProcessCaptureEvidence")
     .mockImplementation(() => {
-      throw physical;
+      throw new Error("Evidence assembly failed");
     });
-  try {
-    const result = await captureOutput(path);
-    expect(result).toMatchObject({
-      code: "execution_failure",
-      message: expect.stringContaining(physical.message),
-    });
-    expect(closes).toBe(1);
-    expect(owner.released).toBe(true);
-  } finally {
-    projecting.mockRestore();
-    capturing.mockRestore();
-    await owner.release();
-  }
+  onTestFinished(() => projecting.mockRestore());
+  expect(await captureOutput(path)).toMatchObject({
+    code: "execution_failure",
+    message: expect.stringContaining("Evidence assembly failed"),
+  });
+  expect(closes).toBe(1);
+  expect(processLease.released).toBe(true);
 });
 
 it("keeps unknown primary cleanup coverage when late cancellation wraps mixed owners", async () => {
-  const { AnalysisCleanupLease } =
-    await import("../../../src/resources/AnalysisCleanupLease.js");
-  const { ProcessCaptureError } =
-    await import("../../../src/process/capture/ProcessCaptureError.js");
-  const harness =
-    await import("../../../src/process/capture/ProcessHarness.js");
-  const root = await createTestTempDirectory("rea-process-cli-three-owners-");
-  const path = join(root, "scenario.json");
-  await writeFile(
-    path,
-    JSON.stringify({
-      executable: process.execPath,
-      working_directory: root,
-      dry_run: false,
-    }),
-  );
-  const owner = new OwnedFileHandle(await open(path, "r"));
   const controller = new AbortController();
-  const reason = { caller: "late cancellation" };
-  let failing = true;
+  const { path, owner, allowClose } = await heldScenario(
+    { dry_run: false },
+    () => {
+      controller.abort({ caller: "late cancellation" });
+      descriptorRetained();
+    },
+  );
+  let failProcess = true;
   const priorLease = new AnalysisCleanupLease(async () => {}, [
     "prior process",
   ]);
   const scopeLease = new AnalysisCleanupLease(async () => {
-    if (failing) throw new Error("scope close failed");
+    if (failProcess) throw new Error("scope close failed");
   }, ["other process"]);
   const primary = new ProcessCaptureError("capture refused", {
     reason: "cleanup_incomplete",
     cleanup: { reason: "prior pending", resources: ["prior process"] },
   });
   priorLease.bindCleanupError(primary);
-  const capturing = vi
-    .spyOn(harness, "captureProcessScenario")
-    .mockImplementation(async (...args) => {
-      const scope = args[7];
-      if (!scope) throw new Error("missing scope");
-      scope.retain(scopeLease);
-      return err(primary);
-    });
-  const realClose = OwnedFileHandle.prototype.close;
-  const fileClose = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      if (this === owner && failing) {
-        controller.abort(reason);
-        throw new Error("descriptor retained");
-      }
-      return realClose.call(this);
-    });
-  const realScopeClose = ArtifactResourceScope.prototype.close;
-  const scopeClose = vi
-    .spyOn(ArtifactResourceScope.prototype, "close")
-    .mockImplementationOnce(async function (this: ArtifactResourceScope) {
-      this.retain({ kind: "file-handle", resource: path, handle: owner });
-      await realScopeClose.call(this);
-    });
-  let failure: unknown;
-  try {
-    failure = inputCleanupFailure(
-      await captureProcessScenarioFile(path, process.env, controller.signal),
-    );
-    expect(failure).toBeInstanceOf(ArtifactReaderFailure);
-    if (!(failure instanceof ArtifactReaderFailure))
-      throw new Error("missing failure");
-    expect(controller.signal.reason).toBe(reason);
-    expect(failure.cleanup?.resources).toContain("prior process");
-    expect(failure.cleanupLeases).toBeUndefined();
-    expect(failure.cause).toBeInstanceOf(AggregateError);
-    const local = (failure.cause as AggregateError).errors.find(
-      (error) =>
-        error instanceof ArtifactReaderFailure &&
-        error.cleanupLeases?.length === 2,
-    );
-    expect(local).toBeInstanceOf(ArtifactReaderFailure);
-    failing = false;
-    fileClose.mockRestore();
-    for (const lease of (local as ArtifactReaderFailure).cleanupLeases ?? [])
-      await lease.release();
-    expect(scopeLease.released).toBe(true);
-    expect(owner.handle.fd).toBe(-1);
-    expect(primary.cleanupIncomplete).toBe(true);
-  } finally {
-    failing = false;
-    capturing.mockRestore();
-    fileClose.mockRestore();
-    scopeClose.mockRestore();
-    if (failure instanceof ArtifactReaderFailure)
-      for (const lease of failure.cleanupLeases ?? []) await lease.release();
-    await owner.close();
-    await scopeLease.release();
-    await priorLease.release();
-  }
+  captureRetaining(scopeLease, err(primary));
+  onTestFinished(() => priorLease.release());
+  const failure = await retainedFailure(path, process.env, controller.signal);
+  failProcess = false;
+  expect(controller.signal.aborted).toBe(true);
+  expect(failure.cleanup?.resources).toContain("prior process");
+  expect(failure.cleanupLeases).toBeUndefined();
+  expect(failure.cause).toBeInstanceOf(AggregateError);
+  const local = (failure.cause as AggregateError).errors.find(
+    (error) =>
+      error instanceof ArtifactReaderFailure &&
+      error.cleanupLeases?.length === 2,
+  );
+  expect(local).toBeInstanceOf(ArtifactReaderFailure);
+  allowClose();
+  await releaseLeases(local as ArtifactReaderFailure);
+  expect(scopeLease.released).toBe(true);
+  expect(owner.handle.fd).toBe(-1);
+  expect(primary.cleanupIncomplete).toBe(true);
 });
