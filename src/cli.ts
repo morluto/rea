@@ -21,6 +21,7 @@ import * as userConfigModule from "./cli/userConfigCommands.js";
 import * as batchModule from "./cli/batchCommands.js";
 import * as utilityModule from "./cli/utilityCommands.js";
 import * as binaryDiagnosticsModule from "./cli/binaryDiagnosticsCommands.js";
+import * as canonicalizeModule from "./cli/canonicalizeCommands.js";
 import * as wasmModule from "./cli/wasmCommands.js";
 import * as apkSignatureModule from "./cli/apkSignatureCommands.js";
 import * as captureModule from "./cli/captureCommands.js";
@@ -98,6 +99,7 @@ const CLI_COMMAND_MODULES: CliCommandModules = {
   utility: utilityModule,
   userConfig: userConfigModule,
   binaryDiagnostics: binaryDiagnosticsModule,
+  canonicalize: canonicalizeModule,
   wasm: wasmModule,
   apkSignature: apkSignatureModule,
   capture: captureModule,

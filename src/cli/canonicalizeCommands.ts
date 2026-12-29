@@ -1,0 +1,64 @@
+import type { Logger } from "pino";
+
+import { cliOutcomeFromResult } from "../cliLogging.js";
+import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
+import { createCanonicalizeService } from "../composition/canonicalize.js";
+import { CANONICALIZE_TOOL_CONTRACTS } from "../contracts/canonicalize/canonicalizeToolContracts.js";
+import { finishCliEvidenceCommand } from "./cliEvidenceCallerPath.js";
+import { contractNamed } from "./contractCliDescription.js";
+import {
+  callerTargetPath,
+  registerContractCommand,
+} from "./contractCommand.js";
+import type { CliInstance } from "./types.js";
+
+export const registerCanonicalizeCommands = (
+  cli: CliInstance,
+  logger: Logger,
+  _environment: Readonly<NodeJS.ProcessEnv>,
+): void => {
+  registerContractCommand(
+    cli,
+    logger,
+    contractNamed(CANONICALIZE_TOOL_CONTRACTS, "canonicalize_artifact"),
+    {
+      command: CLI_COMMANDS.antidote,
+      description:
+        "Antidote: canonicalize a selected artifact into bounded facts that neutralize decoy and padding shields, without executing it",
+      positionals: ["path"],
+      callerPaths: ["path"],
+      fields: {
+        path: {
+          description:
+            "Local artifact to canonicalize (WASM, Electron .asar or structured JSON)",
+        },
+        format: {
+          name: "antidoteFormat",
+          description:
+            "Input normalizer selection: auto (default, recognize from bytes), wasm, asar or json",
+        },
+        max_file_bytes: {
+          description:
+            "Maximum stable artifact bytes to read; bounds the pass's own memory",
+        },
+        max_facts: {
+          description: "Maximum exemplar facts retained per collection",
+        },
+        max_depth: {
+          description: "Maximum behavior-relevant structural depth to descend",
+        },
+      },
+    },
+    (input, context) => {
+      const canonicalize = createCanonicalizeService();
+      return finishCliEvidenceCommand(
+        callerTargetPath(context),
+        () => canonicalize.canonicalize(input, { signal: context.signal }),
+        canonicalize,
+        "rea-canonicalize",
+        context.operation,
+        context.signal,
+      ).then(cliOutcomeFromResult);
+    },
+  );
+};

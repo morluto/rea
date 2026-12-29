@@ -42,6 +42,7 @@ export const CLI_COMMANDS = Object.freeze({
   exportDesktopApplication: "export-desktop-application",
   describeDesktopApplicationTask: "describe-desktop-application-task",
   validateBrowserScenario: "validate-browser-scenario",
+  antidote: "antidote",
 });
 
 export const DEFAULT_INFO_LOGGING_COMMANDS: ReadonlySet<string> = new Set([

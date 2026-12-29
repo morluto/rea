@@ -132,6 +132,7 @@ import { createPrivacyManifestService } from "./binaryDiagnostics/privacyManifes
 import { createKernelModuleService } from "./binaryDiagnostics/kernelModule.js";
 import { createElfDependenciesService } from "./binaryDiagnostics/elfDependencies.js";
 import { createKernelBuildConfigService } from "./binaryDiagnostics/kernelBuildConfig.js";
+import { createCanonicalizeService } from "./canonicalize.js";
 import { pwntoolsHostSupported } from "../native/pwntools/PwntoolsDecoder.js";
 
 import type { PacketCaptureService } from "../application/captures/PacketCaptureService.js";
@@ -455,6 +456,7 @@ const modules = {
   firmwareMmio: service(() => createFirmwareMmioService()),
   firmwareVectorTable: service(() => createFirmwareVectorTableService()),
   elfNotes: service(() => createElfNotesService()),
+  canonicalizeArtifact: service(() => createCanonicalizeService()),
   dwarfUnits: service(() => createDwarfUnitsService()),
   delphiMap: service(() => createDelphiMapService()),
   nativeToolchain: service(() => createNativeToolchainService()),

@@ -2,8 +2,10 @@ export {
   admitAsarHeader,
   asarHeaderAdmissionFailure,
   asarHeaderAdmissionRecovery,
-  asarHeaderSlack,
+  asarHeaderLimitations,
   createAsarHeaderSignatureProbe,
+  parseAsarHeaderJson,
+  parseAsarHeaderPrefix,
   readAsarHeader,
   resolveAsarHeaderAdmission,
 } from "./AsarHeader.js";
