@@ -3361,6 +3361,7 @@
 * **ci:** add matching coverage counters after Istanbul normalizes locations ([#23326](https://github.com/morluto/rea/issues/23326)) ([ac8568a](https://github.com/morluto/rea/commit/ac8568a296a42458950f87c1e0b192f5bcf13458))
 * **ci:** allocate retained coverage branch pairs directly ([#24088](https://github.com/morluto/rea/issues/24088)) ([ce8b611](https://github.com/morluto/rea/commit/ce8b611f180df9f07469f45ac5b3c8dcefd5ccbe))
 * **ci:** avoid a thread pool round trip per test during discovery ([#26439](https://github.com/morluto/rea/issues/26439)) ([495b27d](https://github.com/morluto/rea/commit/495b27db5e57375e4f07c085aa0150ba4f494820))
+* **ci:** avoid allocating key arrays for ordinary coverage rows ([#26544](https://github.com/morluto/rea/issues/26544)) ([ce32934](https://github.com/morluto/rea/commit/ce3293449ce265ca72171437e7fee8c88f4592b0))
 * **ci:** avoid checking out unrelated suites in fast portable test jobs ([#26055](https://github.com/morluto/rea/issues/26055)) ([8800fe9](https://github.com/morluto/rea/commit/8800fe9e82538ea3aef1419bd52774dd65ca0ad5))
 * **ci:** avoid exponential evaluation of shared platform gate constants ([#21671](https://github.com/morluto/rea/issues/21671)) ([7182ee7](https://github.com/morluto/rea/commit/7182ee7e50a4bba2722c421c654b8a8f486375b9))
 * **ci:** avoid exponential expansion of shared empty test case arrays ([#21727](https://github.com/morluto/rea/issues/21727)) ([7560202](https://github.com/morluto/rea/commit/7560202be980fecd9c06936ecaaa79b6779efbc1))
