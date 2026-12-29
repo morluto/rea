@@ -316,6 +316,8 @@ Before merging a change:
 - Verify commands, prerequisites, expected results and downloadable files.
 - Keep links and asset paths working at both `/` and `/rea/`.
 - Check desktop, intermediate and mobile widths, including 320px.
+- After changing type styles, check that Korean lines break between words and
+  that Arabic and Persian text has no letter spacing.
 - Check copying, downloads, code-step selection, keyboard access and reduced
   motion. Core content and native details should work without JavaScript.
 - Confirm that figures and code excerpts agree with the supporting evidence.

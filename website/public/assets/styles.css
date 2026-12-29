@@ -3092,6 +3092,15 @@ html[dir="rtl"] h3 {
   letter-spacing: normal;
   line-height: 1.35;
 }
+/* These components set Latin tracking with more specific selectors. */
+:is(html:lang(zh), html:lang(ja), html:lang(ko), html:lang(th), html[dir="rtl"])
+  :is(.home-question, .home-setup h2, .flywheel-kicker) {
+  letter-spacing: normal;
+}
+/* Korean wraps between words; the default can split a word at any syllable. */
+html:lang(ko) {
+  word-break: keep-all;
+}
 html[dir="rtl"] code,
 html[dir="rtl"] pre,
 html[dir="rtl"] kbd,
