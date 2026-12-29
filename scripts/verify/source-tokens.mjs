@@ -201,7 +201,10 @@ export const callOpenAfterTypeArguments = (tokens, start) => {
 
 const whitespace = /\s+/uy;
 const isWhitespace = (char) =>
-  char === " " || char === "\n" || char === "\t" || /\s/u.test(char);
+  char === " " ||
+  char === "\n" ||
+  char === "\t" ||
+  ((char < " " || char > "~") && /\s/u.test(char));
 
 const wordPatterns = [
   ["id", identifier],

@@ -143,6 +143,19 @@ it("keeps punctuation separate from decimals and compound operators", () => {
     expect(source.slice(start, start + text.length)).toBe(text);
 });
 
+it("keeps token offsets across control and Unicode whitespace", () => {
+  const source = "\uFEFFπ\v!\f~\u00A0名\u2028=>\r\nx";
+  const { tokens } = tokenize(source);
+  expect(tokens.map(({ text, start }) => [text, start])).toEqual([
+    ["π", 1],
+    ["!", 3],
+    ["~", 5],
+    ["名", 7],
+    ["=>", 9],
+    ["x", 13],
+  ]);
+});
+
 it("keeps division after an await expression", () => {
   const { tokens } = tokenize("const q = await (load()) / 2;");
   expect(
