@@ -4,7 +4,7 @@ import type { JsonValue } from "../../domain/jsonValue.js";
 import type { FieldRule } from "../../domain/analysisView/environmentStateWriteRules.js";
 import { compareAnswers } from "./environmentCompareDiff.js";
 import { IdMap, learnIds } from "./environmentCompareIds.js";
-import { bookmark } from "../../../tests/fixtures/environmentStateDerivedValues.js";
+import { bookmark } from "../../../tests/fixtures/environmentBookmark.js";
 
 const okJson = (value: JsonValue, status = 200) => ({
   status,

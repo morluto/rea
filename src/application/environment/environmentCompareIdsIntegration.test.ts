@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import type { TimedCaptureRow } from "../../../tests/fixtures/analysisView.js";
+import { bookmark } from "../../../tests/fixtures/environmentBookmark.js";
 import { compareRows } from "../../../tests/fixtures/environmentServe.js";
 import {
   BOOKMARK_ROWS,
-  bookmark,
   TAG_ROWS,
 } from "../../../tests/fixtures/environmentStateDerivedValues.js";
 import {
