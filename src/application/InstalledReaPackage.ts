@@ -75,38 +75,41 @@ export const installedReaPackageEvidence = (
   return evidence.every((value) => value === "absent") ? "absent" : "unknown";
 };
 
-const dependencyManifestSchema = z.object({
+const buildManifestSchema = z.object({
   dependencies: z.record(z.string(), z.string()).default({}),
+  files: z.array(z.string()).default([]),
 });
 
-const dependenciesInstalled = (script: string, manifest: Buffer): boolean => {
-  const parsed = dependencyManifestSchema.safeParse(
-    JSON.parse(manifest.toString("utf8")),
+const installationComplete = (
+  script: string,
+  running: string,
+  contents: Buffer,
+): boolean => {
+  const manifest = buildManifestSchema.safeParse(
+    JSON.parse(contents.toString("utf8")),
   );
+  if (!manifest.success) return false;
+  const root = dirname(dirname(script));
   const lookup = createRequire(script).resolve;
+  const [present, expected] = [script, running].map((entry) =>
+    readdirSync(join(dirname(dirname(entry)), "dist"), {
+      encoding: "utf8",
+      recursive: true,
+    }),
+  );
+  const installed = new Set(present);
   return (
-    parsed.success &&
-    Object.keys(parsed.data.dependencies).every((name) =>
+    Object.keys(manifest.data.dependencies).every((name) =>
       lookup
         .paths(name)
         ?.some((modules) => existsSync(join(modules, name, "package.json"))),
-    )
+    ) &&
+    manifest.data.files
+      .filter((file) => file.startsWith("scripts/"))
+      .every((file) => existsSync(join(root, file))) &&
+    expected?.every((file) => installed.has(file)) === true
   );
 };
-
-const RUNTIME_DIRECTORIES = ["dist", "scripts"] as const;
-
-const hasRuntimeFilesOf = (script: string, running: string): boolean =>
-  RUNTIME_DIRECTORIES.every((directory) => {
-    const [installed, expected] = [script, running].map((entry) =>
-      readdirSync(join(dirname(dirname(entry)), directory), {
-        encoding: "utf8",
-        recursive: true,
-      }),
-    );
-    const present = new Set(installed);
-    return expected?.every((file) => present.has(file)) === true;
-  });
 
 const readBuildFile = (path: string): Buffer | undefined => {
   const stat = statSync(path);
@@ -140,8 +143,7 @@ export const startsSameReaBuild = (
         (contents, index) =>
           contents !== undefined && selected[index]?.equals(contents) === true,
       ) &&
-      dependenciesInstalled(script, manifest) &&
-      hasRuntimeFilesOf(script, running)
+      installationComplete(script, running, manifest)
     );
   } catch {
     return false;
