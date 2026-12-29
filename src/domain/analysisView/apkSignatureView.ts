@@ -37,6 +37,7 @@ import {
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
 import { evidenceSubjectTarget } from "../evidence.js";
+import { isRecord } from "../../kernel/isRecord.js";
 
 const identityFields = new Set([
   "id",
@@ -167,7 +168,47 @@ const buildChecked = (report: ApkSignatureResult): Checked => {
   return { report, summary, unknowns };
 };
 const checked = cachedImmutableJsonIndex(buildChecked);
-const readReport = createAnalysisViewResultReader(apkSignatureResultSchema);
+const deriveLineageUnknownFlags = (value: unknown): unknown => {
+  if (!isRecord(value)) return value;
+  const schemes = value.schemes;
+  if (!isRecord(schemes)) return value;
+  let schemesChanged = false;
+  const nextSchemes: Record<string, unknown> = { ...schemes };
+  for (const name of ["v3", "v3.1"] as const) {
+    const scheme = schemes[name];
+    if (!isRecord(scheme) || !Array.isArray(scheme.signers)) continue;
+    let signersChanged = false;
+    const signers = scheme.signers.map((signer: unknown) => {
+      if (!isRecord(signer)) return signer;
+      const rotation = signer.rotation;
+      if (!isRecord(rotation) || !Array.isArray(rotation.lineage))
+        return signer;
+      let changed = false;
+      const lineage = rotation.lineage.map((node: unknown) => {
+        if (
+          !isRecord(node) ||
+          node.unknown_flags !== undefined ||
+          typeof node.flags !== "number"
+        )
+          return node;
+        changed = true;
+        return { ...node, unknown_flags: (node.flags & ~0x1f) >>> 0 };
+      });
+      if (!changed) return signer;
+      signersChanged = true;
+      return { ...signer, rotation: { ...rotation, lineage } };
+    });
+    if (!signersChanged) continue;
+    schemesChanged = true;
+    nextSchemes[name] = { ...scheme, signers };
+  }
+  return schemesChanged ? { ...value, schemes: nextSchemes } : value;
+};
+
+const readReport = createAnalysisViewResultReader({
+  safeParse: (input) =>
+    apkSignatureResultSchema.safeParse(deriveLineageUnknownFlags(input)),
+});
 const read = (parent: AnalysisViewParent): Result<Checked, AnalysisError> => {
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;

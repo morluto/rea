@@ -209,6 +209,6 @@ it("loads saved APK lineage evidence that predates unknown_flags", () => {
   if (!view.ok) throw view.error;
   expect(view.value).toMatchObject({
     kind: "apk-signature",
-    items: [{ flags: 0x20, unknown_flags: 0 }],
+    items: [{ flags: 0x20, unknown_flags: 0x20 }],
   });
 });
