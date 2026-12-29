@@ -5952,6 +5952,7 @@
 * **analysis-view:** share CLI and MCP contract query fixtures ([#18835](https://github.com/morluto/rea/issues/18835)) ([608b12a](https://github.com/morluto/rea/commit/608b12a178d4aba143308626d09e3b5a99c2bbbe))
 * **analysis-view:** share the page reader with six more views ([#25999](https://github.com/morluto/rea/issues/25999)) ([4d0e076](https://github.com/morluto/rea/commit/4d0e0763860e755cdf5a4562df552e4d79c928b8))
 * **analysis-view:** table the byte-budget page cases ([#25990](https://github.com/morluto/rea/issues/25990)) ([291c88d](https://github.com/morluto/rea/commit/291c88dd6ad24bc34c79afe4ebf3083306c1405f))
+* **analysis:** check page coverage in its own suite ([#26478](https://github.com/morluto/rea/issues/26478)) ([b56e2b4](https://github.com/morluto/rea/commit/b56e2b47ce30799b7d3cd8c5e39c83e501a75165))
 * **analysis:** cover cancellation in the operation service itself ([#26471](https://github.com/morluto/rea/issues/26471)) ([77bd0b2](https://github.com/morluto/rea/commit/77bd0b2d7bd6597ad25a3576c07bfb26194e55b1))
 * **analysis:** keep inspection rules with the shared executor ([#26472](https://github.com/morluto/rea/issues/26472)) ([d73091e](https://github.com/morluto/rea/commit/d73091e6da1f3e375cfcbd5f1c5ff693178860ff))
 * **analysis:** name the field each snapshot refusal is about ([#26317](https://github.com/morluto/rea/issues/26317)) ([685e711](https://github.com/morluto/rea/commit/685e711a1cee9d2124d785ba7b1ac15810ba6039))
