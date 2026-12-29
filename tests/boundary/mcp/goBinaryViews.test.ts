@@ -19,6 +19,7 @@ import { analysisViewResultSchema } from "../../../src/domain/analysisView/analy
 import { goBinarySummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/goBinarySummarySchema.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { createGoFunctionFixture } from "../../fixtures/go/functions.js";
 import {
   createGoBinaryFixture,
   GO_MODULE_TEXT,
@@ -260,10 +261,14 @@ goViewTest(
   async ({ goViews: { client, root, call } }) => {
     const { path, bytes } = await writeGoModuleFixture(root);
     const complete = await call("inspect_go_binary", { path });
+    expect(complete.normalized_result).not.toHaveProperty("functions");
     const summary = await call("inspect_go_binary", {
       path,
       detail: "summary",
     });
+    expect(summary.normalized_result).not.toHaveProperty(
+      "source_coverage.functions",
+    );
     expect(summary).toMatchObject({
       raw_result: null,
       normalized_result: {
@@ -450,6 +455,68 @@ mcpTest(
       arguments: { source, view: { kind: "native", facet: "procedure" } },
     });
     expect(parseMcpToolError(incompatible).error.code).toBe("invalid_request");
+  },
+);
+
+goViewTest(
+  "pages compiler-declared functions after removing the inspected file",
+  async ({ goViews: { root, call } }) => {
+    const { bytes, text } = createGoFunctionFixture();
+    const path = join(root, "functions.elf");
+    await writeFile(path, bytes);
+    const result = await call("inspect_go_binary", {
+      path,
+      functions: true,
+      detail: "summary",
+    });
+    const summary = goBinarySummaryViewResultSchema.parse(
+      result.normalized_result,
+    );
+    expect(summary).toMatchObject({
+      source_coverage: { functions: "complete" },
+      summary: { functions: { available_count: 2 } },
+    });
+    await unlink(path);
+
+    const readPage = async (offset: number) =>
+      goPage(
+        await call("inspect_analysis_view", {
+          source: {
+            kind: "retained-evidence",
+            evidence_id: summary.parent_evidence_id,
+          },
+          view: {
+            kind: "go",
+            collection: "functions",
+            fields: ["name", "entry_address", "file_offset"],
+            offset,
+            limit: 1,
+          },
+        }),
+      );
+    const first = await readPage(0);
+    expect(first).toMatchObject({
+      page: { collection: "functions" },
+      coverage: { total: 2, next_offset: 1 },
+    });
+    expect(first.page.rows).toEqual([
+      {
+        index: 0,
+        name: "main.加法",
+        entry_address: "0x10600",
+        file_offset: text,
+      },
+    ]);
+    const next = await readPage(1);
+    expect(next.coverage).toMatchObject({ total: 2, next_offset: null });
+    expect(next.page.rows).toEqual([
+      {
+        index: 1,
+        name: "main.choose",
+        entry_address: "0x10620",
+        file_offset: text + 32,
+      },
+    ]);
   },
 );
 

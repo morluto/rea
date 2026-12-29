@@ -37,17 +37,25 @@ export class GoBinaryService extends ArtifactProviderService<GoBinaryPort> {
         toParameters: ({ detail: _detail, ...providerInput }) => providerInput,
         selectRetainedView: ({ detail }) =>
           detail === "summary" ? { kind: "summary" } : undefined,
-        validateReport: metadataReportAnswersSelection,
+        validateReport: (report, input) =>
+          metadataReportAnswersSelection(report, input) &&
+          (input.functions === true) === (report.functions !== undefined),
         buildEvidence: (value, identity, parameters) => {
           const offset = value.build_info?.header_offset;
+          const table = value.functions?.table;
           return observedFileEvidence(
             value,
             identity,
             OPERATION,
             parameters,
-            offset === undefined
-              ? []
-              : [artifactRangeLocation({ offset, bytes: 32 })],
+            [
+              ...(offset === undefined
+                ? []
+                : [artifactRangeLocation({ offset, bytes: 32 })]),
+              ...(table === undefined || table === null
+                ? []
+                : [artifactRangeLocation(table)]),
+            ],
             metadataReportSubjectFacts(value),
           );
         },

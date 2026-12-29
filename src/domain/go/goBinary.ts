@@ -14,6 +14,7 @@ import {
 } from "../localPath.js";
 import { canonicalBase64Schema } from "../stringPatterns.js";
 import { maxStructureBytesSchema } from "../native/nativeStructureBudget.js";
+import { goFunctionTableSchema } from "./goFunctionTable.js";
 
 const sourceRangeSchema = z.strictObject({
   offset: z.int().nonnegative(),
@@ -178,6 +179,12 @@ export const inspectGoBinaryInputSchema = z
       "Absolute filesystem path to the selected executable or library",
     ),
     architecture: machoSliceArchitectureSchema.exactOptional(),
+    functions: z
+      .boolean()
+      .exactOptional()
+      .describe(
+        "Read compiler-declared function names and entry coordinates from supported Go ELF executables",
+      ),
     include_string_literals: z
       .boolean()
       .exactOptional()
@@ -233,6 +240,7 @@ export const goBinarySchema = z
     byte_order: z.enum(["little", "big"]),
     selected_slice: machoTargetSelectionSchema.exactOptional(),
     build_info: goBuildInfoSchema.nullable(),
+    functions: goFunctionTableSchema.exactOptional(),
     string_literals: goStringLiteralsSchema.exactOptional(),
     limitations: z.array(z.string()),
   })
@@ -240,6 +248,59 @@ export const goBinarySchema = z
     const reportIssue = (path: (string | number)[], message: string): void => {
       context.addIssue({ code: "custom", path, message });
     };
+    const functions = report.functions;
+    const table = functions?.table;
+    const contains = (
+      start: number,
+      size: number,
+      offset: number,
+      bytes: number,
+    ) => offset >= start && bytes <= size && offset - start <= size - bytes;
+    if (
+      table !== undefined &&
+      table !== null &&
+      !contains(0, report.artifact.bytes, table.offset, table.bytes)
+    )
+      reportIssue(
+        ["functions", "table"],
+        "Function table leaves the artifact.",
+      );
+    if (functions?.state === "complete") {
+      if (
+        report.format !== "elf" ||
+        report.architecture !== "amd64" ||
+        report.bits !== 64 ||
+        report.byte_order !== "little"
+      )
+        reportIssue(
+          ["functions"],
+          "Complete function coverage requires ELF64 little-endian amd64.",
+        );
+      const { offset, bytes } = functions.table;
+      const textStart = BigInt(functions.text_start);
+      let previous = -1n;
+      for (const [index, entry] of functions.entries.entries()) {
+        const address = BigInt(entry.entry_address);
+        if (
+          address < textStart ||
+          address <= previous ||
+          !contains(0, report.artifact.bytes, entry.file_offset, 1) ||
+          !contains(offset, bytes, entry.table_row_offset, 8) ||
+          !contains(offset, bytes, entry.function_data_offset, 8) ||
+          !contains(
+            offset,
+            bytes,
+            entry.name_location.offset,
+            entry.name_location.bytes + 1,
+          )
+        )
+          reportIssue(
+            ["functions", "entries", index],
+            "Function coordinates contradict the artifact, table or entry order.",
+          );
+        previous = address;
+      }
+    }
     const info = report.build_info;
     if (
       info?.module.complete === true &&

@@ -15,6 +15,7 @@ import {
   GO_MODULE_TEXT,
 } from "../fixtures/go/image.js";
 import { createGoRodataStringFixture } from "../fixtures/go/rodataStringImage.js";
+import { createGoFunctionFixture } from "../fixtures/go/functions.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../support/cli/cliFixture.js";
 import { analysisViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
@@ -31,6 +32,60 @@ const connectLocalToolsMcp = lazyLocalToolsMcp();
 
 const inspectGoBinaryJson = (cli: TestCli, path: string) =>
   cli.run({ arguments: ["inspect-go-binary", path, "--json"] });
+
+cliTest(
+  "preserves opt-in Go function entries and table provenance across CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-go-functions-");
+    const path = join(root, "functions.elf");
+    const { bytes, table, text } = createGoFunctionFixture();
+    await writeFile(path, bytes);
+    const result = await cli.run({
+      arguments: [
+        "inspect-go-binary",
+        path,
+        "--functions",
+        "--detail",
+        "complete",
+        "--json",
+      ],
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    const evidence = evidenceResultOf(goBinarySchema).parse(result.json);
+    expect(evidence.normalized_result.functions).toMatchObject({
+      state: "complete",
+      entries: [
+        { name: "main.加法", file_offset: text },
+        { name: "main.choose", file_offset: text + 32 },
+      ],
+    });
+    expect(evidence.locations).toContainEqual({
+      kind: "file-offset-range",
+      start: table,
+      end: table + 512,
+    });
+    const { call } = await connectLocalToolsMcp();
+    const response = await call("inspect_go_binary", {
+      path,
+      functions: true,
+      detail: "complete",
+    });
+    expect(response.isError).not.toBe(true);
+    expectCliMcpEvidenceParity(result.json, response.structuredContent, path);
+
+    const metadataOnly = await inspectGoBinaryJson(cli, path);
+    expect(metadataOnly.exitCode, metadataOnly.stderr).toBe(0);
+    const metadata = evidenceResultOf(goBinarySchema).parse(metadataOnly.json);
+    expect(metadata.normalized_result.functions).toBeUndefined();
+    const defaultMcp = await call("inspect_go_binary", { path });
+    expect(defaultMcp.isError).not.toBe(true);
+    expectCliMcpEvidenceParity(
+      metadataOnly.json,
+      defaultMcp.structuredContent,
+      path,
+    );
+  },
+);
 
 cliTest(
   "delivers a Go CLI summary with its unchanged complete source bundle",

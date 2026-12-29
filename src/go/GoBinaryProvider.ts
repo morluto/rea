@@ -35,7 +35,13 @@ import {
   type GoBinaryImage,
 } from "./GoBinaryImage.js";
 import { requireSelectedNativeImageFromReader } from "../domain/apple/machoSliceSelection.js";
-import { BinaryResourceFailure } from "../domain/binaryContainer.js";
+import {
+  BinaryResourceFailure,
+  binaryResourceAllowance,
+  binaryResourceCeiling,
+} from "../domain/binaryContainer.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
+import { GO_FUNCTION_LIMITS } from "./GoFunctionTable.js";
 import {
   NATIVE_STRUCTURE_BYTES,
   nativeStructureConstraint,
@@ -90,6 +96,23 @@ const failureFor = (
         const structure = nativeStructureConstraint(OPERATION, failure, path);
         if (structure !== undefined) return structure;
         if (failure instanceof BinaryResourceFailure) {
+          const allowance = binaryResourceAllowance(
+            failure,
+            Object.values(GO_FUNCTION_LIMITS),
+          );
+          if (allowance !== null)
+            return parseLimitConstraint(
+              OPERATION,
+              allowance === GO_FUNCTION_LIMITS.representation
+                ? "memory"
+                : "cpu",
+              failure,
+              fixedAllowanceOptions(
+                "The Go function table parser allowance",
+                "parser",
+                binaryResourceCeiling(failure),
+              ),
+            );
           const parameter =
             failure.boundary === "search"
               ? "max_header_search_bytes"
@@ -142,12 +165,16 @@ const limitationsFor = (
     build_info: info,
     section_names_limitation: sectionNamesLimitation,
     macho_chained_fixups: machoChainedFixups,
+    functions,
   } = image;
   return [
     "Embedded build metadata is observed file content, not proof of compiler identity, dependency authenticity or runtime behavior.",
-    stringLiterals === undefined
-      ? "Only Go build information is inspected; function names, source mappings, type metadata and decompiled code are not recovered."
-      : "Only Go build information and inferred static (ptr, len) string-header candidates are inspected; function names, source mappings, type metadata and decompiled code are not recovered.",
+    functions !== undefined
+      ? "Source mappings, type metadata and decompiled code are not recovered."
+      : stringLiterals === undefined
+        ? "Only Go build information is inspected; function names, source mappings, type metadata and decompiled code are not recovered."
+        : "Only Go build information and inferred static (ptr, len) string-header candidates are inspected; function names, source mappings, type metadata and decompiled code are not recovered.",
+    ...(functions?.state === "unavailable" ? [functions.limitation] : []),
     `Resource guards use max_input_bytes=${String(budgets.max_input_bytes)}, max_header_search_bytes=${String(budgets.max_header_search_bytes)}, max_build_info_bytes=${String(budgets.max_build_info_bytes)} and max_report_bytes=${String(budgets.max_report_bytes)}; increase the named per-call budget for the next inspection when needed. Native structural table decoding uses max_structure_bytes=${String(structureBytes)}. These are not operating-system memory or CPU limits.`,
     ...(info !== null && (info.go_version === null || info.module_text === null)
       ? [
@@ -274,6 +301,7 @@ export class GoBinaryProvider implements GoBinaryPort {
             );
             const imageOptions = {
               includeStringLiterals: input.include_string_literals === true,
+              includeFunctions: input.functions === true,
               budgets,
               structureBytes,
               checkActive: () => assertArtifactReadActive(options?.signal),

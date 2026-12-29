@@ -16,13 +16,17 @@ export const registerGoCommands = (cli: CliInstance, logger: Logger): void => {
     contract,
     {
       description:
-        "Inspect embedded Go compiler, modules, build settings and optional static (ptr, len) string literals without target execution",
+        "Inspect Go build metadata, optional function entries and static string literals without target execution",
       ...pathWithEvidence,
       fields: {
         path: {
           description: "Local ELF, PE, thin Mach-O or universal Mach-O image",
         },
         architecture: UNIVERSAL_SLICE_ARCHITECTURE_FIELD,
+        functions: {
+          description:
+            "Also read function names and entries from supported Go ELF executables",
+        },
         include_string_literals: {
           description:
             "Also recover bounded inferred Go UTF-8 string literals from static (ptr, len) headers",

@@ -112,6 +112,42 @@ it("preserves byte-valued build metadata and checks each source range", async ()
   }
 });
 
+it("requires function coverage only when explicitly requested", async () => {
+  const withFunctions: GoBinary = {
+    ...report,
+    functions: {
+      state: "unavailable",
+      table: { offset: 256, bytes: 128 },
+      reason: "malformed",
+      limitation: "Example table is malformed.",
+      entries: [],
+    },
+  };
+  const variant = serviceFor(async () => ok(withFunctions));
+  const admitted = await variant.inspect({ path, functions: true });
+  if (!admitted.ok) throw admitted.error;
+  expect(admitted.value.parameters).toEqual({ path, functions: true });
+  expect(admitted.value.normalized_result).toEqual(withFunctions);
+  expect(admitted.value.locations).toContainEqual({
+    kind: "file-offset-range",
+    start: 256,
+    end: 384,
+  });
+  const noFunctions = serviceFor(async () => ok(report));
+  expect(await noFunctions.inspect({ path, functions: true })).toMatchObject({
+    ok: false,
+    error: expect.any(AnalysisOutputError),
+  });
+  expect(await variant.inspect({ path, functions: false })).toMatchObject({
+    ok: false,
+    error: expect.any(AnalysisOutputError),
+  });
+  expect(await noFunctions.inspect({ path, functions: false })).toMatchObject({
+    ok: true,
+    value: { normalized_result: report },
+  });
+});
+
 it.each([false, true])(
   "rejects changed reader identity (late cancellation=%s)",
   async (cancel) => {

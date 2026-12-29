@@ -27,6 +27,8 @@ import {
   type GoBuildInfoSearchRange,
 } from "./GoBuildInfoSearch.js";
 import { recoverGoStringLiteralsFromReader } from "./GoStringLiterals.js";
+import { readGoFunctionTable } from "./GoFunctionTable.js";
+import type { GoFunctionTable } from "../domain/go/goFunctionTable.js";
 import { readAdmittedRange } from "../resources/index.js";
 import {
   byteSourcePrefixRange,
@@ -48,6 +50,7 @@ export interface GoBinaryImage {
   readonly bits: 32 | 64;
   readonly byte_order: "little" | "big";
   readonly build_info: GoBuildInfo | null;
+  readonly functions?: GoFunctionTable;
   readonly string_literals?: GoStringLiterals;
   readonly macho_chained_fixups?: boolean;
   readonly section_names_limitation?: string;
@@ -55,6 +58,7 @@ export interface GoBinaryImage {
 
 export interface ReadGoBinaryImageOptions {
   readonly includeStringLiterals?: boolean;
+  readonly includeFunctions?: boolean;
   readonly checkActive?: (() => void) | undefined;
   readonly budgets?: Partial<GoAnalysisBudgets>;
   readonly structureBytes?: number | undefined;
@@ -94,6 +98,14 @@ export const readGoBinaryImageFromHandle = async (
       await readExactSlice(source, offset, length, container.format, label),
     );
   }
+  const functions =
+    options?.includeFunctions === true
+      ? await readGoFunctionTable(source, container, {
+          structureBytes: options.structureBytes,
+          checkActive: options.checkActive,
+          pause,
+        })
+      : undefined;
   const { format, architecture, bits, byte_order, section_names_limitation } =
     container;
   return {
@@ -102,6 +114,7 @@ export const readGoBinaryImageFromHandle = async (
     bits,
     byte_order,
     build_info: step.value,
+    ...(functions === undefined ? {} : { functions }),
     ...(stringLiterals === undefined
       ? {}
       : {

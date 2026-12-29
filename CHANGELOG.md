@@ -396,6 +396,8 @@
 
 - Show how many bytes remain at a Go build-info section when its declared ELF or Mach-O size exceeds the file.
 
+- Opt in to Go function names and entry coordinates from named Go 1.20-layout tables in amd64 ELF executables. Inspect the entries inline or page the retained Evidence. [#2297](https://github.com/morluto/rea/issues/2297).
+
 - Report the measured size of an oversized Go binary so callers can retry with the exact input budget when the file fits the runtime maximum. [#11456](https://github.com/morluto/rea/issues/11456).
 
 - Stop indexing or scanning retained JavaScript facts when the MCP request is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).

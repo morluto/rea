@@ -298,7 +298,7 @@ async function prepareFixture() {
   );
   await writeFile(
     join(sourceRoot, "main.go"),
-    'package main\nimport ("fmt"; "example.test/dependency")\nfunc main() { fmt.Println(dependency.Value()) }\n',
+    'package main\nimport ("fmt"; "example.test/dependency")\n//go:noinline\nfunc 输出(value string) { fmt.Println(value) }\nfunc main() { 输出(dependency.Value()) }\n',
   );
   await writeFile(
     join(sourceRoot, "oracle", "main.go"),
@@ -307,8 +307,11 @@ async function prepareFixture() {
 import (
   "context"
   "debug/buildinfo"
+  "debug/elf"
+  "debug/gosym"
   "encoding/base64"
   "encoding/json"
+  "fmt"
   "os"
   "os/exec"
   "time"
@@ -316,6 +319,10 @@ import (
 )
 
 func main() {
+  if len(os.Args) == 3 && os.Args[1] == "--functions" {
+    if err := json.NewEncoder(os.Stdout).Encode(readFunctions(os.Args[2])); err != nil { panic(err) }
+    return
+  }
   byteFixture := len(os.Args) == 4 && os.Args[1] == "--build-byte-fixture"
   path := os.Args[1]
   if byteFixture {
@@ -355,11 +362,51 @@ func main() {
   }
   if err := json.NewEncoder(os.Stdout).Encode(result); err != nil { panic(err) }
 }
+
+func readFunctions(path string) map[string]interface{} {
+  file, err := elf.Open(path)
+  if err != nil { panic(err) }
+  defer file.Close()
+
+  table, text := file.Section(".gopclntab"), file.Section(".text")
+  if table == nil || text == nil { panic("missing Go function sections") }
+  data, err := table.Data()
+  if err != nil { panic(err) }
+  symbols, err := gosym.NewTable(nil, gosym.NewLineTable(data, text.Addr))
+  if err != nil { panic(err) }
+  entries := make([]map[string]interface{}, 0, len(symbols.Funcs))
+  for _, function := range symbols.Funcs {
+    var offset uint64
+    found := false
+    for _, segment := range file.Progs {
+      if segment.Type != elf.PT_LOAD || function.Entry < segment.Vaddr ||
+        function.Entry-segment.Vaddr >= segment.Filesz {
+        continue
+      }
+      candidate := segment.Off + function.Entry-segment.Vaddr
+      if found && offset != candidate { panic("ambiguous function mapping") }
+      found, offset = true, candidate
+    }
+    if !found { panic("unmapped function entry") }
+    entries = append(entries, map[string]interface{}{
+      "name": function.Name, "entry_address": fmt.Sprintf("0x%x", function.Entry), "file_offset": offset,
+    })
+  }
+  return map[string]interface{}{
+    "table": map[string]uint64{"offset": table.Offset, "bytes": table.Size},
+    "text_start": fmt.Sprintf("0x%x", text.Addr),
+    "entries": entries,
+  }
+}
 `,
   );
 }
 
-async function inspect(mode, path, includeStringLiterals = false) {
+async function inspect(
+  mode,
+  path,
+  { includeStringLiterals = false, functions = false } = {},
+) {
   let envelope;
   if (mode === "cli") {
     const args = [
@@ -367,6 +414,7 @@ async function inspect(mode, path, includeStringLiterals = false) {
       "inspect-go-binary",
       path,
       ...(includeStringLiterals ? ["--include-string-literals"] : []),
+      ...(functions ? ["--functions"] : []),
       "--detail",
       "complete",
       "--json",
@@ -378,14 +426,16 @@ async function inspect(mode, path, includeStringLiterals = false) {
     });
     envelope = JSON.parse(stdout);
   } else {
-    const argumentsPayload = includeStringLiterals
-      ? { path, include_string_literals: true, detail: "complete" }
-      : { path, detail: "complete" };
     const response = await artifactMcpCall(
       client,
       {
         name: "inspect_go_binary",
-        arguments: { ...argumentsPayload, detail: "complete" },
+        arguments: {
+          path,
+          ...(includeStringLiterals ? { include_string_literals: true } : {}),
+          ...(functions ? { functions: true } : {}),
+          detail: "complete",
+        },
       },
       { timeout: 30_000 },
     );
@@ -399,13 +449,14 @@ async function inspect(mode, path, includeStringLiterals = false) {
 }
 
 async function verifyStringLiterals(path, bytes) {
-  const cliResult = await inspect("cli", path, true);
-  const mcpResult = await inspect("mcp", path, true);
+  const cliResult = await inspect("cli", path, { includeStringLiterals: true });
+  const mcpResult = await inspect("mcp", path, { includeStringLiterals: true });
   assert.deepEqual(
     cliResult.report,
     mcpResult.report,
     "CLI and MCP string_literals projections disagree",
   );
+  assert.equal(cliResult.report.functions, undefined);
   const literals = cliResult.report.string_literals;
   assert.notEqual(literals, undefined);
   assert.equal(literals.evidence_kind, "inferred");
@@ -427,6 +478,48 @@ async function verifyStringLiterals(path, bytes) {
       true,
       `Missing expected Go string literal ${expected} in ${path}`,
     );
+}
+
+async function verifyFunctions(path, oracle, bytes, buildInfo, expectedState) {
+  const cliResult = await inspect("cli", path, { functions: true });
+  const mcpResult = await inspect("mcp", path, { functions: true });
+  assert.deepEqual(
+    cliResult.report,
+    mcpResult.report,
+    "CLI and MCP function table projections disagree",
+  );
+  assert.deepEqual(cliResult.report.build_info, buildInfo);
+  assert.equal(cliResult.report.string_literals, undefined);
+  assert.deepEqual(
+    await readFile(path),
+    bytes,
+    "Function inspection changed source bytes",
+  );
+  const functions = cliResult.report.functions;
+  assert.ok(functions, "Requested Go function observations are missing");
+  assert.equal(functions.state, expectedState);
+  if (functions.state === "complete") {
+    const { stdout } = await commands.exec(oracle, ["--functions", path], {
+      timeout: 10_000,
+      maxBuffer: 8 * 1024 * 1024,
+    });
+    const expected = JSON.parse(stdout);
+    assert.deepEqual(functions.table, expected.table);
+    assert.equal(functions.text_start, expected.text_start);
+    assert.deepEqual(
+      functions.entries.map(({ name, entry_address, file_offset }) => ({
+        name,
+        entry_address,
+        file_offset,
+      })),
+      expected.entries,
+    );
+    assert.ok(functions.entries.some(({ name }) => name === "main.输出"));
+  } else {
+    assert.equal(functions.reason, "unsupported");
+    assert.deepEqual(functions.entries, []);
+  }
+  return { state: functions.state, count: functions.entries.length };
 }
 
 async function verify(
@@ -468,6 +561,7 @@ async function verify(
       createHash("sha256").update(bytes).digest("hex"),
     );
     assert.equal(report.string_literals, undefined);
+    assert.equal(report.functions, undefined);
     const info = report.build_info;
     assert.notEqual(info, null);
     assert.equal(info.go_version, expected.GoVersion);
@@ -506,10 +600,24 @@ async function verify(
     "Public CLI and MCP projections disagree",
   );
   if (byteExpected === null) await verifyStringLiterals(path, bytes);
+  const functions =
+    byteExpected === null &&
+    target[0] === "linux" &&
+    target[1] === "amd64" &&
+    (fileKind === "stripped" || fileKind === "pie")
+      ? await verifyFunctions(
+          path,
+          oracle,
+          bytes,
+          reports[0].build_info,
+          fileKind === "stripped" ? "complete" : "unavailable",
+        )
+      : undefined;
   verified.push({
     target: `${target[0]}/${target[1]}`,
     file: byteExpected === null ? fileKind : "byte-valued-strings",
     go_version: expected.GoVersion,
+    ...(functions === undefined ? {} : { functions }),
     ...(byteExpected === null
       ? {}
       : { go_version_bytes_base64: expected.GoVersionBytesBase64 }),

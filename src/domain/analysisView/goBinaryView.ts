@@ -1,6 +1,7 @@
 import { fallbackEnvelopeTooLarge } from "./analysisViewPageBudget.js";
 import { completeSummaryView } from "./analysisViewBase.js";
 import { z } from "zod";
+import { completeOrUnknownCoverageSchema } from "../coverage.js";
 import {
   goBinarySchema,
   goBuildInfoSchema,
@@ -11,6 +12,7 @@ import {
   type GoBinary,
   type GoStringBudgetKey,
 } from "../go/goBinary.js";
+import { goFunctionEntrySchema } from "../go/goFunctionTable.js";
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import { createMetadataReportReader } from "./metadataReportSubject.js";
@@ -37,6 +39,11 @@ const settingSchema = goModuleMetadataSchema.shape.settings.element;
 const dependencyFields = goModuleSchema.keyof();
 const settingFields = settingSchema.keyof();
 const literalFields = goStringLiteralSchema.keyof();
+const functionFields = goFunctionEntrySchema.keyof();
+const functionCoverage = {
+  complete: "complete",
+  unavailable: "unknown",
+} as const;
 const page = {
   kind: z.literal("go"),
   indices: z.array(indexSchema).optional(),
@@ -64,6 +71,12 @@ export const goBinaryViewRequestSchema = z.discriminatedUnion("collection", [
     contains: z.string().min(1).optional(),
     fields: z.array(literalFields).optional(),
   }),
+  z.strictObject({
+    ...page,
+    collection: z.literal("functions"),
+    names: z.array(z.string()).optional(),
+    fields: z.array(functionFields).optional(),
+  }),
 ]);
 
 export const goBinaryViewPageSchema = z.discriminatedUnion("collection", [
@@ -81,6 +94,12 @@ export const goBinaryViewPageSchema = z.discriminatedUnion("collection", [
       goStringLiteralSchema.partial().extend({ index: indexSchema }),
     ),
   }),
+  z.strictObject({
+    collection: z.literal("functions"),
+    rows: z.array(
+      goFunctionEntrySchema.partial().extend({ index: indexSchema }),
+    ),
+  }),
 ]);
 
 export const goBinaryViewContextSchema = z.strictObject({
@@ -88,6 +107,7 @@ export const goBinaryViewContextSchema = z.strictObject({
     build_info_available: z.boolean(),
     module_parse_complete: z.boolean().nullable(),
     runtime_dependencies: z.literal("unknown"),
+    functions: completeOrUnknownCoverageSchema.exactOptional(),
     // domain-vocabulary: whether the optional static (ptr, len) scan was not requested, finished within its budgets, or stopped at a budget.
     string_literals: z.enum(["not-requested", "complete", "truncated"]),
   }),
@@ -128,6 +148,9 @@ export const goBinarySummarySchema = z.strictObject({
   string_literals: goStringLiteralsSchema
     .omit({ items: true })
     .extend({ available_count: count })
+    .exactOptional(),
+  functions: z
+    .strictObject({ available_count: count.nullable() })
     .exactOptional(),
 });
 
@@ -205,12 +228,16 @@ export const projectGoBinaryView = (
   const info = report.build_info;
   const unknowns = goBinaryUnknowns(report);
   const stringLiterals = report.string_literals;
+  const functions = report.functions;
   const shared = {
     ...artifactReportContext(parent, "inspect_go_binary", report),
     source_coverage: {
       build_info_available: info !== null,
       module_parse_complete: info?.module.complete ?? null,
       runtime_dependencies: "unknown" as const,
+      ...(functions === undefined
+        ? {}
+        : { functions: functionCoverage[functions.state] }),
       string_literals:
         stringLiterals === undefined
           ? ("not-requested" as const)
@@ -269,6 +296,16 @@ export const projectGoBinaryView = (
         : {
             string_literals: stringSummary,
           }),
+      ...(functions === undefined
+        ? {}
+        : {
+            functions: {
+              available_count:
+                functions.state === "complete"
+                  ? functions.entries.length
+                  : null,
+            },
+          }),
     });
   }
   const projectPage = <
@@ -319,6 +356,19 @@ export const projectGoBinaryView = (
       );
     return ok({ ...envelope(items as unknown as PageRow[]), coverage });
   };
+  if (view.collection === "functions") {
+    if (functions === undefined)
+      return invalidAnalysisView(
+        "Parent Go Evidence did not collect functions. Re-run inspect_go_binary with functions: true.",
+        "collection",
+      );
+    return projectPage(
+      view,
+      functions.state === "complete" ? functions.entries : null,
+      matchingViewFields([["name", view.names]]),
+      functionFields.options,
+    );
+  }
   if (view.collection === "string_literals") {
     if (stringLiterals === undefined)
       return invalidAnalysisView(

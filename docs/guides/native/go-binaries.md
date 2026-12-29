@@ -337,15 +337,60 @@ establish operating-system memory or CPU isolation.
 
 Embedded metadata is evidence of file content. It does not authenticate a
 compiler, dependency, commit or supply chain, and it does not establish runtime
-behavior. Function names, source mappings, types and decompiled code are outside
-this tool's coverage. Use the [native workflow](native-investigation.md) when
-those questions require a disassembler.
+behavior. Use the [native workflow](native-investigation.md) for function
+ranges, source mappings, type layouts, or decompiled code.
+
+## Inspect compiler-declared function entries
+
+```bash
+rea inspect-go-binary ./application --functions --json
+```
+
+For MCP, pass `functions: true` to `inspect_go_binary`. This opt-in reads the
+Go 1.20-layout `.gopclntab` in ELF64 little-endian amd64 executables of type
+`ET_EXEC`, including stripped files with the required sections. The result
+reports names, entry addresses, mapped file offsets, and byte ranges for their
+source records. `functions.state: "complete"` describes coverage of the
+examined table. `functions.state: "unavailable"` gives a reason when the table
+is missing, malformed, or outside the supported layout. Build metadata can
+still be available.
+
+The table read uses `max_structure_bytes`. The function decoder has fixed
+limits of 1 MiB for cumulative name scanning, 8 MiB for estimated entry
+representation, and 4,194,304 mapping comparisons. If a fixed allowance stops
+the request, run the same inspection without `--functions` for build metadata.
+
+The report omits `functions` when the request omits the option. Older saved
+Evidence stays readable. To page function entries, retain the result from a
+function-enabled inspection and use its Evidence ID in a page request.
+
+```json
+{
+  "name": "inspect_analysis_view",
+  "arguments": {
+    "source": {
+      "kind": "retained-evidence",
+      "evidence_id": "ev_<parent digest>"
+    },
+    "view": {
+      "kind": "go",
+      "collection": "functions",
+      "offset": 0,
+      "limit": 50
+    }
+  }
+}
+```
+
+Follow `coverage.next_offset` to continue through the table.
 
 ## Real producer verification
 
 `npm run verify:go:binary` exercises compiler-built fixtures through the public
-CLI and MCP, comparing their metadata with Go's standard `debug/buildinfo`
-reader. The verification lane requires Go; normal inspection does not.
+CLI and MCP. It compares build metadata with Go's `debug/buildinfo` and checks
+function entries and offsets on a stripped Linux amd64 executable against
+`debug/gosym` and `debug/elf`. The lane requires a local Go compiler to build
+fixtures. The public inspection reads the selected file without running it.
 
 Reader architecture names remain verbatim in the report. Evidence subjects use
 the recognized canonical family: `386` maps to `x86`, `amd64` to `x86_64`, and
