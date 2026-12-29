@@ -182,6 +182,63 @@ const scalars = [
   },
 ];
 
+const exactInteger = { $plist_type: "integer", decimal: "9007199254740993" };
+const rounded = 9007199254740992;
+const integerElement = "<integer>9007199254740993</integer>";
+
+it.each([
+  {
+    name: "two integers that round to one number",
+    fields: `<key>first</key><integer>9007199254740992</integer><key>second</key>${integerElement}`,
+    value: { first: rounded, second: rounded },
+    note: /^2 number\(s\).*integer precision loss remains possible/u,
+  },
+  {
+    name: "an integer and a real that round to one number",
+    fields: `<key>first</key>${integerElement}<key>real</key><real>9007199254740992</real>`,
+    value: { first: rounded, real: rounded },
+    note: /^2 number\(s\).*integer precision loss remains possible/u,
+  },
+  {
+    name: "number markup inside text and comments",
+    fields: `<key>first</key>${integerElement}<key>real</key><real>9007199254740996</real><key>text</key><string>&lt;integer&gt;9007199254740992&lt;/integer&gt;</string><!-- ${integerElement}<real>9007199254740992</real> -->`,
+    value: {
+      first: exactInteger,
+      real: 9007199254740996,
+      text: "<integer>9007199254740992</integer>",
+    },
+    note: /^1 observed integer literal\(s\)/u,
+  },
+])("reads $name in an XML keyed archive", async ({ fields, value, note }) => {
+  const result = await inspectKeyedArchiveBytes(
+    Buffer.from(
+      build({
+        $archiver: "NSKeyedArchiver",
+        $version: 100000,
+        $objects: ["$null", "__FIELDS__"],
+        $top: { root: { CF$UID: 1 } },
+      }).replace("<string>__FIELDS__</string>", `<dict>${fields}</dict>`),
+    ),
+  );
+  expect(result.objects[1]?.value).toEqual(value);
+  expect(result.limitations).toContainEqual(expect.stringMatching(note));
+});
+
+it("keeps decoded values when the binary object table claims an extra entry", async () => {
+  const bytes = Buffer.from(
+    buildBinary({
+      $archiver: "NSKeyedArchiver",
+      $version: 100000,
+      $objects: ["$null", { real: rounded }],
+      $top: { root: { UID: 1 } },
+    }),
+  );
+  const objectCount = bytes.length - 24;
+  bytes.writeBigUInt64BE(bytes.readBigUInt64BE(objectCount) + 1n, objectCount);
+  const result = await inspectKeyedArchiveBytes(bytes);
+  expect(result.objects[1]?.value).toEqual({ real: rounded });
+});
+
 it("preserves XML scalar variants", async () => {
   const result = await inspectKeyedArchiveBytes(
     Buffer.from(
