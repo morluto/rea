@@ -4197,6 +4197,7 @@
 * **tests:** reuse the shell dispatcher for installer fixtures ([#23861](https://github.com/morluto/rea/issues/23861)) ([311aebc](https://github.com/morluto/rea/commit/311aebc112eb64a18df27b2f0742caba348ca7cf))
 * **tests:** reuse the YAML package in generated skill fixtures ([#24134](https://github.com/morluto/rea/issues/24134)) ([97eb5b1](https://github.com/morluto/rea/commit/97eb5b1ff9afa9993ee666706370aa5391fdf459))
 * **tests:** reuse unchanged CI workflow YAML across assertions ([#23539](https://github.com/morluto/rea/issues/23539)) ([a8b343a](https://github.com/morluto/rea/commit/a8b343a63f4047129ab27d7a6a57894d2725868e))
+* **tests:** share catalog setup across scoped doctor reports ([#26373](https://github.com/morluto/rea/issues/26373)) ([fa0233b](https://github.com/morluto/rea/commit/fa0233bd3d12c3b887161914a399bb7901b2f2d8))
 * **tests:** share CLI detail command names across fast acceptance workers ([#23315](https://github.com/morluto/rea/issues/23315)) ([8854ca9](https://github.com/morluto/rea/commit/8854ca9c3d5a925442511300b846aaef895b0fc8))
 * **tests:** size extraction fixtures for the cancellation phase ([#26215](https://github.com/morluto/rea/issues/26215)) ([4b12baf](https://github.com/morluto/rea/commit/4b12baf35090f8b3d6b96ea1f85bb60332bc5b6e))
 * **tests:** skip bundle name construction for unrelated CLI imports ([#23370](https://github.com/morluto/rea/issues/23370)) ([d05581a](https://github.com/morluto/rea/commit/d05581a35a8c34e2bce75396f4c9710390ab62e0))
