@@ -2,21 +2,17 @@ import { providerlessMcp } from "../../support/mcp/providerlessMcp.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { afterAll, expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 
 import { CdpElectronProvider } from "../../../src/browser/CdpElectronProvider.js";
 import { JAVASCRIPT_RUNTIME_RECONCILIATION_EXAMPLE } from "../../../src/contracts/javascript/javascriptRuntimeReconciliationExample.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { partialElectronScriptOptions } from "../../fixtures/webRuntime.js";
 import { waitFor } from "../../support/testWait.js";
-
-const schemaValidation = createMcpSchemaValidation();
-afterAll(() => schemaValidation.clear());
 
 const startElectronMcp = () => {
   const provider = new CdpElectronProvider();
