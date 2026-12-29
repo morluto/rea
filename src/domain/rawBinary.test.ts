@@ -42,7 +42,7 @@ describe("headerless entry points", () => {
   );
 });
 
-describe.each(["6502", "8051"] as const)(
+describe.each(["6502", "8051", "mcs96"] as const)(
   "%s raw-binary admission",
   (family) => {
     it("admits byte-aligned images up to the 16-bit address boundary", () => {
@@ -89,6 +89,61 @@ describe.each(["6502", "8051"] as const)(
     );
   },
 );
+
+describe("mcs96 raw-binary admission", () => {
+  it("admits a 32 KiB 80C196 image whose reset entry is 0x2080", () => {
+    const result = admitRawBinary({
+      architecture: "mcs96",
+      entryPoint: "0x2080",
+      fileBytes: 32_768,
+    });
+    if (!result.ok) throw new Error(result.error.reason);
+    expect(result.value).toEqual({
+      architecture: "mcs96",
+      load: {
+        baseAddress: "0x2080",
+        entryPoint: "0x2080",
+        entrySource: { kind: "caller" },
+      },
+    });
+  });
+  it("admits an odd entry, as no alignment rule applies to mcs96", () => {
+    expect(
+      admitRawBinary({
+        architecture: "mcs96",
+        entryPoint: "0x2081",
+        fileBytes: 4,
+      }),
+    ).toEqual({
+      ok: true,
+      value: {
+        architecture: "mcs96",
+        load: {
+          baseAddress: "0x2081",
+          entryPoint: "0x2081",
+          entrySource: { kind: "caller" },
+        },
+      },
+    });
+  });
+  it("rejects a mapping that leaves the 64 KiB address space", () => {
+    expect(
+      admitRawBinary({
+        architecture: "mcs96",
+        entryPoint: "0x2080",
+        fileBytes: 65_536,
+      }),
+    ).toEqual({
+      ok: false,
+      error: {
+        reason:
+          "raw-binary mapping from 0x2080 must fit in the mcs96 address width",
+        constraint: "load_selection_rejected",
+        field: "entry_point",
+      },
+    });
+  });
+});
 
 describe("raw-binary admission", () => {
   it("admits a little-endian ARM image mapped at the caller entry", () => {
@@ -355,7 +410,7 @@ describe("raw-binary admission results", () => {
   // constraint. First computed at d6f88becd (930f0a2a9fbab817…); recomputed
   // after main's #10683 added the Thumb note to odd ARM entry refusals, and
   // after raw 8051 joined the refusal's family list (substituting the old
-  // list back reproduces ccc75843c2abfca5…).
+  // list back reproduces ccc75843c2abfca5…), and after raw mcs96 joined it.
   const ADMISSION_GRID_SHA256 =
     "d29b0575d17a09ac26c2fde9cb35bf7513c5825b20ffd20c220656128f5d9486";
   const PAIRING_GRID_SHA256 =
@@ -454,7 +509,7 @@ describe("raw-binary admission results", () => {
 });
 
 describe("raw-binary base address admission", () => {
-  it.each(["x86", "arm", "m68k", "6502", "8051"] as const)(
+  it.each(["x86", "arm", "m68k", "6502", "8051", "mcs96"] as const)(
     "refuses a %s base_address without architecture_variant",
     (architecture) => {
       expect(
