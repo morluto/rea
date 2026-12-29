@@ -25,6 +25,7 @@ import {
   packageScriptNames,
   packageVerificationCommand,
   stepConditionValue,
+  workflowCheckoutRules,
 } from "../../support/workflowSteps.js";
 
 const policyExpression = (expression: string) =>
@@ -700,7 +701,11 @@ printf '%s\n' 'C:\Users\runner with spaces\AppData\Local\npm-cache'
             (candidate, candidateIndex) =>
               candidateIndex > index &&
               typeof candidate.run === "string" &&
-              candidate.run.split("\n").includes("npm ci"),
+              candidate.run
+                .split("\n")
+                .some(
+                  (line) => line === "npm ci" || line === "corepack npm ci",
+                ),
           );
           expect(
             npmCiIndex,
@@ -1208,6 +1213,27 @@ it("shares the portable build cache for confirmed Windows tests", () => {
       portableCache?.map((step) => evaluatePolicy(String(step.if), context)),
     ).toEqual([expected, expected]);
   }
+});
+
+it("restores npm downloads in the Windows client checkout", async () => {
+  const entry = workflows.find(
+    (item) => item.file === "real-client-registration.yml",
+  );
+  const steps = entry?.workflow.jobs?.["opencode-windows"]?.steps ?? [];
+  const checkout = steps.find((step) =>
+    step.uses?.startsWith("actions/checkout@"),
+  )?.with;
+  const rules = z.string().parse(checkout?.["sparse-checkout"]);
+  const root = await createTestTempDirectory("rea-windows-client-checkout-");
+  const action = ".github/actions/npm-cache/action.yml";
+  expect(
+    await sparseCheckoutFiles(root, workflowCheckoutRules(rules, { env: {} }), [
+      action,
+    ]),
+  ).toEqual([action]);
+  expect(steps.map((step) => step.uses)).toContain(
+    "./.github/actions/npm-cache",
+  );
 });
 
 it("keeps the JVM build, Java fixtures and named suites in each matrix checkout", async () => {
