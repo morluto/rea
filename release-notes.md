@@ -4154,6 +4154,7 @@
 * **lint:** check the evidence argument before resolving imports ([#26578](https://github.com/morluto/rea/issues/26578)) ([396830a](https://github.com/morluto/rea/commit/396830a86a7f37bf7e17406e7ea2929b8ab95ef9))
 * **lint:** load comment parsers only for matching sources ([#23934](https://github.com/morluto/rea/issues/23934)) ([322824c](https://github.com/morluto/rea/commit/322824cfdf4614285091d56943686a63168a056d))
 * **lint:** read changed comment sources in one Git batch ([#22633](https://github.com/morluto/rea/issues/22633)) ([9f73707](https://github.com/morluto/rea/commit/9f73707760a49f5ca752ef77a187d516bf151ae6))
+* **lint:** skip fixture cleanup checks without a Vitest teardown import ([#26581](https://github.com/morluto/rea/issues/26581)) ([89b3248](https://github.com/morluto/rea/commit/89b324826974cd4e3e20d37785afa3aae7cfed2f))
 * **managed:** index method locks during reconstruction imports ([#19520](https://github.com/morluto/rea/issues/19520)) ([d21d1a4](https://github.com/morluto/rea/commit/d21d1a42d5100e9abf17e0d22777b8638743ead4))
 * **managed:** index native symbols for P/Invoke matching ([#20069](https://github.com/morluto/rea/issues/20069)) ([4c0002f](https://github.com/morluto/rea/commit/4c0002f8c390f8b027408f10f699131dfcbc996f))
 * **mcp:** build JavaScript comparison examples on first use ([#24954](https://github.com/morluto/rea/issues/24954)) ([9b3ecf0](https://github.com/morluto/rea/commit/9b3ecf0a1400b20f2c265805891aac6bfa7fe3b8))
