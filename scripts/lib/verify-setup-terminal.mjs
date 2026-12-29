@@ -99,7 +99,7 @@ export async function verifyRedirectedStdoutSetup(options) {
   const { output, exitCode, childResult } = await runSetupTerminal(options, {
     wrapper,
     marker,
-    timeoutMs: 15_000,
+    timeoutMs: options.timeoutMs ?? 15_000,
     timeoutMessage:
       "packaged setup started an interactive prompt with redirected stdout",
   });
