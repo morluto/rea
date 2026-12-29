@@ -15,7 +15,6 @@ import {
   positionalNotes,
   recordGuards,
 } from "./appTaskDraftJson.js";
-import { outermostBy } from "./appTaskDraftSteps.js";
 import {
   fileNotes,
   generatedReferenceNotes,
@@ -307,27 +306,29 @@ const valueSuggestions = (
       edits.push({ kind: "value_equals", file, pointer: at, value });
   }
   const listed = ownNamesUnreadOtherwise(edits);
+  const members = plainChange(format, baseline, final, change);
   const removals =
     format === "keyfile"
       ? { checks: [], remaining: change.removed }
-      : jsonRemovals(
-          file,
-          ends,
-          outermostBy(change.removed, (entry) => entry),
-        );
+      : jsonRemovals(file, ends, members.removed);
   listed.push(...removals.checks);
   for (const entry of removals.remaining) {
     const at = pointer(entry);
     if (at !== "") listed.push({ kind: "value_absent", file, pointer: at });
   }
   const suggestions = decisive(listed, ends);
-  const { values, cut } = plainValues(
-    plainChange(format, baseline, final, change),
-    ends,
-  );
+  const { values, cut } = plainValues(members, ends);
   if (format === "keyfile")
     return { suggested: suggestions, values, valuesCut: cut, guards: [] };
-  const counts = jsonCounts(file, change, ends);
+  const counts = jsonCounts(
+    file,
+    {
+      added: [...new Set([...change.added, ...members.added])],
+      removed: removals.remaining,
+      changed: change.changed,
+    },
+    ends,
+  );
   const suggested = withMemberCounts(
     suggestions,
     counts.checks,

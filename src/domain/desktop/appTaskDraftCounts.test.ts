@@ -125,6 +125,33 @@ describe("bulk edits beyond the draft's suggestion limit", () => {
     );
   };
 
+  it.each(["import", "remove", "clear"])(
+    "checks the second list when card fields fill the listed paths during %s",
+    (operation) => {
+      const file = "Documents/board.json";
+      const cards = Array.from({ length: 41 }, (_, index) => ({
+        id: String(index),
+        title: `Card ${String(index)}`,
+        done: false,
+      }));
+      const links = Array.from({ length: 16 }, (_, index) => String(index));
+      const full = { cards, links };
+      const small = {
+        cards: cards.slice(0, 1),
+        links: operation === "clear" ? [] : links.slice(0, 1),
+      };
+      const [before, after] =
+        operation === "import" ? [small, full] : [full, small];
+      const { suggested, guards } = draftFile(file, "json", before, after);
+      const accepts = (view: typeof full) =>
+        passing(file, view, [...suggested, ...guards], "json").every(Boolean);
+      expect(accepts(after)).toBe(true);
+      expect(accepts({ ...after, links: before.links })).toBe(false);
+      expect(accepts({ ...after, cards: before.cards })).toBe(false);
+      expect(suggested.length).toBeLessThanOrEqual(10);
+    },
+  );
+
   it("counts imported notes when one new task fills the listed JSON paths", () => {
     const file = "Documents/board.json";
     const seed = [{ id: "first", type: "note" }];
