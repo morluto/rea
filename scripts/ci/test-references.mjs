@@ -187,7 +187,16 @@ export const mayImport = (file, source, targets) => {
       return true;
     }
   }
+  const multiple = (targets.size ?? targets.length) > 1;
+  let mentionsTest;
   for (const target of targets) {
+    if (multiple && target.endsWith(".test.ts")) {
+      mentionsTest ??=
+        source.includes(".test.") ||
+        decoded?.includes(".test.") ||
+        posix.dirname(file).includes(".test.");
+      if (!mentionsTest) continue;
+    }
     const stem = posix.basename(target).replace(/\.m?ts$/u, ".");
     if (source.includes(stem) || file.includes(stem) || decoded?.includes(stem))
       return true;
