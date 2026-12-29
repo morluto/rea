@@ -10,7 +10,7 @@ const notice = (
 describe("elevated setup notice", () => {
   it("names the person whose agents stay unchanged", () => {
     expect(notice({ SUDO_USER: "alex" }, 0)).toBe(
-      "Setup was started with sudo, so it sets up the administrator account (root) with the files in /root, not the agents you use as alex. To set up your own agents, run `npx rea-agents@latest setup` without sudo.",
+      "Setup was started with sudo, so it runs as the administrator account (root) and uses the agent settings in /root. The agents you use as alex may not get REA, or may not be able to change their settings afterwards. To set up your own agents, run `npx rea-agents@latest setup` without sudo.",
     );
   });
 

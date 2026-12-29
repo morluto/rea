@@ -92,8 +92,8 @@ build. Otherwise setup changes nothing, even with `--yes`. It returns `needs_con
 agents it found, and `remediation` gives the command that applies that plan. An
 agent running setup for you should show you the plan before it runs that command.
 
-Run setup without `sudo`. With `sudo`, it sets up the administrator account
-instead of your own agents. Setup tells you when this happens. A structured
+Run setup without `sudo`. With `sudo`, it runs as the administrator account
+and usually doesn't set up your own agents. Setup tells you when this happens. A structured
 result has the same message in `notice`.
 
 `clientStates` lists the agents that setup found, that already have a `rea`
