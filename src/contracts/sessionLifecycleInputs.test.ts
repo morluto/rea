@@ -173,3 +173,30 @@ describe("open_binary load input pairing", () => {
     ).toBeUndefined();
   });
 });
+
+describe("open_binary ESP flash offset spelling", () => {
+  const offset = (value: string, field: string) => ({
+    path: "/tmp/dump.bin",
+    format: "esp-flash-image",
+    [field]: value,
+  });
+
+  it.each([
+    ["0x1000", "flash_offset"],
+    ["0X1000", "flash_offset"],
+    ["0x8000", "partition_table_offset"],
+    ["0X8000", "partition_table_offset"],
+  ])("accepts %s as %s", (value, field) => {
+    expect(openBinaryInputSchema.safeParse(offset(value, field)).success).toBe(
+      true,
+    );
+  });
+
+  it("parses an uppercase prefix to the same address as a lowercase one", () => {
+    const lower = openBinaryInputSchema.parse(offset("0x1000", "flash_offset"));
+    const upper = openBinaryInputSchema.parse(offset("0X1000", "flash_offset"));
+    expect(openBinaryTargetSelection(upper)).toEqual(
+      openBinaryTargetSelection(lower),
+    );
+  });
+});
