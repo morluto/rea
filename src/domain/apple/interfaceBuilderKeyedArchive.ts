@@ -533,6 +533,13 @@ const archivedKindBases: readonly (readonly [
   ["view", ["UIView", "NSView", "UIWindow", "NSWindow"]],
 ];
 
+const viewControllerClassNames: ReadonlySet<string> = new Set([
+  "uinavigationcontroller",
+  "uitabbarcontroller",
+  "uisearchcontroller",
+  "nspagecontroller",
+]);
+
 const classifyObject = (
   className: string | null,
   classChain: readonly string[] = [],
@@ -547,7 +554,8 @@ const classifyObject = (
   const value = className?.toLowerCase() ?? "";
   if (value.includes("constraint")) return "constraint";
   if (value.includes("layoutguide")) return "layout_guide";
-  if (value === "uiimagenibplaceholder") return "resource";
+  if (value === "uiimagenibplaceholder" || value === "nsbuttonimagesource")
+    return "resource";
   if (
     value.includes("placeholder") ||
     value.includes("firstresponder") ||
@@ -555,8 +563,13 @@ const classifyObject = (
   )
     return "placeholder";
   if (value.includes("external")) return "external_object";
-  if (value.includes("viewcontroller") || value.includes("windowcontroller"))
+  if (
+    value.includes("viewcontroller") ||
+    value.includes("windowcontroller") ||
+    viewControllerClassNames.has(value)
+  )
     return "view_controller";
+  if (value.endsWith("controller")) return "other";
   if (
     value.includes("button") ||
     value.includes("control") ||

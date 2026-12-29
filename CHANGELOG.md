@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Stop reporting AppKit controllers such as `NSArrayController` and `NSUserDefaultsController`, and button image sources, as UI controls in `decode_interface_builder`. Navigation, tab bar, search and page controllers are now view controllers.
+
 - Accept literal filenames and other positional arguments after `--` in registered CLI commands. [#25985](https://github.com/morluto/rea/issues/25985).
 
 - Preserve cancellation and completed systemd journal header pages when the reader fails to close. Keep cleanup available for retry. [#1065](https://github.com/morluto/rea/issues/1065).

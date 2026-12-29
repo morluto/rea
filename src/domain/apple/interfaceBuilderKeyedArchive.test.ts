@@ -424,6 +424,15 @@ it.each([
   ["NSImage", "resource"],
   ["UIImageNibPlaceholder", "resource"],
   ["UIProxyObject", "placeholder"],
+  ["NSButtonImageSource", "resource"],
+  ["NSUserDefaultsController", "other"],
+  ["NSArrayController", "other"],
+  ["ImagePreviewSheetController", "other"],
+  ["UINavigationController", "view_controller"],
+  ["UITabBarController", "view_controller"],
+  ["UISearchController", "view_controller"],
+  ["NSPageController", "view_controller"],
+  ["NSSegmentedControl", "control"],
 ])("keeps %s UI identity separate from resource names", (className, kind) => {
   expect(
     parseInterfaceBuilderRecords({
@@ -450,6 +459,19 @@ it.each(["NSCustomObject", "NSClassSwapper", "UIClassSwapper"])(
     });
   },
 );
+
+it.each([
+  ["NSArrayController", ["NSObjectController", "NSController", "NSObject"]],
+  ["NSButtonImageSource", ["NSObject"]],
+])("does not count a keyed %s as a UI control", (name, superclasses) => {
+  const source = archive();
+  source.$objects[4] = { $classname: name, $classes: [name, ...superclasses] };
+  const { objects } = parseInterfaceBuilderRecords(source);
+  expect(objects.find(({ class_name }) => class_name === name)?.kind).toBe(
+    name === "NSArrayController" ? "other" : "resource",
+  );
+});
+
 it("retains action connectors as serialized helpers without inventing UI controls", () => {
   const source = archive();
   source.$objects[5] = {
