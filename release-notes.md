@@ -6850,6 +6850,7 @@
 * share desktop capture and firmware lifetime setup ([#26427](https://github.com/morluto/rea/issues/26427)) ([8b56e07](https://github.com/morluto/rea/commit/8b56e076c6e2c60531b1d0eafdd58af6d0d4ef65))
 * share enhanced tool providers and check document refusals directly ([#26222](https://github.com/morluto/rea/issues/26222)) ([61f71fc](https://github.com/morluto/rea/commit/61f71fc305360e410174e702a3eefc0d0eea9376))
 * share Ghidra Java probe fixture ([#19183](https://github.com/morluto/rea/issues/19183)) ([77f4608](https://github.com/morluto/rea/commit/77f46089272309348b992d68db3c8eca2aef1567))
+* share one interceptor for owned file closes ([#26434](https://github.com/morluto/rea/issues/26434)) ([310d7ea](https://github.com/morluto/rea/commit/310d7ea899ec42d89422f41ec5216b7443d619d7))
 * share one local port helper ([#26395](https://github.com/morluto/rea/issues/26395)) ([b12f7b3](https://github.com/morluto/rea/commit/b12f7b3b988901cfa6d51c92722578bc9202a46b))
 * share repeated evidence page cases ([#26210](https://github.com/morluto/rea/issues/26210)) ([13b7191](https://github.com/morluto/rea/commit/13b71917646816d176134c9e2d14287d43a13931))
 * share strict fixture notes reader ([#19182](https://github.com/morluto/rea/issues/19182)) ([93bdb01](https://github.com/morluto/rea/commit/93bdb0132ace094135172eaa46c190934e5c54fa))
