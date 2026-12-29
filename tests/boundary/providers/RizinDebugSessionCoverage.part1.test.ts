@@ -2,10 +2,7 @@ import { createDeferred } from "../../fixtures/deferred.js";
 import { randomUUID } from "node:crypto";
 import { access } from "node:fs/promises";
 import { afterEach, expect, it, vi } from "vitest";
-import {
-  stopFakeNoInferior,
-  rizinTestInferiorTty,
-} from "./RizinTestInferiorTty.js";
+import { rizinTestInferiorTty } from "./RizinTestInferiorTty.js";
 import * as providerProcess from "../../../src/process/ProviderProcess.js";
 import type { SpawnedOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
 import {
@@ -312,45 +309,6 @@ it.skipIf(process.platform === "win32")(
 );
 
 it.skipIf(process.platform === "win32")(
-  "retains close failures and resolves their owner after cleanup retry",
-  async () => {
-    const provider = await makeProvider(
-      'process.stdout.write("\\0"); process.stdin.resume();',
-    );
-    let stopCalls = 0;
-    const { manager, sessionId } = await start(provider, {
-      stopProcess: async (session, name, options) => {
-        stopCalls += 1;
-        if (stopCalls === 1) {
-          session.launched.process.kill("SIGTERM");
-          return {
-            status: "incomplete",
-            code: "stop-failed",
-            reason: "first stop result is uncertain",
-          };
-        }
-        await session.supervisor.waitForExit(1000);
-        return stopFakeNoInferior(session, name, options);
-      },
-    });
-    const closed = await manager.close(sessionId);
-    expect(closed.ok).toBe(false);
-    if (!closed.ok) {
-      expect(closed.error.cleanupIncomplete).toBe(true);
-      expect(closed.error.cleanup?.resources).toEqual([sessionId]);
-      const retainedFailure = closed.error;
-      expect(await manager.retryCleanupFailures()).toEqual({
-        ok: true,
-        value: null,
-      });
-      expect(retainedFailure.cleanupIncomplete).toBe(false);
-    }
-    expect(stopCalls).toBe(2);
-    expect(manager.status(sessionId)).toBeUndefined();
-  },
-);
-
-it.skipIf(process.platform === "win32")(
   "retains a Rizin close owner until inherited output writers close",
   async () => {
     const injected = createInjectedProcess();
@@ -372,6 +330,7 @@ it.skipIf(process.platform === "win32")(
     expect(firstClose.ok).toBe(false);
     if (!firstClose.ok) {
       expect(firstClose.error.cleanupIncomplete).toBe(true);
+      expect(firstClose.error.cleanup?.resources).toEqual([sessionId]);
       expect(firstClose.error.message).toMatch(/inherited output streams/i);
     }
     expect(manager.status(sessionId)).toBeDefined();
@@ -380,6 +339,7 @@ it.skipIf(process.platform === "win32")(
     const retried = await manager.retryCleanupFailures();
 
     expect(retried).toEqual({ ok: true, value: null });
+    if (!firstClose.ok) expect(firstClose.error.cleanupIncomplete).toBe(false);
     expect(manager.status(sessionId)).toBeUndefined();
   },
 );
