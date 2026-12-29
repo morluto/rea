@@ -3863,6 +3863,7 @@
 * **ci:** speed up repository skill snapshots ([#21195](https://github.com/morluto/rea/issues/21195)) ([7156f54](https://github.com/morluto/rea/commit/7156f54931c18d961a1e4dd915053de389e212c4))
 * **ci:** stage independent JavaScript fixtures before analysis ([#26052](https://github.com/morluto/rea/issues/26052)) ([dae9d0c](https://github.com/morluto/rea/commit/dae9d0c6659d939e92e70fc2c3bb67593b98e80c))
 * **ci:** stage the packaged runtime during dependency installation ([#23522](https://github.com/morluto/rea/issues/23522)) ([b9727a6](https://github.com/morluto/rea/commit/b9727a652bfee5be9b390286d86369186d43f95f))
+* **ci:** start encoded import checks at the first percent sign ([#26515](https://github.com/morluto/rea/issues/26515)) ([6d3e60f](https://github.com/morluto/rea/commit/6d3e60f88c8f384e2b53fcb303008ff598c80b89))
 * **ci:** start isolated Windows capability tests earlier ([#23305](https://github.com/morluto/rea/issues/23305)) ([4f28b3c](https://github.com/morluto/rea/commit/4f28b3ce9636e3df0436b43110c81693b4c8b930))
 * **ci:** start PR comparisons with 32 generations of history ([#26113](https://github.com/morluto/rea/issues/26113)) ([c0f6749](https://github.com/morluto/rea/commit/c0f6749dc5d4b5111bd4642356f95f528301e6d3))
 * **ci:** start slow files earlier within parallel test projects ([#26151](https://github.com/morluto/rea/issues/26151)) ([aee0017](https://github.com/morluto/rea/commit/aee0017a8f3b8bf484b3898be7ff12dd23572b0c))
