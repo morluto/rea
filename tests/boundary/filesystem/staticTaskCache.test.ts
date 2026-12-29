@@ -8,6 +8,7 @@ import { expect, it } from "vitest";
 import { z } from "zod";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { scriptImportClosure } from "../../support/scriptImportClosure.js";
 import {
   createTestWorkspace,
   removeTestWorkspace,
@@ -640,6 +641,19 @@ compilerTest.for(compilerCases)(
     }
   },
 );
+
+it("keys the product catalog on its generator imports and compiled sources", async () => {
+  const config = await readRootConfig();
+  const task = config.tasks["artifacts:product-catalog"];
+  const sources = await scriptImportClosure([
+    "scripts/generate-product-catalog.mjs",
+  ]);
+  expect(task?.dependsOn).toContain("compile");
+  const inputs = z.array(z.string()).parse(task?.inputs);
+  expect(inputs.toSorted()).toEqual(
+    ["package.json", "package-lock.json", ...sources].toSorted(),
+  );
+});
 
 it("invalidates checker task hashes for Node, ignore, and VitePress config changes", async () => {
   const root = await createTestTempDirectory("rea-static-cache-inputs-");
