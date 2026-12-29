@@ -67,17 +67,18 @@ const itemLines = (result: UninstallItem): readonly string[] => {
   const { name, status, detail } = result;
   switch (status) {
     case "removed":
-      if (name === "skill")
-        return [
-          "✓  Removed REA's guide for AI agents.",
-          ...uninstallItemActions(result)
-            .filter((action) => action.status === "retained")
-            .map((action) => `-  Kept another copy: ${action.detail}`),
-        ];
       return [
-        removedRegistration(result)
-          ? `✓  Removed REA from ${clientDisplayName(name)}.`
-          : `✓  ${detail}`,
+        name === "skill"
+          ? "✓  Removed REA's guide for AI agents."
+          : removedRegistration(result)
+            ? `✓  Removed REA from ${clientDisplayName(name)}.`
+            : `✓  ${detail}`,
+        ...uninstallItemActions(result)
+          .filter((action) => action.status === "retained")
+          .map(
+            ({ configuration_path: path, detail: reason }) =>
+              `-  Kept ${path === undefined ? "another copy" : `the settings in ${path}`}: ${reason}`,
+          ),
       ];
     case "failed":
       return [`!  ${itemLabel(name)} needs attention: ${detail}`];
