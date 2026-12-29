@@ -6697,6 +6697,7 @@
 * **process:** share scenario path failure checks and exercise selected aliases ([#24884](https://github.com/morluto/rea/issues/24884)) ([e2132fc](https://github.com/morluto/rea/commit/e2132fc224963d6d3e68631aeed6a6d74ce9d683))
 * **process:** share supervised output and project real snapshots ([#24842](https://github.com/morluto/rea/issues/24842)) ([487ef8b](https://github.com/morluto/rea/commit/487ef8b2061625fee1e3ebf006e5e77cd7f3f141))
 * **process:** share supervised producer setup ([#25091](https://github.com/morluto/rea/issues/25091)) ([ab74020](https://github.com/morluto/rea/commit/ab7402075bdd0096b5e00b35f552f61fb1b8da52))
+* **process:** share the capture setup in normalization cases ([#26409](https://github.com/morluto/rea/issues/26409)) ([1711129](https://github.com/morluto/rea/commit/171112989abbc743d03411756958a331ff530c06))
 * **process:** share the per-process observation maps ([#24783](https://github.com/morluto/rea/issues/24783)) ([4d27f3c](https://github.com/morluto/rea/commit/4d27f3cada348da8171a5fac06ae725dfa9dc886))
 * **process:** share token recheck fixtures and enforce the read budget ([#24924](https://github.com/morluto/rea/issues/24924)) ([8c27569](https://github.com/morluto/rea/commit/8c27569b856b5ae19177a10ba9a6fb57bcb8c03a))
 * **process:** simplify Darwin token fixtures and check PID selection ([#24919](https://github.com/morluto/rea/issues/24919)) ([95ddac8](https://github.com/morluto/rea/commit/95ddac8faf0c273a3f5c455c1f1bec328d602e3d))
