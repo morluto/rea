@@ -6580,6 +6580,7 @@
 * **native:** share the dispatch metadata decode call ([#25062](https://github.com/morluto/rea/issues/25062)) ([7103acc](https://github.com/morluto/rea/commit/7103acc6738ece91b231ba781686c011081dd917))
 * **native:** share the exited-command cleanup fixture ([8fd51c9](https://github.com/morluto/rea/commit/8fd51c9f52960956deeb476fcccd11c2b545641b))
 * **native:** share the fake LLDB bridge in failure cases ([#24569](https://github.com/morluto/rea/issues/24569)) ([7e77063](https://github.com/morluto/rea/commit/7e7706353fee74a6d66a16c20e0088f1c04bed48))
+* **native:** share the fake Windows worker ([#26394](https://github.com/morluto/rea/issues/26394)) ([6ccc402](https://github.com/morluto/rea/commit/6ccc4027e3a969c37a8f3c70ef171ac04c108ec3))
 * **native:** skip xcrun toolchain cases when the host ignores them ([#18087](https://github.com/morluto/rea/issues/18087)) ([45e71e0](https://github.com/morluto/rea/commit/45e71e0a4c6e61828b75b38f6c282a44d8a1490d))
 * **nix:** activate and restore Home Manager in a NixOS guest ([#24248](https://github.com/morluto/rea/issues/24248)) ([501db07](https://github.com/morluto/rea/commit/501db077a88e09e418f8d1606ee93d76fcd735a5))
 * **nix:** boot the REA module in an isolated NixOS guest ([#23616](https://github.com/morluto/rea/issues/23616)) ([86413b3](https://github.com/morluto/rea/commit/86413b358d68a3f2d0fdd7f3d5ec345f929c93ed))
