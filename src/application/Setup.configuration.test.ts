@@ -531,7 +531,6 @@ describe("setup workflow action selection", () => {
     expect(host.configurations).toBe(1);
     expect(result.clientStates).toMatchObject([
       { client: { name: "codex" }, detected: false, status: "missing" },
-      { client: { name: "cursor" }, detected: false, status: "missing" },
     ]);
   });
 

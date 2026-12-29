@@ -150,6 +150,10 @@ export const runSetup = async (
     );
   }
   if (result === undefined) throw new Error("Setup returned no result.");
+  result = {
+    ...result,
+    clientStates: reportedClientStates(result, options.clientIds),
+  };
   if (pending.skill !== undefined) {
     const settled =
       pending.skill.cleanupOwners.length > 0 &&
@@ -208,6 +212,20 @@ export const runSetup = async (
       : cleanupReason,
   };
 };
+
+const reportedClientStates = (
+  { clientStates, clients, plannedActions }: SetupResult,
+  requestedClientIds: readonly string[] | undefined,
+): readonly SetupClientState[] =>
+  clientStates.filter(
+    ({ client: { name }, detected, configured, status }) =>
+      detected ||
+      configured ||
+      status !== "missing" ||
+      name in clients ||
+      requestedClientIds?.includes(name) === true ||
+      plannedActions.some(({ id }) => id === `configure_client:${name}`),
+  );
 
 const selectToolPack = async (
   { toolPack, chooseToolPack, toolFamilies, signal }: SetupOptions,
