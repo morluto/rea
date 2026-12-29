@@ -5992,6 +5992,7 @@
 * **acceptance:** run each process and analysis rule through one adapter ([#25960](https://github.com/morluto/rea/issues/25960)) ([8cb8ef6](https://github.com/morluto/rea/commit/8cb8ef608ee2586e3986c4c700763ad8e2ebb372))
 * **adapters:** mark the remaining CLI and MCP suites as distinct adapters ([#20767](https://github.com/morluto/rea/issues/20767)) ([afd8303](https://github.com/morluto/rea/commit/afd830313d96aece02f28491072532cf2d82ea0f))
 * **adb:** bind snapshot cleanup fixtures to runtime ownership ([#4741](https://github.com/morluto/rea/issues/4741)) ([0c4d3bc](https://github.com/morluto/rea/commit/0c4d3bc2301e895ee925084d7cf1af752a929312))
+* **adb:** check listing numbers on the parsers ([#26550](https://github.com/morluto/rea/issues/26550)) ([79685b5](https://github.com/morluto/rea/commit/79685b5e55be7aa06f4348d20d06fbfb58d72a01))
 * **adb:** check parser facts without launching adb ([#24144](https://github.com/morluto/rea/issues/24144)) ([773fe0d](https://github.com/morluto/rea/commit/773fe0dea545c55c9b003613dacfc6c709698d67))
 * **adb:** check screenshot, push and extra rules without the CLI ([#25487](https://github.com/morluto/rea/issues/25487)) ([8df3799](https://github.com/morluto/rea/commit/8df3799acc39ddb114d00427f92b06142bb2de8d))
 * **adb:** follow one stuck close through every error ([#26481](https://github.com/morluto/rea/issues/26481)) ([d8ff4e7](https://github.com/morluto/rea/commit/d8ff4e7bc3205bcffdfefc44ca47fb94294b3ded))
