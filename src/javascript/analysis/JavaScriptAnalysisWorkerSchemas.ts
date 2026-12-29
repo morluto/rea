@@ -126,6 +126,16 @@ const staticValue = z.discriminatedUnion("status", [
     expression: z.string(),
   }),
 ]);
+const nativeBridgeCall = z.strictObject({
+  ...findingContext,
+  bridge: z.literal("cordova"),
+  service: z.string().nullable(),
+  service_expression: z.string().nullable(),
+  action: z.string().nullable(),
+  action_expression: z.string().nullable(),
+  value_basis: z.literal("static-value").exactOptional(),
+  interpretation: z.literal("candidate").exactOptional(),
+});
 const nullHandler = { handler_kind: z.null(), handler_location: z.null() };
 const missingHandler = {
   handler_kind: z.literal("missing"),
@@ -540,6 +550,9 @@ export const javaScriptWorkerStaticAnalysisSchema = z
         mechanism: z.string(),
       }),
     ),
+    native_bridge_calls: z
+      .array(nativeBridgeCall.transform(withRuntime))
+      .exactOptional(),
     source_map_urls: z.array(
       z.strictObject({ declared_url: z.string(), location: range }),
     ),

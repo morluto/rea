@@ -81,6 +81,19 @@ export interface JavaScriptStaticStorage {
   readonly location: JavaScriptSourceRange;
 }
 
+export interface JavaScriptNativeBridgeCall {
+  readonly bridge: "cordova";
+  readonly service: string | null;
+  readonly service_expression: string | null;
+  readonly action: string | null;
+  readonly action_expression: string | null;
+  readonly value_basis?: "static-value";
+  readonly interpretation?: "candidate";
+  readonly module_key: string | null;
+  readonly module_runtime?: string;
+  readonly location: JavaScriptSourceRange;
+}
+
 interface JavaScriptBundlerModuleState {
   readonly module_key: string;
   readonly factory_require_name: string | null;
@@ -130,6 +143,7 @@ export interface JavaScriptStaticAnalysis {
   readonly endpoints: readonly JavaScriptStaticEndpoint[];
   readonly routes?: JavaScriptRouteSourceFacts;
   readonly storage: readonly JavaScriptStaticStorage[];
+  readonly native_bridge_calls?: readonly JavaScriptNativeBridgeCall[];
   readonly bundler_registrations: readonly JavaScriptBundlerRegistration[];
   readonly role_paths: readonly JavaScriptRolePath[];
   readonly source_map_urls: readonly {

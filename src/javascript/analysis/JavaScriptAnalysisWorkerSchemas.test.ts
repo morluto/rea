@@ -23,6 +23,17 @@ const analyzeCommonJsSource = (source: string) => {
   if (file === null) throw new Error("Expected valid CommonJS fixture");
   return analyzeParsedJavaScriptStaticSource(source, file);
 };
+it("transfers native bridge calls with literal, dynamic and candidate values", () => {
+  const facts = analyzeJavaScriptStaticSource(
+    'const name = "Camera"; cordova.exec(ok, fail, name, action, []); require("cordova/exec")(ok, fail, "Camera", "take", []);',
+  );
+  expect(facts.native_bridge_calls).toHaveLength(2);
+  expect(
+    javaScriptWorkerStaticAnalysisSchema.parse(
+      JSON.parse(JSON.stringify(facts)),
+    ),
+  ).toEqual(facts);
+});
 it("preserves independent static coverage and refuses facts without it", () => {
   const facts = analyzeJavaScriptStaticSource("require(moduleName);");
   expect(

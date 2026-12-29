@@ -43,6 +43,9 @@ import { sha256Hex } from "../../kernel/sha256Hex.js";
 type StaticReference = JavaScriptStaticAnalysis["references"][number];
 type StaticEndpoint = JavaScriptStaticAnalysis["endpoints"][number];
 type StaticStorage = JavaScriptStaticAnalysis["storage"][number];
+type StaticNativeBridgeCall = NonNullable<
+  JavaScriptStaticAnalysis["native_bridge_calls"]
+>[number];
 type StaticRolePath = JavaScriptStaticAnalysis["role_paths"][number];
 type StaticSourceMap = JavaScriptStaticAnalysis["source_map_urls"][number];
 
@@ -154,6 +157,8 @@ export function* addJavaScriptStaticFindingsSteps(
       addEndpoint(context, { file, asset, value, coverage });
     for (const value of javascript.storage)
       addStorage(context, { file, asset, value, coverage });
+    for (const value of javascript.native_bridge_calls ?? [])
+      addNativeBridgeCall(context, { file, asset, value, coverage });
     for (const value of javascript.source_map_urls)
       addSourceMapEdge(context, { file, asset, value, coverage });
   }
@@ -586,6 +591,84 @@ const addStorage = (
     ...(candidate
       ? { confidence: "low" as const, limitations: [limitation] }
       : {}),
+  });
+};
+
+const addNativeBridgeCall = (
+  context: JavaScriptArtifactGraphContext,
+  input: FindingInput<StaticNativeBridgeCall>,
+): void => {
+  const { bridge, service, action } = input.value;
+  const { service_expression, action_expression, value_basis } = input.value;
+  const candidate = input.value.interpretation === "candidate";
+  const dynamic = service === null || action === null;
+  const limitations = [
+    ...(candidate
+      ? [
+          "The call names a native bridge, but its loader is unknown or the bridge may have been replaced.",
+        ]
+      : []),
+    ...(value_basis === undefined
+      ? []
+      : [
+          "A service or action was read from an exact static value and not from a literal at the call.",
+        ]),
+    ...(dynamic
+      ? [
+          "The service or action expression is dynamic; its runtime value remains unknown.",
+        ]
+      : []),
+    "The native class that handles this operation is not identified.",
+  ];
+  const confidence = candidate ? ("low" as const) : ("high" as const);
+  const node = context.accumulator.addNode({
+    kind: "native-bridge-operation",
+    identity: artifactLocalIdentity(
+      input.file.sha256,
+      candidate ? `${bridge}:candidate` : bridge,
+      JSON.stringify([
+        service,
+        action,
+        ...(dynamic ? [input.value.location] : []),
+      ]),
+    ),
+    observations: [
+      {
+        label: `${service ?? service_expression ?? ""}.${action ?? action_expression ?? ""}`,
+        properties: {
+          bridge,
+          service,
+          service_expression,
+          action,
+          action_expression,
+          resolution: dynamic ? "dynamic" : "literal",
+          ...(value_basis === undefined ? {} : { value_basis }),
+          ...(candidate ? { interpretation: "candidate" } : {}),
+        },
+        evidence:
+          candidate || value_basis !== undefined
+            ? staticInferenceEvidence({
+                ...findingEvidenceSource(input),
+                operation: "infer-native-bridge-operation",
+                confidence,
+                limitations,
+              })
+            : astObservationEvidence({
+                ...findingEvidenceSource(input),
+                operation: "discover-native-bridge-operation",
+                limitations,
+              }),
+      },
+    ],
+  });
+  addStaticInferenceEdge(context, {
+    source: findingSourceNode(context, input),
+    target: node,
+    ...findingEdgeSource(input),
+    relation: "invokes",
+    properties: { bridge },
+    confidence,
+    limitations,
   });
 };
 

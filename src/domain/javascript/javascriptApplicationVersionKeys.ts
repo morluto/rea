@@ -241,6 +241,8 @@ const semanticValue = (
       properties.storage_kind,
       properties.name ?? properties.mechanism,
     );
+  if (node.kind === "native-bridge-operation")
+    return joined(properties.bridge, properties.service, properties.action);
   const literalKey = LITERAL_NAME_PROPERTIES[node.kind];
   if (literalKey !== undefined)
     return ["dynamic", "invalid-literal"].includes(

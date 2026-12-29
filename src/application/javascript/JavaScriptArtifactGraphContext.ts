@@ -187,6 +187,7 @@ export interface InferenceEdgeInput extends AstEdgeInput {
     | "maps_to"
     | "exposes"
     | "calls"
+    | "invokes"
     | "persists_to";
 }
 

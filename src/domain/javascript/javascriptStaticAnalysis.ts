@@ -34,6 +34,11 @@ import { finishElectronDynamicCodeSteps } from "./electronStaticAnalysisDynamicC
 import { finishElectronIpcChannels } from "./electronStaticAnalysisIpc.js";
 import { inspectElectronStaticNode } from "./electronStaticAnalysis.js";
 import {
+  finishNativeBridgeCallsSteps,
+  mayBeNativeBridgeCall,
+  mayCallNativeBridge,
+} from "./javascriptNativeBridgeCalls.js";
+import {
   hasPossibleCommonJsDelegateWrite,
   semanticFactoryLoaderMemberAt,
 } from "./javascriptSemanticRequireOrigin.js";
@@ -200,6 +205,7 @@ export function* analyzeParsedJavaScriptStaticSourceSteps(
       resolveElectronBrowserWindowReceiver(node, site, suffix, findings, index),
     rendererLoad: (callee, site) =>
       electronRendererLoadAuthority(callee, site, findings, index),
+    nativeBridgeMayBeCalled: mayCallNativeBridge(source),
     source,
     accumulator,
     vitePreloadDependencyTable: indexVitePreloadDependencyTable(
@@ -244,6 +250,7 @@ export function* analyzeParsedJavaScriptStaticSourceSteps(
     finishPartialNetworkEndpoints(findings, bindings, index);
     finishSqliteStorageCalls(findings, bindings, index);
   }
+  yield* finishNativeBridgeCallsSteps(findings, index);
   accumulator.electronCallPaths = yield* collectElectronWrappedCallPathsSteps(
     file.program,
     bindings,
@@ -408,6 +415,14 @@ const finalizeStaticAnalysis = (
       accumulator.storage,
       accumulator.moduleRangeIndex,
     ),
+    ...(accumulator.nativeBridgeCalls.length > 0
+      ? {
+          native_bridge_calls: finalizeLocatedFindings(
+            accumulator.nativeBridgeCalls,
+            accumulator.moduleRangeIndex,
+          ),
+        }
+      : {}),
     bundler_registrations: uniqueSortedBy(
       accumulator.registrations,
       registrationKey,
@@ -508,6 +523,12 @@ const inspectNode = (
     inspectCall(source, node, findings, bindings);
   } else if (t.isNewExpression(node))
     inspectCall(source, node, findings, bindings);
+  if (
+    findings.nativeBridgeMayBeCalled === true &&
+    (t.isCallExpression(node) || t.isOptionalCallExpression(node)) &&
+    mayBeNativeBridgeCall(node)
+  )
+    accumulator.pendingNativeBridge.push(node);
   if (t.isTSImportEqualsDeclaration(node)) {
     const specifier = semanticImportEqualsSpecifier(node);
     if (specifier !== null)

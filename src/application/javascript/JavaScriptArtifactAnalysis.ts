@@ -741,6 +741,7 @@ const findingCount = (analysis: JavaScriptStaticAnalysis): number =>
   analysis.references.length +
   analysis.endpoints.length +
   analysis.storage.length +
+  (analysis.native_bridge_calls ?? []).length +
   analysis.role_paths.length +
   analysis.source_map_urls.length +
   analysis.bundler_registrations.length +
