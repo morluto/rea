@@ -105,3 +105,46 @@ it.each([
       expect(removal).toHaveBeenCalledTimes(calls);
   },
 );
+
+it("removes nothing when more settings appear while it waits for approval", async () => {
+  const client = (name: "codex" | "cursor") => ({
+    name,
+    registrationProfile: supportedClientRegistrationProfile(name),
+    configPath: `/${name}.json`,
+  });
+  const clients = [client("codex"), client("cursor")];
+  const owned = new Set<string>(["codex"]);
+  const remove = vi.fn(async () => ({
+    name: "any",
+    status: "removed" as const,
+    detail: "Removed.",
+  }));
+
+  const result = await runUninstall(
+    false,
+    {
+      clients: async () => clients,
+      inspectClient: async () => undefined,
+      plannedRemovals: (all) => ({
+        clients: all.filter(({ name }) => owned.has(name)),
+        skills: [],
+      }),
+      removeClient: remove,
+      removeSkill: remove,
+      purgeData: async () => [],
+    },
+    async () => {
+      owned.add("cursor");
+      return true;
+    },
+  );
+
+  expect(remove).not.toHaveBeenCalled();
+  expect(result.status).toBe("failed");
+  expect(result.items).toContainEqual(
+    expect.objectContaining({
+      name: "approval",
+      detail: expect.stringContaining("Run uninstall again"),
+    }),
+  );
+});
