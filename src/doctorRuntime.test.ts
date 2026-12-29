@@ -37,6 +37,9 @@ import { CURRENT_ENTRYPOINT_PATH } from "./process/CurrentEntrypointPath.js";
 import * as configurationFiles from "./application/ClientConfigurationFiles.js";
 import { RegularFileCleanupFailure } from "./filesystem/OwnedRegularFile.js";
 
+import { registeredEmptyRunner } from "../tests/support/desktopBuildDoctor.js";
+import { readDesktopBuildFacts } from "./desktop/DesktopBuildDoctorFacts.js";
+
 const readyDisplay = {
   ok: true,
   strategy: "direct",
@@ -990,6 +993,32 @@ test("does not fill a registration's unresolvable expression from the terminal",
     await host.close?.();
   }
 });
+
+test.skipIf(process.platform === "win32")(
+  "accepts a registered empty runner in the scoped desktop doctor report",
+  async () => {
+    const { environment } = await registeredEmptyRunner();
+    const host = systemDoctorHost({
+      environment,
+      platform: "linux",
+      architecture: "x64",
+      desktopBuildFacts: readDesktopBuildFacts,
+    });
+    try {
+      const report = await runDoctor(undefined, host, {
+        providers: ["desktop_build"],
+        clients: ["claude_code"],
+      });
+      expect(
+        scopeChecksOf(report).find(
+          ({ name }) => name === "desktop_build-agent-env",
+        ),
+      ).toMatchObject({ ok: true });
+    } finally {
+      await host.close?.();
+    }
+  },
+);
 
 test("keeps a Qwen registration's variable expression out of the probe", async () => {
   const home = await createTestTempDirectory("rea-qwen-doctor-expression-");
