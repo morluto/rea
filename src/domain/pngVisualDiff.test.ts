@@ -197,16 +197,24 @@ describe("PNG visual diff", () => {
     {
       rows: Buffer.of(0, 0, 0, 5, 0, 0),
       entries: 256,
+      depth: 8,
       message: "Unsupported PNG filter",
+    },
+    {
+      rows: Buffer.of(0, 0x4f, 2, 0x40),
+      entries: 2,
+      depth: 2,
+      message: "Invalid PNG palette index",
     },
     {
       rows: Buffer.of(0, 0, 0, 1, 1, 1),
       entries: 2,
+      depth: 8,
       message: "Invalid PNG palette index",
     },
   ])(
-    "rejects $message even for identical PNGs or mismatched dimensions",
-    ({ rows, entries, message }) => {
+    "rejects $message at $depth bits even for identical PNGs or mismatched dimensions",
+    ({ rows, entries, depth, message }) => {
       const image = createWebScreenshotArtifact(
         pngFromIdat(
           2,
@@ -214,7 +222,7 @@ describe("PNG visual diff", () => {
           3,
           deflateSync(rows),
           undefined,
-          8,
+          depth,
           Buffer.alloc(entries * 3),
         ),
       );

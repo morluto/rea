@@ -375,13 +375,46 @@ const readScanlines = (plan: ParsedPng): Buffer => {
   return raw;
 };
 
+const readSamples = (
+  plan: ParsedPng,
+  lifetime: "retained" | "temporary",
+): Buffer => {
+  const raw = readScanlines(plan);
+  const samples =
+    plan.channels === 4 && lifetime === "retained"
+      ? Buffer.alloc(Number(plan.rgbaBytes))
+      : raw.subarray(0, raw.length - plan.height);
+  unfilter(raw, samples, plan);
+  return samples;
+};
+
+const validatePaletteIndexes = (
+  samples: Buffer,
+  { field, width, rowBytes }: ParsedPng,
+  { palette, bitDepth }: IndexedPng,
+): void => {
+  const entries = palette.length / 3;
+  const mask = (1 << bitDepth) - 1;
+  const invalid = new Uint8Array(256);
+  for (let byte = 1; byte < invalid.length; byte++)
+    invalid[byte] = (byte & mask) >= entries ? 1 : invalid[byte >>> bitDepth]!;
+
+  const padding = 8 * rowBytes - width * bitDepth;
+  if (padding > 0)
+    for (let end = rowBytes - 1; end < samples.length; end += rowBytes)
+      samples[end] = samples[end]! & (0xff << padding);
+  for (let i = 0; i < samples.length; i++)
+    if (invalid[samples[i]!] === 1)
+      throw new InvalidPngError(field, "Invalid PNG palette index");
+};
+
 const validatePngPixels = (plan: ParsedPng): void => {
   const { indexed } = plan;
   if (
     indexed !== undefined &&
     indexed.palette.length / 3 < 2 ** indexed.bitDepth
   ) {
-    decodePng(plan, "temporary");
+    validatePaletteIndexes(readSamples(plan, "temporary"), plan, indexed);
     return;
   }
   unfilter(readScanlines(plan), undefined, plan);
@@ -391,12 +424,7 @@ const decodePng = (
   plan: ParsedPng,
   lifetime: "retained" | "temporary",
 ): DecodedPng => {
-  const raw = readScanlines(plan);
-  const samples =
-    plan.channels === 4 && lifetime === "retained"
-      ? Buffer.alloc(Number(plan.rgbaBytes))
-      : raw.subarray(0, raw.length - plan.height);
-  unfilter(raw, samples, plan);
+  const samples = readSamples(plan, lifetime);
   return {
     width: plan.width,
     height: plan.height,
