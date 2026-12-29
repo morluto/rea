@@ -361,16 +361,38 @@ rust-version.workspace = true
     });
   });
 
-  it("reads the pre-2024 dev_dependencies spelling", () => {
-    const value = readDemo(`
+  it.each([
+    { edition: "2021", rejected: [] },
+    {
+      edition: "2024",
+      rejected: ["/dev_dependencies", "/target/cfg(unix)/build_dependencies"],
+    },
+  ])(
+    "reads legacy dependency table names in edition $edition and rejects them where Cargo does",
+    ({ edition, rejected }) => {
+      const value = readDemo(`edition = "${edition}"
 [dev_dependencies]
-criterion = "0.5"
+scope = "1"
+[build-dependencies]
+helper = "1"
+[target.'cfg(unix)'.build_dependencies]
+tool = "1"
 `);
-    expect(value.dependencies[0]).toMatchObject({
-      name: "criterion",
-      source_pointer: "/dev_dependencies/criterion",
-    });
-  });
+      expect([...keyedByPointer(value).keys()]).toEqual([
+        "/dev_dependencies/scope",
+        "/build-dependencies/helper",
+        "/target/cfg(unix)/build_dependencies/tool",
+      ]);
+      expect(
+        value.diagnostics.map(({ code, source_pointer }) => [
+          code,
+          source_pointer,
+        ]),
+      ).toEqual(
+        rejected.map((pointer) => ["invalid-dependency-table", pointer]),
+      );
+    },
+  );
 });
 
 describe("parseCargoManifest retained-fact allowance", () => {
@@ -707,6 +729,26 @@ inherited = { workspace = true, ${selector} = "v1" }
     },
   );
 
+  it("diagnoses conflicting Git pins and keeps every selector", () => {
+    const value = readDemo(`
+[dependencies]
+runner = { git = "https://example.test/runner", tag = "v2", rev = "abc" }
+other = { git = "https://example.test/other", branch = "next" }
+`);
+    expect(value.dependencies).toMatchObject([
+      { source_detail: "https://example.test/runner rev=abc tag=v2" },
+      { source_detail: "https://example.test/other branch=next" },
+    ]);
+    expect(value.diagnostics).toMatchObject([
+      {
+        source_pointer: "/dependencies/runner",
+        message: expect.stringContaining(
+          "conflicting Git selectors (rev, tag)",
+        ),
+      },
+    ]);
+  });
+
   it("accepts both registry keys beside workspace = true, as Cargo does", () => {
     const value = readDemo(`
 [dependencies]
@@ -765,14 +807,16 @@ invalid_modern = { version = "1", default-features = "no" }
     expect(byName.get("both")?.default_features).toBe(true);
     expect(byName.get("invalid")?.default_features).toBeNull();
     expect(byName.get("invalid_modern")?.default_features).toBeNull();
-    expect(value.diagnostics).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          source_pointer: "/dependencies/invalid",
-          message: expect.stringContaining("default_features is not a boolean"),
-        }),
-      ]),
-    );
+    expect(value.diagnostics).toMatchObject([
+      {
+        source_pointer: "/dependencies/invalid",
+        message: expect.stringContaining("default_features is not a boolean"),
+      },
+      {
+        source_pointer: "/dependencies/invalid_modern",
+        message: expect.stringContaining("default-features is not a boolean"),
+      },
+    ]);
   });
 
   it("reports the unsupported legacy spelling in edition 2024", () => {
