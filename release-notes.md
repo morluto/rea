@@ -6393,6 +6393,7 @@
 * **hardening:** compare ELF hardening across CLI and MCP ([#20627](https://github.com/morluto/rea/issues/20627)) ([30aee04](https://github.com/morluto/rea/commit/30aee0419ac724a218b8c3450980a7a9f4f89e95))
 * **hermes-bytecode:** cover a bundle in an IPA's nested ZIP ([#24241](https://github.com/morluto/rea/issues/24241)) ([21e4108](https://github.com/morluto/rea/commit/21e41088574aa20ece260eeadbdb56564fa3eb7f))
 * **hermes:** share YAML registration fixtures ([#19350](https://github.com/morluto/rea/issues/19350)) ([854efa5](https://github.com/morluto/rea/commit/854efa5734ffd2cc958bdfa88d712cd95e0910e4))
+* **hopper:** check that every caller scan fact reaches its reason ([#26402](https://github.com/morluto/rea/issues/26402)) ([d6e7705](https://github.com/morluto/rea/commit/d6e7705dd5f32469c06a1e77a3ab0bad565b29f3))
 * **hopper:** exercise retained CLI cleanup without waiting for a missing socket ([#20678](https://github.com/morluto/rea/issues/20678)) ([126204b](https://github.com/morluto/rea/commit/126204b9e49e05c3fe899663535faac1287bc0f8))
 * **hopper:** require kept documents to stay open ([#24674](https://github.com/morluto/rea/issues/24674)) ([5cfb8aa](https://github.com/morluto/rea/commit/5cfb8aa20b4d19b1c06cbc54fb670c9ac0b42088))
 * **hopper:** share launch and shutdown setup ([#24985](https://github.com/morluto/rea/issues/24985)) ([5072e9c](https://github.com/morluto/rea/commit/5072e9c4496e3771a82ec38f2c7dd1f39a3dcd86))
