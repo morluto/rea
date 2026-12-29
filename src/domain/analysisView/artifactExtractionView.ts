@@ -65,6 +65,12 @@ export const artifactExtractionViewRequestSchema = z.discriminatedUnion(
           'Whole-path globs over written relative paths, any of which may match: * and ? stay within one segment and a ** segment spans segments, e.g. ["lib/*/*.so"] or ["assets/**"]; [] matches none.',
         ),
       artifact_ids: z.array(prefixedDigestSchema("art")).optional(),
+      occurrence_ids: z
+        .array(prefixedDigestSchema("occ"))
+        .optional()
+        .describe(
+          "Source inventory occurrence IDs; rows from Evidence without occurrence_id never match",
+        ),
       fields: z
         .array(extractedArtifactFieldSchema)
         .min(1)
@@ -170,14 +176,23 @@ function* summarizeExtractionSteps(
 const artifactMatcher = (
   view: Extract<ExtractionView, { collection: "artifacts" }>,
 ) => {
-  const selectors = [view.relative_paths, view.path_globs, view.artifact_ids];
+  const selectors = [
+    view.relative_paths,
+    view.path_globs,
+    view.artifact_ids,
+    view.occurrence_ids,
+  ];
   if (selectors.every((selector) => selector === undefined)) return undefined;
   const paths = filterSet(view.relative_paths);
   const ids = filterSet(view.artifact_ids);
+  const occurrences = filterSet(view.occurrence_ids);
   const globs = view.path_globs?.map(compileInventoryPathGlob);
   return (row: Extracted) =>
     (paths === undefined || paths.has(row.relative_path)) &&
     (ids === undefined || ids.has(row.artifact_id)) &&
+    (occurrences === undefined ||
+      (row.occurrence_id !== undefined &&
+        occurrences.has(row.occurrence_id))) &&
     (globs === undefined || globs.some((glob) => glob(row.relative_path)));
 };
 

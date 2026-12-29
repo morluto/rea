@@ -408,6 +408,11 @@ export const artifactInventoryResultSchema = z.strictObject({
 
 const extractedArtifactSchema = z.object({
   artifact_id: artifactIdSchema,
+  occurrence_id: occurrenceIdSchema
+    .exactOptional()
+    .describe(
+      "Source inventory occurrence that produced this file, matching an entry in extraction_manifest.selected_occurrence_ids; absent in older Evidence",
+    ),
   relative_path: boundedRelativePathSchema,
   sha256: sha256Schema,
   bytes_written: z.int().min(0).max(Number.MAX_SAFE_INTEGER),
