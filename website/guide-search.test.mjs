@@ -40,16 +40,11 @@ await test("guide search retries, reuses its index and opens the matching headin
   await status.filter({ hasText: "No matching guides" }).waitFor();
   await input.fill("Ghidra");
   await links.first().waitFor();
-  assert.equal(
-    await links.first().getAttribute("href"),
-    origin + "/get-started/#ghidra",
-  );
   await input.press("Tab");
-  assert.ok(
-    await links.first().evaluate((link) => link === document.activeElement),
-  );
+  const target = origin + "/get-started/#ghidra";
+  assert.equal(await page.locator(":focus").getAttribute("href"), target);
   await page.keyboard.press("Enter");
-  await page.waitForURL(origin + "/get-started/#ghidra");
+  await page.waitForURL(target);
   await input.fill("AGENT  ");
   const session = await page.context().newCDPSession(page);
   await session.send("Input.imeSetComposition", {
