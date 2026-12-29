@@ -92,11 +92,19 @@ build. Otherwise setup changes nothing, even with `--yes`. It returns `needs_con
 agents it found, and `remediation` gives the command that applies that plan. An
 agent running setup for you should show you the plan before it runs that command.
 
-Setup writes prompts and progress to stderr. Use `--accessible` for
-sequential yes/no prompts or `NO_COLOR=1` to turn off color. Redirecting any
-standard stream disables implicit interactive setup. A dry run reports
-`planned` and a declined or cancelled plan reports `cancelled`, both with
-exit code 0. A required approval that was never given reports
+Run setup without `sudo`. With `sudo`, it sets up the administrator account
+instead of your own agents. Setup tells you when this happens. A structured
+result has the same message in `notice`.
+
+`clientStates` lists the agents that setup found, that already have a `rea`
+entry, or that you named. See the [list of supported agents](#supported-agents).
+
+Setup writes prompts and progress to stderr. Use `--accessible` for sequential
+yes/no prompts or `NO_COLOR=1` to turn off color. These prompts ask about the
+agents setup found first, and about the others only if you want one.
+Redirecting any standard stream disables implicit interactive setup. A dry run
+reports `planned` and a declined or cancelled plan reports `cancelled`, both
+with exit code 0. A required approval that was never given reports
 `needs_confirmation` and exits 1.
 
 ### Skill destinations
