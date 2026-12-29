@@ -24,8 +24,11 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { zstandardZipRefusalFixture } from "../../fixtures/zipZstandard.js";
 import { mcpTest, type TestMcp } from "../../support/mcp/mcpFixture.js";
 import { testDeliveryEnvironment } from "../../support/completeEvidenceByDefault.js";
-import { parseEvidence } from "../../../src/domain/evidence.js";
 import { isRecord } from "../../../src/kernel/isRecord.js";
+import {
+  cancelledViewScan,
+  watchRows,
+} from "../../support/mcp/cancelledViewScan.js";
 
 // distinct-adapter: Packaged acceptance checks identity parity. This suite covers advertised hints, refusals, and retained delivery.
 const nupkgContract = contractNamed(
@@ -326,77 +329,22 @@ mcpTest(
     );
     const retainedGroups = parent.normalized_result.dependency_groups;
     expect(retainedGroups).toHaveLength(520);
-    const recordIds = () =>
-      session.recordsForAnalysis().map(({ evidence_id }) => evidence_id);
-    const before = recordIds();
-    expect(before).toContain(parent.evidence_id);
-    const request = {
-      name: "inspect_analysis_view",
-      arguments: {
-        source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
-        view: { kind: "summary" },
-      },
-    };
-    const cancelled = cancelledToolCall(client, request);
-    const matchesGroups = (rows: readonly unknown[]) =>
-      rows.length === retainedGroups.length &&
-      [0, 259, 519].every((index) => {
-        const row = rows[index];
-        return (
-          isRecord(row) &&
-          row.target_framework === retainedGroups[index]?.target_framework
-        );
-      });
-    let visited = 0;
-    const visit = () => {
-      if (++visited !== 1) return;
-      cancelled.cancelNextTurn();
-    };
-    const reduceRows = Array.prototype.reduce;
-    const reduce = vi
-      .spyOn(Array.prototype, "reduce")
-      .mockImplementation(function (this: unknown[], reducer, ...initial) {
-        if (!matchesGroups(this))
-          return reduceRows.apply(this, [reducer, ...initial]);
-        return reduceRows.apply(this, [
-          (total, row, index, rows) => {
-            visit();
-            return reducer(total, row, index, rows);
-          },
-          ...initial,
-        ]);
-      });
-    const iterateRows = Array.prototype.values;
-    const values = vi
-      .spyOn(Array.prototype, "values")
-      .mockImplementation(function (this: unknown[]) {
-        const iterator = iterateRows.call(this);
-        if (!matchesGroups(this)) return iterator;
-        const next = iterator.next.bind(iterator);
-        iterator.next = () => {
-          const step = next();
-          if (!step.done) visit();
-          return step;
-        };
-        return iterator;
-      });
-    onTestFinished(() => {
-      reduce.mockRestore();
-      values.mockRestore();
+    const retry = await cancelledViewScan({
+      client,
+      session,
+      parent,
+      total: retainedGroups.length,
+      watch: (visit) =>
+        (["reduce", "values"] as const).map((method) =>
+          watchRows(
+            retainedGroups,
+            method,
+            (row) => (isRecord(row) ? row.target_framework : undefined),
+            visit,
+          ),
+        ),
     });
-    await cancelled.run();
-    reduce.mockRestore();
-    values.mockRestore();
-    expect.soft(visited).toBeLessThan(retainedGroups.length);
-    expect.soft(cancelled.replies).toEqual([]);
-    expect(recordIds()).toEqual(before);
-
-    await expect(client.ping()).resolves.toEqual({});
-    const retry = await client.callTool(request);
-    expect(retry.isError).not.toBe(true);
-    expect(
-      parseEvidence(retry.structuredContent).normalized_result,
-    ).toMatchObject({
+    expect(retry.normalized_result).toMatchObject({
       parent_evidence_id: parent.evidence_id,
       summary: { dependency_group_count: 520, dependency_count: 780 },
     });

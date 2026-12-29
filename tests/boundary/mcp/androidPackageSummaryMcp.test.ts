@@ -53,9 +53,7 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
 import { createJadxProtocolFixture } from "../../fixtures/android/jadx.js";
-import { callStructured } from "../../support/mcp/mcpFixture.js";
-import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";
-import { observeTrackedToolCall } from "../../support/mcpToolCallObserver.js";
+import { cancelledViewScan } from "../../support/mcp/cancelledViewScan.js";
 
 async function assertAndroidPackageSelectedFacetContract(options: {
   client: Pick<Client, "callTool">;
@@ -691,70 +689,27 @@ it.each(["components", "intent filters"] as const)(
       },
       { immutable: true },
     );
-    const { client, server, session } = await connectRetainedFacts();
+    const { client, session } = await connectRetainedFacts();
     expect(session.recordEvidence(parent).ok).toBe(true);
-    const request = {
-      name: "inspect_analysis_view",
-      arguments: {
-        source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
-        view: { kind: "summary" },
+    const retry = await cancelledViewScan({
+      client,
+      session,
+      parent,
+      total: count,
+      watch: (visit) => {
+        const isArray = Array.isArray;
+        const scan = vi
+          .spyOn(Array, "isArray")
+          .mockImplementation((value: unknown): value is unknown[] => {
+            const array = isArray(value);
+            const first: unknown = array ? value[0] : undefined;
+            if (typeof first === "string" && first.startsWith(marker))
+              visit(first);
+            return array;
+          });
+        return [() => scan.mockRestore()];
       },
-    };
-    const controller = new AbortController();
-    const reason = new Error(`cancel Android summary ${phase}`);
-    const queued = phaseArrival();
-    const observed = observeTrackedToolCall(server, request.name);
-    const visited = new Set<number>();
-    const isArray = Array.isArray;
-    const scan = vi
-      .spyOn(Array, "isArray")
-      .mockImplementation((value: unknown): value is unknown[] => {
-        const array = isArray(value);
-        if (
-          array &&
-          typeof value[0] === "string" &&
-          value[0].startsWith(marker)
-        ) {
-          const index = Number(value[0].slice(marker.length));
-          if (visited.size === 0) {
-            setImmediate(() => controller.abort(reason));
-            queued.arrive();
-          }
-          visited.add(index);
-        }
-        return array;
-      });
-    const restore = async () => {
-      scan.mockRestore();
-      await observed.restore();
-    };
-    onTestFinished(async () => {
-      controller.abort();
-      await restore();
     });
-    const pending = settledCause(
-      client.callTool(request, { signal: controller.signal }),
-    );
-    await queued.reached(pending, reason.message);
-    expect.soft(await pending).toMatchObject({
-      code: "REQUEST_TIMEOUT",
-      message: expect.stringContaining(reason.message),
-    });
-    await observed.settled(reason.message);
-    await restore();
-    expect.soft(visited.size).toBeGreaterThan(0);
-    expect.soft(visited.size).toBeLessThan(count);
-    expect.soft(observed.replies).toEqual([]);
-    expect(
-      session
-        .immutableEvidenceBundle()
-        .records.map(({ evidence_id }) => evidence_id),
-    ).toEqual([parent.evidence_id]);
-    await expect(client.ping()).resolves.toEqual({});
-
-    const retry = parseEvidence(
-      await callStructured(client, request.name, request.arguments),
-    );
     expect(retry.normalized_result).toMatchObject({
       kind: "summary",
       parent_evidence_id: parent.evidence_id,
