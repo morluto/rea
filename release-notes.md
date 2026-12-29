@@ -6490,6 +6490,7 @@
 * **kuna:** share independent MCP target fixtures ([0ee20df](https://github.com/morluto/rea/commit/0ee20df3ca1a28e95c7a336a54c1819ad44debe0))
 * **kuna:** share installation and specification setup ([#24140](https://github.com/morluto/rea/issues/24140)) ([1dc8b7c](https://github.com/morluto/rea/commit/1dc8b7c7ecd9252ad1ef5686249eab3aa4409f8b))
 * **kuna:** share spec identity setup ([#24262](https://github.com/morluto/rea/issues/24262)) ([c9a80eb](https://github.com/morluto/rea/commit/c9a80eb58ccaa8ddaca6f92524b754c083fc8353))
+* **kuna:** share the cache export setup ([#26383](https://github.com/morluto/rea/issues/26383)) ([f6e9147](https://github.com/morluto/rea/commit/f6e91479c5c7151b467437273a3789b88785bfce))
 * **kuna:** skip read-only directory cases when the suite runs as root ([#11811](https://github.com/morluto/rea/issues/11811)) ([2039c3b](https://github.com/morluto/rea/commit/2039c3b8256559c11707fadfbc890fe5cb6b3ce7))
 * **lint:** decouple counted rules from production exceptions ([#24461](https://github.com/morluto/rea/issues/24461)) ([65b01ed](https://github.com/morluto/rea/commit/65b01edf5786ce33676c7727c8224d3723ddbde4))
 * **linux:** compare journal record header paging across CLI and MCP ([#20088](https://github.com/morluto/rea/issues/20088)) ([59b71c1](https://github.com/morluto/rea/commit/59b71c1905fc67d1ca066fbc7fe374316775f441))
