@@ -3440,6 +3440,7 @@
 * **ci:** keep CLI goldens and comparison helpers with their tests ([#26345](https://github.com/morluto/rea/issues/26345)) ([27d302e](https://github.com/morluto/rea/commit/27d302e991c2063d170a8ea9bfd91ac8bfd37cba))
 * **ci:** keep documentation checkouts focused on build and test inputs ([#26336](https://github.com/morluto/rea/issues/26336)) ([f74994b](https://github.com/morluto/rea/commit/f74994b54bea07b9255db4907394cbaeb1f92a0f))
 * **ci:** keep focused checks with testing guide updates ([#26171](https://github.com/morluto/rea/issues/26171)) ([e6df238](https://github.com/morluto/rea/commit/e6df238a77090b32aee71c16416352aee97007f9))
+* **ci:** keep focused tests for workflow step reader edits ([#26379](https://github.com/morluto/rea/issues/26379)) ([e5ee103](https://github.com/morluto/rea/commit/e5ee1035fd49e06b89d0e9e08d954213f5b5e64d))
 * **ci:** keep JUnit and coverage file reporters on portable checks ([#24091](https://github.com/morluto/rea/issues/24091)) ([270df1d](https://github.com/morluto/rea/commit/270df1d65c63abbb06499bc4fdb5dc666c921bed))
 * **ci:** keep only referenced suites in selected test checkouts ([#26158](https://github.com/morluto/rea/issues/26158)) ([0bfce6d](https://github.com/morluto/rea/commit/0bfce6d19711e42be7edaf9e7d5125fee394dfab))
 * **ci:** keep only SQLite runtime scripts and helpers in Node matrix checkouts ([#26329](https://github.com/morluto/rea/issues/26329)) ([8bf944b](https://github.com/morluto/rea/commit/8bf944b89c68d1b5f2ae2f15701af03974fdc8a1))
