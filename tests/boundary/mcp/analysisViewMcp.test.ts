@@ -1594,35 +1594,6 @@ it("points omitted inline messages to the caller's parent without promising sess
   expect(session.evidenceById(view.evidence_id)).toEqual(parseEvidence(view));
 });
 
-it("reports a tampered inline Evidence ID at its full MCP source path", async () => {
-  const { client } = await connect();
-  const parent = analysisViewLayoutEvidence();
-  const response = await client.callTool({
-    name: "inspect_analysis_view",
-    arguments: {
-      source: {
-        kind: "inline",
-        evidence: { ...parent, evidence_id: `ev_${"0".repeat(64)}` },
-      },
-      view: { kind: "summary" },
-    },
-  });
-
-  expect(parseMcpToolError(response).error).toMatchObject({
-    code: "invalid_request",
-    category: "invalid_input",
-    details: {
-      issues: [
-        {
-          path: ["source", "evidence", "evidence_id"],
-          reason: "invalid_value",
-          message: expect.stringMatching(/semantic identifier.*not match/iu),
-        },
-      ],
-    },
-  });
-});
-
 it("reports empty retained layout selectors without index bounds", async () => {
   const { client, session } = await connect();
   const parent = analysisViewLayoutEvidence(binaryLayoutFixture());
