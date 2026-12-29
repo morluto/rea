@@ -4225,6 +4225,7 @@
 * **tests:** reuse the default release checkpoint ancestry ([#24141](https://github.com/morluto/rea/issues/24141)) ([2016137](https://github.com/morluto/rea/commit/201613758a2c66b2029e8736dfa0286becdb5506))
 * **tests:** reuse the shell dispatcher for CI GitHub fixtures ([#23868](https://github.com/morluto/rea/issues/23868)) ([1b48f4d](https://github.com/morluto/rea/commit/1b48f4d2bc125b4aeb2f2871faaca06ebd910077))
 * **tests:** reuse the shell dispatcher for installer fixtures ([#23861](https://github.com/morluto/rea/issues/23861)) ([311aebc](https://github.com/morluto/rea/commit/311aebc112eb64a18df27b2f0742caba348ca7cf))
+* **tests:** reuse the workflow reader in CI scope checks ([#26473](https://github.com/morluto/rea/issues/26473)) ([6b60e2c](https://github.com/morluto/rea/commit/6b60e2c25387557a1347c9308ab1860f5ecd16b3))
 * **tests:** reuse the YAML package in generated skill fixtures ([#24134](https://github.com/morluto/rea/issues/24134)) ([97eb5b1](https://github.com/morluto/rea/commit/97eb5b1ff9afa9993ee666706370aa5391fdf459))
 * **tests:** reuse unchanged CI workflow YAML across assertions ([#23539](https://github.com/morluto/rea/issues/23539)) ([a8b343a](https://github.com/morluto/rea/commit/a8b343a63f4047129ab27d7a6a57894d2725868e))
 * **tests:** share catalog setup across scoped doctor reports ([#26373](https://github.com/morluto/rea/issues/26373)) ([fa0233b](https://github.com/morluto/rea/commit/fa0233bd3d12c3b887161914a399bb7901b2f2d8))
