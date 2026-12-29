@@ -6053,6 +6053,7 @@
 * check long dependency and alias chains on a small stack ([#26368](https://github.com/morluto/rea/issues/26368)) ([d01513c](https://github.com/morluto/rea/commit/d01513c9a0c6ba11cd4c19cd40366bd54f5b6b17))
 * check one compiled Mach-O object for linker options and segment ([#26221](https://github.com/morluto/rea/issues/26221)) ([9b43f05](https://github.com/morluto/rea/commit/9b43f05a34434177d346581961e3a4a49126ed7a))
 * check release map and shebang rules directly ([#25440](https://github.com/morluto/rea/issues/25440)) ([1f15187](https://github.com/morluto/rea/commit/1f15187a879f62481e4e75780f48262239749987))
+* check the values error guidance has to carry ([#26407](https://github.com/morluto/rea/issues/26407)) ([75ed68d](https://github.com/morluto/rea/commit/75ed68df560eb92ca5ab061724c318022a6598f7))
 * check three refusals in the built package ([#25417](https://github.com/morluto/rea/issues/25417)) ([9fb0faa](https://github.com/morluto/rea/commit/9fb0faa064b0d55f630bdab4c84fb0c9b64bc421))
 * check unexpected tool failures in one table ([#26229](https://github.com/morluto/rea/issues/26229)) ([0496564](https://github.com/morluto/rea/commit/0496564717473593ca6fa0529c482e82970de4fe))
 * check why each compiler contradiction is refused ([#26288](https://github.com/morluto/rea/issues/26288)) ([c0eff18](https://github.com/morluto/rea/commit/c0eff1802d7ae52e51bc6caed1699ad784c6c222))
