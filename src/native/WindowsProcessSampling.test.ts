@@ -8,6 +8,7 @@ import {
 } from "../../tests/support/expectResultValue.js";
 import {
   windowsObservationAuthority as authorityWith,
+  windowsAuthorityWithBrokenStdin,
   windowsObservationPeTarget,
 } from "../../tests/fixtures/windowsNativeObservation.js";
 
@@ -25,7 +26,6 @@ import {
 } from "../domain/native/windowsProcessSampling.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { ExecFileOutputCancelledError } from "../process/ExecFileOutput.js";
-import type { WindowsNativeAuthority } from "../windows/WindowsNativeLoader.js";
 import {
   createWindowsProcessSampleRuntime,
   type OwnedWindowsProcessSampleWorker,
@@ -689,51 +689,22 @@ describe("Windows process sampling worker", () => {
   });
 
   it("handles worker stdin pipe write failures through the owned rejection and cleanup path without uncaught errors", async () => {
-    const fakeHandle = {};
-    let terminated = false;
-    let closed = false;
-    const authority: WindowsNativeAuthority = {
-      ...authorityWith({
-        processSample: true,
-        protocolStdin: true,
-      }),
-      call: vi.fn((operation: string) => {
-        if (operation === "process_spawn")
-          return {
-            pid: 9002,
-            handle: fakeHandle,
-            jobAssigned: true,
-            killOnOwnerClose: true,
-          };
-        if (operation === "process_stdin_write")
-          return Promise.reject(new Error("broken worker pipe"));
-        if (operation === "process_stdin_close") return null;
-        if (operation === "process_terminate") {
-          terminated = true;
-          return true;
-        }
-        if (operation === "process_poll")
-          return {
-            stdout: Buffer.alloc(0),
-            stderr: Buffer.alloc(0),
-            stdoutEnded: true,
-            stderrEnded: true,
-            exitCode: 1,
-            activeProcesses: 0,
-          };
-        if (operation === "process_close") {
-          closed = true;
-          return null;
-        }
-        throw new Error(`unexpected call: ${operation}`);
-      }),
-    };
+    const authority = windowsAuthorityWithBrokenStdin(
+      { processSample: true, protocolStdin: true },
+      "broken worker pipe",
+    );
     const runtime = createWindowsProcessSampleRuntime({}, () => authority);
     await expect(runtime.probe({ pid: 4242 })).rejects.toThrow(
       "broken worker pipe",
     );
-    expect(terminated).toBe(true);
-    expect(closed).toBe(true);
+    expect(authority.call).toHaveBeenCalledWith(
+      "process_terminate",
+      expect.anything(),
+    );
+    expect(authority.call).toHaveBeenCalledWith(
+      "process_close",
+      expect.anything(),
+    );
     await runtime.close();
   });
 
