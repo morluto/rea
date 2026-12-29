@@ -137,6 +137,26 @@ const agentChoiceAdvice = (
   ].join(" ");
 };
 
+export const withoutBlockedClientsAdvice = (
+  selected: readonly string[],
+  blocked: readonly string[],
+  selection: "picker" | "named" | "all_detected",
+): string => {
+  const unchanged = "Setup made no changes.";
+  const others = selected.filter((id) => !blocked.includes(id));
+  if (others.length === 0) return unchanged;
+  const names = humanList(blocked.map(clientDisplayName));
+  const flags = (ids: readonly string[]): string =>
+    `\`${ids.map((id) => `--client ${id}`).join(" ")}\``;
+  const how =
+    selection === "picker"
+      ? `run setup again and leave ${names} unselected`
+      : selection === "named"
+        ? `run the same command without ${flags(blocked)}`
+        : `run the same command with ${flags(others)} in place of \`--all-detected\``;
+  return `${unchanged} To set up the other agents now, ${how}.`;
+};
+
 export const agentChoiceRemediation = (
   clientStates: readonly SetupClientState[],
   connectable: readonly string[],

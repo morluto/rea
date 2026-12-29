@@ -5,6 +5,7 @@ import {
 import {
   agentChoiceRemediation,
   setupNextStep,
+  withoutBlockedClientsAdvice,
   type SetupAnalysisTools,
 } from "./SetupNextStep.js";
 import type {
@@ -401,7 +402,21 @@ const runSetupWorkflow = async (
   });
   plannedActions = [...desktop.actions, ...planned.plannedActions];
   progress.plannedActions = plannedActions;
-  if (planned.blocker !== undefined) return fail(planned.blocker);
+  if (planned.blocker !== undefined)
+    return fail(
+      planned.blockedClientIds === undefined ||
+        planned.blockedClientIds.length === 0
+        ? planned.blocker
+        : `${planned.blocker} ${withoutBlockedClientsAdvice(
+            selectedClientIds,
+            planned.blockedClientIds,
+            interactiveSelection
+              ? "picker"
+              : options.allDetectedClients === true
+                ? "all_detected"
+                : "named",
+          )}`,
+    );
   const planSelection = {
     installHopper: planDiscovery.installHopper,
     skillSelected,

@@ -213,6 +213,7 @@ export interface SetupClientState {
     | "foreign"
     | "invalid"
     | "unknown";
+  readonly remediation?: string;
 }
 
 export const SYSTEM_PACKAGE_MANAGER_TARGET = "system package manager";
