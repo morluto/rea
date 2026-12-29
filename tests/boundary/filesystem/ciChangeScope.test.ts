@@ -376,6 +376,15 @@ it("focuses CI step edits only when both diffs preserve the portable workflow", 
       },
       repository,
     ).testSelection;
+  const editedReader = await change(directory, [reader], "export {};\n");
+  expect(selection(editedReader)).toEqual(focused.testSelection);
+  expect(selection(head, editedReader)).toMatchObject({ mode: "full" });
+  await git(directory, ["rm", "--", reader]);
+  expect(selection(await commitIndex(directory))).toMatchObject({
+    mode: "full",
+  });
+  await change(directory, [reader]);
+
   for (const unsafe of [
     candidate.replace("npm ci", "npm install"),
     candidate.replace("*shared", "npm test"),

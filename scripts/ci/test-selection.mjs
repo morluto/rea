@@ -389,6 +389,7 @@ const ROUTING_TESTS = [
   CURATED_WINDOWS_TEST,
 ];
 const workflowPath = (name) => `.github/workflows/${name}.yml`;
+const CI_WORKFLOW_READER = "tests/support/workflowSteps.ts";
 const CI_COMPANION_WORKFLOWS = {
   mutation: [
     "tests/boundary/filesystem/ciFeedback.test.ts",
@@ -401,7 +402,10 @@ const CI_TEST_GROUPS = [
   {
     kind: "CI workflow",
     inputs: [CI_WORKFLOW],
-    companions: Object.keys(CI_COMPANION_WORKFLOWS).map(workflowPath),
+    companions: [
+      CI_WORKFLOW_READER,
+      ...Object.keys(CI_COMPANION_WORKFLOWS).map(workflowPath),
+    ],
     tests: [
       ...SHARED_WORKFLOW_TESTS,
       ...ROUTING_TESTS,
@@ -763,7 +767,7 @@ export function traceAffectedTests({ files, snapshot }) {
         isWorkflowInput(path) ||
         CI_TEST_DOCS.has(path) ||
         path === "tests/support/workflowGit.ts" ||
-        path === "tests/support/workflowSteps.ts",
+        path === CI_WORKFLOW_READER,
     );
   const sources = snapshot.read([...tests, ...helpers]);
   const references = new Map();
@@ -791,10 +795,10 @@ export function traceAffectedTests({ files, snapshot }) {
   const changedTests = files.filter(isTest);
   for (const path of changedTests) select(path, "changed");
   if (changesWorkflow) {
-    const reader = "tests/support/workflowSteps.ts";
-    if (!trackedSet.has(reader))
-      untraced.push(`Missing CI workflow reader: ${reader}`);
-    changedModules.push(reader);
+    if (!trackedSet.has(CI_WORKFLOW_READER))
+      untraced.push(`Missing CI workflow reader: ${CI_WORKFLOW_READER}`);
+    if (!changedModules.includes(CI_WORKFLOW_READER))
+      changedModules.push(CI_WORKFLOW_READER);
     for (const path of tests)
       if (
         path.startsWith("tests/boundary/filesystem/ci") ||
