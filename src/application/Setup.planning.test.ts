@@ -707,6 +707,37 @@ describe("explicit setup authorization and dry runs", () => {
     expect(result.appliedActions).toEqual([]);
     expect(host.hopperInstalls).toBe(0);
   });
+
+  it("returns the detected agent plan as needs_confirmation for unattended setup", async () => {
+    const host = new FakeSetupHost();
+    host.clients = [setupClientAt("codex", "/codex.toml")];
+    const result = await runSetup(options(false), host);
+    expect(result.status).toBe("needs_confirmation");
+    expect(result.appliedActions).toEqual([]);
+    expect(result.plannedActions.map(({ id }) => id)).toContain(
+      "configure_client:codex",
+    );
+    expect(result.remediation).toContain(
+      "npx rea-agents setup --client codex --yes",
+    );
+    expect(result.nextStep).toMatchObject({
+      action: "connect_client",
+      clients: ["codex"],
+    });
+    expect(host.configurations).toBe(0);
+    expect(host.skillInstalls).toBe(0);
+  });
+
+  it("returns the detected agent plan for an unattended dry run", async () => {
+    const host = new FakeSetupHost();
+    host.clients = [setupClientAt("codex", "/codex.toml")];
+    const result = await runSetup({ ...options(false), dryRun: true }, host);
+    expect(result.status).toBe("planned");
+    expect(result.plannedActions.map(({ id }) => id)).toContain(
+      "configure_client:codex",
+    );
+    expect(host.configurations).toBe(0);
+  });
 });
 
 describe("setup workflow lifecycle and provider planning", () => {

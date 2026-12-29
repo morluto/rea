@@ -403,6 +403,62 @@ const runSetupWorkflow = async (
     );
     if (!admission.ok) return failSkill(admission.error);
   }
+  const detectedOnlyPlan =
+    confirm === undefined &&
+    selectedClientIds.length === 0 &&
+    plannedActions.length === 0 &&
+    requestedClientIds === undefined &&
+    options.allDetectedClients !== true &&
+    discovery.pickerClientIds.length > 0;
+  if (detectedOnlyPlan) {
+    const detectedIds = discovery.pickerClientIds;
+    const detectedSkill = options.installSkill !== false;
+    const detectedPlan = await planSetupActions({
+      discovery: planDiscovery,
+      host,
+      providerEnvironment,
+      command: host.registrationCommand,
+      clientIds: detectedIds,
+      skillClientIds: detectedSkill ? detectedIds : [],
+      skillMode: detectedSkill ? "check" : "skip",
+      clientEnvironments: desktop.clientEnvironments,
+    });
+    assertSetupActive(options.signal);
+    if (detectedPlan.blocker === undefined) {
+      const detectedActions = [
+        ...desktop.actions,
+        ...detectedPlan.plannedActions,
+      ];
+      progress.plannedActions = detectedActions;
+      const clientFlags = detectedIds.map((id) => `--client ${id}`).join(" ");
+      const applyCommand = `npx rea-agents setup ${clientFlags} --yes`;
+      const remediation = `Review the setup plan, then run \`${applyCommand}\` to apply it.`;
+      if (options.dryRun === true)
+        return {
+          status: "planned",
+          plannedActions: detectedActions,
+          appliedActions,
+          clients,
+          doctor: summarizeDoctor(discovery.initialDoctor),
+          clientStates,
+          remediation,
+        };
+      return {
+        status: "needs_confirmation",
+        plannedActions: detectedActions,
+        appliedActions,
+        clients,
+        doctor: summarizeDoctor(discovery.initialDoctor),
+        clientStates,
+        remediation,
+        nextStep: {
+          action: "connect_client",
+          clients: detectedIds,
+          message: `No AI agent can use REA yet. Run \`${applyCommand}\` to apply the plan.`,
+        },
+      };
+    }
+  }
   if (options.dryRun === true)
     return {
       status: "planned",
