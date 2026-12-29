@@ -26,15 +26,60 @@ vi.mock("../process/OwnedCommand.js", async (importOriginal) => ({
   runOwnedCommand: vi.fn(),
 }));
 
-it("retains the screenshot and process owner after cancelled cleanup until retry succeeds", async () => {
-  const stop = vi
-    .fn<ProviderProcessSupervisor["stop"]>()
-    .mockResolvedValueOnce({ status: "incomplete", reason: "still running" })
-    .mockResolvedValueOnce({
-      status: "terminated",
-    } satisfies ProviderProcessStopResult);
+const terminated = { status: "terminated" } satisfies ProviderProcessStopResult;
+const stillRunning = {
+  status: "incomplete",
+  reason: "still running",
+} satisfies ProviderProcessStopResult;
+
+const processOwner = (...stops: readonly ProviderProcessStopResult[]) => {
+  const stop = vi.fn<ProviderProcessSupervisor["stop"]>();
+  for (const result of stops) stop.mockResolvedValueOnce(result);
   const dispose = vi.fn();
-  const owner = { stop, dispose } as unknown as ProviderProcessSupervisor;
+  return {
+    stop,
+    dispose,
+    owner: { stop, dispose } as unknown as ProviderProcessSupervisor,
+  };
+};
+
+const output = (text: string, lost = 0) => ({
+  text,
+  bytes: Buffer.byteLength(text),
+  observedBytes: Buffer.byteLength(text) + lost,
+});
+
+const commandOutput = (stdout: string, { stderr = "", lost = 0 } = {}) => ({
+  exitCode: 0,
+  stdout: output(stdout, lost),
+  stderr: output(stderr),
+  signal: null,
+});
+
+const passed = (description: string) =>
+  JSON.stringify({ id: "x", result: true, description });
+
+const askJudge = (
+  judge: ScreenJudgeProcess,
+  signal = new AbortController().signal,
+) =>
+  judge.judge(
+    "/verifier",
+    { id: "x", kind: "screen_judge", question: "ready?" },
+    new Uint8Array([1]),
+    signal,
+  );
+
+const judgeFailure = (...args: Parameters<typeof askJudge>) =>
+  askJudge(...args).then(
+    () => {
+      throw new Error("Expected the judge to fail");
+    },
+    (cause: unknown) => cause,
+  );
+
+it("retains the screenshot and process owner after cancelled cleanup until retry succeeds", async () => {
+  const { stop, dispose, owner } = processOwner(stillRunning, terminated);
   const cancelled = new OwnedCommandFailure(
     "cancelled",
     "cancelled",
@@ -47,14 +92,7 @@ it("retains the screenshot and process owner after cancelled cleanup until retry
   vi.mocked(runOwnedCommand).mockRejectedValueOnce(cancelled);
   const judge = new ScreenJudgeProcess({});
   const controller = new AbortController();
-  const failure: unknown = await judge
-    .judge(
-      "/verifier",
-      { id: "x", kind: "screen_judge", question: "ready?" },
-      new Uint8Array([1]),
-      controller.signal,
-    )
-    .catch((cause: unknown) => cause);
+  const failure: unknown = await judgeFailure(judge, controller.signal);
   expect(failure).toBeInstanceOf(ProviderCleanupError);
   expect((failure as ProviderCleanupError).cause).toBe(cancelled);
   expect((failure as ProviderCleanupError).cleanupPrimary?._tag).toBe(
@@ -91,16 +129,7 @@ it("retains the screenshot and process owner after cancelled cleanup until retry
 });
 
 it("retries retained cleanup before launching another judge", async () => {
-  const stop = vi
-    .fn<ProviderProcessSupervisor["stop"]>()
-    .mockResolvedValueOnce({ status: "incomplete", reason: "still running" })
-    .mockResolvedValueOnce({
-      status: "terminated",
-    } satisfies ProviderProcessStopResult);
-  const owner = {
-    stop,
-    dispose: vi.fn(),
-  } as unknown as ProviderProcessSupervisor;
+  const { owner } = processOwner(stillRunning, terminated);
   vi.mocked(runOwnedCommand).mockRejectedValueOnce(
     new OwnedCommandFailure(
       "cancelled",
@@ -113,16 +142,12 @@ it("retries retained cleanup before launching another judge", async () => {
     ),
   );
   const judge = new ScreenJudgeProcess({});
-  const check = { id: "x", kind: "screen_judge", question: "ready?" } as const;
-  const signal = new AbortController().signal;
-  const first = await judge
-    .judge("/verifier", check, new Uint8Array([1]), signal)
-    .catch((cause: unknown) => cause);
+  const first = await judgeFailure(judge);
   const launches = vi.mocked(runOwnedCommand).mock.calls.length;
   try {
-    await expect(
-      judge.judge("/verifier", check, new Uint8Array([1]), signal),
-    ).rejects.toMatchObject({ cleanupIncomplete: true });
+    await expect(askJudge(judge)).rejects.toMatchObject({
+      cleanupIncomplete: true,
+    });
     expect(vi.mocked(runOwnedCommand).mock.calls).toHaveLength(launches);
     expect((first as ProviderCleanupError).cleanupIncomplete).toBe(true);
   } finally {
@@ -133,13 +158,8 @@ it("retries retained cleanup before launching another judge", async () => {
 });
 
 it("starts a later judge once retained cleanup succeeds", async () => {
-  const owner = {
-    stop: vi.fn().mockResolvedValue({
-      status: "terminated",
-    } satisfies ProviderProcessStopResult),
-    dispose: vi.fn(),
-  } as unknown as ProviderProcessSupervisor;
-  const text = JSON.stringify({ id: "x", result: true, description: "ready" });
+  const { owner } = processOwner(terminated);
+  const text = passed("ready");
   vi.mocked(runOwnedCommand)
     .mockRejectedValueOnce(
       new OwnedCommandFailure(
@@ -152,52 +172,23 @@ it("starts a later judge once retained cleanup succeeds", async () => {
         owner,
       ),
     )
-    .mockResolvedValueOnce({
-      exitCode: 0,
-      stdout: {
-        text,
-        bytes: Buffer.byteLength(text),
-        observedBytes: Buffer.byteLength(text),
-      },
-      stderr: { text: "", bytes: 0, observedBytes: 0 },
-      signal: null,
-    });
+    .mockResolvedValueOnce(commandOutput(text));
   const judge = new ScreenJudgeProcess({});
-  const check = { id: "x", kind: "screen_judge", question: "ready?" } as const;
-  const signal = new AbortController().signal;
-  const first: unknown = await judge
-    .judge("/verifier", check, new Uint8Array([1]), signal)
-    .catch((cause: unknown) => cause);
+  const first: unknown = await judgeFailure(judge);
   expect(first).toBeInstanceOf(ProviderCleanupError);
-  expect(
-    await judge.judge("/verifier", check, new Uint8Array([1]), signal),
-  ).toEqual({ id: "x", passed: true, description: "ready" });
+  expect(await askJudge(judge)).toEqual({
+    id: "x",
+    passed: true,
+    description: "ready",
+  });
   expect((first as ProviderCleanupError).cleanupIncomplete).toBe(false);
   expect(await judge.close()).toMatchObject({ verified: true });
 });
 
 it.each([0, 1])("requires complete stdout (%i lost)", async (missing) => {
-  const text = JSON.stringify({
-    id: "x",
-    result: true,
-    description: "observed",
-  });
-  const snapshot = {
-    exitCode: 0,
-    stdout: {
-      text,
-      bytes: Buffer.byteLength(text),
-      observedBytes: Buffer.byteLength(text) + missing,
-    },
-    stderr: { text: "", bytes: 0, observedBytes: 0 },
-    signal: null,
-  };
-  const owner = {
-    stop: vi.fn().mockResolvedValue({
-      status: "terminated",
-    } satisfies ProviderProcessStopResult),
-    dispose: vi.fn(),
-  } as unknown as ProviderProcessSupervisor;
+  const text = passed("observed");
+  const snapshot = commandOutput(text, { lost: missing });
+  const { owner } = processOwner(terminated);
   vi.mocked(runOwnedCommand).mockRejectedValueOnce(
     new OwnedCommandFailure(
       "process",
@@ -210,14 +201,7 @@ it.each([0, 1])("requires complete stdout (%i lost)", async (missing) => {
     ),
   );
   const judge = new ScreenJudgeProcess({});
-  const failure: unknown = await judge
-    .judge(
-      "/verifier",
-      { id: "x", kind: "screen_judge", question: "ready?" },
-      new Uint8Array([1]),
-      new AbortController().signal,
-    )
-    .catch((cause: unknown) => cause);
+  const failure: unknown = await judgeFailure(judge);
   expect(failure).toBeInstanceOf(ProviderCleanupError);
   const details = projectAnalysisError(failure as ProviderCleanupError).details;
   if (missing === 0) {
@@ -235,12 +219,7 @@ it.each([0, 1])("requires complete stdout (%i lost)", async (missing) => {
 it("waits for final process cleanup after cancellation and keeps its owner", async () => {
   const controller = new AbortController();
   const reason = new Error("cancel during cleanup");
-  const owner = {
-    stop: vi.fn().mockResolvedValue({
-      status: "terminated",
-    } satisfies ProviderProcessStopResult),
-    dispose: vi.fn(),
-  } as unknown as ProviderProcessSupervisor;
+  const { owner } = processOwner(terminated);
   let rejectCommand: (cause: unknown) => void = () => {};
   vi.mocked(runOwnedCommand).mockImplementationOnce(
     () =>
@@ -250,17 +229,9 @@ it("waits for final process cleanup after cancellation and keeps its owner", asy
   );
   const judge = new ScreenJudgeProcess({});
   let settled = false;
-  const running = judge
-    .judge(
-      "/verifier",
-      { id: "x", kind: "screen_judge", question: "ready?" },
-      new Uint8Array([1]),
-      controller.signal,
-    )
-    .catch((cause: unknown) => cause)
-    .finally(() => {
-      settled = true;
-    });
+  const running = judgeFailure(judge, controller.signal).finally(() => {
+    settled = true;
+  });
   await waitFor(() =>
     expect(vi.mocked(runOwnedCommand).mock.calls.at(-1)?.[2]?.signal).toBe(
       controller.signal,
@@ -287,21 +258,8 @@ it("waits for final process cleanup after cancellation and keeps its owner", asy
 });
 
 it("keeps a completed answer when cancellation arrives during successful cleanup", async () => {
-  const text = JSON.stringify({
-    id: "x",
-    result: true,
-    description: "completed",
-  });
-  const snapshot = {
-    exitCode: 0,
-    stdout: {
-      text,
-      bytes: Buffer.byteLength(text),
-      observedBytes: Buffer.byteLength(text),
-    },
-    stderr: { text: "", bytes: 0, observedBytes: 0 },
-    signal: null,
-  };
+  const text = passed("completed");
+  const snapshot = commandOutput(text);
   const reason = new Error("cancel during cleanup");
   vi.mocked(runOwnedCommand).mockRejectedValueOnce(
     new OwnedCommandFailure("cancelled", "cancelled", snapshot, null, {
@@ -309,14 +267,7 @@ it("keeps a completed answer when cancellation arrives during successful cleanup
     }),
   );
   const judge = new ScreenJudgeProcess({});
-  const failure: unknown = await judge
-    .judge(
-      "/verifier",
-      { id: "x", kind: "screen_judge", question: "ready?" },
-      new Uint8Array([1]),
-      new AbortController().signal,
-    )
-    .catch((cause: unknown) => cause);
+  const failure: unknown = await judgeFailure(judge);
   expect(
     projectAnalysisError(
       failure as import("../domain/analysisErrorBase.js").AnalysisError,
@@ -338,26 +289,9 @@ it("keeps a completed answer when cancellation arrives during successful cleanup
 });
 
 it("quotes the last three stderr lines and reads the last stdout line without splitting", async () => {
-  const text = `judge log\n${JSON.stringify({
-    id: "x",
-    result: true,
-    description: "observed",
-  })}\n`;
+  const text = `judge log\n${passed("observed")}\n`;
   const stderr = "first\nsecond\nthird\nfourth\n";
-  const snapshot = {
-    exitCode: 0,
-    stdout: {
-      text,
-      bytes: Buffer.byteLength(text),
-      observedBytes: Buffer.byteLength(text),
-    },
-    stderr: {
-      text: stderr,
-      bytes: Buffer.byteLength(stderr),
-      observedBytes: Buffer.byteLength(stderr),
-    },
-    signal: null,
-  };
+  const snapshot = commandOutput(text, { stderr });
   vi.mocked(runOwnedCommand).mockRejectedValueOnce(
     new OwnedCommandFailure("process", "exited 1", snapshot, null),
   );
@@ -365,14 +299,7 @@ it("quotes the last three stderr lines and reads the last stdout line without sp
   const split = vi.spyOn(String.prototype, "split");
   let failure: unknown;
   try {
-    failure = await judge
-      .judge(
-        "/verifier",
-        { id: "x", kind: "screen_judge", question: "ready?" },
-        new Uint8Array([1]),
-        new AbortController().signal,
-      )
-      .catch((cause: unknown) => cause);
+    failure = await judgeFailure(judge);
   } finally {
     const calls: unknown[][] = split.mock.calls;
     const newlineSplits = calls.filter(([separator]) => separator === "\n");
@@ -395,14 +322,7 @@ it("falls back to the failure message when the judge wrote no stderr", async () 
     new OwnedCommandFailure("process", "exited 2", null, null),
   );
   const judge = new ScreenJudgeProcess({});
-  const failure: unknown = await judge
-    .judge(
-      "/verifier",
-      { id: "x", kind: "screen_judge", question: "ready?" },
-      new Uint8Array([1]),
-      new AbortController().signal,
-    )
-    .catch((cause: unknown) => cause);
+  const failure: unknown = await judgeFailure(judge);
   const adapter = failure as ProviderAdapterError;
   expect(adapter).toBeInstanceOf(ProviderAdapterError);
   expect(adapter.userMessage).toBe(
