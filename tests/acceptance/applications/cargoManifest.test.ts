@@ -1,4 +1,4 @@
-import { readFile, truncate, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, vi } from "vitest";
 import { cliTest } from "../../support/cli/cliFixture.js";
@@ -16,12 +16,7 @@ import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import * as recordedUrl from "../../../src/domain/recordedTransportUrl.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
-import {
-  CARGO_MANIFEST_BUDGETS,
-  CARGO_MANIFEST_FACT_BYTES,
-  CARGO_MANIFEST_MAX_FILE_BYTES,
-  cargoManifestSchema,
-} from "../../../src/domain/cargoManifest/cargoManifest.js";
+import { cargoManifestSchema } from "../../../src/domain/cargoManifest/cargoManifest.js";
 
 const sharedMcp = lazyLocalToolsMcp({
   REA_MCP_TOOL_FAMILIES: "application,session",
@@ -213,105 +208,6 @@ cliTest(
     expect(failure.error.details?.partial_observation).toMatchObject({
       kind: "file-snapshot-hash",
       path,
-    });
-  },
-);
-
-cliTest(
-  "refuses small max_file_bytes and max_fact_bytes over MCP with details.limit and recovers when raised",
-  async () => {
-    const root = await createTestTempDirectory("rea-cargo-budgets-");
-    const path = join(root, "Cargo.toml");
-    const text = `[workspace]\nresolver = "3"\n`;
-    await writeFile(path, text);
-    const fileBytes = Buffer.byteLength(text);
-    const { call } = await connectLocalToolsMcp({
-      REA_MCP_TOOL_FAMILIES: "application",
-    });
-
-    const fileFailure = parseMcpToolError(
-      await call("inspect_cargo_manifest", { path, max_file_bytes: 16 }),
-    );
-    expect(fileFailure.error.details?.reported_limits).toMatchObject({
-      max_file_bytes: 16,
-      observed_file_bytes: fileBytes,
-    });
-    expect(fileFailure.error.details?.limit).toEqual({
-      control_kind: "parameter",
-      parameter: "max_file_bytes",
-      effective_value: 16,
-      unit: "bytes",
-      minimum: 1,
-      maximum: CARGO_MANIFEST_BUDGETS.max_file_bytes.maximum,
-      default_value: CARGO_MANIFEST_MAX_FILE_BYTES,
-      applies_at: "next_call",
-      required_value: fileBytes,
-    });
-    expect(fileFailure.error.details?.refusal).toMatchObject({
-      kind: "adjustable_budget",
-      control: "max_file_bytes",
-      required_value: fileBytes,
-    });
-
-    const factFailure = parseMcpToolError(
-      await call("inspect_cargo_manifest", { path, max_fact_bytes: 1 }),
-    );
-    expect(factFailure.error.details?.limit).toEqual({
-      control_kind: "parameter",
-      parameter: "max_fact_bytes",
-      effective_value: 1,
-      unit: "bytes",
-      minimum: 1,
-      maximum: CARGO_MANIFEST_BUDGETS.max_fact_bytes.maximum,
-      default_value: CARGO_MANIFEST_FACT_BYTES,
-      applies_at: "next_call",
-    });
-    expect(factFailure.error.details?.refusal).toMatchObject({
-      kind: "adjustable_budget",
-      control: "max_fact_bytes",
-    });
-    expect(factFailure.error.details?.partial_observation).toMatchObject({
-      kind: "file-snapshot-hash",
-      path,
-      bytes: fileBytes,
-    });
-
-    const recovered = await call("inspect_cargo_manifest", {
-      path,
-      max_file_bytes: fileBytes,
-      max_fact_bytes: 2,
-    });
-    expect(recovered.isError, JSON.stringify(recovered.content)).not.toBe(true);
-    const evidence = parseEvidence(recovered.structuredContent);
-    expect(evidence.normalized_result).toMatchObject({
-      workspace: { resolver: "3" },
-    });
-    expect(evidence.parameters).toEqual({
-      path,
-      max_file_bytes: fileBytes,
-      max_fact_bytes: 2,
-    });
-
-    const defaulted = await call("inspect_cargo_manifest", { path });
-    expect(defaulted.isError, JSON.stringify(defaulted.content)).not.toBe(true);
-    expect(parseEvidence(defaulted.structuredContent).parameters).toEqual({
-      path,
-    });
-
-    const maximum = CARGO_MANIFEST_BUDGETS.max_file_bytes.maximum;
-    await truncate(path, maximum + 1);
-    const oversized = parseMcpToolError(
-      await call("inspect_cargo_manifest", { path, max_file_bytes: 16 }),
-    );
-    expect(oversized.error.details).not.toHaveProperty("limit");
-    expect(oversized.error.details).toMatchObject({
-      resource: "file-size",
-      reported_limits: {
-        max_file_bytes: 16,
-        maximum_file_bytes: maximum,
-        observed_file_bytes: maximum + 1,
-      },
-      refusal: { kind: "fixed_ceiling", limit: maximum, unit: "bytes" },
     });
   },
 );

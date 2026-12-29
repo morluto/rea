@@ -16,7 +16,7 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
     cases: ["tests/boundary/mcp/mobileApplicationGraphMcp.test.ts"],
   },
   apkSignature: {
-    cases: ["tests/acceptance/apkSignatureLimitsCliMcp.test.ts"],
+    cases: ["tests/acceptance/apkSignatureV1Cli.test.ts"],
   },
   apktool: { cases: ["tests/boundary/cli/apktoolCli.test.ts"] },
   appleApplicationGraph: {

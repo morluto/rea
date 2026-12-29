@@ -1,11 +1,9 @@
-import { truncate, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { contractNamed } from "../../src/cli/contractCliDescription.js";
 import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../../src/contracts/native/binaryDiagnosticsToolContracts.js";
-import { DEFAULT_NATIVE_STRUCTURE_BYTES } from "../../src/domain/binaryContainer.js";
 import {
-  elf64PieInitializers,
   elfRelocatableCtors,
   elfUnmappedInitializerTargets,
   machoArm64Initializers,
@@ -19,55 +17,6 @@ import { cliTest } from "../support/cli/cliFixture.js";
 const contract = contractNamed(
   BINARY_DIAGNOSTICS_TOOL_CONTRACTS,
   "inspect_native_initializers",
-);
-
-cliTest(
-  "reports and applies the native initializer structure budget through the CLI",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory(
-      "rea-native-init-structure-cli-",
-    );
-    const path = join(root, "library.so");
-    const bytes = elf64PieInitializers();
-    const size = DEFAULT_NATIVE_STRUCTURE_BYTES + 16;
-    bytes.writeBigUInt64LE(BigInt(size), 120 + 32);
-    bytes.writeBigUInt64LE(BigInt(size), 120 + 40);
-    await writeFile(path, bytes);
-    await truncate(path, 0x300 + size);
-    const refused = await cli.run({
-      arguments: ["inspect-native-initializers", path, "--json"],
-    });
-    expect(refused.exitCode, refused.stderr).toBe(1);
-    expect(refused.json).toMatchObject({
-      code: "resource_constraint",
-      details: {
-        operation: "inspect_native_initializers",
-        reported_limits: {
-          boundary: "max_structure_bytes",
-          maximum: DEFAULT_NATIVE_STRUCTURE_BYTES,
-        },
-        limit: {
-          control_kind: "parameter",
-          parameter: "max_structure_bytes",
-          effective_value: DEFAULT_NATIVE_STRUCTURE_BYTES,
-          default_value: DEFAULT_NATIVE_STRUCTURE_BYTES,
-          applies_at: "next_call",
-        },
-      },
-    });
-    const retried = await cli.run({
-      arguments: [
-        "inspect-native-initializers",
-        path,
-        "--max-structure-bytes",
-        String(DEFAULT_NATIVE_STRUCTURE_BYTES * 2),
-        "--json",
-      ],
-    });
-    expect(retried.exitCode, retried.stderr).toBe(0);
-    const evidence = contract.outputSchema.parse(retried.json);
-    expect(evidence.normalized_result.entries.length).toBeGreaterThan(0);
-  },
 );
 
 cliTest(

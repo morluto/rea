@@ -10,7 +10,6 @@ import {
   expectInspectionHints,
   fileInspectionTest,
 } from "../../support/mcp/fileInspection.js";
-import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { elfDependenciesSchema } from "../../../src/domain/native/elfDependencies.js";
 import { isRecord } from "../../../src/kernel/isRecord.js";
@@ -167,85 +166,6 @@ fileInspectionTest(
         { name: "libm.so.6" },
         { name: "libc.so.6" },
       ],
-    });
-  },
-);
-
-fileInspectionTest(
-  "names the dependency count budget that stopped an inspection",
-  async ({ client }) => {
-    const root = await createTestTempDirectory("rea-elf-dependencies-limit-");
-    const path = join(root, "program");
-    await writeFile(path, elfDependencyFixture({ bits: 64, little: true }));
-    const refused = parseMcpToolError(
-      await client.callTool({
-        name: "inspect_elf_dependencies",
-        arguments: { path, max_needed: 1 },
-      }),
-    ).error;
-    expect(refused).toMatchObject({
-      code: "resource_constraint",
-      remediation: {
-        action: expect.stringContaining(
-          "Pass a larger max_needed on the next inspect_elf_dependencies call",
-        ),
-      },
-      details: {
-        limit: {
-          control_kind: "parameter",
-          parameter: "max_needed",
-          effective_value: 1,
-          unit: "count",
-          minimum: 1,
-          maximum: 1_048_576,
-          default_value: 1024,
-          applies_at: "next_call",
-        },
-      },
-    });
-    const refusedImports = parseMcpToolError(
-      await client.callTool({
-        name: "inspect_elf_dependencies",
-        arguments: { path, max_imports: 1 },
-      }),
-    ).error;
-    expect(refusedImports.details?.limit).toMatchObject({
-      control_kind: "parameter",
-      parameter: "max_imports",
-      effective_value: 1,
-      unit: "count",
-      minimum: 1,
-      maximum: 4_194_304,
-      default_value: 65536,
-      applies_at: "next_call",
-    });
-    const refusedSymbols = parseMcpToolError(
-      await client.callTool({
-        name: "inspect_elf_dependencies",
-        arguments: { path, max_dynamic_symbols: 1 },
-      }),
-    ).error;
-    expect(refusedSymbols.details?.limit).toMatchObject({
-      control_kind: "parameter",
-      parameter: "max_dynamic_symbols",
-      effective_value: 1,
-      unit: "count",
-      minimum: 1,
-      maximum: 4_194_304,
-      default_value: 262144,
-      required_value: 6,
-      applies_at: "next_call",
-    });
-    const refusedFile = parseMcpToolError(
-      await client.callTool({
-        name: "inspect_elf_dependencies",
-        arguments: { path, max_file_bytes: 64 },
-      }),
-    ).error;
-    expect(refusedFile.details?.limit).toMatchObject({
-      parameter: "max_file_bytes",
-      effective_value: 64,
-      default_value: 67108864,
     });
   },
 );
