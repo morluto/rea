@@ -420,7 +420,7 @@ export class BinarySession
     const background = options.analysisMode === "background";
     if (background && retained.analysisStart?.state === "failed")
       return undefined;
-    if (!background || retained.analysisStart?.state !== "preparing") {
+    if (retained.analysisStart?.state !== "preparing") {
       const live = await this.#retainedClientLive(retained.client, options);
       if (isAborted(options.signal))
         return err(cancelledBy("open_binary", options.signal));
@@ -1702,6 +1702,13 @@ export class BinarySession
               bundleExecutableProvenance(active.target) ?? null,
           }
         : options;
+    // Bind any readiness this result earns to the Program generation that
+    // produced it: a reset landing while the result is in postprocessing
+    // must not be acknowledged by this older result.
+    const sessionResetCountAtDispatch =
+      capability.provider.id === "ghidra"
+        ? this.#sessionResetCount(active.client)
+        : undefined;
     const dispatched = await active.client.execute(
       name,
       arguments_,
@@ -1804,11 +1811,16 @@ export class BinarySession
       currentBinding.runId === sessionBinding?.runId
     ) {
       currentBinding.nativeSourceAdmitted = true;
-      if (currentBinding.analysisStart !== undefined)
+      if (
+        currentBinding.analysisStart !== undefined &&
+        sessionResetCountAtDispatch !== undefined &&
+        this.#sessionResetCount(currentBinding.client) ===
+          sessionResetCountAtDispatch
+      )
         currentBinding.analysisStart = {
           state: "ready",
           providerId: currentBinding.analysisStart.providerId,
-          sessionResetCount: this.#sessionResetCount(currentBinding.client),
+          sessionResetCount: sessionResetCountAtDispatch,
         };
     }
     if (

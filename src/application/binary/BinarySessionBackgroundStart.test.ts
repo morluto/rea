@@ -40,6 +40,10 @@ class FakeGhidraClient implements AnalysisClient {
   #fail: ((error: Error) => void) | undefined;
   failNextStart = false;
   dead = false;
+  healthProbes = 0;
+  reuseBlocked = false;
+  executeGate: Promise<void> | undefined;
+  onExecuteEntered: (() => void) | undefined;
   closeGate: Promise<void> | undefined;
   onCloseEntered: (() => void) | undefined;
   #resets = 0;
@@ -110,16 +114,23 @@ class FakeGhidraClient implements AnalysisClient {
   prepareAnalysis: NonNullable<AnalysisClient["prepareAnalysis"]> = (options) =>
     this.#start(options?.signal);
 
+  reuseReadiness: NonNullable<AnalysisClient["reuseReadiness"]> = () =>
+    this.reuseBlocked ? "blocked" : "unknown";
+
   execute: AnalysisClient["execute"] = async (
     operation,
     _parameters,
     options,
   ) => {
     if (this.dead) return err(new ProviderAdapterError("ghidra", operation));
-    if ((operation as string) === "health")
+    if ((operation as string) === "health") {
+      this.healthProbes += 1;
       return ok(createAnalysisExecution(null, this.identity));
+    }
     const started = await this.#start(options?.signal);
     if (!started.ok) return started;
+    this.onExecuteEntered?.();
+    await this.executeGate;
     return ok(
       createAnalysisExecution(
         operation === "health" ? null : `fake:${operation}`,
@@ -387,6 +398,75 @@ describe("background analysis start", () => {
     if (again.ok) expect(again.analysisStart?.state).toBe("ready");
     await settle();
     expect(clients[0]?.starts).toBe(2);
+    expect((await analysisStart(session))?.state).toBe("ready");
+  });
+
+  it("retains a preparing startup on a lazy same-target reopen", async () => {
+    const { session, clients } = createSession();
+    const target = await createSessionExecutable();
+    expect(
+      (await session.open(target, { analysisMode: "background" })).ok,
+    ).toBe(true);
+    await settle();
+    expect((await analysisStart(session))?.state).toBe("preparing");
+    // Deferred creation still pending: a liveness probe would report blocked
+    // and retire the client, cancelling the session-owned attempt.
+    if (clients[0] !== undefined) clients[0].reuseBlocked = true;
+    const probes = clients[0]?.healthProbes;
+    const reopened = await session.open(target);
+    expect(reopened.ok).toBe(true);
+    await settle();
+    expect(clients).toHaveLength(1);
+    expect(clients[0]?.closed).toBe(0);
+    expect(clients[0]?.healthProbes).toBe(probes);
+    expect(clients[0]?.starts).toBe(1);
+    expect((await analysisStart(session))?.state).toBe("preparing");
+    clients[0]?.releaseStart();
+    await settle();
+    expect((await analysisStart(session))?.state).toBe("ready");
+  });
+
+  it("does not let a late result acknowledge a newer Program reset", async () => {
+    const { session, clients } = createSession();
+    const target = await createSessionExecutable();
+    expect(
+      (await session.open(target, { analysisMode: "background" })).ok,
+    ).toBe(true);
+    await settle();
+    clients[0]?.releaseStart();
+    await settle();
+    expect((await analysisStart(session))?.state).toBe("ready");
+    let releaseExecute: (() => void) | undefined;
+    let signalExecuteEntered: (() => void) | undefined;
+    const executeEntered = new Promise<void>((resolve) => {
+      signalExecuteEntered = resolve;
+    });
+    if (clients[0] !== undefined) {
+      clients[0].executeGate = new Promise<void>((resolve) => {
+        releaseExecute = resolve;
+      });
+      clients[0].onExecuteEntered = () => signalExecuteEntered?.();
+    }
+    const executing = session.execute("address_name", {});
+    try {
+      await awaitAcknowledgement(executeEntered, executing, "gated execution");
+      // Another call is cancelled and resets the Program while this older
+      // result is still in postprocessing.
+      clients[0]?.resetProgram();
+    } finally {
+      releaseExecute?.();
+    }
+    expect((await executing).ok).toBe(true);
+    const reopened = await session.open(target, {
+      analysisMode: "background",
+    });
+    expect(reopened.ok).toBe(true);
+    if (reopened.ok) expect(reopened.analysisStart?.state).toBe("preparing");
+    await settle();
+    expect(clients).toHaveLength(1);
+    expect(clients[0]?.starts).toBe(2);
+    clients[0]?.releaseStart();
+    await settle();
     expect((await analysisStart(session))?.state).toBe("ready");
   });
 
