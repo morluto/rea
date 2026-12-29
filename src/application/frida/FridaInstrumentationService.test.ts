@@ -1,9 +1,10 @@
-import { writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { expect, it } from "vitest";
-import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+import {
+  createTestTempDirectory,
+  createTestTempFile,
+} from "../../../tests/fixtures/temporaryDirectory.js";
 
 import { FridaScriptLoadCancelledError } from "../../ports/frida/FridaInstrumentationPort.js";
 import type {
@@ -44,27 +45,16 @@ const createScriptObservation = () => ({
 const createProvider = (
   overrides: Partial<FridaInstrumentationPort> = {},
 ): FridaInstrumentationPort => ({
-  async listDevices() {
-    return { ok: true, value: { devices: [], cleanupError: null } };
+  listDevices: async () => {
+    throw new Error("Unexpected device listing");
   },
-  async listProcesses() {
-    return {
-      ok: true,
-      value: { deviceId: "local", processes: [], cleanupError: null },
-    };
+  listProcesses: async () => {
+    throw new Error("Unexpected process listing");
   },
-  async startSession() {
-    return { ok: true, value: createSession() };
-  },
-  async loadScript() {
-    return { ok: true, value: createScriptObservation() };
-  },
-  async resumeSession() {
-    return { ok: true, value: null };
-  },
-  async unloadScript() {
-    return { ok: true, value: null };
-  },
+  startSession: async () => ok(createSession()),
+  loadScript: async () => ok(createScriptObservation()),
+  resumeSession: async () => ok(null),
+  unloadScript: async () => ok(null),
   status() {
     return undefined;
   },
@@ -85,8 +75,6 @@ const createStatus = (
   messagesTruncated: false,
   ...overrides,
 });
-
-const MISSING_SCRIPT = join(tmpdir(), "rea-missing-frida-script.js");
 
 const INSTRUMENT = {
   mode: "spawn" as const,
@@ -238,7 +226,8 @@ it.each(["startSession", "instrument"] as const)(
 it("keeps default Frida status identity and messages and refreshes every summary", async () => {
   let reads = 0;
   const provider = createProvider({
-    status() {
+    status(sessionId) {
+      expect(sessionId).toBe(createSession().sessionId);
       reads++;
       return createStatus({
         state: reads === 1 ? "paused" : "detached",
@@ -284,8 +273,9 @@ it("keeps default Frida status identity and messages and refreshes every summary
       messages_truncated: true,
     },
   });
-  expect(JSON.stringify(summary.value)).not.toContain('"messages":');
-  expect(JSON.stringify(summary.value)).not.toContain('"capture_limits":');
+  const serialized = JSON.stringify(summary.value);
+  expect(serialized).not.toContain('"messages":');
+  expect(serialized).not.toContain('"capture_limits":');
   expect(reads).toBe(2);
   const parent = [...records.values()][0];
   expect(parent?.normalized_result).toMatchObject({
@@ -338,12 +328,10 @@ it.each([
 ])(
   "rejects missing Frida summary retention before reading live state: %j",
   async (retention) => {
-    let reads = 0;
     const service = new FridaInstrumentationService(
       createProvider({
         status() {
-          reads++;
-          return undefined;
+          throw new Error("Read without summary retention");
         },
       }),
     );
@@ -351,99 +339,86 @@ it.each([
       { session_id: createSession().sessionId, detail: "summary" },
       retention,
     );
-    expect(result.ok).toBe(false);
-    if (!result.ok)
-      expect(result.error._tag).toBe("AnalysisCapabilityUnavailableError");
-    expect(reads).toBe(0);
-  },
-);
-
-it("rejects malformed Frida status selections and preserves unknown-session errors", async () => {
-  const service = new FridaInstrumentationService(createProvider());
-  for (const input of [
-    { session_id: "invalid" },
-    { session_id: createSession().sessionId, detail: "messages" },
-  ]) {
-    const result = await service.inspectStatus(input);
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error._tag).toBe("AnalysisInputError");
-  }
-  const unknown = await service.inspectStatus({
-    session_id: createSession().sessionId,
-  });
-  expect(unknown.ok).toBe(false);
-  if (!unknown.ok) expect(unknown.error._tag).toBe("AnalysisInputError");
-});
-
-it.each(["startSession", "instrument"] as const)(
-  "does not start Frida when %s receives an already-cancelled signal",
-  async (method) => {
-    const { calls, service } = recordingService({});
-    const result = await service[method](
-      {
-        ...INSTRUMENT,
-        source: { sourceKind: "file", path: MISSING_SCRIPT },
-      },
-      AbortSignal.abort(new Error("cancelled before call")),
-    );
     expect(result).toMatchObject({
       ok: false,
-      error: { _tag: "AnalysisCancelledError" },
+      error: { _tag: "AnalysisCapabilityUnavailableError" },
     });
-    expect(calls).toEqual([]);
   },
 );
 
-it.each([
-  [MISSING_SCRIPT, "no file exists there"],
-  [tmpdir(), "it is not a regular file"],
-])(
-  "rejects the unreadable script file %s before starting Frida",
-  async (path, reason) => {
-    const { calls, error } = await failedInstrument(
-      {},
-      { ...INSTRUMENT, source: { sourceKind: "file", path } },
-    );
-    expect(error).toBeInstanceOf(AnalysisInputError);
-    expect((error as AnalysisInputError).issues).toEqual([
+it("distinguishes malformed status inputs from an unknown session", async () => {
+  const reads: string[] = [];
+  const service = new FridaInstrumentationService(
+    createProvider({
+      status(id) {
+        reads.push(id);
+        return undefined;
+      },
+    }),
+  );
+  const session_id = createSession().sessionId;
+  for (const input of [
+    { session_id: "invalid" },
+    { session_id, detail: "messages" },
+  ]) {
+    expect(await service.inspectStatus(input)).toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisInputError" },
+    });
+  }
+  expect(reads).toEqual([]);
+  expect(await service.inspectStatus({ session_id })).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisInputError",
+      issues: [
+        {
+          path: ["session_id"],
+          reason: "invalid_value",
+          message: expect.stringContaining(session_id),
+        },
+      ],
+    },
+  });
+  expect(reads).toEqual([session_id]);
+});
+
+it("rejects cancellation, missing scripts and directories before starting a session", async () => {
+  const directory = await createTestTempDirectory("rea-frida-preflight-");
+  const missing = join(directory, "missing.js");
+  const input = (path: string) => ({
+    ...INSTRUMENT,
+    source: { sourceKind: "file" as const, path },
+  });
+  const { calls, service } = recordingService({});
+  const signal = AbortSignal.abort(new Error("cancelled before call"));
+  for (const method of ["startSession", "instrument"] as const) {
+    const result = await service[method](input(missing), signal);
+    if (result.ok) throw new Error("Expected pre-start cancellation");
+    expectCancelled(result.error, signal.reason);
+  }
+  for (const [path, reason] of [
+    [missing, "no file exists there"],
+    [directory, "it is not a regular file"],
+  ] as const) {
+    const result = await service.instrument(input(path));
+    if (result.ok) throw new Error("Expected an unreadable script");
+    if (!(result.error instanceof AnalysisInputError)) throw result.error;
+    expect(result.error.issues).toEqual([
       {
         path: ["path"],
         reason: "invalid_value",
         message: `Cannot read Frida script file ${path}: ${reason}.`,
       },
     ]);
-    expect(calls).toEqual([]);
-  },
-);
-
-it("does not resume a spawned target when cancellation arrives during script loading", async () => {
-  const controller = new AbortController();
-  const { calls, error } = await failedInstrument(
-    {
-      async loadScript() {
-        controller.abort(new Error("cancelled while loading"));
-        return { ok: true, value: createScriptObservation() };
-      },
-      async closeSession() {
-        return { ok: true, value: { targetResumeObserved: true } };
-      },
-    },
-    INSTRUMENT,
-    controller,
-  );
-  expectCancelled(error, controller.signal.reason);
-  expect(error.partialObservation).toMatchObject({
-    normalized_result: {
-      cleanup_error: null,
-      target_state_before_cleanup: "paused",
-      target_resume_observed: true,
-      instrumentation_cleanup: "released",
-      target_liveness_after_cleanup: "unknown",
-    },
-    parameters: { mode: "spawn", program: "/tmp/fixture" },
-  });
-  expect(calls).toEqual(THROUGH_LOAD);
+  }
+  expect(calls).toEqual([]);
 });
+
+const cancelDuringLoad = (controller: AbortController) => async () => {
+  controller.abort(new Error("cancelled while loading"));
+  return ok(createScriptObservation());
+};
 
 it("reports the spawned session when cancellation arrives during resume", async () => {
   const controller = new AbortController();
@@ -527,29 +502,40 @@ it("keeps a typed resume cancellation as cancellation when its signal is aborted
 });
 
 it.each([
-  { mode: "attach" as const, state: "running" as const, resumed: false },
-  { mode: "spawn" as const, state: "detached" as const, resumed: true },
-])(
-  "reports only an observed resume for a $state $mode target on cancellation",
-  async ({ mode, state, resumed }) => {
+  ["attach", "running", false, false],
+  ["spawn", "detached", true, false],
+  ["spawn", "paused", true, true],
+] as const)(
+  "reports observed resume without resuming on load cancellation (%s, %s)",
+  async (mode, state, resumed, resumedOnClose) => {
     const controller = new AbortController();
-    const { error } = await failedInstrument(
+    const input = mode === "attach" ? ATTACH : INSTRUMENT;
+    const { calls, error } = await failedInstrument(
       {
-        async loadScript() {
-          controller.abort(new Error("cancelled while loading"));
-          return { ok: true, value: createScriptObservation() };
-        },
+        loadScript: cancelDuringLoad(controller),
         status: () =>
-          createStatus({ mode, state, targetResumeObserved: resumed }),
+          resumedOnClose
+            ? undefined
+            : createStatus({ mode, state, targetResumeObserved: resumed }),
+        closeSession: async () => ok({ targetResumeObserved: resumedOnClose }),
       },
-      mode === "attach" ? ATTACH : INSTRUMENT,
+      input,
       controller,
     );
+    expectCancelled(error, controller.signal.reason);
+    expect(calls).toEqual(THROUGH_LOAD);
     expect(error.partialObservation).toMatchObject({
       normalized_result: {
+        cleanup_error: null,
         target_state_before_cleanup: state,
         target_resume_observed: resumed,
+        instrumentation_cleanup: "released",
+        target_liveness_after_cleanup: "unknown",
       },
+      parameters:
+        mode === "attach"
+          ? { mode, pid: ATTACH.pid }
+          : { mode, program: INSTRUMENT.program },
     });
   },
 );
@@ -666,12 +652,9 @@ it.each([
   async ({ cleanupState, resumeObserved }) => {
     const controller = new AbortController();
     let statusReads = 0;
-    const { error } = await failedInstrument(
+    const { calls, error } = await failedInstrument(
       {
-        async loadScript() {
-          controller.abort(new Error("cancelled while loading"));
-          return { ok: true, value: createScriptObservation() };
-        },
+        loadScript: cancelDuringLoad(controller),
         status() {
           statusReads += 1;
           return createStatus({
@@ -684,6 +667,8 @@ it.each([
       INSTRUMENT,
       controller,
     );
+    expectCancelled(error, controller.signal.reason);
+    expect(calls).toEqual(THROUGH_LOAD);
     expect(error.partialObservation).toMatchObject({
       normalized_result: {
         instrumentation_cleanup: "incomplete_or_unknown",
@@ -701,6 +686,7 @@ it("records target selection in Evidence without remote authentication values", 
 
   const result = await service.instrument({
     mode: "spawn",
+    source: INSTRUMENT.source,
     remote: {
       address: "127.0.0.1:27042",
       token,
@@ -710,12 +696,10 @@ it("records target selection in Evidence without remote authentication values", 
     },
     program: "/tmp/fixture",
     argv: ["--marker", "selected-argument"],
-    source: { sourceKind: "inline", source: "send('ready');" },
     durationMs: 1,
   });
 
-  expect(result.ok).toBe(true);
-  if (!result.ok) return;
+  if (!result.ok) throw result.error;
   expect(result.value.evidence.parameters).toMatchObject({
     session_id: createSession().sessionId,
     remote: {
@@ -727,9 +711,9 @@ it("records target selection in Evidence without remote authentication values", 
     program: "/tmp/fixture",
     argv: ["--marker", "selected-argument"],
   });
-  const parameters = JSON.stringify(result.value.evidence.parameters);
-  expect(parameters).not.toContain(token);
-  expect(parameters).not.toContain(certificate);
+  const serialized = JSON.stringify(result.value.evidence);
+  expect(serialized).not.toContain(token);
+  expect(serialized).not.toContain(certificate);
 });
 
 it.each([false, true])(
@@ -835,11 +819,11 @@ it.each([
 );
 
 it("preserves typed load cancellation cause, safe diagnostics, and decoded source representation in partial Evidence", async () => {
-  const directory = await createTestTempDirectory(
+  const path = await createTestTempFile(
     "rea-frida-cancelled-source-",
+    "invalid-utf8.js",
+    Buffer.from([0x2f, 0x2f, 0x20, 0xff, 0x0a]),
   );
-  const path = join(directory, "invalid-utf8.js");
-  await writeFile(path, Buffer.from([0x2f, 0x2f, 0x20, 0xff, 0x0a]));
   const controller = new AbortController();
   const abortReason = new Error("native load cancelled after decoding");
   const diagnostics = {
