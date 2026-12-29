@@ -96,6 +96,7 @@ export const confirmInteractiveSetup = async (
     writeLine(
       "│  REA can inspect files on its own. For deeper analysis of compiled programs, it uses a separate tool such as Ghidra.",
     );
+    renderNotice(context?.notice);
     renderDetectedSummary(context?.clientStates ?? []);
     renderKeyboardHelp(accessible);
   }
@@ -146,11 +147,15 @@ export const renderSetupProgress = (event: SetupProgressEvent): void => {
 };
 
 export const renderSetupPlan = (
-  actions: readonly SetupAction[],
-  remediation: string | undefined,
+  {
+    plannedActions: actions,
+    remediation,
+    notice,
+  }: Pick<SetupResult, "plannedActions" | "remediation" | "notice">,
   closing: string,
 ): void => {
   intro("REA setup plan", promptStreams);
+  renderNotice(notice);
   if (actions.length > 0) renderPreflight(actions);
   const note =
     remediation ??
@@ -171,6 +176,7 @@ export const renderInteractiveSetupResult = (
   if (journey !== undefined && !journey.introduced) {
     journey.introduced = true;
     intro("REA setup", promptStreams);
+    renderNotice(result.notice);
   }
   if (result.status === "ready") {
     const { nextStep } = result;
@@ -298,12 +304,6 @@ const selectClientsAccessibly = async (
   initial: ReadonlySet<string>,
   signal?: AbortSignal,
 ): Promise<readonly string[] | undefined> => {
-  const selected: string[] = [];
-  for (const state of states) {
-    const included = await confirm({
-      ...promptStreams,
-      ...(signal === undefined ? {} : { signal }),
-): Promise<readonly string[] | undefined> => {
   const found = states.filter(
     ({ client, detected, configured }) =>
       detected || configured || initial.has(client.name),
@@ -329,6 +329,12 @@ const confirmClients = async (
   states: readonly SetupClientState[],
   initial: ReadonlySet<string>,
   signal?: AbortSignal,
+): Promise<readonly string[] | undefined> => {
+  const selected: string[] = [];
+  for (const state of states) {
+    const included = await confirm({
+      ...promptStreams,
+      ...(signal === undefined ? {} : { signal }),
       message: `Configure ${clientDisplayName(state.client.name)}? ${clientHint(state)}`,
       initialValue: initial.has(state.client.name),
       vertical: true,
@@ -337,6 +343,12 @@ const confirmClients = async (
     if (included) selected.push(state.client.name);
   }
   return selected;
+};
+
+const renderNotice = (notice: string | undefined): void => {
+  if (notice === undefined) return;
+  writeLine("│");
+  writeLine(`!  ${notice}`);
 };
 
 const renderDetectedSummary = (states: readonly SetupClientState[]): void => {

@@ -1011,7 +1011,7 @@ describe("setup review", () => {
       },
     ];
     const stderr = rendered(() =>
-      renderSetupPlan(plan, undefined, "Dry run complete."),
+      renderSetupPlan({ plannedActions: plan }, "Dry run complete."),
     );
 
     const lines = stderr.split(/\r?\n/u).map((line) => line.trim());
@@ -1028,15 +1028,23 @@ describe("setup review", () => {
 
   it("does not announce changes for an empty plan", () => {
     const unchanged = rendered(() =>
-      renderSetupPlan([], undefined, "Dry run complete."),
+      renderSetupPlan({ plannedActions: [] }, "Dry run complete."),
     );
     expect(unchanged).toContain("Nothing needs to change.");
     expect(unchanged).not.toContain("Setup will make these changes");
 
     const unselected = rendered(() =>
-      renderSetupPlan([], "No AI agent was selected.", "No changes were made."),
+      renderSetupPlan(
+        {
+          plannedActions: [],
+          remediation: "No AI agent was selected.",
+          notice: "Setup was started with sudo.",
+        },
+        "No changes were made.",
+      ),
     );
     expect(unselected).toContain("No AI agent was selected.");
+    expect(unselected).toContain("!  Setup was started with sudo.");
     expect(unselected).not.toContain("Nothing needs to change.");
     expect(unselected).not.toContain("Setup will make these changes");
   });

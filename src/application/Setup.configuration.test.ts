@@ -534,6 +534,24 @@ describe("setup workflow action selection", () => {
     ]);
   });
 
+  it.each([false, true])(
+    "tells someone who used sudo whose agents change (dry run: %s)",
+    async (dryRun) => {
+      const host = new FakeSetupHost();
+      host.hopper = "/Applications/Hopper";
+      host.elevatedSetupNotice = "Setup was started with sudo.";
+      host.clients = [codexClient()];
+
+      const result = await runSetup(
+        { ...options(true), clientIds: ["codex"], dryRun },
+        host,
+      );
+
+      expect(result.status).toBe(dryRun ? "planned" : "ready");
+      expect(result.notice).toBe("Setup was started with sudo.");
+    },
+  );
+
   it("does not default to a foreign command registered under the rea key", async () => {
     const host = new FakeSetupHost();
     host.hopper = "/Applications/Hopper";

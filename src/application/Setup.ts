@@ -13,6 +13,7 @@ import type {
   SetupAction,
   SetupClientState,
   SetupConfirmation,
+  SetupConfirmationContext,
   SetupConfirmationDecision,
   SetupDoctorSummary,
   SetupHost,
@@ -153,6 +154,9 @@ export const runSetup = async (
   result = {
     ...result,
     clientStates: reportedClientStates(result, options.clientIds),
+    ...(host.elevatedSetupNotice === undefined
+      ? {}
+      : { notice: host.elevatedSetupNotice }),
   };
   if (pending.skill !== undefined) {
     const settled =
@@ -212,6 +216,11 @@ export const runSetup = async (
       : cleanupReason,
   };
 };
+
+const elevatedSetupContext = ({
+  elevatedSetupNotice,
+}: SetupHost): Pick<SetupConfirmationContext, "notice"> =>
+  elevatedSetupNotice === undefined ? {} : { notice: elevatedSetupNotice };
 
 const reportedClientStates = (
   { clientStates, clients, plannedActions }: SetupResult,
@@ -329,6 +338,7 @@ const runSetupWorkflow = async (
     });
     const decision = await confirm(selectionActions.plannedActions, {
       stage: "select",
+      ...elevatedSetupContext(host),
       clientStates,
       selectedClientIds: discovery.pickerClientIds,
       clientSelectionAllowed,
@@ -484,6 +494,7 @@ const runSetupWorkflow = async (
   if (!approved && confirm !== undefined && !options.structured) {
     const decision = await confirm?.(plannedActions, {
       stage: "confirm",
+      ...elevatedSetupContext(host),
       ...(manualRemediation === undefined
         ? {}
         : { remediation: manualRemediation }),

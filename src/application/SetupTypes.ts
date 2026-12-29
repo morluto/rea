@@ -115,6 +115,7 @@ export interface SetupHost extends HostPlatform {
   readonly registrationCommand: readonly string[];
   readonly registrationCommandBlocker?: string;
   readonly cliInvocation: string;
+  readonly elevatedSetupNotice?: string;
   readonly nodeVersion: string;
   macosVersion(): Promise<string | undefined>;
   linuxDistribution(): Promise<LinuxDistribution | undefined>;
@@ -163,6 +164,7 @@ export interface SetupResult {
   readonly clients: Readonly<Record<string, ClientConfigurationResult>>;
   readonly doctor: SetupDoctorSummary;
   readonly clientStates: readonly SetupClientState[];
+  readonly notice?: string;
   readonly remediation?: string;
   readonly nextStep?: SetupNextStep;
   readonly code?: SetupFailureCode;
@@ -281,6 +283,7 @@ export interface SetupConfirmationContext {
   readonly selectedClientIds: readonly string[];
   readonly clientSelectionAllowed: boolean;
   readonly remediation?: string;
+  readonly notice?: string;
 }
 
 export type SetupConfirmation = (
