@@ -27,7 +27,10 @@ import { advertisedOutputJsonSchema } from "../contracts/toolSchemaMetadata.js";
 import type { RecordedCliRootCommand } from "../recordedCliCommandRegistrations.js";
 import type { ParsedCliOutputArguments } from "./cliOutput.js";
 import { encodeMarkdownTableCell } from "./cliOutputFormatter.js";
-import type { CliCommandEntry } from "./commandRegistry.js";
+import type {
+  CliCommandEntry,
+  OwnedOutputContract,
+} from "./commandRegistry.js";
 import { optionFlagName } from "./optionFields.js";
 
 const MANIFEST_VERSION = "incur.v1";
@@ -223,11 +226,6 @@ export const llmsContent = (
   return llmsManifest(entries, globals, false);
 };
 
-type OwnedOutputContract = {
-  readonly name: string;
-  readonly outputSchema: z.ZodType;
-};
-
 const hasOutputSchema = (contract: {
   readonly name: string;
   readonly outputSchema?: z.ZodType | undefined;
@@ -246,7 +244,7 @@ const commandOutputContracts = ({
         ? source.descriptions.map(({ contract }) => contract)
         : source.kind === "document"
           ? [source.description.contract]
-          : [];
+          : (source.outputContracts ?? []);
   const seen = new Set<string>();
   const contracts: OwnedOutputContract[] = [];
   for (const contract of candidates) {

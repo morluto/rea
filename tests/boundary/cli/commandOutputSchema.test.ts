@@ -119,7 +119,35 @@ it("deduplicates single-contract routed commands and exposes document command ou
   );
 });
 
-it.for(["config", "doctor", "setup", "guidance", "batch"])(
+it("exposes owned output schemas for hand-built commands that return canonical results", async () => {
+  const captured = await schemaJson("capture-process");
+  const capturedOutputs = captured.outputSchemas as Record<
+    string,
+    Record<string, unknown>
+  >;
+  expect(Object.keys(capturedOutputs)).toEqual(["capture-process"]);
+  expect(capturedOutputs["capture-process"]).toEqual(
+    canonicalOutputSchema("capture_process_scenario"),
+  );
+
+  const guidance = await schemaJson("guidance");
+  const guidanceOutputs = guidance.outputSchemas as Record<
+    string,
+    Record<string, unknown>
+  >;
+  expect(Object.keys(guidanceOutputs)).toEqual([
+    "search_guidance",
+    "read_guidance_section",
+  ]);
+  expect(guidanceOutputs.search_guidance).toEqual(
+    canonicalOutputSchema("search_guidance"),
+  );
+  expect(guidanceOutputs.read_guidance_section).toEqual(
+    canonicalOutputSchema("read_guidance_section"),
+  );
+});
+
+it.for(["config", "doctor", "setup", "batch"])(
   "omits outputSchemas for host command %s without an owned output contract",
   async (command) => {
     const document = await schemaJson(command);

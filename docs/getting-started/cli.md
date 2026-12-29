@@ -1521,9 +1521,14 @@ manifests before token counting or slicing. For example,
 schemas (`args`, `options`, `globals`). When a command owns one or more
 canonical REA result contracts, it also includes an additive `outputSchemas`
 object mapping the CLI command name (or each canonical REA operation name when
-a command routes across several operations, such as `analyze` or `search`) to
-its JSON Schema Draft 2020-12 success result schema. Commands without an owned
-result contract omit `outputSchemas`.
+a command routes across several operations, such as `analyze`, `search`, or
+`guidance`) to its JSON Schema Draft 2020-12 canonical result schema. Each
+schema describes the unwrapped canonical operation result before `--full-output`
+adds the `{ok, data, meta}` envelope. For commands that support
+`--detail summary --evidence_output`, CLI summary delivery returns
+`{summary, evidence_bundle}` rather than the MCP `{summary, delivery}` envelope
+advertised in the canonical schema. Commands without an owned result contract
+omit `outputSchemas`.
 
 Check key presence separately from the command's exit status. For example:
 

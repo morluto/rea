@@ -89,6 +89,12 @@ export const registerEvidenceCommands = (
           flags: { overwrite: "--overwrite" },
         },
       ],
+      source: {
+        kind: "host",
+        outputContracts: [
+          contractNamed(SESSION_TOOL_CONTRACTS, "export_evidence_bundle"),
+        ],
+      },
     },
   );
   registerContractCommand(
@@ -211,6 +217,12 @@ export const registerEvidenceCommands = (
           flags: { record_pairs: "--record-pairs" },
         },
       ],
+      source: {
+        kind: "host",
+        outputContracts: [
+          contractNamed(SESSION_TOOL_CONTRACTS, "compare_bundles"),
+        ],
+      },
     },
   );
 };

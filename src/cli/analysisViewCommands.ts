@@ -5,6 +5,7 @@ import { ArtifactResourceScope } from "../resources/index.js";
 import { ANALYSIS_VIEW_PROVIDER } from "../domain/investigationProviders.js";
 import { inspectEvidenceBundleCommand } from "../application/EvidenceBundleCommands.js";
 import { ANALYSIS_VIEW_TOOL_CONTRACTS } from "../contracts/analysisViewToolContracts.js";
+import { SESSION_TOOL_CONTRACTS } from "../contracts/sessionToolContracts.js";
 import {
   evidenceProcedureFilterGuidance,
   getEvidenceBundleInputSchema,
@@ -54,44 +55,56 @@ export const registerAnalysisViewCommands = (
   cli: CliInstance,
   logger: Logger,
 ): void => {
-  registerCliCommand(cli, CLI_COMMANDS.inspectEvidenceBundle, {
-    description:
-      "Inspect a local Evidence bundle completely, as optionally paged discovery metadata, as a page of selected complete records, or as direct-link and retained-closure membership and direct referrers.",
-    args: z.object({
-      inputJson: jsonInputArgument(
-        `JSON or JSON file with absolute path, detail, optional source-record filters, summary/records/links offset/limit, optional compact for summary/links, and links traversal/linked_evidence_id/link_status (default all with a linked ID, otherwise missing). ${evidenceProcedureFilterGuidance}`,
-        inspectEvidenceBundleCliInputSchema,
-      ),
-    }),
-    run: ({ args }) =>
-      withCommandCancellation((signal) =>
-        logCliResult(
-          logger,
-          CLI_COMMANDS.inspectEvidenceBundle,
-          "Evidence bundle inspection failed",
-          async () => {
-            const input = await parseCliJsonInput(
-              args.inputJson,
-              CLI_COMMANDS.inspectEvidenceBundle,
-              signal,
-            );
-            if (!input.ok) return input;
-            const parsed = inspectEvidenceBundleCliInputSchema.safeParse(
-              input.value,
-            );
-            if (!parsed.success)
-              return err(
-                analysisInputErrorFromIssues(
-                  CLI_COMMANDS.inspectEvidenceBundle,
-                  parsed.error.issues,
-                  input.value,
-                ),
-              );
-            return inspectEvidenceBundleCommand(parsed.data, signal);
-          },
+  registerCliCommand(
+    cli,
+    CLI_COMMANDS.inspectEvidenceBundle,
+    {
+      description:
+        "Inspect a local Evidence bundle completely, as optionally paged discovery metadata, as a page of selected complete records, or as direct-link and retained-closure membership and direct referrers.",
+      args: z.object({
+        inputJson: jsonInputArgument(
+          `JSON or JSON file with absolute path, detail, optional source-record filters, summary/records/links offset/limit, optional compact for summary/links, and links traversal/linked_evidence_id/link_status (default all with a linked ID, otherwise missing). ${evidenceProcedureFilterGuidance}`,
+          inspectEvidenceBundleCliInputSchema,
         ),
-      ),
-  });
+      }),
+      run: ({ args }) =>
+        withCommandCancellation((signal) =>
+          logCliResult(
+            logger,
+            CLI_COMMANDS.inspectEvidenceBundle,
+            "Evidence bundle inspection failed",
+            async () => {
+              const input = await parseCliJsonInput(
+                args.inputJson,
+                CLI_COMMANDS.inspectEvidenceBundle,
+                signal,
+              );
+              if (!input.ok) return input;
+              const parsed = inspectEvidenceBundleCliInputSchema.safeParse(
+                input.value,
+              );
+              if (!parsed.success)
+                return err(
+                  analysisInputErrorFromIssues(
+                    CLI_COMMANDS.inspectEvidenceBundle,
+                    parsed.error.issues,
+                    input.value,
+                  ),
+                );
+              return inspectEvidenceBundleCommand(parsed.data, signal);
+            },
+          ),
+        ),
+    },
+    {
+      source: {
+        kind: "host",
+        outputContracts: [
+          contractNamed(SESSION_TOOL_CONTRACTS, "get_evidence_bundle"),
+        ],
+      },
+    },
+  );
   registerContractDocumentCommand(
     cli,
     logger,
