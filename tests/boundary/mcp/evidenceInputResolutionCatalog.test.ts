@@ -135,6 +135,14 @@ const withFirstSource = (
   return undefined;
 };
 
+const TOOLS_WITHOUT_INLINE_EXAMPLES = [
+  "cluster_artifacts",
+  "compare_wasm_interfaces",
+  "export_web_scripts",
+  "find_changed_behavior",
+  "match_native_functions",
+];
+
 const issuePaths = z.object({
   issues: z.array(
     z.object({ path: z.array(z.union([z.string(), z.number()])) }),
@@ -149,16 +157,19 @@ const unrelated = createEvidence(
 
 it("refuses altered and unrelated inline Evidence before any tool records a result", async () => {
   const { client, session } = await createApplicationMcpHarness();
-  const checked: string[] = [];
+  const unchecked: string[] = [];
   for (const contract of TOOL_CONTRACTS) {
+    if (!getEvidenceInputContract(contract.inputSchema).hasEvidence) continue;
     const { name } = contract;
     const altered = withFirstSource(contract, (source) => ({
       ...source,
       normalized_result: { altered: true },
     }));
     const foreign = withFirstSource(contract, () => unrelated);
-    if (altered === undefined || foreign?.selection === undefined) continue;
-    checked.push(name);
+    if (altered === undefined || foreign?.selection === undefined) {
+      unchecked.push(name);
+      continue;
+    }
     const integrity = parseMcpToolError(
       await client.callTool({ name, arguments: altered.arguments }),
     ).error;
@@ -186,22 +197,7 @@ it("refuses altered and unrelated inline Evidence before any tool records a resu
       foreign.selection,
     );
   }
-  expect(checked).toEqual(
-    expect.arrayContaining([
-      "build_call_path",
-      "compare_application_versions",
-      "compare_functions",
-      "compare_managed_members",
-      "compare_process_captures",
-      "correlate_static_and_runtime",
-      "import_managed_reconstruction",
-      "project_android_application_graph",
-      "project_managed_application_graph",
-      "reconcile_javascript_runtime",
-      "trace_application_feature",
-      "verify_managed_native_boundaries",
-    ]),
-  );
+  expect(unchecked.sort()).toEqual(TOOLS_WITHOUT_INLINE_EXAMPLES);
   expect(session.exportEvidenceBundle()).toMatchObject({
     records: [],
     unknowns: [],
