@@ -94,6 +94,20 @@ const dependenciesInstalled = (script: string, manifest: Buffer): boolean => {
   );
 };
 
+const RUNTIME_DIRECTORIES = ["dist", "scripts"] as const;
+
+const hasRuntimeFilesOf = (script: string, running: string): boolean =>
+  RUNTIME_DIRECTORIES.every((directory) => {
+    const [installed, expected] = [script, running].map((entry) =>
+      readdirSync(join(dirname(dirname(entry)), directory), {
+        encoding: "utf8",
+        recursive: true,
+      }),
+    );
+    const present = new Set(installed);
+    return expected?.every((file) => present.has(file)) === true;
+  });
+
 const readBuildFile = (path: string): Buffer | undefined => {
   const stat = statSync(path);
   return stat.isFile() && stat.size <= MAX_PACKAGE_MANIFEST_BYTES
@@ -108,18 +122,17 @@ export const startsSameReaBuild = (
   const script = resolvedScript(candidate);
   const running = resolvedScript(current);
   if (script === undefined || running === undefined) return false;
-  const server = (entry: string) =>
-    join(dirname(dirname(entry)), "dist", "mcp");
-  const buildFiles = (entry: string) =>
-    [
-      join(dirname(dirname(entry)), "package.json"),
+  const buildFiles = (entry: string) => {
+    const root = dirname(dirname(entry));
+    return [
+      join(root, "package.json"),
       entry,
-      join(server(entry), "main.js"),
+      join(root, "dist", "mcp", "main.js"),
     ].map(readBuildFile);
+  };
   try {
     const installed = buildFiles(script);
     const selected = buildFiles(running);
-    const serverFiles = new Set(readdirSync(server(script)));
     const [manifest] = installed;
     return (
       manifest !== undefined &&
@@ -127,8 +140,8 @@ export const startsSameReaBuild = (
         (contents, index) =>
           contents !== undefined && selected[index]?.equals(contents) === true,
       ) &&
-      readdirSync(server(running)).every((file) => serverFiles.has(file)) &&
-      dependenciesInstalled(script, manifest)
+      dependenciesInstalled(script, manifest) &&
+      hasRuntimeFilesOf(script, running)
     );
   } catch {
     return false;
