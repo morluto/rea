@@ -68,9 +68,7 @@ export async function additionalCheckoutTests(files, listTests) {
 
 export function workflowCheckoutTests(files, listTests) {
   const testsIn = ({ paths }) =>
-    paths.filter(
-      (pattern) => pattern.startsWith("tests/") || pattern.endsWith(".test.ts"),
-    );
+    paths.filter((pattern) => pattern.startsWith("tests/") || isTest(pattern));
   const patterns = [];
   if (files.includes(CI_CHANGE_SCOPE_TEST))
     patterns.push(
@@ -311,7 +309,8 @@ const ownedTests = (path) => [
   ...bridgeOwnersFor(path).flatMap(({ ownerGlobs }) => ownerGlobs),
 ];
 
-const isTest = (path) => path.endsWith(".test.ts");
+const TEST_SUFFIX = ".test.ts";
+const isTest = (path) => path.endsWith(TEST_SUFFIX);
 const isPresentationOwner = (path) =>
   !isTest(path) &&
   /^src\/(?:server|contracts|main|cli)\/|^src\/(?:main|cli)\.ts$/u.test(path);
@@ -860,17 +859,31 @@ export function traceAffectedTests({ files, snapshot }) {
       ));
   const hasLiteralPath = (file, path) =>
     sourceOf(file).includes(path) && referencesFor(file).literalPaths.has(path);
-  const names = (file, paths, matches = mentionsPath) =>
-    paths.some((path) => matches(file, path));
+  const matchNames = (paths, matches = mentionsPath) => {
+    const otherPaths = paths.filter(
+      (path) => !isTest(path) || isFixturePath(path),
+    );
+    const multipleTests = paths.length - otherPaths.length > 1;
+    return (file) => {
+      const candidates =
+        multipleTests && !sourceOf(file).includes(TEST_SUFFIX)
+          ? otherPaths
+          : paths;
+      return candidates.some((path) => matches(file, path));
+    };
+  };
 
   const throughHelpers = (seed, matches = mentionsPath) => {
     const reached = new Set(seed);
     for (let scanned = 0; scanned < reached.size;) {
-      const namedReached = [...reached].slice(scanned).filter(isNamedTarget);
+      const namesReached = matchNames(
+        [...reached].slice(scanned).filter(isNamedTarget),
+        matches,
+      );
       scanned = reached.size;
       for (const helper of helpers) {
         if (reached.has(helper)) continue;
-        if (importsAny(helper, reached) || names(helper, namedReached, matches))
+        if (importsAny(helper, reached) || namesReached(helper))
           reached.add(helper);
       }
     }
@@ -896,9 +909,12 @@ export function traceAffectedTests({ files, snapshot }) {
 
   const hasTestConsumer = (path) => {
     const reached = throughHelpers([path], hasLiteralPath);
-    const paths = [...reached].filter(isNamedTarget);
+    const namesReached = matchNames(
+      [...reached].filter(isNamedTarget),
+      hasLiteralPath,
+    );
     return tests.some(
-      (test) => importsAny(test, reached) || names(test, paths, hasLiteralPath),
+      (test) => importsAny(test, reached) || namesReached(test),
     );
   };
 
@@ -977,9 +993,8 @@ export function traceAffectedTests({ files, snapshot }) {
       if (patterns.some((glob) => matchesGlob(test, glob)))
         select(test, "owner");
   }
-  const reachedPaths = named(affected);
-  for (const test of tests)
-    if (names(test, reachedPaths)) select(test, "names");
+  const namesAffected = matchNames(named(affected));
+  for (const test of tests) if (namesAffected(test)) select(test, "names");
   if (
     selected.size > 0 &&
     files.some((path) => /^scripts\/.+\.(?:m?js|ts)$/u.test(path))

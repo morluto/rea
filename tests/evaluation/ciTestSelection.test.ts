@@ -850,6 +850,31 @@ it("selects a registry guard when a named test changes or moves", () => {
   ).toEqual([inventory, moved, guard]);
 });
 
+it("keeps named tests and fixture readers together in mixed changes", () => {
+  const first = "src/domain/First.test.ts";
+  const second = "src/domain/Second.test.ts";
+  const fixture = "tests/fixtures/cards/item.json";
+  const reader = "tests/evaluation/reader.test.ts";
+  const registry = "tests/evaluation/registry.test.ts";
+  const template = "tests/evaluation/template.test.ts";
+  const result = plan([first, second, fixture], {
+    [first]: "",
+    [second]: "",
+    [fixture]: "{}",
+    [reader]: `readFileSync("${fixture}");`,
+    [registry]: `const files = ["${second}"];`,
+    [template]: "new URL(`../fixtures/cards/${name}`, import.meta.url);",
+    "tests/evaluation/other.test.ts": 'const file = "other/Second.test.ts";',
+  });
+  expect(selectedFiles(result)).toEqual([
+    first,
+    second,
+    reader,
+    registry,
+    template,
+  ]);
+});
+
 it("runs the inventory owner, not the complete suite, when a change only removes tests", () => {
   const owner = "tests/boundary/filesystem/ciTestProjects.test.ts";
   const removed = "src/domain/Removed.test.ts";
