@@ -14,7 +14,7 @@ import type { JsonValue } from "../domain/jsonValue.js";
 import { ownedJsonValueSchema } from "../domain/jsonValue.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { BundleRecordPair } from "../domain/bundleComparison.js";
-import { ArtifactResourceScope } from "../resources/index.js";
+import { ArtifactResourceScope, writeTextParts } from "../resources/index.js";
 import {
   readEvidenceBundle,
   readEvidenceImport,
@@ -77,6 +77,30 @@ export const exportEvidenceBundleCommand = async (
       ),
     signal,
   );
+
+export const evidenceHtmlCommand = async (
+  sourcePath: string,
+  outputPath: string,
+  signal?: AbortSignal,
+): Promise<Result<JsonValue, AnalysisError>> => {
+  const operation = "evidence_html";
+  const result = await publishBundleFile(
+    sourcePath,
+    { operation, diagnostic: "html_report" },
+    async (bundle, resources) => {
+      const { evidenceReportHtml } = await import("./evidenceReport/html.js");
+      return writeTextParts(
+        evidenceReportHtml(bundle),
+        outputPath,
+        false,
+        resources,
+        signal === undefined ? undefined : { signal, operation },
+      );
+    },
+    signal,
+  );
+  return result.ok ? result : err(nonReplacingFailure(result.error));
+};
 
 type EvidenceFileWriter = (
   bundle: EvidenceBundle,
