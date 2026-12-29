@@ -3374,6 +3374,7 @@
 * **ci:** check out only the script directories used by producer checks ([#26307](https://github.com/morluto/rea/issues/26307)) ([6d9d62a](https://github.com/morluto/rea/commit/6d9d62a0e7d6f93ab74420a5127cfcda520f4f1d))
 * **ci:** check out the tests assigned to each fast ARM64 shard ([#26176](https://github.com/morluto/rea/issues/26176)) ([511ae56](https://github.com/morluto/rea/commit/511ae563f07a714d12e9ffe3babcf14bad15d2f0))
 * **ci:** check packaged skill alignment alongside first-run setup ([#23923](https://github.com/morluto/rea/issues/23923)) ([1383a7b](https://github.com/morluto/rea/commit/1383a7b8eb1626c368784aee6f5101dfbedbcfb3))
+* **ci:** choose the first token pattern from the source character ([#26463](https://github.com/morluto/rea/issues/26463)) ([659bea0](https://github.com/morluto/rea/commit/659bea0dcd8ef85c32539549185d0c2d750c74f2))
 * **ci:** coalesce duplicate pull request label routing ([#20407](https://github.com/morluto/rea/issues/20407)) ([e61667a](https://github.com/morluto/rea/commit/e61667a7288032848e6630492fa6bbe539db9d60))
 * **ci:** coalesce superseded Scorecard pushes ([#20329](https://github.com/morluto/rea/issues/20329)) ([34be41a](https://github.com/morluto/rea/commit/34be41a2730cac8617ebd512c8d03e991ff1df46))
 * **ci:** collect workflow job timing attempts concurrently ([#20120](https://github.com/morluto/rea/issues/20120)) ([25bf56f](https://github.com/morluto/rea/commit/25bf56f89d1ec9afeb8044486f0188d44a02a4cd))
