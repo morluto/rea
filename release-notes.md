@@ -3809,6 +3809,7 @@
 * **ci:** skip unrelated fixtures in mutation checkouts and sandboxes ([#26235](https://github.com/morluto/rea/issues/26235)) ([f36da72](https://github.com/morluto/rea/commit/f36da7262cae5db5d8cb2fbd1b1e0c48503035e4))
 * **ci:** skip unrelated fixtures in SQLite runtime checkouts ([#26226](https://github.com/morluto/rea/issues/26226)) ([0e263b5](https://github.com/morluto/rea/commit/0e263b586f9d0bfed20750096cbb3d63a67fea21))
 * **ci:** skip unrelated schema and site files in runtime checkouts ([#26216](https://github.com/morluto/rea/issues/26216)) ([3ea31de](https://github.com/morluto/rea/commit/3ea31deb14bc43083cabddb94cdef3b6821f907e))
+* **ci:** skip unrelated script consumers during test selection ([#26461](https://github.com/morluto/rea/issues/26461)) ([d13686e](https://github.com/morluto/rea/commit/d13686e02c8a205d2907bad2ef272c786cb6232b))
 * **ci:** skip unrelated source files in numeric limit discovery ([#22176](https://github.com/morluto/rea/issues/22176)) ([29f0299](https://github.com/morluto/rea/commit/29f02993ff765b62c74ab5823c0dc8353442cea4))
 * **ci:** skip unrelated syntax walks in the limit class guard ([#25980](https://github.com/morluto/rea/issues/25980)) ([cd68f2c](https://github.com/morluto/rea/commit/cd68f2ce20d5c41ede1ec4b0549d92b21b882a59))
 * **ci:** skip unrelated test imports when tracing built runtime coverage ([#26028](https://github.com/morluto/rea/issues/26028)) ([bda69a9](https://github.com/morluto/rea/commit/bda69a97ad148f53398daff6737cbcbbb26003a0))
