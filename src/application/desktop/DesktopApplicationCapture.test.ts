@@ -59,7 +59,6 @@ import {
 } from "../../ports/DesktopApplicationSession.js";
 import * as linuxInventory from "../../desktop/LinuxApplicationInventory.js";
 import { X11WindowObserver } from "../../desktop/X11WindowObserver.js";
-import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
 import { CaptureFile } from "./DesktopCaptureOutput.js";
 import { indexState, observedFileAt } from "./DesktopStateVersions.js";
 import {
@@ -67,6 +66,7 @@ import {
   type DesktopCaptureRequest,
 } from "./DesktopApplicationCapture.js";
 import { capture as captureFixture } from "./desktopCapture.fixture.js";
+import { interceptFileCloses } from "../../../tests/support/interceptFileCloses.js";
 
 const sha256 = (text: string) =>
   createHash("sha256").update(text).digest("hex");
@@ -756,15 +756,16 @@ describe.skipIf(process.platform !== "linux")(
         const statePath = join(home, ".config/fakeapp/state.ini");
         let failed: FileHandle | undefined;
         const failBaselineClose = () =>
-          vi
-            .spyOn(OwnedFileHandle.prototype, "close")
-            .mockImplementationOnce(function (this: OwnedFileHandle) {
-              failed = this.handle;
-              const close = vi.spyOn(this.handle, "close");
+          interceptFileCloses(
+            ({ owner }) => {
+              failed = owner.handle;
+              const close = vi.spyOn(owner.handle, "close");
               for (let failure = 0; failure < closeFailures; failure += 1)
                 close.mockRejectedValueOnce(new Error("close denied"));
-              return this.close();
-            });
+              return owner.close();
+            },
+            { once: true },
+          );
 
         let result: Awaited<ReturnType<typeof captureDesktopApplication>>;
         try {

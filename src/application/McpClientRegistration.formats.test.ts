@@ -6,13 +6,12 @@ import {
 import { chmod, readFile, stat, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it } from "vitest";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
-import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
-import { registerMcpClient } from "./McpClientRegistration.js";
 import { parseGooseConfigurationYaml } from "./GooseConfigurationYaml.js";
 import { clientConfigurationRecordSchema } from "./ClientConfigurationValues.js";
+import { interceptFileCloses } from "../../tests/support/interceptFileCloses.js";
 
 let resources: ArtifactResourceScope;
 beforeEach(() => {
@@ -540,31 +539,25 @@ it.skipIf(process.platform === "win32")(
     expect(
       await registerMcpClientOnHost(client, launcher, undefined, resources),
     ).toMatchObject({ ok: true });
-    const originalClose = OwnedFileHandle.prototype.close;
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        if ((await this.handle.stat()).isDirectory())
-          throw new Error("fixture private directory close denied");
-        return originalClose.call(this);
-      });
-    try {
-      const result = await registerMcpClientOnHost(
-        client,
-        launcher,
-        undefined,
-        resources,
-      );
-      expect(result).toMatchObject({
-        ok: false,
-        error: { cleanupIncomplete: true },
-      });
-      expect(resources.hasPending).toBe(true);
-      await expect(resources.close()).rejects.toBeDefined();
-      expect(resources.hasPending).toBe(true);
-    } finally {
-      close.mockRestore();
-    }
+    const close = interceptFileCloses(async ({ owner, close }) => {
+      if ((await owner.handle.stat()).isDirectory())
+        throw new Error("fixture private directory close denied");
+      return close();
+    });
+    const result = await registerMcpClientOnHost(
+      client,
+      launcher,
+      undefined,
+      resources,
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      error: { cleanupIncomplete: true },
+    });
+    expect(resources.hasPending).toBe(true);
+    await expect(resources.close()).rejects.toBeDefined();
+    expect(resources.hasPending).toBe(true);
+    close.mockRestore();
     await resources.close();
     expect(resources.hasPending).toBe(false);
   },

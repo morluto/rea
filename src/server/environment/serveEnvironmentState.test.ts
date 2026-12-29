@@ -60,6 +60,7 @@ import {
   type ServeEnvironmentOptions,
 } from "./serveEnvironment.js";
 import { DEFAULT_STATE_INTAKE, type StateIntake } from "./stateIntake.js";
+import { interceptFileCloses } from "../../../tests/support/interceptFileCloses.js";
 
 const { source, state } = environmentStateServeInputs();
 
@@ -137,15 +138,12 @@ const renamedStateUri = async (): Promise<string> => {
 
 const failFirstFileClose = (failing: () => boolean = () => true) => {
   const owners: OwnedFileHandle[] = [];
-  const close = OwnedFileHandle.prototype.close;
-  const spy = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      if (owners.length === 0) owners.push(this);
-      if (this === owners[0] && failing())
-        throw new Error("injected state file close failure");
-      await close.call(this);
-    });
+  const spy = interceptFileCloses(async ({ owner, close }) => {
+    if (owners.length === 0) owners.push(owner);
+    if (owner === owners[0] && failing())
+      throw new Error("injected state file close failure");
+    await close();
+  });
   onTestFinished(async () => {
     spy.mockRestore();
     for (const owner of owners) if (owner.handle.fd >= 0) await owner.close();

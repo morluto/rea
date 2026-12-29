@@ -44,6 +44,7 @@ import {
   exitedNativeCommandCleanupFixture,
   signatureInspectionFixture,
 } from "../../tests/fixtures/nativeCommands.js";
+import { interceptFileCloses } from "../../tests/support/interceptFileCloses.js";
 
 const unusedInspection = async (): Promise<never> => {
   throw new Error("Inspection must not run after failed target binding");
@@ -286,19 +287,16 @@ it("waits for an in-flight signature binding before provider close", async () =>
 it("releases retained descriptors before retrying their containing root", async () => {
   const target = await createTarget("observed", "expected");
   const resources = new ArtifactResourceScope();
-  const original = OwnedFileHandle.prototype.close;
   let blocked: OwnedFileHandle | undefined;
   let attempts = 0;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(function (this: OwnedFileHandle) {
-      blocked ??= this;
-      if (this === blocked && ++attempts <= 2)
-        return Promise.reject(
-          new Error("controlled snapshot descriptor close failure"),
-        );
-      return original.call(this);
-    });
+  const close = interceptFileCloses(({ owner, close }) => {
+    blocked ??= owner;
+    if (owner === blocked && ++attempts <= 2)
+      return Promise.reject(
+        new Error("controlled snapshot descriptor close failure"),
+      );
+    return close();
+  });
   onTestFinished(async () => {
     close.mockRestore();
     await resources.close();
@@ -345,17 +343,14 @@ it("releases retained descriptors before retrying their containing root", async 
 it("retains the snapshot root until its failed descriptor owner confirms release", async () => {
   const target = await createTarget("observed", "expected");
   const resources = new ArtifactResourceScope();
-  const original = OwnedFileHandle.prototype.close;
   let blocked: OwnedFileHandle | undefined;
   let allowClose = false;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(function (this: OwnedFileHandle) {
-      blocked ??= this;
-      if (this === blocked && !allowClose)
-        return Promise.reject(new Error("snapshot descriptor remains open"));
-      return original.call(this);
-    });
+  const close = interceptFileCloses(({ owner, close }) => {
+    blocked ??= owner;
+    if (owner === blocked && !allowClose)
+      return Promise.reject(new Error("snapshot descriptor remains open"));
+    return close();
+  });
   const root = await createRoot();
   const removeRoot = vi.fn(root.close);
   onTestFinished(async () => {
@@ -654,23 +649,20 @@ for (const ownerIndex of [0, 1])
       const resources = new ArtifactResourceScope();
       const controller = new AbortController();
       const reason = { stage: "descriptor-close" };
-      const original = OwnedFileHandle.prototype.close;
       let calls = 0;
       let blocked: OwnedFileHandle | undefined;
       let allowClose = false;
-      const close = vi
-        .spyOn(OwnedFileHandle.prototype, "close")
-        .mockImplementation(async function (this: OwnedFileHandle) {
-          const cancels = calls++ === ownerIndex;
-          if (cancels && cleanupFails) blocked = this;
-          try {
-            if (this === blocked && !allowClose)
-              throw new Error("controlled close failure");
-            await original.call(this);
-          } finally {
-            if (cancels) controller.abort(reason);
-          }
-        });
+      const close = interceptFileCloses(async ({ owner, close }) => {
+        const cancels = calls++ === ownerIndex;
+        if (cancels && cleanupFails) blocked = owner;
+        try {
+          if (owner === blocked && !allowClose)
+            throw new Error("controlled close failure");
+          await close();
+        } finally {
+          if (cancels) controller.abort(reason);
+        }
+      });
       onTestFinished(async () => {
         close.mockRestore();
         await resources.close();

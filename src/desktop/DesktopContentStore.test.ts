@@ -11,6 +11,7 @@ import { walkHomeState } from "./HomeStateWalker.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { ArtifactReaderFailure } from "../resources/ArtifactReader.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
+import { interceptFileCloses } from "../../tests/support/interceptFileCloses.js";
 
 const walked = async (root: string) => {
   const { entries } = await walkHomeState([root], [], 100);
@@ -260,14 +261,11 @@ it.each([false, true])(
     const content = await store(root, 1024, 1024);
     const controller = new AbortController();
     const reason = new Error("cancel during actual source descriptor close");
-    const close = OwnedFileHandle.prototype.close;
-    const closing = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        if (!closeFails) await close.call(this);
-        controller.abort(reason);
-        if (closeFails) throw new Error("source descriptor close failed");
-      });
+    const closing = interceptFileCloses(async ({ close }) => {
+      if (!closeFails) await close();
+      controller.abort(reason);
+      if (closeFails) throw new Error("source descriptor close failed");
+    });
     try {
       const failure = await content
         .retain(join(root, "state.ini"), state("state.ini"), controller.signal)

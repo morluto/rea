@@ -35,6 +35,7 @@ import {
   storedMember,
   storedPyzMember,
 } from "./CArchive.fixture.js";
+import { interceptFileCloses } from "../../../tests/support/interceptFileCloses.js";
 
 const archive = (body: Buffer) =>
   python309Archive(storedMember("data", "x", body));
@@ -427,22 +428,19 @@ it.each([false, true])(
       entry.path.endsWith("app.pyc"),
     );
     expect(entries).toHaveLength(2);
-    const nativeClose = OwnedFileHandle.prototype.close;
     const privateOwners = new Set<OwnedFileHandle>();
     const attempts: OwnedFileHandle[] = [];
     let collecting = true;
     let failing = true;
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        attempts.push(this);
-        if (collecting) privateOwners.add(this);
-        if (failing && (privateOwners.has(this) || failCarrier))
-          throw new Error(
-            privateOwners.has(this) ? "private close EIO" : "carrier close EIO",
-          );
-        await nativeClose.call(this);
-      });
+    const close = interceptFileCloses(async ({ owner, close }) => {
+      attempts.push(owner);
+      if (collecting) privateOwners.add(owner);
+      if (failing && (privateOwners.has(owner) || failCarrier))
+        throw new Error(
+          privateOwners.has(owner) ? "private close EIO" : "carrier close EIO",
+        );
+      await close();
+    });
     try {
       for (const entry of entries)
         await expect(buffer(await reader.open(entry))).rejects.toMatchObject({
@@ -797,22 +795,19 @@ it("joins a late private-file close and retries its failed owner after cancellat
   await withPyInstallerReader(bytes, async (reader, borrowed) => {
     const entered = createDeferred<void>(),
       release = createDeferred<void>();
-    const nativeClose = OwnedFileHandle.prototype.close;
     const failure = new Error("private final close failed");
     let owner: OwnedFileHandle | undefined;
     let attempts = 0;
-    const spy = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        if (owner === undefined) {
-          owner = this;
-          entered.resolve();
-          await release.promise;
-          throw failure;
-        }
-        if (this === owner) attempts += 1;
-        await nativeClose.call(this);
-      });
+    const spy = interceptFileCloses(async ({ owner: file, close }) => {
+      if (owner === undefined) {
+        owner = file;
+        entered.resolve();
+        await release.promise;
+        throw failure;
+      }
+      if (file === owner) attempts += 1;
+      await close();
+    });
     const signal = new AbortController();
     const listing = reader
       .entries(signal.signal)
@@ -869,21 +864,18 @@ for (const cancel of [false, true]) {
           release = createDeferred<void>();
         const signal = new AbortController();
         const failure = new Error("private member final close failed");
-        const nativeClose = OwnedFileHandle.prototype.close;
         let owner: OwnedFileHandle | undefined;
         let attempts = 0;
-        const spy = vi
-          .spyOn(OwnedFileHandle.prototype, "close")
-          .mockImplementation(async function (this: OwnedFileHandle) {
-            if (owner === undefined) {
-              owner = this;
-              attempts += 1;
-              entered.resolve();
-              await release.promise;
-              if (failClose) throw failure;
-            } else if (this === owner) attempts += 1;
-            await nativeClose.call(this);
-          });
+        const spy = interceptFileCloses(async ({ owner: file, close }) => {
+          if (owner === undefined) {
+            owner = file;
+            attempts += 1;
+            entered.resolve();
+            await release.promise;
+            if (failClose) throw failure;
+          } else if (file === owner) attempts += 1;
+          await close();
+        });
         const output = await reader.open(entry, signal.signal);
         const reading = observeOutcome(buffer(output));
         try {
@@ -944,7 +936,6 @@ it("preserves a private-image read failure when its descriptor close also fails"
     const entry = (await members(reader)).find((item) =>
       item.path.endsWith("app.pyc"),
     )!;
-    const nativeClose = OwnedFileHandle.prototype.close;
     const nativeRead = borrowed.read;
     const io = Object.assign(new Error("private read EIO"), { code: "EIO" });
     let failedOwner: OwnedFileHandle | undefined;
@@ -955,15 +946,13 @@ it("preserves a private-image read failure when its descriptor close also fails"
           ? Reflect.apply(nativeRead, this, args)
           : Promise.reject(io);
       });
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        if (this.handle !== borrowed) {
-          failedOwner = this;
-          throw new Error("private close EIO");
-        }
-        await nativeClose.call(this);
-      });
+    const close = interceptFileCloses(async ({ owner, close }) => {
+      if (owner.handle !== borrowed) {
+        failedOwner = owner;
+        throw new Error("private close EIO");
+      }
+      await close();
+    });
     try {
       await expect(buffer(await reader.open(entry))).rejects.toMatchObject({
         reason: "io",
@@ -1259,7 +1248,6 @@ it("retains failed cancelled-attempt cleanup and retries its exact private owner
     const reason = new Error("cancel private parse");
     const cleanupFailure = new Error("private cancelled close denied");
     const spool = PyInstallerPyzStore.prototype.spool;
-    const nativeClose = OwnedFileHandle.prototype.close;
     let retained: FileHandle | undefined;
     let attempts = 0;
     const spools = vi
@@ -1270,12 +1258,10 @@ it("retains failed cancelled-attempt cleanup and retries its exact private owner
         caller.abort(reason);
         return result;
       });
-    const closes = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        if (this.handle === retained && ++attempts === 1) throw cleanupFailure;
-        await nativeClose.call(this);
-      });
+    const closes = interceptFileCloses(async ({ owner, close }) => {
+      if (owner.handle === retained && ++attempts === 1) throw cleanupFailure;
+      await close();
+    });
     try {
       const failure = await members(reader, caller.signal).catch(
         (cause: unknown) => cause,

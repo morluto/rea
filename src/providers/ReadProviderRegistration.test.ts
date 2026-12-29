@@ -10,6 +10,7 @@ import * as regularFile from "../filesystem/RegularFile.js";
 import { readIdaConfiguration } from "../ida/IdaConfiguration.js";
 import type { RetainedResourceScope } from "../ports/AnalysisProvider.js";
 import { readProviderRegistration } from "./ReadProviderRegistration.js";
+import { interceptFileCloses } from "../../tests/support/interceptFileCloses.js";
 
 vi.mock("node:fs/promises", { spy: true });
 afterEach(() => vi.restoreAllMocks());
@@ -160,14 +161,14 @@ describe("registration descriptor ownership", () => {
       const reason = new Error("cancel while closing");
       const cancels = outcome.startsWith("cancelled");
       const denies = outcome.endsWith("denied");
-      const close = OwnedFileHandle.prototype.close;
-      vi.spyOn(OwnedFileHandle.prototype, "close").mockImplementationOnce(
-        function (this: OwnedFileHandle) {
+      interceptFileCloses(
+        ({ close }) => {
           if (cancels) controller.abort(reason);
           return denies
             ? Promise.reject(new Error("descriptor close denied"))
-            : close.call(this);
+            : close();
         },
+        { once: true },
       );
       const { retained, resourceScope } = resourceOwner();
       const error = await rejection(path, {
