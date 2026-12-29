@@ -93,9 +93,25 @@ export const BUILT_TEST_PROJECTS = groupedProjects("built", [
 
 const matchTestPath = (pattern) => {
   const prefix = /^[\w./-]*\//u.exec(pattern)?.[0] ?? "";
-  return (path) =>
-    (path.startsWith(prefix) || path.includes("//")) &&
-    matchesGlob(path, pattern);
+  const group = /^\{([\w-]+(?:,[\w-]+)+)\}\//u.exec(
+    pattern.slice(prefix.length),
+  );
+  const byDirectory =
+    group &&
+    new Map(
+      group[1]
+        .split(",")
+        .map((name) => [name, pattern.replace(group[0], name + "/")]),
+    );
+  return (path, repeated) => {
+    if (repeated) return matchesGlob(path, pattern);
+    if (!path.startsWith(prefix)) return false;
+    if (!byDirectory) return matchesGlob(path, pattern);
+    const end = path.indexOf("/", prefix.length);
+    if (end < 0) return false;
+    const glob = byDirectory.get(path.slice(prefix.length, end));
+    return glob !== undefined && matchesGlob(path, glob);
+  };
 };
 
 const projects = [...SOURCE_TEST_PROJECTS, ...BUILT_TEST_PROJECTS].map(
@@ -133,11 +149,12 @@ export const projectForTest = (testPath) => {
   )
     throw new Error(`Expected a normalized repository test path: ${testPath}`);
 
+  const repeated = testPath.includes("//");
   const owners = projects
     .filter(
       ({ include, exclude }) =>
-        include.some((matches) => matches(testPath)) &&
-        !exclude?.some((matches) => matches(testPath)),
+        include.some((matches) => matches(testPath, repeated)) &&
+        !exclude?.some((matches) => matches(testPath, repeated)),
     )
     .map(({ project }) => project);
   if (owners.length !== 1)
