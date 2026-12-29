@@ -1,7 +1,5 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { afterAll, expect, it, onTestFinished } from "vitest";
-import { createServer } from "../../../src/server/createServer.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { providerlessMcp } from "../../support/mcp/providerlessMcp.js";
+import { afterAll, expect, it } from "vitest";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { emptyProcessCapture } from "../../../src/domain/process/processCapture.fixture.js";
@@ -13,23 +11,7 @@ const validation = createMcpSchemaValidation();
 afterAll(() => validation.clear());
 
 it("advertises quiesced cleanup intervention without rejecting saved captures", async () => {
-  const session = createTestBinarySession(() => {
-    throw new Error("Schema discovery must not start a provider");
-  });
-  const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "capture-cleanup-schema", version: "1" },
-    { jsonSchemaValidator: validation },
-  );
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-    await session.close();
-  });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const { client } = await providerlessMcp();
   const schemas = await advertisedMcpToolSchemas(
     client,
     "capture_process_scenario",
