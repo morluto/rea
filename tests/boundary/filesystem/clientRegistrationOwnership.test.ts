@@ -217,6 +217,105 @@ const installPackage = async (
   return script;
 };
 
+describe("a registration of another copy of the running REA build", () => {
+  const dependency = "rea-fixture-dependency";
+  const installBuild = async (
+    modules: string,
+    { mcpEntry = 'import "./chunk-A1b2C3.js";', dependencies = true } = {},
+  ): Promise<string> => {
+    const root = join(modules, "rea-agents");
+    const script = await installPackage(root, {
+      ...reaManifest,
+      version: "7.2.0",
+      dependencies: { [dependency]: "1.0.0" },
+    });
+    await mkdir(join(root, "dist", "mcp"), { recursive: true });
+    await writeFile(join(root, "dist", "mcp", "main.js"), mcpEntry);
+    if (dependencies) {
+      await mkdir(join(modules, dependency));
+      await writeFile(join(modules, dependency, "package.json"), "{}");
+    }
+    return script;
+  };
+  const cacheEntry = (home: string, key: string) =>
+    join(home, "npm-cache", "_npx", key, "node_modules");
+  const inspect = async (
+    saved: Parameters<typeof installBuild>[1],
+    interpreter?: (home: string) => Promise<string>,
+  ) => {
+    const home = await createTestTempDirectory("rea-same-build-");
+    const running = await installBuild(cacheEntry(home, "af752b90495482d7"));
+    const script = await installBuild(
+      cacheEntry(home, "9b9809298fe40d2c"),
+      saved,
+    );
+    const client = supportedClients(home, process.platform, {}).find(
+      ({ name }) => name === "claude_code",
+    );
+    if (client === undefined) throw new Error("Expected Claude Code");
+    const file = clientConfigurationFile(home, client, [
+      process.execPath,
+      running,
+      "mcp",
+    ]);
+    await file.write(
+      JSON.stringify({
+        mcpServers: {
+          rea: {
+            command: (await interpreter?.(home)) ?? process.execPath,
+            args: [script, "mcp"],
+          },
+        },
+      }),
+    );
+    const status = (
+      await readClientRegistrationStatuses(home, running, {
+        platform: process.platform,
+        environment: {},
+      })
+    ).find(({ client: name }) => name === client.name);
+    return { file, running, status };
+  };
+
+  it("is ready, and setup can still move it to the running copy", async () => {
+    const { file, running, status } = await inspect({});
+    expect(status).toMatchObject({
+      command_identity: "owned",
+      state: "aligned",
+      remediation: null,
+    });
+    expect((await file.setup()).status).toBe("configured");
+    expect(JSON.parse(await file.read())).toMatchObject({
+      mcpServers: {
+        rea: { command: process.execPath, args: [running, "mcp"] },
+      },
+    });
+  });
+
+  it.each([
+    [
+      "is another build of that version",
+      { mcpEntry: 'import "./chunk-Z.js";' },
+    ],
+    ["is missing a dependency", { dependencies: false }],
+  ])("is stale when it %s", async (_label, saved) => {
+    expect((await inspect(saved)).status).toMatchObject({
+      command_identity: "owned",
+      state: "stale",
+      remediation: expect.stringContaining("another installed rea-agents"),
+    });
+  });
+
+  it("is stale when it uses another runtime", async () => {
+    const { status } = await inspect({}, async (home) => {
+      const path = join(home, "other-runtime");
+      await writeFile(path, "");
+      return path;
+    });
+    expect(status).toMatchObject({ command_identity: "owned", state: "stale" });
+  });
+});
+
 describe("saved launcher ownership", () => {
   const registered = async (
     launch: (home: string) => Promise<readonly [string, string]>,
