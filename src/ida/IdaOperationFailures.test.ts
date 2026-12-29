@@ -219,7 +219,6 @@ const headlessSession = async (
   profile?: ReturnType<typeof createAnalysisProfile>,
 ) => {
   const { root, target } = await createIdaTarget();
-  roots.push(root);
   const producer = new RecordingIdaMcp(target, "headless");
   const client = new IdaSessionClient(
     {
@@ -236,7 +235,9 @@ const headlessSession = async (
     profile,
   );
   onTestFinished(async () => {
-    expect((await client.close()).ok).toBe(true);
+    const closed = await client.close();
+    await rm(root, { recursive: true, force: true });
+    expect(closed.ok).toBe(true);
   });
   return { client, producer, target };
 };
