@@ -164,6 +164,25 @@ export const roleFacts = (
 
 const FILENAME_CHARACTER = /[\p{L}\p{M}\p{N}._~-]/u;
 
+const FILENAME_RUNS = new RegExp(`${FILENAME_CHARACTER.source}+`, "gu");
+const SIMPLE_FILENAME = new RegExp(`^${FILENAME_RUNS.source}$`, "u");
+const MIN_INDEXED_TITLES = 32;
+const MIN_INDEXED_PATHS = 32;
+const MAX_INDEXED_PARTS = 16_384;
+
+const titleParts = (
+  titles: readonly string[],
+): ReadonlySet<string> | undefined => {
+  const parts = new Set<string>();
+  for (const title of titles) {
+    for (const [part] of title.matchAll(FILENAME_RUNS)) {
+      parts.add(part);
+      if (parts.size > MAX_INDEXED_PARTS) return undefined;
+    }
+  }
+  return parts;
+};
+
 const NEVER_NAMED = [".cache", ".config/dconf"];
 
 const spelledIn = (title: string, spelling: string): boolean => {
@@ -190,10 +209,13 @@ const namedInTitles = (
   path: string,
   home: string,
   titles: readonly string[],
+  parts: ReadonlySet<string> | undefined,
 ): boolean => {
   const relative = relativeHomePath(path, home);
   if (relative !== null && isWithinAny(relative, NEVER_NAMED)) return false;
   const name = path.slice(path.lastIndexOf("/") + 1);
+  if (parts !== undefined && !parts.has(name) && SIMPLE_FILENAME.test(name))
+    return false;
   return titles.some(
     (title) =>
       title.includes(name) &&
@@ -220,17 +242,22 @@ export const titleMatcher = (
 ) => {
   if (observedTitles.length === 0) return () => false;
   const titles = [...new Set(observedTitles)];
+  let lookups = 0;
+  let parts: ReadonlySet<string> | undefined;
   const aliases = groupByNonNullKey(selections, ({ path, physical }) =>
     path === physical ? null : physical,
   );
   return (path: string): boolean => {
-    if (namedInTitles(path, home, titles)) return true;
+    lookups += 1;
+    if (lookups === MIN_INDEXED_PATHS && titles.length >= MIN_INDEXED_TITLES)
+      parts = titleParts(titles);
+    if (namedInTitles(path, home, titles, parts)) return true;
     if (aliases.size === 0) return false;
     return [path, ...slashPrefixes(path)].some((prefix) =>
       aliases
         .get(prefix)
         ?.some((selection) =>
-          namedInTitles(selectedSpelling(path, selection), home, titles),
+          namedInTitles(selectedSpelling(path, selection), home, titles, parts),
         ),
     );
   };

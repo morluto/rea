@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { DesktopApplicationCapture } from "./desktopCapture.js";
 import {
@@ -128,6 +128,79 @@ describe("roleFacts", () => {
     } as unknown as DesktopApplicationCapture);
 
     expect(facts.selectedRoots).toEqual([log]);
+  });
+});
+
+describe("titleMatcher with many titles and changes", () => {
+  it("avoids scanning every window title for each unrelated save", () => {
+    const titles = Array.from(
+      { length: 64 },
+      (_, i) => `note-${i}.txt - Editor`,
+    );
+    const named = titleMatcher("/home/ada", titles, []);
+    const paths = Array.from(
+      { length: 128 },
+      (_, i) => `/home/ada/build/${i}.js`,
+    );
+    const includes = vi.spyOn(String.prototype, "includes");
+    let found: boolean;
+    let scans: number;
+    try {
+      found = paths.some(named);
+      scans = includes.mock.calls.length;
+    } finally {
+      includes.mockRestore();
+    }
+
+    expect(found).toBe(false);
+    expect(scans).toBeLessThan((paths.length * titles.length) / 2);
+  });
+
+  it("keeps exact path and filename boundaries across a long title history", () => {
+    const physical = "/home/ada/work";
+    const titles = Array.from(
+      { length: 64 },
+      (_, i) => `~/project/${i}.ts - Editor`,
+    );
+    const named = titleMatcher(
+      "/home/ada",
+      [
+        ...titles,
+        "~/project/x - Editor",
+        "新建 1.txt - Editor",
+        "𐐀e\u0301.md - Editor",
+        "notes.txt.bak - Editor",
+        "~/other/readme.md - Editor",
+        "+++ - Editor",
+      ],
+      [{ path: "/home/ada/project", physical }],
+    );
+
+    for (const [i] of titles.entries()) {
+      expect(named(`${physical}/${i}.ts`)).toBe(true);
+      expect(named(`/home/ada/elsewhere/${i}.ts`)).toBe(false);
+    }
+    expect(named(`${physical}/x`)).toBe(true);
+    expect(named(`${physical}/新建 1.txt`)).toBe(true);
+    expect(named(`${physical}/𐐀e\u0301.md`)).toBe(true);
+    expect(named(`${physical}/e\u0301.md`)).toBe(false);
+    expect(named(`${physical}/notes.txt`)).toBe(false);
+    expect(named(`${physical}/readme.md`)).toBe(false);
+    expect(named(`${physical}/+++`)).toBe(true);
+  });
+
+  it("still finds a later title when earlier titles exhaust the index", () => {
+    const titles = Array.from({ length: 64 }, (_, i) =>
+      Array.from({ length: 300 }, (_, j) => `${i}-${j}`).join(" "),
+    );
+    const named = titleMatcher(
+      "/home/ada",
+      [...titles, "last.md - Editor"],
+      [],
+    );
+    for (let i = 0; i < 64; i += 1)
+      expect(named(`/home/ada/unrelated-${i}`)).toBe(false);
+    expect(named("/home/ada/last.md")).toBe(true);
   });
 });
 
