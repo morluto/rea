@@ -7020,6 +7020,7 @@
 * table repeated refusal and format cases ([#25989](https://github.com/morluto/rea/issues/25989)) ([bdd31fa](https://github.com/morluto/rea/commit/bdd31fa2eb1090e7744ba7573603b5866d83a111))
 * table repeated Windows shortcut cases ([#26230](https://github.com/morluto/rea/issues/26230)) ([c7e2dad](https://github.com/morluto/rea/commit/c7e2dad71934091cdc248fcd9bc7c5c0216989cc))
 * **targets:** drop file repeats of parser rules ([#25837](https://github.com/morluto/rea/issues/25837)) ([6445666](https://github.com/morluto/rea/commit/6445666d3aaf58eca6e4fd904977b4ef53f3ff51))
+* **uefi:** check volume and store rules on their readers ([#26569](https://github.com/morluto/rea/issues/26569)) ([c9a18be](https://github.com/morluto/rea/commit/c9a18be73470ab71a00572e911b1d02ccaaa0720))
 * **uefi:** cover suppressed abort during worker startup ([#19774](https://github.com/morluto/rea/issues/19774)) ([f4fbec9](https://github.com/morluto/rea/commit/f4fbec9624c54760f0fde4f10d42ca473cbb777d))
 * **uefi:** share the provider fixture across extraction cases ([#24834](https://github.com/morluto/rea/issues/24834)) ([9422a63](https://github.com/morluto/rea/commit/9422a6386a1fdcb3d04b2a7cea5854b20ca2992e))
 * **uefi:** share worker startup interruption checks and bound commit waits ([#24829](https://github.com/morluto/rea/issues/24829)) ([06be7a2](https://github.com/morluto/rea/commit/06be7a2dc577504716e9af826d37bed16c057924))
