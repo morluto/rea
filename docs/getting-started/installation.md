@@ -269,7 +269,8 @@ software's protection history for a quarantined file.
 Run `rea update` from the npm or Bun global installation you want to update.
 If npm uses a different prefix from the Linux curl installer, run
 `npm_config_prefix="$HOME/.local" rea update` or substitute your install
-prefix. Bun needs version 1.2.17 or later. Update a Nix installation
+prefix. Updating a Bun installation needs Bun 1.2.17 or later; running REA with
+Bun needs 1.5.0 or later. Update a Nix installation
 [through Nix](#nixos), then run `rea setup` again.
 
 The updater uses the manager's configured registry and verifies the new CLI
@@ -1614,8 +1615,13 @@ Setup binds persistent MCP registrations to the installation that performed setu
 Running current setup later migrates recognized legacy package-runner registrations
 through the normal reviewed setup transaction.
 
-With Bun, `bunx rea-agents setup` (or `bunx rea-agents@latest setup`) is the
-equivalent acquisition entry point. Managed registrations use the selected Bun
+With Bun 1.5.0 or later, `bunx rea-agents setup` (or
+`bunx rea-agents@latest setup`) is the equivalent acquisition entry point.
+Older Bun releases are refused because the Node.js version they are compatible
+with is older than REA supports; update them with `bun upgrade`. When Node.js
+is on `PATH`, `bunx` runs REA with that Node.js. Use
+`bunx --bun rea-agents setup` to run REA with Bun instead, for example when the
+installed Node.js is too old. Managed registrations use the selected Bun
 executable and REA entry script directly. Windows registrations likewise use
 absolute runtime and script paths, without a package-runner command shim.
 
