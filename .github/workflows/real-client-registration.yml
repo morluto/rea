@@ -30,6 +30,7 @@ on:
       - "src/main.ts"
       - "src/main/**"
       - "src/server/**"
+      - "!src/**/*.fixture.ts"
       - "!src/**/*.test.ts"
 
 concurrency:
