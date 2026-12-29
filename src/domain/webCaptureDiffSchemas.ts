@@ -1,5 +1,9 @@
 import { z } from "zod";
 
+import {
+  layoutChangePageSize,
+  layoutDiffSchema,
+} from "./webElementLayoutDiff.js";
 import { emptyArraySchema } from "./emptyArraySchema.js";
 import { comparisonStatusForRows } from "./comparisonStatus.js";
 import { presentCompleteObservation } from "./schemaAnnotations.js";
@@ -27,6 +31,13 @@ export const captureSnapshotSchema = z.object({
 export const compareWebCapturesInputSchema = z.strictObject({
   before: captureSnapshotSchema,
   after: captureSnapshotSchema,
+  layout_change_offset: z
+    .int()
+    .nonnegative()
+    .optional()
+    .describe(
+      `Zero-based offset for up to ${layoutChangePageSize} main-document layout changes. Continue with dimensions.layout.coverage.next_offset on the same captures.`,
+    ),
   max_response_match_work: z
     .int()
     .min(1)
@@ -128,6 +139,7 @@ export const webCaptureDiffSchema = z
       ),
     dimensions: z.object({
       dom_structure: dimensionSchema,
+      layout: layoutDiffSchema.optional(),
       scripts: dimensionSchema,
       resources: dimensionSchema,
       network: dimensionSchema,
@@ -140,7 +152,7 @@ export const webCaptureDiffSchema = z
   })
   .superRefine((comparison, context) => {
     const expected = comparisonStatusForRows(
-      Object.values(comparison.dimensions),
+      Object.values(comparison.dimensions).filter((d) => d !== undefined),
     );
     if (comparison.overall_status !== expected)
       context.addIssue({
@@ -154,6 +166,5 @@ export type CompareWebCapturesInput = z.infer<
   typeof compareWebCapturesInputSchema
 >;
 export type WebCaptureDiff = z.infer<typeof webCaptureDiffSchema>;
-export type WebCaptureDimension =
-  WebCaptureDiff["dimensions"][keyof WebCaptureDiff["dimensions"]];
+export type WebCaptureDimension = z.infer<typeof dimensionSchema>;
 export type WebCaptureChange = WebCaptureDimension["changes"][number];

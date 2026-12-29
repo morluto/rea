@@ -5,6 +5,7 @@ import {
   responseSamplesContained,
   type ResponseFacts,
 } from "./webCaptureResponseMatching.js";
+import { compareElementLayout } from "./webElementLayoutDiff.js";
 import { incrementCount, samplesContained } from "./valueCounts.js";
 import { appendToMapList, groupByNonNullKey } from "./appendToMapList.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
@@ -36,7 +37,9 @@ export const compareWebCaptures = (
   const policy = createResponseMatchBudget(input.max_response_match_work);
   const dimensions = compareWebCaptureDimensions(input, policy);
   return webCaptureDiffSchema.parse({
-    overall_status: comparisonStatusForRows(Object.values(dimensions)),
+    overall_status: comparisonStatusForRows(
+      Object.values(dimensions).filter((d) => d !== undefined),
+    ),
     before_target: {
       target_id: before.target.target_id,
       url: before.target.url,
@@ -52,6 +55,11 @@ export const compareWebCaptures = (
     ),
     limitations: [
       "A changed status proves an observed difference; an unknown status means necessary comparison facts or coverage were unavailable. A changed dimension with a non-null reason had incomplete coverage, so its total_changes is a lower bound and further changes may be hidden.",
+      ...(dimensions.layout
+        ? [
+            "Layout compares main-document tag and same-tag sibling positions using raw CDP document bounds only for matching viewport and scroll observations. Reordered elements can occupy the same position. Computed values do not establish authored causes, visibility or pixel equality. Device pixel ratio is unknown.",
+          ]
+        : []),
       ...(!domValueLengthsComparable(before.dom, after.dom)
         ? [
             "DOM value-length comparison is unknown because units are missing or different; independent structural differences can still establish a change.",
@@ -181,6 +189,23 @@ const compareWebCaptureDimensions = (
   const after = input.after.inspection;
   return {
     dom_structure: domDimension(before, after),
+    ...(before.dom.layout !== undefined ||
+    after.dom.layout !== undefined ||
+    input.layout_change_offset !== undefined
+      ? {
+          layout: compareElementLayout(
+            before,
+            after,
+            [before, after].every(
+              (page) =>
+                sectionsComplete(page, ["dom"]) &&
+                !page.completeness.attach_limited_sections.includes("frames") &&
+                page.dom.total_nodes === page.dom.nodes.length,
+            ),
+            input.layout_change_offset,
+          ),
+        }
+      : {}),
     scripts: scriptsDimension(before, after),
     resources: compareResources(
       before.resources,

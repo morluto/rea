@@ -143,6 +143,7 @@ const compareCaptures = async (
   {
     operation,
     parsed,
+    signal,
   }: ContractCommandContext<
     Readonly<Record<string, unknown>>,
     BrowserCaptureComparisonRequest
@@ -150,7 +151,9 @@ const compareCaptures = async (
 ): Promise<CliOutcome> => {
   if (parsed === undefined)
     throw new Error(`${operation} admits its decoded captures`);
-  const result = await compareParsedWebCaptureEvidence(parsed);
+  const result = await compareParsedWebCaptureEvidence(parsed, undefined, {
+    signal,
+  });
   return result.ok
     ? new CliOutcome(result.value)
     : browserCliError(result.error);

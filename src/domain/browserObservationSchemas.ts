@@ -1,9 +1,9 @@
 import { z } from "zod";
 import { utcDateTimeSchema } from "./offsetDateTime.js";
 
+import { webDomSnapshotSchema } from "./webElementLayout.js";
 import { browserCompletenessSchema } from "./browserCompleteness.js";
 import {
-  cdpDomSnapshotSchema,
   cdpResourceColumnSchema,
   cdpScriptSourceSchema,
   cdpScriptMetadataSchema,
@@ -338,7 +338,7 @@ export const webPageInspectionSchema = z.object({
   }),
   completeness: browserCompletenessSchema,
   frames: z.array(browserFrameSchema),
-  dom: cdpDomSnapshotSchema,
+  dom: webDomSnapshotSchema,
   accessibility: z.object({
     total_nodes: z.int().min(0),
     text_capture: z.object({

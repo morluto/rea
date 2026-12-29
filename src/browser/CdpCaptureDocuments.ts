@@ -3,6 +3,10 @@ import {
   FILE_PAGE_ORIGIN,
 } from "../domain/browserObservation.js";
 import { fileUrlScopeKey } from "./CdpFileScope.js";
+import {
+  captureElementLayout,
+  type LayoutSelection,
+} from "./CdpElementLayout.js";
 import type { WebPageInspection } from "../domain/browserObservationSchemas.js";
 import type { CdpFrameTree, CdpResourceTree } from "./protocol/CdpFrameTree.js";
 import type { CdpCommandResult } from "./protocol/CdpCommands.js";
@@ -199,6 +203,7 @@ interface DomMetadataCapture {
 }
 
 export interface DomCapture extends DomMetadataCapture {
+  readonly layout?: WebPageInspection["dom"]["layout"];
   readonly total: number;
   readonly nodeValueLengthUnit: "utf16-code-units";
   readonly nodes: WebPageInspection["dom"]["nodes"];
@@ -225,12 +230,20 @@ export function* captureDom(
   root: CdpCommandResult<"DOMSnapshot.captureSnapshot">,
   allowedOrigins: ReadonlySet<string>,
   completeness?: CdpCaptureCompleteness,
+  selection?: LayoutSelection,
 ): Generator<
   readonly DomSvgNodeQuery[],
   DomCapture,
   readonly (boolean | undefined)[]
 > {
   const strings = root.strings.map(cdpStringValue);
+  let layout: DomCapture["layout"] = null;
+  if (selection && root.documents.length > 1)
+    selection.completeness.exclude(
+      "layout",
+      "out_of_target_scope",
+      root.documents.length - 1,
+    );
   const nodes: WebPageInspection["dom"]["nodes"] = [];
   const urls: WebPageInspection["metadata"]["dom_urls"] = [];
   const agentHints: WebPageInspection["metadata"]["agent_hints"] = [];
@@ -245,7 +258,8 @@ export function* captureDom(
       excludeDocumentEvidence(completeness, "invalid_protocol_value");
       continue;
     }
-    if (allowedSanitizedUrl(documentUrl, allowedOrigins) === undefined) {
+    const admittedUrl = allowedSanitizedUrl(documentUrl, allowedOrigins);
+    if (admittedUrl === undefined) {
       excludeDocumentEvidence(completeness, exclusionReasonForUrl(documentUrl));
       continue;
     }
@@ -353,8 +367,20 @@ export function* captureDom(
       unresolvedSvgNodes += metadata.unresolvedSvgNodes;
       pendingMetadata.length = 0;
     }
+    if (
+      selection &&
+      document === root.documents[0] &&
+      admittedUrl.origin === selection.frame.origin
+    )
+      layout = captureElementLayout(document, strings, nodes, {
+        ...selection,
+        documentNodes: nodeTypes.length,
+      });
   }
+  if (selection && layout === null)
+    selection.completeness.unavailable("layout", "invalid_protocol_value");
   return {
+    ...(selection ? { layout } : {}),
     total,
     nodeValueLengthUnit: "utf16-code-units",
     nodes,

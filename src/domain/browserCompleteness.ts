@@ -5,6 +5,7 @@ import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 const browserSectionSchema = z.enum([
   "frames",
   "dom",
+  "layout",
   "accessibility",
   "scripts",
   "script_sources",

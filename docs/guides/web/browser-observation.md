@@ -185,6 +185,55 @@ exact-origin filter, or a `file:` URL that names a path in `allowed_file_paths`
 Otherwise allowed pages without a validated transport are excluded and reported
 in the result limitations.
 
+## Element bounds and computed styles
+
+Set `max_layout_elements` on both `inspect_web_page` calls to retain layout
+on the first 1–4096 main-document elements in DOM order. Repeat the example
+for the second target, saving its reply in `after.json`, then use the offline
+comparison workflow above.
+
+```sh
+rea inspect-web-page "$endpoint" "$target" --observation-ms 0 \
+  --max-layout-elements 2048 --detail complete --json > before.json
+```
+
+In MCP, pass the retained inspection or summary IDs to `compare_web_captures`.
+To look up a change's `before_index` or `after_index`, page the corresponding
+parent's `web-page` view with `collection: "dom"` and find that node's `index`.
+The comparison reads only supplied or retained Evidence.
+
+- `dom.layout` records the main frame, selection, observed count, scroll and
+  separately sampled visual viewport. Child documents are excluded. A selected
+  element without a usable layout row has `layout: null`. A box, even one of
+  nonzero size, does not establish visibility.
+- `layout.bounds` contains raw CDP snapshot x, y, width and height in document
+  coordinates. Device scaling can change these numbers. Do not use them
+  directly as CSS lengths, viewport offsets or PNG crop coordinates.
+  `viewport.width` and `height` are in CSS pixels. `device_width` and
+  `device_height` are the corresponding CDP device viewport measurements.
+  The device pixel ratio is unknown. Differences in viewport, scale or scroll,
+  or missing context, suppress geometry deltas. Observed style differences
+  remain available.
+- `layout.styles` selects font size and weight, line height, letter spacing,
+  color, background color, opacity, the four paddings and margins and the four
+  corner radii. Only supported numeric, length, keyword and RGB(A) values
+  are retained. Missing values stay unknown. Computed values describe the
+  captured state and cannot identify an authored declaration.
+
+`dimensions.layout` matches tag names and same-tag sibling ordinals under
+matched parents. A reorder can put different elements at the same structural
+position. Unequal nonempty group sizes make that group and its descendants
+ambiguous. The matcher never relies on text or browser node IDs. Only complete
+inventories support additions and removals. A non-null `reason` qualifies
+partial results. If one layout inventory is unavailable, its `unknown_elements`
+count is null and all observations on the other side are unmatched. With layout
+omitted on both sides, existing comparisons keep their original shape.
+Matching observed values cannot prove pixel equality.
+
+Follow `dimensions.layout.coverage.next_offset` with `layout_change_offset`
+(CLI `--layout-change-offset`) on the same pair for up to 64 more changed
+positions. Each geometry delta is the later value minus the earlier value.
+
 ## Changed regions
 
 A `different` screenshot comparison includes `changed_regions`. The image is
