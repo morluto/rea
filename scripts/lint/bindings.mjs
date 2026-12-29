@@ -1,3 +1,12 @@
+export const mayImport = (sourceCode, matches) =>
+  sourceCode.ast.body.some((statement) => {
+    const node = statement.declaration ?? statement;
+    return (
+      node.type === "TSModuleDeclaration" ||
+      (node.type === "ImportDeclaration" && matches(node))
+    );
+  });
+
 export const findBinding = (sourceCode, identifier) => {
   for (
     let scope = sourceCode.getScope(identifier);

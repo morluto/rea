@@ -1,4 +1,8 @@
-import { createExpressionUnwrapper, findBinding } from "../bindings.mjs";
+import {
+  createExpressionUnwrapper,
+  findBinding,
+  mayImport,
+} from "../bindings.mjs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveImportSource, scriptSourceKey } from "./import-source.mjs";
@@ -12,20 +16,14 @@ const workspaceModule = resolve(
 const hooks = new Set(["afterEach", "afterAll", "onTestFinished"]);
 const importedName = (specifier) =>
   specifier.imported.name ?? specifier.imported.value;
-const canImportHooks = (statement) => {
-  const node = statement.declaration ?? statement;
-  if (node.type === "TSModuleDeclaration") return true;
-  return (
-    node.type === "ImportDeclaration" &&
-    node.source.value === "vitest" &&
-    node.specifiers.some(
-      (specifier) =>
-        specifier.type === "ImportNamespaceSpecifier" ||
-        (specifier.type === "ImportSpecifier" &&
-          hooks.has(importedName(specifier))),
-    )
+const importsHook = (node) =>
+  node.source.value === "vitest" &&
+  node.specifiers.some(
+    (specifier) =>
+      specifier.type === "ImportNamespaceSpecifier" ||
+      (specifier.type === "ImportSpecifier" &&
+        hooks.has(importedName(specifier))),
   );
-};
 const unwrap = createExpressionUnwrapper(
   "AwaitExpression",
   "TSAsExpression",
@@ -54,7 +52,7 @@ export default {
   },
   create(context) {
     const sourceCode = context.sourceCode;
-    if (!sourceCode.ast.body.some(canImportHooks)) return {};
+    if (!mayImport(sourceCode, importsHook)) return {};
     const filename = context.physicalFilename ?? context.filename;
     const teardowns = new Set();
     const removals = [];
