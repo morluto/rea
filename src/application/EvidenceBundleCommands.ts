@@ -4,7 +4,6 @@ import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
 import {
   EvidenceFileError,
   type PublishedEvidenceFile,
-  type EvidencePublicationRecovery,
 } from "../domain/evidenceErrors.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { withInheritedCleanupOwnership } from "../domain/analysisErrorCleanup.js";
@@ -62,35 +61,49 @@ export const exportEvidenceBundleCommand = async (
   outputPath: string,
   overwrite: boolean,
   signal?: AbortSignal,
-): Promise<Result<JsonValue, AnalysisError>> => {
-  const loaded = await withBundleReadResources(
-    (resources) =>
-      readImmutableEvidenceBundle(
-        sourcePath,
-        signal,
-        resources,
-        "export_evidence_bundle",
-      ),
-    "export_evidence_bundle",
-    signal,
-  );
-  if (!loaded.ok) return loaded;
-  const written = await finalizeBundleWork(
-    () =>
-      persistEvidenceBundleCommand(
-        loaded.value,
+): Promise<Result<JsonValue, AnalysisError>> =>
+  publishBundleFile(
+    sourcePath,
+    { operation: "export_evidence_bundle", diagnostic: "evidence_bundle" },
+    (bundle, resources) =>
+      writeEvidenceBundle(
+        bundle,
         outputPath,
         overwrite,
+        resources,
         signal,
         "export_evidence_bundle",
         { operation: "export_evidence_bundle" },
       ),
+    signal,
+  );
+
+type EvidenceFileWriter = (
+  bundle: EvidenceBundle,
+  resources: ArtifactResourceScope,
+) => Promise<Result<PublishedEvidenceFile, AnalysisError>>;
+
+const publishBundleFile = async (
+  sourcePath: string,
+  { operation, diagnostic }: { operation: string; diagnostic: string },
+  write: EvidenceFileWriter,
+  signal?: AbortSignal,
+): Promise<Result<JsonValue, AnalysisError>> => {
+  const loaded = await withBundleReadResources(
+    (resources) =>
+      readImmutableEvidenceBundle(sourcePath, signal, resources, operation),
+    operation,
+    signal,
+  );
+  if (!loaded.ok) return loaded;
+  const written = await finalizeBundleWork(
+    () => persistEvidenceFile(loaded.value, write),
     {
       providerId: "rea",
-      operation: "export_evidence_bundle",
+      operation,
       signal,
       close: dispatchQueuedInterrupts,
-      diagnostics: (receipt) => ({ evidence_bundle: { ...receipt } }),
+      diagnostics: (receipt) => ({ [diagnostic]: { ...receipt } }),
     },
   );
   return evidenceBundleExportResult(loaded.value, written);
@@ -117,34 +130,23 @@ export const publishEvidenceDelivery = async (input: {
   );
   if (!closure.ok)
     return err(closure.error.retainPartialObservation(input.complete));
-  const written = await persistEvidenceBundleCommand(
-    input.bundle,
-    input.outputPath,
-    false,
-    signal,
-    operation,
+  const written = await persistEvidenceFile(input.bundle, (bundle, resources) =>
+    writeEvidenceBundle(
+      bundle,
+      input.outputPath,
+      false,
+      resources,
+      signal,
+      operation,
+    ),
   );
   await dispatchQueuedInterrupts();
-  if (!written.ok) {
-    const original = written.error;
-    const failure =
-      original instanceof EvidenceFileError && original.reason === "exists"
-        ? withInheritedCleanupOwnership(
-            new EvidenceFileError(original.operation, original.reason, {
-              cause: original,
-              ...(original.path === undefined ? {} : { path: original.path }),
-              userMessage:
-                "Evidence file already exists. Choose another output path.",
-              ...(original.cleanupIncomplete
-                ? { cleanup: original.cleanup }
-                : {}),
-              diagnostics: original.diagnostics,
-            }),
-            original,
-          )
-        : original;
-    return err(failure.retainPartialObservation(input.complete));
-  }
+  if (!written.ok)
+    return err(
+      nonReplacingFailure(written.error).retainPartialObservation(
+        input.complete,
+      ),
+    );
   if (signal?.aborted)
     return err(
       cancelledBy(operation, signal, {
@@ -155,28 +157,31 @@ export const publishEvidenceDelivery = async (input: {
   return ok({ delivered: input.delivered, evidenceBundle: written.value });
 };
 
+const nonReplacingFailure = (original: AnalysisError): AnalysisError =>
+  original instanceof EvidenceFileError && original.reason === "exists"
+    ? withInheritedCleanupOwnership(
+        new EvidenceFileError(original.operation, original.reason, {
+          cause: original,
+          ...(original.path === undefined ? {} : { path: original.path }),
+          userMessage:
+            "Evidence file already exists. Choose another output path.",
+          ...(original.cleanupIncomplete ? { cleanup: original.cleanup } : {}),
+          diagnostics: original.diagnostics,
+        }),
+        original,
+      )
+    : original;
+
 export const evidenceDeliveryCommitted = (error: AnalysisError): boolean =>
   error.diagnostics?.evidence_bundle !== undefined ||
   (error instanceof EvidenceFileError && error.published !== undefined);
 
-const persistEvidenceBundleCommand = async (
+const persistEvidenceFile = async (
   bundle: EvidenceBundle,
-  outputPath: string,
-  overwrite: boolean,
-  signal?: AbortSignal,
-  operation?: string,
-  recovery?: EvidencePublicationRecovery,
+  write: EvidenceFileWriter,
 ): Promise<Result<PublishedEvidenceFile, AnalysisError>> => {
   const resources = new ArtifactResourceScope();
-  const written = await writeEvidenceBundle(
-    bundle,
-    outputPath,
-    overwrite,
-    resources,
-    signal,
-    operation,
-    recovery,
-  );
+  const written = await write(bundle, resources);
   if (written.ok) return written;
 
   await resources.close().catch(() => undefined);
