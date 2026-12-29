@@ -91,6 +91,7 @@ const setupPlanFlags = (options: SetupPlanOptions): readonly string[] => [
 
 const agentChoiceAdvice = (
   clientStates: readonly SetupClientState[],
+  connectable: readonly string[],
   cliInvocation: string,
   plan?: SetupPlanOptions,
 ): string => {
@@ -100,7 +101,6 @@ const agentChoiceAdvice = (
       ...clientIds.map((id) => `--client ${id}`),
       ...setupPlanFlags(plan ?? {}),
     ].join(" ");
-  const connectable = connectableClientIds(clientStates);
   const unresolved = clientStates
     .filter(
       ({ client, detected, configured }) =>
@@ -139,10 +139,11 @@ const agentChoiceAdvice = (
 
 export const agentChoiceRemediation = (
   clientStates: readonly SetupClientState[],
+  connectable: readonly string[],
   cliInvocation: string,
   plan: SetupPlanOptions,
 ): string =>
-  `No AI agent was selected, so nothing was changed. ${agentChoiceAdvice(clientStates, cliInvocation, plan)}`;
+  `No AI agent was selected, so nothing was changed. ${agentChoiceAdvice(clientStates, connectable, cliInvocation, plan)}`;
 
 export const setupNextStep = (
   result: Pick<SetupResult, "clients" | "clientStates" | "doctor">,
@@ -188,6 +189,6 @@ const clientNextStep = (
   return {
     action: "connect_client",
     clients: [],
-    message: `No AI agent can use REA yet. ${agentChoiceAdvice(clientStates, cliInvocation)}`,
+    message: `No AI agent can use REA yet. ${agentChoiceAdvice(clientStates, connectableClientIds(clientStates), cliInvocation)}`,
   };
 };
