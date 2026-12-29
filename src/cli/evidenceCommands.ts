@@ -32,6 +32,15 @@ export const registerEvidenceCommands = (
   cli: CliInstance,
   logger: Logger,
 ): void => {
+  registerEvidenceFileCommands(cli, logger);
+  registerArtifactClustering(cli, logger);
+  registerBundleComparison(cli, logger);
+};
+
+const registerEvidenceFileCommands = (
+  cli: CliInstance,
+  logger: Logger,
+): void => {
   registerCliCommand(cli, CLI_COMMANDS.evidenceImport, {
     description:
       "Validate an Evidence bundle or analysis snapshot and count records and Unknown revisions. This CLI command does not retain them in an MCP session.",
@@ -109,6 +118,9 @@ export const registerEvidenceCommands = (
         ),
       ),
   });
+};
+
+const registerArtifactClustering = (cli: CliInstance, logger: Logger): void => {
   registerContractCommand(
     cli,
     logger,
@@ -169,6 +181,9 @@ export const registerEvidenceCommands = (
       });
     },
   );
+};
+
+const registerBundleComparison = (cli: CliInstance, logger: Logger): void => {
   registerCliCommand(
     cli,
     CLI_COMMANDS.compare,
