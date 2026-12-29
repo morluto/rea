@@ -173,6 +173,10 @@ export interface LinuxPackageInstallFailure {
   readonly stdout: string;
   readonly stderr: string;
   readonly outputTruncated: boolean;
+  readonly missingProgram?: {
+    readonly name: string;
+    readonly installCommand?: string;
+  };
 }
 
 type LinuxPackageCommandOutcome =
@@ -776,6 +780,28 @@ const debianPythonLibraryCommand = (
 ): PackageCommand =>
   withPackagePrivilege("apt-get", ["install", "-y", packageName], isRoot);
 
+const PKEXEC_INSTALL_COMMANDS: Readonly<Record<string, string>> = {
+  "apt-get": "sudo apt-get install pkexec",
+  dnf: "sudo dnf install polkit",
+  pacman: "sudo pacman -S polkit",
+};
+
+const missingProgram = ({
+  executable,
+  args,
+}: PackageCommand): NonNullable<
+  LinuxPackageInstallFailure["missingProgram"]
+> => {
+  const installCommand =
+    executable === "pkexec"
+      ? PKEXEC_INSTALL_COMMANDS[args[0] ?? ""]
+      : undefined;
+  return {
+    name: executable,
+    ...(installCommand === undefined ? {} : { installCommand }),
+  };
+};
+
 const runPackageManagerCommand = async (
   command: PackageCommand,
   environment: Readonly<NodeJS.ProcessEnv>,
@@ -794,6 +820,9 @@ const runPackageManagerCommand = async (
           stdout: output.stdout,
           stderr: output.stderr,
           outputTruncated: output.outputTruncated,
+          ...(output.exitCode === "ENOENT"
+            ? { missingProgram: missingProgram(command) }
+            : {}),
         },
       };
 };
