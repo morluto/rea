@@ -193,6 +193,13 @@ const packed = async (root: string, contents: string) => {
   await writeFile(path, contents);
   return path;
 };
+const otherSession = async (
+  selection: ConstructorParameters<typeof GhidraCheckpoint>[0],
+) => {
+  const writer = new GhidraCheckpoint(selection, new ArtifactResourceScope());
+  await writer.admit("writer");
+  return writer;
+};
 function fixtureLauncher() {
   const launcher = new GhidraFixtureLauncher("checkpoint");
   launchers.push(launcher);
@@ -248,29 +255,17 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-it.skipIf(process.platform === "win32")(
-  "refuses a companion dSYM added after checkpoint selection",
-  async () => {
-    const f = await fixture();
+it.skipIf(process.platform === "win32").each([
+  [true, "checkpoint"],
+  [false, "start"],
+] as const)(
+  "refuses a companion dSYM added after profile selection (checkpointing=%s)",
+  async (checkpointing, kind) => {
+    const f = await fixture("checkpoint", undefined, undefined, checkpointing);
     await writeCompanionDsym(f.targetPath, "companion added after selection");
     const started = await f.client.start();
     if (started.ok) throw new Error("Expected the changed companion to refuse");
-    expect(started.error.kind).toBe("checkpoint");
-    expect(started.error.message).toMatch(
-      /sibling dSYM changed after analysis profile selection/,
-    );
-    expect(f.launcher.processes).toHaveLength(0);
-  },
-);
-
-it.skipIf(process.platform === "win32")(
-  "refuses a companion dSYM added after the default analysis profile selection",
-  async () => {
-    const f = await fixture("checkpoint", undefined, undefined, false);
-    await writeCompanionDsym(f.targetPath, "companion added after selection");
-    const started = await f.client.start();
-    if (started.ok) throw new Error("Expected the changed companion to refuse");
-    expect(started.error.kind).toBe("start");
+    expect(started.error.kind).toBe(kind);
     expect(started.error.message).toMatch(
       /sibling dSYM changed after analysis profile selection/,
     );
@@ -393,35 +388,6 @@ it.skipIf(process.platform === "win32")(
     expect((await f.client.close()).ok).toBe(true);
     expect(f.launcher.requests).toContain("checkpoint_program");
     expect(f.launcher.requests).toContain("shutdown");
-  },
-);
-
-it.skipIf(process.platform === "win32")(
-  "keeps a failed normal-close save editable and retries without deleting the previous checkpoint",
-  async () => {
-    const f = await fixture("checkpoint_fail_close");
-    expect((await f.client.start()).ok).toBe(true);
-    const path = join(f.selection.directory, "current.json"),
-      before = await readFile(path, "utf8");
-    expect(
-      (
-        await f.client.callTool("set_address_name", {
-          address: "0x1000",
-          name: "changed",
-        })
-      ).ok,
-    ).toBe(true);
-    expect((await f.client.close()).ok).toBe(false);
-    expect(
-      (await readdir(f.launcher.runtimeRoots[0]!)).filter((name) =>
-        name.startsWith("checkpoint-"),
-      ),
-    ).toEqual([]);
-    expect(f.client.isReady()).toBe(true);
-    expect(await readFile(path, "utf8")).toEqual(before);
-    expect((await f.client.callTool("list_documents", {})).ok).toBe(true);
-    expect((await f.client.close()).ok).toBe(true);
-    expect(await readFile(path, "utf8")).not.toEqual(before);
   },
 );
 
@@ -626,11 +592,7 @@ it.skipIf(process.platform === "win32")(
     const analyzing = fixtureLauncher();
     const launcher: GhidraLauncher = {
       launch: async (session) => {
-        const writer = new GhidraCheckpoint(
-          f.selection,
-          new ArtifactResourceScope(),
-        );
-        await writer.admit("writer");
+        const writer = await otherSession(f.selection);
         await writer.publish(
           await packed(f.root, "initial by another session"),
         );
@@ -675,11 +637,7 @@ it.skipIf(process.platform === "win32")(
     const analyzing = fixtureLauncher();
     const launcher: GhidraLauncher = {
       launch: async (session) => {
-        const writer = new GhidraCheckpoint(
-          f.selection,
-          new ArtifactResourceScope(),
-        );
-        await writer.admit("writer");
+        const writer = await otherSession(f.selection);
         await writer.publish(
           await packed(f.root, "initial by another session"),
         );
@@ -749,14 +707,8 @@ it.skipIf(process.platform === "win32").each([false, true])(
     expect((await f.client.close()).ok).toBe(true);
     const launcher: GhidraLauncher = {
       launch: async (session) => {
-        const writer = new GhidraCheckpoint(
-          stale.selection,
-          new ArtifactResourceScope(),
-        );
-        await writer.admit("writer");
-        const edited = join(f.root, "edited.gzf");
-        await writeFile(edited, "edited by another session");
-        await writer.publish(edited);
+        const writer = await otherSession(stale.selection);
+        await writer.publish(await packed(f.root, "edited by another session"));
         await expect(access(session.packedProgram!.path)).rejects.toMatchObject(
           { code: "ENOENT" },
         );
@@ -876,14 +828,8 @@ it.skipIf(process.platform === "win32")(
     expect((await f.client.close()).ok).toBe(true);
     const launcher: GhidraLauncher = {
       launch: async () => {
-        const writer = new GhidraCheckpoint(
-          stale.selection,
-          new ArtifactResourceScope(),
-        );
-        await writer.admit("writer");
-        const edited = join(f.root, "edited.gzf");
-        await writeFile(edited, "edited by another session");
-        await writer.publish(edited);
+        const writer = await otherSession(stale.selection);
+        await writer.publish(await packed(f.root, "edited by another session"));
         return err(new GhidraLaunchError("controlled JVM start failure"));
       },
     };
@@ -906,14 +852,7 @@ it.skipIf(process.platform === "win32")(
     expect((await f.client.start()).ok).toBe(true);
     const manifestPath = join(f.selection.directory, "current.json");
     const before = await readFile(manifestPath, "utf8");
-    expect(
-      (
-        await f.client.callTool("set_address_name", {
-          address: "0x1000",
-          name: "changed",
-        })
-      ).ok,
-    ).toBe(true);
+    expect((await rename(f.client)).ok).toBe(true);
     const actual =
       await vi.importActual<typeof import("node:fs/promises")>(
         "node:fs/promises",
@@ -1058,14 +997,7 @@ it.skipIf(process.platform === "win32")(
   async () => {
     const f = await fixture("checkpoint_hold_close_hang_tool");
     expect((await f.client.start()).ok).toBe(true);
-    expect(
-      (
-        await f.client.callTool("set_address_name", {
-          address: "0x1000",
-          name: "changed",
-        })
-      ).ok,
-    ).toBe(true);
+    expect((await rename(f.client)).ok).toBe(true);
     const controller = new AbortController();
     const active = f.client.callTool(
       "list_documents",
@@ -1108,7 +1040,12 @@ const typeEdits = [
   ["define_native_data_types", { declarations: "struct session { int id; };" }],
 ] as const;
 
-it.skipIf(process.platform === "win32").each(typeEdits)(
+it
+  .skipIf(process.platform === "win32")
+  .each([
+    ["set_address_name", { address: "0x1000", name: "changed" }],
+    ...typeEdits,
+  ] as const)(
   "reports a %s edit as not saved when the closing checkpoint fails, keeps it editable and saves it on retry",
   async (operation, parameters) => {
     const f = await fixture("checkpoint_fail_close");
