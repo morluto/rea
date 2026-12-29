@@ -26,6 +26,7 @@ import {
 } from "vitest";
 
 import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
+import { failNextOutputTreeSetup } from "../../support/outputTreeSetupFailure.js";
 import { exportWebScripts } from "../../../src/application/WebScriptExportService.js";
 import {
   AnalysisCancelledError,
@@ -36,7 +37,6 @@ import { publishWebScripts } from "../../../src/application/PublishWebScripts.js
 import { DestinationCaseCollisionFailure } from "../../../src/resources/ArtifactPaths.js";
 import { ArtifactReaderFailure } from "../../../src/resources/ArtifactReader.js";
 import { SafeOutputTree } from "../../../src/resources/SafeOutputTree.js";
-import { SafeOutputTreeCreationFailure } from "../../../src/resources/SafeOutputTreeCreationFailure.js";
 import { selectScriptCapture } from "../../../src/domain/webScriptCaptureAdapters.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
@@ -363,34 +363,17 @@ describe("captured script output owner retry", () => {
   it("retains a setup-failed output tree in the caller resource scope", async () => {
     const { input, resources } = await setup();
     const capture = selectScriptCapture(scriptScenarioFixture());
-    const createTree = SafeOutputTree.create.bind(SafeOutputTree);
-    let cleanupAttempts = 0;
-    const create = vi
-      .spyOn(SafeOutputTree, "create")
-      .mockImplementationOnce(async (outputRoot, platform) => {
-        const tree = await createTree(outputRoot, platform);
-        const rollbackTree = tree.rollback.bind(tree);
-        vi.spyOn(tree, "rollback").mockImplementation(async () => {
-          cleanupAttempts += 1;
-          if (cleanupAttempts === 1)
-            throw new Error("injected first cleanup failure");
-          return rollbackTree();
-        });
-        throw new SafeOutputTreeCreationFailure(
-          new Error("injected post-acquisition setup failure"),
-          tree,
-        );
-      });
+    const failure = failNextOutputTreeSetup();
     try {
       await expect(
         publishWebScripts(input, capture, "a".repeat(64), { resources }),
       ).rejects.toMatchObject({ cleanupIncomplete: true });
       await expect(access(input.output_directory)).resolves.toBeUndefined();
     } finally {
-      create.mockRestore();
+      failure.restore();
     }
     await resources.close();
-    expect(cleanupAttempts).toBe(2);
+    expect(failure.cleanupAttempts()).toBe(2);
     await expect(access(input.output_directory)).rejects.toMatchObject({
       code: "ENOENT",
     });
