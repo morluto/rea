@@ -448,7 +448,7 @@ it.skipIf(process.platform === "win32")(
     const environment = {
       HOME: home,
       USERPROFILE: home,
-      PATH: `${bin}:/usr/bin:/bin`,
+      PATH: bin,
       XDG_CACHE_HOME: join(root, "cache"),
     };
     await writeFile(
@@ -472,6 +472,7 @@ it.skipIf(process.platform === "win32")(
       ).REA_AGENT_ENV_COMMAND,
     ).toBe(runner);
     const facts = await readFacts(environment, ["claude_code"]);
+    expect(facts.daemon.status).toBe("unchecked");
     expect(facts.registrations[0]).toMatchObject({
       runner: { status: "current", version: "0.9.1485" },
     });
@@ -877,10 +878,12 @@ it("recognizes a gzip runtime archive with a different top folder", async () => 
       HOME: home,
       USERPROFILE: home,
       PATH: `${bin}:/usr/bin:/bin`,
+      REA_DOCKER_COMMAND: join(root, "missing-docker"),
       REA_BUILD_COMPUTER_REA_ARCHIVE: archive,
     },
     [],
   );
+  expect(facts.daemon.status).toBe("unchecked");
   expect(facts.archive).toMatchObject({ path: archive, status: "current" });
 
   const python = (await execute("which", ["python3"])).stdout.trim();
