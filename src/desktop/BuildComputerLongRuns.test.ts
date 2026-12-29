@@ -3,102 +3,126 @@ import { expect, it } from "vitest";
 import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { BuildComputerLongRuns } from "./BuildComputerLongRuns.js";
-import type { ControlledComputer } from "../ports/BuildComputerControl.js";
 
-const response = (value: unknown) => ({
-  exit_code: 0,
-  stdout: JSON.stringify(value),
-  stderr: "",
-  timed_out: false,
-  truncated: false,
-});
 const RETAINED_JOB = expect.stringMatching(
   /^\.rea-build\/jobs\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u,
 );
+const STOPPED = { finished: true, exit_code: 130, stdout_bytes: 0 };
+const HELD_STDERR =
+  "A process outside the supervised group still holds the command's stderr, so its output is incomplete.";
 
-const options = (signal: AbortSignal) => ({
-  work: ".rea-build",
-  stdout: ".rea-build/output.json",
-  files: {},
-  timeoutS: 7080,
-  signal,
-});
+type Reply = (job: string) => object;
 
-it("waits through several bounded calls for a command with a longer budget", async () => {
-  const timeouts: number[] = [];
-  const calls: string[] = [];
-  let polls = 0;
-  let budget: unknown;
-  const computer = {
-    exec: async (argv: readonly string[], timeout: number) => {
-      timeouts.push(timeout);
+const supervisedRuns = (replies: {
+  readonly begin?: Reply;
+  readonly poll?: Reply;
+  readonly cancel?: Reply;
+}) => {
+  const calls: {
+    readonly command: string;
+    readonly timeout: number;
+    readonly budget: unknown;
+  }[] = [];
+  const reply: Readonly<Record<string, Reply | undefined>> = {
+    "run-begin": replies.begin ?? (() => ({ started: true })),
+    "run-poll": replies.poll,
+    "run-cancel": replies.cancel,
+  };
+  const owner = new BuildComputerLongRuns({
+    exec: async (argv, timeout) => {
       const command = argv[4] ?? "";
-      calls.push(command);
-      const arguments_ = JSON.parse(argv.slice(5).join("")) as Record<
-        string,
-        unknown
-      >;
-      if (command === "run-begin") {
-        budget = arguments_.timeout_s;
-        return response({ started: true });
-      }
-      if (command === "run-poll")
-        return response(
-          ++polls < 3
-            ? { pending: true }
-            : { finished: true, exit_code: 0, stdout_bytes: 17, stderr: "" },
-        );
-      throw new Error(`unexpected ${command}`);
+      const input = JSON.parse(argv.slice(5).join("")) as {
+        job: string;
+        timeout_s?: number;
+      };
+      calls.push({ command, timeout, budget: input.timeout_s });
+      const answer = reply[command];
+      if (answer === undefined) throw new Error(`unexpected ${command}`);
+      return {
+        exit_code: 0,
+        stdout: JSON.stringify(answer(input.job)),
+        stderr: "",
+        timed_out: false,
+        truncated: false,
+      };
     },
     homeFiles: async () => new Map(),
-    redacted: (text: string) => text,
-  } as ControlledComputer;
-  const owner = new BuildComputerLongRuns(computer);
-  expect(
-    await owner.run(
-      ["export-desktop-application"],
-      options(new AbortController().signal),
+    redacted: (text) => text,
+  });
+  const run = (signal = new AbortController().signal, timeoutS = 7080) =>
+    owner.run(["export-desktop-application"], {
+      work: ".rea-build",
+      stdout: ".rea-build/output.json",
+      files: {},
+      timeoutS,
+      signal,
+    });
+  const retained = async (
+    ...input: Parameters<typeof run>
+  ): Promise<ProviderCleanupError> => {
+    const failure = await run(...input).catch((error: unknown) => error);
+    if (!(failure instanceof ProviderCleanupError))
+      throw new Error("expected retained cleanup", { cause: failure });
+    return failure;
+  };
+  return {
+    owner,
+    run,
+    retained,
+    calls,
+    commands: () => calls.map(({ command }) => command),
+  };
+};
+
+const inOrder = (...answers: readonly object[]): Reply => {
+  let next = 0;
+  return () => {
+    const answer = answers[next++];
+    if (answer === undefined) throw new Error("unexpected extra call");
+    return answer;
+  };
+};
+
+const fails = (message: string): Reply => {
+  return () => {
+    throw new Error(message);
+  };
+};
+
+const cancels = (controller: AbortController): Reply => {
+  return () => {
+    controller.abort(new Error("cancelled"));
+    throw controller.signal.reason;
+  };
+};
+
+it("waits through several bounded calls for a command with a longer budget", async () => {
+  const { owner, run, calls, commands } = supervisedRuns({
+    poll: inOrder(
+      { pending: true },
+      { pending: true },
+      { finished: true, exit_code: 0, stdout_bytes: 17, stderr: "" },
     ),
-  ).toEqual({ stdoutBytes: 17, exitCode: 0, stderr: "" });
-  expect(budget).toBe(7080);
-  expect(calls).toEqual(["run-begin", "run-poll", "run-poll", "run-poll"]);
-  expect(Math.max(...timeouts)).toBeLessThanOrEqual(3600);
+  });
+  expect(await run()).toEqual({ stdoutBytes: 17, exitCode: 0, stderr: "" });
+  expect(calls[0]?.budget).toBe(7080);
+  expect(commands()).toEqual(["run-begin", "run-poll", "run-poll", "run-poll"]);
+  expect(Math.max(...calls.map(({ timeout }) => timeout))).toBeLessThanOrEqual(
+    3600,
+  );
   expect(owner.cleanupResources).toEqual([]);
 });
 
 it("retains an interrupted command until a later stop confirms it ended", async () => {
   const controller = new AbortController();
-  let stops = 0;
-  const computer = {
-    exec: async (argv: readonly string[]) => {
-      const command = argv[4];
-      if (command === "run-begin") return response({ started: true });
-      if (command === "run-poll") {
-        controller.abort(new Error("cancelled"));
-        throw controller.signal.reason;
-      }
-      if (command === "run-cancel")
-        return response(
-          ++stops === 1
-            ? { pending: true }
-            : {
-                finished: true,
-                exit_code: 130,
-                stdout_bytes: 12,
-                stderr: "stopped",
-              },
-        );
-      throw new Error(`unexpected ${String(command)}`);
-    },
-    homeFiles: async () => new Map(),
-    redacted: (text: string) => text,
-  } as ControlledComputer;
-  const owner = new BuildComputerLongRuns(computer);
-  const failure = await owner
-    .run(["export-desktop-application"], options(controller.signal))
-    .catch((error: unknown) => error);
-  if (!(failure instanceof ProviderCleanupError))
-    throw new Error("expected retained cleanup");
+  const { owner, retained } = supervisedRuns({
+    poll: cancels(controller),
+    cancel: inOrder(
+      { pending: true },
+      { ...STOPPED, stdout_bytes: 12, stderr: "stopped" },
+    ),
+  });
+  const failure = await retained(controller.signal);
   expect(failure.cleanupPrimary).toBeInstanceOf(AnalysisCancelledError);
   expect(owner.cleanupResources).toEqual([RETAINED_JOB]);
   expect(await owner.release()).toMatchObject({ verified: true });
@@ -110,69 +134,32 @@ it("retains an interrupted command until a later stop confirms it ended", async 
 
 it("retains cancellation arriving during failed final cleanup alongside the original error", async () => {
   const controller = new AbortController();
-  let stops = 0;
-  const computer = {
-    exec: async (argv: readonly string[]) => {
-      if (argv[4] === "run-begin") return response({ started: true });
-      if (argv[4] === "run-poll") throw new Error("connection failed");
-      if (argv[4] === "run-cancel") {
-        if (++stops === 1) {
-          controller.abort(new Error("cancelled"));
-          return response({ pending: true });
-        }
-        return response({ finished: true, exit_code: 130, stdout_bytes: 3 });
-      }
-      throw new Error("unexpected command");
+  const stop = inOrder({ pending: true }, STOPPED);
+  const { owner, retained } = supervisedRuns({
+    poll: fails("connection failed"),
+    cancel: (job) => {
+      controller.abort(new Error("cancelled"));
+      return stop(job);
     },
-    homeFiles: async () => new Map(),
-    redacted: (text: string) => text,
-  } as ControlledComputer;
-  const owner = new BuildComputerLongRuns(computer);
-  const failure = await owner
-    .run(["export-desktop-application"], options(controller.signal))
-    .catch((error: unknown) => error);
-  if (!(failure instanceof ProviderCleanupError))
-    throw new Error("expected retained cleanup");
+  });
+  const failure = await retained(controller.signal);
   expect(failure.cleanupPrimary).not.toBeInstanceOf(AnalysisCancelledError);
   expect(failure.cleanupPrimary?.userMessage).toContain("connection failed");
-  expect(
-    failure.cleanupPrimary?.secondaryFailures.some(
-      (secondary) => secondary instanceof AnalysisCancelledError,
-    ),
-  ).toBe(true);
+  expect(failure.cleanupPrimary?.secondaryFailures).toContainEqual(
+    expect.any(AnalysisCancelledError),
+  );
   expect(await owner.release()).toMatchObject({ verified: true });
 });
 
 it("returns a timeout while retaining a command that is still stopping", async () => {
-  let stops = 0;
-  const computer = {
-    exec: async (argv: readonly string[]) => {
-      if (argv[4] === "run-begin") return response({ started: true });
-      if (argv[4] === "run-poll")
-        return response({ pending: true, timed_out: true });
-      if (argv[4] === "run-cancel")
-        return response(
-          ++stops === 1
-            ? { pending: true, timed_out: true }
-            : {
-                finished: true,
-                timed_out: true,
-                exit_code: 130,
-                stdout_bytes: 0,
-              },
-        );
-      throw new Error("unexpected command");
-    },
-    homeFiles: async () => new Map(),
-    redacted: (text: string) => text,
-  } as ControlledComputer;
-  const owner = new BuildComputerLongRuns(computer);
-  const failure = await owner
-    .run(["export-desktop-application"], options(new AbortController().signal))
-    .catch((error: unknown) => error);
-  if (!(failure instanceof ProviderCleanupError))
-    throw new Error("expected retained cleanup");
-  expect(failure.cleanupPrimary?.userMessage).toContain(
+  const { owner, retained } = supervisedRuns({
+    poll: () => ({ pending: true, timed_out: true }),
+    cancel: inOrder(
+      { pending: true, timed_out: true },
+      { ...STOPPED, timed_out: true },
+    ),
+  });
+  expect((await retained()).cleanupPrimary?.userMessage).toContain(
     "exceeded its time budget",
   );
   expect(owner.cleanupResources).toEqual([RETAINED_JOB]);
@@ -180,141 +167,71 @@ it("returns a timeout while retaining a command that is still stopping", async (
 });
 
 it("enforces its deadline even if the supervisor never publishes a timeout", async () => {
-  const commands: string[] = [];
-  const computer = {
-    exec: async (argv: readonly string[]) => {
-      const command = argv[4] ?? "";
-      commands.push(command);
-      if (command === "run-begin") return response({ started: true });
-      if (command === "run-cancel") return response({ pending: true });
-      throw new Error("the expired job must not be polled");
-    },
-    homeFiles: async () => new Map(),
-    redacted: (text: string) => text,
-  } as ControlledComputer;
-  const owner = new BuildComputerLongRuns(computer);
-  const failure = await owner
-    .run(["export-desktop-application"], {
-      ...options(new AbortController().signal),
-      timeoutS: 0,
-    })
-    .catch((error: unknown) => error);
-  if (!(failure instanceof ProviderCleanupError))
-    throw new Error("expected retained cleanup");
+  const { owner, retained, commands } = supervisedRuns({
+    poll: fails("the expired job must not be polled"),
+    cancel: () => ({ pending: true }),
+  });
+  const failure = await retained(undefined, 0);
   expect(failure.cleanupPrimary?.userMessage).toContain(
     "exceeded its time budget",
   );
-  expect(commands).toEqual(["run-begin", "run-cancel"]);
+  expect(commands()).toEqual(["run-begin", "run-cancel"]);
   expect(owner.cleanupResources).toEqual([RETAINED_JOB]);
 });
 
 it("claims a not-yet-started job when cancellation interrupts its start", async () => {
   const controller = new AbortController();
-  const commands: string[] = [];
-  const computer = {
-    exec: async (argv: readonly string[]) => {
-      const command = argv[4] ?? "";
-      commands.push(command);
-      if (command === "run-begin") {
-        controller.abort(new Error("cancelled"));
-        throw controller.signal.reason;
-      }
-      if (command === "run-cancel") return response({ absent: true });
-      throw new Error("unexpected command");
-    },
-    homeFiles: async () => new Map(),
-    redacted: (text: string) => text,
-  } as ControlledComputer;
-  const owner = new BuildComputerLongRuns(computer);
-  await expect(
-    owner.run(["export-desktop-application"], options(controller.signal)),
-  ).rejects.toBeInstanceOf(AnalysisCancelledError);
-  expect(commands).toEqual(["run-begin", "run-cancel"]);
+  const { owner, run, commands } = supervisedRuns({
+    begin: cancels(controller),
+    cancel: () => ({ absent: true }),
+  });
+  await expect(run(controller.signal)).rejects.toBeInstanceOf(
+    AnalysisCancelledError,
+  );
+  expect(commands()).toEqual(["run-begin", "run-cancel"]);
   expect(owner.cleanupResources).toEqual([]);
 });
 
 it("retains a job whose cancellation cannot confirm ownership", async () => {
-  const computer = {
-    exec: async (argv: readonly string[]) => {
-      if (argv[4] === "run-begin") throw new Error("response lost");
-      if (argv[4] === "run-cancel")
-        return response({
-          error: "the command job ownership is not confirmed",
-        });
-      throw new Error("unexpected command");
-    },
-    homeFiles: async () => new Map(),
-    redacted: (text: string) => text,
-  } as ControlledComputer;
-  const owner = new BuildComputerLongRuns(computer);
-  await expect(
-    owner.run(
-      ["export-desktop-application"],
-      options(new AbortController().signal),
-    ),
-  ).rejects.toBeInstanceOf(ProviderCleanupError);
+  const { owner, retained } = supervisedRuns({
+    begin: fails("response lost"),
+    cancel: () => ({ error: "the command job ownership is not confirmed" }),
+  });
+  await retained();
   expect(await owner.release()).toMatchObject({ verified: false });
   expect(owner.cleanupResources).toEqual([RETAINED_JOB]);
 });
 
 it("preserves a completed command's receipt if the supervisor reports a later failure", async () => {
-  const computer = {
-    exec: async (argv: readonly string[]) => {
-      if (argv[4] === "run-begin") return response({ started: true });
-      if (argv[4] === "run-poll")
-        return response({
-          finished: true,
-          exit_code: 0,
-          stdout_bytes: 12,
-          error: "stderr close failed",
-        });
-      throw new Error("unexpected command");
-    },
-    homeFiles: async () => new Map(),
-    redacted: (text: string) => text,
-  } as ControlledComputer;
-  const owner = new BuildComputerLongRuns(computer);
-  const failure = await owner
-    .run(["export-desktop-application"], options(new AbortController().signal))
-    .catch((error: unknown) => error);
-  if (!(failure instanceof Error) || !("diagnostics" in failure))
-    throw new Error("expected command failure");
-  expect(failure.diagnostics).toMatchObject({
-    completed_command: {
-      stdout_bytes: 12,
-      exit_code: 0,
-      error: "stderr close failed",
-    },
+  const receipt = {
+    exit_code: 0,
+    stdout_bytes: 12,
+    error: "stderr close failed",
+  };
+  const { owner, run } = supervisedRuns({
+    poll: () => ({ finished: true, ...receipt }),
+  });
+  await expect(run()).rejects.toMatchObject({
+    diagnostics: { completed_command: receipt },
   });
   expect(owner.cleanupResources).toEqual([]);
 });
 
 it("retains an unsettled finished command until computer teardown clears it", async () => {
-  const computer = {
-    exec: async (argv: readonly string[]) => {
-      if (argv[4] === "run-begin") return response({ started: true });
-      if (argv[4] === "run-poll" || argv[4] === "run-cancel")
-        return response({
-          finished: true,
-          settled: false,
-          exit_code: 0,
-          stdout_bytes: 4,
-          stderr: "partial",
-          timed_out: true,
-          error:
-            "A process outside the supervised group still holds the command's stderr, so its output is incomplete.",
-        });
-      throw new Error("unexpected command");
-    },
-    homeFiles: async () => new Map(),
-    redacted: (text: string) => text,
-  } as ControlledComputer;
-  const owner = new BuildComputerLongRuns(computer);
-  const failure = await owner
-    .run(["export-desktop-application"], options(new AbortController().signal))
-    .catch((error: unknown) => error);
-  if (!(failure instanceof ProviderCleanupError))
-    throw new Error("expected retained cleanup");
+  const unsettled = () => ({
+    finished: true,
+    settled: false,
+    exit_code: 0,
+    stdout_bytes: 4,
+    stderr: "partial",
+    timed_out: true,
+    error: HELD_STDERR,
+  });
+  const { owner, retained } = supervisedRuns({
+    poll: unsettled,
+    cancel: unsettled,
+  });
+  const failure = await retained();
   expect(failure.cleanupPrimary?.userMessage).toContain(
     "outside the supervised group",
   );
@@ -330,55 +247,30 @@ it("retains an unsettled finished command until computer teardown clears it", as
 });
 
 it.each([
-  { cancelOutcome: "pending", exitCode: 0 },
-  { cancelOutcome: "transport failure", exitCode: 0 },
-  { cancelOutcome: "transport failure", exitCode: null },
+  { outcome: "pending", exitCode: 0, cancel: () => ({ pending: true }) },
+  { outcome: "transport failure", exitCode: 0, cancel: fails("lost") },
+  { outcome: "transport failure", exitCode: null, cancel: fails("lost") },
 ])(
-  "keeps a polled command receipt after $cancelOutcome (exit: $exitCode)",
-  async ({ cancelOutcome, exitCode }) => {
-    const computer = {
-      exec: async (argv: readonly string[]) => {
-        if (argv[4] === "run-begin") return response({ started: true });
-        if (argv[4] === "run-poll")
-          return response({
-            finished: true,
-            settled: false,
-            exit_code: exitCode,
-            stdout_bytes: 9,
-            stderr: "observed output",
-            timed_out: true,
-            cancelled: false,
-            error: "inherited stderr remains open",
-          });
-        if (argv[4] === "run-cancel") {
-          if (cancelOutcome === "transport failure")
-            throw new Error("transport lost");
-          return response({ pending: true });
-        }
-        throw new Error("unexpected command");
-      },
-      homeFiles: async () => new Map(),
-      redacted: (text: string) => text,
-    } as ControlledComputer;
-    const owner = new BuildComputerLongRuns(computer);
-    const failure = await owner
-      .run(
-        ["export-desktop-application"],
-        options(new AbortController().signal),
-      )
-      .catch((error: unknown) => error);
-    if (!(failure instanceof ProviderCleanupError))
-      throw new Error("expected retained cleanup");
-    const expected = {
-      completed_command: {
-        exit_code: exitCode,
-        stdout_bytes: 9,
-        stderr: "observed output",
-        settled: false,
-        timed_out: true,
-        cancelled: false,
-      },
+  "keeps a polled command receipt after $outcome (exit: $exitCode)",
+  async ({ exitCode, cancel }) => {
+    const receipt = {
+      settled: false,
+      exit_code: exitCode,
+      stdout_bytes: 9,
+      stderr: "observed output",
+      timed_out: true,
+      cancelled: false,
     };
+    const { owner, retained } = supervisedRuns({
+      poll: () => ({
+        finished: true,
+        ...receipt,
+        error: "inherited stderr remains open",
+      }),
+      cancel,
+    });
+    const failure = await retained();
+    const expected = { completed_command: receipt };
     expect(failure.diagnostics).toMatchObject(expected);
     expect(failure.cleanupPrimary?.diagnostics).toMatchObject(expected);
     expect(owner.cleanupResources).toEqual([RETAINED_JOB]);
@@ -390,139 +282,67 @@ it.each([
 
 it("keeps command facts when a later release first sees an unsettled result", async () => {
   const controller = new AbortController();
-  let stops = 0;
-  const computer = {
-    exec: async (argv: readonly string[]) => {
-      if (argv[4] === "run-begin") return response({ started: true });
-      if (argv[4] === "run-poll") {
-        controller.abort(new Error("cancelled"));
-        throw controller.signal.reason;
-      }
-      if (argv[4] === "run-cancel") {
-        stops += 1;
-        if (stops === 1) return response({ pending: true });
-        return response({
-          finished: true,
-          settled: false,
-          exit_code: 0,
-          stdout_bytes: 9,
-          stderr: "partial",
-          timed_out: true,
-          cancelled: false,
-          error:
-            "A process outside the supervised group still holds the command's stderr, so its output is incomplete.",
-        });
-      }
-      throw new Error("unexpected command");
-    },
-    homeFiles: async () => new Map(),
-    redacted: (text: string) => text,
-  } as ControlledComputer;
-  const owner = new BuildComputerLongRuns(computer);
-  const failure = await owner
-    .run(["export-desktop-application"], options(controller.signal))
-    .catch((error: unknown) => error);
-  if (!(failure instanceof ProviderCleanupError))
-    throw new Error("expected retained cleanup");
+  const receipt = {
+    exit_code: 0,
+    stdout_bytes: 9,
+    stderr: "partial",
+    timed_out: true,
+    cancelled: false,
+  };
+  const { owner, retained, commands } = supervisedRuns({
+    poll: cancels(controller),
+    cancel: inOrder(
+      { pending: true },
+      { finished: true, settled: false, ...receipt, error: HELD_STDERR },
+    ),
+  });
+  const failure = await retained(controller.signal);
   expect(failure.diagnostics).not.toHaveProperty("completed_command");
   expect(await owner.release()).toMatchObject({ verified: false });
-  expect(stops).toBe(2);
-  expect(failure.diagnostics).toMatchObject({
-    completed_command: {
-      stdout_bytes: 9,
-      exit_code: 0,
-      stderr: "partial",
-      timed_out: true,
-      cancelled: false,
-    },
-  });
+  expect(commands().filter((command) => command === "run-cancel")).toHaveLength(
+    2,
+  );
+  expect(failure.diagnostics).toMatchObject({ completed_command: receipt });
   owner.resolveAfterVerifiedComputerTeardown();
   expect(owner.cleanupResources).toEqual([]);
   expect(failure.cleanupIncomplete).toBe(false);
-  expect(failure.diagnostics).toMatchObject({
-    completed_command: { stdout_bytes: 9, exit_code: 0, stderr: "partial" },
-  });
+  expect(failure.diagnostics).toMatchObject({ completed_command: receipt });
 });
 
 it("preserves a new cancellation while retrying a previous job's cleanup", async () => {
   const first = new AbortController();
   const second = new AbortController();
-  let starts = 0;
   let stops = 0;
-  const computer = {
-    exec: async (argv: readonly string[]) => {
-      if (argv[4] === "run-begin") {
-        starts += 1;
-        return response({ started: true });
-      }
-      if (argv[4] === "run-poll") {
-        first.abort(new Error("first cancelled"));
-        throw first.signal.reason;
-      }
-      if (argv[4] === "run-cancel") {
-        stops += 1;
-        if (stops === 2) second.abort(new Error("second cancelled"));
-        return response(
-          stops < 3
-            ? { pending: true }
-            : { finished: true, exit_code: 130, stdout_bytes: 0 },
-        );
-      }
-      throw new Error("unexpected command");
+  const { owner, retained, commands } = supervisedRuns({
+    poll: cancels(first),
+    cancel: () => {
+      stops += 1;
+      if (stops === 2) second.abort(new Error("second cancelled"));
+      return stops < 3 ? { pending: true } : STOPPED;
     },
-    homeFiles: async () => new Map(),
-    redacted: (text: string) => text,
-  } as ControlledComputer;
-  const owner = new BuildComputerLongRuns(computer);
-  await expect(
-    owner.run(["export-desktop-application"], options(first.signal)),
-  ).rejects.toBeInstanceOf(ProviderCleanupError);
-  const failure = await owner
-    .run(["export-desktop-application"], options(second.signal))
-    .catch((error: unknown) => error);
-  if (!(failure instanceof ProviderCleanupError))
-    throw new Error("expected retained cleanup");
+  });
+  await retained(first.signal);
+  const failure = await retained(second.signal);
   expect(failure.cleanupPrimary).toBeInstanceOf(AnalysisCancelledError);
-  expect(starts).toBe(1);
+  expect(commands().filter((command) => command === "run-begin")).toHaveLength(
+    1,
+  );
   expect(await owner.release()).toMatchObject({ verified: true });
 });
 
 it("keeps a failure naming several jobs incomplete until each job stops", async () => {
   const stopped = new Set<string>();
   const jobs: string[] = [];
-  const computer = {
-    exec: async (argv: readonly string[]) => {
-      const { job } = JSON.parse(argv.slice(5).join("")) as { job: string };
-      if (argv[4] === "run-begin") {
-        jobs.push(job);
-        return response({ started: true });
-      }
-      if (argv[4] === "run-poll") throw new Error("connection failed");
-      if (argv[4] === "run-cancel")
-        return response(
-          stopped.has(job)
-            ? { finished: true, exit_code: 130, stdout_bytes: 0 }
-            : { pending: true },
-        );
-      throw new Error("unexpected command");
+  const { owner, retained } = supervisedRuns({
+    begin: (job) => {
+      jobs.push(job);
+      return { started: true };
     },
-    homeFiles: async () => new Map(),
-    redacted: (text: string) => text,
-  } as ControlledComputer;
-  const owner = new BuildComputerLongRuns(computer);
-  const run = () =>
-    owner
-      .run(
-        ["export-desktop-application"],
-        options(new AbortController().signal),
-      )
-      .catch((error: unknown) => error);
-  const [first, second] = await Promise.all([run(), run()]);
-  expect(first).toBeInstanceOf(ProviderCleanupError);
-  expect(second).toBeInstanceOf(ProviderCleanupError);
-  const both = await run();
-  if (!(both instanceof ProviderCleanupError))
-    throw new Error("expected retained cleanup");
+    poll: fails("connection failed"),
+    cancel: (job) => (stopped.has(job) ? STOPPED : { pending: true }),
+  });
+  const [first] = await Promise.all([retained(), retained()]);
+  const both = await retained();
   expect(jobs).toHaveLength(2);
   expect(both.cleanupResources).toHaveLength(2);
   stopped.add(jobs[0] ?? "");

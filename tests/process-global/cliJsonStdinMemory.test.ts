@@ -1,10 +1,10 @@
 import { Readable } from "node:stream";
 import { getHeapStatistics } from "node:v8";
 
-import { expect, it, vi } from "vitest";
+import { assert, expect, it, vi } from "vitest";
 
 import {
-  cliOperationFailurePayload,
+  CliAnalysisFailure,
   cliOutcomeFromResult,
 } from "../../src/cliLogging.js";
 import { parseCliJsonInput } from "../../src/cli/cliJsonInput.js";
@@ -49,9 +49,17 @@ it("refuses JSON stdin as measured exhaustion when its copies cannot fit", async
       code: "resource_constraint",
       details: { input_path: "-", input_reason: "too-large" },
     });
-    expect(cliOperationFailurePayload(outcome.value)).toStrictEqual(
-      outcome.failurePayload,
-    );
+    assert(outcome instanceof CliAnalysisFailure);
+    const fields = { input_path: "-", input_reason: "too-large" };
+    expect(outcome.value).toStrictEqual({
+      error: "Application workflow failed",
+      ...outcome.projection,
+      ...fields,
+    });
+    expect(outcome.failurePayload).toStrictEqual({
+      ...outcome.projection,
+      details: { ...outcome.projection.details, ...fields },
+    });
     expect(projectAnalysisError).toHaveBeenCalledTimes(1);
     if (!result.ok)
       expect(vi.mocked(projectAnalysisError).mock.calls[0]?.[0]).toBe(

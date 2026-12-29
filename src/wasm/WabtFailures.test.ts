@@ -9,6 +9,7 @@ import {
   WABT_RELEASE_LINE,
   WABT_VERSION,
   WASM_RESOURCE_DEFAULTS,
+  WASM_RESOURCE_MAXIMUMS,
 } from "../domain/wasm/wasmArtifact.js";
 import { OwnedCommandFailure } from "../process/OwnedCommand.js";
 import { UnclassifiedProviderFailure } from "../domain/unclassifiedProviderFailure.js";
@@ -226,6 +227,28 @@ it.each([
     expect(projected.remediation.action).toContain("REA_WABT_BIN_DIRECTORY");
   },
 );
+
+it("does not offer a larger input budget after unmeasured growth at the runtime maximum", () => {
+  const cause = new ArtifactReaderFailure(
+    "limit",
+    "Input grew during the read",
+    { boundary: "file-size" },
+  );
+  const projected = projectAnalysisError(
+    wabtFailure(cause, "artifact", "selected.wasm", {
+      commandTimeoutMs: 1000,
+      limits: {
+        ...WASM_RESOURCE_DEFAULTS,
+        inputBytes: WASM_RESOURCE_MAXIMUMS.inputBytes,
+      },
+    }),
+  );
+  expect(projected.code).toBe("resource_constraint");
+  expect(projected.details).not.toHaveProperty("limit");
+  expect(projected.details?.reported_limits).not.toHaveProperty(
+    "observed_file_bytes",
+  );
+});
 
 it.each([false, true])(
   "preserves the file-size boundary with cleanup=%s when an input exceeds its allowance",

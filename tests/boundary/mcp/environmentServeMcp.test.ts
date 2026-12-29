@@ -15,6 +15,8 @@ import {
 } from "@modelcontextprotocol/client";
 import { describe, expect } from "vitest";
 
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   environmentServeSource,
@@ -100,20 +102,16 @@ processTest.for(["different-content", "wrong-role", "matching"] as const)(
       analysisViewCaptureEvidence(capture),
     );
     const started = await serveReplayOnly(processes, {}, fixture);
-    const client = await connect(started.url);
-    try {
-      const response = await client.callTool({
-        name: "get_books_by_id",
-        arguments: { id: "1" },
-      });
-      expect(response.isError).toBeFalsy();
-      expect(response.structuredContent).toMatchObject({
-        body: mode === "matching" ? body : null,
-        replay: { body_recorded: mode === "matching" },
-      });
-    } finally {
-      await client.close();
-    }
+    const client = closedAfterTest(await connect(started.url));
+    const response = await client.callTool({
+      name: "get_books_by_id",
+      arguments: { id: "1" },
+    });
+    expect(response.isError).toBeFalsy();
+    expect(response.structuredContent).toMatchObject({
+      body: mode === "matching" ? body : null,
+      replay: { body_recorded: mode === "matching" },
+    });
   },
 );
 
@@ -133,24 +131,20 @@ processTest(
       "--port",
       "0",
     ]);
-    const client = await connect(started.url);
-    try {
-      const response = await client.callTool({
-        name: "get_contacts",
-        arguments: { maxSize: "20", offset: "0" },
-      });
-      expect(response.isError).toBeFalsy();
-      expect(response.structuredContent).toHaveProperty(
-        "body",
-        INITIAL_TRASH_ROWS[0]![2],
-      );
-      expect(response.structuredContent).toMatchObject({
-        replay: { record_ordinal: 0 },
-        state: { source: "recording", reason: "list-differs" },
-      });
-    } finally {
-      await client.close();
-    }
+    const client = closedAfterTest(await connect(started.url));
+    const response = await client.callTool({
+      name: "get_contacts",
+      arguments: { maxSize: "20", offset: "0" },
+    });
+    expect(response.isError).toBeFalsy();
+    expect(response.structuredContent).toHaveProperty(
+      "body",
+      INITIAL_TRASH_ROWS[0]![2],
+    );
+    expect(response.structuredContent).toMatchObject({
+      replay: { record_ordinal: 0 },
+      state: { source: "recording", reason: "list-differs" },
+    });
   },
 );
 
@@ -169,23 +163,19 @@ processTest(
       ]),
     );
     const started = await serveReplayOnly(processes, {}, fixture);
-    const client = await connect(started.url);
-    try {
-      const response = await client.callTool({
-        name: "get_contacts",
-        arguments: { maxSize: 2, withItems: true },
-      });
-      expect(response.isError).toBeFalsy();
-      expect(response.structuredContent).toMatchObject({
-        body: [{ id: 1, name: "Ada" }],
-        replay: {
-          exact_match: true,
-          recorded_query: "?maxSize=2&withItems=true",
-        },
-      });
-    } finally {
-      await client.close();
-    }
+    const client = closedAfterTest(await connect(started.url));
+    const response = await client.callTool({
+      name: "get_contacts",
+      arguments: { maxSize: 2, withItems: true },
+    });
+    expect(response.isError).toBeFalsy();
+    expect(response.structuredContent).toMatchObject({
+      body: [{ id: 1, name: "Ada" }],
+      replay: {
+        exact_match: true,
+        recorded_query: "?maxSize=2&withItems=true",
+      },
+    });
   },
 );
 
@@ -199,22 +189,18 @@ processTest(
       timedCaptureEvidence([["GET", "/api/books/1", body]]),
     );
     const started = await serveReplayOnly(processes, {}, fixture);
-    const client = await connect(started.url);
-    try {
-      const response = await client.callTool({
-        name: "get_books_by_id",
-        arguments: { id: "1" },
-      });
-      expect(response.isError).toBeFalsy();
-      expect(response.structuredContent).toMatchObject({ body });
-      const replayed = jsonObjectSchema.parse(
-        jsonObjectSchema.parse(response.structuredContent).body,
-      );
-      expect(Object.hasOwn(replayed, "__proto__")).toBe(true);
-      expect(Object.hasOwn(replayed, "constructor")).toBe(false);
-    } finally {
-      await client.close();
-    }
+    const client = closedAfterTest(await connect(started.url));
+    const response = await client.callTool({
+      name: "get_books_by_id",
+      arguments: { id: "1" },
+    });
+    expect(response.isError).toBeFalsy();
+    expect(response.structuredContent).toMatchObject({ body });
+    const replayed = jsonObjectSchema.parse(
+      jsonObjectSchema.parse(response.structuredContent).body,
+    );
+    expect(Object.hasOwn(replayed, "__proto__")).toBe(true);
+    expect(Object.hasOwn(replayed, "constructor")).toBe(false);
   },
 );
 
@@ -234,32 +220,27 @@ processTest(
     if (tool === undefined)
       throw new Error("Missing repeated-query fixture tool");
     const started = await serveReplayOnly(processes, {}, fixture);
-    const client = await connect(started.url);
-    try {
-      const { tools } = await client.listTools();
-      expect(
-        tools.find(({ name }) => name === tool.name)?.inputSchema.properties
-          ?.tag,
-      ).toMatchObject({
-        anyOf: [
-          { type: "string" },
-          { type: "number" },
-          { type: "boolean" },
-          { type: "array", items: { type: "string" } },
-        ],
-      });
-      const response = await client.callTool({
-        name: tool.name,
-        arguments: { tag: ["a", "c"] },
-      });
-      expect(response.isError).toBeFalsy();
-      expect(response.structuredContent).toMatchObject({
-        body: { selected: "c" },
-        replay: { exact_match: true, recorded_query: "?tag=a&tag=c" },
-      });
-    } finally {
-      await client.close();
-    }
+    const client = closedAfterTest(await connect(started.url));
+    const { tools } = await client.listTools();
+    expect(
+      tools.find(({ name }) => name === tool.name)?.inputSchema.properties?.tag,
+    ).toMatchObject({
+      anyOf: [
+        { type: "string" },
+        { type: "number" },
+        { type: "boolean" },
+        { type: "array", items: { type: "string" } },
+      ],
+    });
+    const response = await client.callTool({
+      name: tool.name,
+      arguments: { tag: ["a", "c"] },
+    });
+    expect(response.isError).toBeFalsy();
+    expect(response.structuredContent).toMatchObject({
+      body: { selected: "c" },
+      replay: { exact_match: true, recorded_query: "?tag=a&tag=c" },
+    });
   },
 );
 
@@ -271,86 +252,80 @@ describe("rea environment-serve --replay-only", () => {
       const started = await serveReplayOnly(processes);
       expect(started.url.hostname).toBe("127.0.0.1");
       expect(started.url.pathname).toBe("/mcp");
-      const client = await connect(started.url);
-      try {
-        const { tools } = await client.listTools();
-        expect(tools).toHaveLength(source.manifest.tools.length);
-        expect(tools.map(({ name }) => name).sort()).toEqual(
-          source.manifest.tools.map(({ name }) => name).sort(),
+      const client = closedAfterTest(await connect(started.url));
+      const { tools } = await client.listTools();
+      expect(tools).toHaveLength(source.manifest.tools.length);
+      expect(tools.map(({ name }) => name).sort()).toEqual(
+        source.manifest.tools.map(({ name }) => name).sort(),
+      );
+      for (const violation of tools.flatMap(advertisedInputDialectViolations)) {
+        expect(violation).toMatchObject({ rule: "type", detail: "untyped" });
+        const property = /^\$\.properties\.([^.]+)$/u.exec(violation.path);
+        const name = property?.[1] ?? "";
+        const tool = tools.find(
+          ({ name: listed }) => listed === violation.tool,
         );
-        for (const violation of tools.flatMap(
-          advertisedInputDialectViolations,
-        )) {
-          expect(violation).toMatchObject({ rule: "type", detail: "untyped" });
-          const property = /^\$\.properties\.([^.]+)$/u.exec(violation.path);
-          const name = property?.[1] ?? "";
-          const tool = tools.find(
-            ({ name: listed }) => listed === violation.tool,
-          );
-          expect(tool?.inputSchema.properties?.[name], violation.path).toEqual({
-            description: expect.stringMatching(/^Query parameter /u),
-            anyOf: [
-              { type: "string" },
-              { type: "number" },
-              { type: "boolean" },
-              { type: "array", items: { type: "string" } },
-            ],
-          });
-        }
-        const users = tools.find(({ name }) => name === "get_users_by_id");
-        expect(users?.description).toContain(
-          '; returns a JSON object with fields "id", "uid", "login", "email"; recorded statuses 200;',
-        );
-        expect(users?.annotations).toEqual({
-          readOnlyHint: true,
-          idempotentHint: true,
-          openWorldHint: false,
+        expect(tool?.inputSchema.properties?.[name], violation.path).toEqual({
+          description: expect.stringMatching(/^Query parameter /u),
+          anyOf: [
+            { type: "string" },
+            { type: "number" },
+            { type: "boolean" },
+            { type: "array", items: { type: "string" } },
+          ],
         });
-        const exact = await client.callTool({
-          name: "get_users_by_id",
-          arguments: { id: "3" },
-        });
-        expect(exact.isError).toBeFalsy();
-        expect(exact.structuredContent).toMatchObject({
-          status: 200,
-          content_type: "application/json",
-          body: { id: 3, login: "viewer" },
-          replay: {
-            exact_match: true,
-            evidence_id: source.evidenceId,
-            recorded_path: "/api/users/3",
-            recorded_query: null,
-            body_recorded: true,
-            truncated: false,
-          },
-        });
-        expect(exact._meta).toMatchObject({
-          provenance: { untrusted_content: true, source: "analysis_target" },
-        });
-        const inexact = await client.callTool({
-          name: "get_users_by_id",
-          arguments: { id: "999" },
-        });
-        expect(inexact.structuredContent).toMatchObject({
-          body: { login: "probe" },
-          replay: {
-            exact_match: false,
-            recorded_path: "/api/users/2",
-            record_ordinal: source.manifest.tools.find(
-              ({ name }) => name === "get_users_by_id",
-            )!.record_ordinals[0],
-          },
-        });
-        const folder = await client.callTool({
-          name: "get_folders_by_uid",
-          arguments: { uid: "general" },
-        });
-        expect(folder.structuredContent).toMatchObject({
-          replay: { recorded_path: "/api/folders/general" },
-        });
-      } finally {
-        await client.close();
       }
+      const users = tools.find(({ name }) => name === "get_users_by_id");
+      expect(users?.description).toContain(
+        '; returns a JSON object with fields "id", "uid", "login", "email"; recorded statuses 200;',
+      );
+      expect(users?.annotations).toEqual({
+        readOnlyHint: true,
+        idempotentHint: true,
+        openWorldHint: false,
+      });
+      const exact = await client.callTool({
+        name: "get_users_by_id",
+        arguments: { id: "3" },
+      });
+      expect(exact.isError).toBeFalsy();
+      expect(exact.structuredContent).toMatchObject({
+        status: 200,
+        content_type: "application/json",
+        body: { id: 3, login: "viewer" },
+        replay: {
+          exact_match: true,
+          evidence_id: source.evidenceId,
+          recorded_path: "/api/users/3",
+          recorded_query: null,
+          body_recorded: true,
+          truncated: false,
+        },
+      });
+      expect(exact._meta).toMatchObject({
+        provenance: { untrusted_content: true, source: "analysis_target" },
+      });
+      const inexact = await client.callTool({
+        name: "get_users_by_id",
+        arguments: { id: "999" },
+      });
+      expect(inexact.structuredContent).toMatchObject({
+        body: { login: "probe" },
+        replay: {
+          exact_match: false,
+          recorded_path: "/api/users/2",
+          record_ordinal: source.manifest.tools.find(
+            ({ name }) => name === "get_users_by_id",
+          )!.record_ordinals[0],
+        },
+      });
+      const folder = await client.callTool({
+        name: "get_folders_by_uid",
+        arguments: { uid: "general" },
+      });
+      expect(folder.structuredContent).toMatchObject({
+        replay: { recorded_path: "/api/folders/general" },
+      });
     },
   );
 
@@ -475,45 +450,41 @@ describe("rea environment-serve", () => {
         fixture.state.evidence_id,
       );
       expect(document?.rea_state.entities.length).toBeGreaterThan(0);
-      const client = await connect(started.url);
-      try {
-        const before = await client.callTool({
-          name: "get_users_by_id",
-          arguments: { id: "3" },
-        });
-        expect(before.structuredContent).toMatchObject({
-          body: { login: "viewer" },
-          state: { source: "state", view: "item", id: "3" },
-        });
-        await expect(
-          rpc("data/add", {
-            parts: [
-              {
-                kind: "data",
-                data: { rea_state: { ...document?.rea_state, entities: [] } },
-              },
-            ],
-          }),
-        ).resolves.toMatchObject({ result: {} });
-        const emptied = await client.callTool({
-          name: "get_users_by_id",
-          arguments: { id: "3" },
-        });
-        expect(emptied.isError).toBe(true);
-        expect(emptied._meta).toMatchObject({
-          provenance: { untrusted_content: true },
-        });
-        await expect(rpc("data/reset")).resolves.toMatchObject({ result: {} });
-        const restored = await client.callTool({
-          name: "get_users_by_id",
-          arguments: { id: "3" },
-        });
-        expect(restored.structuredContent).toMatchObject({
-          body: { login: "viewer" },
-        });
-      } finally {
-        await client.close();
-      }
+      const client = closedAfterTest(await connect(started.url));
+      const before = await client.callTool({
+        name: "get_users_by_id",
+        arguments: { id: "3" },
+      });
+      expect(before.structuredContent).toMatchObject({
+        body: { login: "viewer" },
+        state: { source: "state", view: "item", id: "3" },
+      });
+      await expect(
+        rpc("data/add", {
+          parts: [
+            {
+              kind: "data",
+              data: { rea_state: { ...document?.rea_state, entities: [] } },
+            },
+          ],
+        }),
+      ).resolves.toMatchObject({ result: {} });
+      const emptied = await client.callTool({
+        name: "get_users_by_id",
+        arguments: { id: "3" },
+      });
+      expect(emptied.isError).toBe(true);
+      expect(emptied._meta).toMatchObject({
+        provenance: { untrusted_content: true },
+      });
+      await expect(rpc("data/reset")).resolves.toMatchObject({ result: {} });
+      const restored = await client.callTool({
+        name: "get_users_by_id",
+        arguments: { id: "3" },
+      });
+      expect(restored.structuredContent).toMatchObject({
+        body: { login: "viewer" },
+      });
     },
   );
 });

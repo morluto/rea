@@ -2,9 +2,8 @@ import { createHash } from "node:crypto";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { gzipSync } from "node:zlib";
-import { expect, it } from "vitest";
-import { createDeferred } from "../../../tests/fixtures/binarySession.js";
-import { awaitAcknowledgement } from "../../../tests/fixtures/lifecycleAcknowledgement.js";
+import { expect, it, vi } from "vitest";
+import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
 import { ArtifactReaderFailure } from "../../resources/ArtifactReader.js";
 import {
   inspectKernelBuildConfigInputSchema,
@@ -699,8 +698,7 @@ it("honors an abort raised while the parse is running", async () => {
   ]) {
     const controller = new AbortController();
     const reason = new Error(`abort during ${stage}`);
-    const reached = createDeferred<void>();
-    const release = createDeferred<void>();
+    const gate = phaseGate();
     let readsAfterBoundary = 0;
     let paused = false;
     const pending = parseKernelBuildConfigFromHandle(
@@ -710,8 +708,7 @@ it("honors an abort raised while the parse is running", async () => {
           if (paused) readsAfterBoundary += 1;
           if (selectedRead(offset, length)) {
             paused = true;
-            reached.resolve();
-            await release.promise;
+            await gate.hold();
           }
           return bytes.subarray(offset, offset + length);
         },
@@ -721,9 +718,9 @@ it("honors an abort raised while the parse is running", async () => {
       controller.signal,
     );
     try {
-      await awaitAcknowledgement(reached.promise, pending, stage);
+      await gate.reached(pending, stage);
       controller.abort(reason);
-      release.resolve();
+      gate.release();
       const failure = await pending.catch((cause: unknown) => cause);
       expect(failure).toBeInstanceOf(ArtifactReaderFailure);
       if (!(failure instanceof ArtifactReaderFailure))
@@ -732,51 +729,62 @@ it("honors an abort raised while the parse is running", async () => {
       expect(failure.cause).toBe(reason);
       expect(readsAfterBoundary).toBe(0);
     } finally {
-      release.resolve();
+      gate.release();
       await pending.catch(() => undefined);
     }
   }
 });
 
-it("yields to the event loop while decoding and validating one long value", async () => {
-  const input = inspectKernelBuildConfigInputSchema.parse({
-    path: artifactPath,
-    max_config_bytes: 16 << 20,
-  });
-  const artifact = { path: artifactPath, sha256: "ab".repeat(32), bytes: 0 };
-  const bytes = embeddedKernelConfig(
-    `CONFIG_EXTRA_FIRMWARE="${"a".repeat(8 << 20)}"\n`,
-  );
-  let turns = 0;
-  let running = true;
-  const tick = (): void => {
-    turns += 1;
-    if (running) setImmediate(tick);
-  };
-  setImmediate(tick);
-  const seen: number[] = [];
-  const signal = {
-    get aborted() {
-      seen.push(turns);
-      return false;
-    },
-    reason: undefined,
-  } as unknown as AbortSignal;
-  try {
-    const report = await parseKernelBuildConfigFromHandle(
-      bufferByteSource(bytes),
-      artifact,
-      input,
-      signal,
-    );
-    expect(report.config).toMatchObject({ status: "present", option_count: 1 });
-  } finally {
-    running = false;
-  }
-  const parsing = new Set(seen.slice(seen.indexOf(seen[1] ?? -1)));
-  expect(parsing.size).toBeGreaterThanOrEqual(8);
-});
-
+it.each(["one long value", "no markers"] as const)(
+  "yields to the event loop while scanning %s",
+  async (scenario) => {
+    const longValue = scenario === "one long value";
+    const bytes = longValue
+      ? embeddedKernelConfig(`CONFIG_EXTRA_FIRMWARE="${"a".repeat(8 << 20)}"\n`)
+      : Buffer.alloc(8 << 20, 0x49);
+    const input = inspectKernelBuildConfigInputSchema.parse({
+      path: artifactPath,
+      ...(longValue ? { max_config_bytes: 16 << 20 } : {}),
+    });
+    const signal = new AbortController().signal;
+    const seen: number[] = [];
+    let turns = 0;
+    const tick = (): void => {
+      turns += 1;
+      timer = setImmediate(tick);
+    };
+    const checkpoints = vi
+      .spyOn(signal, "aborted", "get")
+      .mockImplementation(() => {
+        seen.push(turns);
+        return false;
+      });
+    let timer = setImmediate(tick);
+    try {
+      const report = await parseKernelBuildConfigFromHandle(
+        bufferByteSource(bytes),
+        { path: artifactPath, sha256: "ab".repeat(32), bytes: bytes.length },
+        input,
+        signal,
+      );
+      if (longValue)
+        expect(report.config).toMatchObject({
+          status: "present",
+          option_count: 1,
+        });
+      else {
+        expect(report.config.status).toBe("absent");
+        expect(report.banner.status).toBe("absent");
+      }
+      expect(
+        new Set(seen.slice(longValue ? 1 : 0)).size,
+      ).toBeGreaterThanOrEqual(8);
+    } finally {
+      clearImmediate(timer);
+      checkpoints.mockRestore();
+    }
+  },
+);
 it("does not keep the decoded config alive through a one-entry page", async () => {
   setFlagsFromString("--expose-gc");
   const gc = runInNewContext("gc") as () => void;
@@ -804,42 +812,6 @@ it("does not keep the decoded config alive through a one-entry page", async () =
     Array.from({ length: 8 }, () => KEPT),
   );
   expect(retained).toBeLessThan(2 << 20);
-});
-
-it("yields to the event loop while marker searches find nothing", async () => {
-  const input = inspectKernelBuildConfigInputSchema.parse({
-    path: artifactPath,
-  });
-  const artifact = { path: artifactPath, sha256: "ab".repeat(32), bytes: 0 };
-  const bytes = Buffer.alloc(8 << 20, 0x49);
-  let turns = 0;
-  let running = true;
-  const tick = (): void => {
-    turns += 1;
-    if (running) setImmediate(tick);
-  };
-  setImmediate(tick);
-  const seen = new Set<number>();
-  const signal = {
-    get aborted() {
-      seen.add(turns);
-      return false;
-    },
-    reason: undefined,
-  } as unknown as AbortSignal;
-  try {
-    const report = await parseKernelBuildConfigFromHandle(
-      bufferByteSource(bytes),
-      artifact,
-      input,
-      signal,
-    );
-    expect(report.config.status).toBe("absent");
-    expect(report.banner.status).toBe("absent");
-  } finally {
-    running = false;
-  }
-  expect(seen.size).toBeGreaterThanOrEqual(8);
 });
 
 it("finds markers that straddle a search window boundary", async () => {

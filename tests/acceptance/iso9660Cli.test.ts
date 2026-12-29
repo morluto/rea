@@ -39,13 +39,20 @@ const occurrenceFacts = (inventory: ArtifactInventoryResult) =>
       left.logical_path.localeCompare(right.logical_path),
     );
 
-cliTest(
-  "keeps an ISO descriptor when its system area resembles a truncated cartridge",
-  async ({ cli }) => {
+cliTest.for([
+  {
+    label: "a truncated cartridge",
+    marker: Buffer.from([0x4e, 0x45, 0x53, 0x1a, 255]),
+  },
+  { label: "a Godot pack", marker: Buffer.from("GDPC") },
+  { label: "a UnityFS bundle", marker: Buffer.from("UnityFS") },
+])(
+  "keeps an ISO descriptor when its system area resembles $label",
+  async ({ marker }, { cli }) => {
     const root = await createTestTempDirectory("rea-iso9660-claims-");
     const path = join(root, "image.bin");
     const { bytes } = buildIso9660Image();
-    bytes.set([0x4e, 0x45, 0x53, 0x1a, 255]);
+    bytes.set(marker);
     await writeFile(path, bytes);
     const { graph } = readArtifactInspection(
       await cli.run({ arguments: ["inspect-artifact", path, "--json"] }),
@@ -53,7 +60,7 @@ cliTest(
     expect(graph.manifest.root_format).toBe("iso9660");
     expect(graph.coverage.status).toBe("unknown");
     expect(graph.limitations).toContain(
-      "5 nonzero byte(s) in the ISO 9660 system area, the first at offset 0, were not interpreted.",
+      `${String(marker.length)} nonzero byte(s) in the ISO 9660 system area, the first at offset 0, were not interpreted.`,
     );
   },
 );

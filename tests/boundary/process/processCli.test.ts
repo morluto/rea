@@ -502,7 +502,7 @@ it("reports the JSON depth constraint through the compiled comparison CLI", asyn
   const root = await createTestTempDirectory("rea-process-cli-");
   const left = join(root, "left.json");
   const right = join(root, "right.json");
-  const input = INVESTIGATION_EXAMPLES.compare_process_captures.input;
+  const input = INVESTIGATION_EXAMPLES.compare_process_captures;
   await writeFile(left, JSON.stringify(input.left));
   await writeFile(right, JSON.stringify(input.right));
   const cli = fileURLToPath(

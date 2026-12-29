@@ -1,4 +1,7 @@
 import { writeFile } from "node:fs/promises";
+import { relative, sep } from "node:path";
+
+import { parseTestSelection } from "./test-selection.mjs";
 
 /** @implements {import("vitest/node").Reporter} */
 export default class TestTimingReporter {
@@ -27,12 +30,30 @@ export default class TestTimingReporter {
         phases,
       };
     });
+    const success = reason === "passed" && errors.length === 0;
+    const root = process.cwd();
+    const selection = process.env.CI_CURATED_WINDOWS_SELECTION;
+    let selectionPassed;
+    if (success && selection) {
+      const plan = parseTestSelection(selection);
+      const paths = files.map(({ name }) =>
+        relative(root, name).split(sep).join("/"),
+      );
+      selectionPassed =
+        plan.mode === "selected" &&
+        plan.shards === 1 &&
+        files.every(({ state }) => state === "passed") &&
+        new Set(paths.map((path) => path.toLowerCase())).size ===
+          files.length &&
+        plan.files.every((file) => paths.includes(file));
+    }
     await writeFile(
       "test-timings.json",
       JSON.stringify({
         version: 1,
-        root: process.cwd(),
-        success: reason === "passed" && errors.length === 0,
+        root,
+        success,
+        selectionPassed,
         reason,
         unhandledErrors: errors.length,
         files,

@@ -1,3 +1,4 @@
+import { createDeferred } from "../fixtures/deferred.js";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { mkdir, rename, writeFile, type FileHandle } from "node:fs/promises";
@@ -364,12 +365,9 @@ it("preserves the caller's explicit null cancellation reason through dyld provid
 
 it("waits for an in-flight final dyld close before completing provider close", async () => {
   const { client, controller } = await fixture();
-  let release: () => void = () => {};
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const gate = createDeferred<void>();
   fault.onClose = async () => {
-    if (fault.closeCount === 2) await gate;
+    if (fault.closeCount === 2) await gate.promise;
   };
   const running = client.execute(
     "trace_dylib_resolution",
@@ -386,7 +384,7 @@ it("waits for an in-flight final dyld close before completing provider close", a
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(closed).toBe(false);
     controller.abort(null);
-    release();
+    gate.resolve();
     await expect(running).resolves.toMatchObject({
       ok: false,
       error: { reason: "cancelled", cause: null },
@@ -394,7 +392,7 @@ it("waits for an in-flight final dyld close before completing provider close", a
     await expect(closing).resolves.toMatchObject({ ok: true });
     expect(fault.handles.every((handle) => handle.fd === -1)).toBe(true);
   } finally {
-    release();
+    gate.resolve();
     await running;
   }
 });

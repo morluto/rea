@@ -1,3 +1,4 @@
+import { createDeferred } from "../fixtures/deferred.js";
 import { createCommandCli } from "../support/cli/commandCli.js";
 import { readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -12,7 +13,8 @@ import { registerCutterCommands } from "../../src/cli/cutterCommands.js";
 import { registerWasmCommands } from "../../src/cli/wasmCommands.js";
 import { wasmArtifactModule } from "../../src/composition/wasm.js";
 import { analysisErrorProjectionSchema } from "../../src/domain/analysisErrorProjectionSchema.js";
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../src/cli/contractCliDescription.js";
+import { CUTTER_TOOL_CONTRACTS } from "../../src/contracts/cutterToolContracts.js";
 import { CutterBridgeService } from "../../src/cutter/CutterBridgeService.js";
 import { AnalysisOutputError } from "../../src/domain/analysisErrorCore.js";
 import { cutterDiscoveryLimitations } from "../../src/domain/cutterDiscovery.js";
@@ -21,7 +23,6 @@ import { parseEvidence } from "../../src/domain/evidence.js";
 import { createEvidenceBundle } from "../../src/domain/evidenceBundle.js";
 import { ProviderCleanupError } from "../../src/domain/providerCleanupError.js";
 import { err, ok } from "../../src/domain/result.js";
-import { OwnedFileHandle } from "../../src/filesystem/OwnedFileHandle.js";
 import { silentLogger } from "../../src/logger.js";
 import { analysisViewLayoutEvidence } from "../fixtures/analysisView.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
@@ -29,6 +30,12 @@ import {
   wasmArtifactExecution,
   wasmArtifactFixture,
 } from "../fixtures/wasm/artifact.js";
+import { interceptFileCloses } from "../support/interceptFileCloses.js";
+
+const discoverySchema = contractNamed(
+  CUTTER_TOOL_CONTRACTS,
+  "list_cutter_sessions",
+).outputSchema;
 
 const host = vi.hoisted(() => ({
   listeners: new Map<string, () => void>(),
@@ -65,7 +72,7 @@ afterEach(() => {
 });
 
 const cutterDiscoveryFixture = () =>
-  toolContract("list_cutter_sessions").outputSchema.parse({
+  discoverySchema.parse({
     sessions: [
       {
         session_id: "00000000-0000-4000-8000-000000000001",
@@ -93,15 +100,14 @@ const cutterDiscoveryFixture = () =>
   });
 
 const finalCloseGate = () => {
-  let enter!: () => void;
-  let release!: () => void;
-  const entered = new Promise<void>((resolve) => {
-    enter = resolve;
-  });
-  const pending = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return { enter, release, entered, pending };
+  const entered = createDeferred<void>();
+  const pending = createDeferred<void>();
+  return {
+    enter: entered.resolve,
+    release: pending.resolve,
+    entered: entered.promise,
+    pending: pending.promise,
+  };
 };
 
 it.each([
@@ -113,7 +119,6 @@ it.each([
 ] as const)(
   "retains registered Cutter discovery through final close: %s",
   async (scenario) => {
-    const discoverySchema = toolContract("list_cutter_sessions").outputSchema;
     const discovery = cutterDiscoveryFixture();
     const cleanup = new ProviderCleanupError(
       "cutter",
@@ -474,15 +479,12 @@ it.each([
         if (phase === "source-resolution-failure") queueInterrupt();
         return resolved;
       });
-    const originalClose = OwnedFileHandle.prototype.close;
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        await originalClose.call(this);
-        expect(this.handle.fd).toBe(-1);
-        if (signal !== "control" && phase === "close") interrupt();
-        if (phase.startsWith("authentication")) queueInterrupt();
-      });
+    const close = interceptFileCloses(async ({ owner, close }) => {
+      await close();
+      expect(owner.handle.fd).toBe(-1);
+      if (signal !== "control" && phase === "close") interrupt();
+      if (phase.startsWith("authentication")) queueInterrupt();
+    });
     const cli = createCommandCli();
     registerAnalysisViewCommands(cli, silentLogger);
     let output = "";

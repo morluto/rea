@@ -66,8 +66,10 @@ export const createBfltDecoder = (
 ): Result<RegionDecoder<BfltExecutable>, RegionDecodeFailure> => {
   const refusal = regionFileSizeLimit(fileBytes, BFLT_MAX_FILE_BYTES);
   if (refusal !== undefined) return refusal;
-  const expansionBudget =
-    expandedBytes ?? artifactExpansionBudgetBytes(fileBytes);
+  const expansionBudget = artifactExpansionBudgetBytes(
+    fileBytes,
+    expandedBytes,
+  );
   return ok(
     createBufferedRegionDecoder(fileBytes, (bytes) =>
       parseBflt(bytes, expansionBudget),
@@ -188,7 +190,8 @@ export const parseBflt = (
   const limitations: string[] = [];
   let complete = true;
 
-  if (!KNOWN_REVISIONS.has(revision))
+  const recognizedRevision = KNOWN_REVISIONS.has(revision);
+  if (!recognizedRevision)
     limitations.push(
       `Revision ${String(revision)} is not a known bFLT revision (2 or 4); header fields are reported using the revision 4 layout.`,
     );
@@ -376,6 +379,8 @@ export const parseBflt = (
     reportUnmapped(tableRead ? relocEnd : dataEnd, image.length, source);
   }
   reportUnmapped(storedEnd, bytes.length, "file");
+  if (!recognizedRevision || (!oldFormat && unknownFlags !== 0))
+    complete = false;
   const truncated = relocations.length < relocCount && tableRead;
   if (truncated)
     limitations.push(

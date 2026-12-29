@@ -21,7 +21,7 @@ import {
 } from "../../fixtures/mcpAdvertisedSchemaValidity.js";
 import { servedCatalog } from "../../../src/application/environment/environmentState.js";
 import { environmentToolAnswer } from "../../../src/application/environment/environmentToolAnswer.js";
-import { createEnvironmentMcpServer } from "../../../src/server/environment/serveEnvironment.js";
+import { createEnvironmentMcpServer } from "../../../src/server/environment/environmentMcpServer.js";
 import { servedFrom } from "../../fixtures/environmentStateServing.js";
 import type { TimedCaptureRow } from "../../fixtures/analysisView.js";
 import {

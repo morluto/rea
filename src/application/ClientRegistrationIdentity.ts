@@ -49,6 +49,7 @@ import {
   installedReaPackageEvidence,
   nixRegistrationLauncher,
   removedReaInstallation,
+  startsSameReaBuild,
   type RemovedReaInstallation,
 } from "./InstalledReaPackage.js";
 
@@ -80,6 +81,17 @@ export const invokingPackageRunner = (
   )?.startsWith("bun/") === true
     ? "bunx"
     : "npx";
+};
+
+export const cliInvocation = (
+  environment: Readonly<NodeJS.ProcessEnv>,
+  platform: NodeJS.Platform,
+  packageSpecifier: string = PRODUCT_IDENTITY.packageName,
+): string => {
+  const runner = invokingPackageRunner(environment, platform);
+  return runner === undefined
+    ? PRODUCT_IDENTITY.cliBinary
+    : `${runner} ${packageSpecifier}`;
 };
 
 export const withoutPackageRunnerIdentity = (
@@ -392,6 +404,20 @@ const entrypointOwnership = (
   if (evidence === "verified")
     return { identity: "owned", installation: "other" };
   return evidence === "unknown" ? { identity: "unknown" } : { identity };
+};
+
+const runtimeScriptOwnership = (
+  script: string,
+  currentCommandPath: string,
+): EntrypointOwnership => {
+  const ownership = entrypointOwnership(
+    entrypointIdentity(script, currentCommandPath),
+    script,
+  );
+  return ownership.installation === "other" &&
+    startsSameReaBuild(script, currentCommandPath)
+    ? { ...ownership, installation: "same_build" }
+    : ownership;
 };
 
 const otherRuntimeScriptOwnership = (
@@ -714,7 +740,7 @@ export interface ClientRegistrationCommandFacts {
     | "package_runner"
     | "unknown";
   readonly entrypoint: string | undefined;
-  readonly installation?: "current" | "other";
+  readonly installation?: "current" | "same_build" | "other";
   readonly removedInstallation?: RemovedReaInstallation;
   readonly independentFallback?: boolean;
   readonly package:
@@ -874,10 +900,7 @@ const inspectDirectRegistrationCommand = (
           : "runtime_script",
       ...(selectedEntrypoint === undefined || !currentPathAvailable
         ? { identity: "unknown" }
-        : entrypointOwnership(
-            entrypointIdentity(selectedEntrypoint, currentCommandPath),
-            selectedEntrypoint,
-          )),
+        : runtimeScriptOwnership(selectedEntrypoint, currentCommandPath)),
       entrypoint: selectedEntrypoint,
       package: undefined,
     };

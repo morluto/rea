@@ -32,12 +32,18 @@ function packIncompleteRange(range) {
     : range;
 }
 
+function hasTwoKeys(value) {
+  let count = 0;
+  let lastKey;
+  for (const key in value) {
+    if (++count > 2) return Object.keys(value).length === 2;
+    lastKey = key;
+  }
+  return count === 2 && Object.hasOwn(value, lastKey);
+}
+
 function plainRange(range) {
-  return (
-    Object.keys(range).length === 2 &&
-    Object.keys(range.start).length === 2 &&
-    Object.keys(range.end).length === 2
-  );
+  return hasTwoKeys(range) && hasTwoKeys(range.start) && hasTwoKeys(range.end);
 }
 
 function pack(range, lines) {

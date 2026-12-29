@@ -15,11 +15,13 @@ const read = (
     nameIndex = 2,
     parameter = "",
     second = false,
+    firstName = "",
     locals = 2,
     budget = new Budget(4096),
   } = {},
 ) => {
   const strings = parameter ? [uri, name, parameter] : [uri, name];
+  const firstNameIndex = firstName ? strings.push(firstName) : 2;
   const pool = [
     1,
     1,
@@ -35,7 +37,7 @@ const read = (
     members.length,
     ...members,
     second ? 3 : 2,
-    ...(second ? [7, 2, 2] : []),
+    ...(second ? [7, 2, firstNameIndex] : []),
     kind,
     nameIndex,
     index,
@@ -128,6 +130,67 @@ it("keeps the multiname index without resolving the declaration or choosing a na
   });
 });
 
+it.each([{}, lookup])(
+  "keeps a descendant search distinct from a child read for %j",
+  (options) => {
+    expect(method([0xd1, 0x59, 1, 0x48], options).reconstruction).toEqual({
+      status: "inferred",
+      source: 'return AVM2.getdescendants(arg1, 1, "draw");',
+    });
+    expect(
+      method([0xd1, 0x59, 1, 0x59, 2, 0x48], {
+        ...options,
+        second: true,
+        parameter: "data",
+        firstName: "section",
+        name: "item",
+      }).reconstruction,
+    ).toEqual({
+      status: "inferred",
+      source:
+        'return AVM2.getdescendants(AVM2.getdescendants(data, 1, "section"), 2, "item");',
+    });
+    expect(method([0x59, 1, 0x48], options).reconstruction).toEqual({
+      status: "malformed",
+      offset: 0,
+    });
+  },
+);
+
+it("keeps a descendant lookup on the stack for the filter test", () => {
+  expect(
+    method([0xd1, 0x59, 2, 0x78, 0x48], {
+      ...lookup,
+      second: true,
+      name: 'a."b',
+    }).reconstruction,
+  ).toEqual({
+    status: "inferred",
+    source: 'return AVM2.checkfilter(AVM2.getdescendants(arg1, 2, "a.\\"b"));',
+  });
+});
+
+it.each([
+  { nameIndex: 0 },
+  { members: [0, 1] },
+  { members: [] },
+  { uri: "game.ui" },
+  { name: "game.item" },
+  { parameter: "AVM2" },
+])("declines an ambiguous descendant name or notation for %j", (options) => {
+  expect(method([0xd1, 0x59, 1, 0x48], options).reconstruction).toEqual({
+    status: "unsupported",
+    offset: 1,
+  });
+});
+
+it("does not turn a scope search into a descendant receiver", () => {
+  expect(method([0x5d, 1, 0x59, 1, 0x48], lookup).reconstruction).toEqual({
+    status: "unsupported",
+    offset: 2,
+  });
+});
+
 it("distinguishes the name and set indices and quotes the local name", () => {
   expect(
     method([0xd1, 0x66, 2, 0x48], {
@@ -157,6 +220,7 @@ it.each([
 it.each([
   { op: 0x66, methodName: "getproperty" },
   { op: 0x59, methodName: "getdescendants" },
+  { op: 0x6a, methodName: "deleteproperty" },
 ])(
   "retains the attribute name and pool index for $methodName",
   ({ op, methodName }) => {
@@ -202,6 +266,8 @@ it.each([
 it.each([
   [0xd1, 0x59, 1, 0x48],
   [0xd1, 0x66, 1, 0x48],
+  [0xd1, 0x6a, 1, 0x48],
+  [0xd1, 0x26, 0x61, 1, 0x47],
 ])(
   "keeps wildcard attributes and null namespace sets unresolved %#",
   (...code) => {
@@ -213,11 +279,23 @@ it.each([
     ]) {
       expect(method(code, { ...options, kind: 14 }).reconstruction).toEqual({
         status: "unsupported",
-        offset: 1,
+        offset: code.length - 3,
       });
     }
   },
 );
+
+it("writes the selected attribute without losing its namespace set", () => {
+  const options = { ...lookup, kind: 14 };
+  expect(method([0xd1, 0x26, 0x61, 1, 0x47], options).reconstruction).toEqual({
+    status: "inferred",
+    source: 'AVM2.setproperty(arg1, AVM2.attribute(1, "draw"), true);',
+  });
+  expect(method([0xd1, 0x61, 1, 0x47], options).reconstruction).toEqual({
+    status: "malformed",
+    offset: 1,
+  });
+});
 
 it("leaves attribute values on the stack for the next operation", () => {
   expect(

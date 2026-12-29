@@ -1,12 +1,7 @@
 import { expect, it } from "vitest";
 import { UniffiLibraryService } from "./UniffiLibraryService.js";
 import type { UniffiLibrary } from "../../domain/native/uniffiLibrary.js";
-
-const identity = {
-  id: "fixture-uniffi-library",
-  name: "Source-owned UniFFI reader seam",
-  version: "1",
-};
+import { UNIFFI_LIBRARY_PROVIDER } from "../../domain/investigationProviders.js";
 
 const report: UniffiLibrary = {
   artifact: {
@@ -22,15 +17,9 @@ const report: UniffiLibrary = {
       contract_version: 26,
       metadata: [],
       objects: [],
-      functions: [
-        {
-          name: "version",
-          symbol: "uniffi_engine_fn_func_version",
-          checksum: 1,
-        },
-      ],
+      functions: [],
       callback_interfaces: [],
-      runtime_symbols: 0,
+      runtime_symbols: 3,
       unclassified_symbols: [],
     },
   ],
@@ -41,12 +30,21 @@ const report: UniffiLibrary = {
 it("refuses a report with more exports than the caller allowed", async () => {
   const service = new UniffiLibraryService({
     close: async () => {},
-    identity,
+    identity: UNIFFI_LIBRARY_PROVIDER,
     inspect: async () => ({ ok: true, value: report }),
   });
   const result = await service.inspect({
     path: report.artifact.path,
     max_entries: 2,
   });
-  expect(result.ok).toBe(false);
+  expect(result).toMatchObject({
+    ok: false,
+    error: { _tag: "AnalysisOutputError" },
+  });
+  const exact = await service.inspect({
+    path: report.artifact.path,
+    max_entries: 3,
+  });
+  if (!exact.ok) throw exact.error;
+  expect(exact.value.normalized_result).toEqual(report);
 });

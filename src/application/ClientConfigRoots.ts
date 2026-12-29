@@ -1,7 +1,10 @@
 import { join, posix, resolve, win32 } from "node:path";
 
 import { err, ok, type Result } from "../domain/result.js";
-import { isQualifiedCallerPath } from "../filesystem/callerPath.js";
+import {
+  appendCallerPath,
+  isQualifiedCallerPath,
+} from "../filesystem/callerPath.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { windowsAppDataRoots } from "./MsixPackageStorage.js";
 
@@ -28,7 +31,7 @@ export const absoluteXdgConfigHome = ({
   const value = env.XDG_CONFIG_HOME;
   return value !== undefined && posix.isAbsolute(value)
     ? value
-    : posix.join(home, ".config");
+    : appendCallerPath(home, ".config", "linux");
 };
 
 export const mcporterExpandHome = (

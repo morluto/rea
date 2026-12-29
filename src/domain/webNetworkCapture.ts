@@ -361,7 +361,10 @@ const refineCoverage = (
 export const webNetworkCapturePayloadSchema = z
   .union([
     z.strictObject({ ...payloadShape, qlog: qlogCaptureFactsSchema }),
-    z.strictObject(payloadShape),
+    z.strictObject({
+      ...payloadShape,
+      limitations: z.array(z.string()).exactOptional(),
+    }),
   ])
   .superRefine(refineCoverage);
 export const webNetworkCaptureArtifactSchema = z.strictObject({

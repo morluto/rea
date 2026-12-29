@@ -1,11 +1,17 @@
 import { webBundleAnalysisSchema } from "../../../src/domain/webBundleAnalysis.js";
 import { expect } from "vitest";
 
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { BROWSER_TOOL_CONTRACTS } from "../../../src/contracts/browserToolContracts.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+
+const webBundleContract = contractNamed(
+  BROWSER_TOOL_CONTRACTS,
+  "analyze_web_bundle",
+);
 
 const capturedSource = `
 const dynamic = globalThis.options;
@@ -35,8 +41,7 @@ document.modelContext.registerTool({
 `;
 
 const inspectDeclarations = (document: unknown) => {
-  const parsed =
-    toolContract("analyze_web_bundle").outputSchema.parse(document);
+  const parsed = webBundleContract.outputSchema.parse(document);
   const parsedEvidence = parseEvidence(parsed);
   return {
     evidence: parsedEvidence,
@@ -94,7 +99,6 @@ cliTest(
           : undefined,
     });
     try {
-      const contract = toolContract("analyze_web_bundle");
       const cliReply = await cli.run({
         arguments: [
           "analyze-web-bundle",
@@ -113,14 +117,12 @@ cliTest(
 
       const { call } = await connectLocalToolsMcp();
       const input = {
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 0,
         include_script_sources: true,
         fetch_source_maps: false,
       };
-      const response = await call(contract.name, input);
+      const response = await call(webBundleContract.name, input);
       expect(response.isError, JSON.stringify(response)).not.toBe(true);
       const mcpAnalysis = inspectDeclarations(response.structuredContent);
       expectCoverageCases(mcpAnalysis.declarations);

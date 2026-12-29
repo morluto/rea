@@ -39,6 +39,33 @@ it("uses the same canonical option flags as command help", () => {
   expect(manifest).not.toContain("--dryRun");
 });
 
+it("marks required option flags in the full Markdown manifest", () => {
+  const command: CliCommandEntry = {
+    name: "sample",
+    definition: {
+      options: z.object({
+        sourceFile: z.string().describe("Source path"),
+        member: z.array(z.string()).describe("Repeat for each entry"),
+        label: z.string().optional().describe("Display name"),
+        limit: z.number().default(16).optional().describe("Row limit"),
+      }),
+      run: () => new CliOutcome(undefined),
+    },
+    operations: [],
+    source: { kind: "host" },
+  };
+
+  const manifest = formatLlmsFull("rea", [command]);
+  expect(manifest).toContain(
+    "| `--source-file` | `string` |  | **Required.** Source path |",
+  );
+  expect(manifest).toContain(
+    "| `--member` | `array` |  | **Required.** Repeat for each entry |",
+  );
+  expect(manifest).toContain("| `--label` | `string` |  | Display name |");
+  expect(manifest).toContain("| `--limit` | `number` | `16` | Row limit |");
+});
+
 it("renders distinct union types in full manifest argument and option tables", () => {
   const command: CliCommandEntry = {
     name: "sample",

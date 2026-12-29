@@ -1,3 +1,5 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
+import { browserScenarioCaptureSchema } from "../domain/browserScenarioCapture.js";
 import { primaryAnalysisError } from "../domain/analysisErrorBase.js";
 import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
@@ -153,14 +155,6 @@ const scenario = browserScenarioSchema.parse({
   },
 });
 
-const deferred = () => {
-  let resolve: () => void = () => undefined;
-  const promise = new Promise<void>((complete) => {
-    resolve = complete;
-  });
-  return { promise, resolve };
-};
-
 const connectedScenarioInput = (
   serviceWorkers: "block" | "allow",
   storage: unknown = scenario.storage,
@@ -307,7 +301,7 @@ const prepareHeldPolicyRestoration = async () => {
   const context = await prepareAttachedCleanup("block");
   const restoration = phaseGate();
   const { promise: transportClosed, resolve: signalTransportClosed } =
-    deferred();
+    createDeferred<void>();
   mocks.policyTransportClose.mockImplementation(async () => {
     signalTransportClosed();
   });
@@ -581,8 +575,9 @@ it("does not repeat a stop confirmed by storage during a late retry", async () =
     {},
     { signal: cancellation.signal },
   );
-  const { promise: held, resolve: finishRestoration } = deferred();
-  const { promise: started, resolve: restorationStarted } = deferred();
+  const { promise: held, resolve: finishRestoration } = createDeferred<void>();
+  const { promise: started, resolve: restorationStarted } =
+    createDeferred<void>();
   mocks.policySend.mockImplementation(async (method: string) => {
     if (method === "Runtime.evaluate") {
       restorationStarted();
@@ -1655,7 +1650,8 @@ it("expires the response at the cleanup deadline while retaining the same releas
 });
 
 it("retains late opening failure cleanup after cancellation until the exact profile lease recovers", async () => {
-  const { promise: profileAttempt, resolve: profileStarted } = deferred();
+  const { promise: profileAttempt, resolve: profileStarted } =
+    createDeferred<void>();
   let denied = true;
   const lease = new AnalysisCleanupLease(async () => {
     profileStarted();
@@ -2094,6 +2090,28 @@ it.each(
           },
         },
       });
+      if (!cleanupFails) {
+        expect(projectAnalysisError(result.error)).toMatchObject({
+          code: "cancelled",
+          category: "cancelled",
+          details: {
+            partial_observation: { kind: "browser-scenario-observation" },
+          },
+        });
+        const partial = result.error.partialObservation;
+        const capture = browserScenarioCaptureSchema.parse(
+          partial !== undefined &&
+            "kind" in partial &&
+            partial.kind === "browser-scenario-observation"
+            ? partial.capture
+            : undefined,
+        );
+        expect(capture.completeness.status).toBe("incomplete");
+        expect(capture.steps.map(({ step_id }) => step_id)).toEqual([
+          "scenario_start",
+          ...input.actions.map(({ step_id }) => step_id),
+        ]);
+      }
       expect(waitForTimeout).toHaveBeenCalledOnce();
       expect(content).toHaveBeenCalledOnce();
       expect(cleanup.close).toHaveBeenCalledOnce();

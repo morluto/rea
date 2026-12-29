@@ -166,8 +166,10 @@ try {
         "Changed file list exceeds the CI output limit. Running full typed lint.",
       );
     const configuredThreads = Number(process.env.REA_OXLINT_THREADS);
+    const githubActions = process.env.GITHUB_ACTIONS === "true";
+    const changedInActions = githubActions && changedFiles !== null;
     const defaultUntypedThreads = Math.min(
-      process.env.GITHUB_ACTIONS === "true" ? 4 : 2,
+      githubActions ? 4 : 2,
       availableParallelism(),
     );
     const untypedThreads =
@@ -203,8 +205,10 @@ try {
                 "../../node_modules/.bin",
                 process.platform === "win32" ? "tsgolint.cmd" : "tsgolint",
               ),
-            GOMAXPROCS: process.env.GOMAXPROCS ?? "1",
-            GOMEMLIMIT: process.env.GOMEMLIMIT ?? "1024MiB",
+            GOMAXPROCS:
+              process.env.GOMAXPROCS ?? (changedInActions ? "2" : "1"),
+            GOMEMLIMIT:
+              process.env.GOMEMLIMIT ?? (changedInActions ? "3GiB" : "1024MiB"),
           }
         : process.env,
     );

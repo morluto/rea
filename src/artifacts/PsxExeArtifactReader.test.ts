@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 
 import { describe, expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -161,22 +163,20 @@ describe("PS-X EXE reader", () => {
 
   it("charges both members against artifact_limits.expanded_bytes", async () => {
     const exe = psxExe();
-    const reader = new PsxExeArtifactReader(await write(exe), undefined, 16);
-    try {
-      await expect(async () => {
-        for await (const entry of reader.entries()) void entry;
-      }).rejects.toMatchObject({
-        reason: "limit",
-        boundary: "capacity",
-        readerLimit: {
-          parameter: "artifact_limits.expanded_bytes",
-          effective_value: 16,
-          required_value: exe.length,
-        },
-      });
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(
+      new PsxExeArtifactReader(await write(exe), undefined, 16),
+    );
+    await expect(async () => {
+      for await (const entry of reader.entries()) void entry;
+    }).rejects.toMatchObject({
+      reason: "limit",
+      boundary: "capacity",
+      readerLimit: {
+        parameter: "artifact_limits.expanded_bytes",
+        effective_value: 16,
+        required_value: exe.length,
+      },
+    });
   });
 });
 

@@ -51,6 +51,12 @@ const projectSelectedArtifactFailure = (operation: string, cause: unknown) =>
     translateArtifactFailure(operation, "/selected/artifact", cause),
   );
 
+const withFailedClose = (failure: ArtifactReaderFailure) =>
+  ArtifactReaderFailure.withCleanup(failure, {
+    reason: "close failed",
+    resources: ["handle"],
+  });
+
 it("projects a Zstandard frame-cap as an adjustable artifact limit", () => {
   expect(
     translateArtifactFailure(
@@ -266,6 +272,9 @@ it("preserves an oversized lower bound without suggesting an impossible increase
     },
   });
   expect(projected).not.toHaveProperty("details.reader_limit.required_value");
+  expect(projected.remediation.action).not.toContain(projected.message);
+  expect(projected.remediation.action).toContain("No supported increase");
+  expect(projected.message).not.toContain("No supported increase");
   expect(failure.message).toContain(
     "at least " + lowerBound.toString() + " bytes",
   );
@@ -300,6 +309,8 @@ it("preserves adjustable reader admission facts and gives cleanup priority", () 
   expect(adjustable.remediation.action).toContain(
     "retry the same complete artifact",
   );
+  expect(adjustable.remediation.action).not.toContain(adjustable.message);
+  expect(adjustable.message).not.toContain("retry");
   const wrapped = ArtifactReaderFailure.withCleanup(failure, {
     reason: "Reader descriptor release failed",
     resources: ["owned input descriptor"],
@@ -331,10 +342,7 @@ it.each(["capacity", "file-size", "memory"] as const)(
       message: failure.message,
       details: { boundary, detail: failure.message },
     });
-    const wrapped = ArtifactReaderFailure.withCleanup(failure, {
-      reason: "close failed",
-      resources: ["handle"],
-    });
+    const wrapped = withFailedClose(failure);
     expect(
       projectSelectedArtifactFailure("inventory_artifact", wrapped),
     ).toMatchObject({
@@ -348,10 +356,7 @@ it("reports a parser limit even when artifact cleanup also fails", () => {
   const failure = new ArtifactReaderFailure("limit", "Plist decode limit", {
     parserLimit: { name: "plist-decode-bytes", maximum: 512 },
   });
-  const wrapped = ArtifactReaderFailure.withCleanup(failure, {
-    reason: "close failed",
-    resources: ["handle"],
-  });
+  const wrapped = withFailedClose(failure);
   expect(
     projectSelectedArtifactFailure("inspect_keyed_archive", wrapped),
   ).toMatchObject({
@@ -390,10 +395,7 @@ it("keeps a fixed reader ceiling's refusal through cleanup wrapping and public p
     message: failure.message,
     details: { refusal },
   });
-  const wrapped = ArtifactReaderFailure.withCleanup(failure, {
-    reason: "close failed",
-    resources: ["handle"],
-  });
+  const wrapped = withFailedClose(failure);
   const projected = projectSelectedArtifactFailure("inspect_artifact", wrapped);
   expect(projected).toMatchObject({
     code: "cleanup_incomplete",
@@ -457,10 +459,7 @@ it("names the failed integrity check through cleanup wrapping and public project
   ).toMatchObject({
     details: { reason: "integrity", integrity_check: "container-identity" },
   });
-  const wrapped = ArtifactReaderFailure.withCleanup(failure, {
-    reason: "close failed",
-    resources: ["handle"],
-  });
+  const wrapped = withFailedClose(failure);
   expect(
     projectSelectedArtifactFailure("inventory_artifact", wrapped),
   ).toMatchObject({
@@ -500,13 +499,16 @@ it("keeps the named integrity check through descriptor cleanup", async () => {
       },
     ),
   );
-  expect(
-    projectSelectedArtifactFailure("extract_artifact", wrapped),
-  ).toMatchObject({
+  const error = translateArtifactFailure("extract_artifact", path, wrapped);
+  expect(projectAnalysisError(error)).toMatchObject({
     code: "cleanup_incomplete",
     details: { integrity_check: "read-coverage", resources: [path] },
   });
   await scope.close();
+  expect(error.cleanupIncomplete).toBe(false);
+  expect(projectAnalysisError(error)).toMatchObject({
+    details: { reason: "integrity", integrity_check: "read-coverage" },
+  });
 });
 
 it.each([

@@ -6,6 +6,8 @@ import { finished } from "node:stream/promises";
 
 import { describe, expect, it } from "vitest";
 
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+
 import type { ArtifactEntry } from "../../../src/resources/ArtifactReader.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { phaseArrival } from "../../support/lifecycleHarness.js";
@@ -110,46 +112,42 @@ describe("DirectoryArtifactReader.open", () => {
       const original = Buffer.alloc(originalBytes, 0x61);
       if (tail !== 0) original.write("end", originalBytes - tail);
       await writeFile(path, original);
-      const reader = new DirectoryArtifactReader(root);
-      try {
-        const entry = await sampleEntry(reader);
-        const stream = await reader.open(entry);
-        const firstChunk = phaseArrival();
-        const consumed = finished(stream, { cleanup: true }).catch(
-          (cause: unknown) => cause,
-        );
-        let observedBytes = 0;
-        const observed = createHash("sha256");
-        stream.on("data", (chunk: Buffer) => {
-          if (observedBytes === 0) {
-            stream.pause();
-            firstChunk.arrive();
-          }
-          observedBytes += chunk.length;
-          observed.update(chunk);
-        });
-        try {
-          await firstChunk.reached(consumed, "first directory artifact chunk");
-          if (mutation === "truncate")
-            await writeFile(path, "short replacement\n");
-          else await appendFile(path, Buffer.alloc(originalBytes, 0x62));
-          stream.resume();
-          expect(await consumed).toMatchObject({
-            reason: "integrity",
-            integrityCheck: "member-identity",
-          });
-          if (mutation === "grow") {
-            expect(observedBytes).toBe(originalBytes);
-            expect(observed.digest("hex")).toBe(
-              createHash("sha256").update(original).digest("hex"),
-            );
-          } else expect(observedBytes).toBeLessThanOrEqual(originalBytes);
-        } finally {
-          stream.destroy();
-          await consumed;
+      const reader = closedAfterTest(new DirectoryArtifactReader(root));
+      const entry = await sampleEntry(reader);
+      const stream = await reader.open(entry);
+      const firstChunk = phaseArrival();
+      const consumed = finished(stream, { cleanup: true }).catch(
+        (cause: unknown) => cause,
+      );
+      let observedBytes = 0;
+      const observed = createHash("sha256");
+      stream.on("data", (chunk: Buffer) => {
+        if (observedBytes === 0) {
+          stream.pause();
+          firstChunk.arrive();
         }
+        observedBytes += chunk.length;
+        observed.update(chunk);
+      });
+      try {
+        await firstChunk.reached(consumed, "first directory artifact chunk");
+        if (mutation === "truncate")
+          await writeFile(path, "short replacement\n");
+        else await appendFile(path, Buffer.alloc(originalBytes, 0x62));
+        stream.resume();
+        expect(await consumed).toMatchObject({
+          reason: "integrity",
+          integrityCheck: "member-identity",
+        });
+        if (mutation === "grow") {
+          expect(observedBytes).toBe(originalBytes);
+          expect(observed.digest("hex")).toBe(
+            createHash("sha256").update(original).digest("hex"),
+          );
+        } else expect(observedBytes).toBeLessThanOrEqual(originalBytes);
       } finally {
-        await reader.close();
+        stream.destroy();
+        await consumed;
       }
     },
   );

@@ -2,8 +2,13 @@
 // could not be read. These retired carriers and spellings must not return:
 // each one restated a kind the model owns. Worker protocols use the model's
 // kinds (`malformed`, `truncated`) on the wire, too.
-const RETIRED_NAME =
-  /\b(?:Analysis(?:Unsupported|Malformed)TargetError|MachoReadIssue|FatSliceRangeIssue|format_failure)\b/u;
+const retiredNames = [
+  "AnalysisUnsupportedTargetError",
+  "AnalysisMalformedTargetError",
+  "MachoReadIssue",
+  "FatSliceRangeIssue",
+  "format_failure",
+].map((name) => ({ name, pattern: new RegExp("\\b" + name + "\\b", "u") }));
 
 const RETIRED_FORMAT_PATTERNS = [
   /\breason\s*(?::|===?|!==?)\s*["']format["']/u,
@@ -15,6 +20,8 @@ const RETIRED_FORMAT_PATTERNS = [
 ];
 
 export const usesRetiredTargetFailureVocabulary = (content) =>
-  RETIRED_NAME.test(content) ||
+  retiredNames.some(
+    ({ name, pattern }) => content.includes(name) && pattern.test(content),
+  ) ||
   ((content.includes('"format') || content.includes("'format")) &&
     RETIRED_FORMAT_PATTERNS.some((pattern) => pattern.test(content)));

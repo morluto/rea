@@ -1,3 +1,4 @@
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -87,20 +88,11 @@ mcpTest(
       confidence: "derived",
     });
 
-    let stdout = "";
-    let exitCode = 0;
-    await createCli({}).serve(
-      ["inspect-firmware-architecture-candidates", blobPath, "--json"],
-      {
-        env: {},
-        exit: (code) => {
-          exitCode = code;
-        },
-        stdout: (chunk) => {
-          stdout += chunk;
-        },
-      },
-    );
+    const { stdout, exitCode } = await serveInProcessCli(createCli({}), [
+      "inspect-firmware-architecture-candidates",
+      blobPath,
+      "--json",
+    ]);
     expect(exitCode).toBe(0);
     const cliEvidence = toolContract(
       "inspect_firmware_architecture_candidates",

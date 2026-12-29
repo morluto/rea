@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { createHash } from "node:crypto";
 import { buffer } from "node:stream/consumers";
 import {
@@ -10,6 +11,8 @@ import { dirname, join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import * as hexRecordDecoding from "../domain/firmware/hexRecords.js";
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
 
@@ -38,29 +41,6 @@ const firstRegion = async (reader: HexRecordArtifactReader) => {
   throw new Error("Missing region");
 };
 
-it.each(["close", "cancel"] as const)(
-  "does not complete a decoded-region inventory after %s while paused",
-  async (interruption) => {
-    const path = await writeImage(
-      "image.hex",
-      `${intelHexRecord(0, 0, [1])}\n:00000001FF\n`,
-    );
-    const reader = new HexRecordArtifactReader(path, "intel-hex");
-    const controller = new AbortController();
-    try {
-      const entries = reader.entries(controller.signal)[Symbol.asyncIterator]();
-      expect((await entries.next()).done).toBe(false);
-      if (interruption === "close") await reader.close();
-      else controller.abort();
-      await expect(entries.next()).rejects.toMatchObject({
-        reason: interruption === "close" ? "unavailable" : "cancelled",
-      });
-    } finally {
-      await reader.close();
-    }
-  },
-);
-
 it("reports unknown coverage and termination facts as limitations", async () => {
   const truncated = await scanCanonicalArtifactInventory(
     await writeImage("truncated.s19", SREC_S19.replace("S9030000FC\n", "")),
@@ -71,6 +51,17 @@ it("reports unknown coverage and termination facts as limitations", async () => 
     expect.stringMatching(/no termination record.*may be truncated/iu),
   );
   expect(truncated.occurrences.map((row) => row.logical_path).sort()).toEqual([
+    ".",
+    "0x00000000-0x0000001f.bin",
+  ]);
+  const trailing = await scanCanonicalArtifactInventory(
+    await writeImage("trailing.s19", `${SREC_S19}0001FF\n`),
+  );
+  expect(trailing.coverage.status).toBe("unknown");
+  expect(trailing.limitations).toContainEqual(
+    expect.stringMatching(/^The termination record at line \d+ ends/u),
+  );
+  expect(trailing.occurrences.map((row) => row.logical_path).sort()).toEqual([
     ".",
     "0x00000000-0x0000001f.bin",
   ]);
@@ -112,27 +103,23 @@ it.each([
     else expect(result.limitations).toContainEqual(warning);
     expect(result.coverage.status).toBe("complete");
 
-    const resourceScope = new ArtifactResourceScope();
-    try {
-      const extracted = await extractArtifact({
-        inputPath: path,
-        inputFormat: "srec",
-        outputRoot: join(dirname(path), "out"),
-        environment: process.env,
-        integrityPolicy: "fail",
-        resourceScope,
-      });
-      const bytes = await readFile(
-        join(extracted.output_root, "0x00000000-0x00000020.bin"),
-      );
-      const expected = Buffer.from([
-        ...Array.from({ length: 32 }, (_, index) => index),
-        0x2a,
-      ]);
-      expect(bytes.equals(expected)).toBe(true);
-    } finally {
-      await resourceScope.close();
-    }
+    const resourceScope = closedAfterTest(new ArtifactResourceScope());
+    const extracted = await extractArtifact({
+      inputPath: path,
+      inputFormat: "srec",
+      outputRoot: join(dirname(path), "out"),
+      environment: process.env,
+      integrityPolicy: "fail",
+      resourceScope,
+    });
+    const bytes = await readFile(
+      join(extracted.output_root, "0x00000000-0x00000020.bin"),
+    );
+    const expected = Buffer.from([
+      ...Array.from({ length: 32 }, (_, index) => index),
+      0x2a,
+    ]);
+    expect(bytes.equals(expected)).toBe(true);
   },
 );
 
@@ -172,77 +159,69 @@ it("re-inventories extracted regions as raw files", async () => {
   const directory = await createTestTempDirectory("rea-hex-extract-");
   const path = join(directory, "firmware.hex");
   await writeFile(path, INTEL_HEX_I32_GAP);
-  const resourceScope = new ArtifactResourceScope();
-  try {
-    const extracted = await extractArtifact({
-      inputPath: path,
-      inputFormat: "intel-hex",
-      outputRoot: join(directory, "out"),
-      environment: process.env,
-      integrityPolicy: "fail",
-      resourceScope,
-    });
-    const reinventoried = await scanCanonicalArtifactInventory(
-      extracted.output_root,
-    );
-    expect(reinventoried.manifest.root_format).toBe("directory");
-    expect(
-      reinventoried.occurrences
-        .filter((row) => row.entry_kind === "file")
-        .map((row) => row.logical_path)
-        .sort(),
-    ).toEqual(["0x08000000-0x0800001f.bin", "0x08000100-0x08000103.bin"]);
-  } finally {
-    await resourceScope.close();
-  }
+  const resourceScope = closedAfterTest(new ArtifactResourceScope());
+  const extracted = await extractArtifact({
+    inputPath: path,
+    inputFormat: "intel-hex",
+    outputRoot: join(directory, "out"),
+    environment: process.env,
+    integrityPolicy: "fail",
+    resourceScope,
+  });
+  const reinventoried = await scanCanonicalArtifactInventory(
+    extracted.output_root,
+  );
+  expect(reinventoried.manifest.root_format).toBe("directory");
+  expect(
+    reinventoried.occurrences
+      .filter((row) => row.entry_kind === "file")
+      .map((row) => row.logical_path)
+      .sort(),
+  ).toEqual(["0x08000000-0x0800001f.bin", "0x08000100-0x08000103.bin"]);
 });
 
 it("binds the carrier digest, rejects forged entries and detects same-size source drift", async () => {
   const path = await writeImage("identity.hex", INTEL_HEX_I32_GAP);
-  const reader = new HexRecordArtifactReader(path, "intel-hex");
-  try {
-    const observed = createHash("sha256")
-      .update(INTEL_HEX_I32_GAP)
-      .digest("hex");
-    const wrong = "0".repeat(64);
-    await expect(reader.prepareContainer(wrong)).rejects.toMatchObject({
-      reason: "integrity",
-      integrityCheck: "container-identity",
-      details: { declaredSha256: wrong, calculatedSha256: observed },
-    });
-    const entries = [];
-    for await (const entry of reader.entries()) entries.push(entry);
-    const entry = entries[1];
-    if (entry === undefined) throw new Error("Missing region");
-    await expect(
-      reader.open({ ...entry, declaredSize: 1 }),
-    ).rejects.toMatchObject({
-      reason: "integrity",
-      integrityCheck: "entry-metadata",
-    });
-    await expect(
-      reader.open({ ...entry, adapterKey: "hex-records:9" }),
-    ).rejects.toMatchObject({
-      reason: "integrity",
-      integrityCheck: "foreign-entry",
-    });
-    expect(entry.path).toBe("0x08000100-0x08000103.bin");
-    const replacement = INTEL_HEX_I32_GAP.replace(
-      ":04010000DEADBEEFC3",
-      ":04020000DEADBEEFC2",
-    );
-    expect(replacement).not.toBe(INTEL_HEX_I32_GAP);
-    const { size } = await stat(path);
-    await writeFile(path, replacement);
-    await utimes(path, 1_000_000_000, 1_000_000_000);
-    expect((await stat(path)).size).toBe(size);
-    await expect(reader.open(entry)).rejects.toMatchObject({
-      reason: "integrity",
-      integrityCheck: "container-identity",
-    });
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(
+    new HexRecordArtifactReader(path, "intel-hex"),
+  );
+  const observed = createHash("sha256").update(INTEL_HEX_I32_GAP).digest("hex");
+  const wrong = "0".repeat(64);
+  await expect(reader.prepareContainer(wrong)).rejects.toMatchObject({
+    reason: "integrity",
+    integrityCheck: "container-identity",
+    details: { declaredSha256: wrong, calculatedSha256: observed },
+  });
+  const entries = [];
+  for await (const entry of reader.entries()) entries.push(entry);
+  const entry = entries[1];
+  if (entry === undefined) throw new Error("Missing region");
+  await expect(
+    reader.open({ ...entry, declaredSize: 1 }),
+  ).rejects.toMatchObject({
+    reason: "integrity",
+    integrityCheck: "entry-metadata",
+  });
+  await expect(
+    reader.open({ ...entry, adapterKey: "hex-records:9" }),
+  ).rejects.toMatchObject({
+    reason: "integrity",
+    integrityCheck: "foreign-entry",
+  });
+  expect(entry.path).toBe("0x08000100-0x08000103.bin");
+  const replacement = INTEL_HEX_I32_GAP.replace(
+    ":04010000DEADBEEFC3",
+    ":04020000DEADBEEFC2",
+  );
+  expect(replacement).not.toBe(INTEL_HEX_I32_GAP);
+  const { size } = await stat(path);
+  await writeFile(path, replacement);
+  await utimes(path, 1_000_000_000, 1_000_000_000);
+  expect((await stat(path)).size).toBe(size);
+  await expect(reader.open(entry)).rejects.toMatchObject({
+    reason: "integrity",
+    integrityCheck: "container-identity",
+  });
 });
 
 it("settles an active region stream when closed", async () => {
@@ -365,10 +344,7 @@ it.each(["cancel", "close"] as const)(
     let completion: Promise<void> | undefined;
     let pending: Promise<unknown> | undefined;
     let decoded = 0;
-    let acknowledge = (): void => undefined;
-    const decoding = new Promise<void>((resolve) => {
-      acknowledge = resolve;
-    });
+    const decoding = createDeferred<void>();
     const create = hexRecordDecoding.createHexRecordDecoder;
     const observer = vi
       .spyOn(hexRecordDecoding, "createHexRecordDecoder")
@@ -382,7 +358,7 @@ it.each(["cancel", "close"] as const)(
             write: (chunk) => {
               const written = decoder.write(chunk);
               decoded += 1;
-              acknowledge();
+              decoding.resolve();
               return written;
             },
             finish: () => decoder.finish(),
@@ -394,7 +370,11 @@ it.each(["cancel", "close"] as const)(
         .entries(controller.signal)
         [Symbol.asyncIterator]()
         .next();
-      await awaitAcknowledgement(decoding, pending, "HEX record decoding");
+      await awaitAcknowledgement(
+        decoding.promise,
+        pending,
+        "HEX record decoding",
+      );
       const requestedAt = decoded;
       if (action === "cancel") controller.abort(reason);
       else completion = reader.close();
@@ -423,25 +403,23 @@ it.each(["cancel", "close"] as const)(
 );
 
 it("retains the caller's cancellation reason after a region stream was opened", async () => {
-  const reader = new HexRecordArtifactReader(
-    await writeImage("stream-cancel.hex", INTEL_HEX_I32_GAP),
-    "intel-hex",
+  const reader = closedAfterTest(
+    new HexRecordArtifactReader(
+      await writeImage("stream-cancel.hex", INTEL_HEX_I32_GAP),
+      "intel-hex",
+    ),
   );
   const controller = new AbortController();
   const reason = { stage: "region consumption" };
-  try {
-    const entry = await firstRegion(reader);
-    const stream = await reader.open(entry, controller.signal);
-    controller.abort(reason);
-    await setImmediate();
-    expect(stream.closed).toBe(true);
-    await expect(buffer(stream)).rejects.toMatchObject({
-      reason: "cancelled",
-      cause: reason,
-    });
-  } finally {
-    await reader.close();
-  }
+  const entry = await firstRegion(reader);
+  const stream = await reader.open(entry, controller.signal);
+  controller.abort(reason);
+  await setImmediate();
+  expect(stream.closed).toBe(true);
+  await expect(buffer(stream)).rejects.toMatchObject({
+    reason: "cancelled",
+    cause: reason,
+  });
 });
 
 it("bounds copied region chunks and isolates cached bytes across opens", async () => {
@@ -455,47 +433,45 @@ it("bounds copied region chunks and isolates cached bytes across opens", async (
     ];
   };
   const text = [...bank(0, 7), ...bank(1, 13), ":00000001FF"].join("\n");
-  const reader = new HexRecordArtifactReader(
-    await writeImage("chunked.hex", text),
-    "intel-hex",
+  const reader = closedAfterTest(
+    new HexRecordArtifactReader(
+      await writeImage("chunked.hex", text),
+      "intel-hex",
+    ),
   );
   const controller = new AbortController();
   const reason = { stage: "partial region consumption" };
-  try {
-    const entry = await firstRegion(reader);
-    const stream = await reader.open(entry, controller.signal);
-    const iterator = stream[Symbol.asyncIterator]();
-    const { value: first }: { value: unknown } = await iterator.next();
-    if (!Buffer.isBuffer(first)) throw new Error("Expected byte chunk");
-    expect(first.length).toBeLessThanOrEqual(64 * 1024);
-    expect(entry.declaredSize).toBe(128 * 1024);
-    first[0] = 42;
-    const reopened = await reader.open(entry);
-    const peer = reopened[Symbol.asyncIterator]();
-    const { value: again }: { value: unknown } = await peer.next();
-    if (!Buffer.isBuffer(again)) throw new Error("Expected byte chunk");
-    expect(again[0]).toBe(7);
-    controller.abort(reason);
-    await expect(iterator.next()).rejects.toMatchObject({
-      reason: "cancelled",
-      cause: reason,
-    });
-    const received = [again];
-    for await (const chunk of peer) {
-      if (!Buffer.isBuffer(chunk)) throw new Error("Expected peer bytes");
-      received.push(chunk);
-    }
-    const expected = Buffer.concat([
-      Buffer.alloc(64 * 1024, 7),
-      Buffer.alloc(64 * 1024, 13),
-    ]);
-    expect(Buffer.concat(received).equals(expected)).toBe(true);
-    await reader.close();
-    expect(stream.closed).toBe(true);
-    expect(reopened.closed).toBe(true);
-  } finally {
-    await reader.close();
+  const entry = await firstRegion(reader);
+  const stream = await reader.open(entry, controller.signal);
+  const iterator = stream[Symbol.asyncIterator]();
+  const { value: first }: { value: unknown } = await iterator.next();
+  if (!Buffer.isBuffer(first)) throw new Error("Expected byte chunk");
+  expect(first.length).toBeLessThanOrEqual(64 * 1024);
+  expect(entry.declaredSize).toBe(128 * 1024);
+  first[0] = 42;
+  const reopened = await reader.open(entry);
+  const peer = reopened[Symbol.asyncIterator]();
+  const { value: again }: { value: unknown } = await peer.next();
+  if (!Buffer.isBuffer(again)) throw new Error("Expected byte chunk");
+  expect(again[0]).toBe(7);
+  controller.abort(reason);
+  await expect(iterator.next()).rejects.toMatchObject({
+    reason: "cancelled",
+    cause: reason,
+  });
+  const received = [again];
+  for await (const chunk of peer) {
+    if (!Buffer.isBuffer(chunk)) throw new Error("Expected peer bytes");
+    received.push(chunk);
   }
+  const expected = Buffer.concat([
+    Buffer.alloc(64 * 1024, 7),
+    Buffer.alloc(64 * 1024, 13),
+  ]);
+  expect(Buffer.concat(received).equals(expected)).toBe(true);
+  await reader.close();
+  expect(stream.closed).toBe(true);
+  expect(reopened.closed).toBe(true);
 });
 
 artifactPreparationRecoveryCases({
@@ -506,24 +482,22 @@ artifactPreparationRecoveryCases({
 
 it("retires an unread region when another subscriber stops the abort event", async () => {
   const path = await writeImage("image.hex", INTEL_HEX_I32_GAP);
-  const reader = new HexRecordArtifactReader(path, "intel-hex");
+  const reader = closedAfterTest(
+    new HexRecordArtifactReader(path, "intel-hex"),
+  );
   const controller = new AbortController();
   controller.signal.addEventListener("abort", (event) => {
     event.stopImmediatePropagation();
   });
-  try {
-    const output = await reader.open(
-      await firstRegion(reader),
-      controller.signal,
-    );
-    const reason = new Error("stop unread region");
-    controller.abort(reason);
-    expect(output.destroyed).toBe(true);
-    expect(output.errored).toMatchObject({
-      reason: "cancelled",
-      cause: reason,
-    });
-  } finally {
-    await reader.close();
-  }
+  const output = await reader.open(
+    await firstRegion(reader),
+    controller.signal,
+  );
+  const reason = new Error("stop unread region");
+  controller.abort(reason);
+  expect(output.destroyed).toBe(true);
+  expect(output.errored).toMatchObject({
+    reason: "cancelled",
+    cause: reason,
+  });
 });

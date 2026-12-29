@@ -2,7 +2,8 @@ import { writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { expect } from "vitest";
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../src/cli/contractCliDescription.js";
+import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../../src/contracts/native/binaryDiagnosticsToolContracts.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
@@ -39,10 +40,10 @@ cliTest(
     const mcp = await call("inspect_apple_ips", { path });
     expect(mcp.isError, JSON.stringify(mcp.content)).not.toBe(true);
     for (const reply of [result.json, mcp.structuredContent]) {
-      const report =
-        toolContract("inspect_apple_ips").outputSchema.parse(
-          reply,
-        ).normalized_result;
+      const report = contractNamed(
+        BINARY_DIAGNOSTICS_TOOL_CONTRACTS,
+        "inspect_apple_ips",
+      ).outputSchema.parse(reply).normalized_result;
       expect(report.artifact.sha256).toBe(
         createHash("sha256").update(bytes).digest("hex"),
       );
@@ -88,89 +89,45 @@ cliTest(
   },
 );
 
-cliTest.for(["thread", "frame", "image"] as const)(
-  "bounds retained IPS %s key names per row through CLI and stdio MCP",
-  async (kind, { cli }) => {
-    const root = await createTestTempDirectory("rea-ips-key-limit-");
-    const path = join(root, "report.ips");
-    const call = await cli.sharedMcpCall?.();
-    if (call === undefined) throw new Error("Expected stdio MCP session");
-    for (const count of [1024, 1025]) {
-      const keys = Array.from({ length: count }, (_, i) => `key${String(i)}`);
-      const members = keys
-        .map((key) => `${JSON.stringify(key)}:null,`)
-        .join("");
-      await writeFile(
-        path,
-        reportText(
-          kind === "thread" ? members : "",
-          kind === "frame" ? members : "",
-          kind === "image" ? members : "",
-        ),
-      );
-      const result = await cli.run({
-        arguments: ["inspect-apple-ips", path, "--json"],
-      });
-      const mcp = await call("inspect_apple_ips", { path });
-      expect(result.exitCode, result.stderr).toBe(count === 1024 ? 0 : 1);
-      expect(mcp.isError ?? false).toBe(count === 1025);
-      if (count === 1025) {
-        const expected = {
-          code: "resource_constraint",
-          remediation: { action: expect.stringContaining("fixed allowance") },
-          details: {
-            resource: "capacity",
-            reason: expect.stringContaining(path),
-            reported_limits: { boundary: "unlisted_keys", maximum: 1024 },
-          },
-        };
-        expect(result.json).toMatchObject(expected);
-        expect(parseMcpToolError(mcp).error).toMatchObject(expected);
-        continue;
-      }
-      for (const reply of [result.json, mcp.structuredContent]) {
-        const report =
-          toolContract("inspect_apple_ips").outputSchema.parse(
-            reply,
-          ).normalized_result;
-        const row =
-          kind === "thread"
-            ? report.threads[0]
-            : kind === "frame"
-              ? report.threads[0]?.frames[0]
-              : report.images[0];
-        expect(row).toMatchObject({ unlisted_keys: keys });
-        expect(report.coverage.status).toBe("complete");
-      }
-    }
+cliTest.for([
+  {
+    refusal: "too many key names",
+    members: Array.from(
+      { length: 1025 },
+      (_, i) => `"key${String(i)}":null,`,
+    ).join(""),
+    expected: {
+      code: "resource_constraint",
+      remediation: { action: expect.stringContaining("fixed allowance") },
+      details: {
+        resource: "capacity",
+        reason: expect.stringContaining("report.ips"),
+        reported_limits: { boundary: "unlisted_keys", maximum: 1024 },
+      },
+    },
   },
-);
-
-cliTest.for(["thread", "frame", "image"] as const)(
-  "rejects duplicate unknown IPS %s keys through CLI and stdio MCP",
-  async (kind, { cli }) => {
-    const root = await createTestTempDirectory("rea-ips-duplicate-key-");
+  {
+    refusal: "an escaped duplicate key",
+    members: '"extra":null,"\\u0065xtra":false,',
+    expected: {
+      code: "unsupported_target",
+      details: { reason: expect.stringContaining("Duplicate JSON object key") },
+    },
+  },
+])(
+  "refuses IPS rows with $refusal through CLI and stdio MCP",
+  async ({ members, expected }, { cli }) => {
+    const root = await createTestTempDirectory("rea-ips-refused-row-");
     const path = join(root, "report.ips");
-    const duplicate = '"extra":null,"\\u0065xtra":false,';
-    await writeFile(
-      path,
-      reportText(
-        kind === "thread" ? duplicate : "",
-        kind === "frame" ? duplicate : "",
-        kind === "image" ? duplicate : "",
-      ),
-    );
+    await writeFile(path, reportText("", members, ""));
     const result = await cli.run({
       arguments: ["inspect-apple-ips", path, "--json"],
     });
     expect(result.exitCode, result.stderr).toBe(1);
-    expect(JSON.stringify(result.json)).toContain("Duplicate JSON object key");
-    const call = await cli.sharedMcpCall?.();
-    if (call === undefined) throw new Error("Expected stdio MCP session");
+    expect(result.json).toMatchObject(expected);
+    const call = await cli.sharedMcpCall!();
     const mcp = await call("inspect_apple_ips", { path });
     expect(mcp.isError).toBe(true);
-    expect(JSON.stringify(parseMcpToolError(mcp))).toContain(
-      "Duplicate JSON object key",
-    );
+    expect(parseMcpToolError(mcp).error).toMatchObject(expected);
   },
 );

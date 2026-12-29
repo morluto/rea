@@ -1,4 +1,5 @@
 import { publishCliAnalysisEvidence } from "../../src/cli/analysisEvidenceDelivery.js";
+import { directAnalysisOutcome } from "../../src/cli/directAnalysisFailure.js";
 import { projectCliAnalysisResult } from "../../src/cli/projectCliAnalysisResult.js";
 import {
   mkdir,
@@ -49,7 +50,6 @@ import { OwnedStagedOutput } from "../../src/filesystem/OwnedStagedOutput.js";
 import { readAnalysisSnapshot } from "../../src/application/binary/AnalysisSnapshotFiles.js";
 import { EvidenceFileError } from "../../src/domain/evidenceErrors.js";
 import { err, ok } from "../../src/domain/result.js";
-import { cliOperationFailurePayload } from "../../src/cliLogging.js";
 import {
   createFixtureProviderIdentity,
   observed,
@@ -167,6 +167,27 @@ it("rejects malformed one-shot operation inputs before creating a session", asyn
     await runProviderAnalysis(guarded, "/missing", "observe_native_calls", {
       breakpoints: [],
     }),
+    await runManagedProviderExecution(
+      guarded,
+      "/missing",
+      "inspect_managed_members",
+      undefined,
+      { type_names: ["Duplicate", "Duplicate"] },
+    ),
+    await runManagedProviderExecution(
+      guarded,
+      "/missing",
+      "inspect_managed_artifact",
+      undefined,
+      { detail: "summary" },
+    ),
+    await runManagedProviderExecution(
+      guarded,
+      "/missing",
+      "inspect_managed_native_boundaries",
+      undefined,
+      { type_names: ["Program"] },
+    ),
     await runProviderAnalysis(guarded, "/missing", "inspect_asset_catalog", {
       limit: -1,
     }),
@@ -182,18 +203,6 @@ it("rejects malformed one-shot operation inputs before creating a session", asyn
     address: "table_only",
     extra: true,
   });
-  const managed = await runManagedProviderExecution(
-    guarded,
-    "/missing",
-    "inspect_managed_members",
-    undefined,
-    { type_names: ["Duplicate", "Duplicate"] },
-  );
-  expect(managed.ok).toBe(false);
-  if (!managed.ok)
-    expect(projectAnalysisError(managed.error)).toMatchObject({
-      code: "invalid_request",
-    });
   expect(create).not.toHaveBeenCalled();
   if (xrefs.ok) throw new Error("Expected malformed arguments");
   expect(projectAnalysisError(xrefs.error)).toMatchObject({
@@ -799,6 +808,48 @@ describe("snapshot publication finalization", () => {
     },
   );
 
+  it("retains completed Evidence without a snapshot when cancelled before publication", async () => {
+    const [path] = await createBinarySessionTargets();
+    const snapshotPath = join(dirname(path), "snapshot.json");
+    const controller = new AbortController();
+    const profile = createAnalysisProfile(createFixtureProviderIdentity(), {
+      fixture: true,
+    });
+    const { dependencies, session } = factories({ profile });
+    const verify = OwnedStagedOutput.prototype.assertReadyForPublication;
+    const staging = vi
+      .spyOn(OwnedStagedOutput.prototype, "assertReadyForPublication")
+      .mockImplementationOnce(async function (this: OwnedStagedOutput, path) {
+        await verify.call(this, path);
+        controller.abort({ during: "snapshot staging" });
+      });
+    try {
+      const result = analysisCliErrorEnvelopeSchema.parse(
+        await runDirectAnalysis(
+          dependencies,
+          path,
+          "read_bytes",
+          { address: "0x1000" },
+          { signal: controller.signal, snapshotPath },
+        ).then(projectCliAnalysisResult),
+      );
+      expect(result).toMatchObject({
+        code: "cancelled",
+        details: { partial_observation: { operation: "read_bytes" } },
+      });
+      expect(result).not.toHaveProperty(
+        "details.diagnostics.analysis_snapshot",
+      );
+      expect((await readdir(dirname(path))).toSorted()).toEqual([
+        "first.hop",
+        "second.hop",
+      ]);
+      expect(session.activeTarget()).toBeUndefined();
+    } finally {
+      staging.mockRestore();
+    }
+  });
+
   it("preserves a snapshot write failure over later cancellation without a publication receipt", async () => {
     const [path] = await createBinarySessionTargets();
     const controller = new AbortController();
@@ -893,7 +944,7 @@ describe("one-shot analysis cleanup outcomes", () => {
   const readBytes = (dependencies: DirectAnalysisDependencies, path: string) =>
     runDirectAnalysis(dependencies, path, "read_bytes", {
       address: "0x1000",
-    }).then(projectCliAnalysisResult);
+    }).then(directAnalysisOutcome);
 
   it.each([
     ["typed cleanup failure", "fixture-provider-process"],
@@ -907,7 +958,9 @@ describe("one-shot analysis cleanup outcomes", () => {
           ? { cleanupError: createCleanupError() }
           : { thrownCleanup: new Error("unexpected close rejection") },
       );
-      const result = await readBytes(dependencies, path);
+      const outcome = await readBytes(dependencies, path);
+      expect(outcome.failure?.kind).toBe("analysis");
+      const result = analysisCliErrorEnvelopeSchema.parse(outcome.value);
       expect(result).toMatchObject({
         error: "Analysis failed",
         code: "cleanup_incomplete",
@@ -926,7 +979,6 @@ describe("one-shot analysis cleanup outcomes", () => {
           },
         },
       });
-      expect(cliOperationFailurePayload(result)).toBeDefined();
       expect(session.activeTarget()).toBeUndefined();
     },
   );
@@ -940,8 +992,9 @@ describe("one-shot analysis cleanup outcomes", () => {
       cleanupError,
     });
     const primary = projectAnalysisError(primaryError);
-    const result = await readBytes(dependencies, path);
-    const callerError = analysisCliErrorEnvelopeSchema.parse(result);
+    const outcome = await readBytes(dependencies, path);
+    expect(outcome.failure?.kind).toBe("analysis");
+    const callerError = analysisCliErrorEnvelopeSchema.parse(outcome.value);
     expect(callerError).toMatchObject({
       code: "cleanup_incomplete",
       category: primary.category,
@@ -959,7 +1012,6 @@ describe("one-shot analysis cleanup outcomes", () => {
     expect(
       JSON.stringify(callerError).match(/retained observation/g),
     ).toHaveLength(1);
-    expect(cliOperationFailurePayload(result)).toBeDefined();
   });
 
   it("retains both unexpected execution failure and cleanup failure", async () => {
@@ -1008,12 +1060,12 @@ describe("one-shot analysis cleanup outcomes", () => {
   it("keeps successful evidence unchanged after confirmed cleanup", async () => {
     const [path] = await createBinarySessionTargets();
     const { dependencies, session } = factories();
-    const result = await readBytes(dependencies, path);
-    expect(parseEvidence(result)).toMatchObject({
+    const outcome = await readBytes(dependencies, path);
+    expect(parseEvidence(outcome.value)).toMatchObject({
       operation: "read_bytes",
       normalized_result: { observation: "retained result" },
     });
-    expect(cliOperationFailurePayload(result)).toBeUndefined();
+    expect(outcome.failure).toBeUndefined();
     expect(session.activeTarget()).toBeUndefined();
   });
 });
@@ -1173,17 +1225,17 @@ describe("managed one-shot cleanup outcomes", () => {
     ).toHaveLength(2);
   });
 
-  it("exposes managed cleanup failure to the CLI error classifier", async () => {
+  it("delivers managed cleanup as a failed CLI outcome", async () => {
     const [path] = await createBinarySessionTargets();
     const { dependencies } = factories({ cleanupError: createCleanupError() });
-    const result = await runProviderAnalysis(
+    const outcome = await runProviderAnalysis(
       dependencies,
       path,
       "inspect_managed_artifact",
       {},
-    ).then(projectCliAnalysisResult);
-    expect(cliOperationFailurePayload(result)).toBeDefined();
-    expect(result).toMatchObject({
+    ).then(directAnalysisOutcome);
+    expect(outcome.failure?.kind).toBe("analysis");
+    expect(analysisCliErrorEnvelopeSchema.parse(outcome.value)).toMatchObject({
       error: "Analysis failed",
       code: "cleanup_incomplete",
     });

@@ -9,6 +9,7 @@ import {
   goStringLiteralSchema,
   goStringLiteralsSchema,
   type GoBinary,
+  type GoStringBudgetKey,
 } from "../go/goBinary.js";
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
@@ -166,10 +167,23 @@ export const goBinaryUnknowns = (
     values.push(
       "Recovered string_literals reflect static (ptr, len) pairs into read-only data; stack/immediate strings and runtime reachability remain unknown.",
     );
-    if (stringLiterals.truncated)
-      values.push(
-        "Static (ptr, len) string_literals were truncated by item, aggregate-byte or scan budgets; additional candidates remain uninspected.",
-      );
+    if (stringLiterals.truncated) {
+      const limits = stringLiterals.limits_reached ?? [];
+      const isOutputLimit = (limit: GoStringBudgetKey): boolean =>
+        limit === "max_string_literals" || limit === "max_string_bytes";
+      if (limits.some(isOutputLimit))
+        values.push(
+          "The output limit omitted some discovered Go string literals.",
+        );
+      if (limits.some((limit) => !isOutputLimit(limit)))
+        values.push(
+          "Go string-literal discovery is incomplete because a collection limit was reached.",
+        );
+      if (limits.length === 0)
+        values.push(
+          "Go string literals were truncated. The retained Evidence does not record which limits were reached.",
+        );
+    }
   }
   return { required, values };
 };

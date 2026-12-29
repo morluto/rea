@@ -1,4 +1,4 @@
-import { createDeferred } from "../../tests/fixtures/binarySession.js";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { readElectronFuseImage } from "./ElectronFuseReader.js";
 import fs, { fstatSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
@@ -6,8 +6,10 @@ import * as fileSystem from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { withVerifierCleanup } from "../../scripts/lib/verifier-cleanup.mjs";
-import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
-import { phaseGate } from "../../tests/support/lifecycleHarness.js";
+import {
+  phaseGate,
+  settledCause,
+} from "../../tests/support/lifecycleHarness.js";
 
 import { thinFuseImage } from "../../tests/fixtures/electron/fuseImage.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
@@ -26,27 +28,13 @@ afterEach(() => {
 });
 
 it("retains the exact rejected fuse descriptor until its owner can close it", async () => {
-  const root = await createTestTempDirectory("rea-fuse-close-owner-");
-  const path = join(root, "application");
-  await fileSystem.writeFile(path, thinFuseImage([0x31]).bytes);
-  const originalOpen = fileSystem.open;
-  const releases: (() => Promise<void>)[] = [];
   let denyClose = true;
-  const descriptors: number[] = [];
-  vi.spyOn(fs.promises, "open").mockImplementation(async (...args) => {
-    const file = await originalOpen(...args);
-    if (String(args[0]) !== path) return file;
-    descriptors.push(file.fd);
-    const close = file.close.bind(file);
-    releases.push(close);
-    vi.spyOn(file, "close").mockImplementation(async () => {
+  const { path, descriptors, release } = await faultyFuse({
+    close: async () => {
       if (denyClose)
         throw Object.assign(new Error("close denied"), { code: "EACCES" });
-      await close();
-    });
-    return file;
+    },
   });
-  syncBuiltinESMExports();
   const provider = new ElectronFuseProvider();
   try {
     const result = await provider.inspect({ path });
@@ -67,7 +55,62 @@ it("retains the exact rejected fuse descriptor until its owner can close it", as
     expect(result.error.cleanupIncomplete).toBe(false);
   } finally {
     denyClose = false;
-    for (const close of releases) await close();
+    await release();
+  }
+});
+
+it("cancels offline fuse inspection while a retained descriptor is closing", async () => {
+  const retry = phaseGate();
+  let denyClose = true;
+  const fixture = await faultyFuse({
+    close: async () => {
+      if (denyClose) throw new Error("close denied");
+      await retry.hold();
+    },
+  });
+  const service = new ElectronFuseService(new ElectronFuseProvider());
+  const input = { path: fixture.path };
+  try {
+    const first = await service.inspect(input);
+    if (first.ok) throw new Error("Expected retained descriptor");
+    expect(first.error.cleanupResources).toEqual([fixture.path]);
+    const descriptor = fixture.descriptors[0]!;
+
+    const controller = new AbortController();
+    const reason = { caller: "retained descriptor close retry" };
+    denyClose = false;
+    const waiting = service.inspect(input, { signal: controller.signal });
+    try {
+      await retry.reached(waiting, "retained fuse descriptor close retry");
+      controller.abort(reason);
+      const cancelled = await Promise.race([waiting, nextTurn()]);
+      if (cancelled === undefined)
+        throw new Error("Cancellation stayed queued behind the fuse close");
+      if (cancelled.ok) throw new Error("Expected cancellation");
+      expect(projectAnalysisError(cancelled.error).code).toBe("cancelled");
+      expect(cancelled.error.cause).toBe(reason);
+      expect(first.error.cleanupResources).toEqual([fixture.path]);
+      expect(fixture.descriptors).toEqual([descriptor]);
+      expect(fstatSync(descriptor).isFile()).toBe(true);
+    } finally {
+      retry.release();
+      await waiting;
+    }
+
+    expect((await service.inspect(input)).ok).toBe(true);
+    expect(fixture.descriptors).toHaveLength(2);
+    expect(first.error.cleanupResources).toEqual([]);
+    expect(() => fstatSync(descriptor)).toThrow(
+      expect.objectContaining({ code: "EBADF" }),
+    );
+  } finally {
+    denyClose = false;
+    retry.release();
+    try {
+      await service.close();
+    } finally {
+      await fixture.release();
+    }
   }
 });
 
@@ -80,11 +123,13 @@ const faultyFuse = async (faults: {
   const bytes = thinFuseImage([0x31]).bytes;
   await fileSystem.writeFile(path, bytes);
   const originalOpen = fileSystem.open;
+  const descriptors: number[] = [];
   const releases: (() => Promise<void>)[] = [];
   vi.spyOn(fs.promises, "open").mockImplementation(async (...args) => {
     const file = await originalOpen(...args);
     if (String(args[0]) !== path) return file;
     const close = file.close.bind(file);
+    descriptors.push(file.fd);
     releases.push(close);
     if (faults.read !== undefined)
       vi.spyOn(file, "read").mockImplementation(faults.read);
@@ -98,7 +143,7 @@ const faultyFuse = async (faults: {
   return {
     path,
     sha256: createHash("sha256").update(bytes).digest("hex"),
-    opened: () => releases.length,
+    descriptors,
     release: async () => {
       for (const close of releases) await close();
     },
@@ -194,8 +239,12 @@ it.each([false, true])(
         },
         operation: "inspect_electron_fuses",
       });
+      if (!cancelled)
+        await expect(service.close()).rejects.toMatchObject({
+          cleanupIncomplete: true,
+        });
       denied = false;
-      await provider.close();
+      await service.close();
       expect(result.error.cleanupIncomplete).toBe(false);
       if (cancelled) {
         expect(projectAnalysisError(result.error).code).toBe("cancelled");
@@ -231,29 +280,6 @@ it("does not allow active Electron preflight to swallow an owned close failure",
   }
 });
 
-it("lets the shared fuse service retry its provider's failed descriptor close", async () => {
-  let denied = true;
-  const fixture = await faultyFuse({
-    close: async () => {
-      if (denied) throw new Error("close denied");
-    },
-  });
-  const service = new ElectronFuseService(new ElectronFuseProvider());
-  try {
-    const result = await service.inspect({ path: fixture.path });
-    if (result.ok) throw new Error("Expected close failure");
-    await expect(service.close()).rejects.toMatchObject({
-      cleanupIncomplete: true,
-    });
-    denied = false;
-    await service.close();
-    expect(result.error.cleanupIncomplete).toBe(false);
-  } finally {
-    denied = false;
-    await fixture.release();
-  }
-});
-
 it("retains the exact caller reason and completed Evidence when final close succeeds after cancellation", async () => {
   const controller = new AbortController();
   const reason = { caller: "cancel during successful close" };
@@ -279,6 +305,21 @@ it("retains the exact caller reason and completed Evidence when final close succ
   }
 });
 
+const preflight = (path: string, read?: typeof readElectronFuseImage) => {
+  const launch = vi.fn(async () => {
+    throw new Error("Unexpected Electron launch");
+  });
+  const provider = new PlaywrightElectronActiveProvider({}, launch, read);
+  const input = {
+    ...electronActiveObservationInputSchema.parse({
+      executable_path: path,
+      application_path: path,
+    }),
+    application_root: dirname(path),
+  };
+  return { provider, input, launch };
+};
+
 it("does not launch Electron while its real preflight descriptor remains owned", async () => {
   let denied = true;
   const fixture = await faultyFuse({
@@ -286,20 +327,10 @@ it("does not launch Electron while its real preflight descriptor remains owned",
       if (denied) throw new Error("close denied");
     },
   });
-  let launches = 0;
-  const provider = new PlaywrightElectronActiveProvider({}, async () => {
-    launches += 1;
-    throw new Error("Launch must not be reached");
-  });
+  const { provider, input, launch } = preflight(fixture.path);
   try {
-    const result = await provider.capture({
-      ...electronActiveObservationInputSchema.parse({
-        executable_path: fixture.path,
-        application_path: fixture.path,
-      }),
-      application_root: dirname(fixture.path),
-    });
-    expect(launches).toBe(0);
+    const result = await provider.capture(input);
+    expect(launch).not.toHaveBeenCalled();
     if (result.ok) throw new Error("Expected owned preflight cleanup failure");
     expect(result.error.cleanupIncomplete).toBe(true);
     expect(result.error.cleanupResources).toEqual([fixture.path]);
@@ -328,7 +359,7 @@ it("keeps the shared workflow's exact pre-abort reason without opening a file", 
     );
     if (result.ok) throw new Error("Expected admission cancellation");
     expect(result.error.cause).toBe(reason);
-    expect(fixture.opened()).toBe(0);
+    expect(fixture.descriptors.length).toBe(0);
   } finally {
     await provider.close();
     await fixture.release();
@@ -352,29 +383,11 @@ it("awaits an admitted preflight's final close before projecting cancellation", 
       if (denied) throw new Error("preflight close denied");
     },
   });
-  let launches = 0;
-  const provider = new PlaywrightElectronActiveProvider({}, async () => {
-    launches += 1;
-    throw new Error("Unexpected Electron launch");
-  });
-  const input = {
-    ...electronActiveObservationInputSchema.parse({
-      executable_path: fixture.path,
-      application_path: fixture.path,
-    }),
-    application_root: dirname(fixture.path),
-  };
-  let settled = false;
-  const running = provider
-    .capture(input, { signal: controller.signal })
-    .then((result) => {
-      settled = true;
-      return result;
-    });
+  const { provider, input, launch } = preflight(fixture.path);
+  const running = provider.capture(input, { signal: controller.signal });
   await withVerifierCleanup(async () => {
     await preflightClose.reached(running, "preflight close");
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(settled).toBe(false);
+    expect(await Promise.race([running, nextTurn("waiting")])).toBe("waiting");
     preflightClose.release();
     const result = await running;
     if (result.ok) throw new Error("Expected preflight failure");
@@ -386,8 +399,8 @@ it("awaits an admitted preflight's final close before projecting cancellation", 
     const retry = await provider.capture(input);
     if (retry.ok) throw new Error("Expected retained owner to block launch");
     expect(retry.error.cleanupIncomplete).toBe(true);
-    expect(fixture.opened()).toBe(1);
-    expect(launches).toBe(0);
+    expect(fixture.descriptors.length).toBe(1);
+    expect(launch).not.toHaveBeenCalled();
     denied = false;
     await provider.close();
     expect(result.error.cleanupIncomplete).toBe(false);
@@ -397,9 +410,7 @@ it("awaits an admitted preflight's final close before projecting cancellation", 
       preflightClose.release();
       denied = false;
     },
-    async () => {
-      await running;
-    },
+    () => running,
     () => provider.close(),
     () => fixture.release(),
   ]);
@@ -414,28 +425,17 @@ it.each(["admission", "close"] as const)(
       close: async () => controller.abort(reason),
     });
     if (phase === "admission") controller.abort(reason);
-    let launches = 0;
-    const provider = new PlaywrightElectronActiveProvider({}, async () => {
-      launches += 1;
-      throw new Error("Unexpected launch");
-    });
+    const { provider, input, launch } = preflight(fixture.path);
     try {
-      const result = await provider.capture(
-        {
-          ...electronActiveObservationInputSchema.parse({
-            executable_path: fixture.path,
-            application_path: fixture.path,
-          }),
-          application_root: dirname(fixture.path),
-        },
-        { signal: controller.signal },
-      );
+      const result = await provider.capture(input, {
+        signal: controller.signal,
+      });
       if (result.ok) throw new Error("Expected cancellation");
       expect(result.error.cause).toBe(reason);
       expect(projectAnalysisError(result.error).code).toBe("cancelled");
       expect(result.error.cleanupIncomplete).toBe(false);
-      expect(launches).toBe(0);
-      expect(fixture.opened()).toBe(phase === "admission" ? 0 : 1);
+      expect(launch).not.toHaveBeenCalled();
+      expect(fixture.descriptors.length).toBe(phase === "admission" ? 0 : 1);
     } finally {
       await provider.close();
       await fixture.release();
@@ -453,18 +453,7 @@ it("preserves a preflight caller cancelled while its preceding descriptor is bei
       controller.abort(reason);
     },
   });
-  let launches = 0;
-  const provider = new PlaywrightElectronActiveProvider({}, async () => {
-    launches += 1;
-    throw new Error("Unexpected launch");
-  });
-  const input = {
-    ...electronActiveObservationInputSchema.parse({
-      executable_path: fixture.path,
-      application_path: fixture.path,
-    }),
-    application_root: dirname(fixture.path),
-  };
+  const { provider, input, launch } = preflight(fixture.path);
   try {
     const first = await provider.capture(input);
     if (first.ok) throw new Error("Expected retained descriptor");
@@ -475,8 +464,8 @@ it("preserves a preflight caller cancelled while its preceding descriptor is bei
     expect(result.error.cause).toBe(reason);
     expect(result.error.cleanupIncomplete).toBe(false);
     expect(first.error.cleanupIncomplete).toBe(false);
-    expect(fixture.opened()).toBe(1);
-    expect(launches).toBe(0);
+    expect(fixture.descriptors.length).toBe(1);
+    expect(launch).not.toHaveBeenCalled();
   } finally {
     recover = true;
     await provider.close();
@@ -488,44 +477,28 @@ it("joins shutdown during preflight and refuses any later launch or capture", as
   const root = await createTestTempDirectory("rea-fuse-preflight-shutdown-");
   const path = join(root, "selected");
   await fileSystem.writeFile(path, thinFuseImage([0x31]).bytes);
-  const entered = createDeferred<void>();
-  const release = createDeferred<void>();
-  const launch = vi.fn(async () => {
-    throw new Error("Launch must not occur after shutdown");
-  });
+  const gate = phaseGate();
   const read = vi.fn(
     async (...args: Parameters<typeof readElectronFuseImage>) => {
-      entered.resolve();
-      await release.promise;
+      await gate.hold();
       return readElectronFuseImage(...args);
     },
   );
-  const provider = new PlaywrightElectronActiveProvider({}, launch, read);
-  const input = {
-    ...electronActiveObservationInputSchema.parse({
-      executable_path: path,
-      application_path: path,
-    }),
-    application_root: root,
-  };
+  const { provider, input, launch } = preflight(path, read);
   const running = provider.capture(input);
-  let closed = false;
   let closing: Promise<void> | undefined;
   try {
-    await awaitAcknowledgement(entered.promise, running, "preflight read");
-    closing = provider.close().then(() => {
-      closed = true;
-    });
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(closed).toBe(false);
-    release.resolve();
+    await gate.reached(running, "preflight read");
+    closing = provider.close();
+    expect(await Promise.race([closing, nextTurn("waiting")])).toBe("waiting");
+    gate.release();
     expect((await running).ok).toBe(false);
     await closing;
     expect(launch).not.toHaveBeenCalled();
     expect((await provider.capture(input)).ok).toBe(false);
     expect(read).toHaveBeenCalledOnce();
   } finally {
-    release.resolve();
+    gate.release();
     await running;
     if (closing !== undefined) await closing;
     else await provider.close();
@@ -568,12 +541,7 @@ it("releases successful descriptor peers while retaining the failed owner's exac
     const first = controls.get(paths[0]!)!;
     const second = controls.get(paths[1]!)!;
     first.allowed = true;
-    let aggregate: unknown;
-    try {
-      await provider.close();
-    } catch (cause) {
-      aggregate = cause;
-    }
+    const aggregate = await settledCause(provider.close());
     expect(aggregate).toMatchObject({
       cleanupIncomplete: true,
       cleanupResources: [paths[1]],

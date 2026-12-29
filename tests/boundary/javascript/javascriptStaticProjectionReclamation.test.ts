@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { z } from "zod";
 
 const heap = vi.hoisted(() => ({
@@ -130,161 +132,153 @@ it("uses one live heap observation for revocation and static admission", async (
 });
 
 it("reclaims prior unmaterialized projections only when a complete static checkpoint would otherwise exhaust the static capacity", async () => {
-  const worker = new JavaScriptAnalysisWorker(
-    { heapMb: 512, timeoutMs: 30_000 },
-    undefined,
-    SOURCES_UNTIL_RECLAMATION,
+  const worker = closedAfterTest(
+    new JavaScriptAnalysisWorker(
+      { heapMb: 512, timeoutMs: 30_000 },
+      undefined,
+      SOURCES_UNTIL_RECLAMATION,
+    ),
   );
   const results = [];
-  try {
-    for (let i = 0; i < SOURCES_UNTIL_RECLAMATION; i++)
-      results.push(
-        await worker.analyze(file(`${i}.js`, i === 0 ? 50 : 500), {
-          nodes: 1,
-          unknowns: 1,
-        }),
-      );
-    const details = results.map((r) => (r.ok ? r.value : r.error));
-    expect(
-      details.every((d) => d.javascript?.parse_status === "complete"),
-    ).toBe(true);
-    expect(
-      details.some(
-        (d) =>
-          "error" in d &&
-          d.error instanceof AnalysisResourceConstraintError &&
-          d.error.reportedLimits?.parent_result_budget_exhausted === true,
-      ),
-    ).toBe(false);
-    expect(
-      details
-        .flatMap((d) => d.revokedStaticProjections ?? [])
-        .map((d) => d.sourceIndex),
-    ).toContain(0);
-  } finally {
-    await worker.close();
-  }
+  for (let i = 0; i < SOURCES_UNTIL_RECLAMATION; i++)
+    results.push(
+      await worker.analyze(file(`${i}.js`, i === 0 ? 50 : 500), {
+        nodes: 1,
+        unknowns: 1,
+      }),
+    );
+  const details = results.map((r) => (r.ok ? r.value : r.error));
+  expect(details.every((d) => d.javascript?.parse_status === "complete")).toBe(
+    true,
+  );
+  expect(
+    details.some(
+      (d) =>
+        "error" in d &&
+        d.error instanceof AnalysisResourceConstraintError &&
+        d.error.reportedLimits?.parent_result_budget_exhausted === true,
+    ),
+  ).toBe(false);
+  expect(
+    details
+      .flatMap((d) => d.revokedStaticProjections ?? [])
+      .map((d) => d.sourceIndex),
+  ).toContain(0);
 });
 
 it("keeps earlier projections when reclaiming them cannot admit the checkpoint", async () => {
-  const worker = new JavaScriptAnalysisWorker(
-    { heapMb: 512, timeoutMs: 30_000 },
-    undefined,
-    6,
+  const worker = closedAfterTest(
+    new JavaScriptAnalysisWorker(
+      { heapMb: 512, timeoutMs: 30_000 },
+      undefined,
+      6,
+    ),
   );
-  try {
-    const results = [];
-    for (let i = 0; i < 6; i++)
-      results.push(
-        await worker.analyze(file(`${i}.js`, i === 0 ? 10 : 1400), {
-          nodes: 1,
-          unknowns: 1,
-        }),
-      );
-    const details = results.map((result) =>
-      result.ok ? result.value : result.error,
+  const results = [];
+  for (let i = 0; i < 6; i++)
+    results.push(
+      await worker.analyze(file(`${i}.js`, i === 0 ? 10 : 1400), {
+        nodes: 1,
+        unknowns: 1,
+      }),
     );
-    expect(results[0]?.ok).toBe(true);
-    expect(details[0]?.applicationProjectionFailure).toBeUndefined();
-    expect(
-      details.flatMap((detail) => detail.revokedStaticProjections ?? []),
-    ).toEqual([]);
-    expect(results.at(-1)?.ok).toBe(false);
-    const last = results.at(-1);
-    if (last === undefined || last.ok)
-      throw new Error("Expected capacity refusal");
-    expect(last.error.error).toMatchObject({
-      reportedLimits: {
-        parent_result_budget_bytes: 4 * 1024 * 1024,
-        parent_static_capacity_bytes: 6 * 1024 * 1024,
-        parent_result_budget_exhausted: true,
-      },
-    });
-    const {
-      static_retention_estimate_bytes: required,
-      parent_available_static_capacity_bytes: available,
-    } = z
-      .object({
-        static_retention_estimate_bytes: z.number(),
-        parent_available_static_capacity_bytes: z.number(),
-      })
-      .parse(
-        last.error.error instanceof AnalysisResourceConstraintError
-          ? last.error.error.reportedLimits
-          : null,
-      );
-    expect(required).toBeGreaterThan(available);
-  } finally {
-    await worker.close();
-  }
+  const details = results.map((result) =>
+    result.ok ? result.value : result.error,
+  );
+  expect(results[0]?.ok).toBe(true);
+  expect(details[0]?.applicationProjectionFailure).toBeUndefined();
+  expect(
+    details.flatMap((detail) => detail.revokedStaticProjections ?? []),
+  ).toEqual([]);
+  expect(results.at(-1)?.ok).toBe(false);
+  const last = results.at(-1);
+  if (last === undefined || last.ok)
+    throw new Error("Expected capacity refusal");
+  expect(last.error.error).toMatchObject({
+    reportedLimits: {
+      parent_result_budget_bytes: 4 * 1024 * 1024,
+      parent_static_capacity_bytes: 6 * 1024 * 1024,
+      parent_result_budget_exhausted: true,
+    },
+  });
+  const {
+    static_retention_estimate_bytes: required,
+    parent_available_static_capacity_bytes: available,
+  } = z
+    .object({
+      static_retention_estimate_bytes: z.number(),
+      parent_available_static_capacity_bytes: z.number(),
+    })
+    .parse(
+      last.error.error instanceof AnalysisResourceConstraintError
+        ? last.error.error.reportedLimits
+        : null,
+    );
+  expect(required).toBeGreaterThan(available);
 });
 
 it("retains static facts past the result budget, keeping earlier relationships while the static capacity lasts", async () => {
   const sources = 9;
-  const worker = new JavaScriptAnalysisWorker(
-    { heapMb: 512, timeoutMs: 30_000 },
-    undefined,
-    sources,
+  const worker = closedAfterTest(
+    new JavaScriptAnalysisWorker(
+      { heapMb: 512, timeoutMs: 30_000 },
+      undefined,
+      sources,
+    ),
   );
-  try {
-    const details = [];
-    for (let i = 0; i < sources; i++) {
-      const result = await worker.analyze(file(`${i}.js`, i === 0 ? 50 : 500), {
-        nodes: 1,
-        unknowns: 1,
-      });
-      expectCapacityRemains(result);
-      details.push(result.ok ? result.value : result.error);
-    }
-    expect(details.map((detail) => detail.javascript?.storage.length)).toEqual(
-      details.map((_, i) => (i === 0 ? 50 : 500)),
-    );
-    expect(
-      details.flatMap((detail) => detail.revokedStaticProjections ?? []),
-    ).toEqual([]);
-    expect(details[0]?.applicationProjectionFailure).toBeUndefined();
-    for (const detail of details.slice(1))
-      expect(detail.applicationProjectionFailure).toMatchObject({
-        reason: expect.stringContaining("exceed the parent's result budget"),
-      });
-  } finally {
-    await worker.close();
+  const details = [];
+  for (let i = 0; i < sources; i++) {
+    const result = await worker.analyze(file(`${i}.js`, i === 0 ? 50 : 500), {
+      nodes: 1,
+      unknowns: 1,
+    });
+    expectCapacityRemains(result);
+    details.push(result.ok ? result.value : result.error);
   }
+  expect(details.map((detail) => detail.javascript?.storage.length)).toEqual(
+    details.map((_, i) => (i === 0 ? 50 : 500)),
+  );
+  expect(
+    details.flatMap((detail) => detail.revokedStaticProjections ?? []),
+  ).toEqual([]);
+  expect(details[0]?.applicationProjectionFailure).toBeUndefined();
+  for (const detail of details.slice(1))
+    expect(detail.applicationProjectionFailure).toMatchObject({
+      reason: expect.stringContaining("exceed the parent's result budget"),
+    });
 });
 
 it("retains static facts for later sources after semantic results use the result budget", async () => {
   const sources = 4;
-  const worker = new JavaScriptAnalysisWorker(
-    { heapMb: 512, timeoutMs: 30_000 },
-    undefined,
-    sources,
+  const worker = closedAfterTest(
+    new JavaScriptAnalysisWorker(
+      { heapMb: 512, timeoutMs: 30_000 },
+      undefined,
+      sources,
+    ),
   );
-  try {
-    const first = await worker.analyze(functions(10), {
+  const first = await worker.analyze(functions(10), {
+    nodes: 20_000,
+    unknowns: 20_000,
+  });
+  if (!first.ok) throw first.error.error;
+  expect(first.value.module?.callables).toHaveLength(10);
+  expect(first.value.projection).not.toBeNull();
+  const later = [];
+  for (let i = 1; i < sources; i++) {
+    const result = await worker.analyze(file(`${i}.js`, 1000), {
       nodes: 20_000,
       unknowns: 20_000,
     });
-    if (!first.ok) throw first.error.error;
-    expect(first.value.module?.callables).toHaveLength(10);
-    expect(first.value.projection).not.toBeNull();
-    const later = [];
-    for (let i = 1; i < sources; i++) {
-      const result = await worker.analyze(file(`${i}.js`, 1000), {
-        nodes: 20_000,
-        unknowns: 20_000,
-      });
-      expectCapacityRemains(result);
-      later.push(result.ok ? result.value : result.error);
-    }
-    expect(later.map((detail) => detail.javascript?.storage.length)).toEqual(
-      later.map(() => 1000),
-    );
-    expect(
-      later.flatMap((detail) => detail.revokedStaticProjections ?? []),
-    ).toEqual([]);
-  } finally {
-    await worker.close();
+    expectCapacityRemains(result);
+    later.push(result.ok ? result.value : result.error);
   }
+  expect(later.map((detail) => detail.javascript?.storage.length)).toEqual(
+    later.map(() => 1000),
+  );
+  expect(
+    later.flatMap((detail) => detail.revokedStaticProjections ?? []),
+  ).toEqual([]);
 });
 
 it("stays within the result budget when the live heap has no room for another copy", async () => {
@@ -326,37 +320,35 @@ it("stays within the result budget when the live heap has no room for another co
 });
 
 it("resets projection reservations and source indices when an idle worker is reused", async () => {
-  const worker = new JavaScriptAnalysisWorker(
-    { heapMb: 512, timeoutMs: 30_000 },
-    undefined,
-    1,
+  const worker = closedAfterTest(
+    new JavaScriptAnalysisWorker(
+      { heapMb: 512, timeoutMs: 30_000 },
+      undefined,
+      1,
+    ),
   );
-  try {
-    const first = await worker.analyze(file("previous.js", 10), {
-      nodes: 1,
-      unknowns: 1,
-    });
-    expect(first.ok).toBe(true);
-    expect(worker.prepareForAnotherAnalysis(SOURCES_UNTIL_RECLAMATION)).toBe(
-      true,
+  const first = await worker.analyze(file("previous.js", 10), {
+    nodes: 1,
+    unknowns: 1,
+  });
+  expect(first.ok).toBe(true);
+  expect(worker.prepareForAnotherAnalysis(SOURCES_UNTIL_RECLAMATION)).toBe(
+    true,
+  );
+  const results = [];
+  for (let i = 0; i < SOURCES_UNTIL_RECLAMATION; i++)
+    results.push(
+      await worker.analyze(file(`new-${i}.js`, i === 0 ? 50 : 500), {
+        nodes: 1,
+        unknowns: 1,
+      }),
     );
-    const results = [];
-    for (let i = 0; i < SOURCES_UNTIL_RECLAMATION; i++)
-      results.push(
-        await worker.analyze(file(`new-${i}.js`, i === 0 ? 50 : 500), {
-          nodes: 1,
-          unknowns: 1,
-        }),
-      );
-    const revocations = results.flatMap(
-      (r) => (r.ok ? r.value : r.error).revokedStaticProjections ?? [],
-    );
-    expect(revocations.map((entry) => entry.sourceIndex)).toEqual([0]);
-    expect(revocations[0]?.error.message).toContain("new-0.js");
-    expect(revocations[0]?.error.message).not.toContain("previous.js");
-  } finally {
-    await worker.close();
-  }
+  const revocations = results.flatMap(
+    (r) => (r.ok ? r.value : r.error).revokedStaticProjections ?? [],
+  );
+  expect(revocations.map((entry) => entry.sourceIndex)).toEqual([0]);
+  expect(revocations[0]?.error.message).toContain("new-0.js");
+  expect(revocations[0]?.error.message).not.toContain("previous.js");
 });
 
 it("does not discard earlier projections when live heap, not reservations, blocks admission", async () => {

@@ -55,6 +55,67 @@ const tree: readonly ErofsFixtureNode[] = [
   { path: "empty" },
 ];
 
+it.each([
+  [[104, 127], "468"],
+  [[106, 107, 120], "46a"],
+  [[127], "47f"],
+] as const)(
+  "reports the count and first offset for EROFS reserved bytes at %j",
+  async (offsets, first) => {
+    const { bytes } = buildErofsImage(tree);
+    for (const offset of offsets) bytes[1024 + offset] = 1;
+    bytes.writeUInt32LE(0xffffffff, 1024 + 108);
+    const image = await listing(bytes);
+    expect(image.coverage).toEqual({
+      status: "unknown",
+      limitations: [
+        `EROFS superblock reserved fields contain ${String(offsets.length)} nonzero byte(s), the first at offset 0x${first}. These bytes were not interpreted.`,
+      ],
+    });
+    expectImageContent(image.contents.get("build.prop"), text);
+    expect([...image.entries.keys()]).toContain("bin/tool");
+  },
+);
+
+it("reports unrecognized compression declarations alongside known algorithms", async () => {
+  const { bytes } = buildErofsImage(tree, {
+    incompatible: EROFS_FEATURE.compressionConfigs,
+    algorithms: 0x8011,
+  });
+  const image = await listing(bytes);
+  expect(image.metadata).toMatchObject({
+    compression: ["lz4", "compression-bit-4", "compression-bit-15"],
+  });
+  expect(image.coverage).toEqual({
+    status: "unknown",
+    limitations: [
+      expect.stringContaining("compression-bit-4, compression-bit-15"),
+    ],
+  });
+  expectImageContent(image.contents.get("build.prop"), text);
+});
+
+it("reports only LZ4 for a legacy maximum distance of 65535", async () => {
+  const { bytes } = buildErofsImage(tree, {
+    incompatible: 0,
+    algorithms: 0xffff,
+  });
+  const image = await listing(bytes);
+  expect(image.metadata).toMatchObject({ compression: ["lz4"] });
+  expect(image.coverage).toEqual({ status: "complete", limitations: [] });
+});
+
+it("keeps the shared xattr prefix and build time out of the reserved bytes", async () => {
+  const { bytes } = buildErofsImage(tree);
+  bytes.writeUInt32LE(0x20, 1024 + 8);
+  bytes[1024 + 91] = 2;
+  bytes[1024 + 105] = 1;
+  bytes.writeUInt32LE(0x01020304, 1024 + 108);
+  const image = await listing(bytes);
+  expect(image.coverage).toEqual({ status: "complete", limitations: [] });
+  expectImageContent(image.contents.get("bin/tool"), large);
+});
+
 it("lists the tree with owners, links and special nodes", async () => {
   const { bytes, inodes } = buildErofsImage(tree);
   const image = await listing(bytes);
@@ -490,6 +551,17 @@ describe("damaged and incomplete images", () => {
       stage: "listing",
     },
     {
+      name: "an unrecognized algorithm that the superblock lists",
+      node: compressed([{ encoded: Buffer.alloc(40, 1), length: 9000 }]),
+      options: withAlgorithm(4),
+      damage: ({ bytes, inodeOffset }) => {
+        const header = Math.ceil((inodeOffset.get("file")! + 32) / 8) * 8;
+        bytes[header + 6] = 4;
+      },
+      reason: /algorithm 4, which this reader does not support/u,
+      stage: "listing",
+    },
+    {
       name: "an algorithm that the superblock does not list",
       node: compressed([{ encoded: Buffer.alloc(40, 1), length: 9000 }], {
         algorithm: 3,
@@ -551,6 +623,32 @@ describe("damaged and incomplete images", () => {
       stage: "listing",
     },
     {
+      name: "extent records with a high extent count",
+      node: compressed([{ plain: text, length: text.length }]),
+      damage: ({ bytes, inodeOffset }) => {
+        const header = Math.ceil((inodeOffset.get("file")! + 32) / 8) * 8;
+        bytes[header + 4]! |= 1;
+        bytes[header + 7]! = 0x10;
+      },
+      reason: /compressed data as extent records/u,
+      stage: "listing",
+    },
+    {
+      name: "a missing packed inode with a high fragment offset",
+      node: {
+        path: "file",
+        data: text,
+        storage: { kind: "packed", offset: 0 },
+      },
+      options: { incompatible: zeroPadding | fragments },
+      damage: ({ bytes, inodeOffset }) => {
+        const header = Math.ceil((inodeOffset.get("file")! + 32) / 8) * 8;
+        bytes[header + 7]! |= 0x10;
+      },
+      reason: /packed data that the image does not have/u,
+      stage: "listing",
+    },
+    {
       name: "a compact index whose clusters are larger than a block",
       node: compressed([{ encoded: Buffer.alloc(40, 1), length: 9000 }], {
         index: "compact",
@@ -608,6 +706,15 @@ describe("damaged and incomplete images", () => {
       limitation: /1 erofs directory listing\(s\) are incomplete/u,
     },
     {
+      name: "a directory entry with a nonzero reserved byte",
+      damage: ({ bytes, inodeOffset }) => {
+        const block = bytes.readUInt32LE(inodeOffset.get("bin")! + 16);
+        bytes[block * BLOCK + 11] = 1;
+      },
+      limitation:
+        /1 erofs directory listing\(s\) are incomplete.*bin: .*reserved/u,
+    },
+    {
       name: "bytes after the filesystem",
       damage: ({ bytes }) => Buffer.concat([bytes, Buffer.alloc(BLOCK)]),
       limitation: /4096 byte\(s\) after the EROFS filesystem/u,
@@ -620,6 +727,32 @@ describe("damaged and incomplete images", () => {
       limitations: [expect.stringMatching(limitation)],
     });
     expectImageContent(image.contents.get("build.prop"), text);
+  });
+
+  it("reports reserved compression cluster flags and keeps other files", async () => {
+    const data = repeated("a", 9000);
+    const fixture = buildErofsImage([
+      { path: "before", data: text },
+      {
+        path: "file",
+        data,
+        storage: {
+          kind: "compressed",
+          index: "full",
+          pieces: [lz4("a", data.length)],
+        },
+      },
+    ]);
+    const control = await listing(fixture.bytes);
+    expect(control.coverage?.status).toBe("complete");
+    const header = Math.ceil((fixture.inodeOffset.get("file")! + 32) / 8) * 8;
+    fixture.bytes[header + 7]! |= 0x10;
+    const image = await listing(fixture.bytes);
+    expect(image.contents.get("file")).toMatch(
+      /compression header sets reserved cluster flags 0x10/u,
+    );
+    expectImageContent(image.contents.get("before"), text);
+    expect(image.coverage?.status).toBe("unknown");
   });
 
   it("refuses features it cannot read and names them", async () => {

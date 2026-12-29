@@ -2,6 +2,7 @@ import type { Writable } from "node:stream";
 
 import {
   cliCompletionShell,
+  isCliOutputSwitch,
   isProjectScopedAmpRegistration,
   parseCliGlobalArguments,
   type CliGlobalArguments,
@@ -49,27 +50,20 @@ const recordedOptionValueFlags = (
 const AMP_PROJECT_SCOPE_REFUSAL =
   "Amp does not support project-scoped registration. Run without --no-global to register Amp globally, or select a client with project settings. No client settings were changed.";
 
-const isRootPage = (global: CliGlobalArguments): boolean => {
-  const { arguments: args, command, flags, outputValues } = global;
-  if (flags.has("--llms"))
-    return (
-      command.length === 0 &&
-      [...flags].every(
-        (flag) =>
-          flag === "--llms" || flag === "--json" || flag === "--token-count",
-      ) &&
-      outputValues.every(
-        ({ flag }) =>
-          flag === "--format" ||
-          flag === "--filter-output" ||
-          flag === "--token-limit" ||
-          flag === "--token-offset",
-      )
-    );
-  return (
-    args.length === 0 ||
-    (args.length === 1 && (args[0] === "--help" || args[0] === "-h"))
-  );
+const canUseRecordedPage = ({
+  command,
+  flags,
+}: CliGlobalArguments): boolean => {
+  if (command.length > 0 && !flags.has("--llms")) return false;
+  for (const flag of flags)
+    if (
+      flag !== "--llms" &&
+      flag !== "--help" &&
+      flag !== "-h" &&
+      !isCliOutputSwitch(flag)
+    )
+      return false;
+  return true;
 };
 
 export const runOneShotCli = async (
@@ -164,9 +158,13 @@ export const runOneShotCli = async (
     ({ environment, savedDefaults } = configuration.value);
   }
 
-  if (global !== undefined && isRootPage(global)) {
-    const { recordedRootPage } = await import("./cli/discovery.js");
-    const page = recordedRootPage(global, outputOptions, host.stdoutIsTerminal);
+  if (global !== undefined && canUseRecordedPage(global)) {
+    const { recordedDiscoveryPage } = await import("./cli/discovery.js");
+    const page = recordedDiscoveryPage(
+      global,
+      outputOptions,
+      host.stdoutIsTerminal,
+    );
     if (page !== undefined) {
       host.writeStdout(page.text);
       if (page.exitCode !== 0) host.setExitCode(page.exitCode);

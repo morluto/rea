@@ -2,7 +2,11 @@ import {
   toolPackFamilies,
   type McpToolPackId,
 } from "../contracts/mcpToolPacks.js";
-import { setupNextStep, type SetupAnalysisTools } from "./SetupNextStep.js";
+import {
+  agentChoiceRemediation,
+  setupNextStep,
+  type SetupAnalysisTools,
+} from "./SetupNextStep.js";
 import type {
   ClientConfigurationResult,
   SetupAction,
@@ -25,6 +29,7 @@ import { configureDetectedClients } from "./SetupClients.js";
 import {
   discoverSetupState,
   hopperInstallRefusal,
+  plannableClientIds,
   planSetupActions,
 } from "./SetupPlan.js";
 import {
@@ -177,8 +182,8 @@ export const runSetup = async (
       ? {
           ...result,
           nextStep: setupNextStep(
-            result.clients,
-            result.doctor,
+            result,
+            host.cliInvocation,
             progress.analysisTools,
           ),
         }
@@ -204,33 +209,17 @@ export const runSetup = async (
 };
 
 const selectToolPack = async (
-  options: SetupOptions,
+  { toolPack, chooseToolPack, toolFamilies, signal }: SetupOptions,
   selectedClientIds: readonly string[],
-  clientStates: readonly SetupClientState[],
-  environment: SetupProviderEnvironment,
 ): Promise<McpToolPackId | "keep" | "cancel"> => {
-  const { toolPack, chooseToolPack } = options;
-  if (toolPack !== undefined && toolPack !== "choose") return toolPack;
+  if (toolPack !== "choose") return toolPack ?? "keep";
   if (
     chooseToolPack === undefined ||
     selectedClientIds.length === 0 ||
-    options.toolFamilies !== undefined
+    toolFamilies !== undefined
   )
     return "keep";
-  if (toolPack === "choose") return chooseToolPack(options.signal);
-  if (
-    environment.REA_MCP_TOOL_FAMILIES !== undefined ||
-    environment.REA_MCP_TOOL_CATALOG_PROFILE !== undefined
-  )
-    return "keep";
-  const clineOnly = selectedClientIds.every((id) =>
-    clientStates.some(
-      ({ client }) =>
-        client.name === id &&
-        client.registrationProfile.connection.kind === "cline",
-    ),
-  );
-  return clineOnly ? chooseToolPack(options.signal) : "keep";
+  return chooseToolPack(signal);
 };
 
 const runSetupWorkflow = async (
@@ -366,12 +355,24 @@ const runSetupWorkflow = async (
       (options.installSkill !== false && selectedClientIds.length > 0);
     selectedSkillClientIds = selectedClientIds;
   }
-  const pack = await selectToolPack(
-    options,
-    selectedClientIds,
-    clientStates,
-    providerEnvironment,
-  );
+  const needsAgentChoice =
+    (confirm === undefined || options.structured) &&
+    requestedClientIds === undefined &&
+    options.allDetectedClients !== true &&
+    selectedClientIds.length === 0 &&
+    !skillSelected &&
+    !options.installHopper &&
+    options.desktopBuild !== true;
+  if (needsAgentChoice) {
+    selectedClientIds = [
+      ...(await plannableClientIds(host, discovery, providerEnvironment)),
+    ];
+    assertSetupActive(options.signal);
+    selectedSkillClientIds = selectedClientIds;
+    skillSelected =
+      options.installSkill !== false && selectedClientIds.length > 0;
+  }
+  const pack = await selectToolPack(options, selectedClientIds);
   assertSetupActive(options.signal);
   if (pack === "cancel")
     return setupCancelled([], clients, clientStates, discovery.initialDoctor);
@@ -415,6 +416,14 @@ const runSetupWorkflow = async (
   );
 
   const manualRemediation = combineRemediation(
+    needsAgentChoice
+      ? agentChoiceRemediation(
+          clientStates,
+          selectedClientIds,
+          host.cliInvocation,
+          options,
+        )
+      : undefined,
     manualClientsRemediation(planned.selectedClients),
     desktop.remediation,
   );
@@ -424,9 +433,9 @@ const runSetupWorkflow = async (
     );
     if (!admission.ok) return failSkill(admission.error);
   }
-  if (options.dryRun === true)
+  if (options.dryRun === true || needsAgentChoice)
     return {
-      status: "planned",
+      status: options.dryRun === true ? "planned" : "needs_confirmation",
       plannedActions,
       appliedActions,
       clients,
@@ -810,19 +819,7 @@ const summarizeDoctor = (report: DoctorReport): SetupDoctorSummary => ({
   healthy: report.healthy,
   environment_healthy: report.environment_healthy,
   scope: report.scope,
-  availableProviders: [
-    ...(report.hopperPath !== undefined &&
-    report.checks
-      .filter(({ name }) => name.startsWith("hopper"))
-      .every(({ ok }) => ok)
-      ? ["hopper"]
-      : []),
-    ...(report.providerInspections ?? [])
-      .filter(
-        ({ available, checks }) => available && checks.every(({ ok }) => ok),
-      )
-      .map(({ id }) => id),
-  ],
+  availableProviders: report.availableProviders,
   ...(report.hopperPath === undefined ? {} : { hopperPath: report.hopperPath }),
   ...(report.providerInspections === undefined
     ? {}

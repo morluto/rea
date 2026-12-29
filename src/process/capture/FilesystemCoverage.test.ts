@@ -5,7 +5,6 @@ import {
   mkdir,
   mkdtemp,
   realpath,
-  readFile,
   rm,
   symlink,
   writeFile,
@@ -22,44 +21,49 @@ import { classifyFilesystemEffects } from "./ProcessFilesystemEffects.js";
 import { prepareProcessCapture } from "./ProcessCaptureLifecycle.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 
-it.each(["after", "before"] as const)(
-  "keeps absence unknown when the %s snapshot omits an existing file",
-  async (partialSide) => {
-    const root = await createTestTempDirectory("rea-fs-partial-absence-");
-    await writeFile(join(root, "a1.txt"), "first");
-    await writeFile(join(root, "a2.txt"), "second");
-    await writeFile(join(root, "z.txt"), "target");
-    const scenario = processScenarioSchema.parse({
-      executable: process.execPath,
-      working_directory: root,
-      filesystem_observation_paths: [root],
-      limits: { files: 2 },
-    });
-    const complete = await snapshotRoots({
-      ...scenario,
-      limits: { ...scenario.limits, files: 4 },
-    });
-    const partial = await snapshotRoots(scenario);
-    expect(complete.completeRoots).toEqual(["root_0"]);
-    expect(partial.truncated).toBe(true);
-    const omitted = complete.files.find(
-      (file) => !partial.files.some(({ path }) => path === file.path),
-    );
-    if (omitted === undefined) throw new Error("Expected an omitted entry");
-    const before = partialSide === "before" ? partial : complete;
-    const after = partialSide === "after" ? partial : complete;
-    const effect = classifyFilesystemEffects(before, after).find(
-      ({ path }) => path === omitted.path,
-    );
-    expect(effect?.status).toBe("unknown");
-    expect(effect).toMatchObject({
-      ...(partialSide === "after"
-        ? { before: omitted, after: null }
-        : { before: null, after: omitted }),
+const observedRoot = (
+  root: string,
+  limits?: { files?: number; file_bytes?: number },
+) =>
+  processScenarioSchema.parse({
+    executable: process.execPath,
+    working_directory: root,
+    filesystem_observation_paths: [root],
+    limits,
+  });
+
+it("keeps absence unknown on either side of a partial enumeration", async () => {
+  const root = await createTestTempDirectory("rea-fs-partial-absence-");
+  await writeFile(join(root, "a1.txt"), "first");
+  await writeFile(join(root, "a2.txt"), "second");
+  await writeFile(join(root, "z.txt"), "target");
+  const scenario = observedRoot(root, { files: 2 });
+  const complete = await snapshotRoots({
+    ...scenario,
+    limits: { ...scenario.limits, files: 4 },
+  });
+  const partial = await snapshotRoots(scenario);
+  expect(complete.completeRoots).toEqual(["root_0"]);
+  expect(partial.truncated).toBe(true);
+  const omitted = complete.files.find(
+    (file) => !partial.files.some(({ path }) => path === file.path),
+  );
+  if (omitted === undefined) throw new Error("Expected an omitted entry");
+  for (const [before, after, expected] of [
+    [complete, partial, { before: omitted, after: null }],
+    [partial, complete, { before: null, after: omitted }],
+  ] as const) {
+    expect(
+      classifyFilesystemEffects(before, after).find(
+        ({ path }) => path === omitted.path,
+      ),
+    ).toMatchObject({
+      ...expected,
+      status: "unknown",
       reason: expect.stringContaining("did not exhaust path enumeration"),
     });
-  },
-);
+  }
+});
 
 it("preserves proven deletion in an exhausted root while another root is partial", async () => {
   const root = await createTestTempDirectory("rea-fs-multiple-roots-");
@@ -90,12 +94,7 @@ it("preserves proven deletion in an exhausted root while another root is partial
 it("distinguishes unavailable content hashes from completed path enumeration", async () => {
   const root = await createTestTempDirectory("rea-fs-hash-coverage-");
   await writeFile(join(root, "removed.txt"), "larger than the byte budget");
-  const scenario = processScenarioSchema.parse({
-    executable: process.execPath,
-    working_directory: root,
-    filesystem_observation_paths: [root],
-    limits: { file_bytes: 1 },
-  });
+  const scenario = observedRoot(root, { file_bytes: 1 });
   const before = await snapshotRoots(scenario);
   await rm(join(root, "removed.txt"));
   const after = await snapshotRoots(scenario);
@@ -117,11 +116,7 @@ it.skipIf(process.platform === "win32")(
     await writeFile(visible, "visible");
     await mkdir(blocked);
     await chmod(blocked, 0);
-    const scenario = processScenarioSchema.parse({
-      executable: process.execPath,
-      working_directory: root,
-      filesystem_observation_paths: [root],
-    });
+    const scenario = observedRoot(root);
 
     try {
       const snapshot = await snapshotRoots(scenario);
@@ -156,11 +151,7 @@ it.skipIf(process.platform === "win32")(
     await writeFile(unreadable, "permission denied");
     await writeFile(readable, "still observed");
     await chmod(unreadable, 0);
-    const scenario = processScenarioSchema.parse({
-      executable: process.execPath,
-      working_directory: root,
-      filesystem_observation_paths: [root],
-    });
+    const scenario = observedRoot(root);
 
     try {
       const snapshot = await snapshotRoots(scenario);
@@ -191,107 +182,67 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-it.each([
-  { name: "both", beforeOmitted: true, afterOmitted: true, contents: "after!" },
-  {
-    name: "before",
-    beforeOmitted: true,
-    afterOmitted: false,
-    contents: "after!",
-  },
-  {
-    name: "after",
-    beforeOmitted: false,
-    afterOmitted: true,
-    contents: "after!",
-  },
-  {
-    name: "both for an untouched file",
-    beforeOmitted: true,
-    afterOmitted: true,
-    contents: "before",
-  },
-])(
-  "keeps content equality unknown when $name snapshots omit its digest",
-  async ({ beforeOmitted, afterOmitted, contents }) => {
-    const root = await createTestTempDirectory("rea-fs-content-unknown-");
-    const budgetFile = join(root, "a.txt");
-    const file = join(root, "b.txt");
-    await writeFile(file, "before");
-    if (beforeOmitted) await writeFile(budgetFile, "budget");
-    const scenario = processScenarioSchema.parse({
-      executable: process.execPath,
-      working_directory: root,
-      filesystem_observation_paths: [root],
-      limits: { file_bytes: 6 },
-    });
-    const before = await snapshotRoots(scenario);
-    if (beforeOmitted && !afterOmitted) await rm(budgetFile);
-    if (!beforeOmitted && afterOmitted) await writeFile(budgetFile, "budget");
-    if (contents !== "before") await writeFile(file, contents);
-    const after = await snapshotRoots(scenario);
-    expect(await readFile(file, "utf8")).toBe(contents);
-    const effect = classifyFilesystemEffects(before, after).find(
-      ({ path }) => path === "root_0:b.txt",
-    );
-    expect(effect).toMatchObject({
-      status: "unknown",
-      before: {
-        type: "file",
-        size: 6,
-        sha256: beforeOmitted ? null : expect.any(String),
-      },
-      after: {
-        type: "file",
-        size: 6,
-        sha256: afterOmitted ? null : expect.any(String),
-      },
-      reason: expect.stringMatching(/content.*hash|hash.*content/iu),
-    });
-  },
-);
-
-it("preserves observed content and metadata changes without treating missing hashes as equality", async () => {
+it("distinguishes missing hashes from observed content, size and type changes", async () => {
   const root = await createTestTempDirectory("rea-fs-observed-changes-");
-  for (const name of ["changed", "stable", "unhashed", "retyped"])
+  for (const name of ["a-budget", "changed", "stable", "resized", "retyped"])
     await writeFile(join(root, name), "before");
-  const scenario = processScenarioSchema.parse({
-    executable: process.execPath,
-    working_directory: root,
-    filesystem_observation_paths: [root],
-  });
+  const scenario = observedRoot(root);
+  const limited = observedRoot(root, { file_bytes: 6 });
   const before = await snapshotRoots(scenario);
+  const partialBefore = await snapshotRoots(limited);
   await writeFile(join(root, "changed"), "after!");
-  await writeFile(join(root, "unhashed"), "different size");
+  await writeFile(join(root, "resized"), "different size");
   await rm(join(root, "retyped"));
   await mkdir(join(root, "retyped"));
   const after = await snapshotRoots(scenario);
-  const effects = classifyFilesystemEffects(before, after);
-  expect(effects.find(({ path }) => path === "root_0:changed")?.status).toBe(
-    "modified",
-  );
-  expect(effects.find(({ path }) => path === "root_0:stable")?.status).toBe(
+  const partialAfter = await snapshotRoots(limited);
+  const full = classifyFilesystemEffects(before, after);
+  for (const name of ["changed", "retyped"])
+    expect(full.find(({ path }) => path === `root_0:${name}`)?.status).toBe(
+      "modified",
+    );
+  expect(full.find(({ path }) => path === "root_0:stable")?.status).toBe(
     "unchanged",
   );
-  expect(effects.find(({ path }) => path === "root_0:retyped")?.status).toBe(
-    "modified",
-  );
-  const noHashes = processScenarioSchema.parse({
-    ...scenario,
-    limits: { file_bytes: 1 },
+
+  const partial = classifyFilesystemEffects(partialBefore, partialAfter);
+  expect(partial.find(({ path }) => path === "root_0:a-budget")).toMatchObject({
+    status: "unchanged",
+    before: { sha256: expect.any(String) },
+    after: { sha256: expect.any(String) },
   });
-  const unhashedBefore = await snapshotRoots(noHashes);
-  await writeFile(join(root, "unhashed"), "size changed again");
-  const unhashedAfter = await snapshotRoots(noHashes);
-  expect(
-    classifyFilesystemEffects(unhashedBefore, unhashedAfter).find(
-      ({ path }) => path === "root_0:unhashed",
-    ),
-  ).toMatchObject({
+  expect(partial.find(({ path }) => path === "root_0:resized")).toMatchObject({
     status: "modified",
     before: { sha256: null },
     after: { sha256: null },
   });
+  const omitted = { type: "file", size: 6, sha256: null };
+  const hashed = { type: "file", size: 6, sha256: expect.any(String) };
+  for (const [effects, name, previous, current] of [
+    [partial, "stable", omitted, omitted],
+    [partial, "changed", omitted, omitted],
+    [
+      classifyFilesystemEffects(partialBefore, after),
+      "changed",
+      omitted,
+      hashed,
+    ],
+    [
+      classifyFilesystemEffects(before, partialAfter),
+      "changed",
+      hashed,
+      omitted,
+    ],
+  ] as const) {
+    expect(effects.find(({ path }) => path === `root_0:${name}`)).toMatchObject(
+      {
+        status: "unknown",
+        before: previous,
+        after: current,
+        reason: expect.stringMatching(/content.*hash|hash.*content/iu),
+      },
+    );
+  }
 });
 
 it.skipIf(process.platform === "win32")(
@@ -324,12 +275,7 @@ it.skipIf(process.platform === "win32")(
     await writeFile(join(root, "b.txt"), "unused");
     await symlink("a.txt", join(root, "stable-link"));
     await symlink("a.txt", join(root, "moved-link"));
-    const scenario = processScenarioSchema.parse({
-      executable: process.execPath,
-      working_directory: root,
-      filesystem_observation_paths: [root],
-      limits: { file_bytes: 1 },
-    });
+    const scenario = observedRoot(root, { file_bytes: 1 });
     const before = await snapshotRoots(scenario);
     await writeFile(join(root, "a.txt"), "after!");
     await rm(join(root, "moved-link"));
@@ -351,17 +297,15 @@ it.skipIf(process.platform === "win32")(
   async () => {
     const root = await createTestTempDirectory("rea-fs-symlink-spelling-");
     await mkdir(join(root, "aaa"));
+    await mkdir(join(root, "bbb"));
     await writeFile(join(root, "target"), "content");
     await symlink("aaa/../target", join(root, "link"));
-    const scenario = processScenarioSchema.parse({
-      executable: process.execPath,
-      working_directory: root,
-      filesystem_observation_paths: [root],
-      limits: { file_bytes: 1 },
-    });
+    expect(await realpath(join(root, "link"))).toBe(join(root, "target"));
+    const scenario = observedRoot(root, { file_bytes: 1 });
     const before = await snapshotRoots(scenario);
     await rm(join(root, "link"));
     await symlink("bbb/../target", join(root, "link"));
+    expect(await realpath(join(root, "link"))).toBe(join(root, "target"));
     const after = await snapshotRoots(scenario);
 
     const link = (snapshot: typeof before) =>
@@ -476,11 +420,7 @@ it.skipIf(process.platform === "win32")(
     await mkdir(listed);
     await writeFile(join(listed, "child.txt"), "child");
     await chmod(listed, 0o444);
-    const scenario = processScenarioSchema.parse({
-      executable: process.execPath,
-      working_directory: root,
-      filesystem_observation_paths: [root],
-    });
+    const scenario = observedRoot(root);
     try {
       const snapshot = await snapshotRoots(scenario);
       expect(snapshot.files.map(({ path }) => path)).toEqual([
@@ -774,25 +714,17 @@ it.skipIf(process.platform === "win32")(
         ({ path }) => path === "root_0:link",
       )?.status,
     ).toBe("unchanged");
-    expect(
-      processFilesystemSnapshotSchema.safeParse({
-        ...before,
-        files: [{ ...link, symlink_target: "a�" }],
-      }).success,
-    ).toBe(false);
-    expect(
-      processFilesystemSnapshotSchema.safeParse({
-        ...before,
-        files: [{ ...link, symlink_target_hex: "f" }],
-      }).success,
-    ).toBe(false);
-    expect(
-      processFilesystemSnapshotSchema.safeParse({
-        ...before,
-        files: [{ ...link, symlink_target_hex: undefined }],
-      }).success,
-    ).toBe(false);
-    const textOnlyAdmissions: boolean[] = [];
+    for (const invalid of [
+      { symlink_target: "a�" },
+      { symlink_target_hex: "f" },
+      { symlink_target_hex: undefined },
+    ])
+      expect(
+        processFilesystemSnapshotSchema.safeParse({
+          ...before,
+          files: [{ ...link, ...invalid }],
+        }).success,
+      ).toBe(false);
     for (const target of ["target", "a�"]) {
       await rm(path);
       await symlink(target, path);
@@ -809,7 +741,7 @@ it.skipIf(process.platform === "win32")(
           ({ path }) => path === "root_0:link",
         )?.status,
       ).toBe("unchanged");
-      textOnlyAdmissions.push(
+      expect(
         processFilesystemSnapshotSchema.safeParse({
           ...valid,
           files: valid.files.map((file) =>
@@ -818,8 +750,7 @@ it.skipIf(process.platform === "win32")(
               : file,
           ),
         }).success,
-      );
+      ).toBe(false);
     }
-    expect(textOnlyAdmissions).toEqual([false, false]);
   },
 );

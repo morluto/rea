@@ -6,6 +6,8 @@ import { projectAnalysisError } from "../../../domain/analysisErrorProjection.js
 import { createHash } from "node:crypto";
 import { readFile, writeFile, open } from "node:fs/promises";
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../../../tests/support/closedAfterTest.js";
 import { ArtifactResourceScope } from "../../../resources/ArtifactResourceScope.js";
 import { PlaywrightTraceDecoder } from "./PlaywrightTraceDecoder.js";
 import { playwrightTraceFixture } from "../../../../tests/fixtures/playwrightTrace.js";
@@ -281,23 +283,19 @@ it("refuses other declared trace versions with verified archive identity", async
 });
 
 it("preserves opaque pre-cancellation without reading or claiming a source snapshot", async () => {
-  const resources = new ArtifactResourceScope();
+  const resources = closedAfterTest(new ArtifactResourceScope());
   const controller = new AbortController();
   const reason = { reason: "owned caller" };
   controller.abort(reason);
-  try {
-    const result = await new PlaywrightTraceDecoder(resources).inspect(
-      "/unused.zip",
-      playwrightTraceLimits(),
-      controller.signal,
-    );
-    if (result.ok) throw new Error("Expected cancellation");
-    expect(result.error._tag).toBe("AnalysisCancelledError");
-    expect(result.error.cause).toBe(reason);
-    expect(result.error.partialObservation).toBeUndefined();
-  } finally {
-    await resources.close();
-  }
+  const result = await new PlaywrightTraceDecoder(resources).inspect(
+    "/unused.zip",
+    playwrightTraceLimits(),
+    controller.signal,
+  );
+  if (result.ok) throw new Error("Expected cancellation");
+  expect(result.error._tag).toBe("AnalysisCancelledError");
+  expect(result.error.cause).toBe(reason);
+  expect(result.error.partialObservation).toBeUndefined();
 });
 
 it("keeps unsafe numeric literals exact instead of rounding recorded times", async () => {

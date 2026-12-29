@@ -7,7 +7,7 @@ import {
 import { createJavaScriptSourceAnalysis } from "../../src/javascript/analysis/JavaScriptSourceAnalysis.js";
 import type { ArtifactResourceScope } from "../../src/resources/ArtifactResourceScope.js";
 import type { JavaScriptArtifactFileSet } from "../../src/domain/javascript/javascriptArtifactFiles.js";
-import { withArtifactResourceScope } from "./artifactInventory.js";
+import { withArtifactResourceScope } from "./artifactResourceScope.js";
 
 const analyzeArtifactFilesInScope = async (
   fileSet: JavaScriptArtifactFileSet,

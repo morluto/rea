@@ -7,6 +7,8 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect } from "vitest";
+
+import { closedAfterTest } from "../support/closedAfterTest.js";
 import { createEvidence, parseEvidence } from "../../src/domain/evidence.js";
 import { wasmInterfaceComparisonSchema } from "../../src/contracts/wasm/wasmComparisonContracts.js";
 import { composeBinarySession } from "../../src/application/binary/BinarySessionComposition.js";
@@ -94,70 +96,68 @@ cliTest(
         },
       },
     });
-    const session = composeBinarySession(new AnalysisProviderRegistry([]));
-    const server = createServer({ kind: "session", session });
-    const client = await linkFixtureClient(server, {
-      name: "wasm-interface-parity",
-      version: "1",
-    });
-    try {
-      const tool = (await client.listTools()).tools.find(
-        (t) => t.name === "compare_wasm_interfaces",
-      );
-      if (tool === undefined) throw new Error("Missing comparison schema");
-      const outputSchema: Record<string, unknown> = canonicalOutputSchema(
-        tool.name,
-      );
-      const ajv = new Ajv2020({ strict: false, validateFormats: false });
-      expect(ajv.validate(tool.inputSchema, input)).toBe(true);
-      expect(ajv.validate(tool.inputSchema, { left, right })).toBe(false);
-      const mcp = await client.callTool(
-        { name: tool.name, arguments: input },
-        { toolDefinition: withCanonicalOutputSchema(tool) },
-      );
-      expect(mcp.isError, JSON.stringify(mcp)).not.toBe(true);
-      expect(
-        ajv.validate(outputSchema, mcp.structuredContent),
-        JSON.stringify(ajv.errors),
-      ).toBe(true);
-      const mcpEvidence = parseEvidence(mcp.structuredContent);
-      expect(mcpEvidence.normalized_result).toEqual(cliReport);
-      expect(mcpEvidence.evidence_id).toBe(cliEvidence.evidence_id);
-      expect(mcpEvidence.evidence_links).toEqual([
-        left.evidence_id,
-        right.evidence_id,
-      ]);
-      const retained = await client.callTool(
-        {
-          name: tool.name,
-          arguments: {
-            scope: "both",
-            left: { kind: "retained-evidence", evidence_id: left.evidence_id },
-            right: {
-              kind: "retained-evidence",
-              evidence_id: right.evidence_id,
-            },
+    const session = closedAfterTest(
+      composeBinarySession(new AnalysisProviderRegistry([])),
+    );
+    const server = closedAfterTest(createServer({ kind: "session", session }));
+    const client = closedAfterTest(
+      await linkFixtureClient(server, {
+        name: "wasm-interface-parity",
+        version: "1",
+      }),
+    );
+    const tool = (await client.listTools()).tools.find(
+      (t) => t.name === "compare_wasm_interfaces",
+    );
+    if (tool === undefined) throw new Error("Missing comparison schema");
+    const outputSchema: Record<string, unknown> = canonicalOutputSchema(
+      tool.name,
+    );
+    const ajv = new Ajv2020({ strict: false, validateFormats: false });
+    expect(ajv.validate(tool.inputSchema, input)).toBe(true);
+    expect(ajv.validate(tool.inputSchema, { left, right })).toBe(false);
+    const mcp = await client.callTool(
+      { name: tool.name, arguments: input },
+      { toolDefinition: withCanonicalOutputSchema(tool) },
+    );
+    expect(mcp.isError, JSON.stringify(mcp)).not.toBe(true);
+    expect(
+      ajv.validate(outputSchema, mcp.structuredContent),
+      JSON.stringify(ajv.errors),
+    ).toBe(true);
+    const mcpEvidence = parseEvidence(mcp.structuredContent);
+    expect(mcpEvidence.normalized_result).toEqual(cliReport);
+    expect(mcpEvidence.evidence_id).toBe(cliEvidence.evidence_id);
+    expect(mcpEvidence.evidence_links).toEqual([
+      left.evidence_id,
+      right.evidence_id,
+    ]);
+    const retained = await client.callTool(
+      {
+        name: tool.name,
+        arguments: {
+          scope: "both",
+          left: { kind: "retained-evidence", evidence_id: left.evidence_id },
+          right: {
+            kind: "retained-evidence",
+            evidence_id: right.evidence_id,
           },
         },
-        { toolDefinition: withCanonicalOutputSchema(tool) },
-      );
-      expect(retained.isError).not.toBe(true);
-      expect(parseEvidence(retained.structuredContent).evidence_id).toBe(
-        mcpEvidence.evidence_id,
-      );
-      const invalid = await client.callTool(
-        {
-          name: tool.name,
-          arguments: { ...input, scope: "all" },
-        },
-        { toolDefinition: withCanonicalOutputSchema(tool) },
-      );
-      expect(invalid.isError).toBe(true);
-    } finally {
-      await client.close();
-      await server.close();
-      await session.close();
-    }
+      },
+      { toolDefinition: withCanonicalOutputSchema(tool) },
+    );
+    expect(retained.isError).not.toBe(true);
+    expect(parseEvidence(retained.structuredContent).evidence_id).toBe(
+      mcpEvidence.evidence_id,
+    );
+    const invalid = await client.callTool(
+      {
+        name: tool.name,
+        arguments: { ...input, scope: "all" },
+      },
+      { toolDefinition: withCanonicalOutputSchema(tool) },
+    );
+    expect(invalid.isError).toBe(true);
   },
 );
 

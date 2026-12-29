@@ -34,12 +34,11 @@ import type {
   CliJsonInputCheck,
 } from "./contractCliDescriptionTypes.js";
 import {
-  cliDeliveredEvidence,
+  cliControlSource,
   recordCliResultControls,
 } from "./cliResultControls.js";
 import {
   cliResultControlsIn,
-  failurePartialObservation,
   projectCliInputFields,
 } from "./projectCliAnalysisResult.js";
 import {
@@ -117,12 +116,7 @@ export const projectCliResult = (
   if (outputSchema !== undefined && Object.keys(binding.flags).length > 0)
     recordCliResultControls(() =>
       cliResultControlsIn(
-        cliDeliveredEvidence() ??
-          failurePartialObservation(
-            outcome.failurePayload,
-            binding.operation,
-          ) ??
-          outcome.value,
+        cliControlSource(outcome, binding.operation),
         outputSchema,
         binding,
       ),

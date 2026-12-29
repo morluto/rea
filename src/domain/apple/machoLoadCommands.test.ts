@@ -6,6 +6,7 @@ import {
 } from "../binaryTarget.js";
 import {
   decodeMachoFixedWordFields,
+  MachoLoadCommandCursor,
   readMachoHeaderDeclarations,
   readMachoLinkeditDataCommand,
   readMachoLoadCommandDeclarations,
@@ -156,4 +157,47 @@ it("reads symtab fields through the shared fixed-word decoder", () => {
   expect(decodeMachoFixedWordFields(0x19, body.subarray(8), false)).toBe(
     undefined,
   );
+});
+
+it.each([
+  [12, 8, 4],
+  [16, 3, 3],
+] as const)(
+  "bounds command headers by both the %i-byte table and %i-byte window",
+  (commandBytes, window, availableBytes) => {
+    const cursor = new MachoLoadCommandCursor({
+      commandBytes,
+      commandCount: 2,
+      wide: false,
+      littleEndian: true,
+    });
+    const first = Buffer.alloc(8);
+    first.writeUInt32LE(8, 4);
+    expect(cursor.read(first).ok).toBe(true);
+    expect(cursor.read(Buffer.alloc(window))).toMatchObject({
+      ok: false,
+      error: {
+        kind: "truncated",
+        offset: 8,
+        extent: { availableBytes, requiredBytes: 8 },
+      },
+    });
+    expect(cursor.nextOffset).toBe(8);
+  },
+);
+it("distinguishes an invalid cmdsize from missing command bytes", () => {
+  const cursor = new MachoLoadCommandCursor({
+    commandBytes: 8,
+    commandCount: 1,
+    wide: true,
+    littleEndian: true,
+  });
+  expect(cursor.read(Buffer.alloc(8))).toMatchObject({
+    ok: false,
+    error: {
+      kind: "malformed",
+      offset: 0,
+      message: expect.stringContaining("invalid cmdsize 0"),
+    },
+  });
 });

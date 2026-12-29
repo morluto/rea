@@ -1,3 +1,4 @@
+import type { CliRecordOutput } from "./cliResultOutput.js";
 import type { CliOutcome } from "../cliLogging.js";
 import type { z } from "zod";
 
@@ -26,6 +27,7 @@ export interface CliCommandRunContext<
   readonly options: Inputs<Options>;
   readonly structuredOutput: boolean;
   readonly stdoutIsTerminal: boolean;
+  readonly records?: CliRecordOutput;
 }
 
 export interface CliCommandDefinition<
@@ -36,7 +38,7 @@ export interface CliCommandDefinition<
   readonly args?: Args;
   readonly options?: Options;
   readonly alias?: Readonly<Record<string, string>> | undefined;
-  readonly outputPolicy?: "all" | "agent-only" | undefined;
+  readonly outputPolicy?: "all" | "agent-only" | "jsonl-stream" | undefined;
   readonly reportFormats?:
     | readonly CliOutputFormat[]
     | ((options: Inputs<Options>) => readonly CliOutputFormat[] | undefined);

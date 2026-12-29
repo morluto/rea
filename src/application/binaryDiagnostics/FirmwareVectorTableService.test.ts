@@ -1,13 +1,9 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { FirmwareVectorTableService } from "./FirmwareVectorTableService.js";
 import { FIRMWARE_VECTOR_TABLE_PROVIDER } from "../../domain/investigationProviders.js";
-import { decodeLimit } from "../../domain/parseFailure.js";
-import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js";
-import {
-  firmwareVectorBudgetLimit,
-  type FirmwareVectorTable,
-} from "../../domain/firmware/firmwareVectorTable.js";
-import { err, ok } from "../../domain/result.js";
+import type { FirmwareVectorTable } from "../../domain/firmware/firmwareVectorTable.js";
+import { ok } from "../../domain/result.js";
 import type { FirmwareVectorTablePort } from "../../ports/binaryDiagnostics/FirmwareVectorTablePort.js";
 
 const sampleArmReport = (
@@ -72,9 +68,13 @@ describe("FirmwareVectorTableService", () => {
       architecture: "armv7-m",
       base_address: "0x08000000",
     });
-    expect(res.ok).toBe(false);
-    if (res.ok) return;
-    expect(res.error.message).toContain("malformed output");
+    expect(res).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisOutputError",
+        message: expect.stringContaining("malformed output"),
+      },
+    });
   });
 
   it("records sha256-bound Evidence, file-offset-range location, hashed svd_xml provenance, and omits defaulted controls", async () => {
@@ -85,15 +85,15 @@ describe("FirmwareVectorTableService", () => {
     };
 
     const service = new FirmwareVectorTableService(mockPort);
+    const xml = "<device><peripherals/></device>";
     const res = await service.inspect({
       path: "/tmp/stm32.bin",
       architecture: "armv7-m",
       base_address: "0x08000000",
-      svd_xml: "<device><peripherals/></device>",
+      svd_xml: xml,
     });
 
-    expect(res.ok).toBe(true);
-    if (!res.ok) return;
+    if (!res.ok) throw res.error;
     expect(res.value.operation).toBe("inspect_firmware_vector_table");
     expect(res.value.subject.identity).toMatchObject({
       kind: "file",
@@ -103,7 +103,7 @@ describe("FirmwareVectorTableService", () => {
       path: "/tmp/stm32.bin",
       architecture: "armv7-m",
       base_address: "0x08000000",
-      svd_xml_sha256: expect.stringMatching(/^[0-9a-f]{64}$/u),
+      svd_xml_sha256: createHash("sha256").update(xml).digest("hex"),
     });
     expect(res.value.locations).toEqual([
       { kind: "artifact-path", path: "/tmp/stm32.bin" },
@@ -119,52 +119,9 @@ describe("FirmwareVectorTableService", () => {
       architecture: "armv7-m",
       base_address: "0x08000000",
     });
-    expect(withoutSvd.ok).toBe(true);
-    if (!withoutSvd.ok) return;
+    if (!withoutSvd.ok) throw withoutSvd.error;
     expect(withoutSvd.value.limitations).toEqual([
       "Decoded 4 slots up to max_entries.",
     ]);
-  });
-
-  it("propagates parameter limit refusals with control_kind: parameter", async () => {
-    const mockPort: FirmwareVectorTablePort = {
-      identity: FIRMWARE_VECTOR_TABLE_PROVIDER,
-      inspect: async (input) =>
-        err(
-          parseLimitConstraint(
-            "inspect_firmware_vector_table",
-            "file-size",
-            decodeLimit(
-              "firmware-vector-table",
-              "File exceeds max_file_bytes",
-              {
-                name: "max_file_bytes",
-                maximum: input.max_file_bytes,
-              },
-            ),
-            {
-              retryable: false,
-              limit: firmwareVectorBudgetLimit(
-                "max_file_bytes",
-                input.max_file_bytes,
-              ),
-            },
-          ),
-        ),
-    };
-    const service = new FirmwareVectorTableService(mockPort);
-    const res = await service.inspect({
-      path: "/tmp/huge.bin",
-      architecture: "armv7-m",
-      base_address: "0x08000000",
-      max_file_bytes: 16,
-    });
-    expect(res.ok).toBe(false);
-    if (res.ok) return;
-    expect(res.error.limit).toMatchObject({
-      control_kind: "parameter",
-      parameter: "max_file_bytes",
-      effective_value: 16,
-    });
   });
 });

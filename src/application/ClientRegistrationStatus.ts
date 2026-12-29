@@ -25,8 +25,6 @@ import {
   type ClientRegistrationScope,
   type EffectiveClientRegistrationConfiguration,
 } from "./ClientConfigurationFiles.js";
-
-export type { ClientRegistrationScope };
 import {
   effectiveClientServer,
   clientConfigurationHasRequiredVersion,

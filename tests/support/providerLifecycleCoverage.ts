@@ -129,6 +129,7 @@ const CDP_BROWSER_SOCKET =
   "tests/boundary/browser/cdpBrowserProvider.browserSocket.test.ts";
 const CDP_CLEANUP_CANCELLATION =
   "tests/boundary/browser/cdpCleanupCancellation.test.ts";
+const BINARY_NINJA_SESSION = "src/binaryNinja/BinaryNinjaSessionClient.test.ts";
 
 export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
   Record<string, ProviderLifecycleCoverage>
@@ -161,8 +162,8 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
       cleanup: covered(
         test(
-          "src/adb/AdbProvider.test.ts",
-          "retains failed snapshot cleanup with completed push Evidence until close retries",
+          "tests/boundary/providers/adb/adbInputSnapshotOwnership.test.ts",
+          "retains failed snapshot cleanup ownership and retries it on close",
         ),
         test(
           "tests/boundary/providers/adb/adbServerLifetime.test.ts",
@@ -175,8 +176,8 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
       retry: covered(
         test(
-          "src/adb/AdbProvider.test.ts",
-          "retains failed snapshot cleanup with completed push Evidence until close retries",
+          "tests/boundary/providers/adb/adbInputSnapshotOwnership.test.ts",
+          "retains failed snapshot cleanup ownership and retries it on close",
         ),
       ),
     },
@@ -235,6 +236,50 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         test(
           "src/apktool/ApktoolProvider.test.ts",
           "retains failed workspace cleanup and retries it on close",
+        ),
+      ),
+    },
+  },
+  "binary-ninja": {
+    ownership: "connection",
+    stages: {
+      launch: ATTACH_ONLY,
+      handshake: covered(
+        test(
+          "src/binaryNinja/BinaryNinjaMcpConnection.test.ts",
+          "negotiates the server's protocol, authenticates, and keeps producer error codes",
+        ),
+        test(
+          BINARY_NINJA_SESSION,
+          "binds the open file by its Raw view digest and never calls mutation tools",
+        ),
+      ),
+      operation: covered(
+        test(
+          BINARY_NINJA_SESSION,
+          "returns rendered pseudocode and normalized instruction lines",
+        ),
+      ),
+      cancel: covered(
+        test(
+          BINARY_NINJA_SESSION,
+          "restores the analysis view when cancellation arrives with the final Raw read",
+        ),
+        test(
+          BINARY_NINJA_SESSION,
+          "reports cancellation arriving with the final successful reply: %s",
+        ),
+      ),
+      cleanup: covered(
+        test(
+          BINARY_NINJA_SESSION,
+          "reports a failed connection close and retries it",
+        ),
+      ),
+      retry: covered(
+        test(
+          BINARY_NINJA_SESSION,
+          "reports a failed connection close and retries it",
         ),
       ),
     },
@@ -385,7 +430,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "src/application/binaryDiagnostics/FileStringsService.test.ts",
-        "honors cancellation %s and closes any admitted descriptor",
+        "forwards the caller's cancellation to the inspection",
       ),
     ),
   ),
@@ -487,6 +532,10 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
           "tests/boundary/providers/ghidra/ghidraClient.test.ts",
           "retains the identity refusal when cancellation arrives during final startup cleanup",
         ),
+        test(
+          "tests/boundary/mcp/ghidraReopen.test.ts",
+          "keeps reopen lazy after a caller cancels the first query during Ghidra startup",
+        ),
       ),
       cleanup: covered(
         test(
@@ -503,6 +552,10 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
           "tests/boundary/providers/ghidra/ghidraClient.test.ts",
           "redacts authentication after failed startup cleanup and retry",
         ),
+        test(
+          "tests/boundary/mcp/ghidraReopen.test.ts",
+          "restores the current checkpoint on reopen after another session superseded the selected one",
+        ),
       ),
     },
   },
@@ -512,13 +565,13 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       launch: covered(
         test(
           "tests/boundary/providers/GdbSessionManagerCoverage.test.ts",
-          "retains ownership when GDB startup fails before its prompt and stop is incomplete",
+          "keeps the stop code on a startup stream failure whose cleanup is incomplete",
         ),
       ),
       handshake: covered(
         test(
           "tests/boundary/providers/GdbSessionManagerCoverage.test.ts",
-          "returns startup timeout when the MI prompt never arrives",
+          "retains startup timeout without partial evidence when cleanup is uncertain",
         ),
         test(
           "tests/boundary/providers/GdbSessionManagerCoverage.test.ts",
@@ -581,8 +634,8 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
   "har-schema/lossless-json": historicalCapture(
     covered(
       test(
-        "tests/boundary/browser/historicalWebCapture.test.ts",
-        "preserves opaque HAR container fields through CLI and MCP",
+        "src/browser/history/HarCapture.test.ts",
+        "interprets HTTP fields only within HAR entries, preserving document lookalikes",
       ),
     ),
   ),
@@ -921,7 +974,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         ),
         test(
           "src/native/NativeWindowsUiHelperRuntime.test.ts",
-          "cancels an in-flight Windows UI session and preserves the caller abort reason",
+          "stops waiting on abort and preserves the caller reason when the worker %s",
         ),
       ),
       cleanup: covered(
@@ -948,7 +1001,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       launch: covered(
         test(
           "src/native/WindowsProcessSampling.test.ts",
-          "refuses older Windows addons without processSample or protocolStdin and enforces host/target applicability",
+          "refuses an older Windows addon that offers only %j",
         ),
       ),
       handshake: notApplicable(
@@ -1115,7 +1168,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "src/application/analysisView/AnalysisViewService.test.ts",
-        "returns typed cancellation when a running file request is aborted",
+        "preserves file cancellation %s",
       ),
     ),
   ),
@@ -1510,11 +1563,11 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "src/firmware/mmio/FirmwareMmioLiteralPoolProvider.test.ts",
-        "honors cancellation during literal-pool scanning and returns typed failures",
+        "honors cancellation before and during literal-pool scanning",
       ),
       test(
         "src/firmware/mmio/FirmwareMmioProvider.test.ts",
-        "returns typed resource, integrity, and cancellation failures",
+        "returns the caller's reason when a read is cancelled",
       ),
       test(
         "src/application/binaryDiagnostics/FirmwareMmioService.test.ts",
@@ -1532,7 +1585,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "src/firmware/vectorTable/FirmwareVectorTableProvider.test.ts",
-        "returns typed resource, integrity, and cancellation failures",
+        "returns the caller's reason when a read is cancelled",
       ),
       SHARED_INSPECTION_CANCEL_TEST,
     ),
@@ -1670,6 +1723,20 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     ),
     SHARED_INSPECTION_CANCEL,
   ),
+  "rea-jvm-debug-metadata": inProcess(
+    covered(
+      test(
+        "tests/acceptance/jvmDebugMetadataCli.test.ts",
+        "binds JVM debug metadata to the exact multi-release JAR member through CLI and stdio MCP",
+      ),
+    ),
+    covered(
+      test(
+        "tests/process-global/jvmDebugMetadataLifetime.test.ts",
+        "retains the selected artifact identity on cancellation during final close",
+      ),
+    ),
+  ),
   "rea-native-exports": inProcess(
     covered(
       test(
@@ -1739,6 +1806,15 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       test(
         "tests/boundary/filesystem/peResources.test.ts",
         "admits the largest measured stock Windows resource table by default",
+      ),
+    ),
+    SHARED_INSPECTION_CANCEL,
+  ),
+  "rea-cpp-classes": inProcess(
+    covered(
+      test(
+        "tests/acceptance/cppClassesCli.test.ts",
+        "lists RTTI and MFC classes identically over CLI and MCP",
       ),
     ),
     SHARED_INSPECTION_CANCEL,
@@ -1856,6 +1932,20 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     ),
     SHARED_INSPECTION_CANCEL,
   ),
+  "rea-privacy-manifest": inProcess(
+    covered(
+      test(
+        "tests/acceptance/privacyManifestCli.test.ts",
+        "matches privacy reports and refusals across CLI and stdio MCP",
+      ),
+    ),
+    covered(
+      test(
+        "src/native/apple/PrivacyManifestProvider.test.ts",
+        "returns a cancellation instead of a partial report",
+      ),
+    ),
+  ),
   "rea-provisioning-profile": inProcess(
     covered(
       test(
@@ -1883,7 +1973,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "tests/boundary/mcp/vsixPackageMcp.test.ts",
-        "advertises inspect_vsix_package and reads package identity (%j)",
+        "advertises inspect_vsix_package and reads package identity",
       ),
     ),
     SHARED_INSPECTION_CANCEL,
@@ -2186,7 +2276,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       launch: covered(
         test(
           "tests/boundary/providers/RizinDebugSessionCoverage.part2.test.ts",
-          "maps injected spawn errors and startup protocol failure",
+          "refuses to start after %s",
         ),
       ),
       handshake: covered(
@@ -2252,20 +2342,20 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
       cancel: covered(
         test(
-          "tests/boundary/signals/recordingProvider.test.ts",
-          "retains a completed observation when cancellation arrives at the service boundary",
+          "tests/boundary/captures/recordingProducers.test.ts",
+          "preserves complete Evidence when aborted during post-run integrity checks",
         ),
       ),
       cleanup: covered(
         test(
-          "tests/boundary/signals/recordingProvider.test.ts",
+          "tests/boundary/captures/recordingProducers.test.ts",
           "retains a completed observation and cleanup ownership for retry",
         ),
       ),
       retry: covered(
         test(
-          "tests/boundary/signals/recordingProvider.test.ts",
-          "releases a retained decoder process cleanup before the next decode completes",
+          "tests/boundary/captures/recordingProducers.test.ts",
+          "releases a retained decoder process cleanup before the next run completes",
         ),
       ),
     },
@@ -2326,20 +2416,20 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
       cancel: covered(
         test(
-          "tests/boundary/captures/captureProvider.test.ts",
-          "retains a completed observation when cancellation arrives at the service boundary",
+          "tests/boundary/captures/recordingProducers.test.ts",
+          "preserves complete Evidence when aborted during post-run integrity checks",
         ),
       ),
       cleanup: covered(
         test(
-          "tests/boundary/captures/captureProvider.test.ts",
+          "tests/boundary/captures/recordingProducers.test.ts",
           "retains a completed observation and cleanup ownership for retry",
         ),
       ),
       retry: covered(
         test(
-          "tests/boundary/captures/captureProvider.test.ts",
-          "releases a retained decoder process cleanup before the next inspection completes",
+          "tests/boundary/captures/recordingProducers.test.ts",
+          "releases a retained decoder process cleanup before the next run completes",
         ),
       ),
     },

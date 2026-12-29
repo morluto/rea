@@ -230,10 +230,16 @@ const containerContradiction = (
 };
 
 class InventoryAcquisitionLimit extends ArtifactReaderFailure {
-  constructor() {
+  constructor(
+    name: "maximumEntries" | "maximumBytes",
+    {
+      [name]: maximum,
+    }: NonNullable<ArtifactInventoryOptions["acquisitionLimits"]>,
+  ) {
     super(
       "limit",
       "Artifact inventory acquisition allowance exhausted; member coverage is incomplete.",
+      { parserLimit: { name, maximum } },
     );
   }
 }
@@ -241,7 +247,10 @@ class InventoryAcquisitionLimit extends ArtifactReaderFailure {
 const admitExaminedEntry = (context: ScanContext): void => {
   if (context.acquisitionLimits === undefined) return;
   if (context.entriesExamined >= context.acquisitionLimits.maximumEntries)
-    throw new InventoryAcquisitionLimit();
+    throw new InventoryAcquisitionLimit(
+      "maximumEntries",
+      context.acquisitionLimits,
+    );
   context.entriesExamined += 1;
 };
 
@@ -448,7 +457,10 @@ const visitArtifactEntries = async (
       }
     }
   } catch (cause: unknown) {
-    if (cause instanceof InventoryAcquisitionLimit) {
+    if (
+      cause instanceof InventoryAcquisitionLimit &&
+      context.acquisitionLimits?.whenExceeded !== "fail"
+    ) {
       context.traversal.record({
         status: "unknown",
         limitations: [cause.message],
@@ -518,7 +530,10 @@ const digestArtifactEntry = async (
     entry.declaredSize >
       context.acquisitionLimits.maximumBytes - context.bytesRead
   )
-    throw new InventoryAcquisitionLimit();
+    throw new InventoryAcquisitionLimit(
+      "maximumBytes",
+      context.acquisitionLimits,
+    );
   const reconstruction =
     currentReader === context.reader ? context.reconstruction : undefined;
   if (reconstruction !== undefined && entry.byteOffset !== reconstruction.bytes)
@@ -536,7 +551,10 @@ const digestArtifactEntry = async (
         chunk.length >
           context.acquisitionLimits.maximumBytes - context.bytesRead
       )
-        throw new InventoryAcquisitionLimit();
+        throw new InventoryAcquisitionLimit(
+          "maximumBytes",
+          context.acquisitionLimits,
+        );
       context.bytesRead += chunk.length;
       if (reconstruction !== undefined) {
         reconstruction.hash.update(chunk);

@@ -1,3 +1,5 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
+import { listenOnLoopback } from "../../tests/support/listenOnLoopback.js";
 import { once } from "node:events";
 import { createServer, request as httpRequest } from "node:http";
 import { connect } from "node:net";
@@ -34,23 +36,17 @@ const startFakeUpstream = async (): Promise<FakeUpstream> => {
   const wss = new WebSocketServer({ server });
   const received: unknown[] = [];
   let clientSocket: WebSocket | undefined;
-  let connectedResolve: (() => void) | undefined;
-  const connected = new Promise<void>((resolve) => {
-    connectedResolve = resolve;
-  });
+  const connected = createDeferred<void>();
 
   wss.on("connection", (socket) => {
     clientSocket = socket;
-    connectedResolve?.();
+    connected.resolve();
     socket.on("message", (data) => {
       received.push(JSON.parse(data.toString("utf8")));
     });
   });
 
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const addr = server.address();
-  if (addr === null || typeof addr === "string")
-    throw new Error("Expected TCP address");
+  const addr = await listenOnLoopback(server);
   const wsUrl = `ws://127.0.0.1:${String(addr.port)}/devtools/browser/fake`;
 
   const close = async (): Promise<void> => {
@@ -68,7 +64,7 @@ const startFakeUpstream = async (): Promise<FakeUpstream> => {
         clientSocket.send(JSON.stringify(message));
         return;
       }
-      void connected.then(() => {
+      void connected.promise.then(() => {
         if (clientSocket?.readyState === WebSocket.OPEN)
           clientSocket.send(JSON.stringify(message));
       });
@@ -86,17 +82,32 @@ const connectClient = async (endpoint: string): Promise<WebSocket> => {
   return socket;
 };
 
-const waitForMessages = async (
-  list: readonly unknown[],
-  count: number,
+const watchAttachments = (client: WebSocket) => {
+  const messages: unknown[] = [];
+  client.on("message", (data) => {
+    messages.push(JSON.parse(data.toString("utf8")));
+  });
+  return async (...sessionIds: string[]) => {
+    await expect
+      .poll(() => messages.length)
+      .toBeGreaterThanOrEqual(sessionIds.length);
+    expect(messages).toMatchObject(
+      sessionIds.map((sessionId) => ({
+        method: "Target.attachedToTarget",
+        params: { sessionId },
+      })),
+    );
+  };
+};
+
+const expectCommands = async (
+  upstream: FakeUpstream,
+  ...ids: number[]
 ): Promise<void> => {
-  for (let i = 0; i < 100; i += 1) {
-    if (list.length >= count) return;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error(
-    `Timed out waiting for ${String(count)} messages (received ${String(list.length)}).`,
-  );
+  await expect
+    .poll(() => upstream.received.length)
+    .toBeGreaterThanOrEqual(ids.length);
+  expect(upstream.received).toMatchObject(ids.map((id) => ({ id })));
 };
 
 describe("parseDevToolsActivePort", () => {
@@ -297,10 +308,7 @@ describe("createPlaywrightScenarioStartupProxy", () => {
     const upstream = await startFakeUpstream();
     const proxy = await startProxy(upstream.wsUrl);
     const client = await connectClient(proxy.endpoint);
-    const clientReceived: unknown[] = [];
-    client.on("message", (data) => {
-      clientReceived.push(JSON.parse(data.toString("utf8")));
-    });
+    const expectAttachments = watchAttachments(client);
 
     upstream.sendToClient({
       method: "Target.attachedToTarget",
@@ -338,7 +346,7 @@ describe("createPlaywrightScenarioStartupProxy", () => {
         },
       },
     });
-    await waitForMessages(clientReceived, 3);
+    await expectAttachments("s-noopener", "s-iframe", "s-opener");
 
     proxy.coordinator.enable();
 
@@ -363,10 +371,7 @@ describe("createPlaywrightScenarioStartupProxy", () => {
         method: "Page.enable",
       }),
     );
-    await waitForMessages(upstream.received, 3);
-    expect(
-      upstream.received.map((item) => (item as { id: number }).id),
-    ).toEqual([1, 2, 3]);
+    await expectCommands(upstream, 1, 2, 3);
 
     client.send(
       JSON.stringify({
@@ -382,24 +387,18 @@ describe("createPlaywrightScenarioStartupProxy", () => {
         method: "Runtime.enable",
       }),
     );
-    await new Promise((resolve) => setTimeout(resolve, 40));
-    expect(upstream.received).toHaveLength(3);
+    client.send(JSON.stringify({ id: 6, method: "Browser.getVersion" }));
+    await expectCommands(upstream, 1, 2, 3, 6);
 
     proxy.coordinator.releaseTarget("t-opener");
-    await waitForMessages(upstream.received, 5);
-    expect(
-      upstream.received.map((item) => (item as { id: number }).id),
-    ).toEqual([1, 2, 3, 4, 5]);
+    await expectCommands(upstream, 1, 2, 3, 6, 4, 5);
   });
 
   it("passes through immediately when targetId was already released before Runtime.runIfWaitingForDebugger arrives", async () => {
     const upstream = await startFakeUpstream();
     const proxy = await startProxy(upstream.wsUrl);
     const client = await connectClient(proxy.endpoint);
-    const clientReceived: unknown[] = [];
-    client.on("message", (data) => {
-      clientReceived.push(JSON.parse(data.toString("utf8")));
-    });
+    const expectAttachments = watchAttachments(client);
 
     proxy.coordinator.enable();
     upstream.sendToClient({
@@ -414,7 +413,7 @@ describe("createPlaywrightScenarioStartupProxy", () => {
         },
       },
     });
-    await waitForMessages(clientReceived, 1);
+    await expectAttachments("s-fast");
 
     proxy.coordinator.releaseTarget("t-fast");
     client.send(
@@ -424,18 +423,14 @@ describe("createPlaywrightScenarioStartupProxy", () => {
         method: "Runtime.runIfWaitingForDebugger",
       }),
     );
-    await waitForMessages(upstream.received, 1);
-    expect(upstream.received[0]).toMatchObject({ id: 10 });
+    await expectCommands(upstream, 10);
   });
 
   it("flushes held commands cleanly on releaseAll", async () => {
     const upstream = await startFakeUpstream();
     const proxy = await startProxy(upstream.wsUrl);
     const client = await connectClient(proxy.endpoint);
-    const clientReceived: unknown[] = [];
-    client.on("message", (data) => {
-      clientReceived.push(JSON.parse(data.toString("utf8")));
-    });
+    const expectAttachments = watchAttachments(client);
 
     proxy.coordinator.enable();
     upstream.sendToClient({
@@ -450,7 +445,7 @@ describe("createPlaywrightScenarioStartupProxy", () => {
         },
       },
     });
-    await waitForMessages(clientReceived, 1);
+    await expectAttachments("s-held");
 
     client.send(
       JSON.stringify({
@@ -459,12 +454,11 @@ describe("createPlaywrightScenarioStartupProxy", () => {
         method: "Runtime.runIfWaitingForDebugger",
       }),
     );
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(upstream.received).toHaveLength(0);
+    client.send(JSON.stringify({ id: 22, method: "Browser.getVersion" }));
+    await expectCommands(upstream, 22);
 
     proxy.coordinator.releaseAll();
-    await waitForMessages(upstream.received, 1);
-    expect(upstream.received[0]).toMatchObject({ id: 21 });
+    await expectCommands(upstream, 22, 21);
   });
 });
 

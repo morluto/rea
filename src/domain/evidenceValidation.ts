@@ -1,6 +1,11 @@
 import { z } from "zod";
 
-import { parseEvidence, immutableEvidence, type Evidence } from "./evidence.js";
+import {
+  parseEvidence,
+  immutableEvidence,
+  parseOwnedImmutableEvidenceSteps,
+  type Evidence,
+} from "./evidence.js";
 import { EvidenceIntegrityError } from "./evidenceErrors.js";
 import {
   isUnsupportedEvidenceFormat,
@@ -24,6 +29,16 @@ export const safeParseImmutableEvidence = (
   input: unknown,
 ): Result<Evidence, EvidenceReadFailure> =>
   authenticateEvidence(input, immutableEvidence);
+
+export function* safeParseOwnedImmutableEvidenceSteps(
+  input: unknown,
+): Generator<void, Result<Evidence, EvidenceReadFailure>> {
+  try {
+    return ok(yield* parseOwnedImmutableEvidenceSteps(input));
+  } catch (cause: unknown) {
+    return evidenceReadFailure(cause);
+  }
+}
 
 /**
  * Recognize Evidence in a union of partial observations. Input that names no
@@ -79,10 +94,16 @@ const authenticateEvidence = (
   try {
     return ok(parse(input));
   } catch (cause: unknown) {
-    if (cause instanceof z.ZodError || isUnsupportedEvidenceFormat(cause))
-      return err(cause);
-    throw cause;
+    return evidenceReadFailure(cause);
   }
+};
+
+const evidenceReadFailure = (
+  cause: unknown,
+): Result<never, EvidenceReadFailure> => {
+  if (cause instanceof z.ZodError || isUnsupportedEvidenceFormat(cause))
+    return err(cause);
+  throw cause;
 };
 
 export const readEvidencePayload = <Output>(

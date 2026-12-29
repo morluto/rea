@@ -1,12 +1,74 @@
 import { expect, it } from "vitest";
 
-import { tlv } from "../../../tests/fixtures/apkSignature/v1SignatureBlock.js";
+import {
+  indefinite,
+  tlv,
+} from "../../../tests/fixtures/apkSignature/v1SignatureBlock.js";
 import {
   derDictionary,
   derEntitlements,
   derValue,
 } from "../../../tests/fixtures/provisioningProfile.js";
 import { decodeDerPropertyList } from "./derPropertyList.js";
+
+it("refuses indefinite-length DER dictionaries and entries", () => {
+  const entry = tlv(0x30, derValue("a"), derValue(true));
+  for (const bytes of [
+    indefinite(0xb0, entry),
+    tlv(0xb0, indefinite(0x30, derValue("a"), derValue(true))),
+  ])
+    expect(() => decodeDerPropertyList(bytes)).toThrow(/definite length/u);
+});
+
+it("requires minimal definite lengths at every level of a DER dictionary", () => {
+  const entry = tlv(0x30, derValue("a"), derValue(true));
+  for (const bytes of [
+    Uint8Array.of(0xb0, 0x81, entry.length, ...entry),
+    Uint8Array.of(0xb0, 0x82, 0, entry.length, ...entry),
+    tlv(
+      0xb0,
+      Uint8Array.of(0x30, 0x81, entry.length - 2, ...entry.subarray(2)),
+    ),
+    tlv(0xb0, tlv(0x30, derValue("a"), Uint8Array.of(1, 0x81, 1, 0xff))),
+  ])
+    expect(() => decodeDerPropertyList(bytes)).toThrow(/non-minimal length/u);
+  for (const length of [127, 128, 255, 256]) {
+    const value = "x".repeat(length);
+    expect(decodeDerPropertyList(derDictionary({ a: value }))).toEqual({
+      a: value,
+    });
+  }
+});
+
+it.each([
+  ["noncanonical true", 0x01, [0x01]],
+  ["extra boolean byte", 0x01, [0xff, 0xff]],
+  ["redundant positive sign", 0x02, [0x00, 0x7f]],
+  ["redundant negative sign", 0x02, [0xff, 0x80]],
+] as const)("points to the property with a %s", (_label, tag, content) => {
+  const raw = tlv(tag, Uint8Array.from(content));
+  const bytes = derDictionary({ value: { raw } });
+  expect(() => decodeDerPropertyList(bytes)).toThrowError(
+    expect.objectContaining({
+      failure: expect.objectContaining({
+        kind: "malformed",
+        format: "der-property-list",
+        offset: bytes.length - raw.length,
+      }),
+    }),
+  );
+});
+
+it("preserves required sign octets on either side of the signed byte range", () => {
+  expect(
+    decodeDerPropertyList(
+      derDictionary({
+        positive: { raw: tlv(0x02, Uint8Array.of(0x00, 0x80)) },
+        negative: { raw: tlv(0x02, Uint8Array.of(0xff, 0x7f)) },
+      }),
+    ),
+  ).toEqual({ positive: 128, negative: -129 });
+});
 
 it("decodes the value types a DER profile uses", () => {
   expect(

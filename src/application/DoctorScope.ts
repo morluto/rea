@@ -1,4 +1,6 @@
+import { NATIVE_ANALYSIS_PROVIDER_IDS } from "../domain/providerSelection.js";
 import { uniqueSorted } from "../domain/canonicalOrdering.js";
+import type { DoctorDiagnostics } from "./DoctorDiagnostics.js";
 import { blocksProcessStart } from "../config/processStart.js";
 import { doctorShellArgument } from "./DoctorShellArgument.js";
 import type { ClientRegistrationStatus } from "./ClientRegistrationStatus.js";
@@ -23,7 +25,98 @@ export interface DoctorScopeReport {
   readonly target: string | null;
 }
 
+export interface DoctorProviderSummary {
+  readonly availableProviders: readonly string[];
+  readonly native_analysis: {
+    readonly status: "available" | "unavailable" | "unknown" | "blocked";
+    readonly blocking_checks: readonly string[];
+    readonly available_providers: readonly string[];
+    readonly unknown_providers: readonly string[];
+    readonly target_support: "not_checked";
+  };
+}
+
+const isRuntimeConfigurationCheck = (check: DoctorCheck): boolean =>
+  check.name.startsWith("runtime-configuration:") ||
+  check.name === "hopper-startup-timeout";
+
+const checkedAvailability = (
+  available: boolean | null,
+  checks: readonly Pick<DoctorCheck, "ok" | "classification">[],
+): boolean | null => {
+  if (
+    available === null ||
+    checks.some((check) => !check.ok && check.classification === "unknown")
+  )
+    return null;
+  return available && checks.every((check) => check.ok);
+};
+
+export const doctorProviderSummary = ({
+  checks,
+  hopperPath,
+  providerInspections: inspections,
+  nativeConfiguration,
+}: DoctorDiagnostics): DoctorProviderSummary => {
+  const availability = new Map<string, boolean | null>();
+  availability.set(
+    "hopper",
+    checkedAvailability(
+      hopperPath !== undefined,
+      checks.filter((check) => isHopperCheck(check.name)),
+    ),
+  );
+  for (const inspection of inspections ?? [])
+    availability.set(
+      inspection.id,
+      checkedAvailability(inspection.available, inspection.checks),
+    );
+  for (const id of nativeConfiguration?.unavailableProviders ?? [])
+    availability.set(id, false);
+  const availableProviders = Array.from(availability).flatMap(([id, ready]) =>
+    ready === true ? [id] : [],
+  );
+  const native = availableProviders.filter((id) =>
+    NATIVE_ANALYSIS_PROVIDER_IDS.has(id),
+  );
+  const startupFailures = checks
+    .filter((check) => {
+      if (check.ok) return false;
+      if (check.name === "node") return true;
+      const setting = check.details?.setting;
+      return (
+        typeof setting === "string" &&
+        nativeConfiguration?.rejectedSettings?.has(setting)
+      );
+    })
+    .map((check) => check.name);
+  const hostFailed = checks.some((check) => check.name === "host" && !check.ok);
+  const eligible = hostFailed ? native.filter((id) => id !== "hopper") : native;
+  if (eligible.length === 0 && native.length > 0) startupFailures.push("host");
+  const unknown = Array.from(NATIVE_ANALYSIS_PROVIDER_IDS).filter(
+    (id) => !availability.has(id) || availability.get(id) === null,
+  );
+  return {
+    availableProviders,
+    native_analysis: {
+      status:
+        startupFailures.length > 0
+          ? "blocked"
+          : eligible.length > 0
+            ? "available"
+            : unknown.length > 0
+              ? "unknown"
+              : "unavailable",
+      available_providers: startupFailures.length === 0 ? eligible : [],
+      blocking_checks: startupFailures,
+      unknown_providers: unknown,
+      target_support: "not_checked",
+    },
+  };
+};
+
 export interface DoctorProviderState {
+  readonly summary: DoctorProviderSummary;
   readonly hopperAvailable: boolean;
   readonly hopperConfigured: boolean;
   readonly hopperDiscovered?: boolean;
@@ -188,9 +281,6 @@ export const scopeDoctorChecks = (
   const hopperHostChecks = input.scope.providers.includes("hopper")
     ? input.checks.filter(({ name }) => name === "host")
     : [];
-  const blocksMcpStartup = (check: DoctorCheck): boolean =>
-    check.name.startsWith("runtime-configuration:") ||
-    check.name === "hopper-startup-timeout";
   const blocksProcess = (check: DoctorCheck): boolean => {
     const setting = check.details?.setting;
     return (
@@ -203,7 +293,7 @@ export const scopeDoctorChecks = (
     input.scope.clients.length > 0 || input.scope.providers.length > 0;
   const startupChecks = (
     exercisesMcpStartup
-      ? input.checks.filter(blocksMcpStartup)
+      ? input.checks.filter(isRuntimeConfigurationCheck)
       : input.checks.filter(blocksProcess)
   ).filter(
     (check) =>

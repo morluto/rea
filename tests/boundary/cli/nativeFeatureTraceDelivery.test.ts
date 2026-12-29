@@ -1,3 +1,4 @@
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { noProviderEffects } from "../../fixtures/analysisExecution.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
@@ -32,30 +33,20 @@ const verifyReplay = async (
   traceId: string | undefined,
 ) => {
   const output = join(root, "replay-evidence.json");
-  let stdout = "";
-  await cli.serve(
-    [
-      "trace",
-      path,
-      "goal",
-      "--provider",
-      "fixture",
-      "--snapshot",
-      snapshot,
-      "--detail",
-      "summary",
-      "--evidence_output",
-      output,
-      "--json",
-    ],
-    {
-      env: {},
-      stdout: (text) => {
-        stdout += text;
-      },
-      exit: () => undefined,
-    },
-  );
+  const { stdout } = await serveInProcessCli(cli, [
+    "trace",
+    path,
+    "goal",
+    "--provider",
+    "fixture",
+    "--snapshot",
+    snapshot,
+    "--detail",
+    "summary",
+    "--evidence_output",
+    output,
+    "--json",
+  ]);
   const response = JSON.parse(stdout);
   expect(response, JSON.stringify(response)).toHaveProperty("summary");
   const bundle = parseEvidenceBundle(
@@ -156,29 +147,19 @@ it.each([
         runDirectAnalysis(dependencies, target, tool, args, options),
       {},
     );
-    let stdout = "";
-    await cli.serve(
-      [
-        "trace",
-        path,
-        "goal",
-        "--provider",
-        "fixture",
-        ...(replay ? ["--snapshot", snapshot] : []),
-        "--detail",
-        detail,
-        "--evidence_output",
-        output,
-        "--json",
-      ],
-      {
-        env: {},
-        stdout: (text) => {
-          stdout += text;
-        },
-        exit: () => undefined,
-      },
-    );
+    const { stdout } = await serveInProcessCli(cli, [
+      "trace",
+      path,
+      "goal",
+      "--provider",
+      "fixture",
+      ...(replay ? ["--snapshot", snapshot] : []),
+      "--detail",
+      detail,
+      "--evidence_output",
+      output,
+      "--json",
+    ]);
     const response = JSON.parse(stdout);
     if (missing) {
       expect(response).toMatchObject({

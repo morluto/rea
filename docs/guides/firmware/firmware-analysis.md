@@ -23,6 +23,11 @@ that ARM, Xtensa, RISC-V, MIPS32, PowerPC, and ARM64 images access. Once a firmw
 extract privileged system-register, CSR, special-register, barrier, and x86 port
 I/O instructions from disassembled procedures.
 
+`inspect_artifact` points to `extract_firmware` for a file that no reader
+recognizes, and for a ZIP or TAR archive that holds a likely firmware image. A
+vendor's download is often an archive around an image around a compressed file
+system. Unblob opens those layers in one step from the original file.
+
 On Linux, Binwalk and Unblob run as REA-owned processes and require a
 procps-compatible system `ps`; see the shared
 [Linux process prerequisite](../../getting-started/installation.md#linux-owned-process-prerequisite).
@@ -486,11 +491,15 @@ and hardware runtime capture are outside their scope.
   not the later publication control. Keep the client call timeout above analysis,
   publication and cleanup headroom; keep the input/range/question unchanged.
   Resolve any reported incomplete cleanup before retrying. Raising wall time
-  does not raise fixed CPU, memory, report, diagnostic or input limits.
+  does not raise the CPU, memory, report, diagnostic or input limits.
 - Inherited **1 GiB per-process address-space** limit,
   120 CPU seconds and zero core-dump allowance through `prlimit`.
-- JSON reports: at most **8 MiB** and valid UTF-8; malformed encoding and
-  oversized reports fail without repairing or truncating producer data.
+- A Binwalk JSON report can use up to **8 MiB**. An Unblob extraction report
+  can use **8 MiB plus 2 KiB per entry allowed by `max_output_files`**. Both
+  reports must be valid UTF-8 and stay at least one byte below the inherited
+  file-size limit. If the report reaches both limits, raising just one still
+  leaves the report too large. REA rejects malformed or oversized reports
+  without repairing or truncating the data.
   Exit status 0 is not an empty result: a missing, empty, malformed or
   oversized report fails with `unreadable_output`, its `report_state`, the
   command, exit status and captured output. REA does not retry automatically.
@@ -504,7 +513,7 @@ and hardware runtime capture are outside their scope.
 
 Staging budgets are polled and rechecked after exit; short-lived overshoot is
 possible. The per-file process limit is one byte above the larger of the selected
-payload budget and the fixed report/diagnostic file allowances, so a small payload
+payload budget and the report/diagnostic file allowances, so a small payload
 selection still permits the mandatory report, and a staged file the kernel stops
 at the limit exceeds its budget instead of passing as complete. A tighter
 inherited host limit still applies and can remove that byte, so a staged file

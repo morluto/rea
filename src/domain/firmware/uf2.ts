@@ -324,11 +324,15 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
       (flags & UF2_FLAG_FAMILY_ID) !== 0 ? readUint32At(block, 28, true) : null;
     if ((flags & UF2_FLAG_MD5) !== 0) this.#md5 += 1;
     if ((flags & UF2_FLAG_EXTENSION_TAGS) !== 0) this.#extensionTags += 1;
-    if (
-      !fileContainer &&
-      (flags & (UF2_FLAG_MD5 | UF2_FLAG_EXTENSION_TAGS)) === 0
-    )
-      this.#recordSlack(index, block, UF2_DATA_OFFSET + size);
+    else if (!fileContainer) {
+      const reserved = (flags & UF2_FLAG_MD5) !== 0 ? UF2_MD5_BYTES : 0;
+      this.#recordSlack(
+        index,
+        block,
+        UF2_DATA_OFFSET + size + reserved,
+        UF2_DATA_OFFSET + UF2_DATA_BYTES - reserved,
+      );
+    }
     const workaround = isRp2350Workaround(block);
     const numberedPayloadAddress =
       !fileContainer && size > 0 && !workaround ? address : null;
@@ -375,10 +379,15 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
     );
   }
 
-  #recordSlack(index: number, block: Uint8Array, from: number): void {
+  #recordSlack(
+    index: number,
+    block: Uint8Array,
+    from: number,
+    end: number,
+  ): void {
     let bytes = 0;
     let first: number | undefined;
-    for (let at = from; at < UF2_DATA_OFFSET + UF2_DATA_BYTES; at += 1)
+    for (let at = from; at < end; at += 1)
       if (block[at] !== 0) {
         bytes += 1;
         first ??= at;

@@ -8,6 +8,8 @@ import { packagedJadxBridgeIdentity } from "../../support/packagedJadxBridge.js"
 import { processGroupHasStopped } from "../../support/process/observePosixProcess.js";
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import { expect, it as test, onTestFinished, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import {
   access,
   chmod,
@@ -44,6 +46,7 @@ import { writeJadxJarInventory } from "../../fixtures/android/jadxJar.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { phaseArrival } from "../../support/lifecycleHarness.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
 
 const it = test.skipIf(process.platform === "win32");
 
@@ -156,13 +159,11 @@ const failInputHashCloses = (path: string, failures: number) => {
         hashingInput = false;
       }
     });
-  const closing = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      if (!hashingInput && !retained.has(this)) return originalClose.call(this);
-      retained.add(this);
-      return close(this);
-    });
+  const closing = interceptFileCloses(async ({ owner, close: closeFile }) => {
+    if (!hashingInput && !retained.has(owner)) return closeFile();
+    retained.add(owner);
+    return close(owner);
+  });
   return {
     close,
     owners,
@@ -314,17 +315,17 @@ it("preserves cancellation cause when hashing succeeded but descriptor close fai
   const closeCause = new Error("fixture hash descriptor close failed");
   const owners: OwnedFileHandle[] = [];
   const originalClose = OwnedFileHandle.prototype.close;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementationOnce(async function (this: OwnedFileHandle) {
-      owners.push(this);
+  const close = interceptFileCloses(
+    async ({ owner }) => {
+      owners.push(owner);
       controller.abort(abortCause);
       throw closeCause;
-    })
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      owners.push(this);
-      return originalClose.call(this);
-    });
+    },
+    { once: true },
+  ).mockImplementation(async function (this: OwnedFileHandle) {
+    owners.push(this);
+    return originalClose.call(this);
+  });
   try {
     const result = await provider.execute(
       target.value,
@@ -486,29 +487,25 @@ it("does not cache failed or wrong-version rea_jvm_status and preserves engine_v
     await wrongVersion.close();
   }
 
-  const healthy = await startSession("normal");
+  const healthy = closedAfterTest(await startSession("normal"));
   onTestFinished(() => healthy.close());
-  try {
-    await healthy.execute({
+  await healthy.execute({
+    ...baseContext,
+    request: { operation: "inspect_android_package", input: { path: apk } },
+  });
+  await expect(
+    healthy.execute({
       ...baseContext,
-      request: { operation: "inspect_android_package", input: { path: apk } },
-    });
-    await expect(
-      healthy.execute({
-        ...baseContext,
-        request: {
-          operation: "inspect_android_class",
-          input: { path: apk, class_name: "fixture.Missing" },
-        },
-      }),
-    ).rejects.toMatchObject({ _tag: "AnalysisInputError" });
-    expect(healthy.partialObservation()).toMatchObject({
-      provider_facts: { engine_version: JADX_RELEASE.version },
-      calls: [expect.objectContaining({ operation: "get_class_summary" })],
-    });
-  } finally {
-    await healthy.close();
-  }
+      request: {
+        operation: "inspect_android_class",
+        input: { path: apk, class_name: "fixture.Missing" },
+      },
+    }),
+  ).rejects.toMatchObject({ _tag: "AnalysisInputError" });
+  expect(healthy.partialObservation()).toMatchObject({
+    provider_facts: { engine_version: JADX_RELEASE.version },
+    calls: [expect.objectContaining({ operation: "get_class_summary" })],
+  });
 });
 
 it("re-queries rea_jvm_status when JadxProvider replaces a session", async () => {

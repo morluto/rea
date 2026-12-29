@@ -1,4 +1,3 @@
-import { BinaryFormatFailure, BinaryReader } from "./binaryContainer.js";
 import type { Budget } from "./budget.js";
 import type { SwfAbc } from "./formatMetadata/swfMetadata.js";
 import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
@@ -9,7 +8,11 @@ import {
 } from "./swfAbcDeclarations.js";
 import { AbcCursor } from "./swfAbcCursor.js";
 import { readTypeName, resolveVectorTypes } from "./swfAbcVectorTypes.js";
-import { isScriptKeyword, ScriptStop } from "./swfScriptExpressions.js";
+import {
+  isScriptKeyword,
+  readScript,
+  ScriptStop,
+} from "./swfScriptExpressions.js";
 import { readExceptionTable } from "./swfAvm2Catch.js";
 import { abcDefaultValue } from "./swfAbcDefaults.js";
 import { inferAvm2 } from "./swfAvm2.js";
@@ -74,10 +77,7 @@ const readPools = (
     null as (typeof namespaces)[number] | "multiple",
     () => {
       const count = input.uint();
-      if (count === 1) {
-        const ns = input.index(namespaces);
-        return ns?.kind === 22 ? ns : null;
-      }
+      if (count === 1) return input.index(namespaces);
       let valid = count > 1;
       input.repeat(count, () => {
         if (!input.index(namespaces)) valid = false;
@@ -89,7 +89,7 @@ const readPools = (
   const internalNames = new Map<number, string>();
   const indexedNames = new Set<number>();
   const attributeNames = new Map<number, string>();
-  const lateMultinames = new Set<number>();
+  const lateMultinames = new Map<number, "multinameL" | "multinameLA">();
   const qualifiedNames = new Set<number>();
   const builtinNames = new Map<number, string>();
   const publicKeywords = new Map<number, string>();
@@ -108,6 +108,7 @@ const readPools = (
         const name = input.index(strings);
         const ns = set ? input.index(namespaceSets) : single;
         if (ns === null || !name) return null;
+        if (set && ns !== "multiple" && ns.kind !== 22) return null;
         if (kind === 13 || kind === 14) {
           budget.charge(16, () => new ScriptStop("limited", input.offset));
           attributeNames.set(id, name);
@@ -167,12 +168,16 @@ const readPools = (
       case 27:
       case 28: {
         const ns = input.index(namespaceSets);
-        if (kind === 27 && ns === "multiple") {
+        const publicKey = ns !== "multiple" && ns?.kind === 22 && !ns.name;
+        if (kind === 27 && publicKey) indexedNames.add(id);
+        else if (
+          ns === "multiple" ||
+          publicKey ||
+          (kind === 28 && ns?.kind === 23)
+        ) {
           budget.charge(16, () => new ScriptStop("limited", input.offset));
-          lateMultinames.add(id);
+          lateMultinames.set(id, kind === 27 ? "multinameL" : "multinameLA");
         }
-        if (kind === 27 && ns !== "multiple" && ns?.name === "")
-          indexedNames.add(id);
         break;
       }
       case 29:
@@ -581,21 +586,7 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
   };
 };
 
-export const inspectAbc = (bytes: Buffer, budget: Budget): SwfAbc => {
-  if (!budget.tryCharge(bytes.length)) return { status: "limited", offset: 0 };
-  try {
-    return decodeAbc(
-      new AbcCursor(new BinaryReader(bytes, true, "swf")),
-      budget,
-    );
-  } catch (cause) {
-    if (cause instanceof ScriptStop)
-      return { status: cause.status, offset: cause.offset };
-    if (cause instanceof BinaryFormatFailure)
-      return {
-        status: "malformed",
-        offset: cause.failure.offset ?? bytes.length,
-      };
-    throw cause;
-  }
-};
+export const inspectAbc = (bytes: Buffer, budget: Budget): SwfAbc =>
+  readScript(bytes, budget, (reader) =>
+    decodeAbc(new AbcCursor(reader), budget),
+  );

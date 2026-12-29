@@ -3,7 +3,8 @@ export const unsupportedRuntimeMessage = (range, version) => {
   if (satisfiesNodeRange(range, version)) return undefined;
   return (
     `REA requires ${supportedReleaseProse(range)}; this process runs Node.js ${version}. ` +
-    "Install a supported release, then retry."
+    "Install a supported release from https://nodejs.org/en/download, then retry. " +
+    "You can ask your agent to help."
   );
 };
 
@@ -19,7 +20,7 @@ const supportedReleaseProse = (range) =>
     })
     .join(", ")}`;
 
-const VERSION = /^(\d+)\.(\d+)\.(\d+)$/;
+const VERSION = /^(\d+)\.(\d+)\.(\d+)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 const FLOOR = /^(>=|\^)\s*(\d+)\.(\d+)\.(\d+)$/;
 
 export const satisfiesNodeRange = (range, version) => {

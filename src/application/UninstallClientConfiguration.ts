@@ -2,6 +2,7 @@ import { err, ok, type Result } from "../domain/result.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { resolveClientConfigTransactionPath } from "./ClientConfigPath.js";
 import {
+  legacyClientServer,
   legacyClientServerPath,
   shadowedClientServers,
   withClientServers,
@@ -107,14 +108,14 @@ export const ownedRegistrationRemoval = (
       : Object.hasOwn(parsed.servers, name)
         ? clientRegistrationOwnership(parsed.servers[name], client)
         : undefined;
-  const legacyPath = legacyClientServerPath(parsed, name);
+  const entry = legacyClientServer(parsed, name);
   const legacy =
-    legacyPath === undefined
+    entry === undefined
       ? undefined
-      : clientRegistrationOwnership(parsed.legacyServers[name], client);
+      : clientRegistrationOwnership(entry.value, client);
   return {
     removeNative: native === "owned",
-    legacyPath: legacy === "owned" ? legacyPath : undefined,
+    legacyPath: legacy === "owned" ? entry?.path : undefined,
     ownershipUnknown: native === "unknown" || legacy === "unknown",
   };
 };

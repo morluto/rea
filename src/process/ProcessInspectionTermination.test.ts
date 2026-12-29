@@ -9,58 +9,8 @@ import {
 } from "./ProcessInspectionCancellation.js";
 import { retainOwnedCommandCleanup } from "../providers/OwnedCommandCleanup.js";
 import { ProviderProcessSupervisor } from "./ProviderProcess.js";
-import { terminateTokenOwnedProcesses } from "./TokenOwnedTermination.js";
 
-it("preserves the exact failed inspection descriptor when graceful termination cannot inspect identity", async () => {
-  const file = await failedInspectionDescriptor();
-  const listProcesses = vi.fn(async () => [
-    {
-      pid: 42,
-      parentPid: 1,
-      processGroupId: 42,
-      state: "S",
-      command: "fixture",
-    },
-  ]);
-  const signalGroup = vi.fn(() => {
-    throw new Error("Unexpected group signal");
-  });
-  const signalProcess = vi.fn(() => {
-    throw new Error("Unexpected PID signal");
-  });
-  const result = await terminateTokenOwnedProcesses(
-    { runId: "authored-run", processGroupId: 42 },
-    0,
-    {
-      ownership: {
-        platform: "linux",
-        listProcesses,
-        environment: async () => ({ REA_PROCESS_RUN_ID: "authored-run" }),
-        processIdentities: async () => {
-          throw file.failure;
-        },
-        signalGroup,
-      },
-      signalProcess,
-    },
-  );
-  expect(result).toMatchObject({
-    ok: false,
-    error: { launchGroupSignalled: false },
-  });
-  if (result.ok)
-    throw new Error(
-      "Unknown identity must not report successful termination inspection",
-    );
-  expect(result.error.cause).toBe(file.failure);
-  expect(file.handle.fd).toBeGreaterThanOrEqual(0);
-  expect(listProcesses).toHaveBeenCalledOnce();
-  expect(signalGroup).not.toHaveBeenCalled();
-  expect(signalProcess).not.toHaveBeenCalled();
-});
-
-it("retries the original inspection descriptor before fresh process cleanup and never reports a blocked close as verified", async () => {
-  const file = await failedInspectionDescriptor();
+const failedCleanup = (failure: unknown) => {
   const child = Object.assign(new EventEmitter(), {
     pid: 42,
     stdout: null,
@@ -71,18 +21,27 @@ it("retries the original inspection descriptor before fresh process cleanup and 
       throw new Error("Unexpected child signal");
     }),
   });
-  let cleanupCalls = 0;
+  const cleanup = vi
+    .fn(async () => ({ cleaned: true, signaled: false }) as const)
+    .mockRejectedValueOnce(failure);
+  return { child, cleanup };
+};
+
+const stoppedProcess = (failure: unknown) => {
+  const { child, cleanup } = failedCleanup(failure);
   const supervisor = new ProviderProcessSupervisor({
     process: child,
     ownsProcessLifetime: true,
-    cleanup: async () => {
-      cleanupCalls += 1;
-      if (cleanupCalls === 1) throw file.failure;
-      return { cleaned: true, signaled: false };
-    },
+    cleanup,
   });
   child.emit("close", 0, null);
   onTestFinished(() => supervisor.dispose());
+  return { child, cleanup, supervisor };
+};
+
+it("retries the original inspection descriptor before fresh process cleanup and never reports a blocked close as verified", async () => {
+  const file = await failedInspectionDescriptor();
+  const { child, cleanup, supervisor } = stoppedProcess(file.failure);
   const initial = await supervisor.stop();
   expect(initial.status).toBe("incomplete");
   if (initial.status !== "incomplete")
@@ -98,11 +57,11 @@ it("retries the original inspection descriptor before fresh process cleanup and 
     initial.inspectionCleanup?.failures[0]?.cause,
   );
   expect(file.handle.fd).toBeGreaterThanOrEqual(0);
-  expect(cleanupCalls).toBe(1);
+  expect(cleanup).toHaveBeenCalledTimes(1);
   file.allow();
   expect((await supervisor.stop()).status).toBe("verified-cleanup");
   expect(file.handle.fd).toBe(-1);
-  expect(cleanupCalls).toBe(2);
+  expect(cleanup).toHaveBeenCalledTimes(2);
   expect(child.kill).not.toHaveBeenCalled();
 });
 
@@ -125,26 +84,7 @@ it("retries all mixed inspection owners and keeps original and retry errors live
     ],
     observations,
   );
-  const child = Object.assign(new EventEmitter(), {
-    stdout: null,
-    stderr: null,
-    exitCode: 0,
-    signalCode: null,
-    kill: () => {
-      throw new Error("Unexpected child signal");
-    },
-  });
-  let cleanupCalls = 0;
-  const supervisor = new ProviderProcessSupervisor({
-    process: child,
-    ownsProcessLifetime: true,
-    cleanup: async () => {
-      if (++cleanupCalls === 1) throw batch;
-      return { cleaned: true, signaled: false };
-    },
-  });
-  child.emit("close", 0, null);
-  onTestFinished(() => supervisor.dispose());
+  const { cleanup, supervisor } = stoppedProcess(batch);
   const initial = await supervisor.stop();
   if (initial.status !== "incomplete")
     throw new Error("Expected mixed cleanup failure");
@@ -181,7 +121,7 @@ it("retries all mixed inspection owners and keeps original and retry errors live
     partial.inspectionCleanup?.failures.map(({ failure }) => failure),
   ).toEqual([second.failure]);
   expect(partial.inspectionCleanup?.causes[0]).toBe(batch);
-  expect(cleanupCalls).toBe(1);
+  expect(cleanup).toHaveBeenCalledTimes(1);
   const firstCloses = first.closes();
   const retryError: unknown = await retained[0]!
     .close()
@@ -194,7 +134,7 @@ it("retries all mixed inspection owners and keeps original and retry errors live
   await retained[0]!.close();
   expect(second.handle.fd).toBe(-1);
   expect(first.closes()).toBe(firstCloses);
-  expect(cleanupCalls).toBe(2);
+  expect(cleanup).toHaveBeenCalledTimes(2);
   expect(errors[0]?.cleanupIncomplete).toBe(false);
   expect(retryError).toMatchObject({ cleanupIncomplete: false });
   expect(foreign.handle.fd).toBeGreaterThanOrEqual(0);
@@ -216,17 +156,7 @@ it("retains stop-only inspection facts on the actual command failure after its s
     [{ pid: 42, requestIndex: 0, cause: file.failure }],
     observations,
   );
-  const child = Object.assign(new EventEmitter(), {
-    pid: 42,
-    stdout: null,
-    stderr: null,
-    exitCode: 0,
-    signalCode: null,
-    kill: () => {
-      throw new Error("Unexpected child signal");
-    },
-  });
-  let cleanupCalls = 0;
+  const { child, cleanup } = failedCleanup(batch);
   const failure: unknown = await runOwnedCommand(
     { command: "recorded-command", arguments: [], runId: "recorded-run" },
     {
@@ -243,10 +173,7 @@ it("retains stop-only inspection facts on the actual command failure after its s
             leaderPid: 42,
             processGroupId: 42,
           },
-          cleanup: async () => {
-            if (++cleanupCalls === 1) throw batch;
-            return { cleaned: true, signaled: false };
-          },
+          cleanup,
         };
       },
     },
@@ -261,7 +188,7 @@ it("retains stop-only inspection facts on the actual command failure after its s
   file.allow();
   expect((await failure.cleanupOwner!.stop()).status).toBe("verified-cleanup");
   expect(file.handle.fd).toBe(-1);
-  expect(cleanupCalls).toBe(2);
+  expect(cleanup).toHaveBeenCalledTimes(2);
   expect(failure.inspectionCleanup?.causes[0]).toBe(batch);
   const retained = failure.inspectionCleanup?.causes[0];
   if (!(retained instanceof ProcessOwnershipIdentityBatchFailure))

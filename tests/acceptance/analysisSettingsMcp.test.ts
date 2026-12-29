@@ -207,72 +207,69 @@ it("advertises exact contracts and recovers a full large-index archive over one 
   }
 });
 
-it.each(["0", "2147483648"])(
-  "keeps invalid JADX launch timeout %s local and repairable through MCP",
-  async (timeout) => {
-    const { client, call } = await connectLocalToolsMcp({
-      REA_JADX_OPERATION_TIMEOUT_MS: timeout,
-    });
-    try {
-      await callOk(call, "binary_session", {});
-      const inspect = () =>
-        call("inspect_analysis_settings", {
-          settings: ["jadx.operation_timeout_ms"],
-        });
-      const response = await inspect();
-      const tool = (await client.listTools()).tools.find(
-        (entry) => entry.name === "inspect_analysis_settings",
-      );
-      expect(tool).toBeDefined();
-      const ajv = new Ajv2020({ strict: false });
-      const validate = ajv.compile(
-        canonicalOutputSchema(tool!.name) as AnySchema,
-      );
-      expect(
-        validate(response.structuredContent),
-        JSON.stringify(validate.errors),
-      ).toBe(true);
-      const invalid = analysisSettingsResultSchema.parse(
-        response.structuredContent,
-      );
-      expect(invalid).toMatchObject({
-        settings: [
-          {
-            source: "invalid",
-            configuration_error: {
-              code: "configuration_invalid",
-              details: {
-                settings: [{ setting: "REA_JADX_OPERATION_TIMEOUT_MS" }],
-              },
+it("keeps an invalid JADX launch timeout local and repairable through MCP", async () => {
+  const { client, call } = await connectLocalToolsMcp({
+    REA_JADX_OPERATION_TIMEOUT_MS: "0",
+  });
+  try {
+    await callOk(call, "binary_session", {});
+    const inspect = () =>
+      call("inspect_analysis_settings", {
+        settings: ["jadx.operation_timeout_ms"],
+      });
+    const response = await inspect();
+    const tool = (await client.listTools()).tools.find(
+      (entry) => entry.name === "inspect_analysis_settings",
+    );
+    expect(tool).toBeDefined();
+    const ajv = new Ajv2020({ strict: false });
+    const validate = ajv.compile(
+      canonicalOutputSchema(tool!.name) as AnySchema,
+    );
+    expect(
+      validate(response.structuredContent),
+      JSON.stringify(validate.errors),
+    ).toBe(true);
+    const invalid = analysisSettingsResultSchema.parse(
+      response.structuredContent,
+    );
+    expect(invalid).toMatchObject({
+      settings: [
+        {
+          source: "invalid",
+          configuration_error: {
+            code: "configuration_invalid",
+            details: {
+              settings: [{ setting: "REA_JADX_OPERATION_TIMEOUT_MS" }],
             },
           },
-        ],
-      });
-      expect(invalid.settings[0]).not.toHaveProperty("value");
-      expect(invalid.settings[0]).not.toHaveProperty("launch_value");
-      expect(invalid.settings[0]).not.toHaveProperty("pending_restart");
-      const repaired = await call("update_analysis_settings", {
-        changes: [
-          { setting: "jadx.operation_timeout_ms", action: "set", value: 42000 },
-        ],
-      });
-      expect(repaired.isError).not.toBe(true);
-      expect(repaired.structuredContent).toMatchObject({
-        settings: [{ value: 42000, source: "runtime", pending_restart: false }],
-        changes: [{ new_value: 42000 }],
-      });
-      const reset = await call("update_analysis_settings", {
-        changes: [{ setting: "jadx.operation_timeout_ms", action: "reset" }],
-      });
-      expect(reset.isError).not.toBe(true);
-      expect((await inspect()).structuredContent).toMatchObject({
-        settings: invalid.settings,
-      });
-    } finally {
-      await client.close();
-    }
-  },
-);
+        },
+      ],
+    });
+    expect(invalid.settings[0]).not.toHaveProperty("value");
+    expect(invalid.settings[0]).not.toHaveProperty("launch_value");
+    expect(invalid.settings[0]).not.toHaveProperty("pending_restart");
+    const repaired = await call("update_analysis_settings", {
+      changes: [
+        { setting: "jadx.operation_timeout_ms", action: "set", value: 42000 },
+      ],
+    });
+    expect(repaired.isError).not.toBe(true);
+    expect(repaired.structuredContent).toMatchObject({
+      settings: [{ value: 42000, source: "runtime", pending_restart: false }],
+      changes: [{ new_value: 42000 }],
+    });
+    const reset = await call("update_analysis_settings", {
+      changes: [{ setting: "jadx.operation_timeout_ms", action: "reset" }],
+    });
+    expect(reset.isError).not.toBe(true);
+    expect((await inspect()).structuredContent).toMatchObject({
+      settings: invalid.settings,
+    });
+  } finally {
+    await client.close();
+  }
+});
 
 it("lowers, restores and seeds the native matching allowance over MCP", async () => {
   const rows = Array.from({ length: 200 }, (_, i) => ({

@@ -157,9 +157,10 @@ cliTest(
       details: {
         reason: "limit",
         boundary: "capacity",
-        reported_limits: { maximum: 65_536, required: 65_537 },
+        reported_limits: { maximum: 65_536, lower_bound: 65_537 },
       },
     });
+    expect(capped.json).not.toHaveProperty("details.reported_limits.required");
 
     const [, typeDirectory] = fixture.directoryOffsets;
     if (typeDirectory === undefined)

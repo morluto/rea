@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../../support/listenOnLoopback.js";
 import { chmod } from "node:fs/promises";
 import {
   authenticatedServer,
@@ -118,10 +119,7 @@ it.skipIf(process.platform === "win32").each([
       },
       true,
     );
-    await new Promise<void>((resolve) => peer.listen(0, "127.0.0.1", resolve));
-    const address = peer.address();
-    if (address === null || typeof address === "string")
-      throw new Error("Missing listener");
+    const address = await listenOnLoopback(peer);
     await writeDescriptor(directory, sessionId, address.port, token);
     const client = new CutterBridgeClient({ REA_CUTTER_BRIDGE_DIR: directory });
     try {

@@ -77,23 +77,66 @@ export const createArtifactInspectionService = (
   };
 };
 
+interface InspectionPaths {
+  readonly path: string;
+  readonly others?: CallerInputPaths;
+}
+
 const callerSpellings = (
   context: ContractCommandContext,
   primary = "path",
-): {
-  readonly path: string;
-  readonly others: CallerInputPaths | undefined;
-} => {
+): InspectionPaths => {
   const { [primary]: path, ...others } = context.callerInputs;
   if (typeof path !== "string")
     throw new Error(
       `${context.operation} has no caller path field named ${primary}`,
     );
-  return {
-    path,
-    others: Object.keys(others).length === 0 ? undefined : others,
-  };
+  return Object.keys(others).length === 0 ? { path } : { path, others };
 };
+
+interface PathInspection extends InspectionPaths {
+  readonly service: EvidenceInspectionService;
+  readonly providerId: string;
+  readonly delivery?: ContractCommandContext["delivery"];
+}
+
+const inspectPath = (
+  input: unknown,
+  { operation, signal }: ContractCommandContext,
+  { service, providerId, path, others, delivery }: PathInspection,
+) => {
+  const run = () => service.inspect(input, { signal });
+  if (delivery === undefined)
+    return finishCliEvidenceCommand(
+      path,
+      run,
+      service,
+      providerId,
+      operation,
+      signal,
+      others,
+    ).then(cliOutcomeFromResult);
+  return deliverCliAnalysisEvidence({
+    callerInputPath: path,
+    ...(others === undefined ? {} : { callerInputPaths: others }),
+    run,
+    service,
+    providerId,
+    operation,
+    signal,
+    ...delivery,
+  });
+};
+
+export const inspectProviderPath =
+  (service: () => EvidenceInspectionService, providerId: string) =>
+  (input: { readonly path: string }, context: ContractCommandContext) =>
+    inspectPath(input, context, {
+      service: service(),
+      providerId,
+      path: input.path,
+      delivery: context.delivery,
+    });
 
 export const inspectWithService =
   (
@@ -105,16 +148,11 @@ export const inspectWithService =
   ) =>
   async (input: unknown, context: ContractCommandContext) => {
     const spellings = callerSpellings(context, primary);
-    const owned = await service();
-    return finishCliEvidenceCommand(
-      spellings.path,
-      () => owned.inspect(input, { signal: context.signal }),
-      owned,
+    return inspectPath(input, context, {
+      service: await service(),
       providerId,
-      context.operation,
-      context.signal,
-      spellings.others,
-    ).then(cliOutcomeFromResult);
+      ...spellings,
+    });
   };
 
 export const runOnSessionTarget =
@@ -325,18 +363,11 @@ export const deliverWithService =
     const { delivery } = context;
     if (delivery === undefined)
       throw new Error(`${context.operation} does not declare evidenceDelivery`);
-    const owned = await service();
-    return deliverCliAnalysisEvidence({
-      callerInputPath: spellings.path,
-      ...(spellings.others === undefined
-        ? {}
-        : { callerInputPaths: spellings.others }),
-      run: () => owned.inspect(input, { signal: context.signal }),
-      service: owned,
+    return inspectPath(input, context, {
+      service: await service(),
       providerId,
-      operation: context.operation,
-      signal: context.signal,
-      ...delivery,
+      ...spellings,
+      delivery,
     });
   };
 

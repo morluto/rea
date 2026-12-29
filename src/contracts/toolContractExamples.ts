@@ -2,19 +2,13 @@ import type { JsonValue } from "../domain/jsonValue.js";
 import { UNKNOWN_CONTRACT_EXAMPLES } from "./unknownContractExamples.js";
 import { ARTIFACT_COMPARISON_EXAMPLE } from "./artifactComparisonExample.js";
 import { FUNCTION_COMPARISON_EXAMPLE } from "./functionComparisonExample.js";
-import {
-  INVESTIGATION_EXAMPLES,
-  PROCESS_CAPTURE_REFERENCE,
-  PROCESS_CAPTURE_RECONSTRUCTION,
-} from "./investigationExamples.js";
+import { INVESTIGATION_EXAMPLES } from "./investigationExamples.js";
 
 export const TOOL_EXAMPLE_OVERRIDES: Readonly<
   Record<string, Readonly<Record<string, JsonValue>>>
 > = {
   ...UNKNOWN_CONTRACT_EXAMPLES,
   ...INVESTIGATION_EXAMPLES,
-  inspect_byte_entropy: { path: "/artifacts/firmware.bin" },
-  inspect_file_strings: { path: "/artifacts/unknown.dat" },
   goto_address: { address: "0x1000" },
   procedure_address: { procedure: "main" },
   procedure_assembly: { procedure: "main" },
@@ -79,10 +73,6 @@ export const TOOL_EXAMPLE_OVERRIDES: Readonly<
     timeout_ms: 30_000,
     finalization_ms: 1_500,
   },
-  compare_process_captures: {
-    left: PROCESS_CAPTURE_REFERENCE,
-    right: PROCESS_CAPTURE_RECONSTRUCTION,
-  },
   compare_artifacts: {
     left: ARTIFACT_COMPARISON_EXAMPLE.left,
     right: ARTIFACT_COMPARISON_EXAMPLE.right,
@@ -123,33 +113,5 @@ export const TOOL_EXAMPLE_OVERRIDES: Readonly<
   compare_bundles: {
     left_bundle_path: "/tmp/left-evidence.json",
     right_bundle_path: "/tmp/right-evidence.json",
-  },
-  inspect_with_objdump: {
-    path: "/tmp/program",
-    operation: "disassemble",
-  },
-  execute_rizin_command: { path: "/tmp/program", command: "iI" },
-  list_frida_devices: {},
-  list_frida_processes: { device_id: "local" },
-  start_frida_session: { mode: "attach", device_id: "local", pid: 1234 },
-  load_frida_script: {
-    session_id: "00000000-0000-4000-8000-000000000001",
-    source_kind: "inline",
-    source: "send(Process.id);",
-  },
-  resume_frida_session: { session_id: "00000000-0000-4000-8000-000000000001" },
-  unload_frida_script: {
-    session_id: "00000000-0000-4000-8000-000000000001",
-    script_id: "00000000-0000-4000-8000-000000000002",
-  },
-  frida_session_status: { session_id: "00000000-0000-4000-8000-000000000001" },
-  close_frida_session: { session_id: "00000000-0000-4000-8000-000000000001" },
-  instrument_with_frida: {
-    mode: "attach",
-    device_id: "local",
-    pid: 1234,
-    source_kind: "inline",
-    source: "send(Process.id);",
-    duration_ms: 1_000,
   },
 };

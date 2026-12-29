@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { elfAbsoluteDataRelocationWidths } from "./elfDataRelocations.js";
-import { elfRelocationWidth } from "./elfPointerRelocations.js";
+import { elfSectionRelocationExtent } from "./elfPointerRelocations.js";
 
 it.each([
   [3, 32],
@@ -14,8 +14,9 @@ it.each([
   (machine, bits) => {
     const widths = elfAbsoluteDataRelocationWidths(machine, bits);
     expect(widths?.size).toBeGreaterThan(0);
+    const extent = elfSectionRelocationExtent(machine, bits);
     for (const [type, width] of widths ?? [])
-      expect(elfRelocationWidth(machine, type, bits)).toBe(width);
+      expect(extent({ type })).toBe(width);
   },
 );
 

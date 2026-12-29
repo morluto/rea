@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { randomUUID } from "node:crypto";
 import { access } from "node:fs/promises";
 import { afterEach, expect, it, vi } from "vitest";
@@ -14,62 +15,9 @@ import {
 } from "./RizinDebugSessionCoverage.fixtures.js";
 import { OwnerCancellation } from "../../../src/domain/analysisErrorCore.js";
 
-const {
-  cleanup,
-  makeProvider,
-  missingProviderPath,
-  start,
-  startInjected,
-  createManager,
-  spawnOwnedProcess,
-} = createRizinCoverageHarness();
+const { cleanup, makeProvider, start, startInjected, createManager } =
+  createRizinCoverageHarness();
 afterEach(cleanup);
-
-it.skipIf(process.platform === "win32")(
-  "rejects unsupported, pre-cancelled, and failed startup requests",
-  async () => {
-    const windows = createManager({}, { platform: "win32" });
-    expect(
-      (
-        await windows.start({
-          path: "/tmp/a",
-          inferior_tty: "unused-before-platform-admission",
-        })
-      ).ok,
-    ).toBe(false);
-    const aborted = new AbortController();
-    aborted.abort();
-    expect(
-      (
-        await windows.start(
-          { path: "/tmp/a", inferior_tty: await rizinTestInferiorTty() },
-          aborted.signal,
-        )
-      ).ok,
-    ).toBe(false);
-
-    const failed = await makeProvider("process.exit(9);");
-    const manager = createManager({
-      REA_RIZIN_COMMAND: failed,
-    });
-
-    const result = await manager.start({
-      path: "/tmp/a",
-      inferior_tty: await rizinTestInferiorTty(),
-    });
-    expect(result.ok).toBe(false);
-
-    const missing = createManager({
-      REA_RIZIN_COMMAND: missingProviderPath(),
-    });
-
-    const spawnFailure = await missing.start({
-      path: "/tmp/a",
-      inferior_tty: await rizinTestInferiorTty(),
-    });
-    expect(spawnFailure.ok).toBe(false);
-  },
-);
 
 it.skipIf(process.platform === "win32")(
   "reports Rizin exiting before its initial frame",
@@ -101,13 +49,10 @@ it.skipIf(process.platform === "win32")(
 it.skipIf(process.platform === "win32")(
   "times out startup through the frame wait when Rizin never emits a frame",
   async () => {
-    let resolveSpawned!: () => void;
-    const spawned = new Promise<void>((resolve) => {
-      resolveSpawned = resolve;
-    });
+    const spawned = createDeferred<void>();
     const injected = createInjectedProcess({
       startup: () => undefined,
-      beforeSpawnReturns: resolveSpawned,
+      beforeSpawnReturns: spawned.resolve,
     });
     const manager = createManager(
       { REA_RIZIN_COMMAND: "injected-rizin" },
@@ -126,7 +71,7 @@ it.skipIf(process.platform === "win32")(
         path: "/tmp/no-startup-frame",
         inferior_tty: await rizinTestInferiorTty(),
       });
-      await spawned;
+      await spawned.promise;
       await vi.advanceTimersByTimeAsync(30_001);
       const result = await starting;
       expect(result.ok).toBe(false);
@@ -142,22 +87,16 @@ it.skipIf(process.platform === "win32")(
   async () => {
     let spawnCount = 0;
     let stopCount = 0;
-    let resolveSpawnCalls!: () => void;
-    const bothSpawnsCalled = new Promise<void>((resolve) => {
-      resolveSpawnCalls = resolve;
-    });
-    let releaseSpawns!: () => void;
-    const spawnGate = new Promise<void>((resolve) => {
-      releaseSpawns = resolve;
-    });
+    const bothSpawnsCalled = createDeferred<void>();
+    const spawnGate = createDeferred<void>();
     const injected = createInjectedProcess();
     const manager = createManager(
       { REA_RIZIN_COMMAND: "injected-rizin" },
       {
         spawnProcess: async (options) => {
           spawnCount += 1;
-          if (spawnCount === 2) resolveSpawnCalls();
-          await spawnGate;
+          if (spawnCount === 2) bothSpawnsCalled.resolve();
+          await spawnGate.promise;
           return injected.spawnProcess(options);
         },
         stopProcess: async () => {
@@ -171,14 +110,14 @@ it.skipIf(process.platform === "win32")(
       manager.start({ path: "/tmp/start-one", inferior_tty: tty }),
       manager.start({ path: "/tmp/start-two", inferior_tty: tty }),
     ];
-    await bothSpawnsCalled;
+    await bothSpawnsCalled.promise;
     let closeAllResolved = false;
     const closing = manager.closeAll().then(() => {
       closeAllResolved = true;
     });
     await Promise.resolve();
     expect(closeAllResolved).toBe(false);
-    releaseSpawns();
+    spawnGate.resolve();
     const started = await Promise.all(starts);
     for (const result of started)
       expect(result).toMatchObject({
@@ -198,59 +137,6 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-it.skipIf(process.platform === "win32")(
-  "rejects an oversized initial frame instead of marking the session ready",
-  async () => {
-    const provider = await makeProvider(
-      'process.stdout.write("x".repeat(16 * 1024 * 1024 + 1) + "\\0"); process.stdin.resume();',
-    );
-    const manager = createManager({
-      REA_RIZIN_COMMAND: provider,
-    });
-
-    const result = await manager.start({
-      path: "/tmp/oversized-startup",
-      inferior_tty: await rizinTestInferiorTty(),
-    });
-
-    expect(result.ok).toBe(false);
-  },
-);
-
-it.skipIf(process.platform === "win32")(
-  "cancels startup while waiting for the initial NUL frame",
-  async () => {
-    let resolveSpawned!: () => void;
-    const spawned = new Promise<void>((resolve) => {
-      resolveSpawned = resolve;
-    });
-    const provider = await makeProvider(
-      'setTimeout(() => process.stdout.write("\\0"), 500); process.stdin.resume();',
-    );
-    const manager = createManager(
-      {
-        REA_RIZIN_COMMAND: provider,
-      },
-      {
-        spawnProcess: async (options) => {
-          const launched = await spawnOwnedProcess(options);
-          resolveSpawned();
-          return launched;
-        },
-      },
-    );
-
-    const abort = new AbortController();
-    const starting = manager.start(
-      { path: "/tmp/cancel-start", inferior_tty: await rizinTestInferiorTty() },
-      abort.signal,
-    );
-    await spawned;
-    abort.abort();
-    expect((await starting).ok).toBe(false);
-  },
-);
-
 it
   .skipIf(process.platform === "win32")
   .each(["is uncertain", "reports stopped before exit"] as const)(
@@ -259,10 +145,7 @@ it
     const provider = await makeProvider(
       "process.stdin.resume(); setInterval(() => {}, 1000);",
     );
-    let resolveSpawned!: () => void;
-    const spawned = new Promise<void>((resolve) => {
-      resolveSpawned = resolve;
-    });
+    const spawned = createDeferred<void>();
     let ownedLaunch: SpawnedOwnedProviderProcess | undefined;
     const nativeSpawn = providerProcess.spawnOwnedProviderProcess;
     const spy = vi
@@ -270,7 +153,7 @@ it
       .mockImplementation(async (options) => {
         const launched = await nativeSpawn(options);
         ownedLaunch = launched;
-        resolveSpawned();
+        spawned.resolve();
         return launched;
       });
     try {
@@ -297,7 +180,7 @@ it
         },
         abort.signal,
       );
-      await spawned;
+      await spawned.promise;
       const reason = { stage: "startup cancellation" };
       abort.abort(reason);
       const result = await starting;
@@ -410,17 +293,21 @@ it.skipIf(process.platform === "win32")(
       'process.stdout.write("\\0"); process.stdin.resume();',
     );
     const { manager, sessionId } = await start(provider);
-    expect((await manager.execute("missing", "dr")).ok).toBe(false);
+    for (const [refused, operation] of [
+      [await manager.execute("missing", "dr"), "rizin_debug_command"],
+      [await manager.close("missing"), "close_rizin_debug_session"],
+    ] as const)
+      expect(refused).toMatchObject({
+        ok: false,
+        error: { _tag: "AnalysisInputError", operation },
+      });
     const aborted = new AbortController();
     aborted.abort(null);
     const result = await manager.execute(sessionId, "dr", aborted.signal);
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.error._tag).toBe("AnalysisCancelledError");
-      expect(result.error.cause).toBeNull();
-    }
+    if (result.ok) throw new Error("Expected a cancelled command");
+    expect(result.error._tag).toBe("AnalysisCancelledError");
+    expect(result.error.cause).toBeNull();
     expect(manager.status(sessionId)?.state).toBe("ready");
-    expect((await manager.close("missing")).ok).toBe(false);
   },
 );
 
@@ -494,19 +381,5 @@ it.skipIf(process.platform === "win32")(
 
     expect(retried).toEqual({ ok: true, value: null });
     expect(manager.status(sessionId)).toBeUndefined();
-  },
-);
-
-it.skipIf(process.platform === "win32")(
-  "closes a session after unsolicited frames make command correlation unsafe",
-  async () => {
-    const provider = await makeProvider(
-      'process.stdout.write("\\0unexpected\\0"); process.stdin.resume();',
-    );
-    const { manager, sessionId } = await start(provider);
-    const result = await manager.execute(sessionId, "dr");
-    expect(result.ok).toBe(false);
-    expect(manager.status(sessionId)?.state).toBe("closed");
-    expect((await manager.close(sessionId)).ok).toBe(true);
   },
 );

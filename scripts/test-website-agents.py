@@ -1100,6 +1100,8 @@ class AgentPublishingChecks(unittest.TestCase):
             page.write_text('<html><head></head><body><main><section class="article-section" id="links">'
                             '<h2>Links</h2><a href="read me).html?q=a%20b#part">Read</a>'
                             '<a href="api?q=1&amp;copy;=2&amp;#65;">Query</a>'
+                            '<a href="logs//run?q=a//b#detail">Run</a>'
+                            '<img src="../figures//diagram.svg" alt="Diagram">'
                             '<img src="chart (1.png" alt="Chart"></section></main></body></html>')
             prepare_markdown(site)
             payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
@@ -1107,6 +1109,8 @@ class AgentPublishingChecks(unittest.TestCase):
                 self.assertEqual(list(markdown_references(content)), [
                     "https://rea.tools/guides/demo/read%20me).html?q=a%20b#part",
                     "https://rea.tools/guides/demo/api?q=1&copy;=2&#65;",
+                    "https://rea.tools/guides/demo/logs//run?q=a//b#detail",
+                    "https://rea.tools/guides/figures//diagram.svg",
                     "https://rea.tools/guides/demo/chart%20(1.png",
                 ])
 
@@ -1347,6 +1351,37 @@ class AgentPublishingChecks(unittest.TestCase):
                 self.assertRegex(rendered.li.get_text(), r"Troubleshoot\s+Check the connection\.")
                 self.assertEqual(rendered.li.a["href"], "https://rea.tools/faq/")
                 self.assertIn("REA", rendered.get_text())
+
+    def test_guide_index_includes_only_anchored_onboarding_disclosures(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            for route, lang, label in [
+                ("get-started", "en", "Working folder"),
+                ("de/faq", "de", "Speichert REA meine App?"),
+                ("guides/a", "en", "Other guide"),
+            ]:
+                page = site / route / "index.html"
+                page.parent.mkdir(parents=True)
+                page.write_text(
+                    f'<html lang="{lang}"><main><h1>Guide</h1>'
+                    '<section id="setup"><h2>Setup</h2>'
+                    f'<details id="a/b"><summary>{label}</summary><p>Body text</p></details>'
+                    '<details><summary>No anchor</summary></details>'
+                    '<details id=""><summary>Empty anchor</summary></details>'
+                    '<details id="empty"><summary> </summary></details>'
+                    '</section></main></html>',
+                    encoding="utf-8",
+                )
+            prepare_markdown(site)
+            guides = json.loads((site / "guide-search.json").read_text())
+            self.assertEqual([guide["sections"] for guide in guides], [
+                [["Setup", "setup"], ["Working folder", "a%2Fb"]],
+                [["Setup", "setup"]],
+            ])
+            localized = json.loads((site / "de/guide-search.json").read_text())
+            self.assertEqual(localized[0]["sections"], [
+                ["Setup", "setup"], ["Speichert REA meine App?", "a%2Fb"],
+            ])
 
     def test_markdown_preserves_content_and_resources_without_publishing_excluded_pages(self):
         with tempfile.TemporaryDirectory() as directory:

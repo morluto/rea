@@ -12,11 +12,13 @@ import {
 import type { EvidenceLookup } from "../application/EvidenceInputResolver.js";
 import { nodeStringCeilingRecovery } from "../config/mcpResponseBudget.js";
 import type { Evidence } from "../domain/evidence.js";
+import { isImmutableJsonSnapshot } from "../domain/immutableJson.js";
 import { jsonParts } from "../domain/jsonSerialization.js";
 import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../domain/analysisView/analysisViewErrors.js";
 import { MAXIMUM_EVIDENCE_JSON_PAGE_CODE_UNITS } from "../domain/analysisView/evidenceJsonView.js";
+import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
 import type { RequestTrackingMcpServer } from "./RequestTrackingMcpServer.js";
-import { fitsMcpRecoveryArguments } from "./mcpRecoveryAdmission.js";
+import { fitsMcpInputLimit } from "./mcpRecoveryAdmission.js";
 import {
   MCP_RESULT_STRING_LIMIT,
   NODE_MAX_STRING_LENGTH,
@@ -57,15 +59,14 @@ const pagingArguments = retainedEvidencePagingCall("").arguments;
 export const canPageRetainedEvidence = (
   tools: RetainedRecoveryTools,
 ): boolean =>
-  tools.page &&
-  fitsMcpRecoveryArguments(pagingArguments, tools.maximumInputElements);
+  tools.page && fitsMcpInputLimit(pagingArguments, tools.maximumInputElements);
 
 export const retainedEvidenceRecovery = (
   evidenceId: string,
   tools: RetainedRecoveryTools = DEFAULT_RETAINED_RECOVERY_TOOLS,
 ) => {
   if (canPageRetainedEvidence(tools)) {
-    const canSetPageLimit = fitsMcpRecoveryArguments(
+    const canSetPageLimit = fitsMcpInputLimit(
       { ...pagingArguments, view: { ...pagingArguments.view, limit: 1 } },
       tools.maximumInputElements,
     );
@@ -92,38 +93,60 @@ export const retainedEvidenceRecovery = (
   };
 };
 
+const retainedReadSizes = new WeakMap<
+  Evidence,
+  {
+    readonly bytes: number;
+    readonly codeUnits: number;
+    readonly sourceBytes: number;
+  }
+>();
+
 function* measureRetainedEvidenceRead(
   evidence: Evidence,
   budgetBytes: number,
   stringLimit: number,
   parts?: string[],
-): Generator<void, "receive-buffer" | "string-length" | undefined> {
+): Generator<void, number | "receive-buffer" | "string-length"> {
+  const known = retainedReadSizes.get(evidence);
+  const fits =
+    known !== undefined &&
+    known.bytes <= budgetBytes &&
+    known.codeUnits <= stringLimit;
+  if (fits && parts === undefined) return known.sourceBytes;
+  const yieldBytes = fits ? READ_YIELD_BYTES / 2 : READ_YIELD_BYTES;
   let bytes = READ_ENVELOPE_BYTES;
   let codeUnits = READ_ENVELOPE_BYTES;
-  let nextYield = bytes + READ_YIELD_BYTES;
+  let sourceBytes = 0;
+  let nextYield = bytes + yieldBytes;
   for (const part of jsonParts(evidence)) {
-    if (part.includes('"') || part.includes("\\")) {
+    const partBytes = Buffer.byteLength(part, "utf8");
+    sourceBytes += partBytes;
+    if (!fits && (part.includes('"') || part.includes("\\"))) {
       const escaped = JSON.stringify(part);
       bytes += Buffer.byteLength(escaped, "utf8") - 2;
       codeUnits += escaped.length - 2;
     } else {
-      bytes += Buffer.byteLength(part, "utf8");
+      bytes += partBytes;
       codeUnits += part.length;
     }
     if (codeUnits > stringLimit) return "string-length";
     if (bytes > budgetBytes) return "receive-buffer";
     parts?.push(part);
     if (bytes >= nextYield) {
-      nextYield = bytes + READ_YIELD_BYTES;
+      nextYield = bytes + yieldBytes;
       yield;
     }
   }
-  return undefined;
+  if (!fits && isImmutableJsonSnapshot(evidence))
+    retainedReadSizes.set(evidence, { bytes, codeUnits, sourceBytes });
+  return sourceBytes;
 }
 
 const finishCooperatively = async <T>(
   measurement: Generator<void, T | undefined>,
   signal?: AbortSignal,
+  { checkCancellationOnCompletion = false } = {},
 ): Promise<T | undefined> => {
   signal?.throwIfAborted();
   let step = measurement.next();
@@ -132,6 +155,10 @@ const finishCooperatively = async <T>(
       await setImmediate();
       signal?.throwIfAborted();
       step = measurement.next();
+    }
+    if (checkCancellationOnCompletion && signal !== undefined) {
+      await dispatchQueuedInterrupts();
+      signal.throwIfAborted();
     }
     return step.value;
   } finally {
@@ -173,11 +200,12 @@ export const readRetainedEvidenceResource = async (
       }`,
     );
   const parts: string[] = [];
-  const constraint = await finishCooperatively(
+  const measured = await finishCooperatively(
     measureRetainedEvidenceRead(evidence, budgetBytes, stringLimit, parts),
     signal,
+    { checkCancellationOnCompletion: true },
   );
-  if (constraint !== undefined) {
+  if (typeof measured === "string") {
     const { next, guidance } = recovery(evidenceId);
     const nextStep =
       next?.operation === INSPECT_ANALYSIS_VIEW_OPERATION
@@ -186,14 +214,14 @@ export const readRetainedEvidenceResource = async (
     throw new ProtocolError(
       ProtocolErrorCode.InvalidRequest,
       `${
-        constraint === "string-length"
+        measured === "string-length"
           ? `Evidence ${evidenceId} is longer than one MCP response can hold. ${nodeStringCeilingRecovery(stringLimit, NODE_MAX_STRING_LENGTH)}`
           : `Evidence ${evidenceId} is larger than one MCP response on this connection (${String(budgetBytes)} bytes).`
       } ${nextStep}`,
       {
         uri: uri.href,
         reason: "response-budget",
-        constraint,
+        constraint: measured,
         result_budget_bytes: budgetBytes,
         ...(next === undefined ? {} : { next }),
       },
@@ -245,20 +273,24 @@ export const registerRetainedEvidenceResource = (
 
 function* retainedEvidenceLinkSteps(
   evidence: Evidence,
-  completeBytes: number,
+  completeBytes: number | undefined,
   budgetBytes: number,
 ): Generator<void, ResourceLink | undefined> {
-  if (completeBytes > budgetBytes) return undefined;
+  if (completeBytes !== undefined && completeBytes > budgetBytes)
+    return undefined;
   const bounds = Math.min(budgetBytes, MCP_RESULT_STRING_LIMIT);
   if (
-    completeBytes > (bounds - READ_ENVELOPE_BYTES) / 2 &&
-    (yield* measureRetainedEvidenceRead(
+    completeBytes === undefined ||
+    completeBytes > (bounds - READ_ENVELOPE_BYTES) / 2
+  ) {
+    const measured = yield* measureRetainedEvidenceRead(
       evidence,
       budgetBytes,
       MCP_RESULT_STRING_LIMIT,
-    )) !== undefined
-  )
-    return undefined;
+    );
+    if (typeof measured !== "number") return undefined;
+    completeBytes ??= measured;
+  }
   return {
     type: "resource_link",
     uri: retainedEvidenceUri(evidence.evidence_id),
@@ -271,7 +303,7 @@ function* retainedEvidenceLinkSteps(
 
 export const retainedEvidenceLinkCooperatively = (
   evidence: Evidence,
-  completeBytes: number,
+  completeBytes: number | undefined,
   budgetBytes: number,
   signal?: AbortSignal,
 ): Promise<ResourceLink | undefined> =>

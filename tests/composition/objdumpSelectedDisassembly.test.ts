@@ -1,5 +1,7 @@
 import { expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../support/closedAfterTest.js";
+
 import {
   createArtifact,
   ownedOutput,
@@ -13,20 +15,18 @@ it("keeps omitted and undefined selection out of default command Evidence", asyn
   const run = vi.fn<typeof runOwnedCommand>(async () =>
     ownedOutput("complete disassembly\n"),
   );
-  const service = new TestReverseEngineeringService({ runOwned: run });
-  try {
-    for (const selector of [{}, { symbol: undefined }]) {
-      const result = await service.inspectWithObjdump({
-        path,
-        operation: "disassemble",
-        ...selector,
-      });
-      if (!result.ok) throw result.error;
-      expect(result.value.parameters).not.toHaveProperty("symbol");
-      expect(result.value.parameters.command_arguments).toEqual(["-d", path]);
-    }
-  } finally {
-    await service.close();
+  const service = closedAfterTest(
+    new TestReverseEngineeringService({ runOwned: run }),
+  );
+  for (const selector of [{}, { symbol: undefined }]) {
+    const result = await service.inspectWithObjdump({
+      path,
+      operation: "disassemble",
+      ...selector,
+    });
+    if (!result.ok) throw result.error;
+    expect(result.value.parameters).not.toHaveProperty("symbol");
+    expect(result.value.parameters.command_arguments).toEqual(["-d", path]);
   }
 });
 
@@ -43,37 +43,35 @@ it.each([
     const run = vi.fn<typeof runOwnedCommand>(async () =>
       ownedOutput("selected disassembly\n"),
     );
-    const service = new TestReverseEngineeringService({ runOwned: run });
-    try {
-      const result = await service.inspectWithObjdump({
-        path,
-        operation: "disassemble",
-        symbol,
-      });
-      if (!result.ok) throw result.error;
-      expect(run.mock.calls[0]?.[0].arguments).toEqual([
-        `--disassemble=${symbol}`,
-        path,
-      ]);
-      expect(result.value.parameters).toMatchObject({
-        operation: "disassemble",
-        symbol,
-        command_arguments: [`--disassemble=${symbol}`, path],
-      });
-      expect(result.value.normalized_result).toMatchObject({
-        stdout: "selected disassembly\n",
-        output_truncated: false,
-        artifact_changed: false,
-        completion_status: "complete",
-      });
-      expect(result.value.limitations).toContainEqual(
-        expect.stringMatching(
-          /caller-selected symbol.*provider.*symbol-boundary.*empty match.*not establish artifact-wide absence/iu,
-        ),
-      );
-    } finally {
-      await service.close();
-    }
+    const service = closedAfterTest(
+      new TestReverseEngineeringService({ runOwned: run }),
+    );
+    const result = await service.inspectWithObjdump({
+      path,
+      operation: "disassemble",
+      symbol,
+    });
+    if (!result.ok) throw result.error;
+    expect(run.mock.calls[0]?.[0].arguments).toEqual([
+      `--disassemble=${symbol}`,
+      path,
+    ]);
+    expect(result.value.parameters).toMatchObject({
+      operation: "disassemble",
+      symbol,
+      command_arguments: [`--disassemble=${symbol}`, path],
+    });
+    expect(result.value.normalized_result).toMatchObject({
+      stdout: "selected disassembly\n",
+      output_truncated: false,
+      artifact_changed: false,
+      completion_status: "complete",
+    });
+    expect(result.value.limitations).toContainEqual(
+      expect.stringMatching(
+        /caller-selected symbol.*provider.*symbol-boundary.*empty match.*not establish artifact-wide absence/iu,
+      ),
+    );
   },
 );
 
