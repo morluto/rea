@@ -13,7 +13,7 @@ import { expect, it, onTestFinished, vi } from "vitest";
 
 import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { sha256 as digestOf } from "../../tests/support/sha256.js";
-import { fixtureArtifact } from "../../tests/fixtures/artifactEvidence.js";
+import { fixtureArtifact } from "../../tests/fixtures/artifactMetadata.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
