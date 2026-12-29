@@ -820,7 +820,7 @@ describe("setup without a selected agent", () => {
     {
       selection: { allDetectedClients: true },
       advice:
-        "run the same command with `--client cursor` in place of `--all-detected`.",
+        "run the same command without `--all-detected`, choosing agents with only `--client cursor`.",
     },
   ])(
     "stops for a selected agent it cannot change and says how to go on: $advice",
@@ -855,6 +855,30 @@ describe("setup without a selected agent", () => {
 
     expect(result.remediation).toBe(
       "claude_code: Repair claude_code. cursor: Repair cursor. Setup made no changes.",
+    );
+  });
+
+  it("leaves out every agent that shares a settings file it cannot read", async () => {
+    const host = detectedHost();
+    host.clients = [
+      {
+        ...setupClientAt("windsurf", "/shared.json"),
+        registrationOwner: "devin",
+      },
+      setupClientAt("devin", "/shared.json"),
+      setupClientAt("cursor", "/cursor.json"),
+    ];
+    host.clientInspections.set("windsurf", {
+      status: "invalid",
+      remediation: "Repair the shared file.",
+    });
+    const result = await runSetup(
+      { ...options(true), clientIds: ["windsurf", "devin", "cursor"] },
+      host,
+    );
+
+    expect(result.remediation).toBe(
+      "windsurf and devin: Repair the shared file. Setup made no changes. To set up the other agents now, run the same command without `--client windsurf --client devin`.",
     );
   });
 

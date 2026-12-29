@@ -153,7 +153,7 @@ export const withoutBlockedClientsAdvice = (
       ? `run setup again and leave ${names} unselected`
       : selection === "named"
         ? `run the same command without ${flags(blocked)}`
-        : `run the same command with ${flags(others)} in place of \`--all-detected\``;
+        : `run the same command without \`--all-detected\`, choosing agents with only ${flags(others)}`;
   return `${unchanged} To set up the other agents now, ${how}.`;
 };
 

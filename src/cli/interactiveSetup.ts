@@ -334,7 +334,7 @@ const renderClientsNeedingAttention = (
     needed = true;
     writeLine("│");
     writeLine(
-      `!  ${clientDisplayName(client.name)} can't use REA yet: ${remediation.trim().replaceAll(/\s+/gu, " ")}`,
+      `!  ${clientDisplayName(client.name)} can't use REA yet: ${remediation.trim().replaceAll("\n", "\n   ")}`,
     );
   }
   return needed;

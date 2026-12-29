@@ -1164,14 +1164,14 @@ describe("interactive setup completion", () => {
           ...clientStates[0]!,
           client: { ...clientStates[0]!.client, name: "cursor" },
           status: "foreign",
-          remediation: "Another tool uses this entry.",
+          remediation: "Another tool uses /home/a  b/mcp.json.\n1: x",
         },
       ],
     } as SetupResult;
     const stderr = rendered(() => renderInteractiveSetupResult(result, {}));
 
     expect(stderr).toContain(
-      "Cursor can't use REA yet: Another tool uses this entry.",
+      "Cursor can't use REA yet: Another tool uses /home/a  b/mcp.json.\n   1: x",
     );
     expect(stderr).toContain("After fixing that, run setup again.");
     expect(stderr).not.toContain("Codex can't use REA yet");
