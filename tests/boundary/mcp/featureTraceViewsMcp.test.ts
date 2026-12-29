@@ -38,7 +38,7 @@ import {
   readViewPages,
 } from "../../support/mcp/retainedViewPages.js";
 import { PAGED_TEXTS } from "../../support/viewPages.js";
-import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { fixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
@@ -382,14 +382,7 @@ it("refuses a selected view before tracing when the server retains no Evidence",
     throw new Error("No deep provider");
   });
   const server = createServer({ kind: "fixed", analysis: session });
-  const client = await linkFixtureClient(server, {
-    name: "feature-trace-fixed",
-    version: "1",
-  });
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-  });
+  const client = await fixtureClient(server);
   const refused = await client.callTool({
     name: "trace_application_feature",
     arguments: {
