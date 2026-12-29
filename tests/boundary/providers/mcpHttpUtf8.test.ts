@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../../support/listenOnLoopback.js";
 import type { ServerResponse } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, it } from "vitest";
@@ -112,10 +113,7 @@ const startFixture = async (format: "json" | "sse") => {
       else response.end(bytes.subarray(start + 1));
     },
   );
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (address === null || typeof address === "string")
-    throw new Error("Missing HTTP listener");
+  const address = await listenOnLoopback(server);
   return {
     endpoint: `http://127.0.0.1:${address.port}/mcp`,
     methods,

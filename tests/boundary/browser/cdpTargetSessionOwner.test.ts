@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../../support/listenOnLoopback.js";
 import { createServer } from "node:http";
 import type { Duplex } from "node:stream";
 
@@ -62,10 +63,7 @@ it("joins a late owned handshake and waits for its active operation", async () =
         ),
       );
   });
-  await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
-  const address = http.address();
-  if (address === null || typeof address === "string")
-    throw new Error("Fixture did not bind a TCP port");
+  const address = await listenOnLoopback(http);
   port = address.port;
   const owner = new CdpTargetSessionOwner();
   let connecting: Promise<CdpConnection> | undefined;
@@ -351,10 +349,7 @@ it.each(["upgrade rejection", "last waiter cancellation"] as const)(
       socket.on("error", () => undefined);
       upgrade.arrive(socket);
     });
-    await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
-    const address = http.address();
-    if (address === null || typeof address === "string")
-      throw new Error("Fixture did not bind a TCP port");
+    const address = await listenOnLoopback(http);
 
     const owner = new CdpTargetSessionOwner();
     const originalClose = CdpConnection.prototype.close;

@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../../tests/support/listenOnLoopback.js";
 import { once } from "node:events";
 import { createServer, request as httpRequest } from "node:http";
 import { connect } from "node:net";
@@ -47,10 +48,7 @@ const startFakeUpstream = async (): Promise<FakeUpstream> => {
     });
   });
 
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const addr = server.address();
-  if (addr === null || typeof addr === "string")
-    throw new Error("Expected TCP address");
+  const addr = await listenOnLoopback(server);
   const wsUrl = `ws://127.0.0.1:${String(addr.port)}/devtools/browser/fake`;
 
   const close = async (): Promise<void> => {

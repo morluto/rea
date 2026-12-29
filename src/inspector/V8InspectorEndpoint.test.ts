@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../../tests/support/listenOnLoopback.js";
 import { createServer } from "node:http";
 
 import { expect, it } from "vitest";
@@ -24,12 +25,7 @@ it.each(["/json/version", "/json/list"])(
       }
       if (held) failedResponse?.writeHead(500).end();
     });
-    await new Promise<void>((resolve) =>
-      server.listen(0, "127.0.0.1", resolve),
-    );
-    const address = server.address();
-    if (address === null || typeof address === "string")
-      throw new Error("no address");
+    const address = await listenOnLoopback(server);
     const provider = new V8InspectorProvider();
     try {
       const result = await provider.listTargets({
@@ -69,10 +65,7 @@ it("closes both discovery requests and retains caller cancellation", async () =>
     });
     if (++arrived === 2) acknowledgeStarted();
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (address === null || typeof address === "string")
-    throw new Error("no address");
+  const address = await listenOnLoopback(server);
   const provider = new V8InspectorProvider();
   const controller = new AbortController();
   const reason = new Error("caller stopped observation");

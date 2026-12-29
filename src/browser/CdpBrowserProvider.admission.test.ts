@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../../tests/support/listenOnLoopback.js";
 import { expect, it } from "vitest";
 import { createServer, type ServerResponse } from "node:http";
 
@@ -103,12 +104,7 @@ it.each(["complete", "cancelled"] as const)(
           }),
         );
     });
-    await new Promise<void>((resolve) =>
-      server.listen(0, "127.0.0.1", resolve),
-    );
-    const address = server.address();
-    if (address === null || typeof address === "string")
-      throw new Error("Missing fixture endpoint");
+    const address = await listenOnLoopback(server);
     const endpoint = `http://127.0.0.1:${address.port}`;
     const provider = new CdpBrowserProvider();
     const selected = listBrowserTargetsInputSchema.parse({

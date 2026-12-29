@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../../../support/listenOnLoopback.js";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -247,10 +248,7 @@ const fixture = async (
       response.writeHead(500).end();
     }
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (address === null || typeof address === "string")
-    throw new Error("No fixture address");
+  const address = await listenOnLoopback(server);
   const config = join(root, "native.json");
   await writeFile(
     config,

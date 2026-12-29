@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../../support/listenOnLoopback.js";
 import type { Client } from "@modelcontextprotocol/client";
 import { chmod, writeFile } from "node:fs/promises";
 import { createServer as createNetServer } from "node:net";
@@ -183,10 +184,7 @@ const createMcpBridge = async (
       connection.end(`${JSON.stringify({ response, proof: responseProof })}\n`);
     });
   });
-  await new Promise<void>((resolve) => bridge.listen(0, "127.0.0.1", resolve));
-  const address = bridge.address();
-  if (address === null || typeof address === "string")
-    throw new Error("Expected an ephemeral IPv4 Cutter test bridge.");
+  const address = await listenOnLoopback(bridge);
   await writeFile(
     join(directory, `cutter-${process.pid}-${sessionId}.json`),
     JSON.stringify({

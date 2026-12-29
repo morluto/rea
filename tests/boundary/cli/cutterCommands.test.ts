@@ -15,8 +15,6 @@ import {
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const SESSION_ID = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
-const listen = (server: ReturnType<typeof createServer>) =>
-  listenCutterServer(server, "Expected an ephemeral TCP listener");
 
 describe("Cutter CLI commands", () => {
   let directory: string | undefined;
@@ -59,7 +57,7 @@ describe("Cutter CLI commands", () => {
         socket.on("close", () => sockets.delete(socket));
         socket.resume();
       });
-      const port = await listen(server);
+      const port = await listenCutterServer(server);
       for (let index = 0; index < 9; index += 1) {
         const id = randomUUID();
         await writeFile(
@@ -225,7 +223,7 @@ describe("Cutter CLI command output flags", () => {
         connection.end(`${JSON.stringify({ response, proof })}\n`);
       });
     });
-    const port = await listen(server);
+    const port = await listenCutterServer(server);
     await writeFile(
       join(directory, `cutter-${process.pid}-${SESSION_ID}.json`),
       JSON.stringify({
