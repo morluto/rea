@@ -1,6 +1,9 @@
 import type {
   ClientConfigurationResult,
+  SetupClientState,
   SetupDoctorSummary,
+  SetupOptions,
+  SetupResult,
 } from "./SetupTypes.js";
 import { NATIVE_ANALYSIS_PROVIDER_IDS } from "../domain/providerSelection.js";
 import { clientDisplayName } from "./SupportedClients.js";
@@ -55,12 +58,99 @@ export const readySetupClients = (
   ]),
 ];
 
+export const connectableClientIds = (
+  clientStates: readonly SetupClientState[],
+): readonly string[] =>
+  clientStates
+    .filter(
+      ({ client, detected, status }) =>
+        detected &&
+        status === "needs_configuration" &&
+        client.format !== "unsupported" &&
+        client.configPathError === undefined,
+    )
+    .map(({ client }) => client.name);
+
+type SetupPlanOptions = Pick<
+  SetupOptions,
+  "installSkill" | "toolPack" | "toolFamilies" | "toolCatalogProfile"
+>;
+
+const setupPlanFlags = (options: SetupPlanOptions): readonly string[] => [
+  ...(options.installSkill === false ? ["--skill=false"] : []),
+  ...(options.toolPack === undefined || options.toolPack === "choose"
+    ? []
+    : [`--tool-pack ${options.toolPack}`]),
+  ...(options.toolFamilies === undefined
+    ? []
+    : [`--tool-families ${options.toolFamilies.replaceAll(/\s/gu, "")}`]),
+  ...(options.toolCatalogProfile === undefined
+    ? []
+    : [`--tool-catalog-profile ${options.toolCatalogProfile}`]),
+];
+
+const agentChoiceAdvice = (
+  clientStates: readonly SetupClientState[],
+  cliInvocation: string,
+  plan?: SetupPlanOptions,
+): string => {
+  const setupFor = (clientIds: readonly string[]): string =>
+    [
+      `${cliInvocation} setup`,
+      ...clientIds.map((id) => `--client ${id}`),
+      ...setupPlanFlags(plan ?? {}),
+    ].join(" ");
+  const connectable = connectableClientIds(clientStates);
+  const unresolved = clientStates
+    .filter(
+      ({ client, detected, configured }) =>
+        detected &&
+        !configured &&
+        client.format !== "unsupported" &&
+        !connectable.includes(client.name),
+    )
+    .map(({ client }) => client.name);
+  if (connectable.length === 0 && unresolved.length === 0)
+    return `Setup did not find an AI agent it can connect on this computer. Run \`${cliInvocation} setup\` in a terminal to choose one, or name it, for example \`${setupFor(["claude_code"])}\`.`;
+  const names = (ids: readonly string[]) =>
+    humanList(ids.map(clientDisplayName));
+  const several = connectable.length > 1;
+  return [
+    ...(connectable.length === 0
+      ? []
+      : [
+          `Setup found ${names(connectable)} on this computer. To connect ${several ? "them" : "it"} to REA, ${plan === undefined ? `run \`${setupFor(connectable)}\`` : `review this plan, then run \`${setupFor(connectable)} --yes\``}.`,
+          ...(several
+            ? ["Leave out the `--client` option of any you do not want."]
+            : []),
+          ...(plan === undefined
+            ? []
+            : [
+                "An agent running setup for someone should show them the plan and ask first.",
+              ]),
+        ]),
+    ...(unresolved.length === 0
+      ? []
+      : [
+          `Setup ${connectable.length === 0 ? "" : "also "}found ${names(unresolved)}, but the settings there need attention first. To see why, run \`${setupFor(unresolved)} --dry-run\`.`,
+        ]),
+  ].join(" ");
+};
+
+export const agentChoiceRemediation = (
+  clientStates: readonly SetupClientState[],
+  cliInvocation: string,
+  plan: SetupPlanOptions,
+): string =>
+  `No AI agent was selected, so nothing was changed. ${agentChoiceAdvice(clientStates, cliInvocation, plan)}`;
+
 export const setupNextStep = (
-  clients: Readonly<Record<string, ClientConfigurationResult>>,
-  doctor: SetupDoctorSummary,
+  result: Pick<SetupResult, "clients" | "clientStates" | "doctor">,
+  cliInvocation: string,
   tools: SetupAnalysisTools | undefined,
 ): SetupNextStep => {
-  const step = clientNextStep(clients, doctor);
+  const { doctor } = result;
+  const step = clientNextStep(result, cliInvocation);
   if (
     tools === undefined ||
     doctor.availableProviders.some((id) => NATIVE_ANALYSIS_PROVIDER_IDS.has(id))
@@ -70,8 +160,12 @@ export const setupNextStep = (
 };
 
 const clientNextStep = (
-  clients: Readonly<Record<string, ClientConfigurationResult>>,
-  doctor: SetupDoctorSummary,
+  {
+    clients,
+    clientStates,
+    doctor,
+  }: Pick<SetupResult, "clients" | "clientStates" | "doctor">,
+  cliInvocation: string,
 ): SetupNextStep => {
   const changed = changedSetupClients(clients);
   if (changed.length > 0) {
@@ -94,7 +188,6 @@ const clientNextStep = (
   return {
     action: "connect_client",
     clients: [],
-    message:
-      "No AI agent can use REA yet. Run REA setup again and choose an agent.",
+    message: `No AI agent can use REA yet. ${agentChoiceAdvice(clientStates, cliInvocation)}`,
   };
 };

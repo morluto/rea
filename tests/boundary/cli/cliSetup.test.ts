@@ -1008,6 +1008,21 @@ describe("setup review", () => {
     expect(stderr).toContain("Adds /isolated/rea-runtime.tar.xz");
     expect(stderr).not.toContain("Install REA build-computer runtime");
   });
+
+  it("does not announce changes for an empty plan", () => {
+    const unchanged = rendered(() =>
+      renderSetupPlan([], undefined, "Dry run complete."),
+    );
+    expect(unchanged).toContain("Nothing needs to change.");
+    expect(unchanged).not.toContain("Setup will make these changes");
+
+    const unselected = rendered(() =>
+      renderSetupPlan([], "No AI agent was selected.", "No changes were made."),
+    );
+    expect(unselected).toContain("No AI agent was selected.");
+    expect(unselected).not.toContain("Nothing needs to change.");
+    expect(unselected).not.toContain("Setup will make these changes");
+  });
 });
 
 describe("interactive setup completion", () => {
@@ -1056,7 +1071,7 @@ describe("interactive setup completion", () => {
       renderInteractiveSetupResult(
         {
           ...result,
-          nextStep: setupNextStep(result.clients, result.doctor, host),
+          nextStep: setupNextStep(result, "npx rea-agents", host),
         },
         environment,
       ),

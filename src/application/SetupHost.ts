@@ -12,8 +12,10 @@ import {
   AnalysisCleanupLeaseGroup,
   type AnalysisCleanupLease,
 } from "../resources/index.js";
+import { PRODUCT_IDENTITY } from "../identity.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import {
+  cliInvocation,
   currentClientRegistrationCommand,
   defaultClientRegistrationBlocker,
 } from "./ClientRegistrationIdentity.js";
@@ -181,6 +183,11 @@ export const systemSetupHost = (
     skillDestinations: (clientIds) =>
       skillDestinations(homeDirectory, clientIds, environment, platform),
     ...registration,
+    cliInvocation: cliInvocation(
+      environment,
+      platform,
+      PRODUCT_IDENTITY.packageSpecifier,
+    ),
     nodeVersion: process.versions.node,
     macosVersion: () => doctorHost.macosVersion(),
     linuxDistribution,

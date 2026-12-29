@@ -26,6 +26,7 @@ import {
 import { redirectedWriteBlocker } from "./MsixPackageStorage.js";
 import type { DoctorReport } from "./Doctor.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
+import { connectableClientIds } from "./SetupNextStep.js";
 import { registrationEnvironmentProposal } from "./UserConfigurationLocation.js";
 
 export interface SetupDiscovery {
@@ -469,16 +470,5 @@ const pickerClientIds = (
   defaultClientIds: readonly string[],
   clientStates: readonly SetupClientState[],
 ): readonly string[] => [
-  ...new Set([
-    ...defaultClientIds,
-    ...clientStates
-      .filter(
-        ({ client, detected, status }) =>
-          detected &&
-          status === "needs_configuration" &&
-          client.format !== "unsupported" &&
-          client.configPathError === undefined,
-      )
-      .map(({ client }) => client.name),
-  ]),
+  ...new Set([...defaultClientIds, ...connectableClientIds(clientStates)]),
 ];

@@ -82,6 +82,17 @@ export const invokingPackageRunner = (
     : "npx";
 };
 
+export const cliInvocation = (
+  environment: Readonly<NodeJS.ProcessEnv>,
+  platform: NodeJS.Platform,
+  packageSpecifier: string = PRODUCT_IDENTITY.packageName,
+): string => {
+  const runner = invokingPackageRunner(environment, platform);
+  return runner === undefined
+    ? PRODUCT_IDENTITY.cliBinary
+    : `${runner} ${packageSpecifier}`;
+};
+
 export const withoutPackageRunnerIdentity = (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,

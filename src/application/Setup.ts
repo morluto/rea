@@ -2,7 +2,11 @@ import {
   toolPackFamilies,
   type McpToolPackId,
 } from "../contracts/mcpToolPacks.js";
-import { setupNextStep, type SetupAnalysisTools } from "./SetupNextStep.js";
+import {
+  agentChoiceRemediation,
+  setupNextStep,
+  type SetupAnalysisTools,
+} from "./SetupNextStep.js";
 import type {
   ClientConfigurationResult,
   SetupAction,
@@ -177,8 +181,8 @@ export const runSetup = async (
       ? {
           ...result,
           nextStep: setupNextStep(
-            result.clients,
-            result.doctor,
+            result,
+            host.cliInvocation,
             progress.analysisTools,
           ),
         }
@@ -350,6 +354,20 @@ const runSetupWorkflow = async (
       (options.installSkill !== false && selectedClientIds.length > 0);
     selectedSkillClientIds = selectedClientIds;
   }
+  const needsAgentChoice =
+    (confirm === undefined || options.structured) &&
+    requestedClientIds === undefined &&
+    options.allDetectedClients !== true &&
+    selectedClientIds.length === 0 &&
+    !skillSelected &&
+    !options.installHopper &&
+    options.desktopBuild !== true;
+  if (needsAgentChoice) {
+    selectedClientIds = [...discovery.pickerClientIds];
+    selectedSkillClientIds = selectedClientIds;
+    skillSelected =
+      options.installSkill !== false && selectedClientIds.length > 0;
+  }
   const pack = await selectToolPack(options, selectedClientIds);
   assertSetupActive(options.signal);
   if (pack === "cancel")
@@ -394,6 +412,9 @@ const runSetupWorkflow = async (
   );
 
   const manualRemediation = combineRemediation(
+    needsAgentChoice
+      ? agentChoiceRemediation(clientStates, host.cliInvocation, options)
+      : undefined,
     manualClientsRemediation(planned.selectedClients),
     desktop.remediation,
   );
@@ -403,9 +424,9 @@ const runSetupWorkflow = async (
     );
     if (!admission.ok) return failSkill(admission.error);
   }
-  if (options.dryRun === true)
+  if (options.dryRun === true || needsAgentChoice)
     return {
-      status: "planned",
+      status: options.dryRun === true ? "planned" : "needs_confirmation",
       plannedActions,
       appliedActions,
       clients,
