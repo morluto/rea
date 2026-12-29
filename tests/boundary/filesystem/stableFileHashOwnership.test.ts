@@ -46,7 +46,11 @@ const observeOpen = (
       await change(descriptor);
       return descriptor;
     });
-  onTestFinished(() => open.mockRestore());
+  onTestFinished(async () => {
+    open.mockRestore();
+    if (opened.handle !== undefined && opened.handle.fd >= 0)
+      await opened.handle.close();
+  });
   return opened;
 };
 
