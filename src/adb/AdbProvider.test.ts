@@ -2049,11 +2049,13 @@ it("describes missing window focus as unknown after both sections omit declarati
     }),
   );
   expect(execution.result).toMatchObject({
+    focus_summary: "unavailable",
     focused_window: null,
     focused_app: null,
+    observed_lines: [],
   });
   expect(execution.limitations).toContainEqual(
-    expect.stringContaining("focus is unknown"),
+    expect.stringContaining("focus is unknown, not absent"),
   );
 });
 
@@ -2215,14 +2217,18 @@ exit 1`,
 
 it("uninstalls a package for user 0", async () => {
   const { binary } = await writeDeviceStub(
-    () => `if [ "$#" = 8 ] && [ "$1" = "-s" ] && [ "$3" = "shell" ] && [ "$4" = "pm" ] && [ "$5" = "uninstall" ] && [ "$6" = "--user" ] && [ "$7" = 0 ]; then printf 'Success\\n'; exit 0; fi
+    () => `if [ "$#" = 8 ] && [ "$1" = "-s" ] && [ "$3" = "shell" ] && [ "$4" = "pm" ] && [ "$5" = "uninstall" ] && [ "$6" = "--user" ] && [ "$7" = 0 ] && [ "$8" = "com.example" ]; then printf 'Success\\n'; exit 0; fi
 exit 1`,
   );
-  const removed = await evidenceResult(providerOver(binary), {
-    operation: "uninstall_adb_package",
-    input: { serial: "emulator-5554", package: "com.example" },
-  });
-  expect(removed.package_name).toBe("com.example");
+  const execution = expectResultValue(
+    await providerOver(binary).execute({
+      operation: "uninstall_adb_package",
+      input: { serial: "emulator-5554", package: "com.example" },
+    }),
+  );
+  expect(execution.result).toMatchObject({ package_name: "com.example" });
+  for (const fact of [/user 0/u, /-k/u, /not.*verified/u])
+    expect(execution.limitations).toContainEqual(expect.stringMatching(fact));
 });
 
 it("preserves the device's install refusal when adb exits nonzero", async () => {

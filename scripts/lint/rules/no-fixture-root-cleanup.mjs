@@ -10,6 +10,22 @@ const workspaceModule = resolve(
   "tests/support/workspace/workspaceFixture",
 );
 const hooks = new Set(["afterEach", "afterAll", "onTestFinished"]);
+const importedName = (specifier) =>
+  specifier.imported.name ?? specifier.imported.value;
+const canImportHooks = (statement) => {
+  const node = statement.declaration ?? statement;
+  if (node.type === "TSModuleDeclaration") return true;
+  return (
+    node.type === "ImportDeclaration" &&
+    node.source.value === "vitest" &&
+    node.specifiers.some(
+      (specifier) =>
+        specifier.type === "ImportNamespaceSpecifier" ||
+        (specifier.type === "ImportSpecifier" &&
+          hooks.has(importedName(specifier))),
+    )
+  );
+};
 const unwrap = createExpressionUnwrapper(
   "AwaitExpression",
   "TSAsExpression",
@@ -38,8 +54,10 @@ export default {
   },
   create(context) {
     const sourceCode = context.sourceCode;
+    if (!sourceCode.ast.body.some(canImportHooks)) return {};
     const filename = context.physicalFilename ?? context.filename;
-    const calls = [];
+    const teardowns = new Set();
+    const removals = [];
     const variable = (node) => findBinding(sourceCode, node);
     const imported = (node) => {
       const member = node?.type === "MemberExpression" ? node : undefined;
@@ -61,7 +79,7 @@ export default {
           ? member.computed
             ? member.property.value
             : member.property.name
-          : (definition.node.imported.name ?? definition.node.imported.value),
+          : importedName(definition.node),
         module:
           scriptSourceKey(resolveImportSource(filename, specifier)) ??
           specifier,
@@ -104,32 +122,28 @@ export default {
       return undefined;
     };
     return {
-      CallExpression(node) {
-        calls.push(node);
+      CallExpression(call) {
+        const identity = imported(call.callee);
+        if (!identity) return;
+        if (identity.module === "vitest" && hooks.has(identity.name)) {
+          const body = callback(call.arguments[0]);
+          if (body) teardowns.add(body);
+          return;
+        }
+        const removesRoot =
+          (identity.module === "node:fs/promises" &&
+            ["rm", "rmdir"].includes(identity.name)) ||
+          (identity.module === "node:fs" &&
+            ["rm", "rmSync", "rmdir", "rmdirSync"].includes(identity.name)) ||
+          (identity.module === workspaceModule &&
+            identity.name === "removeTestWorkspace");
+        if (removesRoot) removals.push(call);
       },
       "Program:exit"() {
-        const teardowns = new Set();
-        for (const call of calls) {
-          const identity = imported(call.callee);
-          if (identity?.module === "vitest" && hooks.has(identity.name)) {
-            const body = callback(call.arguments[0]);
-            if (body) teardowns.add(body);
-          }
-        }
-        for (const call of calls) {
-          const identity = imported(call.callee);
-          if (!identity) continue;
-          const removesRoot =
-            (identity.module === "node:fs/promises" &&
-              ["rm", "rmdir"].includes(identity.name)) ||
-            (identity.module === "node:fs" &&
-              ["rm", "rmSync", "rmdir", "rmdirSync"].includes(identity.name)) ||
-            (identity.module === workspaceModule &&
-              identity.name === "removeTestWorkspace");
-          if (!removesRoot || !fixtureRoot(call.arguments[0])) continue;
+        for (const call of removals) {
           let parent = call.parent;
           while (parent && !isFunction(parent)) parent = parent.parent;
-          if (teardowns.has(parent))
+          if (teardowns.has(parent) && fixtureRoot(call.arguments[0]))
             context.report({ node: call, messageId: "duplicate" });
         }
       },

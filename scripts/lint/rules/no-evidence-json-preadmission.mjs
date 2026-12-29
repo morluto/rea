@@ -81,13 +81,13 @@ export default {
   create(context) {
     return {
       CallExpression(node) {
+        const observation = node.arguments[2];
         if (
           node.optional ||
+          observation?.type !== "ObjectExpression" ||
           !isImported(context, node.callee, "evidence", evidenceCreator)
         )
           return;
-        const observation = node.arguments[2];
-        if (observation?.type !== "ObjectExpression") return;
         for (const [index, property] of observation.properties.entries()) {
           const field = fieldName(property);
           if (

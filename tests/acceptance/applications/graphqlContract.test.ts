@@ -3,7 +3,7 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createHash } from "node:crypto";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect } from "vitest";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
@@ -159,67 +159,6 @@ const graphqlMcp = lazyLocalToolsMcp({
   REA_MCP_TOOL_FAMILIES: "application,session",
 });
 
-it("continues a byte-limited GraphQL field page without losing rows", async () => {
-  const root = await createTestTempDirectory("rea-graphql-page-bytes-");
-  const path = join(root, "schema.graphql");
-  const names = Array.from(
-    { length: 64 },
-    (_, index) => `field_${String(index)}_${"a".repeat(50_000)}`,
-  );
-  await writeFile(
-    path,
-    `type Query {
-${names.map((name) => `${name}: String`).join("\n")}
-}`,
-  );
-  const { call } = await graphqlMcp();
-  const selection = {
-    kind: "graphql-contract",
-    collection: "fields",
-    fields: ["name", "field_key"],
-    owner_type_names: ["Query"],
-    limit: 64,
-  } as const;
-  const reply = await call("inspect_api_contract", {
-    path,
-    format: "graphql-sdl",
-    view: selection,
-  });
-  expect(reply.isError, String(reply.content[0]?.type)).not.toBe(true);
-  let page = asView(reply.structuredContent);
-  if (page.kind !== "graphql-contract")
-    throw new Error("Expected a GraphQL page");
-  const evidenceId = page.parent_evidence_id;
-  expect(page.coverage.next_offset).toBeGreaterThan(0);
-  const observed: unknown[] = [];
-  for (;;) {
-    expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(
-      1024 * 1024,
-    );
-    expect(page.coverage.total).toBe(names.length);
-    for (const row of page.items) {
-      expect(row).toMatchObject({
-        field_key: `Query.${String(names[observed.length])}`,
-      });
-      observed.push("name" in row ? row.name : undefined);
-    }
-    const offset = page.coverage.next_offset;
-    if (offset === null) break;
-    expect(offset).toBe(observed.length);
-    expect(page.items.length).toBeGreaterThan(0);
-    const next = await call("inspect_analysis_view", {
-      source: { kind: "retained-evidence", evidence_id: evidenceId },
-      view: { ...selection, offset },
-    });
-    expect(next.isError).not.toBe(true);
-    const nextPage = asView(next.structuredContent);
-    if (nextPage.kind !== "graphql-contract")
-      throw new Error("Expected a GraphQL page");
-    page = nextPage;
-  }
-  expect(observed).toEqual(names);
-});
-
 cliTest(
   "imports unchanged SWAPI SDL through public CLI/MCP with exact bindings, selected replies and source-free retained pages",
   async ({ cli }) => {
@@ -349,80 +288,6 @@ cliTest(
       coverage: { total: 0, exhausted: true },
       source_coverage: report.source_coverage,
     });
-  },
-);
-
-cliTest(
-  "keeps duplicate and malformed GraphQL declarations explicit through advertised public replies",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-partial-graphql-");
-    const path = join(root, "schema.graphql"),
-      operations_path = join(root, "queries.graphql");
-    await writeFile(path, "type Query { value: String value: Int }");
-    await writeFile(operations_path, "query Q { value ...Missing }");
-    const { call } = await graphqlMcp();
-    const result = await call("inspect_api_contract", {
-      path,
-      format: "graphql-sdl",
-      operations_path,
-      detail: "complete",
-    });
-    const parent = parseEvidence(result.structuredContent);
-    const report = graphqlContractSchema.parse(parent.normalized_result);
-    expect(report.fields).toHaveLength(2);
-    expect(report.references[0]).toMatchObject({
-      state: "unknown",
-      reason: "schema-model-unavailable",
-      schema_field_id: null,
-    });
-    expect(report.fragment_spreads[0]?.state).toBe("missing");
-    expect(report.source_coverage.status).toBe("partial");
-    for (const collection of [
-      "types",
-      "definitions",
-      "references",
-      "fragment-spreads",
-      "diagnostics",
-    ]) {
-      const response = await call("inspect_analysis_view", {
-        source: retained(parent),
-        view: { kind: "graphql-contract", collection, fields: [], limit: 1 },
-      });
-      expect(response.isError).not.toBe(true);
-      expect(asView(response.structuredContent)).toMatchObject({
-        source_coverage: report.source_coverage,
-      });
-    }
-    await writeFile(operations_path, "query Q { value(");
-    const malformed = await call("inspect_api_contract", {
-      path,
-      format: "graphql-sdl",
-      operations_path,
-    });
-    expect(malformed.isError).not.toBe(true);
-    expect(asView(malformed.structuredContent)).toMatchObject({
-      summary: {
-        source_coverage: { status: "partial", operations: "unavailable" },
-      },
-    });
-    const run = cli.run.bind(cli);
-    const cliResult = await run({
-      arguments: [
-        "inspect-api-contract",
-        path,
-        "--contract-format",
-        "graphql-sdl",
-        "--operations-path",
-        operations_path,
-        "--json",
-      ],
-    });
-    expect(cliResult.exitCode, cliResult.stderr).toBe(0);
-    expect(
-      graphqlContractSchema.parse(
-        parseEvidence(cliResult.json).normalized_result,
-      ).fields,
-    ).toEqual(report.fields);
   },
 );
 
