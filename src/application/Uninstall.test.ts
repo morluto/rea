@@ -1,5 +1,9 @@
 import { expect, it, vi } from "vitest";
-import { runUninstall, type UninstallHost } from "./Uninstall.js";
+import {
+  runUninstall,
+  type UninstallClient,
+  type UninstallHost,
+} from "./Uninstall.js";
 
 it.each(["failed", "removed", "retained", "skipped"] as const)(
   "honors managed-skill removal status before purging data: %s",
@@ -56,24 +60,40 @@ it.each(["failed", "removed", "retained", "skipped"] as const)(
 it.each([true, false])(
   "asks with the removal plan before changing anything: approved=%s",
   async (approved) => {
+    const planned = {
+      name: "fixture",
+      configPath: "/fixture/config.json",
+    } as UninstallClient;
+    const unplanned = {
+      name: "late",
+      configPath: "/late/config.json",
+    } as UninstallClient;
+    const removeClient = vi.fn<UninstallHost["removeClient"]>(
+      async (client) => ({
+        name: client.name,
+        status: "removed",
+        detail: "Removed fixture registration.",
+      }),
+    );
     const removeSkill = vi.fn<UninstallHost["removeSkill"]>(async () => ({
       name: "skill",
       status: "removed",
       detail: "Removed fixture skill.",
     }));
     const purgeData = vi.fn<UninstallHost["purgeData"]>(async () => []);
-    const plan = vi.fn<NonNullable<UninstallHost["plan"]>>(async () => [
-      "Remove the REA registration from Fixture settings (/fixture/config.json).",
-    ]);
+    const plan = vi.fn<NonNullable<UninstallHost["plan"]>>(async () => ({
+      lines: [
+        "Remove the REA registration from Fixture settings (/fixture/config.json).",
+      ],
+      clients: [planned],
+      removeSkill: true,
+      purgeData: true,
+    }));
     const confirm = vi.fn(async () => approved);
     const host: UninstallHost = {
-      clients: async () => [],
+      clients: async () => [planned, unplanned],
       inspectClient: async () => undefined,
-      removeClient: async () => ({
-        name: "client",
-        status: "skipped",
-        detail: "Absent.",
-      }),
+      removeClient,
       removeSkill,
       purgeData,
       plan,
@@ -86,9 +106,12 @@ it.each([true, false])(
       "Remove the REA registration from Fixture settings (/fixture/config.json).",
     ]);
     if (approved) {
+      expect(removeClient).toHaveBeenCalledOnce();
+      expect(removeClient).toHaveBeenCalledWith(planned);
       expect(removeSkill).toHaveBeenCalledOnce();
       expect(purgeData).toHaveBeenCalledOnce();
     } else {
+      expect(removeClient).not.toHaveBeenCalled();
       expect(removeSkill).not.toHaveBeenCalled();
       expect(purgeData).not.toHaveBeenCalled();
       expect(result.items).toContainEqual({

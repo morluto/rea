@@ -129,6 +129,13 @@ export interface UninstallClient extends SetupClient {
   readonly sharedWith?: readonly string[];
 }
 
+export interface UninstallPlan {
+  readonly lines: readonly string[];
+  readonly clients: readonly UninstallClient[];
+  readonly removeSkill: boolean;
+  readonly purgeData: boolean;
+}
+
 export interface UninstallHost {
   clients(): Promise<readonly UninstallClient[]>;
   inspectClient(client: UninstallClient): Promise<UninstallItem | undefined>;
@@ -136,7 +143,7 @@ export interface UninstallHost {
   inspectSkill?(): Promise<UninstallItem | undefined>;
   removeSkill(): Promise<UninstallItem>;
   purgeData(): Promise<readonly UninstallItem[]>;
-  plan?(purgeData: boolean): Promise<readonly string[]>;
+  plan?(purgeData: boolean): Promise<UninstallPlan>;
   close?(): Promise<AnalysisError | undefined>;
 }
 
@@ -178,8 +185,8 @@ export const runUninstall = async (
     const approved =
       confirm === undefined ||
       plan === undefined ||
-      plan.length === 0 ||
-      (await confirm(plan));
+      plan.lines.length === 0 ||
+      (await confirm(plan.lines));
     const items: UninstallItem[] =
       blocked.length > 0
         ? [
@@ -191,7 +198,12 @@ export const runUninstall = async (
             ),
           ]
         : approved
-          ? await removeAll(clients, purgeData, host)
+          ? await removeAll(
+              plan?.clients ?? clients,
+              plan?.purgeData ?? purgeData,
+              host,
+              plan?.removeSkill ?? true,
+            )
           : [
               item(
                 "uninstall",
@@ -273,6 +285,7 @@ const removeAll = async (
   clients: readonly UninstallClient[],
   purgeData: boolean,
   host: UninstallHost,
+  removeSkill = true,
 ): Promise<UninstallItem[]> => {
   const items: UninstallItem[] = [];
   const stopped = (): UninstallItem[] => [
@@ -288,9 +301,11 @@ const removeAll = async (
     items.push({ ...removed, configuration_path: client.configPath });
     if (removed.status === "failed") return stopped();
   }
-  const skill = await host.removeSkill();
-  items.push(skill);
-  if (skill.status === "failed") return stopped();
+  if (removeSkill) {
+    const skill = await host.removeSkill();
+    items.push(skill);
+    if (skill.status === "failed") return stopped();
+  }
   if (purgeData) items.push(...(await host.purgeData()));
   return items;
 };
@@ -669,6 +684,8 @@ export const systemUninstallHost = (
     },
     plan: async (purgeData) => {
       const lines: string[] = [];
+      const plannedClients: UninstallClient[] = [];
+      let removeSkill = false;
       for (const client of inspectedClients) {
         const project = projectTargets.get(client);
         if (!preflightOwnedClients.has(client) && project?.kind !== "planned")
@@ -677,6 +694,7 @@ export const systemUninstallHost = (
           client.sharedWith === undefined || client.sharedWith.length === 0
             ? ""
             : ` (also read by ${client.sharedWith.join(", ")})`;
+        plannedClients.push(client);
         lines.push(
           `Remove the REA registration from ${client.displayName ?? client.name} settings (${client.configPath})${readers}. Other servers in the file are kept, and the file is backed up first.`,
         );
@@ -691,14 +709,22 @@ export const systemUninstallHost = (
                 destination.client,
                 fileSystem,
               )) === undefined
-            )
+            ) {
+              removeSkill = true;
               lines.push(
                 `Remove the REA skill files for ${destination.client} (${destination.path}).`,
               );
+            }
       }
-      if (purgeData && projectDirectory === undefined)
+      const plannedPurge = purgeData && projectDirectory === undefined;
+      if (plannedPurge)
         lines.push("Delete REA caches and saved state (--purge-data).");
-      return lines;
+      return {
+        lines,
+        clients: plannedClients,
+        removeSkill,
+        purgeData: plannedPurge,
+      };
     },
     inspectClient: (client) =>
       configurationOperations.run(async () => {

@@ -252,10 +252,9 @@ const registerMaintenanceCommands = (
             );
           const { runUninstall, systemUninstallHost } =
             await import("../application/Uninstall.js");
-          const interactive =
-            !options.yes &&
-            !structuredOutput &&
-            hasInteractiveTerminal(stdoutIsTerminal);
+          const terminal =
+            !structuredOutput && hasInteractiveTerminal(stdoutIsTerminal);
+          const interactive = !options.yes && terminal;
           const result = await runUninstall(
             options.purgeData,
             systemUninstallHost(
@@ -268,17 +267,35 @@ const registerMaintenanceCommands = (
             ),
             interactive ? confirmInteractiveUninstall : undefined,
           );
-          return interactive
-            ? {
-                ...result,
-                items: result.items.filter(
-                  ({ status, detail }) =>
-                    status !== "skipped" ||
-                    (detail !== "Configuration does not exist." &&
-                      detail !== "REA registration is absent."),
-                ),
-              }
-            : result;
+          if (!terminal) return result;
+          const absent = (status: string, detail: string) =>
+            status === "skipped" &&
+            (detail === "Configuration does not exist." ||
+              detail === "REA registration is absent.");
+          return {
+            ...result,
+            items: result.items.flatMap((entry) => {
+              if (entry.actions === undefined || entry.actions.length === 0)
+                return absent(entry.status, entry.detail) ? [] : [entry];
+              const actions = entry.actions.filter(
+                ({ status, detail }) => !absent(status, detail),
+              );
+              if (actions.length === 0) return [];
+              if (actions.length === entry.actions.length) return [entry];
+              const [first] = actions;
+              return [
+                actions.length === 1 && first !== undefined
+                  ? { name: entry.name, ...first }
+                  : {
+                      ...entry,
+                      detail: [
+                        ...new Set(actions.map(({ detail }) => detail)),
+                      ].join(" "),
+                      actions,
+                    },
+              ];
+            }),
+          };
         },
         isUninstallFailure,
       ),
