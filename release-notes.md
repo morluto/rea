@@ -5956,6 +5956,7 @@
 * **android:** compare retained OTA inventories and extraction across CLI and MCP ([#20476](https://github.com/morluto/rea/issues/20476)) ([dfd3c46](https://github.com/morluto/rea/commit/dfd3c463bd364eb0c23ff76fc964997eb1b1a3f4))
 * **android:** compare vbmeta facts across CLI and MCP ([#20114](https://github.com/morluto/rea/issues/20114)) ([fc9c916](https://github.com/morluto/rea/commit/fc9c9162271d4a4ccb3ba903c2421cd091d0ea2a))
 * **android:** cover rejected boot image prefixes ([#18175](https://github.com/morluto/rea/issues/18175)) ([a7a3aff](https://github.com/morluto/rea/commit/a7a3affc91f291c1dad751fa943f8d94af40f49e))
+* **android:** fold the JADX configuration and doctor suites ([#26462](https://github.com/morluto/rea/issues/26462)) ([93e0c6d](https://github.com/morluto/rea/commit/93e0c6dbebdc0b947c42c20b07c9a075470600f3))
 * **android:** share the snapshot fault fixture ([#24768](https://github.com/morluto/rea/issues/24768)) ([b1b3473](https://github.com/morluto/rea/commit/b1b3473852f18203b3d3b18b7893a2a7ec71a4ad))
 * **android:** verify search summaries against the stored observation ([#25013](https://github.com/morluto/rea/issues/25013)) ([c2e1b35](https://github.com/morluto/rea/commit/c2e1b35896bc22a846b9ae27927932820a3cb2a7))
 * **api-contract:** share snapshot checks and verify both GraphQL sources on refusal ([#25018](https://github.com/morluto/rea/issues/25018)) ([f708737](https://github.com/morluto/rea/commit/f7087378fe434c82fff71fafe855f58fe3416ee3))
