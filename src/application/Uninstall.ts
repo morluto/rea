@@ -172,18 +172,26 @@ export const runUninstall = async (
   let failed = false;
   try {
     const clients = await host.clients();
-    const blocked: UninstallItem[] = [];
-    for (const client of clients) {
-      const blocking = await host.inspectClient(client);
-      if (blocking !== undefined)
-        blocked.push({ ...blocking, configuration_path: client.configPath });
+    let blocked = await uninstallBlockers(clients, host);
+    let approved = true;
+    if (blocked.length === 0 && approve !== undefined) {
+      const plan = { ...host.plannedRemovals(clients), purgeData };
+      approved = await approve(plan);
+      if (approved) {
+        blocked = await uninstallBlockers(clients, host);
+        if (
+          blocked.length === 0 &&
+          !includesRemovals(plan, host.plannedRemovals(clients))
+        )
+          blocked = [
+            item(
+              "approval",
+              "failed",
+              "More REA settings or guides appeared after the list was shown. Run uninstall again to review the new list.",
+            ),
+          ];
+      }
     }
-    const skillBlocker = await host.inspectSkill?.();
-    if (skillBlocker !== undefined) blocked.push(skillBlocker);
-    const approved =
-      blocked.length > 0 ||
-      approve === undefined ||
-      (await approve({ ...host.plannedRemovals(clients), purgeData }));
     const items: UninstallItem[] = !approved
       ? []
       : blocked.length > 0
@@ -267,6 +275,28 @@ export const runUninstall = async (
     },
   };
 };
+
+const uninstallBlockers = async (
+  clients: readonly UninstallClient[],
+  host: UninstallHost,
+): Promise<readonly UninstallItem[]> => {
+  const blocked: UninstallItem[] = [];
+  for (const client of clients) {
+    const blocking = await host.inspectClient(client);
+    if (blocking !== undefined)
+      blocked.push({ ...blocking, configuration_path: client.configPath });
+  }
+  const skillBlocker = await host.inspectSkill?.();
+  if (skillBlocker !== undefined) blocked.push(skillBlocker);
+  return blocked;
+};
+
+const includesRemovals = (
+  approved: UninstallRemovals,
+  current: UninstallRemovals,
+): boolean =>
+  current.clients.every((client) => approved.clients.includes(client)) &&
+  current.skills.every((path) => approved.skills.includes(path));
 
 const removeAll = async (
   clients: readonly UninstallClient[],
