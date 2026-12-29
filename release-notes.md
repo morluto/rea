@@ -6614,6 +6614,7 @@
 * keep deliberate fixture signals out of systemd-coredump ([#6886](https://github.com/morluto/rea/issues/6886)) ([b9e9851](https://github.com/morluto/rea/commit/b9e98515739e620916820dcd69cc755de0328bae))
 * keep the mixed tree and name budget order checks ([ac888ec](https://github.com/morluto/rea/commit/ac888ec75a6489a4f484458b32cf73169b14f803))
 * **kernel:** catch early queue drains and consolidate conversion failures ([#24805](https://github.com/morluto/rea/issues/24805)) ([629e793](https://github.com/morluto/rea/commit/629e7935aed8656ab0a84876dd9d811bddb98d08))
+* **kernel:** check Kconfig spellings on the parser ([#26562](https://github.com/morluto/rea/issues/26562)) ([ea13aa3](https://github.com/morluto/rea/commit/ea13aa317140b02cd061590852f9cde3065d0c22))
 * **keyed-archive:** check decoding on the archive reader ([#25358](https://github.com/morluto/rea/issues/25358)) ([f7857e5](https://github.com/morluto/rea/commit/f7857e5b30c21884c2969b87a1f71c7b02db4497))
 * **keyed-archive:** keep one table for integers that round alike ([#26558](https://github.com/morluto/rea/issues/26558)) ([409fc69](https://github.com/morluto/rea/commit/409fc697d3ce51c64b5a934c8da7a0a8824103d2))
 * **kuna:** check build phases for every waiting request ([#26467](https://github.com/morluto/rea/issues/26467)) ([014e0b1](https://github.com/morluto/rea/commit/014e0b1a6e684f86fed9b3e74afb8048bec50bb3))
