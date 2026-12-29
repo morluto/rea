@@ -6777,6 +6777,7 @@
 * **python-pyc:** mark the CLI and MCP boundary suites as distinct adapters ([#20778](https://github.com/morluto/rea/issues/20778)) ([74f3eb2](https://github.com/morluto/rea/commit/74f3eb2fbc3d22905de65d4a50e6bfa58a20b718))
 * **python:** check pyc compatibility on the parser ([#25346](https://github.com/morluto/rea/issues/25346)) ([95e310d](https://github.com/morluto/rea/commit/95e310dd2824ab36cb3a39f6c569ecf79db9326f))
 * **python:** compare signed integer and path evidence across CLI and MCP ([#20730](https://github.com/morluto/rea/issues/20730)) ([811f747](https://github.com/morluto/rea/commit/811f747c8af1074ea6fbca2e483e4c1b0433b4df))
+* **python:** keep UTF-8 decoding cases with the shared decoder ([#26465](https://github.com/morluto/rea/issues/26465)) ([568a073](https://github.com/morluto/rea/commit/568a073c72beb09fa2b489c0f9faec74754cff38))
 * **python:** reuse wheel RECORD mismatch parity coverage ([#20614](https://github.com/morluto/rea/issues/20614)) ([effb0e7](https://github.com/morluto/rea/commit/effb0e75e33c70c41228d662bfaefa1062e72a4f))
 * **raw-binary:** mark the CLI and MCP boundary suites as distinct adapters ([#20773](https://github.com/morluto/rea/issues/20773)) ([c658dfa](https://github.com/morluto/rea/commit/c658dfa00c6f1b7d732ff00c3e74e8a5ea8f0b7a))
 * **reconstruction-ledger:** mark the CLI and MCP boundary suites as distinct adapters ([#20804](https://github.com/morluto/rea/issues/20804)) ([e24d92d](https://github.com/morluto/rea/commit/e24d92d3ffb0c5220e678fbcf6abde11d5384463))
