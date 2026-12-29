@@ -333,8 +333,8 @@ There is no source-owned `verify:ghidra:8051` lane yet.
 ## Intel MCS-96 (80C196)
 
 ```bash
-rea inspect /absolute/path/to/image.bin --target-format raw-binary --architecture mcs96 --entry-point 0x2080 --provider ghidra --json
-rea decompile /absolute/path/to/image.bin 0x2080 --target-format raw-binary --architecture mcs96 --entry-point 0x2080 --provider ghidra --json
+rea inspect /absolute/path/to/from-0x2080.bin --target-format raw-binary --architecture mcs96 --entry-point 0x2080 --provider ghidra --json
+rea decompile /absolute/path/to/from-0x2080.bin 0x2080 --target-format raw-binary --architecture mcs96 --entry-point 0x2080 --provider ghidra --json
 ```
 
 Select headerless Intel MCS-96 code with an explicit entry. Ghidra's
@@ -343,16 +343,20 @@ address space; the 8096, 80C196KB, KC, KD and NU parts share the instruction
 set it decodes. Evidence preserves `architecture: "mcs96"`, the selected
 language, entry, file digest and verified source mapping.
 
-The lane maps one file of at most 64 KiB from the entry address. An 80C196
-image usually starts at `0x0`, where the interrupt vector table at
-`0x2000`–`0x201F` and the reset entry at `0x2080` fall at their documented
-addresses. Pass the entry yourself, for example `0x2080`: REA does not read
-the reset instruction for you, and the entry byte must decode as an
-instruction because the lane seeds an `entry` function there. Internal SFR
-and register-file addresses (`0x0000`–`0x00FF`) are not file-backed;
-Ghidra's uninitialized blocks there are observations, not evidence.
-Part-specific SFR maps and bank switching are not modelled.
-Windows Ghidra P0 does not admit mcs96.
+The lane maps file offset 0 at the entry address, and `mcs96` has no
+`base_address` input. The file must therefore start at the entry: the example
+above opens a slice whose first byte is address `0x2080`, the 80C196 reset
+entry. A complete 64 KiB image, whose file offset equals its address, cannot
+be opened at `0x2080` because the mapping would leave the 16-bit space; open
+it at `0x0` and give the reset entry as a seed through `REA_GHIDRA_SEED_FILE`.
+The entry byte must decode as an instruction because the lane seeds an
+`entry` function there.
+
+REA does not read the interrupt vector table at `0x2000`–`0x201F` or derive
+the reset entry from the image. Internal SFR and register-file addresses
+(`0x0000`–`0x00FF`) are not file-backed; Ghidra's uninitialized blocks there
+are observations, not evidence. Part-specific SFR maps and bank switching are
+not modelled. Windows Ghidra P0 does not admit mcs96.
 
 There is no source-owned `verify:ghidra:mcs96` lane yet.
 
@@ -385,3 +389,6 @@ There is no source-owned `verify:ghidra:mcs96` lane yet.
 - Independent load-image verification covers source identity, mapped file
   bytes, the bound language, and the caller-supplied entry. Original bytes
   stay unchanged.
+  - Big-endian ARM is unsupported; m68k and 8051 are the big-endian families,
+  and mcs96, like 6502, is a 16-bit little-endian family.
+
