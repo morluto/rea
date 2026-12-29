@@ -63,6 +63,56 @@ describe("uninstall text for a person", () => {
     );
   });
 
+  it("names the copies of the guide it kept", () => {
+    const text = uninstallSummary(
+      {
+        status: "complete",
+        items: [
+          {
+            name: "skill",
+            status: "removed",
+            detail: "Both.",
+            actions: [
+              { status: "removed", detail: "shared (/a): removed (Done.)" },
+              { status: "retained", detail: "codex (/b): retained (A link.)" },
+            ],
+          },
+        ],
+      },
+      { globalCommand: false },
+    );
+
+    expect(text).toContain("Removed REA's guide for AI agents.");
+    expect(text).toContain("Kept another copy: codex (/b): retained (A link.)");
+    expect(text).not.toContain("shared (/a)");
+  });
+
+  it.each(["complete", "failed"] as const)(
+    "asks for a restart after removals in several files (%s)",
+    (status) => {
+      const removed = { status: "removed", detail: "Removed." } as const;
+      const text = uninstallSummary(
+        {
+          status,
+          items: [
+            {
+              name: "opencode",
+              ...removed,
+              actions: [
+                { ...removed, configuration_path: "/one.json" },
+                { ...removed, configuration_path: "/two.json" },
+              ],
+            },
+          ],
+        },
+        { globalCommand: false },
+      );
+
+      expect(text).toContain("Removed REA from OpenCode.");
+      expect(text).toContain("Next: restart your AI agents");
+    },
+  );
+
   it("says how to remove an installed command", () => {
     expect(
       uninstallSummary({ status: "complete", items }, { globalCommand: true }),

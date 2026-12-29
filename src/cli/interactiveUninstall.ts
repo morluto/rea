@@ -6,7 +6,10 @@ import type {
   UninstallPlan,
   UninstallResult,
 } from "../application/Uninstall.js";
-import type { UninstallItem } from "../application/UninstallShared.js";
+import {
+  uninstallItemActions,
+  type UninstallItem,
+} from "../application/UninstallShared.js";
 
 const promptStreams = {
   input: process.stdin,
@@ -48,21 +51,34 @@ export const confirmUninstall = async (
 };
 
 const itemLabel = (name: string): string =>
-  name === "skill" ? "REA's guide for AI agents" : clientDisplayName(name);
+  name === "skill"
+    ? "REA's guide for AI agents"
+    : name === "approval"
+      ? "Uninstall"
+      : clientDisplayName(name);
 
-const itemLines = ({
-  name,
-  status,
-  detail,
-  configuration_path: path,
-}: UninstallItem): readonly string[] => {
+const removedRegistration = (result: UninstallItem): boolean =>
+  uninstallItemActions(result).some(
+    ({ status, configuration_path: path }) =>
+      status === "removed" && path !== undefined,
+  );
+
+const itemLines = (result: UninstallItem): readonly string[] => {
+  const { name, status, detail } = result;
   switch (status) {
     case "removed":
-      if (path !== undefined)
-        return [`✓  Removed REA from ${clientDisplayName(name)}.`];
-      return name === "skill"
-        ? ["✓  Removed REA's guide for AI agents."]
-        : [`✓  ${detail}`];
+      if (name === "skill")
+        return [
+          "✓  Removed REA's guide for AI agents.",
+          ...uninstallItemActions(result)
+            .filter((action) => action.status === "retained")
+            .map((action) => `-  Kept another copy: ${action.detail}`),
+        ];
+      return [
+        removedRegistration(result)
+          ? `✓  Removed REA from ${clientDisplayName(name)}.`
+          : `✓  ${detail}`,
+      ];
     case "failed":
       return [`!  ${itemLabel(name)} needs attention: ${detail}`];
     case "retained":
@@ -86,21 +102,18 @@ export const uninstallSummary = (
   const changes = result.items.flatMap(itemLines);
   const lines: string[] =
     changes.length > 0
-      ? changes
+      ? [...changes]
       : [
           project === undefined
             ? "REA wasn't connected to any AI agent. Nothing was removed."
             : `No REA settings that uninstall can change were found in ${project}. Nothing was removed.`,
         ];
-  if (result.status === "failed")
-    return `${[...lines, "", "You can ask your agent to help."].join("\n")}\n`;
-  if (
-    result.items.some(
-      ({ status, configuration_path: path }) =>
-        status === "removed" && path !== undefined,
-    )
-  )
+  if (result.items.some(removedRegistration))
     lines.push("", "Next: restart your AI agents so they stop using REA.");
+  if (result.status === "failed") {
+    lines.push("", "You can ask your agent to help.");
+    return `${lines.join("\n")}\n`;
+  }
   if (globalCommand && project === undefined)
     lines.push(
       "",
