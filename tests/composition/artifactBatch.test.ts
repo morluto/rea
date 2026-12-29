@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { readFile, rm, statfs, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { setImmediate } from "node:timers/promises";
@@ -19,6 +20,10 @@ import { createDeferred } from "../fixtures/deferred.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { createSingleEntryZip } from "../fixtures/zipNames.js";
 import { createDirectAnalysis } from "../../src/composition/directAnalysis.js";
+import {
+  commandCancellationStatus,
+  withCommandCancellation,
+} from "../../src/cli/commandCancellation.js";
 import { directFailureProjection } from "../../src/cli/directAnalysisFailure.js";
 import {
   artifactBatchConcurrencySchema,
@@ -177,6 +182,75 @@ it("stages completed Evidence before the next inspection and removes the ordered
   expect(outcome.value.items.map(({ id }) => id)).toEqual(["a", "b", "c"]);
 });
 
+it("retains completed Evidence when the next staging write runs out of space", async () => {
+  const { options, directory } = batchFixture();
+  const full = Object.assign(new Error("disk full"), { code: "ENOSPC" });
+  vi.spyOn(options.host, "writeFile")
+    .mockImplementationOnce(writeFile)
+    .mockRejectedValueOnce(full);
+  const outcome = await runArtifactBatch(manifest, options);
+  await expectRemoved(directory());
+  expect(options.inspect).toHaveBeenCalledTimes(2);
+  if (outcome.ok) throw new Error("Expected staging failure");
+  expect(outcome.error).toBeInstanceOf(AnalysisOutputError);
+  expect(outcome.error.cause).toBe(full);
+  expect(outcome.error.partialObservation).toEqual({
+    summary: { total: 3, succeeded: 1, failed: 0 },
+    items: [{ id: "a", path: "a", status: "ok", result: evidence }],
+  });
+});
+
+it("keeps the staging error and later readable records when recovery encounters invalid JSON", async () => {
+  const { options, directory } = batchFixture();
+  const writeError = new Error("write failed");
+  vi.spyOn(options.host, "writeFile")
+    .mockImplementationOnce(writeFile)
+    .mockImplementationOnce(writeFile)
+    .mockRejectedValueOnce(writeError);
+  vi.spyOn(options.host, "readFile").mockImplementationOnce(async (path) =>
+    Buffer.concat([Buffer.from("\uFEFF"), await readFile(path)]),
+  );
+  const outcome = await runArtifactBatch(manifest, {
+    ...options,
+    inspect: async (path) => {
+      if (path === "b") throw new Error("reader failed");
+      return ok(evidence);
+    },
+  });
+  await expectRemoved(directory());
+  if (outcome.ok) throw new Error("Expected staging failure");
+  expect(outcome.error.cause).toBe(writeError);
+  expect(outcome.error.partialObservation).toMatchObject({
+    summary: { total: 3, succeeded: 1, failed: 1 },
+    items: [{ id: "b", path: "b", status: "error" }],
+  });
+});
+
+it("recovers only the records that still fit when heap headroom drops after staging", async () => {
+  const { options, directory } = batchFixture();
+  const writes = vi.spyOn(options.host, "writeFile");
+  const reads = vi.spyOn(options.host, "readFile");
+  const heap = options.host.getHeapStatistics();
+  vi.spyOn(options.host, "getHeapStatistics").mockImplementation(() =>
+    writes.mock.calls.length === manifest.items.length
+      ? { ...heap, total_available_size: 10 * 1024 * 1024 }
+      : heap,
+  );
+  const outcome = await runArtifactBatch(manifest, options);
+  await expectRemoved(directory());
+  expect(reads).toHaveBeenCalledTimes(1);
+  expect(outcome).toMatchObject({
+    ok: false,
+    error: {
+      resource: "memory",
+      partialObservation: {
+        summary: { total: 3, succeeded: 3, failed: 0 },
+        items: [{ id: "a", status: "ok" }],
+      },
+    },
+  });
+});
+
 it("refuses cumulative UTF-8 output before staging the record that exceeds heap headroom", async () => {
   const { options, directory } = batchFixture();
   const writes = vi.spyOn(options.host, "writeFile");
@@ -191,6 +265,10 @@ it("refuses cumulative UTF-8 output before staging the record that exceeds heap 
     error: {
       resource: "memory",
       reportedLimits: { available_heap_bytes: 10 * 1024 * 1024 },
+      partialObservation: {
+        summary: { total: 3, succeeded: 1, failed: 0 },
+        items: [{ id: "a", status: "ok" }],
+      },
     },
   });
   expect(options.inspect).toHaveBeenCalledTimes(2);
@@ -223,7 +301,16 @@ it("reserves disk blocks across workers and drains active inspections before cle
     },
   });
   await expectRemoved(directory());
-  expect(outcome).toMatchObject({ ok: false, error: { resource: "capacity" } });
+  expect(outcome).toMatchObject({
+    ok: false,
+    error: {
+      resource: "capacity",
+      partialObservation: {
+        summary: { total: 3, succeeded: 1, failed: 0 },
+        items: [{ id: "b", status: "ok" }],
+      },
+    },
+  });
   expect(finished).toEqual(["b", "c", "a"]);
   expect(removedEarly).toBe(false);
 });
@@ -341,6 +428,24 @@ it("retains the completed report when cancellation arrives during successful cle
   expect(outcome.error).toBeInstanceOf(AnalysisCancelledError);
   expect(outcome.error.cleanupIncomplete).toBe(false);
   expect(outcome.error.partialObservation).toEqual(completedReport);
+});
+
+it("delivers SIGINT queued as removal settles before the command drops its listener", async () => {
+  const { options, directory } = batchFixture();
+  const interrupts = new EventEmitter();
+  vi.spyOn(options.host, "rm").mockImplementationOnce(async (path, flags) => {
+    await rm(path, flags);
+    globalThis.setImmediate(() => interrupts.emit("SIGINT"));
+  });
+  const outcome = await withCommandCancellation(
+    (signal) => runArtifactBatch(manifest, { ...options, signal }),
+    interrupts,
+  );
+  await expectRemoved(directory());
+  if (outcome.ok) throw new Error("Expected queued cleanup cancellation");
+  expect(outcome.error).toBeInstanceOf(AnalysisCancelledError);
+  expect(outcome.error.partialObservation).toEqual(completedReport);
+  expect(commandCancellationStatus(outcome)).toBe(130);
 });
 
 it.each([false, true])(
