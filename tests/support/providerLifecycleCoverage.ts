@@ -603,7 +603,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         ),
         test(
           "tests/boundary/providers/GdbSessionManagerCoverage.test.ts",
-          "retains failed startup ownership when stop rejects and resolves it on retry",
+          "keeps an incompletely stopped failed startup unavailable and retriable after %s",
         ),
       ),
     },
