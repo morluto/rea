@@ -45,6 +45,7 @@ import { CLI_REPORT_WITH_TABLES_FORMATS } from "./cliOutput.js";
 import { registerCliCommand } from "./commandRegistry.js";
 import { cliInvocation } from "../application/ClientRegistrationIdentity.js";
 import { doctorSummary } from "./doctorSummary.js";
+import { confirmUninstall, uninstallSummary } from "./interactiveUninstall.js";
 import { updateSummary } from "./updateSummary.js";
 import type { CliInstance } from "./types.js";
 import { skillClientSchema, supportedClientSchema } from "./clientNameInput.js";
@@ -247,8 +248,13 @@ const registerMaintenanceCommands = (
         .boolean()
         .default(false)
         .describe("Also remove REA caches and state"),
+      yes: z
+        .boolean()
+        .default(false)
+        .describe("Remove without asking first in a terminal"),
     }),
-    run: ({ options }) =>
+    alias: { yes: "y" },
+    run: ({ options, structuredOutput, stdoutIsTerminal, presentInTerminal }) =>
       logCliCommand(
         logger,
         "uninstall",
@@ -259,7 +265,7 @@ const registerMaintenanceCommands = (
             );
           const { runUninstall, systemUninstallHost } =
             await import("../application/Uninstall.js");
-          return runUninstall(
+          const result = await runUninstall(
             options.purgeData,
             systemUninstallHost(
               homeDirectoryFromEnvironment(environment, HOST_PLATFORM.platform),
@@ -269,7 +275,21 @@ const registerMaintenanceCommands = (
               undefined,
               options.project,
             ),
+            !options.yes &&
+              !structuredOutput &&
+              hasInteractiveTerminal(stdoutIsTerminal)
+              ? confirmUninstall
+              : undefined,
           );
+          presentInTerminal?.(
+            uninstallSummary(result, {
+              globalCommand:
+                cliInvocation(environment, HOST_PLATFORM.platform) ===
+                PRODUCT_IDENTITY.cliBinary,
+              project: options.project,
+            }),
+          );
+          return result;
         },
         isUninstallFailure,
       ),
