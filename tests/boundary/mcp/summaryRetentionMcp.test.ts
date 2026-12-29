@@ -1,9 +1,17 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
 import { expect, it, vi } from "vitest";
 
+import { requireAnalysisViewRetention } from "../../../src/application/analysisView/AnalysisViewRetention.js";
 import { TOOL_CONTRACTS } from "../../../src/contracts/toolContracts.js";
+import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
+import { parseEvidence } from "../../../src/domain/evidence.js";
+import { erlangBeamFixture } from "../../../src/erlang/Beam.fixture.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { fixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const summaryCalls = TOOL_CONTRACTS.flatMap(
@@ -49,16 +57,43 @@ it("refuses every summary before reading anything when the server retains no Evi
       "procedure_pseudo_code",
     ]),
   );
-  for (const call of calls)
+  for (const call of calls) {
+    const refused = requireAnalysisViewRetention(call.name, {
+      recordEvidence: undefined,
+      evidenceById: undefined,
+    });
+    if (refused.ok) throw new Error("Missing retention was accepted");
+    const refusal = projectAnalysisError(refused.error);
     expect(
       parseMcpToolError(await client.callTool(call)).error,
       call.name,
     ).toMatchObject({
       code: "capability_unavailable",
-      message: expect.stringMatching(
-        /does not retain Evidence\. Select detail complete/u,
-      ),
+      message: refusal.message,
       details: { operation: call.name },
     });
+  }
   expect(execute).not.toHaveBeenCalled();
+});
+
+it("does not require retention for a complete BEAM result", async () => {
+  const path = join(await createTestTempDirectory("rea-complete-"), "a.beam");
+  await writeFile(path, erlangBeamFixture("without_retention"));
+  const session = createTestBinarySession(() => {
+    throw new Error("BEAM inspection must not open a provider");
+  });
+  const client = await fixtureClient(
+    createServer({ kind: "fixed", analysis: session }),
+    session,
+  );
+  for (const detail of [{}, { detail: "complete" }]) {
+    const complete = await client.callTool({
+      name: "inspect_erlang_beam",
+      arguments: { path, ...detail },
+    });
+    expect(complete.isError, JSON.stringify(complete)).not.toBe(true);
+    expect(
+      parseEvidence(complete.structuredContent).normalized_result,
+    ).toMatchObject({ module: "without_retention" });
+  }
 });
