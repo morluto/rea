@@ -1,3 +1,4 @@
+import { cancelledToolCall } from "../../support/mcp/cancelledToolCall.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -20,13 +21,11 @@ import {
   traceStream,
 } from "../../fixtures/netTrace.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";
 import { fileInspectionTest } from "../../support/mcp/fileInspection.js";
 import {
   callStructured,
   linkFixtureClient,
 } from "../../support/mcp/mcpFixture.js";
-import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 
 fileInspectionTest(
   "pages a saved .NET trace and summarizes it over MCP",
@@ -221,18 +220,14 @@ it.each([
         view: { kind: "summary" },
       },
     };
-    const controller = new AbortController();
-    const reason = new Error("cancel retained .NET trace event validation");
-    const queued = phaseArrival();
-    const observed = observeToolCall(request.name, { kind: "none" });
+    const cancelled = cancelledToolCall(client, request);
     const visited = new Set<number>();
     const providerNames = new Set(providers.map(({ name }) => name));
     let cancellationQueued = false;
     const queueCancellation = () => {
       if (cancellationQueued) return;
       cancellationQueued = true;
-      setImmediate(() => controller.abort(reason));
-      queued.arrive();
+      cancelled.cancelNextTurn();
     };
     const visit = (value: unknown) => {
       if (!isRecord(value)) return;
@@ -278,27 +273,12 @@ it.each([
       compare.mockRestore();
       scan.mockRestore();
       scanProviders.mockRestore();
-      observed.restore();
     };
-    onTestFinished(() => {
-      controller.abort();
-      restore();
-    });
-    const pending = settledCause(
-      client.callTool(request, { signal: controller.signal }),
-    );
-    await queued.reached(pending, ".NET trace event validation");
-    expect(await pending).toMatchObject({
-      code: "REQUEST_TIMEOUT",
-      message: expect.stringContaining(reason.message),
-    });
-    await observed.settled(
-      new Promise<never>(() => undefined),
-      ".NET trace summary cancellation",
-    );
+    onTestFinished(restore);
+    await cancelled.run();
     restore();
     expect.soft(visited.size).toBeLessThan(limit);
-    expect.soft(observed.replies).toEqual([]);
+    expect.soft(cancelled.replies).toEqual([]);
     expect(session.immutableEvidenceBundle().records).toEqual([parent]);
     await expect(client.ping()).resolves.toEqual({});
 

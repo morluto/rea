@@ -1,3 +1,4 @@
+import { cancelledToolCall } from "../support/mcp/cancelledToolCall.js";
 import { writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
@@ -28,9 +29,7 @@ import {
 import { cliTest } from "../support/cli/cliFixture.js";
 import { createTestBinarySession } from "../fixtures/binarySession.js";
 import { closedAfterTest } from "../support/closedAfterTest.js";
-import { phaseArrival, settledCause } from "../support/lifecycleHarness.js";
 import { callStructured, mcpTest } from "../support/mcp/mcpFixture.js";
-import { observeToolCall } from "../support/mcpToolCallObserver.js";
 
 const ipsMcp = lazyLocalToolsMcp();
 
@@ -80,10 +79,7 @@ mcpTest(
       session.recordsForAnalysis().map(({ evidence_id }) => evidence_id);
     const before = recordIds();
     const request = { name: "inspect_apple_ips", arguments: { path } };
-    const controller = new AbortController();
-    const reason = new Error("cancel Apple IPS frame projection");
-    const queued = phaseArrival();
-    const observed = observeToolCall(request.name, { kind: "none" });
+    const cancelled = cancelledToolCall(client, request);
     const delivery = vi.spyOn(
       ToolResultDelivery.prototype,
       "toPartialErrorToolResult",
@@ -97,34 +93,21 @@ mcpTest(
           /^body\.threads\[0\]\.frames\[\d+\]$/u.test(pointer) &&
           visited++ === 0
         ) {
-          setImmediate(() => controller.abort(reason));
-          queued.arrive();
+          cancelled.cancelNextTurn();
         }
         return row.call(this, value, pointer);
       });
     const restore = () => {
       read.mockRestore();
       delivery.mockRestore();
-      observed.restore();
     };
-    onTestFinished(() => {
-      controller.abort();
-      restore();
-    });
+    onTestFinished(restore);
 
-    const pending = settledCause(
-      client.callTool(request, { signal: controller.signal }),
-    );
-    await queued.reached(pending, reason.message);
-    expect.soft(await pending).toMatchObject({
-      code: "REQUEST_TIMEOUT",
-      message: expect.stringContaining(reason.message),
-    });
-    await observed.settled(new Promise<never>(() => undefined), request.name);
+    await cancelled.run();
     const [prepared] = delivery.mock.results;
     restore();
     expect.soft(visited).toBeLessThan(count);
-    expect(observed.replies).toHaveLength(0);
+    expect(cancelled.replies).toHaveLength(0);
     expect(recordIds()).toEqual(before);
     if (prepared?.type !== "return")
       throw new Error("Expected cancellation delivery");

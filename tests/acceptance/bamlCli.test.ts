@@ -1,3 +1,4 @@
+import { cancelledToolCall } from "../support/mcp/cancelledToolCall.js";
 import { createHash } from "node:crypto";
 import { afterAll, expect, onTestFinished, vi } from "vitest";
 import { toolContract } from "../../src/contracts/toolContracts.js";
@@ -252,10 +253,7 @@ const verifyBamlCancellation = async (
     name: operation,
     arguments: { path, detail: "complete" },
   };
-  const controller = new AbortController();
-  const reason = new Error(fixture.reason);
-  const queued = phaseArrival();
-  const observed = observeToolCall(request.name, { kind: "none" });
+  const cancelled = cancelledToolCall(client, request);
   const delivery = vi.spyOn(
     ToolResultDelivery.prototype,
     "toPartialErrorToolResult",
@@ -263,34 +261,21 @@ const verifyBamlCancellation = async (
   const visited = new Set<number | string>();
   const stop = fixture.monitor((key) => {
     if (visited.size === 0) {
-      setImmediate(() => controller.abort(reason));
-      queued.arrive();
+      cancelled.cancelNextTurn();
     }
     visited.add(key);
   });
   const restore = () => {
     stop();
     delivery.mockRestore();
-    observed.restore();
   };
-  onTestFinished(() => {
-    controller.abort();
-    restore();
-  });
+  onTestFinished(restore);
 
-  const pending = settledCause(
-    client.callTool(request, { signal: controller.signal }),
-  );
-  await queued.reached(pending, reason.message);
-  expect.soft(await pending).toMatchObject({
-    code: "REQUEST_TIMEOUT",
-    message: expect.stringContaining(reason.message),
-  });
-  await observed.settled(new Promise<never>(() => undefined), request.name);
+  await cancelled.run();
   const [prepared] = delivery.mock.results;
   restore();
   expect.soft(visited.size).toBeLessThan(fixture.itemCount);
-  expect(observed.replies).toHaveLength(0);
+  expect(cancelled.replies).toHaveLength(0);
   if (prepared?.type !== "return")
     throw new Error("Expected cancellation delivery");
   const error = parseCancelledMcpDelivery(await prepared.value);
