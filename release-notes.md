@@ -6660,6 +6660,7 @@
 * **mcp:** share provider selection wiring ([#24203](https://github.com/morluto/rea/issues/24203)) ([773ff53](https://github.com/morluto/rea/commit/773ff53ab5674a90e640f7ffdaa3ab4a5006b28f))
 * **mcp:** share scoped servers within a file ([#24104](https://github.com/morluto/rea/issues/24104)) ([5926ffc](https://github.com/morluto/rea/commit/5926ffc6aa0cf6bd312ff4b92063228b01c53f54))
 * **mcp:** share the bridge close projections ([#25992](https://github.com/morluto/rea/issues/25992)) ([1583c3d](https://github.com/morluto/rea/commit/1583c3d3e48c7b2e2ab924403865a69a549d4f49))
+* **mcp:** share the cancelled retained-view scan contract ([#26537](https://github.com/morluto/rea/issues/26537)) ([368a4cb](https://github.com/morluto/rea/commit/368a4cb687db2aede56deff6b6610788d4fae893))
 * **mcp:** share the cancelled tool call ([#26397](https://github.com/morluto/rea/issues/26397)) ([12dda29](https://github.com/morluto/rea/commit/12dda290938ba9c47009f998e4f70edd0021eace))
 * **mcp:** share the Electron server connection ([#25898](https://github.com/morluto/rea/issues/25898)) ([c1f70d3](https://github.com/morluto/rea/commit/c1f70d350abbd31f6e13380892c1b4a3b0b954b8))
 * **mcp:** share the provider-free session ([#26398](https://github.com/morluto/rea/issues/26398)) ([98973dc](https://github.com/morluto/rea/commit/98973dc4fd750dce1263a3917611719c394c1752))
