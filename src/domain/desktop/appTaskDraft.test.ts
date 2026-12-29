@@ -156,6 +156,30 @@ describe("draftTaskFiles for bulk text exports", () => {
     expect(passes(text(header, fee, ...orders, "extra,20"))).toBe(false);
   });
 
+  it.each([null, 0, 1])(
+    "rejects a shortened batch of identical readings with %s seed rows",
+    (seed) => {
+      const file = "Documents/readings.csv";
+      const readings = (count: number) =>
+        textView(["x,y", ...Array<string>(count).fill("0,0")].join("\r\n"));
+      const before = seed === null ? null : readings(seed);
+      const after = readings(250);
+      const { suggested, guards } = draftFile(file, "text", before, after);
+      const passes = (count: number) =>
+        passingChecks(
+          file,
+          readings(count),
+          [...suggested, ...guards],
+          "text",
+        ).every(Boolean);
+
+      expect(passes(250)).toBe(true);
+      expect(passes(1)).toBe(false);
+      expect(passes(249)).toBe(false);
+      expect(passes(251)).toBe(false);
+    },
+  );
+
   it("keeps all ten exact counts when no slot remains for a total", () => {
     const file = "Documents/orders.csv";
     const fees = Array.from({ length: 10 }, (_, i) => `Fee${String(i)},5`);

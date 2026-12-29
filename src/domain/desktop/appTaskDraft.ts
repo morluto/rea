@@ -172,6 +172,7 @@ const textSuggestions = (
         )),
   ];
   const empty = isRecord(final.view) && final.view.line_count === 0;
+  const equals = afterLines.length;
   if (!truncated || empty) {
     const listRemoved = !empty && gone.length <= MAX_SUGGESTIONS;
     if (listRemoved && gone.length > 0)
@@ -180,22 +181,25 @@ const textSuggestions = (
       ({ line }) => /\p{L}/u.test(line),
     ))
       suggestions.push({ kind: "line_count", file, exact: line, equals: n });
-    const equals = afterLines.length;
-    const bulkGrowth =
-      added.length > MAX_SUGGESTIONS &&
-      equals > beforeLines.length &&
-      (suggestions.every(({ kind }) => kind === "lines_absent") ||
-        (suggestions.length < MAX_SUGGESTIONS &&
-          beforeLines.every((line, index) => line === afterLines[index])));
-    if (bulkGrowth || (!listRemoved && equals < beforeLines.length))
+    if (!listRemoved && equals < beforeLines.length)
       suggestions.unshift({ kind: "line_count", file, contains: "", equals });
   }
-  const slots =
-    MAX_SUGGESTIONS - suggestions.length - (baseline.present ? 0 : 1);
+  const limit = MAX_SUGGESTIONS - (baseline.present ? 0 : 1);
+  const slots = limit - suggestions.length;
   const counts = truncated ? undefined : after;
   suggestions.unshift(
     ...wholeLineChecks(file, gained.wholeLines, counts, slots),
   );
+  if (!truncated && equals > beforeLines.length && suggestions.length < limit) {
+    const unverifiedGrowth =
+      added.length > MAX_SUGGESTIONS &&
+      suggestions.every(({ kind }) => kind === "lines_absent");
+    const bulkAppend =
+      equals - beforeLines.length > MAX_SUGGESTIONS &&
+      beforeLines.every((line, index) => line === afterLines[index]);
+    if (unverifiedGrowth || bulkAppend)
+      suggestions.unshift({ kind: "line_count", file, contains: "", equals });
+  }
   return {
     ...NO_VALUES,
     suggested: suggestions,
