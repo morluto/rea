@@ -15,6 +15,7 @@ import { invariantViolation } from "../domain/internalInvariant.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
+import { GhidraAdmissionError } from "./GhidraAdmissionError.js";
 import {
   assertArtifactReadActive,
   streamStableArtifact,
@@ -76,6 +77,16 @@ type SnapshotRefusal =
       readonly expectedSha256: string;
       readonly observedSha256: string;
     };
+
+export const intelHexSnapshotFailure = (
+  refusal: SnapshotRefusal,
+): GhidraAdmissionError => {
+  const { kind, ...facts } = refusal;
+  return new GhidraAdmissionError("intel_hex_snapshot", {
+    refusal: kind,
+    ...("cause" in facts ? { cause: JSON.stringify(facts.cause) } : facts),
+  });
+};
 
 export const prepareGhidraIntelHexSnapshot = (
   request: SnapshotRequest,

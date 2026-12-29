@@ -1,5 +1,8 @@
 import { GhidraAdmissionError } from "./GhidraAdmissionError.js";
-import { prepareGhidraIntelHexSnapshot } from "./GhidraIntelHexSnapshot.js";
+import {
+  intelHexSnapshotFailure,
+  prepareGhidraIntelHexSnapshot,
+} from "./GhidraIntelHexSnapshot.js";
 import {
   attestGhidraIntelHexLoadImage,
   decodedMapMismatch,
@@ -1308,9 +1311,7 @@ export class GhidraClient {
               this.#options.targetPath,
               "The Intel HEX file or its address map changed. Reopen the original file.",
             );
-          throw new Error(
-            "Ghidra Intel HEX snapshot failed: " + staged.error.kind,
-          );
+          throw intelHexSnapshotFailure(staged.error);
         }
         if (staged.value.kind !== "staged")
           throw new Error("The Intel HEX file was not staged");

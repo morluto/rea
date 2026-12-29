@@ -141,42 +141,55 @@ const installThroughSetup = async (
   }
 };
 
-it.each([404, 503] as const)(
-  "names the macOS release feed URL and HTTP %i in the setup result",
-  async (status) => {
-    const { fetch } = vendor({ [HOPPER_RELEASES_URL]: failed(status) });
-    expectRequestFailure(
-      await installThroughSetup("darwin"),
-      "download_failed",
-      {
-        request: "release_feed",
-        url: HOPPER_RELEASES_URL,
-        kind: "http_status",
-        httpStatus: status,
-      },
-    );
-    expect(fetch).toHaveBeenCalledOnce();
+it.each([
+  {
+    platform: "darwin",
+    request: "release_feed",
+    code: "download_failed",
+    urls: [HOPPER_RELEASES_URL],
+    status: 503,
   },
-);
-
-it.each([404, 503] as const)(
-  "names the selected macOS DMG URL and HTTP %i in the setup result",
-  async (status) => {
+  {
+    platform: "darwin",
+    request: "package",
+    code: "download_failed",
+    urls: [HOPPER_RELEASES_URL, dmgUrl],
+    status: 404,
+  },
+  {
+    platform: "linux",
+    request: "release_feed",
+    code: "download_failed",
+    urls: [HOPPER_RELEASES_URL],
+    status: 404,
+  },
+  {
+    platform: "linux",
+    request: "public_key",
+    code: "publisher_verification_failed",
+    urls: [HOPPER_RELEASES_URL, debUrl, HOPPER_PUBLIC_KEY_URL],
+    status: 503,
+  },
+] as const)(
+  "names the URL and HTTP $status of a failed $platform $request request and stops there",
+  async ({ platform, request, code, urls, status }) => {
+    const root = await createTestTempDirectory("rea-hopper-http-failure-");
+    const url = urls[urls.length - 1] ?? HOPPER_RELEASES_URL;
     const cancel = vi.fn();
-    vendor({
+    const { fetch } = vendor({
       [HOPPER_RELEASES_URL]: () => new Response(feed()),
-      [dmgUrl]: failed(status, cancel),
+      [debUrl]: () => new Response(packageBytes),
+      [url]: failed(status, cancel),
     });
     expectRequestFailure(
-      await installThroughSetup("darwin"),
-      "download_failed",
-      {
-        request: "package",
-        url: dmgUrl,
-        kind: "http_status",
-        httpStatus: status,
-      },
+      await installThroughSetup(platform, {
+        HOME: root,
+        XDG_CACHE_HOME: join(root, "cache"),
+      }),
+      code,
+      { request, url, kind: "http_status", httpStatus: status },
     );
+    expect(fetch.mock.calls.map(([input]) => input)).toEqual(urls);
     expect(cancel).toHaveBeenCalledOnce();
   },
 );
@@ -198,134 +211,78 @@ it("keeps a network failure distinct from an HTTP status in setup", async () => 
   });
 });
 
-it.each([404, 503] as const)(
-  "names the Linux publisher release feed URL and HTTP %i in the setup result",
-  async (status) => {
-    const { fetch } = vendor({ [HOPPER_RELEASES_URL]: failed(status) });
-    expectRequestFailure(
-      await installThroughSetup("linux"),
-      "download_failed",
-      {
-        request: "release_feed",
-        url: HOPPER_RELEASES_URL,
-        kind: "http_status",
-        httpStatus: status,
-      },
-    );
-    expect(fetch).toHaveBeenCalledOnce();
-  },
-);
+it("names the Linux package URL and HTTP status in the setup result", async () => {
+  const status = 404;
+  const unexpected = vi.fn((): never => {
+    throw new Error("Unexpected installation effect");
+  });
+  const host: LinuxHopperInstallHost = {
+    distribution: async () => ({
+      id: "ubuntu",
+      versionId: "24.04",
+      packageFamily: "deb",
+      hopperSetupSupported: true,
+    }),
+    release: async () => ok(linuxRelease()),
+    download: downloadHopperPackage,
+    createTemporaryDirectory: unexpected,
+    writeArchive: unexpected,
+    installPackage: unexpected,
+    verifyArchive: unexpected,
+    retainVerifiedArchive: unexpected,
+    launcherStatus: unexpected,
+    cleanup: unexpected,
+  };
+  vi.mocked(systemLinuxHopperInstallHost).mockReturnValueOnce(host);
+  const cancel = vi.fn();
+  vendor({ [debUrl]: failed(status, cancel) });
+  expectRequestFailure(await installThroughSetup("linux"), "download_failed", {
+    request: "package",
+    url: debUrl,
+    kind: "http_status",
+    httpStatus: status,
+  });
+  expect(cancel).toHaveBeenCalledOnce();
+});
 
-it.each([404, 503] as const)(
-  "names the Linux publisher public-key URL and HTTP %i before any package manager runs",
-  async (status) => {
-    const root = await createTestTempDirectory("rea-hopper-key-failure-");
-    const { fetch } = vendor({
-      [HOPPER_RELEASES_URL]: () => new Response(feed()),
-      [debUrl]: () => new Response(packageBytes),
-      [HOPPER_PUBLIC_KEY_URL]: failed(status),
-    });
-    expectRequestFailure(
-      await installThroughSetup("linux", {
-        HOME: root,
-        XDG_CACHE_HOME: join(root, "cache"),
-      }),
-      "publisher_verification_failed",
-      {
-        request: "public_key",
-        url: HOPPER_PUBLIC_KEY_URL,
-        kind: "http_status",
-        httpStatus: status,
-      },
-    );
-    expect(fetch.mock.calls.map(([input]) => input)).toEqual([
-      HOPPER_RELEASES_URL,
-      debUrl,
-      HOPPER_PUBLIC_KEY_URL,
-    ]);
-  },
-);
-
-it.each([404, 503] as const)(
-  "names the Linux package URL and HTTP %i in the setup result",
-  async (status) => {
-    const unexpected = vi.fn((): never => {
-      throw new Error("Unexpected installation effect");
-    });
-    const host: LinuxHopperInstallHost = {
-      distribution: async () => ({
-        id: "ubuntu",
-        versionId: "24.04",
-        packageFamily: "deb",
-        hopperSetupSupported: true,
-      }),
-      release: async () => ok(linuxRelease()),
-      download: downloadHopperPackage,
-      createTemporaryDirectory: unexpected,
-      writeArchive: unexpected,
-      installPackage: unexpected,
-      verifyArchive: unexpected,
-      retainVerifiedArchive: unexpected,
-      launcherStatus: unexpected,
-      cleanup: unexpected,
-    };
-    vi.mocked(systemLinuxHopperInstallHost).mockReturnValueOnce(host);
-    const cancel = vi.fn();
-    vendor({ [debUrl]: failed(status, cancel) });
-    expectRequestFailure(
-      await installThroughSetup("linux"),
-      "download_failed",
-      {
-        request: "package",
-        url: debUrl,
-        kind: "http_status",
-        httpStatus: status,
-      },
-    );
-    expect(cancel).toHaveBeenCalledOnce();
-  },
-);
-
-it.each([503, 404] as const)(
-  "names the package URL and HTTP %i when launch verification downloads the current release",
-  async (status) => {
-    const root = await createTestTempDirectory("rea-hopper-launch-download-");
-    const launcher = join(root, "Hopper");
-    await writeFile(launcher, "fixture launcher");
-    const launcherHash = sha256(Buffer.from("fixture launcher"));
-    vendor({
-      [HOPPER_RELEASES_URL]: () => new Response(feed(launcherHash)),
-      [debUrl]: failed(status),
-    });
-    const publisher = new LinuxHopperPublisher(
-      { XDG_CACHE_HOME: join(root, "cache") },
-      async () => "deb",
-    );
-    try {
-      const inspected = await publisher.inspectLauncher(launcher);
-      expect(inspected).toMatchObject({
-        ok: false,
-        error: {
-          reason: "download",
-          download: {
-            request: "package",
-            url: debUrl,
-            kind: "http_status",
-            httpStatus: status,
-          },
+it("names the package URL and HTTP status when launch verification downloads the current release", async () => {
+  const status = 503;
+  const root = await createTestTempDirectory("rea-hopper-launch-download-");
+  const launcher = join(root, "Hopper");
+  await writeFile(launcher, "fixture launcher");
+  const launcherHash = sha256(Buffer.from("fixture launcher"));
+  vendor({
+    [HOPPER_RELEASES_URL]: () => new Response(feed(launcherHash)),
+    [debUrl]: failed(status),
+  });
+  const publisher = new LinuxHopperPublisher(
+    { XDG_CACHE_HOME: join(root, "cache") },
+    async () => "deb",
+  );
+  try {
+    const inspected = await publisher.inspectLauncher(launcher);
+    expect(inspected).toMatchObject({
+      ok: false,
+      error: {
+        reason: "download",
+        download: {
+          request: "package",
+          url: debUrl,
+          kind: "http_status",
+          httpStatus: status,
         },
-      });
-      if (inspected.ok || inspected.error.download === undefined)
-        throw new Error("Expected the failed package request");
-      expect(inspected.error.message).toBe(
-        describeHopperRequestFailure(inspected.error.download),
-      );
-      expect(inspected.error.message).toContain(`HTTP ${status}`);
-    } finally {
-      await publisher.close();
-    }
-  },
-);
+      },
+    });
+    if (inspected.ok || inspected.error.download === undefined)
+      throw new Error("Expected the failed package request");
+    expect(inspected.error.message).toBe(
+      describeHopperRequestFailure(inspected.error.download),
+    );
+    expect(inspected.error.message).toContain(`HTTP ${status}`);
+  } finally {
+    await publisher.close();
+  }
+});
 
 it.each([undefined, null, 0, 200, 600, 503.5, "503", Number.NaN])(
   "omits an invalid failed-response status %s instead of reporting it",

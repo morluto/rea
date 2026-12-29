@@ -2468,6 +2468,24 @@ it("packs ranges with inherited fields but keeps own position annotations", asyn
   expect(statements).toEqual([finite, annotated, partial]);
 });
 
+it("packs rows by their own enumerable fields in order", async () => {
+  const { packRanges, unpackRanges } =
+    await import("../../../scripts/ci/coverage-ranges.mjs");
+  const named = functionRow("named");
+  Object.setPrototypeOf(named, { skip: true });
+  const { line, ...partial } = spanned;
+  Object.setPrototypeOf(partial, { line });
+  const functions: unknown[] = [named];
+  const branches: unknown[] = [partial, { line, ...partial }];
+  const tables = [[], functions, branches];
+  const original = JSON.stringify(tables);
+  expect(packRanges(tables)).toBe(true);
+  expect(Array.isArray(functions[0])).toBe(true);
+  expect(branches[0]).not.toHaveProperty("line");
+  expect(unpackRanges(tables)).toBe(true);
+  expect(JSON.stringify(tables)).toBe(original);
+});
+
 it("restores omitted branch positions as separate objects", async () => {
   const { packRanges, unpackRanges } =
     await import("../../../scripts/ci/coverage-ranges.mjs");

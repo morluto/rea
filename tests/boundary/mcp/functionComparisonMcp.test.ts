@@ -1,11 +1,12 @@
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
+import { cancelledToolCall } from "../../support/mcp/cancelledToolCall.js";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import type { AnySchema } from "ajv";
 import { sessionOutputSchemas } from "../../../src/contracts/toolOutputSchemaGroups.js";
 import { functionSnapshotFixture } from "../../../src/domain/functionDossierEvidence.fixture.js";
 import { ok as resultOk } from "../../../src/domain/result.js";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi, onTestFinished } from "vitest";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -24,7 +25,6 @@ import {
 } from "../../../src/domain/reconstructionVerificationSchemas.js";
 import { functionDossierSchema } from "../../../src/domain/native/functionDossier.js";
 import { observeToolCall } from "../../support/mcpToolCallObserver.js";
-import { observeOutcome } from "../../support/lifecycleHarness.js";
 import * as comparisonTextParsing from "../../../src/domain/functionComparisonTextParsing.js";
 
 const functionVerificationRequest = (
@@ -740,7 +740,7 @@ describe("opt-in function comparison normalized views", () => {
         include_normalized_views: true,
       },
     };
-    const controller = new AbortController();
+    const cancelled = cancelledToolCall(client, request);
     const parseAddress = comparisonTextParsing.parseAddress;
     let visited = 0;
     const parser = vi
@@ -748,32 +748,17 @@ describe("opt-in function comparison normalized views", () => {
       .mockImplementation((address) => {
         if (literals.has(address)) {
           visited++;
-          if (visited === 1) setImmediate(() => controller.abort());
+          if (visited === 1) cancelled.cancelNextTurn();
         }
         return parseAddress(address);
       });
-    const observed = observeToolCall(request.name, { kind: "none" });
-    const serverSettlement = new Promise<never>(() => undefined);
-    try {
-      const outcome = await observeOutcome(
-        client.callTool(request, { signal: controller.signal }),
-      );
-      await observed.settled(serverSettlement, "cancelled text normalization");
-      expect(visited).toBeGreaterThan(0);
-      expect(visited).toBeLessThan(tokenCount);
-      expect(outcome.ok).toBe(false);
-      await observed.cancelled(
-        serverSettlement,
-        "SDK normalization cancellation",
-      );
-      expect(observed.replies).toEqual([]);
-      expect(session.recordsForAnalysis()).toEqual([left, right]);
-      expect(session.listUnknowns({})).toEqual([]);
-    } finally {
-      controller.abort();
-      observed.restore();
-      parser.mockRestore();
-    }
+    onTestFinished(() => parser.mockRestore());
+    await cancelled.run();
+    parser.mockRestore();
+    expect(visited).toBeLessThan(tokenCount);
+    expect(cancelled.replies).toEqual([]);
+    expect(session.recordsForAnalysis()).toEqual([left, right]);
+    expect(session.listUnknowns({})).toEqual([]);
 
     await expect(client.ping()).resolves.toEqual({});
     const retry = await client.callTool(request);

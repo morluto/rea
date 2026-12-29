@@ -316,6 +316,22 @@ const projectPrimarySessionError = (
         "Compare expected with observed in diagnostics. To list the original regions, reopen the file with open_binary and only its path, then run inspect_artifact. Resolve any cleanup problem before reopening.",
     });
   }
+  if (
+    failure.cause instanceof GhidraAdmissionError &&
+    failure.cause.code === "intel_hex_snapshot"
+  )
+    return new ProviderAdapterError("ghidra", operation, {
+      ...context,
+      diagnostics: {
+        ...failure.diagnostics,
+        reason: failure.cause.code,
+        ...failure.cause.detail,
+      },
+      userMessage:
+        "REA could not prepare a verified copy of the selected Intel HEX program for Ghidra. REA stopped startup before returning native results.",
+      remediationAction:
+        "Compare the expected and observed values in diagnostics. A short copy points to a full or failing temporary directory (TMPDIR). Free space there, resolve any cleanup problem, and open the file again.",
+    });
   // A well-formed address that lacks one exact source offset keeps the
   // bridge's reason and the caller's exact spelling, not schema advice.
   const fileOffset = isGhidraRemoteFailure(failure)

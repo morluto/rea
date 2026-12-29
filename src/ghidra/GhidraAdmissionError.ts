@@ -44,6 +44,7 @@ const GHIDRA_ADMISSION_CODES = [
   "import_identity_unavailable",
   "import_identity_mismatch",
   "decoded_map_mismatch",
+  "intel_hex_snapshot",
   "response_shape",
   "response_json",
   "seed_path_differs",

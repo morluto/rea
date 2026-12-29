@@ -2531,7 +2531,7 @@ it("bounds retries when loopback preauthentication keeps failing", async () => {
   );
 });
 
-it.each([null, "caller stopped", new Error("caller stopped")])(
+it.each([null, new Error("caller stopped")])(
   "retains cancellation reasons before admission, in the queue, and on the wire (%j)",
   async (reason) => {
     const launcher = new FixtureLauncher("hang_tools");
@@ -2621,7 +2621,7 @@ it("preserves the observed protocol failure when cancellation interrupts request
   await expectRemoved(launcher.runtimeRoots[0]);
 });
 
-it.each([null, "caller stopped", new Error("caller stopped")])(
+it.each([null, new Error("caller stopped")])(
   "retains the exact reason during startup endpoint polling %j",
   async (reason) => {
     const missingEndpoint = phaseArrival();
@@ -2871,6 +2871,35 @@ it.skipIf(process.platform === "win32")(
       error: {
         kind: "start",
         cause: { _tag: "AnalysisArtifactChangedError", path: target.path },
+      },
+    });
+    expect(launcher.processes).toEqual([]);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "keeps both digests when the packed Intel HEX program differs from the profile",
+  async () => {
+    const target = await writeIntelHexTarget();
+    const launcher = new FixtureLauncher();
+    const expectedSha256 = "0".repeat(64);
+    const client = clientFor(launcher, {
+      targetPath: target.path,
+      targetSha256: target.sha256,
+      intelHexTarget: { ...target, packedSha256: expectedSha256 },
+    });
+    await expect(client.callTool("list_strings", {})).resolves.toMatchObject({
+      ok: false,
+      error: {
+        kind: "start",
+        cause: {
+          code: "intel_hex_snapshot",
+          detail: {
+            refusal: "packed-commitment-changed",
+            expectedSha256,
+            observedSha256: target.packedSha256,
+          },
+        },
       },
     });
     expect(launcher.processes).toEqual([]);

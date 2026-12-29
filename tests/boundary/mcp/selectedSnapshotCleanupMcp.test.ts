@@ -1,4 +1,5 @@
 import { readFile, stat, writeFile } from "node:fs/promises";
+import { cancelledToolCall } from "../../support/mcp/cancelledToolCall.js";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 
@@ -15,7 +16,6 @@ import { createCacheProvider } from "../../fixtures/binarySession.js";
 import { parseMcpEvidenceBundle } from "../../fixtures/mcpEvidenceBundle.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 import {
   createSessionMcpHarness,
   readInventory,
@@ -116,7 +116,7 @@ it("stops authenticating selected snapshot Evidence when the MCP caller cancels"
       name: "open_binary",
       arguments: { path: second, snapshot_path: snapshotPath },
     };
-    const controller = new AbortController();
+    const cancelled = cancelledToolCall(mcp, request);
     const fixtureIds = new Set(records.map((record) => record.evidence_id));
     const authenticate = evidenceAuthentication.authenticateParsedEvidence;
     let visited = 0;
@@ -124,27 +124,17 @@ it("stops authenticating selected snapshot Evidence when the MCP caller cancels"
       .spyOn(evidenceAuthentication, "authenticateParsedEvidence")
       .mockImplementation((...args) => {
         if (fixtureIds.has(args[0].evidence_id) && ++visited === 1)
-          setImmediate(() => controller.abort());
+          cancelled.cancelNextTurn();
         return authenticate(...args);
       });
-    const observed = observeToolCall("open_binary", { kind: "none" });
     try {
-      await expect(
-        mcp.callTool(request, { signal: controller.signal }),
-      ).rejects.toBeDefined();
-      await observed.settled(
-        new Promise<never>(() => undefined),
-        "cancelled snapshot open",
-      );
-      expect.soft(visited).toBeGreaterThan(0);
+      await cancelled.run();
       expect.soft(visited).toBeLessThan(records.length);
-      expect(observed.replies).toHaveLength(0);
+      expect(cancelled.replies).toHaveLength(0);
       expect(starts).toBe(priorStarts);
       expect((await readInventory(mcp)).result).toEqual(inventory.result);
       expect(await readBundle()).toEqual(before);
     } finally {
-      controller.abort();
-      observed.restore();
       validation.mockRestore();
     }
 

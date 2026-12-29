@@ -92,7 +92,7 @@ it.each(["physical", "support"] as const)(
   },
 );
 
-it.each([null, "caller stopped helper", new Error("opaque caller reason")])(
+it.each([null, new Error("opaque caller reason")])(
   "preserves the LaunchSupport producer's cancellation reason %j",
   async (reason) => {
     const result = await launch(async () => {

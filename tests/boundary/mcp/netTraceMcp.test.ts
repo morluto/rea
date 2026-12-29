@@ -1,4 +1,3 @@
-import { cancelledToolCall } from "../../support/mcp/cancelledToolCall.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -26,6 +25,11 @@ import {
   callStructured,
   linkFixtureClient,
 } from "../../support/mcp/mcpFixture.js";
+import {
+  cancelledViewScan,
+  watchOwnKeys,
+  watchSafeParse,
+} from "../../support/mcp/cancelledViewScan.js";
 
 fileInspectionTest(
   "pages a saved .NET trace and summarizes it over MCP",
@@ -213,78 +217,35 @@ it.each([
     expect(events[0]?.ordinal).toBe(offset);
     expect(providers).toHaveLength(providerCount);
     expect(event_types).toHaveLength(providerCount);
-    const request = {
-      name: "inspect_analysis_view",
-      arguments: {
-        source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
-        view: { kind: "summary" },
-      },
-    };
-    const cancelled = cancelledToolCall(client, request);
-    const visited = new Set<number>();
     const providerNames = new Set(providers.map(({ name }) => name));
-    let cancellationQueued = false;
-    const queueCancellation = () => {
-      if (cancellationQueued) return;
-      cancellationQueued = true;
-      cancelled.cancelNextTurn();
-    };
-    const visit = (value: unknown) => {
-      if (!isRecord(value)) return;
+    const traceRow = (value: unknown) => {
+      if (!isRecord(value)) return undefined;
       if (
         providerCount > 1 &&
         typeof value.name === "string" &&
         typeof value.sampled === "boolean" &&
         providerNames.has(value.name)
       )
-        queueCancellation();
-      if (
-        value.payload_bytes !== 1 ||
-        typeof value.ordinal !== "number" ||
-        value.ordinal < offset ||
-        value.ordinal >= offset + limit
-      )
-        return;
-      if (providerCount === 1) queueCancellation();
-      visited.add(value.ordinal);
+        return value.name;
+      return value.payload_bytes === 1 &&
+        typeof value.ordinal === "number" &&
+        value.ordinal >= offset &&
+        value.ordinal < offset + limit
+        ? value.ordinal
+        : undefined;
     };
-    const ownKeys = Reflect.ownKeys;
-    const compare = vi.spyOn(Reflect, "ownKeys").mockImplementation((value) => {
-      visit(value);
-      return ownKeys(value);
+    const { events: event, providers: provider } = netTraceSchema.shape;
+    const retry = await cancelledViewScan({
+      client,
+      session,
+      parent,
+      total: limit + (providerCount > 1 ? providerCount : 0),
+      watch: (visit) => [
+        watchOwnKeys(traceRow, visit),
+        watchSafeParse(event.element, traceRow, visit),
+        watchSafeParse(provider.element, traceRow, visit),
+      ],
     });
-    const event = netTraceSchema.shape.events.element;
-    const parseEvent = event.safeParse;
-    const scan = vi
-      .spyOn(event, "safeParse")
-      .mockImplementation((value, config) => {
-        visit(value);
-        return parseEvent(value, config);
-      });
-    const provider = netTraceSchema.shape.providers.element;
-    const parseProvider = provider.safeParse;
-    const scanProviders = vi
-      .spyOn(provider, "safeParse")
-      .mockImplementation((value, config) => {
-        visit(value);
-        return parseProvider(value, config);
-      });
-    const restore = () => {
-      compare.mockRestore();
-      scan.mockRestore();
-      scanProviders.mockRestore();
-    };
-    onTestFinished(restore);
-    await cancelled.run();
-    restore();
-    expect.soft(visited.size).toBeLessThan(limit);
-    expect.soft(cancelled.replies).toEqual([]);
-    expect(session.immutableEvidenceBundle().records).toEqual([parent]);
-    await expect(client.ping()).resolves.toEqual({});
-
-    const retry = parseEvidence(
-      await callStructured(client, request.name, request.arguments),
-    );
     expect(
       analysisViewResultSchema.parse(retry.normalized_result),
     ).toMatchObject({

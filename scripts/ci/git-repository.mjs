@@ -118,8 +118,16 @@ export const gitRepository = (
     listRegularFilesAtHead,
     regularFilesAtHead: (paths) =>
       listRegularFilesAtHead(paths)?.length === paths.length,
-    listFiles: (revision, directories) =>
-      git("ls-tree", "-r", "-z", "--name-only", revision, "--", ...directories)
+    listFiles: (revision, paths) =>
+      git(
+        "--literal-pathspecs",
+        "ls-tree",
+        "-rz",
+        "--name-only",
+        revision,
+        "--",
+        ...paths,
+      )
         .split("\0")
         .filter(Boolean),
     readChangedBlobs: (base, staged, pathsById) => {

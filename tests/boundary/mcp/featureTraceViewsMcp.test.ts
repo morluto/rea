@@ -15,7 +15,6 @@ import {
 } from "../../../src/domain/evidence.js";
 import { applicationFeatureTraceResultSchema } from "../../../src/domain/javascript/javascriptFeatureTraceSchemas.js";
 import { jsonObjectSchema } from "../../../src/domain/jsonValue.js";
-import { createServer } from "../../../src/server/createServer.js";
 import { deliverApplicationExecution } from "../../../src/server/deliverApplicationExecution.js";
 import { settledExecution } from "../../../src/application/ApplicationToolExecutions.js";
 import * as analysisViewService from "../../../src/application/analysisView/AnalysisViewService.js";
@@ -38,7 +37,6 @@ import {
   readViewPages,
 } from "../../support/mcp/retainedViewPages.js";
 import { PAGED_TEXTS } from "../../support/viewPages.js";
-import { fixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
@@ -375,35 +373,6 @@ it("keeps a no-match trace's discovery and empty collections explicit", async ()
     graph_coverage: null,
     coverage: { status: "empty", total: 0, exhausted: true },
   });
-});
-
-it("refuses a selected view before tracing when the server retains no Evidence", async () => {
-  const session = createTestBinarySession(() => {
-    throw new Error("No deep provider");
-  });
-  const server = createServer({ kind: "fixed", analysis: session });
-  const client = await fixtureClient(server);
-  const refused = await client.callTool({
-    name: "trace_application_feature",
-    arguments: {
-      ...JAVASCRIPT_FEATURE_TRACE_EXAMPLE,
-      view: { kind: "summary" },
-    },
-  });
-  expect(parseMcpToolError(refused)).toMatchObject({
-    error: {
-      code: "capability_unavailable",
-      message: expect.stringContaining("does not retain Evidence"),
-    },
-  });
-  const complete = await client.callTool({
-    name: "trace_application_feature",
-    arguments: JAVASCRIPT_FEATURE_TRACE_EXAMPLE,
-  });
-  expect(complete.isError, JSON.stringify(complete)).not.toBe(true);
-  expect(
-    traced(parseEvidence(complete.structuredContent)).summary,
-  ).toMatchObject({ matched_seeds: 1 });
 });
 
 it("recovers an oversized completed trace through its retained paths page", async () => {

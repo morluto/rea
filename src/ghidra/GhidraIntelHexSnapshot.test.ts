@@ -17,7 +17,12 @@ import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory
 import { expectRemoved } from "../../tests/support/expectRemoved.js";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
 import { ArtifactResourceScope } from "../resources/index.js";
-import { prepareGhidraIntelHexSnapshot } from "./GhidraIntelHexSnapshot.js";
+import {
+  intelHexSnapshotFailure,
+  prepareGhidraIntelHexSnapshot,
+} from "./GhidraIntelHexSnapshot.js";
+import { GhidraSessionError } from "./GhidraSessionError.js";
+import { projectSessionError } from "./GhidraSessionErrorProjection.js";
 
 const controls = vi.hoisted(() => ({
   onOpen: undefined as
@@ -403,6 +408,36 @@ describe.skipIf(process.platform === "win32")(
         },
       });
       expect((await readFile(files.packedPath)).equals(shortened)).toBe(true);
+    });
+
+    it("reports both sides of a stage mismatch", () => {
+      const refusal = {
+        kind: "stage-mismatch",
+        expectedBytes: 8,
+        observedBytes: 7,
+        expectedSha256: digest(packed),
+        observedSha256: digest(packed.subarray(1)),
+      } as const;
+      const { kind, ...facts } = refusal;
+      const projected = projectSessionError(
+        "health",
+        GhidraSessionError.create(
+          "start",
+          "Ghidra target snapshot failed admission",
+          {},
+          { cause: intelHexSnapshotFailure(refusal) },
+        ),
+        {
+          backing: "decoded-regions",
+          limits: { ghidraStartupTimeoutMs: 1_000 },
+          programName: undefined,
+          source: "fresh-import",
+        },
+      );
+      expect(projected).toMatchObject({
+        diagnostics: { reason: "intel_hex_snapshot", refusal: kind, ...facts },
+        remediationAction: expect.stringContaining("TMPDIR"),
+      });
     });
 
     it.each([

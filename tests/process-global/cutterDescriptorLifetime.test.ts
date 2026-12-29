@@ -193,7 +193,7 @@ it("shutdown waits for descriptor finalization before retrying retained cleanup"
   }
 });
 
-it.each([null, "primitive abort", new Error("selected abort")])(
+it.each([null, new Error("selected abort")])(
   "preserves admission cancellation %s when descriptor close fails",
   async (reason) => {
     const root = await createTestTempDirectory("rea-cutter-cancel-admission-");

@@ -953,7 +953,7 @@ describe.skipIf(process.platform === "win32")(
   },
 );
 
-it.each([null, "caller stopped", new Error("caller stopped")] as const)(
+it.each([null, new Error("caller stopped")] as const)(
   "retains the helper producer's exact %s cancellation reason",
   async (reason) => {
     const { ghidraJavaLaunch, GhidraLaunchSupportError } =

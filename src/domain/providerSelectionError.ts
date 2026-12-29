@@ -47,6 +47,7 @@ export class ProviderSelectionError extends AnalysisError {
   readonly rejections: readonly ProviderSelectionRejection[];
   readonly remediationAction: string | undefined;
   readonly targetRepairAvailable: boolean;
+  readonly repairsListedInAction: ReadonlySet<string>;
   override readonly userMessage: string;
 
   constructor(options: ProviderSelectionErrorOptions) {
@@ -71,12 +72,15 @@ export class ProviderSelectionError extends AnalysisError {
         : undefined;
     const targetRepair = targetRepairRemediation(options);
     this.targetRepairAvailable = targetRepair !== undefined;
+    const setup =
+      options.remediationAction === undefined && targetRepair === undefined
+        ? noReadyProviderRecovery(options)
+        : undefined;
     this.remediationAction =
       options.remediationAction === undefined
-        ? (targetRepair ??
-          requestedProviderRepair(options) ??
-          noReadyProviderRecovery(options))
+        ? (targetRepair ?? requestedProviderRepair(options) ?? setup?.action)
         : withTargetRecovery(options.remediationAction, offered);
+    this.repairsListedInAction = new Set(setup?.providerIds);
     this.userMessage =
       options.userMessage === undefined
         ? providerSelectionUserMessage(options, this.targetRepairAvailable)
@@ -123,7 +127,9 @@ const requestedProviderRepair = (
 
 const noReadyProviderRecovery = (
   options: ProviderSelectionErrorOptions,
-): string | undefined => {
+):
+  | { readonly action: string; readonly providerIds: readonly string[] }
+  | undefined => {
   if (
     options.reason !== "provider_unavailable" ||
     options.requestedProviderId !== "auto"
@@ -155,7 +161,10 @@ const noReadyProviderRecovery = (
           .join(
             " ",
           )} Ask the person which one, if any, they want set up. If they agree, set it up, rerun \`rea setup\` so the client registration records its location, restart the client, and retry.`;
-  return `${choices} ${WITHOUT_PROVIDER}`;
+  return {
+    action: `${choices} ${WITHOUT_PROVIDER}`,
+    providerIds: settable.map(({ providerId }) => providerId),
+  };
 };
 
 const WITHOUT_PROVIDER =
