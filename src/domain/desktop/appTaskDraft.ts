@@ -131,6 +131,19 @@ const wholeLineChecks = (
   return checks;
 };
 
+const addsBulkBlock = (
+  shorter: readonly string[],
+  longer: readonly string[],
+): boolean => {
+  const size = longer.length - shorter.length;
+  if (size <= MAX_SUGGESTIONS) return false;
+  const start = shorter.findIndex((line, index) => line !== longer[index]);
+  if (start === -1) return true;
+  for (let index = start; index < shorter.length; index++)
+    if (shorter[index] !== longer[index + size]) return false;
+  return true;
+};
+
 const textSuggestions = (
   file: string,
   baseline: Version,
@@ -173,15 +186,15 @@ const textSuggestions = (
   ];
   const empty = isRecord(final.view) && final.view.line_count === 0;
   const equals = afterLines.length;
+  const canListRemovals = !empty && gone.length <= MAX_SUGGESTIONS;
   if (!truncated || empty) {
-    const listRemoved = !empty && gone.length <= MAX_SUGGESTIONS;
-    if (listRemoved && gone.length > 0)
+    if (canListRemovals && gone.length > 0)
       suggestions.push({ kind: "lines_absent", file, lines: gone });
     for (const { line, final: n } of sharedLineCounts(before, after).filter(
       ({ line }) => /\p{L}/u.test(line),
     ))
       suggestions.push({ kind: "line_count", file, exact: line, equals: n });
-    if (!listRemoved && equals < beforeLines.length)
+    if (!canListRemovals && equals < beforeLines.length)
       suggestions.unshift({ kind: "line_count", file, contains: "", equals });
   }
   const limit = MAX_SUGGESTIONS - (baseline.present ? 0 : 1);
@@ -190,14 +203,16 @@ const textSuggestions = (
   suggestions.unshift(
     ...wholeLineChecks(file, gained.wholeLines, counts, slots),
   );
-  if (!truncated && equals > beforeLines.length && suggestions.length < limit) {
+  if (!truncated && suggestions.length < limit) {
     const unverifiedGrowth =
+      equals > beforeLines.length &&
       added.length > MAX_SUGGESTIONS &&
       suggestions.every(({ kind }) => kind === "lines_absent");
-    const bulkAppend =
-      equals - beforeLines.length > MAX_SUGGESTIONS &&
-      beforeLines.every((line, index) => line === afterLines[index]);
-    if (unverifiedGrowth || bulkAppend)
+    const bulkEdit =
+      equals < beforeLines.length
+        ? canListRemovals && addsBulkBlock(afterLines, beforeLines)
+        : addsBulkBlock(beforeLines, afterLines);
+    if (unverifiedGrowth || bulkEdit)
       suggestions.unshift({ kind: "line_count", file, contains: "", equals });
   }
   return {

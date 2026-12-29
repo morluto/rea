@@ -180,6 +180,40 @@ describe("draftTaskFiles for bulk text exports", () => {
     },
   );
 
+  it.each(["insert", "delete"])(
+    "rejects a CSV %s that skips the repeated readings before the last row",
+    (edit) => {
+      const file = "Documents/readings.csv";
+      const readings = (...batch: string[]) =>
+        text("x,y", "0,0", ...batch, "2,2");
+      const repeated = Array<string>(249).fill("0,0");
+      const full = readings(...repeated, "1,1");
+      const [before, after, partial, substituted] =
+        edit === "insert"
+          ? ([
+              readings(),
+              full,
+              readings("1,1"),
+              readings(...repeated, "0,0"),
+            ] as const)
+          : ([
+              full,
+              readings(),
+              readings(...repeated),
+              text("x,y", "1,1", "2,2"),
+            ] as const);
+      const { suggested, guards } = draftFile(file, "text", before, after);
+      const passes = (view: JsonValue) =>
+        passingChecks(file, view, [...suggested, ...guards], "text").every(
+          Boolean,
+        );
+
+      expect(passes(after)).toBe(true);
+      expect(passes(partial)).toBe(false);
+      expect(passes(substituted)).toBe(false);
+    },
+  );
+
   it("keeps all ten exact counts when no slot remains for a total", () => {
     const file = "Documents/orders.csv";
     const fees = Array.from({ length: 10 }, (_, i) => `Fee${String(i)},5`);
