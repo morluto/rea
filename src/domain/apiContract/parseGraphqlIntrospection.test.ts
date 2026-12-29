@@ -476,6 +476,40 @@ it("keeps synthetic meta-fields model-only despite retained declarations", () =>
   });
 });
 
+it("keeps substituted canonical introspection fields model-only when the retained type differs", () => {
+  const document = introspection();
+  const type = document.__schema.types.find((row) => row.name === "__Type")!;
+  const name = (type.fields as Record<string, unknown>[]).find(
+    (field) => field.name === "name",
+  )!;
+  name.type = { kind: "SCALAR", name: "ID", ofType: null };
+  const report = successful(
+    document,
+    'query Q { __type(name: "User") { name kind } }',
+  );
+  expect(
+    report.fields.find((row) => row.field_key === "__Type.name")?.type_ref,
+  ).toBe("ID");
+  expect(
+    report.references.map((row) => [
+      row.field_name,
+      row.parent_type_name,
+      row.state,
+      row.reason,
+      row.schema_field_id === null ? null : "retained",
+      row.result_type,
+    ]),
+  ).toEqual([
+    ["__type", "Root", "model-only", "no-schema-source", null, "__Type"],
+    ["name", "__Type", "model-only", "no-schema-source", null, "String"],
+    ["kind", "__Type", "resolved", null, "retained", "__TypeKind!"],
+  ]);
+  expect(report.summary).toMatchObject({
+    unknown_references: 0,
+    model_only_references: 2,
+  });
+});
+
 it("refuses JSON without a __schema object and retains partial provenance", () => {
   const result = parse({ data: { viewer: { name: "x" } } });
   if (result.ok) throw new Error("Expected an input refusal");

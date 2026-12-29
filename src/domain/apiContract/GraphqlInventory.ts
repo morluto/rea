@@ -40,7 +40,10 @@ export class GraphqlInventory {
   readonly spreads: GraphqlContract["fragment_spreads"] = [];
   readonly diagnostics: GraphqlContract["diagnostics"] = [];
   readonly fieldIdsByStart = new Map<number, string>();
-  readonly fieldIdsByKey = new Map<string, string | null>();
+  readonly fieldDeclarationsByKey = new Map<
+    string,
+    { readonly fieldId: string; readonly typeRef: string } | null
+  >();
   readonly ambiguousTypeNames = new Set<string>();
   schemaDeclarations: GraphqlContract["source_coverage"]["schema_declarations"] =
     "unavailable";

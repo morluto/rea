@@ -315,13 +315,13 @@ export function* collectGraphqlIntrospectionFacts(
             );
             if (fieldName !== undefined) {
               const fieldKey = name + "." + fieldName;
-              if (inventory.fieldIdsByKey.has(fieldKey))
+              if (inventory.fieldDeclarationsByKey.has(fieldKey))
                 diagnose(
                   "introspection-field-duplicate",
                   `The introspection result declares field ${fieldKey} more than once; bindings to it stay ambiguous.`,
                   fieldPointer,
                 );
-              inventory.fieldIdsByKey.set(fieldKey, null);
+              inventory.fieldDeclarationsByKey.set(fieldKey, null);
             }
             if (++examined % 128 === 0) yield;
             continue;
@@ -339,14 +339,18 @@ export function* collectGraphqlIntrospectionFacts(
             source: fieldSource,
           };
           inventory.retain(inventory.fields, fact);
-          if (inventory.fieldIdsByKey.has(fact.field_key)) {
-            inventory.fieldIdsByKey.set(fact.field_key, null);
+          if (inventory.fieldDeclarationsByKey.has(fact.field_key)) {
+            inventory.fieldDeclarationsByKey.set(fact.field_key, null);
             diagnose(
               "introspection-field-duplicate",
               `The introspection result declares field ${fact.field_key} more than once; occurrences are retained and bindings to it stay ambiguous.`,
               fieldPointer,
             );
-          } else inventory.fieldIdsByKey.set(fact.field_key, fact.field_id);
+          } else
+            inventory.fieldDeclarationsByKey.set(fact.field_key, {
+              fieldId: fact.field_id,
+              typeRef: fact.type_ref,
+            });
           reference(referenceType.named, fieldPointer);
           if (++examined % 128 === 0) yield;
         }

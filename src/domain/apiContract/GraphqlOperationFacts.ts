@@ -47,12 +47,16 @@ const reference = (
     field === SchemaMetaFieldDef ||
     field === TypeMetaFieldDef ||
     field === TypeNameMetaFieldDef;
+  const declaration =
+    fieldKey === undefined
+      ? undefined
+      : inventory.fieldDeclarationsByKey.get(fieldKey);
   const ambiguousField =
-    !ambiguousScope &&
-    !syntheticMetaField &&
-    fieldKey !== undefined &&
-    inventory.fieldIdsByKey.has(fieldKey) &&
-    inventory.fieldIdsByKey.get(fieldKey) === null;
+    !ambiguousScope && !syntheticMetaField && declaration === null;
+  const matchingDeclaration =
+    declaration != null && declaration.typeRef === String(field?.type)
+      ? declaration
+      : undefined;
   const position = field?.astNode?.loc?.start;
   const fieldId =
     ambiguousScope || ambiguousField || syntheticMetaField
@@ -60,9 +64,7 @@ const reference = (
       : ((position === undefined
           ? undefined
           : inventory.fieldIdsByStart.get(position)) ??
-        (fieldKey === undefined
-          ? undefined
-          : (inventory.fieldIdsByKey.get(fieldKey) ?? undefined)));
+        matchingDeclaration?.fieldId);
   const source = graphqlSource(input.artifact, "operations", node);
   const state =
     fieldId !== undefined
