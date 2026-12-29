@@ -1,7 +1,7 @@
+import { cpSync } from "node:fs";
 import {
   access,
   chmod,
-  cp,
   mkdir,
   mkdtemp,
   readFile,
@@ -105,7 +105,7 @@ async function fixture() {
   if (initial === undefined)
     throw new Error("CI scope seed was not initialized");
   const directory = await mkdtemp(join(initial.root, "case-"));
-  await cp(initial.directory, directory, { recursive: true });
+  cpSync(initial.directory, directory, { recursive: true });
   return { directory, base: initial.base };
 }
 
