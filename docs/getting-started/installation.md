@@ -222,6 +222,10 @@ Review the setup plan before approving it. Use `rea update` for an npm or Bun
 global installation. For other installations, follow
 [the update instructions for your installation](#update-the-owning-installation).
 
+In a terminal, uninstall lists what it will remove and asks first. Add `--yes`
+to skip the question. It doesn't ask when the input or output is not a
+terminal, or with `--json` or another output option.
+
 - Run `rea uninstall` to remove REA-owned user registrations and managed skills.
 - Run `rea uninstall --project DIR` to remove REA-owned registrations from
   supported project files in that directory. This keeps user registrations,
