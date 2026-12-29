@@ -216,15 +216,12 @@ const stageBatch = async (
 
 const readStagedRecords = async (
   { directory, host, sizes }: BatchStage,
-  signal: AbortSignal,
   items: ArtifactBatchRecord[],
   mode: "report" | "recover",
 ) => {
-  const abortedBeforeReadback = signal.aborted;
   let firstFailure: { cause: unknown } | undefined;
   let recoveredBytes = 0;
   for (const [index, size] of sizes.entries()) {
-    if (!abortedBeforeReadback && signal.aborted) break;
     if (size === undefined) continue;
     try {
       if (mode === "recover" || firstFailure !== undefined)
@@ -268,10 +265,10 @@ export const runArtifactBatch = async (
       finalizationSignal = await stageBatch(stage, manifest, options);
     } catch (cause: unknown) {
       if (!(cause instanceof InternalInvariantError))
-        await readStagedRecords(stage, options.signal, report.items, "recover");
+        await readStagedRecords(stage, report.items, "recover");
       throw cause;
     }
-    await readStagedRecords(stage, options.signal, report.items, "report");
+    await readStagedRecords(stage, report.items, "report");
   } catch (cause: unknown) {
     if (cause instanceof InternalInvariantError) throw cause;
     failure =

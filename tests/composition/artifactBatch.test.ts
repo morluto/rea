@@ -200,16 +200,18 @@ it("retains completed Evidence when the next staging write runs out of space", a
   });
 });
 
-it("keeps the staging error and later readable records when recovery encounters invalid JSON", async () => {
-  const { options, directory } = batchFixture();
+it("keeps the staging error and later readable records when recovery encounters invalid JSON and cancellation", async () => {
+  const { options, controller, directory } = batchFixture();
   const writeError = new Error("write failed");
   vi.spyOn(options.host, "writeFile")
     .mockImplementationOnce(writeFile)
     .mockImplementationOnce(writeFile)
     .mockRejectedValueOnce(writeError);
-  vi.spyOn(options.host, "readFile").mockImplementationOnce(async (path) =>
-    Buffer.concat([Buffer.from("\uFEFF"), await readFile(path)]),
-  );
+  vi.spyOn(options.host, "readFile").mockImplementationOnce(async (path) => {
+    const data = await readFile(path);
+    controller.abort();
+    return Buffer.concat([Buffer.from("\uFEFF"), data]);
+  });
   const outcome = await runArtifactBatch(manifest, {
     ...options,
     inspect: async (path) => {
@@ -220,6 +222,9 @@ it("keeps the staging error and later readable records when recovery encounters 
   await expectRemoved(directory());
   if (outcome.ok) throw new Error("Expected staging failure");
   expect(outcome.error.cause).toBe(writeError);
+  expect(outcome.error.secondaryFailures).toMatchObject([
+    { cause: controller.signal.reason },
+  ]);
   expect(outcome.error.partialObservation).toMatchObject({
     summary: { total: 3, succeeded: 1, failed: 1 },
     items: [{ id: "b", path: "b", status: "error" }],
@@ -406,7 +411,7 @@ it("retains all Evidence as a cancellation when the last inspection succeeds aft
   expect(outcome.error.partialObservation).toEqual(completedReport);
 });
 
-it("stops readback on cancellation and retains the ordered records already read", async () => {
+it("retains every staged record in manifest order when cancellation arrives during readback", async () => {
   const { options, controller, directory } = batchFixture();
   const reads = vi
     .spyOn(options.host, "readFile")
@@ -417,7 +422,6 @@ it("stops readback on cancellation and retains the ordered records already read"
     });
   const outcome = await runArtifactBatch(manifest, options);
   await expectRemoved(directory());
-  expect(reads).toHaveBeenCalledTimes(1);
   if (outcome.ok) throw new Error("Expected readback cancellation");
   expect(outcome.error).toBeInstanceOf(AnalysisCancelledError);
   expect(outcome.error).toMatchObject({
@@ -425,10 +429,9 @@ it("stops readback on cancellation and retains the ordered records already read"
     cause: controller.signal.reason,
     cleanupIncomplete: false,
   });
-  expect(outcome.error.partialObservation).toEqual({
-    summary: completedReport.summary,
-    items: completedReport.items.slice(0, 1),
-  });
+  expect(outcome.error.partialObservation).toEqual(completedReport);
+  expect(reads).toHaveBeenCalledTimes(manifest.items.length);
+  expect(options.retainCleanup).not.toHaveBeenCalled();
 });
 
 it("retains the completed report when cancellation arrives during successful cleanup", async () => {
