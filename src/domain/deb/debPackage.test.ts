@@ -104,17 +104,37 @@ it("parses relationship alternatives, operators, and architecture qualifiers", (
   ]);
 });
 
-it("reads the obsolete < and > operators as dpkg does", () => {
+it("reads the obsolete < and > operators as dpkg does and keeps what was written", () => {
+  const unrestricted = { arch_qualifier: null, arch_restriction: null };
   expect(
     parseDebianRelationshipField(
-      "libold (< 2.0), libnew (>1:1.0-2) | libalt, libbad (<> 3.0)",
+      "libold (< 2.0), libnew (>1:1.0-2) | libalt (>= 1.0), libbad (<> 3.0)",
     ),
-  ).toMatchObject({
+  ).toEqual({
     groups: [
-      [{ name: "libold", operator: "<=", version: "2.0" }],
       [
-        { name: "libnew", operator: ">=", version: "1:1.0-2" },
-        { name: "libalt", operator: null },
+        {
+          ...unrestricted,
+          name: "libold",
+          operator: "<=",
+          obsolete_operator: "<",
+          version: "2.0",
+        },
+      ],
+      [
+        {
+          ...unrestricted,
+          name: "libnew",
+          operator: ">=",
+          obsolete_operator: ">",
+          version: "1:1.0-2",
+        },
+        {
+          ...unrestricted,
+          name: "libalt",
+          operator: ">=",
+          version: "1.0",
+        },
       ],
     ],
     unreadCount: 1,

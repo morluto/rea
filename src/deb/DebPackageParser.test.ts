@@ -1485,6 +1485,20 @@ it("checks relationship versions like Version and keeps valid alternatives", asy
   ]);
 });
 
+it("reports the declared obsolete operator without lowering coverage", async () => {
+  const report = await parse(
+    debPackageFixture({
+      controlText:
+        "Package: hello\nVersion: 1.0\nArchitecture: all\nBreaks: libold (< 2.0)\n",
+    }),
+  );
+  expect(report.control?.relationships.breaks).toMatchObject([
+    [{ name: "libold", operator: "<=", obsolete_operator: "<" }],
+  ]);
+  expect(report.issues).toEqual([]);
+  expect(report.coverage.status).toBe("complete");
+});
+
 it("keeps an unreadable dependency alternative as an issue and reports partial coverage", async () => {
   const report = await parse(
     debPackageFixture({

@@ -83,6 +83,10 @@ export const debPackageBudgetLimit =
 export const DEB_VERSION_OPERATORS = ["<<", "<=", "=", ">=", ">>"] as const;
 export type DebVersionOperator = (typeof DEB_VERSION_OPERATORS)[number];
 
+const OBSOLETE_DEB_VERSION_OPERATORS = ["<", ">"] as const;
+type ObsoleteDebVersionOperator =
+  (typeof OBSOLETE_DEB_VERSION_OPERATORS)[number];
+
 export const DEB_AR_MEMBER_ROLES = [
   "debian-binary",
   "control",
@@ -211,8 +215,13 @@ export const parseDebianVersion = (
 const OPERATOR_PATTERN = /^(<<|<=|=|>=|>>|[<>](?![<=>]))/u;
 
 const DPKG_READING_OF_OBSOLETE_OPERATORS: Readonly<
-  Record<string, DebVersionOperator>
+  Record<ObsoleteDebVersionOperator, DebVersionOperator>
 > = { "<": "<=", ">": ">=" };
+
+const isObsoleteOperator = (
+  operator: string,
+): operator is ObsoleteDebVersionOperator =>
+  Object.hasOwn(DPKG_READING_OF_OBSOLETE_OPERATORS, operator);
 
 export const MAX_DEB_RELATIONSHIP_ALTERNATIVES = 65_536;
 
@@ -282,6 +291,7 @@ type ParsedDebianDependency = {
   readonly name: string;
   readonly arch_qualifier: string | null;
   readonly operator: DebVersionOperator | null;
+  readonly obsolete_operator?: ObsoleteDebVersionOperator;
   readonly version: string | null;
   readonly arch_restriction: {
     readonly negated: boolean;
@@ -302,6 +312,7 @@ export const parseDebianDependency = (
   const arch_qualifier = nameMatch[2] ?? null;
   rest = rest.slice(nameMatch[0].length).trim();
   let operator: DebVersionOperator | null = null;
+  let obsoleteOperator: ObsoleteDebVersionOperator | null = null;
   let version: string | null = null;
   if (rest.startsWith("(")) {
     const close = rest.indexOf(")");
@@ -309,9 +320,10 @@ export const parseDebianDependency = (
     const inner = rest.slice(1, close).trim();
     const op = OPERATOR_PATTERN.exec(inner);
     if (op?.[1] === undefined) return null;
-    operator =
-      DPKG_READING_OF_OBSOLETE_OPERATORS[op[1]] ??
-      (op[1] as DebVersionOperator);
+    if (isObsoleteOperator(op[1])) {
+      obsoleteOperator = op[1];
+      operator = DPKG_READING_OF_OBSOLETE_OPERATORS[obsoleteOperator];
+    } else operator = op[1] as DebVersionOperator;
     version = inner.slice(op[0].length).trim();
     if (parseDebianVersion(version).issue !== null) return null;
     rest = rest.slice(close + 1).trim();
@@ -339,7 +351,16 @@ export const parseDebianDependency = (
     rest = rest.slice(close + 1).trim();
   }
   if (rest.length > 0) return null;
-  return { name, arch_qualifier, operator, version, arch_restriction };
+  return {
+    name,
+    arch_qualifier,
+    operator,
+    ...(obsoleteOperator === null
+      ? {}
+      : { obsolete_operator: obsoleteOperator }),
+    version,
+    arch_restriction,
+  };
 };
 
 export const parseDebianRelationshipField = (
@@ -414,6 +435,7 @@ const dependencySchema = z.strictObject({
   name: z.string().min(1),
   arch_qualifier: nullableText,
   operator: z.enum(DEB_VERSION_OPERATORS).nullable(),
+  obsolete_operator: z.enum(OBSOLETE_DEB_VERSION_OPERATORS).exactOptional(),
   version: nullableText,
   arch_restriction: archRestrictionSchema,
 });

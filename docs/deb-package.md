@@ -58,7 +58,8 @@ synopsis, Source, Multi-Arch, and Essential. Relationship fields
 Depends, Pre-Depends, Recommends, Suggests, Conflicts, Breaks, Replaces,
 Provides, and Enhances are parsed into groups of alternatives with version
 operators and architecture qualifiers. The obsolete operators `<` and `>` are
-reported as `<=` and `>=`, which is how `dpkg` reads them. Missing optional
+reported as `<=` and `>=`, which is how `dpkg` reads them, and
+`obsolete_operator` holds the operator the package declares. Missing optional
 fields stay `null`, not empty lists or empty strings.
 
 Relationship versions and `Version` use the same checks for epochs, empty
