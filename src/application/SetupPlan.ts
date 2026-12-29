@@ -26,7 +26,7 @@ import {
 import { redirectedWriteBlocker } from "./MsixPackageStorage.js";
 import type { DoctorReport } from "./Doctor.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
-import { connectableClientIds } from "./SetupNextStep.js";
+import { connectableClientIds, humanList } from "./SetupNextStep.js";
 import { registrationEnvironmentProposal } from "./UserConfigurationLocation.js";
 
 export interface SetupDiscovery {
@@ -198,14 +198,7 @@ export const planSetupActions = async (input: {
       selectedClients,
       input.host.registrationCommandBlocker,
     );
-  const registrationOwners = new Set<string>();
-  const writeClients = selectedClients.filter((client) => {
-    const owner = client.registrationOwner ?? client.name;
-    if (registrationOwners.has(owner)) return false;
-    registrationOwners.add(owner);
-    return true;
-  });
-  const inspections = await inspectSelectedClients(input, writeClients);
+  const inspections = await inspectSelectedClients(input, selectedClients);
   if ("blocker" in inspections)
     return blockedSetupPlan(
       selectedClients,
@@ -314,9 +307,18 @@ const inspectSelectedClients = async (
   | ClientInspections
   | { readonly blocker: string; readonly clientIds: readonly string[] }
 > => {
+  const byOwner = new Map<string, readonly SetupClient[]>();
+  for (const client of selectedClients) {
+    const owner = client.registrationOwner ?? client.name;
+    byOwner.set(owner, [...(byOwner.get(owner) ?? []), client]);
+  }
+  const writeClients = [...byOwner.values()].flatMap((sharing) =>
+    sharing.slice(0, 1).map((client) => ({ client, sharing })),
+  );
   const inspections = await Promise.all(
-    selectedClients.map(async (client) => ({
+    writeClients.map(async ({ client, sharing }) => ({
       client,
+      sharing,
       inspection: await input.host.inspectClientConfiguration(
         client,
         clientEnvironment(input, client.name),
@@ -324,9 +326,9 @@ const inspectSelectedClients = async (
       ),
     })),
   );
-  const invalid = inspections.flatMap(({ client, inspection }) =>
+  const invalid = inspections.flatMap(({ sharing, inspection }) =>
     inspection.status === "invalid"
-      ? [{ client, remediation: inspection.remediation }]
+      ? [{ sharing, remediation: inspection.remediation }]
       : [],
   );
   return invalid.length === 0
@@ -334,11 +336,13 @@ const inspectSelectedClients = async (
     : {
         blocker: invalid
           .map(
-            ({ client, remediation }) =>
-              `${client.displayName ?? client.name}: ${sentence(remediation)}`,
+            ({ sharing, remediation }) =>
+              `${humanList(sharing.map(({ displayName, name }) => displayName ?? name))}: ${sentence(remediation)}`,
           )
           .join(" "),
-        clientIds: invalid.map(({ client }) => client.name),
+        clientIds: invalid.flatMap(({ sharing }) =>
+          sharing.map(({ name }) => name),
+        ),
       };
 };
 
