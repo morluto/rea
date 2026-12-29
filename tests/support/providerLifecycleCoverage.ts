@@ -162,8 +162,8 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
       cleanup: covered(
         test(
-          "src/adb/AdbProvider.test.ts",
-          "retains failed snapshot cleanup with completed push Evidence until close retries",
+          "tests/boundary/providers/adb/adbInputSnapshotOwnership.test.ts",
+          "retains failed snapshot cleanup ownership and retries it on close",
         ),
         test(
           "tests/boundary/providers/adb/adbServerLifetime.test.ts",
@@ -176,8 +176,8 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
       retry: covered(
         test(
-          "src/adb/AdbProvider.test.ts",
-          "retains failed snapshot cleanup with completed push Evidence until close retries",
+          "tests/boundary/providers/adb/adbInputSnapshotOwnership.test.ts",
+          "retains failed snapshot cleanup ownership and retries it on close",
         ),
       ),
     },
