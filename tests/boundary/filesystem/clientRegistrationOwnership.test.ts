@@ -223,7 +223,7 @@ describe("a registration of another copy of the running REA build", () => {
     modules: string,
     {
       mcpEntry = 'import "./chunk-A1b2C3.js";',
-      chunk = true,
+      missing = "",
       dependencies = true,
     } = {},
   ): Promise<string> => {
@@ -235,8 +235,14 @@ describe("a registration of another copy of the running REA build", () => {
     });
     await mkdir(join(root, "dist", "mcp"), { recursive: true });
     await writeFile(join(root, "dist", "mcp", "main.js"), mcpEntry);
-    if (chunk)
-      await writeFile(join(root, "dist", "mcp", "chunk-A1b2C3.js"), "");
+    await mkdir(join(root, "dist", "cli-runtime"));
+    await mkdir(join(root, "scripts", "lib"));
+    for (const file of [
+      "dist/mcp/chunk-A1b2C3.js",
+      "dist/cli-runtime/cliBuiltinArguments.js",
+      "scripts/lib/runtime-admission.mjs",
+    ])
+      if (file !== missing) await writeFile(join(root, file), "");
     if (dependencies) {
       await mkdir(join(modules, dependency));
       await writeFile(join(modules, dependency, "package.json"), "{}");
@@ -303,7 +309,15 @@ describe("a registration of another copy of the running REA build", () => {
       "is another build of that version",
       { mcpEntry: 'import "./chunk-Z.js";' },
     ],
-    ["is missing a server file", { chunk: false }],
+    ["is missing a server file", { missing: "dist/mcp/chunk-A1b2C3.js" }],
+    [
+      "is missing a command file",
+      { missing: "dist/cli-runtime/cliBuiltinArguments.js" },
+    ],
+    [
+      "is missing a launcher file",
+      { missing: "scripts/lib/runtime-admission.mjs" },
+    ],
     ["is missing a dependency", { dependencies: false }],
   ])("is stale when it %s", async (_label, saved) => {
     expect((await inspect(saved)).status).toMatchObject({
