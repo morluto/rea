@@ -187,7 +187,7 @@ const readStreamName = (
   };
 };
 
-const codedSize = (
+export const managedCodedIndexSize = (
   name: CodedIndexName,
   rowCounts: readonly number[],
 ): 2 | 4 => {
@@ -423,7 +423,7 @@ const buildRowSizeContext = (
   heaps: HeapSizes,
 ): RowSizeContext => ({
   tableSize: (index) => tableSize(index, rowCounts),
-  codedSize: (name) => codedSize(name, rowCounts),
+  codedSize: (name) => managedCodedIndexSize(name, rowCounts),
   stringSize: heaps.string,
   guidSize: heaps.guid,
   blobSize: heaps.blob,
@@ -557,7 +557,7 @@ export const readManagedMetadataLayout = (
     blobIndexSize: header.heaps.blob,
     table: (index) => tables.get(index),
     tableIndexSize: (index) => tableSize(index, rowCounts),
-    codedIndexSize: (name) => codedSize(name, rowCounts),
+    codedIndexSize: (name) => managedCodedIndexSize(name, rowCounts),
   };
   attachManagedDecodeBudget(layout, budget);
   return layout;

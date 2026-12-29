@@ -444,6 +444,7 @@ interface ParseMethodsInput {
   readonly selected?: SelectedTypeTokens;
   readonly methodOffset?: number;
   readonly methodLimit?: number;
+  readonly selectedMethodRows?: number[] | undefined;
 }
 
 interface DecodeMethodContext {
@@ -457,6 +458,7 @@ interface DecodeMethodContext {
   readonly selected: SelectedTypeTokens;
   readonly methodOffset: number;
   readonly methodLimit: number;
+  readonly selectedMethodRows: number[] | undefined;
   readonly methods: DecodedMethod[];
   readonly unresolvedDefinitions: UnresolvedDefinition[];
   readonly core: Map<string, MemberCore>;
@@ -481,6 +483,7 @@ const decodeMethodRow = (
     selected,
     methodOffset,
     methodLimit,
+    selectedMethodRows,
     methods,
     unresolvedDefinitions,
     core,
@@ -498,6 +501,7 @@ const decodeMethodRow = (
   const produced = methods.length;
   readManagedValue(() => {
     const definition = readMethodDefinitionRow(bytes, layout, row);
+    if (selectedForEvidence) selectedMethodRows?.push(row);
     const {
       token,
       rowOffset,
@@ -649,6 +653,7 @@ export const parseMethods = ({
   selected = null,
   methodOffset = 0,
   methodLimit = Number.MAX_SAFE_INTEGER,
+  selectedMethodRows,
 }: ParseMethodsInput): {
   readonly methods: readonly DecodedMethod[];
   readonly core: ReadonlyMap<string, MemberCore>;
@@ -671,6 +676,7 @@ export const parseMethods = ({
     selected,
     methodOffset,
     methodLimit,
+    selectedMethodRows,
     methods,
     unresolvedDefinitions,
     core,

@@ -71,12 +71,19 @@ export class ManagedDecodeBudget {
   readonly #digests = new WeakMap<ArrayBufferLike, Map<string, string>>();
   readonly #prepaid = new WeakSet<object>();
 
-  constructor(readonly maximumBytes = DEFAULT_MANAGED_REPRESENTATION_BYTES) {
+  constructor(
+    readonly maximumBytes = DEFAULT_MANAGED_REPRESENTATION_BYTES,
+    sharedBytes?: Budget,
+  ) {
     if (!Number.isSafeInteger(maximumBytes) || maximumBytes < 1)
       throw invariantViolation(
         "max_metadata_representation_bytes must be a positive safe integer",
       );
-    this.#bytes = new Budget(maximumBytes);
+    this.#bytes = sharedBytes ?? new Budget(maximumBytes);
+  }
+
+  forRelatedMetadata(): ManagedDecodeBudget {
+    return new ManagedDecodeBudget(this.maximumBytes, this.#bytes);
   }
 
   reserve(bytes: number, offset: number | null): void {

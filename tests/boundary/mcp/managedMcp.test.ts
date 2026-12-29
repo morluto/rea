@@ -18,6 +18,12 @@ import { MANAGED_NATIVE_VERIFICATION_EXAMPLE } from "../../../src/contracts/mana
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { buildManagedPeFixture } from "../../../src/dotnet/ManagedPe.fixture.js";
+import {
+  buildPortablePdbFixture,
+  portablePdbGuidBytes,
+  PORTABLE_PDB_FIXTURE_STAMP,
+  PORTABLE_PDB_FIXTURE_GUID,
+} from "../../../src/dotnet/PortablePdb.fixture.js";
 import { elf } from "../../../src/domain/binaryTarget.fixture.js";
 import { managedMemberInspectionSchema } from "../../../src/domain/managed/managedArtifact.js";
 import { managedMemberComparisonResultSchema } from "../../../src/domain/managed/managedMemberComparison.js";
@@ -288,6 +294,74 @@ it("runs every managed static inspection independently of an active native targe
     },
   });
   await assertFieldMemberRefToken(client, fieldTokenPath);
+});
+
+it("accepts either Portable PDB selector through the managed MCP contract", async () => {
+  const directory = await createTestTempDirectory("rea-managed-pdb-mcp-");
+  const path = join(directory, "fixture.dll");
+  const pdbPath = join(directory, "fixture.pdb");
+  const pdb = buildPortablePdbFixture({
+    documents: [{ name: "/src/Program.cs" }],
+    methods: [
+      { document: 1, points: [{ il: 0, startLine: 3, startColumn: 1 }] },
+    ],
+  });
+  await writeFile(
+    path,
+    buildManagedPeFixture({
+      codeview: {
+        guid: portablePdbGuidBytes(PORTABLE_PDB_FIXTURE_GUID),
+        age: 1,
+        stamp: PORTABLE_PDB_FIXTURE_STAMP,
+      },
+      embeddedPortablePdb: pdb,
+    }),
+  );
+  await writeFile(pdbPath, pdb);
+  const { client } = await createApplicationMcpHarness({
+    session: createManagedStaticTestSession(),
+    clientIdentity: { name: "managed-pdb-mcp", version: "1.0.0" },
+  });
+  const name = "inspect_managed_members";
+  const tool = (await client.listTools()).tools.find(
+    (tool) => tool.name === name,
+  );
+  const ajv = new Ajv2020({ strict: false, validateFormats: false });
+  expect(tool?.inputSchema).toBeDefined();
+  const validate = ajv.compile(tool?.inputSchema ?? {});
+  const external = { path, pdb_path: pdbPath };
+  const embedded = { path, pdb_embedded: true };
+  for (const [arguments_, source] of [
+    [external, { kind: "external", path: pdbPath }],
+    [embedded, { kind: "embedded", path: null }],
+  ] as const) {
+    expect(validate(arguments_)).toBe(true);
+    expect(
+      await callStructured(client, { name, arguments: arguments_ }),
+    ).toMatchObject({
+      normalized_result: {
+        debug_map: {
+          status: "bound",
+          source,
+          identity: { status: "matched" },
+          methods: [
+            {
+              token: "0x06000001",
+              sequence_points: [{ il_offset: 0, start_line: 3, hidden: false }],
+            },
+          ],
+        },
+      },
+    });
+  }
+  expect(
+    (
+      await client.callTool({
+        name,
+        arguments: { ...external, pdb_embedded: true },
+      })
+    ).isError,
+  ).toBe(true);
 });
 
 it("compares observed call-target names through the managed MCP contract", async () => {
