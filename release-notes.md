@@ -6430,6 +6430,7 @@
 * inspect and compare two archives in one MCP loop ([#26228](https://github.com/morluto/rea/issues/26228)) ([9cce58a](https://github.com/morluto/rea/commit/9cce58a0159f8e616121779d67fe3ed4cf88a166))
 * **inspector:** share lifecycle discovery fixture ([cf77aaa](https://github.com/morluto/rea/commit/cf77aaa4ddd270d1ab585331fbdbe7fd01c726f3))
 * **install:** cut installer truncation checks to command boundaries ([#25917](https://github.com/morluto/rea/issues/25917)) ([8be5fbd](https://github.com/morluto/rea/commit/8be5fbd402eb09209b02016af7def334f67e94c6))
+* intercept file closes through the shared helper ([#26440](https://github.com/morluto/rea/issues/26440)) ([1d60b9f](https://github.com/morluto/rea/commit/1d60b9f8594c5dc92c246314cf64beb69af30651))
 * **interface-builder:** call the bundle analyzer directly ([#25318](https://github.com/morluto/rea/issues/25318)) ([907516d](https://github.com/morluto/rea/commit/907516dc2d6d0172262dc63eae43c814fdc9a2dc))
 * **investigation:** prove retry guidance by retaining the refused record after reset ([#24997](https://github.com/morluto/rea/issues/24997)) ([60289b5](https://github.com/morluto/rea/commit/60289b5365995bbbf23d3d7b367cc3134e2c9944))
 * **investigation:** require transitive evidence and exercise both cache outcomes together ([#25000](https://github.com/morluto/rea/issues/25000)) ([4529de3](https://github.com/morluto/rea/commit/4529de38b410770644888d6ea8b052d06fd152b8))
