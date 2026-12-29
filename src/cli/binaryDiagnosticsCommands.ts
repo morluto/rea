@@ -222,6 +222,25 @@ export const registerBinaryDiagnosticsCommands = (
   registerContractCommand(
     cli,
     logger,
+    contract("inspect_coff_object"),
+    {
+      description:
+        "Inspect an unlinked COFF object's sections, symbols and relocations",
+      positionals: ["path"],
+      callerPaths: ["path"],
+      fields: { path: { description: "Local COFF object file" } },
+    },
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/coffObject.js")
+        ).createCoffObjectService(),
+      "rea-coff-object",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
     contract("inspect_macho_function_starts"),
     {
       description:

@@ -1765,6 +1765,15 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     ),
   ),
+  "rea-coff-object": inProcess(
+    covered(
+      test(
+        "tests/acceptance/coffObjectCli.test.ts",
+        "lists COFF object symbols identically over CLI and MCP",
+      ),
+    ),
+    SHARED_INSPECTION_CANCEL,
+  ),
   "rea-pe-certificates": inProcess(
     covered(
       test(

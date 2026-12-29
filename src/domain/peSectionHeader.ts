@@ -63,15 +63,38 @@ export const readPeSectionHeader = (bytes: Buffer) => {
   const reader = new BinaryReader(bytes, true, "pe");
   const name = bytes.subarray(0, 8);
   const nul = name.indexOf(0);
-  const virtual_size = reader.u32(8);
-  const raw_size = reader.u32(16);
+  const {
+    virtualSize,
+    virtualAddress,
+    rawDataSize,
+    rawDataOffset,
+    characteristics,
+  } = readCoffSectionHeaderFields(reader, 0);
   return ok({
     name: name.toString("latin1", 0, nul < 0 ? name.length : nul),
-    virtual_size,
-    virtual_address: reader.u32(12),
-    raw_size,
-    offset: reader.u32(20),
-    characteristics: reader.u32(36),
-    size: Math.min(peSectionVirtualExtent(virtual_size, raw_size), raw_size),
+    virtual_size: virtualSize,
+    virtual_address: virtualAddress,
+    raw_size: rawDataSize,
+    offset: rawDataOffset,
+    characteristics,
+    size: Math.min(
+      peSectionVirtualExtent(virtualSize, rawDataSize),
+      rawDataSize,
+    ),
   });
 };
+
+export const readCoffSectionHeaderFields = (
+  reader: BinaryReader,
+  base: number,
+) => ({
+  virtualSize: reader.u32(base + 8),
+  virtualAddress: reader.u32(base + 12),
+  rawDataSize: reader.u32(base + 16),
+  rawDataOffset: reader.u32(base + 20),
+  relocationOffset: reader.u32(base + 24),
+  lineNumberOffset: reader.u32(base + 28),
+  relocationCount: reader.u16(base + 32),
+  lineNumberCount: reader.u16(base + 34),
+  characteristics: reader.u32(base + 36),
+});

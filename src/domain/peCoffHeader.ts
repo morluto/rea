@@ -67,13 +67,14 @@ export const readPeCoffHeader = (bytes: Buffer) => {
       kind: "malformed" as const,
       message: "PE COFF header is truncated",
     });
-  const record = new BinaryReader(bytes, true, "pe");
-  return ok({
-    machine: record.u16(0),
-    sectionCount: record.u16(2),
-    symbolTableOffset: record.u32(8),
-    symbolCount: record.u32(12),
-    optionalHeaderSize: record.u16(16),
-    characteristics: record.u16(18),
-  });
+  return ok(readCoffFileHeaderFields(new BinaryReader(bytes, true, "pe")));
 };
+
+export const readCoffFileHeaderFields = (record: BinaryReader) => ({
+  machine: record.u16(0),
+  sectionCount: record.u16(2),
+  symbolTableOffset: record.u32(8),
+  symbolCount: record.u32(12),
+  optionalHeaderSize: record.u16(16),
+  characteristics: record.u16(18),
+});

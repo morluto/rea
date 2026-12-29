@@ -375,6 +375,7 @@ export const ENTRY_FILES = Object.freeze(
         "elf/KernelBuildConfigProvider.ts",
         "elf/KernelModuleProvider.ts",
         "exports/NativeExportsProvider.ts",
+        "coff/CoffObjectProvider.ts",
         "hardening/BinaryHardeningProvider.ts",
         "initializers/NativeInitializersProvider.ts",
         "minidump/WindowsMinidumpProvider.ts",

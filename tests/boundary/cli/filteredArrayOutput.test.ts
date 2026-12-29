@@ -507,6 +507,11 @@ it.each([
   ["inspect_cpp_classes", "classes", { kind: "rtti", returned: 1, total: 2 }],
   ["inspect_dwarf_units", "units", {}],
   [
+    "inspect_coff_object",
+    "symbols",
+    { view: "symbols", returned: 1, total: 2 },
+  ],
+  [
     "inspect_delphi_map",
     "rows",
     { status: "partial", table_present: true, observed_matches: 2 },

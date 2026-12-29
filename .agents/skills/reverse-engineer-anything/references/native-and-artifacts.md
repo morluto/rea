@@ -300,6 +300,15 @@ plus SizeOfRawData; the loader's 512-byte rounded pointer is recorded per
 section and does not shorten that end. See
 [PE overlay](https://github.com/morluto/rea/blob/main/docs/guides/native/pe-overlay.md).
 
+## COFF object files
+
+Use `inspect_coff_object` for an explicit local unlinked `.obj` when the
+question is which sections, symbols (defined or undefined) and relocations a
+linker would see. The CLI equivalent is `inspect-coff-object PATH --view
+symbols`. A symbol with `section_number` 0 is undefined. Section contents, debug
+records and `/bigobj` files are not read. See
+[COFF object files](https://github.com/morluto/rea/blob/main/docs/guides/native/coff-objects.md).
+
 ## Binary hardening
 
 Use `inspect_binary_hardening` for an explicit local ELF, PE, or Mach-O file

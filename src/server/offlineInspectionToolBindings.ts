@@ -30,6 +30,7 @@ import type { PeLoadConfigService } from "../application/binaryDiagnostics/PeLoa
 import type { MachoFunctionStartsService } from "../application/binaryDiagnostics/MachoFunctionStartsService.js";
 import type { CppClassesService } from "../application/binaryDiagnostics/CppClassesService.js";
 import type { PeUnwindRangesService } from "../application/binaryDiagnostics/PeUnwindRangesService.js";
+import type { CoffObjectService } from "../application/binaryDiagnostics/CoffObjectService.js";
 import type { PeOverlayService } from "../application/binaryDiagnostics/PeOverlayService.js";
 import type { PeResourcesService } from "../application/binaryDiagnostics/PeResourcesService.js";
 import type { RecordedCrashService } from "../application/binaryDiagnostics/RecordedCrashService.js";
@@ -197,6 +198,12 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
       run: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<PeOverlayService>,
+  coffObject: ((service) => ({
+    inspect_coff_object: {
+      admission: "sdk",
+      run: (input, options) => service.inspect(input, options),
+    },
+  })) satisfies Bind<CoffObjectService>,
   releaseExposure: ((service) => ({
     audit_release_exposure: {
       admission: "sdk",

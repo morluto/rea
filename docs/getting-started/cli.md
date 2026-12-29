@@ -1665,6 +1665,11 @@ available fields, and read limits.
 See [PE overlay](../guides/native/pe-overlay.md) for the command and how it
 reports bytes after a PE image.
 
+### COFF object files
+
+See [COFF object files](../guides/native/coff-objects.md) for
+`inspect-coff-object`, the three views and what it refuses.
+
 ### Binary hardening
 
 See [binary hardening](../binary-hardening.md) for the command and how to

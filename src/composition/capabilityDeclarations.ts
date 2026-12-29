@@ -63,6 +63,7 @@ import {
   PE_IMPORTS_PROVIDER,
   PE_LOAD_CONFIG_PROVIDER,
   PE_UNWIND_RANGES_PROVIDER,
+  COFF_OBJECT_PROVIDER,
   CPP_CLASSES_PROVIDER,
   PE_OVERLAY_PROVIDER,
   PE_RESOURCES_PROVIDER,
@@ -555,6 +556,7 @@ export const CAPABILITY_DECLARATIONS = {
     PE_UNWIND_RANGES_PROVIDER,
     "inspect_pe_unwind_ranges",
   ),
+  coffObject: singleOperation(COFF_OBJECT_PROVIDER, "inspect_coff_object"),
   peOverlay: singleOperation(PE_OVERLAY_PROVIDER, "inspect_pe_overlay"),
   binaryHardening: singleOperation(
     BINARY_HARDENING_PROVIDER,

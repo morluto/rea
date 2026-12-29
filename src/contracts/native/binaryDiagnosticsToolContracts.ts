@@ -34,6 +34,10 @@ import {
   inspectPeLoadConfigInputSchema,
 } from "../../domain/native/peLoadConfig.js";
 import {
+  coffObjectSchema,
+  inspectCoffObjectInputSchema,
+} from "../../domain/native/coffObject.js";
+import {
   peUnwindRangesSchema,
   inspectPeUnwindRangesInputSchema,
 } from "../../domain/native/peUnwindRanges.js";
@@ -408,6 +412,31 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
       {
         title: "Find the class that owns a virtual function",
         input: { path: "/artifacts/program.exe", function_address: "0x1c5a0" },
+      },
+    ],
+  },
+  {
+    name: "inspect_coff_object",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_coff_object", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Inspect one unlinked COFF object (.obj; i386, x64, ARM, ARM64, ARM64EC): the header and a paged view of sections, symbols or relocations. Section contents, line numbers, debug records and linker directives are not decoded. /bigobj, import objects and linked images are unsupported; inconsistent tables fail without partial success.",
+    inputSchema: inspectCoffObjectInputSchema,
+    outputSchema: evidenceResultOf(coffObjectSchema),
+    examples: [
+      {
+        title: "List the sections of an object file",
+        input: { path: "/artifacts/main.obj" },
+      },
+      {
+        title: "Page its symbols",
+        input: { path: "/artifacts/main.obj", view: "symbols", limit: 100 },
+      },
+      {
+        title: "List relocations",
+        input: { path: "/artifacts/main.obj", view: "relocations" },
       },
     ],
   },

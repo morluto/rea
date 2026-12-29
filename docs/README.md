@@ -58,6 +58,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [PE exception-directory function ranges](guides/native/pe-unwind-ranges.md)
 - [C++ and MFC classes in programs and libraries](guides/native/cpp-classes.md)
 - [PE overlay](guides/native/pe-overlay.md)
+- [COFF object files](guides/native/coff-objects.md)
 - [Qt resources](guides/native/qt-resources.md)
 - [Amiga Hunk executables](guides/native/amiga-hunk-executables.md)
 - [Match native functions across builds](native-function-matching.md)

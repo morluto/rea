@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add `inspect_coff_object` (CLI `inspect-coff-object`) to read the header, sections, symbols and relocations of an unlinked Windows COFF object file. `/bigobj` and import objects are not supported yet. [#25012](https://github.com/morluto/rea/issues/25012).
 - Accept literal filenames and other positional arguments after `--` in registered CLI commands. [#25985](https://github.com/morluto/rea/issues/25985).
 
 - Preserve cancellation and completed systemd journal header pages when the reader fails to close. Keep cleanup available for retry. [#1065](https://github.com/morluto/rea/issues/1065).
