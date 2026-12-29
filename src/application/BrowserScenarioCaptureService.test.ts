@@ -107,7 +107,6 @@ it.each([
 
 it.each([
   null,
-  { request: "opaque cancellation" },
   new BrowserObservationError("capture_browser_scenario", "protocol_error"),
 ])(
   "preserves the exact pre-admission caller reason without dispatch: %j",

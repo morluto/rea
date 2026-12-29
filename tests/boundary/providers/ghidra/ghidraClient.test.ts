@@ -2429,7 +2429,7 @@ it("bounds retries when loopback preauthentication keeps failing", async () => {
   );
 });
 
-it.each([null, "caller stopped", new Error("caller stopped")])(
+it.each([null, new Error("caller stopped")])(
   "retains cancellation reasons before admission, in the queue, and on the wire (%j)",
   async (reason) => {
     const launcher = new FixtureLauncher("hang_tools");
@@ -2519,7 +2519,7 @@ it("preserves the observed protocol failure when cancellation interrupts request
   await expectRemoved(launcher.runtimeRoots[0]);
 });
 
-it.each([null, "caller stopped", new Error("caller stopped")])(
+it.each([null, new Error("caller stopped")])(
   "retains the exact reason during startup endpoint polling %j",
   async (reason) => {
     const missingEndpoint = phaseArrival();

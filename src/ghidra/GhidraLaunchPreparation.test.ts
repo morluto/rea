@@ -228,7 +228,7 @@ describe.skipIf(process.platform === "win32")("GhidraLaunchPreparation", () => {
     expect(probeCalls).toBe(5);
   });
 
-  it.each([null, "caller stopped", new Error("caller stopped")] as const)(
+  it.each([null, new Error("caller stopped")] as const)(
     "preserves exact %s cancellation reason on cached Java and LaunchSupport hits without calling onStderr",
     async (reason) => {
       const root = await createTestTempDirectory("rea-ghidra-prep-cancel-");

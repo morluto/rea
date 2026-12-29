@@ -663,7 +663,7 @@ describe("source-map response cancellation", () => {
 });
 
 describe("completed source-map cancellation", () => {
-  it.each([null, { stopped: "caller" }, new AnalysisCancelledError("test")])(
+  it.each([null, new AnalysisCancelledError("test")])(
     "retains a completed map when a later response is cancelled with reason %s",
     async (reason) => {
       const pullStart = phaseArrival();

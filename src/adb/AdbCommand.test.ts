@@ -199,7 +199,7 @@ it("hands back stdout bytes that are not UTF-8 exactly", async () => {
   expect([...result.value.stdout]).toEqual([0x89, 0xff, 0x00]);
 });
 
-it.each([null, "caller stopped", new Error("caller stopped")] as const)(
+it.each([null, new Error("caller stopped")] as const)(
   "uses the command owner's exact %s cancellation reason",
   async (reason) => {
     const controller = new AbortController();

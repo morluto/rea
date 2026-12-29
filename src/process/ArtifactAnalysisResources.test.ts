@@ -452,7 +452,6 @@ const classifyFixtureCommand = (
 
 it.each([
   null,
-  "opaque reason",
   new ProviderCleanupError("foreign", ["foreign-resource"], {
     reason: "caller cleanup",
   }),

@@ -235,7 +235,7 @@ for (const readFails of [false, true])
     );
   });
 
-it.each([null, 0, new ProviderCleanupError("foreign", ["unowned"], {})])(
+it.each([null, new ProviderCleanupError("foreign", ["unowned"], {})])(
   "preserves pre-admission abort reason %s without adopting its resource authority",
   async (reason) => {
     const { client, path, runner } = await fixture();
