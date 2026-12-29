@@ -1,5 +1,5 @@
+import { listenOnLoopback } from "../../tests/support/listenOnLoopback.js";
 import { createServer } from "node:http";
-import { once } from "node:events";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -147,11 +147,7 @@ it.each([null, false, { caller: "cancel" }] as const)(
       response.writeHead(200);
       response.write("first chunk");
     });
-    server.listen(0, "127.0.0.1");
-    await once(server, "listening");
-    const address = server.address();
-    if (address === null || typeof address === "string")
-      throw new Error("Expected a TCP listener");
+    const address = await listenOnLoopback(server);
     const controller = new AbortController();
     const nativeFetch = globalThis.fetch;
     vi.stubGlobal("fetch", async (_url: string, options: RequestInit) => {

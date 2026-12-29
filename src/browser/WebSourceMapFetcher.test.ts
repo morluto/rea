@@ -1,6 +1,6 @@
+import { listenOnLoopback } from "../../tests/support/listenOnLoopback.js";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
-import { once } from "node:events";
 
 import { expect, it, vi } from "vitest";
 
@@ -951,11 +951,7 @@ it.each([null, false])(
       response.writeHead(200, { "content-type": "application/json" });
       response.write('{"version":3,');
     });
-    server.listen(0, "127.0.0.1");
-    await once(server, "listening");
-    const address = server.address();
-    if (address === null || typeof address === "string")
-      throw new Error("Expected TCP address");
+    const address = await listenOnLoopback(server);
     const url = `http://127.0.0.1:${address.port}/map`;
     const controller = new AbortController();
     let delivered!: () => void;
@@ -1037,12 +1033,7 @@ it("keeps actual stalled HTTP headers and body deadlines local to their maps", a
         .writeHead(200, { "content-type": "application/json" })
         .write('{"version":3,');
   });
-  const listening = once(server, "listening");
-  server.listen(0, "127.0.0.1");
-  await listening;
-  const address = server.address();
-  if (address === null || typeof address === "string")
-    throw new Error("Expected TCP address");
+  const address = await listenOnLoopback(server);
   const origin = `http://127.0.0.1:${address.port}`;
   const deadline = 13_700;
   const controller = new AbortController();

@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../../support/listenOnLoopback.js";
 import { createServer } from "node:http";
 import { Client } from "@modelcontextprotocol/client";
 import { expect, it, vi } from "vitest";
@@ -165,10 +166,7 @@ const startEndpoint = async (
       }
     });
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (address === null || typeof address === "string")
-    throw new Error("Expected TCP listener");
+  const address = await listenOnLoopback(server);
   const url = new URL(`http://127.0.0.1:${address.port}/mcp`);
   const connection = createStreamableHttpJebMcpConnection(url, timeouts);
   return {

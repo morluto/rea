@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../../support/listenOnLoopback.js";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { createServer as createNetServer, type Socket } from "node:net";
@@ -291,13 +292,7 @@ describe("CDP handshake cancellation", () => {
       socket.once("close", () => sockets.delete(socket));
       socket.resume();
     });
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(0, "127.0.0.1", resolve);
-    });
-    const address = server.address();
-    if (address === null || typeof address === "string")
-      throw new Error("Expected a TCP listener address");
+    const address = await listenOnLoopback(server);
     const controller = new AbortController();
     const reason = new Error("cancel pending CDP handshake");
     const connecting = CdpConnection.connect(
@@ -591,13 +586,7 @@ const startOversizedFrameServer = async (payloadBytes: number) => {
       socket.write(header);
     });
   });
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
-  });
-  const address = server.address();
-  if (address === null || typeof address === "string")
-    throw new TypeError("Expected a TCP listener address");
+  const address = await listenOnLoopback(server);
   return {
     url: `ws://127.0.0.1:${String(address.port)}`,
     async close(): Promise<void> {

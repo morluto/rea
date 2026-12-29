@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../../support/listenOnLoopback.js";
 import { spawn } from "node:child_process";
 import { readFile, symlink, writeFile } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
@@ -169,13 +170,7 @@ it
       });
       socket.once("close", () => peerClosed.resolve());
     });
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(0, "127.0.0.1", resolve);
-    });
-    const address = server.address();
-    if (address === null || typeof address === "string")
-      throw new Error("No fixture listener");
+    const address = await listenOnLoopback(server);
     let runner: ReturnType<typeof spawn> | undefined;
     let closed:
       | Promise<{ code: number | null; signal: string | null }>

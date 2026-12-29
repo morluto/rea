@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../../../support/listenOnLoopback.js";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { access, mkdir } from "node:fs/promises";
@@ -515,12 +516,7 @@ describe("GhidraClient startup/close coordination characterization", () => {
           });
         });
       });
-      await new Promise<void>((resolve) => {
-        server.listen(0, "127.0.0.1", () => resolve());
-      });
-      const addr = server.address();
-      if (addr === null || typeof addr === "string")
-        throw new Error("Expected TCP server address");
+      const addr = await listenOnLoopback(server);
       const { port } = addr;
       const children: ReturnType<typeof spawn>[] = [];
       const launcher: GhidraLauncher = {
