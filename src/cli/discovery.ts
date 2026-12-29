@@ -27,7 +27,8 @@ import {
   type LlmsSource,
 } from "./commandManifests.js";
 import { cliCommand, cliCommands } from "./commandRegistry.js";
-import { suggestCommand } from "./commandSuggestion.js";
+import { suggestRootCommand } from "./rootCommandSuggestion.js";
+import { cliInvocation } from "../application/ClientRegistrationIdentity.js";
 import { unknownCommandReply } from "./unknownCommandReply.js";
 import { cliFailurePresentation, renderFailure } from "./outputEnvelope.js";
 import {
@@ -94,6 +95,9 @@ const rootHelpCommands = (cli: CliInstance): readonly HelpCommandRow[] =>
     name,
     description: definition.description,
   }));
+
+const publicInvocation = ({ variables, platform }: UpdateEnvironment): string =>
+  cliInvocation(variables, platform);
 
 const rootPage = (cli: CliInstance, invocation: Invocation): string =>
   formatRootHelp(cli.name, invocation.rootCommands ?? rootHelpCommands(cli));
@@ -314,22 +318,24 @@ const llmsAnswer = (
 const schemaAnswer = (
   cli: CliInstance,
   global: CliGlobalArguments,
-  { started, stdoutIsTerminal, rootCommands }: Invocation,
+  { environment, started, stdoutIsTerminal, rootCommands }: Invocation,
 ): DiscoveryAnswer | undefined => {
   const name = global.command[0]!;
   const entry = cliCommands(cli).find((command) => command.name === name);
   const controls = readCliOutputArguments(global);
   const { format, formatExplicit, validation } = controls;
   if (entry === undefined) {
-    const suggestion = suggestCommand(
+    const suggestion = suggestRootCommand(
       name,
       (rootCommands ?? cliCommands(cli)).map((command) => command.name),
     );
     const { command, cta, failure } = unknownCommandReply({
       name: cli.name,
+      invocation: publicInvocation(environment),
       global,
       commandIndex: 0,
-      suggestion,
+      suggestion: suggestion?.name,
+      keepsArguments: suggestion?.keepsArguments ?? true,
     });
     if (!structuredOutputRequested(controls) || !validation.ok)
       return answer(`Error: ${failure.message}`, 1);
@@ -419,7 +425,7 @@ const unknownCommandAnswer = (
   const selectedFormat = controls.formatExplicit ? controls.format : "toon";
   const human = stdoutIsTerminal && !structuredOutputRequested(controls);
   const unknown = global.command[0]!;
-  const suggestion = suggestCommand(unknown, [
+  const suggestion = suggestRootCommand(unknown, [
     ...(rootCommands ?? cliCommands(cli)).map(({ name }) => name),
     "completions",
     "mcp",
@@ -433,9 +439,11 @@ const unknownCommandAnswer = (
       : updateNoticeCta(cli.name, update, environment).commands;
   const { command, cta, failure } = unknownCommandReply({
     name: cli.name,
+    invocation: publicInvocation(environment),
     global,
     commandIndex: 0,
-    suggestion,
+    suggestion: suggestion?.name,
+    keepsArguments: suggestion?.keepsArguments ?? true,
     additionalCommands: notice,
   });
   return failureAnswer(
