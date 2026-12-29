@@ -103,7 +103,9 @@ const targets: readonly BinaryTarget[] = [
     managed: false,
     executableRole: "application",
   },
-  ...(["x86", "x86_64", "arm", "arm64", "6502", "m68k", "8051"] as const).map(
+  ...(
+    ["x86", "x86_64", "arm", "arm64", "6502", "m68k", "8051", "mcs96"] as const
+  ).map(
     (architecture) => ({
       ...executable,
       format: "raw-binary" as const,
