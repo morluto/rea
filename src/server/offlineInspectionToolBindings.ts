@@ -26,6 +26,7 @@ import type { NativeExportsService } from "../application/binaryDiagnostics/Nati
 import type { NativeInitializersService } from "../application/binaryDiagnostics/NativeInitializersService.js";
 import type { PeCertificatesService } from "../application/binaryDiagnostics/PeCertificatesService.js";
 import type { PeImportsService } from "../application/binaryDiagnostics/PeImportsService.js";
+import type { PeRichHeaderService } from "../application/binaryDiagnostics/PeRichHeaderService.js";
 import type { PeLoadConfigService } from "../application/binaryDiagnostics/PeLoadConfigService.js";
 import type { MachoFunctionStartsService } from "../application/binaryDiagnostics/MachoFunctionStartsService.js";
 import type { CppClassesService } from "../application/binaryDiagnostics/CppClassesService.js";
@@ -221,6 +222,12 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
       summary: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<PeImportsService>,
+  peRichHeader: ((service) => ({
+    inspect_pe_rich_header: {
+      admission: "application",
+      run: (input, options) => service.inspect(input, options),
+    },
+  })) satisfies Bind<PeRichHeaderService>,
   windowsMinidump: ((service) => ({
     inspect_windows_minidump: {
       admission: "application",

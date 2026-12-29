@@ -242,6 +242,7 @@ const pathRequests: readonly [string, Record<string, unknown>][] = [
   ["inspect_windows_minidump", { path: nul }],
   ["inspect_pe_certificates", { path: nul }],
   ["inspect_pe_imports", { path: nul }],
+  ["inspect_pe_rich_header", { path: nul }],
   ["inspect_windows_shortcut", { path: nul }],
   ["inspect_native_exports", { path: nul }],
   ["inspect_elf_notes", { path: nul }],

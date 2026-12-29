@@ -1819,6 +1819,15 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     ),
     SHARED_INSPECTION_CANCEL,
   ),
+  "rea-pe-rich-header": inProcess(
+    covered(
+      test(
+        "tests/acceptance/peRichHeaderCli.test.ts",
+        "reads the same Rich header through the CLI and MCP",
+      ),
+    ),
+    typedFailures("tests/boundary/filesystem/peRichHeader.test.ts"),
+  ),
   "rea-pe-unwind-ranges": inProcess(
     covered(
       test(

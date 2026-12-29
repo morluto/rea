@@ -262,6 +262,12 @@ export const PE_LOAD_CONFIG_PROVIDER = Object.freeze({
   version: "1",
 } as const);
 
+export const PE_RICH_HEADER_PROVIDER = Object.freeze({
+  id: "rea-pe-rich-header",
+  name: "REA PE Rich header parser",
+  version: "1",
+} as const);
+
 export const PE_OVERLAY_PROVIDER = Object.freeze({
   id: "rea-pe-overlay",
   name: "REA PE overlay parser",

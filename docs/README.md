@@ -55,6 +55,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [PE Authenticode certificate tables](pe-certificates.md)
 - [PE import and delay-load tables](pe-imports.md)
 - [PE TLS callbacks and load configuration](pe-load-config.md)
+- [PE Rich header](guides/native/pe-rich-header.md)
 - [PE exception-directory function ranges](guides/native/pe-unwind-ranges.md)
 - [C++ and MFC classes in programs and libraries](guides/native/cpp-classes.md)
 - [PE overlay](guides/native/pe-overlay.md)

@@ -1665,6 +1665,17 @@ retained views.
 See [PE TLS and load configuration](../pe-load-config.md) for the command,
 available fields, and read limits.
 
+### PE Rich header
+
+```sh
+rea inspect-pe-rich-header /absolute/path/to/application.exe --json
+```
+
+Reports the Rich header's product IDs, builds and use counts, and whether its
+checksum reproduces the stored key, without execution. Use `--max-entries` and
+`--max-file-bytes` to set read budgets. See
+[PE Rich header](../guides/native/pe-rich-header.md).
+
 ### PE overlay
 
 See [PE overlay](../guides/native/pe-overlay.md) for the command and how it

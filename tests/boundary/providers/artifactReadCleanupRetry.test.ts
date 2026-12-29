@@ -70,6 +70,9 @@ import { PeResourcesProvider } from "../../../src/native/pe/PeResourcesProvider.
 import { createGoBinaryFixture } from "../../fixtures/go/image.js";
 import { labviewContainer } from "../../fixtures/labview/rsrc.js";
 import { peResourceFixture } from "../../../src/domain/pe/peResources.fixture.js";
+import { peRichHeaderImage } from "../../../src/native/pe/PeRichHeader.fixture.js";
+import { PeRichHeaderProvider } from "../../../src/native/pe/PeRichHeaderProvider.js";
+import { inspectPeRichHeaderInputSchema } from "../../../src/domain/native/peRichHeader.js";
 
 const bindInspection = <Input, Report>(
   provider: {
@@ -102,6 +105,16 @@ it.each([
     bytes: () => peResourceFixture().bytes,
     create: (path: string) =>
       bindInspection(new PeResourcesProvider(), { path, ...fileLimits }),
+  },
+  {
+    name: "PE Rich header",
+    filename: "program.exe",
+    bytes: () => peRichHeaderImage(),
+    create: (path: string) =>
+      bindInspection(
+        new PeRichHeaderProvider(),
+        inspectPeRichHeaderInputSchema.parse({ path }),
+      ),
   },
   {
     name: "LabVIEW artifact",
