@@ -1044,7 +1044,7 @@ jobs:
         run: node scripts/ci/plan-test-shards.mjs >> "$GITHUB_OUTPUT"
       - name: Prepare shared CLI and MCP test data
         if: needs.changes.outputs.code == 'true' && needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full'
-        run: node --import tsx scripts/ci/prepare-fast-test-data.mjs
+        run: node scripts/ci/prepare-fast-test-data.mjs
       - name: Prepare the test distribution
         id: runtime
         if: &publish-test-runtime >-
