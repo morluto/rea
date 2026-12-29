@@ -179,10 +179,18 @@ export const referencesOf = (path, source) => {
 };
 
 export const mayImport = (file, source, targets) => {
-  if (/%[\da-fA-F]{2}/u.test(source)) return true;
+  let decoded;
+  if (/%[\da-fA-F]{2}/u.test(source)) {
+    try {
+      decoded = source.replace(/(?:%[\da-fA-F]{2})+/gu, decodeURIComponent);
+    } catch {
+      return true;
+    }
+  }
   for (const target of targets) {
     const stem = posix.basename(target).replace(/\.m?ts$/u, ".");
-    if (source.includes(stem) || file.includes(stem)) return true;
+    if (source.includes(stem) || file.includes(stem) || decoded?.includes(stem))
+      return true;
   }
   return false;
 };
