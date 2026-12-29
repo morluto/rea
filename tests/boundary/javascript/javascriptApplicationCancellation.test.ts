@@ -1,3 +1,5 @@
+import type { ProgressReporter } from "../../../src/ports/ProgressReporter.js";
+import type { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
 import { setImmediate } from "node:timers";
 import { mkdir, open, realpath, symlink, writeFile } from "node:fs/promises";
 import { javascriptSourceAnalysis } from "../../../src/composition/javascriptSourceAnalysis.js";
@@ -17,6 +19,75 @@ import { analyzeJavaScriptApplication } from "../../support/javascriptApplicatio
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
 import { JavaScriptAnalysisWorker } from "../../../src/javascript/analysis/JavaScriptAnalysisWorker.js";
 
+type ProgressEvent = Parameters<ProgressReporter["report"]>[0];
+
+const cancellableAnalysis = async (
+  root: string,
+  observe: (event: ProgressEvent, cancel: () => void) => void,
+) => {
+  const controller = new AbortController();
+  const reason = { request: "caller cancelled JavaScript analysis" };
+  const result = await analyzeJavaScriptApplication(
+    { input_path: root, format: "directory" },
+    {
+      signal: controller.signal,
+      progress: {
+        async report(event) {
+          observe(event, () => controller.abort(reason));
+        },
+      },
+    },
+  );
+  if (result.ok) throw new Error("Cancelled analysis must return a failure");
+  return { error: result.error, reason, signal: controller.signal };
+};
+
+const cancelledApplication = (error: AnalysisError) =>
+  z
+    .object({
+      code: z.literal("cancelled"),
+      details: z.object({
+        partial_observation: z.object({
+          normalized_result: javascriptApplicationAnalysisResultSchema,
+        }),
+      }),
+    })
+    .parse(projectAnalysisError(error)).details.partial_observation
+    .normalized_result;
+
+const denyWorkerRemoval = (onDenied?: () => void) => {
+  const observed: { path?: string } = {};
+  let denied = true;
+  const originalClose = PrivateRuntimeRoot.prototype.close;
+  const close = vi
+    .spyOn(PrivateRuntimeRoot.prototype, "close")
+    .mockImplementation(async function (this: PrivateRuntimeRoot) {
+      if (basename(this.path).startsWith("rea-javascript-analysis-")) {
+        observed.path = this.path;
+        onDenied?.();
+        if (denied) throw new Error("worker root removal failed");
+      }
+      await originalClose.call(this);
+    });
+  const reuse = vi
+    .spyOn(JavaScriptAnalysisWorker.prototype, "canReuse")
+    .mockReturnValue(false);
+  const scope = new ArtifactResourceScope();
+  const allowRemoval = () => {
+    denied = false;
+  };
+  onTestFinished(async () => {
+    allowRemoval();
+    try {
+      await scope.close();
+    } finally {
+      close.mockRestore();
+      reuse.mockRestore();
+    }
+  });
+  return { observed, scope, allowRemoval };
+};
+
 it.each(["worker-phase", "final-cleanup", "no-cancellation"] as const)(
   "preserves the primary through failed worker cleanup and exact-owner retry: %s",
   async (timing) => {
@@ -24,34 +95,8 @@ it.each(["worker-phase", "final-cleanup", "no-cancellation"] as const)(
     await writeFile(join(root, "main.js"), "export const observed = 7;");
     const controller = new AbortController();
     const reason = { request: "cancelled while worker resources remain owned" };
-    let denyRemoval = true;
-    let runtimePath: string | undefined;
-    const originalClose = PrivateRuntimeRoot.prototype.close;
-    const close = vi
-      .spyOn(PrivateRuntimeRoot.prototype, "close")
-      .mockImplementation(async function (this: PrivateRuntimeRoot) {
-        if (basename(this.path).startsWith("rea-javascript-analysis-")) {
-          runtimePath = this.path;
-          if (timing === "final-cleanup") controller.abort(reason);
-          if (denyRemoval)
-            throw new Error(
-              "controlled JavaScript worker root removal failure",
-            );
-        }
-        await originalClose.call(this);
-      });
-    const reuse = vi
-      .spyOn(JavaScriptAnalysisWorker.prototype, "canReuse")
-      .mockReturnValue(false);
-    const scope = new ArtifactResourceScope();
-    onTestFinished(async () => {
-      denyRemoval = false;
-      try {
-        await scope.close();
-      } finally {
-        close.mockRestore();
-        reuse.mockRestore();
-      }
+    const { observed, scope, allowRemoval } = denyWorkerRemoval(() => {
+      if (timing === "final-cleanup") controller.abort(reason);
     });
     const result = await analyzeOwnedApplication(
       { input_path: root, format: "directory" },
@@ -71,9 +116,9 @@ it.each(["worker-phase", "final-cleanup", "no-cancellation"] as const)(
       },
     );
     if (result.ok) throw new Error("Expected cleanup failure");
-    expect(runtimePath).toBeDefined();
+    expect(observed.path).toBeDefined();
     expect(result.error.cleanupIncomplete).toBe(true);
-    expect(result.error.cleanupResources).toContain(runtimePath);
+    expect(result.error.cleanupResources).toContain(observed.path);
     expect(projectAnalysisError(result.error)).toMatchObject({
       code: "cleanup_incomplete",
       details: { partial_observation: expect.any(Object) },
@@ -82,7 +127,7 @@ it.each(["worker-phase", "final-cleanup", "no-cancellation"] as const)(
       expect(result.error.cleanupPrimary).toBeDefined();
       expect(result.error.cleanupPrimary?.cause).toBe(reason);
     }
-    denyRemoval = false;
+    allowRemoval();
     await scope.close();
     expect(result.error.cleanupIncomplete).toBe(false);
     expect(result.error.cleanupResources).toEqual([]);
@@ -102,31 +147,7 @@ it("retains worker cleanup when progress reporting fails during analysis", async
   await writeFile(join(root, "second.js"), "export const later = 8;");
   const primary = new Error("progress reporting failed");
   let sourceReports = 0;
-  let denyRemoval = true;
-  let runtimePath: string | undefined;
-  const originalClose = PrivateRuntimeRoot.prototype.close;
-  const close = vi
-    .spyOn(PrivateRuntimeRoot.prototype, "close")
-    .mockImplementation(async function (this: PrivateRuntimeRoot) {
-      if (basename(this.path).startsWith("rea-javascript-analysis-")) {
-        runtimePath = this.path;
-        if (denyRemoval) throw new Error("worker root removal failed");
-      }
-      await originalClose.call(this);
-    });
-  const reuse = vi
-    .spyOn(JavaScriptAnalysisWorker.prototype, "canReuse")
-    .mockReturnValue(false);
-  const scope = new ArtifactResourceScope();
-  onTestFinished(async () => {
-    denyRemoval = false;
-    try {
-      await scope.close();
-    } finally {
-      close.mockRestore();
-      reuse.mockRestore();
-    }
-  });
+  const { observed, scope, allowRemoval } = denyWorkerRemoval();
   const result = await analyzeOwnedApplication(
     { input_path: root, format: "directory" },
     scope,
@@ -144,11 +165,11 @@ it("retains worker cleanup when progress reporting fails during analysis", async
     },
   );
   if (result.ok) throw new Error("Expected progress failure");
-  expect(runtimePath).toBeDefined();
+  expect(observed.path).toBeDefined();
   expect(result.error.cleanupIncomplete).toBe(true);
-  expect(result.error.cleanupResources).toContain(runtimePath);
+  expect(result.error.cleanupResources).toContain(observed.path);
   expect(result.error.cause).toMatchObject({ cause: { cause: primary } });
-  denyRemoval = false;
+  allowRemoval();
   await scope.close();
   expect(result.error.cleanupIncomplete).toBe(false);
 });
@@ -205,15 +226,7 @@ it.each(["during cleanup", "on the next control turn"] as const)(
         },
       },
     });
-    const partial = z
-      .object({
-        details: z.object({
-          partial_observation: z.object({
-            normalized_result: javascriptApplicationAnalysisResultSchema,
-          }),
-        }),
-      })
-      .parse(projected).details.partial_observation.normalized_result;
+    const partial = cancelledApplication(result.error);
     expect(partial.statistics).toMatchObject({
       relevant_files: 1,
       parsed_javascript_files: 1,
@@ -255,36 +268,15 @@ it("preserves imported manifest status when cancelled before visiting manifests"
       .join("\n"),
   );
   await writeFile(join(root, "b.cjs"), "module.exports = 1;");
-  const controller = new AbortController();
-  const reason = { request: "caller cancelled JavaScript analysis" };
   const visited: string[] = [];
-  const result = await analyzeJavaScriptApplication(
-    { input_path: root, format: "directory" },
-    {
-      signal: controller.signal,
-      progress: {
-        async report(event) {
-          if (event.phase !== "parse_javascript_source") return;
-          visited.push(event.message);
-          if (event.message.includes("b.cjs")) controller.abort(reason);
-        },
-      },
-    },
-  );
-  if (result.ok) throw new Error("Cancelled analysis must return a failure");
-  expect(result.error.cause).toBe(reason);
-  const failure = projectAnalysisError(result.error);
-  expect(failure.code).toBe("cancelled");
+  const { error, reason } = await cancellableAnalysis(root, (event, cancel) => {
+    if (event.phase !== "parse_javascript_source") return;
+    visited.push(event.message);
+    if (event.message.includes("b.cjs")) cancel();
+  });
+  expect(error.cause).toBe(reason);
   expect(visited).toHaveLength(2);
-  const { graph } = z
-    .object({
-      details: z.object({
-        partial_observation: z.object({
-          normalized_result: javascriptApplicationAnalysisResultSchema,
-        }),
-      }),
-    })
-    .parse(failure).details.partial_observation.normalized_result;
+  const { graph } = cancelledApplication(error);
   for (const [name, , status] of manifests)
     expect(
       graph.edges.find(
@@ -317,40 +309,19 @@ it("keeps cancellation before native metadata out of AST scopes and semantic mod
       ] as const
     ).map(([path, content]) => writeFile(join(root, path), content)),
   );
-  const controller = new AbortController();
-  const reason = { request: "caller cancelled JavaScript analysis" };
   let reachedNativeMetadata = false;
-  const result = await analyzeJavaScriptApplication(
-    { input_path: root, format: "directory" },
-    {
-      signal: controller.signal,
-      progress: {
-        async report(event) {
-          if (
-            event.phase === "process_javascript_artifact_metadata" &&
-            event.message.includes("b.node")
-          ) {
-            reachedNativeMetadata = true;
-            controller.abort(reason);
-          }
-        },
-      },
-    },
-  );
+  const { error, reason } = await cancellableAnalysis(root, (event, cancel) => {
+    if (
+      event.phase === "process_javascript_artifact_metadata" &&
+      event.message.includes("b.node")
+    ) {
+      reachedNativeMetadata = true;
+      cancel();
+    }
+  });
   expect(reachedNativeMetadata).toBe(true);
-  if (result.ok) throw new Error("Cancelled analysis must return a failure");
-  expect(result.error.cause).toBe(reason);
-  const partial = z
-    .object({
-      code: z.literal("cancelled"),
-      details: z.object({
-        partial_observation: z.object({
-          normalized_result: javascriptApplicationAnalysisResultSchema,
-        }),
-      }),
-    })
-    .parse(projectAnalysisError(result.error)).details
-    .partial_observation.normalized_result;
+  expect(error.cause).toBe(reason);
+  const partial = cancelledApplication(error);
   expect(partial.statistics.parsed_javascript_files).toBe(1);
   expect(partial.graph.nodes.some(({ kind }) => kind === "native-addon")).toBe(
     true,
@@ -409,27 +380,12 @@ it("interrupts semantic graph commitment before result validation", async () => 
         `export function inspect${index}(value) { return JSON.stringify(value); }`,
     ).join("\n"),
   );
-  const controller = new AbortController();
-  const reason = { request: "caller cancelled JavaScript analysis" };
   const phases: string[] = [];
-  const result = await analyzeJavaScriptApplication(
-    { input_path: root, format: "directory" },
-    {
-      signal: controller.signal,
-      progress: {
-        async report(event) {
-          phases.push(event.phase);
-          if (event.phase === "seal_javascript_semantic_graph")
-            setImmediate(() => controller.abort(reason));
-        },
-      },
-    },
-  );
-  if (result.ok)
-    throw new Error(
-      "Cancelled commitment must not publish a successful analysis",
-    );
-  expect(projectAnalysisError(result.error)).toMatchObject({
+  const { error } = await cancellableAnalysis(root, (event, cancel) => {
+    phases.push(event.phase);
+    if (event.phase === "seal_javascript_semantic_graph") setImmediate(cancel);
+  });
+  expect(projectAnalysisError(error)).toMatchObject({
     code: "cancelled",
     details: { reason: "cancelled" },
   });
@@ -447,29 +403,18 @@ it("honors control turns and cancellation while preparing one large source for o
         `export function f${index}(){return {name:'f${index}',value:${index}};}`,
     ).join("\n"),
   );
-  const controller = new AbortController();
-  const reason = { request: "caller cancelled JavaScript analysis" };
   const phases: string[] = [];
   let turns = 0;
-  const tick = (): void => {
-    turns += 1;
-    if (turns === 3) controller.abort(reason);
-    else if (!controller.signal.aborted) setImmediate(tick);
-  };
-  const result = await analyzeJavaScriptApplication(
-    { input_path: root, format: "directory" },
-    {
-      signal: controller.signal,
-      progress: {
-        async report(event) {
-          phases.push(event.phase);
-          if (event.phase === "parse_javascript_source") setImmediate(tick);
-        },
-      },
-    },
-  );
-  if (result.ok) throw new Error("Cancelled analysis must not succeed");
-  expect(projectAnalysisError(result.error)).toMatchObject({
+  const { error } = await cancellableAnalysis(root, (event, cancel) => {
+    const tick = (): void => {
+      turns += 1;
+      if (turns === 3) cancel();
+      else setImmediate(tick);
+    };
+    phases.push(event.phase);
+    if (event.phase === "parse_javascript_source") setImmediate(tick);
+  });
+  expect(projectAnalysisError(error)).toMatchObject({
     code: "cancelled",
   });
   expect(phases).toContain("parse_javascript_source");
@@ -493,29 +438,18 @@ it.each([
     join(root, "main.js"),
     "export function inspect(value) { return JSON.stringify(value); }\n",
   );
-  const controller = new AbortController();
-  const reason = { request: "caller cancelled JavaScript analysis" };
   let requested = false;
   const terminal: string[] = [];
-  const result = await analyzeJavaScriptApplication(
-    { input_path: root, format: "directory" },
-    {
-      signal: controller.signal,
-      progress: {
-        async report(event) {
-          if (event.terminal) terminal.push(event.phase);
-          if (event.phase === phase) {
-            requested = true;
-            setImmediate(() => controller.abort(reason));
-          }
-        },
-      },
-    },
-  );
+  const { error, reason } = await cancellableAnalysis(root, (event, cancel) => {
+    if (event.terminal) terminal.push(event.phase);
+    if (event.phase === phase) {
+      requested = true;
+      setImmediate(cancel);
+    }
+  });
   expect(requested).toBe(true);
-  if (result.ok) throw new Error("Cancelled analysis must return a failure");
-  expect(result.error.cause).toBe(reason);
-  const failure = projectAnalysisError(result.error);
+  expect(error.cause).toBe(reason);
+  const failure = projectAnalysisError(error);
   expect(failure).toMatchObject({ code: "cancelled" });
   expect(failure).toMatchObject({
     details: {
@@ -540,22 +474,11 @@ it.each([
 it("honors cancellation observed during the terminal publication race", async () => {
   const root = await createTestTempDirectory("rea-js-cancel-terminal-");
   await writeFile(join(root, "main.js"), "export const value = 1;\n");
-  const controller = new AbortController();
-  const reason = { request: "caller cancelled JavaScript analysis" };
-  const result = await analyzeJavaScriptApplication(
-    { input_path: root, format: "directory" },
-    {
-      signal: controller.signal,
-      progress: {
-        async report(event) {
-          if (event.terminal) controller.abort(reason);
-        },
-      },
-    },
-  );
-  if (result.ok) throw new Error("Expected cancellation before admission");
-  expect(result.error.cause).toBe(reason);
-  const failure = projectAnalysisError(result.error);
+  const { error, reason } = await cancellableAnalysis(root, (event, cancel) => {
+    if (event.terminal) cancel();
+  });
+  expect(error.cause).toBe(reason);
+  const failure = projectAnalysisError(error);
   expect(failure).toMatchObject({
     details: { reason: "cancelled" },
   });
