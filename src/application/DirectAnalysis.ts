@@ -116,6 +116,7 @@ export const runDirectAnalysis = async (
     readonly providerId?: AnalysisProviderSelector;
     readonly loadSelection?: NativeLoadSelection;
     readonly dsymPath?: string;
+    readonly pdbPath?: string;
     readonly espFlash?: EspFlashSelection;
     readonly functionBounds?: FunctionBoundsSelection;
     readonly includeEvidenceSources?: boolean;
@@ -160,6 +161,7 @@ export interface ArtifactTargetSelection {
 const targetSelection = (options: {
   readonly loadSelection?: NativeLoadSelection;
   readonly dsymPath?: string;
+  readonly pdbPath?: string;
   readonly espFlash?: EspFlashSelection;
   readonly functionBounds?: FunctionBoundsSelection;
 }) => ({
@@ -167,6 +169,7 @@ const targetSelection = (options: {
     ? {}
     : { loadSelection: options.loadSelection }),
   ...(options.dsymPath === undefined ? {} : { dsymPath: options.dsymPath }),
+  ...(options.pdbPath === undefined ? {} : { pdbPath: options.pdbPath }),
   ...(options.espFlash === undefined ? {} : { espFlash: options.espFlash }),
   ...(options.functionBounds === undefined
     ? {}
@@ -368,6 +371,7 @@ const runAnalysis = async (
     readonly providerId?: AnalysisProviderSelector;
     readonly loadSelection?: NativeLoadSelection;
     readonly dsymPath?: string;
+    readonly pdbPath?: string;
     readonly espFlash?: EspFlashSelection;
     readonly functionBounds?: FunctionBoundsSelection;
   },
@@ -889,6 +893,7 @@ const prepareSnapshot = async (options: {
   readonly path: string;
   readonly loadSelection?: NativeLoadSelection;
   readonly dsymPath?: string;
+  readonly pdbPath?: string;
   readonly espFlash?: EspFlashSelection;
   readonly functionBounds?: FunctionBoundsSelection;
   readonly snapshotPath: string | undefined;

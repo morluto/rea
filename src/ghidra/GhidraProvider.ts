@@ -17,6 +17,7 @@ import {
   existingGhidraAnalysisProfile,
   ghidraPinnedLanguage,
   ghidraTargetDebugCompanion,
+  ghidraTargetPdbCompanion,
   resolveGhidraAnalysisProfile,
 } from "./GhidraAnalysisProfile.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
@@ -508,11 +509,16 @@ export class GhidraProvider implements AnalysisProviderCandidate {
           target.format === "pe" ||
           isMachOFormat(target.format)
         );
-      const debugCompanion = ghidraTargetDebugCompanion(target) !== undefined;
-      if (unsupportedExistingProject || debugCompanion)
+      const dsymCompanion = ghidraTargetDebugCompanion(target) !== undefined;
+      const pdbCompanion = ghidraTargetPdbCompanion(target) !== undefined;
+      if (unsupportedExistingProject || dsymCompanion || pdbCompanion)
         return err(
           existingProjectUnsupported(
-            !unsupportedExistingProject && debugCompanion,
+            !unsupportedExistingProject && (dsymCompanion || pdbCompanion)
+              ? pdbCompanion
+                ? "pdb_path"
+                : "dsym_path"
+              : undefined,
           ),
         );
       const project = await resolveGhidraProject(
@@ -856,18 +862,18 @@ const refusedConfiguration = (error: ConfigurationError) =>
   );
 
 const existingProjectUnsupported = (
-  debugCompanion = false,
+  debugCompanion?: "dsym_path" | "pdb_path",
 ): ConfigurationError => {
-  const constraint = debugCompanion
-    ? "Existing-project mode opens a saved Ghidra program with -process -noanalysis and does not import or analyze a dsym_path companion"
-    : "Existing-project mode supports native ELF/PE/Mach-O programs on POSIX without fresh-import loader preparation or pinned language overrides; unset REA_GHIDRA_PROJECT_PATH to use fresh import for this target/host.";
+  const constraint =
+    debugCompanion !== undefined
+      ? `Existing-project mode opens a saved Ghidra program with -process -noanalysis and does not import or analyze a ${debugCompanion} companion`
+      : "Existing-project mode supports native ELF/PE/Mach-O programs on POSIX without fresh-import loader preparation or pinned language overrides; unset REA_GHIDRA_PROJECT_PATH to use fresh import for this target/host.";
   return new ConfigurationError(constraint, {
     settings: [{ setting: "REA_GHIDRA_PROJECT_PATH", constraint }],
-    ...(debugCompanion
+    ...(debugCompanion !== undefined
       ? {
-          related: { parameters: ["dsym_path"] },
-          remediationAction:
-            "Unset REA_GHIDRA_PROJECT_PATH (and REA_GHIDRA_PROGRAM_NAME if set) to run a fresh Ghidra import with dsym_path, or omit dsym_path to inspect the saved Ghidra project as-is.",
+          related: { parameters: [debugCompanion] },
+          remediationAction: `Unset REA_GHIDRA_PROJECT_PATH (and REA_GHIDRA_PROGRAM_NAME if set) to run a fresh Ghidra import with ${debugCompanion}, or omit ${debugCompanion} to inspect the saved Ghidra project as-is.`,
         }
       : {}),
   });

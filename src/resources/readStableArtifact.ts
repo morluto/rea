@@ -201,6 +201,7 @@ export interface StableArtifactHandle {
   readonly size: number;
   readonly prefix: Buffer;
   readonly readRange: (offset: number, length: number) => Promise<Buffer>;
+  readonly admit?: (length: number) => void;
 }
 
 export const readAdmittedRange = async (

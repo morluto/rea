@@ -339,6 +339,15 @@ export interface MachODebugCompanion {
   readonly uuid: string;
 }
 
+export interface PdbCompanion {
+  readonly sourcePath: string;
+  readonly sha256: string;
+  readonly sizeBytes: number;
+  readonly guid: string;
+  readonly age: number;
+  readonly stagedFileName: string;
+}
+
 export type BinaryTarget =
   | (ElfFamilyTarget<"mips"> & { readonly mips: MipsElfMetadata })
   | (ElfFamilyTarget<"arm"> & { readonly arm: ArmElfMetadata })
@@ -427,6 +436,7 @@ export type BinaryTarget =
         | "non-executable";
       readonly managed: boolean;
       readonly codeView?: PeCodeViewRecord;
+      readonly pdbCompanion?: PdbCompanion;
     })
   | (BinaryTargetIdentity &
       NonExecutableMetadata & {

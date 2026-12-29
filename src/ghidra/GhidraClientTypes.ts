@@ -7,6 +7,7 @@ import type { BridgeMaxReplyBytes } from "../config/bridgeMaxReplyBytes.js";
 import type {
   UniversalMachOSlice,
   MachODebugCompanion,
+  PdbCompanion,
 } from "../domain/binaryTargetTypes.js";
 import type { Result } from "../domain/result.js";
 import type { LinuxCgroupMemoryState } from "../process/LinuxCgroupMemory.js";
@@ -59,6 +60,7 @@ export interface GhidraClientOptions {
   readonly companionDsymSha256?: string | null;
   readonly existingProject?: boolean;
   readonly debugCompanion?: MachODebugCompanion;
+  readonly pdbCompanion?: PdbCompanion;
   readonly checkpoint?: GhidraCheckpointSelection;
   readonly universalSlice?: UniversalMachOSlice;
   readonly universalContainerImport?: boolean;

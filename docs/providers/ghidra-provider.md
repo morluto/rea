@@ -307,9 +307,39 @@ locator budget. This observation is independent of Ghidra's reported filename.
 Original names and types may be missing even when auto-analysis completes.
 An empty name search does not establish that a function is absent; use
 `list_procedures` and address-based analysis to inspect recovered functions.
-REA imports a private executable copy and does not admit a caller-selected
-PDB companion. This reporting does not search symbol servers, copy a sibling
-PDB, or change analyzer settings.
+By default REA imports a private executable copy and does not admit a PDB. This
+reporting does not search symbol servers, copy a sibling PDB, or change analyzer
+settings.
+
+### Caller-selected PDB
+
+`pdb_path` (CLI `--pdb-path`) names one local PDB for a detected PE executable:
+
+```sh
+rea inspect /absolute/path/to/app.exe --provider ghidra --pdb-path /absolute/path/to/app.pdb --json
+```
+
+REA reads the PDB's GUID and age (the same facts `inspect_pdb` reports) and
+compares them with the PE CodeView record. It admits the PDB only when both are
+equal. A matching file name alone is not enough, and a PDB that is unreadable,
+has a different GUID or age, or belongs to an image whose CodeView record has no
+GUID (`NB10`) or no record at all, is refused with the reason and both sides'
+values. `pdb_path` is refused with an explicit `format`, with a target that is
+not a PE image, and in existing-project mode.
+
+For a fresh import, REA copies the admitted bytes into the private runtime
+directory beside the import, under the file name the CodeView record declares,
+after checking that the file still has the admitted size and SHA-256. The
+original PDB is only read. No symbol server, ambient search path or sibling file
+is used, and analyzer settings are not changed. The PDB's path and digest are
+part of the analysis profile, so a session with a PDB does not reuse one
+without it.
+
+Admission is not evidence that Ghidra applied symbols. The session reports
+that REA admitted and staged the PDB, and separately reports Ghidra's own PDB
+load state. Treat names as applied only when Ghidra reports the PDB loaded, and
+read the limitation text either way. Opening a PDB-selecting target with any
+other provider is refused, because that provider would ignore the PDB.
 
 ## Loaded addresses and file offsets
 

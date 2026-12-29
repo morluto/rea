@@ -16,6 +16,7 @@ import {
   type AnalysisSnapshot,
 } from "../../domain/analysisSnapshot.js";
 import { parseBinaryTarget } from "../BinaryTargetResolver.js";
+import { debugCompanionRejectedError } from "../DebugCompanionAdmission.js";
 import type { ArtifactResourceScope } from "../../resources/index.js";
 import {
   EvidenceIntegrityError,
@@ -39,6 +40,7 @@ export interface BinarySessionOpenOptions {
   readonly targetKind?: BinaryTarget["kind"];
   readonly loadSelection?: NativeLoadSelection;
   readonly dsymPath?: string;
+  readonly pdbPath?: string;
   readonly espFlash?: EspFlashSelection;
   readonly functionBounds?: FunctionBoundsSelection;
   readonly snapshot?: AnalysisSnapshot;
@@ -94,6 +96,7 @@ export const resolveSessionOpen = async (
       ? {}
       : { loadSelection: options.loadSelection }),
     ...(options.dsymPath === undefined ? {} : { dsymPath: options.dsymPath }),
+    ...(options.pdbPath === undefined ? {} : { pdbPath: options.pdbPath }),
     ...(options.espFlash === undefined ? {} : { espFlash: options.espFlash }),
     ...(options.functionBounds === undefined
       ? {}
@@ -126,6 +129,8 @@ export const validateResolvedSessionTarget = (
   },
 ): Result<ResolvedSessionOpen, AnalysisError> => {
   const { current, target, route, options, stagedSnapshotMismatch } = input;
+  const unused = unusedPdbCompanion(target, route);
+  if (unused !== undefined) return err(unused);
   const sameTarget = sameSessionTarget(current?.target, target);
   const snapshotError = validateSnapshot({
     snapshot: options.snapshot,
@@ -139,6 +144,38 @@ export const validateResolvedSessionTarget = (
   return { ok: true, value: { target, route, sameTarget } };
 };
 
+const unusedPdbCompanion = (
+  target: BinaryTarget,
+  route: SessionProviderRoute,
+): AnalysisError | undefined => {
+  if (target.format !== "pe" || target.pdbCompanion === undefined)
+    return undefined;
+  const provider = route.binding?.identity.id;
+  if (provider === "ghidra") return undefined;
+  return debugCompanionRejectedError(
+    target.sourcePath ?? target.path,
+    {
+      reason: `pdb_path is applied only by the ghidra provider; the selected provider is ${provider ?? "none"}`,
+      remediationAction:
+        "Select provider_id ghidra with Ghidra configured, or omit pdb_path to analyze without the PDB.",
+      diagnostics: {
+        pdb_path: target.pdbCompanion.sourcePath,
+        selected_provider: provider ?? null,
+        rejection: "provider_without_pdb_support",
+      },
+    },
+    "pdb_path",
+  );
+};
+
+const pdbCompanionKey = (target: BinaryTarget): string | undefined =>
+  target.format === "pe" && target.pdbCompanion !== undefined
+    ? JSON.stringify([
+        target.pdbCompanion.sourcePath,
+        target.pdbCompanion.sha256,
+      ])
+    : undefined;
+
 const sameSessionTarget = (
   current: BinaryTarget | undefined,
   target: BinaryTarget,
@@ -148,6 +185,7 @@ const sameSessionTarget = (
   (current.sourcePath ?? current.path) === (target.sourcePath ?? target.path) &&
   artifactTargetSelectedPath(current) === artifactTargetSelectedPath(target) &&
   sameFunctionBounds(current.functionBounds, target.functionBounds) &&
+  pdbCompanionKey(current) === pdbCompanionKey(target) &&
   snapshotMatchesTarget(snapshotTarget(current), target);
 
 interface ValidateSnapshotInput {

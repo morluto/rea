@@ -33,6 +33,7 @@ import {
   peLoadConfigSchema,
   inspectPeLoadConfigInputSchema,
 } from "../../domain/native/peLoadConfig.js";
+import { inspectPdbInputSchema, pdbSchema } from "../../domain/native/pdb.js";
 import {
   peUnwindRangesSchema,
   inspectPeUnwindRangesInputSchema,
@@ -391,6 +392,31 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
       {
         title: "Count primary function entries and chained fragments",
         input: { path: "/artifacts/program.exe", limit: 0 },
+      },
+    ],
+  },
+  {
+    name: "inspect_pdb",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_pdb", evidenceEffects),
+    kind: "native-provider",
+    description:
+      'Inspect one local Windows PDB (MSF 7.00): GUID, age, signature, an optional pe_path CodeView comparison, and the paged modules it was linked from; view: "streams" pages stream sizes. Symbols, types and lines are not decoded. No MSF 2.00 or Portable PDB.',
+    inputSchema: inspectPdbInputSchema,
+    outputSchema: evidenceResultOf(pdbSchema),
+    examples: [
+      {
+        title: "Check a PDB against an executable",
+        input: {
+          path: "/artifacts/program.pdb",
+          pe_path: "/artifacts/program.exe",
+          limit: 0,
+        },
+      },
+      {
+        title: "List linked modules",
+        input: { path: "/artifacts/program.pdb" },
       },
     ],
   },

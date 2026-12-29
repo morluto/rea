@@ -140,10 +140,11 @@ interface AdmissionState extends TraversalContext {
 export const debugCompanionRejectedError = (
   targetPath: string,
   rejection: DebugCompanionRejection,
+  parameter: "dsym_path" | "pdb_path" = "dsym_path",
 ): BinaryTargetError =>
   new BinaryTargetError(targetPath, rejection.reason, {
     constraint: "debug_companion_rejected",
-    related: { parameters: ["dsym_path"] },
+    related: { parameters: [parameter] },
     ...(rejection.cause === undefined ? {} : { cause: rejection.cause }),
     ...(rejection.remediationAction === undefined
       ? {}

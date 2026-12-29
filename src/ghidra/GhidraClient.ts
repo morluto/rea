@@ -126,6 +126,7 @@ import {
   readArtifactFileChunks,
 } from "../resources/index.js";
 import { stageGhidraDebugCompanion } from "./GhidraDebugCompanion.js";
+import { stageGhidraPdbCompanion } from "./GhidraPdbCompanion.js";
 import { readBoundedFileBytes } from "../process/BoundedFileBytes.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import {
@@ -1209,12 +1210,13 @@ export class GhidraClient {
   ): Promise<GhidraStartResult> {
     if (
       this.#options.existingProject === true &&
-      this.#options.debugCompanion !== undefined
+      (this.#options.debugCompanion !== undefined ||
+        this.#options.pdbCompanion !== undefined)
     )
       return err(
         this.#failure(
           "admission",
-          "Existing Ghidra project sessions cannot stage a dSYM debug companion",
+          "Existing Ghidra project sessions cannot stage a dSYM or PDB debug companion",
           new GhidraAdmissionError("existing_project_debug_companion"),
         ),
       );
@@ -1339,6 +1341,45 @@ export class GhidraClient {
         ),
         deadline,
       );
+    if (this.#options.pdbCompanion !== undefined) {
+      let pdbAdmission: JsonValue;
+      if (packedProgram === undefined) {
+        try {
+          pdbAdmission = await stageGhidraPdbCompanion(
+            this.#options.pdbCompanion,
+            this.#snapshotPath,
+            { signal: deadline.signal, resourceScope: this.#fileResources },
+          );
+        } catch (cause: unknown) {
+          const failure =
+            cause instanceof ArtifactReaderFailure &&
+            cause.reason === "cancelled"
+              ? this.#interruptionFailure(
+                  deadline,
+                  artifactFileCancellationCause(cause),
+                )
+              : this.#failure("start", "Ghidra PDB staging failed", cause);
+          return this.#startupFailure(failure);
+        }
+      } else {
+        pdbAdmission = {
+          pdb: {
+            source_path: this.#options.pdbCompanion.sourcePath,
+            sha256: this.#options.pdbCompanion.sha256,
+            guid: this.#options.pdbCompanion.guid,
+            age: this.#options.pdbCompanion.age,
+            staged_file: null,
+          },
+        };
+      }
+      this.#targetAdmission =
+        this.#targetAdmission === undefined
+          ? pdbAdmission
+          : {
+              ...(this.#targetAdmission as Record<string, JsonValue>),
+              ...(pdbAdmission as Record<string, JsonValue>),
+            };
+    }
     if (this.#options.debugCompanion !== undefined) {
       let companionAdmission: JsonValue;
       if (packedProgram === undefined) {

@@ -67,6 +67,12 @@ export const nativeTarget = (
         name: "dsym-path",
         description: "Load a matching .dSYM bundle for a Mach-O executable",
       },
+      pdb_path: {
+        name: "pdb-path",
+        callerPath: true,
+        description:
+          "Load a PDB for a PE executable when its GUID and age equal the image's CodeView record",
+      },
       function_bounds_path: {
         name: "function-bounds",
         callerPath: true,

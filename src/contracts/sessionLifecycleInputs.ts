@@ -25,6 +25,10 @@ const dsymPathSchema = absoluteLocalPathStringSchema.describe(
   "Absolute path to a caller-selected .dSYM bundle with a DWARF member matching the Mach-O executable's selected CPU slice and LC_UUID. Omission preserves automatic sibling discovery for Ghidra.",
 );
 
+const pdbPathSchema = absoluteLocalPathStringSchema.describe(
+  "Absolute path to a PDB for a PE executable, admitted only when its GUID and age equal the CodeView record. Ghidra only.",
+);
+
 const snapshotPathSchema = absoluteLocalPathStringSchema.describe(
   "Absolute local filesystem path for the analysis snapshot; relative paths are rejected.",
 );
@@ -118,8 +122,17 @@ export const openBinaryInputSchema = z
     provider_id: analysisProviderSelectorSchema.optional(),
     snapshot_path: snapshotPathSchema.optional(),
     dsym_path: dsymPathSchema.optional(),
+    pdb_path: pdbPathSchema.optional(),
   })
   .superRefine((value, context) => {
+    if (value.pdb_path !== undefined && value.format !== undefined) {
+      context.addIssue({
+        code: "custom",
+        path: ["pdb_path"],
+        message:
+          "pdb_path applies only to detected PE executable targets, not to explicit format selections",
+      });
+    }
     if (value.dsym_path !== undefined && value.format !== undefined) {
       context.addIssue({
         code: "custom",
@@ -195,6 +208,7 @@ export const openBinaryTargetSelection = (
     | "architecture_variant"
     | "vector_table_address"
     | "dsym_path"
+    | "pdb_path"
     | "flash_offset"
     | "partition_table_offset"
     | "function_bounds_path"
@@ -203,6 +217,7 @@ export const openBinaryTargetSelection = (
 ) => ({
   loadSelection: openBinaryLoadSelection(input),
   ...(input.dsym_path === undefined ? {} : { dsymPath: input.dsym_path }),
+  ...(input.pdb_path === undefined ? {} : { pdbPath: input.pdb_path }),
   ...(input.function_bounds_path === undefined
     ? {}
     : {
