@@ -12,6 +12,7 @@ import { expect, it, onTestFinished } from "vitest";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 
 import { AnalysisError } from "../../../../src/domain/analysisErrorBase.js";
+import { analysisErrorProjectionSchema } from "../../../../src/domain/analysisErrorProjectionSchema.js";
 import { projectAnalysisError } from "../../../../src/domain/analysisErrorProjection.js";
 import { ok } from "../../../../src/domain/result.js";
 import type {
@@ -249,7 +250,9 @@ it("classifies a pre-handoff Apple Events denial as not retryable from the same 
     },
   });
   if (failed.ok) throw new Error("Expected Apple Events denial");
-  expect(projectAnalysisError(failed.error)).toMatchObject({
+  const projected = projectAnalysisError(failed.error);
+  expect(analysisErrorProjectionSchema.parse(projected)).toEqual(projected);
+  expect(projected).toMatchObject({
     code: "provider_unavailable",
     category: "unavailable",
     retryable: false,

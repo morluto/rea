@@ -3,7 +3,7 @@ import {
   int32LE as i32,
 } from "../native/BinaryInteger.fixture.js";
 import { createHash } from "node:crypto";
-import { fixtureArtifact } from "../../tests/fixtures/artifactEvidence.js";
+import { fixtureArtifact } from "../../tests/fixtures/artifactMetadata.js";
 import { expect, it } from "vitest";
 import {
   inspectPythonPycInputSchema,

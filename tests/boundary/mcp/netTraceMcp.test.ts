@@ -6,9 +6,11 @@ import * as netTraceService from "../../../src/application/netTrace/NetTraceServ
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { netTraceSchema } from "../../../src/domain/netTrace/netTrace.js";
+import { isRecord } from "../../../src/kernel/isRecord.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { connectRetainedFacts } from "../../fixtures/applicationMcpHarness.js";
 import {
   eventBlock,
   exceptionThrownPayload,
@@ -19,7 +21,15 @@ import {
 } from "../../fixtures/netTrace.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { fileInspectionTest } from "../../support/mcp/fileInspection.js";
-import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
+import {
+  callStructured,
+  linkFixtureClient,
+} from "../../support/mcp/mcpFixture.js";
+import {
+  cancelledViewScan,
+  watchOwnKeys,
+  watchSafeParse,
+} from "../../support/mcp/cancelledViewScan.js";
 
 fileInspectionTest(
   "pages a saved .NET trace and summarizes it over MCP",
@@ -146,6 +156,115 @@ it("keeps a completed .NET trace without building its cancelled summary", async 
     summary: { page: { total: 5 } },
   });
 });
+
+it.each([
+  {
+    label: "a large event page",
+    total: 550,
+    offset: 101,
+    limit: 360,
+    providerCount: 1,
+    nextOffset: 461,
+  },
+  {
+    label: "several short collections",
+    total: 63,
+    offset: 0,
+    limit: 63,
+    providerCount: 63,
+    nextOffset: null,
+  },
+])(
+  "stops validating retained .NET trace $label on MCP cancellation",
+  async ({ total, offset, limit, providerCount, nextOffset }) => {
+    const path = join(
+      await createTestTempDirectory("rea-nettrace-retained-cancellation-"),
+      "app.nettrace",
+    );
+    const bytes =
+      providerCount === 1
+        ? netTrace(total)
+        : traceStream([
+            metadataBlock(
+              Array.from({ length: providerCount }, (_, index) => ({
+                id: index + 1,
+                provider: `FixtureProvider${index}`,
+                eventId: 1,
+              })),
+            ),
+            eventBlock(
+              Array.from({ length: total }, (_, index) => ({
+                metadataId: index + 1,
+                sequence: index + 1,
+                payload: Buffer.of(0),
+              })),
+            ),
+          ]);
+    await writeFile(path, bytes);
+    const { client, session } = await connectRetainedFacts();
+    const parent = parseEvidence(
+      await callStructured(client, "inspect_nettrace", {
+        path,
+        offset,
+        max_events: limit,
+        detail: "complete",
+      }),
+    );
+    const { events, event_types, providers } = netTraceSchema.parse(
+      parent.normalized_result,
+    );
+    expect(events).toHaveLength(limit);
+    expect(events[0]?.ordinal).toBe(offset);
+    expect(providers).toHaveLength(providerCount);
+    expect(event_types).toHaveLength(providerCount);
+    const providerNames = new Set(providers.map(({ name }) => name));
+    const traceRow = (value: unknown) => {
+      if (!isRecord(value)) return undefined;
+      if (
+        providerCount > 1 &&
+        typeof value.name === "string" &&
+        typeof value.sampled === "boolean" &&
+        providerNames.has(value.name)
+      )
+        return value.name;
+      return value.payload_bytes === 1 &&
+        typeof value.ordinal === "number" &&
+        value.ordinal >= offset &&
+        value.ordinal < offset + limit
+        ? value.ordinal
+        : undefined;
+    };
+    const { events: event, providers: provider } = netTraceSchema.shape;
+    const retry = await cancelledViewScan({
+      client,
+      session,
+      parent,
+      total: limit + (providerCount > 1 ? providerCount : 0),
+      watch: (visit) => [
+        watchOwnKeys(traceRow, visit),
+        watchSafeParse(event.element, traceRow, visit),
+        watchSafeParse(provider.element, traceRow, visit),
+      ],
+    });
+    expect(
+      analysisViewResultSchema.parse(retry.normalized_result),
+    ).toMatchObject({
+      kind: "summary",
+      parent_evidence_id: parent.evidence_id,
+      summary: {
+        page: {
+          total,
+          offset,
+          returned: limit,
+          next_offset: nextOffset,
+        },
+        providers: Array.from({ length: Math.min(providerCount, 20) }, () => ({
+          events: total / providerCount,
+        })),
+      },
+    });
+  },
+);
 
 fileInspectionTest(
   "decodes an opted-in runtime exception over MCP",

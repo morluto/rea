@@ -13,7 +13,7 @@ import { expect, it, onTestFinished, vi } from "vitest";
 
 import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { sha256 as digestOf } from "../../tests/support/sha256.js";
-import { fixtureArtifact } from "../../tests/fixtures/artifactEvidence.js";
+import { fixtureArtifact } from "../../tests/fixtures/artifactMetadata.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
@@ -772,6 +772,36 @@ it("keeps custom XML elements separate from VSIX metadata and assets", async () 
   ]);
 });
 
+it("reports conflicting VSIX property values even when the first agrees with package.json", async () => {
+  const report = await inspect({
+    vsixmanifest: defaultVsixManifest.replace(
+      "</Properties>",
+      `<Property Id="Microsoft.VisualStudio.Code.Engine" Value="^1.90.0"/>
+       <Property Id="Microsoft.VisualStudio.Code.Engine" Value="^1.91.0"/>
+       <Property Id="Microsoft.VisualStudio.Code.ExtensionDependencies" Value="extra.dep"/>
+       <Property Id="Microsoft.VisualStudio.Code.ExtensionPack" Value="demo.pack-a"/>
+       <Property Id="Microsoft.VisualStudio.Code.ExtensionKind" Value=""/>
+       </Properties>`,
+    ),
+  });
+  expect(report.engine).toMatchObject({
+    vsixmanifest: "^1.74.0",
+    disagreement: false,
+  });
+  expect(report.extension_dependencies).toMatchObject({
+    vsixmanifest: ["other.dep"],
+    disagreement: false,
+  });
+  expect(
+    report.limitations.filter((line) => line.includes("conflicting values")),
+  ).toEqual([
+    expect.stringContaining("Microsoft.VisualStudio.Code.Engine"),
+    expect.stringContaining(
+      "Microsoft.VisualStudio.Code.ExtensionDependencies",
+    ),
+  ]);
+});
+
 it("inventories a package whose vsixmanifest is not well-formed XML", async () => {
   const bytes = await vsixPackageMalformedManifestFixture();
   const report = await parseReport(bytes);
@@ -796,6 +826,46 @@ it("inventories a package whose package.json is not well-formed JSON", async () 
   expect(report.extension_dependencies.disagreement).toBe(false);
   expect(report.extension_pack.package_json).toBeNull();
   expect(report.extension_pack.disagreement).toBe(false);
+});
+
+it("flags the first repeated JSON key once when main points back to the extension root", async () => {
+  const packageJson =
+    '{"name":"📦","main":"./old.js","ma\\u0069n":".","name":"hello"}';
+  const report = await inspect({
+    packageJson,
+    extraMembers: { "extension/index.js": "exports.activate = () => {};" },
+  });
+  expect(report.package_identity?.name).toBe("hello");
+  expect(report.entry_points.main).toEqual({
+    path: "extension/index.js",
+    present: true,
+  });
+  expect(
+    report.limitations.filter((line) => line.includes("repeated JSON key")),
+  ).toEqual([
+    `Member "extension/package.json" has a repeated JSON key at UTF-16 offset ${String(packageJson.indexOf('"ma\\u0069n"'))}. REA uses the last value of each repeated key.`,
+  ]);
+});
+
+it("reports repeated JSON keys inside contributions and keeps the last commands", async () => {
+  const packageJson =
+    '{"contributes":{"commands":[{"command":"old"}],"commands":[{"command":"new"}]}}';
+  const report = await inspect({ packageJson });
+  expect(report.contributes.commands).toEqual([
+    { command: "new", title: null },
+  ]);
+  expect(report.limitations).toContain(
+    `Member "extension/package.json" has a repeated JSON key at UTF-16 offset ${String(packageJson.lastIndexOf('"commands"'))}. REA uses the last value of each repeated key.`,
+  );
+});
+
+it("keeps equal JSON keys in separate command objects independent", async () => {
+  const report = await inspect({
+    packageJson:
+      '{"contributes":{"commands":[{"command":"first"},{"command":"second"}]}}',
+  });
+  expect(report.contributes.commands_total).toBe(2);
+  expect(report.limitations.join("\n")).not.toContain("repeated JSON key");
 });
 
 it("counts selected manifest bytes even when text decoding fails", async () => {
@@ -1121,54 +1191,39 @@ it("lists an oversize interesting member without a digest", async () => {
   );
 });
 
-it("keeps an oversize mode-executable member in the executable inventory", async () => {
-  const helper = new Uint8Array(2048);
-  const report = await inspect(
-    {
-      extraBinaryMembers: { "extension/bin/server": helper },
-      binaryMemberModes: { "extension/bin/server": 0o100755 },
-    },
-    { max_member_bytes: 16 },
-  );
-  expect(report.interesting_members).toContainEqual({
-    path: "extension/bin/server",
-    kind: "executable",
-    bytes: helper.length,
-    sha256: null,
-    classification: "inferred",
-  });
-  expect(
-    report.contents.find((member) => member.path === "extension/bin/server")
-      ?.kind,
-  ).toBe("executable");
-  expect(report.member_kind_counts.executable).toBe(1);
-  expect(report.limitations).toContain(
-    VSIX_LIMITATIONS.memberOversize("extension/bin/server", 16),
-  );
-});
-
-it("keeps a read mode-executable member with no known magic in the executable inventory", async () => {
-  const helper = new Uint8Array(2048);
-  const report = await inspect(
-    {
-      extraBinaryMembers: { "extension/bin/server": helper },
-      binaryMemberModes: { "extension/bin/server": 0o100755 },
-    },
-    { max_member_bytes: 4096 },
-  );
-  expect(report.interesting_members).toContainEqual({
-    path: "extension/bin/server",
-    kind: "executable",
-    bytes: helper.length,
-    sha256: digestOf(helper),
-    classification: "inferred",
-  });
-  expect(
-    report.contents.find((member) => member.path === "extension/bin/server")
-      ?.kind,
-  ).toBe("executable");
-  expect(report.member_kind_counts.executable).toBe(1);
-});
+it.each([
+  ["an oversize", 16],
+  ["a read", 4096],
+])(
+  "keeps %s mode-executable member with no known magic in the executable inventory",
+  async (_name, limit) => {
+    const helper = new Uint8Array(2048);
+    const report = await inspect(
+      {
+        extraBinaryMembers: { "extension/bin/server": helper },
+        binaryMemberModes: { "extension/bin/server": 0o100755 },
+      },
+      { max_member_bytes: limit },
+    );
+    expect(report.interesting_members).toContainEqual({
+      path: "extension/bin/server",
+      kind: "executable",
+      bytes: helper.length,
+      sha256: limit < helper.length ? null : digestOf(helper),
+      classification: "inferred",
+    });
+    expect(
+      report.contents.find((member) => member.path === "extension/bin/server")
+        ?.kind,
+    ).toBe("executable");
+    expect(report.member_kind_counts.executable).toBe(1);
+    expect(
+      report.limitations.includes(
+        VSIX_LIMITATIONS.memberOversize("extension/bin/server", limit),
+      ),
+    ).toBe(limit < helper.length);
+  },
+);
 
 it("does not infer an executable from an unread symlink's mode", async () => {
   const target = new Uint8Array(2048);
@@ -1447,6 +1502,13 @@ interface MainCase {
 
 const mainCases: readonly MainCase[] = [
   {
+    name: "the last main in a directory package with a repeated JSON key",
+    manifest: '{"main":"./old.js","main":"./start.js"}',
+    scripts: ["out/old.js", "out/start.js", "out/index.js"],
+    resolved: "out/start.js",
+    limitation: `Member "${DIRECTORY_MANIFEST}" has a repeated JSON key at UTF-16 offset 19. REA uses the last value of each repeated key.`,
+  },
+  {
     name: "a directory through its package.json",
     manifest: mainOf("./start.js"),
     scripts: ["out/start.js", "out/index.js"],
@@ -1652,6 +1714,9 @@ it.each(mainCases)(
 it.each([
   { browser: "web", members: ["web", "web.js"], selected: "web.js" },
   { browser: "web", members: ["web"], selected: null },
+  { browser: "web/", members: ["web.js"], selected: null },
+  { browser: "web/", members: ["web.js", "web/.js"], selected: "web/.js" },
+  { browser: "web.mjs/", members: ["web.mjs"], selected: null },
   { browser: "web.mjs", members: ["web.mjs.js"], selected: null },
   { browser: "web.mjs", members: ["web.mjs"], selected: "web.mjs" },
 ])(
@@ -1669,6 +1734,27 @@ it.each([
     expect(report.entry_points.browser).toEqual({
       path: `extension/out/${selected ?? browser}`,
       present: selected !== null,
+    });
+  },
+);
+
+it.each([
+  { browser: ".", path: "extension", present: false },
+  { browser: "./out/..", path: "extension", present: false },
+  { browser: "./", path: "extension/.js", present: true },
+])(
+  "resolves browser $browser within the extension directory",
+  async ({ browser, path, present }) => {
+    const report = await inspect({
+      packageJson: JSON.stringify({ ...basePackageJsonFields(), browser }),
+      extraMembers: {
+        "extension.js": "/* fixture */",
+        "extension/.js": "/* fixture */",
+      },
+    });
+    expect(report.entry_points.browser).toEqual({
+      path,
+      present,
     });
   },
 );

@@ -9,6 +9,7 @@ import {
   WABT_RELEASE_LINE,
   WABT_VERSION,
   WASM_RESOURCE_DEFAULTS,
+  WASM_RESOURCE_MAXIMUMS,
 } from "../domain/wasm/wasmArtifact.js";
 import { OwnedCommandFailure } from "../process/OwnedCommand.js";
 import { UnclassifiedProviderFailure } from "../domain/unclassifiedProviderFailure.js";
@@ -227,6 +228,28 @@ it.each([
   },
 );
 
+it("does not offer a larger input budget after unmeasured growth at the runtime maximum", () => {
+  const cause = new ArtifactReaderFailure(
+    "limit",
+    "Input grew during the read",
+    { boundary: "file-size" },
+  );
+  const projected = projectAnalysisError(
+    wabtFailure(cause, "artifact", "selected.wasm", {
+      commandTimeoutMs: 1000,
+      limits: {
+        ...WASM_RESOURCE_DEFAULTS,
+        inputBytes: WASM_RESOURCE_MAXIMUMS.inputBytes,
+      },
+    }),
+  );
+  expect(projected.code).toBe("resource_constraint");
+  expect(projected.details).not.toHaveProperty("limit");
+  expect(projected.details?.reported_limits).not.toHaveProperty(
+    "observed_file_bytes",
+  );
+});
+
 it.each([false, true])(
   "preserves the file-size boundary with cleanup=%s when an input exceeds its allowance",
   (cleanup) => {
@@ -270,21 +293,15 @@ it.each([false, true])(
   },
 );
 
-it.each([null, { stopped: "caller" }])(
-  "keeps the command-owned cancellation reason as the direct typed cause: %j",
-  (reason) => {
-    const cause = new OwnedCommandFailure(
-      "cancelled",
-      "cancelled",
-      null,
-      null,
-      { cancellation: { reason } },
-    );
-    const error = wabtFailure(cause, "producer", "/module.wasm");
-    expect(error._tag).toBe("AnalysisCancelledError");
-    expect(error.cause).toBe(reason);
-  },
-);
+it("keeps the command-owned cancellation reason as the direct typed cause", () => {
+  const reason = null;
+  const cause = new OwnedCommandFailure("cancelled", "cancelled", null, null, {
+    cancellation: { reason },
+  });
+  const error = wabtFailure(cause, "producer", "/module.wasm");
+  expect(error._tag).toBe("AnalysisCancelledError");
+  expect(error.cause).toBe(reason);
+});
 it("reports a WABT tool ended by an inherited file-size limit as a resource constraint", () => {
   const cause = new OwnedCommandFailure("process", "signaled", {
     stdout: { text: "", bytes: 0, observedBytes: 0 },

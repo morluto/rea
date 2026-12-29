@@ -1,6 +1,6 @@
-import { appendFile, open, writeFile, type FileHandle } from "node:fs/promises";
+import { appendFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it, onTestFinished, vi } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 import { machoImage } from "../../../../src/artifacts/apple/MachoImage.fixture.js";
 import type { AnalysisError } from "../../../../src/domain/analysisErrorBase.js";
 import { projectAnalysisError } from "../../../../src/domain/analysisErrorProjection.js";
@@ -12,6 +12,7 @@ import {
   nativeMachoTargetForFile,
 } from "../../../fixtures/nativeCommands.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
+import { interceptFileHandles } from "../../../support/interceptFileHandles.js";
 
 const encryptedImage = (): Uint8Array => {
   const command = new Uint8Array(24);
@@ -92,26 +93,21 @@ it("refuses facts when the file changes while the tools inspect it", async () =>
 });
 
 const failingClose = async (onClosed?: () => void) => {
-  const probe = await open(await writeTarget(), "r");
-  const prototype = Object.getPrototypeOf(probe) as FileHandle;
-  await probe.close();
   const state = { failing: onClosed === undefined, attempts: 0 };
-  const original = prototype.stat;
-  const stat = vi
-    .spyOn(prototype, "stat")
-    .mockImplementationOnce(async function (
-      this: FileHandle,
-      ...args: Parameters<FileHandle["stat"]>
-    ) {
-      const release = this.close.bind(this);
-      this.close = async () => {
+  const stat = interceptFileHandles(
+    "stat",
+    async ({ handle, args, run }) => {
+      const release = handle.close.bind(handle);
+      handle.close = async () => {
         state.attempts += 1;
         if (state.failing) throw new Error("macho target close failed");
         await release();
         onClosed?.();
       };
-      return Reflect.apply(original, this, args);
-    });
+      return run(...args);
+    },
+    { once: true },
+  );
   onTestFinished(() => {
     stat.mockRestore();
     state.failing = false;

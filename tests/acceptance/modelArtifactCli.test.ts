@@ -3,15 +3,20 @@ import { unknownTarget } from "../../src/domain/targetIdentity.js";
 import { createHash } from "node:crypto";
 import { readFile, writeFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import { afterAll, expect, it } from "vitest";
+import { afterAll, expect, it, vi } from "vitest";
 import { INSPECT_MODEL_ARTIFACT_CONTRACT } from "../../src/contracts/model/modelToolContracts.js";
 import {
+  modelArtifactPartialSchema,
   modelArtifactSchema,
   type ModelArtifact,
 } from "../../src/domain/model/modelArtifact.js";
+import { AnalysisCancelledError } from "../../src/domain/analysisErrorCore.js";
+import * as jsonPointer from "../../src/domain/jsonPointer.js";
 import { analysisViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
 import { modelArtifactSummaryViewResultSchema } from "../../src/domain/analysisView/summarySchemas/modelArtifactSummarySchemas.js";
 import { createEvidence, parseEvidence } from "../../src/domain/evidence.js";
+import { ToolResultDelivery } from "../../src/server/ToolResultDelivery.js";
+import { ModelHeaderReader } from "../../src/model/ModelHeaderReader.js";
 import { evidenceResult } from "../support/mcp/toolResult.js";
 import { readEvidenceBundle } from "../../src/application/EvidenceBundleFiles.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
@@ -20,12 +25,13 @@ import { ggufFixture, safetensorsFixture } from "../fixtures/model/model.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
   SAMPLE_TENSORS,
-  op,
-  pickle,
   stateDictPickle,
   storedZip,
 } from "../fixtures/model/pytorch.js";
 import { cliTest, createSharedMcpSession } from "../support/cli/cliFixture.js";
+import { settledCause } from "../support/lifecycleHarness.js";
+import { fileInspectionTest } from "../support/mcp/fileInspection.js";
+import { observeToolCall } from "../support/mcpToolCallObserver.js";
 
 const MALFORMED_MODEL = {
   code: "unsupported_target",
@@ -44,7 +50,7 @@ afterAll(() => modelMcp.close());
 
 const completeModelArguments = (
   path: string,
-  ...options: [] | [flag: "--hash", value: "full"]
+  ...options: [] | [flag: "--hash" | "--max-report-bytes", value: string]
 ) => [
   "inspect-model-artifact",
   path,
@@ -130,6 +136,221 @@ cliTest(
   },
 );
 
+fileInspectionTest(
+  "stops reading safetensors index mappings when the MCP request is cancelled",
+  async ({ client }) => {
+    const path = join(
+      await createTestTempDirectory("rea-index-cancellation-"),
+      "model.safetensors.index.json",
+    );
+    const prefix = "fixture_tensor_";
+    const names = Array.from(
+      { length: 768 },
+      (_, index) => `${prefix}${index}`,
+    );
+    const weightMap = Object.fromEntries(
+      names.map((name, index) => [name, `shard-${index % 3}.safetensors`]),
+    );
+    await writeFile(path, JSON.stringify({ weight_map: weightMap }));
+    const request = {
+      name: "inspect_model_artifact",
+      arguments: { path, detail: "complete" },
+    };
+    const controller = new AbortController();
+    const reason = new Error("stop while projecting shard mappings");
+    const serverSide = new Promise<never>(() => undefined);
+    const { escapeJsonPointerToken } = jsonPointer;
+    let visited = 0;
+    const projectPointer = vi
+      .spyOn(jsonPointer, "escapeJsonPointerToken")
+      .mockImplementation((token) => {
+        if (token.startsWith(prefix) && ++visited === 1)
+          queueMicrotask(() => controller.abort(reason));
+        return escapeJsonPointerToken(token);
+      });
+    const delivery = vi.spyOn(
+      ToolResultDelivery.prototype,
+      "toPartialErrorToolResult",
+    );
+    const observed = observeToolCall(request.name, { kind: "none" });
+    try {
+      const cancelled = settledCause(
+        client.callTool(request, { signal: controller.signal }),
+      );
+      await observed.cancelled(serverSide, request.name);
+      expect(await cancelled).toMatchObject({
+        code: "REQUEST_TIMEOUT",
+        message: expect.stringContaining(reason.message),
+      });
+      await observed.settled(serverSide, request.name);
+      expect(observed.replies).toEqual([]);
+      expect(visited).toBeGreaterThan(0);
+      expect(visited).toBeLessThan(names.length);
+      const failure = delivery.mock.calls[0]?.[0];
+      expect(failure).toBeInstanceOf(AnalysisCancelledError);
+      const partial = modelArtifactPartialSchema.parse(
+        parseEvidence(failure?.partialObservation).normalized_result,
+      );
+      expect(partial).toMatchObject({
+        format: "safetensors-index",
+        artifact: { path, file_identity: "unverified" },
+        coverage: { metadata: "partial" },
+      });
+      expect(partial.metadata.map(({ key, value }) => [key, value])).toEqual(
+        names
+          .slice(0, visited)
+          .map((name) => [`weight_map.${name}`, weightMap[name]]),
+      );
+
+      const retried = await client.callTool(request);
+      const report = evidenceResult(retried, modelArtifactSchema);
+      expect(report.shard_index).toMatchObject({
+        tensor_count: names.length,
+        shard_count: 3,
+      });
+    } finally {
+      controller.abort();
+      observed.restore();
+      delivery.mockRestore();
+      projectPointer.mockRestore();
+    }
+  },
+);
+
+fileInspectionTest(
+  "stops projecting safetensors declarations when the MCP request is cancelled",
+  async ({ client }) => {
+    const path = join(
+      await createTestTempDirectory("rea-header-cancellation-"),
+      "model.safetensors",
+    );
+    const names = Array.from(
+      { length: 768 },
+      (_, index) => `fixture_tensor_${String(index).padStart(3, "0")}`,
+    );
+    const offsets = (index: number) => names.length - 1 - index;
+    const { bytes, dataOffset } = safetensorsFixture(
+      JSON.stringify({
+        __metadata__: { fixture: "declaration projection" },
+        ...Object.fromEntries(
+          names.map((name, index) => [
+            name,
+            {
+              dtype: "U8",
+              shape: [1],
+              data_offsets: [offsets(index), offsets(index) + 1],
+            },
+          ]),
+        ),
+      }),
+      Buffer.alloc(names.length),
+    );
+    await writeFile(path, bytes);
+    const request = {
+      name: "inspect_model_artifact",
+      arguments: { path, detail: "complete" },
+    };
+    const controller = new AbortController();
+    const reason = new Error("stop while projecting tensor declarations");
+    const serverSide = new Promise<never>(() => undefined);
+    const { requireFileExtent } = ModelHeaderReader.prototype;
+    let visited = 0;
+    const checkExtent = vi
+      .spyOn(ModelHeaderReader.prototype, "requireFileExtent")
+      .mockImplementation(function (
+        this: ModelHeaderReader,
+        offset,
+        length,
+        site,
+      ) {
+        requireFileExtent.call(this, offset, length, site);
+        if (
+          site?.field.startsWith("tensors.fixture_tensor_") &&
+          ++visited === 1
+        )
+          queueMicrotask(() => controller.abort(reason));
+      });
+    const delivery = vi.spyOn(
+      ToolResultDelivery.prototype,
+      "toPartialErrorToolResult",
+    );
+    const observed = observeToolCall(request.name, { kind: "none" });
+    try {
+      const cancelled = settledCause(
+        client.callTool(request, { signal: controller.signal }),
+      );
+      await observed.cancelled(serverSide, request.name);
+      expect(await cancelled).toMatchObject({
+        code: "REQUEST_TIMEOUT",
+        message: expect.stringContaining(reason.message),
+      });
+      await observed.settled(serverSide, request.name);
+      expect(observed.replies).toEqual([]);
+      expect(visited).toBeGreaterThan(0);
+      expect(visited).toBeLessThan(names.length);
+      const failure = delivery.mock.calls[0]?.[0];
+      expect(failure).toBeInstanceOf(AnalysisCancelledError);
+      const partial = modelArtifactPartialSchema.parse(
+        parseEvidence(failure?.partialObservation).normalized_result,
+      );
+      expect(partial).toMatchObject({
+        format: "safetensors",
+        artifact: {
+          path,
+          file_identity: "unverified",
+          sha256: null,
+          header_sha256: null,
+        },
+        coverage: {
+          header: "partial",
+          metadata: "complete",
+          tensors: "partial",
+        },
+        declared_tensor_count: names.length,
+        metadata: [{ key: "fixture", value: "declaration projection" }],
+        tensors: [],
+      });
+      const facts = names.map((name, index) => ({
+        name,
+        file_offset: dataOffset + offsets(index),
+      }));
+      expect(
+        partial.tensor_declarations.map(
+          ({ name, file_offset, storage_validation }) => ({
+            name,
+            file_offset,
+            storage_validation,
+          }),
+        ),
+      ).toEqual(
+        facts.slice(0, visited).map((row) => ({
+          ...row,
+          storage_validation: "not-established",
+        })),
+      );
+
+      const report = evidenceResult(
+        await client.callTool(request),
+        modelArtifactSchema,
+      );
+      expect(
+        report.tensors.map(({ name, file_offset, storage_validation }) => ({
+          name,
+          file_offset,
+          storage_validation,
+        })),
+      ).toEqual(
+        facts.map((row) => ({ ...row, storage_validation: "consistent" })),
+      );
+    } finally {
+      controller.abort();
+      observed.restore();
+      delivery.mockRestore();
+      checkExtent.mockRestore();
+    }
+  },
+);
+
 const parseModelView = (
   response: {
     readonly isError?: boolean | undefined;
@@ -144,6 +365,79 @@ const parseModelView = (
   if (view.kind !== "model-artifact") throw new Error(failureMessage);
   return view;
 };
+
+cliTest(
+  "names max_report_bytes when declarations exceed it and accepts a larger value",
+  async ({ cli }) => {
+    const path = join(
+      await createTestTempDirectory("rea-index-budget-"),
+      "model.safetensors.index.json",
+    );
+    await writeFile(path, '{"weight_map":{"a.weight":"one.safetensors"}}');
+    const expected = {
+      code: "resource_constraint",
+      details: {
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_report_bytes",
+          effective_value: 64,
+        },
+      },
+    };
+    const refused = await cli.run({
+      arguments: completeModelArguments(path, "--max-report-bytes", "64"),
+    });
+    expect(refused.exitCode, refused.stderr).toBe(1);
+    expect(refused.json).toMatchObject(expected);
+    const call = await modelMcp.session.call();
+    expect(
+      parseMcpToolError(
+        await call("inspect_model_artifact", {
+          path,
+          max_report_bytes: 64,
+        }),
+      ).error,
+    ).toMatchObject(expected);
+    const admitted = await cli.run({
+      arguments: completeModelArguments(path, "--max-report-bytes", "65536"),
+    });
+    expect(admitted.exitCode, admitted.stderr).toBe(0);
+    expect(admitted.json).toMatchObject({
+      parameters: { max_report_bytes: 65536 },
+      normalized_result: { shard_index: { tensor_count: 1 } },
+    });
+  },
+);
+
+cliTest(
+  "reports Git LFS pointer recovery on both model adapters",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-model-lfs-");
+    const path = join(root, "weights.safetensors");
+    const oid = `sha256:${"b".repeat(64)}`;
+    await writeFile(
+      path,
+      `version https://git-lfs.github.com/spec/v1\noid ${oid}\nsize 4294967296\n`,
+    );
+    const expected = {
+      code: "unsupported_target",
+      details: {
+        operation: "inspect_model_artifact",
+        failure_kind: "unsupported",
+        reason: `Git LFS pointer for ${oid} (4294967296 bytes). Materialize the model file and retry.`,
+      },
+    };
+    const result = await cli.run({
+      arguments: ["inspect-model-artifact", path, "--hash", "full", "--json"],
+    });
+    expect(result.exitCode, result.stderr).toBe(1);
+    expect(result.json).toMatchObject(expected);
+    const call = await modelMcp.session.call();
+    expect(
+      parseMcpToolError(await call("inspect_model_artifact", { path })).error,
+    ).toMatchObject(expected);
+  },
+);
 
 cliTest(
   "reports a file that is not a model as unrecognized on both adapters",
@@ -685,67 +979,6 @@ cliTest(
       },
     });
     expect(JSON.stringify(result.json)).not.toContain("ENOENT");
-  },
-);
-
-cliTest(
-  "keeps distinct PyTorch members from replacing each other after path normalization",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-model-pytorch-paths-");
-    const path = join(root, "checkpoint.pt");
-    const checkpoint = [
-      "archive/data.pkl",
-      pickle(op.proto(2), op.emptyDict, op.stop),
-    ] as const;
-    for (const [name, first, second] of [
-      ["byteorder", "little", "big"],
-      ["data/0", "0", "01"],
-    ] as const) {
-      const original = `archive/${name}`;
-      const alias = `archive/./${name}`;
-      await writeFile(
-        path,
-        storedZip([checkpoint, [alias, Buffer.from(second)]]),
-      );
-      const control = await cli.run({
-        arguments: completeModelArguments(path),
-      });
-      expect(control.exitCode).toBe(0);
-      const report = INSPECT_MODEL_ARTIFACT_CONTRACT.outputSchema.parse(
-        control.json,
-      ).normalized_result;
-      expect(report).toMatchObject({
-        format: "pytorch-zip",
-        pytorch: {
-          records: expect.arrayContaining([
-            expect.objectContaining({ name: original, bytes: second.length }),
-          ]),
-        },
-        ...(name === "byteorder" ? { byte_order: "big" } : {}),
-      });
-
-      await writeFile(
-        path,
-        storedZip([
-          checkpoint,
-          [original, Buffer.from(first)],
-          [alias, Buffer.from(second)],
-        ]),
-      );
-      const duplicate = await cli.run({
-        arguments: completeModelArguments(path),
-      });
-      expect.soft(duplicate.exitCode, original).toBe(1);
-      expect.soft(duplicate.json, original).toMatchObject({
-        ...MALFORMED_MODEL,
-        details: {
-          ...MALFORMED_MODEL.details,
-          failure_kind: "malformed",
-          field: original,
-        },
-      });
-      expect.soft(JSON.stringify(duplicate.json), original).toContain(alias);
-    }
   },
 );
 

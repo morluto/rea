@@ -575,6 +575,29 @@ Native IDA MCP verification uses `"protocol": "native"` with an already-running 
 
 The initial Linux x64 IDA Free 9.4 run used native MCP 1.1.2 with a local navigation correction. Windows x64 verification uses **IDA Pro 9.3**, the two-function public fixture, and the shipped Windows `whoami.exe` application. The native plugin was built from upstream `c9d15d98e8a143fc74f6e14037c48f63889b6d6c`, including the merged navigation fix, with a local loopback-listener change. Production CLI/MCP parity, switching, identity and cleanup passed. Correctness and performance measurements are recorded in the [Windows native verification notes](https://github.com/morluto/rea/blob/a2e2c29b59e8775b0e6aedb09a9eb16adf32646b/experiments/analysis-efficiency/ida-native-windows.md). Stock 1.1.2 switching, native macOS, and Windows IDA Free remain unverified. See the [native bridge prerequisites](providers/ida-provider.md#native-ida-mcp-bridge).
 
+## Binary Ninja lane
+
+`npm run verify:binary-ninja -- --target /absolute/path/to/program --procedure NAME`
+uses the existing `REA_BINARY_NINJA_MCP_CONFIG` registration and a running
+Binary Ninja 6.0+ GUI MCP server with the target already open. The verifier
+compares the procedure identity, Pseudo C and assembly in the CLI and MCP
+function dossiers. Through MCP it also checks inventories, search, instructions,
+callers, callees, xrefs, invalid input and close. It checks the input digest and
+restoration of a previously selected shared view. `--second-procedure` with
+`--second-marker`, `--expected-string`, and `--expected-xref` add switching and
+independent oracles; without them those behaviors are listed in `unverified`.
+
+Adapter tests replay the observed Binary Ninja 6.0 protocol through a recording
+fixture and a loopback HTTP server. They do not establish real engine behavior.
+The initial real workflow used Binary Ninja Personal 6.0.10601 on Windows 10 x64
+with the shipped `notepad.exe`. The upstream port was additionally verified on
+macOS ARM64 with Personal 6.0.10905 using the repository's C fixture in debug,
+optimized, and stripped builds, including an independently checked tail-call
+reference and selection restoration across open files. Binary Ninja Free
+6.0.10905 on Ubuntu arm64 passed the GUI lane with token authentication,
+ELF, Mach-O and PE files, and two large paginated functions. See the
+[provider guide](providers/binary-ninja.md) for exact oracles and remaining coverage gaps.
+
 ## Kuna lane
 
 `npm run verify:kuna` requires a caller-supplied `kuna` in `REA_KUNA_COMMAND`
@@ -835,6 +858,15 @@ and the reasons for any fallback.
   provider or platform lanes. Unknown or shared runtime paths select the fast
   portable and Linux x64 installed-package baseline. Add `ci:full` when effects
   may reach a native host or provider outside the selected scope.
+- **Test-only PRs** that select the package lane keep the installed package
+  and Inspector checks on Linux x64 and Windows, the Windows compiler, and
+  the curated and affected tests. Fast CI skips the two ARM64 package jobs
+  and the portable Windows bundle when the selection excludes the NativeAOT
+  diagnostics run on each host and all changes are selected `.test.ts` files
+  or `.ts` helpers under `tests/fixtures/` or `tests/support/` that the selector
+  can trace to a test. A deleted file, a declaration file or a helper with its
+  own CI lane keeps every host.
+  Use `ci:full` to run every package check.
 - **Main pushes** warm build and schema caches by default. Set
   `REA_CI_FULL_ON_PUSH=true` to enable fast verification against a verified
   scheduled ancestor. Full qualification runs the native-host matrix and every portable provider
@@ -914,8 +946,9 @@ emulator setup is being validated. After the workflow reaches the default
 branch, select a revision under **Actions → Real Termux browser verification →
 Run workflow**. It boots an Android 11 (API 30) x86_64 emulator, installs the
 checksum-verified Termux 0.118.3 APK, and lets the app initialize its bootstrap.
-The host stages the selected revision using `git archive HEAD`; no workstation
-build outputs or dependencies are copied into Android.
+The host uses `git archive` to stage the build inputs from the selected commit.
+The browser check builds inside Termux. The JVM check adds the runner-built
+JavaScript and compiled fixtures to the same source archive.
 
 `scripts/verify/termux/emulator.sh` sends a `RUN_COMMAND` intent to Termux's app
 service. Root access is limited to staging files, sending the intent, and reading

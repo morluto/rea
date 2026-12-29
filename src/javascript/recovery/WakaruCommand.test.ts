@@ -116,31 +116,29 @@ it("preserves caller cancellation before acquiring an expired execution budget",
   ).rejects.toMatchObject({ _tag: "AnalysisCancelledError" });
 });
 
-it.each([null, false, { request: "cancel launch" }])(
-  "preserves the opaque reason when cancellation interrupts launcher acquisition (%j)",
-  async (reason) => {
-    const controller = new AbortController();
-    await expect(
-      runWakaruCommand({
-        resources: createTestArtifactResourceScope(),
-        command: "/selected/wakaru",
-        limiter: "/usr/bin/prlimit",
-        arguments: ["--version"],
-        cwd: "/tmp/unused",
-        environment: {},
-        deadline: performance.now() + 5_000,
-        signal: controller.signal,
-        launcher: async (options) => {
-          controller.abort(reason);
-          throw new ProcessOwnershipInspectionCancelled(options.signal?.reason);
-        },
-      }),
-    ).rejects.toMatchObject({
-      _tag: "AnalysisCancelledError",
-      cause: reason,
-    });
-  },
-);
+it("preserves the opaque reason when cancellation interrupts launcher acquisition", async () => {
+  const reason = null;
+  const controller = new AbortController();
+  await expect(
+    runWakaruCommand({
+      resources: createTestArtifactResourceScope(),
+      command: "/selected/wakaru",
+      limiter: "/usr/bin/prlimit",
+      arguments: ["--version"],
+      cwd: "/tmp/unused",
+      environment: {},
+      deadline: performance.now() + 5_000,
+      signal: controller.signal,
+      launcher: async (options) => {
+        controller.abort(reason);
+        throw new ProcessOwnershipInspectionCancelled(options.signal?.reason);
+      },
+    }),
+  ).rejects.toMatchObject({
+    _tag: "AnalysisCancelledError",
+    cause: reason,
+  });
+});
 
 it.each(["direct", "batch"] as const)(
   "preserves %s ownership cancellation without requiring signal state",

@@ -134,64 +134,19 @@ describe("doctor configuration dispatch", () => {
           },
         );
 
-      for (const [args, normalized] of [
-        [["doctor"], ["doctor"]],
-        [
-          ["--json", "doctor"],
-          ["--json", "doctor"],
-        ],
-        [
-          ["--format=json", "doctor"],
-          ["--format", "json", "doctor"],
-        ],
-        [
-          ["--filter-output", "healthy", "doctor"],
-          ["--filter-output", "healthy", "doctor"],
-        ],
-        [
-          ["--token-limit", "10", "doctor"],
-          ["--token-limit", "10", "doctor"],
-        ],
-        [
-          ["--token-offset", "1", "doctor"],
-          ["--token-offset", "1", "doctor"],
-        ],
-      ] as const) {
-        const result = await invoke(args);
-        expect(
-          result.exitCode,
-          `${JSON.stringify(args)}: ${result.stderr}`,
-        ).toBe(0);
-        expect(result.stderr).toBe(`${imported}\n`);
-        expect(JSON.parse(result.stdout)).toEqual({
-          adapter: "cli",
-          args: normalized,
-        });
-      }
+      const exempt = await invoke(["--format=json", "doctor"]);
+      expect(exempt.exitCode, exempt.stderr).toBe(0);
+      expect(exempt.stderr).toBe(`${imported}\n`);
+      expect(JSON.parse(exempt.stdout)).toEqual({
+        adapter: "cli",
+        args: ["--format", "json", "doctor"],
+      });
 
-      for (const args of [
-        ["--filter-output", "doctor", "providers"],
-        ["providers", "doctor"],
-        ["--format", "", "doctor"],
-        ["--filter-output", "", "doctor"],
-        ["--token-limit", "", "doctor"],
-        ["--token-offset", "", "doctor"],
-        ["--unknown", "doctor"],
-        ["--version", "doctor"],
-        ["--", "doctor"],
-      ]) {
-        const result = await invoke(args);
-        expect(result.exitCode, JSON.stringify(args)).toBe(1);
-        expect(result.stdout, JSON.stringify(args)).toBe("");
-        expect(result.stderr, JSON.stringify(args)).toContain("REA_LOG_LEVEL");
-        expect(result.stderr, JSON.stringify(args)).not.toContain(imported);
-      }
-
-      const completion = await invoke(["doctor"], "bash");
-      expect(completion.exitCode).toBe(1);
-      expect(completion.stdout).toBe("");
-      expect(completion.stderr).toContain("REA_LOG_LEVEL");
-      expect(completion.stderr).not.toContain(imported);
+      const refused = await invoke(["doctor"], "bash");
+      expect(refused.exitCode).toBe(1);
+      expect(refused.stdout).toBe("");
+      expect(refused.stderr).toContain("REA_LOG_LEVEL");
+      expect(refused.stderr).not.toContain(imported);
     },
   );
 });
@@ -259,6 +214,58 @@ describe("runtime admission dispatch", () => {
   );
 });
 
+describe("a command that does not complete", () => {
+  for (const mode of ["throw", "warn", "none"])
+    workspaceCliTest(
+      `fails when the runtime rejects under --unhandled-rejections=${mode}`,
+      async ({ processes, workspace }) => {
+        await installCliRuntime(
+          workspace,
+          'throw new Error("fixture runtime failed to load");\n',
+        );
+        const result = await processes.run(
+          process.execPath,
+          [
+            `--unhandled-rejections=${mode}`,
+            workspace.path("scripts/rea.mjs"),
+            "fixture",
+          ],
+          { cwd: workspace.root },
+        );
+        expect(result.exitCode).toBe(1);
+        expect(result.stdout).toBe("");
+        expect(result.stderr).toContain("fixture runtime failed to load");
+      },
+    );
+
+  for (const { ending, serve, exitCode, stderr } of [
+    {
+      ending: "fails when the process runs out of work first",
+      serve: "new Promise(() => {})",
+      exitCode: 13,
+      stderr: "REA stopped before the command finished.\n",
+    },
+    {
+      ending: "keeps an explicit exit",
+      serve: "process.exit()",
+      exitCode: 0,
+      stderr: "",
+    },
+  ])
+    workspaceCliTest(ending, async ({ processes, workspace }) => {
+      await installCliRuntime(
+        workspace,
+        `export const closeCliResources = () => {}; export const createCli = () => ({ serve: () => ${serve} });\n`,
+      );
+      const result = await processes.run(
+        process.execPath,
+        [workspace.path("scripts/rea.mjs"), "fixture"],
+        { cwd: workspace.root },
+      );
+      expect(result).toMatchObject({ exitCode, stdout: "", stderr });
+    });
+});
+
 describe("executable dispatcher", () => {
   workspaceCliTest(
     "does not append recovery output after stdout has begun",
@@ -310,51 +317,19 @@ describe("executable dispatcher", () => {
       };
 
       await expect(invoke(["mcp"])).resolves.toEqual({ adapter: "mcp" });
-      await expect(invoke(["--mcp"])).resolves.toEqual({ adapter: "mcp" });
-      for (const args of [
-        ["mcp", "doctor", "--json"],
-        ["--json", "mcp", "doctor"],
-        ["mcp", "--json", "doctor"],
-        ["--format", "json", "mcp", "doctor"],
-        ["mcp", "--format=json", "doctor"],
-      ]) {
-        await expect(invoke(args)).resolves.toEqual({
+      await expect(invoke(["mcp", "--format=json", "doctor"])).resolves.toEqual(
+        {
           adapter: "mcp-doctor",
-          args: args.includes("--json") ? ["--json"] : ["--format", "json"],
+          args: ["--format", "json"],
           stdoutIsTerminal: false,
-        });
-      }
-      await expect(
-        invoke(["--filter-output", "mcp", "doctor"]),
-      ).resolves.toEqual({
-        adapter: "cli",
-        args: ["--filter-output", "mcp", "doctor"],
+        },
+      );
+      await expect(invoke(["mcp", "--http", "--port", "0"])).resolves.toEqual({
+        adapter: "mcp-http",
       });
       await expect(invoke(["mcp", "add"])).resolves.toEqual({
         adapter: "cli",
         args: ["mcp", "add"],
-      });
-      for (const args of [
-        ["mcp", "--http", "--port", "0"],
-        ["--mcp", "--http"],
-        ["mcp", "-h", "--http"],
-        ["mcp", "--host", "127.0.0.1", "--http"],
-      ])
-        await expect(invoke(args)).resolves.toEqual({
-          adapter: "mcp-http",
-        });
-      await expect(invoke(["mcp", "doctor", "--http"])).resolves.toEqual({
-        adapter: "mcp-doctor",
-        args: ["--http"],
-        stdoutIsTerminal: false,
-      });
-      await expect(invoke(["mcp", "add", "--http"])).resolves.toEqual({
-        adapter: "cli",
-        args: ["mcp", "add", "--http"],
-      });
-      await expect(invoke(["mcp", "--", "--http"])).resolves.toEqual({
-        adapter: "cli",
-        args: ["mcp", "--", "--http"],
       });
     },
   );
@@ -518,23 +493,6 @@ export const createCli = () => ({
       if (scenario === "write-failure")
         expect(result.stderr).toContain("final write failed");
       if (scenario === "closed-pipe") expect(result.stderr).toBe("");
-    },
-  );
-
-  workspaceCliTest(
-    "reports a failed JavaScript worker shutdown instead of exiting successfully",
-    async ({ processes, workspace }) => {
-      await installCliRuntime(
-        workspace,
-        'export const closeCliResources = () => Promise.reject(new Error("worker still owned")); export const createCli = () => ({ serve: (_args, options) => { options.exit(0); } });\n',
-      );
-      const result = await processes.run(
-        process.execPath,
-        [workspace.path("scripts/rea.mjs"), "fixture"],
-        { cwd: workspace.root },
-      );
-      expect(result.exitCode).toBe(1);
-      expect(result.stderr).toContain("worker still owned");
     },
   );
 

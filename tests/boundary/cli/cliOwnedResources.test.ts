@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
@@ -19,10 +20,7 @@ it.each(["selected", "full"] as const)(
     const failure = new Error("fixture cleanup denied");
     let denied = true;
     let attempts = 0;
-    let release = (): void => {};
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const gate = createDeferred<void>();
     let invocation: CliJavaScriptAnalysisHost | undefined;
     let retained: ArtifactResourceScope | undefined;
     const hosts = vi
@@ -33,7 +31,7 @@ it.each(["selected", "full"] as const)(
           retained = this.scope();
           retained.addCloseHook(async () => {
             attempts += 1;
-            await gate;
+            await gate.promise;
             if (denied) throw failure;
           });
         }
@@ -55,7 +53,7 @@ it.each(["selected", "full"] as const)(
       const first = runtime.closeCliResources();
       const rejected = expect(first).rejects.toBe(failure);
       expect(runtime.closeCliResources()).toBe(first);
-      release();
+      gate.resolve();
       await rejected;
       expect(invocation).toBeDefined();
       expect(invocation?.scope()).toBe(retained);
@@ -67,7 +65,7 @@ it.each(["selected", "full"] as const)(
       expect(attempts).toBe(3);
       expect(invocation?.scope()).not.toBe(retained);
     } finally {
-      release();
+      gate.resolve();
       denied = false;
       await runtime.closeCliResources();
       hosts.mockRestore();
@@ -76,14 +74,11 @@ it.each(["selected", "full"] as const)(
 );
 
 it("does not share a JavaScript worker scope or its in-flight close", async () => {
-  let release = (): void => {};
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const gate = createDeferred<void>();
   ArtifactResourceScope.prototype.close = function (
     this: ArtifactResourceScope,
   ) {
-    return gate.then(() => originalClose.call(this));
+    return gate.promise.then(() => originalClose.call(this));
   };
   const first = new CliJavaScriptAnalysisHost();
   const second = new CliJavaScriptAnalysisHost();
@@ -98,7 +93,7 @@ it("does not share a JavaScript worker scope or its in-flight close", async () =
     secondClose = second.close();
     expect(secondClose).not.toBe(firstClose);
   } finally {
-    release();
+    gate.resolve();
     await Promise.allSettled([firstClose, secondClose]);
   }
   expect(first.scope()).not.toBe(firstScope);

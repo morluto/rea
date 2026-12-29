@@ -227,6 +227,7 @@ const procedureInfo = procedureInfoSchema
       context.addIssue({
         code: "custom",
         message: "Ghidra function body disagrees with entry point or length",
+        params: { constraint: "body-matches-entry-and-length" },
       });
   });
 
@@ -321,6 +322,7 @@ const ghidraFunctionDossier = functionDossierSchema
       context.addIssue({
         code: "custom",
         message: "Ghidra dossier omitted required uncertainty limitations",
+        params: { constraint: "uncertainty-declared" },
       });
   });
 const ghidraFunctionInstructionWindow = functionInstructionWindowSchema

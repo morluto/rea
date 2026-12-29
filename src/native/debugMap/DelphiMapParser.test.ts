@@ -39,6 +39,40 @@ it("keeps public symbols with spaces and counts rows with incomplete coordinates
   });
 });
 
+it("reads a MAP that contains only the linker segment summary", async () => {
+  const text = [
+    "Start Length Name Class",
+    "0001:00403000 0000080H .text CODE",
+  ].join("\n");
+  const path = resolve("summary.map");
+  const input = inspectDelphiMapInputSchema.parse({
+    path,
+    collection: "segment_summary",
+  });
+  const report = await parseDelphiMap(
+    text,
+    { path, sha256: "0".repeat(64), bytes: Buffer.byteLength(text) },
+    input,
+  );
+
+  expect(report).toMatchObject({
+    executable_association: "unverified",
+    tables: { segment_summary: { first_header_line: 1, malformed_rows: 0 } },
+    rows: [
+      {
+        kind: "segment_summary",
+        address: "0001:00403000",
+        length_hex: "0000080",
+        segment_name: ".text",
+        segment_class: "CODE",
+        map_line: 2,
+      },
+    ],
+    page: { status: "complete", table_present: true, observed_matches: 1 },
+  });
+  expect(report?.tables).not.toHaveProperty("segments");
+});
+
 it("cooperates with cancellation while scanning MAP records", async () => {
   const text =
     "Address Publics by Name\n" + "0001:00F0 Unit.Foo\n".repeat(4096);
@@ -147,6 +181,8 @@ it("keeps line coverage partial across a malformed source table header", async (
 
 it("recognizes complete MAP header lines in a bounded prefix", () => {
   const header = Buffer.from("Address Publics by Name");
+  const entry = Buffer.from("Program entry point at 0001:0010");
+  const malformedEntry = Buffer.from("Program entry point at 0001:GG");
   const text = Buffer.from(
     "\uFEFFAddress Publics by Name\n0001:0010 Unité.Foo",
   );
@@ -154,5 +190,7 @@ it("recognizes complete MAP header lines in a bounded prefix", () => {
 
   expect(hasDelphiMapHeader(header, header.length)).toBe(true);
   expect(hasDelphiMapHeader(header, header.length + 1)).toBe(false);
+  expect(hasDelphiMapHeader(entry, entry.length)).toBe(true);
+  expect(hasDelphiMapHeader(malformedEntry, malformedEntry.length)).toBe(false);
   expect(hasDelphiMapHeader(text.subarray(0, cut), text.length)).toBe(true);
 });

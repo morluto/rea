@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -57,22 +57,42 @@ const readSourceFile = (path) => {
 };
 
 const isTestSource = (name) => /\.(?:test|spec|fixture)\.ts$/u.test(name);
-const isTypeScriptSource = (name) =>
-  name.endsWith(".ts") && !isTestSource(name);
 
-const listFiles = async (dir, acceptsName) => {
-  const output = [];
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
-    const path = join(dir, entry.name);
-    if (entry.isDirectory())
-      output.push(...(await listFiles(path, acceptsName)));
-    else if (acceptsName(entry.name)) output.push(path);
-  }
-  return output;
+const inventory = (
+  directory,
+  vocabularyExtensions,
+  { collectTypeScript = false } = {},
+) => {
+  const sources = [];
+  const tests = [];
+  const vocabulary = [];
+  const visit = (dir, inDependencies) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        const dependency = inDependencies || entry.name === "node_modules";
+        if (collectTypeScript || !dependency) visit(path, dependency);
+        continue;
+      }
+      if (collectTypeScript && entry.name.endsWith(".ts")) {
+        const group = isTestSource(entry.name) ? tests : sources;
+        group.push(path);
+      }
+      if (
+        !inDependencies &&
+        vocabularyExtensions.some((ext) => entry.name.endsWith(ext))
+      )
+        vocabulary.push(path);
+    }
+  };
+  visit(join(root, directory), false);
+  return { sources, tests, vocabulary };
 };
 
-const sources = await listFiles(join(root, "src"), isTypeScriptSource);
-const files = sources.map((name) => {
+const srcTree = inventory("src", [".ts", ".mts", ".py"], {
+  collectTypeScript: true,
+});
+const files = srcTree.sources.map((name) => {
   const { path, content: source } = readSourceFile(name);
   return {
     path,
@@ -744,10 +764,13 @@ const checkAmbientHostRead = (property, parameter) =>
 checkAmbientHostRead("platform", "platform");
 checkAmbientHostRead("arch", "architecture");
 
+const testTree = inventory("tests", [".ts", ".mjs", ".py"], {
+  collectTypeScript: true,
+});
 const testFiles = [
-  ...(await listFiles(join(root, "src"), isTestSource)),
-  ...(await listFiles(join(root, "tests"), isTypeScriptSource)),
-  ...(await listFiles(join(root, "tests"), isTestSource)),
+  ...srcTree.tests,
+  ...testTree.sources,
+  ...testTree.tests,
 ].map(readSourceFile);
 checkCounted(
   "test redefines process.platform or process.arch (inject the platform: pass it as a parameter or host option, or mock src/platform/HostPlatform)",
@@ -857,27 +880,15 @@ if (siblingDeclarationFiles.length > 0)
     `typed script in tsconfig.scripts.json has a sibling declaration file (inline JSDoc types in the .mjs source instead):\n${siblingDeclarationFiles.map((file) => `  ${file}`).join("\n")}`,
   );
 
-const listVocabularyFiles = async (dir, extensions) => {
-  const output = [];
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
-    const path = join(dir, entry.name);
-    if (entry.name === "node_modules") continue;
-    if (entry.isDirectory())
-      output.push(...(await listVocabularyFiles(path, extensions)));
-    else if (extensions.some((extension) => entry.name.endsWith(extension)))
-      output.push(path);
-  }
-  return output;
-};
 const vocabularyGuardPath =
   "scripts/verify/retired-target-failure-vocabulary.mjs";
 const vocabularyGuardTestPath =
   "tests/evaluation/retiredTargetFailureVocabulary.test.ts";
 const vocabularyFiles = [
-  ...(await listVocabularyFiles(join(root, "src"), [".ts", ".mts", ".py"])),
-  ...(await listVocabularyFiles(join(root, "tests"), [".ts", ".mjs", ".py"])),
-  ...(await listVocabularyFiles(join(root, "scripts"), [".mjs", ".ts", ".py"])),
-  ...(await listVocabularyFiles(join(root, "bridge"), [".py"])),
+  ...srcTree.vocabulary,
+  ...testTree.vocabulary,
+  ...inventory("scripts", [".mjs", ".ts", ".py"]).vocabulary,
+  ...inventory("bridge", [".py"]).vocabulary,
 ].map(readSourceFile);
 const retiredVocabulary = vocabularyFiles.filter(
   ({ path, content }) =>

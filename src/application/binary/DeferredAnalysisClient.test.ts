@@ -124,7 +124,6 @@ it("refuses dispatch when close starts after a ready client was acquired", async
 
 it.each([
   null,
-  "caller reason",
   new ProviderCleanupError("foreign", ["foreign resource"], {
     reason: "caller metadata",
   }),

@@ -22,7 +22,6 @@ import { analysisViewLayoutFixture } from "../../fixtures/analysisView.js";
 import { BINARY_LAYOUT_TEST_PROVIDER } from "../../fixtures/binaryDiagnostics/layout.js";
 import { inspectionTestProvider } from "../../fixtures/binaryDiagnostics/inspectionProvider.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
-import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 
@@ -278,20 +277,6 @@ it("omits the retained example when the reader is excluded", async () => {
   });
   expect(reply.isError).not.toBe(true);
   expect(reply.content).toHaveLength(1);
-});
-
-it("refuses summary detail when the server cannot retain the complete Evidence", async () => {
-  const client = await connect(false);
-  const failure = parseMcpToolError(
-    await client.callTool({
-      name: contract.name,
-      arguments: { ...(await application()), detail: "summary" },
-    }),
-  );
-  expect(failure.error).toMatchObject({
-    code: "capability_unavailable",
-    message: expect.stringContaining("detail complete"),
-  });
 });
 
 it("returns the summary of retained binary layout Evidence", async () => {

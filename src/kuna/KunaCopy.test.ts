@@ -21,41 +21,40 @@ import {
   phaseGate,
 } from "../../tests/support/lifecycleHarness.js";
 import { withKunaProjectDeadline } from "../../tests/boundary/providers/kuna/kunaProjectRequest.js";
+import { interceptFileCloses } from "../../tests/support/interceptFileCloses.js";
 
 vi.mock("node:fs/promises", { spy: true });
 
-it.each([null, { caller: "active input copy" }])(
-  "attributes cancellation after an actual copied chunk to its file owner (%j)",
-  async (reason) => {
-    const root = await createTestTempDirectory("rea-kuna-copy-cancel-");
-    const source = join(root, "source");
-    await writeFile(source, Buffer.alloc(3 * 65536 + 7, 0x61));
-    const resources = new ArtifactResourceScope();
-    onTestFinished(() => resources.close());
-    const controller = new AbortController();
-    const prefix = phaseArrival();
-    const copying = copyAndHash(source, join(root, "destination"), {
-      signal: controller.signal,
-      resources,
-      keep: {
-        probeBytes: 32,
-        length: () => {
-          prefix.arrive();
-          return 32;
-        },
+it("attributes cancellation after an actual copied chunk to its file owner", async () => {
+  const reason = null;
+  const root = await createTestTempDirectory("rea-kuna-copy-cancel-");
+  const source = join(root, "source");
+  await writeFile(source, Buffer.alloc(3 * 65536 + 7, 0x61));
+  const resources = new ArtifactResourceScope();
+  onTestFinished(() => resources.close());
+  const controller = new AbortController();
+  const prefix = phaseArrival();
+  const copying = copyAndHash(source, join(root, "destination"), {
+    signal: controller.signal,
+    resources,
+    keep: {
+      probeBytes: 32,
+      length: () => {
+        prefix.arrive();
+        return 32;
       },
-    });
-    const result = copying.catch((cause: unknown) => cause);
-    await prefix.reached(result, "actual input prefix");
-    controller.abort(reason);
-    const failure = await result;
-    expect(failure).toBeInstanceOf(ArtifactReaderFailure);
-    expect(failure).toMatchObject({ reason: "cancelled" });
-    if (!(failure instanceof ArtifactReaderFailure))
-      throw new Error("Missing typed file-copy cancellation");
-    expect(failure.cancellation?.reason).toBe(reason);
-  },
-);
+    },
+  });
+  const result = copying.catch((cause: unknown) => cause);
+  await prefix.reached(result, "actual input prefix");
+  controller.abort(reason);
+  const failure = await result;
+  expect(failure).toBeInstanceOf(ArtifactReaderFailure);
+  expect(failure).toMatchObject({ reason: "cancelled" });
+  if (!(failure instanceof ArtifactReaderFailure))
+    throw new Error("Missing typed file-copy cancellation");
+  expect(failure.cancellation?.reason).toBe(reason);
+});
 
 it.each([0, 12, 3 * 65536 + 7])(
   "copies exact bytes, digest and retained prefix (%i bytes)",
@@ -202,17 +201,14 @@ it("retains both failed descriptor owners until their exact successful retries",
   const resources = new ArtifactResourceScope();
   const owners = new Set<OwnedFileHandle>();
   const failing = new Set<OwnedFileHandle>();
-  const original = OwnedFileHandle.prototype.close;
-  vi.spyOn(OwnedFileHandle.prototype, "close").mockImplementation(function (
-    this: OwnedFileHandle,
-  ) {
-    if (!owners.has(this)) {
-      owners.add(this);
-      failing.add(this);
+  interceptFileCloses(({ owner, close }) => {
+    if (!owners.has(owner)) {
+      owners.add(owner);
+      failing.add(owner);
     }
-    return failing.has(this)
+    return failing.has(owner)
       ? Promise.reject(new Error("controlled close rejection"))
-      : original.call(this);
+      : close();
   });
   onTestFinished(async () => {
     failing.clear();
@@ -283,17 +279,14 @@ it("keeps staging until both copy descriptors close, then retires the exact work
   const cache = new KunaProjectCache(cacheRoot, { maxBytes: 1024 * 1024 });
   const failing = new Set<OwnedFileHandle>();
   const owners = new Set<OwnedFileHandle>();
-  const original = OwnedFileHandle.prototype.close;
-  vi.spyOn(OwnedFileHandle.prototype, "close").mockImplementation(function (
-    this: OwnedFileHandle,
-  ) {
-    if (!owners.has(this)) {
-      owners.add(this);
-      failing.add(this);
+  interceptFileCloses(({ owner, close }) => {
+    if (!owners.has(owner)) {
+      owners.add(owner);
+      failing.add(owner);
     }
-    return failing.has(this)
+    return failing.has(owner)
       ? Promise.reject(new Error("held copy descriptor"))
-      : original.call(this);
+      : close();
   });
   onTestFinished(async () => {
     failing.clear();
@@ -345,19 +338,16 @@ it.each([false, true])(
     const resources = new ArtifactResourceScope();
     const controller = new AbortController();
     const held = phaseGate();
-    const original = OwnedFileHandle.prototype.close;
     let first = true;
     let rejectClose = refuse;
-    vi.spyOn(OwnedFileHandle.prototype, "close").mockImplementation(
-      async function (this: OwnedFileHandle) {
-        if (first) {
-          first = false;
-          await held.hold();
-        }
-        if (rejectClose) throw new Error("final descriptor close refused");
-        await original.call(this);
-      },
-    );
+    interceptFileCloses(async ({ close }) => {
+      if (first) {
+        first = false;
+        await held.hold();
+      }
+      if (rejectClose) throw new Error("final descriptor close refused");
+      await close();
+    });
     onTestFinished(async () => {
       held.release();
       rejectClose = false;

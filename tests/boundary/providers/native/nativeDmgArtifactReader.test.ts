@@ -1,3 +1,4 @@
+import { createDeferred } from "../../../fixtures/deferred.js";
 import {
   chmod,
   mkdir,
@@ -346,21 +347,15 @@ describe("native DMG lazy initialization", () => {
   });
 
   it("waits for a shared attach before close and rejects its pending entries", async () => {
-    let markAttachStarted = (): void => {};
-    const attachStarted = new Promise<void>((resolve) => {
-      markAttachStarted = resolve;
-    });
-    let finishAttach = (): void => {};
-    const attachFinished = new Promise<void>((resolve) => {
-      finishAttach = resolve;
-    });
+    const attachStarted = createDeferred<void>();
+    const attachFinished = createDeferred<void>();
     const image = mountedImageHost({
       contents: "owned",
       on: {
         attach: async (arguments_) => {
           await image.mountImage(arguments_);
-          markAttachStarted();
-          await attachFinished;
+          attachStarted.resolve();
+          await attachFinished.promise;
           return succeeded(
             attachPlist([
               {
@@ -375,7 +370,7 @@ describe("native DMG lazy initialization", () => {
     const reader = new NativeDmgArtifactReader(IMAGE, process.env, image.host);
 
     const entries = entryPaths(reader);
-    await attachStarted;
+    await attachStarted.promise;
     let closeFinished = false;
     const closing = reader.close().then(() => {
       closeFinished = true;
@@ -383,7 +378,7 @@ describe("native DMG lazy initialization", () => {
     await Promise.resolve();
     expect(closeFinished).toBe(false);
 
-    finishAttach();
+    attachFinished.resolve();
 
     await expect(entries).rejects.toMatchObject({ reason: "unavailable" });
     await closing;
@@ -443,14 +438,8 @@ describe("native DMG traversal shutdown", () => {
     state.detachAttempts = 4;
     const originalEntries = DirectoryArtifactReader.prototype.entries;
     let gateAdvance = false;
-    let markAdvanceStarted = (): void => {};
-    const advanceStarted = new Promise<void>((resolve) => {
-      markAdvanceStarted = resolve;
-    });
-    let releaseAdvance = (): void => {};
-    const advanceGate = new Promise<void>((resolve) => {
-      releaseAdvance = resolve;
-    });
+    const advanceStarted = createDeferred<void>();
+    const advanceGate = createDeferred<void>();
     const entriesSpy = vi
       .spyOn(DirectoryArtifactReader.prototype, "entries")
       .mockImplementation(async function* (
@@ -466,8 +455,8 @@ describe("native DMG traversal shutdown", () => {
             const next = await iterator.next();
             if (next.done) return;
             if (gateAdvance) {
-              markAdvanceStarted();
-              await advanceGate;
+              advanceStarted.resolve();
+              await advanceGate.promise;
             }
             yield next.value;
           }
@@ -480,11 +469,11 @@ describe("native DMG traversal shutdown", () => {
       gateAdvance = true;
       const iterator = reader.entries()[Symbol.asyncIterator]();
       const advancing = iterator.next();
-      await advanceStarted;
+      await advanceStarted.promise;
       const closing = reader.close();
       await Promise.resolve();
       expect(state.detachAttempts).toBe(4);
-      releaseAdvance();
+      advanceGate.resolve();
       await expect(advancing).rejects.toMatchObject({
         reason: "unavailable",
         message: "DMG reader is closed",
@@ -799,16 +788,13 @@ describe("DMG attach cancellation and preexisting mounts", () => {
               },
             )
           : Object.assign(new Error("attach aborted"), { name: "AbortError" });
-      let markAttachStarted = (): void => {};
-      const attachStarted = new Promise<void>((resolveStarted) => {
-        markAttachStarted = resolveStarted;
-      });
+      const attachStarted = createDeferred<void>();
       const image = mountedImageHost({
         contents: "after exit",
         on: {
           attach: (arguments_, signal) => {
             image.mount.rememberRoot(arguments_);
-            markAttachStarted();
+            attachStarted.resolve();
             return new Promise((_resolve, reject) => {
               signal?.addEventListener(
                 "abort",
@@ -826,7 +812,7 @@ describe("DMG attach cancellation and preexisting mounts", () => {
       const creating = createAttachedReader(image.host, {
         signal: controller.signal,
       });
-      await attachStarted;
+      await attachStarted.promise;
       controller.abort(reason);
       const failure: unknown = await creating.catch((cause: unknown) => cause);
       if (!(failure instanceof ArtifactReaderFailure))

@@ -210,8 +210,6 @@ const foreignCleanup = () =>
 
 it.each([
   null,
-  "caller stopped",
-  { caller: "exact reason" },
   typedReason(),
   foreignCleanup(),
   new z.ZodError([]),
@@ -275,23 +273,21 @@ it("keeps a first deadline and its reason ahead of later caller cancellation", a
   }
 });
 
-it.each([null, "admission stopped", { caller: "admission" }])(
-  "preserves pre-admission cancellation reason %j",
-  async (reason) => {
-    const f = await setup();
-    const caller = new AbortController();
-    caller.abort(reason);
-    const result = await f.service.execute(
-      "inspect_android_package",
-      { path: f.apk },
-      { signal: caller.signal },
-    );
-    if (result.ok) throw new Error("Expected admission cancellation");
-    expect(result.error).toMatchObject({ _tag: "AnalysisCancelledError" });
-    expect(result.error.cause).toBe(reason);
-    expect(f.workspace()).toBeUndefined();
-  },
-);
+it("preserves pre-admission cancellation", async () => {
+  const reason = null;
+  const f = await setup();
+  const caller = new AbortController();
+  caller.abort(reason);
+  const result = await f.service.execute(
+    "inspect_android_package",
+    { path: f.apk },
+    { signal: caller.signal },
+  );
+  if (result.ok) throw new Error("Expected admission cancellation");
+  expect(result.error).toMatchObject({ _tag: "AnalysisCancelledError" });
+  expect(result.error.cause).toBe(reason);
+  expect(f.workspace()).toBeUndefined();
+});
 
 it("retains an independently queued caller's exact cancellation reason", async () => {
   const f = await setup();

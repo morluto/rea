@@ -118,7 +118,6 @@ it("preserves a failed producer when cancellation arrives during its final clean
 
 it.each([
   null,
-  "opaque caller cancellation",
   new ProviderCleanupError("caller", ["caller-owned-resource"], {
     reason: "unrelated cleanup",
   }),

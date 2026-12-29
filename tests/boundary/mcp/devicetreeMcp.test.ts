@@ -1,20 +1,28 @@
+import { cancelledToolCall } from "../../support/mcp/cancelledToolCall.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, onTestFinished } from "vitest";
+import { expect, onTestFinished, vi } from "vitest";
 
 import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { z } from "zod";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { isRecord } from "../../../src/kernel/isRecord.js";
+import { sha256Hex } from "../../../src/kernel/sha256Hex.js";
+import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
 import { registerServiceTools } from "../../../src/server/serviceToolBindings.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { DevicetreeProvider } from "../../../src/firmware/devicetree/DevicetreeProvider.js";
 import { DevicetreeService } from "../../../src/application/binaryDiagnostics/DevicetreeService.js";
 import { silentLogger } from "../../../src/logger.js";
-import type { Evidence } from "../../../src/domain/evidence.js";
+import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
-import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { budgetedSummaryOf } from "../../fixtures/mcpClientProjection.js";
+import {
+  parseCancelledMcpDelivery,
+  parseMcpToolError,
+} from "../../fixtures/mcpToolError.js";
 import {
   cells,
   devicetreeFixture,
@@ -22,7 +30,12 @@ import {
   dtString,
 } from "../../../src/domain/firmware/devicetree.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { mcpTest } from "../../support/mcp/mcpFixture.js";
+import {
+  callStructured,
+  mcpTest,
+  successfulTool,
+} from "../../support/mcp/mcpFixture.js";
+import { cancelledViewScan } from "../../support/mcp/cancelledViewScan.js";
 
 const createDtbServer = (
   session: ReturnType<typeof createTestBinarySession>,
@@ -49,6 +62,194 @@ const createDtbServer = (
   );
   return server;
 };
+
+mcpTest.for(["property rows", "coverage checks"] as const)(
+  "stops validating retained Devicetree %s when MCP cancels a summary",
+  async (phase, { mcp }) => {
+    const session = closedAfterTest(
+      createTestBinarySession(() => {
+        throw new Error("DTB inspection must not start an engine");
+      }),
+    );
+    const server = createDtbServer(session);
+    const client = await mcp.connect(server, undefined, undefined, "budgeted");
+    const count = 768;
+    const marker = 0x00face00;
+    const path = join(
+      await createTestTempDirectory("rea-dtb-summary-cancel-"),
+      "board.dtb",
+    );
+    await writeFile(
+      path,
+      devicetreeFixture({
+        name: "",
+        properties: { phandle: cells(1) },
+        children: Array.from({ length: count }, (_, index) => ({
+          name: `summary-child-${index}`,
+          properties: {
+            "interrupt-parent": cells(1),
+            "summary-marker": cells(marker + index),
+          },
+        })),
+      }),
+    );
+    const parent = parseEvidence(
+      await callStructured(client, "inspect_devicetree", {
+        path,
+        detail: "complete",
+      }),
+    );
+    const retry = await cancelledViewScan({
+      client,
+      session,
+      parent,
+      total: count,
+      watch: (visit) => {
+        const testPattern = RegExp.prototype.test;
+        const add = Set.prototype.add;
+        const scan =
+          phase === "property rows"
+            ? vi.spyOn(RegExp.prototype, "test").mockImplementation(function (
+                this: RegExp,
+                value: string,
+              ) {
+                const index = Number.parseInt(value, 16) - marker;
+                if (
+                  this.source === "^[0-9a-f]*$" &&
+                  value.length === 8 &&
+                  index >= 0 &&
+                  index < count
+                )
+                  visit(index);
+                return testPattern.call(this, value);
+              })
+            : vi.spyOn(Set.prototype, "add").mockImplementation(function (
+                this: Set<unknown>,
+                value: unknown,
+              ) {
+                if (
+                  typeof value === "string" &&
+                  value.startsWith("/summary-child-")
+                )
+                  visit(value);
+                return add.call(this, value);
+              });
+        return [() => scan.mockRestore()];
+      },
+    });
+    expect(retry.normalized_result).toMatchObject({
+      kind: "summary",
+      parent_evidence_id: parent.evidence_id,
+      summary: {
+        coverage: { status: "complete", examined_nodes: count + 1 },
+        reservation_count: 1,
+        reference_count: count,
+        unresolved_reference_count: 0,
+      },
+    });
+    const automatic = parseEvidence(
+      budgetedSummaryOf(
+        await successfulTool(client, "inspect_devicetree", { path }),
+      ),
+    );
+    expect(automatic.evidence_id).toBe(retry.evidence_id);
+  },
+);
+
+mcpTest.for(["structure", "references"] as const)(
+  "stops walking devicetree %s when the MCP caller cancels",
+  async (phase, { mcp }) => {
+    const session = closedAfterTest(
+      createTestBinarySession(() => {
+        throw new Error("DTB inspection must not start an engine");
+      }),
+    );
+    const client = await mcp.connect(createDtbServer(session));
+    const count = 768;
+    const bytes = devicetreeFixture({
+      name: "",
+      properties: { phandle: cells(1) },
+      children: Array.from({ length: count }, (_, index) => ({
+        name: `cancel-node-${index}`,
+        properties: { "interrupt-parent": cells(1) },
+      })),
+    });
+    const path = join(
+      await createTestTempDirectory("rea-dtb-cancel-"),
+      "board.dtb",
+    );
+    await writeFile(path, bytes);
+    const request = {
+      name: "inspect_devicetree",
+      arguments: { path, detail: "summary" },
+    };
+    const cancelled = cancelledToolCall(client, request);
+    const delivery = vi.spyOn(
+      ToolResultDelivery.prototype,
+      "toPartialErrorToolResult",
+    );
+    const push = Array.prototype.push;
+    const visited = new Set<string>();
+    const scan = vi.spyOn(Array.prototype, "push").mockImplementation(function (
+      this: unknown[],
+      ...values: unknown[]
+    ) {
+      const row = values.length === 1 ? values[0] : undefined;
+      if (isRecord(row)) {
+        const rowPath = phase === "references" ? row.source : row.path;
+        const matchesPhase =
+          phase === "references"
+            ? row.property === "interrupt-parent" && row.target === "/"
+            : row.parent === "/" &&
+              typeof row.offset === "number" &&
+              Array.isArray(row.properties) &&
+              row.properties.length === 0;
+        if (
+          matchesPhase &&
+          typeof rowPath === "string" &&
+          rowPath.startsWith("/cancel-node-")
+        ) {
+          if (visited.size === 0) {
+            cancelled.cancelNextTurn();
+          }
+          visited.add(rowPath);
+        }
+      }
+      return Reflect.apply(push, this, values) as number;
+    });
+    const restore = () => {
+      scan.mockRestore();
+      delivery.mockRestore();
+    };
+    onTestFinished(restore);
+
+    await cancelled.run();
+    const [prepared] = delivery.mock.results;
+    restore();
+    expect.soft(visited.size).toBeLessThan(count);
+    expect(cancelled.replies).toHaveLength(0);
+    if (prepared?.type !== "return")
+      throw new Error("Expected cancellation delivery");
+    const error = parseCancelledMcpDelivery(await prepared.value);
+    expect(error.details?.partial_observation).toEqual({
+      kind: "file-snapshot-hash",
+      path,
+      sha256: sha256Hex(bytes),
+      bytes: bytes.length,
+    });
+    await expect(client.ping()).resolves.toEqual({});
+
+    const result = toolContract("inspect_devicetree").outputSchema.parse(
+      await callStructured(client, request.name, request.arguments),
+    ).normalized_result;
+    expect(result).toMatchObject({
+      summary: {
+        coverage: { status: "complete", examined_nodes: count + 1 },
+        reference_count: count,
+      },
+    });
+  },
+);
 
 // distinct-adapter: Acceptance checks packaged refusal parity. This suite checks MCP path admission, other budget controls, and retained paging.
 mcpTest(

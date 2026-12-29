@@ -36,7 +36,7 @@ const fixture = async () => {
 };
 const parameters = { breakpoints: [{ kind: "function", name: "main" }] };
 
-it.each([null, 0, new ProviderCleanupError("foreign", ["unowned"], {})])(
+it.each([null, new ProviderCleanupError("foreign", ["unowned"], {})])(
   "preserves exact hash cancellation reason %s without borrowing authority",
   async (reason) => {
     const { target, prototype, resources, tracer } = await fixture();

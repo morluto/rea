@@ -706,7 +706,7 @@ cd rea-work</code></pre>
                       Copy
                     </button>
                   </div>
-                  <pre><code id="grok-bot-command">npx -y rea-agents@6.4.0 mcp</code></pre>
+                  <pre><code id="grok-bot-command">npx -y rea-agents@latest mcp</code></pre>
                 </div>
                 <p>
                   <a
@@ -1622,9 +1622,9 @@ npx rea-agents setup</code></pre>
               </p>
               <p id="curl-installation">
                 On macOS or Linux, prepare Node.js first. Review an installer
-                from a release tag before running it. This example uses 6.10.1.
-                The default-branch script tracks main and is not a pinned
-                release.
+                from a release tag before running it. This example uses
+                <code>latest</code>. The default-branch script tracks main and
+                is not a pinned release.
               </p>
               <div class="code-block">
                 <div class="code-header">
@@ -1638,8 +1638,8 @@ npx rea-agents setup</code></pre>
                     Copy
                   </button>
                 </div>
-                <pre><code id="install-curl">rea_version=6.10.1
-curl -fsSL "https://raw.githubusercontent.com/morluto/rea/rea-agents-${rea_version}/install.sh" -o rea-install.sh &amp;&amp;
+                <pre><code id="install-curl">rea_version="$(npm view rea-agents@latest version)" &amp;&amp;
+  curl -fsSL "https://raw.githubusercontent.com/morluto/rea/rea-agents-${rea_version}/install.sh" -o rea-install.sh &amp;&amp;
   less rea-install.sh &amp;&amp;
   bash rea-install.sh --version "$rea_version"</code></pre>
               </div>

@@ -1,3 +1,4 @@
+import { createDeferred } from "../fixtures/deferred.js";
 import { fileIdentity } from "../fixtures/evidenceSubject.js";
 import { createHash } from "node:crypto";
 import type { Stats } from "node:fs";
@@ -919,14 +920,11 @@ it.each([
 it("lets hashes of the same path read at the same time", async () => {
   const stat = async (): Promise<Stats> => ({ isFile: () => true }) as Stats;
   const opened: Readable[] = [];
-  let acknowledge: (() => void) | undefined;
-  const bothOpened = new Promise<void>((resolve) => {
-    acknowledge = resolve;
-  });
+  const bothOpened = createDeferred<void>();
   const open = () => {
     const stream = new Readable({ read() {} });
     opened.push(stream);
-    if (opened.length === 2) acknowledge?.();
+    if (opened.length === 2) bothOpened.resolve();
     return stream as unknown as ReturnType<
       typeof import("node:fs").createReadStream
     >;
@@ -937,7 +935,11 @@ it("lets hashes of the same path read at the same time", async () => {
     digestFile(path, { stat, timeoutMs: 1_000, open }),
   ]);
   try {
-    await awaitAcknowledgement(bothOpened, digests, "the second hash's open");
+    await awaitAcknowledgement(
+      bothOpened.promise,
+      digests,
+      "the second hash's open",
+    );
     for (const stream of opened) {
       stream.push("x");
       stream.push(null);

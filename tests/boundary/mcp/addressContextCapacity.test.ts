@@ -4,14 +4,14 @@ import { SESSION_TOOL_CONTRACTS } from "../../../src/contracts/sessionToolContra
 import { inspectCapacityContext } from "../../support/mcp/addressContextCapacity.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
 
-mcpTest.for(["compact"] as const)(
-  "preserves retained siblings and capacity recovery (%s schema)",
-  async (profile, { mcp, onTestFinished }) => {
+mcpTest(
+  "preserves retained siblings and capacity recovery",
+  async ({ mcp, onTestFinished }) => {
     const { call, address, response, records, session } =
       await inspectCapacityContext(
         mcp,
         onTestFinished,
-        { REA_MCP_OUTPUT_SCHEMA_PROFILE: profile },
+        { REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact" },
         { procedureName: "f".repeat(16000) },
       );
     const contract = SESSION_TOOL_CONTRACTS.find(

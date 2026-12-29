@@ -2,20 +2,19 @@ import { getEventListeners } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
 
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { testWaitDeadline } from "../../tests/support/testWait.js";
 import {
   windowsObservationAuthority as authorityWith,
+  windowsAuthorityWithBrokenStdin,
   windowsObservationPeTarget,
 } from "../../tests/fixtures/windowsNativeObservation.js";
 
 import { currentRouteCapability } from "../application/binary/BinarySessionStatus.js";
 import { AnalysisCapabilityUnavailableError } from "../domain/analysisErrorCore.js";
 import { ExecFileOutputCancelledError } from "../process/ExecFileOutput.js";
-import {
-  WindowsNativeAuthorityUnavailableError,
-  type WindowsNativeAuthority,
-} from "../windows/WindowsNativeLoader.js";
+import { WindowsNativeAuthorityUnavailableError } from "../windows/WindowsNativeLoader.js";
 import {
   createWindowsNativeUiHelperRuntime,
   type OwnedWindowsUiWorker,
@@ -27,17 +26,65 @@ import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 
 const peTarget = windowsObservationPeTarget("b".repeat(64));
 
+const REQUEST = { pid: 42, window_id: 100 };
+
+const uiRuntime = (
+  launcher?: WindowsUiWorkerLauncher,
+  timeoutMs = 5000,
+  authority = authorityWith({ nativeUi: true, protocolStdin: true }),
+) =>
+  createWindowsNativeUiHelperRuntime(
+    "observe_native_ui",
+    {},
+    timeoutMs,
+    () => authority,
+    launcher,
+  );
+
+const answeredWorker = (
+  result: object,
+  cleanup: OwnedWindowsUiWorker["cleanup"] = async () => ({
+    cleaned: true,
+    signaled: false,
+  }),
+): OwnedWindowsUiWorker => ({
+  resourceId: "windows-native-ui-worker:1001",
+  result: Promise.resolve({
+    stdout: JSON.stringify({ ok: true, result }),
+    stderr: "",
+    exitCode: 0,
+  }),
+  cleanup,
+});
+
+const unansweredWorker = (exitsOnCleanup: boolean) => {
+  const started = createDeferred<void>();
+  const result = createDeferred<Awaited<OwnedWindowsUiWorker["result"]>>();
+  const exit = () => result.resolve({ stdout: "", stderr: "", exitCode: null });
+  const cleanup = vi.fn(async () => {
+    if (exitsOnCleanup) exit();
+    return { cleaned: true as const, signaled: true };
+  });
+  const launcher: WindowsUiWorkerLauncher = () => {
+    started.resolve();
+    return {
+      resourceId: "windows-native-ui-worker:1002",
+      result: result.promise,
+      cleanup,
+    };
+  };
+  return { launcher, started: started.promise, cleanup, exit };
+};
+
 describe("Windows native UI helper runtime", () => {
   it("refuses observation when the loaded Windows addon lacks nativeUi support", async () => {
     const launcher = vi.fn();
-    const runtime = createWindowsNativeUiHelperRuntime(
-      "observe_native_ui",
-      {},
-      5000,
-      () => authorityWith({ protocolStdin: true }),
+    const runtime = uiRuntime(
       launcher,
+      5000,
+      authorityWith({ protocolStdin: true }),
     );
-    await expect(runtime.invoke({ pid: 1, window_id: 2 })).rejects.toThrow(
+    await expect(runtime.invoke(REQUEST)).rejects.toThrow(
       AnalysisCapabilityUnavailableError,
     );
     expect(launcher).not.toHaveBeenCalled();
@@ -64,128 +111,70 @@ describe("Windows native UI helper runtime", () => {
   });
 
   it("creates, observes, and closes a Windows UI worker cleanly", async () => {
-    let cleaned = 0;
     const authority = authorityWith({ nativeUi: true, protocolStdin: true });
+    const cleanup = vi.fn(async () => ({
+      cleaned: true as const,
+      signaled: false,
+    }));
     const launcher: WindowsUiWorkerLauncher = (payload) => {
       expect(payload.addonPath).toBe(authority.imagePath);
       expect(payload.addonIdentity).toEqual(authority.imageIdentity);
       expect(payload.request).toMatchObject({
-        pid: 42,
-        window_id: 100,
+        ...REQUEST,
         timeout_ms: expect.any(Number),
       });
-      return {
-        resourceId: "windows-native-ui-worker:1001",
-        result: Promise.resolve({
-          stdout: JSON.stringify({ ok: true, result: { marker: "ok" } }),
-          stderr: "",
-          exitCode: 0,
-        }),
-        cleanup: async () => {
-          cleaned += 1;
-          return { cleaned: true, signaled: false };
-        },
-      };
+      return answeredWorker({ marker: "ok" }, cleanup);
     };
 
-    const runtime = createWindowsNativeUiHelperRuntime(
-      "observe_native_ui",
-      {},
-      5000,
-      () => authority,
-      launcher,
-    );
+    const runtime = uiRuntime(launcher, 5000, authority);
     expect(runtime.resources()).toEqual([]);
-    const response = await runtime.invoke({ pid: 42, window_id: 100 });
+    const response = await runtime.invoke(REQUEST);
     expect(response).toEqual({ ok: true, result: { marker: "ok" } });
-    expect(cleaned).toBe(1);
+    expect(cleanup).toHaveBeenCalledOnce();
     expect(runtime.resources()).toEqual([]);
     expect(getEventListeners(runtime.signal, "abort")).toEqual([]);
     await runtime.close();
   });
 
-  it("cancels an in-flight Windows UI session and preserves the caller abort reason", async () => {
-    const controller = new AbortController();
-    const reason = { phase: "windows-ui-cancel" };
-    let finishWorker:
-      | ((value: {
-          stdout: string;
-          stderr: string;
-          exitCode: number | null;
-        }) => void)
-      | undefined;
-    let markStarted: (() => void) | undefined;
-    const started = new Promise<void>((resolve) => {
-      markStarted = resolve;
-    });
-    let terminated = false;
-
-    const launcher: WindowsUiWorkerLauncher = () => {
-      markStarted?.();
-      return {
-        resourceId: "windows-native-ui-worker:1002",
-        result: new Promise((resolve) => {
-          finishWorker = resolve;
-        }),
-        cleanup: async () => {
-          terminated = true;
-          finishWorker?.({ stdout: "", stderr: "", exitCode: null });
-          return { cleaned: true, signaled: true };
-        },
-      };
-    };
-
-    const runtime = createWindowsNativeUiHelperRuntime(
-      "observe_native_ui",
-      {},
-      5000,
-      () => authorityWith({ nativeUi: true, protocolStdin: true }),
-      launcher,
-    );
-    const pending = runtime.invoke(
-      { pid: 42, window_id: 100 },
-      controller.signal,
-    );
-    await started;
-    controller.abort(reason);
-    const caught = await pending.catch((cause: unknown) => cause);
-    expect(terminated).toBe(true);
-    expect(caught).toBeInstanceOf(ExecFileOutputCancelledError);
-    expect((caught as ExecFileOutputCancelledError).cause).toBe(reason);
-    await runtime.close();
-  });
+  it.each([
+    ["exits on cleanup", true],
+    ["never settles", false],
+  ])(
+    "stops waiting on abort and preserves the caller reason when the worker %s",
+    async (_worker, exitsOnCleanup) => {
+      const controller = new AbortController();
+      const reason = { phase: "windows-ui-cancel" };
+      const worker = unansweredWorker(exitsOnCleanup);
+      const runtime = uiRuntime(worker.launcher);
+      const pending = runtime.invoke(REQUEST, controller.signal);
+      await worker.started;
+      controller.abort(reason);
+      const caught = await pending.catch((cause: unknown) => cause);
+      expect(worker.cleanup).toHaveBeenCalled();
+      expect(caught).toBeInstanceOf(ExecFileOutputCancelledError);
+      expect((caught as ExecFileOutputCancelledError).cause).toBe(reason);
+      await runtime.close();
+    },
+  );
 
   it("retains a Windows UI session handle when close fails until a later retry succeeds", async () => {
     let allowClean = false;
-    const worker: OwnedWindowsUiWorker = {
-      resourceId: "windows-native-ui-worker:1003",
-      result: Promise.resolve({
-        stdout: JSON.stringify({ ok: true, result: {} }),
-        stderr: "",
-        exitCode: 0,
-      }),
-      cleanup: async () =>
-        allowClean
-          ? { cleaned: true, signaled: false }
-          : { cleaned: false, reason: "controlled job cleanup failure" },
-    };
-
-    const runtime = createWindowsNativeUiHelperRuntime(
-      "observe_native_ui",
-      {},
-      5000,
-      () => authorityWith({ nativeUi: true, protocolStdin: true }),
-      () => worker,
+    const worker = answeredWorker({}, async () =>
+      allowClean
+        ? { cleaned: true, signaled: false }
+        : { cleaned: false, reason: "controlled job cleanup failure" },
     );
-    await expect(runtime.invoke({ pid: 42, window_id: 100 })).rejects.toThrow(
+
+    const runtime = uiRuntime(() => worker);
+    await expect(runtime.invoke(REQUEST)).rejects.toThrow(
       "controlled job cleanup failure",
     );
-    expect(runtime.resources()).toEqual(["windows-native-ui-worker:1003"]);
+    expect(runtime.resources()).toEqual(["windows-native-ui-worker:1001"]);
     await expect(runtime.close()).rejects.toThrow(
       "controlled job cleanup failure",
     );
     expect(runtime.cleanupLease.released).toBe(false);
-    expect(runtime.resources()).toEqual(["windows-native-ui-worker:1003"]);
+    expect(runtime.resources()).toEqual(["windows-native-ui-worker:1001"]);
     allowClean = true;
     await runtime.close();
     expect(runtime.cleanupLease.released).toBe(true);
@@ -193,58 +182,48 @@ describe("Windows native UI helper runtime", () => {
   });
 
   it("executes Windows PE observation end-to-end through NativeUiProvider", async () => {
-    const launcher: WindowsUiWorkerLauncher = () => ({
-      resourceId: "windows-native-ui-worker:1004",
-      result: Promise.resolve({
-        stdout: JSON.stringify({
-          ok: true,
-          result: {
-            window: {
-              pid: 4242,
-              window_id: 65536,
-              executable: peTarget.path,
-              launch_time: 1700000000.5,
-              title: "Demo Dialog",
-              class_name: "#32770",
-            },
-            nodes: [
-              {
-                path: [],
-                role: "Window",
-                title: "Demo Dialog",
-                value: null,
-                actions: [],
-                children_count: 1,
-                automation_id: null,
-                class_name: "#32770",
-                control_id: null,
-                is_enabled: true,
-                bounds: { x: 10, y: 20, width: 300, height: 200 },
-              },
-              {
-                path: [0],
-                role: "Button",
-                title: "OK",
-                value: null,
-                actions: ["Invoke"],
-                children_count: 0,
-                automation_id: "1",
-                class_name: "Button",
-                control_id: 1,
-                is_enabled: true,
-                bounds: { x: 20, y: 150, width: 80, height: 26 },
-              },
-            ],
-            truncated: false,
-            screenshot: null,
-            gaps: [],
+    const launcher: WindowsUiWorkerLauncher = () =>
+      answeredWorker({
+        window: {
+          pid: 4242,
+          window_id: 65536,
+          executable: peTarget.path,
+          launch_time: 1700000000.5,
+          title: "Demo Dialog",
+          class_name: "#32770",
+        },
+        nodes: [
+          {
+            path: [],
+            role: "Window",
+            title: "Demo Dialog",
+            value: null,
+            actions: [],
+            children_count: 1,
+            automation_id: null,
+            class_name: "#32770",
+            control_id: null,
+            is_enabled: true,
+            bounds: { x: 10, y: 20, width: 300, height: 200 },
           },
-        }),
-        stderr: "",
-        exitCode: 0,
-      }),
-      cleanup: async () => ({ cleaned: true, signaled: false }),
-    });
+          {
+            path: [0],
+            role: "Button",
+            title: "OK",
+            value: null,
+            actions: ["Invoke"],
+            children_count: 0,
+            automation_id: "1",
+            class_name: "Button",
+            control_id: 1,
+            is_enabled: true,
+            bounds: { x: 20, y: 150, width: 80, height: 26 },
+          },
+        ],
+        truncated: false,
+        screenshot: null,
+        gaps: [],
+      });
 
     const provider = new NativeUiProvider(
       {},
@@ -282,95 +261,23 @@ describe("Windows native UI helper runtime", () => {
     });
   });
 
-  it("stops waiting immediately on abort even if a hung worker never resolves result", async () => {
-    const controller = new AbortController();
-    const reason = { phase: "hung-printwindow" };
-    let cleaned = false;
-    let markStarted: (() => void) | undefined;
-    const started = new Promise<void>((resolve) => {
-      markStarted = resolve;
-    });
-    const launcher: WindowsUiWorkerLauncher = () => {
-      markStarted?.();
-      return {
-        resourceId: "windows-native-ui-worker:1005",
-        result: new Promise(() => {
-          // Intentionally never settles to simulate a blocked worker stream.
-        }),
-        cleanup: async () => {
-          cleaned = true;
-          return { cleaned: true, signaled: true };
-        },
-      };
-    };
-    const runtime = createWindowsNativeUiHelperRuntime(
-      "observe_native_ui",
-      {},
-      5000,
-      () => authorityWith({ nativeUi: true, protocolStdin: true }),
-      launcher,
-    );
-    const pending = runtime.invoke(
-      { pid: 42, window_id: 100 },
-      controller.signal,
-    );
-    await started;
-    controller.abort(reason);
-    const caught = await pending.catch((cause: unknown) => cause);
-    expect(cleaned).toBe(true);
-    expect(caught).toBeInstanceOf(ExecFileOutputCancelledError);
-    expect((caught as ExecFileOutputCancelledError).cause).toBe(reason);
-    await runtime.close();
-  });
-
   it("handles stdin pipe write failures through the owned rejection and cleanup path without uncaught errors", async () => {
-    const fakeHandle = {};
-    let terminated = false;
-    let closed = false;
-    const authority: WindowsNativeAuthority = {
-      ...authorityWith({ nativeUi: true, protocolStdin: true }),
-      call: vi.fn((operation: string) => {
-        if (operation === "process_spawn")
-          return {
-            pid: 9001,
-            handle: fakeHandle,
-            jobAssigned: true,
-            killOnOwnerClose: true,
-          };
-        if (operation === "process_stdin_write")
-          return Promise.reject(new Error("broken pipe during cancellation"));
-        if (operation === "process_stdin_close") return null;
-        if (operation === "process_terminate") {
-          terminated = true;
-          return true;
-        }
-        if (operation === "process_poll")
-          return {
-            stdout: Buffer.alloc(0),
-            stderr: Buffer.alloc(0),
-            stdoutEnded: true,
-            stderrEnded: true,
-            exitCode: 1,
-            activeProcesses: 0,
-          };
-        if (operation === "process_close") {
-          closed = true;
-          return null;
-        }
-        throw new Error(`unexpected call: ${operation}`);
-      }),
-    };
-    const runtime = createWindowsNativeUiHelperRuntime(
-      "observe_native_ui",
-      {},
-      5000,
-      () => authority,
-    );
-    await expect(runtime.invoke({ pid: 42, window_id: 100 })).rejects.toThrow(
+    const authority = windowsAuthorityWithBrokenStdin(
+      { nativeUi: true, protocolStdin: true },
       "broken pipe during cancellation",
     );
-    expect(terminated).toBe(true);
-    expect(closed).toBe(true);
+    const runtime = uiRuntime(undefined, 5000, authority);
+    await expect(runtime.invoke(REQUEST)).rejects.toThrow(
+      "broken pipe during cancellation",
+    );
+    expect(authority.call).toHaveBeenCalledWith(
+      "process_terminate",
+      expect.anything(),
+    );
+    expect(authority.call).toHaveBeenCalledWith(
+      "process_close",
+      expect.anything(),
+    );
     expect(getEventListeners(runtime.signal, "abort")).toEqual([]);
     await runtime.close();
   });
@@ -410,24 +317,10 @@ describe("Windows native UI helper runtime", () => {
     let observedTimeoutMs: unknown;
     const launcher: WindowsUiWorkerLauncher = (payload) => {
       observedTimeoutMs = payload.request.timeout_ms;
-      return {
-        resourceId: "windows-native-ui-worker:1006",
-        result: Promise.resolve({
-          stdout: JSON.stringify({ ok: true, result: {} }),
-          stderr: "",
-          exitCode: 0,
-        }),
-        cleanup: async () => ({ cleaned: true, signaled: false }),
-      };
+      return answeredWorker({});
     };
-    const runtime = createWindowsNativeUiHelperRuntime(
-      "observe_native_ui",
-      {},
-      180_000,
-      () => authorityWith({ nativeUi: true, protocolStdin: true }),
-      launcher,
-    );
-    await runtime.invoke({ pid: 42, window_id: 100 });
+    const runtime = uiRuntime(launcher, 180_000);
+    await runtime.invoke(REQUEST);
     expect(typeof observedTimeoutMs).toBe("number");
     expect(observedTimeoutMs as number).toBeGreaterThan(60_000);
     expect(observedTimeoutMs as number).toBeLessThanOrEqual(180_000);
@@ -435,63 +328,30 @@ describe("Windows native UI helper runtime", () => {
   });
 
   it("aborts an in-flight Windows UI invocation when an earlier listener stops propagation on the runtime signal", async () => {
-    let finishWorker:
-      | ((value: {
-          stdout: string;
-          stderr: string;
-          exitCode: number | null;
-        }) => void)
-      | undefined;
-    let markStarted: (() => void) | undefined;
-    const started = new Promise<void>((resolve) => {
-      markStarted = resolve;
-    });
-    let terminated = false;
-
-    const launcher: WindowsUiWorkerLauncher = () => {
-      markStarted?.();
-      return {
-        resourceId: "windows-native-ui-worker:1007",
-        result: new Promise((resolve) => {
-          finishWorker = resolve;
-        }),
-        cleanup: async () => {
-          terminated = true;
-          finishWorker?.({ stdout: "", stderr: "", exitCode: null });
-          return { cleaned: true, signaled: true };
-        },
-      };
-    };
-
-    const runtime = createWindowsNativeUiHelperRuntime(
-      "observe_native_ui",
-      {},
-      30,
-      () => authorityWith({ nativeUi: true, protocolStdin: true }),
-      launcher,
-    );
+    const worker = unansweredWorker(true);
+    const runtime = uiRuntime(worker.launcher, 30);
     const waitController = new AbortController();
     runtime.signal.addEventListener(
       "abort",
       (event) => event.stopImmediatePropagation(),
       { once: true },
     );
-    const pending = runtime.invoke({ pid: 42, window_id: 100 });
+    const pending = runtime.invoke(REQUEST);
     void pending.catch(() => undefined);
     try {
-      await started;
+      await worker.started;
       const caught = await Promise.race([
         pending.catch((cause: unknown) => cause),
         delay(testWaitDeadline(), "timed-out", {
           signal: waitController.signal,
         }),
       ]);
-      expect(terminated).toBe(true);
+      expect(worker.cleanup).toHaveBeenCalled();
       expect(caught).toBeInstanceOf(ExecFileOutputCancelledError);
       expect(getEventListeners(runtime.signal, "abort")).toEqual([]);
     } finally {
       waitController.abort();
-      finishWorker?.({ stdout: "", stderr: "", exitCode: null });
+      worker.exit();
       await pending.catch(() => undefined);
       await runtime.close();
     }

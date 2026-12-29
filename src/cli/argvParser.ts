@@ -245,6 +245,11 @@ export const parseCliArgv = (
   };
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index]!;
+    if (token === "--") {
+      for (let rest = index + 1; rest < argv.length; rest += 1)
+        positionals.push(argv[rest]!);
+      break;
+    }
     if (token.startsWith("--no-") && token.length > 5) {
       const raw = token.slice(5);
       const name = optionName(raw);

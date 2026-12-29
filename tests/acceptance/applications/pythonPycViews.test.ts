@@ -3,7 +3,9 @@ import { join } from "node:path";
 import { expect } from "vitest";
 import { z } from "zod";
 import { readEvidenceBundle } from "../../../src/application/EvidenceBundleFiles.js";
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { PYTHON_PYC_TOOL_CONTRACTS } from "../../../src/contracts/python/pythonPycToolContracts.js";
+import { ANALYSIS_VIEW_TOOL_CONTRACTS } from "../../../src/contracts/analysisViewToolContracts.js";
 import {
   createEvidence,
   evidenceSchema,
@@ -26,8 +28,14 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest, type SharedMcpCall } from "../../support/cli/cliFixture.js";
 import { inspectViewBundleArgs } from "../../support/cli/inspectEvidenceView.js";
 
-const pycContract = toolContract("inspect_python_pyc");
-const viewContract = toolContract("inspect_analysis_view");
+const pycContract = contractNamed(
+  PYTHON_PYC_TOOL_CONTRACTS,
+  "inspect_python_pyc",
+);
+const viewContract = contractNamed(
+  ANALYSIS_VIEW_TOOL_CONTRACTS,
+  "inspect_analysis_view",
+);
 
 const writeSameNamePyc = async (path: string): Promise<void> => {
   await writeFile(

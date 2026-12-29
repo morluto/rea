@@ -5,12 +5,10 @@ import {
   environmentManifestCaptureFixture,
   timedCaptureEvidence,
 } from "../../../tests/fixtures/analysisView.js";
-import {
-  scenarioHeaderOnlyCaptureEvidence,
-  scenarioServeFixture,
-} from "../../../tests/fixtures/browserScenarioCapture.js";
+import { scenarioHeaderOnlyCaptureEvidence } from "../../../tests/fixtures/browserScenarioCapture.js";
 import {
   environmentServeFixture,
+  environmentServeFromCapture,
   environmentServeSource,
   environmentStateServeFixture,
   environmentStateServeInputs,
@@ -427,7 +425,7 @@ describe("prepareServedState", () => {
   });
 
   it("serves replay and reports the code and message when the capture yields a manifest but no state", async () => {
-    const headerOnly = scenarioServeFixture(
+    const headerOnly = environmentServeFromCapture(
       scenarioHeaderOnlyCaptureEvidence(),
     );
     const served = await prepareServedState(

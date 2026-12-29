@@ -8,7 +8,7 @@ import {
 } from "node:fs/promises";
 import { join } from "node:path";
 
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
@@ -29,6 +29,7 @@ import {
   type MacHopperBundleInstallResult,
   type MacHopperInstallHost,
 } from "./MacHopper.js";
+import { interceptFileCloses } from "../../tests/support/interceptFileCloses.js";
 
 it("bounds the system host's Hopper minimum-version plist read", async () => {
   const root = await createTestTempDirectory("rea-hopper-plist-input-");
@@ -103,13 +104,11 @@ it("retains the system host's minimum-version plist descriptor until close can r
   const closeHandle = OwnedFileHandle.prototype.close;
   const attempts: OwnedFileHandle[] = [];
   let denied = true;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      attempts.push(this);
-      if (denied) throw new Error("controlled Info.plist close denial");
-      await closeHandle.call(this);
-    });
+  interceptFileCloses(async ({ owner, close }) => {
+    attempts.push(owner);
+    if (denied) throw new Error("controlled Info.plist close denial");
+    await close();
+  });
   try {
     await expect(host.minimumSystemVersion(app)).rejects.toBeDefined();
     await expect(host.close?.()).resolves.toMatchObject({ resources: [plist] });
@@ -123,7 +122,6 @@ it("retains the system host's minimum-version plist descriptor until close can r
     denied = false;
     await host.close?.();
     await Promise.all(attempts.map((owner) => closeHandle.call(owner)));
-    close.mockRestore();
   }
 });
 

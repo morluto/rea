@@ -8,6 +8,7 @@ import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { DEB_PACKAGE_TOOL_CONTRACTS } from "../../../src/contracts/deb/debPackageToolContracts.js";
 import { debPackageSchema } from "../../../src/domain/deb/debPackage.js";
 import { debPackageFixture } from "../../../src/deb/DebPackage.fixture.js";
+import { isRecord } from "../../../src/kernel/isRecord.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { budgetedSummaryOf } from "../../fixtures/mcpClientProjection.js";
@@ -18,6 +19,11 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import {
+  cancelledViewScan,
+  watchOwnKeys,
+  watchRows,
+} from "../../support/mcp/cancelledViewScan.js";
 
 // distinct-adapter: Acceptance checks packaged CLI/MCP parity. This suite checks schemas, absolute paths, partial results, and retained paging.
 const debContract = DEB_PACKAGE_TOOL_CONTRACTS.find(
@@ -28,6 +34,15 @@ if (debContract === undefined)
 const completeDebEvidenceSchema = debContract.outputSchema.safeExtend({
   normalized_result: debPackageSchema,
 });
+
+const manyFilesPackage = () =>
+  debPackageFixture({
+    dataEntries: Array.from({ length: 400 }, (_, index) => ({
+      name: `./usr/share/many-files/file-${String(index).padStart(4, "0")}.txt`,
+      content: "x",
+      mode: 0o644,
+    })),
+  });
 
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
@@ -47,6 +62,62 @@ const connect = () =>
     },
     schemaValidator: schemaValidation,
   });
+
+mcpTest(
+  "stops scanning retained Debian package entries on MCP cancellation",
+  async ({ mcp }) => {
+    const session = closedAfterTest(
+      createTestBinarySession(() => {
+        throw new Error(
+          "Debian package inspection must not start a deep provider",
+        );
+      }),
+    );
+    const client = await mcp.connect(
+      createServer({ kind: "session", session }),
+    );
+    const path = join(
+      await createTestTempDirectory("rea-deb-summary-cancel-"),
+      "many-files.deb",
+    );
+    await writeFile(path, manyFilesPackage());
+    const complete = await client.callTool({
+      name: "inspect_deb_package",
+      arguments: { path, detail: "complete" },
+    });
+    expect(complete.isError, JSON.stringify(complete.content)).not.toBe(true);
+    const parent = completeDebEvidenceSchema.parse(complete.structuredContent);
+    const paths = new Set(
+      parent.normalized_result.data_entries.map((entry) => entry.path),
+    );
+    expect(paths.size).toBe(400);
+    const entryPath = (value: unknown) =>
+      isRecord(value) && typeof value.path === "string" && paths.has(value.path)
+        ? value.path
+        : undefined;
+    const retry = await cancelledViewScan({
+      client,
+      session,
+      parent,
+      total: paths.size,
+      watch: (visit) => [
+        watchOwnKeys(entryPath, visit),
+        watchRows(
+          parent.normalized_result.data_entries,
+          "entries",
+          entryPath,
+          visit,
+        ),
+      ],
+    });
+    expect(
+      debContract.outputSchema.parse(retry).normalized_result,
+    ).toMatchObject({
+      parent_evidence_id: parent.evidence_id,
+      summary: { package: "hello", data_entry_count: paths.size },
+    });
+  },
+);
 
 it("advertises inspect_deb_package and reads package identity", async () => {
   const { client, close } = await connect();
@@ -183,16 +254,7 @@ mcpTest(
     ).toBe("inspect_deb_package");
 
     const large = join(root, "many-files_1.0_all.deb");
-    await writeFile(
-      large,
-      debPackageFixture({
-        dataEntries: Array.from({ length: 400 }, (_, index) => ({
-          name: `./usr/share/many-files/file-${String(index).padStart(4, "0")}.txt`,
-          content: "x",
-          mode: 0o644,
-        })),
-      }),
-    );
+    await writeFile(large, manyFilesPackage());
     const summarized = await client.callTool({
       name: "inspect_deb_package",
       arguments: { path: large },

@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { expect } from "vitest";
 
 import { analysisErrorProjectionSchema } from "../../../src/domain/analysisErrorProjectionSchema.js";
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { ADB_TOOL_CONTRACTS } from "../../../src/contracts/adb/adbToolContracts.js";
 import { adbDisplayPartialObservationSchema } from "../../../src/domain/adb/adbDeviceAnalysis.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
@@ -135,7 +136,7 @@ cliTest.skipIf(process.platform === "win32")(
   "returns display nulls, coverage and bounded numeric issues through CLI and MCP",
   async ({ cli }) => {
     const fixture = await createNumericAdbFixture();
-    const contract = toolContract("inspect_adb_display");
+    const contract = contractNamed(ADB_TOOL_CONTRACTS, "inspect_adb_display");
     for (const scenario of displayScenarios) {
       await writeFile(fixture.size, scenario.size);
       await writeFile(fixture.density, scenario.density);
@@ -284,7 +285,7 @@ cliTest.skipIf(process.platform === "win32")(
   "returns package nulls, raw versions and bounded numeric issues through CLI and MCP",
   async ({ cli }) => {
     const fixture = await createNumericAdbFixture();
-    const contract = toolContract("inspect_adb_package");
+    const contract = contractNamed(ADB_TOOL_CONTRACTS, "inspect_adb_package");
     for (const scenario of packageScenarios) {
       await writeFile(
         fixture.packageDetails,

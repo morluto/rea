@@ -348,15 +348,73 @@ describe("Zip64 volume declarations", () => {
 });
 
 describe("Zip64 end-of-central-directory", () => {
-  it.each([43n, 45n, 1n << 63n])(
-    "rejects a Zip64 record whose declared body size is %s",
-    async (size) => {
-      const { bytes, recordOffset } = await zip64Tail();
-      expect((await parseZipTail(bytes)).ok).toBe(true);
-      new DataView(bytes.buffer).setBigUint64(recordOffset + 4, size, true);
-      expect(await parseZipTail(bytes)).toMatchObject({
+  it.each([
+    ["locator", 0, 0x07064b51, "eocd", 0, "missing Zip64 EOCD locator"],
+    [
+      "locator",
+      4,
+      1,
+      "locator",
+      4,
+      "Zip64 EOCD disk is outside the declared disk count",
+    ],
+    ["locator", 16, 0, "locator", 16, "Zip64 locator declares zero disks"],
+    ["record", 0, 0x06064b51, "record", 0, "invalid Zip64 EOCD signature"],
+    ["record", 4, 43, "record", 4, "invalid Zip64 EOCD record size"],
+    ["record", 4, 45, "record", 4, "invalid Zip64 EOCD record size"],
+    ["record", 8, 0x80000000, "record", 4, "invalid Zip64 EOCD record size"],
+    ["record", 24, 0, "record", 24, "single-disk Zip64 entry counts disagree"],
+  ] as const)(
+    "locates damage in the Zip64 %s at field %i set to %i",
+    async (part, field, value, reported, offset, detail) => {
+      const { bytes, ...fixture } = await zip64Tail();
+      new DataView(bytes.buffer).setUint32(
+        fixture[`${part}Offset`] + field,
+        value,
+        true,
+      );
+      expect(await parseZipTail(bytes)).toEqual({
         ok: false,
-        error: { kind: "malformed-zip", offset: recordOffset + 4 },
+        error: {
+          kind: "malformed-zip",
+          offset: fixture[`${reported}Offset`] + offset,
+          detail,
+        },
+      });
+    },
+  );
+
+  it("refuses a Zip64 record that extends beyond its locator", async () => {
+    const { bytes, recordOffset, locatorOffset } = await zip64Tail();
+    const view = new DataView(bytes.buffer);
+    view.setUint32(locatorOffset + 8, recordOffset + 1, true);
+    expect(await parseZipTail(bytes)).toEqual({
+      ok: false,
+      error: {
+        kind: "malformed-zip",
+        offset: locatorOffset + 8,
+        detail: "Zip64 EOCD record extends beyond its locator",
+      },
+    });
+  });
+
+  it.each([
+    ["locator", 8, "Zip64 EOCD offset exceeds safe range"],
+    ["record", 32, "Zip64 sizes exceed safe range"],
+    ["record", 40, "Zip64 sizes exceed safe range"],
+    ["record", 48, "Zip64 sizes exceed safe range"],
+  ] as const)(
+    "refuses a Zip64 %s value beyond the safe range at field %i",
+    async (part, field, detail) => {
+      const { bytes, ...fixture } = await zip64Tail();
+      const view = new DataView(bytes.buffer);
+      const tooWide = 1n << 53n;
+      view.setBigUint64(fixture[`${part}Offset`] + field, tooWide, true);
+      if (field === 32)
+        view.setBigUint64(fixture.recordOffset + 24, tooWide, true);
+      expect(await parseZipTail(bytes)).toEqual({
+        ok: false,
+        error: { kind: "zip64-unsupported", detail },
       });
     },
   );
@@ -379,51 +437,13 @@ describe("Zip64 end-of-central-directory", () => {
     expect((await parseZipTail(extended)).ok).toBe(true);
   });
 
-  it("follows a Zip64 EOCD locator to the central-directory offset", async () => {
-    const body = new Bytes().raw(Array.from({ length: 40 }, () => 0));
-    const cdOffset = body.b.length;
-    const cd = new Bytes().raw([0xca, 0xfe, 0xca, 0xfe]);
-    const recordOffset = cdOffset + cd.b.length;
-    const record = new Bytes()
-      .u32(0x06064b50)
-      .u64(44)
-      .u16(45)
-      .u16(45)
-      .u32(0)
-      .u32(0)
-      .u64(1)
-      .u64(1)
-      .u64(cd.b.length)
-      .u64(cdOffset);
-    const locator = new Bytes().u32(0x07064b50).u32(0).u64(recordOffset).u32(1);
-    const eocd = new Bytes()
-      .u32(0x06054b50)
-      .u16(0)
-      .u16(0)
-      .u16(0xffff)
-      .u16(0xffff)
-      .u32(0xffffffff)
-      .u32(0xffffffff)
-      .u16(0);
-    const tail = await parseZipTail(
-      Uint8Array.from([
-        ...body.b,
-        ...cd.b,
-        ...record.b,
-        ...locator.b,
-        ...eocd.b,
-      ]),
-    );
-    expect(tail.ok).toBe(true);
-    if (!tail.ok) return;
-    expect(tail.value.centralDirectoryOffset).toBe(cdOffset);
-    expect(tail.value.centralDirectorySize).toBe(cd.b.length);
-    expect(tail.value.totalEntries).toBe(1);
-  });
-
-  it.each([70_000, 0x1_0000_0001])(
-    "keeps the Zip64 entry count %i when only the 16-bit count saturates",
-    async (entries) => {
+  it.each([
+    [1, true],
+    [70_000, false],
+    [0x1_0000_0001, false],
+  ])(
+    "reads the Zip64 record for %i entries (saturated directory: %s)",
+    async (entries, saturated) => {
       const body = new Bytes().raw(Array.from({ length: 40 }, () => 0));
       const cdOffset = body.b.length;
       const cd = new Bytes().raw([0xca, 0xfe, 0xca, 0xfe]);
@@ -450,8 +470,8 @@ describe("Zip64 end-of-central-directory", () => {
         .u16(0)
         .u16(0xffff)
         .u16(0xffff)
-        .u32(cd.b.length)
-        .u32(cdOffset)
+        .u32(saturated ? 0xffffffff : cd.b.length)
+        .u32(saturated ? 0xffffffff : cdOffset)
         .u16(0);
       const tail = await parseZipTail(
         Uint8Array.from([
@@ -464,6 +484,8 @@ describe("Zip64 end-of-central-directory", () => {
       );
       expect(tail.ok).toBe(true);
       if (!tail.ok) return;
+      expect(tail.value.centralDirectoryOffset).toBe(cdOffset);
+      expect(tail.value.centralDirectorySize).toBe(cd.b.length);
       expect(tail.value.totalEntries).toBe(entries);
       expect(tail.value.classicEntryCount).toBe(0xffff);
     },
@@ -488,26 +510,20 @@ describe("Zip64 end-of-central-directory", () => {
 });
 
 describe("EOCD that cannot describe the archive", () => {
-  it("refuses a fake empty EOCD planted in the real EOCD's comment", async () => {
-    const real = apkWithBlock([
-      { id: APK_BLOCK_ID.signatureV2, value: [1, 2, 3, 4] },
-    ]);
-    real.set([0x50, 0x4b, 0x03, 0x04], 0);
-    const fake = new Bytes()
-      .u32(0x06054b50)
-      .u16(0)
-      .u16(0)
-      .u16(0)
-      .u16(0)
-      .u32(0)
-      .u32(0)
-      .u16(0);
-    real[real.length - 2] = fake.b.length;
-    const bytes = Uint8Array.from([...real, ...fake.b]);
-    const tail = await parseZipTail(bytes);
-    expect(tail.ok).toBe(false);
-    if (tail.ok) return;
-    expect(tail.error.kind).toBe("malformed-zip");
+  it.each([
+    ["entries", [8, 10]],
+    ["directory bytes", [12]],
+  ])("refuses no %s beside a local file header", async (_name, fields) => {
+    const bytes = apkWithBlock([]);
+    bytes.set([0x50, 0x4b, 0x03, 0x04], 0);
+    const eocd = bytes.length - 22;
+    expect((await parseZipTail(bytes)).ok).toBe(true);
+    for (const field of fields)
+      new DataView(bytes.buffer).setUint16(eocd + field, 0, true);
+    expect(await parseZipTail(bytes)).toMatchObject({
+      ok: false,
+      error: { kind: "malformed-zip", offset: eocd },
+    });
   });
 
   it("refuses an archive whose comment holds a second, non-empty EOCD", async () => {
@@ -524,10 +540,12 @@ describe("EOCD that cannot describe the archive", () => {
       .u32(0)
       .u16(0);
     real[real.length - 2] = fake.b.length;
-    const tail = await parseZipTail(Uint8Array.from([...real, ...fake.b]));
-    expect(tail.ok).toBe(false);
-    if (tail.ok) return;
-    expect(tail.error.kind).toBe("malformed-zip");
+    expect(
+      await parseZipTail(Uint8Array.from([...real, ...fake.b])),
+    ).toMatchObject({
+      ok: false,
+      error: { kind: "malformed-zip", offset: real.length },
+    });
   });
 });
 

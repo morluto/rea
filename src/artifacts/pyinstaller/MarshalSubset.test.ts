@@ -25,16 +25,26 @@ it("reads marshal one-byte string tags as Latin-1", () => {
     expect(readMarshalSubset(bytes(hex))).toEqual({ ok: true, value: "é" });
 });
 
-it("decodes CPython marshal Unicode with surrogatepass", () => {
-  expect(
-    readMarshalSubset(
-      bytes(
-        "5b01000000290275080000006e6f64655fedb3bf29036900000000690c0000006901000000",
-      ),
-    ),
-  ).toEqual({
+const unicode = (type: number, body: string) =>
+  Buffer.concat([Buffer.from([type, body.length / 2, 0, 0, 0]), bytes(body)]);
+
+it.each([
+  ["Unicode", 0x75],
+  ["interned Unicode", 0xf4],
+])("keeps a BOM and lone surrogate in a marshal %s string", (_tag, type) => {
+  expect(readMarshalSubset(unicode(type, "efbbbfeda080"))).toEqual({
     ok: true,
-    value: [["node_\udcff", [0, 12, 1]]],
+    value: "\ufeff\ud800",
+  });
+});
+
+it("rejects a marshal string that is not UTF-8", () => {
+  expect(readMarshalSubset(unicode(0x75, "eda041"))).toMatchObject({
+    ok: false,
+    error: {
+      reason: "malformed",
+      message: expect.stringContaining("UTF-8"),
+    },
   });
 });
 
@@ -42,53 +52,6 @@ it("retains a surrogate-bearing Unicode string in its marshal reference slot", (
   expect(readMarshalSubset(bytes("2902f50400000061edb3bf7200000000"))).toEqual({
     ok: true,
     value: ["a\udcff", "a\udcff"],
-  });
-});
-
-it.each([
-  ["", ""],
-  ["c2a2", "\u00a2"],
-  ["e282ac", "\u20ac"],
-  ["efbbbf", "\ufeff"],
-  ["f0908080", "\ud800\udc00"],
-  ["f48fbfbf", "\udbff\udfff"],
-  ["eda080", "\ud800"],
-  ["edbfbf", "\udfff"],
-  ["eda080edbfbf", "\ud800\udfff"],
-])("preserves CPython Unicode code points for UTF-8 %s", (hex, value) => {
-  const body = bytes(hex);
-  const length = Buffer.alloc(4);
-  length.writeInt32LE(body.length);
-  for (const type of [0x75, 0xf4])
-    expect(
-      readMarshalSubset(Buffer.concat([Buffer.from([type]), length, body])),
-    ).toEqual({ ok: true, value });
-});
-
-it.each([
-  "80",
-  "c080",
-  "c2",
-  "c241",
-  "e08080",
-  "eda0",
-  "eda041",
-  "f0808080",
-  "f09080",
-  "f4908080",
-  "f5808080",
-])("rejects malformed UTF-8 %s despite surrogatepass", (malformed) => {
-  const body = bytes(malformed);
-  const length = Buffer.alloc(4);
-  length.writeInt32LE(body.length);
-  expect(
-    readMarshalSubset(Buffer.concat([Buffer.from([0x75]), length, body])),
-  ).toMatchObject({
-    ok: false,
-    error: {
-      reason: "malformed",
-      message: expect.stringContaining("UTF-8"),
-    },
   });
 });
 

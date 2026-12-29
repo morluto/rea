@@ -1,9 +1,8 @@
-import type { FileHandle } from "node:fs/promises";
 import { mkdir, open, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { finished } from "node:stream/promises";
 import { setImmediate } from "node:timers/promises";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 
 import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { artifactFileByteSource } from "../../../src/artifacts/ArtifactFileRange.js";
@@ -19,6 +18,7 @@ import {
 } from "../../../src/artifacts/bun/BunStandalone.fixture.js";
 import { extractArtifact } from "../../../src/artifacts/extraction/ArtifactExtraction.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { interceptFileHandles } from "../../support/interceptFileHandles.js";
 
 const host = (contents: Buffer) =>
   peBunSection(
@@ -59,15 +59,9 @@ it("shares the Bun probe across preflight, inventory and extraction", async () =
   const pe = bytes.readUInt32LE(60);
   const section = pe + 24 + bytes.readUInt16LE(pe + 20);
   const prefixOffset = bytes.readUInt32LE(section + 20);
-  const observed = await open(path, "r");
-  const prototype = Object.getPrototypeOf(observed) as FileHandle;
-  const read = prototype.read;
   let probes = 0;
-  const probe = vi.spyOn(prototype, "read").mockImplementation(async function (
-    this: FileHandle,
-    ...args: Parameters<typeof read>
-  ) {
-    const reply = await read.apply(this, args);
+  const probe = interceptFileHandles("read", async ({ args, run }) => {
+    const reply = await run(...args);
     const observedArguments: readonly unknown[] = args;
     if (observedArguments[2] === 8 && observedArguments[3] === prefixOffset)
       probes++;
@@ -93,7 +87,6 @@ it("shares the Bun probe across preflight, inventory and extraction", async () =
       await scope.close();
     } finally {
       probe.mockRestore();
-      await observed.close();
     }
   }
 });

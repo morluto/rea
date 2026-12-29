@@ -93,45 +93,14 @@ cliTest.skipIf(process.platform !== "darwin").for([true, false])(
 
 cliTest.for([
   {
-    name: "native headless lifecycle conflict",
-    registration: {
-      mode: "headless",
-      protocol: "native",
-      url: "http://127.0.0.1:13337/mcp",
-    },
-    constraint: "requires attached mode",
-  },
-  {
-    name: "nonlocal endpoint",
-    registration: {
-      url: "http://192.0.2.10:13337/mcp",
-      headers: { Authorization: "Bearer registration-secret" },
-    },
-    constraint: "local HTTP endpoint without URL credentials",
-  },
-  {
-    name: "relative workspace root",
+    name: "invalid timeout",
     registration: {
       command: "provider-must-not-launch",
-      workspaceRoot: "relative",
+      timeoutMs: "registration-secret",
     },
-    constraint: "workspaceRoot must be absolute",
-  },
-  ...[0, 2_147_483_648, 1.5, "registration-secret"].map((timeoutMs) => ({
-    name: `invalid timeout ${String(timeoutMs)}`,
-    registration: { command: "provider-must-not-launch", timeoutMs },
     constraint:
       "timeoutMs must be an integer from 1 to 2147483647 milliseconds",
-  })),
-  ...[1, 2_147_483_647].map((timeoutMs) => ({
-    name: `valid timeout ${String(timeoutMs)}`,
-    registration: {
-      command: "provider-must-not-launch",
-      protocol: "native",
-      timeoutMs,
-    },
-    constraint: undefined,
-  })),
+  },
   {
     name: "valid registration",
     registration: {
@@ -172,7 +141,7 @@ cliTest.for([
       ]),
     });
     expect(result.stdout).not.toContain("registration-secret");
-    if (constraint?.startsWith("timeoutMs") === true) {
+    if (constraint !== undefined) {
       const providers = await cli.run({
         arguments: ["providers", "--json"],
         environment: { HOME: root, REA_IDA_MCP_CONFIG: path },

@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
+import { issueFacts } from "../../tests/support/issueFacts.js";
 import { evmInterfaceFixture } from "../../tests/fixtures/evm/interface.js";
 import {
+  evmInterfaceSchema,
   inspectEvmInterfaceInputSchema,
   type EvmInterface,
 } from "../domain/evm/evmInterface.js";
-import { solcArtifactSchema } from "../domain/evm/solcArtifact.js";
 import { selectSolcArtifact } from "../domain/evm/solcArtifactSelection.js";
 import { projectAnalysisView } from "../domain/analysisView/analysisView.js";
 import type { AnalysisViewParent } from "../domain/analysisView/analysisViewParent.js";
@@ -284,30 +285,6 @@ it.each([undefined, {}])(
   },
 );
 
-it("rejects conflicting equal-length compiler bytes or decoded digest in inline views", () => {
-  for (const conflict of ["object", "digest"] as const) {
-    const parent = compilerParent("6001");
-    const report = parent.normalizedResult as EvmInterface;
-    if (conflict === "object") {
-      report.bytecode.hex = "6002";
-      report.bytecode.sha256 = createHash("sha256")
-        .update(Buffer.from("6002", "hex"))
-        .digest("hex");
-    } else report.bytecode.sha256 = "c".repeat(64);
-    expect(projectAnalysisView(parent, { kind: "summary" }).ok).toBe(false);
-  }
-});
-
-it("rejects hex falsely marked as an unresolved compiler placeholder", () => {
-  const parent = compilerParent("__$" + "a".repeat(34) + "$__");
-  const report = parent.normalizedResult as EvmInterface;
-  if (report.compiler_artifact === undefined)
-    throw new Error("Compiler artifact missing");
-  report.compiler_artifact.object = "a".repeat(40);
-  report.compiler_artifact.placeholders[0]!.value = "a".repeat(40);
-  expect(projectAnalysisView(parent, { kind: "summary" }).ok).toBe(false);
-});
-
 it.each([
   "path",
   "encoding",
@@ -351,308 +328,341 @@ it.each([undefined, { path: "/artifacts/source-owned.hex" }])(
   },
 );
 
-it("rejects placeholder facts with no source compiler object", () => {
-  const parent = compilerParent();
-  const report = parent.normalizedResult as EvmInterface;
-  if (report.compiler_artifact === undefined)
-    throw new Error("Compiler artifact missing");
-  report.compiler_artifact.placeholders.push({
-    start: 0,
-    length: 20,
-    value: `__$${"a".repeat(34)}$__`,
-  });
-  expect(projectAnalysisView(parent, { kind: "summary" }).ok).toBe(false);
-});
-
-it.each([undefined, `__$${"a".repeat(34)}$__`])(
-  "rejects terminal metadata without decoded compiler bytes: %s",
-  (object) => {
-    const parent = compilerParent(object);
-    const report = parent.normalizedResult as EvmInterface;
-    report.bytecode.metadata = {
-      profile: "terminal-cbor-scalars-v1",
-      status: "unavailable",
-      bytecode_offset: null,
-      cbor_bytes: null,
-      entries: [],
-      compiler_version: null,
-      diagnostic: "No plausible terminal CBOR map was identified.",
-    };
-    expect(projectAnalysisView(parent, { kind: "summary" }).ok).toBe(false);
-  },
-);
-
-it.each([
-  "valid-wrong-version",
-  "valid-wrong-settings",
-  "valid-malformed-settings",
-  "valid-malformed-source",
-  "valid-duplicate-source",
-  "missing-raw",
-  "missing-range",
-  "valid-without-source",
-  "absent-with-source",
-  "absent-with-version",
-  "absent-with-settings",
-  "malformed-with-version",
-  "resource-limited-with-settings",
-  "malformed-with-valid-source",
-  "resource-limited-with-valid-source",
-])("rejects contradictory compiler metadata: %s", (problem) => {
-  const parent = compilerParent("6001");
-  const report = parent.normalizedResult as EvmInterface;
-  const compiler = report.compiler_artifact;
-  if (compiler === undefined) throw new Error("Compiler artifact missing");
-  const metadata = compiler.metadata;
-  if (problem === "valid-wrong-version") metadata.compiler_version = "0.0.0";
-  else if (problem === "valid-wrong-settings") metadata.settings_json = "{}";
-  else if (problem === "valid-malformed-settings")
-    metadata.settings_json = "not JSON";
-  else if (problem === "valid-malformed-source") metadata.raw = "not JSON";
-  else if (problem === "valid-duplicate-source")
-    metadata.raw = '{"compiler":{},"compiler":{"version":"0.8.30"}}';
-  else if (problem === "missing-raw") metadata.raw = null;
-  else if (problem === "missing-range") metadata.source_range = null;
-  else if (problem === "valid-without-source") {
-    metadata.raw = null;
-    metadata.source_range = null;
-  } else if (problem === "absent-with-source") metadata.parse_status = "absent";
-  else if (problem.startsWith("absent")) {
-    metadata.parse_status = "absent";
-    metadata.raw = null;
-    metadata.source_range = null;
-    if (problem === "absent-with-version") metadata.settings_json = null;
-    else metadata.compiler_version = null;
-  } else {
-    metadata.parse_status = problem.startsWith("malformed")
-      ? "malformed"
-      : "resource-limited";
-    if (problem.endsWith("valid-source")) {
-      metadata.compiler_version = null;
-      metadata.settings_json = null;
-    } else if (problem === "malformed-with-version")
-      metadata.settings_json = null;
-    else metadata.compiler_version = null;
-  }
-  expect(solcArtifactSchema.safeParse(compiler).success).toBe(false);
-  expect(projectAnalysisView(parent, { kind: "summary" }).ok).toBe(false);
-});
-
-it.each([
-  "carrier-size",
-  "short-object",
-  "short-metadata",
-  "overlapping-metadata",
-  "diagnostic-severity",
-  "diagnostic-pointer",
-  "diagnostic-range",
-  "diagnostic-carrier-size",
-] as const)(
-  "rejects impossible retained compiler provenance: %s",
-  (problem) => {
-    const parent = compilerParent("6000");
-    const report = parent.normalizedResult as EvmInterface;
-    const compiler = report.compiler_artifact!;
-    expect(projectAnalysisView(parent, { kind: "summary" }).ok).toBe(true);
-    const diagnostic = compiler.diagnostics![0]!;
-    switch (problem) {
-      case "carrier-size":
-        report.artifact.bytes = 1;
-        break;
-      case "short-object":
-        compiler.object_range!.end = compiler.object_range!.start + 1;
-        break;
-      case "short-metadata":
-        compiler.metadata.source_range!.end =
-          compiler.metadata.source_range!.start + 1;
-        break;
-      case "overlapping-metadata":
-        compiler.bytecode_range = { ...compiler.contract_range };
-        break;
-      case "diagnostic-severity":
-        diagnostic.severity = "warning";
-        break;
-      case "diagnostic-pointer":
-        diagnostic.json_pointer = "/errors/99";
-        break;
-      case "diagnostic-range":
-        diagnostic.source_range.end = diagnostic.source_range.start;
-        break;
-      case "diagnostic-carrier-size":
-        diagnostic.source_range.start += report.artifact.bytes;
-        diagnostic.source_range.end += report.artifact.bytes;
-        break;
-    }
-    expect(projectAnalysisView(parent, { kind: "summary" }).ok).toBe(false);
-  },
-);
-
-it.each(["link_references", "immutable_references"] as const)(
-  "rejects imported %s with the other owner's identity",
-  (facet) => {
-    const parent = compilerParent("6000");
-    const report = parent.normalizedResult as EvmInterface;
-    const compiler = report.compiler_artifact!;
-    const reference = {
-      source_unit: facet === "link_references" ? null : "lib.sol",
-      library_name: facet === "link_references" ? null : "L",
-      immutable_id: facet === "link_references" ? "1" : null,
-      start: 0,
-      length: 1,
-      source_range: compiler.object_range!,
-    };
-    const importedResult = {
-      ...report,
-      compiler_artifact: { ...compiler, [facet]: [reference] },
-    };
-    expect(
-      projectAnalysisView(
-        { ...parent, normalizedResult: importedResult },
-        { kind: "summary" },
-      ).ok,
-    ).toBe(false);
-  },
-);
-
-it.each(["link_references", "immutable_references"] as const)(
-  "rejects imported %s without a bytecode node, including empty facets",
-  (facet) => {
-    const parent = compilerParent();
-    const report = parent.normalizedResult as EvmInterface;
-    const compiler = report.compiler_artifact!;
-    const importedResult = {
-      ...report,
-      compiler_artifact: { ...compiler, bytecode_range: null, [facet]: [] },
-    };
-    expect(
-      projectAnalysisView(
-        { ...parent, normalizedResult: importedResult },
-        { kind: "summary" },
-      ).ok,
-    ).toBe(false);
-  },
-);
-
-it.each(["link_references", "immutable_references"] as const)(
-  "rejects imported %s with source coordinates outside the bytecode node",
-  (facet) => {
-    const parent = compilerParent("6000");
-    const report = parent.normalizedResult as EvmInterface;
-    const compiler = report.compiler_artifact!;
-    const reference = {
-      source_unit: facet === "link_references" ? "lib.sol" : null,
-      library_name: facet === "link_references" ? "L" : null,
-      immutable_id: facet === "immutable_references" ? "1" : null,
-      start: 0,
-      length: 1,
-      source_range: {
-        ...compiler.contract_range,
-        end: compiler.bytecode_range!.start,
-      },
-    };
-    const importedResult = {
-      ...report,
-      compiler_artifact: { ...compiler, [facet]: [reference] },
-    };
-    expect(
-      projectAnalysisView(
-        { ...parent, normalizedResult: importedResult },
-        { kind: "summary" },
-      ).ok,
-    ).toBe(false);
-  },
-);
-
-it.each([
-  "links",
-  "immutables",
-  "cross-facet",
-  "object",
-  "diagnostics",
-  "contract",
-])("rejects overlapping compiler syntax ranges: %s", (scenario) => {
-  const parent = compilerParent("60006000f3", {
-    bytecode: {
-      linkReferences: {
-        "lib.sol": {
-          L: [
-            { start: 0, length: 1 },
-            { start: 0, length: 1 },
-          ],
-        },
-      },
-      immutableReferences: {
-        "0": [
+const HASH = `__$${"a".repeat(34)}$__`;
+const LINKED = {
+  bytecode: {
+    linkReferences: {
+      "lib.sol": {
+        L: [
           { start: 0, length: 1 },
           { start: 0, length: 1 },
         ],
       },
     },
-    errors: [{ severity: "warning" }, { severity: "warning" }],
-  });
-  const artifact = (parent.normalizedResult as EvmInterface).compiler_artifact!;
-  artifact.link_references!.reverse();
-  expect(projectAnalysisView(parent, { kind: "summary" }).ok).toBe(true);
-  const links = artifact.link_references!;
-  const immutables = artifact.immutable_references!;
-  const diagnostics = artifact.diagnostics!;
-  switch (scenario) {
-    case "links":
-      links[1]!.source_range = {
-        ...links[0]!.source_range,
-        start: links[0]!.source_range.start + 1,
-        end: links[0]!.source_range.end + 1,
-      };
-      break;
-    case "immutables":
-      immutables[1]!.source_range = { ...immutables[0]!.source_range };
-      break;
-    case "cross-facet":
-      immutables[0]!.source_range = { ...links[0]!.source_range };
-      break;
-    case "object":
-      artifact.object_range!.start = links[0]!.source_range.start;
-      break;
-    case "diagnostics":
-      diagnostics[1]!.source_range = { ...diagnostics[0]!.source_range };
-      break;
-    case "contract": {
-      const width =
-        diagnostics[0]!.source_range.end - diagnostics[0]!.source_range.start;
-      diagnostics[0]!.source_range = {
-        ...diagnostics[0]!.source_range,
-        start: artifact.contract_range.start,
-        end: artifact.contract_range.start + width,
-      };
-      break;
-    }
-  }
-  expect(projectAnalysisView(parent, { kind: "summary" }).ok).toBe(false);
-});
+    immutableReferences: {
+      "0": [
+        { start: 0, length: 1 },
+        { start: 0, length: 1 },
+      ],
+    },
+  },
+  errors: [{ severity: "warning" }, { severity: "warning" }],
+};
+type CompilerArtifact = NonNullable<EvmInterface["compiler_artifact"]>;
+interface Contradiction {
+  readonly name: string;
+  readonly object?: string | null;
+  readonly extras?: Parameters<typeof compilerParent>[1];
+  readonly change: (compiler: CompilerArtifact, report: EvmInterface) => void;
+  readonly rules: readonly string[];
+}
+const linked = { object: "60006000f3", extras: LINKED };
+const METADATA_FACTS = "compiler_artifact.metadata#facts-match-source";
+const METADATA_STATUS =
+  "compiler_artifact.metadata#status-matches-availability";
+const OVERLAP = "compiler_artifact#object-and-references-disjoint";
+const DIAGNOSTIC_FACTS = "compiler_artifact.diagnostics.0";
+const BYTE_IDENTITY = "compiler_artifact#compiler-matches-bytecode";
+const STRADDLES = "compiler_artifact.diagnostics#diagnostics-outside-contract";
+const LINK_IDENTITY = {
+  source_unit: "lib.sol",
+  library_name: "L",
+  immutable_id: null,
+};
+const IMMUTABLE_IDENTITY = {
+  source_unit: null,
+  library_name: null,
+  immutable_id: "1",
+};
+const moveBefore = (range: { start: number; end: number }, end: number) => {
+  range.start += end - range.end;
+  range.end = end;
+};
 
-it("rejects diagnostics whose pointer indexes contradict source order", () => {
-  const parent = compilerParent(undefined, {
-    errors: [{ severity: "warning" }, { severity: "error" }],
-  });
+it.each<Contradiction>([
+  {
+    name: "other bytes of the same length",
+    change: (_compiler, { bytecode }) => {
+      bytecode.hex = "6002";
+      bytecode.sha256 = createHash("sha256")
+        .update(Buffer.from("6002", "hex"))
+        .digest("hex");
+    },
+    rules: [BYTE_IDENTITY],
+  },
+  {
+    name: "another digest",
+    change: (_compiler, { bytecode }) =>
+      void (bytecode.sha256 = "c".repeat(64)),
+    rules: [BYTE_IDENTITY],
+  },
+  {
+    name: "hex marked as a placeholder",
+    object: HASH,
+    change: (compiler) => {
+      compiler.object = "a".repeat(40);
+      compiler.placeholders[0]!.value = "a".repeat(40);
+    },
+    rules: ["compiler_artifact#placeholders-match-object"],
+  },
+  {
+    name: "a placeholder without an object",
+    object: null,
+    change: (compiler) =>
+      void compiler.placeholders.push({ start: 0, length: 20, value: HASH }),
+    rules: ["compiler_artifact#placeholders-match-status"],
+  },
+  ...[null, HASH].map((object) => ({
+    name: `terminal metadata without decoded bytes (${object ?? "no object"})`,
+    object,
+    change: (_compiler: CompilerArtifact, { bytecode }: EvmInterface) =>
+      void (bytecode.metadata = {
+        profile: "terminal-cbor-scalars-v1",
+        status: "unavailable",
+        bytecode_offset: null,
+        cbor_bytes: null,
+        entries: [],
+        compiler_version: null,
+        diagnostic: "No plausible terminal CBOR map was identified.",
+      }),
+    rules: [BYTE_IDENTITY],
+  })),
+  ...(
+    [
+      ["a wrong version", { compiler_version: "0.0.0" }, [METADATA_FACTS]],
+      ["wrong settings", { settings_json: "{}" }, [METADATA_FACTS]],
+      ["malformed source", { raw: "not JSON" }, [METADATA_FACTS]],
+      [
+        "a repeated compiler key",
+        { raw: '{"compiler":{},"compiler":{"version":"0.8.30"}}' },
+        [METADATA_FACTS],
+      ],
+      ["no source text", { raw: null }, [METADATA_FACTS, METADATA_STATUS]],
+      ["no source range", { source_range: null }, [METADATA_STATUS]],
+      [
+        "a source it calls absent",
+        { parse_status: "absent" },
+        [METADATA_FACTS, METADATA_STATUS],
+      ],
+      [
+        "a version it calls malformed",
+        { parse_status: "malformed", settings_json: null },
+        [METADATA_FACTS, METADATA_STATUS],
+      ],
+      [
+        "settings it calls limited",
+        { parse_status: "resource-limited", compiler_version: null },
+        [METADATA_FACTS, METADATA_STATUS],
+      ],
+      [
+        "valid source it calls malformed",
+        {
+          parse_status: "malformed",
+          compiler_version: null,
+          settings_json: null,
+        },
+        [METADATA_FACTS],
+      ],
+      [
+        "valid source it calls limited",
+        {
+          parse_status: "resource-limited",
+          compiler_version: null,
+          settings_json: null,
+        },
+        [METADATA_FACTS],
+      ],
+    ] as const
+  ).map(([name, metadata, rules]) => ({
+    name: `metadata with ${name}`,
+    change: (compiler: CompilerArtifact) =>
+      void Object.assign(compiler.metadata, metadata),
+    rules,
+  })),
+  {
+    name: "a carrier smaller than its ranges",
+    change: (_compiler, { artifact }) => void (artifact.bytes = 1),
+    rules: ["compiler_artifact#coordinates-inside-carrier"],
+  },
+  {
+    name: "a short object range",
+    change: ({ object_range: range }) => void (range!.end = range!.start + 1),
+    rules: ["compiler_artifact.object_range"],
+  },
+  {
+    name: "a short metadata range",
+    change: ({ metadata: { source_range: range } }) =>
+      void (range!.end = range!.start + 1),
+    rules: ["compiler_artifact#metadata-fits-range"],
+  },
+  {
+    name: "bytecode over its contract",
+    change: (compiler) =>
+      void (compiler.bytecode_range = { ...compiler.contract_range }),
+    rules: [
+      "compiler_artifact#bytecode-inside-contract",
+      "compiler_artifact.metadata.source_range",
+    ],
+  },
+  {
+    name: "another diagnostic severity",
+    change: ({ diagnostics }) => void (diagnostics![0]!.severity = "warning"),
+    rules: [DIAGNOSTIC_FACTS],
+  },
+  {
+    name: "another diagnostic pointer",
+    change: ({ diagnostics }) =>
+      void (diagnostics![0]!.json_pointer = "/errors/99"),
+    rules: [DIAGNOSTIC_FACTS],
+  },
+  {
+    name: "an empty diagnostic range",
+    change: ({ diagnostics }) => {
+      const range = diagnostics![0]!.source_range;
+      range.end = range.start;
+    },
+    rules: [DIAGNOSTIC_FACTS],
+  },
+  {
+    name: "a diagnostic past the carrier",
+    change: ({ diagnostics }, { artifact }) => {
+      const range = diagnostics![0]!.source_range;
+      range.start += artifact.bytes;
+      range.end += artifact.bytes;
+    },
+    rules: ["compiler_artifact#coordinates-inside-carrier"],
+  },
+  {
+    name: "a link reference with an immutable identity",
+    ...linked,
+    change: ({ link_references: links }) =>
+      void Object.assign(links![0]!, IMMUTABLE_IDENTITY),
+    rules: ["compiler_artifact.link_references.0"],
+  },
+  {
+    name: "an immutable reference with a library identity",
+    ...linked,
+    change: ({ immutable_references: immutables }) =>
+      void Object.assign(immutables![0]!, LINK_IDENTITY),
+    rules: ["compiler_artifact.immutable_references.0"],
+  },
+  {
+    name: "link references without a bytecode node",
+    object: null,
+    change: (compiler) => {
+      compiler.bytecode_range = null;
+      compiler.link_references = [];
+    },
+    rules: ["compiler_artifact.link_references"],
+  },
+  {
+    name: "immutable references without a bytecode node",
+    object: null,
+    change: (compiler) => {
+      compiler.bytecode_range = null;
+      compiler.immutable_references = [];
+    },
+    rules: ["compiler_artifact.immutable_references"],
+  },
+  {
+    name: "a link reference outside its bytecode",
+    ...linked,
+    change: ({ link_references: links, bytecode_range: bytecode }) =>
+      void moveBefore(links![0]!.source_range, bytecode!.start),
+    rules: ["compiler_artifact.link_references.0.source_range"],
+  },
+  {
+    name: "an immutable reference outside its bytecode",
+    ...linked,
+    change: ({ immutable_references: immutables, bytecode_range: bytecode }) =>
+      void moveBefore(immutables![0]!.source_range, bytecode!.start),
+    rules: ["compiler_artifact.immutable_references.0.source_range"],
+  },
+  {
+    name: "overlapping link references",
+    ...linked,
+    change: ({ link_references: links }) => {
+      const { start, end, unit } = links![0]!.source_range;
+      links![1]!.source_range = { start: start + 1, end: end + 1, unit };
+    },
+    rules: [OVERLAP],
+  },
+  {
+    name: "overlapping immutable references",
+    ...linked,
+    change: ({ immutable_references: immutables }) =>
+      void (immutables![1]!.source_range = { ...immutables![0]!.source_range }),
+    rules: [OVERLAP],
+  },
+  {
+    name: "a link and an immutable reference at one place",
+    ...linked,
+    change: (compiler) =>
+      void (compiler.immutable_references![0]!.source_range = {
+        ...compiler.link_references![0]!.source_range,
+      }),
+    rules: [OVERLAP],
+  },
+  {
+    name: "an object over a reference",
+    ...linked,
+    change: (compiler) => {
+      compiler.object_range!.start =
+        compiler.link_references![0]!.source_range.start;
+    },
+    rules: [OVERLAP],
+  },
+  {
+    name: "overlapping diagnostics",
+    ...linked,
+    change: ({ diagnostics }) =>
+      void (diagnostics![1]!.source_range = {
+        ...diagnostics![0]!.source_range,
+      }),
+    rules: ["compiler_artifact.diagnostics#diagnostics-ordered-disjoint"],
+  },
+  {
+    name: "a diagnostic over its contract",
+    ...linked,
+    change: ({ diagnostics, contract_range: { start } }) => {
+      const range = diagnostics![0]!.source_range;
+      diagnostics![0]!.source_range = {
+        ...range,
+        start,
+        end: start + range.end - range.start,
+      };
+    },
+    rules: [STRADDLES],
+  },
+  {
+    name: "diagnostics out of source order",
+    object: null,
+    extras: { errors: [{ severity: "warning" }, { severity: "error" }] },
+    change: ({ diagnostics }) => {
+      diagnostics!.reverse();
+      for (const [index, diagnostic] of diagnostics!.entries())
+        diagnostic.json_pointer = `/errors/${String(index)}`;
+    },
+    rules: ["compiler_artifact.diagnostics#diagnostics-ordered-disjoint"],
+  },
+  {
+    name: "diagnostics around the contract",
+    object: null,
+    extras: { errors: [{}, {}] },
+    change: ({ diagnostics }) =>
+      void (diagnostics![0]!.source_range = {
+        start: 0,
+        end: 2,
+        unit: "utf16-code-unit",
+      }),
+    rules: [STRADDLES],
+  },
+])("rejects $name", ({ object = "6001", extras, change, rules }) => {
+  const parent = compilerParent(object ?? undefined, extras);
+  const report = parent.normalizedResult as EvmInterface;
   expect(projectAnalysisView(parent, { kind: "summary" }).ok).toBe(true);
-  const diagnostics = (parent.normalizedResult as EvmInterface)
-    .compiler_artifact!.diagnostics!;
-  diagnostics.reverse();
-  diagnostics.forEach((diagnostic, index) => {
-    diagnostic.json_pointer = `/errors/${index}`;
-  });
-  expect(projectAnalysisView(parent, { kind: "summary" }).ok).toBe(false);
-});
-
-it("rejects diagnostics straddling the selected contract", () => {
-  const parent = compilerParent(undefined, { errors: [{}, {}] });
-  expect(projectAnalysisView(parent, { kind: "summary" }).ok).toBe(true);
-  const artifact = (parent.normalizedResult as EvmInterface).compiler_artifact!;
-  artifact.diagnostics![0]!.source_range = {
-    start: 0,
-    end: 2,
-    unit: "utf16-code-unit",
-  };
+  change(report.compiler_artifact!, report);
+  expect(issueFacts(evmInterfaceSchema.safeParse(report).error)).toEqual(rules);
   expect(projectAnalysisView(parent, { kind: "summary" }).ok).toBe(false);
 });
 

@@ -111,7 +111,8 @@ await withVerifierFixture(modifiedDirectory, async () => {
   }
 });
 
-const repeated = await runJson(["setup", "--yes", "--json"]);
+await runJson(["setup", "--skill", "--yes", "--json"]);
+const repeated = await runJson(["setup", "--skill", "--yes", "--json"]);
 if (
   repeated.status !== "ready" ||
   repeated.plannedActions.length !== 0 ||

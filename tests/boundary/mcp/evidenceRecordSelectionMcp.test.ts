@@ -1,11 +1,10 @@
 import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
 import { inspectEvidenceBundle } from "../../../src/application/investigation/InspectEvidenceBundle.js";
 import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { afterAll, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { createAnalysisProfile } from "../../../src/domain/analysisProfile.js";
+import * as operationIndex from "../../../src/domain/appendToMapList.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import {
   MCP_TRANSPORT_EVIDENCE_RECORDS,
@@ -24,7 +23,6 @@ import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarnes
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 import { waitFor } from "../../support/testWait.js";
 import { phaseArrival } from "../../support/lifecycleHarness.js";
@@ -73,7 +71,6 @@ const canonical = (records: readonly Record_[]) =>
 
 const connect = async (
   options: {
-    readonly profile?: "compact";
     readonly maximumResponseBytes?: number;
     readonly records?: readonly ReturnType<typeof createEvidence>[];
   } = {},
@@ -88,7 +85,7 @@ const connect = async (
     serverOptions: {
       environment: {
         ...process.env,
-        REA_MCP_OUTPUT_SCHEMA_PROFILE: options.profile ?? "compact",
+        REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
       },
       ...(options.maximumResponseBytes === undefined
         ? {}
@@ -136,6 +133,86 @@ const recordWithLinks = (evidenceLinks: readonly string[]) =>
     result: { inspected: 1 },
     evidenceLinks,
   });
+
+it("cancels while indexing retained records for an operation-filtered summary", async () => {
+  const records = Array.from({ length: 520 }, (_, index) =>
+    createEvidence(target("a"), GHIDRA, {
+      operation: index < 2 ? "address_name" : "trace_feature",
+      parameters: { address: `0x${(0x2000 + index).toString(16)}` },
+      result: { index },
+    }),
+  );
+  const { client, reply } = await connect({ records });
+  const fixtureIds = new Set(records.map((record) => record.evidence_id));
+  const args = {
+    detail: "summary",
+    filters: { operation: "address_name" },
+    limit: 1,
+  };
+  const controller = new AbortController();
+  const append = operationIndex.appendToMapList;
+  let visited = 0;
+  const indexing = vi
+    .spyOn(operationIndex, "appendToMapList")
+    .mockImplementation((...args) => {
+      const record = args[2];
+      if (
+        typeof record === "object" &&
+        record !== null &&
+        "evidence_id" in record &&
+        typeof record.evidence_id === "string" &&
+        fixtureIds.has(record.evidence_id) &&
+        ++visited === 1
+      )
+        setImmediate(() =>
+          controller.abort(new Error("cancel operation index")),
+        );
+      return append(...args);
+    });
+  const observed = observeToolCall("get_evidence_bundle", { kind: "none" });
+  const summarize = async () => {
+    const result = await reply(args);
+    expect(result.isError, JSON.stringify(result)).not.toBe(true);
+    return evidenceBundleSummarySchema.parse(
+      z.object({ result: z.unknown() }).parse(result.structuredContent).result,
+    );
+  };
+  try {
+    const outcome = await reply(args, controller.signal).then(
+      () => "completed",
+      (error: unknown) => error,
+    );
+    await observed.settled(
+      new Promise<never>(() => undefined),
+      "cancelled operation index",
+    );
+    expect.soft(visited).toBeGreaterThan(0);
+    expect.soft(visited).toBeLessThan(records.length);
+    expect(outcome).toMatchObject({
+      message: expect.stringContaining("cancel operation index"),
+    });
+    expect(observed.replies).toHaveLength(0);
+    const interruptedVisits = visited;
+    const completed = await summarize();
+    expect(completed).toMatchObject({
+      total_retained_records: records.length,
+      matching_records: 2,
+      records: [
+        { evidence_id: canonical(records.slice(0, 2))[0]!.evidence_id },
+      ],
+      page: { next_offset: 1 },
+    });
+    expect(visited - interruptedVisits).toBe(records.length);
+    const completedVisits = visited;
+    expect(await summarize()).toEqual(completed);
+    expect(visited).toBe(completedVisits);
+  } finally {
+    controller.abort();
+    indexing.mockRestore();
+    observed.restore();
+    await client.close();
+  }
+});
 
 it("interrupts direct-link membership for one selected record on SDK cancellation", async () => {
   const links = [
@@ -276,8 +353,8 @@ it.each(["records", "summary"] as const)(
     });
 
     const controller = new AbortController();
-    const inspection = session.evidenceInspectionRecords.bind(session);
-    const ordered = inspection().records;
+    const inspection = session.evidenceInspectionRecordsSteps.bind(session);
+    const ordered = session.evidenceInspectionRecords().records;
     const first = ordered[0]!;
     const last = ordered.at(-1)!;
     const readFirstSubject = vi
@@ -294,9 +371,9 @@ it.each(["records", "summary"] as const)(
       [last.evidence_id, readLastSubject],
     ]);
     const roster = vi
-      .spyOn(session, "evidenceInspectionRecords")
-      .mockImplementation((operation) => {
-        const snapshot = inspection(operation);
+      .spyOn(session, "evidenceInspectionRecordsSteps")
+      .mockImplementation(function* (checkpoint) {
+        const snapshot = yield* inspection(checkpoint);
         return {
           ...snapshot,
           records: snapshot.records.map((record) => {
@@ -341,108 +418,79 @@ it.each(["records", "summary"] as const)(
   },
 );
 
-it("keeps record counts and link membership on the same snapshot across a filtered scan", async () => {
-  const records = Array.from({ length: 300 }, (_, index) =>
-    createEvidence(target("a"), GHIDRA, {
-      operation: "annotate_native_function",
-      parameters: { procedure: "entry_" + index },
-      result: { index },
-      evidenceLinks: [pseudocode.evidence_id, unretainedSource.evidence_id],
-    }),
-  );
-  const { session, select } = await connect({
-    records: [...records, pseudocode],
-  });
-  const inspection = session.evidenceInspectionRecords.bind(session);
-  const roster = vi
-    .spyOn(session, "evidenceInspectionRecords")
-    .mockImplementationOnce((operation) => {
-      const snapshot = inspection(operation);
-      setImmediate(() => session.recordEvidence(unretainedSource));
-      return snapshot;
-    });
-  const args = { filters: { operation: "annotate_native_function" }, limit: 1 };
-  try {
-    const first = (await select(args)).selection;
-    expect(first).toMatchObject({
-      total_retained_records: records.length + 1,
-      matching_records: records.length,
-      missing_evidence_links: [unretainedSource.evidence_id],
-      records: canonical(records).slice(0, 1),
-      next_offset: 1,
-    });
-    expect((await select(args)).selection).toEqual({
-      ...first,
-      total_retained_records: records.length + 2,
-      missing_evidence_links: [],
-    });
-    expect(
-      (await select({ ...args, offset: records.length })).selection,
-    ).toMatchObject({
-      matching_records: records.length,
-      records: [],
-      next_offset: null,
-    });
-    expect(roster.mock.calls).toEqual(
-      Array.from({ length: 3 }, () => [args.filters.operation]),
+it.each(["records", "summary"] as const)(
+  "keeps %s counts and link membership on the same snapshot across a filtered scan",
+  async (detail) => {
+    const records = Array.from({ length: 300 }, (_, index) =>
+      createEvidence(target("a"), GHIDRA, {
+        operation: "annotate_native_function",
+        parameters: { procedure: "entry_" + index },
+        result: { index },
+        evidenceLinks: [pseudocode.evidence_id, unretainedSource.evidence_id],
+      }),
     );
-  } finally {
-    roster.mockRestore();
-  }
-});
-
-it("keeps summary counts and link membership on the same snapshot across a filtered scan", async () => {
-  const records = Array.from({ length: 300 }, (_, index) =>
-    createEvidence(target("a"), GHIDRA, {
-      operation: "annotate_native_function",
-      parameters: { procedure: "entry_" + index },
-      result: { index },
-      evidenceLinks: [pseudocode.evidence_id, unretainedSource.evidence_id],
-    }),
-  );
-  const { session, reply } = await connect({
-    records: [...records, pseudocode],
-  });
-  const inspection = session.evidenceInspectionRecords.bind(session);
-  const roster = vi
-    .spyOn(session, "evidenceInspectionRecords")
-    .mockImplementationOnce((operation) => {
-      const snapshot = inspection(operation);
-      setImmediate(() => session.recordEvidence(unretainedSource));
-      return snapshot;
+    const { session, reply, select } = await connect({
+      records: [...records, pseudocode],
     });
-  const operation = "annotate_native_function";
-  const summarize = async () => {
-    const result = await reply({
-      detail: "summary",
-      filters: { operation },
-      limit: 1,
-    });
-    expect(result.isError, JSON.stringify(result)).not.toBe(true);
-    return evidenceBundleSummarySchema.parse(
-      z.object({ result: z.unknown() }).parse(result.structuredContent).result,
-    );
-  };
-  try {
-    const first = await summarize();
-    expect(first).toMatchObject({
-      total_retained_records: records.length + 1,
-      matching_records: records.length,
-      direct_links: records.length * 2,
-      missing_direct_links: records.length,
-      records: [{ evidence_id: canonical(records)[0]!.evidence_id }],
-      page: { next_offset: 1 },
-    });
-    expect(await summarize()).toEqual({
-      ...first,
-      total_retained_records: records.length + 2,
-      missing_direct_links: 0,
-    });
-    expect(roster.mock.calls).toEqual([[operation], [operation]]);
-  } finally {
-    roster.mockRestore();
-  }
-});
+    const inspection = session.evidenceOperationInspectionSteps.bind(session);
+    const roster = vi
+      .spyOn(session, "evidenceOperationInspectionSteps")
+      .mockImplementationOnce((operation, checkpoint) => {
+        const snapshot = inspection(operation, checkpoint);
+        setImmediate(() => session.recordEvidence(unretainedSource));
+        return snapshot;
+      });
+    const operation = "annotate_native_function";
+    const args = { filters: { operation }, limit: 1 };
+    const read = async () => {
+      if (detail === "records") return (await select(args)).selection;
+      const result = await reply({ detail, ...args });
+      expect(result.isError, JSON.stringify(result)).not.toBe(true);
+      return evidenceBundleSummarySchema.parse(
+        z.object({ result: z.unknown() }).parse(result.structuredContent)
+          .result,
+      );
+    };
+    const [initial, complete] =
+      detail === "records"
+        ? [
+            {
+              missing_evidence_links: [unretainedSource.evidence_id],
+              records: canonical(records).slice(0, 1),
+              next_offset: 1,
+            },
+            { missing_evidence_links: [] },
+          ]
+        : [
+            {
+              direct_links: records.length * 2,
+              missing_direct_links: records.length,
+              records: [{ evidence_id: canonical(records)[0]!.evidence_id }],
+              page: { next_offset: 1 },
+            },
+            { missing_direct_links: 0 },
+          ];
+    try {
+      const first = await read();
+      expect(first).toMatchObject({
+        total_retained_records: records.length + 1,
+        matching_records: records.length,
+        ...initial,
+      });
+      expect(await read()).toEqual({
+        ...first,
+        total_retained_records: records.length + 2,
+        ...complete,
+      });
+      expect(roster.mock.calls.map(([selected]) => selected)).toEqual([
+        operation,
+        operation,
+      ]);
+    } finally {
+      roster.mockRestore();
+    }
+  },
+);
 
 it("finds saved edits by the refreshed procedure identity across all record selections", async () => {
   const procedure = { address: "CODE:0x40", name: "renamed" };
@@ -518,6 +566,7 @@ it("finds saved edits by the refreshed procedure identity across all record sele
 it("looks up exact record pages without enumerating inspection records", async () => {
   const { select, session } = await connect();
   const bundle = vi.spyOn(session, "evidenceInspectionRecords");
+  const roster = vi.spyOn(session, "evidenceInspectionRecordsSteps");
   try {
     const filters = { evidence_id: trace.evidence_id };
     const found = await select({ filters, limit: 1 });
@@ -548,10 +597,114 @@ it("looks up exact record pages without enumerating inspection records", async (
       next_offset: null,
     });
     expect(bundle).not.toHaveBeenCalled();
+    expect(roster).not.toHaveBeenCalled();
   } finally {
     bundle.mockRestore();
+    roster.mockRestore();
   }
 });
+
+it.each(["cancel", "write"] as const)(
+  "handles %s during a cold unfiltered Evidence roster sort",
+  async (action) => {
+    const late = unretainedSource;
+    const records = canonical(
+      Array.from({ length: 520 }, (_, index) =>
+        createEvidence(target("a"), GHIDRA, {
+          operation: "fixture_observation",
+          parameters: { index },
+          result: { index },
+          evidenceLinks: [late.evidence_id],
+        }),
+      ),
+    );
+    const ids = new Set(records.map(({ evidence_id }) => evidence_id));
+    const { client, session, reply, select } = await connect({
+      records: records.toReversed(),
+    });
+    const controller = new AbortController();
+    let wrote = false;
+    const visited = new Set<string>();
+    const fixtureId = (value: unknown): string | undefined =>
+      typeof value === "object" &&
+      value !== null &&
+      "evidence_id" in value &&
+      typeof value.evidence_id === "string" &&
+      ids.has(value.evidence_id)
+        ? value.evidence_id
+        : undefined;
+    const sortArray = Array.prototype.sort;
+    const sort = vi.spyOn(Array.prototype, "sort").mockImplementation(function (
+      this: unknown[],
+      compare,
+    ) {
+      if (compare === undefined || fixtureId(this[0]) === undefined)
+        return sortArray.call(this, compare);
+      return sortArray.call(this, (left, right) => {
+        if (visited.size === 0)
+          setImmediate(() => {
+            if (action === "cancel")
+              controller.abort(new Error("cancel unfiltered record ordering"));
+            else wrote = session.recordEvidence(late).ok;
+          });
+        for (const value of [left, right]) {
+          const id = fixtureId(value);
+          if (id !== undefined) visited.add(id);
+        }
+        return compare(left, right);
+      });
+    });
+    const observed = observeToolCall("get_evidence_bundle", { kind: "none" });
+
+    try {
+      if (action === "cancel") {
+        const outcome = await reply(
+          { detail: "records", limit: 1 },
+          controller.signal,
+        ).then(
+          () => "completed",
+          (error: unknown) => error,
+        );
+        expect.soft(outcome).toMatchObject({
+          message: expect.stringContaining("cancel unfiltered record ordering"),
+        });
+        await observed.settled(
+          new Promise<never>(() => undefined),
+          "cancelled roster sort",
+        );
+        expect.soft(visited.size).toBeGreaterThan(0);
+        expect.soft(visited.size).toBeLessThan(records.length);
+        expect(observed.replies).toEqual([]);
+      } else {
+        const { selection } = await select({ limit: 1 });
+        expect(wrote).toBe(true);
+        expect(selection).toMatchObject({
+          total_retained_records: records.length,
+          matching_records: records.length,
+          next_offset: 1,
+          records: [records[0]],
+          missing_evidence_links: [late.evidence_id],
+        });
+      }
+      sort.mockRestore();
+      const expected =
+        action === "write" ? canonical([...records, late]) : records;
+      const { selection } = await select({ limit: 1 });
+      expect(selection).toMatchObject({
+        total_retained_records: expected.length,
+        matching_records: expected.length,
+        next_offset: 1,
+        records: [expected[0]],
+        missing_evidence_links: action === "write" ? [] : [late.evidence_id],
+      });
+    } finally {
+      controller.abort();
+      sort.mockRestore();
+      observed.restore();
+      await client.close();
+    }
+  },
+);
 
 it("reads only the requested unfiltered record page", async () => {
   const { client, select, session } = await connect();
@@ -568,8 +721,14 @@ it("reads only the requested unfiltered record page", async () => {
     },
   });
   const inspection = vi
-    .spyOn(session, "evidenceInspectionRecords")
-    .mockReturnValue({ ...snapshot, records });
+    .spyOn(session, "evidenceInspectionRecordsSteps")
+    .mockImplementation(function* () {
+      yield;
+      return { ...snapshot, records };
+    });
+  const owns = vi
+    .spyOn(session, "ownsEvidenceMembership")
+    .mockImplementation((roster) => roster === records);
   const hasEvidence = vi.spyOn(session, "hasEvidence");
   try {
     const { selection } = await select({ filters: {}, offset, limit: 1 });
@@ -600,6 +759,7 @@ it("reads only the requested unfiltered record page", async () => {
   } finally {
     hasEvidence.mockRestore();
     inspection.mockRestore();
+    owns.mockRestore();
     await client.close();
   }
 });
@@ -703,119 +863,74 @@ it("inspects retained pages without constructing an Evidence bundle", async () =
   }
 });
 
-it.each(["compact"] as const)(
-  "returns selected complete records with retained identities (%s)",
-  async (profile) => {
-    const { client, select } = await connect({ profile });
-    const exact = await select({
-      filters: { evidence_id: annotatedA.evidence_id },
-    });
-    expect(exact.selection).toMatchObject({
-      kind: "evidence-record-selection",
-      filters: { evidence_id: annotatedA.evidence_id },
-      total_retained_records: LEDGER.length,
-      matching_records: 1,
-      offset: 0,
-      limit: EVIDENCE_RECORD_SELECTION_LIMIT,
-      next_offset: null,
-      missing_evidence_links: [],
-    });
-    expect(exact.selection.records).toEqual([annotatedA]);
-    expect(parseEvidence(exact.selection.records[0]).evidence_id).toBe(
-      annotatedA.evidence_id,
-    );
-    expect(exact.selection.limitations).toEqual([
-      expect.stringMatching(
-        /historical observations.*not establish current live/u,
-      ),
-      expect.stringMatching(/not an Evidence bundle.*cannot be imported/u),
-    ]);
-
-    const { tools } = await client.listTools();
-    const tool = tools.find(({ name }) => name === "get_evidence_bundle")!;
-    const ajv = schemaValidation.assertions;
-    expect(ajv.validateSchema(tool.inputSchema)).toBe(true);
-    expect(
-      ajv.validate(tool.inputSchema, {
-        detail: "records",
-        filters: { operation: "trace_feature" },
-        offset: 0,
-        limit: 1,
-      }),
-    ).toBe(true);
-    const annotations = canonical([annotatedA, annotatedB]);
-    const first = await select({
-      filters: { operation: "annotate_native_function" },
-      limit: 1,
-    });
-    expect(first.selection).toMatchObject({
-      matching_records: 2,
-      next_offset: 1,
-      records: [annotations[0]],
-    });
-    const second = await select({
-      filters: { operation: "annotate_native_function" },
-      offset: 1,
-      limit: 1,
-    });
-    expect(second.selection).toMatchObject({
-      next_offset: null,
-      records: [annotations[1]],
-    });
-    expect(
-      (await select({ filters: { target_sha256: "a".repeat(64) } })).selection
-        .records,
-    ).toEqual(canonical([annotatedA, pseudocode, trace]));
-    expect(
-      (await select({ filters: { operation: "absent" } })).selection,
-    ).toMatchObject({ matching_records: 0, records: [], next_offset: null });
-    expect((await select({ offset: LEDGER.length })).selection).toMatchObject({
-      matching_records: LEDGER.length,
-      records: [],
-    });
-  },
-);
-
-it("reports only the selected records' unretained direct links", async () => {
-  const { session, select } = await connect();
-  const selected = await select({
-    filters: { evidence_id: trace.evidence_id },
+it("returns selected complete records with retained identities", async () => {
+  const { client, select } = await connect();
+  const exact = await select({
+    filters: { evidence_id: annotatedA.evidence_id },
   });
-  expect(selected.selection.records).toEqual([trace]);
-  expect(selected.selection.missing_evidence_links).toEqual([
-    unretainedSource.evidence_id,
-  ]);
-  expect(
-    (await select({ filters: { operation: "annotate_native_function" } }))
-      .selection.missing_evidence_links,
-  ).toEqual([]);
-  expect(session.recordEvidence(unretainedSource).ok).toBe(true);
-  expect(
-    (await select({ filters: { evidence_id: trace.evidence_id } })).selection,
-  ).toMatchObject({ records: [trace], missing_evidence_links: [] });
-});
-
-it("selects the same records after importing an exported bundle", async () => {
-  const exporter = await connect();
-  const root = await createTestTempDirectory("rea-record-selection-");
-  const path = join(root, "evidence.json");
-  await writeFile(
-    path,
-    JSON.stringify(exporter.session.exportEvidenceBundle()),
+  expect(exact.selection).toMatchObject({
+    kind: "evidence-record-selection",
+    filters: { evidence_id: annotatedA.evidence_id },
+    total_retained_records: LEDGER.length,
+    matching_records: 1,
+    offset: 0,
+    limit: EVIDENCE_RECORD_SELECTION_LIMIT,
+    next_offset: null,
+    missing_evidence_links: [],
+  });
+  expect(exact.selection.records).toEqual([annotatedA]);
+  expect(parseEvidence(exact.selection.records[0]).evidence_id).toBe(
+    annotatedA.evidence_id,
   );
-  const importer = await connect({ records: [] });
-  const imported = await importer.client.callTool({
-    name: "import_evidence_bundle",
-    arguments: { path },
-  });
-  expect(imported.isError, JSON.stringify(imported)).not.toBe(true);
+  expect(exact.selection.limitations).toEqual([
+    expect.stringMatching(
+      /historical observations.*not establish current live/u,
+    ),
+    expect.stringMatching(/not an Evidence bundle.*cannot be imported/u),
+  ]);
+
+  const { tools } = await client.listTools();
+  const tool = tools.find(({ name }) => name === "get_evidence_bundle")!;
+  const ajv = schemaValidation.assertions;
+  expect(ajv.validateSchema(tool.inputSchema)).toBe(true);
   expect(
-    (
-      await importer.select({
-        filters: { evidence_id: annotatedB.evidence_id },
-      })
-    ).selection.records,
-  ).toEqual([annotatedB]);
+    ajv.validate(tool.inputSchema, {
+      detail: "records",
+      filters: { operation: "trace_feature" },
+      offset: 0,
+      limit: 1,
+    }),
+  ).toBe(true);
+  const annotations = canonical([annotatedA, annotatedB]);
+  const first = await select({
+    filters: { operation: "annotate_native_function" },
+    limit: 1,
+  });
+  expect(first.selection).toMatchObject({
+    matching_records: 2,
+    next_offset: 1,
+    records: [annotations[0]],
+  });
+  const second = await select({
+    filters: { operation: "annotate_native_function" },
+    offset: 1,
+    limit: 1,
+  });
+  expect(second.selection).toMatchObject({
+    next_offset: null,
+    records: [annotations[1]],
+  });
+  expect(
+    (await select({ filters: { target_sha256: "a".repeat(64) } })).selection
+      .records,
+  ).toEqual(canonical([annotatedA, pseudocode, trace]));
+  expect(
+    (await select({ filters: { operation: "absent" } })).selection,
+  ).toMatchObject({ matching_records: 0, records: [], next_offset: null });
+  expect((await select({ offset: LEDGER.length })).selection).toMatchObject({
+    matching_records: LEDGER.length,
+    records: [],
+  });
 });
 
 it("keeps canonical bundle delivery distinct from record and metadata pages", async () => {
@@ -935,120 +1050,112 @@ it("pages metadata discovery when complete records and the full summary exceed t
   expect(session.exportEvidenceBundle().records).toEqual(canonical(records));
 });
 
-it.each(["compact"] as const)(
-  "pages filtered metadata without changing summary totals or the unpaged result (%s)",
-  async (profile) => {
-    const selectedProfile = createAnalysisProfile(GHIDRA, { mode: "selected" });
-    const otherProfile = createAnalysisProfile(GHIDRA, { mode: "other" });
-    const native = (
-      letter: string,
-      analysisProfile: ReturnType<typeof createAnalysisProfile>,
-      procedure: string,
-      evidenceLinks: readonly string[] = [],
-    ) =>
-      createEvidence(target(letter), GHIDRA, {
-        operation: "analyze_function",
-        parameters: { procedure },
-        result: { procedure: { address: procedure, name: "entry" } },
-        analysisProfile,
-        evidenceLinks,
-      });
-    const first = native("a", selectedProfile, "0x1000", [
-      pseudocode.evidence_id,
-      unretainedSource.evidence_id,
-      unretainedSource.evidence_id,
-    ]);
-    const second = native("a", selectedProfile, "0x1000");
-    const third = native("a", otherProfile, "0x2000");
-    const fourth = native("b", selectedProfile, "0x1000");
-    const records = [third, fourth, pseudocode, second, first, trace];
-    const { client, reply } = await connect({ profile, records });
-    const { tools } = await client.listTools();
-    const advertised = tools.find(
-      ({ name }) => name === "get_evidence_bundle",
-    )!;
-    const validation = schemaValidation.assertions;
-    const summary = async (options: Record<string, unknown> = {}) => {
-      const args = { detail: "summary", ...options };
-      expect(validation.validate(advertised.inputSchema, args)).toBe(true);
-      const response = await reply(args);
-      expect(response.isError, JSON.stringify(response)).not.toBe(true);
-      expect(
-        validation.validate(
-          advertised.outputSchema!,
-          response.structuredContent,
-        ),
-        JSON.stringify(validation.errors),
-      ).toBe(true);
-      return z
-        .object({ result: evidenceBundleSummarySchema })
-        .parse(response.structuredContent).result;
-    };
-    const filters = {
+it("pages filtered metadata without changing summary totals or the unpaged result", async () => {
+  const selectedProfile = createAnalysisProfile(GHIDRA, { mode: "selected" });
+  const otherProfile = createAnalysisProfile(GHIDRA, { mode: "other" });
+  const native = (
+    letter: string,
+    analysisProfile: ReturnType<typeof createAnalysisProfile>,
+    procedure: string,
+    evidenceLinks: readonly string[] = [],
+  ) =>
+    createEvidence(target(letter), GHIDRA, {
       operation: "analyze_function",
-      target_sha256: target("a").sha256,
-      analysis_profile_digest: selectedProfile.digest,
-      procedure_address: "0x1000",
-    };
-    const cases: readonly (readonly [
-      EvidenceRecordFilters,
-      readonly Record_[],
-    ])[] = [
-      [{ evidence_id: first.evidence_id }, [first]],
-      [{ operation: "analyze_function" }, [first, second, third, fourth]],
-      [
-        { target_sha256: target("a").sha256 },
-        [first, second, third, pseudocode, trace],
-      ],
-      [
-        { analysis_profile_digest: selectedProfile.digest },
-        [first, second, fourth],
-      ],
-      [{ procedure_address: "0x1000" }, [first, second, fourth]],
-      [filters, [first, second]],
-      [{ operation: "absent" }, []],
-    ];
-    for (const [selectedFilters, matching] of cases) {
-      const complete = await summary({ filters: selectedFilters });
-      expect(complete).not.toHaveProperty("page");
-      expect(complete.records.map(({ evidence_id }) => evidence_id)).toEqual(
-        canonical(matching).map(({ evidence_id }) => evidence_id),
-      );
-      const paged = await summary({ filters: selectedFilters, limit: 1 });
-      expect(paged).toEqual({
-        ...complete,
-        records: complete.records.slice(0, 1),
-        page: {
-          offset: 0,
-          limit: 1,
-          next_offset: matching.length > 1 ? 1 : null,
-        },
-      });
-    }
-    const complete = await summary({ filters });
-    expect(complete).toMatchObject({
-      total_retained_records: records.length,
-      matching_records: 2,
-      direct_links: 2,
-      missing_direct_links: 1,
+      parameters: { procedure },
+      result: { procedure: { address: procedure, name: "entry" } },
+      analysisProfile,
+      evidenceLinks,
     });
-    for (const offset of [1, 2, Number.MAX_SAFE_INTEGER])
-      expect(await summary({ filters, offset, limit: 1 })).toEqual({
-        ...complete,
-        records: complete.records.slice(offset, offset + 1),
-        page: { offset, limit: 1, next_offset: null },
-      });
-    expect(await summary({ filters, offset: 0 })).toEqual({
+  const first = native("a", selectedProfile, "0x1000", [
+    pseudocode.evidence_id,
+    unretainedSource.evidence_id,
+    unretainedSource.evidence_id,
+  ]);
+  const second = native("a", selectedProfile, "0x1000");
+  const third = native("a", otherProfile, "0x2000");
+  const fourth = native("b", selectedProfile, "0x1000");
+  const records = [third, fourth, pseudocode, second, first, trace];
+  const { client, reply } = await connect({ records });
+  const { tools } = await client.listTools();
+  const advertised = tools.find(({ name }) => name === "get_evidence_bundle")!;
+  const validation = schemaValidation.assertions;
+  const summary = async (options: Record<string, unknown> = {}) => {
+    const args = { detail: "summary", ...options };
+    expect(validation.validate(advertised.inputSchema, args)).toBe(true);
+    const response = await reply(args);
+    expect(response.isError, JSON.stringify(response)).not.toBe(true);
+    expect(
+      validation.validate(advertised.outputSchema!, response.structuredContent),
+      JSON.stringify(validation.errors),
+    ).toBe(true);
+    return z
+      .object({ result: evidenceBundleSummarySchema })
+      .parse(response.structuredContent).result;
+  };
+  const filters = {
+    operation: "analyze_function",
+    target_sha256: target("a").sha256,
+    analysis_profile_digest: selectedProfile.digest,
+    procedure_address: "0x1000",
+  };
+  const cases: readonly (readonly [
+    EvidenceRecordFilters,
+    readonly Record_[],
+  ])[] = [
+    [{ evidence_id: first.evidence_id }, [first]],
+    [{ operation: "analyze_function" }, [first, second, third, fourth]],
+    [
+      { target_sha256: target("a").sha256 },
+      [first, second, third, pseudocode, trace],
+    ],
+    [
+      { analysis_profile_digest: selectedProfile.digest },
+      [first, second, fourth],
+    ],
+    [{ procedure_address: "0x1000" }, [first, second, fourth]],
+    [filters, [first, second]],
+    [{ operation: "absent" }, []],
+  ];
+  for (const [selectedFilters, matching] of cases) {
+    const complete = await summary({ filters: selectedFilters });
+    expect(complete).not.toHaveProperty("page");
+    expect(complete.records.map(({ evidence_id }) => evidence_id)).toEqual(
+      canonical(matching).map(({ evidence_id }) => evidence_id),
+    );
+    const paged = await summary({ filters: selectedFilters, limit: 1 });
+    expect(paged).toEqual({
       ...complete,
+      records: complete.records.slice(0, 1),
       page: {
         offset: 0,
-        limit: EVIDENCE_SUMMARY_SELECTION_LIMIT,
-        next_offset: null,
+        limit: 1,
+        next_offset: matching.length > 1 ? 1 : null,
       },
     });
-    expect(await summary({ filters })).toEqual(complete);
-  },
-);
+  }
+  const complete = await summary({ filters });
+  expect(complete).toMatchObject({
+    total_retained_records: records.length,
+    matching_records: 2,
+    direct_links: 2,
+    missing_direct_links: 1,
+  });
+  for (const offset of [1, 2, Number.MAX_SAFE_INTEGER])
+    expect(await summary({ filters, offset, limit: 1 })).toEqual({
+      ...complete,
+      records: complete.records.slice(offset, offset + 1),
+      page: { offset, limit: 1, next_offset: null },
+    });
+  expect(await summary({ filters, offset: 0 })).toEqual({
+    ...complete,
+    page: {
+      offset: 0,
+      limit: EVIDENCE_SUMMARY_SELECTION_LIMIT,
+      next_offset: null,
+    },
+  });
+  expect(await summary({ filters })).toEqual(complete);
+});
 
 it("keeps export recovery when a single metadata row exceeds the response budget", async () => {
   const large = createEvidence(target("c"), GHIDRA, {

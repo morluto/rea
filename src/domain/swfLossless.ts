@@ -24,7 +24,6 @@ const writeDirect = (
     let at = start + 1;
     while (at < start + stride) {
       const prefix = pixels[input++]!;
-      if (!withAlpha && prefix !== 0) return false;
       const alpha = withAlpha ? prefix : 255;
       for (let c = 0; c < 3; c++) {
         const value = pixels[input++]!;
@@ -48,8 +47,7 @@ const packedLayout = (width: number, height: number) => {
         let out = y * stride + 1;
         for (let x = 0; x < width; x++) {
           const pixel = reader.u16(y * rowBytes + 2 * x);
-          if (pixel & 0x8000) return false;
-          rows[out++] = expand(pixel >>> 10);
+          rows[out++] = expand((pixel >>> 10) & 31);
           rows[out++] = expand((pixel >>> 5) & 31);
           rows[out++] = expand(pixel & 31);
         }

@@ -81,7 +81,11 @@ const reportSchema = z.object({
   liveAtRemoval: z.array(z.number().int().positive()),
   configurationAtRemoval: z.string(),
   rootRemoved: z.boolean(),
-  failure: z.object({ name: z.string(), message: z.string() }),
+  failure: z.object({
+    name: z.string(),
+    message: z.string(),
+    reason: z.literal("timeout"),
+  }),
 });
 
 const releaseStandin = async (release: string, readyPath: string) => {
@@ -154,14 +158,21 @@ const workspace = {
 try {
   await withVerifierCleanup(async () => {
     commands = await createPackageVerifierCommands({ workspace });
-    await verifyRedirectedStdoutSetup({ commands, command: ${JSON.stringify(entry)}, environment: process.env, root: ${JSON.stringify(process.cwd())}, unchangedPaths: [config] });
+    await verifyRedirectedStdoutSetup({
+      commands,
+      command: ${JSON.stringify(entry)},
+      environment: process.env,
+      root: ${JSON.stringify(process.cwd())},
+      unchangedPaths: [config],
+      ...(process.platform === "linux" ? { timeoutMs: 5_000 } : {}),
+    });
   }, [() => commands === undefined ? workspace.close() : commands.close()]);
 } catch (cause) {
   const failures = cause instanceof AggregateError ? cause.errors : [cause];
   // Capture exact returned cleanup authority before projecting or asserting facts.
   recoveryOwner = failures.find(error => typeof error?.cleanupOwner?.close === "function")?.cleanupOwner ?? commands;
   const primary = failures.find(error => error instanceof Error && error.message.startsWith(${JSON.stringify(timeoutMessage)}));
-  failure = primary === undefined ? undefined : { name: primary.name, message: primary.message };
+  failure = primary === undefined ? undefined : { name: primary.name, message: primary.message, reason: primary.cause?.reason };
 } finally {
   if (recoveryOwner !== undefined) await recoveryOwner.close();
   else if (commands !== undefined) await commands.close();

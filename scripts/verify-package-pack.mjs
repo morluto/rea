@@ -204,6 +204,8 @@ export async function verifyPackagePack({
     throw new Error("package did not expose both rea command entry points");
   if (!packedFileSet.has("package/scripts/lib/cli-compiled-runtime.mjs"))
     throw new Error("package omitted the compiled CLI runtime check");
+  if (!packedFileSet.has("package/scripts/lib/cli-dispatch.mjs"))
+    throw new Error("package omitted the CLI dispatcher");
   if (!packedFileSet.has("package/scripts/lib/cli-process-environment.mjs"))
     throw new Error("package omitted the CLI process environment owner");
   if (!packedFileSet.has("package/scripts/lib/runtime-admission.mjs"))

@@ -7,7 +7,7 @@ import {
 import type { Client } from "@modelcontextprotocol/client";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect } from "vitest";
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import type { toolContract } from "../../src/contracts/toolContracts.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import type { BinarySession } from "../../src/application/binary/BinarySession.js";
 
@@ -44,6 +44,7 @@ export const advertisedMcpToolSchemas = async (
   expect(ajv.validateSchema(canonicalInput)).toBe(true);
   expect(ajv.validateSchema(outputSchema)).toBe(true);
   return {
+    advertised,
     name: advertised.name,
     toolDefinition: withCanonicalOutputSchema(advertised),
     ajv,
@@ -74,19 +75,20 @@ export const callAdvertisedMcpTool = async (
 
 export const assertRecordedMcpEvidence = (
   response: Awaited<ReturnType<Client["callTool"]>>,
-  name:
-    | "inspect_wasm_artifact"
-    | "inspect_binary_layout"
-    | "inspect_evm_interface"
-    | "inspect_native_exports",
+  contract: ReturnType<
+    typeof toolContract<
+      | "inspect_wasm_artifact"
+      | "inspect_binary_layout"
+      | "inspect_evm_interface"
+      | "inspect_native_exports"
+    >
+  >,
   session: BinarySession,
   expected: { readonly artifact: { readonly sha256: string } },
   confidence: ReturnType<typeof parseEvidence>["confidence"],
 ) => {
   expect(response.isError).not.toBe(true);
-  const parsed = toolContract(name).outputSchema.parse(
-    response.structuredContent,
-  );
+  const parsed = contract.outputSchema.parse(response.structuredContent);
   const evidence = parseEvidence(parsed);
   expect(evidence.confidence).toBe(confidence);
   expect(fileIdentity(evidence.subject).sha256).toBe(expected.artifact.sha256);

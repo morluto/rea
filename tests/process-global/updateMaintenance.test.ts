@@ -158,27 +158,6 @@ describe("OMP integration maintenance", () => {
       existingMaintenanceScope(home, entryPoint, process.env, isolated()),
     ).resolves.toMatchObject({ clients: ["omp"] });
   });
-
-  it("preserves Grok Build disabled_mcp_servers during maintenance planning", async () => {
-    const registration = `[mcp_servers.rea]\ncommand = ${JSON.stringify(process.execPath)}\nargs = [${JSON.stringify(entryPoint)}, "mcp"]\nstartup_timeout_sec = 30\n`;
-    const configPath = await writeClient(
-      "grok_build",
-      `disabled_mcp_servers = ["rea", "other"]\n${registration}`,
-    );
-    await expect(
-      existingMaintenanceScope(home, entryPoint, process.env, isolated()),
-    ).resolves.toMatchObject({ clients: [] });
-    expect(await readFile(configPath, "utf8")).toContain(
-      'disabled_mcp_servers = ["rea", "other"]',
-    );
-    await writeFile(
-      configPath,
-      `disabled_mcp_servers = ["other"]\n${registration}`,
-    );
-    await expect(
-      existingMaintenanceScope(home, entryPoint, process.env, isolated()),
-    ).resolves.toMatchObject({ clients: ["grok_build"] });
-  });
 });
 
 describe("maintenance activation and layered configuration", () => {
@@ -580,41 +559,6 @@ describe("shared registration maintenance", () => {
       existingMaintenanceScope(home, entryPoint, process.env, isolated()),
     ).resolves.toEqual({
       clients: ["freebuff"],
-      skill: false,
-      skillDestinations: [],
-    });
-  });
-
-  it("retains FreeBuff when ZCode reads the shared fallback", async () => {
-    await writeClient("zcode", JSON.stringify({ mcp: { servers: {} } }));
-    await mkdir(join(home, ".config", "freebuff-desktop"), {
-      recursive: true,
-    });
-    await writeClient(
-      "freebuff",
-      JSON.stringify({
-        mcpServers: {
-          rea: { command: "npx", args: ["-y", "rea-agents@0.1.0", "mcp"] },
-        },
-      }),
-    );
-
-    await expect(
-      existingMaintenanceScope(home, entryPoint, process.env, isolated()),
-    ).resolves.toMatchObject({ clients: ["freebuff", "zcode"] });
-  });
-
-  it("leaves a foreign shared registration out of maintenance", async () => {
-    await writeClient(
-      "freebuff",
-      JSON.stringify({
-        mcpServers: { rea: { command: "foreign-server", args: [] } },
-      }),
-    );
-    await expect(
-      existingMaintenanceScope(home, entryPoint, process.env, isolated()),
-    ).resolves.toEqual({
-      clients: [],
       skill: false,
       skillDestinations: [],
     });

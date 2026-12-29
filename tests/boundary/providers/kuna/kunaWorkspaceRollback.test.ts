@@ -21,6 +21,7 @@ import { projectAnalysisError } from "../../../../src/domain/analysisErrorProjec
 import { phaseGate } from "../../../support/lifecycleHarness.js";
 import { session } from "./kunaSessionFixture.js";
 import { releaseOwnedCleanup } from "../../../support/cleanupRelease.js";
+import { interceptFileCloses } from "../../../support/interceptFileCloses.js";
 
 const it = test.skipIf(process.platform === "win32");
 
@@ -544,36 +545,29 @@ it.each(["source", "destination", "both"] as const)(
         return root;
       });
     const originalClose = OwnedFileHandle.prototype.close;
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        const observed =
-          this.handle.fd < 0 ? undefined : fstatSync(this.handle.fd);
-        const input =
-          root === undefined
-            ? undefined
-            : join(root.path, basename(target.path));
-        const destination =
-          input !== undefined && existsSync(input)
-            ? statSync(input)
-            : undefined;
-        const isSource =
-          observed?.dev === sourceIdentity.dev &&
-          observed?.ino === sourceIdentity.ino;
-        const isDestination =
-          destination !== undefined &&
-          observed?.dev === destination.dev &&
-          observed?.ino === destination.ino;
-        if (
-          (side !== "destination" && isSource) ||
-          (side !== "source" && isDestination)
-        ) {
-          retained.add(this);
-          if (!allow)
-            throw new Error("controlled copy descriptor close refusal");
-        }
-        await originalClose.call(this);
-      });
+    const close = interceptFileCloses(async ({ owner, close }) => {
+      const observed =
+        owner.handle.fd < 0 ? undefined : fstatSync(owner.handle.fd);
+      const input =
+        root === undefined ? undefined : join(root.path, basename(target.path));
+      const destination =
+        input !== undefined && existsSync(input) ? statSync(input) : undefined;
+      const isSource =
+        observed?.dev === sourceIdentity.dev &&
+        observed?.ino === sourceIdentity.ino;
+      const isDestination =
+        destination !== undefined &&
+        observed?.dev === destination.dev &&
+        observed?.ino === destination.ino;
+      if (
+        (side !== "destination" && isSource) ||
+        (side !== "source" && isDestination)
+      ) {
+        retained.add(owner);
+        if (!allow) throw new Error("controlled copy descriptor close refusal");
+      }
+      await close();
+    });
     try {
       const result = await commands.prepare();
       if (result.ok) throw new Error("Expected workspace copy close failure");

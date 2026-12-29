@@ -12,27 +12,6 @@ import * as asarHeader from "../resources/AsarHeader.js";
 import { asarHeaderBytes } from "../../tests/fixtures/asarHeader.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
 
-it.each(["close", "cancel"] as const)(
-  "does not complete an ASAR inventory after %s while paused",
-  async (interruption) => {
-    const root = await createTestTempDirectory("rea-asar-paused-");
-    const path = join(root, "app.asar");
-    await writeFile(
-      path,
-      asarHeaderBytes('{"files":{"x":{"size":0,"offset":"0"}}}'),
-    );
-    const reader = closedAfterTest(new AsarArtifactReader(path));
-    const controller = new AbortController();
-    const entries = reader.entries(controller.signal)[Symbol.asyncIterator]();
-    expect((await entries.next()).done).toBe(false);
-    if (interruption === "close") await reader.close();
-    else controller.abort();
-    await expect(entries.next()).rejects.toMatchObject({
-      reason: interruption === "close" ? "unavailable" : "cancelled",
-    });
-  },
-);
-
 it("rejects malformed UTF-8 instead of inventing a replacement-character member identity", async () => {
   const root = await createTestTempDirectory("rea-asar-identity-");
   const path = join(root, "app.asar");

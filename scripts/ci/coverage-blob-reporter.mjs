@@ -1,13 +1,13 @@
 import { constants, zstdCompressSync } from "node:zlib";
 import { hash } from "node:crypto";
 
-import { ReportersMap } from "vitest/node";
+import TestBlobReporter from "./test-blob-reporter.mjs";
 import { hasDenseIds, packRanges } from "./coverage-ranges.mjs";
 
-function encode(value, params) {
+function encode(value, level, params) {
   return zstdCompressSync(JSON.stringify(value), {
     params: {
-      [constants.ZSTD_c_compressionLevel]: 9,
+      [constants.ZSTD_c_compressionLevel]: level,
       [constants.ZSTD_c_minMatch]: 6,
       ...params,
     },
@@ -75,60 +75,19 @@ function encodeCoverage(locations, counters) {
       files.map((name) => counters[name]),
     ];
     const locationParams = {
-      [constants.ZSTD_c_searchLog]: 6,
       [constants.ZSTD_c_hashLog]: 19,
+      [constants.ZSTD_c_nbWorkers]: 2,
+      [constants.ZSTD_c_jobSize]: 2 * 1024 * 1024,
+      [constants.ZSTD_c_overlapLog]: 5,
     };
-    const counterParams = { [constants.ZSTD_c_hashLog]: 12 };
-    return `v20:${encode(columns, locationParams)}:${encode(hits, counterParams)}`;
+    const counterParams = { [constants.ZSTD_c_hashLog]: 9 };
+    return `v20:${encode(columns, 6, locationParams)}:${encode(hits, 1, counterParams)}`;
   }
   const maps = Object.fromEntries(names.map((name, i) => [name, rows[i]]));
-  return `v18:${encode(maps)}:${encode(counters)}`;
+  return `v18:${encode(maps, 9)}:${encode(counters, 9)}`;
 }
 
-function blobProjects(projects) {
-  const servers = new Set();
-  return projects.map((project) => {
-    if (servers.has(project.vite))
-      return Object.create(project, { vite: { value: { environments: {} } } });
-    servers.add(project.vite);
-    return project;
-  });
-}
-
-function reportModules(modules) {
-  const copies = new Map();
-  const empty = { annotations: [], artifacts: [], benchmarks: [] };
-  const fields = Object.keys(empty);
-  function copy(task) {
-    if (copies.has(task)) return copies.get(task);
-    const row = { ...task };
-    copies.set(task, row);
-    if (task.file) row.file = copy(task.file);
-    if (task.suite) row.suite = copy(task.suite);
-    if (task.type === "suite") row.tasks = task.tasks.map(copy);
-    else
-      for (const field of fields) {
-        if (Array.isArray(task[field]) && task[field].length === 0)
-          row[field] = empty[field];
-      }
-    return row;
-  }
-  return modules.map((module) =>
-    Object.create(module, { task: { value: copy(module.task) } }),
-  );
-}
-
-export default class CoverageBlobReporter extends ReportersMap.blob {
-  onInit(ctx) {
-    super.onInit(
-      Object.create(ctx, {
-        projects: { get: () => blobProjects(ctx.projects) },
-      }),
-    );
-  }
-  onTestRunEnd(modules, errors) {
-    return super.onTestRunEnd(reportModules(modules), errors);
-  }
+export default class CoverageBlobReporter extends TestBlobReporter {
   onCoverage(coverage) {
     const files = coverage.toJSON();
     const counters = Object.create(null);

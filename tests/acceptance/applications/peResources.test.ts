@@ -5,7 +5,9 @@ import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../../../src/contracts/native/binaryDiagnosticsToolContracts.js";
+import { SESSION_TOOL_CONTRACTS } from "../../../src/contracts/sessionToolContracts.js";
 import { peResourcesSchema } from "../../../src/domain/native/peResources.js";
 import { peResourceFixture } from "../../../src/domain/pe/peResources.fixture.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
@@ -90,7 +92,10 @@ const expectPeInputFailuresAcrossAdapters = async (input: {
     });
 };
 
-const contract = toolContract("inspect_pe_resources");
+const contract = contractNamed(
+  BINARY_DIAGNOSTICS_TOOL_CONTRACTS,
+  "inspect_pe_resources",
+);
 
 const expectPeMetadataRefusalAcrossAdapters = async (
   cli: TestCli,
@@ -264,9 +269,10 @@ cliTest(
       { toolDefinition: withCanonicalOutputSchema(sessionDefinition) },
     );
     expect(session.isError, JSON.stringify(session)).not.toBe(true);
-    const status = toolContract("binary_session").outputSchema.parse(
-      session.structuredContent,
-    ).result;
+    const status = contractNamed(
+      SESSION_TOOL_CONTRACTS,
+      "binary_session",
+    ).outputSchema.parse(session.structuredContent).result;
     expect(
       status.tool_availability.groups.find((group) =>
         group.names.includes("inspect_pe_resources"),

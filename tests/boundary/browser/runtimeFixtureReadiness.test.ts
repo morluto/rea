@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../../support/listenOnLoopback.js";
 import { ChildProcess } from "node:child_process";
 import { createServer } from "node:http";
 import { afterEach, expect, it, vi } from "vitest";
@@ -101,10 +102,7 @@ const fixture = async (
     );
     if (request.url === "/json/list") listed.arrive();
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (address === null || typeof address === "string")
-    throw new Error("Missing fixture address");
+  const address = await listenOnLoopback(server);
   const port = address.port;
   const origin = `http://127.0.0.1:${port}`;
   const child = new ChildProcess();

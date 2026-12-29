@@ -267,7 +267,7 @@ const CASES: readonly ParityCase[] = [
   },
   {
     name: "error-separator-before-help",
-    arguments: fixed("inspect-byte-entropy", "--json", "--", "--help"),
+    arguments: (w) => entropy(w, "--json", "--", "--help"),
   },
   {
     name: "error-format-invalid",
@@ -402,7 +402,6 @@ const ROOT_HELP_ROWS: ReadonlySet<string> = new Set([
   "build-reconstruction-obligation-ledger",
   "decompile",
   "inspect-byte-entropy",
-  "setup",
   "xrefs",
 ]);
 const ELIDED_ROWS = "  <registered command rows elided>";
@@ -500,6 +499,23 @@ describe("CLI parity goldens", () => {
   afterAll(async () => {
     await removeTestWorkspace(workspace.root);
   });
+
+  cliTest(
+    "inspects a literal flag-shaped filename after --",
+    async ({ cli }) => {
+      await workspace.write("--json", SAMPLE);
+      const result = await cli.run({
+        arguments: ["inspect-byte-entropy", "--format", "json", "--", "--json"],
+        cwd: workspace.root,
+      });
+      expect(result.exitCode, result.stdout).toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        operation: "inspect_byte_entropy",
+        caller_input_path: "--json",
+        normalized_result: { artifact: { bytes: SAMPLE.length } },
+      });
+    },
+  );
 
   cliTest("every golden belongs to a case", async () => {
     const files = (await readdir(GOLDEN_DIRECTORY)).filter((file) =>

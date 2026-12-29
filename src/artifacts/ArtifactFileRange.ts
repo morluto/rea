@@ -121,9 +121,13 @@ export const artifactFileByteSource = (
           prefix.byteLength,
         ),
       }),
-  readRange: (offset, length) =>
-    readFileHandleRange(handle, offset, length, () =>
-      assertArtifactReadActive(signal),
+  readRange: (offset, length, destination) =>
+    readFileHandleRange(
+      handle,
+      offset,
+      length,
+      () => assertArtifactReadActive(signal),
+      destination?.subarray(0, length),
     ),
 });
 

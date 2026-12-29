@@ -9,6 +9,7 @@ import { dfuseFile } from "../../src/domain/firmware/dfuse.fixture.js";
 import {
   rp2350WorkaroundBlock,
   RP2040_FAMILY,
+  RP2350_ARM_S_FAMILY,
   patternBytes,
   uf2File,
   uf2Image,
@@ -30,7 +31,9 @@ import {
 } from "../../src/domain/artifactGraph.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 const APP = patternBytes(300, 9);
+const RP2350_APP = patternBytes(300, 17);
 const REGION = "family-0xe48bff56/0x10000000-0x1000012b.bin";
+const RP2350_REGION = "family-0xe48bff59/0x10000000-0x1000012b.bin";
 const ABSOLUTE_REGION = "family-0xe48bff57/0x10ffff00-0x10ffffff.bin";
 
 const cases = [
@@ -40,14 +43,19 @@ const cases = [
     bytes: uf2File([
       rp2350WorkaroundBlock(true),
       ...uf2Image(RP2040_FAMILY, 0x1000_0000, APP),
+      ...uf2Image(RP2350_ARM_S_FAMILY, 0x1000_0000, RP2350_APP, 128),
     ]),
     root: {
       kind: "uf2",
-      family_count: 2,
+      family_count: 3,
       missing_block_count: 0,
-      region_count: 2,
+      region_count: 3,
     },
-    regions: { [REGION]: APP, [ABSOLUTE_REGION]: Buffer.alloc(256, 0xef) },
+    regions: {
+      [REGION]: APP,
+      [ABSOLUTE_REGION]: Buffer.alloc(256, 0xef),
+      [RP2350_REGION]: RP2350_APP,
+    },
   },
   {
     format: "dfuse",
@@ -149,6 +157,7 @@ cliTest.for(cases)(
               format_metadata: { family_name: "RP2040" },
             },
             { logical_path: ABSOLUTE_REGION },
+            { logical_path: RP2350_REGION },
           ],
         });
       const viaMcp = evidenceResult(
@@ -178,6 +187,51 @@ cliTest.for(cases)(
     } finally {
       await callOk(call, "close_binary");
     }
+  },
+);
+
+cliTest(
+  "reports the malformed DfuSe element size offset through CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-dfuse-mcp-");
+    const path = join(root, "firmware.dfu");
+    await writeFile(
+      path,
+      dfuseFile({
+        targets: [
+          {
+            alternateSetting: 0,
+            elements: [{ address: 0, data: [1, 2], declaredSize: 3 }],
+          },
+        ],
+      }),
+    );
+    const viaCli = await cli.run({
+      arguments: ["extract-artifact", path, "--json"],
+      environment: { TMPDIR: root, TMP: root, TEMP: root },
+    });
+    expect(viaCli.exitCode).toBe(1);
+    const call = await cli.sharedMcpCall!();
+    await callOk(call, "open_binary", { path });
+    try {
+      const viaMcp = parseMcpToolError(await call("extract_artifact", {}));
+      for (const [surface, error] of [
+        ["CLI", viaCli.json],
+        ["MCP", viaMcp.error],
+      ] as const)
+        expect.soft(error, surface).toMatchObject({
+          code: "unsupported_target",
+          details: {
+            operation: "extract_artifact",
+            format: "dfuse",
+            failure_kind: "malformed",
+            offset: 289,
+          },
+        });
+    } finally {
+      await callOk(call, "close_binary");
+    }
+    expect(await readdir(root)).toEqual(["firmware.dfu"]);
   },
 );
 

@@ -7,118 +7,112 @@ import { GhidraRemoteError } from "../../../src/ghidra/protocol.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { connectGhidraMcp, ghidraFixtureResult } from "./ghidraMcpHarness.js";
 
-it.each(["compact"] as const)(
-  "preserves actionable Ghidra procedure ambiguity over MCP (%s)",
-  async (profile) => {
-    const message =
-      "Ghidra procedure name is ambiguous: shared; select an exact entry address from [0x1000, 0x2000]";
-    const harness = closedAfterTest(
-      await connectGhidraMcp(
-        "ambiguous-ghidra-procedure",
-        (operation, input) =>
-          Promise.resolve(
-            operation === "list_names"
-              ? ok(ghidraFixtureResult(operation, input))
-              : err(
-                  GhidraSessionError.create(
-                    "remote",
-                    message,
-                    {},
-                    {
-                      remoteCode: "procedure_ambiguous",
-                      cause: new GhidraRemoteError(
-                        "procedure_ambiguous",
-                        message,
-                        ["0x1000", "0x2000"],
-                      ),
-                    },
-                  ),
+it("preserves actionable Ghidra procedure ambiguity over MCP", async () => {
+  const message =
+    "Ghidra procedure name is ambiguous: shared; select an exact entry address from [0x1000, 0x2000]";
+  const harness = closedAfterTest(
+    await connectGhidraMcp(
+      "ambiguous-ghidra-procedure",
+      (operation, input) =>
+        Promise.resolve(
+          operation === "list_names"
+            ? ok(ghidraFixtureResult(operation, input))
+            : err(
+                GhidraSessionError.create(
+                  "remote",
+                  message,
+                  {},
+                  {
+                    remoteCode: "procedure_ambiguous",
+                    cause: new GhidraRemoteError(
+                      "procedure_ambiguous",
+                      message,
+                      ["0x1000", "0x2000"],
+                    ),
+                  },
                 ),
-          ),
-        { environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: profile } },
-      ),
-    );
-    const response = await harness.mcp.callTool({
-      name: "analyze_function",
-      arguments: { procedure: "shared" },
-    });
-    const { error } = parseMcpToolError(response);
-    expect(error).toMatchObject({
-      code: "invalid_request",
-      message,
-      remediation: {
-        action: expect.stringContaining("explicit procedure entry address"),
-      },
-    });
-    expect(error.recovery).toBeUndefined();
-    expect(JSON.stringify(error)).toContain("0x2000");
-    const lookup = parseMcpToolError(
-      await harness.mcp.callTool({
-        name: "find_xrefs_to_name",
-        arguments: { name: "shared" },
-      }),
-    ).error;
-    expect(lookup).toMatchObject({ code: "invalid_request", message });
-    const malformed = await harness.mcp.callTool({
-      name: "analyze_function",
-      arguments: { procedure: 42 },
-    });
-    expect(parseMcpToolError(malformed).error).toMatchObject({
-      code: "invalid_request",
-      recovery: { kind: "inspect_input_contract" },
-      details: {
-        issues: [
-          expect.objectContaining({
-            path: ["procedure"],
-            reason: "invalid_type",
-          }),
-        ],
-      },
-    });
-  },
-);
+              ),
+        ),
+      { environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact" } },
+    ),
+  );
+  const response = await harness.mcp.callTool({
+    name: "analyze_function",
+    arguments: { procedure: "shared" },
+  });
+  const { error } = parseMcpToolError(response);
+  expect(error).toMatchObject({
+    code: "invalid_request",
+    message,
+    remediation: {
+      action: expect.stringContaining("explicit procedure entry address"),
+    },
+  });
+  expect(error.recovery).toBeUndefined();
+  expect(JSON.stringify(error)).toContain("0x2000");
+  const lookup = parseMcpToolError(
+    await harness.mcp.callTool({
+      name: "find_xrefs_to_name",
+      arguments: { name: "shared" },
+    }),
+  ).error;
+  expect(lookup).toMatchObject({ code: "invalid_request", message });
+  const malformed = await harness.mcp.callTool({
+    name: "analyze_function",
+    arguments: { procedure: 42 },
+  });
+  expect(parseMcpToolError(malformed).error).toMatchObject({
+    code: "invalid_request",
+    recovery: { kind: "inspect_input_contract" },
+    details: {
+      issues: [
+        expect.objectContaining({
+          path: ["procedure"],
+          reason: "invalid_type",
+        }),
+      ],
+    },
+  });
+});
 
-it.each(["compact"] as const)(
-  "keeps file-offset mapping ambiguity distinct from function identity (%s)",
-  async (profile) => {
-    const message =
-      "File offset 0x400 has multiple loaded mappings: [0x1000, 0x2000]; select an explicit analysis address";
-    const harness = closedAfterTest(
-      await connectGhidraMcp(
-        "ambiguous-ghidra-offset",
-        (operation, input) =>
-          Promise.resolve(
-            operation === "list_names"
-              ? ok(ghidraFixtureResult(operation, input))
-              : err(
-                  GhidraSessionError.create(
-                    "remote",
-                    message,
-                    {},
-                    { remoteCode: "file_offset_ambiguous" },
-                  ),
+it("keeps file-offset mapping ambiguity distinct from function identity", async () => {
+  const message =
+    "File offset 0x400 has multiple loaded mappings: [0x1000, 0x2000]; select an explicit analysis address";
+  const harness = closedAfterTest(
+    await connectGhidraMcp(
+      "ambiguous-ghidra-offset",
+      (operation, input) =>
+        Promise.resolve(
+          operation === "list_names"
+            ? ok(ghidraFixtureResult(operation, input))
+            : err(
+                GhidraSessionError.create(
+                  "remote",
+                  message,
+                  {},
+                  { remoteCode: "file_offset_ambiguous" },
                 ),
-          ),
-        { environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: profile } },
-      ),
-    );
-    const response = await harness.mcp.callTool({
-      name: "procedure_pseudo_code",
-      arguments: { procedure: "file-offset:0x400" },
-    });
-    const { error } = parseMcpToolError(response);
-    expect(error).toMatchObject({
-      code: "invalid_request",
-      message,
-      remediation: {
-        action: expect.stringContaining("ram:0x1000"),
-      },
-    });
-    expect(error.remediation.action).toContain("inspect_native_load_image");
-    expect(error.remediation.action).toContain("bare 0x");
-    expect(error.recovery).toBeUndefined();
-  },
-);
+              ),
+        ),
+      { environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact" } },
+    ),
+  );
+  const response = await harness.mcp.callTool({
+    name: "procedure_pseudo_code",
+    arguments: { procedure: "file-offset:0x400" },
+  });
+  const { error } = parseMcpToolError(response);
+  expect(error).toMatchObject({
+    code: "invalid_request",
+    message,
+    remediation: {
+      action: expect.stringContaining("ram:0x1000"),
+    },
+  });
+  expect(error.remediation.action).toContain("inspect_native_load_image");
+  expect(error.remediation.action).toContain("bare 0x");
+  expect(error.recovery).toBeUndefined();
+});
 
 it("answers a leaf name Ghidra finds ambiguous by its unique exact name", async () => {
   const message =

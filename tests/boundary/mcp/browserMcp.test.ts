@@ -3,7 +3,11 @@ import {
   withCanonicalOutputSchema,
 } from "../../fixtures/canonicalOutputSchema.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { pngChunk, pngFromIdat } from "../../fixtures/pngChunk.js";
+import {
+  grayscale16Png,
+  pngChunk,
+  pngFromIdat,
+} from "../../fixtures/pngChunk.js";
 import { crc32, deflateSync } from "node:zlib";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { ok as resultOk } from "../../../src/domain/result.js";
@@ -613,6 +617,27 @@ const verifyScreenshotTools = async (
   await assertScreenshotPngFailures(client);
 };
 
+it("preserves a grayscale PNG's alpha through screenshot comparison", async () => {
+  const { client } = await connectBrowser();
+  const grayAlpha = createWebScreenshotArtifact(
+    pngFromIdat(1, 1, 4, deflateSync(Buffer.from([0, 30, 200]))),
+  );
+  const alphaChange = await client.callTool({
+    name: "compare_web_screenshots",
+    arguments: {
+      before: singlePixelScreenshot([30, 30, 30]),
+      after: grayAlpha,
+    },
+  });
+  expect(alphaChange.structuredContent).toMatchObject({
+    normalized_result: {
+      changed_pixels: 1,
+      maximum_channel_delta: 55,
+      mean_absolute_channel_delta: 13.75,
+    },
+  });
+});
+
 const singlePixelScreenshot = (rgb: readonly [number, number, number]) =>
   createWebScreenshotArtifact(
     pngFromIdat(1, 1, 2, deflateSync(Buffer.from([0, ...rgb]))),
@@ -654,9 +679,7 @@ const assertScreenshotPngFailures = async (client: Client): Promise<void> => {
     },
   });
 
-  const unsupported = createWebScreenshotArtifact(
-    pngFromIdat(1, 1, 0, deflateSync(Buffer.from([0, 30]))),
-  );
+  const unsupported = createWebScreenshotArtifact(grayscale16Png());
   const rejectedFormat = await client.callTool({
     name: "compare_web_screenshots",
     arguments: { before: unsupported, after: unsupported },
@@ -770,64 +793,55 @@ cliTest(
   },
 );
 
-it.each(["compact"] as const)(
-  "records a browser-socket endpoint redacted and reconciles its Evidence (%s)",
-  async (profile) => {
-    const browser = await startFakeCdpBrowser();
-    retainBrowser(browser);
-    const connected = await connectBrowser(profile);
-    const listed = await connected.client.callTool({
-      name: "list_browser_targets",
-      arguments: {
-        cdp_endpoint: browser.browserWebSocketUrl,
-        discovery_timeout_ms: 15_000,
-      },
-    });
-    expect(listed.isError).not.toBe(true);
-    expect(listed.structuredContent).toMatchObject({
-      parameters: {
-        cdp_endpoint: browser.browserWebSocketUrl.replace(
-          /fake$/u,
-          "[REDACTED]",
-        ),
-        discovery_timeout_ms: 15_000,
-      },
-    });
-    const inspected = await connected.client.callTool({
-      name: "inspect_web_page",
-      arguments: {
-        cdp_endpoint: browser.browserWebSocketUrl,
-        target_id: "allowed-page",
-        observation_ms: 0,
-        include_script_sources: true,
-      },
-    });
-    expect(inspected.isError).not.toBe(true);
-    expect(browser.openedConnectionCount()).toBe(1);
-    expect(inspected.structuredContent).toMatchObject({
-      parameters: {
-        cdp_endpoint: browser.browserWebSocketUrl.replace(
-          /fake$/u,
-          "[REDACTED]",
-        ),
-      },
-    });
-    expect(JSON.stringify(inspected.structuredContent)).not.toContain(
-      "/devtools/browser/fake",
-    );
-    const reconciled = await connected.client.callTool({
-      name: "reconcile_javascript_runtime",
-      arguments: {
-        static_layers: JAVASCRIPT_RUNTIME_RECONCILIATION_EXAMPLE.static_layers,
-        runtime_observations: [evidenceFor(inspected.structuredContent)],
-      },
-    });
-    expect(reconciled.isError).not.toBe(true);
-    expect(reconciled.structuredContent).toMatchObject({
-      normalized_result: { summary: { runtime_scripts: 1 } },
-    });
-  },
-);
+it("records a browser-socket endpoint redacted and reconciles its Evidence", async () => {
+  const browser = await startFakeCdpBrowser();
+  retainBrowser(browser);
+  const connected = await connectBrowser();
+  const listed = await connected.client.callTool({
+    name: "list_browser_targets",
+    arguments: {
+      cdp_endpoint: browser.browserWebSocketUrl,
+      discovery_timeout_ms: 15_000,
+    },
+  });
+  expect(listed.isError).not.toBe(true);
+  expect(listed.structuredContent).toMatchObject({
+    parameters: {
+      cdp_endpoint: browser.browserWebSocketUrl.replace(/fake$/u, "[REDACTED]"),
+      discovery_timeout_ms: 15_000,
+    },
+  });
+  const inspected = await connected.client.callTool({
+    name: "inspect_web_page",
+    arguments: {
+      cdp_endpoint: browser.browserWebSocketUrl,
+      target_id: "allowed-page",
+      observation_ms: 0,
+      include_script_sources: true,
+    },
+  });
+  expect(inspected.isError).not.toBe(true);
+  expect(browser.openedConnectionCount()).toBe(1);
+  expect(inspected.structuredContent).toMatchObject({
+    parameters: {
+      cdp_endpoint: browser.browserWebSocketUrl.replace(/fake$/u, "[REDACTED]"),
+    },
+  });
+  expect(JSON.stringify(inspected.structuredContent)).not.toContain(
+    "/devtools/browser/fake",
+  );
+  const reconciled = await connected.client.callTool({
+    name: "reconcile_javascript_runtime",
+    arguments: {
+      static_layers: JAVASCRIPT_RUNTIME_RECONCILIATION_EXAMPLE.static_layers,
+      runtime_observations: [evidenceFor(inspected.structuredContent)],
+    },
+  });
+  expect(reconciled.isError).not.toBe(true);
+  expect(reconciled.structuredContent).toMatchObject({
+    normalized_result: { summary: { runtime_scripts: 1 } },
+  });
+});
 
 it.each([
   ["inspect_web_page", 0],
@@ -914,6 +928,10 @@ it("projects legal oversized PNG dimensions as a memory constraint", async () =>
       details: {
         operation: "compare_web_screenshots",
         resource: "memory",
+        refusal: {
+          kind: "fixed_ceiling",
+          limit: 2 * 1024 * 1024 * 1024,
+        },
         reported_limits: {
           maximum_working_memory_bytes: 256 * 1024 * 1024,
           estimated_working_memory_bytes: "25769803902",
@@ -925,7 +943,7 @@ it("projects legal oversized PNG dimensions as a memory constraint", async () =>
   });
 });
 
-const connectBrowser = async (profile?: "compact") => {
+const connectBrowser = async () => {
   const session = createTestBinarySession(() => ({
     execute: () => Promise.resolve(observed(null)),
     close: () => Promise.resolve(resultOk(null)),
@@ -939,7 +957,6 @@ const connectBrowser = async (profile?: "compact") => {
   const server = createServer(
     { kind: "session", session },
     {
-      environment: { ...process.env, REA_MCP_INPUT_SCHEMA_PROFILE: profile },
       browserObservation: new CdpBrowserProvider(),
       availabilityPolicy: () => ({
         processCaptureEnabled: false,

@@ -34,7 +34,7 @@ import { LldbReadbackFiles } from "../../../../src/native/LldbReadbackFiles.js";
 import { err, ok, type Result } from "../../../../src/domain/result.js";
 import { NativeCommandFailure } from "../../../../src/providers/NativeCommandRunner.js";
 import { NativeMacOSProvider } from "../../../../src/native/NativeMacOSProvider.js";
-import { createDeferred } from "../../../fixtures/binarySession.js";
+import { createDeferred } from "../../../fixtures/deferred.js";
 import { PrivateRuntimeRoot } from "../../../../src/process/PrivateRuntimeRoot.js";
 import {
   ProviderProcessSupervisor,
@@ -47,6 +47,7 @@ import {
   nativeResolvedToolFixture,
 } from "../../../fixtures/nativeCommands.js";
 import { expectRemoved } from "../../../support/expectRemoved.js";
+import { interceptFileHandles } from "../../../support/interceptFileHandles.js";
 
 const EVENT = {
   sequence: 0,
@@ -1264,59 +1265,42 @@ describe("LLDB retains ambiguous target ownership", () => {
     await expectRemoved(bridge.runtime());
   });
 
-  it("keeps a post-target integrity rejection unresolved when its PID is missing", async () => {
-    const bridge = fakeBridge({
-      journal: "",
-      stdout: "",
-      result: {
-        status: "target-integrity-error",
-        error: "selected executable changed during LLDB launch",
-        target_process_created: true,
-      },
-      exit: { targetLaunched: true, exitCode: 1 },
-    });
-    const { tracer } = bridge;
+  it.each([
+    {
+      status: "target-integrity-error",
+      error: "selected executable changed during LLDB launch",
+      target_process_created: true,
+    },
+    {
+      status: "launch-error",
+      error: "LLDB returned an invalid process after Launch",
+    },
+  ])(
+    "keeps a target without a PID unresolved after $status",
+    async (result) => {
+      const bridge = fakeBridge({
+        journal: "",
+        stdout: "",
+        result,
+        exit: { targetLaunched: true, exitCode: 1 },
+      });
+      const { tracer } = bridge;
 
-    const result = await tracer.trace(request);
-    if (result.ok) throw new Error("expected unresolved target identity");
-    expect(projectAnalysisError(result.error)).toMatchObject({
-      code: "cleanup_incomplete",
-      details: {
-        resources: expect.arrayContaining(["native-target:unknown"]),
-      },
-    });
-    await access(bridge.runtime());
-    const retry = await tracer.trace(request);
-    if (retry.ok) throw new Error("expected retained target cleanup");
-    expect(projectAnalysisError(retry.error).code).toBe("cleanup_incomplete");
-  });
-
-  it("keeps an invalid process after Launch unresolved without producer proof", async () => {
-    const bridge = fakeBridge({
-      journal: "",
-      stdout: "",
-      result: {
-        status: "launch-error",
-        error: "LLDB returned an invalid process after Launch",
-      },
-      exit: { targetLaunched: true, exitCode: 1 },
-    });
-    const { tracer } = bridge;
-
-    const result = await tracer.trace(request);
-    if (result.ok) throw new Error("expected unresolved launch cleanup");
-    expect(projectAnalysisError(result.error)).toMatchObject({
-      code: "cleanup_incomplete",
-      details: {
-        resources: expect.arrayContaining(["native-target:unknown"]),
-      },
-    });
-    await access(bridge.runtime());
-    const retry = await tracer.trace(request);
-    if (retry.ok) throw new Error("expected retained target cleanup");
-    expect(projectAnalysisError(retry.error).code).toBe("cleanup_incomplete");
-    expect(bridge.launches()).toBe(1);
-  });
+      const traced = await tracer.trace(request);
+      if (traced.ok) throw new Error("expected unresolved target cleanup");
+      expect(projectAnalysisError(traced.error)).toMatchObject({
+        code: "cleanup_incomplete",
+        details: {
+          resources: expect.arrayContaining(["native-target:unknown"]),
+        },
+      });
+      await access(bridge.runtime());
+      const retry = await tracer.trace(request);
+      if (retry.ok) throw new Error("expected retained target cleanup");
+      expect(projectAnalysisError(retry.error).code).toBe("cleanup_incomplete");
+      expect(bridge.launches()).toBe(1);
+    },
+  );
 });
 
 it("retains journal descriptor cleanup after a cancelled run instead of removing its runtime", async () => {
@@ -1338,26 +1322,21 @@ it("retains journal descriptor cleanup after a cancelled run instead of removing
           reason: "controlled journal fact",
         }) + "\n",
       );
-      const probe = await open(resolved.config.observation_path, "r");
-      const prototype = Object.getPrototypeOf(probe) as FileHandle;
-      await probe.close();
-      const original = prototype.read;
-      const read = vi
-        .spyOn(prototype, "read")
-        .mockImplementationOnce(async function (
-          this: FileHandle,
-          ...parameters: Parameters<FileHandle["read"]>
-        ) {
-          captured = this;
-          release = this.close.bind(this);
-          this.close = async () => {
+      const read = interceptFileHandles(
+        "read",
+        async ({ handle, args: parameters, run }) => {
+          captured = handle;
+          release = handle.close.bind(handle);
+          handle.close = async () => {
             attempts += 1;
             if (!allowClose)
               throw new Error("controlled journal descriptor close failure");
             await release!();
           };
-          return Reflect.apply(original, this, parameters);
-        });
+          return run(...parameters);
+        },
+        { once: true },
+      );
       restoreRead = () => read.mockRestore();
       return {
         kind: "cancelled",
@@ -1475,38 +1454,33 @@ const controlReadbackDescriptor = async (options: {
       await originalClose!();
     };
   };
-  const readMethod = prototype.read;
   const readFileMethod = prototype.readFile;
-  const read = vi.spyOn(prototype, "read").mockImplementation(async function (
-    this: FileHandle,
-    ...parameters: Parameters<FileHandle["read"]>
-  ) {
-    await arm(this);
-    if (options.readFails && captured === this) throw options.physicalFailure;
-    if (options.readFailsAfterPrefix && captured === this) {
-      if (partialReadAttempted) throw options.physicalFailure;
-      partialReadAttempted = true;
-      const [buffer, offset, length, position] = parameters as unknown as [
-        Buffer,
-        number,
-        number,
-        number,
-      ];
-      const prefixLength =
-        options.selected === "journal"
-          ? Buffer.byteLength(
-              JSON.stringify({ kind: "event", event: EVENT }) + "\n",
-            )
-          : 4;
-      return Reflect.apply(readMethod, this, [
-        buffer,
-        offset,
-        Math.min(prefixLength, length),
-        position,
-      ]);
-    }
-    return Reflect.apply(readMethod, this, parameters);
-  });
+  const read = interceptFileHandles(
+    "read",
+    async ({ handle, args: parameters, run }) => {
+      await arm(handle);
+      if (options.readFails && captured === handle)
+        throw options.physicalFailure;
+      if (options.readFailsAfterPrefix && captured === handle) {
+        if (partialReadAttempted) throw options.physicalFailure;
+        partialReadAttempted = true;
+        const [buffer, offset, length, position] = parameters as unknown as [
+          Buffer,
+          number,
+          number,
+          number,
+        ];
+        const prefixLength =
+          options.selected === "journal"
+            ? Buffer.byteLength(
+                JSON.stringify({ kind: "event", event: EVENT }) + "\n",
+              )
+            : 4;
+        return run(buffer, offset, Math.min(prefixLength, length), position);
+      }
+      return run(...parameters);
+    },
+  );
   const readFile = vi
     .spyOn(prototype, "readFile")
     .mockImplementation(async function (

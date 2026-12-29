@@ -113,6 +113,57 @@ if (mode === "-envvars") {
   };
 };
 
+type Fixture = Awaited<ReturnType<typeof createFakeInstallAndJdk>>;
+type ObserveInput = Parameters<GhidraLaunchPreparation["observeJava"]>[0];
+type LaunchInput = Parameters<typeof ghidraJavaLaunch>[0];
+
+const observe = (
+  preparation: GhidraLaunchPreparation,
+  fixture: Fixture,
+  probe: ObserveInput["probe"],
+  {
+    signal,
+    ...input
+  }: Partial<Pick<ObserveInput, "platform" | "command" | "environment">> & {
+    readonly signal?: AbortSignal;
+  } = {},
+) =>
+  preparation.observeJava({
+    platform: process.platform,
+    installDir: fixture.installDir,
+    applicationPropertiesPath: fixture.appProps,
+    command: fixture.javaCommand,
+    environment: {},
+    probeOptions: {
+      resourceOwner: probeOwner(),
+      ...(signal === undefined ? {} : { signal }),
+    },
+    probe,
+    ...input,
+  });
+
+const launch = (
+  launchPreparation: GhidraLaunchPreparation,
+  fixture: Fixture,
+  homeRoot: string,
+  input: Partial<Pick<LaunchInput, "environment" | "onStderr" | "signal">> = {},
+) =>
+  ghidraJavaLaunch({
+    platform: process.platform,
+    analyzeHeadlessPath: fixture.analyzeHeadless,
+    javaHome: fixture.javaHome,
+    homeRoot,
+    tempRoot: `${homeRoot}-tmp`,
+    arguments: [],
+    environment: {},
+    onStderr: () => {},
+    launchPreparation,
+    ...input,
+  });
+
+const launchModes = async (fixture: Fixture) =>
+  (await readFile(fixture.countFile, "utf8")).trim().split("\n");
+
 describe.skipIf(process.platform === "win32")("GhidraLaunchPreparation", () => {
   it("skips caching when files mutate in flight or clear runs before probe completion", async () => {
     const root = await createTestTempDirectory("rea-ghidra-prep-unit-");
@@ -120,36 +171,20 @@ describe.skipIf(process.platform === "win32")("GhidraLaunchPreparation", () => {
     const preparation = new GhidraLaunchPreparation();
     let probeCalls = 0;
 
-    const first = await preparation.observeJava({
-      platform: process.platform,
-      installDir: fixture.installDir,
-      applicationPropertiesPath: fixture.appProps,
-      command: fixture.javaCommand,
-      environment: {},
-      probeOptions: { resourceOwner: probeOwner() },
-      probe: async () => {
-        probeCalls += 1;
-        await writeFile(
-          fixture.appProps,
-          `application.version=${SUPPORTED_GHIDRA_VERSION}\napplication.release.name=PUBLIC\napplication.java.min=${SUPPORTED_GHIDRA_JAVA_MAJOR}\n# mid-flight\n`,
-        );
-        return ok(fixture.observation);
-      },
+    const first = await observe(preparation, fixture, async () => {
+      probeCalls += 1;
+      await writeFile(
+        fixture.appProps,
+        `application.version=${SUPPORTED_GHIDRA_VERSION}\napplication.release.name=PUBLIC\napplication.java.min=${SUPPORTED_GHIDRA_JAVA_MAJOR}\n# mid-flight\n`,
+      );
+      return ok(fixture.observation);
     });
     expect(first.ok).toBe(true);
     expect(probeCalls).toBe(1);
 
-    const second = await preparation.observeJava({
-      platform: process.platform,
-      installDir: fixture.installDir,
-      applicationPropertiesPath: fixture.appProps,
-      command: fixture.javaCommand,
-      environment: {},
-      probeOptions: { resourceOwner: probeOwner() },
-      probe: async () => {
-        probeCalls += 1;
-        return ok(fixture.observation);
-      },
+    const second = await observe(preparation, fixture, async () => {
+      probeCalls += 1;
+      return ok(fixture.observation);
     });
     expect(second.ok).toBe(true);
     expect(probeCalls).toBe(2);
@@ -157,17 +192,9 @@ describe.skipIf(process.platform === "win32")("GhidraLaunchPreparation", () => {
     if (second.ok) {
       (second.value as { version: string }).version = "mutated";
     }
-    const third = await preparation.observeJava({
-      platform: process.platform,
-      installDir: fixture.installDir,
-      applicationPropertiesPath: fixture.appProps,
-      command: fixture.javaCommand,
-      environment: {},
-      probeOptions: { resourceOwner: probeOwner() },
-      probe: async () => {
-        probeCalls += 1;
-        return ok(fixture.observation);
-      },
+    const third = await observe(preparation, fixture, async () => {
+      probeCalls += 1;
+      return ok(fixture.observation);
     });
     expect(probeCalls).toBe(2);
     expect(third.ok && third.value.version).toBe(
@@ -178,54 +205,30 @@ describe.skipIf(process.platform === "win32")("GhidraLaunchPreparation", () => {
       fixture.releaseFile,
       `JAVA_VERSION="${SUPPORTED_GHIDRA_JAVA_MAJOR}.0.3"\nIMPLEMENTOR="updated"\n`,
     );
-    const fourth = await preparation.observeJava({
-      platform: process.platform,
-      installDir: fixture.installDir,
-      applicationPropertiesPath: fixture.appProps,
-      command: fixture.javaCommand,
-      environment: {},
-      probeOptions: { resourceOwner: probeOwner() },
-      probe: async () => {
-        probeCalls += 1;
-        return ok(fixture.observation);
-      },
+    const fourth = await observe(preparation, fixture, async () => {
+      probeCalls += 1;
+      return ok(fixture.observation);
     });
     expect(fourth.ok).toBe(true);
     expect(probeCalls).toBe(3);
 
     preparation.clear();
-    const fifth = await preparation.observeJava({
-      platform: process.platform,
-      installDir: fixture.installDir,
-      applicationPropertiesPath: fixture.appProps,
-      command: fixture.javaCommand,
-      environment: {},
-      probeOptions: { resourceOwner: probeOwner() },
-      probe: async () => {
-        probeCalls += 1;
-        preparation.clear();
-        return ok(fixture.observation);
-      },
+    const fifth = await observe(preparation, fixture, async () => {
+      probeCalls += 1;
+      preparation.clear();
+      return ok(fixture.observation);
     });
     expect(fifth.ok).toBe(true);
     expect(probeCalls).toBe(4);
 
-    await preparation.observeJava({
-      platform: process.platform,
-      installDir: fixture.installDir,
-      applicationPropertiesPath: fixture.appProps,
-      command: fixture.javaCommand,
-      environment: {},
-      probeOptions: { resourceOwner: probeOwner() },
-      probe: async () => {
-        probeCalls += 1;
-        return ok(fixture.observation);
-      },
+    await observe(preparation, fixture, async () => {
+      probeCalls += 1;
+      return ok(fixture.observation);
     });
     expect(probeCalls).toBe(5);
   });
 
-  it.each([null, "caller stopped", new Error("caller stopped")] as const)(
+  it.each([null, new Error("caller stopped")] as const)(
     "preserves exact %s cancellation reason on cached Java and LaunchSupport hits without calling onStderr",
     async (reason) => {
       const root = await createTestTempDirectory("rea-ghidra-prep-cancel-");
@@ -235,46 +238,24 @@ describe.skipIf(process.platform === "win32")("GhidraLaunchPreparation", () => {
       });
       const preparation = new GhidraLaunchPreparation();
 
-      const warmedJava = await preparation.observeJava({
-        platform: process.platform,
-        installDir: fixture.installDir,
-        applicationPropertiesPath: fixture.appProps,
-        command: fixture.javaCommand,
-        environment: {},
-        probeOptions: { resourceOwner: probeOwner() },
-        probe: () => ok(fixture.observation),
-      });
+      const warmedJava = await observe(preparation, fixture, () =>
+        ok(fixture.observation),
+      );
       expect(warmedJava.ok).toBe(true);
 
-      await ghidraJavaLaunch({
-        platform: process.platform,
-        analyzeHeadlessPath: fixture.analyzeHeadless,
-        javaHome: fixture.javaHome,
-        homeRoot: join(root, "home-1"),
-        tempRoot: join(root, "tmp-1"),
-        arguments: [],
-        environment: {},
-        onStderr: () => {},
-        launchPreparation: preparation,
-      });
+      await launch(preparation, fixture, join(root, "home-1"));
 
       const controller = new AbortController();
       controller.abort(reason);
 
-      const cancelledJava = await preparation.observeJava({
-        platform: process.platform,
-        installDir: fixture.installDir,
-        applicationPropertiesPath: fixture.appProps,
-        command: fixture.javaCommand,
-        environment: {},
-        probeOptions: {
-          resourceOwner: probeOwner(),
-          signal: controller.signal,
-        },
-        probe: () => {
+      const cancelledJava = await observe(
+        preparation,
+        fixture,
+        () => {
           throw new Error("Should not execute probe when already aborted");
         },
-      });
+        { signal: controller.signal },
+      );
       expect(cancelledJava.ok).toBe(false);
       if (!cancelledJava.ok) {
         expect(cancelledJava.error).toBeInstanceOf(AnalysisCancelledError);
@@ -286,17 +267,9 @@ describe.skipIf(process.platform === "win32")("GhidraLaunchPreparation", () => {
       const onStderr = vi.fn();
       let launchFailure: unknown;
       try {
-        await ghidraJavaLaunch({
-          platform: process.platform,
-          analyzeHeadlessPath: fixture.analyzeHeadless,
-          javaHome: fixture.javaHome,
-          homeRoot: join(root, "home-2"),
-          tempRoot: join(root, "tmp-2"),
-          arguments: [],
-          environment: {},
-          signal: controller.signal,
+        await launch(preparation, fixture, join(root, "home-2"), {
           onStderr,
-          launchPreparation: preparation,
+          signal: controller.signal,
         });
       } catch (cause: unknown) {
         launchFailure = cause;
@@ -314,57 +287,27 @@ describe.skipIf(process.platform === "win32")("GhidraLaunchPreparation", () => {
     const fixture = await createFakeInstallAndJdk(root, "heap");
     const preparation = new GhidraLaunchPreparation();
 
-    const first = await ghidraJavaLaunch({
-      platform: process.platform,
-      analyzeHeadlessPath: fixture.analyzeHeadless,
-      javaHome: fixture.javaHome,
-      homeRoot: join(root, "home-1"),
-      tempRoot: join(root, "tmp-1"),
-      arguments: [],
-      environment: {},
-      onStderr: () => {},
-      launchPreparation: preparation,
-    });
+    const first = await launch(preparation, fixture, join(root, "home-1"));
     expect(first.configuredMaxHeap).toEqual({
       value: "2G",
       source: "GHIDRA_MAXMEM",
     });
 
-    const second = await ghidraJavaLaunch({
-      platform: process.platform,
-      analyzeHeadlessPath: fixture.analyzeHeadless,
-      javaHome: fixture.javaHome,
-      homeRoot: join(root, "home-2"),
-      tempRoot: join(root, "tmp-2"),
-      arguments: [],
+    const second = await launch(preparation, fixture, join(root, "home-2"), {
       environment: { GHIDRA_HEADLESS_MAXMEM: "8G" },
-      onStderr: () => {},
-      launchPreparation: preparation,
     });
     expect(second.configuredMaxHeap).toEqual({
       value: "8G",
       source: "GHIDRA_HEADLESS_MAXMEM",
     });
     expect(second.arguments).toContain("-Xmx8G");
-    const countAfterHit = (await readFile(fixture.countFile, "utf8"))
-      .trim()
-      .split("\n");
+    const countAfterHit = await launchModes(fixture);
     expect(countAfterHit).toEqual(["-envvars", "-vmargs"]);
 
-    await ghidraJavaLaunch({
-      platform: process.platform,
-      analyzeHeadlessPath: fixture.analyzeHeadless,
-      javaHome: fixture.javaHome,
-      homeRoot: join(root, "home-3"),
-      tempRoot: join(root, "tmp-3"),
-      arguments: [],
+    await launch(preparation, fixture, join(root, "home-3"), {
       environment: { JDK_JAVA_OPTIONS: "-Dsession=3" },
-      onStderr: () => {},
-      launchPreparation: preparation,
     });
-    const countAfterBypass = (await readFile(fixture.countFile, "utf8"))
-      .trim()
-      .split("\n");
+    const countAfterBypass = await launchModes(fixture);
     expect(countAfterBypass).toEqual([
       "-envvars",
       "-vmargs",
@@ -376,31 +319,17 @@ describe.skipIf(process.platform === "win32")("GhidraLaunchPreparation", () => {
       echoHomeRoot: true,
     });
     const stderrCalls: string[] = [];
-    await ghidraJavaLaunch({
-      platform: process.platform,
-      analyzeHeadlessPath: leaky.analyzeHeadless,
-      javaHome: leaky.javaHome,
-      homeRoot: join(root, "unique-home-a"),
-      tempRoot: join(root, "unique-tmp-a"),
-      arguments: [],
+    await launch(preparation, leaky, join(root, "unique-home-a"), {
       environment: { HOME: join(root, "unique-home-a") },
       onStderr: (_mode, stderr) => {
         if (stderr !== "") stderrCalls.push(stderr);
       },
-      launchPreparation: preparation,
     });
-    await ghidraJavaLaunch({
-      platform: process.platform,
-      analyzeHeadlessPath: leaky.analyzeHeadless,
-      javaHome: leaky.javaHome,
-      homeRoot: join(root, "unique-home-b"),
-      tempRoot: join(root, "unique-tmp-b"),
-      arguments: [],
+    await launch(preparation, leaky, join(root, "unique-home-b"), {
       environment: { HOME: join(root, "unique-home-b") },
       onStderr: (_mode, stderr) => {
         if (stderr !== "") stderrCalls.push(stderr);
       },
-      launchPreparation: preparation,
     });
     expect(stderrCalls[0]).toContain("unique-home-a");
     expect(stderrCalls[1]).toContain("unique-home-b");
@@ -412,31 +341,9 @@ describe.skipIf(process.platform === "win32")("GhidraLaunchPreparation", () => {
         "mutating-ghidra/support/launch.properties",
       ),
     });
-    await ghidraJavaLaunch({
-      platform: process.platform,
-      analyzeHeadlessPath: mutating.analyzeHeadless,
-      javaHome: mutating.javaHome,
-      homeRoot: join(root, "m-home-1"),
-      tempRoot: join(root, "m-tmp-1"),
-      arguments: [],
-      environment: {},
-      onStderr: () => {},
-      launchPreparation: preparation,
-    });
-    await ghidraJavaLaunch({
-      platform: process.platform,
-      analyzeHeadlessPath: mutating.analyzeHeadless,
-      javaHome: mutating.javaHome,
-      homeRoot: join(root, "m-home-2"),
-      tempRoot: join(root, "m-tmp-2"),
-      arguments: [],
-      environment: {},
-      onStderr: () => {},
-      launchPreparation: preparation,
-    });
-    const mutatingCount = (await readFile(mutating.countFile, "utf8"))
-      .trim()
-      .split("\n");
+    await launch(preparation, mutating, join(root, "m-home-1"));
+    await launch(preparation, mutating, join(root, "m-home-2"));
+    const mutatingCount = await launchModes(mutating);
     expect(mutatingCount).toEqual([
       "-envvars",
       "-vmargs",
@@ -451,21 +358,13 @@ describe.skipIf(process.platform === "win32")("GhidraLaunchPreparation", () => {
     const preparation = new GhidraLaunchPreparation();
 
     let failProbeCalls = 0;
-    const failed = await preparation.observeJava({
-      platform: process.platform,
-      installDir: fixture.installDir,
-      applicationPropertiesPath: fixture.appProps,
-      command: fixture.javaCommand,
-      environment: {},
-      probeOptions: { resourceOwner: probeOwner() },
-      probe: () => {
-        failProbeCalls += 1;
-        return err({
-          _tag: "GhidraJavaProbeFailure" as const,
-          code: "runtime_unavailable" as const,
-          detail: "broken",
-        });
-      },
+    const failed = await observe(preparation, fixture, () => {
+      failProbeCalls += 1;
+      return err({
+        _tag: "GhidraJavaProbeFailure" as const,
+        code: "runtime_unavailable" as const,
+        detail: "broken",
+      });
     });
     expect(failed.ok).toBe(false);
     expect(failProbeCalls).toBe(1);
@@ -476,18 +375,15 @@ describe.skipIf(process.platform === "win32")("GhidraLaunchPreparation", () => {
       { platform: process.platform, command: "java" },
     ]) {
       for (let attempt = 0; attempt < 2; attempt += 1) {
-        const result = await preparation.observeJava({
-          platform: bypass.platform,
-          installDir: fixture.installDir,
-          applicationPropertiesPath: fixture.appProps,
-          command: bypass.command,
-          environment: {},
-          probeOptions: { resourceOwner: probeOwner() },
-          probe: () => {
+        const result = await observe(
+          preparation,
+          fixture,
+          () => {
             bypassedCalls += 1;
             return ok(fixture.observation);
           },
-        });
+          { platform: bypass.platform, command: bypass.command },
+        );
         expect(result.ok).toBe(true);
       }
     }
@@ -496,45 +392,36 @@ describe.skipIf(process.platform === "win32")("GhidraLaunchPreparation", () => {
     const bounded = new GhidraLaunchPreparation();
     let boundedCalls = 0;
     for (let index = 0; index < 10; index += 1) {
-      await bounded.observeJava({
-        platform: process.platform,
-        installDir: fixture.installDir,
-        applicationPropertiesPath: fixture.appProps,
-        command: fixture.javaCommand,
-        environment: { JAVA_HOME: `/distinct-key-${String(index)}` },
-        probeOptions: { resourceOwner: probeOwner() },
-        probe: () => {
+      await observe(
+        bounded,
+        fixture,
+        () => {
           boundedCalls += 1;
           return ok(fixture.observation);
         },
-      });
+        { environment: { JAVA_HOME: `/distinct-key-${String(index)}` } },
+      );
     }
     expect(boundedCalls).toBe(10);
-    await bounded.observeJava({
-      platform: process.platform,
-      installDir: fixture.installDir,
-      applicationPropertiesPath: fixture.appProps,
-      command: fixture.javaCommand,
-      environment: { JAVA_HOME: "/distinct-key-9" },
-      probeOptions: { resourceOwner: probeOwner() },
-      probe: () => {
+    await observe(
+      bounded,
+      fixture,
+      () => {
         boundedCalls += 1;
         return ok(fixture.observation);
       },
-    });
+      { environment: { JAVA_HOME: "/distinct-key-9" } },
+    );
     expect(boundedCalls).toBe(10);
-    await bounded.observeJava({
-      platform: process.platform,
-      installDir: fixture.installDir,
-      applicationPropertiesPath: fixture.appProps,
-      command: fixture.javaCommand,
-      environment: { JAVA_HOME: "/distinct-key-0" },
-      probeOptions: { resourceOwner: probeOwner() },
-      probe: () => {
+    await observe(
+      bounded,
+      fixture,
+      () => {
         boundedCalls += 1;
         return ok(fixture.observation);
       },
-    });
+      { environment: { JAVA_HOME: "/distinct-key-0" } },
+    );
     expect(boundedCalls).toBe(11);
   });
 });

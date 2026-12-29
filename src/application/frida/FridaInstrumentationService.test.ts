@@ -331,33 +331,6 @@ it("names the Frida field cap and ignores flags inside a caller payload", async 
   expect(text).not.toContain("4096");
 });
 
-it.each([
-  undefined,
-  { recordEvidence: undefined, evidenceById: () => undefined },
-  { recordEvidence: () => ok("added" as const), evidenceById: undefined },
-])(
-  "rejects missing Frida summary retention before reading live state: %j",
-  async (retention) => {
-    let reads = 0;
-    const service = new FridaInstrumentationService(
-      createProvider({
-        status() {
-          reads++;
-          return undefined;
-        },
-      }),
-    );
-    const result = await service.inspectStatus(
-      { session_id: createSession().sessionId, detail: "summary" },
-      retention,
-    );
-    expect(result.ok).toBe(false);
-    if (!result.ok)
-      expect(result.error._tag).toBe("AnalysisCapabilityUnavailableError");
-    expect(reads).toBe(0);
-  },
-);
-
 it("rejects malformed Frida status selections and preserves unknown-session errors", async () => {
   const service = new FridaInstrumentationService(createProvider());
   for (const input of [

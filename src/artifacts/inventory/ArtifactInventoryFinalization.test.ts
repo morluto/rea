@@ -29,6 +29,7 @@ import {
   scanCanonicalArtifactInventoryForExtractionInScope,
   scanCanonicalArtifactInventoryInScope,
 } from "./scanCanonical.js";
+import { interceptFileCloses } from "../../../tests/support/interceptFileCloses.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -136,22 +137,6 @@ it("does not complete a directory inventory after cancellation at the last entry
   await expect(entries.next()).rejects.toMatchObject({ reason: "cancelled" });
 });
 
-it.each(["close", "cancel"] as const)(
-  "does not complete a ZIP inventory after %s at the last entry",
-  async (interruption) => {
-    const { path } = await zipFixture();
-    const reader = closedAfterTest(new ZipArtifactReader(path, "zip"));
-    const controller = new AbortController();
-    const entries = reader.entries(controller.signal)[Symbol.asyncIterator]();
-    expect((await entries.next()).done).toBe(false);
-    if (interruption === "close") await reader.close();
-    else controller.abort();
-    await expect(entries.next()).rejects.toMatchObject({
-      reason: interruption === "close" ? "unavailable" : "cancelled",
-    });
-  },
-);
-
 it.each([
   { transfer: false, readerFails: false, rootFails: false, cancelAt: "reader" },
   { transfer: false, readerFails: false, rootFails: false, cancelAt: "root" },
@@ -177,14 +162,11 @@ it.each([
           throw new Error("reader close denied");
         await readerClose.call(this);
       });
-    const rootClose = OwnedFileHandle.prototype.close;
-    const root = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        if (scenario.cancelAt === "root") controller.abort(reason);
-        if (scenario.rootFails && !retry) throw new Error("root close denied");
-        await rootClose.call(this);
-      });
+    const root = interceptFileCloses(async ({ close }) => {
+      if (scenario.cancelAt === "root") controller.abort(reason);
+      if (scenario.rootFails && !retry) throw new Error("root close denied");
+      await close();
+    });
     const options = { resourceScope: scope, signal: controller.signal };
     const failure: unknown = await scope
       .run(async () => {

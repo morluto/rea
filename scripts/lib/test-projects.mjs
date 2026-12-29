@@ -1,4 +1,4 @@
-import { matchesGlob } from "node:path";
+import { matchesGlob, relative, resolve, sep } from "node:path";
 
 export const LINUX_X64_BUILT_TEST_FILES = Object.freeze([
   "tests/boundary/binaryDiagnostics/pwntoolsDecoderOwnership.test.ts",
@@ -31,6 +31,7 @@ export const SOURCE_TEST_PROJECTS = groupedProjects("source", [
   {
     name: "adapters",
     include: [
+      "src/binaryNinja/**/*.test.ts",
       "src/*.test.ts",
       "src/{android,apkSignature,apktool,jeb,jvm,adb,artifacts,browser,captures,cli,compression,config,cutter,deb,desktop,dotnet,electron,erlang,evm,firmware,flutter,frida,pcap,ghidra,go,gpu,hopper,hopperPaths,ida,inspector,java,javascript,kuna,labview,main,native,npm,nuget,oci,process,providers,python,reference,resources,rizin,rust,server,sqlite,uefi,v8,vsix,wasm,windows,yara}/**/*.test.ts",
     ],
@@ -90,7 +91,37 @@ export const BUILT_TEST_PROJECTS = groupedProjects("built", [
   },
 ]);
 
-const ALL_TEST_PROJECTS = [...SOURCE_TEST_PROJECTS, ...BUILT_TEST_PROJECTS];
+const matchTestPath = (pattern) => {
+  const prefix = /^[\w./-]*\//u.exec(pattern)?.[0] ?? "";
+  return (path) =>
+    (path.startsWith(prefix) || path.includes("//")) &&
+    matchesGlob(path, pattern);
+};
+
+const projects = [...SOURCE_TEST_PROJECTS, ...BUILT_TEST_PROJECTS].map(
+  (project) => ({
+    project,
+    include: project.include.map(matchTestPath),
+    exclude: project.exclude?.map(matchTestPath),
+  }),
+);
+
+export function relativeTestPath(root, name) {
+  const posixRoot = sep === "/" && root.startsWith("/");
+  const normalized =
+    posixRoot &&
+    !name.startsWith(".") &&
+    !name.endsWith("/") &&
+    !name.includes("//") &&
+    !name.includes("/.");
+  if (normalized && !name.startsWith("/")) return name;
+  const absolute = normalized ? name : resolve(root, name);
+  if (posixRoot) {
+    const prefix = root + "/";
+    if (absolute.startsWith(prefix)) return absolute.slice(prefix.length);
+  }
+  return relative(root, absolute).replaceAll(sep, "/");
+}
 
 export const projectForTest = (testPath) => {
   if (
@@ -102,11 +133,13 @@ export const projectForTest = (testPath) => {
   )
     throw new Error(`Expected a normalized repository test path: ${testPath}`);
 
-  const owners = ALL_TEST_PROJECTS.filter(
-    ({ include, exclude = [] }) =>
-      include.some((pattern) => matchesGlob(testPath, pattern)) &&
-      !exclude.some((pattern) => matchesGlob(testPath, pattern)),
-  );
+  const owners = projects
+    .filter(
+      ({ include, exclude }) =>
+        include.some((matches) => matches(testPath)) &&
+        !exclude?.some((matches) => matches(testPath)),
+    )
+    .map(({ project }) => project);
   if (owners.length !== 1)
     throw new Error(
       owners.length === 0

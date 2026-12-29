@@ -867,6 +867,77 @@ describe("Ogg Opus headers", () => {
     expectCoverageLimitation(result, "not valid UTF-8");
   });
 
+  it.each([
+    { suffix: [0xc3, 0xa9], valid: true },
+    { suffix: [0xc3, 0x20], valid: false },
+    { suffix: [0xc3], valid: false },
+  ])(
+    "checks omitted OpusTags vendors ending with $suffix across pages",
+    async ({ suffix, valid }) => {
+      const vendor = Buffer.concat([
+        Buffer.alloc(17 * 255 - 12 - 1, 0x41),
+        Buffer.from(suffix),
+      ]);
+      const tags = opusTagsPacket(vendor, [
+        Buffer.from("TITLE=demo"),
+        Buffer.from([0xff]),
+      ]);
+      const result = await read("ogg-opus", oggOpusCommentFixture(tags));
+      expect(result.metadata).toMatchObject({
+        vendor: null,
+        extent_check: "consistent",
+      });
+      expect(result.contents.has("audio.bin")).toBe(true);
+      expectCoverageLimitation(result, "4096-byte vendor fact bound");
+      expectCoverageLimitation(result, "user comment 2 is not valid UTF-8");
+      expect(
+        result.coverage[0]?.limitations.some((line) =>
+          line.includes("vendor string is not valid UTF-8"),
+        ),
+      ).toBe(!valid);
+    },
+  );
+
+  it("checks each OpusTags comment independently and identifies the first invalid one", async () => {
+    const tags = opusTagsPacket(Buffer.from("enc"), [
+      Buffer.from("TITLE=demo"),
+      Buffer.from([0xc3]),
+      Buffer.from([0xa9]),
+    ]);
+    const result = await read("ogg-opus", oggOpusCommentFixture(tags));
+    expect(result.coverage[0]?.limitations).toEqual([
+      expect.stringContaining("OpusTags user comment 2 is not valid UTF-8"),
+    ]);
+    expect(result.metadata).toMatchObject({
+      vendor: "enc",
+      extent_check: "consistent",
+    });
+    expect(result.contents.has("audio.bin")).toBe(true);
+  });
+
+  it.each([true, false])(
+    "checks UTF-8 across OpusTags pages and ignores binary padding (valid: %s)",
+    async (valid) => {
+      const prefix = Buffer.from("TITLE=".padEnd(231, "a"));
+      const comment = Buffer.concat([
+        prefix,
+        Buffer.from([0xc3, valid ? 0xa9 : 0x20]),
+      ]);
+      const tags = Buffer.concat([
+        opusTagsPacket(Buffer.from("enc"), [comment]),
+        Buffer.from([0xff]),
+      ]);
+      const result = await read("ogg-opus", oggOpusCommentFixture(tags));
+      expect(result.metadata).toMatchObject({ pages_read: 3 });
+      if (valid) expect(result.coverage[0]?.limitations).toEqual([]);
+      else
+        expectCoverageLimitation(
+          result,
+          "OpusTags user comment 1 is not valid UTF-8",
+        );
+    },
+  );
+
   it("reports an OpusHead page without the beginning-of-stream flag", async () => {
     const bytes = Buffer.concat([
       oggPage(0, 0n, opusHeadPacket(), 0),

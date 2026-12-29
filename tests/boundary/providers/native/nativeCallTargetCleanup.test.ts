@@ -1,4 +1,4 @@
-import { open, writeFile, type FileHandle } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi, onTestFinished } from "vitest";
 import { phaseGate } from "../../../support/lifecycleHarness.js";
@@ -13,6 +13,10 @@ import { resolvedAnalysisError } from "../../../../src/domain/analysisErrorBase.
 import { err, ok } from "../../../../src/domain/result.js";
 import { ProviderCleanupError } from "../../../../src/domain/providerCleanupError.js";
 import { ArtifactFileCleanupFailure } from "../../../../src/resources/ArtifactFileOperation.js";
+import {
+  interceptFileHandles,
+  interceptHandleClose,
+} from "../../../support/interceptFileHandles.js";
 
 const parameters = { breakpoints: [{ kind: "function", name: "main" }] };
 const fixture = async () => {
@@ -20,28 +24,26 @@ const fixture = async () => {
   const path = join(directory, "inert.bin");
   await writeFile(path, "inert native call preflight bytes");
   const target = await nativeMachoTargetForFile(path);
-  const probe = await open(path, "r");
-  const prototype = Object.getPrototypeOf(probe) as FileHandle;
-  await probe.close();
-  return { path, target, prototype };
+  return { path, target };
 };
 
 it("retains preflight read failure and exact descriptor across failed client cleanup retries", async () => {
-  const { path, target, prototype } = await fixture();
+  const { path, target } = await fixture();
   const readFailure = new Error("controlled preflight read failure");
   const closeFailure = new Error("controlled preflight close failure");
-  let release: (() => Promise<void>) | undefined;
   let attempts = 0;
-  const read = vi
-    .spyOn(prototype, "read")
-    .mockImplementationOnce(async function (this: FileHandle) {
-      release = this.close.bind(this);
-      this.close = async () => {
-        if (++attempts <= 3) throw closeFailure;
-        await release!();
-      };
+  const read = interceptFileHandles(
+    "read",
+    async ({ handle }) => {
+      interceptHandleClose(handle, async (attempt, close) => {
+        attempts = attempt;
+        if (attempt <= 3) throw closeFailure;
+        await close();
+      });
       throw readFailure;
-    });
+    },
+    { once: true },
+  );
   const trace = vi.fn(async () =>
     err(new AnalysisOutputError("observe_native_calls", "must not trace")),
   );
@@ -52,8 +54,6 @@ it("retains preflight read failure and exact descriptor across failed client cle
     () => ({ trace, close: async () => ok(null) }),
   ).createClient(target);
   onTestFinished(async () => {
-    read.mockRestore();
-    await release?.();
     await client.close();
   });
   const result = await client.execute("observe_native_calls", parameters);
@@ -90,18 +90,16 @@ it("retains preflight read failure and exact descriptor across failed client cle
 });
 
 it("joins admitted preflight before closing the tracer", async () => {
-  const { target, prototype } = await fixture();
+  const { target } = await fixture();
   const targetRead = phaseGate();
-  const original = prototype.read;
-  const read = vi
-    .spyOn(prototype, "read")
-    .mockImplementationOnce(async function (
-      this: FileHandle,
-      ...args: Parameters<FileHandle["read"]>
-    ) {
+  interceptFileHandles(
+    "read",
+    async ({ args, run }) => {
       await targetRead.hold();
-      return Reflect.apply(original, this, args);
-    });
+      return run(...args);
+    },
+    { once: true },
+  );
   const calls: string[] = [];
   const client = new NativeMacOSProvider(
     {},
@@ -128,7 +126,6 @@ it("joins admitted preflight before closing the tracer", async () => {
     try {
       await observing;
     } finally {
-      read.mockRestore();
       await client.close();
     }
   });
@@ -149,30 +146,25 @@ it("joins admitted preflight before closing the tracer", async () => {
 
 for (const readFails of [false, true])
   it(`preserves physical hash outcome when close cancellation also fails (read fails: ${readFails})`, async () => {
-    const { path, target, prototype } = await fixture();
+    const { path, target } = await fixture();
     const controller = new AbortController();
     const reason = new ProviderCleanupError("foreign", ["unowned"], {});
     const primary = new Error("controlled hash read failure");
-    const original = prototype.read;
-    let release: (() => Promise<void>) | undefined;
-    let attempts = 0;
-    const read = vi
-      .spyOn(prototype, "read")
-      .mockImplementationOnce(async function (
-        this: FileHandle,
-        ...args: Parameters<FileHandle["read"]>
-      ) {
-        release = this.close.bind(this);
-        this.close = async () => {
-          if (++attempts === 1) {
+    interceptFileHandles(
+      "read",
+      async ({ handle, args, run }) => {
+        interceptHandleClose(handle, async (attempt, close) => {
+          if (attempt === 1) {
             controller.abort(reason);
             throw new Error("controlled hash close failure");
           }
-          await release!();
-        };
+          await close();
+        });
         if (readFails) throw primary;
-        return Reflect.apply(original, this, args);
-      });
+        return run(...args);
+      },
+      { once: true },
+    );
     const trace = vi.fn(async () =>
       err(new AnalysisOutputError("observe_native_calls", "must not trace")),
     );
@@ -183,9 +175,7 @@ for (const readFails of [false, true])
       () => ({ trace, close: async () => ok(null) }),
     ).createClient(target);
     onTestFinished(async () => {
-      read.mockRestore();
       await client.close();
-      await release?.();
     });
     const result = await client.execute("observe_native_calls", parameters, {
       signal: controller.signal,
@@ -204,23 +194,20 @@ for (const readFails of [false, true])
   });
 
 it("retains a completed hash when cancellation arrives after successful descriptor close", async () => {
-  const { target, prototype } = await fixture();
+  const { target } = await fixture();
   const controller = new AbortController();
   const reason = { caller: "hash-final-close" };
-  const original = prototype.read;
-  const read = vi
-    .spyOn(prototype, "read")
-    .mockImplementationOnce(async function (
-      this: FileHandle,
-      ...args: Parameters<FileHandle["read"]>
-    ) {
-      const closed = this.close.bind(this);
-      this.close = async () => {
-        await closed();
+  interceptFileHandles(
+    "read",
+    async ({ handle, args, run }) => {
+      interceptHandleClose(handle, async (_attempt, close) => {
+        await close();
         controller.abort(reason);
-      };
-      return Reflect.apply(original, this, args);
-    });
+      });
+      return run(...args);
+    },
+    { once: true },
+  );
   const trace = vi.fn(async () =>
     err(new AnalysisOutputError("observe_native_calls", "must not trace")),
   );
@@ -231,7 +218,6 @@ it("retains a completed hash when cancellation arrives after successful descript
     () => ({ trace, close: async () => ok(null) }),
   ).createClient(target);
   onTestFinished(async () => {
-    read.mockRestore();
     await client.close();
   });
   const result = await client.execute("observe_native_calls", parameters, {

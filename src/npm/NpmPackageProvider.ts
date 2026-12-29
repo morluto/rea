@@ -81,32 +81,35 @@ export class NpmPackageProvider {
     input: InspectNpmPackageInput,
     options?: { readonly signal?: AbortSignal },
   ) {
+    const signal = options?.signal;
     let identity:
       | { readonly sha256: string; readonly bytes: number }
       | undefined;
     try {
-      return await this.#resources.run(async () =>
-        withStableArtifactHandle(
-          input.path,
-          input.max_file_bytes,
-          {
-            retainBytes: () => NPM_PACKAGE_PREFIX_BYTES,
-            signal: options?.signal,
-            resourceScope: this.#resources,
-            onIdentity: (verified) => {
-              identity = verified;
+      return await this.#resources.run(
+        async () =>
+          withStableArtifactHandle(
+            input.path,
+            input.max_file_bytes,
+            {
+              retainBytes: () => NPM_PACKAGE_PREFIX_BYTES,
+              signal,
+              resourceScope: this.#resources,
+              onIdentity: (verified) => {
+                identity = verified;
+              },
             },
-          },
-          async ({ prefix, size, sha256, readRange }) =>
-            ok(
-              await parseNpmPackage(
-                { prefix, size, readRange },
-                { path: input.path, sha256, bytes: size },
-                input,
-                options?.signal,
+            async ({ prefix, size, sha256, readRange }) =>
+              ok(
+                await parseNpmPackage(
+                  { prefix, size, readRange },
+                  { path: input.path, sha256, bytes: size },
+                  input,
+                  signal,
+                ),
               ),
-            ),
-        ),
+          ),
+        signal,
       );
     } catch (cause) {
       return err(npmPackageFailure(cause, input, identity));

@@ -1,30 +1,44 @@
-import { z } from "zod";
+import { readFileSync } from "node:fs";
+import { inject, type ProvidedContext } from "vitest";
 
-import { DISCOVER_TOOLS } from "../../src/contracts/catalog/catalogDiscovery.js";
-import { toolContractEntry } from "../../src/contracts/toolContracts.js";
-import {
-  advertisedInputJsonSchema,
-  advertisedOutputJsonSchema,
-} from "../../src/contracts/toolSchemaMetadata.js";
+import { isRecord } from "../../src/kernel/isRecord.js";
 
-const contractNamed = (name: string) => {
-  const contract = toolContractEntry(name)?.contract;
-  if (contract === undefined) throw new Error(`No tool contract named ${name}`);
-  return contract;
+declare module "vitest" {
+  export interface ProvidedContext {
+    readonly canonicalSchemaFiles?: readonly (readonly [string, string])[];
+  }
+}
+
+const storedProjections = (
+  files: NonNullable<ProvidedContext["canonicalSchemaFiles"]>,
+) => {
+  const paths = new Map(files);
+  const projection = (name: string, field: "output" | "input") => {
+    const path = paths.get(name);
+    if (path === undefined) throw new Error(`No tool contract named ${name}`);
+    return () => {
+      const data: unknown = JSON.parse(readFileSync(path, "utf8"));
+      const schema = isRecord(data) ? data[field] : undefined;
+      if (!isRecord(schema))
+        throw new Error(`Missing canonical ${field} schema for ${name}`);
+      return schema;
+    };
+  };
+  return {
+    outputProjection: (name: string) => projection(name, "output"),
+    canonicalInputSchema: (name: string) => projection(name, "input")(),
+  };
 };
 
-const outputProjection = (name: string) => {
-  if (name === DISCOVER_TOOLS.name)
-    return () => z.toJSONSchema(DISCOVER_TOOLS.outputSchema, { io: "output" });
-  const contract = contractNamed(name);
-  return () => advertisedOutputJsonSchema(contract);
-};
+const files = inject("canonicalSchemaFiles");
+const { outputProjection, canonicalInputSchema } =
+  files === undefined
+    ? await import("./canonicalSchemaSource.js")
+    : storedProjections(files);
+export { canonicalInputSchema };
 
 export const canonicalOutputSchema = (name: string): Record<string, unknown> =>
   outputProjection(name)();
-
-export const canonicalInputSchema = (name: string): Record<string, unknown> =>
-  advertisedInputJsonSchema(contractNamed(name));
 
 export const lazyCanonicalToolDefinition = <
   Tool extends { readonly name: string },

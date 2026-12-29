@@ -11,7 +11,11 @@ import { parseEvidence } from "../../../src/domain/evidence.js";
 import { artifactInspectionResultSchema } from "../../../src/domain/artifactInspection.js";
 import { artifactExtractionResultSchema } from "../../../src/domain/artifactGraph.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { buildUnityFs } from "../../fixtures/unityfs.js";
+import {
+  buildUnityFs,
+  LIBLZMA_UNITY_BLOCK,
+  LIBLZMA_UNITY_PLAIN,
+} from "../../fixtures/unityfs.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
 cliTest(
@@ -113,11 +117,11 @@ cliTest(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-unity-lzma-cli-");
     const path = join(root, "bundle");
-    const payload = Buffer.from("serialized LZMA bytes");
     await writeFile(
       path,
-      buildUnityFs([{ path: "CAB-lzma", data: payload }], {
+      buildUnityFs([{ path: "CAB-lzma", data: LIBLZMA_UNITY_PLAIN }], {
         blockCompression: 1,
+        encodeBlock: () => LIBLZMA_UNITY_BLOCK,
       }),
     );
     const result = await cli.run({
@@ -136,7 +140,7 @@ cliTest(
     );
     expect(inventory.nodes).toContainEqual(
       expect.objectContaining({
-        sha256: createHash("sha256").update(payload).digest("hex"),
+        sha256: createHash("sha256").update(LIBLZMA_UNITY_PLAIN).digest("hex"),
       }),
     );
   },

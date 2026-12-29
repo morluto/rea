@@ -344,131 +344,125 @@ it("delivers complete oversized native trace rows and follows the retained offse
   ]).toEqual(unknowns.map((value, source_index) => ({ value, source_index })));
 });
 
-it.each(["compact"] as const)(
-  "pages retained native trace rows and preserves source coverage across %s offline handoff",
-  async (profile) => {
-    const result = traceFixture();
-    const parent = createEvidence(
-      unknownTarget("not-observed"),
-      { id: "rea-workflow", name: "REA workflow", version: "1" },
-      {
-        operation: "trace_feature",
-        parameters: { query: "goal", case_sensitive: false },
-        result,
-        confidence: "derived",
-        limitations: ["fixture provider coverage"],
+it("pages retained native trace rows and preserves source coverage across an offline handoff", async () => {
+  const result = traceFixture();
+  const parent = createEvidence(
+    unknownTarget("not-observed"),
+    { id: "rea-workflow", name: "REA workflow", version: "1" },
+    {
+      operation: "trace_feature",
+      parameters: { query: "goal", case_sensitive: false },
+      result,
+      confidence: "derived",
+      limitations: ["fixture provider coverage"],
+    },
+  );
+  const setup = async () => {
+    const session = createTestBinarySession(() => {
+      throw new Error("View must not open a provider");
+    });
+    const harness = await createApplicationMcpHarness({
+      session,
+      clientIdentity: { name: "native-feature-view", version: "1" },
+      serverOptions: {
+        environment: {
+          ...process.env,
+          REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
+        },
       },
+    });
+    return { ...harness, session };
+  };
+  const first = await setup();
+  const source = {
+    kind: "retained-evidence",
+    evidence_id: parent.evidence_id,
+  };
+  const view = async (
+    client: typeof first.client,
+    collection: "matches" | "references" | "unknowns",
+    offset: number,
+    limit: number,
+  ) => {
+    const response = parseEvidence(
+      await callStructured(client, "inspect_analysis_view", {
+        source,
+        view: { kind: "native-feature-trace", collection, offset, limit },
+      }),
     );
-    const setup = async () => {
-      const session = createTestBinarySession(() => {
-        throw new Error("View must not open a provider");
-      });
-      const harness = await createApplicationMcpHarness({
-        session,
-        clientIdentity: { name: "native-feature-view", version: "1" },
-        serverOptions: {
-          environment: {
-            ...process.env,
-            REA_MCP_INPUT_SCHEMA_PROFILE: profile,
-            REA_MCP_OUTPUT_SCHEMA_PROFILE: profile,
-          },
-        },
-      });
-      return { ...harness, session };
-    };
-    const first = await setup();
-    const source = {
-      kind: "retained-evidence",
-      evidence_id: parent.evidence_id,
-    };
-    const view = async (
-      client: typeof first.client,
-      collection: "matches" | "references" | "unknowns",
-      offset: number,
-      limit: number,
-    ) => {
-      const response = parseEvidence(
-        await callStructured(client, "inspect_analysis_view", {
+    return analysisViewResultSchema.parse(response.normalized_result);
+  };
+  const root = await createTestTempDirectory("rea-native-feature-trace-view-");
+  const path = join(root, "evidence.json");
+  try {
+    expect(first.session.recordEvidence(parent).ok).toBe(true);
+    const summary = analysisViewResultSchema.parse(
+      parseEvidence(
+        await callStructured(first.client, "inspect_analysis_view", {
           source,
-          view: { kind: "native-feature-trace", collection, offset, limit },
+          view: { kind: "summary" },
         }),
-      );
-      return analysisViewResultSchema.parse(response.normalized_result);
-    };
-    const root = await createTestTempDirectory(
-      "rea-native-feature-trace-view-",
+      ).normalized_result,
     );
-    const path = join(root, "evidence.json");
-    try {
-      expect(first.session.recordEvidence(parent).ok).toBe(true);
-      const summary = analysisViewResultSchema.parse(
-        parseEvidence(
-          await callStructured(first.client, "inspect_analysis_view", {
-            source,
-            view: { kind: "summary" },
-          }),
-        ).normalized_result,
-      );
-      expect(summary).toMatchObject({
-        parent_evidence_id: parent.evidence_id,
-        summary: { matches: 1, references: 3, unknowns: 2, truncated: true },
-      });
-      const firstPage = await view(first.client, "references", 0, 2);
-      const lastPage = await view(first.client, "references", 2, 2);
-      expect(
-        analysisViewResultSchema.safeParse({
-          ...firstPage,
-          items: { collection: "unknowns", rows: [] },
-        }).success,
-      ).toBe(false);
-      expect(firstPage).toMatchObject({
-        coverage: { total: 3, next_offset: 2, exhausted: false },
-        items: {
-          rows: [
-            { source_index: 0, value: result.references[0] },
-            { source_index: 1, value: result.references[1] },
-          ],
-        },
-      });
-      expect(lastPage).toMatchObject({
-        coverage: { total: 3, next_offset: null, exhausted: true },
-        items: { rows: [{ source_index: 2, value: result.references[2] }] },
-      });
-      const filtered = analysisViewResultSchema.parse(
-        parseEvidence(
-          await callStructured(first.client, "inspect_analysis_view", {
-            source,
-            view: {
-              kind: "native-feature-trace",
-              collection: "references",
-              source_address: "0x1010",
-              offset: 1,
-              limit: 1,
-            },
-          }),
-        ).normalized_result,
-      );
-      expect(filtered).toMatchObject({
-        coverage: { total: 2, next_offset: null, exhausted: true },
-        items: { rows: [{ source_index: 2, value: result.references[2] }] },
-      });
-      expect(await view(first.client, "unknowns", 1, 5)).toMatchObject({
-        items: {
-          rows: [{ source_index: 1, value: result.residual_unknowns[1] }],
-        },
-      });
-      expect(await view(first.client, "matches", 9, 1)).toMatchObject({
-        coverage: { status: "empty", total: 1, next_offset: null },
-      });
-      await callStructured(first.client, "export_evidence_bundle", { path });
-    } finally {
-      await first.close();
-    }
-    const second = closedAfterTest(await setup());
-    await callStructured(second.client, "import_evidence_bundle", { path });
-    expect(await view(second.client, "references", 2, 1)).toMatchObject({
+    expect(summary).toMatchObject({
       parent_evidence_id: parent.evidence_id,
+      summary: { matches: 1, references: 3, unknowns: 2, truncated: true },
+    });
+    const firstPage = await view(first.client, "references", 0, 2);
+    const lastPage = await view(first.client, "references", 2, 2);
+    expect(
+      analysisViewResultSchema.safeParse({
+        ...firstPage,
+        items: { collection: "unknowns", rows: [] },
+      }).success,
+    ).toBe(false);
+    expect(firstPage).toMatchObject({
+      coverage: { total: 3, next_offset: 2, exhausted: false },
+      items: {
+        rows: [
+          { source_index: 0, value: result.references[0] },
+          { source_index: 1, value: result.references[1] },
+        ],
+      },
+    });
+    expect(lastPage).toMatchObject({
+      coverage: { total: 3, next_offset: null, exhausted: true },
       items: { rows: [{ source_index: 2, value: result.references[2] }] },
     });
-  },
-);
+    const filtered = analysisViewResultSchema.parse(
+      parseEvidence(
+        await callStructured(first.client, "inspect_analysis_view", {
+          source,
+          view: {
+            kind: "native-feature-trace",
+            collection: "references",
+            source_address: "0x1010",
+            offset: 1,
+            limit: 1,
+          },
+        }),
+      ).normalized_result,
+    );
+    expect(filtered).toMatchObject({
+      coverage: { total: 2, next_offset: null, exhausted: true },
+      items: { rows: [{ source_index: 2, value: result.references[2] }] },
+    });
+    expect(await view(first.client, "unknowns", 1, 5)).toMatchObject({
+      items: {
+        rows: [{ source_index: 1, value: result.residual_unknowns[1] }],
+      },
+    });
+    expect(await view(first.client, "matches", 9, 1)).toMatchObject({
+      coverage: { status: "empty", total: 1, next_offset: null },
+    });
+    await callStructured(first.client, "export_evidence_bundle", { path });
+  } finally {
+    await first.close();
+  }
+  const second = closedAfterTest(await setup());
+  await callStructured(second.client, "import_evidence_bundle", { path });
+  expect(await view(second.client, "references", 2, 1)).toMatchObject({
+    parent_evidence_id: parent.evidence_id,
+    items: { rows: [{ source_index: 2, value: result.references[2] }] },
+  });
+});

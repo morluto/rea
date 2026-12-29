@@ -32,140 +32,135 @@ const expectOuterPeWithSeaLimitation = (
   expect(evidence.limitations).toContainEqual(expect.stringMatching(pattern));
 };
 
-it.each(["compact"] as const)(
-  "exposes SEA facts and extraction through MCP (%s)",
-  async (profile) => {
-    const root = await createTestTempDirectory("rea-sea-mcp-");
-    const path = join(root, "application.exe");
-    await writeFile(
-      path,
-      nodeSeaPe({
-        codePath: "main.js",
-        mainCodeFormat: 1,
-        main: "export const marker = 1;",
-        fuse: "set",
-        assets: [
-          { name: "data.txt", body: "data" },
-          { name: "second.txt", body: "second" },
-        ],
-      }),
-    );
-    const { call } = await connectLocalToolsMcp({
-      REA_MCP_INPUT_SCHEMA_PROFILE: profile,
+it("exposes SEA facts and extraction through MCP", async () => {
+  const root = await createTestTempDirectory("rea-sea-mcp-");
+  const path = join(root, "application.exe");
+  await writeFile(
+    path,
+    nodeSeaPe({
+      codePath: "main.js",
+      mainCodeFormat: 1,
+      main: "export const marker = 1;",
+      fuse: "set",
+      assets: [
+        { name: "data.txt", body: "data" },
+        { name: "second.txt", body: "second" },
+      ],
+    }),
+  );
+  const { call } = await connectLocalToolsMcp({});
+  let outputRoot: string | undefined;
+  try {
+    const opened = await call("open_binary", { path });
+    expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
+    const lowerPolicy = { node_sea: { blob_bytes: 1 } };
+    const limited = await call("inspect_artifact", {
+      detail: "summary",
+      artifact_limits: lowerPolicy,
     });
-    let outputRoot: string | undefined;
-    try {
-      const opened = await call("open_binary", { path });
-      expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
-      const lowerPolicy = { node_sea: { blob_bytes: 1 } };
-      const limited = await call("inspect_artifact", {
-        detail: "summary",
-        artifact_limits: lowerPolicy,
-      });
-      expectOuterPeWithSeaLimitation(limited, /blob_bytes|1 bytes/iu);
-      const assetRefusal = await call("inspect_artifact", {
-        detail: "summary",
-        artifact_limits: { node_sea: { asset_count: 1 } },
-      });
-      expect(parseMcpToolError(assetRefusal).error).toMatchObject({
-        code: "resource_constraint",
-        retryable: false,
-        details: {
-          operation: "inspect_artifact",
-          reason: "limit",
-          boundary: "capacity",
-          truncated: true,
-          reader_limit: {
-            parameter: "artifact_limits.node_sea.asset_count",
-            effective_value: 1,
-            required_value: 2,
-            unit: "count",
-            can_increase: true,
-          },
+    expectOuterPeWithSeaLimitation(limited, /blob_bytes|1 bytes/iu);
+    const assetRefusal = await call("inspect_artifact", {
+      detail: "summary",
+      artifact_limits: { node_sea: { asset_count: 1 } },
+    });
+    expect(parseMcpToolError(assetRefusal).error).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        operation: "inspect_artifact",
+        reason: "limit",
+        boundary: "capacity",
+        truncated: true,
+        reader_limit: {
+          parameter: "artifact_limits.node_sea.asset_count",
+          effective_value: 1,
+          required_value: 2,
+          unit: "count",
+          can_increase: true,
         },
-      });
-      const selectedPolicy = { node_sea: { blob_bytes: 4096, asset_count: 2 } };
-      const reply = await call("inspect_artifact", {
-        detail: "summary",
-        artifact_limits: selectedPolicy,
-      });
-      const summary = evidenceResult(
-        reply,
-        artifactInventorySummaryViewResultSchema,
-      );
-      expect(summary.summary.effective_limits?.node_sea).toMatchObject(
-        selectedPolicy.node_sea,
-      );
-      expect(summary.summary.root_format_metadata).toMatchObject({
-        kind: "node-sea",
-        carrier: "pe",
-        fuse_state: "set",
-        code_path: "main.js",
-        main_code_format: "module",
-      });
-      const bundleReply = await call("get_evidence_bundle", {
-        detail: "complete",
-      });
-      expect(bundleReply.isError, JSON.stringify(bundleReply)).not.toBe(true);
-      const bundle = toolContract("get_evidence_bundle").outputSchema.parse(
-        bundleReply.structuredContent,
-      ).result;
-      if ("kind" in bundle)
-        throw new Error("Expected complete retained Evidence");
-      const parent = parseEvidence(
-        bundle.records.find(
-          (record) => record.evidence_id === summary.parent_evidence_id,
-        ),
-      );
-      expect(parent.parameters.artifact_limits).toEqual(selectedPolicy);
-      const retained = await call("inspect_analysis_view", {
-        source: {
-          kind: "retained-evidence",
-          evidence_id: summary.parent_evidence_id,
-        },
-        view: {
-          kind: "inventory",
-          collection: "occurrences",
-          logical_paths: ["main.js"],
-          fields: ["logical_path", "format_metadata"],
-        },
-      });
-      const view = evidenceResult(retained, analysisViewResultSchema);
-      expect(view).toMatchObject({
+      },
+    });
+    const selectedPolicy = { node_sea: { blob_bytes: 4096, asset_count: 2 } };
+    const reply = await call("inspect_artifact", {
+      detail: "summary",
+      artifact_limits: selectedPolicy,
+    });
+    const summary = evidenceResult(
+      reply,
+      artifactInventorySummaryViewResultSchema,
+    );
+    expect(summary.summary.effective_limits?.node_sea).toMatchObject(
+      selectedPolicy.node_sea,
+    );
+    expect(summary.summary.root_format_metadata).toMatchObject({
+      kind: "node-sea",
+      carrier: "pe",
+      fuse_state: "set",
+      code_path: "main.js",
+      main_code_format: "module",
+    });
+    const bundleReply = await call("get_evidence_bundle", {
+      detail: "complete",
+    });
+    expect(bundleReply.isError, JSON.stringify(bundleReply)).not.toBe(true);
+    const bundle = toolContract("get_evidence_bundle").outputSchema.parse(
+      bundleReply.structuredContent,
+    ).result;
+    if ("kind" in bundle)
+      throw new Error("Expected complete retained Evidence");
+    const parent = parseEvidence(
+      bundle.records.find(
+        (record) => record.evidence_id === summary.parent_evidence_id,
+      ),
+    );
+    expect(parent.parameters.artifact_limits).toEqual(selectedPolicy);
+    const retained = await call("inspect_analysis_view", {
+      source: {
+        kind: "retained-evidence",
+        evidence_id: summary.parent_evidence_id,
+      },
+      view: {
         kind: "inventory",
-        items: [
-          {
-            logical_path: "main.js",
-            format_metadata: { kind: "node-sea-entry", role: "main-script" },
-          },
-        ],
-      });
-      const loweredAfterRetention = await call("inspect_artifact", {
-        detail: "summary",
-        artifact_limits: lowerPolicy,
-      });
-      expectOuterPeWithSeaLimitation(
-        loweredAfterRetention,
-        /blob_bytes|1 bytes/iu,
-      );
-      const extracted = await call("extract_artifact", {});
-      const result = evidenceResult(extracted, artifactExtractionResultSchema);
-      outputRoot = result.output_root;
-      expect(await readFile(join(result.output_root, "data.txt"), "utf8")).toBe(
-        "data",
-      );
-      expect((await call("close_binary", {})).isError).not.toBe(true);
-      await writeFile(path, nodeSeaPe({ blob: Buffer.alloc(16) }));
-      expect((await call("open_binary", { path })).isError).not.toBe(true);
-      const invalid = await call("inspect_artifact", { detail: "summary" });
-      expectOuterPeWithSeaLimitation(invalid, /magic/iu);
-      expect((await call("close_binary", {})).isError).not.toBe(true);
-    } finally {
-      if (outputRoot !== undefined)
-        await rm(outputRoot, { recursive: true, force: true });
-    }
-  },
-);
+        collection: "occurrences",
+        logical_paths: ["main.js"],
+        fields: ["logical_path", "format_metadata"],
+      },
+    });
+    const view = evidenceResult(retained, analysisViewResultSchema);
+    expect(view).toMatchObject({
+      kind: "inventory",
+      items: [
+        {
+          logical_path: "main.js",
+          format_metadata: { kind: "node-sea-entry", role: "main-script" },
+        },
+      ],
+    });
+    const loweredAfterRetention = await call("inspect_artifact", {
+      detail: "summary",
+      artifact_limits: lowerPolicy,
+    });
+    expectOuterPeWithSeaLimitation(
+      loweredAfterRetention,
+      /blob_bytes|1 bytes/iu,
+    );
+    const extracted = await call("extract_artifact", {});
+    const result = evidenceResult(extracted, artifactExtractionResultSchema);
+    outputRoot = result.output_root;
+    expect(await readFile(join(result.output_root, "data.txt"), "utf8")).toBe(
+      "data",
+    );
+    expect((await call("close_binary", {})).isError).not.toBe(true);
+    await writeFile(path, nodeSeaPe({ blob: Buffer.alloc(16) }));
+    expect((await call("open_binary", { path })).isError).not.toBe(true);
+    const invalid = await call("inspect_artifact", { detail: "summary" });
+    expectOuterPeWithSeaLimitation(invalid, /magic/iu);
+    expect((await call("close_binary", {})).isError).not.toBe(true);
+  } finally {
+    if (outputRoot !== undefined)
+      await rm(outputRoot, { recursive: true, force: true });
+  }
+});
 
 it("reports the PE parser budget when Node SEA inventory exhausts it", async () => {
   const root = await createTestTempDirectory("rea-sea-pe-budget-");

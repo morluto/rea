@@ -211,3 +211,8 @@ export const catalogAbc = (): Buffer => {
     ...body(3, 1, 2, 3, 4, [...pushThis, ...choose]),
   ]);
 };
+
+export const inferredSource = (...lines: string[]) => ({
+  status: "inferred",
+  source: lines.join("\n"),
+});

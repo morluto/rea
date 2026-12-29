@@ -275,6 +275,37 @@ describe("client registration environment validation", () => {
 });
 
 describe("client registration launcher identity", () => {
+  it.each([
+    [{}, "Run rea setup to refresh"],
+    [{ npm_command: "exec" }, "Run npx rea-agents setup to refresh"],
+    [
+      { npm_command: "exec", npm_config_user_agent: "bun/1.5.0" },
+      "Run bunx rea-agents setup to refresh",
+    ],
+  ])(
+    "names the setup command the person can run (%j)",
+    async (environment, command) => {
+      const home = await createTestTempDirectory("rea-setup-command-status-");
+      await writeFile(
+        join(home, ".claude.json"),
+        '{"mcpServers":{"rea":{"command":"npx","args":["-y","rea-agents","mcp"]}}}',
+      );
+
+      const statuses = await readClientRegistrationStatuses(home, undefined, {
+        platform: HOST_PLATFORM.platform,
+        environment,
+      });
+
+      expect(statuses).toContainEqual(
+        expect.objectContaining({
+          client: "claude_code",
+          state: "stale",
+          remediation: expect.stringContaining(command),
+        }),
+      );
+    },
+  );
+
   it("reports unpinned npx and bunx launchers as owned but stale", async () => {
     const home = await createTestTempDirectory("rea-package-runner-status-");
     await mkdir(join(home, ".codex"));
