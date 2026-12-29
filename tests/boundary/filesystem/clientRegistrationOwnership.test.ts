@@ -221,7 +221,11 @@ describe("a registration of another copy of the running REA build", () => {
   const dependency = "rea-fixture-dependency";
   const installBuild = async (
     modules: string,
-    { mcpEntry = 'import "./chunk-A1b2C3.js";', dependencies = true } = {},
+    {
+      mcpEntry = 'import "./chunk-A1b2C3.js";',
+      chunk = true,
+      dependencies = true,
+    } = {},
   ): Promise<string> => {
     const root = join(modules, "rea-agents");
     const script = await installPackage(root, {
@@ -231,6 +235,8 @@ describe("a registration of another copy of the running REA build", () => {
     });
     await mkdir(join(root, "dist", "mcp"), { recursive: true });
     await writeFile(join(root, "dist", "mcp", "main.js"), mcpEntry);
+    if (chunk)
+      await writeFile(join(root, "dist", "mcp", "chunk-A1b2C3.js"), "");
     if (dependencies) {
       await mkdir(join(modules, dependency));
       await writeFile(join(modules, dependency, "package.json"), "{}");
@@ -297,6 +303,7 @@ describe("a registration of another copy of the running REA build", () => {
       "is another build of that version",
       { mcpEntry: 'import "./chunk-Z.js";' },
     ],
+    ["is missing a server file", { chunk: false }],
     ["is missing a dependency", { dependencies: false }],
   ])("is stale when it %s", async (_label, saved) => {
     expect((await inspect(saved)).status).toMatchObject({

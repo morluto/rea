@@ -1,6 +1,7 @@
 import {
   existsSync,
   lstatSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   realpathSync,
@@ -107,17 +108,18 @@ export const startsSameReaBuild = (
   const script = resolvedScript(candidate);
   const running = resolvedScript(current);
   if (script === undefined || running === undefined) return false;
-  const buildFiles = (entry: string) => {
-    const root = dirname(dirname(entry));
-    return [
-      join(root, "package.json"),
+  const server = (entry: string) =>
+    join(dirname(dirname(entry)), "dist", "mcp");
+  const buildFiles = (entry: string) =>
+    [
+      join(dirname(dirname(entry)), "package.json"),
       entry,
-      join(root, "dist", "mcp", "main.js"),
+      join(server(entry), "main.js"),
     ].map(readBuildFile);
-  };
   try {
     const installed = buildFiles(script);
     const selected = buildFiles(running);
+    const serverFiles = new Set(readdirSync(server(script)));
     const [manifest] = installed;
     return (
       manifest !== undefined &&
@@ -125,6 +127,7 @@ export const startsSameReaBuild = (
         (contents, index) =>
           contents !== undefined && selected[index]?.equals(contents) === true,
       ) &&
+      readdirSync(server(running)).every((file) => serverFiles.has(file)) &&
       dependenciesInstalled(script, manifest)
     );
   } catch {
