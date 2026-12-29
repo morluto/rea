@@ -671,10 +671,7 @@ export const systemUninstallHost = (
       const lines: string[] = [];
       for (const client of inspectedClients) {
         const project = projectTargets.get(client);
-        if (
-          !preflightOwnedClients.has(client) &&
-          project?.kind !== "planned"
-        )
+        if (!preflightOwnedClients.has(client) && project?.kind !== "planned")
           continue;
         const readers =
           client.sharedWith === undefined || client.sharedWith.length === 0

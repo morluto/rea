@@ -94,8 +94,7 @@ it.each([true, false])(
       expect(result.items).toContainEqual({
         name: "uninstall",
         status: "skipped",
-        detail:
-          "Cancelled. No REA registration, skill, or data was removed.",
+        detail: "Cancelled. No REA registration, skill, or data was removed.",
       });
     }
   },
