@@ -133,7 +133,11 @@ const runTurbo = (
     [
       "run",
       ...(typeof tasks === "string" ? [tasks] : tasks),
-      ...(dryRun ? ["--dry=json"] : ["--output-logs=errors-only"]),
+      ...(dryRun
+        ? ["--dry=json"]
+        : typeof tasks === "string"
+          ? ["--output-logs=errors-only"]
+          : ["--output-logs=new-only", "--concurrency=1"]),
       "--cache=local:rw,remote:r",
       "--cache-dir",
       cacheDirectory,
@@ -615,11 +619,11 @@ compilerTest.for(compilerCases)(
     await linkCompilerDependencies(root);
     await cp(compilerBaseline.cache, cache, { recursive: true });
     expect(taskHashes(root, compilerTasks, cache)).toEqual(hashes);
-    for (const task of compilerTasks) {
-      const warm = runTurbo(root, task, cache);
-      expect(warm.status, warm.stdout + warm.stderr).toBe(0);
-      expect(warm.stdout).toMatch(/Cached:\s+1 cached/u);
-    }
+    const warm = runTurbo(root, compilerTasks, cache);
+    expect(warm.status, warm.stdout + warm.stderr).toBe(0);
+    expect(warm.stdout, warm.stderr).toMatch(
+      /Cached:\s+2 cached,\s+2 total\b/u,
+    );
     await writeFile(join(root, path), content);
     const changed = taskHashes(root, compilerTasks, cache);
     for (const task of compilerTasks) {
