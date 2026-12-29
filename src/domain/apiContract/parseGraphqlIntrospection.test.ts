@@ -429,6 +429,53 @@ it("keeps duplicate type declarations ambiguous in operation and fragment scopes
   expect(report.source_coverage.status).toBe("partial");
 });
 
+it("keeps synthetic meta-fields model-only despite retained declarations", () => {
+  const document = introspection();
+  const retained = (name: string) => ({
+    name,
+    args: [],
+    type: { kind: "SCALAR", name: "String", ofType: null },
+    isDeprecated: false,
+    deprecationReason: null,
+  });
+  const root = document.__schema.types.find((type) => type.name === "Root")!;
+  (root.fields as unknown[]).push(
+    retained("__schema"),
+    retained("__type"),
+    retained("__typename"),
+  );
+  const user = document.__schema.types.find((type) => type.name === "User")!;
+  (user.fields as unknown[]).push(retained("__schema"), retained("__typename"));
+  const report = successful(
+    document,
+    'query Q { __schema { queryType { name } } __type(name: "User") { name } __typename viewer { __schema __typename } }',
+  );
+  expect(
+    report.references.map((row) => [
+      row.field_name,
+      row.parent_type_name,
+      row.state,
+      row.reason,
+      row.schema_field_id === null ? null : "retained",
+      row.result_type,
+    ]),
+  ).toEqual([
+    ["__schema", "Root", "model-only", "no-schema-source", null, "__Schema!"],
+    ["queryType", "__Schema", "resolved", null, "retained", "__Type!"],
+    ["name", "__Type", "resolved", null, "retained", "String"],
+    ["__type", "Root", "model-only", "no-schema-source", null, "__Type"],
+    ["name", "__Type", "resolved", null, "retained", "String"],
+    ["__typename", "Root", "model-only", "no-schema-source", null, "String!"],
+    ["viewer", "Root", "resolved", null, "retained", "User"],
+    ["__schema", "User", "unknown", "unknown-field", null, null],
+    ["__typename", "User", "model-only", "no-schema-source", null, "String!"],
+  ]);
+  expect(report.summary).toMatchObject({
+    unknown_references: 1,
+    model_only_references: 4,
+  });
+});
+
 it("refuses JSON without a __schema object and retains partial provenance", () => {
   const result = parse({ data: { viewer: { name: "x" } } });
   if (result.ok) throw new Error("Expected an input refusal");

@@ -1,7 +1,10 @@
 import { prefixedCanonicalId } from "../canonicalDigest.js";
 import {
   Kind,
+  SchemaMetaFieldDef,
   TypeInfo,
+  TypeMetaFieldDef,
+  TypeNameMetaFieldDef,
   isExecutableDefinitionNode,
   type DocumentNode,
   type ExecutableDefinitionNode,
@@ -40,14 +43,19 @@ const reference = (
     field == null || parent == null
       ? undefined
       : parent.name + "." + field.name;
+  const syntheticMetaField =
+    field === SchemaMetaFieldDef ||
+    field === TypeMetaFieldDef ||
+    field === TypeNameMetaFieldDef;
   const ambiguousField =
     !ambiguousScope &&
+    !syntheticMetaField &&
     fieldKey !== undefined &&
     inventory.fieldIdsByKey.has(fieldKey) &&
     inventory.fieldIdsByKey.get(fieldKey) === null;
   const position = field?.astNode?.loc?.start;
   const fieldId =
-    ambiguousScope || ambiguousField
+    ambiguousScope || ambiguousField || syntheticMetaField
       ? undefined
       : ((position === undefined
           ? undefined
