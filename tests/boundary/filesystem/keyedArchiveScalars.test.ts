@@ -1,6 +1,11 @@
 import { build, buildBinary } from "plist";
 import { expect, it } from "vitest";
 
+import type { JsonValue } from "../../../src/domain/jsonValue.js";
+import {
+  createPlistNumberCollector,
+  createPlistNumberProjection,
+} from "../../../src/domain/apple/plistNumbers.js";
 import { inspectKeyedArchiveBytes } from "../../fixtures/keyedArchiveInspection.js";
 
 it.each(["xml", "binary"] as const)(
@@ -186,18 +191,35 @@ const exactInteger = { $plist_type: "integer", decimal: "9007199254740993" };
 const rounded = 9007199254740992;
 const integerElement = "<integer>9007199254740993</integer>";
 
+const numberNotes = (
+  integers: readonly bigint[],
+  reals: readonly number[],
+  decoded: JsonValue,
+) => {
+  const collector = createPlistNumberCollector();
+  for (const integer of integers) collector.integer(integer);
+  for (const real of reals) collector.real(real);
+  const projection = createPlistNumberProjection(collector.result());
+  projection.project(decoded);
+  return projection.limitations();
+};
+
 it.each([
   {
     name: "two integers that round to one number",
     fields: `<key>first</key><integer>9007199254740992</integer><key>second</key>${integerElement}`,
     value: { first: rounded, second: rounded },
-    note: /^2 number\(s\).*integer precision loss remains possible/u,
+    notes: numberNotes(
+      [9007199254740992n, 9007199254740993n],
+      [],
+      [rounded, rounded],
+    ),
   },
   {
     name: "an integer and a real that round to one number",
     fields: `<key>first</key>${integerElement}<key>real</key><real>9007199254740992</real>`,
     value: { first: rounded, real: rounded },
-    note: /^2 number\(s\).*integer precision loss remains possible/u,
+    notes: numberNotes([9007199254740993n], [rounded], [rounded, rounded]),
   },
   {
     name: "number markup inside text and comments",
@@ -207,9 +229,13 @@ it.each([
       real: 9007199254740996,
       text: "<integer>9007199254740992</integer>",
     },
-    note: /^1 observed integer literal\(s\)/u,
+    notes: numberNotes(
+      [9007199254740993n],
+      [9007199254740996],
+      [rounded, 9007199254740996],
+    ),
   },
-])("reads $name in an XML keyed archive", async ({ fields, value, note }) => {
+])("reads $name in an XML keyed archive", async ({ fields, value, notes }) => {
   const result = await inspectKeyedArchiveBytes(
     Buffer.from(
       build({
@@ -221,7 +247,8 @@ it.each([
     ),
   );
   expect(result.objects[1]?.value).toEqual(value);
-  expect(result.limitations).toContainEqual(expect.stringMatching(note));
+  expect(notes).toHaveLength(2);
+  expect(result.limitations).toEqual(expect.arrayContaining(notes));
 });
 
 it("keeps decoded values when the binary object table claims an extra entry", async () => {
