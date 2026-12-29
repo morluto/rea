@@ -6602,6 +6602,7 @@
 * **native:** compare native toolchain evidence across CLI and MCP ([#19857](https://github.com/morluto/rea/issues/19857)) ([f971f1f](https://github.com/morluto/rea/commit/f971f1fd06e2e612a70d6803ff2132b8780ecbac))
 * **native:** compare Swift demangling through CLI and packaged MCP ([#19976](https://github.com/morluto/rea/issues/19976)) ([4230ed9](https://github.com/morluto/rea/commit/4230ed971b8b4393a7f6210cbf1129dd5551916f))
 * **native:** compare UniFFI export limits and recovered interfaces across CLI and MCP ([#19796](https://github.com/morluto/rea/issues/19796)) ([ff8fc8d](https://github.com/morluto/rea/commit/ff8fc8d542f4a9d8089b6c9c2749aacae3144768))
+* **native:** drop a repeated plist close case ([#26450](https://github.com/morluto/rea/issues/26450)) ([81d4fcf](https://github.com/morluto/rea/commit/81d4fcf34980e96cef39aa789cbe586cc1b8f23d))
 * **native:** name the dispatch coverage lookup ([#24654](https://github.com/morluto/rea/issues/24654)) ([0982f97](https://github.com/morluto/rea/commit/0982f9715285565629984bea26352adae48599af))
 * **native:** preserve parser facts at the adapter boundary ([#25824](https://github.com/morluto/rea/issues/25824)) ([ed61410](https://github.com/morluto/rea/commit/ed61410faaf06e38daf8435e84073acafc173b1e))
 * **native:** preserve relocation indices across filtered MCP pages ([#19283](https://github.com/morluto/rea/issues/19283)) ([17dae8d](https://github.com/morluto/rea/commit/17dae8df3c9e3e2db6c6921a05ef6bc788f17fd9))
