@@ -9793,17 +9793,17 @@ msgctxt "page:showcase/th04/index.html"
 msgid "Back to top"
 msgstr "Về đầu trang"
 
-#: website/public/assets/main.js:319
+#: website/public/assets/main.js:331
 msgctxt "runtime"
 msgid "Copy section as Markdown"
 msgstr "Sao chép mục dưới dạng Markdown"
 
-#: website/public/assets/main.js:346
+#: website/public/assets/main.js:358
 msgctxt "runtime"
 msgid "Copy manually"
 msgstr "Sao chép thủ công"
 
-#: website/public/assets/main.js:121 website/public/assets/main.js:331
+#: website/public/assets/main.js:121 website/public/assets/main.js:343
 msgctxt "runtime"
 msgid "Copied"
 msgstr "Đã sao chép"
@@ -15478,18 +15478,6 @@ msgctxt "shared"
 msgid "{ph0}MIT license{ph1}"
 msgstr "{ph0}Giấy phép MIT{ph1}"
 
-#: website/public/get-started/index.html:1623
-msgctxt "page:get-started/index.html"
-msgid ""
-"On macOS or Linux, prepare Node.js first. Review an installer from a release"
-" tag before running it. This example uses 6.10.1. The default-branch script "
-"tracks main and is not a pinned release."
-msgstr ""
-"Trên macOS hoặc Linux, hãy chuẩn bị Node.js trước. Kiểm tra trình cài đặt "
-"lấy từ một thẻ phát hành trước khi chạy. Ví dụ này sử dụng 6.10.1. Tập lệnh "
-"trên nhánh mặc định thay đổi theo main và không được cố định ở một bản phát "
-"hành cụ thể."
-
 #: website/public/first-investigation/index.html:6
 msgctxt "page:first-investigation/index.html"
 msgid "How to Reverse Engineer an App with AI: Your First Try — REA"
@@ -18251,17 +18239,17 @@ msgctxt "runtime"
 msgid "Search guides"
 msgstr "Tìm trong hướng dẫn"
 
-#: website/public/assets/guide-search.js:105
+#: website/public/assets/guide-search.js:110
 msgctxt "runtime"
 msgid "No matching guides"
 msgstr "Không tìm thấy hướng dẫn phù hợp"
 
-#: website/public/assets/guide-search.js:112
+#: website/public/assets/guide-search.js:117
 msgctxt "runtime"
 msgid "Guide search unavailable"
 msgstr "Không thể tìm kiếm hướng dẫn"
 
-#: website/public/assets/guide-search.js:100
+#: website/public/assets/guide-search.js:105
 #, python-brace-format
 msgctxt "runtime"
 msgid "Results ({count})"
@@ -18365,6 +18353,31 @@ msgstr ""
 msgctxt "page:guides/javascript/index.html"
 msgid "Trace the export channel"
 msgstr "Lần theo kênh xuất dữ liệu"
+
+#. {ph0}: <code>latest</code>
+#: website/public/get-started/index.html:1623
+#, python-brace-format
+msgctxt "page:get-started/index.html"
+msgid ""
+"On macOS or Linux, prepare Node.js first. Review an installer from a release"
+" tag before running it. This example uses {ph0}. The default-branch script "
+"tracks main and is not a pinned release."
+msgstr ""
+"Trên macOS hoặc Linux, hãy chuẩn bị Node.js trước. Kiểm tra trình cài đặt "
+"lấy từ một thẻ phát hành trước khi chạy. Ví dụ này sử dụng {ph0}. Tập lệnh "
+"trên nhánh mặc định thay đổi theo main và không được cố định ở một bản phát "
+"hành cụ thể."
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "On macOS or Linux, prepare Node.js first. Review an installer from a release"
+#~ " tag before running it. This example uses 6.10.1. The default-branch script "
+#~ "tracks main and is not a pinned release."
+#~ msgstr ""
+#~ "Trên macOS hoặc Linux, hãy chuẩn bị Node.js trước. Kiểm tra trình cài đặt "
+#~ "lấy từ một thẻ phát hành trước khi chạy. Ví dụ này sử dụng 6.10.1. Tập lệnh "
+#~ "trên nhánh mặc định thay đổi theo main và không được cố định ở một bản phát "
+#~ "hành cụ thể."
 
 #~ msgctxt "page:get-started/index.html"
 #~ msgid "Client"

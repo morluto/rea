@@ -14001,17 +14001,17 @@ msgctxt "runtime"
 msgid "For multiplication, 10 becomes 0.1. Press = to multiply."
 msgstr "La înmulțire, 10 devine 0,1. Apasă = pentru a înmulți."
 
-#: website/public/assets/main.js:319
+#: website/public/assets/main.js:331
 msgctxt "runtime"
 msgid "Copy section as Markdown"
 msgstr "Copiază secțiunea în format Markdown"
 
-#: website/public/assets/main.js:346
+#: website/public/assets/main.js:358
 msgctxt "runtime"
 msgid "Copy manually"
 msgstr "Copiază manual"
 
-#: website/public/assets/main.js:121 website/public/assets/main.js:331
+#: website/public/assets/main.js:121 website/public/assets/main.js:343
 msgctxt "runtime"
 msgid "Copied"
 msgstr "Copiat"
@@ -15637,18 +15637,6 @@ msgstr "{ph0}Contribuitori{ph1}"
 msgctxt "shared"
 msgid "{ph0}MIT license{ph1}"
 msgstr "{ph0}Licență MIT{ph1}"
-
-#: website/public/get-started/index.html:1623
-msgctxt "page:get-started/index.html"
-msgid ""
-"On macOS or Linux, prepare Node.js first. Review an installer from a release"
-" tag before running it. This example uses 6.10.1. The default-branch script "
-"tracks main and is not a pinned release."
-msgstr ""
-"Pe macOS sau Linux, pregătește mai întâi Node.js. Examinează un program de "
-"instalare dintr-o etichetă de versiune înainte de a-l rula. Acest exemplu "
-"folosește 6.10.1. Scriptul din ramura implicită urmărește main și nu este "
-"fixat la o anumită versiune publicată."
 
 #: website/public/first-investigation/index.html:6
 msgctxt "page:first-investigation/index.html"
@@ -18439,17 +18427,17 @@ msgctxt "runtime"
 msgid "Search guides"
 msgstr "Caută în ghiduri"
 
-#: website/public/assets/guide-search.js:105
+#: website/public/assets/guide-search.js:110
 msgctxt "runtime"
 msgid "No matching guides"
 msgstr "Nu s-au găsit ghiduri"
 
-#: website/public/assets/guide-search.js:112
+#: website/public/assets/guide-search.js:117
 msgctxt "runtime"
 msgid "Guide search unavailable"
 msgstr "Căutarea în ghiduri nu este disponibilă"
 
-#: website/public/assets/guide-search.js:100
+#: website/public/assets/guide-search.js:105
 #, python-brace-format
 msgctxt "runtime"
 msgid "Results ({count})"
@@ -18553,6 +18541,31 @@ msgstr ""
 msgctxt "page:guides/javascript/index.html"
 msgid "Trace the export channel"
 msgstr "Urmărește canalul de export"
+
+#. {ph0}: <code>latest</code>
+#: website/public/get-started/index.html:1623
+#, python-brace-format
+msgctxt "page:get-started/index.html"
+msgid ""
+"On macOS or Linux, prepare Node.js first. Review an installer from a release"
+" tag before running it. This example uses {ph0}. The default-branch script "
+"tracks main and is not a pinned release."
+msgstr ""
+"Pe macOS sau Linux, pregătește mai întâi Node.js. Examinează un program de "
+"instalare dintr-o etichetă de versiune înainte de a-l rula. Acest exemplu "
+"folosește {ph0}. Scriptul din ramura implicită urmărește main și nu este "
+"fixat la o anumită versiune publicată."
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "On macOS or Linux, prepare Node.js first. Review an installer from a release"
+#~ " tag before running it. This example uses 6.10.1. The default-branch script "
+#~ "tracks main and is not a pinned release."
+#~ msgstr ""
+#~ "Pe macOS sau Linux, pregătește mai întâi Node.js. Examinează un program de "
+#~ "instalare dintr-o etichetă de versiune înainte de a-l rula. Acest exemplu "
+#~ "folosește 6.10.1. Scriptul din ramura implicită urmărește main și nu este "
+#~ "fixat la o anumită versiune publicată."
 
 #~ msgctxt "page:get-started/index.html"
 #~ msgid "Client"

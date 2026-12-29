@@ -9751,17 +9751,17 @@ msgctxt "page:showcase/th04/index.html"
 msgid "Back to top"
 msgstr "بازگشت به بالا"
 
-#: website/public/assets/main.js:319
+#: website/public/assets/main.js:331
 msgctxt "runtime"
 msgid "Copy section as Markdown"
 msgstr "کپی بخش با قالب Markdown"
 
-#: website/public/assets/main.js:346
+#: website/public/assets/main.js:358
 msgctxt "runtime"
 msgid "Copy manually"
 msgstr "کپی دستی"
 
-#: website/public/assets/main.js:121 website/public/assets/main.js:331
+#: website/public/assets/main.js:121 website/public/assets/main.js:343
 msgctxt "runtime"
 msgid "Copied"
 msgstr "کپی شد"
@@ -15433,18 +15433,6 @@ msgctxt "shared"
 msgid "{ph0}MIT license{ph1}"
 msgstr "{ph0}مجوز MIT{ph1}"
 
-#: website/public/get-started/index.html:1623
-msgctxt "page:get-started/index.html"
-msgid ""
-"On macOS or Linux, prepare Node.js first. Review an installer from a release"
-" tag before running it. This example uses 6.10.1. The default-branch script "
-"tracks main and is not a pinned release."
-msgstr ""
-"در macOS یا Linux، ابتدا Node.js را آماده کنید. نصب‌کننده‌ای را که از یک "
-"برچسب انتشار دریافت کرده‌اید، پیش از اجرا بررسی کنید. این مثال از 6.10.1 "
-"استفاده می‌کند. اسکریپت شاخهٔ پیش‌فرض تغییرات main را دنبال می‌کند و روی "
-"انتشار مشخصی ثابت نشده است."
-
 #: website/public/first-investigation/index.html:6
 msgctxt "page:first-investigation/index.html"
 msgid "How to Reverse Engineer an App with AI: Your First Try — REA"
@@ -18209,17 +18197,17 @@ msgctxt "runtime"
 msgid "Search guides"
 msgstr "جستجو در راهنماها"
 
-#: website/public/assets/guide-search.js:105
+#: website/public/assets/guide-search.js:110
 msgctxt "runtime"
 msgid "No matching guides"
 msgstr "راهنمایی پیدا نشد"
 
-#: website/public/assets/guide-search.js:112
+#: website/public/assets/guide-search.js:117
 msgctxt "runtime"
 msgid "Guide search unavailable"
 msgstr "جستجو در راهنماها در دسترس نیست"
 
-#: website/public/assets/guide-search.js:100
+#: website/public/assets/guide-search.js:105
 #, python-brace-format
 msgctxt "runtime"
 msgid "Results ({count})"
@@ -18326,6 +18314,31 @@ msgstr ""
 msgctxt "page:guides/javascript/index.html"
 msgid "Trace the export channel"
 msgstr "ردیابی کانال خروجی‌گیری"
+
+#. {ph0}: <code>latest</code>
+#: website/public/get-started/index.html:1623
+#, python-brace-format
+msgctxt "page:get-started/index.html"
+msgid ""
+"On macOS or Linux, prepare Node.js first. Review an installer from a release"
+" tag before running it. This example uses {ph0}. The default-branch script "
+"tracks main and is not a pinned release."
+msgstr ""
+"در macOS یا Linux، ابتدا Node.js را آماده کنید. نصب‌کننده‌ای را که از یک "
+"برچسب انتشار دریافت کرده‌اید، پیش از اجرا بررسی کنید. این مثال از {ph0} "
+"استفاده می‌کند. اسکریپت شاخهٔ پیش‌فرض تغییرات main را دنبال می‌کند و روی "
+"انتشار مشخصی ثابت نشده است."
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "On macOS or Linux, prepare Node.js first. Review an installer from a release"
+#~ " tag before running it. This example uses 6.10.1. The default-branch script "
+#~ "tracks main and is not a pinned release."
+#~ msgstr ""
+#~ "در macOS یا Linux، ابتدا Node.js را آماده کنید. نصب‌کننده‌ای را که از یک "
+#~ "برچسب انتشار دریافت کرده‌اید، پیش از اجرا بررسی کنید. این مثال از 6.10.1 "
+#~ "استفاده می‌کند. اسکریپت شاخهٔ پیش‌فرض تغییرات main را دنبال می‌کند و روی "
+#~ "انتشار مشخصی ثابت نشده است."
 
 #~ msgctxt "page:get-started/index.html"
 #~ msgid "Client"

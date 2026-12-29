@@ -9711,17 +9711,17 @@ msgctxt "page:showcase/th04/index.html"
 msgid "Back to top"
 msgstr "กลับขึ้นด้านบน"
 
-#: website/public/assets/main.js:319
+#: website/public/assets/main.js:331
 msgctxt "runtime"
 msgid "Copy section as Markdown"
 msgstr "คัดลอกส่วนนี้เป็น Markdown"
 
-#: website/public/assets/main.js:346
+#: website/public/assets/main.js:358
 msgctxt "runtime"
 msgid "Copy manually"
 msgstr "คัดลอกด้วยตนเอง"
 
-#: website/public/assets/main.js:121 website/public/assets/main.js:331
+#: website/public/assets/main.js:121 website/public/assets/main.js:343
 msgctxt "runtime"
 msgid "Copied"
 msgstr "คัดลอกแล้ว"
@@ -15369,18 +15369,6 @@ msgctxt "shared"
 msgid "{ph0}MIT license{ph1}"
 msgstr "{ph0}สัญญาอนุญาต MIT{ph1}"
 
-#: website/public/get-started/index.html:1623
-msgctxt "page:get-started/index.html"
-msgid ""
-"On macOS or Linux, prepare Node.js first. Review an installer from a release"
-" tag before running it. This example uses 6.10.1. The default-branch script "
-"tracks main and is not a pinned release."
-msgstr ""
-"บน macOS หรือ Linux ให้เตรียม Node.js ก่อน "
-"ตรวจสอบตัวติดตั้งจากแท็กของรุ่นที่เผยแพร่ก่อนเรียกใช้ ตัวอย่างนี้ใช้ 6.10.1 "
-"สคริปต์ในสาขาเริ่มต้นจะเปลี่ยนตาม main "
-"และไม่ได้ตรึงไว้กับรุ่นที่เผยแพร่รุ่นใดรุ่นหนึ่ง"
-
 #: website/public/first-investigation/index.html:6
 msgctxt "page:first-investigation/index.html"
 msgid "How to Reverse Engineer an App with AI: Your First Try — REA"
@@ -18112,17 +18100,17 @@ msgctxt "runtime"
 msgid "Search guides"
 msgstr "ค้นหาคู่มือ"
 
-#: website/public/assets/guide-search.js:105
+#: website/public/assets/guide-search.js:110
 msgctxt "runtime"
 msgid "No matching guides"
 msgstr "ไม่พบคู่มือที่ตรงกัน"
 
-#: website/public/assets/guide-search.js:112
+#: website/public/assets/guide-search.js:117
 msgctxt "runtime"
 msgid "Guide search unavailable"
 msgstr "ไม่สามารถค้นหาคู่มือได้"
 
-#: website/public/assets/guide-search.js:100
+#: website/public/assets/guide-search.js:105
 #, python-brace-format
 msgctxt "runtime"
 msgid "Results ({count})"
@@ -18228,6 +18216,31 @@ msgstr ""
 msgctxt "page:guides/javascript/index.html"
 msgid "Trace the export channel"
 msgstr "ติดตามช่องส่งออกข้อมูล"
+
+#. {ph0}: <code>latest</code>
+#: website/public/get-started/index.html:1623
+#, python-brace-format
+msgctxt "page:get-started/index.html"
+msgid ""
+"On macOS or Linux, prepare Node.js first. Review an installer from a release"
+" tag before running it. This example uses {ph0}. The default-branch script "
+"tracks main and is not a pinned release."
+msgstr ""
+"บน macOS หรือ Linux ให้เตรียม Node.js ก่อน "
+"ตรวจสอบตัวติดตั้งจากแท็กของรุ่นที่เผยแพร่ก่อนเรียกใช้ ตัวอย่างนี้ใช้ {ph0} "
+"สคริปต์ในสาขาเริ่มต้นจะเปลี่ยนตาม main "
+"และไม่ได้ตรึงไว้กับรุ่นที่เผยแพร่รุ่นใดรุ่นหนึ่ง"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "On macOS or Linux, prepare Node.js first. Review an installer from a release"
+#~ " tag before running it. This example uses 6.10.1. The default-branch script "
+#~ "tracks main and is not a pinned release."
+#~ msgstr ""
+#~ "บน macOS หรือ Linux ให้เตรียม Node.js ก่อน "
+#~ "ตรวจสอบตัวติดตั้งจากแท็กของรุ่นที่เผยแพร่ก่อนเรียกใช้ ตัวอย่างนี้ใช้ 6.10.1 "
+#~ "สคริปต์ในสาขาเริ่มต้นจะเปลี่ยนตาม main "
+#~ "และไม่ได้ตรึงไว้กับรุ่นที่เผยแพร่รุ่นใดรุ่นหนึ่ง"
 
 #~ msgctxt "page:get-started/index.html"
 #~ msgid "Client"
