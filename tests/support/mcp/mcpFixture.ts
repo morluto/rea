@@ -4,7 +4,7 @@ import {
   type ClientOptions,
 } from "@modelcontextprotocol/client";
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
-import { expect, test as base } from "vitest";
+import { expect, onTestFinished, test as base } from "vitest";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import {
   applyCompleteEvidenceByDefault,
@@ -46,6 +46,20 @@ export const linkFixtureClient = async (
       { cause },
     );
   }
+  return client;
+};
+
+export const fixtureClient = async (
+  server: McpServer,
+  ...owners: readonly { close(): Promise<unknown> }[]
+): Promise<Client> => {
+  const client = await linkFixtureClient(server, {
+    name: "rea-fixture",
+    version: "1",
+  });
+  onTestFinished(async () => {
+    for (const owner of [client, server, ...owners]) await owner.close();
+  });
   return client;
 };
 

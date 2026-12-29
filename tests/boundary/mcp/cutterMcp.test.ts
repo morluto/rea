@@ -14,7 +14,7 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { silentLogger } from "../../../src/logger.js";
-import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { fixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const assertUncertainEvidence = async (
   client: Client,
@@ -220,15 +220,7 @@ it("preserves live Cutter command Evidence and parity through the MCP boundary",
       providerEnvironment: { ...process.env, REA_CUTTER_BRIDGE_DIR: directory },
     },
   );
-  const client = await linkFixtureClient(server, {
-    name: "cutter-mcp-boundary",
-    version: "1",
-  });
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-    await session.close();
-  });
+  const client = await fixtureClient(server, session);
 
   const discovery = await client.callTool({
     name: "list_cutter_sessions",

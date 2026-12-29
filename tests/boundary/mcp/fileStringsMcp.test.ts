@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it, onTestFinished, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
@@ -24,7 +24,7 @@ import {
   MAX_FILE_STRINGS,
 } from "../../../src/domain/native/fileStrings.js";
 import { createServer } from "../../../src/server/createServer.js";
-import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { fixtureClient } from "../../support/mcp/mcpFixture.js";
 import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 
 const connect = async (name: string, agentBudgetBytes?: number) => {
@@ -41,12 +41,7 @@ const connect = async (name: string, agentBudgetBytes?: number) => {
           },
         },
   );
-  const client = await linkFixtureClient(server, { name, version: "1" });
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-    await session.close();
-  });
+  const client = await fixtureClient(server, session);
   return { client, session };
 };
 

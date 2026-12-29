@@ -55,10 +55,7 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
 import { createJadxProtocolFixture } from "../../fixtures/android/jadx.js";
-import {
-  callStructured,
-  linkFixtureClient,
-} from "../../support/mcp/mcpFixture.js";
+import { callStructured, fixtureClient } from "../../support/mcp/mcpFixture.js";
 import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";
 import { observeTrackedToolCall } from "../../support/mcpToolCallObserver.js";
 
@@ -596,15 +593,7 @@ it("rejects unavailable retention, invalid selectors and cancellation before pro
     { kind: "fixed", analysis: session },
     { androidAnalysis: provider },
   );
-  const client = await linkFixtureClient(server, {
-    name: "android-fixed-summary",
-    version: "1",
-  });
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-    await session.close();
-  });
+  const client = await fixtureClient(server, session);
   const reply = await client.callTool({
     name: "inspect_android_package",
     arguments: { path: "/missing.apk", detail: "summary" },

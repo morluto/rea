@@ -18,7 +18,7 @@ import {
 } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
-import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { fixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const buildActiveNvsPage = (
   namespaceName: string,
@@ -78,12 +78,7 @@ const connectNvsClient = async (
     { kind: "session", session },
     { environment, logger: silentLogger },
   );
-  const client = await linkFixtureClient(server, { name, version: "1" });
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-    await session.close();
-  });
+  const client = await fixtureClient(server, session);
   return client;
 };
 

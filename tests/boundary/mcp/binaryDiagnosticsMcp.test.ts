@@ -38,7 +38,10 @@ import {
 } from "../../fixtures/binaryDiagnostics/nativeExports.js";
 import { parseNativeExports } from "../../../src/domain/native/nativeExportParser.js";
 import { createNativeExportsService } from "../../../src/composition/binaryDiagnostics/nativeExports.js";
-import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
+import {
+  linkFixtureClient,
+  fixtureClient,
+} from "../../support/mcp/mcpFixture.js";
 
 it("reports the exhausted native export allowance through MCP", async () => {
   const root = await createTestTempDirectory("rea-native-export-mcp-limits-");
@@ -114,15 +117,7 @@ it.each(["inspect_native_exports", "inspect_byte_entropy"] as const)(
         : { nativeExports: service },
       { logger: silentLogger },
     );
-    const client = await linkFixtureClient(server, {
-      name: "exports-preflight-client",
-      version: "1",
-    });
-    onTestFinished(async () => {
-      await client.close();
-      await server.close();
-      await service.close();
-    });
+    const client = await fixtureClient(server, service);
     const schemas = await advertisedMcpToolSchemas(client, name);
     expect(
       schemas.ajv.validate(schemas.inputSchema, {

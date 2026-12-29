@@ -12,7 +12,7 @@ import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
-import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { fixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const connectImportSession = async () => {
   const root = await createTestTempDirectory("rea-mcp-import-lifecycle-");
@@ -191,16 +191,7 @@ it("reports newly committed Unknown revisions and counts a repeated import once"
     throw new Error("Evidence import must not start a binary provider");
   });
   const server = createServer({ kind: "session", session });
-  const client = await linkFixtureClient(server, {
-    name: "import-counts",
-    version: "1",
-  });
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-    await session.close();
-    await source.close();
-  });
+  const client = await fixtureClient(server, session, source);
   const first = await client.callTool({
     name: "import_evidence_bundle",
     arguments: { path },
