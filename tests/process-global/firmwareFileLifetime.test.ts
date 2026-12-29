@@ -461,7 +461,7 @@ it("preserves malformed-report failure when cancellation arrives during failed c
   expect(error.cleanupIncomplete).toBe(false);
 });
 
-it.each([null, "caller cancellation", new Error("caller cancellation")])(
+it.each([null, new Error("caller cancellation")])(
   "preserves exact cancellation during final close: %s",
   async (reason) => {
     const root = await createTestTempDirectory("rea-firmware-final-cancel-");

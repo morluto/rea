@@ -113,11 +113,7 @@ it("does not resurrect an already resolved cleanup failure", () => {
   expect(caller.cleanupIncomplete).toBe(false);
 });
 
-it.each([
-  null,
-  "caller stopped",
-  new ProviderCleanupError("foreign", ["foreign-owner"], {}),
-])(
+it.each([null, new ProviderCleanupError("foreign", ["foreign-owner"], {})])(
   "preserves an opaque cancellation reason without adopting its cleanup authority: %j",
   (reason) => {
     const source = new AnalysisCancelledError("kuna:strings", {

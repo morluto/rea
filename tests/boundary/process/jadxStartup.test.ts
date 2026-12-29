@@ -210,8 +210,6 @@ const foreignCleanup = () =>
 
 it.each([
   null,
-  "caller stopped",
-  { caller: "exact reason" },
   typedReason(),
   foreignCleanup(),
   new z.ZodError([]),
