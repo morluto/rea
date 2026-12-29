@@ -28,35 +28,11 @@ function initializeGuideSearch() {
   updateLabels();
 
   const locale = () => document.documentElement.lang || undefined;
-  const normalize = (text) => {
-    const normalized = (
-      /^fa(?:-|$)/i.test(locale()) ? persianSearchText(text) : text
-    )
-      .normalize("NFC")
-      .replaceAll(/[أإآٱ]/gu, "ا")
-      .replaceAll(/[\u064b-\u0652]/gu, "")
-      .replaceAll(/[‘’]/g, "'")
-      .replaceAll(/«\s?|\s?»|[“”„「」]/gu, '"')
-      .toLocaleLowerCase(locale());
-    if (/^el(?:-|$)/i.test(locale()))
-      return normalized
-        .normalize("NFD")
-        .replaceAll(/[\u0300-\u036f]/gu, "")
-        .replaceAll("ς", "σ");
-    return /^ru(?:-|$)/i.test(locale())
-      ? normalized.replaceAll("ё", "е")
-      : foldLatinAccents(normalized, locale());
-  };
   let revision = 0;
   let query = "";
   let request;
   const labels = new Map();
   let labelLocale;
-  async function loadGuides() {
-    const response = await fetch(url);
-    if (!response.ok) throw new Error(response.statusText);
-    return response.json();
-  }
 
   function clearResults() {
     revision++;
@@ -71,7 +47,7 @@ function initializeGuideSearch() {
     if (!query) return;
     const current = revision;
     try {
-      request ??= loadGuides();
+      request ??= loadGuides(url);
       const guides = await request;
       if (current !== revision) return;
       const language = locale();
@@ -79,18 +55,10 @@ function initializeGuideSearch() {
         labels.clear();
         labelLocale = language;
       }
-      const matches = searchGuides(guides, query, normalize, labels, language);
+      const matches = searchGuides(guides, query, labels, language);
       const count = matches.length;
       if (count) {
-        const items = matches.map(({ label, path }) => {
-          const link = document.createElement("a");
-          link.href = new URL(path, url);
-          link.textContent = label;
-          const item = document.createElement("li");
-          item.append(link);
-          return item;
-        });
-        results.append(...items);
+        results.append(...matches.map((match) => guideResultItem(match, url)));
         status.className = "sr-only";
         setStatus(() =>
           t("Results ({count})", {
@@ -135,6 +103,41 @@ function initializeGuideSearch() {
 
 initializeGuideSearch();
 
+async function loadGuides(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(response.statusText);
+  return response.json();
+}
+
+function guideResultItem({ label, path }, url) {
+  const link = document.createElement("a");
+  link.href = new URL(path, url);
+  link.textContent = label;
+  const item = document.createElement("li");
+  item.append(link);
+  return item;
+}
+
+function normalizeGuideText(text, language) {
+  const normalized = (
+    /^fa(?:-|$)/i.test(language) ? persianSearchText(text) : text
+  )
+    .normalize("NFC")
+    .replaceAll(/[أإآٱ]/gu, "ا")
+    .replaceAll(/[\u064b-\u0652]/gu, "")
+    .replaceAll(/[‘’]/g, "'")
+    .replaceAll(/«\s?|\s?»|[“”„「」]/gu, '"')
+    .toLocaleLowerCase(language);
+  if (/^el(?:-|$)/i.test(language))
+    return normalized
+      .normalize("NFD")
+      .replaceAll(/[\u0300-\u036f]/gu, "")
+      .replaceAll("ς", "σ");
+  return /^ru(?:-|$)/i.test(language)
+    ? normalized.replaceAll("ё", "е")
+    : foldLatinAccents(normalized, language);
+}
+
 function foldGuideCharacters(text) {
   return text
     .replaceAll(/[\uFF01-\uFF5E\uFF61-\uFF9F]+/gu, (run) =>
@@ -147,7 +150,8 @@ function foldGuideCharacters(text) {
     );
 }
 
-function searchGuides(guides, query, normalize, labels, language) {
+function searchGuides(guides, query, labels, language) {
+  const normalize = (text) => normalizeGuideText(text, language);
   const foldedQuery = foldGuideCharacters(query).replaceAll(/\s+/gu, " ");
   const terms = foldedQuery.split(" ").map(normalize).filter(Boolean);
   if (!terms.length) return [];
