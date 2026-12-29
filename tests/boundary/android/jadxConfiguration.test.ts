@@ -35,6 +35,7 @@ import {
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 import { writeJadxJarInventory } from "../../fixtures/android/jadxJar.js";
+import { writeShellStub } from "../../fixtures/shellStub.js";
 
 const inspectJadxAvailability = (
   environment: Parameters<typeof inspectAvailability>[0],
@@ -400,8 +401,7 @@ it("reports a killed Java probe as unresolved instead of missing runtime", async
   const java = join(root, "fake-jdk", "bin", "java");
   await mkdir(dirname(java), { recursive: true });
   await writeJadxJarInventory(jar);
-  await writeFile(java, "#!/bin/sh\nexec sleep 30\n");
-  await chmod(java, 0o700);
+  await writeShellStub(java, "exec sleep 30\n");
 
   const availability = await inspectJadxAvailability(
     { REA_JADX_MCP_JAR: jar, JAVA_HOME: join(root, "fake-jdk") },

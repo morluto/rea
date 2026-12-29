@@ -83,6 +83,7 @@ it.each(["probe", "configuration"] as const)(
         await vi.advanceTimersByTimeAsync(9_999);
         expect(signal.aborted).toBe(false);
         await vi.advanceTimersByTimeAsync(1);
+        expect(signal.aborted).toBe(true);
         stopped = new ProcessOwnershipInspectionCancelled(signal.reason);
         throw stopped;
       },
