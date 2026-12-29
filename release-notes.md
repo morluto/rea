@@ -6139,6 +6139,7 @@
 * **capabilities:** derive the native session tool list from its contract groups ([#10608](https://github.com/morluto/rea/issues/10608)) ([aa975f2](https://github.com/morluto/rea/commit/aa975f2a5a547ebbacefdf0452402834dd66852e))
 * **captures:** run both recording producers through one suite ([#26401](https://github.com/morluto/rea/issues/26401)) ([e3b2742](https://github.com/morluto/rea/commit/e3b2742eaf747c4c04e4c9edca3032724e014a54))
 * **captures:** verify heap recovery through the selected decoder ([#24784](https://github.com/morluto/rea/issues/24784)) ([ba3be75](https://github.com/morluto/rea/commit/ba3be75900d99db43ae1e6bb8702f570ff9b63c3))
+* **cargo:** check manifest rules on the parser ([#26554](https://github.com/morluto/rea/issues/26554)) ([c9dcb9b](https://github.com/morluto/rea/commit/c9dcb9b0cd381dcac5baed5effb0098f68e94327))
 * **cargo:** remove duplicate cases and shrink the allowance inputs ([#24838](https://github.com/morluto/rea/issues/24838)) ([0ada743](https://github.com/morluto/rea/commit/0ada743ebc8e4946755079ef783d9529626ef951))
 * check debug companion refusals on every platform ([#26224](https://github.com/morluto/rea/issues/26224)) ([f80f02a](https://github.com/morluto/rea/commit/f80f02a4f82e07855befb476289e484c43ab579c))
 * check duplicated acceptance rules at one level ([#24105](https://github.com/morluto/rea/issues/24105)) ([fc9be81](https://github.com/morluto/rea/commit/fc9be8162b161ff92efbec38d4ec4280a0e35541))
