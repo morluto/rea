@@ -850,6 +850,30 @@ it("selects a registry guard when a named test changes or moves", () => {
   ).toEqual([inventory, moved, guard]);
 });
 
+it("traces changed tests through JS aliases, encoded imports and relative URLs", () => {
+  const first = "tests/evaluation/First.test.ts";
+  const second = "tests/evaluation/Second.test.ts";
+  const encoded = "tests/evaluation/encoded.test.ts";
+  const plain = "tests/evaluation/plain.test.ts";
+  const relative = "tests/evaluation/First.test.js/relative.test.ts";
+  const result = plan([first, second], {
+    [first]: "",
+    [second]: "",
+    [encoded]: 'import "./helper.js";',
+    "tests/evaluation/helper.ts": 'import "./Second%2etest%2ejs";',
+    [plain]: 'import "./First.test.js";',
+    [relative]: 'new URL(".", import.meta.url);',
+    "tests/evaluation/other.test.ts": 'import "./other.js";',
+  });
+  expect(selectedFiles(result)).toEqual([
+    relative,
+    first,
+    second,
+    encoded,
+    plain,
+  ]);
+});
+
 it("keeps named tests and fixture readers together in mixed changes", () => {
   const first = "src/domain/First.test.ts";
   const second = "src/domain/Second.test.ts";
