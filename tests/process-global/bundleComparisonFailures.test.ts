@@ -75,10 +75,6 @@ it.each(["missing", "invalid", "cleanup"])(
       }
       await close();
     });
-    onTestFinished(async () => {
-      close.mockRestore();
-      for (const owner of owners) await owner.close();
-    });
 
     const result = await compareEvidenceBundlesCommand({ leftPath, rightPath });
     expect(result.ok).toBe(false);
@@ -371,15 +367,11 @@ it.each([
     const { path } = await validBundleFile(directory);
     const output = join(directory, "output.json");
     const attempts = new Map<OwnedFileHandle, number>();
-    const close = interceptFileCloses(async ({ owner, close }) => {
+    interceptFileCloses(async ({ owner, close }) => {
       const attempt = (attempts.get(owner) ?? 0) + 1;
       attempts.set(owner, attempt);
       if (attempt < 3) throw new Error("retryable descriptor close failure");
       return close();
-    });
-    onTestFinished(async () => {
-      close.mockRestore();
-      for (const owner of attempts.keys()) await owner.close();
     });
     let stdout = "";
     const previousExitCode = process.exitCode;

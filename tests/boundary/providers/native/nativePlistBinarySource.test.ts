@@ -1,7 +1,7 @@
-import { open, truncate, writeFile, type FileHandle } from "node:fs/promises";
+import { truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { expect, it, onTestFinished, vi } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 
 import {
   AnalysisCancelledError,
@@ -21,6 +21,7 @@ import {
   nativeMachoTarget,
 } from "../../../fixtures/nativeCommands.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
+import { interceptFileHandles } from "../../../support/interceptFileHandles.js";
 
 class BinaryNativeRunner extends NativeFixtureRunner {
   readonly tools: string[] = [];
@@ -105,21 +106,15 @@ const afterNextRead = async (
   path: string,
   action: () => void | Promise<void>,
 ) => {
-  const probe = await open(path, "r");
-  const prototype = Object.getPrototypeOf(probe) as FileHandle;
-  await probe.close();
-  const originalRead = prototype.read;
-  const read = vi
-    .spyOn(prototype, "read")
-    .mockImplementationOnce(async function (
-      this: FileHandle,
-      ...args: Parameters<FileHandle["read"]>
-    ) {
-      const result = await Reflect.apply(originalRead, this, args);
+  interceptFileHandles(
+    "read",
+    async ({ args, run }) => {
+      const result = await run(...args);
       await action();
       return result;
-    });
-  onTestFinished(() => read.mockRestore());
+    },
+    { once: true },
+  );
 };
 
 it("reports the final size when the plist grows beyond the input allowance during a read", async () => {
@@ -287,21 +282,19 @@ it("preserves the exact caller cancellation reason during a binary read", async 
 
 it("preserves a physical EIO when a pending binary read is then aborted", async () => {
   const { root, path } = await binaryPath();
-  const probe = await open(path, "r");
-  const prototype = Object.getPrototypeOf(probe) as FileHandle;
-  await probe.close();
   const reason = { caller: "abort-then-eio" };
   const primary = Object.assign(new Error("controlled binary read EIO"), {
     code: "EIO",
   });
   const controller = new AbortController();
-  const read = vi
-    .spyOn(prototype, "read")
-    .mockImplementationOnce(async function (this: FileHandle) {
+  interceptFileHandles(
+    "read",
+    async () => {
       controller.abort(reason);
       throw primary;
-    });
-  onTestFinished(() => read.mockRestore());
+    },
+    { once: true },
+  );
   const client = binaryClient(
     root,
     new BinaryNativeRunner({ file: "Apple binary property list\n" }),
@@ -320,26 +313,25 @@ it("preserves a physical EIO when a pending binary read is then aborted", async 
 
 it("retains the exact binary descriptor owner when reading and closing fail", async () => {
   const { root, path } = await binaryPath();
-  const probe = await open(path, "r");
-  const prototype = Object.getPrototypeOf(probe) as FileHandle;
-  await probe.close();
   const primary = Object.assign(new Error("controlled binary read failure"), {
     code: "EIO",
   });
   const cleanup = new Error("controlled binary descriptor close failure");
   let attempts = 0;
   let release: (() => Promise<void>) | undefined;
-  const read = vi
-    .spyOn(prototype, "read")
-    .mockImplementationOnce(async function (this: FileHandle) {
-      release = this.close.bind(this);
-      this.close = async () => {
+  const read = interceptFileHandles(
+    "read",
+    async ({ handle }) => {
+      release = handle.close.bind(handle);
+      handle.close = async () => {
         attempts += 1;
         if (attempts < 3) throw cleanup;
         await release!();
       };
       throw primary;
-    });
+    },
+    { once: true },
+  );
   onTestFinished(async () => {
     read.mockRestore();
     await release?.();

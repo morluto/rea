@@ -1483,9 +1483,8 @@ it.each([0, 1, 2, 3])(
       { path: "lib/arm64-v8a/libapp.so", bytes: aotImage() },
     ]);
     const owners: OwnedFileHandle[] = [];
-    const originalClose = OwnedFileHandle.prototype.close;
     let failing = true;
-    const close = interceptFileCloses(async ({ owner, close }) => {
+    interceptFileCloses(async ({ owner, close }) => {
       if (!owners.includes(owner)) owners.push(owner);
       if (failing && owners[stage] === owner)
         throw new Error("handle close refused");
@@ -1499,8 +1498,6 @@ it.each([0, 1, 2, 3])(
     onTestFinished(async () => {
       failing = false;
       await provider.close();
-      for (const owner of owners) await originalClose.call(owner);
-      close.mockRestore();
     });
     const result = await provider.execute({
       operation: "inspect_dart_aot",

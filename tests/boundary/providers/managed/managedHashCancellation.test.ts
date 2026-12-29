@@ -10,6 +10,7 @@ import { ManagedStaticProvider } from "../../../../src/dotnet/ManagedStaticProvi
 import { RegularFileCleanupFailure } from "../../../../src/filesystem/OwnedRegularFile.js";
 import { OwnedFileHandle } from "../../../../src/filesystem/OwnedFileHandle.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
+import { interceptFileHandles } from "../../../support/interceptFileHandles.js";
 
 it.each([
   { denyClose: false, reasonKind: "filesystem" },
@@ -32,9 +33,7 @@ it.each([
     if (!initial.ok) throw initial.error;
 
     const admitted = await open(path, "r");
-    const prototype = Object.getPrototypeOf(admitted) as FileHandle;
     await admitted.close();
-    const originalRead = prototype.read;
     const controller = new AbortController();
     const reason =
       reasonKind === "cleanup"
@@ -55,24 +54,22 @@ it.each([
     let permitClose = !denyClose;
     const deniedHandles: FileHandle[] = [];
     let restoreClose: (() => void) | undefined;
-    const read = vi.spyOn(prototype, "read").mockImplementation(async function (
-      this: FileHandle,
-      ...args
-    ) {
+    const read = interceptFileHandles("read", async ({ handle, args, run }) => {
       readCount += 1;
-      const result: Awaited<ReturnType<FileHandle["read"]>> =
-        await Reflect.apply(originalRead, this, args);
+      const result = await run(...args);
       if (result.bytesRead > 0 && cancelledHandle === undefined) {
-        cancelledHandle = this;
+        cancelledHandle = handle;
         if (denyClose) {
-          const originalClose = this.close.bind(this);
-          const close = vi.spyOn(this, "close").mockImplementation(async () => {
-            if (!permitClose) {
-              deniedHandles.push(this);
-              throw new Error("fixture managed descriptor close denied");
-            }
-            await originalClose();
-          });
+          const originalClose = handle.close.bind(handle);
+          const close = vi
+            .spyOn(handle, "close")
+            .mockImplementation(async () => {
+              if (!permitClose) {
+                deniedHandles.push(handle);
+                throw new Error("fixture managed descriptor close denied");
+              }
+              await originalClose();
+            });
           restoreClose = () => close.mockRestore();
         }
         controller.abort(reason);
@@ -142,21 +139,14 @@ it("preserves an independent read failure when cancellation races with it", asyn
   const client = new ManagedStaticProvider().createClient(parsed.value);
   const initial = await client.execute("inspect_managed_artifact", {});
   if (!initial.ok) throw initial.error;
-  const admitted = await open(path, "r");
-  const prototype = Object.getPrototypeOf(admitted) as FileHandle;
-  await admitted.close();
-  const originalRead = prototype.read;
   const controller = new AbortController();
   const failure = Object.assign(new Error("fixture source read failure"), {
     code: "EACCES",
   });
   let failedHandle: FileHandle | undefined;
-  const read = vi.spyOn(prototype, "read").mockImplementation(async function (
-    this: FileHandle,
-    ...args
-  ) {
-    await Reflect.apply(originalRead, this, args);
-    failedHandle = this;
+  const read = interceptFileHandles("read", async ({ handle, args, run }) => {
+    await run(...args);
+    failedHandle = handle;
     controller.abort(new Error("independent cancellation"));
     throw failure;
   });

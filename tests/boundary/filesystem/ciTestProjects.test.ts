@@ -95,6 +95,12 @@ describe("canonical test-project ownership", () => {
     );
   });
 
+  it("preserves include and exclude matches across repeated separators", () => {
+    expect(projectForTest("tests/boundary//cli/example.test.ts")).toBe(
+      projectForTest("tests/boundary/cli/example.test.ts"),
+    );
+  });
+
   it("owns the Hopper real-provider conformance test as built and requires preparation", () => {
     const testPath =
       "tests/conformance/providers/hopper/realHopperSearch.test.ts";

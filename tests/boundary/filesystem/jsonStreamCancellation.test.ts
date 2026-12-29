@@ -1,10 +1,11 @@
-import { open, writeFile, type FileHandle } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { readJsonObjectMembersFile } from "../../../src/application/JsonFiles.js";
 import { RegularFileOperationCancelled } from "../../../src/filesystem/RegularFile.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { phaseArrival, phaseGate } from "../../support/lifecycleHarness.js";
+import { interceptFileHandles } from "../../support/interceptFileHandles.js";
 
 const observedStream = vi.hoisted(() => ({
   stream: undefined as
@@ -86,28 +87,14 @@ it.each([
     const consumerGate = phaseGate();
     const eof = phaseArrival();
     let eofObserved = false;
-    const probe = await open(path, "r");
-    const prototype = Object.getPrototypeOf(probe) as {
-      read(
-        this: FileHandle,
-        ...args: [Buffer, number, number, number | null]
-      ): Promise<{ readonly bytesRead: number; readonly buffer: Buffer }>;
-    };
-    await probe.close();
-    const read = prototype.read;
-    const reading = vi
-      .spyOn(prototype, "read")
-      .mockImplementation(async function (
-        this: FileHandle,
-        ...args: [Buffer, number, number, number | null]
-      ) {
-        const value = await read.call(this, ...args);
-        if (value.bytesRead === 0) {
-          eofObserved = true;
-          eof.arrive();
-        }
-        return value;
-      });
+    const reading = interceptFileHandles("read", async ({ args, run }) => {
+      const value = await run(...args);
+      if (value.bytesRead === 0) {
+        eofObserved = true;
+        eof.arrive();
+      }
+      return value;
+    });
     const pending = readJsonObjectMembersFile(
       path,
       [

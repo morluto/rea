@@ -48,6 +48,7 @@ import {
 } from "./DenoStandalone.fixture.js";
 
 import { resolveArtifactReaderLimits } from "../../domain/artifactReaderLimits.js";
+import { interceptFileHandles } from "../../../tests/support/interceptFileHandles.js";
 
 const MAX_DENO_PATH_COMPONENT_BYTES = 255;
 
@@ -1845,16 +1846,10 @@ it.each(["retry", "independent caller", "physical failure"] as const)(
       new Error("Deno preparation read failed"),
       { code: "EIO" },
     );
-    const observed = await open(path, "r");
-    const prototype = Object.getPrototypeOf(observed) as FileHandle;
-    const read = prototype.read;
     const artifactRead = phaseGate();
     let firstRead = true;
-    const spy = vi.spyOn(prototype, "read").mockImplementation(async function (
-      this: FileHandle,
-      ...args: Parameters<typeof read>
-    ) {
-      const result = await read.apply(this, args);
+    const spy = interceptFileHandles("read", async ({ args, run }) => {
+      const result = await run(...args);
       if (firstRead) {
         firstRead = false;
         await artifactRead.hold();
@@ -1899,7 +1894,6 @@ it.each(["retry", "independent caller", "physical failure"] as const)(
       artifactRead.release();
       await Promise.allSettled(pending);
       spy.mockRestore();
-      await observed.close();
       await reader.close();
     }
   },

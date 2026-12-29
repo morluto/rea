@@ -23,7 +23,7 @@ export const interceptFileCloses = (
     const closed = await Promise.allSettled(
       [...seen]
         .filter(({ handle }) => handle.fd >= 0)
-        .map(({ handle }) => handle.close()),
+        .map((owner) => nativeClose.call(owner)),
     );
     const failures = closed.flatMap((result) =>
       result.status === "rejected" ? [result.reason as unknown] : [],

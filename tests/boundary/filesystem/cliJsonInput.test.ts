@@ -481,10 +481,6 @@ describe("CLI JSON file cleanup", () => {
       onClose?.();
       throw new Error("injected file close failure");
     });
-    onTestFinished(async () => {
-      close.mockRestore();
-      for (const owner of owners) await owner.close();
-    });
     return { owners, close };
   };
 

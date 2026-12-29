@@ -11,7 +11,7 @@ import type { Stats } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import {
@@ -28,6 +28,7 @@ import {
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { phaseGate } from "../../support/lifecycleHarness.js";
 import { interceptFileCloses } from "../../support/interceptFileCloses.js";
+import { interceptFileHandles } from "../../support/interceptFileHandles.js";
 
 const pageFile = async (contents = "<h1>local</h1>") => {
   const directory = await createTestTempDirectory("rea-file-page-");
@@ -298,24 +299,15 @@ describe("file: page screenshots", () => {
   it("leaves the digest out when the file grows while it is hashed", async () => {
     const page = await pageFile("<h1>before</h1>");
     const browser = await fakeWithFilePage(page.url);
-    const probe = await open(page.path);
-    const FileHandle = Object.getPrototypeOf(probe) as {
-      read: (...args: unknown[]) => Promise<unknown>;
-    };
-    await probe.close();
     const identity = await stat(page.path);
-    const read = FileHandle.read;
     let injected = false;
-    const readSpy = vi
-      .spyOn(FileHandle, "read")
-      .mockImplementation(async function (this: FileHandle, ...args) {
-        if (!injected && (await sameFile(this, identity))) {
-          injected = true;
-          await appendFile(page.path, "<p>after</p>");
-        }
-        return await read.apply(this, args);
-      });
-    onTestFinished(() => readSpy.mockRestore());
+    interceptFileHandles("read", async ({ handle, args, run }) => {
+      if (!injected && (await sameFile(handle, identity))) {
+        injected = true;
+        await appendFile(page.path, "<p>after</p>");
+      }
+      return await run(...args);
+    });
     await unrelatedFileIo(page.directory);
     expect(injected).toBe(false);
     const result = await capture(browser.endpoint, [page.path]);
@@ -380,24 +372,19 @@ describe("file: page screenshots", () => {
 it("drains an active file hash before retrying its failed close at shutdown", async () => {
   const page = await pageFile();
   const browser = await fakeWithFilePage(page.url);
-  const probe = await open(page.path);
-  const FileHandle = Object.getPrototypeOf(probe) as {
-    read: (...args: unknown[]) => Promise<unknown>;
-  };
-  await probe.close();
   const identity = await stat(page.path);
   const reading = phaseGate();
-  const read = FileHandle.read;
   let held = false;
-  const readSpy = vi
-    .spyOn(FileHandle, "read")
-    .mockImplementation(async function (this: FileHandle, ...args) {
-      if (!held && (await sameFile(this, identity))) {
+  const readSpy = interceptFileHandles(
+    "read",
+    async ({ handle, args, run }) => {
+      if (!held && (await sameFile(handle, identity))) {
         held = true;
         await reading.hold();
       }
-      return await read.apply(this, args);
-    });
+      return await run(...args);
+    },
+  );
   let closeCalls = 0;
   const closeSpy = interceptFileCloses(async ({ owner, close }) => {
     if (await sameFile(owner.handle, identity)) {
