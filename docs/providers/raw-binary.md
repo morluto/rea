@@ -35,14 +35,15 @@ The example maps a 32-bit ARM-state image at `0x8000`. For `arm` without
 For Cortex-M firmware, select the Thumb decoder with `architecture_variant`.
 See [ARM M-profile images](#arm-m-profile-images).
 
-`architecture` is one of `x86`, `x86_64`, `arm`, `arm64`, `6502`, `m68k`, or `8051`. `entry_point` is a
+`architecture` is one of `x86`, `x86_64`, `arm`, `arm64`, `6502`, `m68k`, `8051`, or `mcs96`. `entry_point` is a
 hexadecimal address of the form `0x…`. The complete file is mapped starting at
 that address, and Ghidra seeds an `entry` function there before auto-analysis.
 Raw ARM entries without `architecture_variant` and AArch64 entries must be
 4-byte aligned; an ARM entry with an `architecture_variant` must be 2-byte
-aligned; m68k entries must be 2-byte aligned; x86, x86_64, 6502 and 8051 entries
-may be byte-aligned.
-For 6502 and 8051, the entry and complete mapped file must fit within `0x0000..0xffff`;
+aligned; m68k entries must be 2-byte aligned; x86, x86_64, 6502, 8051 and mcs96
+entries may be byte-aligned.
+For 6502, 8051 and mcs96, the entry and complete mapped file must fit within
+`0x0000..0xffff`;
 images that cross the 16-bit boundary are rejected before provider startup.
 For m68k, the mapping must fit within `0x0..0xffffffff`.
 `open_binary` and an open `binary_session` return the canonical `entry_point`
@@ -63,6 +64,7 @@ m68k and 8051 are big-endian and the others are little-endian.
 | 6502         | `6502:LE:16:default`  | `default`        |
 | m68k         | `68000:BE:32:default` | `default`        |
 | 8051         | `8051:BE:16:default`  | `default`        |
+| mcs96        | `MCS96:LE:16:default` | `default`        |
 
 Compiler specifications select analysis conventions; they do not identify the
 original compiler or ABI of a headerless target. Ghidra's x86 languages do not
@@ -328,6 +330,32 @@ Windows Ghidra P0 does not admit 8051.
 
 There is no source-owned `verify:ghidra:8051` lane yet.
 
+## Intel MCS-96 (80C196)
+
+```bash
+rea inspect /absolute/path/to/image.bin --target-format raw-binary --architecture mcs96 --entry-point 0x2080 --provider ghidra --json
+rea decompile /absolute/path/to/image.bin 0x2080 --target-format raw-binary --architecture mcs96 --entry-point 0x2080 --provider ghidra --json
+```
+
+Select headerless Intel MCS-96 code with an explicit entry. Ghidra's
+`MCS96:LE:16:default` language decodes the 80C196 family in the 16-bit `ram`
+address space; the 8096, 80C196KB, KC, KD and NU parts share the instruction
+set it decodes. Evidence preserves `architecture: "mcs96"`, the selected
+language, entry, file digest and verified source mapping.
+
+The lane maps one file of at most 64 KiB from the entry address. An 80C196
+image usually starts at `0x0`, where the interrupt vector table at
+`0x2000`–`0x201F` and the reset entry at `0x2080` fall at their documented
+addresses. Pass the entry yourself, for example `0x2080`: REA does not read
+the reset instruction for you, and the entry byte must decode as an
+instruction because the lane seeds an `entry` function there. Internal SFR
+and register-file addresses (`0x0000`–`0x00FF`) are not file-backed;
+Ghidra's uninitialized blocks there are observations, not evidence.
+Part-specific SFR maps and bank switching are not modelled.
+Windows Ghidra P0 does not admit mcs96.
+
+There is no source-owned `verify:ghidra:mcs96` lane yet.
+
 ## Limitations
 
 - Headers are not discovered from file bytes. REA does not guess load
@@ -336,7 +364,8 @@ There is no source-owned `verify:ghidra:8051` lane yet.
   [`inspect_firmware_architecture_candidates`](../guides/firmware/firmware-architecture-candidates.md)
   to inspect ranked CPU, endianness, and Cortex-M base-address candidates
   offline first.
-- Big-endian ARM is unsupported; m68k and 8051 are the big-endian families.
+- Big-endian ARM is unsupported; m68k and 8051 are the big-endian families,
+  and mcs96, like 6502, is a 16-bit little-endian family.
   `architecture_variant` names only the ARM M profiles; no other processor of a
   family, such as the 65C02 or ColdFire, can be selected.
 - An M-profile load maps one segment: the file at its base. SRAM, peripheral and
