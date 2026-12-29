@@ -1702,9 +1702,6 @@ export class BinarySession
               bundleExecutableProvenance(active.target) ?? null,
           }
         : options;
-    // Bind any readiness this result earns to the Program generation that
-    // produced it: a reset landing while the result is in postprocessing
-    // must not be acknowledged by this older result.
     const sessionResetCountAtDispatch =
       capability.provider.id === "ghidra"
         ? this.#sessionResetCount(active.client)

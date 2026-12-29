@@ -409,8 +409,6 @@ describe("background analysis start", () => {
     ).toBe(true);
     await settle();
     expect((await analysisStart(session))?.state).toBe("preparing");
-    // Deferred creation still pending: a liveness probe would report blocked
-    // and retire the client, cancelling the session-owned attempt.
     if (clients[0] !== undefined) clients[0].reuseBlocked = true;
     const probes = clients[0]?.healthProbes;
     const reopened = await session.open(target);
@@ -450,8 +448,6 @@ describe("background analysis start", () => {
     const executing = session.execute("address_name", {});
     try {
       await awaitAcknowledgement(executeEntered, executing, "gated execution");
-      // Another call is cancelled and resets the Program while this older
-      // result is still in postprocessing.
       clients[0]?.resetProgram();
     } finally {
       releaseExecute?.();
