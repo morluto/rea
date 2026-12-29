@@ -29,6 +29,7 @@ import {
   type SetupNextStep,
 } from "../application/SetupNextStep.js";
 import { cliInvocation } from "../application/ClientRegistrationIdentity.js";
+import { providerDisplayName } from "./providerDisplayName.js";
 
 const promptStreams = {
   input: process.stdin,
@@ -365,17 +366,7 @@ const readyNextStep = (
     : `Next: ${nextStep.message}`;
 
 const readyProviders = (result: SetupResult): readonly string[] =>
-  result.doctor.availableProviders.map(displayProviderId);
-
-const PROVIDER_DISPLAY_NAMES: Readonly<Record<string, string>> = {
-  "binary-ninja": "Binary Ninja",
-  ida: "IDA",
-  jadx: "JADX",
-};
-
-const displayProviderId = (id: string): string =>
-  PROVIDER_DISPLAY_NAMES[id] ??
-  (id.length === 0 ? id : `${id[0]?.toUpperCase() ?? ""}${id.slice(1)}`);
+  result.doctor.availableProviders.map(providerDisplayName);
 
 const renderPreflight = (actions: readonly SetupAction[]): void => {
   writeLine("│");
