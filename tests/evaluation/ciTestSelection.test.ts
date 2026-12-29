@@ -596,6 +596,29 @@ it.each([
     unrelated: "scripts/ci/release-recovery.mjs",
   },
   {
+    kind: "release recovery",
+    inputs: ["scripts/ci/release-recovery.mjs"],
+    dedicated: [
+      ...releaseWorkflowTests,
+      "tests/boundary/filesystem/ciCodeqlScope.test.ts",
+      "tests/process-global/curatedWindowsLane.test.ts",
+    ],
+    unrelated: ".github/workflows/release-recovery.yml",
+  },
+  {
+    kind: "comment checker",
+    inputs: [
+      "scripts/lint/new-comments.mjs",
+      "scripts/lint/fixture-comments.mjs",
+    ],
+    dedicated: [
+      "tests/boundary/filesystem/ciPrEvents.test.ts",
+      "tests/boundary/filesystem/ciTestReports.test.ts",
+      "tests/boundary/filesystem/newComments.test.ts",
+    ],
+    unrelated: "scripts/ci/release-recovery.mjs",
+  },
+  {
     kind: "module owners",
     inputs: ["scripts/ci/test-owners.mjs"],
     dedicated: [...routingTests, ...Object.values(MODULE_TEST_OWNERS).flat()],
