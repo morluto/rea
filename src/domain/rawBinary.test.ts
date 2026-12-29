@@ -410,9 +410,9 @@ describe("raw-binary admission results", () => {
   // constraint. First computed at d6f88becd (930f0a2a9fbab817…); recomputed
   // after main's #10683 added the Thumb note to odd ARM entry refusals, and
   // after raw 8051 joined the refusal's family list (substituting the old
-  // list back reproduces ccc75843c2abfca5…), and after raw mcs96 joined it.
+  // list back reproduces ccc75843c2abfca5…).
   const ADMISSION_GRID_SHA256 =
-    "d29b0575d17a09ac26c2fde9cb35bf7513c5825b20ffd20c220656128f5d9486";
+    "3aa6c5c09efa516ddf8392f4aadba27b38b70d740454a364f1c5e5bcab2fc7fc";
   const PAIRING_GRID_SHA256 =
     "a26d5c49eefdc641524c0f031351778c00c1d367022ffaf40514560507ad9bbb";
   const architectures = [
