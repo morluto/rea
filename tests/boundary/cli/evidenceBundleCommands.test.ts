@@ -34,7 +34,6 @@ import {
   revisionBundle,
   hostileText,
   htmlBundle,
-  paginatedHtmlBundle,
 } from "../../../scripts/lib/browser-evidence-report-fixture.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
@@ -260,82 +259,6 @@ cliTest.for(["staging", "publication", "cleanup"] as const)(
           diagnostics: { html_report: { path: output, bytes: bytes.length } },
         },
       });
-    }
-  },
-);
-
-const executablePath = process.env.REA_BROWSER_EXECUTABLE ?? "";
-cliTest.runIf(Boolean(executablePath))(
-  "explores linked records and revisions from a local HTML file offline",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-html-browser-");
-    const source = join(root, "bundle.json");
-    const output = join(root, "report.html");
-    await writeFile(source, JSON.stringify(paginatedHtmlBundle()));
-    const result = await cli.run({
-      arguments: ["evidence-html", source, output],
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    const { chromium } = await import("playwright-core");
-    const browser = await chromium.launch({
-      executablePath,
-    });
-    try {
-      const page = await browser.newPage({
-        offline: true,
-        colorScheme: "light",
-      });
-      page.setDefaultTimeout(5000);
-      const url = pathToFileURL(output).href;
-      const failures: string[] = [];
-      page.on("request", (request) => {
-        if (request.url() !== url) failures.push(request.url());
-      });
-      page.on("pageerror", (error) => failures.push(error.message));
-      page.on("console", (message) => {
-        if (message.type() === "error") failures.push(message.text());
-      });
-      await page.goto(url);
-      const detail = page.locator("article");
-      await page.getByRole("button", { name: "Next page" }).click();
-      expect(await page.getByRole("status").innerText()).toBe("26–28 of 28");
-      await page.getByLabel("Confidence").selectOption("derived");
-      expect(await detail.innerText()).toContain(JSON.stringify(hostileText));
-      expect(await page.locator("img").count()).toBe(0);
-      expect(await detail.innerText()).toContain("Missing from bundle");
-      await detail.locator(".jump").click();
-      expect(await detail.locator(".jump").textContent()).toContain(
-        "summarize",
-      );
-      await page.getByText("Return to selection", { exact: false }).click();
-      expect(await detail.locator("h2").innerText()).toBe("summarize");
-      await page.getByRole("button", { name: "Reset" }).click();
-      await page.getByLabel("Subject", { exact: true }).selectOption({
-        label: await page
-          .locator("#subject option")
-          .filter({ hasText: "example.json" })
-          .innerText(),
-      });
-      expect(await page.getByRole("status").innerText()).toBe("1–1 of 1");
-      await page.getByRole("searchbox").fill("impossible-match");
-      await page.getByText("No matches", { exact: true }).waitFor();
-      await page.getByRole("searchbox").fill("INVALID.TEST");
-      await detail.getByText("summarize", { exact: true }).waitFor();
-      await page.getByRole("button", { name: /Questions/u }).click();
-      expect(await page.getByRole("status").innerText()).toBe("1–1 of 1");
-      expect(await detail.locator(".badge").textContent()).toBe(
-        "investigating",
-      );
-      await detail.getByText("Revision history").click();
-      await detail
-        .locator("pre")
-        .filter({ hasText: /"revision": 1/u })
-        .waitFor();
-      await page.getByRole("button", { name: "Dark mode" }).click();
-      expect(await page.locator("html").getAttribute("class")).toBe("dark");
-      expect(failures).toEqual([]);
-    } finally {
-      await browser.close();
     }
   },
 );

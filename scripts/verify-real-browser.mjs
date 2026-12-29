@@ -48,6 +48,7 @@ import { requireOrdinaryWindowsVerifierCaller } from "./lib/windows-ordinary-use
 import { verifyLargeScreenshotE2e } from "./lib/browser-screenshot-e2e.mjs";
 import { verifyViewportScreenshotE2e } from "./lib/browser-viewport-screenshot-e2e.mjs";
 import { verifyPopupEventCoverage } from "./lib/browser-popup-e2e.mjs";
+import { verifyBrowserEvidenceReport } from "./lib/browser-evidence-report-e2e.mjs";
 import { verifyBrowserNetworkEvidence } from "./lib/browser-network-e2e.mjs";
 import { verifyBrowserScriptExport } from "./lib/browser-script-export-e2e.mjs";
 import { verifyBrowserModules } from "./lib/browser-module-e2e.mjs";
@@ -101,6 +102,10 @@ await withVerifierCleanup(async () => {
   );
   if (!observed.ok) throw observed.error;
   assertObservation(observed.value, site.origin);
+  const evidenceReport = await verifyBrowserEvidenceReport(
+    endpoint,
+    scenarioCommands,
+  );
   const domDestinations = await verifyBrowserDomDestinations({
     cdp_endpoint: endpoint,
     target_id: target,
@@ -448,6 +453,7 @@ await withVerifierCleanup(async () => {
     captureMetadata,
     urlUserInfo,
     domDestinations,
+    evidenceReport,
     browserScenarioCli: true,
     browserScenarioAttachCleanup: "disconnected-external",
     browserScenarioLaunchCleanup: "terminated-owned-process",
