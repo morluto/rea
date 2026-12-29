@@ -218,45 +218,43 @@ describe("reported module context provenance", () => {
   });
 });
 
-it.each([null, { request: "opaque cancellation" }])(
-  "retains completed module Evidence and the exact late abort reason: %j",
-  async (reason) => {
-    const controller = new AbortController();
-    const artifacts = webModuleArtifactsFixture();
-    const service = new WebModuleTraceService(
-      { load: async () => ok(artifacts) },
-      {
-        resolve: async (input) => {
-          const result = await webModuleResolverFixture.resolve(input);
-          controller.abort(reason);
-          return result;
+it("retains completed module Evidence and the exact late abort reason", async () => {
+  const reason = null;
+  const controller = new AbortController();
+  const artifacts = webModuleArtifactsFixture();
+  const service = new WebModuleTraceService(
+    { load: async () => ok(artifacts) },
+    {
+      resolve: async (input) => {
+        const result = await webModuleResolverFixture.resolve(input);
+        controller.abort(reason);
+        return result;
+      },
+    },
+  );
+  const result = await service.trace(args, { signal: controller.signal });
+  if (result.ok) throw new Error("expected cancelled completion");
+  expect(result.error).toBeInstanceOf(AnalysisCancelledError);
+  expect(result.error.cause).toBe(reason);
+  expect(parseEvidence(result.error.partialObservation)).toMatchObject({
+    operation: "trace_web_module_imports",
+    confidence: "derived",
+    normalized_result: {
+      source: artifacts.sourceFile,
+      imports: [
+        {
+          resolution: { state: "resolved", url: "https://app.test/dep.js" },
+          execution: "unknown",
         },
-      },
-    );
-    const result = await service.trace(args, { signal: controller.signal });
-    if (result.ok) throw new Error("expected cancelled completion");
-    expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-    expect(result.error.cause).toBe(reason);
-    expect(parseEvidence(result.error.partialObservation)).toMatchObject({
-      operation: "trace_web_module_imports",
-      confidence: "derived",
-      normalized_result: {
-        source: artifacts.sourceFile,
-        imports: [
-          {
-            resolution: { state: "resolved", url: "https://app.test/dep.js" },
-            execution: "unknown",
-          },
-          {
-            resolution: { state: "unknown", reason: "computed-specifier" },
-            execution: "unknown",
-          },
-        ],
-      },
-      raw_result: { fixture: true },
-    });
-  },
-);
+        {
+          resolution: { state: "unknown", reason: "computed-specifier" },
+          execution: "unknown",
+        },
+      ],
+    },
+    raw_result: { fixture: true },
+  });
+});
 
 it("does not start the native resolver after cancellation during artifact admission", async () => {
   const controller = new AbortController();

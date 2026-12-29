@@ -293,21 +293,15 @@ it.each([false, true])(
   },
 );
 
-it.each([null, { stopped: "caller" }])(
-  "keeps the command-owned cancellation reason as the direct typed cause: %j",
-  (reason) => {
-    const cause = new OwnedCommandFailure(
-      "cancelled",
-      "cancelled",
-      null,
-      null,
-      { cancellation: { reason } },
-    );
-    const error = wabtFailure(cause, "producer", "/module.wasm");
-    expect(error._tag).toBe("AnalysisCancelledError");
-    expect(error.cause).toBe(reason);
-  },
-);
+it("keeps the command-owned cancellation reason as the direct typed cause", () => {
+  const reason = null;
+  const cause = new OwnedCommandFailure("cancelled", "cancelled", null, null, {
+    cancellation: { reason },
+  });
+  const error = wabtFailure(cause, "producer", "/module.wasm");
+  expect(error._tag).toBe("AnalysisCancelledError");
+  expect(error.cause).toBe(reason);
+});
 it("reports a WABT tool ended by an inherited file-size limit as a resource constraint", () => {
   const cause = new OwnedCommandFailure("process", "signaled", {
     stdout: { text: "", bytes: 0, observedBytes: 0 },

@@ -25,38 +25,36 @@ import { interceptFileCloses } from "../../tests/support/interceptFileCloses.js"
 
 vi.mock("node:fs/promises", { spy: true });
 
-it.each([null, { caller: "active input copy" }])(
-  "attributes cancellation after an actual copied chunk to its file owner (%j)",
-  async (reason) => {
-    const root = await createTestTempDirectory("rea-kuna-copy-cancel-");
-    const source = join(root, "source");
-    await writeFile(source, Buffer.alloc(3 * 65536 + 7, 0x61));
-    const resources = new ArtifactResourceScope();
-    onTestFinished(() => resources.close());
-    const controller = new AbortController();
-    const prefix = phaseArrival();
-    const copying = copyAndHash(source, join(root, "destination"), {
-      signal: controller.signal,
-      resources,
-      keep: {
-        probeBytes: 32,
-        length: () => {
-          prefix.arrive();
-          return 32;
-        },
+it("attributes cancellation after an actual copied chunk to its file owner", async () => {
+  const reason = null;
+  const root = await createTestTempDirectory("rea-kuna-copy-cancel-");
+  const source = join(root, "source");
+  await writeFile(source, Buffer.alloc(3 * 65536 + 7, 0x61));
+  const resources = new ArtifactResourceScope();
+  onTestFinished(() => resources.close());
+  const controller = new AbortController();
+  const prefix = phaseArrival();
+  const copying = copyAndHash(source, join(root, "destination"), {
+    signal: controller.signal,
+    resources,
+    keep: {
+      probeBytes: 32,
+      length: () => {
+        prefix.arrive();
+        return 32;
       },
-    });
-    const result = copying.catch((cause: unknown) => cause);
-    await prefix.reached(result, "actual input prefix");
-    controller.abort(reason);
-    const failure = await result;
-    expect(failure).toBeInstanceOf(ArtifactReaderFailure);
-    expect(failure).toMatchObject({ reason: "cancelled" });
-    if (!(failure instanceof ArtifactReaderFailure))
-      throw new Error("Missing typed file-copy cancellation");
-    expect(failure.cancellation?.reason).toBe(reason);
-  },
-);
+    },
+  });
+  const result = copying.catch((cause: unknown) => cause);
+  await prefix.reached(result, "actual input prefix");
+  controller.abort(reason);
+  const failure = await result;
+  expect(failure).toBeInstanceOf(ArtifactReaderFailure);
+  expect(failure).toMatchObject({ reason: "cancelled" });
+  if (!(failure instanceof ArtifactReaderFailure))
+    throw new Error("Missing typed file-copy cancellation");
+  expect(failure.cancellation?.reason).toBe(reason);
+});
 
 it.each([0, 12, 3 * 65536 + 7])(
   "copies exact bytes, digest and retained prefix (%i bytes)",

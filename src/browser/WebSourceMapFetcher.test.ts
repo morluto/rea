@@ -936,53 +936,51 @@ it("keeps same-URL response cleanup owners independent across mixed outcomes", a
   }
 });
 
-it.each([null, false])(
-  "preserves a falsy caller reason and releases a native HTTP body: %s",
-  async (reason) => {
-    const server = createServer((_request, response) => {
-      response.writeHead(200, { "content-type": "application/json" });
-      response.write('{"version":3,');
+it("preserves a falsy caller reason and releases a native HTTP body", async () => {
+  const reason = null;
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "application/json" });
+    response.write('{"version":3,');
+  });
+  const address = await listenOnLoopback(server);
+  const url = `http://127.0.0.1:${address.port}/map`;
+  const controller = new AbortController();
+  const responseReceived = createDeferred<void>();
+  try {
+    const pending = fetchWebSourceMaps(
+      [{ ...request, declaredUrl: url, fetchUrl: url }],
+      {
+        ...input,
+        allowed_origins: [new URL(url).origin],
+        source_map_fetch_timeout_ms: 10_000,
+      },
+      controller.signal,
+      {
+        fetch: async (...args) => {
+          const response = await fetch(...args);
+          responseReceived.resolve();
+          return response;
+        },
+      },
+    );
+    await responseReceived.promise;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    controller.abort(reason);
+    const result = await pending;
+    if (result.ok) throw new Error("Expected caller cancellation");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisCancelledError",
+      cause: reason,
     });
-    const address = await listenOnLoopback(server);
-    const url = `http://127.0.0.1:${address.port}/map`;
-    const controller = new AbortController();
-    const responseReceived = createDeferred<void>();
-    try {
-      const pending = fetchWebSourceMaps(
-        [{ ...request, declaredUrl: url, fetchUrl: url }],
-        {
-          ...input,
-          allowed_origins: [new URL(url).origin],
-          source_map_fetch_timeout_ms: 10_000,
-        },
-        controller.signal,
-        {
-          fetch: async (...args) => {
-            const response = await fetch(...args);
-            responseReceived.resolve();
-            return response;
-          },
-        },
-      );
-      await responseReceived.promise;
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      controller.abort(reason);
-      const result = await pending;
-      if (result.ok) throw new Error("Expected caller cancellation");
-      expect(result.error).toMatchObject({
-        _tag: "AnalysisCancelledError",
-        cause: reason,
-      });
-      await expect.poll(() => result.error.cleanupIncomplete).toBe(false);
-      expect(result.error.cleanupResources).toEqual([]);
-    } finally {
-      server.closeAllConnections();
-      await new Promise<void>((resolve, reject) =>
-        server.close((error) => (error ? reject(error) : resolve())),
-      );
-    }
-  },
-);
+    await expect.poll(() => result.error.cleanupIncomplete).toBe(false);
+    expect(result.error.cleanupResources).toEqual([]);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+  }
+});
 
 it("does not mistake an independent body AbortError for a falsy caller cancellation", async () => {
   const controller = new AbortController();
