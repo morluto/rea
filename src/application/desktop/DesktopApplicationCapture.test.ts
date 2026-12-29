@@ -178,6 +178,31 @@ const captureRefusal = async (
     expectResultError(await captureDesktopApplication(...args)),
   );
 
+const mockIdleApplication = (
+  captured: ReturnType<typeof captureFixture>,
+  inventory: Partial<ReturnType<typeof captureFixture>["application"]>,
+) => {
+  vi.spyOn(linuxInventory, "inspectLinuxApplication").mockResolvedValue({
+    ok: true,
+    value: {
+      inventory: { ...captured.application, ...inventory },
+      limitations: [],
+      signingKeys: new Map(),
+    },
+  });
+  vi.spyOn(X11WindowObserver.prototype, "sample").mockResolvedValue({
+    state: "listed",
+    windows: [],
+  });
+};
+
+const capturedApplication = (
+  outcome: Awaited<ReturnType<typeof captureDesktopApplication>>,
+) =>
+  desktopApplicationCaptureSchema.parse(
+    expectResultValue(outcome).normalized_result,
+  );
+
 describe("captureDesktopApplication refusals", () => {
   it("refuses hosts other than Linux and sessions without a display", async () => {
     const { root, environment } = await fixture();
@@ -287,18 +312,7 @@ it.each([false, true])(
     const output = join(root, "out");
     const captured = captureFixture();
     const lease = new AnalysisCleanupLease(async () => {}, ["run-pending"]);
-    vi.spyOn(linuxInventory, "inspectLinuxApplication").mockResolvedValue({
-      ok: true,
-      value: {
-        inventory: { ...captured.application, state_directories: [] },
-        limitations: [],
-        signingKeys: new Map(),
-      },
-    });
-    vi.spyOn(X11WindowObserver.prototype, "sample").mockResolvedValue({
-      state: "listed",
-      windows: [],
-    });
+    mockIdleApplication(captured, { state_directories: [] });
     vi.spyOn(desktopSession, "runDesktopSession").mockResolvedValue({
       session: {
         ...captured.session,
@@ -511,10 +525,7 @@ it.skipIf(process.platform !== "linux")(
       },
       host({ ...environment, INHERITED: "host" }),
     );
-    const evidence = expectResultValue(outcome);
-    const capture = desktopApplicationCaptureSchema.parse(
-      evidence.normalized_result,
-    );
+    const capture = capturedApplication(outcome);
     expect(capture.application.argv).toEqual(argv);
     expect(capture.session).toMatchObject({
       end_reason: "application_exited",
@@ -548,10 +559,7 @@ describe.skipIf(process.platform !== "linux")(
         controller.signal,
       );
 
-      const evidence = expectResultValue(outcome);
-      const capture = desktopApplicationCaptureSchema.parse(
-        evidence.normalized_result,
-      );
+      const capture = capturedApplication(outcome);
       expect(capture.session.end_reason).toBe("cancelled");
       expect(
         capture.state.checkpoints.map((checkpoint) => checkpoint.name),
@@ -580,10 +588,7 @@ describe.skipIf(process.platform !== "linux")(
         controller.signal,
       );
 
-      const evidence = expectResultValue(outcome);
-      const capture = desktopApplicationCaptureSchema.parse(
-        evidence.normalized_result,
-      );
+      const capture = capturedApplication(outcome);
       expect(capture.session.end_reason).toBe("cancelled");
       expect(capture.session.cleanup).toEqual({ verified: true, reason: null });
       expect(
@@ -614,10 +619,7 @@ describe.skipIf(process.platform !== "linux")(
         host(environment),
       );
 
-      const evidence = expectResultValue(outcome);
-      const capture = desktopApplicationCaptureSchema.parse(
-        evidence.normalized_result,
-      );
+      const capture = capturedApplication(outcome);
       expect(capture.session).toMatchObject({
         end_reason: "application_exited",
         exit: { code: 3, signal: null },
@@ -914,10 +916,7 @@ describe.skipIf(process.platform !== "linux")(
         host(environment, nextRequest),
       );
 
-      const evidence = expectResultValue(outcome);
-      const capture = desktopApplicationCaptureSchema.parse(
-        evidence.normalized_result,
-      );
+      const capture = capturedApplication(outcome);
       expect(capture.session.end_reason).toBe("application_exited");
       expect(unread).toBe(4);
       expect(capture.limitations).toContainEqual(
@@ -973,22 +972,10 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0).for([
         unreleased: undefined,
         unreadableWindowSamples: 0,
       });
-    vi.spyOn(linuxInventory, "inspectLinuxApplication").mockResolvedValue({
-      ok: true,
-      value: {
-        inventory: {
-          ...captured.application,
-          argv: [process.execPath],
-          working_directory: home,
-          state_directories: [{ path: state, exists_at_start: true }],
-        },
-        limitations: [],
-        signingKeys: new Map(),
-      },
-    });
-    vi.spyOn(X11WindowObserver.prototype, "sample").mockResolvedValue({
-      state: "listed",
-      windows: [],
+    mockIdleApplication(captured, {
+      argv: [process.execPath],
+      working_directory: home,
+      state_directories: [{ path: state, exists_at_start: true }],
     });
     const retain = DesktopContentStore.prototype.retainBytes;
     vi.spyOn(DesktopContentStore.prototype, "retainBytes").mockImplementation(
@@ -1104,22 +1091,10 @@ it.skipIf(process.platform === "win32")(
     const captured = captureFixture();
     let sourceFailure: unknown;
     let baselineStored = false;
-    vi.spyOn(linuxInventory, "inspectLinuxApplication").mockResolvedValue({
-      ok: true,
-      value: {
-        inventory: {
-          ...captured.application,
-          argv: [process.execPath],
-          working_directory: home,
-          state_directories: [],
-        },
-        limitations: [],
-        signingKeys: new Map(),
-      },
-    });
-    vi.spyOn(X11WindowObserver.prototype, "sample").mockResolvedValue({
-      state: "listed",
-      windows: [],
+    mockIdleApplication(captured, {
+      argv: [process.execPath],
+      working_directory: home,
+      state_directories: [],
     });
     const prepare = vi
       .spyOn(systemProcessOwnershipHost, "prepare")
@@ -1265,22 +1240,10 @@ it.for([
     const captured = captureFixture();
     let sessionFailure: DesktopSessionCleanupError | undefined;
     const retainedStores = new Set<DesktopContentStore>();
-    vi.spyOn(linuxInventory, "inspectLinuxApplication").mockResolvedValue({
-      ok: true,
-      value: {
-        inventory: {
-          ...captured.application,
-          argv: [process.execPath],
-          working_directory: home,
-          state_directories: [],
-        },
-        limitations: [],
-        signingKeys: new Map(),
-      },
-    });
-    vi.spyOn(X11WindowObserver.prototype, "sample").mockResolvedValue({
-      state: "listed",
-      windows: [],
+    mockIdleApplication(captured, {
+      argv: [process.execPath],
+      working_directory: home,
+      state_directories: [],
     });
     vi.spyOn(linuxSampling, "readLinuxProcessStat").mockResolvedValue(
       fixtureProcessStat,
