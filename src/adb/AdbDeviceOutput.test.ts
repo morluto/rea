@@ -81,6 +81,8 @@ describe("parseAdbDevicesOutput", () => {
       "List of devices attached",
       "adb-8c4f2a1b4e5d6f70-AbCdEf._adb-tls-connect._tcp device product:cheetah model:Pixel_7_Pro device:cheetah transport_id:4",
       "phone._adb._tcp       device transport_id:5",
+      "adb-LMN222OPQ33-Ab12Cd._adb-tls-connect._tcp. device transport_id:8",
+      "phone._adb._tcp.      device transport_id:9",
       "not-a-service._tcp    device transport_id:6",
       "adb-wired._adb-tls-connect._tcp device usb:1-1 product:raven model:Pixel_6 device:raven transport_id:7",
       "",
@@ -103,6 +105,18 @@ describe("parseAdbDevicesOutput", () => {
       },
       {
         serial: "phone._adb._tcp",
+        transport: "tcp",
+        kind: "unknown",
+        kind_basis: "none",
+      },
+      {
+        serial: "adb-LMN222OPQ33-Ab12Cd._adb-tls-connect._tcp.",
+        transport: "tcp",
+        kind: "unknown",
+        kind_basis: "none",
+      },
+      {
+        serial: "phone._adb._tcp.",
         transport: "tcp",
         kind: "unknown",
         kind_basis: "none",

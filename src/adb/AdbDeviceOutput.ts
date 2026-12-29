@@ -67,7 +67,7 @@ const parseAdbDeviceLine = (line: string): AdbDeviceLine | null => {
 };
 
 const isAdbMdnsTcpSerial = (serial: string): boolean =>
-  serial.endsWith("._adb._tcp") || serial.endsWith("._adb-tls-connect._tcp");
+  /\._adb(?:-tls-connect)?\._tcp\.?$/u.test(serial);
 
 const normalizeAdbOutputLine = (rawLine: string): string => rawLine.trimEnd();
 
