@@ -409,6 +409,32 @@ it("delivers partial UUID-less inspection Evidence through production MCP", asyn
   });
 });
 
+it("accepts successful dyld_info listings that have only a header", async () => {
+  const target = await makeTarget("empty-listings", 2, true);
+  const fixture = new NativeFixtureRunner({
+    lipo: "Non-fat file: fixture is architecture: arm64\n",
+    dwarfdump: "",
+    "dyld_info:-imports": `${target.path} [arm64]:\n    -imports:\n`,
+    "dyld_info:-exports": `${target.path} [arm64]:\n    -exports:\n`,
+  });
+  const run = vi.spyOn(fixture, "run");
+  const result = await new NativeMacOSProvider({}, fixture, "darwin")
+    .createClient(target)
+    .execute("inspect_macho", {});
+
+  expect(result.ok, JSON.stringify(result.ok ? null : result.error)).toBe(true);
+  if (!result.ok) return;
+  expect(result.value.result).toMatchObject({ imports: { items: [] } });
+  expect(result.value.limitations).not.toContainEqual(
+    expect.stringMatching(/^dyld_info -(?:im|ex)ports reported/u),
+  );
+  expect(run).not.toHaveBeenCalledWith(
+    "nm",
+    expect.arrayContaining(["-gju"]),
+    expect.anything(),
+  );
+});
+
 it.each([
   { diagnostic: "unknown platform", exitCode: 1, commands: undefined },
   {
