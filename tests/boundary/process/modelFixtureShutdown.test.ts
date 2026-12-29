@@ -88,12 +88,6 @@ const protocols = [
   },
 ] as const;
 
-const deferred = <Value>() => {
-  const promise = createDeferred<Value>();
-
-  return { promise: promise.promise, resolve: promise.resolve };
-};
-
 const bounded = async <Value>(
   work: Promise<Value>,
   boundary: string,
@@ -126,13 +120,14 @@ for (const protocol of protocols)
       const workspace = await createTestWorkspace("rea-model-fixture-close-");
       const artifactPath = workspace.path("final request evidence.bin");
       const artifact = Buffer.from("accepted request evidence α\0\n");
-      const entered = deferred<void>();
-      const release = deferred<void>();
-      const handlerFinished = deferred<void>();
-      const observedRequest = deferred<z.infer<typeof serverRequestSchema>>();
-      const serverResponseClosed = deferred<void>();
-      const serverSocketClosed = deferred<void>();
-      const clientSocketClosed = deferred<void>();
+      const entered = createDeferred<void>();
+      const release = createDeferred<void>();
+      const handlerFinished = createDeferred<void>();
+      const observedRequest =
+        createDeferred<z.infer<typeof serverRequestSchema>>();
+      const serverResponseClosed = createDeferred<void>();
+      const serverSocketClosed = createDeferred<void>();
+      const clientSocketClosed = createDeferred<void>();
       const lateFailure = new Error("authored late model handler failure");
       const diagnostic = channel("http.server.request.start");
       let port: number | undefined;
@@ -204,7 +199,7 @@ for (const protocol of protocols)
         expect(fixture.requests).toHaveLength(1);
         expect(physical.response.destroyed).toBe(true);
         expect(physical.request.socket.destroyed).toBe(true);
-        const serverClosed = deferred<void>();
+        const serverClosed = createDeferred<void>();
         physical.server.once("close", () => serverClosed.resolve());
         const closing = fixture.close().then(
           () => ({ kind: "fixture-closed" as const }),
@@ -272,10 +267,10 @@ for (const protocol of protocols)
     const workspace = await createTestWorkspace("rea-model-fixture-graceful-");
     const artifactPath = workspace.path("graceful request evidence.bin");
     const artifact = Buffer.from("graceful request evidence α\0\n");
-    const entered = deferred<void>();
-    const release = deferred<void>();
-    const handlerFinished = deferred<void>();
-    const observedServer = deferred<Server>();
+    const entered = createDeferred<void>();
+    const release = createDeferred<void>();
+    const handlerFinished = createDeferred<void>();
+    const observedServer = createDeferred<Server>();
     const diagnostic = channel("http.server.request.start");
     const controller = new AbortController();
     let callbackEntered = false;
@@ -407,10 +402,10 @@ for (const protocol of protocols)
 for (const opaqueFailure of [undefined, null])
   it(`OpenAI retains a late ${String(opaqueFailure)} rejection through HTTP fixture close`, async () => {
     const workspace = await createTestWorkspace("rea-model-fixture-opaque-");
-    const entered = deferred<void>();
-    const release = deferred<void>();
-    const handlerFinished = deferred<void>();
-    const clientClosed = deferred<void>();
+    const entered = createDeferred<void>();
+    const release = createDeferred<void>();
+    const handlerFinished = createDeferred<void>();
+    const clientClosed = createDeferred<void>();
     let callbackEntered = false;
     let fixture: ModelFixture | undefined;
     let client: ClientRequest | undefined;
