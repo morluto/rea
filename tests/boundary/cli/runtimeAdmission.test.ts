@@ -1,5 +1,7 @@
 import { readFile } from "node:fs/promises";
 
+import { parse } from "@babel/parser";
+import { traverseFast, type Node } from "@babel/types";
 import { describe, expect, it } from "vitest";
 
 import { satisfiesNodeRange } from "../../../scripts/lib/runtime-admission.mjs";
@@ -70,5 +72,71 @@ describe("the published engines range", () => {
     expect(satisfiesNodeRange(range, "22.23.4+vendor.1")).toBe(true);
     expect(satisfiesNodeRange(range, "22.23.3+vendor.1")).toBe(false);
     expect(satisfiesNodeRange(range, "25.0.0+vendor.1")).toBe(false);
+  });
+});
+
+const newerSyntax = (node: Node): string | undefined => {
+  switch (node.type) {
+    case "AwaitExpression":
+    case "OptionalMemberExpression":
+    case "OptionalCallExpression":
+    case "ClassProperty":
+    case "ClassPrivateProperty":
+    case "ClassPrivateMethod":
+    case "StaticBlock":
+      return node.type;
+    case "LogicalExpression":
+      return node.operator === "??" ? node.operator : undefined;
+    case "AssignmentExpression":
+      return ["??=", "||=", "&&="].includes(node.operator)
+        ? node.operator
+        : undefined;
+    case "ImportDeclaration":
+      return (node.attributes ?? []).length > 0
+        ? "import attributes"
+        : undefined;
+    case "ImportExpression":
+      return node.options ? "import attributes" : undefined;
+    default:
+      return undefined;
+  }
+};
+
+const newerSyntaxIn = async (entry: URL): Promise<readonly string[]> => {
+  const found: string[] = [];
+  const pending = [entry];
+  const visited = new Set<string>();
+  for (let file = pending.pop(); file !== undefined; file = pending.pop()) {
+    const { href } = file;
+    if (visited.has(href)) continue;
+    visited.add(href);
+    const { program } = parse(await readFile(file, "utf8"), {
+      sourceType: "module",
+    });
+    traverseFast(program, (node) => {
+      const syntax = newerSyntax(node);
+      if (syntax !== undefined) found.push(syntax);
+      if (
+        node.type === "ImportDeclaration" &&
+        node.source.value.startsWith(".")
+      )
+        pending.push(new URL(node.source.value, href));
+    });
+  }
+  return found;
+};
+
+describe("the files an unsupported runtime loads before it is refused", () => {
+  const script = (path: string) =>
+    new URL(`../../../scripts/${path}`, import.meta.url);
+
+  it("stay parseable by Node.js 12", async () => {
+    expect(await newerSyntaxIn(script("rea.mjs"))).toEqual([]);
+  });
+
+  it("are checked by a scan that recognizes the later syntax of the dispatcher", async () => {
+    expect(await newerSyntaxIn(script("lib/cli-dispatch.mjs"))).toContain(
+      "AwaitExpression",
+    );
   });
 });
