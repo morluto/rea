@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
 import { composeBinarySession } from "../../../src/application/binary/BinarySessionComposition.js";
 import { createHash } from "node:crypto";
@@ -989,14 +990,8 @@ describe.skipIf(process.platform === "win32")(
 
     it("joins active final close before provider cleanup retries the same descriptor", async () => {
       const { root, provider } = await installation();
-      let markClosing: (() => void) | undefined;
-      let releaseClose: (() => void) | undefined;
-      const closing = new Promise<void>((resolve) => {
-        markClosing = resolve;
-      });
-      const finishClose = new Promise<void>((resolve) => {
-        releaseClose = resolve;
-      });
+      const closing = createDeferred<void>();
+      const finishClose = createDeferred<void>();
       let closes = 0;
       controls.file = (handle, path) => {
         if (path !== join(root, "Module.manifest")) return;
@@ -1005,15 +1000,15 @@ describe.skipIf(process.platform === "win32")(
         vi.spyOn(handle, "close").mockImplementation(async () => {
           closes++;
           if (closes === 1) {
-            markClosing?.();
-            await finishClose;
+            closing.resolve();
+            await finishClose.promise;
             throw new Error("controlled active close rejection");
           }
           await close();
         });
       };
       const inspecting = provider.resolveAnalysisProfile(target);
-      await closing;
+      await closing.promise;
       let cleanupSettled = false;
       const cleaning = provider.closeOwnedResources().then((result) => {
         cleanupSettled = true;
@@ -1023,7 +1018,7 @@ describe.skipIf(process.platform === "win32")(
         await Promise.resolve();
         expect(cleanupSettled).toBe(false);
         expect(closes).toBe(1);
-        releaseClose?.();
+        finishClose.resolve();
         const result = await inspecting;
         expect(result.ok).toBe(false);
         expect((await cleaning).ok).toBe(true);
@@ -1032,7 +1027,7 @@ describe.skipIf(process.platform === "win32")(
         expect(closes).toBe(2);
         expect(provider.hasPendingOwnedResources()).toBe(false);
       } finally {
-        releaseClose?.();
+        finishClose.resolve();
         await cleaning;
         await provider.closeOwnedResources();
       }

@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import {
   closeVerifierResources,
   withVerifierCleanup,
@@ -28,17 +29,18 @@ const closeWithLateBridge = async (
   mcp: Client,
   startBridge: () => ChildProcess,
 ): Promise<ChildProcess> => {
-  let closeStarted!: () => void;
-  const started = new Promise<void>((resolveStarted) => {
-    closeStarted = resolveStarted;
-  });
+  const started = createDeferred<void>();
   const closing = mcp.callTool(
     { name: "close_binary", arguments: {} },
-    { onprogress: () => closeStarted() },
+    { onprogress: () => started.resolve() },
   );
   let closeAcknowledged = false;
   return withVerifierCleanup(async () => {
-    await awaitAcknowledgement(started, closing, "late bridge close progress");
+    await awaitAcknowledgement(
+      started.promise,
+      closing,
+      "late bridge close progress",
+    );
     closeAcknowledged = true;
     const owned = startBridge();
     expect((await closing).isError).not.toBe(true);

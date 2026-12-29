@@ -1,3 +1,4 @@
+import { createDeferred } from "../fixtures/deferred.js";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -24,14 +25,8 @@ it.each([
     const contents = "inert reference text\n".repeat(8192);
     await writeFile(file, contents);
     const held = phase === "read" ? await holdFirstFileRead(file) : undefined;
-    let resolveClosed: (() => void) | undefined;
-    const closed = new Promise<void>((resolve) => {
-      resolveClosed = resolve;
-    });
-    let releaseClose: (() => void) | undefined;
-    const closeGate = new Promise<void>((resolve) => {
-      releaseClose = resolve;
-    });
+    const closed = createDeferred<void>();
+    const closeGate = createDeferred<void>();
     const owners = new Set<OwnedFileHandle>();
     const closeFile = OwnedFileHandle.prototype.close;
     const fileClose = vi
@@ -45,8 +40,8 @@ it.each([
       .spyOn(ArtifactResourceScope.prototype, "close")
       .mockImplementation(async function (this: ArtifactResourceScope) {
         await closeScope.call(this);
-        resolveClosed?.();
-        await closeGate;
+        closed.resolve();
+        await closeGate.promise;
       });
     const previousExitCode = process.exitCode;
     const listeners = {
@@ -90,13 +85,13 @@ it.each([
         process.emit(signal);
         held.release();
       }
-      await closed;
+      await closed.promise;
       if (phase === "final-close") process.emit(signal);
       expect(completed).toBe(false);
       expect(stdout).toBe("");
       expect(owners.size).toBeGreaterThan(0);
       expect([...owners].every((owner) => owner.handle.fd < 0)).toBe(true);
-      releaseClose?.();
+      closeGate.resolve();
       await running;
       const document = JSON.parse(stdout);
       if (format === "json") expect(document.error).toBe("Import failed");
@@ -134,7 +129,7 @@ it.each([
         });
     } finally {
       held?.release();
-      releaseClose?.();
+      closeGate.resolve();
       try {
         await running;
       } finally {

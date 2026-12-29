@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import type { ServerContext, ToolCallback } from "@modelcontextprotocol/server";
@@ -189,10 +190,7 @@ it("keeps the complete session unchanged after SDK import cancellation and permi
         dispatch.arrive();
     },
   );
-  let resolveCompleted: (() => void) | undefined;
-  const completed = new Promise<void>((resolve) => {
-    resolveCompleted = resolve;
-  });
+  const completed = createDeferred<void>();
   let settledFailure: unknown;
   const deliver = ToolResultDelivery.prototype.toPartialErrorToolResult;
   vi.spyOn(
@@ -206,7 +204,7 @@ it("keeps the complete session unchanged after SDK import cancellation and permi
   ) {
     const reply = deliver.call(this, error, targetContent, recordEvidence);
     settledFailure = error;
-    resolveCompleted?.();
+    completed.resolve();
     return reply;
   });
   const cancellation = client
@@ -224,7 +222,7 @@ it("keeps the complete session unchanged after SDK import cancellation and permi
   expect(await cancellation).toMatchObject({
     message: expect.stringContaining("SDK import cancellation verification"),
   });
-  await completed;
+  await completed.promise;
   expect(session.exportEvidenceBundle()).toEqual(before);
   expect(settledFailure).toBeInstanceOf(AnalysisCancelledError);
   await client.ping();

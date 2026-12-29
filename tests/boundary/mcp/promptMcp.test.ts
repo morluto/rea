@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import {
   closeVerifierResources,
@@ -1066,10 +1067,7 @@ describe("guided prompt completion lifecycle", () => {
   it("survives a cancelled completion and ignores its late result", async () => {
     let calls = 0;
     const completionStart = phaseGate();
-    let producerDone!: () => void;
-    const producerFinished = new Promise<void>((resolve) => {
-      producerDone = resolve;
-    });
+    const producerFinished = createDeferred<void>();
     const delivery = createToolResultDelivery(STDIO_DEFAULT_MAX_BUFFER_SIZE);
     const server = new EvidenceMcpServer(
       { name: "prompt-cancellation-test", version: "1" },
@@ -1085,7 +1083,7 @@ describe("guided prompt completion lifecycle", () => {
             await completionStart.hold();
             return observed(["late-document"]);
           } finally {
-            producerDone();
+            producerFinished.resolve();
           }
         }
         return observed(["fresh-document"]);
@@ -1127,7 +1125,7 @@ describe("guided prompt completion lifecycle", () => {
         await pending.catch(() => undefined);
       },
       async () => {
-        await producerFinished;
+        await producerFinished.promise;
       },
     ]);
   });

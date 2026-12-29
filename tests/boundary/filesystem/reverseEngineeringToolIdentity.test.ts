@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { createHash } from "node:crypto";
 import {
   access,
@@ -60,14 +61,6 @@ const within = async <Value>(
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }
-};
-
-const gate = () => {
-  let open: (() => void) | undefined;
-  const opened = new Promise<void>((resolve) => {
-    open = resolve;
-  });
-  return { opened, open: () => open?.() };
 };
 
 const posix = it.skipIf(process.platform === "win32");
@@ -347,9 +340,9 @@ posix(
   "runs each caller's probe under its own deadline and cancellation",
   async () => {
     const { executable, path } = await rizinExecutableFixture();
-    const firstStarted = gate();
-    const secondStarted = gate();
-    const release = gate();
+    const firstStarted = createDeferred<void>();
+    const secondStarted = createDeferred<void>();
+    const release = createDeferred<void>();
     const run = vi.fn(
       async (
         _command: string,
@@ -357,7 +350,7 @@ posix(
         options?: FakeCommandOptions,
       ) => {
         if (args[0] !== "-v") return { stdout: "command output", stderr: "" };
-        (versionProbeCount(run) === 1 ? firstStarted : secondStarted).open();
+        (versionProbeCount(run) === 1 ? firstStarted : secondStarted).resolve();
         const signal = options?.signal;
         const aborted = new Promise<"aborted">((resolve) => {
           if (signal?.aborted === true) resolve("aborted");
@@ -365,7 +358,7 @@ posix(
             once: true,
           });
         });
-        if ((await Promise.race([release.opened, aborted])) === "aborted")
+        if ((await Promise.race([release.promise, aborted])) === "aborted")
           throw Object.assign(new Error("aborted"), { code: "ABORT_ERR" });
         return { stdout: "rizin 0.9.1 @ linux-x86-64", stderr: "" };
       },
@@ -379,20 +372,20 @@ posix(
         { signal: leaving.signal },
       );
       pending.push(first);
-      await awaitAcknowledgement(firstStarted.opened, first, "first probe");
+      await awaitAcknowledgement(firstStarted.promise, first, "first probe");
       const second = service.executeRizinCommand({
         path,
         command: "iS",
         command_timeout_ms: 5_678,
       });
       pending.push(second);
-      await awaitAcknowledgement(secondStarted.opened, second, "second probe");
+      await awaitAcknowledgement(secondStarted.promise, second, "second probe");
       leaving.abort("first caller left");
       const left = await within(first, "cancelled first call");
       if (left.ok) throw new Error("Expected the first caller to be cancelled");
       expect(left.error._tag).toBe("AnalysisCancelledError");
       expect(left.error.cause).toBe("first caller left");
-      release.open();
+      release.resolve();
       const answered = await within(second, "second call");
       if (!answered.ok) throw answered.error;
       expect(answered.value.provider.version).toBe("0.9.1");
@@ -402,7 +395,7 @@ posix(
       ]);
       expect(probeCalls[0]?.[2]?.signal).not.toBe(probeCalls[1]?.[2]?.signal);
     } finally {
-      release.open();
+      release.resolve();
       leaving.abort("test cleanup");
       await Promise.allSettled(pending);
       await service.close();
@@ -561,8 +554,8 @@ posix.each(["cancellation", "deadline"] as const)(
   "stops a stalled executable lookup on its %s without running anything",
   async (interruption) => {
     const { executable, path } = await rizinExecutableFixture();
-    const lookupStarted = gate();
-    const release = gate();
+    const lookupStarted = createDeferred<void>();
+    const release = createDeferred<void>();
     let stalled: Promise<unknown> | undefined;
     const run = versionProbeRunner(() => "rizin 0.9.1 @ linux-x86-64");
     const service = new TestReverseEngineeringService({
@@ -572,8 +565,8 @@ posix.each(["cancellation", "deadline"] as const)(
           ...bounds,
           stat: (target) => {
             if (target !== executable) return stat(target);
-            lookupStarted.open();
-            const check = release.opened.then(() => stat(target));
+            lookupStarted.resolve();
+            const check = release.promise.then(() => stat(target));
             stalled = check;
             return check;
           },
@@ -593,7 +586,7 @@ posix.each(["cancellation", "deadline"] as const)(
       );
       pending.push(call);
       await awaitAcknowledgement(
-        lookupStarted.opened,
+        lookupStarted.promise,
         call,
         "executable lookup",
       );
@@ -617,7 +610,7 @@ posix.each(["cancellation", "deadline"] as const)(
       expect(run).not.toHaveBeenCalled();
       await within(service.close(), "service close");
     } finally {
-      release.open();
+      release.resolve();
       caller.abort("test cleanup");
       await Promise.allSettled([...pending, stalled]);
       await new Promise((resolve) => setImmediate(resolve));
@@ -1166,8 +1159,8 @@ posix.each(["deadline", "cancellation"] as const)(
   "ends the call without running anything when hashing the executable meets its %s, keeping the path found",
   async (interruption) => {
     const { executable, path } = await rizinExecutableFixture();
-    const digestStarted = gate();
-    const release = gate();
+    const digestStarted = createDeferred<void>();
+    const release = createDeferred<void>();
     let stalled: Promise<unknown> | undefined;
     const run = versionProbeRunner(() => "rizin 0.9.1 @ linux-x86-64");
     const service = new TestReverseEngineeringService({
@@ -1176,8 +1169,8 @@ posix.each(["deadline", "cancellation"] as const)(
       environment: { REA_RIZIN_COMMAND: "rizin", PATH: dirname(executable) },
       stat: (target) => {
         if (target !== executable) return stat(target);
-        digestStarted.open();
-        const check = release.opened.then(() => stat(target));
+        digestStarted.resolve();
+        const check = release.promise.then(() => stat(target));
         stalled = check;
         return check;
       },
@@ -1195,7 +1188,7 @@ posix.each(["deadline", "cancellation"] as const)(
       );
       pending.push(call);
       await awaitAcknowledgement(
-        digestStarted.opened,
+        digestStarted.promise,
         call,
         "executable digest",
       );
@@ -1218,7 +1211,7 @@ posix.each(["deadline", "cancellation"] as const)(
       });
       expect(run).not.toHaveBeenCalled();
     } finally {
-      release.open();
+      release.resolve();
       caller.abort("test cleanup");
       await Promise.allSettled([...pending, stalled]);
       await new Promise((resolve) => setImmediate(resolve));

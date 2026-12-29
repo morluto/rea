@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { serveOnLoopback } from "../../support/serveOnLoopback.js";
 import { createHash } from "node:crypto";
 
@@ -579,14 +580,11 @@ describe("web source-map fetching and validation: enforcing fetch limits and val
 
   it("cancels a streamed response when its retained-byte budget is exceeded", async () => {
     let responseClosed = false;
-    let markResponseClosed: (() => void) | undefined;
-    const responseClosedPromise = new Promise<void>((resolve) => {
-      markResponseClosed = resolve;
-    });
+    const responseClosedPromise = createDeferred<void>();
     const localOrigin = await serveOnLoopback((_incoming, response) => {
       response.on("close", () => {
         responseClosed = true;
-        markResponseClosed?.();
+        responseClosedPromise.resolve();
       });
       response.writeHead(200, { "content-type": "application/json" });
       response.write("x".repeat(1_024));
@@ -606,7 +604,7 @@ describe("web source-map fetching and validation: enforcing fetch limits and val
     );
     let timeout: ReturnType<typeof setTimeout> | undefined;
     const closeConfirmed = await Promise.race([
-      responseClosedPromise.then(() => true),
+      responseClosedPromise.promise.then(() => true),
       new Promise<boolean>((resolve) => {
         timeout = setTimeout(() => resolve(false), 500);
       }),

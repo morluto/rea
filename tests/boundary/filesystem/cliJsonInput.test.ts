@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { getEventListeners } from "node:events";
 import { execFile } from "node:child_process";
@@ -371,13 +372,10 @@ describe("CLI JSON stdin cancellation and encoding", () => {
     "interrupts an idle stdin read (partial input: %s)",
     async (partial) => {
       const controller = new AbortController();
-      let started!: () => void;
-      const reading = new Promise<void>((resolve) => {
-        started = resolve;
-      });
+      const reading = createDeferred<void>();
       const stream = new Readable({
         read() {
-          started();
+          reading.resolve();
         },
       });
       onTestFinished(() => {
@@ -387,7 +385,7 @@ describe("CLI JSON stdin cancellation and encoding", () => {
       const pending = readInputOutcome("-", "test-input", controller.signal, {
         stdin: stream,
       });
-      await reading;
+      await reading.promise;
       await new Promise<void>((resolve) => setImmediate(resolve));
       controller.abort("stop idle stdin");
       await expect(pending).resolves.toMatchObject({

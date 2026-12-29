@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import {
   supportedFixtureTarget,
   fixtureAddressNameCapability as capability,
@@ -1739,11 +1740,8 @@ it("preserves the bound client when a candidate refresh is cancelled during fina
   const starts: string[] = [];
   const base = candidate("alpha", starts);
   let hold = false;
-  let finalized!: () => void;
   const candidateRefresh = phaseGate();
-  const done = new Promise<void>((resolve) => {
-    finalized = resolve;
-  });
+  const done = createDeferred<void>();
   const { mcp } = await connectProviders({
     ...base,
     inspectAvailability: async ({
@@ -1752,7 +1750,7 @@ it("preserves the bound client when a candidate refresh is cancelled during fina
       const result = await base.inspectAvailability();
       if (!hold) return result;
       await candidateRefresh.hold();
-      finalized();
+      done.resolve();
       if (signal?.aborted)
         throw new AnalysisCancelledError("binary_session", {
           cause: signal.reason,
@@ -1778,7 +1776,7 @@ it("preserves the bound client when a candidate refresh is cancelled during fina
       message: expect.stringContaining("AbortError"),
     });
     candidateRefresh.release();
-    await done;
+    await done.promise;
     hold = false;
     expect((await reply(mcp, "binary_session")).result).toMatchObject({
       analysis_provider_binding: { provider: { id: "alpha" } },

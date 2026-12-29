@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { cliOutcomeFromResult } from "../../../src/cliLogging.js";
 import { getEventListeners } from "node:events";
 import { createReadStream } from "node:fs";
@@ -2036,14 +2037,8 @@ it("drains admitted snapshot work before close and fences later execution", asyn
   const path = await buildApk("drain-root.apk", [
     { path: "lib/arm64-v8a/libapp.so", bytes: aotImage() },
   ]);
-  let reached!: () => void;
-  let proceed!: () => void;
-  const boundary = new Promise<void>((resolve) => {
-    reached = resolve;
-  });
-  const barrier = new Promise<void>((resolve) => {
-    proceed = resolve;
-  });
+  const boundary = createDeferred<void>();
+  const barrier = createDeferred<void>();
   const original = ZipArtifactReader.prototype.open;
   const list = vi
     .spyOn(ZipArtifactReader.prototype, "open")
@@ -2051,8 +2046,8 @@ it("drains admitted snapshot work before close and fences later execution", asyn
       this: ZipArtifactReader,
       ...args: Parameters<typeof original>
     ) {
-      reached();
-      await barrier;
+      boundary.resolve();
+      await barrier.promise;
       return original.apply(this, args);
     });
   const removeRoot = vi.fn((root: string) =>
@@ -2061,7 +2056,7 @@ it("drains admitted snapshot work before close and fences later execution", asyn
   interceptFlutterRootRemoval(removeRoot);
   const provider = new FlutterBuildProvider();
   onTestFinished(async () => {
-    proceed();
+    barrier.resolve();
     list.mockRestore();
     await provider.close();
   });
@@ -2069,7 +2064,7 @@ it("drains admitted snapshot work before close and fences later execution", asyn
     operation: "identify_flutter_build",
     input: { path },
   });
-  await boundary;
+  await boundary.promise;
   let closed = false;
   const closing = provider.close().then(() => {
     closed = true;
@@ -2077,7 +2072,7 @@ it("drains admitted snapshot work before close and fences later execution", asyn
   await Promise.resolve();
   expect(closed).toBe(false);
   expect(removeRoot).not.toHaveBeenCalled();
-  proceed();
+  barrier.resolve();
   expect((await running).ok).toBe(true);
   await closing;
   expect(removeRoot).toHaveBeenCalledTimes(1);

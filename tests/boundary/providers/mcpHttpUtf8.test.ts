@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { listenOnLoopback } from "../../support/listenOnLoopback.js";
 import type { ServerResponse } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
@@ -31,10 +32,7 @@ const startFixture = async (format: "json" | "sse") => {
   let toolHeaders: NodeJS.Dict<string[]> = {};
   let announceStalled!: () => void;
   let stalled = Promise.resolve();
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const gate = createDeferred<void>();
   const stalledResponses: ServerResponse[] = [];
   const { server, close } = createVerifierHttpServer(
     async (request, response) => {
@@ -95,7 +93,7 @@ const startFixture = async (format: "json" | "sse") => {
         stalledResponses.push(response);
         response.write(source.slice(0, start));
         announceStalled();
-        await gate;
+        await gate.promise;
         response.end();
         return;
       }
@@ -132,7 +130,7 @@ const startFixture = async (format: "json" | "sse") => {
       return stalled;
     },
     async close() {
-      release();
+      gate.resolve();
       for (const response of stalledResponses) response.destroy();
       await close();
     },

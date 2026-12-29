@@ -1,3 +1,4 @@
+import { createDeferred } from "../../../fixtures/deferred.js";
 import { parseConfig } from "../../../../src/config/parseConfig.js";
 import type { BridgeMaxReplyBytes } from "../../../../src/config/bridgeMaxReplyBytes.js";
 import type { GhidraCancelGrace } from "../../../../src/config/ghidraCancelGrace.js";
@@ -1430,16 +1431,17 @@ it("cleans up when the final waiter cancels during lineage observation", async (
 
 it("cancels a retry waiter without taking ownership of startup cleanup", async () => {
   const retryLaunch = phaseGate();
-  let markStartupAborted: (() => void) | undefined;
-  const startupAborted = new Promise<void>((resolve) => {
-    markStartupAborted = resolve;
-  });
+  const startupAborted = createDeferred<void>();
   const launcher = new FixtureLauncher();
   const client = clientFor({
     async launch(session, options) {
-      options?.signal?.addEventListener("abort", () => markStartupAborted?.(), {
-        once: true,
-      });
+      options?.signal?.addEventListener(
+        "abort",
+        () => startupAborted.resolve(),
+        {
+          once: true,
+        },
+      );
       await retryLaunch.hold();
       return launcher.launch(session);
     },
@@ -1450,7 +1452,7 @@ it("cancels a retry waiter without taking ownership of startup cleanup", async (
   try {
     await retryLaunch.reached(first, "retried Ghidra launch");
     firstController.abort();
-    await startupAborted;
+    await startupAborted.promise;
 
     const retryController = new AbortController();
     retry = client.start(retryController.signal);
