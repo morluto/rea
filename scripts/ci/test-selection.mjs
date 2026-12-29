@@ -803,8 +803,8 @@ export function traceAffectedTests({ files, snapshot }) {
     references.has(file) || mayImport(file, sourceOf(file), targets)
       ? referencesFor(file).imports
       : undefined;
-  const importsAny = (file, targets) =>
-    candidateImports(file, targets)?.some((target) => targets.has(target));
+  const importsAny = (file, targets, pending = targets) =>
+    candidateImports(file, pending)?.some((target) => targets.has(target));
 
   const selected = new Map();
   const select = (path, reason) => {
@@ -876,15 +876,16 @@ export function traceAffectedTests({ files, snapshot }) {
   const throughHelpers = (seed, matches = mentionsPath) => {
     const reached = new Set(seed);
     for (let scanned = 0; scanned < reached.size;) {
-      const namesReached = matchNames(
-        [...reached].slice(scanned).filter(isNamedTarget),
-        matches,
-      );
+      const added = [...reached].slice(scanned);
+      const pending = new Set(added);
+      const namesReached = matchNames(added.filter(isNamedTarget), matches);
       scanned = reached.size;
       for (const helper of helpers) {
         if (reached.has(helper)) continue;
-        if (importsAny(helper, reached) || namesReached(helper))
+        if (importsAny(helper, reached, pending) || namesReached(helper)) {
           reached.add(helper);
+          pending.add(helper);
+        }
       }
     }
     return reached;
