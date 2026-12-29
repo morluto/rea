@@ -231,6 +231,7 @@ describe("token windows and CLI presentation policy", () => {
     { terminal: true, flags: [], summary: true },
     { terminal: true, flags: ["--json"], summary: false },
     { terminal: true, flags: ["--full-output"], summary: false },
+    { terminal: true, flags: ["--token-limit", "50"], summary: false },
     { terminal: false, flags: [], summary: false },
   ])(
     "shows a command's summary only to a person ($terminal, $flags)",

@@ -194,7 +194,7 @@ export const runCliCommand = async (
               entry.definition.run({
                 ...parsed.value,
                 ...(recordStream ? { records: output.beginRecords() } : {}),
-                ...(human
+                ...(human && !controls.tokenWindow
                   ? {
                       presentInTerminal: (text: string) => {
                         terminalText = text;
