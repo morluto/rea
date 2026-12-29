@@ -788,6 +788,30 @@ describe("setup without a selected agent", () => {
     },
   );
 
+  it("plans the other agents when one cannot be changed", async () => {
+    const host = detectedHost();
+    host.clientInspections.set("claude_code", {
+      status: "invalid",
+      remediation: "An administrator manages these servers.",
+    });
+    const result = await runSetup(
+      { ...options(true), installSkill: false },
+      host,
+    );
+
+    expect(result.status).toBe("needs_confirmation");
+    expect(result.plannedActions.map(({ id }) => id)).toEqual([
+      "configure_client:cursor",
+    ]);
+    expect(result.remediation).toContain(
+      "run `npx rea-agents@latest setup --client cursor --skill=false --yes`",
+    );
+    expect(result.remediation).toContain(
+      "Setup also found Claude Code, but the settings there need attention first. To see why, run `npx rea-agents@latest setup --client claude_code --skill=false --dry-run`.",
+    );
+    expect(host.configurations).toBe(0);
+  });
+
   it("says how to name an agent when none is found", async () => {
     const result = await runSetup(options(true), new FakeSetupHost());
     expect(result.status).toBe("needs_confirmation");

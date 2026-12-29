@@ -29,6 +29,7 @@ import { configureDetectedClients } from "./SetupClients.js";
 import {
   discoverSetupState,
   hopperInstallRefusal,
+  plannableClientIds,
   planSetupActions,
 } from "./SetupPlan.js";
 import {
@@ -363,7 +364,10 @@ const runSetupWorkflow = async (
     !options.installHopper &&
     options.desktopBuild !== true;
   if (needsAgentChoice) {
-    selectedClientIds = [...discovery.pickerClientIds];
+    selectedClientIds = [
+      ...(await plannableClientIds(host, discovery, providerEnvironment)),
+    ];
+    assertSetupActive(options.signal);
     selectedSkillClientIds = selectedClientIds;
     skillSelected =
       options.installSkill !== false && selectedClientIds.length > 0;
@@ -413,7 +417,12 @@ const runSetupWorkflow = async (
 
   const manualRemediation = combineRemediation(
     needsAgentChoice
-      ? agentChoiceRemediation(clientStates, host.cliInvocation, options)
+      ? agentChoiceRemediation(
+          clientStates,
+          selectedClientIds,
+          host.cliInvocation,
+          options,
+        )
       : undefined,
     manualClientsRemediation(planned.selectedClients),
     desktop.remediation,
