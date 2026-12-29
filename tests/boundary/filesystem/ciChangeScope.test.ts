@@ -618,6 +618,23 @@ it("preserves Node glob results when selecting lanes by directory", async () => 
   }
 });
 
+it("preserves Node path normalization for a literal lane input", async () => {
+  const entry = "scripts/read-authored-skill-manifest.mjs";
+  for (const path of [
+    entry,
+    entry + ".old",
+    entry + "/",
+    entry.replace("/", "//"),
+    entry.replace("/", "/./"),
+    entry.replace("/", "/nested/../"),
+    entry.replace("/", "\\"),
+  ]) {
+    expect(await classifyPaths([path]), path).toMatchObject({
+      website: matchesGlob(path, entry),
+    });
+  }
+});
+
 it("keeps packaged schema validation for inputs beyond fast PR test files", async () => {
   const testPath = "tests/boundary/filesystem/elfDebugLink.test.ts";
   const sourceTest = "src/domain/elfFormat.test.ts";
