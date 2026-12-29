@@ -6036,6 +6036,7 @@
 * **android:** verify search summaries against the stored observation ([#25013](https://github.com/morluto/rea/issues/25013)) ([c2e1b35](https://github.com/morluto/rea/commit/c2e1b35896bc22a846b9ae27927932820a3cb2a7))
 * **api-contract:** share snapshot checks and verify both GraphQL sources on refusal ([#25018](https://github.com/morluto/rea/issues/25018)) ([f708737](https://github.com/morluto/rea/commit/f7087378fe434c82fff71fafe855f58fe3416ee3))
 * **api-contract:** verify projected YAML methods and replay alias limits on one file ([#25016](https://github.com/morluto/rea/issues/25016)) ([e415e2f](https://github.com/morluto/rea/commit/e415e2f322264b98c41e4ec884cf0882b2e150f8))
+* **apk:** check signing limits in the provider suite ([#26584](https://github.com/morluto/rea/issues/26584)) ([e212efe](https://github.com/morluto/rea/commit/e212efee0dc6a855bde98ab925d700c1850b3f32))
 * **apk:** check v1 signature entry rules below the CLI ([#25332](https://github.com/morluto/rea/issues/25332)) ([9513277](https://github.com/morluto/rea/commit/9513277aa54fd073ad206533bd9f89d930f14e5e))
 * **apk:** check Zip64 framing rules on the tail parser ([#25684](https://github.com/morluto/rea/issues/25684)) ([d10f268](https://github.com/morluto/rea/commit/d10f26862caea14b66f6afa7ebae582f42afd86f))
 * **apk:** encode full Zip64 counts and derive fixture lengths ([#19959](https://github.com/morluto/rea/issues/19959)) ([f8d7a2f](https://github.com/morluto/rea/commit/f8d7a2f79324504a9128b86f4d24dcbb308c26be))
