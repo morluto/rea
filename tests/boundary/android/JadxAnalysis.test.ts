@@ -925,6 +925,13 @@ const methodBody = {
   markers: [],
   body: "void choose() { /* overload 1 */ }",
 };
+const unavailableBody = {
+  mode: "unavailable",
+  body_unavailable_reason: "not established",
+  fell_back: undefined,
+  markers: undefined,
+  body: undefined,
+};
 const inspectChosen = (
   body: Record<string, JsonValue | undefined>,
   { overload_index = 1, ...classFacts }: Record<string, JsonValue> = {},
@@ -932,14 +939,21 @@ const inspectChosen = (
   analyzeJadxRequest(
     {
       listClasses: () => unexpectedClassInventory(),
-      json: (name) =>
-        Promise.resolve(
-          (name === "get_class_summary"
-            ? { ...summary, ...classFacts }
-            : JSON.parse(
-                JSON.stringify({ ...methodBody, ...body }),
-              )) as JsonValue,
-        ),
+      json: (name, args) => {
+        if (name === "get_class_summary")
+          return Promise.resolve({ ...summary, ...classFacts } as JsonValue);
+        expect({ name, args }).toEqual({
+          name: "get_method_body",
+          args: {
+            class_name: "fixture.Target",
+            method_name: "choose",
+            overload_index: 1,
+          },
+        });
+        return Promise.resolve(
+          JSON.parse(JSON.stringify({ ...methodBody, ...body })) as JsonValue,
+        );
+      },
       text: () => Promise.reject(new Error("unexpected text call")),
     },
     {
@@ -995,13 +1009,7 @@ it.each([
   },
   {
     name: "an unavailable body",
-    body: {
-      mode: "unavailable",
-      body_unavailable_reason: "not established",
-      fell_back: undefined,
-      markers: undefined,
-      body: undefined,
-    },
+    body: unavailableBody,
     expected: {
       representation: null,
       body_status: "not_available",
@@ -1024,6 +1032,7 @@ it.each([
   { overload_index: 0 },
   { overload_count: 3 },
   { dex_descriptor: "()V" },
+  { ...unavailableBody, dex_descriptor: "()V" },
 ])("refuses a body for another method: %j", async (body) => {
   await expect(inspectChosen(body)).rejects.toMatchObject({
     _tag: "AnalysisOutputError",
