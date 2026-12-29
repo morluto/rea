@@ -86,8 +86,9 @@ client. Using both scope options combines them. With neither scope flag,
 `--yes` refreshes only existing REA-owned registrations. Add
 `--install-hopper` to approve a Hopper install in a script.
 
-If REA is not connected to any agent and the command names none, setup changes
-nothing, even with `--yes`. It returns `needs_confirmation` with a plan for the
+If REA is not connected to any agent, a script must say what to set up: an
+agent, the skill with `--skill`, Hopper with `--install-hopper`, or a desktop
+build. Otherwise setup changes nothing, even with `--yes`. It returns `needs_confirmation` with a plan for the
 agents it found, and `remediation` gives the command that applies that plan. An
 agent running setup for you should show you the plan before it runs that command.
 
