@@ -133,7 +133,7 @@ export const elevatedSetupNotice = (
     person !== undefined &&
     person !== "" &&
     person !== "root"
-    ? `Setup was started with sudo, so it sets up the administrator account (root) with the files in ${homeDirectory}, not the agents you use as ${person}. To set up your own agents, run \`${command} setup\` without sudo.`
+    ? `Setup was started with sudo, so it runs as the administrator account (root) and uses the agent settings in ${homeDirectory}. The agents you use as ${person} may not get REA, or may not be able to change their settings afterwards. To set up your own agents, run \`${command} setup\` without sudo.`
     : undefined;
 };
 
