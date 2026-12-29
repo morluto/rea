@@ -7000,6 +7000,7 @@
 * **uefi:** share worker startup interruption checks and bound commit waits ([#24829](https://github.com/morluto/rea/issues/24829)) ([06be7a2](https://github.com/morluto/rea/commit/06be7a2dc577504716e9af826d37bed16c057924))
 * **uninstall:** run project uninstall rules on the function ([#25557](https://github.com/morluto/rea/issues/25557)) ([5480edf](https://github.com/morluto/rea/commit/5480edf66d841d9a40672c04b22e192e398b5129))
 * **unityfs:** reuse a known LZMA fixture in the CLI suite ([#25682](https://github.com/morluto/rea/issues/25682)) ([b21696b](https://github.com/morluto/rea/commit/b21696b0a2f815455262f334c663fc9657cee58e))
+* **update:** drop client rules checked by the registration suite ([#26534](https://github.com/morluto/rea/issues/26534)) ([4c73dba](https://github.com/morluto/rea/commit/4c73dba46c99d209c7d3c2e149d07facb485f5e1))
 * use createDeferred for held steps in boundary suites ([#26406](https://github.com/morluto/rea/issues/26406)) ([680be56](https://github.com/morluto/rea/commit/680be56ed351da62860bc88f6ad00e3f319abbf7))
 * use createDeferred for held steps under src ([#26405](https://github.com/morluto/rea/issues/26405)) ([f2b5f21](https://github.com/morluto/rea/commit/f2b5f216144322c3b12467de869e43978c309a27))
 * **v8:** match cache headers and budget refusals across CLI and MCP ([#20484](https://github.com/morluto/rea/issues/20484)) ([0fb3db4](https://github.com/morluto/rea/commit/0fb3db4ed4f447c76eac14d255861281606d3b23))
