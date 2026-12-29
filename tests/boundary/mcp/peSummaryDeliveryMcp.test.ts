@@ -1,3 +1,4 @@
+import { cancelledToolCall } from "../../support/mcp/cancelledToolCall.js";
 import { rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -24,9 +25,7 @@ import {
 import { clientProjections } from "../../fixtures/mcpClientProjection.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { testDeliveryEnvironment } from "../../support/completeEvidenceByDefault.js";
-import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
-import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 
 const DEFAULT_BUDGET_BYTES = 32_768;
 
@@ -122,10 +121,7 @@ mcpTest.for(peCancellationCases)(
         view: { kind: "summary" },
       },
     };
-    const controller = new AbortController();
-    const reason = new Error("cancel retained PE summary");
-    const queued = phaseArrival();
-    const observed = observeToolCall(request.name, { kind: "none" });
+    const cancelled = cancelledToolCall(client, request);
     const iterator = Array.prototype[Symbol.iterator];
     const map = Array.prototype.map;
     const sample = [
@@ -145,8 +141,7 @@ mcpTest.for(peCancellationCases)(
     let visited = 0;
     const visit = () => {
       if (++visited !== 1) return;
-      setImmediate(() => controller.abort(reason));
-      queued.arrive();
+      cancelled.cancelNextTurn();
     };
     const mapScan = vi
       .spyOn(Array.prototype, "map")
@@ -173,26 +168,12 @@ mcpTest.for(peCancellationCases)(
       return rows;
     };
     onTestFinished(() => {
-      controller.abort();
       restoreScan();
-      observed.restore();
     });
-    const pending = settledCause(
-      client.callTool(request, { signal: controller.signal }),
-    );
-    await queued.reached(pending, "PE summary row scan");
-    expect(await pending).toMatchObject({
-      code: "REQUEST_TIMEOUT",
-      message: expect.stringContaining(reason.message),
-    });
-    await observed.settled(
-      new Promise<never>(() => undefined),
-      "PE summary cancellation",
-    );
-    observed.restore();
+    await cancelled.run();
     restoreScan();
     expect.soft(visited).toBeLessThan(reportRows.length);
-    expect.soft(observed.replies).toEqual([]);
+    expect.soft(cancelled.replies).toEqual([]);
     expect(recordIds()).toEqual(before);
 
     await expect(client.ping()).resolves.toEqual({});

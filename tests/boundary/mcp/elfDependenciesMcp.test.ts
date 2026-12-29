@@ -1,3 +1,4 @@
+import { cancelledToolCall } from "../../support/mcp/cancelledToolCall.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, onTestFinished, vi } from "vitest";
@@ -17,9 +18,7 @@ import { isRecord } from "../../../src/kernel/isRecord.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { closedAfterTest } from "../../support/closedAfterTest.js";
-import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
-import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 
 const dependenciesContract = contractNamed(
   BINARY_DIAGNOSTICS_TOOL_CONTRACTS,
@@ -81,10 +80,7 @@ mcpTest.for(["summary", "page"] as const)(
             : { kind: "elf-dependencies", collection: "needed", limit: 1 },
       },
     };
-    const controller = new AbortController();
-    const reason = new Error("cancel retained ELF summary");
-    const queued = phaseArrival();
-    const observed = observeToolCall(request.name, { kind: "none" });
+    const cancelled = cancelledToolCall(client, request);
     const matchesFiles = (rows: readonly unknown[]) =>
       rows.length === files.length &&
       [0, 259, 519].every((index) => {
@@ -94,8 +90,7 @@ mcpTest.for(["summary", "page"] as const)(
     let visited = 0;
     const visit = () => {
       if (++visited !== 1) return;
-      setImmediate(() => controller.abort(reason));
-      queued.arrive();
+      cancelled.cancelNextTurn();
     };
     const reduceRows = Array.prototype.reduce;
     const reduce = vi
@@ -126,28 +121,14 @@ mcpTest.for(["summary", "page"] as const)(
         return iterator;
       });
     onTestFinished(() => {
-      controller.abort();
       reduce.mockRestore();
       values.mockRestore();
-      observed.restore();
     });
-    const pending = settledCause(
-      client.callTool(request, { signal: controller.signal }),
-    );
-    await queued.reached(pending, "cancel during ELF version counting");
-    expect(await pending).toMatchObject({
-      code: "REQUEST_TIMEOUT",
-      message: expect.stringContaining(reason.message),
-    });
-    await observed.settled(
-      new Promise<never>(() => undefined),
-      "ELF summary cancellation",
-    );
-    observed.restore();
+    await cancelled.run();
     reduce.mockRestore();
     values.mockRestore();
     expect.soft(visited).toBeLessThan(files.length);
-    expect.soft(observed.replies).toEqual([]);
+    expect.soft(cancelled.replies).toEqual([]);
     expect(recordIds()).toEqual(before);
 
     await expect(client.ping()).resolves.toEqual({});

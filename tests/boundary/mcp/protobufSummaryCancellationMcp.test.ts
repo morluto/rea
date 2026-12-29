@@ -1,3 +1,4 @@
+import { cancelledToolCall } from "../../support/mcp/cancelledToolCall.js";
 import { create, toBinary } from "@bufbuild/protobuf";
 import { FileDescriptorProtoSchema } from "@bufbuild/protobuf/wkt";
 import { writeFile } from "node:fs/promises";
@@ -9,9 +10,7 @@ import { isRecord } from "../../../src/kernel/isRecord.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { assembly } from "../../fixtures/protobufAssembly.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";
 import { callStructured } from "../../support/mcp/mcpFixture.js";
-import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 
 it("stops validating retained Protobuf methods when MCP cancels a summary", async () => {
   const names = Array.from(
@@ -65,10 +64,7 @@ it("stops validating retained Protobuf methods when MCP cancels a summary", asyn
       view: { kind: "summary" },
     },
   };
-  const controller = new AbortController();
-  const reason = new Error("cancel retained Protobuf summary");
-  const queued = phaseArrival();
-  const observed = observeToolCall(request.name, { kind: "none" });
+  const cancelled = cancelledToolCall(client, request);
   const markers = new Set(names);
   const visited = new Set<string>();
   const visit = (value: unknown) => {
@@ -79,8 +75,7 @@ it("stops validating retained Protobuf methods when MCP cancels a summary", asyn
     )
       return;
     if (visited.size === 0) {
-      setImmediate(() => controller.abort(reason));
-      queued.arrive();
+      cancelled.cancelNextTurn();
     }
     visited.add(value.name);
   };
@@ -102,25 +97,13 @@ it("stops validating retained Protobuf methods when MCP cancels a summary", asyn
   const restore = () => {
     scan.mockRestore();
     compare.mockRestore();
-    observed.restore();
   };
-  onTestFinished(() => {
-    controller.abort();
-    restore();
-  });
+  onTestFinished(restore);
 
-  const pending = settledCause(
-    client.callTool(request, { signal: controller.signal }),
-  );
-  await queued.reached(pending, "Protobuf method validation");
-  expect(await pending).toMatchObject({
-    code: "REQUEST_TIMEOUT",
-    message: expect.stringContaining(reason.message),
-  });
-  await observed.settled(new Promise<never>(() => undefined), request.name);
+  await cancelled.run();
   restore();
   expect.soft(visited.size).toBeLessThan(names.length);
-  expect(observed.replies).toEqual([]);
+  expect(cancelled.replies).toEqual([]);
   expect(recordIds()).toEqual(before);
   await expect(client.ping()).resolves.toEqual({});
 

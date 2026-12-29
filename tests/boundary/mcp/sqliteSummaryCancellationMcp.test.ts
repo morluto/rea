@@ -1,3 +1,4 @@
+import { cancelledToolCall } from "../../support/mcp/cancelledToolCall.js";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { SqliteDatabaseService } from "../../../src/application/sqlite/SqliteDatabaseService.js";
@@ -13,9 +14,7 @@ import { SQLITE_NATIVE_LIMITS_AVAILABLE } from "../../fixtures/sqlite/database.j
 import { launchSqliteWorker } from "../../fixtures/sqlite/worker.js";
 import { writeDatabaseFixture } from "../../fixtures/sqlite/writeDatabase.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";
 import { callStructured } from "../../support/mcp/mcpFixture.js";
-import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 
 it.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE).each([
   { count: 360, width: 2 },
@@ -79,10 +78,7 @@ it.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE).each([
         view: { kind: "summary" },
       },
     };
-    const controller = new AbortController();
-    const reason = new Error("cancel retained SQLite summary");
-    const queued = phaseArrival();
-    const observed = observeToolCall(request.name, { kind: "none" });
+    const cancelled = cancelledToolCall(client, request);
     const visited = new Set<string>();
     const markerOf = (value: unknown) =>
       isRecord(value) &&
@@ -95,8 +91,7 @@ it.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE).each([
       const marker = markerOf(value);
       if (marker === undefined) return;
       if (visited.size === 0) {
-        setImmediate(() => controller.abort(reason));
-        queued.arrive();
+        cancelled.cancelNextTurn();
       }
       visited.add(marker);
     };
@@ -115,27 +110,12 @@ it.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE).each([
     const restore = () => {
       scan.mockRestore();
       compare.mockRestore();
-      observed.restore();
     };
-    onTestFinished(() => {
-      controller.abort();
-      restore();
-    });
-    const pending = settledCause(
-      client.callTool(request, { signal: controller.signal }),
-    );
-    await queued.reached(pending, "SQLite row validation");
-    expect(await pending).toMatchObject({
-      code: "REQUEST_TIMEOUT",
-      message: expect.stringContaining(reason.message),
-    });
-    await observed.settled(
-      new Promise<never>(() => undefined),
-      "SQLite summary cancellation",
-    );
+    onTestFinished(restore);
+    await cancelled.run();
     restore();
     expect.soft(visited.size).toBeLessThan(count);
-    expect.soft(observed.replies).toEqual([]);
+    expect.soft(cancelled.replies).toEqual([]);
     expect(records()).toEqual(before);
     await expect(client.ping()).resolves.toEqual({});
 
