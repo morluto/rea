@@ -3400,6 +3400,7 @@
 * **ci:** fetch PR mergeability details concurrently ([#20151](https://github.com/morluto/rea/issues/20151)) ([e476126](https://github.com/morluto/rea/commit/e4761263a76fd4462b0131526dfe99d638373265))
 * **ci:** fetch release proposal history without old trees ([#26116](https://github.com/morluto/rea/issues/26116)) ([a612736](https://github.com/morluto/rea/commit/a6127362aa1358a3c620d1f868a5fdf5d0338f9f))
 * **ci:** fetch the PR merge commit with classifier history ([#26033](https://github.com/morluto/rea/issues/26033)) ([843b25d](https://github.com/morluto/rea/commit/843b25db8e1f8541cea6c2b22761e1c80a237292))
+* **ci:** filter test path mentions before tracing individual files ([#26455](https://github.com/morluto/rea/issues/26455)) ([6211fce](https://github.com/morluto/rea/commit/6211fce0dbc5fc411d3df3f6bdc72a9c57ab62f0))
 * **ci:** focus checks for test and static reports ([#26140](https://github.com/morluto/rea/issues/26140)) ([2887614](https://github.com/morluto/rea/commit/2887614759a0795085507904669ce93dc0860a0f))
 * **ci:** focus fast checks for PR health reporting ([#21355](https://github.com/morluto/rea/issues/21355)) ([a63b99f](https://github.com/morluto/rea/commit/a63b99f18cf636c93f4af59e215fda6df3c32ba3))
 * **ci:** focus fast tests for scheduled timing and failure reports ([#26117](https://github.com/morluto/rea/issues/26117)) ([93eb431](https://github.com/morluto/rea/commit/93eb4317ebca0326b1e38bea23ef4f1fe7fd92d4))
