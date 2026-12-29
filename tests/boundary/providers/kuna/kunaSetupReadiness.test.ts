@@ -74,7 +74,10 @@ test.each([
     host.doctorHealthy = cache === "ready";
     host.scopedDoctorHealthy = true;
 
-    const result = await runSetup(options(true), host);
+    const result = await runSetup(
+      { ...options(true), installSkill: true },
+      host,
+    );
 
     expect(result.status).toBe("ready");
     expect(result.doctor.availableProviders).toEqual(expected);

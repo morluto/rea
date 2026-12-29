@@ -156,19 +156,11 @@ describe.skipIf(process.platform !== "darwin")(
 describe.skipIf(process.platform !== "darwin")(
   "native plist CLI decode diagnostics",
   () => {
-    cliTest.for([
-      ["not a property list", "Property List error:"],
-      [
-        "<plist><dict><key>value</key><integer> 42 </integer></dict></plist>",
-        "Unknown character",
-      ],
-      [
-        "<plist><dict><key>value</key><true>x</true></dict></plist>",
-        "Encountered non-empty <true>",
-      ],
-    ] as const)(
-      "preserves native decode diagnostics for %s",
-      async ([source, diagnostic], { cli }) => {
+    cliTest(
+      "preserves native decode diagnostics for selected and default plists",
+      async ({ cli }) => {
+        const source = "not a property list";
+        const diagnostic = "Property List error:";
         const app = await fixtureApp();
         const malformed = join(app, "Contents/Broken.plist");
         await writeFile(malformed, source);

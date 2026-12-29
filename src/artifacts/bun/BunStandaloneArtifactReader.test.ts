@@ -1,4 +1,4 @@
-import { open, writeFile, type FileHandle } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { once } from "node:events";
 import { createHash } from "node:crypto";
 import { buffer } from "node:stream/consumers";
@@ -24,6 +24,7 @@ import {
   elfPrefix,
   elfAppendedBunPayload,
 } from "./BunStandalone.fixture.js";
+import { interceptFileHandles } from "../../../tests/support/interceptFileHandles.js";
 
 const writeAppendedBunGraph = (
   prefix: string,
@@ -34,24 +35,6 @@ const writeAppendedBunGraph = (
     "app",
     elfAppendedBunPayload(bunModuleGraphPayload(graph)),
   );
-
-it.each(["close", "cancel"] as const)(
-  "does not report a complete inventory after %s while iteration is paused",
-  async (interruption) => {
-    const path = await writeAppendedBunGraph("rea-bun-paused-", {
-      modules: [{ name: "main.js", contents: Buffer.from("body") }],
-    });
-    const reader = closedAfterTest(new BunStandaloneArtifactReader(path));
-    const controller = new AbortController();
-    const entries = reader.entries(controller.signal)[Symbol.asyncIterator]();
-    expect((await entries.next()).done).toBe(false);
-    if (interruption === "close") await reader.close();
-    else controller.abort();
-    await expect(entries.next()).rejects.toMatchObject({
-      reason: interruption === "close" ? "unavailable" : "cancelled",
-    });
-  },
-);
 
 it.each([9, 12, 13])(
   "does not use a %i-module budget to resolve an ambiguous Bun layout",
@@ -454,15 +437,9 @@ it("allows an uncancelled inventory after a cancelled graph preparation", async 
   const reader = new BunStandaloneArtifactReader(path);
   const controller = new AbortController();
   const reason = { stop: "first inventory" };
-  const observed = await open(path, "r");
-  const prototype = Object.getPrototypeOf(observed) as FileHandle;
-  const original = prototype.read;
   let stopped = false;
-  const spy = vi.spyOn(prototype, "read").mockImplementation(async function (
-    this: FileHandle,
-    ...args: Parameters<typeof original>
-  ) {
-    const result = await original.apply(this, args);
+  const spy = interceptFileHandles("read", async ({ args, run }) => {
+    const result = await run(...args);
     if (!stopped) {
       stopped = true;
       controller.abort(reason);
@@ -481,7 +458,6 @@ it("allows an uncancelled inventory after a cancelled graph preparation", async 
     );
   } finally {
     spy.mockRestore();
-    await observed.close();
     await reader.close();
   }
 });
@@ -493,16 +469,10 @@ it("keeps another caller's in-flight inventory independent of cancelled preparat
   const reader = new BunStandaloneArtifactReader(path);
   const controller = new AbortController();
   const reason = { stop: "first inventory" };
-  const observed = await open(path, "r");
-  const prototype = Object.getPrototypeOf(observed) as FileHandle;
-  const original = prototype.read;
   const artifactRead = phaseGate();
   let firstRead = true;
-  const spy = vi.spyOn(prototype, "read").mockImplementation(async function (
-    this: FileHandle,
-    ...args: Parameters<typeof original>
-  ) {
-    const result = await original.apply(this, args);
+  const spy = interceptFileHandles("read", async ({ args, run }) => {
+    const result = await run(...args);
     if (firstRead) {
       firstRead = false;
       await artifactRead.hold();
@@ -529,7 +499,6 @@ it("keeps another caller's in-flight inventory independent of cancelled preparat
   } finally {
     artifactRead.release();
     spy.mockRestore();
-    await observed.close();
     await reader.close();
   }
 });
@@ -543,12 +512,14 @@ it("keeps an independent physical read failure when its caller also aborts", asy
   const failure = Object.assign(new Error("physical graph read failed"), {
     code: "EIO",
   });
-  const observed = await open(path, "r");
-  const prototype = Object.getPrototypeOf(observed) as FileHandle;
-  const spy = vi.spyOn(prototype, "read").mockImplementationOnce(async () => {
-    controller.abort(failure);
-    throw failure;
-  });
+  const spy = interceptFileHandles(
+    "read",
+    async () => {
+      controller.abort(failure);
+      throw failure;
+    },
+    { once: true },
+  );
   try {
     await expect(collect(reader.entries(controller.signal))).rejects.toBe(
       failure,
@@ -559,7 +530,6 @@ it("keeps an independent physical read failure when its caller also aborts", asy
     ).toEqual(["$bunfs/a.js"]);
   } finally {
     spy.mockRestore();
-    await observed.close();
     await reader.close();
   }
 });

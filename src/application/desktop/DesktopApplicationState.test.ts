@@ -43,6 +43,7 @@ import {
   writeCaptureFolder,
 } from "./desktopCapture.fixture.js";
 import { SQLITE_HEADER } from "../../domain/sqliteFormat.js";
+import { interceptFileCloses } from "../../../tests/support/interceptFileCloses.js";
 
 it("retains invalid capture JSON and the descriptor owner through failed final cleanup", async () => {
   const root = await createTestTempDirectory("rea-capture-read-cleanup-");
@@ -1283,15 +1284,12 @@ it.each([false, true])(
     const extra = closeFails
       ? new OwnedFileHandle(await open(join(folder, "capture.json"), "r"))
       : undefined;
-    const originalFileClose = OwnedFileHandle.prototype.close;
     const fileClose = closeFails
-      ? vi
-          .spyOn(OwnedFileHandle.prototype, "close")
-          .mockImplementation(function (this: OwnedFileHandle) {
-            return this === extra
-              ? Promise.reject(new Error("descriptor close failed"))
-              : originalFileClose.call(this);
-          })
+      ? interceptFileCloses(({ owner, close }) => {
+          return owner === extra
+            ? Promise.reject(new Error("descriptor close failed"))
+            : close();
+        })
       : undefined;
     const scopeClose = vi
       .spyOn(ArtifactResourceScope.prototype, "close")

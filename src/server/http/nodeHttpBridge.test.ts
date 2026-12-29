@@ -1,3 +1,4 @@
+import { createDeferred } from "../../../tests/fixtures/deferred.js";
 import { once } from "node:events";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import { connect } from "node:net";
@@ -209,17 +210,14 @@ it("forwards method, URL, headers and the request body as a web Request", async 
 
 it("streams response chunks as the handler produces them", async () => {
   let bodyless: boolean | undefined;
-  let release: () => void = () => undefined;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const gate = createDeferred<void>();
   const origin = await serve((request) => {
     bodyless = request.body === null;
     return new Response(
       new ReadableStream({
         async start(controller) {
           controller.enqueue(encoder.encode("event: message\ndata: 1\n\n"));
-          await gate;
+          await gate.promise;
           controller.enqueue(encoder.encode("event: message\ndata: 2\n\n"));
           controller.close();
         },
@@ -233,7 +231,7 @@ it("streams response chunks as the handler produces them", async () => {
   if (reader === undefined) throw new Error("Response body missing");
   const first = await reader.read();
   expect(decoder.decode(first.value)).toContain("data: 1");
-  release();
+  gate.resolve();
   let rest = "";
   for (;;) {
     const { done, value } = await reader.read();

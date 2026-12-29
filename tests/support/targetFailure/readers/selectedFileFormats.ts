@@ -337,11 +337,19 @@ export default targetFailureReaders([
     "inspect_pe_load_config",
     "inspect_pe_resources",
     "inspect_pe_unwind_ranges",
-    "inspect_mfc_classes",
   ].map((operation) => ({
     operation,
     cases: [truncatedMzHeader, foreignElfHeader, machoObject],
   })),
+  {
+    operation: "inspect_cpp_classes",
+    cases: [
+      truncatedMzHeader,
+      truncatedElfHeader,
+      shortElfMismatch,
+      machoObject,
+    ],
+  },
   {
     operation: "inspect_pe_overlay",
     cases: [
@@ -627,6 +635,17 @@ export default targetFailureReaders([
         name: "safetensors-tensor-data-cut-short",
         kind: "truncated",
         bytes: () => safetensorsWeight().subarray(0, 74),
+        partialResult: {
+          declared_tensor_count: 1,
+          tensors: [],
+          tensor_declarations: [
+            {
+              name: "weight",
+              file_offset: null,
+              storage_validation: "not-established",
+            },
+          ],
+        },
         facts: {
           format: "model",
           offset: 72,

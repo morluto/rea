@@ -1,7 +1,8 @@
-import { access, mkdir, readFile } from "node:fs/promises";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect } from "vitest";
+import { z } from "zod";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
@@ -89,5 +90,46 @@ cliTest(
     ).rejects.toMatchObject({
       code: "ENOENT",
     });
+  },
+);
+
+cliTest(
+  "setup without a selected agent returns the command that applies its plan",
+  async ({ cli }) => {
+    const home = await createTestTempDirectory("rea-unselected-client-");
+    const config = join(home, ".codex", "config.toml");
+    const original = 'model = "fixture"\n';
+    await mkdir(join(home, ".codex"));
+    await writeFile(config, original);
+    const run = (arguments_: readonly string[]) =>
+      cli.run({
+        arguments: arguments_,
+        cwd: home,
+        environment: { HOME: home, USERPROFILE: home, TMPDIR: home },
+      });
+
+    const planned = await run(["setup", "--skill=false", "--yes", "--json"]);
+    expect(planned.exitCode, planned.stdout).toBe(1);
+    expect(planned.json).toMatchObject({
+      status: "needs_confirmation",
+      plannedActions: [{ id: "configure_client:codex" }],
+      appliedActions: [],
+    });
+    expect(await readFile(config, "utf8")).toBe(original);
+
+    const { remediation } = z
+      .object({ remediation: z.string() })
+      .parse(planned.json);
+    const command = /then run `rea (?<arguments>[^`]+)`/u.exec(remediation)
+      ?.groups?.arguments;
+    expect(command).toBe("setup --client codex --skill=false --yes");
+    const applied = await run([...(command ?? "").split(" "), "--json"]);
+    expect(applied.exitCode, applied.stdout).toBe(0);
+    expect(applied.json).toMatchObject({
+      status: "ready",
+      plannedActions: [{ id: "configure_client:codex" }],
+      appliedActions: ["configured_codex"],
+    });
+    expect(await readFile(config, "utf8")).toContain("[mcp_servers.rea]");
   },
 );

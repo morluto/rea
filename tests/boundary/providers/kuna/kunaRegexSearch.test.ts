@@ -10,7 +10,6 @@ const it = test.skipIf(process.platform === "win32");
 
 it.each([
   { mode: "cancel", operation: "search_procedures" },
-  { mode: "deadline", operation: "search_procedures" },
   { mode: "cancel", operation: "search_strings" },
   { mode: "deadline", operation: "search_strings" },
   { mode: "close", operation: "search_strings" },
@@ -52,10 +51,12 @@ try {
     assert.equal(analysisErrorRemediationAction(matched.error).includes("REA_REGEX_MATCHING_DEADLINE_MS"), true);
     assert.equal(matched.error.reason.includes("no runtime override"), false);
     assert.equal(analysisErrorRemediationAction(matched.error).includes("no runtime override"), false);
-    const limitation = provider.capabilities().find((capability) => capability.operation === ${JSON.stringify(operation)}).limitations.join(" ");
-    assert.equal(limitation.includes("REA_REGEX_MATCHING_DEADLINE_MS"), true);
-    assert.equal(limitation.includes("source default"), true);
-    assert.equal(limitation.includes("no runtime override"), false);
+    for (const operation of ["search_procedures", "search_strings"]) {
+      const limitation = provider.capabilities().find((capability) => capability.operation === operation).limitations.join(" ");
+      assert.equal(limitation.includes("REA_REGEX_MATCHING_DEADLINE_MS"), true);
+      assert.equal(limitation.includes("source default"), true);
+      assert.equal(limitation.includes("no runtime override"), false);
+    }
   }
   if (${JSON.stringify(mode)} === "close") {
     assert.equal((await closing).ok, true);

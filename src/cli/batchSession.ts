@@ -101,8 +101,13 @@ export const runBatchSession = async (input: {
       ),
   });
   if (options.snapshot === undefined || signal.aborted) return { failed };
-  const saved = await session.closeWithSnapshot(options.snapshot, false);
-  if (!saved.ok) throw saved.error;
+  const saved = await session.closeWithSnapshot(options.snapshot, false, {
+    signal,
+  });
+  if (!saved.ok)
+    throw signal.aborted
+      ? saved.error.retainPrimaryDiagnostics({ batch_failed: failed })
+      : saved.error;
   return { failed, publishedSnapshotPath: saved.value.path };
 };
 

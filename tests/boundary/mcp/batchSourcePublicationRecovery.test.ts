@@ -1,6 +1,6 @@
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import pino from "pino";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it } from "vitest";
 import {
   createAnalysisExecution,
   type AnalysisOperationPort,
@@ -16,7 +16,7 @@ import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { registerServiceTools } from "../../../src/server/serviceToolBindings.js";
 import { recordsWorkflowSession } from "../../fixtures/workflowSession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { fixtureClient } from "../../support/mcp/mcpFixture.js";
 const provider = { id: "fixture", name: "Fixture", version: "1" };
 const source = createEvidence(unknownTarget("not-observed"), provider, {
   operation: "health",
@@ -82,14 +82,7 @@ it.each([
         withAdmittedAnalysis: withAdmittedAnalysis({ kind: "fixed", analysis }),
       },
     );
-    const client = await linkFixtureClient(server, {
-      name: "batch-overflow-test",
-      version: "1",
-    });
-    onTestFinished(async () => {
-      await client.close();
-      await server.close();
-    });
+    const client = await fixtureClient(server);
     const response = await client.callTool({
       name: "batch_decompile",
       arguments: { addresses: ["example"] },

@@ -1,3 +1,5 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
+import { listenOnLoopback } from "../../tests/support/listenOnLoopback.js";
 import { createServer } from "node:http";
 
 import { expect, it } from "vitest";
@@ -11,25 +13,17 @@ it.each(["/json/version", "/json/list"])(
   async (failedPath) => {
     let failedResponse: import("node:http").ServerResponse | undefined;
     let held = false;
-    let heldClosed!: () => void;
-    const closed = new Promise<void>((resolve) => {
-      heldClosed = resolve;
-    });
+    const closed = createDeferred<void>();
     const server = createServer((request, response) => {
       if (request.url === failedPath) {
         failedResponse = response;
       } else {
         held = true;
-        request.on("close", heldClosed);
+        request.on("close", closed.resolve);
       }
       if (held) failedResponse?.writeHead(500).end();
     });
-    await new Promise<void>((resolve) =>
-      server.listen(0, "127.0.0.1", resolve),
-    );
-    const address = server.address();
-    if (address === null || typeof address === "string")
-      throw new Error("no address");
+    const address = await listenOnLoopback(server);
     const provider = new V8InspectorProvider();
     try {
       const result = await provider.listTargets({
@@ -38,7 +32,7 @@ it.each(["/json/version", "/json/list"])(
       if (result.ok) throw new Error("expected discovery failure");
       expect(projectAnalysisError(result.error).code).toBe("unreadable_output");
       await awaitAcknowledgement(
-        closed,
+        closed.promise,
         new Promise<never>(() => undefined),
         "pending discovery socket close",
       );
@@ -55,24 +49,15 @@ it.each(["/json/version", "/json/list"])(
 it("closes both discovery requests and retains caller cancellation", async () => {
   let arrived = 0;
   let released = 0;
-  let acknowledgeStarted!: () => void;
-  let acknowledgeClosed!: () => void;
-  const started = new Promise<void>((resolve) => {
-    acknowledgeStarted = resolve;
-  });
-  const closed = new Promise<void>((resolve) => {
-    acknowledgeClosed = resolve;
-  });
+  const started = createDeferred<void>();
+  const closed = createDeferred<void>();
   const server = createServer((request) => {
     request.on("close", () => {
-      if (++released === 2) acknowledgeClosed();
+      if (++released === 2) closed.resolve();
     });
-    if (++arrived === 2) acknowledgeStarted();
+    if (++arrived === 2) started.resolve();
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (address === null || typeof address === "string")
-    throw new Error("no address");
+  const address = await listenOnLoopback(server);
   const provider = new V8InspectorProvider();
   const controller = new AbortController();
   const reason = new Error("caller stopped observation");
@@ -81,13 +66,17 @@ it("closes both discovery requests and retains caller cancellation", async () =>
     { signal: controller.signal },
   );
   try {
-    await awaitAcknowledgement(started, operation, "both discovery requests");
+    await awaitAcknowledgement(
+      started.promise,
+      operation,
+      "both discovery requests",
+    );
     controller.abort(reason);
     const result = await operation;
     if (result.ok) throw new Error("expected cancellation");
     expect(result.error.cause).toBe(reason);
     await awaitAcknowledgement(
-      closed,
+      closed.promise,
       new Promise<never>(() => undefined),
       "cancelled discovery sockets",
     );

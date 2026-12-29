@@ -203,7 +203,7 @@ it("rejects a missing actual Python member even when the listing advertises it",
   expect(await readdir(input.workspace)).toEqual([]);
 });
 
-it("parses only the last occurrence of each packed Python source", async () => {
+it("parses only the last packed Python sources across unrelated entries", async () => {
   const input = await fixture();
   await exec("python3", [
     "-I",
@@ -215,6 +215,7 @@ it("parses only the last occurrence of each packed Python source", async () => {
       "valid, invalid = b'pass\\n', b'def broken(:\\n'",
       "with tarfile.open(sys.argv[1], 'w:gz') as archive:",
       "    for path, data in [(first, invalid), (second, valid), (first, valid), (second, invalid)]:",
+      "        archive.addfile(tarfile.TarInfo('package/' + 'nested/' * 20 + path))",
       "        member = tarfile.TarInfo(path)",
       "        member.size = len(data)",
       "        archive.addfile(member, io.BytesIO(data))",

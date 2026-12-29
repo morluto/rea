@@ -9858,17 +9858,17 @@ msgctxt "page:showcase/th04/index.html"
 msgid "Back to top"
 msgstr "Наверх"
 
-#: website/public/assets/main.js:319
+#: website/public/assets/main.js:331
 msgctxt "runtime"
 msgid "Copy section as Markdown"
 msgstr "Скопировать раздел в формате Markdown"
 
-#: website/public/assets/main.js:346
+#: website/public/assets/main.js:358
 msgctxt "runtime"
 msgid "Copy manually"
 msgstr "Скопировать вручную"
 
-#: website/public/assets/main.js:121 website/public/assets/main.js:331
+#: website/public/assets/main.js:121 website/public/assets/main.js:343
 msgctxt "runtime"
 msgid "Copied"
 msgstr "Скопировано"
@@ -15596,18 +15596,6 @@ msgctxt "shared"
 msgid "{ph0}MIT license{ph1}"
 msgstr "{ph0}Лицензия MIT{ph1}"
 
-#: website/public/get-started/index.html:1623
-msgctxt "page:get-started/index.html"
-msgid ""
-"On macOS or Linux, prepare Node.js first. Review an installer from a release"
-" tag before running it. This example uses 6.10.1. The default-branch script "
-"tracks main and is not a pinned release."
-msgstr ""
-"В macOS или Linux сначала подготовьте Node.js. Перед запуском проверьте "
-"установочный скрипт из тега выпуска. В этом примере используется 6.10.1. "
-"Скрипт из ветки по умолчанию обновляется вместе с main и не закреплён за "
-"конкретным выпуском."
-
 #: website/public/first-investigation/index.html:6
 msgctxt "page:first-investigation/index.html"
 msgid "How to Reverse Engineer an App with AI: Your First Try — REA"
@@ -18378,17 +18366,17 @@ msgctxt "runtime"
 msgid "Search guides"
 msgstr "Поиск по руководствам"
 
-#: website/public/assets/guide-search.js:105
+#: website/public/assets/guide-search.js:110
 msgctxt "runtime"
 msgid "No matching guides"
 msgstr "Руководства не найдены"
 
-#: website/public/assets/guide-search.js:112
+#: website/public/assets/guide-search.js:117
 msgctxt "runtime"
 msgid "Guide search unavailable"
 msgstr "Поиск по руководствам недоступен"
 
-#: website/public/assets/guide-search.js:100
+#: website/public/assets/guide-search.js:105
 #, python-brace-format
 msgctxt "runtime"
 msgid "Results ({count})"
@@ -18492,6 +18480,31 @@ msgstr ""
 msgctxt "page:guides/javascript/index.html"
 msgid "Trace the export channel"
 msgstr "Трассировка канала экспорта"
+
+#. {ph0}: <code>latest</code>
+#: website/public/get-started/index.html:1623
+#, python-brace-format
+msgctxt "page:get-started/index.html"
+msgid ""
+"On macOS or Linux, prepare Node.js first. Review an installer from a release"
+" tag before running it. This example uses {ph0}. The default-branch script "
+"tracks main and is not a pinned release."
+msgstr ""
+"В macOS или Linux сначала подготовьте Node.js. Перед запуском проверьте "
+"установочный скрипт из тега выпуска. В этом примере используется {ph0}. "
+"Скрипт из ветки по умолчанию обновляется вместе с main и не закреплён за "
+"конкретным выпуском."
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "On macOS or Linux, prepare Node.js first. Review an installer from a release"
+#~ " tag before running it. This example uses 6.10.1. The default-branch script "
+#~ "tracks main and is not a pinned release."
+#~ msgstr ""
+#~ "В macOS или Linux сначала подготовьте Node.js. Перед запуском проверьте "
+#~ "установочный скрипт из тега выпуска. В этом примере используется 6.10.1. "
+#~ "Скрипт из ветки по умолчанию обновляется вместе с main и не закреплён за "
+#~ "конкретным выпуском."
 
 #~ msgctxt "page:get-started/index.html"
 #~ msgid "Client"

@@ -339,6 +339,15 @@ export const canonicalTarTypeflag = (flag: number): number =>
 
 export type TarPaxRecords = ReadonlyMap<string, string>;
 
+export const sparsePaxDialect = (
+  key: string,
+): "GNU" | "SCHILY" | "SUN" | undefined => {
+  if (key.startsWith("GNU.sparse.")) return "GNU";
+  if (key === "SCHILY.realsize") return "SCHILY";
+  if (key === "SUN.holesdata") return "SUN";
+  return undefined;
+};
+
 export interface TarPaxRecordError {
   readonly offset: number;
   readonly reason: string;
@@ -361,7 +370,7 @@ export const walkPaxRecords = (
     if (space === -1 || space - offset > 20)
       return { offset, reason: "pax record has no length field" };
     const lengthText = view.toString("latin1", offset, space);
-    if (!/^[1-9][0-9]*$/u.test(lengthText))
+    if (!/^0*[1-9][0-9]*$/u.test(lengthText))
       return { offset, reason: "pax record length is not a decimal number" };
     const length = Number(lengthText);
     const end = offset + length;

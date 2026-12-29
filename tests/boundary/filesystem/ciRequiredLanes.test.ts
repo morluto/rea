@@ -13,19 +13,30 @@ import {
   testShards,
   type TestSelectionPlan,
 } from "../../../scripts/ci/test-selection.mjs";
+import { LINUX_X64_BUILT_TEST_FILES } from "../../../scripts/lib/test-projects.mjs";
+import {
+  NUMERIC_LIMIT_REGISTRY,
+  type NumericLimitRegistryEntry,
+} from "../../../src/domain/numericLimitRegistry.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { scriptImportClosure } from "../../support/scriptImportClosure.js";
 import {
   executeWorkflowFixture,
   gateOutputs,
   runRequiredGate,
   scopeFlags,
+  sparseCheckoutFiles,
+  trackedWorkflowFiles,
   workflowFixtureEnvironment,
 } from "../../support/workflowGit.js";
 import {
   conditionValue,
+  packageVerificationCommand,
   readWorkflow,
   stepConditionValue,
   stepsSchema,
+  workflowCheckoutRules,
+  workflowTestPaths,
 } from "../../support/workflowSteps.js";
 
 const readRepoFile = (path: string): Promise<string> =>
@@ -89,6 +100,138 @@ it("tunes only warm Linux ARM64 provider installs and reuses the selected build 
 
 const action = async (name: string): Promise<unknown> =>
   parse(await readRepoFile(`../../../.github/actions/${name}/action.yml`));
+
+const toolSummary = "scripts/verify/advertised-schemas/tools/example.json";
+const unusedPublicationInputs = [
+  "CHANGELOG.md",
+  "assets/rea-plugin.png",
+  "scripts/test-website.py",
+  toolSummary,
+];
+const unusedVerificationInputs = [
+  ...unusedPublicationInputs,
+  "tests/conformance/unrelated.ts",
+  "tests/fixtures/unrelated/example.ts",
+  "tests/fixtures/unrelated.test.ts",
+  "tests/support/cli/unrelated.test.ts",
+];
+
+const providerBuildScripts = [
+  "scripts/ci/portable-build-cache.mjs",
+  "scripts/ci/static-task-context.mjs",
+  "scripts/fixtures/managed/pe.mjs",
+  "scripts/verify/managed/manifest.mjs",
+];
+
+const unusedProviderInputs = [
+  "scripts/verify-jvm.mjs",
+  "scripts/ci/plan.mjs",
+  "scripts/verify/clients/workspace.mjs",
+  "scripts/lint/new-comments.mjs",
+  ...unusedVerificationInputs,
+  ".cursor-plugin/plugin.json",
+  ".github/workflows/ci.yml",
+  "licenses/npm-dependencies.txt",
+  "tests/support/analysis-efficiency/corpus.json",
+];
+
+it("keeps each provider's focused tests and their build inputs in the checkout", async () => {
+  for (const [file, job, fixtures] of [
+    [
+      "real-evm-interface.yml",
+      "compiler-artifact-portability",
+      [
+        "scripts/verify-evm-interface.mjs",
+        "scripts/verify-solc-artifacts.mjs",
+        "scripts/verify-solidity-abi.mjs",
+        "scripts/verify-solidity-metadata.mjs",
+        "scripts/verify-solidity-source-map.mjs",
+        "tests/fixtures/evm/interface.ts",
+        "scripts/fixtures/evm-fixture-toolchain/package-lock.json",
+        "scripts/fixtures/solidity/compiler-artifacts.mjs",
+      ],
+    ],
+    [
+      "real-packet-capture.yml",
+      "tshark",
+      [
+        "scripts/verify-packet-capture.mjs",
+        "scripts/verify-pcap.mjs",
+        "tests/fixtures/pcap/offlineHttpCapture.ts",
+        "tests/fixtures/pcap/pcapTestTools.ts",
+      ],
+    ],
+    [
+      "real-signal-recording.yml",
+      "sigrok",
+      [
+        "scripts/verify-signal-recording.mjs",
+        "tests/fixtures/descriptorCloseFailure.ts",
+        "tests/fixtures/cliToolDescriptorCleanup.ts",
+      ],
+    ],
+    [
+      "real-rizin.yml",
+      "real-rizin",
+      [
+        "tests/boundary/providers/RizinTestInferiorTty.ts",
+        "tests/boundary/providers/RizinDebugSessionCoverage.fixtures.ts",
+      ],
+    ],
+  ] as const) {
+    const { jobs } = await workflow(file);
+    const steps = stepsSchema.parse(jobs[job]?.steps);
+    const checkout = (name: string) =>
+      stepsSchema
+        .parse(jobs[name]?.steps)
+        .find((step) => step.uses?.startsWith("actions/checkout@"))?.with;
+    const options = checkout(job);
+    if (job === "compiler-artifact-portability")
+      expect(checkout("real-evm-interface")).toEqual(options);
+    expect(options?.["sparse-checkout-cone-mode"], file).toBe(false);
+    const rules = z.string().parse(options?.["sparse-checkout"]);
+    const requested = workflowTestPaths(steps);
+    expect(requested.length, file).toBeGreaterThan(0);
+    const inputs = new Set([
+      ...requested,
+      ...fixtures,
+      "tests/ciTestSequencer.ts",
+      "tests/processOwnershipRunner.ts",
+      ...steps.flatMap((step) =>
+        step.uses?.startsWith("./.github/actions/")
+          ? [`${step.uses.slice(2)}/action.yml`]
+          : [],
+      ),
+      ".npmrc",
+      ".nvmrc",
+      ".agents/skills/reverse-engineer-anything/SKILL.md",
+      "package.json",
+      "package-lock.json",
+      ...providerBuildScripts,
+      "scripts/ci/require-provider-tests.mjs",
+      "scripts/prepare.mjs",
+      "scripts/run-exact-tests.mjs",
+      "scripts/verify-windows-native-artifact.mjs",
+      "bridge/process/ProcessRunTokenReader.swift",
+      "native/windows/src/addon.cc",
+      "src/main.ts",
+      "tests/fixtures/temporaryDirectory.ts",
+      "tests/support/testDeadlines.ts",
+      "turbo.json",
+      "vitest.config.ts",
+    ]);
+    const root = await createTestTempDirectory("rea-focused-checkout-");
+    const selected = await sparseCheckoutFiles(root, rules, [
+      ...inputs,
+      ...unusedProviderInputs,
+      "docs/releases/notes.json",
+      "src/domain/unrelated.test.ts",
+      "tests/acceptance/unrelated.test.ts",
+      "website/worker.mjs",
+    ]);
+    expect(selected, file).toEqual([...inputs].toSorted());
+  }
+});
 
 it("prepares matching Windows controls before EVM portability setup", async () => {
   const ci = await workflow();
@@ -202,6 +345,7 @@ it("opts only the Noble binary-layout toolchain into the Ubuntu Azure archive fa
   expect(
     windowsSteps.find((step) => step.uses === install)?.with,
   ).toMatchObject({
+    "download-timeout-seconds": "120",
     "retry-canonical-archive": "true",
   });
   expect(
@@ -603,6 +747,24 @@ it("delivers the built distribution to both shard jobs and SQLite while keeping 
   expect(uploads).toHaveLength(1);
   const upload = uploads[0]!;
   expect(upload.uses).toMatch(/^actions\/upload-artifact@/u);
+  const prepareData = build.find((step) =>
+    step.run?.includes("scripts/ci/prepare-fast-test-data.mjs"),
+  );
+  const built = stepsSchema
+    .parse(jobs["test-shard"]?.steps)
+    .find((step) => step.run?.includes("test-group.mjs fast-built"));
+  const preparesData = (code: string, tier: string, mode: string) =>
+    stepConditionValue(prepareData?.if, {
+      needs: { changes: { outputs: { code, tier, test_mode: mode } } },
+    });
+  expect(preparesData("true", "fast", "full")).toBe(true);
+  expect(preparesData("false", "fast", "full")).toBe(false);
+  expect(preparesData("true", "fast", "selected")).toBe(false);
+  expect(preparesData("true", "full", "full")).toBe(false);
+  expect(built?.env?.REA_CI_FAST_TEST_DATA).toBe("1");
+  expect(z.string().parse(upload.with?.path).split("\n")).toContain(
+    ".cache/ci-fast-test-data.json",
+  );
   const pack = build[build.indexOf(upload) - 1]!;
   expect(pack.id).toBe("runtime");
   expect(pack.if).toBe(upload.if);
@@ -667,7 +829,7 @@ it("delivers the built distribution to both shard jobs and SQLite while keeping 
   const isolated = `
     PATH=/dev/null
     tar() {
-      if [[ $1 == --use-compress-program=zstd* ]]; then zstd
+      if [[ $1 == '--use-compress-program=zstd -3 -T4 --long=26 --zstd=ldmHashLog=22,ldmMinMatch=24' ]]; then zstd
       else [[ $1 == -cf ]]; fi
     }
   `;
@@ -726,6 +888,57 @@ it("requires each named SQLite compatibility test while retaining both directory
   const steps = stepsSchema.parse(
     (await workflow("sqlite-runtime.yml")).jobs.sqlite?.steps,
   );
+  const checkout = steps.find((step) =>
+    step.uses?.startsWith("actions/checkout@"),
+  )?.with;
+  expect(checkout?.["sparse-checkout-cone-mode"]).toBe(false);
+  const rules = z.string().parse(checkout?.["sparse-checkout"]);
+  const suites = directories?.slice(2) ?? [];
+  const inputs = [
+    "package.json",
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+    ".npmrc",
+    ".github/actions/npm-cache/action.yml",
+    ...(await trackedWorkflowFiles("patches")),
+    "scripts/prepare.mjs",
+    "scripts/rea.mjs",
+    "scripts/lib/cli-process-environment.mjs",
+    "scripts/lib/release-proposal.mjs",
+    "scripts/run-exact-tests.mjs",
+    "scripts/lib/test-projects.mjs",
+    "vitest.config.ts",
+    "src/main.ts",
+    "tests/ciTestSequencer.ts",
+    "tests/processOwnershipRunner.ts",
+    "tests/fixtures/temporaryDirectory.ts",
+    "tests/fixtures/providerProcess.ts",
+    "tests/fixtures/providerProcess.mjs",
+    ...(await trackedWorkflowFiles("tests/fixtures/sqlite")),
+    "tests/support/testDeadlines.ts",
+    ...(exact?.slice(3) ?? []),
+    ...suites.flatMap((dir) => [
+      `${dir}example.test.ts`,
+      `${dir}nested/example.test.ts`,
+    ]),
+  ];
+  const root = await createTestTempDirectory("rea-sqlite-checkout-");
+  const selected = await sparseCheckoutFiles(root, rules, [
+    ...inputs,
+    ...unusedVerificationInputs,
+    "scripts/ci/plan.mjs",
+    "scripts/generate-completion-ledger.mjs",
+    "scripts/verify/managed/manifest.mjs",
+    "src/domain/desktop/zipArchive.fixture.ts",
+    "src/application/unrelated.test.ts",
+    "src/domain/jsonValue.test.ts",
+    "src/sqlite/SqliteDatabaseFailures.test.ts",
+    "tests/acceptance/unrelated.test.ts",
+    "tests/boundary/mcp/unrelated.test.ts",
+    "docs/releases/notes.json",
+    "website/worker.mjs",
+  ]);
+  expect(selected).toEqual(inputs.toSorted());
   const sqlite = steps.find((step) =>
     step.run?.includes("npm run test:sqlite:run"),
   );
@@ -737,6 +950,644 @@ it("requires each named SQLite compatibility test while retaining both directory
     "npm run test:sqlite:run",
     "npm run --ignore-scripts --if-present posttest:sqlite",
   ]);
+});
+
+it("keeps documentation inputs and every numeric limit witness in the docs checkout", async () => {
+  const { jobs } = await workflow();
+  const checkout = stepsSchema
+    .parse(jobs.docs?.steps)
+    .find((step) => step.uses?.startsWith("actions/checkout@"))?.with;
+  expect(checkout?.["sparse-checkout-cone-mode"]).toBe(false);
+  const manual = await workflow("pages.yml");
+  const steps = stepsSchema.parse(manual.jobs.build?.steps);
+  expect(
+    steps.find((step) => step.uses?.startsWith("actions/checkout@"))?.with,
+  ).toEqual(checkout);
+  expect(steps.some((step) => step.run === "npm run verify:docs:routes")).toBe(
+    true,
+  );
+  const rules = z.string().parse(checkout?.["sparse-checkout"]);
+  const provenance = NUMERIC_LIMIT_REGISTRY.flatMap(
+    (entry: NumericLimitRegistryEntry) => {
+      if (!entry.provenance) return [];
+      const { source, witness, generator, generatorWitness } = entry.provenance;
+      return [source, witness, generator, generatorWitness].filter(
+        (path) => path !== undefined,
+      );
+    },
+  );
+  const scripts = await scriptImportClosure([
+    "scripts/ci/portable-build-cache.mjs",
+    "scripts/verify/rea-numeric-limits.mjs",
+    "scripts/verify-documentation-routes.mjs",
+    "tests/processOwnershipRunner.ts",
+  ]);
+  const inputs = [
+    ...new Set([...provenance, ...scripts]),
+    ".nvmrc",
+    ".github/actions/npm-cache/action.yml",
+    ".github/actions/portable-build-cache/action.yml",
+    "package.json",
+    "package-lock.json",
+    "scripts/check-doc-facts.mjs",
+    "scripts/fixtures/apple/macos-bundle.mjs",
+    "scripts/fixtures/managed/pe.mjs",
+    "scripts/lib/docs-facts.mjs",
+    "scripts/verify/apple/dispatch.mjs",
+    "scripts/verify/managed/conformance.mjs",
+    "src/contracts/example.test.ts",
+    "src/contracts/advertisedSchemaValidator.fixture.ts",
+    "tests/ciTestSequencer.ts",
+    "tests/conformance/readmeConsistency.test.ts",
+    "tests/fixtures/temporaryDirectory.ts",
+    "tests/support/process/processFixture.ts",
+    "tests/support/analysis-efficiency/mcp-integer-report.mjs",
+    "docs/.vitepress/config.ts",
+    "docs/assets/readme/hero.jpg",
+    "docs/releases/notes.md",
+    "docs/verification/analysis-efficiency/mcp-integer-allocation.json",
+    "website/locales/languages.json",
+    "website/public/index.html",
+    "website/public/contributors/avatars.png",
+  ];
+  const root = await createTestTempDirectory("rea-docs-checkout-");
+  const selected = await sparseCheckoutFiles(root, rules, [
+    ...inputs,
+    ...unusedVerificationInputs,
+    "scripts/ci/plan.mjs",
+    "scripts/lint/new-comments.mjs",
+    "scripts/verify/clients/workspace.mjs",
+    "scripts/verify-jvm.mjs",
+    "src/domain/binaryTarget.fixture.ts",
+    "tests/fixtures/asarHeader.ts",
+    "docs/releases/7.1.0.contributions.json",
+    "src/application/unrelated.test.ts",
+    "tests/boundary/unrelated.test.ts",
+    "website/artwork/rea-social-preview.png",
+    "website/locales/fr/messages.po",
+    "website/locales/messages.pot",
+    "website/public/assets/showcase-tabs/aegis.jpg",
+    "website/public/assets/hero/paper-boat.mp4",
+  ]);
+  expect(selected).toEqual(inputs.toSorted());
+});
+
+it.each([
+  {
+    tier: "fast",
+    arch: "ARM64",
+    shard: "1/10",
+    command: "test-group.mjs fast-built",
+  },
+  { tier: "full", arch: "X64", shard: "1/12", command: "test:ci:shard:run" },
+])(
+  "runs only the assigned tests in a $tier checkout with extra inputs",
+  async ({ tier, arch, shard, command }) => {
+    const { jobs } = await workflow();
+    const build = stepsSchema.parse(jobs.build?.steps);
+    const plan = build.find(
+      (step) =>
+        step.run === 'node scripts/ci/plan-test-shards.mjs >> "$GITHUB_OUTPUT"',
+    );
+    expect(plan?.env?.CI_TIMING_TIER).toBe("${{ needs.changes.outputs.tier }}");
+    const plansTests = (mode: string, history: string[]) =>
+      stepConditionValue(plan?.if, {
+        needs: { changes: { outputs: { tier, test_mode: mode } } },
+        steps: { history: { outputs: { "run-ids": JSON.stringify(history) } } },
+        fromJSON: JSON.parse,
+      });
+    expect(plansTests("full", ["42"])).toBe(true);
+    expect(plansTests("full", [])).toBe(false);
+    expect(plansTests("selected", ["42"])).toBe(false);
+    expect(plan?.env?.REA_CI_TEST_HISTORY_DIRECTORY).toBe(
+      ".cache/ci-test-samples",
+    );
+    expect(jobs.build?.outputs).toMatchObject({
+      test_shard_inputs: "${{ steps.shards.outputs.inputs }}",
+    });
+    const files = [
+      "tests/boundary/filesystem/ciChangeScope.test.ts",
+      "tests/acceptance/example.test.ts",
+    ];
+    const support = "tests/boundary/extra.test.ts";
+    const unrelated = "tests/acceptance/unrelated.test.ts";
+    const plans = JSON.stringify({
+      [shard]: { files: files.join("\n"), inputs: support },
+    });
+    const steps = stepsSchema.parse(jobs["test-shard"]?.steps);
+    const checkout = steps.find((step) =>
+      step.uses?.startsWith("actions/checkout@"),
+    );
+    const run = steps.find((step) => step.run?.includes(command));
+    const selection = z.string().parse(checkout?.env?.SHARD_TESTS);
+    expect(run?.env?.REA_CI_SHARD_TESTS).toBe(selection);
+    const context = (architecture: string, output = plans) => ({
+      github: { job: "test-shard" },
+      runner: { arch: architecture },
+      matrix: { shard },
+      fromJSON: JSON.parse,
+      needs: {
+        build: { outputs: { test_shard_inputs: output } },
+        changes: { outputs: { test_shard_job: "test-shard", tier } },
+      },
+    });
+    if (tier === "fast")
+      expect(conditionValue(selection, context("X64"))).toBe("");
+    expect(conditionValue(selection, context(arch, ""))).toBe("");
+    const runner = context(arch);
+    const env = {
+      SHARD_TESTS: conditionValue(selection, runner),
+      SHARD_INPUTS: conditionValue(checkout?.env?.SHARD_INPUTS, runner),
+    };
+    expect(env.SHARD_TESTS).toBe(files.join("\n"));
+    const rules = workflowCheckoutRules(
+      z.string().parse(checkout?.with?.["sparse-checkout"]),
+      { ...runner, env },
+    );
+    const root = await createTestTempDirectory("rea-timed-shard-");
+    expect(
+      await sparseCheckoutFiles(root, rules, [...files, support, unrelated]),
+    ).toEqual([...files, support].toSorted());
+  },
+);
+
+const appleTests = [
+  "tests/acceptance/inesContainer.test.ts",
+  "src/application/Doctor.test.ts",
+] as const;
+const siteRuntimeInputs = [
+  "website/worker.mjs",
+  "website/wrangler.toml",
+  "website/public/assets/main.js",
+  "website/public/assets/theme.js",
+  "website/public/assets/licenses/dinosaur.txt",
+  "website/public/examples/notes-electron/renderer.js",
+];
+const portableInputs = [
+  "docs/apk-signature.md",
+  "docs/ci-analysis.md",
+  "docs/guides/runtime/process-capture.md",
+  "docs/guides/web/browser-scenario-contract.md",
+  ...siteRuntimeInputs,
+];
+const siteInputs = [
+  "docs/agent-environments.md",
+  "scripts/website.py",
+  "scripts/test-website-files.py",
+  "docs/guides/native/native-investigation.md",
+  "website/public/index.html",
+  "website/public/contributors/index.html",
+];
+const nativeCheckoutInputs = [
+  ...portableInputs,
+  "tests/conformance/native/keyed-archive.swift",
+  "tests/fixtures/golden/keyed-archive/graph.json",
+  "scripts/verify/apple/keyed-archive.mjs",
+  "scripts/verify-windows-package.mjs",
+  "scripts/package-portable-windows.mjs",
+  "native/windows/src/addon.cc",
+  "src/main.ts",
+];
+
+it("checks out the Apple test files assigned to each macOS job", async () => {
+  const { jobs } = await workflow();
+  const job = jobs["apple-artifacts"];
+  const checkout = stepsSchema
+    .parse(job?.steps)
+    .find((step) => step.uses?.startsWith("actions/checkout@"));
+  const rules = z.string().parse(checkout?.with?.["sparse-checkout"]);
+  const settings = z.record(z.string(), z.string()).parse(job?.env);
+  const phases = {
+    apple_compiler_checkout: JSON.stringify("/" + appleTests[0]),
+    apple_packaged_checkout: JSON.stringify("/" + appleTests[1]),
+  };
+  const selection = (
+    suite: string,
+    suites: string[],
+    outputs = phases,
+    shards = "",
+  ) => {
+    const context = {
+      github: { job: "apple-artifacts" },
+      matrix: { suite },
+      needs: {
+        build: { outputs },
+        changes: {
+          outputs: {
+            apple_suites: JSON.stringify(suites),
+            test_shard_job: "test-shard",
+            test_shard_checkout: shards,
+          },
+        },
+      },
+      contains: (rows: string[], name: string) => rows.includes(name),
+      fromJSON: JSON.parse,
+    };
+    const env = Object.fromEntries(
+      Object.entries(settings).map(([key, expression]) => [
+        key,
+        conditionValue(expression, context),
+      ]),
+    );
+    return workflowCheckoutRules(rules, { ...context, env });
+  };
+  const both = ["tests", "formats"];
+  const combined = selection("tests", ["tests"]);
+  const selected = JSON.stringify(
+    ["!/**/*.test.ts", ...appleTests.map((path) => "/" + path)].join("\n"),
+  );
+  const empty = { apple_compiler_checkout: "", apple_packaged_checkout: "" };
+  expect(selection("selected", ["selected"], empty, selected)).toBe(combined);
+  const all = selection("selected", ["selected"], empty);
+  expect(
+    selection("formats", both, { ...phases, apple_compiler_checkout: "" }),
+  ).toBe(all);
+  expect(
+    selection("tests", both, { ...phases, apple_packaged_checkout: "" }),
+  ).toBe(all);
+  for (const [patterns, files] of [
+    [selection("formats", both), [appleTests[0]]],
+    [selection("tests", both), [appleTests[1]]],
+    [combined, appleTests],
+    [all, [...appleTests, "tests/boundary/filesystem/unrelated.test.ts"]],
+  ] as const) {
+    const root = await createTestTempDirectory("rea-apple-checkout-");
+    const actual = await sparseCheckoutFiles(root, patterns, [
+      ...nativeCheckoutInputs,
+      toolSummary,
+      ...siteInputs,
+      ...appleTests,
+      "tests/boundary/filesystem/unrelated.test.ts",
+    ]);
+    expect(actual).toEqual([...nativeCheckoutInputs, ...files].toSorted());
+  }
+});
+
+it("keeps formatter, build and provider inputs for each test group", async () => {
+  const { jobs } = await workflow();
+  const checkout = (job: string, suite = "") => {
+    const active = stepsSchema
+      .parse(jobs[job]?.steps)
+      .filter(
+        (step) =>
+          step.uses?.startsWith("actions/checkout@") &&
+          (!step.if || stepConditionValue(step.if, { matrix: { suite } })),
+      );
+    expect(active).toHaveLength(1);
+    return active[0]?.with;
+  };
+  const source = checkout("test-source");
+  for (const job of [
+    "test-shard",
+    "test-shard-broad",
+    "test-shard-source",
+    "apple-artifacts",
+  ])
+    expect(checkout(job)).toEqual(source);
+  for (const suite of ["capabilities", "portable", "package"])
+    expect(checkout("windows-curated", suite)).toEqual(source);
+  const deep = checkout("static-deep");
+  expect(checkout("static")).toEqual({
+    ...deep,
+    "fetch-depth": expect.any(String),
+  });
+  const build = checkout("build");
+  expect(checkout("windows-curated", "typecheck")).toEqual(build);
+  for (const profile of [source, build, deep])
+    expect(profile?.["sparse-checkout-cone-mode"]).toBe(false);
+  const output = join(await createTestTempDirectory("rea-shard-plan-"), "plan");
+  await executeWorkflowFixture(process.execPath, ["scripts/ci/plan.mjs"], {
+    env: workflowFixtureEnvironment({
+      GITHUB_EVENT_NAME: "schedule",
+      CI_SCHEDULE_FAST: "true",
+      BASE_SHA: "",
+      GITHUB_OUTPUT: output,
+    }),
+  });
+  const plan = await readFile(output, "utf8");
+  const shardRules = z
+    .string()
+    .min(1)
+    .parse(plan.match(/^test_shard_checkout=(.+)$/mu)?.[1]);
+  const x64Rules = z
+    .string()
+    .min(1)
+    .parse(plan.match(/^test_x64_checkout=(.+)$/mu)?.[1]);
+  const sourceRules = z
+    .string()
+    .min(1)
+    .parse(plan.match(/^test_source_checkout=(.+)$/mu)?.[1]);
+  const windowsRules = z
+    .string()
+    .min(1)
+    .parse(plan.match(/^test_windows_checkout=(.+)$/mu)?.[1]);
+  const windowsPackageRules = z
+    .string()
+    .min(1)
+    .parse(plan.match(/^test_windows_package_checkout=(.+)$/mu)?.[1]);
+  expect(jobs.changes?.outputs).toMatchObject({
+    test_shard_checkout: "${{ steps.plan.outputs.test_shard_checkout }}",
+    test_source_checkout: "${{ steps.plan.outputs.test_source_checkout }}",
+    test_x64_checkout: "${{ steps.plan.outputs.test_x64_checkout }}",
+    test_windows_checkout: "${{ steps.plan.outputs.test_windows_checkout }}",
+    test_windows_package_checkout:
+      "${{ steps.plan.outputs.test_windows_package_checkout }}",
+  });
+  const selection = (
+    job: string,
+    {
+      shards = shardRules,
+      arch = "ARM64",
+      patterns = "",
+      sources = sourceRules,
+      windows = windowsRules,
+      windowsPackage = windowsPackageRules,
+      suite = "",
+    } = {},
+  ) => {
+    const context = {
+      github: { job },
+      env: { NATIVE_SUITE: suite },
+      runner: { arch },
+      fromJSON: JSON.parse,
+      needs: {
+        changes: {
+          outputs: {
+            test_shard_checkout: shards,
+            test_source_checkout: sources,
+            test_x64_checkout: patterns,
+            test_windows_checkout: windows,
+            test_windows_package_checkout: windowsPackage,
+            test_shard_job: job.startsWith("test-shard") ? job : "test-shard",
+          },
+        },
+      },
+    };
+    return workflowCheckoutRules(
+      z.string().parse(checkout(job, suite)?.["sparse-checkout"]),
+      context,
+    );
+  };
+  const all = selection("test-shard", { shards: "" });
+  const built = selection("test-shard");
+  const x64Inputs = { arch: "X64", patterns: x64Rules };
+  const x64 = selection("test-shard", x64Inputs);
+  expect(selection("apple-artifacts", x64Inputs)).toBe(all);
+  expect(selection("test-shard", { shards: "", arch: "X64" })).toBe(all);
+  expect(selection("test-shard", { arch: "X64" })).toBe(built);
+  expect(selection("test-shard-broad", { patterns: x64Rules })).toBe(built);
+  expect(selection("test-shard-broad", x64Inputs)).toBe(x64);
+  expect(selection("test-shard-source", { shards: sourceRules })).toBe(
+    selection("test-shard", { shards: sourceRules }),
+  );
+  const sourceOnly = selection("test-source");
+  expect(selection("test-source", { sources: "" })).toBe(all);
+  const allocationReport =
+    "docs/verification/analysis-efficiency/mcp-integer-allocation.json";
+  const sourcePublications = [
+    "CHANGELOG.md",
+    "assets/rea-plugin.png",
+    ".cursor-plugin/plugin.json",
+    allocationReport,
+  ];
+  const sharedDocs = [
+    "docs/readme/README_zh.md",
+    "docs/getting-started/installation.md",
+    "docs/getting-started/portable-windows.md",
+    "docs/providers/raw-binary.md",
+    "docs/reference/mcp-contracts.md",
+  ];
+  const development = "docs/development/testing.md";
+  const notices = "licenses/npm-dependencies.txt";
+  const noticeInputs = [
+    notices,
+    "licenses/upstream-sources.json",
+    "licenses/README.md",
+  ];
+  const sourceInputs = [
+    ...sourcePublications,
+    ...sharedDocs,
+    ...portableInputs,
+    "src/application/Update.test.ts",
+    "tests/evaluation/providerLifecycleCoverage.test.ts",
+    "tests/conformance/providerCapabilityConformance.test.ts",
+    "tests/composition/example.test.ts",
+    "tests/boundary/support.ts",
+    "tests/boundary/mcp/adbDeviceProperties.test.ts",
+    "tests/boundary/providers/adb/adbServerLifetime.test.ts",
+    "tests/conformance/providerCapabilityCases.ts",
+    "tests/support/providerLifecycleCoverage.ts",
+  ];
+  expect(
+    await sparseCheckoutFiles(
+      await createTestTempDirectory("rea-source-checkout-"),
+      sourceOnly,
+      [
+        ...sourceInputs,
+        ...noticeInputs,
+        development,
+        toolSummary,
+        ...siteInputs,
+        "tests/acceptance/unrelated.test.ts",
+        "tests/boundary/filesystem/unrelated.test.ts",
+        "tests/conformance/providers/hopper/realHopperSearch.test.ts",
+        "tests/process-global/unrelated.test.ts",
+      ],
+    ),
+  ).toEqual(sourceInputs.toSorted());
+  for (const job of ["apple-artifacts", "windows-curated"])
+    expect(jobs[job]?.env).toMatchObject({
+      NATIVE_SUITE: "${{ matrix.suite }}",
+    });
+  const portable = selection("windows-curated", { suite: "portable" });
+  const typecheck = selection("windows-curated", { suite: "typecheck" });
+  const buildRules = selection("build");
+  const windows = selection("windows-curated", { suite: "capabilities" });
+  const packaged = selection("windows-curated", { suite: "package" });
+  expect(
+    selection("windows-curated", { suite: "capabilities", windows: "" }),
+  ).toBe(all);
+  expect(
+    selection("windows-curated", { suite: "package", windowsPackage: "" }),
+  ).toBe(all);
+  const steps = stepsSchema.parse(jobs["windows-curated"]?.steps);
+  const windowsTests = workflowTestPaths(steps);
+  const nodeTests = workflowTestPaths(
+    steps.filter((step) => step.if === "matrix.suite == 'package'"),
+  );
+  expect(nodeTests.length).toBeGreaterThan(0);
+  const shipped = [
+    "assets/rea-plugin.png",
+    ".cursor-plugin/plugin.json",
+    "licenses/npm-runtime-notices.txt",
+    "scripts/lib/portable-launcher.ps1",
+    "docs/getting-started/portable-windows.md",
+  ];
+  const support = [
+    "tests/ciTestSequencer.ts",
+    "tests/support/testDeadlines.ts",
+    "tests/fixtures/temporaryDirectory.ts",
+    "tests/fixtures/asarHeader.ts",
+  ];
+  const windowsInputs = [
+    ...nativeCheckoutInputs.filter(
+      (path) =>
+        !path.startsWith("tests/") &&
+        !path.startsWith("docs/") &&
+        !path.startsWith("scripts/verify/"),
+    ),
+    ...shipped,
+  ];
+  const capabilityInputs = [
+    ...nativeCheckoutInputs,
+    ...shipped,
+    ...support,
+    "CHANGELOG.md",
+    "scripts/ci/plan.mjs",
+    "src/domain/desktop/zipArchive.fixture.ts",
+  ];
+  for (const [paths, expected] of [
+    [portable, windowsInputs],
+    [packaged, [...windowsInputs, ...support, ...nodeTests]],
+    [windows, [...capabilityInputs, ...windowsTests]],
+  ] as const) {
+    const root = await createTestTempDirectory("rea-native-checkout-");
+    const selected = await sparseCheckoutFiles(root, paths, [
+      ...capabilityInputs,
+      toolSummary,
+      ...siteInputs,
+      ...appleTests,
+      ...windowsTests,
+      "tests/boundary/filesystem/unrelated.test.ts",
+      "tests/boundary/process/unrelated.test.ts",
+      "tests/boundary/mcp/unrelated.test.ts",
+    ]);
+    expect(selected).toEqual(expected.toSorted());
+  }
+  const sourceTests = [
+    "src/domain/example.test.ts",
+    "src/application/other.test.ts",
+    "src/application/Setup.test.ts",
+    "src/contracts/unrelated.test.ts",
+    "tests/composition/unrelated.test.ts",
+    "tests/evaluation/ciTestSelection.test.ts",
+  ];
+  const inputs = [
+    ".github/actions/npm-cache/action.yml",
+    "package-lock.json",
+    ...(await trackedWorkflowFiles("patches")),
+    "scripts/ci/test-group.mjs",
+    "scripts/ci/darwin-gated-tests.mjs",
+    "scripts/verify-test-discovery.mjs",
+    "scripts/verify-advertised-schemas.mjs",
+    "scripts/verify/advertised-schemas/requirements.txt",
+    "knip.json",
+    "knip.production.json",
+    ...LINUX_X64_BUILT_TEST_FILES,
+    "tests/boundary/support.ts",
+    "src/domain/support.ts",
+    "tests/fixtures/worker.mjs",
+    "tests/conformance/native/helper.mts",
+    "tests/support/example.jsx",
+    "tests/support/package.json",
+    "tests/fixtures/data.json",
+    "docs/.vitepress/config.ts",
+    "docs/.vitepress/documentation.ts",
+    "README.md",
+  ];
+  const siteChecks = [
+    "website/fragment-links.test.mjs",
+    "website/templates/contributors.html.tmpl",
+  ];
+  const sharedSiteInputs = [
+    "docs/assets/rea-showcases.svg",
+    "website/README.md",
+    "website/locales/languages.json",
+  ];
+  const runtimeFixtures = [
+    "tests/fixtures/images/example.jpg",
+    "tests/fixtures/openapi/example.txt",
+    "tests/conformance/android/Example.java",
+    "tests/support/example.py",
+  ];
+  const publicationInputs = [
+    ...runtimeFixtures,
+    ...portableInputs,
+    "assets/README.md",
+    "docs/releases/notes.md",
+    ...sharedSiteInputs,
+  ];
+  const otherTests = [
+    "src/application/Update.test.ts",
+    "src/contracts/sessionPathInputs.test.ts",
+    "src/ghidra/GhidraInstallation.test.ts",
+    "src/process/ExecFileOutput.test.ts",
+    "src/process/capture/FilesystemSnapshot.test.ts",
+    "src/windows/WindowsNativeLoader.test.ts",
+    "tests/acceptance/example.test.ts",
+    "tests/boundary/example.test.ts",
+    "tests/composition/reverseEngineering.test.ts",
+    "tests/conformance/providers/hopper/realHopperSearch.test.ts",
+    "tests/evaluation/package/nativeAotDiagnostics.test.ts",
+    "tests/process-global/example.test.ts",
+  ];
+  const contributions = "docs/releases/7.1.0.contributions.json";
+  const published = [
+    "docs/assets/readme/hero.jpg",
+    "docs/assets/rea-hopper-analysis.png",
+    contributions,
+    "website/artwork/rea-social-preview.png",
+    "website/locales/fr/messages.po",
+    "website/locales/messages.pot",
+    "website/public/assets/showcase-tabs/aegis.jpg",
+    "website/public/assets/hero/paper-boat.mp4",
+    "website/public/contributors/avatars.png",
+  ];
+  const builtInputs = [
+    ...publicationInputs,
+    ...sharedDocs,
+    development,
+    ...noticeInputs,
+    ...otherTests,
+  ];
+  const complete = [...builtInputs, ...sourcePublications, ...sourceTests];
+  const staticInputs = [...siteInputs, ...siteChecks, toolSummary, ...complete];
+  const formatter = z
+    .object({ ignorePatterns: z.array(z.string()) })
+    .parse(JSON.parse(await readRepoFile("../../../.oxfmtrc.json")));
+  expect(formatter.ignorePatterns).toContain("CHANGELOG.md");
+  const formatted = staticInputs.filter(
+    (path) =>
+      !["CHANGELOG.md", "assets/rea-plugin.png", notices].includes(path),
+  );
+  for (const [paths, suites] of [
+    [selection("static", x64Inputs), [contributions, ...formatted]],
+    [
+      selection("static-deep", x64Inputs),
+      [
+        ...runtimeFixtures,
+        ...siteRuntimeInputs,
+        ...siteChecks,
+        ...sharedSiteInputs,
+        allocationReport,
+        ...sourceTests,
+        ...otherTests,
+      ],
+    ],
+    [buildRules, [toolSummary, ...sourceTests, ...otherTests]],
+    [typecheck, [...sourceTests, ...otherTests]],
+    [all, complete],
+    [built, builtInputs],
+    [x64, publicationInputs],
+  ] as const) {
+    const root = await createTestTempDirectory("rea-portable-checkout-");
+    const selected = await sparseCheckoutFiles(root, paths, [
+      ...inputs,
+      ...staticInputs,
+      ...published,
+    ]);
+    expect(selected).toEqual([...inputs, ...suites].toSorted());
+  }
 });
 
 it("exports every canonical scope with read authority for admission and keeps telemetry outside the gate", async () => {
@@ -800,7 +1651,8 @@ it("exports every canonical scope with read authority for admission and keeps te
   expect(checkout?.with).toEqual({
     ref: "${{ github.event.repository.default_branch }}",
     "persist-credentials": false,
-    "sparse-checkout": "scripts/ci",
+    "sparse-checkout": expect.any(String),
+    "sparse-checkout-cone-mode": false,
   });
   const report = timings.jobs.report.steps.find((step) =>
     step.run?.includes("scripts/ci/job-timings-batch.mjs"),
@@ -808,16 +1660,115 @@ it("exports every canonical scope with read authority for admission and keeps te
   expect(report?.env?.CI_REPOSITORY).toBe("${{ github.repository }}");
 });
 
+it.each([
+  {
+    filename: "ci.yml",
+    job: "required",
+    scripts: ["scripts/ci/required.mjs"],
+    files: ["scripts/ci/install-required-node.sh"],
+    excluded: "scripts/ci/plan.mjs",
+  },
+  {
+    filename: "codeql.yml",
+    job: "scope",
+    scripts: ["scripts/ci/codeql-scope.mjs"],
+    files: [
+      "scripts/ci/check-pr-history.sh",
+      "scripts/ci/install-required-node.sh",
+    ],
+    excluded: "scripts/ci/required.mjs",
+  },
+  {
+    filename: "ci-timings.yml",
+    job: "report",
+    scripts: [
+      "scripts/ci/pr-ci-health.mjs",
+      "scripts/ci/job-timings-batch.mjs",
+      "scripts/ci/failure-report.mjs",
+    ],
+    files: [".gitattributes", ".npmrc", "package.json", "package-lock.json"],
+    excluded: "scripts/generate-nativeaot-fixtures.mjs",
+  },
+  {
+    filename: "nativeaot-fixtures.yml",
+    job: "windows-fixture",
+    scripts: ["scripts/generate-nativeaot-fixtures.mjs"],
+    files: [
+      ".gitattributes",
+      "package.json",
+      "tests/fixtures/nativeaot/NativeAotFixture.csproj",
+      "tests/fixtures/nativeaot/Program.cs",
+    ],
+    excluded: "scripts/ci/job-timings.mjs",
+  },
+])(
+  "checks out the standalone scripts and their inputs for $filename",
+  async ({ filename, job, scripts, files, excluded }) => {
+    const { jobs } = await workflow(filename);
+    const steps = stepsSchema.parse(jobs[job]?.steps);
+    const checkout = steps.find((step) =>
+      step.uses?.startsWith("actions/checkout@"),
+    )?.with;
+    expect(checkout?.["sparse-checkout-cone-mode"]).toBe(false);
+    const rules = z.string().parse(checkout?.["sparse-checkout"]);
+    const inputs = [
+      ".nvmrc",
+      ...files,
+      ...(await scriptImportClosure(scripts)),
+    ];
+    const root = await createTestTempDirectory("rea-script-checkout-");
+    const selected = await sparseCheckoutFiles(root, rules, [
+      ...inputs,
+      excluded,
+      "scripts/prepare.mjs",
+      "scripts/lib/fixture-download.mjs",
+      "tests/fixtures/temporaryDirectory.ts",
+      "README.md",
+    ]);
+    expect(selected).toEqual(inputs.toSorted());
+  },
+);
+
 const requiredNeeds = async () => {
   const { jobs } = await workflow();
   return { jobs, needs: z.array(z.string()).parse(jobs.required?.needs) };
 };
 
-it("makes the required gate wait for every CI lane, including future additions", async () => {
+it("passes every lane result and only the required outputs to the gate", async () => {
   const { jobs, needs } = await requiredNeeds();
   expect(new Set(needs)).toEqual(
     new Set(Object.keys(jobs).filter((name) => name !== "required")),
   );
+  const gate = stepsSchema
+    .parse(jobs.required?.steps)
+    .find((step) => step.run === "node scripts/ci/required.mjs");
+  const template = z.string().parse(gate?.env?.CI_JOBS);
+  const fields = {
+    changes: [
+      "tier",
+      "test_mode",
+      "test_shard_job",
+      "confirm_apple_tests",
+      "qualification_run_id",
+      ...(await scopeFlags()),
+    ],
+    build: ["apple_test_gate", "windows_curated"],
+    test: ["windows_test_files"],
+  };
+  const expected = Object.fromEntries(
+    needs.map((job) => [job, { result: `needs.${job}.result` }]),
+  );
+  for (const [job, keys] of Object.entries(fields))
+    Object.assign(expected[job]!, {
+      outputs: Object.fromEntries(
+        keys.map((key) => [key, `needs.${job}.outputs.${key}`]),
+      ),
+    });
+  const bindings = template.replace(
+    /\$\{\{ toJSON\((needs\.[\w.-]+)\) \}\}/gu,
+    '"$1"',
+  );
+  expect(JSON.parse(bindings)).toEqual(expected);
 });
 
 it("runs architecture guards after installing their dependencies", async () => {
@@ -857,6 +1808,7 @@ it("holds broad PR shards and native checks behind static validation", async () 
     "python",
     "build",
     "test-shard",
+    "test-shard-source",
     "test-source",
     "test",
     "docs",
@@ -867,9 +1819,27 @@ it("holds broad PR shards and native checks behind static validation", async () 
     expect(job.needs, `${name} must wait for static validation`).toContain(
       "static",
     );
-    expect(job.if).not.toMatch(/always\(|cancelled\(/u);
+    expect(job.if).not.toMatch(/always\(/u);
+    if (typeof job.if === "string" && job.if.includes("cancelled(")) {
+      for (const result of ["failure", "cancelled", "skipped"])
+        expect(
+          stepConditionValue(job.if, {
+            cancelled: () => false,
+            needs: { static: { result } },
+          }),
+          name,
+        ).toBe(false);
+    }
   }
   expect(jobs["test-shard"]?.needs).not.toContain("static");
+  const source = jobs["test-shard-source"];
+  expect(source?.needs).toBe("changes");
+  expect(source?.strategy).toEqual(jobs["test-shard"]?.strategy);
+  expect(
+    stepsSchema
+      .parse(source?.steps)
+      .some((step) => step.uses?.startsWith("actions/download-artifact@")),
+  ).toBe(false);
   const stepRuns = z.array(z.object({ run: z.string().optional() }));
   expect(jobs["static-deep"]?.needs).toBe("changes");
   const staticRuns = stepRuns.parse(jobs.static?.steps);
@@ -975,7 +1945,7 @@ async function assertProviderCacheCallers(
     expect(jobs[name]?.secrets, name).toBeUndefined();
 }
 
-it("uses the planned Apple rows and keeps full verification steps independent", async () => {
+it("requires the planned Apple rows and keeps failures independent", async () => {
   const { jobs } = await workflow();
   const apple = jobs["apple-artifacts"];
   expect(apple?.strategy).toEqual({
@@ -983,24 +1953,6 @@ it("uses the planned Apple rows and keeps full verification steps independent", 
     matrix: { suite: "${{ fromJSON(needs.changes.outputs.apple_suites) }}" },
   });
   expect(jobs.required?.needs).toContain("apple-artifacts");
-  const steps = stepsSchema.parse(apple?.steps);
-  const condition = (name: string) =>
-    steps.find((step) => step.name === name)?.if;
-  expect(
-    steps.find((step) => step.name === "Run affected tests on macOS"),
-  ).toMatchObject({
-    if: "matrix.suite == 'selected'",
-    run: "node scripts/ci/test-group.mjs focused-selected",
-  });
-  expect(condition("Verify Apple artifact formats and metadata")).toBe(
-    "matrix.suite == 'formats'",
-  );
-  expect(
-    condition("Run native Apple, iNES, and process boundary regressions"),
-  ).toBe("matrix.suite == 'tests'");
-  expect(condition("Run macOS artifact tests with the packaged helper")).toBe(
-    "matrix.suite == 'tests'",
-  );
 });
 
 it("binds provider build reuse to the current run while keeping standalone dispatches independent", async () => {
@@ -1008,6 +1960,7 @@ it("binds provider build reuse to the current run while keeping standalone dispa
   const buildSteps = z
     .array(
       z.object({
+        id: z.string().optional(),
         run: z.string().optional(),
         uses: z.string().optional(),
         shell: z.string().optional(),
@@ -1018,7 +1971,7 @@ it("binds provider build reuse to the current run while keeping standalone dispa
     )
     .parse(jobs.build?.steps);
   const prepare = buildSteps.findIndex(
-    (step) => step.run === "npm run test:prepare",
+    (step) => step.run === "node --run test:prepare",
   );
   const stage = buildSteps.findIndex((step) =>
     step.run?.includes("portable-build-cache.mjs snapshot"),
@@ -1029,6 +1982,11 @@ it("binds provider build reuse to the current run while keeping standalone dispa
   expect(prepare).toBeGreaterThanOrEqual(0);
   expect(stage).toBeGreaterThan(prepare);
   expect(upload).toBeGreaterThan(stage);
+  expect(buildSteps[upload]?.id).toBe("portable_upload");
+  expect(jobs.build?.outputs).toMatchObject({
+    build_cache_artifact:
+      "${{ steps.portable_upload.outcome == 'success' && 'rea-build-cache' || '' }}",
+  });
   expect(buildSteps[stage]?.run).toContain(
     "node scripts/ci/portable-build-cache.mjs snapshot .cache/ci-build-plan.json",
   );
@@ -1124,7 +2082,7 @@ it("binds provider build reuse to the current run while keeping standalone dispa
   expect(jobs.build?.if).toBe(
     "needs.changes.outputs.code == 'true' || needs.changes.outputs.build_cache == 'true' || needs.changes.outputs.apple == 'true'",
   );
-  for (const name of ["test-shard", "test-shard-broad"])
+  for (const name of ["test-shard", "test-shard-broad", "test-shard-source"])
     expect(jobs[name]?.if).toBe(
       `needs.changes.outputs.code == 'true' && needs.changes.outputs.tier != 'warm' && needs.changes.outputs.test_shard_job == '${name}'`,
     );
@@ -1279,9 +2237,7 @@ it("keeps fast feedback separate from complete qualification", async () => {
   expect(fast?.if).toBe(
     "needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full'",
   );
-  expect(fast?.run).toContain(
-    "--reporter=./scripts/ci/coverage-blob-reporter.mjs",
-  );
+  expect(fast?.run).toContain("--reporter=./scripts/ci/test-blob-reporter.mjs");
   expect(fast?.run).toContain(
     "--reporter=./scripts/ci/test-progress-reporter.mjs",
   );
@@ -1292,11 +2248,74 @@ it("keeps fast feedback separate from complete qualification", async () => {
   );
 });
 
+it("keeps producer and readiness inputs while package verification gets every tracked file", async () => {
+  const { jobs } = await workflow();
+  const checkout = (name: string) => {
+    const steps = stepsSchema
+      .parse(jobs[name]?.steps)
+      .filter((step) => step.uses?.startsWith("actions/checkout@"));
+    expect(steps, name).toHaveLength(1);
+    expect(steps[0]?.if, name).toBeUndefined();
+    return steps[0]?.with;
+  };
+  expect(checkout("package-e2e")?.["sparse-checkout"]).toBeUndefined();
+  const options = checkout("python");
+  expect(checkout("reconstruction-readiness")).toEqual(options);
+  expect(options?.["sparse-checkout-cone-mode"]).toBe(false);
+  const rules = z.string().parse(options?.["sparse-checkout"]);
+  const inputs = [
+    ...(await trackedWorkflowFiles(
+      "patches",
+      "scripts/fixtures/managed",
+      "scripts/verify/managed",
+      "bridge",
+      "tests/support/analysis-efficiency",
+      "tests/conformance",
+      ":(exclude,glob)**/*.test.ts",
+    )),
+    ".agents/skills/reverse-engineer-anything/SKILL.md",
+    ".github/actions/npm-cache/action.yml",
+    ".github/actions/portable-build-cache/action.yml",
+    ".npmrc",
+    ".nvmrc",
+    "package.json",
+    "package-lock.json",
+    "scripts/ci/portable-build-cache.mjs",
+    "scripts/ci/static-task-context.mjs",
+    "scripts/generate-completion-ledger.mjs",
+    "scripts/lib/conformance-fixtures.mjs",
+    "scripts/prepare.mjs",
+    "scripts/run-python-tests.py",
+    "scripts/verify-conformance-fixtures.mjs",
+    "scripts/verify-reconstruction-readiness.mjs",
+    "src/main.ts",
+    "turbo.json",
+  ];
+  const root = await createTestTempDirectory("rea-verifier-checkout-");
+  const selected = await sparseCheckoutFiles(root, rules, [
+    ...inputs,
+    ...unusedPublicationInputs,
+    "scripts/ci/plan.mjs",
+    "scripts/fixtures/browser-network-site.mjs",
+    "scripts/verify/clients/workspace.mjs",
+    "scripts/verify-jvm.mjs",
+    "src/domain/desktop/zipArchive.fixture.ts",
+    "docs/releases/notes.json",
+    "tests/fixtures/temporaryDirectory.ts",
+    "tests/support/cli/cliCommandSession.ts",
+    "tests/conformance/unrelated.test.ts",
+    "src/domain/unrelated.test.ts",
+    "tests/evaluation/package/nativeAotDiagnostics.test.ts",
+    "website/worker.mjs",
+  ]);
+  expect(selected).toEqual(inputs.toSorted());
+});
+
 it("retains and uploads the verified package only on full Linux x64 runs", async () => {
   const { jobs } = await workflow();
   const steps = stepsSchema.parse(jobs["package-e2e"]?.steps);
   const verifiers = steps.filter(
-    (step) => step.run?.trim() === "node --run verify:package",
+    (step) => step.run?.trim() === packageVerificationCommand,
   );
   const uploads = steps.filter(
     (step) => step.with?.name === "verified-release-package",
@@ -1514,11 +2533,12 @@ it("runs a selected PR subset in planner-owned groups and still gates it", async
       (step) => step.if === "needs.changes.outputs.test_mode == 'selected'",
     );
   expect(selected?.run).toBe(
-    'node scripts/ci/test-group.mjs selected "${MATRIX_SHARD}" --reporter=default --reporter=./scripts/ci/coverage-blob-reporter.mjs',
+    'node scripts/ci/test-group.mjs selected "${MATRIX_SHARD}" --reporter=default --reporter=./scripts/ci/test-blob-reporter.mjs',
   );
   expect(selected?.env).toEqual({
     MATRIX_SHARD: "${{ matrix.shard }}",
     CI_TEST_SELECTION: "${{ needs.changes.outputs.test_selection }}",
+    NODE_COMPILE_CACHE: expect.any(String),
     REA_CI_TEST_HISTORY_DIRECTORY: ".cache/ci-test-history",
   });
 
@@ -1574,6 +2594,28 @@ it("runs a selected PR subset in planner-owned groups and still gates it", async
     stderr: expect.stringContaining("apple-artifacts"),
   });
   await expect(gate({}, ran)).resolves.toMatchObject({ stderr: "" });
+  const early = { test_shard_job: "test-shard-source" };
+  const reported = { build: "success", "test-shard-source": "success" };
+  await expect(gate(early, reported)).resolves.toMatchObject({ stderr: "" });
+  await expect(gate(early, ran)).rejects.toMatchObject({
+    stderr: expect.stringContaining("test-shard-source"),
+  });
+  for (const result of ["skipped", "failure", "cancelled"])
+    await expect(
+      gate(early, { ...ran, "test-shard-source": result }),
+    ).rejects.toMatchObject({
+      stderr: expect.stringContaining("test-shard-source"),
+    });
+  await expect(
+    gate(early, { ...reported, build: "skipped" }),
+  ).rejects.toMatchObject({
+    stderr: expect.stringContaining("build"),
+  });
+  await expect(
+    gate({ ...early, ...applePlan }, reported),
+  ).rejects.toMatchObject({
+    stderr: expect.stringContaining("requires test shard job"),
+  });
   for (const name of ["test-shard", "build", "test"])
     await expect(gate({}, { ...ran, [name]: "skipped" })).rejects.toMatchObject(
       {
@@ -1644,7 +2686,7 @@ it("routes fast portable shards while preserving Linux x64 test coverage", async
   ]);
   expect(linuxX64TestShards("fast", portable)).toEqual([]);
   expect(linuxX64TestShards("fast", x64)).toEqual(testShards("fast", x64));
-  for (const job of ["test-shard", "test-shard-broad"]) {
+  for (const job of ["test-shard", "test-shard-broad", "test-shard-source"]) {
     const runner = z.string().parse(jobs[job]?.["runs-on"]);
     const context = (tier: string, shard: string, x64Shards: string) => ({
       needs: { changes: { outputs: { tier, test_x64_shards: x64Shards } } },
@@ -1675,17 +2717,33 @@ it("routes fast portable shards while preserving Linux x64 test coverage", async
 it("runs real Android CLI and MCP on x64 only when the Android verifier lane is selected", async () => {
   const { jobs } = await workflow();
   const call = z
-    .object({ if: z.string(), with: z.object({ verify_x64: z.string() }) })
+    .object({
+      if: z.string(),
+      with: z.object({
+        verify_x64: z.string(),
+        windows_native_artifact: z.string(),
+      }),
+    })
     .parse(jobs.android_metadata);
+  expect(jobs.android_metadata?.needs).toContain("windows-native-build");
+  expect(jobs.android_metadata?.needs).toContain("build");
+  expect(jobs.android_metadata?.with).toMatchObject({
+    build_cache_artifact: "${{ needs.build.outputs.build_cache_artifact }}",
+  });
   expect(jobs.changes?.outputs).toMatchObject({
     android_cli_mcp: "${{ steps.plan.outputs.android_cli_mcp }}",
   });
   const android = await workflow("real-android-metadata.yml");
   expect(android.on.workflow_call).toMatchObject({
-    inputs: { verify_x64: { type: "boolean", default: false } },
+    inputs: {
+      verify_x64: { type: "boolean", default: false },
+      build_cache_artifact: { type: "string", default: "" },
+      windows_native_artifact: { type: "string", default: "" },
+    },
   });
   const metadata = z
     .object({
+      if: z.string(),
       env: z.object({ VERIFY_REA: z.string() }),
       steps: stepsSchema,
       strategy: z.object({
@@ -1697,30 +2755,80 @@ it("runs real Android CLI and MCP on x64 only when the Android verifier lane is 
       }),
     })
     .parse(android.jobs["android-metadata"]);
-  const verify = metadata.steps.find(
+  const verify = metadata.steps.findIndex(
     (step) => step.run === "npm run verify:android",
   );
   const nativeBuild = z
     .object({ if: z.string() })
     .parse(android.jobs["windows-native"]);
-  for (const [android_metadata, android_cli_mcp, starts] of [
-    ["true", "false", true],
-    ["false", "true", true],
-    ["false", "false", false],
+  const download = metadata.steps.findIndex((step) =>
+    step.uses?.startsWith("actions/download-artifact@"),
+  );
+  const verifyNative = metadata.steps.findIndex(
+    (step) => step.run === "npm run verify:windows-native:artifact",
+  );
+  expect(download).toBeGreaterThanOrEqual(0);
+  expect(verifyNative).toBeGreaterThan(download);
+  expect(verify).toBeGreaterThan(verifyNative);
+  const restore = metadata.steps.findIndex(
+    (step) => step.uses === "./.github/actions/portable-build-cache",
+  );
+  expect(restore).toBeGreaterThan(verifyNative);
+  expect(restore).toBeLessThan(verify);
+  expect(metadata.steps[restore]).toMatchObject({
+    if: "env.VERIFY_REA == 'true' && inputs.build_cache_artifact != ''",
+    with: { build_cache_artifact: "${{ inputs.build_cache_artifact }}" },
+  });
+  const artifact = z.string().parse(metadata.steps[download]?.with?.name);
+  for (const [android_metadata, android_cli_mcp, result, starts] of [
+    ["true", "false", "skipped", true],
+    ["false", "true", "skipped", true],
+    ["false", "true", "success", true],
+    ["true", "true", "success", true],
+    ["true", "true", "failure", false],
+    ["true", "true", "cancelled", false],
+    ["false", "false", "success", false],
   ] as const) {
     const context = {
-      needs: { changes: { outputs: { android_metadata, android_cli_mcp } } },
+      cancelled: () => false,
+      success: () => result === "success",
+      needs: {
+        changes: { outputs: { android_metadata, android_cli_mcp } },
+        static: { result: "success" },
+        "windows-native-build": { result },
+      },
     };
-    expect(conditionValue(call.if, context)).toBe(starts);
+    expect(stepConditionValue(call.if, context)).toBe(starts);
+    if (!starts) continue;
+    expect(
+      stepConditionValue(call.if, { ...context, cancelled: () => true }),
+    ).toBe(false);
     const verifyX64 = conditionValue(call.with.verify_x64, context);
     const inputs = {
       verify_arm: false,
       verify_x64: verifyX64,
       verify_additional_x64: false,
+      windows_native_artifact: conditionValue(
+        call.with.windows_native_artifact,
+        context,
+      ),
     };
-    expect(conditionValue(nativeBuild.if, { inputs })).toBe(verifyX64);
+    const buildLocally = conditionValue(nativeBuild.if, { inputs });
+    expect(buildLocally).toBe(verifyX64 && result === "skipped");
+    expect(
+      stepConditionValue(metadata.if, {
+        inputs,
+        cancelled: () => false,
+        success: () => buildLocally,
+      }),
+    ).toBe(true);
+    expect(conditionValue(artifact, { inputs })).toBe(
+      result === "success"
+        ? "windows-native-controls"
+        : "android-windows-native",
+    );
     const hosts = metadata.strategy.matrix.include.filter((matrix) =>
-      stepConditionValue(verify?.if, {
+      stepConditionValue(metadata.steps[verify]?.if, {
         env: {
           VERIFY_REA: String(
             conditionValue(metadata.env.VERIFY_REA, { inputs, matrix }),
@@ -1734,13 +2842,88 @@ it("runs real Android CLI and MCP on x64 only when the Android verifier lane is 
       android_cli_mcp === "true" ? ["ubuntu-24.04", "windows-2025"] : [],
     );
   }
+  const inputs = { verify_x64: false, verify_additional_x64: true };
+  expect(conditionValue(nativeBuild.if, { inputs })).toBe(true);
+  expect(conditionValue(artifact, { inputs })).toBe("android-windows-native");
+});
+
+it("checks out the Android bridge once and adds the REA build only on verification hosts", async () => {
+  const { jobs } = await workflow("real-android-metadata.yml");
+  const steps = stepsSchema.parse(jobs["android-metadata"]?.steps);
+  expect(jobs["android-additional-x64"]?.steps).toEqual(
+    jobs["android-metadata"]?.steps,
+  );
+  expect(steps.map((step) => step.run).join("\n")).not.toContain(
+    "git sparse-checkout",
+  );
+  const bridge = [
+    ".gitattributes",
+    ".nvmrc",
+    "package.json",
+    ...(await scriptImportClosure(["scripts/fixtures/android/fetch.mjs"])),
+    ...(await trackedWorkflowFiles(
+      "bridge/android",
+      "tests/conformance/android",
+      "tests/fixtures/android",
+    )),
+  ];
+  const runtime = [
+    ".github/actions/portable-build-cache/action.yml",
+    ".npmrc",
+    ".agents/skills/reverse-engineer-anything/SKILL.md",
+    "docs/apk-signature.md",
+    "package-lock.json",
+    ...(await trackedWorkflowFiles("patches")),
+    "scripts/prepare.mjs",
+    "scripts/run-exact-tests.mjs",
+    ...providerBuildScripts,
+    "scripts/verify/android/analysis.mjs",
+    "scripts/verify-windows-native-artifact.mjs",
+    "src/main.ts",
+    "tests/ciTestSequencer.ts",
+    "tests/processOwnershipRunner.ts",
+    "tests/fixtures/temporaryDirectory.ts",
+    "tests/support/testDeadlines.ts",
+    ...(await trackedWorkflowFiles("tests/fixtures/apkSignature")),
+    "tests/acceptance/apkSignatureViewsCliMcp.test.ts",
+    "tsconfig.build.json",
+    "turbo.json",
+    "vitest.config.ts",
+  ];
+  const install = steps.find((step) => step.run === "npm ci");
+  for (const verify of [false, true]) {
+    const context = { env: { VERIFY_REA: String(verify) } };
+    expect(stepConditionValue(install?.if, context)).toBe(verify);
+    const checkouts = steps.filter(
+      (step) =>
+        step.uses?.startsWith("actions/checkout@") &&
+        stepConditionValue(step.if, context),
+    );
+    expect(checkouts).toHaveLength(1);
+    const options = checkouts[0]!.with;
+    expect(options?.["sparse-checkout-cone-mode"]).toBe(false);
+    const rules = z.string().parse(options?.["sparse-checkout"]);
+    const root = await createTestTempDirectory("rea-android-checkout-");
+    const selected = await sparseCheckoutFiles(root, rules, [
+      ...bridge,
+      ...runtime,
+      ...unusedProviderInputs,
+      "docs/releases/notes.json",
+      "src/android/AndroidNativeInventory.test.ts",
+      "tests/acceptance/other.test.ts",
+      "website/worker.mjs",
+    ]);
+    expect(selected).toEqual(
+      (verify ? [...bridge, ...runtime] : bridge).toSorted(),
+    );
+  }
 });
 
 it("binds each canonical lane to its explicit fast and full workflow jobs", async () => {
   const { jobs, needs } = await requiredNeeds();
   const CI_FLAGS = await scopeFlags();
   const { CI_LANES } = await import(
-    new URL("../../../scripts/ci/scopes.mjs", import.meta.url).href
+    new URL("../../../scripts/ci/lanes.mjs", import.meta.url).href
   );
   const expected: Record<string, { fast: string[]; full: string[] }> = {
     code: {
@@ -1831,7 +3014,9 @@ it("binds each canonical lane to its explicit fast and full workflow jobs", asyn
         const context = {
           needs: {
             changes: { result: "success", outputs },
+            static: { result: "success" },
             build: { outputs: { windows_curated: outputs.package } },
+            "windows-native-build": { result: "success" },
           },
           cancelled: () => false,
         };
@@ -1985,14 +3170,17 @@ it("requires every client schema engine and adds meta-validation only for full b
 });
 
 it.skipIf(process.platform === "win32").each([
-  ["true", "180", [0], 0, false, 0],
-  ["false", "120", [0], 0, true, 0],
-  ["false", "120", [124, 0], 0, false, 0],
-  ["false", "120", [124, 124, 100], 0, true, 2],
-  ["false", "120", [100, 124, 0], 0, true, 3],
-  ["false", "120", [100, 100, 124], 0, true, 0],
-  ["true", "360", [100, 124, 0], 17, false, 0],
-  ["true", "180", [], 0, false, 0],
+  ["true", "180", [0], 0, "off", 0, "180"],
+  ["false", "120", [0], 0, "azure", 0, "20"],
+  ["false", "120", [124, 0], 0, "off", 0, "120"],
+  ["false", "120", [124, 0], 0, "canonical", 0, "120"],
+  ["false", "15", [124, 0], 0, "azure", 2, "15"],
+  ["false", "30", [124, 0], 0, "azure", 2, "20"],
+  ["false", "120", [124, 124, 100], 0, "azure", 2, "20"],
+  ["false", "120", [100, 124, 0], 0, "azure", 3, "20"],
+  ["false", "120", [100, 100, 124], 0, "azure", 0, "20"],
+  ["true", "360", [100, 124, 0], 17, "off", 0, "360"],
+  ["true", "180", [], 0, "off", 0, "180"],
 ] as const)(
   "provisions hosted packages with recommends=%s, timeout=%s, downloads=%j, install exit %i and archive fallback=%s",
   async (
@@ -2000,8 +3188,9 @@ it.skipIf(process.platform === "win32").each([
     seconds,
     downloads,
     installExit,
-    retry,
+    archive,
     canonicalAttempt,
+    firstSeconds,
   ) => {
     const step = z.object({
       shell: z.literal("bash"),
@@ -2016,13 +3205,14 @@ it.skipIf(process.platform === "win32").each([
     const azure = "https://azure.archive.ubuntu.com/ubuntu/\tpriority:1";
     const canonical = "https://archive.ubuntu.com/ubuntu/\tpriority:1";
     const security = "https://security.ubuntu.com/ubuntu/\tpriority:2";
-    await writeFile(mirrorList, `${azure}\n${security}\n`);
+    const initial = archive === "canonical" ? canonical : azure;
+    await writeFile(mirrorList, `${initial}\n${security}\n`);
     const packages = downloads.length ? ["package-one", "package-two"] : [];
     const inputs: Record<string, string> = {
       packages: packages.join(" "),
       "download-timeout-seconds": seconds,
       "install-recommends": recommends,
-      "retry-canonical-archive": String(retry),
+      "retry-canonical-archive": String(archive !== "off"),
     };
     const bindings = Object.fromEntries(
       Object.entries(env).map(([key, value]) => [
@@ -2093,11 +3283,11 @@ it.skipIf(process.platform === "win32").each([
       downloads.map((_, index) =>
         canonicalAttempt > 0 && index + 1 >= canonicalAttempt
           ? canonical
-          : azure,
+          : initial,
       ),
     );
     expect(await readFile(mirrorList, "utf8")).toBe(
-      `${canonicalAttempt > 0 ? canonical : azure}\n${security}\n`,
+      `${canonicalAttempt > 0 ? canonical : initial}\n${security}\n`,
     );
     if (canonicalAttempt > 0)
       expect(await readFile(`${mirrorList}.canonical.bak`, "utf8")).toBe(
@@ -2106,7 +3296,12 @@ it.skipIf(process.platform === "win32").each([
     for (const [index, call] of calls.entries()) {
       const downloading = index < downloads.length;
       const prefix = downloading
-        ? ["timeout", "--kill-after=5s", `${seconds}s`, "apt-get"]
+        ? [
+            "timeout",
+            "--kill-after=5s",
+            `${index === 0 ? firstSeconds : seconds}s`,
+            "apt-get",
+          ]
         : ["DEBIAN_FRONTEND=noninteractive", "apt-get"];
       const args = call.split("\0").slice(1);
       expect(args.splice(0, prefix.length)).toEqual(prefix);
@@ -2138,39 +3333,48 @@ it.skipIf(process.platform === "win32").each([
   },
 );
 
-it("tries setup-node only when downloading the official pinned Node release fails", async () => {
-  const steps = z
-    .array(
-      z.object({
+it.each([
+  ["ci.yml", "required", "gate"],
+  ["codeql.yml", "scope", "scope"],
+] as const)(
+  "uses setup-node in %s only when the pinned Node download fails",
+  async (filename, job, consumer) => {
+    const lane = (await workflow(filename)).jobs[job];
+    expect(lane?.["runs-on"]).toBe("ubuntu-slim");
+    const steps = stepsSchema.element
+      .extend({
         id: z.string().optional(),
-        run: z.string().optional(),
-        uses: z.string().optional(),
-        if: z.string().optional(),
         "continue-on-error": z.boolean().optional(),
-        with: z.record(z.string(), z.unknown()).optional(),
-      }),
-    )
-    .parse((await workflow()).jobs.required?.steps);
-  const install = steps.findIndex(({ id }) => id === "gate-node");
-  const fallback = steps.findIndex(({ uses }) =>
-    uses?.startsWith("actions/setup-node@"),
-  );
-  expect(install).toBeGreaterThan(0);
-  expect(fallback).toBe(install + 1);
-  expect(steps[install]).toMatchObject({
-    run: "bash scripts/ci/install-required-node.sh",
-  });
-  expect(steps[install]?.["continue-on-error"]).toBeUndefined();
-  expect(steps[fallback]).toMatchObject({
-    if: "steps.gate-node.outputs.fallback == 'true'",
-    with: { "node-version-file": ".nvmrc", "package-manager-cache": false },
-  });
-});
+      })
+      .array()
+      .parse(lane?.steps);
+    const stepId = `${consumer}-node`;
+    const install = steps.findIndex(({ id }) => id === stepId);
+    const fallback = steps.findIndex(({ uses }) =>
+      uses?.startsWith("actions/setup-node@"),
+    );
+    expect(install).toBeGreaterThan(0);
+    expect(fallback).toBe(install + 1);
+    expect(steps.findIndex(({ id }) => id === consumer)).toBeGreaterThan(
+      fallback,
+    );
+    expect(steps[install]).toMatchObject({
+      run: "bash scripts/ci/install-required-node.sh",
+    });
+    expect(steps[install]?.if).toBeUndefined();
+    expect(steps[install]?.["continue-on-error"]).toBeUndefined();
+    expect(steps[fallback]?.["continue-on-error"]).toBeUndefined();
+    expect(steps[fallback]).toMatchObject({
+      if: `steps.${stepId}.outputs.fallback == 'true'`,
+      with: { "node-version-file": ".nvmrc", "package-manager-cache": false },
+    });
+  },
+);
 
 it
   .skipIf(process.platform === "win32")
   .each(["verified", "transport", "checksum", "missing-binary"] as const)(
-  "handles the %s case when provisioning Node for the final gate",
+  "handles the %s case when provisioning pinned Node",
   async (scenario) => {
     const root = await createTestTempDirectory("rea-required-node-");
     const version = (await readRepoFile("../../../.nvmrc")).trim();

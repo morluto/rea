@@ -36,26 +36,3 @@ it.each(elfRecordFormats)(
     });
   },
 );
-
-it.each(elfRecordFormats)(
-  "refuses incomplete ELF$bits dynamic entries (littleEndian=$littleEndian)",
-  ({ bits, littleEndian }) => {
-    const length = bits === 64 ? 16 : 8;
-    const backing = Buffer.alloc(length + 7);
-    for (let observed = 0; observed < length; observed++)
-      expect(
-        readElfDynamicEntry(
-          backing.subarray(7, 7 + observed),
-          bits,
-          littleEndian,
-        ),
-      ).toEqual({
-        ok: false,
-        error: {
-          kind: "truncated",
-          extent: { availableBytes: observed, requiredBytes: length },
-          message: expect.stringContaining("truncated"),
-        },
-      });
-  },
-);

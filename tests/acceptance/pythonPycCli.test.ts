@@ -4,7 +4,8 @@ import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { pythonPycSchema } from "../../src/domain/python/pythonPyc.js";
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../src/cli/contractCliDescription.js";
+import { PYTHON_PYC_TOOL_CONTRACTS } from "../../src/contracts/python/pythonPycToolContracts.js";
 import {
   marshalInt32,
   pythonPycFixture,
@@ -17,7 +18,8 @@ import { cliTest } from "../support/cli/cliFixture.js";
 
 // distinct-adapter: CLI resolves relative inputs and exposes parser controls. MCP checks advertised schemas, malformed integers and historical field validation.
 
-const completePycEvidenceSchema = toolContract(
+const completePycEvidenceSchema = contractNamed(
+  PYTHON_PYC_TOOL_CONTRACTS,
   "inspect_python_pyc",
 ).outputSchema.safeExtend({ normalized_result: pythonPycSchema });
 

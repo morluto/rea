@@ -8,7 +8,7 @@ import {
   imageFileMappings,
 } from "../binaryContainer.js";
 import { readElfImage } from "./elfImage.js";
-import { parseNativeExports } from "./nativeExportParser.js";
+import { parseNativeExportsSteps } from "./nativeExportParser.js";
 import { readBinaryContainer } from "./readBinaryContainer.js";
 import { CoverageAccumulator } from "../coverageAccumulator.js";
 import { boundedList } from "../boundedList.js";
@@ -36,6 +36,7 @@ const METADATA_FIELDS: Readonly<
 };
 const METADATA_WINDOW_BYTES = 1024;
 const BODY_WINDOW_BYTES = 16;
+const EXPORT_ROWS_PER_STEP = 128;
 const FIRST_CRATE_SCOPED_CONTRACT_VERSION = 24;
 
 // The shared native readers name 32-bit x86 `386`.
@@ -231,13 +232,18 @@ const CALLABLE =
   /^(func|method|constructor|free|clone|init_callback_vtable|init_callback)_(.+)$/u;
 const CHECKSUM = /^(func|method|constructor)_(.+)$/u;
 
-export const decodeUniffiLibrary = (
+export function* decodeUniffiLibrarySteps(
   exports: readonly UniffiExport[],
   read: UniffiByteRead,
   architecture: string,
   maxTextBytes: number,
   exportOmissions: readonly string[] = [],
-): Pick<UniffiLibrary, "namespaces" | "coverage" | "limitations"> => {
+): Generator<
+  void,
+  Pick<UniffiLibrary, "namespaces" | "coverage" | "limitations">
+> {
+  let visited = 0;
+  const checkpoint = () => ++visited % EXPORT_ROWS_PER_STEP === 0;
   let textBytes = 0;
   const charge = (...values: readonly string[]): void => {
     for (const value of values) textBytes += Buffer.byteLength(value, "utf8");
@@ -260,6 +266,7 @@ export const decodeUniffiLibrary = (
   const contracts = new Map<string, number | null>();
   let unreadableConstants = 0;
   for (const { name, address } of exports) {
+    if (checkpoint()) yield;
     const namespace = /^ffi_(.+)_uniffi_contract_version$/u.exec(name)?.[1];
     if (namespace === undefined) continue;
     addNamespace(namespace);
@@ -294,6 +301,7 @@ export const decodeUniffiLibrary = (
     );
   };
   for (const { name } of exports) {
+    if (checkpoint()) yield;
     const scaffolding = /^uniffi_(.+?)_(?:fn|checksum)_/u.exec(name);
     if (
       scaffolding?.[1] !== undefined &&
@@ -356,6 +364,7 @@ export const decodeUniffiLibrary = (
   let ambiguousOwners = 0;
 
   for (const { name, address } of exports) {
+    if (checkpoint()) yield;
     if (name.startsWith("UNIFFI_META_")) {
       uniffiExports += 1;
       const { failed, legacyOwner, ...decoded } = metadataBuffer(
@@ -426,13 +435,15 @@ export const decodeUniffiLibrary = (
 
   const namespaces: UniffiNamespace[] = [];
   for (const [name, draft] of drafts) {
-    const objectNames = [
-      ...new Set(
-        draft.callables
-          .filter(({ kind }) => kind === "free" || kind === "clone")
-          .map(({ rest }) => rest),
-      ),
-    ].sort((left, right) => right.length - left.length);
+    if (checkpoint()) yield;
+    const names = new Set<string>();
+    for (const { kind, rest } of draft.callables) {
+      if (checkpoint()) yield;
+      if (kind === "free" || kind === "clone") names.add(rest);
+    }
+    const objectNames = [...names].sort(
+      (left, right) => right.length - left.length,
+    );
     const objects = new Map(
       objectNames.map((object) => [
         object,
@@ -449,6 +460,7 @@ export const decodeUniffiLibrary = (
     const functions: UniffiNamespace["functions"] = [];
     const callbacks: UniffiNamespace["callback_interfaces"] = [];
     for (const { kind, rest, symbol } of draft.callables) {
+      if (checkpoint()) yield;
       charge(symbol, rest);
       if (kind === "free" || kind === "clone") {
         const object = objects.get(rest)!;
@@ -562,7 +574,7 @@ export const decodeUniffiLibrary = (
     },
     limitations,
   };
-};
+}
 
 const EXPORT_ISSUES_LISTED = 8;
 
@@ -589,14 +601,14 @@ const exportOmissions = (table: {
       : [`export coverage is ${table.coverage.status}`];
 };
 
-export const readUniffiLibrary = (
+export function* readUniffiLibrarySteps(
   bytes: Buffer,
   artifact: UniffiLibrary["artifact"],
   limits: Pick<
     UniffiLibraryLimits,
     "max_entries" | "max_structure_bytes" | "max_text_bytes"
   >,
-): UniffiLibrary => {
+): Generator<void, UniffiLibrary> {
   const structureBytes =
     limits.max_structure_bytes ?? DEFAULT_NATIVE_STRUCTURE_BYTES;
   const container = claimsElfImage(bytes, bytes.length)
@@ -607,7 +619,7 @@ export const readUniffiLibrary = (
       "unsupported",
       "Only PE and ELF libraries are supported",
     );
-  const table = parseNativeExports(bytes, artifact, {
+  const table = yield* parseNativeExportsSteps(bytes, artifact, {
     rows: limits.max_entries,
     structureBytes,
     textBytes: limits.max_text_bytes,
@@ -629,7 +641,9 @@ export const readUniffiLibrary = (
       : bytes.subarray(mapped.offset, mapped.offset + mapped.size);
   };
   const exports: UniffiExport[] = [];
+  let visited = 0;
   for (const row of table.exports) {
+    if (++visited % EXPORT_ROWS_PER_STEP === 0) yield;
     if (row.name === null) continue;
     const address = "value" in row ? row.value : row.address;
     exports.push({
@@ -637,16 +651,17 @@ export const readUniffiLibrary = (
       address: address === null ? null : BigInt(address),
     });
   }
+  const decoded = yield* decodeUniffiLibrarySteps(
+    exports,
+    read,
+    container.architecture,
+    limits.max_text_bytes,
+    exportOmissions(table),
+  );
   return {
     artifact,
     format: container.format,
     architecture: container.architecture,
-    ...decodeUniffiLibrary(
-      exports,
-      read,
-      container.architecture,
-      limits.max_text_bytes,
-      exportOmissions(table),
-    ),
+    ...decoded,
   };
-};
+}

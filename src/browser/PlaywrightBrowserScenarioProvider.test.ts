@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import {
   controlledCleanup,
   phaseGate,
@@ -1115,15 +1116,12 @@ it.each([false, true])(
   "follows late browser acknowledgement without another retry (cancelled during close: %s)",
   async (cancelled) => {
     vi.useFakeTimers();
-    let acknowledge: () => void = () => {};
-    const acknowledgement = new Promise<void>((resolve) => {
-      acknowledge = resolve;
-    });
+    const acknowledgement = createDeferred<void>();
     const caller = new AbortController();
     const reason = { caller: "during final browser close" };
     const owner = new PlaywrightScenarioBrowserCleanupOwner({
       closeBrowser: (disconnectAtBoundary) =>
-        disconnectAtBoundary(() => acknowledgement),
+        disconnectAtBoundary(() => acknowledgement.promise),
       removeProfile: undefined,
     });
     const session = new FakeSession("launch");
@@ -1143,7 +1141,7 @@ it.each([false, true])(
       if (result.ok) throw new Error("Expected timed out cleanup response");
       expect(result.error.cleanupIncomplete).toBe(true);
       const partial = result.error.partialObservation;
-      acknowledge();
+      acknowledgement.resolve();
       await owner.cleanupLease.release();
       expect(result.error).toMatchObject({
         cleanupIncomplete: false,
@@ -1157,7 +1155,7 @@ it.each([false, true])(
         expect(primaryAnalysisError(result.error).cause).toBe(reason);
       }
     } finally {
-      acknowledge();
+      acknowledgement.resolve();
       await provider.close();
       vi.useRealTimers();
     }

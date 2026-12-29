@@ -5,12 +5,11 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
 
 import { closeVerifierResources } from "../../../scripts/lib/verifier-cleanup.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { createTestCli, type CliResult } from "../../support/cli/cliFixture.js";
-import { createTestProcessRegistry } from "../../support/process/processFixture.js";
+import { createSharedCliRunner } from "../../support/cli/cliFixture.js";
 
 import {
   startFakeCdpBrowser,
@@ -21,25 +20,26 @@ import { partialElectronScriptOptions } from "../../fixtures/webRuntime.js";
 import {
   SOURCE,
   applicationFixture,
-  analyzeFixture,
   electronRuntimeEvidence,
 } from "../../fixtures/javascriptRuntimeReconciliation.js";
+import { analyzeJavaScriptFixture as analyzeFixture } from "../../support/javascriptApplicationScope.js";
 import { JAVASCRIPT_RUNTIME_RECONCILIATION_EXAMPLE } from "../../../src/contracts/javascript/javascriptRuntimeReconciliationExample.js";
 import { waitFor } from "../../support/testWait.js";
 // distinct-adapter: CLI checks endpoint-scoped Electron Evidence contracts, structured argument issue details and CLI-specific refusal paths. MCP boundary checks failed JavaScript inventory cleanup through shutdown retries, completed Electron facts after final detach, untrusted ASAR byte gating and owned JavaScript analysis effects.
 
-const cliProcesses = createTestProcessRegistry();
-const cli = createTestCli(cliProcesses);
+const runCliResult = createSharedCliRunner(afterAll, {
+  REA_AGENT_RESULT_BUDGET_BYTES: process.env.REA_AGENT_RESULT_BUDGET_BYTES,
+  REA_CLI_RETAINED_EVIDENCE_BYTES: process.env.REA_CLI_RETAINED_EVIDENCE_BYTES,
+});
 const browsers: FakeCdpBrowser[] = [];
 
 afterEach(async () => {
-  await closeVerifierResources([
-    () => cliProcesses.shutdown(),
-    ...browsers.map((browser) => async () => {
+  await closeVerifierResources(
+    browsers.map((browser) => async () => {
       await browser.close();
       browsers.splice(browsers.indexOf(browser), 1);
     }),
-  ]);
+  );
 });
 
 it("returns the same endpoint-scoped Electron Evidence contracts", async () => {
@@ -48,12 +48,8 @@ it("returns the same endpoint-scoped Electron Evidence contracts", async () => {
   await writeFile(join(root, "app.js"), "export const app = true;");
   const browser = await startFakeCdpBrowser(partialElectronScriptOptions(root));
   browsers.push(browser);
-  const environment = { ...process.env };
   const listed = parseEvidence(
-    await runCli(
-      ["list-electron-targets", browser.endpoint, "--json"],
-      environment,
-    ),
+    await runCli(["list-electron-targets", browser.endpoint, "--json"]),
   );
   expect(listed).toMatchObject({
     operation: "list_electron_targets",
@@ -70,17 +66,14 @@ it("returns the same endpoint-scoped Electron Evidence contracts", async () => {
       targets: [{ target_id: "electron-page" }],
     },
   });
-  const inspected = await runCli(
-    [
-      "inspect-electron-page",
-      browser.endpoint,
-      "electron-page",
-      "--observation-ms",
-      "0",
-      "--json",
-    ],
-    environment,
-  );
+  const inspected = await runCli([
+    "inspect-electron-page",
+    browser.endpoint,
+    "electron-page",
+    "--observation-ms",
+    "0",
+    "--json",
+  ]);
   expect(inspected).toMatchObject({
     operation: "inspect_electron_page",
     environment: listed.environment,
@@ -95,10 +88,11 @@ it("returns the same endpoint-scoped Electron Evidence contracts", async () => {
 });
 
 it("reports rejected Electron CLI arguments with structured issue details", async () => {
-  const invalidTargetList = await runCliResult(
-    ["list-electron-targets", "not a url", "--json"],
-    process.env,
-  );
+  const invalidTargetList = await runCliResult([
+    "list-electron-targets",
+    "not a url",
+    "--json",
+  ]);
   expect(invalidTargetList.signal).toBeNull();
   expect(invalidTargetList.exitCode).toBe(1);
   expect(invalidTargetList.json).toMatchObject({
@@ -116,10 +110,12 @@ it("reports rejected Electron CLI arguments with structured issue details", asyn
     },
   });
 
-  const invalidPageInspect = await runCliResult(
-    ["inspect-electron-page", "http://127.0.0.1:9222", "", "--json"],
-    process.env,
-  );
+  const invalidPageInspect = await runCliResult([
+    "inspect-electron-page",
+    "http://127.0.0.1:9222",
+    "",
+    "--json",
+  ]);
   expect(invalidPageInspect.signal).toBeNull();
   expect(invalidPageInspect.exitCode).toBe(1);
   expect(invalidPageInspect.json).toMatchObject({
@@ -211,14 +207,12 @@ it.skipIf(process.platform === "win32")(
 it("returns the static JavaScript application Evidence contract", async () => {
   const root = await createTestTempDirectory("rea-electron-static-cli-");
   await writeElectronBoundaryFixture(root);
-  const environment = {
-    ...process.env,
-  };
 
-  const analyzed = await runCli(
-    ["analyze-javascript-application", root, "--json"],
-    environment,
-  );
+  const analyzed = await runCli([
+    "analyze-javascript-application",
+    root,
+    "--json",
+  ]);
 
   expect(analyzed).toMatchObject({
     operation: "analyze_javascript_application",
@@ -241,21 +235,15 @@ describe("Electron CLI artifact behavior", () => {
   it("keeps artifact format separate from structured output format", async () => {
     const root = await createTestTempDirectory("rea-electron-format-cli-");
     await writeElectronBoundaryFixture(root);
-    const environment = {
-      ...process.env,
-    };
 
-    const analyzed = await runCli(
-      [
-        "--format",
-        "json",
-        "analyze-javascript-application",
-        root,
-        "--artifact-format",
-        "directory",
-      ],
-      environment,
-    );
+    const analyzed = await runCli([
+      "--format",
+      "json",
+      "analyze-javascript-application",
+      root,
+      "--artifact-format",
+      "directory",
+    ]);
 
     expect(analyzed).toMatchObject({
       operation: "analyze_javascript_application",
@@ -266,11 +254,8 @@ describe("Electron CLI artifact behavior", () => {
   it("routes generic directory analysis to static JavaScript", async () => {
     const root = await createTestTempDirectory("rea-electron-routed-cli-");
     await writeElectronBoundaryFixture(root);
-    const environment = {
-      ...process.env,
-    };
 
-    const analyzed = await runCli(["analyze", root, "--json"], environment);
+    const analyzed = await runCli(["analyze", root, "--json"]);
 
     expect(analyzed).toMatchObject({
       operation: "analyze_javascript_application",
@@ -294,7 +279,6 @@ describe("Electron CLI runtime reconciliation input", () => {
   it("labels schema-invalid reconciliation input without naming Electron", async () => {
     const rejected = await runCli(
       ["reconcile-javascript-runtime", "{}", "--json"],
-      process.env,
       1,
     );
     expect(rejected).toMatchObject({
@@ -314,10 +298,11 @@ describe("Electron CLI runtime reconciliation", () => {
       inputPath,
       JSON.stringify(JAVASCRIPT_RUNTIME_RECONCILIATION_EXAMPLE),
     );
-    const reconciled = await runCli(
-      ["reconcile-javascript-runtime", inputPath, "--json"],
-      process.env,
-    );
+    const reconciled = await runCli([
+      "reconcile-javascript-runtime",
+      inputPath,
+      "--json",
+    ]);
 
     expect(reconciled).toMatchObject({
       operation: "reconcile_javascript_runtime",
@@ -330,7 +315,6 @@ describe("Electron CLI runtime reconciliation", () => {
     const missingPath = join(root, "missing.json");
     const missing = await runCli(
       ["reconcile-javascript-runtime", missingPath, "--json"],
-      process.env,
       1,
     );
     expect(missing).toMatchObject({
@@ -368,10 +352,11 @@ describe("Electron CLI runtime reconciliation", () => {
       ],
     };
     await writeFile(inputPath, JSON.stringify(input));
-    const reconciled = await runCli(
-      ["reconcile-javascript-runtime", inputPath, "--json"],
-      process.env,
-    );
+    const reconciled = await runCli([
+      "reconcile-javascript-runtime",
+      inputPath,
+      "--json",
+    ]);
 
     const normalized =
       isRecord(reconciled) && isRecord(reconciled.normalized_result)
@@ -430,10 +415,11 @@ describe("Electron CLI runtime reconciliation", () => {
         runtime_observations: input.runtime_observations,
       }),
     );
-    const uniquelyMatched = await runCli(
-      ["reconcile-javascript-runtime", singleLayerPath, "--json"],
-      process.env,
-    );
+    const uniquelyMatched = await runCli([
+      "reconcile-javascript-runtime",
+      singleLayerPath,
+      "--json",
+    ]);
     expect(uniquelyMatched).toMatchObject({
       normalized_result: {
         static_load_states: expect.arrayContaining([
@@ -447,18 +433,11 @@ describe("Electron CLI runtime reconciliation", () => {
   });
 });
 
-const runCliResult = async (
-  arguments_: readonly string[],
-  environment: NodeJS.ProcessEnv,
-): Promise<CliResult> =>
-  cli.run({ arguments: arguments_, cwd: process.cwd(), environment });
-
 const runCli = async (
   arguments_: readonly string[],
-  environment: NodeJS.ProcessEnv,
   expectedExitCode: 0 | 1 = 0,
 ): Promise<unknown> => {
-  const result = await runCliResult(arguments_, environment);
+  const result = await runCliResult(arguments_);
   expect(result.signal, result.stderr || result.stdout).toBeNull();
   expect(result.exitCode, result.stderr || result.stdout).toBe(
     expectedExitCode,

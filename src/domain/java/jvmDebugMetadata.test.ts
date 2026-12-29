@@ -1,19 +1,20 @@
 import { expect, it, vi } from "vitest";
 import { javaClassFileWithOverloads } from "../../../tests/fixtures/javaClassFile.js";
 import { jvmDebugClass } from "../../../tests/fixtures/jvmDebugClass.js";
+import { completeSteps } from "../../../tests/support/completeSteps.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 import {
   parseJvmClassMetadata,
-  readJvmClassDebugMetadata,
+  readJvmClassDebugMetadataSteps,
 } from "./jvmClassFile.js";
 import type { JvmDebugMetadataOptions } from "./jvmDebugMetadata.js";
 import * as modifiedUtf8 from "./jvmModifiedUtf8.js";
 
-const inspect = (
+const inspectSteps = (
   bytes: Uint8Array,
   overrides: Partial<JvmDebugMetadataOptions> = {},
-) => {
-  const result = readJvmClassDebugMetadata(bytes, {
+) =>
+  readJvmClassDebugMetadataSteps(bytes, {
     methodOffset: 0,
     methodLimit: 8,
     rowOffset: 0,
@@ -23,9 +24,29 @@ const inspect = (
     maxReportBytes: 4096,
     ...overrides,
   });
+
+const inspect = (
+  bytes: Uint8Array,
+  overrides: Partial<JvmDebugMetadataOptions> = {},
+) => {
+  const result = completeSteps(inspectSteps(bytes, overrides));
   if (result === null) throw new Error("Fixture did not frame as a JVM class");
   return result;
 };
+
+it("yields during the instruction scan needed for the first local scope", () => {
+  const steps = inspectSteps(
+    jvmDebugClass({
+      code: [...Array.from({ length: 520 }, () => 0), 0xb1],
+      locals: [{ startPc: 0, length: 1, slot: 0, descriptor: "I" }],
+    }),
+  );
+  expect(steps.next().done).toBe(false);
+  const result = completeSteps(steps);
+  expect(result?.methods[0]?.local_variable_table.rows).toMatchObject([
+    { scope: "aligned", start_pc: 0, slot: 0 },
+  ]);
+});
 
 it("keeps exact method identities, ambiguous lines and distinct locals sharing a slot", () => {
   const bytes = jvmDebugClass({
@@ -101,6 +122,7 @@ it("distinguishes local scope alignment and the two-slot boundary", () => {
     line_number_table: { presence: "present", rows: [{ start_pc: 1 }] },
     local_variable_table: {
       presence: "malformed",
+      coverage: "complete",
       rows: [
         { scope: "misaligned" },
         { scope: "aligned", descriptor: "J", slot: 1 },
@@ -226,9 +248,23 @@ it("keeps the complete rows of a truncated table and the next framed sibling", (
     line_number_table: {
       presence: "malformed",
       declared_count: 5,
+      coverage: "partial",
+      next_row_offset: null,
       rows: [{ line_number: 1 }],
     },
     local_variable_table: { presence: "present", rows: [{ slot: 0 }] },
+  });
+});
+
+it("distinguishes a missing row count from a complete empty table", () => {
+  expect(inspect(jvmDebugClass({ lineCount: null })).methods[0]).toMatchObject({
+    line_number_table: {
+      presence: "malformed",
+      coverage: "partial",
+      next_row_offset: null,
+      rows: [],
+    },
+    local_variable_table: { presence: "present", coverage: "complete" },
   });
 });
 

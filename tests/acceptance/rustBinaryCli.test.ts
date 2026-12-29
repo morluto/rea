@@ -5,7 +5,8 @@ import { readFile, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { expect } from "vitest";
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../src/cli/contractCliDescription.js";
+import { RUST_TOOL_CONTRACTS } from "../../src/contracts/rust/rustToolContracts.js";
 import {
   createRustHashOverflowImage,
   createRustImage,
@@ -19,6 +20,11 @@ import { lazyLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { expectCliMcpEvidenceParity } from "../fixtures/cliMcpEvidenceParity.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 
+const rustBinaryOutput = contractNamed(
+  RUST_TOOL_CONTRACTS,
+  "inspect_rust_binary",
+).outputSchema;
+
 // distinct-adapter: CLI checks control spelling and output envelopes. MCP checks advertised inspection hints and retained package pages.
 
 const inspectRustCliEvidence = async (cli: TestCli, path: string) => {
@@ -26,7 +32,7 @@ const inspectRustCliEvidence = async (cli: TestCli, path: string) => {
     arguments: ["inspect-rust-binary", path, "--json"],
   });
   expect(result.exitCode, result.stderr).toBe(0);
-  return toolContract("inspect_rust_binary").outputSchema.parse(result.json);
+  return rustBinaryOutput.parse(result.json);
 };
 
 const connectLocalToolsMcp = lazyLocalToolsMcp();
@@ -41,6 +47,66 @@ function padRustPeDependencySection(bytes: Buffer, alignment: number): void {
   bytes.writeUInt32LE(0, 264 + 8);
   bytes.writeUInt32LE(alignment, 264 + 16);
 }
+
+cliTest(
+  "reports the measured Rust input size for an exact CLI and MCP retry",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-rust-cli-input-size-");
+    const path = join(root, "selected.elf");
+    const bytes = createRustImage({ format: "elf" });
+    await writeFile(path, bytes);
+    const required = bytes.length;
+    const requested = required - 1;
+    const inspect = (input_bytes: number) =>
+      cli.run({
+        arguments: [
+          "inspect-rust-binary",
+          path,
+          "--producer-limits",
+          JSON.stringify({ input_bytes }),
+          "--json",
+        ],
+      });
+
+    const refusal = {
+      code: "resource_constraint",
+      details: {
+        resource: "file-size",
+        reported_limits: {
+          maximum_input_bytes: requested,
+          observed_file_bytes: required,
+        },
+        limit: {
+          parameter: "producer_limits.input_bytes",
+          required_value: required,
+        },
+      },
+    };
+    const rejected = await inspect(requested);
+    expect(rejected.exitCode).toBe(1);
+    expect(rejected.json).toMatchObject(refusal);
+    const { call } = await connectLocalToolsMcp();
+    const mcpRefusal = await call("inspect_rust_binary", {
+      path,
+      producer_limits: { input_bytes: requested },
+    });
+    expect(parseMcpToolError(mcpRefusal).error).toMatchObject(refusal);
+
+    const retry = await inspect(required);
+    expect(retry.exitCode, retry.stderr).toBe(0);
+    const evidence = rustBinaryOutput.parse(retry.json);
+    expect(
+      rustBinarySchema.parse(evidence.normalized_result).auditable_metadata
+        ?.packages,
+    ).toMatchObject(expectedAuditablePackages());
+    const mcpRetry = await call("inspect_rust_binary", {
+      path,
+      producer_limits: { input_bytes: required },
+    });
+    expect(mcpRetry.isError).not.toBe(true);
+    expectCliMcpEvidenceParity(evidence, mcpRetry.structuredContent, path);
+  },
+);
 
 cliTest(
   "limits PE inflate ratio by consumed zlib bytes through CLI and stdio MCP",
@@ -260,9 +326,7 @@ cliTest(
         data: unknown;
         meta: { cli_controls?: unknown };
       };
-      const evidence = toolContract("inspect_rust_binary").outputSchema.parse(
-        envelope.data,
-      );
+      const evidence = rustBinaryOutput.parse(envelope.data);
       return {
         envelope,
         evidence,

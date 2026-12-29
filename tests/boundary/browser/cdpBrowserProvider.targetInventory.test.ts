@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../../support/listenOnLoopback.js";
 import { createServer } from "node:http";
 
 import { describe, expect } from "vitest";
@@ -48,13 +49,7 @@ describe("CDP target inventory", () => {
       });
 
       try {
-        await new Promise<void>((resolve, reject) => {
-          server.once("error", reject);
-          server.listen(0, "127.0.0.1", resolve);
-        });
-        const address = server.address();
-        if (address === null || typeof address === "string")
-          throw new TypeError("Expected a TCP listener address");
+        const address = await listenOnLoopback(server);
         port = address.port;
         const endpoint = `http://127.0.0.1:${String(port)}`;
 

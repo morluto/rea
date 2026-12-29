@@ -164,6 +164,7 @@ export const runOneShotCli = async (
       global,
       outputOptions,
       host.stdoutIsTerminal,
+      { variables: environment, platform: HOST_PLATFORM.platform },
     );
     if (page !== undefined) {
       host.writeStdout(page.text);

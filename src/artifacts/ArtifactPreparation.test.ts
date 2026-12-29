@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { expect, it, vi } from "vitest";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
 import { ArtifactReaderFailure } from "../resources/ArtifactReader.js";
@@ -49,14 +50,11 @@ it("shares one replacement when multiple callers survive a peer cancellation", a
   const initialWork = new Promise<void>((_resolve, rejectPromise) => {
     reject = rejectPromise;
   });
-  let complete!: () => void;
-  const replacement = new Promise<void>((resolve) => {
-    complete = resolve;
-  });
+  const replacement = createDeferred<void>();
   const prepare = vi
     .fn<(signal: AbortSignal | undefined) => Promise<void>>()
     .mockReturnValueOnce(initialWork)
-    .mockReturnValue(replacement);
+    .mockReturnValue(replacement.promise);
   const assertOpen = vi.fn();
   const owner = new ArtifactPreparation(prepare, assertOpen);
   const leftCaller = new AbortController();
@@ -71,7 +69,7 @@ it("shares one replacement when multiple callers survive a peer cancellation", a
   reject(failure);
   await expect(initial).rejects.toBe(failure);
   expect(prepare.mock.calls).toEqual([[first.signal], [leftCaller.signal]]);
-  complete();
+  replacement.resolve();
   await expect(Promise.all([left, right])).resolves.toEqual([
     undefined,
     undefined,

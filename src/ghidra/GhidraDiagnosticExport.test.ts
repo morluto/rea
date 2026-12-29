@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { access, readFile, readdir, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { expect, it, vi } from "vitest";
@@ -114,17 +115,11 @@ it("records incomplete transport capture rather than calling it complete", async
 
 it("does not write late output while asynchronous finalization is closing streams", async () => {
   const root = await createTestTempDirectory("ghidra-export-late-");
-  let entered!: () => void;
-  let release!: () => void;
-  const closing = new Promise<void>((resolve) => {
-    entered = resolve;
-  });
-  const continueClose = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const closing = createDeferred<void>();
+  const continueClose = createDeferred<void>();
   pauseStdoutClose = async () => {
-    entered();
-    await continueClose;
+    closing.resolve();
+    await continueClose.promise;
   };
   let finished: Promise<void> | undefined;
   try {
@@ -140,9 +135,13 @@ it("does not write late output while asynchronous finalization is closing stream
     );
     capture.write("stdout", Buffer.from("before"));
     finished = capture.finish(undefined, false);
-    await awaitAcknowledgement(closing, finished, "diagnostic stream close");
+    await awaitAcknowledgement(
+      closing.promise,
+      finished,
+      "diagnostic stream close",
+    );
     capture.write("stdout", Buffer.from("late"));
-    release();
+    continueClose.resolve();
     await finished;
     expect(await readFile(join(capture.path, "stdout.log"), "utf8")).toBe(
       "before",
@@ -152,7 +151,7 @@ it("does not write late output while asynchronous finalization is closing stream
     );
     expect(manifest.files.stdout).toEqual({ status: "incomplete" });
   } finally {
-    release();
+    continueClose.resolve();
     await finished?.catch(() => undefined);
     pauseStdoutClose = undefined;
   }

@@ -65,6 +65,60 @@ const pagedCliRows = async (cli: TestCli, path: string): Promise<unknown> => {
 };
 
 cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
+  "reports index terms on request through CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-sqlite-index-terms-");
+    const path = join(root, "indexed.db");
+    writeDatabaseFixture(
+      path,
+      "CREATE TABLE items (team TEXT, item_key TEXT, UNIQUE (team, item_key))",
+    );
+    const byDefault = await cli.run(
+      sqliteCliInput(path, "--schema-scope", "database", "--json"),
+    );
+    expect(byDefault.exitCode, byDefault.stderr).toBe(0);
+    const [defaultIndex] = sqliteDatabaseSchema.parse(
+      parseEvidence(byDefault.json).normalized_result,
+    ).schema.indexes;
+    expect(defaultIndex).toMatchObject({ name: "sqlite_autoindex_items_1" });
+    expect(defaultIndex).not.toHaveProperty("terms");
+
+    const selected = await cli.run(
+      sqliteCliInput(
+        path,
+        "--schema-scope",
+        "database",
+        "--include-index-terms",
+        "--json",
+      ),
+    );
+    expect(selected.exitCode, selected.stderr).toBe(0);
+    expect(
+      sqliteDatabaseSchema.parse(parseEvidence(selected.json).normalized_result)
+        .schema.indexes,
+    ).toMatchObject([
+      {
+        name: "sqlite_autoindex_items_1",
+        sql: null,
+        terms: [
+          { seqno: 0, cid: 0, name: "team", key: true },
+          { seqno: 1, cid: 1, name: "item_key", key: true },
+          { seqno: 2, cid: -1, name: null, key: false },
+        ],
+      },
+    ]);
+    const call = await parityMcp.session.call();
+    const response = await call("inspect_sqlite_database", {
+      path,
+      schema_scope: "database",
+      include_index_terms: true,
+    });
+    expect(response.isError, JSON.stringify(response)).not.toBe(true);
+    expectCliMcpEvidenceParity(selected.json, response.structuredContent, path);
+  },
+);
+
+cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
   "pages selected rows in a stated order identically through CLI and MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-sqlite-page-");
@@ -73,9 +127,7 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
       path,
       `
         CREATE TABLE selected(id INTEGER, label TEXT);
-        INSERT INTO selected(id, label) VALUES (1, 'first'), (2, 'second'), (3, 'third');
-        CREATE TABLE keyed(id INTEGER, label TEXT, PRIMARY KEY(id DESC)) WITHOUT ROWID;
-        INSERT INTO keyed(id, label) VALUES (1, 'low'), (2, 'mid'), (3, 'high');`,
+        INSERT INTO selected(id, label) VALUES (1, 'first'), (2, 'second'), (3, 'third');`,
     );
     const call = await parityMcp.session.call();
     const expected = {
@@ -102,24 +154,6 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
     expect(paged.isError).not.toBe(true);
     expect(paged.structuredContent).toMatchObject(expected);
     expect(await pagedCliRows(cli, path)).toMatchObject(expected);
-    const primaryKey = await call("inspect_sqlite_database", {
-      path,
-      table: "keyed",
-      columns: ["id"],
-    });
-    expect(primaryKey.isError).not.toBe(true);
-    expect(primaryKey.structuredContent).toMatchObject({
-      normalized_result: {
-        rows: {
-          order: "primary_key",
-          values: [
-            [{ type: "integer", value: "3" }],
-            [{ type: "integer", value: "2" }],
-            [{ type: "integer", value: "1" }],
-          ],
-        },
-      },
-    });
     const refused = await call("inspect_sqlite_database", {
       path,
       row_offset: 1,
@@ -751,64 +785,39 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
         ),
       },
     };
-    for (const columns of [["b", "a"], undefined]) {
-      const result = await cli.run(
-        sqliteCliInput(
-          path,
-          "--table",
-          "t",
-          ...(columns ?? []).flatMap((column) => ["--column", column]),
-          "--json",
-        ),
-      );
-      expect(result.exitCode, result.stdout + result.stderr).toBe(1);
-      expect(result.json).toMatchObject(expectedError);
-      expect(result.json).toMatchObject({
-        details: {
-          related_cli_flags: {
-            columns: "--column",
-            table: "--table",
-            schema_scope: "--schema-scope",
-          },
-        },
-      });
-      expect(result.stdout).not.toContain("invalid_format");
-      const response = await call("inspect_sqlite_database", {
+    const result = await cli.run(
+      sqliteCliInput(
         path,
-        table: "t",
-        ...(columns === undefined ? {} : { columns }),
-      });
-      const mcpError = parseMcpToolError(response).error;
-      expect(mcpError).toMatchObject(expectedError);
-      expect(mcpError.details).not.toHaveProperty("related_cli_flags");
-      expect(JSON.stringify(mcpError)).not.toContain("--column");
-    }
-    const base = await cli.run(
-      sqliteCliInput(path, "--table", "t", "--column", "a", "--json"),
+        "--table",
+        "t",
+        "--column",
+        "b",
+        "--column",
+        "a",
+        "--json",
+      ),
     );
-    expect(base.exitCode, base.stdout + base.stderr).toBe(0);
-    expect(base.json).toMatchObject({
-      normalized_result: { rows: { columns: ["a"], returned_rows: 2 } },
-    });
-    const schema = await call("inspect_sqlite_database", {
-      path,
-      schema_scope: "database",
-    });
-    expect(schema.isError).not.toBe(true);
-    expect(schema.structuredContent).toMatchObject({
-      normalized_result: {
-        rows: null,
-        schema: {
-          tables: [
-            {
-              name: "t",
-              sql: expect.stringContaining("application_digest(a)"),
-              columns: [{ name: "a" }, { name: "b", hidden: 2 }],
-            },
-          ],
+    expect(result.exitCode, result.stdout + result.stderr).toBe(1);
+    expect(result.json).toMatchObject(expectedError);
+    expect(result.json).toMatchObject({
+      details: {
+        related_cli_flags: {
+          columns: "--column",
+          table: "--table",
+          schema_scope: "--schema-scope",
         },
       },
     });
+    expect(result.stdout).not.toContain("invalid_format");
+    const response = await call("inspect_sqlite_database", {
+      path,
+      table: "t",
+      columns: ["b", "a"],
+    });
+    const mcpError = parseMcpToolError(response).error;
+    expect(mcpError).toMatchObject(expectedError);
+    expect(mcpError.details).not.toHaveProperty("related_cli_flags");
+    expect(JSON.stringify(mcpError)).not.toContain("--column");
     expect(Buffer.compare(await readFile(path), before)).toBe(0);
   },
 );

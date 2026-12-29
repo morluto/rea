@@ -37,6 +37,7 @@ async function setupFixture(
     commands: { run: async () => "", runWithStatus, adopt: () => {} },
     cli,
     packageRunnerCli: cli,
+    expectedToolCount: 1,
     home,
     root: home,
     environment: { HOME: home },

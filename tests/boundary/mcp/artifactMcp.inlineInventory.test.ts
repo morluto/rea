@@ -20,10 +20,8 @@ import { keyedArchiveResultSchema } from "../../../src/domain/apple/keyedArchive
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
-import {
-  createDeferred,
-  createTestBinarySession,
-} from "../../fixtures/binarySession.js";
+import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 import * as evidenceInputResolver from "../../../src/application/EvidenceInputResolver.js";
 import * as byteBoundedViewRows from "../../../src/domain/analysisView/byteBoundedViewRows.js";
@@ -696,9 +694,19 @@ const assertCancelledOccurrencePages = async (
   client: Client,
   session: ReturnType<typeof createTestBinarySession>,
   parent: Evidence,
-  largestPath: string,
-  largestSize: number,
-  total: number,
+  {
+    largestPath,
+    largestSize,
+    total,
+    firstOccurrence,
+  }: {
+    largestPath: string;
+    largestSize: number;
+    total: number;
+    firstOccurrence: z.output<
+      typeof artifactInventoryResultSchema
+    >["occurrences"][number];
+  },
 ) => {
   const request = (filterByPath = true, ranked = true, offset = 0) => ({
     name: "inspect_analysis_view",
@@ -716,14 +724,28 @@ const assertCancelledOccurrencePages = async (
       },
     },
   });
+  const plain = request(false, false);
+  const nodes = {
+    ...plain,
+    arguments: {
+      ...plain.arguments,
+      view: { kind: "inventory", collection: "nodes", limit: 1 },
+    },
+  };
   const recordIds = () =>
     session.recordsForAnalysis().map(({ evidence_id }) => evidence_id);
   for (const phase of [
+    "node admission",
+    "plain admission",
     "filtered scan",
     "unordered filter",
     "unfiltered admission",
     "rank",
   ] as const) {
+    const unfilteredAdmission =
+      phase === "node admission" ||
+      phase === "plain admission" ||
+      phase === "unfiltered admission";
     const originalRecords = recordIds();
     const controller = new AbortController();
     const reachedCancellation = createDeferred<void>();
@@ -750,7 +772,7 @@ const assertCancelledOccurrencePages = async (
         };
       });
     }
-    if (phase === "filtered scan" || phase === "unfiltered admission") {
+    if (phase === "filtered scan" || unfilteredAdmission) {
       resolve.mockImplementationOnce((...args) => {
         const result = originalResolve(...args);
         if (result.ok && result.value.evidence_id === parent.evidence_id)
@@ -771,10 +793,12 @@ const assertCancelledOccurrencePages = async (
     try {
       const outcome = await client
         .callTool(
-          request(
-            phase !== "unfiltered admission",
-            phase !== "unordered filter",
-          ),
+          phase === "node admission"
+            ? nodes
+            : request(
+                !unfilteredAdmission,
+                phase !== "plain admission" && phase !== "unordered filter",
+              ),
           { signal: controller.signal },
         )
         .then(
@@ -824,6 +848,16 @@ const assertCancelledOccurrencePages = async (
       glob.mockRestore();
       rank.mockRestore();
       resolve.mockRestore();
+    }
+    if (phase === "plain admission") {
+      const plainControl = await client.callTool(plain);
+      expect(
+        parseEvidence(plainControl.structuredContent).normalized_result,
+      ).toMatchObject({
+        parent_evidence_id: parent.evidence_id,
+        items: [firstOccurrence],
+        coverage: { examined: 1, total: total + 1, next_offset: 1 },
+      });
     }
   }
   await expect(client.ping()).resolves.toEqual({});
@@ -916,7 +950,26 @@ mcpTest(
     });
     expect(graph.occurrences).toHaveLength(fileCount + 1);
     await unlink(archive);
+    const [firstOccurrence] = graph.occurrences;
+    if (firstOccurrence === undefined)
+      throw new Error("Missing root occurrence");
+    await assertCancelledOccurrencePages(client, session, parent, {
+      largestPath,
+      largestSize: Buffer.byteLength(largestText),
+      total: fileCount,
+      firstOccurrence,
+    });
     const readView = await createInventoryViewReader(client, parent);
+    const nodes = await readView({
+      kind: "inventory",
+      collection: "nodes",
+      limit: 1,
+    });
+    expect(nodes.result).toMatchObject({
+      parent_evidence_id: parent.evidence_id,
+      items: graph.nodes.slice(0, 1),
+      coverage: { examined: 1, total: graph.nodes.length, next_offset: 1 },
+    });
     const summary = await readView({ kind: "summary" });
     expect(summary.result).toMatchObject({
       kind: "summary",
@@ -932,14 +985,6 @@ mcpTest(
     });
     expect(summary.evidence.evidence_links).toEqual([parent.evidence_id]);
     await assertOccurrencePages(readView, graph.occurrences);
-    await assertCancelledOccurrencePages(
-      client,
-      session,
-      parent,
-      largestPath,
-      Buffer.byteLength(largestText),
-      fileCount,
-    );
 
     const partial = createEvidence(
       { path: archive, sha256: graph.manifest.root_sha256, format: "zip" },

@@ -1,12 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
+import { completeSteps } from "../../../tests/support/completeSteps.js";
+import { readDevicetreeSummary } from "../analysisView/devicetreeSummarySource.js";
 import {
   DEVICETREE_READ_BUDGETS,
   type Devicetree,
   devicetreeSchema,
   inspectDevicetreeInputSchema,
 } from "./devicetree.js";
-import { devicetreeLimitFailure, parseDevicetree } from "./devicetreeParser.js";
+import {
+  devicetreeLimitFailure,
+  parseDevicetree,
+  parseDevicetreeSteps,
+} from "./devicetreeParser.js";
 import {
   cells,
   devicetreeFixture,
@@ -462,13 +468,53 @@ it.each([
     path: () => ["coverage", "examined_nodes"],
     message: "Examined node count disagrees with the listed nodes.",
   },
+  {
+    name: "a negative derived cell",
+    change: ({ nodes }: Devicetree) => {
+      nodes[0]!.properties[0]!.derived.cells = [-1];
+    },
+    path: () => ["nodes", 0, "properties", 0, "derived", "cells", 0],
+  },
+  {
+    name: "a missing reference collection",
+    change: (report: Devicetree) => {
+      Reflect.deleteProperty(report, "references");
+    },
+    path: () => ["references"],
+  },
+  {
+    name: "a non-array property collection",
+    change: ({ nodes }: Devicetree) => {
+      Object.assign(nodes[0]!, { properties: {} });
+    },
+    path: () => ["nodes", 0, "properties"],
+  },
 ])("rejects a report with $name", ({ change, path, message }) => {
   const report = devicetreeSchema.parse(parse(devicetreeFixture()));
   const changed = structuredClone(report);
   change(changed);
-  expect(devicetreeSchema.safeParse(changed).error?.issues).toMatchObject([
-    { path: path(report), message },
-  ]);
+  const issue = {
+    path: path(report),
+    ...(message === undefined ? {} : { message }),
+  };
+  const schemaIssues = devicetreeSchema.safeParse(changed).error?.issues;
+  expect(schemaIssues).toMatchObject([issue]);
+  expect(
+    completeSteps(
+      readDevicetreeSummary({
+        evidenceId: "test-devicetree",
+        operation: "inspect_devicetree",
+        predicateType: "test-devicetree",
+        normalizedResult: changed,
+        limitations: [],
+      }),
+    ),
+  ).toMatchObject({
+    ok: false,
+    error: {
+      cause: { issues: schemaIssues },
+    },
+  });
 });
 
 it("reads a later version only when it is backwards compatible with v17", () => {
@@ -688,6 +734,91 @@ it("keeps complete coverage when nothing was left undecoded", () => {
   expect(report.limitations).toHaveLength(CAPABILITY_NOTES);
 });
 
+it.each([
+  ["interrupt-parent", cells(7, 8)],
+  ["remote-endpoint", Buffer.from([0, 7])],
+  ["interrupt-parent", Buffer.alloc(0)],
+])("reports partial coverage for an undecoded %s (%j)", (name, raw) => {
+  const report = parseTreeWithChildren([
+    { name: "provider", properties: { phandle: cells(7) } },
+    { name: "consumer", properties: { [name]: raw, "msi-parent": cells(7) } },
+  ]);
+  expect(propertyAt(report, "/consumer", name)).toMatchObject({
+    bytes: raw.length,
+    hex: raw.toString("hex"),
+    derived: { cells: null },
+  });
+  expect(report.references).toMatchObject([
+    { property: "msi-parent", phandle: 7, target: "/provider" },
+  ]);
+  expect(report.coverage.status).toBe("partial");
+  expect(report.limitations).toContainEqual(
+    expect.stringContaining(`${name} at /consumer is not a single cell`),
+  );
+});
+
+it("keeps multi-cell MSI specifiers and alias paths out of single-phandle diagnostics", () => {
+  const report = parseTreeWithChildren([
+    {
+      name: "aliases",
+      properties: {
+        "interrupt-parent": dtString("/provider"),
+        "remote-endpoint": dtString("/ep"),
+      },
+    },
+    {
+      name: "provider",
+      properties: { phandle: cells(7), "#msi-cells": cells(1) },
+    },
+    { name: "ep" },
+    { name: "consumer", properties: { "msi-parent": cells(7, 8) } },
+  ]);
+  expect(report.summary.aliases).toEqual([
+    { name: "interrupt-parent", path: "/provider" },
+    { name: "remote-endpoint", path: "/ep" },
+  ]);
+  expect(propertyAt(report, "/aliases", "remote-endpoint")).toMatchObject({
+    hex: dtString("/ep").toString("hex"),
+    derived: { strings: ["/ep"], cells: null },
+  });
+  expect(report.references).toEqual([]);
+  expect(report.coverage.status).toBe("complete");
+  expect(report.limitations).toHaveLength(CAPABILITY_NOTES);
+});
+
+it("does not treat overlay metadata as references", () => {
+  const report = parseTreeWithChildren([
+    { name: "__symbols__", properties: { "remote-endpoint": dtString("/ep") } },
+    {
+      name: "__fixups__",
+      properties: {
+        "interrupt-parent": dtString("/consumer:interrupt-parent:0"),
+      },
+    },
+    {
+      name: "__local_fixups__",
+      children: [
+        {
+          name: "consumer",
+          properties: {
+            "interrupt-parent": cells(0),
+            "remote-endpoint": cells(0, 4),
+          },
+        },
+      ],
+    },
+  ]);
+  expect(propertyAt(report, "/__symbols__", "remote-endpoint")).toMatchObject({
+    hex: dtString("/ep").toString("hex"),
+    derived: { cells: null },
+  });
+  expect(
+    propertyAt(report, "/__local_fixups__/consumer", "interrupt-parent"),
+  ).toMatchObject({ hex: "00000000", derived: { cells: null } });
+  expect(report.references).toEqual([]);
+  expect(report.coverage.status).toBe("complete");
+});
+
 it("reports partial coverage when a phandle is not a single cell", () => {
   const report = coverageReport(1, () => ({
     reg: cells(0, 1),
@@ -812,6 +943,40 @@ it.each([16, 17])(
     }
   },
 );
+
+it("yields while counting unassigned bytes and keeps absolute offsets across chunks", () => {
+  const base = devicetreeFixture();
+  const structure = base.readUInt32BE(8);
+  const gap = Buffer.alloc(160 * 1024);
+  const first = 70 * 1024;
+  gap[first] = 1;
+  gap[140 * 1024] = 1;
+  const bytes = Buffer.concat([
+    base.subarray(0, structure),
+    gap,
+    base.subarray(structure),
+  ]);
+  bytes.writeUInt32BE(bytes.length, 4);
+  bytes.writeUInt32BE(structure + gap.length, 8);
+  bytes.writeUInt32BE(base.readUInt32BE(12) + gap.length, 12);
+
+  const path = "/board.dtb";
+  const steps = parseDevicetreeSteps(
+    bytes,
+    {
+      path,
+      bytes: bytes.length,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+    },
+    inspectDevicetreeInputSchema.parse({ path }),
+  );
+  expect(steps.next().done).toBe(false);
+  const { report } = completeSteps(steps);
+  expect(report.coverage.status).toBe("partial");
+  expect(report.limitations[0]).toContain(
+    `2 nonzero bytes inside the FDT totalsize belong to no FDT block and were not decoded. The first is at file offset ${String(structure + first)}.`,
+  );
+});
 
 it("reports a nonzero byte between the v16 header and its reservation block", () => {
   const bytes = devicetreeFixture(undefined, 16);

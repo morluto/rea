@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../../support/listenOnLoopback.js";
 import { getEventListeners } from "node:events";
 import { MAX_NODE_TIMER_DELAY_MS } from "../../../src/domain/analysisResourceLimits.js";
 import { createServer, type Socket } from "node:net";
@@ -81,10 +82,7 @@ const startStalledHandshake = async () => {
     socket.on("close", () => sockets.delete(socket));
     socket.resume();
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (address === null || typeof address === "string")
-    throw new Error("Expected a TCP address");
+  const address = await listenOnLoopback(server);
   return {
     sockets,
     url: (path: string) => `ws://127.0.0.1:${String(address.port)}${path}`,

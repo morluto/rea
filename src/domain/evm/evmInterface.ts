@@ -183,6 +183,7 @@ export const evmInterfaceSchema = z
         code: "custom",
         path: ["compiler_artifact"],
         message: "Compiler source coordinates exceed the retained carrier size",
+        params: { constraint: "coordinates-inside-carrier" },
       });
     const compilerObject =
       compiler?.object == null
@@ -220,6 +221,7 @@ export const evmInterfaceSchema = z
           path: ["compiler_artifact"],
           message:
             "Compiler selection, byte identity and inference availability are inconsistent.",
+          params: { constraint: "compiler-matches-bytecode" },
         });
     } else if (
       compiler !== undefined ||

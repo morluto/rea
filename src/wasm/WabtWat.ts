@@ -6,6 +6,8 @@ import { watString, watStringEnd } from "./WabtString.js";
 import { watCommentEnd } from "./WabtComment.js";
 import { err, ok, type Result } from "../domain/result.js";
 
+const LAST_WABT_NAME_MAP_SUBSECTION = 11;
+
 interface WabtNameMetadataFailure {
   readonly _tag: "WabtNameMetadataFailure";
   readonly reason: string;
@@ -45,6 +47,8 @@ const moduleNames = (
         );
         if (nameEnd !== end)
           throw new WabtAdmissionError("unfinished_module_name");
+      } else if (type <= LAST_WABT_NAME_MAP_SUBSECTION) {
+        uint32(end);
       }
       offset = end;
     }

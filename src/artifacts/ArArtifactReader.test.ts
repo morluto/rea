@@ -124,219 +124,260 @@ it("reads Microsoft COFF long names from a NUL-terminated name table", async () 
   expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
 });
 
-it("discloses symbol and name tables outside their leading positions", async () => {
-  const hidden = "H".repeat(4096);
-  const late = await inspect(
-    arFile(
+const hiddenTable = "H".repeat(4096);
+
+it.each<{
+  name: string;
+  members: readonly Buffer[];
+  contents: readonly (readonly [string, string])[];
+  symbolTables: number;
+  limitations: number;
+}>([
+  {
+    name: "symbol and name tables after a member",
+    members: [
       arMember("real.o/", "real"),
-      arMember("/", hidden),
+      arMember("/", hiddenTable),
       arMember("//", "hidden-name.o/\n"),
       arMember("last.o/", "last"),
-    ),
-  );
-  expect([...late.contents]).toEqual([
-    ["real.o", "real"],
-    ["last.o", "last"],
-  ]);
-  expect(late.metadata?.symbol_tables).toBe(0);
-  expect(late.coverage).toEqual([
-    {
-      status: "unknown",
-      limitations: [
-        "1 ar member name(s) could not be decoded or represented as safe paths.",
-        "1 ar name table(s) appear outside the leading table sequence; their bytes were available for name resolution but not inventoried as members.",
-      ],
-    },
-  ]);
-
-  const duplicate = await inspect(
-    arFile(
+    ],
+    contents: [
+      ["real.o", "real"],
+      ["last.o", "last"],
+    ],
+    symbolTables: 0,
+    limitations: 2,
+  },
+  {
+    name: "a second name table after a member",
+    members: [
       arMember("/", "index"),
       arMember("//", "long.o/\n"),
       arMember("/0", "one"),
       arMember("//", "other.o/\n"),
       arMember("/0", "two"),
-    ),
-  );
-  expect([...duplicate.contents]).toEqual([
-    ["long.o", "one"],
-    ["other.o", "two"],
-  ]);
-  expect(duplicate.coverage[0]?.status).toBe("unknown");
-  expect(duplicate.coverage[0]?.limitations).toHaveLength(1);
-
-  const thirdLinker = await inspect(
-    arFile(
+    ],
+    contents: [
+      ["long.o", "one"],
+      ["other.o", "two"],
+    ],
+    symbolTables: 1,
+    limitations: 1,
+  },
+  {
+    name: "a third linker member",
+    members: [
       arMember("/", "first"),
       arMember("/", "second"),
-      arMember("/", hidden),
-      arMember("member.o/", "member"),
-    ),
-  );
-  expect([...thirdLinker.contents]).toEqual([["member.o", "member"]]);
-  expect(thirdLinker.metadata?.symbol_tables).toBe(2);
-  expect(thirdLinker.coverage[0]?.status).toBe("unknown");
-
-  const lateVariants = await inspect(
-    arFile(
+      arMember("/", hiddenTable),
       arMember("real.o/", "real"),
-      arMember("/SYM64/", hidden),
+    ],
+    contents: [["real.o", "real"]],
+    symbolTables: 2,
+    limitations: 1,
+  },
+  {
+    name: "a late 64-bit index beside a member named like a BSD index",
+    members: [
+      arMember("real.o/", "real"),
+      arMember("/SYM64/", hiddenTable),
       arMember("#1/9", "__.SYMDEFpayload"),
       arMember("last.o/", "last"),
-    ),
-  );
-  expect([...lateVariants.contents]).toEqual([
-    ["real.o", "real"],
-    ["__.SYMDEF", "payload"],
-    ["last.o", "last"],
-  ]);
-  expect(lateVariants.metadata?.symbol_tables).toBe(0);
-  expect(lateVariants.coverage[0]?.status).toBe("unknown");
-
-  for (const preceding of [
-    [arMember("//", "long.o/\n"), arMember("/", hidden)],
-    [
+    ],
+    contents: [
+      ["real.o", "real"],
+      ["__.SYMDEF", "payload"],
+      ["last.o", "last"],
+    ],
+    symbolTables: 0,
+    limitations: 1,
+  },
+  {
+    name: "a linker member after the name table",
+    members: [
+      arMember("//", "long.o/\n"),
+      arMember("/", hiddenTable),
+      arMember("real.o/", "real"),
+    ],
+    contents: [["real.o", "real"]],
+    symbolTables: 0,
+    limitations: 1,
+  },
+  {
+    name: "a second linker member after the name table",
+    members: [
       arMember("/", "index"),
       arMember("//", "long.o/\n"),
-      arMember("/", hidden),
+      arMember("/", hiddenTable),
+      arMember("real.o/", "real"),
     ],
-    [
+    contents: [["real.o", "real"]],
+    symbolTables: 1,
+    limitations: 1,
+  },
+  {
+    name: "two linker members after the name table",
+    members: [
       arMember("//", "long.o/\n"),
       arMember("/", "first"),
-      arMember("/", hidden),
+      arMember("/", hiddenTable),
+      arMember("real.o/", "real"),
     ],
-  ]) {
-    const misordered = await inspect(
-      arFile(...preceding, arMember("real.o/", "real")),
-    );
-    expect([...misordered.contents]).toEqual([["real.o", "real"]]);
-    expect(misordered.coverage[0]?.status).toBe("unknown");
-  }
-
-  const duplicateBsd = await inspect(
-    arFile(
+    contents: [["real.o", "real"]],
+    symbolTables: 0,
+    limitations: 1,
+  },
+  {
+    name: "a repeated BSD index as a member",
+    members: [
       arMember("#1/9", "__.SYMDEFindex"),
       arMember("#1/9", "__.SYMDEFpayload"),
       arMember("real.o/", "real"),
-    ),
-  );
-  expect([...duplicateBsd.contents]).toEqual([
-    ["__.SYMDEF", "payload"],
-    ["real.o", "real"],
-  ]);
-  expect(duplicateBsd.metadata?.symbol_tables).toBe(1);
-  expect(duplicateBsd.coverage).toEqual([
-    { status: "complete", limitations: [] },
-  ]);
-
-  const consecutiveTables = await inspect(
-    arFile(
+    ],
+    contents: [
+      ["__.SYMDEF", "payload"],
+      ["real.o", "real"],
+    ],
+    symbolTables: 1,
+    limitations: 0,
+  },
+  {
+    name: "consecutive name tables",
+    members: [
       arMember("//", "long.o/\n"),
       arMember("//", "other.o/\n"),
       arMember("/0", "one"),
-    ),
-  );
-  expect([...consecutiveTables.contents]).toEqual([["other.o", "one"]]);
-  expect(consecutiveTables.coverage[0]?.status).toBe("unknown");
-  expect(consecutiveTables.coverage[0]?.limitations).toHaveLength(1);
-
-  const afterEc = await inspect(
-    arFile(
+    ],
+    contents: [["other.o", "one"]],
+    symbolTables: 0,
+    limitations: 1,
+  },
+  {
+    name: "a name table after the EC symbols",
+    members: [
       arMember("/", "first"),
       arMember("/", "second"),
       arMember("/<ECSYMBOLS>/", "ec-index"),
       arMember("//", "long.o/\n"),
       arMember("/0", "one"),
-    ),
-  );
-  expect([...afterEc.contents]).toEqual([["long.o", "one"]]);
-  expect(afterEc.metadata?.symbol_tables).toBe(3);
-  expect(afterEc.coverage[0]?.status).toBe("unknown");
-  expect(afterEc.coverage[0]?.limitations).toHaveLength(1);
-
-  const bsdImpersonator = await inspect(
-    arFile(
+    ],
+    contents: [["long.o", "one"]],
+    symbolTables: 3,
+    limitations: 1,
+  },
+  {
+    name: "a BSD member named like a linker member",
+    members: [
       arMember("/", "index"),
       arMember("#1/1", "/data"),
       arMember("real.o/", "real"),
-    ),
-  );
-  expect([...bsdImpersonator.contents]).toEqual([["real.o", "real"]]);
-  expect(bsdImpersonator.metadata?.symbol_tables).toBe(1);
-  expect(bsdImpersonator.coverage[0]?.status).toBe("unknown");
-
-  const secondSym64 = await inspect(
-    arFile(
+    ],
+    contents: [["real.o", "real"]],
+    symbolTables: 1,
+    limitations: 1,
+  },
+  {
+    name: "a 64-bit index after a 32-bit one",
+    members: [
       arMember("/", "index"),
-      arMember("/SYM64/", hidden),
+      arMember("/SYM64/", hiddenTable),
       arMember("real.o/", "real"),
+    ],
+    contents: [["real.o", "real"]],
+    symbolTables: 1,
+    limitations: 1,
+  },
+  {
+    name: "a name table after an inline-named BSD index",
+    members: [
+      arMember("#1/9", "__.SYMDEFindex"),
+      arMember("//", hiddenTable),
+      arMember("real.o/", "real"),
+    ],
+    contents: [["real.o", "real"]],
+    symbolTables: 1,
+    limitations: 1,
+  },
+  {
+    name: "a name table after a BSD index",
+    members: [
+      arMember("__.SYMDEF", "index"),
+      arMember("//", hiddenTable),
+      arMember("real.o/", "real"),
+    ],
+    contents: [["real.o", "real"]],
+    symbolTables: 1,
+    limitations: 1,
+  },
+])("reads $name", async ({ members, contents, symbolTables, limitations }) => {
+  const result = await inspect(arFile(...members));
+  expect([...result.contents]).toEqual(contents);
+  expect(result.metadata?.symbol_tables).toBe(symbolTables);
+  expect(result.coverage).toEqual([
+    {
+      status: limitations === 0 ? "complete" : "unknown",
+      limitations: Array.from({ length: limitations }, () =>
+        expect.any(String),
+      ),
+    },
+  ]);
+});
+
+it("names the tables it finds outside their leading positions", async () => {
+  const { coverage } = await inspect(
+    arFile(
+      arMember("real.o/", "real"),
+      arMember("/", hiddenTable),
+      arMember("//", "hidden-name.o/\n"),
     ),
   );
-  expect([...secondSym64.contents]).toEqual([["real.o", "real"]]);
-  expect(secondSym64.metadata?.symbol_tables).toBe(1);
-  expect(secondSym64.coverage[0]?.status).toBe("unknown");
+  expect(coverage[0]?.limitations).toEqual([
+    "1 ar member name(s) could not be decoded or represented as safe paths.",
+    "1 ar name table(s) appear outside the leading table sequence; their bytes were available for name resolution but not inventoried as members.",
+  ]);
+});
 
-  for (const bsdIndex of [
-    arMember("#1/9", "__.SYMDEFindex"),
-    arMember("__.SYMDEF", "index"),
-  ]) {
-    const tableAfterBsd = await inspect(
-      arFile(bsdIndex, arMember("//", hidden), arMember("real.o/", "real")),
+const thinFile = (...members: readonly Buffer[]) =>
+  Buffer.concat([Buffer.from("!<thin>\n"), ...members]);
+
+it.each([
+  ["a linker name after a member", ["real.o/", "/", "last.o/"]],
+  ["a leading BSD index name", ["__.SYMDEF", "real.o/", "last.o/"]],
+] as const)(
+  "treats %s in a thin archive as an external member",
+  async (_name, names) => {
+    const result = await inspect(
+      thinFile(...names.map((name) => arMember(name, "", 60))),
     );
-    expect([...tableAfterBsd.contents]).toEqual([["real.o", "real"]]);
-    expect(tableAfterBsd.metadata?.symbol_tables).toBe(1);
-    expect(tableAfterBsd.coverage[0]?.status).toBe("unknown");
-    expect(tableAfterBsd.coverage[0]?.limitations).toHaveLength(1);
-  }
+    expect(result.entries.map((entry) => entry.formatMetadata)).toMatchObject(
+      names.map((name) => ({
+        source_path: name.length > 1 ? name.replace(/\/$/u, "") : name,
+        external: true,
+      })),
+    );
+    expect(result.metadata?.symbol_tables).toBe(0);
+    expect(result.coverage[0]?.status).toBe("complete");
+  },
+);
 
-  const thin = await inspect(
-    Buffer.concat([
-      Buffer.from("!<thin>\n"),
-      arMember("real.o/", "", 4),
-      arMember("/", "", 4096),
-      arMember("last.o/", "", 4),
-    ]),
-  );
-  expect(thin.entries.map((entry) => entry.formatMetadata)).toMatchObject([
-    { source_path: "real.o", external: true },
-    { source_path: "/", external: true },
-    { source_path: "last.o", external: true },
-  ]);
-  expect(thin.metadata?.symbol_tables).toBe(0);
-
-  const thinBsd = await inspect(
-    Buffer.concat([
-      Buffer.from("!<thin>\n"),
-      arMember("__.SYMDEF", "", 60),
-      arMember("middle.o/", "", 4),
-      arMember("last.o/", "", 4),
-    ]),
-  );
-  expect(thinBsd.entries.map((entry) => entry.formatMetadata)).toMatchObject([
-    { source_path: "__.SYMDEF", external: true },
-    { source_path: "middle.o", external: true },
-    { source_path: "last.o", external: true },
-  ]);
-  expect(thinBsd.metadata?.symbol_tables).toBe(0);
-  expect(thinBsd.coverage[0]?.status).toBe("complete");
-
-  for (const firstLinker of ["/", "/SYM64/"]) {
-    const thinSecondLinker = await inspect(
-      Buffer.concat([
-        Buffer.from("!<thin>\n"),
-        arMember(firstLinker, "index"),
+it.each(["/", "/SYM64/"])(
+  "treats a second linker member after %s in a thin archive as a stored index",
+  async (first) => {
+    const result = await inspect(
+      thinFile(
+        arMember(first, "index"),
         arMember("/", "", 60),
         arMember("middle.o/", "", 4),
         arMember("last.o/", "", 4),
-      ]),
+      ),
     );
-    expect(thinSecondLinker.metadata?.symbol_tables).toBe(2);
-    expect(thinSecondLinker.coverage[0]?.status).toBe("unknown");
-    expect(thinSecondLinker.coverage[0]?.limitations).toContain(
+    expect(result.metadata?.symbol_tables).toBe(2);
+    expect(result.coverage[0]?.status).toBe("unknown");
+    expect(result.coverage[0]?.limitations).toContain(
       "1 second ar linker member(s) in a thin archive were treated as stored symbol tables; thin archives define one stored index, so following member offsets are uncertain.",
     );
-  }
-});
+  },
+);
 
 it("reads an llvm-lib import library whose name table ends with a newline pad", async () => {
   const result = await inspect(

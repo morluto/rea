@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { createHash } from "node:crypto";
 import { getEventListeners } from "node:events";
@@ -485,14 +486,11 @@ it("retains incomplete cleanup leases from every concurrent publication worker",
   }, [join(staging, "item-1.bin")]);
   const files = new FirmwareFileAccess();
   let started = 0;
-  let releaseBarrier: (() => void) | undefined;
-  const barrier = new Promise<void>((resolve) => {
-    releaseBarrier = resolve;
-  });
+  const barrier = createDeferred<void>();
   vi.spyOn(files, "publish").mockImplementation(async (entry) => {
     started += 1;
-    if (started >= 3) releaseBarrier?.();
-    await barrier;
+    if (started >= 3) barrier.resolve();
+    await barrier.promise;
     if (entry.relativePath === "item-0.bin") {
       const err = new ProviderCleanupError(
         "unblob",

@@ -1,14 +1,15 @@
+import { createHash } from "node:crypto";
 import { readFile, writeFile, type FileHandle } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { adbDouble } from "../../../support/adb/adbProcessDouble.js";
 
 import { AdbProvider } from "../../../../src/adb/AdbProvider.js";
 import * as regularFile from "../../../../src/filesystem/RegularFile.js";
-import { OwnedFileHandle } from "../../../../src/filesystem/OwnedFileHandle.js";
 import { AnalysisCancelledError } from "../../../../src/domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../../../src/domain/analysisErrorProjection.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
+import { interceptFileCloses } from "../../../support/interceptFileCloses.js";
 
 vi.mock("../../../../src/adb/AdbProcess.js", async (importOriginal) => ({
   ...(await importOriginal<
@@ -23,7 +24,15 @@ vi.mock("../../../../src/adb/AdbServer.js", () => ({
 
 afterEach(() => vi.restoreAllMocks());
 
-const fixture = async () => {
+const pulled = Buffer.from("pulled bytes");
+const baseApk = Buffer.from("the base APK holds other bytes");
+const digestOf = (bytes: Buffer) => ({
+  bytes: bytes.byteLength,
+  sha256: createHash("sha256").update(bytes).digest("hex"),
+});
+const digested = digestOf(pulled);
+
+const fixture = async (apks = ["base.apk", "split.apk"]) => {
   const root = await createTestTempDirectory("rea-adb-hash-consumer-");
   const binary = join(root, "adb");
   adbDouble.version.mockImplementation(async () => {
@@ -37,12 +46,20 @@ const fixture = async () => {
     const last = args.at(-1)!;
     if (args[2] === "shell" && args[3] === "test") return { exitCode: 1 };
     if (args.includes("pull")) {
-      await writeFile(last, "pulled bytes");
+      const isBase = args.some((argument) => argument.endsWith("/base.apk"));
+      await writeFile(last, isBase ? baseApk : pulled);
       return { stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) };
     }
     if (args.includes("path") && args.includes("pm"))
       return {
-        stdout: Buffer.from("package:/data/app/example/base.apk\n"),
+        stdout: Buffer.from(
+          apks
+            .map(
+              (apk) => `package:/data/app/example/${apk}
+`,
+            )
+            .join(""),
+        ),
         stderr: Buffer.alloc(0),
       };
     if (args.includes("bugreport")) {
@@ -58,20 +75,43 @@ const fixture = async () => {
   });
   const provider = new AdbProvider({ environment: { REA_ADB_PATH: binary } });
   onTestFinished(() => provider.close());
-  const failFirstClose = () => {
-    const originalClose = OwnedFileHandle.prototype.close;
-    let failed = false;
-    vi.spyOn(OwnedFileHandle.prototype, "close").mockImplementation(
-      async function (this: OwnedFileHandle) {
-        if (!failed) {
-          failed = true;
-          throw new Error("hash descriptor close denied");
-        }
-        return originalClose.call(this);
-      },
-    );
+  return { root, provider };
+};
+
+const watchDigestHandle = (
+  path: string,
+  options: {
+    readonly readFailure?: Error;
+    readonly onClose?: () => void;
+    readonly closeFails: boolean;
+  },
+) => {
+  const nativeOpen = regularFile.openRegularFile;
+  let opened: FileHandle | undefined;
+  let closeFails = options.closeFails;
+  vi.spyOn(regularFile, "openRegularFile").mockImplementation(
+    async (selected, openOptions) => {
+      const descriptor = await nativeOpen(selected, openOptions);
+      if (selected === path) {
+        opened = descriptor.handle;
+        if (options.readFailure !== undefined)
+          vi.spyOn(opened, "read").mockRejectedValueOnce(options.readFailure);
+      }
+      return descriptor;
+    },
+  );
+  interceptFileCloses(async ({ owner, close }) => {
+    if (owner.handle === opened) {
+      options.onClose?.();
+      if (closeFails) throw new Error("digest close denied");
+    }
+    await close();
+  });
+  const allowClose = () => {
+    closeFails = false;
   };
-  return { root, provider, failFirstClose };
+  onTestFinished(allowClose);
+  return { allowClose, isClosed: () => opened?.fd === -1 };
 };
 
 const digestCases = [
@@ -86,15 +126,15 @@ const digestCases = [
         output_directory: root,
       },
     }),
-    expected: {
-      bytes: 12,
+    observed: (path: string, digest: object) => ({
       device_path: "/sdcard/payload.bin",
-      sha256: expect.any(String),
-    },
+      local_path: path,
+      ...digest,
+    }),
   },
   {
     label: "package pull",
-    retainedPath: (root: string) => join(root, "example", "base.apk"),
+    retainedPath: (root: string) => join(root, "example", "split.apk"),
     request: (root: string) => ({
       operation: "pull_adb_package" as const,
       input: {
@@ -103,13 +143,23 @@ const digestCases = [
         output_directory: root,
       },
     }),
-    expected: {
+    observed: (path: string, digest: object) => ({
       package_name: "example",
       coverage: "partial",
+      artifacts:
+        "sha256" in digest
+          ? [
+              {
+                local_path: join(dirname(path), "base.apk"),
+                ...digestOf(baseApk),
+              },
+              { local_path: path, ...digest },
+            ]
+          : [],
       failures: [
-        { device_path: "/data/app/example/base.apk", stage: "digest" },
+        { device_path: "/data/app/example/split.apk", stage: "digest" },
       ],
-    },
+    }),
   },
   {
     label: "bugreport collection",
@@ -118,20 +168,28 @@ const digestCases = [
       operation: "collect_adb_bugreport" as const,
       input: { serial: "device", output_directory: root },
     }),
-    expected: { bytes: 12, serial: "device", sha256: expect.any(String) },
+    observed: (path: string, digest: object) => ({
+      serial: "device",
+      local_path: path,
+      ...digest,
+    }),
   },
 ] as const;
 
 test.each(digestCases)(
   "preserves the linked hash cleanup error through $label",
-  async ({ request, expected, retainedPath }) => {
+  async ({ request, observed, retainedPath }) => {
     const f = await fixture();
-    f.failFirstClose();
+    const path = retainedPath(f.root);
+    const handle = watchDigestHandle(path, { closeFails: true });
     const result = await f.provider.execute(request(f.root));
     if (result.ok) throw new Error("expected hash descriptor cleanup failure");
     const returnedError = result.error;
     const originalCause = returnedError.cause;
     expect(returnedError.cleanupIncomplete).toBe(true);
+    expect(returnedError.cleanupResources).toContain(
+      `${path} (ADB digest handle)`,
+    );
     expect(returnedError.diagnostics).toMatchObject({
       primary_error: {
         details: { operation: request(f.root).operation },
@@ -139,17 +197,13 @@ test.each(digestCases)(
     });
     expect(
       projectAnalysisError(returnedError).details?.partial_observation,
-    ).toMatchObject({ result: expected });
+    ).toMatchObject({ result: observed(path, digested) });
 
+    handle.allowClose();
     await f.provider.close();
     expect(returnedError.cleanupIncomplete).toBe(false);
     expect(returnedError.cause).toBe(originalCause);
-    expect(
-      Buffer.compare(
-        await readFile(retainedPath(f.root)),
-        Buffer.from("pulled bytes"),
-      ),
-    ).toBe(0);
+    expect(Buffer.compare(await readFile(path), pulled)).toBe(0);
   },
 );
 
@@ -169,125 +223,75 @@ const errorChainSome = (
 for (const closeFails of [false, true]) {
   test.each(digestCases)(
     `preserves a read failure through $label when close aborts (close fails: ${String(closeFails)})`,
-    async ({ request, retainedPath }) => {
-      const f = await fixture();
+    async ({ request, observed, retainedPath }) => {
+      const f = await fixture(["split.apk"]);
       const path = retainedPath(f.root);
       const controller = new AbortController();
-      const primary = Object.assign(
+      const readFailure = Object.assign(
         new Error("injected physical digest read EIO"),
         { code: "EIO" },
       );
-      const nativeOpen = regularFile.openRegularFile;
-      let opened: FileHandle | undefined;
-      vi.spyOn(regularFile, "openRegularFile").mockImplementation(
-        async (selected, options) => {
-          const descriptor = await nativeOpen(selected, options);
-          const { handle: file } = descriptor;
-          if (selected === path) {
-            opened = file;
-            vi.spyOn(file, "read").mockRejectedValueOnce(primary);
-          }
-          return descriptor;
-        },
-      );
-      const nativeClose = OwnedFileHandle.prototype.close;
-      let allowClose = !closeFails;
-      let owner: OwnedFileHandle | undefined;
-      vi.spyOn(OwnedFileHandle.prototype, "close").mockImplementation(
-        async function (this: OwnedFileHandle) {
-          if (this.handle === opened) {
-            owner = this;
-            controller.abort("cancelled after the physical failure");
-            if (!allowClose) throw new Error("digest close remains blocked");
-          }
-          return nativeClose.call(this);
-        },
-      );
-      try {
-        const result = await f.provider.execute(request(f.root), {
-          signal: controller.signal,
-        });
-        if (result.ok) throw new Error("Expected digest read failure");
-        expect(projectAnalysisError(result.error).code).not.toBe("cancelled");
-        expect(
-          errorChainSome(
-            result.error,
-            (cause) => cause instanceof AnalysisCancelledError,
-          ),
-        ).toBe(false);
-        expect(errorChainSome(result.error, (cause) => cause === primary)).toBe(
-          true,
-        );
-        if (closeFails) expect(result.error.cleanupIncomplete).toBe(true);
-        allowClose = true;
-        await f.provider.close();
-        expect(owner?.handle.fd).toBe(-1);
-        expect(result.error.cleanupIncomplete).toBe(false);
-      } finally {
-        allowClose = true;
-        await f.provider.close();
-        if (owner !== undefined) await nativeClose.call(owner);
-      }
+      const handle = watchDigestHandle(path, {
+        readFailure,
+        closeFails,
+        onClose: () => controller.abort("cancelled after the physical failure"),
+      });
+      const result = await f.provider.execute(request(f.root), {
+        signal: controller.signal,
+      });
+      if (result.ok) throw new Error("Expected digest read failure");
+      expect(projectAnalysisError(result.error).code).not.toBe("cancelled");
+      expect(
+        errorChainSome(
+          result.error,
+          (cause) => cause instanceof AnalysisCancelledError,
+        ),
+      ).toBe(false);
+      expect(
+        errorChainSome(result.error, (cause) => cause === readFailure),
+      ).toBe(true);
+      expect(result.error.partialObservation).toMatchObject({
+        result: observed(path, { digest_status: "unknown" }),
+      });
+      if (closeFails) expect(result.error.cleanupIncomplete).toBe(true);
+      handle.allowClose();
+      await f.provider.close();
+      expect(handle.isClosed()).toBe(true);
+      expect(result.error.cleanupIncomplete).toBe(false);
     },
   );
-}
 
-for (const closeFails of [false, true]) {
   test.each(digestCases)(
     `retains exact cancellation and completed digest through $label (close fails: ${String(closeFails)})`,
-    async ({ request, retainedPath }) => {
+    async ({ request, observed, retainedPath }) => {
       const f = await fixture();
       const path = retainedPath(f.root);
       const controller = new AbortController();
       const reason = null;
-      const nativeOpen = regularFile.openRegularFile;
-      let opened: FileHandle | undefined;
-      vi.spyOn(regularFile, "openRegularFile").mockImplementation(
-        async (selected, options) => {
-          const descriptor = await nativeOpen(selected, options);
-          const { handle } = descriptor;
-          if (selected === path) opened = handle;
-          return descriptor;
-        },
+      const handle = watchDigestHandle(path, {
+        closeFails,
+        onClose: () => controller.abort(reason),
+      });
+      const result = await f.provider.execute(request(f.root), {
+        signal: controller.signal,
+      });
+      if (result.ok) throw new Error("Expected completion cancellation");
+      expect(projectAnalysisError(result.error).code).toBe(
+        closeFails ? "cleanup_incomplete" : "cancelled",
       );
-      const nativeClose = OwnedFileHandle.prototype.close;
-      let allowClose = !closeFails;
-      vi.spyOn(OwnedFileHandle.prototype, "close").mockImplementation(
-        async function (this: OwnedFileHandle) {
-          if (this.handle === opened) {
-            controller.abort(reason);
-            if (!allowClose)
-              throw new Error("digest close remains unavailable");
-          }
-          await nativeClose.call(this);
-        },
+      expect(result.error).toBeInstanceOf(AnalysisCancelledError);
+      expect(result.error.cause).toBe(reason);
+      expect(result.error.partialObservation).toMatchObject({
+        result: observed(path, digested),
+      });
+      expect(result.error.cleanupIncomplete).toBe(closeFails);
+      expect(result.error.cleanupResources).toEqual(
+        closeFails ? [`${path} (ADB digest handle)`] : [],
       );
-      try {
-        const result = await f.provider.execute(request(f.root), {
-          signal: controller.signal,
-        });
-        if (result.ok) throw new Error("Expected completion cancellation");
-        expect(projectAnalysisError(result.error).code).toBe(
-          closeFails ? "cleanup_incomplete" : "cancelled",
-        );
-        expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-        expect(result.error.cause).toBe(reason);
-        expect(
-          JSON.stringify(
-            projectAnalysisError(result.error).details?.partial_observation,
-          ),
-        ).toContain('"sha256"');
-        expect(result.error.cleanupIncomplete).toBe(closeFails);
-        allowClose = true;
-        await f.provider.close();
-        expect(opened?.fd).toBe(-1);
-        expect(result.error.cleanupIncomplete).toBe(false);
-      } finally {
-        allowClose = true;
-        await f.provider.close();
-        if (opened !== undefined && opened.fd >= 0)
-          await nativeClose.call(new OwnedFileHandle(opened));
-      }
+      handle.allowClose();
+      await f.provider.close();
+      expect(handle.isClosed()).toBe(true);
+      expect(result.error.cleanupIncomplete).toBe(false);
     },
   );
 }

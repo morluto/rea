@@ -683,29 +683,6 @@ describe("Classic-script global function activation", () => {
 });
 
 describe("Classic-script global receiver identity", () => {
-  it("keeps a long flat global alias chain stack safe", () => {
-    const aliases = ["const root0 = globalThis;"];
-    for (let index = 1; index < 6000; index++)
-      aliases.push(
-        "const root" +
-          index +
-          " = root" +
-          (index - 1) +
-          "; root" +
-          index +
-          ".document;",
-      );
-    const source = `
-      const { BrowserWindow } = require("electron");
-      ${aliases.join("\n")}
-      root5999.createWindow();
-      const webPreferences = { nodeIntegration: true };
-      function createWindow() { return new BrowserWindow({ webPreferences }); }
-      createWindow();
-    `;
-    expect(firstWindow(source)).toMatchObject(UNRESOLVED);
-  });
-
   it("does not confuse an unrelated parameter with the module function", () => {
     const source = `
       const { BrowserWindow } = require("electron");

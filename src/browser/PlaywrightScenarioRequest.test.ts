@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { EventEmitter } from "node:events";
 import type { Page, Route } from "playwright-core";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -1350,10 +1351,7 @@ const uiPage = (responses: readonly FakeResponse[], clickFails = false) => {
   const order: string[] = [];
   const reads = { count: 0 };
   const listeners = new Set<(request: unknown) => void>();
-  let acted: () => void = () => undefined;
-  const clicked = new Promise<void>((resolve) => {
-    acted = resolve;
-  });
+  const clicked = createDeferred<void>();
   const answers = responses.map((response) => {
     const request = {
       method: () => response.method,
@@ -1396,7 +1394,7 @@ const uiPage = (responses: readonly FakeResponse[], clickFails = false) => {
         for (const { response, request } of answers)
           if (response.earlier !== true)
             for (const listener of listeners) listener(request);
-        acted();
+        clicked.resolve();
       },
     }),
     waitForResponse: async (
@@ -1404,7 +1402,7 @@ const uiPage = (responses: readonly FakeResponse[], clickFails = false) => {
       options: { timeout?: number },
     ) => {
       order.push(`wait ${String(options.timeout)}`);
-      await clicked;
+      await clicked.promise;
       const found = answers.map(({ answer }) => answer).find(names);
       if (found === undefined) throw new Error("Timeout exceeded");
       return found;
@@ -1438,14 +1436,11 @@ it.each(["before response binding", "during the body read"])(
     const parsed = clickSaving("/api/items");
     const secrets = resolved(parsed);
     const body = '{"id":"created"}';
-    let finishBody!: (value: string) => void;
-    const late = new Promise<string>((resolveBody) => {
-      finishBody = resolveBody;
-    });
+    const late = createDeferred<string>();
     const started = { method: "POST", url: `${ORIGIN}/api/items`, status: 201 };
     const beforeBinding = phase === "before response binding";
     const { page, listeners, reads } = uiPage([
-      { ...started, body, late },
+      { ...started, body, late: late.promise },
       ...(beforeBinding ? [{ ...started, body: '{"id":"poll"}' }] : []),
     ]);
     const outcome = perform(page, parsed.actions[0]!, secrets).catch(
@@ -1459,7 +1454,7 @@ it.each(["before response binding", "during the body read"])(
           listener({ method: () => started.method, url: () => started.url });
       }
     } finally {
-      finishBody(body);
+      late.resolve(body);
       await outcome;
     }
     expect(await outcome).toMatchObject({
@@ -1688,10 +1683,7 @@ describe("saved response limits and deadlines", () => {
       const parsed = clickSaving("/api/items");
       const secrets = resolved(parsed);
       const body = '{"id":"item-late"}';
-      let finishBody!: (value: string) => void;
-      const late = new Promise<string>((resolveBody) => {
-        finishBody = resolveBody;
-      });
+      const late = createDeferred<string>();
       const { page, listeners, reads } = uiPage([
         {
           method: "POST",
@@ -1699,7 +1691,7 @@ describe("saved response limits and deadlines", () => {
           status: 201,
           body: "",
           size: Buffer.byteLength(body),
-          late,
+          late: late.promise,
         },
       ]);
       const cancel = new AbortController();
@@ -1726,7 +1718,7 @@ describe("saved response limits and deadlines", () => {
         });
         expect(listeners.size).toBe(0);
       } finally {
-        finishBody(body);
+        late.resolve(body);
         await outcome;
       }
       expect(() => secrets.savedValue("item")).toThrow("No earlier step saved");

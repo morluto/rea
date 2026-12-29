@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import pino from "pino";
-import { expect, it, onTestFinished, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
 import type { GdbToolOptions } from "../../../src/server/debuggerToolBindings.js";
 import { registerServiceTools } from "../../../src/server/serviceToolBindings.js";
@@ -17,7 +17,7 @@ import { TestReverseEngineeringService } from "../../support/reverseEngineeringS
 import { ownedOutput } from "../../support/reverseEngineeringCompositionFixtures.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { callOk } from "../../support/mcp/toolResult.js";
-import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { fixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const sessionId = "00000000-0000-4000-8000-000000000001";
 const capture = {
@@ -97,15 +97,7 @@ const connect = async (retain = true) => {
       recordEvidence: retain ? record : undefined,
     },
   );
-  const client = await linkFixtureClient(server, {
-    name: "command-view-client",
-    version: "1",
-  });
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-    await service.close();
-  });
+  const client = await fixtureClient(server, service);
   return { client, ledger, execute, run };
 };
 

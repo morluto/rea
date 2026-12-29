@@ -1,3 +1,4 @@
+import { createDeferred } from "../../../tests/fixtures/deferred.js";
 import { STATE_INTAKE_LIMIT_BYTES } from "../../application/environment/environmentStateDocument.js";
 import {
   Client,
@@ -6,7 +7,7 @@ import {
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   phaseArrival,
   phaseGate,
@@ -59,6 +60,7 @@ import {
   type ServeEnvironmentOptions,
 } from "./serveEnvironment.js";
 import { DEFAULT_STATE_INTAKE, type StateIntake } from "./stateIntake.js";
+import { interceptFileCloses } from "../../../tests/support/interceptFileCloses.js";
 
 const { source, state } = environmentStateServeInputs();
 
@@ -136,18 +138,11 @@ const renamedStateUri = async (): Promise<string> => {
 
 const failFirstFileClose = (failing: () => boolean = () => true) => {
   const owners: OwnedFileHandle[] = [];
-  const close = OwnedFileHandle.prototype.close;
-  const spy = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      if (owners.length === 0) owners.push(this);
-      if (this === owners[0] && failing())
-        throw new Error("injected state file close failure");
-      await close.call(this);
-    });
-  onTestFinished(async () => {
-    spy.mockRestore();
-    for (const owner of owners) if (owner.handle.fd >= 0) await owner.close();
+  interceptFileCloses(async ({ owner, close }) => {
+    if (owners.length === 0) owners.push(owner);
+    if (owner === owners[0] && failing())
+      throw new Error("injected state file close failure");
+    await close();
   });
   return owners;
 };
@@ -970,10 +965,7 @@ describe("state response cleanup", () => {
   it("retains a late response cleanup after an earlier successful stop", async () => {
     const download = phaseGate<void, Response>();
     const entered = phaseArrival();
-    let release!: () => void;
-    const cleanup = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const cleanup = createDeferred<void>();
     const environment = await serveState(
       { source, state },
       { fetchState: () => download.hold() },
@@ -992,22 +984,22 @@ describe("state response cleanup", () => {
           new ReadableStream<Uint8Array>({
             cancel() {
               entered.arrive();
-              return cleanup;
+              return cleanup.promise;
             },
           }),
         ),
       );
-      await entered.reached(cleanup, "late response cleanup");
+      await entered.reached(cleanup.promise, "late response cleanup");
       await expect(environment.close()).rejects.toMatchObject({
         _tag: "AnalysisOutputError",
         cleanupIncomplete: true,
         diagnostics: { cleanup_stages: ["state-responses"] },
       });
-      release();
+      cleanup.resolve();
       await expect(environment.close()).resolves.toBeUndefined();
     } finally {
       download.release(new Response(null, { status: 500 }));
-      release();
+      cleanup.resolve();
       await answered;
       await environment.close();
     }

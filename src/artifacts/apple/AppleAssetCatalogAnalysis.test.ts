@@ -1,3 +1,4 @@
+import { createDeferred } from "../../../tests/fixtures/deferred.js";
 import { createHash } from "node:crypto";
 import { access, mkdir, symlink, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -504,20 +505,17 @@ describe("Apple asset catalog and Interface Builder concurrency", () => {
   } as unknown as Awaited<ReturnType<typeof analyzeInterfaceBuilderBundle>>;
 
   it("keeps the Interface Builder analysis running while catalogs are inspected", async () => {
-    let catalogStarted!: () => void;
-    const catalogStart = new Promise<void>((resolve) => {
-      catalogStarted = resolve;
-    });
+    const catalogStart = createDeferred<void>();
     const result = await analyzeAppleAssetCatalogs({
       environment: {},
       bundlePath: await catalogBundle(),
       targetSha256: "a".repeat(64),
       analyzeInterfaceBuilder: async () => {
-        await catalogStart;
+        await catalogStart.promise;
         return emptyGraph;
       },
       runAssetUtil: async () => {
-        catalogStarted();
+        catalogStart.resolve();
         return "[]";
       },
     });

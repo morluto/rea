@@ -235,28 +235,35 @@ mitigations carry `evidence_kind: "inferred"`; enforcement remains unobserved.
 See
 [PE TLS callbacks and load configuration](https://github.com/morluto/rea/blob/main/docs/pe-load-config.md).
 
-## PE x64 exception-directory function ranges
+## PE exception-directory function ranges
 
-Use `inspect_pe_unwind_ranges` for an explicit local x64 PE32+ image when the
-question is where functions start and end without a PDB, or whether a
+Use `inspect_pe_unwind_ranges` for an explicit local x64 or ARM64 PE32+ image when
+the question is where functions start and end without a PDB, or whether a
 provider's procedure inventory agrees with the compiler's records. The CLI
 equivalent is `inspect-pe-unwind-ranges PATH`. Primary entries start functions;
-chained entries are fragments of the entry named by `primary_index`, not
-separate functions. Leaf functions have no entry, so a missing entry is not
+chained entries are fragments, not separate functions. On x64 `primary_index`
+names the entry they belong to; ARM64 does not record it. Leaf functions have no entry, so a missing entry is not
 absence. Compare provider addresses minus `image_base` with the RVAs. See
-[PE x64 exception-directory function ranges](https://github.com/morluto/rea/blob/main/docs/guides/native/pe-unwind-ranges.md).
+[PE exception-directory function ranges](https://github.com/morluto/rea/blob/main/docs/guides/native/pe-unwind-ranges.md).
 
-## MFC classes and saved-file formats
+## C++ classes and MFC file formats
 
-Use `inspect_mfc_classes` for an explicit local PE image when the question is
-which C++ classes an MFC program has, or which code reads and writes its document
-files. The CLI equivalent is `inspect-mfc-classes PATH`. Start with
-`kind: "serializable"`, then analyze each `serialize` address with the selected
+Use `inspect_cpp_classes` for an explicit local PE image or ELF library when the question is
+which C++ classes a program has, how they inherit, or which class owns a virtual
+function. The CLI equivalent is `inspect-cpp-classes PATH`. Filter by `name`, or
+pass `function_address` with the provider address minus `image_base` (for ELF, minus
+the load base that the provider added). An inherited
+function is in the vftables of derived classes too: the owner is normally the
+matching class that is a base of the others. The last slot can be a function
+pointer that only follows the table.
+
+To find the code that reads and writes the document files of an MFC program, use
+`kind: "mfc-serializable"`, then analyze each `serialize` address with the selected
 deep-analysis provider after adding `image_base` to the RVA. A document class can
-also save data in `Serialize` without a schema number, so check classes whose
-`serialize_shared_by` is `0` too. Treat an `ambiguous` or `other-types` vftable
-link as candidates, not as the class's own functions. See
-[MFC classes](https://github.com/morluto/rea/blob/main/docs/guides/native/mfc-classes.md).
+also save data in `Serialize` without a schema number, so check classes of
+`kind: "mfc"` whose `serialize_shared_by` is `0` too. Treat an `ambiguous` or
+`other-types` vftable link as candidates, not as the class's own functions. See
+[C++ classes](https://github.com/morluto/rea/blob/main/docs/guides/native/cpp-classes.md).
 
 ## Mach-O function starts and data in code
 
@@ -1070,8 +1077,10 @@ For an IPA or a macOS `.app`, ZIP, or DMG, pass the inventory Evidence to
 bundles by path convention: app extensions, XPC services, frameworks, login
 items, system and driver extensions, and plug-ins. It also lists privileged
 helpers, launchd plists, symlinks, and each bundle's `info_plist_path` and
-executable candidates. Roles are path conventions, not parsed plists; read the
-listed plists with `inspect_plist`.
+executable candidates. Roles are path conventions. When the question is what a
+macOS app runs in the background or who may talk to its helpers, also pass
+`artifact_path` and read `relationships`. Read other plist values with
+`inspect_plist`.
 
 After `open_binary` on a `.app` or Mach-O, use `trace_dylib_resolution` to see
 which file each `@rpath`, `@loader_path` and `@executable_path` load reaches for
@@ -1280,6 +1289,7 @@ command. It explains supported inputs, recoverable fields, and coverage limits.
 - [Linux romfs images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/romfs-images.md)
 - [ext4 images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/ext4-images.md)
 - [EROFS images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/erofs-images.md)
+- [Qt resources](https://github.com/morluto/rea/blob/main/docs/guides/native/qt-resources.md): `inspect_artifact` on a Qt program or library lists its embedded QML and other files
 
 ### Executable formats
 

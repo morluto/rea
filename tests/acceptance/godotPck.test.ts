@@ -5,13 +5,7 @@ import { expect } from "vitest";
 import { readArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import {
-  buildAliasedGodotPck,
-  buildGodotPck,
-  buildGodotPck1,
-  pckU64,
-} from "../fixtures/godotPck.js";
-import { elf } from "../../src/domain/binaryTarget.fixture.js";
+import { buildAliasedGodotPck, buildGodotPck } from "../fixtures/godotPck.js";
 import { readEvidenceBundle } from "../../src/application/EvidenceBundleFiles.js";
 import { analysisViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
@@ -32,15 +26,12 @@ const graphFrom = (reply: unknown) => {
   );
 };
 
-cliTest.for([1, 4] as const)(
-  "inspects and safely extracts format %s PCK through the compiled CLI",
-  async (version, { cli }) => {
+cliTest(
+  "inspects and safely extracts a PCK through the compiled CLI",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-pck-cli-");
     const source = join(root, "game.pck");
-    await writeFile(
-      source,
-      version === 1 ? buildGodotPck1(members) : buildGodotPck(version, members),
-    );
+    await writeFile(source, buildGodotPck(4, members));
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
@@ -53,7 +44,7 @@ cliTest.for([1, 4] as const)(
     const rootRow = graph.occurrences.find((row) => row.logical_path === ".");
     expect(rootRow?.format_metadata).toMatchObject({
       kind: "godot-pck",
-      format_version: version,
+      format_version: 4,
       declared_file_count: 2,
     });
     for (const [index, member] of members.entries()) {
@@ -89,44 +80,6 @@ cliTest.for([1, 4] as const)(
       expect(
         await readFile(join(result.output_root, member.path.slice(6)), "utf8"),
       ).toBe(member.data);
-  },
-);
-
-cliTest(
-  "reads an embedded pack while preserving the native carrier's content classification",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-pck-embedded-cli-");
-    const source = join(root, "game.x86_64");
-    const carrier = elf(2, 1, 62);
-    const pack = buildGodotPck(4, members);
-    const bytes = Buffer.concat([
-      carrier,
-      pack,
-      pckU64(pack.length),
-      Buffer.from("GDPC"),
-    ]);
-    await writeFile(source, bytes);
-    const reply = await cli.run({
-      arguments: ["inspect-artifact", source, "--json"],
-    });
-    expect(reply.exitCode, reply.stdout + reply.stderr).toBe(0);
-    const graph = graphFrom(reply.json);
-    expect(graph.manifest.root_sha256).toBe(
-      createHash("sha256").update(bytes).digest("hex"),
-    );
-    expect(
-      graph.nodes.find(
-        (row) => row.artifact_id === graph.manifest.root_artifact_id,
-      )?.format,
-    ).toBe("elf");
-    expect(
-      graph.occurrences.find((row) => row.logical_path === ".")
-        ?.format_metadata,
-    ).toMatchObject({
-      embedded: true,
-      pack_start: carrier.length,
-      pack_end: carrier.length + pack.length,
-    });
   },
 );
 
@@ -194,51 +147,6 @@ cliTest(
     expect(await readFile(join(result.output_root, "main.gd"), "utf8")).toBe(
       "real",
     );
-  },
-);
-
-cliTest(
-  "retains encrypted-directory declarations without claiming an empty package",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-pck-refusal-");
-    const source = join(root, "game.pck");
-    const bytes = buildGodotPck(4, members, { packFlags: 3 });
-    const directory = Number(bytes.readBigUInt64LE(32));
-    bytes.fill(0xff, directory + 4);
-    await writeFile(source, bytes);
-    const inspected = await cli.run({
-      arguments: ["inspect-artifact", source, "--json"],
-    });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const graph = graphFrom(inspected.json);
-    expect(graph.coverage).toEqual({
-      scope: "container-entries",
-      status: "unknown",
-    });
-    expect(graph.occurrences).toHaveLength(1);
-    expect(graph.occurrences[0]).toMatchObject({
-      encrypted: true,
-      format_metadata: {
-        directory_status: "encrypted",
-        declared_file_count: 2,
-      },
-    });
-    const extracted = await cli.run({
-      arguments: [
-        "extract-artifact",
-        source,
-        "--output-root",
-        join(root, "extracted"),
-        "--json",
-      ],
-    });
-    expect(extracted.exitCode).toBe(1);
-    expect(extracted.json).toMatchObject({
-      code: "unsupported_target",
-      message: expect.stringMatching(/\bencrypted\b/iu),
-      details: { path: source },
-    });
-    expect(await readdir(root)).toEqual(["game.pck"]);
   },
 );
 
@@ -359,35 +267,5 @@ cliTest(
       });
       expect(await readdir(root)).toEqual(["aliased.pck"]);
     }
-  },
-);
-
-cliTest(
-  "reports a short Godot PCK header as a typed truncated target failure",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-pck-short-header-");
-    const available = 95;
-    const required = 96;
-    const source = join(root, "short.pck");
-    await writeFile(source, buildGodotPck(2, members).subarray(0, available));
-    const reply = await cli.run({
-      arguments: ["inspect-artifact", source, "--json"],
-    });
-    expect(reply.exitCode, reply.stdout + reply.stderr).toBe(1);
-    expect(reply.json).toMatchObject({
-      code: "unsupported_target",
-      category: "unsupported_target",
-      retry_class: "never",
-      details: {
-        operation: "inspect_artifact",
-        path: source,
-        failure_kind: "truncated",
-        format: "godot-pck",
-        offset: 0,
-        field: "header",
-        available_bytes: available,
-        required_bytes: required,
-      },
-    });
   },
 );

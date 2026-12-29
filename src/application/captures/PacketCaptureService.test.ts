@@ -96,6 +96,7 @@ it("retains provider metadata in a late-cancellation observation", async () => {
   expect(result.error.cause).toBe(reason);
   expect(result.error.partialObservation).toMatchObject({
     operation: "inspect_packet_capture",
+    normalized_result: report,
     raw_result: rawResult,
     analysis_profile: profile,
     relationship_coverage: relationshipCoverage,

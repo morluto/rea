@@ -170,7 +170,14 @@ const guidanceInterruption = (
   operation: string,
   signal: AbortSignal | undefined,
 ): GuidanceInterruption | undefined => {
-  if (isAbortOf(cause, signal)) return cancelledBy(operation, signal);
+  if (
+    isAbortOf(cause, signal) ||
+    (cause instanceof ArtifactReaderFailure &&
+      cause.reason === "cancelled" &&
+      cause.cleanup === undefined &&
+      isAbortOf(cause.cancellation?.reason, signal))
+  )
+    return cancelledBy(operation, signal);
   const cleanupFailed =
     cause instanceof RetainedRegularFileCleanupFailure ||
     (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined);
@@ -378,7 +385,7 @@ const runGuidanceOperation = async <Value>(
               });
             else await child.close();
           }
-        });
+        }, signal);
       } catch (cause: unknown) {
         const error = guidanceInterruption(
           cause,
@@ -486,10 +493,11 @@ const searchGuidanceInScope = async (
     });
 
   const queryWords = words(parsed.data.query);
-  const { coverage, ranked } = rankSections(
+  const { coverage, ranked } = await rankSections(
     bundle,
     queryWords,
     queryWords.filter((word) => !GENERIC_QUERY_WORDS.has(word)),
+    signal,
   );
 
   if (ranked.length === 0)
@@ -553,14 +561,27 @@ interface SectionRanking {
   readonly ranked: readonly RankedSection[];
 }
 
-const rankSections = (
+const GUIDANCE_RANKING_BATCH_SIZE = 128;
+
+const rankSections = async (
   bundle: GuidanceBundle,
   queryWords: readonly string[],
   specificWords: readonly string[],
-): SectionRanking => {
+  signal: AbortSignal | undefined,
+): Promise<SectionRanking> => {
   if (specificWords.length === 0) return { coverage: [], ranked: [] };
+  signal?.throwIfAborted();
+  let examined = 0;
+  const batchComplete = () =>
+    signal !== undefined && ++examined % GUIDANCE_RANKING_BATCH_SIZE === 0;
+  const checkCancellation = async () => {
+    await dispatchQueuedInterrupts();
+    signal?.throwIfAborted();
+  };
   const bySection = new Map<GuideSection, TermCoverage>();
-  const coverage = bundle.sections.map((section) => {
+  const coverage: TermCoverage[] = [];
+  for (const section of bundle.sections) {
+    if (batchComplete()) await checkCancellation();
     const own =
       bundle.ownWordsBySection.get(section) ??
       new Set(words(section.ownContent));
@@ -572,11 +593,12 @@ const rankSections = (
       childCovers: false,
     };
     bySection.set(section, fact);
-    return fact;
-  });
+    coverage.push(fact);
+  }
   const covers = (terms: ReadonlySet<string>): boolean =>
     specificWords.every((word) => terms.has(word));
   for (let index = coverage.length - 1; index >= 0; index -= 1) {
+    if (batchComplete()) await checkCancellation();
     const fact = coverage[index]!;
     const parent =
       fact.section.parent === undefined
@@ -588,6 +610,7 @@ const rankSections = (
   }
   const ranked: RankedSection[] = [];
   for (let index = 0; index < coverage.length; index += 1) {
+    if (batchComplete()) await checkCancellation();
     const fact = coverage[index]!;
     if (!covers(fact.subtree)) continue;
     const own = new Set(fact.own);
@@ -620,6 +643,7 @@ const rankSections = (
       compareUtf16Strings(left.section.guide, right.section.guide) ||
       left.section.ordinal - right.section.ordinal,
   );
+  if (signal !== undefined) await checkCancellation();
   return { coverage, ranked };
 };
 

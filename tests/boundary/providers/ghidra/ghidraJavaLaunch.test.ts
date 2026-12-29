@@ -11,7 +11,7 @@ import {
 import { existsSync, statSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { ArtifactFileCleanupFailure } from "../../../../src/resources/ArtifactFileOperation.js";
 import {
   GhidraLaunchSupportError,
@@ -53,6 +53,7 @@ import { analysisErrorProjectionSchema } from "../../../../src/domain/analysisEr
 import type { BinaryTarget } from "../../../../src/domain/binaryTargetTypes.js";
 import { elf } from "../../../../src/domain/binaryTarget.fixture.js";
 import { silentLogger } from "../../../../src/logger.js";
+import { interceptFileCloses } from "../../../support/interceptFileCloses.js";
 
 const warning =
   "[0.004s][warning][os,container] Cgroup limits may be inaccurate: /tmp/password-fixture?token=public-value";
@@ -625,113 +626,65 @@ describe.skipIf(process.platform === "win32")(
   },
 );
 
+const launchWithOptionsFile = async (content?: string | Buffer) => {
+  const root = await createTestTempDirectory("rea-ghidra-options-");
+  const path = join(root, "options.args");
+  if (content !== undefined) await writeFile(path, content);
+  const launch = await fixture(`env-injection:JDK_JAVA_OPTIONS=@${path}`);
+  const launched = await launch.launcher.launch(launch.session, {
+    resourceScope: launch.resources,
+  });
+  return { ...launch, path, launched };
+};
+
 describe.skipIf(process.platform === "win32")(
   "Ghidra LaunchSupport JDK_JAVA_OPTIONS argument files",
   () => {
     it.each([
-      '-Dnote="prefix\\"#suffix" -Dos.arch=rea_argfile_probe\n',
-      '"-Dos.ar\\\n    ch=rea_argfile_probe"\n',
-      '"-Dos.ar"discard#comment\n  ch=rea_argfile_probe\n',
+      ["platform_override", "-Dos.arch=rea_argfile_probe\n"],
+      [
+        "platform_override",
+        '-Dnote="prefix\\"#suffix" -Dos.arch=rea_argfile_probe\n',
+      ],
+      ["platform_override", '"-Dos.ar\\\n    ch=rea_argfile_probe"\n'],
+      [
+        "platform_override",
+        '"-Dos.ar"discard#comment\n  ch=rea_argfile_probe\n',
+      ],
+      ["nested_argument_file", `@${process.execPath}\n`],
+      ["argument_files_exceed_bound", Buffer.alloc(65537, 32)],
+      ["ERR_ENCODING_INVALID_ENCODED_DATA", Buffer.from([255])],
     ])(
-      "rejects effective platform overrides after argfile quoting and continuation: %s",
-      async (text) => {
-        const root = await createTestTempDirectory("rea-ghidra-jdk-grammar-");
-        const optionsFile = join(root, "platform.options");
-        await writeFile(optionsFile, text);
-        const { session, launcher, analysisArguments, resources } =
-          await fixture(`env-injection:JDK_JAVA_OPTIONS=@${optionsFile}`);
-        const launched = await launcher.launch(session, {
-          resourceScope: resources,
-        });
-        expect(launched.ok).toBe(false);
+      "refuses a file with %s before starting analysis (%#)",
+      async (code, content) => {
+        const { launched, analysisArguments, resources } =
+          await launchWithOptionsFile(content);
+        if (launched.ok) throw new Error("Expected an argument-file refusal");
+        expect(launched.error.cause).toMatchObject({ code });
         expect(analysisArguments).toEqual([]);
-        if (launched.ok)
-          throw new Error("Expected an effective platform override refusal");
-        expect(launched.error.cause).toMatchObject({
-          _tag: "GhidraAdmissionError",
-          code: "platform_override",
-        });
+        expect(resources.hasPending).toBe(false);
       },
     );
 
-    it("rejects argument-file platform overrides before starting analysis", async () => {
-      const root = await createTestTempDirectory("rea-ghidra-jdk-argfile-");
-      const optionsFile = join(root, "platform.options");
-      await writeFile(optionsFile, "-Dos.arch=rea_argfile_probe\n");
-      const { session, launcher, analysisArguments, resources } = await fixture(
-        `env-injection:JDK_JAVA_OPTIONS=@${optionsFile}`,
-      );
-      const launched = await launcher.launch(session, {
-        resourceScope: resources,
-      });
-      expect(launched.ok).toBe(false);
-      expect(analysisArguments).toEqual([]);
-      if (launched.ok)
-        throw new Error("Expected a JVM platform override failure");
-      expect(launched.error.cause).toMatchObject({
-        _tag: "GhidraAdmissionError",
-        code: "platform_override",
-      });
-    });
-
     it("admits an argument file that does not override the platform", async () => {
-      const root = await createTestTempDirectory("rea-ghidra-jdk-argfile-ok-");
-      const optionsFile = join(root, "platform.options");
-      await writeFile(optionsFile, "-Dfile.encoding=UTF8\n");
-      const { session, launcher, analysisArguments, resources } = await fixture(
-        `env-injection:JDK_JAVA_OPTIONS=@${optionsFile}`,
+      const { launched, analysisArguments } = await launchWithOptionsFile(
+        "-Dfile.encoding=UTF8\n",
       );
-      const launched = await launcher.launch(session, {
-        resourceScope: resources,
-      });
       if (!launched.ok) throw launched.error;
       expect(analysisArguments).toHaveLength(1);
     });
 
     it("rejects an unreadable argument file before starting analysis", async () => {
-      const root = await createTestTempDirectory(
-        "rea-ghidra-jdk-argfile-missing-",
-      );
-      const optionsFile = join(root, "missing.options");
-      const { session, launcher, analysisArguments, resources } = await fixture(
-        `env-injection:JDK_JAVA_OPTIONS=@${optionsFile}`,
-      );
-      const launched = await launcher.launch(session, {
-        resourceScope: resources,
-      });
-      expect(launched.ok).toBe(false);
-      expect(analysisArguments).toEqual([]);
+      const { launched, analysisArguments, path } =
+        await launchWithOptionsFile();
       if (launched.ok)
         throw new Error("Expected an unreadable argument-file failure");
       expect(launched.error.cause).toMatchObject({
         _tag: "GhidraAdmissionError",
         code: "argument_file_unreadable",
-        detail: { path: optionsFile },
+        detail: { path },
       });
-    });
-
-    it("rejects nested argument-file references before starting analysis", async () => {
-      const root = await createTestTempDirectory(
-        "rea-ghidra-jdk-argfile-nested-",
-      );
-      const nested = join(root, "nested.options");
-      const optionsFile = join(root, "platform.options");
-      await writeFile(nested, "-Dfile.encoding=UTF8\n");
-      await writeFile(optionsFile, `@${nested}\n`);
-      const { session, launcher, analysisArguments, resources } = await fixture(
-        `env-injection:JDK_JAVA_OPTIONS=@${optionsFile}`,
-      );
-      const launched = await launcher.launch(session, {
-        resourceScope: resources,
-      });
-      expect(launched.ok).toBe(false);
       expect(analysisArguments).toEqual([]);
-      if (launched.ok)
-        throw new Error("Expected a nested argument-file failure");
-      expect(launched.error.cause).toMatchObject({
-        _tag: "GhidraAdmissionError",
-        code: "nested_argument_file",
-      });
     });
   },
 );
@@ -782,28 +735,6 @@ describe.skipIf(process.platform === "win32")(
           name.startsWith("rea-jdk-options-"),
         );
         expect(snapshots).toHaveLength(1);
-      },
-    );
-
-    it.each([
-      { label: "oversized", content: Buffer.alloc(65537, 32) },
-      { label: "invalid UTF-8", content: Buffer.from([255]) },
-    ])(
-      "refuses $label input without starting analysis",
-      async ({ content }) => {
-        const root = await createTestTempDirectory(
-          "rea-ghidra-options-admission-",
-        );
-        const path = join(root, "options.args");
-        await writeFile(path, content);
-        const { session, launcher, resources, analysisArguments } =
-          await fixture(`env-injection:JDK_JAVA_OPTIONS=@${path}`);
-        const result = await launcher.launch(session, {
-          resourceScope: resources,
-        });
-        expect(result.ok).toBe(false);
-        expect(analysisArguments).toEqual([]);
-        expect(resources.hasPending).toBe(false);
       },
     );
 
@@ -862,19 +793,16 @@ describe.skipIf(process.platform === "win32")(
         );
         const { session, launcher, resources, analysisArguments } =
           await fixture(`env-injection:JDK_JAVA_OPTIONS=@${path}`);
-        const close = OwnedFileHandle.prototype.close;
         let denied: OwnedFileHandle | undefined;
         const calls: OwnedFileHandle[] = [];
-        const spy = vi
-          .spyOn(OwnedFileHandle.prototype, "close")
-          .mockImplementation(async function (this: OwnedFileHandle) {
-            calls.push(this);
-            if (denied === undefined) {
-              denied = this;
-              throw new Error("controlled file close denial");
-            }
-            await close.call(this);
-          });
+        const spy = interceptFileCloses(async ({ owner, close }) => {
+          calls.push(owner);
+          if (denied === undefined) {
+            denied = owner;
+            throw new Error("controlled file close denial");
+          }
+          await close();
+        });
         try {
           const result = await launcher.launch(session, {
             resourceScope: resources,
@@ -918,13 +846,10 @@ describe.skipIf(process.platform === "win32")(
       const { session, launcher, resources, analysisArguments, controller } =
         await fixture(`env-injection:JDK_JAVA_OPTIONS=@${path}`);
       const reason = { phase: "argument-file close" };
-      const close = OwnedFileHandle.prototype.close;
-      const spy = vi
-        .spyOn(OwnedFileHandle.prototype, "close")
-        .mockImplementation(async function (this: OwnedFileHandle) {
-          await close.call(this);
-          controller.abort(reason);
-        });
+      const spy = interceptFileCloses(async ({ close }) => {
+        await close();
+        controller.abort(reason);
+      });
       try {
         const result = await launcher.launch(session, {
           resourceScope: resources,

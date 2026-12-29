@@ -715,16 +715,39 @@ it("skips an ignored body and still reads fields written after it", async () => 
   });
 });
 
+it("uses the last audit ID when an over-budget string is replaced", async () => {
+  const long = "x".repeat(128 * 1024 + 1);
+  const metadata = await metadataOf(
+    [
+      `{"auditID":"${long}","auditID":"kept","stage":"ResponseComplete"}`,
+      `{"auditID":"${long}","auditID":null,"stage":"Panic"}`,
+      `{"auditID":"replaced","auditID":"${long}","stage":"RequestReceived"}`,
+    ].join("\n") + "\n",
+  );
+  expect(metadata).toMatchObject({
+    event_count: 2,
+    malformed_line_count: 1,
+    unsampled_event_line_count: 1,
+    events: [{ audit_id: "kept" }],
+  });
+});
+
 it("keeps owned fields when an ignored body exceeds the nesting bound", async () => {
   const nest = `${"[".repeat(KUBERNETES_AUDIT_JSON_DEPTH)}1${"]".repeat(KUBERNETES_AUDIT_JSON_DEPTH)}`;
-  const deep = `{"apiVersion":"audit.k8s.io/v1","auditID":"deep","stage":"RequestReceived","requestURI":"/api/v1/pods","verb":"get","requestObject":${nest}}`;
+  const deep = (id: string) =>
+    `{"apiVersion":"audit.k8s.io/v1","auditID":${JSON.stringify(id)},"stage":"RequestReceived","requestURI":"/api/v1/pods","verb":"get","requestObject":${nest}}`;
   const hidden = `{"requestObject":${nest},"auditID":"hidden","stage":"RequestReceived","requestURI":"/hidden"}`;
   const metadata = await metadataOf(
-    `${deep}\n${hidden}\n${auditEvent({
-      auditID: "after",
-      stage: "ResponseComplete",
-      responseCode: 200,
-    })}\n`,
+    [
+      deep("deep"),
+      hidden,
+      deep("x".repeat(128 * 1024 + 1)),
+      auditEvent({
+        auditID: "after",
+        stage: "ResponseComplete",
+        responseCode: 200,
+      }),
+    ].join("\n") + "\n",
   );
   expect(metadata.events.map((event) => event.audit_id)).toEqual([
     "deep",
@@ -738,8 +761,9 @@ it("keeps owned fields when an ignored body exceeds the nesting bound", async ()
   });
   expect(metadata.events[1]?.depth_limited).toBe(false);
   expect(metadata.malformed_line_count).toBe(0);
-  expect(metadata.depth_limited_line_count).toBe(2);
-  expect(metadata.event_count).toBe(2);
+  expect(metadata.depth_limited_line_count).toBe(3);
+  expect(metadata.event_count).toBe(3);
+  expect(metadata.unsampled_event_line_count).toBe(1);
 });
 
 it("leaves a wrong-shaped version or address list unknown", async () => {
@@ -1130,130 +1154,105 @@ it("retains impersonation, object reference coordinates and response status fact
   });
 });
 
-it("merges late impersonation and response status without overwriting earlier valid facts", async () => {
-  const oversized = "x".repeat(65_536);
-  const metadata = await metadataOf(
-    [
-      auditEvent({
-        auditID: "merge-facts",
-        stage: "RequestReceived",
-        apiGroup: "",
-        apiVersion: "v1",
-        subresource: "log",
-      }),
-      auditEvent({
-        auditID: "merge-facts",
-        stage: "ResponseComplete",
-        impersonatedUser: { username: "carol", groups: ["viewers"] },
-        responseCode: 403,
-        responseStatus: "Failure",
-        responseReason: "Forbidden",
-      }),
-      auditEvent({
-        auditID: "merge-facts",
-        stage: "Panic",
-      }),
-      auditEvent({
-        auditID: "merge-facts",
-        stage: "ResponseComplete",
-        impersonatedUser: { username: "mallory", groups: ["admins"] },
+const carol = { username: "carol", groups: ["viewers"] };
+const mallory = { username: "mallory", groups: ["admins"] };
+const forbidden = {
+  responseCode: 403,
+  responseStatus: "Failure",
+  responseReason: "Forbidden",
+};
+const mergedForbidden = {
+  response_code: 403,
+  response_status: "Failure",
+  response_reason: "Forbidden",
+};
+
+it.each<{
+  name: string;
+  stages: readonly EventOverrides[];
+  expected: Readonly<Record<string, unknown>>;
+}>([
+  {
+    name: "keeps the first impersonation and response",
+    stages: [
+      { apiGroup: "", apiVersion: "v1", subresource: "log" },
+      { impersonatedUser: carol, ...forbidden },
+      {},
+      {
+        impersonatedUser: mallory,
         responseCode: 500,
         responseStatus: "Failure",
         responseReason: "InternalError",
-      }),
-      auditEvent({
-        auditID: "no-chimera",
-        stage: "RequestReceived",
-      }),
-      auditEvent({
-        auditID: "no-chimera",
-        stage: "ResponseStarted",
-        responseCode: 200,
-      }),
-      auditEvent({
-        auditID: "no-chimera",
-        stage: "ResponseComplete",
-        responseCode: 403,
-        responseStatus: "Failure",
-        responseReason: "Forbidden",
-      }),
-      auditEvent({
-        auditID: "budget-no-overwrite",
-        stage: "RequestReceived",
-        impersonatedUser: { username: oversized },
-      }),
-      auditEvent({
-        auditID: "budget-no-overwrite",
-        stage: "ResponseComplete",
-        impersonatedUser: { username: "mallory", groups: ["admins"] },
-      }),
-      auditEvent({
-        auditID: "no-chimera-reverse-full",
-        stage: "RequestReceived",
-        responseStatus: "Success",
-      }),
-      auditEvent({
-        auditID: "no-chimera-reverse-full",
-        stage: "ResponseComplete",
-        responseCode: 403,
-        responseStatus: "Failure",
-        responseReason: "Forbidden",
-      }),
-      auditEvent({
-        auditID: "no-chimera-reverse-code-only",
-        stage: "RequestReceived",
-        responseStatus: "Success",
-      }),
-      auditEvent({
-        auditID: "no-chimera-reverse-code-only",
-        stage: "ResponseComplete",
-        responseCode: 403,
-      }),
-    ].join("\n"),
+      },
+    ],
+    expected: {
+      api_group: "",
+      api_version: "v1",
+      subresource: "log",
+      impersonated_username: "carol",
+      impersonated_groups: ["viewers"],
+      ...mergedForbidden,
+      response_code_line: 2,
+      request_fields_omitted: false,
+    },
+  },
+  {
+    name: "does not add a later status to an earlier code",
+    stages: [{}, { responseCode: 200 }, forbidden],
+    expected: {
+      response_code: 200,
+      response_code_line: 2,
+      response_status: null,
+      response_reason: null,
+      request_fields_omitted: false,
+    },
+  },
+  {
+    name: "does not replace an impersonation omitted for its size",
+    stages: [
+      { impersonatedUser: { username: "x".repeat(65_536) } },
+      { impersonatedUser: mallory },
+    ],
+    expected: {
+      impersonated_username: null,
+      impersonated_groups: null,
+      request_fields_omitted: true,
+    },
+  },
+  {
+    name: "replaces a status without a code by a complete response",
+    stages: [{ responseStatus: "Success" }, forbidden],
+    expected: {
+      ...mergedForbidden,
+      response_code_line: 2,
+      request_fields_omitted: false,
+    },
+  },
+  {
+    name: "drops a status without a code when a later code has none",
+    stages: [{ responseStatus: "Success" }, { responseCode: 403 }],
+    expected: {
+      response_code: 403,
+      response_code_line: 2,
+      response_status: null,
+      response_reason: null,
+      request_fields_omitted: false,
+    },
+  },
+])("merges audit stages: $name", async ({ stages, expected }) => {
+  const names = ["RequestReceived", "ResponseStarted", "Panic"];
+  const { events } = await metadataOf(
+    stages
+      .map((stage, index) =>
+        auditEvent({
+          auditID: "merged",
+          stage: names[index] ?? "ResponseComplete",
+          ...stage,
+        }),
+      )
+      .join("\n"),
   );
-  expect(metadata.events[0]).toMatchObject({
-    audit_id: "merge-facts",
-    api_group: "",
-    api_version: "v1",
-    subresource: "log",
-    impersonated_username: "carol",
-    impersonated_groups: ["viewers"],
-    response_code: 403,
-    response_code_line: 2,
-    response_status: "Failure",
-    response_reason: "Forbidden",
-    request_fields_omitted: false,
-  });
-  expect(metadata.events[1]).toMatchObject({
-    audit_id: "no-chimera",
-    response_code: 200,
-    response_code_line: 6,
-    response_status: null,
-    response_reason: null,
-    request_fields_omitted: false,
-  });
-  expect(metadata.events[2]).toMatchObject({
-    audit_id: "budget-no-overwrite",
-    impersonated_username: null,
-    impersonated_groups: null,
-    request_fields_omitted: true,
-  });
-  expect(metadata.events[3]).toMatchObject({
-    audit_id: "no-chimera-reverse-full",
-    response_code: 403,
-    response_code_line: 11,
-    response_status: "Failure",
-    response_reason: "Forbidden",
-    request_fields_omitted: false,
-  });
-  expect(metadata.events[4]).toMatchObject({
-    audit_id: "no-chimera-reverse-code-only",
-    response_code: 403,
-    response_code_line: 13,
-    response_status: null,
-    response_reason: null,
-    request_fields_omitted: false,
-  });
+  expect(events).toMatchObject([{ audit_id: "merged", ...expected }]);
 });
 
 it("does not interpret impersonation, object coordinates or response status on unsupported versions", async () => {

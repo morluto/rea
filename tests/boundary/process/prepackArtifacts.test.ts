@@ -22,6 +22,7 @@ it("rejects incomplete artifacts when repacking without source", async () => {
     "scripts/rea.mjs",
     "scripts/plugin-mcp-launcher.mjs",
     "scripts/lib/cli-compiled-runtime.mjs",
+    "scripts/lib/cli-dispatch.mjs",
     "scripts/lib/cli-process-environment.mjs",
     "scripts/lib/runtime-admission.mjs",
     ...["main", "mcp/main", "mcpDoctor", "cli", "cli/cliOutput"].map(
@@ -59,6 +60,7 @@ it("uses the compiled version only for an unqualified bare version request", asy
   for (const file of [
     "scripts/rea.mjs",
     "scripts/lib/cli-compiled-runtime.mjs",
+    "scripts/lib/cli-dispatch.mjs",
     "scripts/lib/cli-process-environment.mjs",
     "scripts/lib/runtime-admission.mjs",
   ])

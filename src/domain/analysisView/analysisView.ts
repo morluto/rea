@@ -38,11 +38,17 @@ import { projectRecordedArrayView } from "./recordedArrayView.js";
 import { projectEvidenceJsonView } from "./evidenceJsonView.js";
 import { projectNativeInstructionReferencesView } from "./nativeInstructionReferencesView.js";
 import { projectNativeValueTraceView } from "./nativeValueTraceView.js";
-import { projectDevicetreeView } from "./devicetreeView.js";
+import {
+  projectDevicetreeSummarySteps,
+  projectDevicetreeView,
+} from "./devicetreeView.js";
 import { projectEspNvsView } from "./espNvsView.js";
 import { projectFirmwareMmioView } from "./firmwareMmioView.js";
 import { projectFirmwareVectorTableView } from "./firmwareVectorTableView.js";
-import { projectLabviewArtifactView } from "./labviewArtifactView.js";
+import {
+  prepareLabviewSectionProjector,
+  projectLabviewArtifactView,
+} from "./labviewArtifactView.js";
 import { projectUefiExtractionView } from "./uefiExtractionView.js";
 import { projectUefiFirmwareView } from "./uefiFirmwareView.js";
 import { projectApkSignatureView } from "./apkSignatureView.js";
@@ -53,19 +59,46 @@ import {
 } from "./fileStringsView.js";
 import { projectErlangBeamView } from "./erlangBeamView.js";
 import { projectPythonPycView } from "./pythonPycView.js";
-import { projectDebPackageView } from "./debPackageView.js";
+import {
+  projectDebPackageView,
+  projectDebPackageViewSteps,
+} from "./debPackageView.js";
 import { projectSqliteDatabaseView } from "./sqliteDatabaseView.js";
 import { projectNugetNupkgView } from "./nugetNupkgView.js";
-import { projectPythonWheelView } from "./pythonWheelView.js";
-import { projectVsixPackageView } from "./vsixPackageView.js";
-import { projectBamlDocumentView } from "./bamlDocumentView.js";
-import { projectUniffiLibraryView } from "./uniffiLibraryView.js";
+import {
+  projectPythonWheelView,
+  projectPythonWheelViewSteps,
+} from "./pythonWheelView.js";
+import {
+  projectVsixPackageView,
+  projectVsixPackageViewSteps,
+} from "./vsixPackageView.js";
+import {
+  projectBamlDocumentView,
+  projectBamlDocumentViewSteps,
+} from "./bamlDocumentView.js";
+import {
+  projectUniffiLibrarySummarySteps,
+  projectUniffiLibraryView,
+} from "./uniffiLibraryView.js";
 import { projectProtobufDescriptorsView } from "./protobufDescriptorsView.js";
-import { projectManagedFeatureInventoryView } from "./managedFeatureInventoryView.js";
-import { projectOciImageLayoutView } from "./ociImageLayoutView.js";
+import {
+  projectManagedFeatureInventoryView,
+  projectManagedFeatureInventoryViewSteps,
+} from "./managedFeatureInventoryView.js";
+import {
+  projectOciImageLayoutView,
+  projectOciImageLayoutViewSteps,
+} from "./ociImageLayoutView.js";
 import { projectNativeExportsView } from "./nativeExportsView.js";
-import { projectPeImportsView } from "./peImportsView.js";
-import { projectPeResourcesView } from "./peResourcesView.js";
+import {
+  projectPeImportsView,
+  projectPeImportsViewSteps,
+} from "./peImportsView.js";
+import {
+  projectPeResourcesView,
+  projectPeResourcesViewSteps,
+} from "./peResourcesView.js";
 import { projectElfDependenciesView } from "./elfDependenciesView.js";
 import { projectByteEntropyView } from "./byteEntropyView.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
@@ -92,7 +125,10 @@ import { z } from "zod";
 import { projectBrowserScenarioView } from "./browserScenarioView.js";
 import { projectNativeUiScenarioView } from "./nativeUiScenarioView.js";
 import { projectNativeLoadImageView } from "./nativeLoadImageView.js";
-import { projectDesktopApplicationView } from "./desktopApplicationView.js";
+import {
+  projectDesktopApplicationView,
+  projectDesktopApplicationViewSteps,
+} from "./desktopApplicationView.js";
 
 import { AnalysisInputError } from "../analysisErrorCore.js";
 import { INSPECT_ANALYSIS_VIEW_OPERATION } from "./analysisViewErrors.js";
@@ -104,7 +140,10 @@ import {
   parseOwnedJavaScriptApplicationAnalysisSteps,
   type JavaScriptApplicationAnalysisResult,
 } from "../javascript/javascriptApplicationAnalysis.js";
-import { projectBinaryLayoutView } from "./binaryLayoutView.js";
+import {
+  projectBinaryLayoutView,
+  projectBinaryLayoutViewSteps,
+} from "./binaryLayoutView.js";
 import {
   projectJavaScriptApplicationView,
   projectJavaScriptApplicationViewSteps,
@@ -118,7 +157,10 @@ import { projectNativeFunctionView } from "./nativeFunctionView.js";
 import { projectEvmInterfaceView } from "./evmInterfaceView.js";
 import { projectArtifactInventoryView } from "./artifactInventoryView.js";
 import { projectManagedArtifactView } from "./managedArtifactView.js";
-import { projectManagedMemberView } from "./managedMemberView.js";
+import {
+  prepareManagedMemberProjector,
+  projectManagedMemberView,
+} from "./managedMemberView.js";
 import { projectWasmArtifactView } from "./wasmArtifactView.js";
 import { projectMachoView } from "./machoView.js";
 import { projectInterfaceBuilderView } from "./interfaceBuilderView.js";
@@ -136,12 +178,18 @@ import {
 } from "./environmentStateView.js";
 import { projectEnvironmentCoverageView } from "./environmentCoverageView.js";
 import { projectPcapCaptureView } from "./pcapCaptureView.js";
-import { projectAndroidPackageView } from "./androidPackageView.js";
+import {
+  projectAndroidPackageSummarySteps,
+  projectAndroidPackageView,
+} from "./androidPackageView.js";
 import { projectAndroidSymbolSummary } from "./androidSymbolView.js";
 import { projectAndroidClassView } from "./androidClassView.js";
 import { projectAndroidJniView } from "./androidJniView.js";
 import { projectDartAotView } from "./dartAotView.js";
-import { projectIl2cppMetadataView } from "./il2cppMetadataView.js";
+import {
+  prepareIl2cppMetadataProjector,
+  projectIl2cppMetadataView,
+} from "./il2cppMetadataView.js";
 
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import type { AnalysisViewRequest } from "./analysisViewRequest.js";
@@ -180,11 +228,19 @@ const readJavaScriptParent = createAnalysisViewResultReader({
   safeParse: safeParseJavaScriptParent,
 });
 
-export function* prepareJavaScriptFactsProjector(
+export function* prepareJavaScriptApplicationProjector(
   parent: AnalysisViewParent,
   view: Extract<
     AnalysisViewRequest,
-    { readonly kind: "javascript-facts" | "javascript-fact-groups" }
+    {
+      readonly kind:
+        | "summary"
+        | "item"
+        | "page"
+        | "javascript"
+        | "javascript-facts"
+        | "javascript-fact-groups";
+    }
   >,
 ): Generator<void, AnalysisViewProjection["project"] | undefined> {
   if (parent.operation !== "analyze_javascript_application") return undefined;
@@ -205,15 +261,112 @@ export function* prepareReportArrayProjector(
     AnalysisViewRequest,
     {
       readonly kind:
+        | "il2cpp-metadata"
         | "artifact-comparison"
         | "artifact-extraction"
         | "bundle-comparison"
         | "file-strings"
+        | "managed-members"
+        | "labview-artifact"
         | "source-to-bundle"
         | "summary";
     }
   >,
 ): Generator<void, AnalysisViewProjection["project"] | undefined> {
+  if (
+    view.kind === "summary" &&
+    parent.operation === "inspect_android_package"
+  ) {
+    const result = yield* projectAndroidPackageSummarySteps(parent, view);
+    return () => result;
+  }
+  if (view.kind === "summary" && parent.operation === "inspect_pe_imports") {
+    const result = yield* projectPeImportsViewSteps(parent, view);
+    return () => result;
+  }
+  if (view.kind === "summary" && parent.operation === "inspect_pe_resources") {
+    const result = yield* projectPeResourcesViewSteps(parent, view);
+    return () => result;
+  }
+  if (view.kind === "summary" && parent.operation === "inspect_vsix_package") {
+    const result = yield* projectVsixPackageViewSteps(parent, view);
+    return () => result;
+  }
+  if (view.kind === "summary" && parent.operation === "inspect_evtx_archive") {
+    const result = yield* projectEvtxArchiveView.steps(parent, view);
+    return () => result;
+  }
+  if (view.kind === "summary" && parent.operation === "inspect_devicetree") {
+    const result = yield* projectDevicetreeSummarySteps(parent, view);
+    return () => result;
+  }
+  if (view.kind === "summary" && parent.operation === "inspect_python_wheel") {
+    const result = yield* projectPythonWheelViewSteps(parent, view);
+    return () => result;
+  }
+  if (view.kind === "summary" && parent.operation === "inspect_nettrace") {
+    const result = yield* projectNetTraceView.steps(parent, view);
+    return () => result;
+  }
+  if (
+    parent.operation === "compare_bundles" &&
+    (view.kind === "bundle-comparison" || view.kind === "summary")
+  ) {
+    const result = yield* projectBundleComparisonViewSteps(parent, view);
+    return () => result;
+  }
+  if (
+    view.kind === "summary" &&
+    parent.operation === "inspect_oci_image_layout"
+  ) {
+    const result = yield* projectOciImageLayoutViewSteps(parent, view);
+    return () => result;
+  }
+  if (view.kind === "summary" && parent.operation === "inspect_nuget_nupkg") {
+    const result = yield* projectNugetNupkgView.steps(parent, view);
+    return () => result;
+  }
+  if (view.kind === "summary" && parent.operation === "inspect_deb_package") {
+    const result = yield* projectDebPackageViewSteps(parent, view);
+    return () => result;
+  }
+  if (
+    view.kind === "il2cpp-metadata" ||
+    (view.kind === "summary" && parent.operation === "inspect_il2cpp_metadata")
+  )
+    return yield* prepareIl2cppMetadataProjector(parent, view);
+  if (
+    view.kind === "summary" &&
+    parent.operation === "inventory_managed_features"
+  ) {
+    const result = yield* projectManagedFeatureInventoryViewSteps(parent, view);
+    return () => result;
+  }
+  if (view.kind === "summary" && parent.operation === "inspect_baml") {
+    const result = yield* projectBamlDocumentViewSteps(parent, view);
+    return () => result;
+  }
+  if (
+    view.kind === "summary" &&
+    parent.operation === "inspect_uniffi_library"
+  ) {
+    const result = yield* projectUniffiLibrarySummarySteps(parent, view);
+    return () => result;
+  }
+  if (
+    view.kind === "summary" &&
+    parent.operation === "inspect_sqlite_database"
+  ) {
+    const result = yield* projectSqliteDatabaseView.steps(parent, view);
+    return () => result;
+  }
+  if (
+    view.kind === "summary" &&
+    parent.operation === "recover_protobuf_descriptors"
+  ) {
+    const result = yield* projectProtobufDescriptorsView.steps(parent, view);
+    return () => result;
+  }
   switch (view.kind) {
     case "artifact-comparison":
       return yield* prepareArtifactComparisonProjector(parent, view);
@@ -222,18 +375,27 @@ export function* prepareReportArrayProjector(
       const result = yield* projectArtifactExtractionViewSteps(parent, view);
       return () => result;
     }
-    case "bundle-comparison": {
-      if (parent.operation !== "compare_bundles") return undefined;
-      const result = yield* projectBundleComparisonViewSteps(parent, view);
-      return () => result;
-    }
+    case "bundle-comparison":
+      return undefined;
     case "file-strings": {
       if (parent.operation !== "inspect_file_strings") return undefined;
       const result = yield* projectFileStringsViewSteps(parent, view);
       return () => result;
     }
+    case "managed-members":
+      if (parent.operation !== "inspect_managed_members") return undefined;
+      return yield* prepareManagedMemberProjector(parent, view);
+    case "labview-artifact":
+      return yield* prepareLabviewSectionProjector(parent, view);
     case "source-to-bundle":
     case "summary": {
+      if (
+        view.kind === "summary" &&
+        parent.operation === "inspect_desktop_application"
+      ) {
+        const result = yield* projectDesktopApplicationViewSteps(parent, view);
+        return () => result;
+      }
       if (
         view.kind === "summary" &&
         parent.operation === EXTRACT_ARTIFACT_OPERATION
@@ -283,15 +445,35 @@ const parsed = <Value>(
   };
 };
 
+const readBinaryLayout = createAnalysisViewResultReader({
+  safeParse: safeParseOwnedBinaryLayout,
+});
+
+export function* prepareBinaryLayoutItemProjector(
+  parent: AnalysisViewParent,
+  view: Extract<AnalysisViewRequest, { readonly kind: "item" }>,
+): Generator<void, AnalysisViewProjection["project"]> {
+  const layout = readBinaryLayout(parent);
+  if (!layout.ok) return () => layout;
+  const result = yield* projectBinaryLayoutViewSteps(
+    parent,
+    layout.value,
+    view,
+  );
+  return () => result;
+}
+
 const retainedViewProjectors: {
   readonly [Operation in RetainedViewOperationName]: RetainedViewProjector;
 } = {
   inspect_byte_entropy: parsed(byteEntropySchema, projectByteEntropyView),
   inspect_file_strings: projectFileStringsView,
-  inspect_binary_layout: parsed(
-    { safeParse: safeParseOwnedBinaryLayout },
-    projectBinaryLayoutView,
-  ),
+  inspect_binary_layout(parent, view) {
+    const layout = readBinaryLayout(parent);
+    return layout.ok
+      ? projectBinaryLayoutView(parent, layout.value, view)
+      : layout;
+  },
   analyze_javascript_application(parent, view) {
     const analysis = readJavaScriptParent(parent);
     return analysis.ok

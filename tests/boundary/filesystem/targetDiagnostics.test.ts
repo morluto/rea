@@ -1,5 +1,15 @@
 import { execFile } from "node:child_process";
-import { chmod, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import {
+  chmod,
+  link,
+  mkdir,
+  readFile,
+  realpath,
+  truncate,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
@@ -66,21 +76,7 @@ const compilePairFixture = async (directory: string, name: string) => {
   return binary;
 };
 
-const thinUuidMacho = (
-  uuidHex = "11111111222233334444555555555555",
-): Buffer => {
-  const bytes = Buffer.alloc(56);
-  bytes.writeUInt32LE(0xfeedfacf, 0);
-  bytes.writeUInt32LE(0x01000007, 4);
-  bytes.writeUInt32LE(3, 8);
-  bytes.writeUInt32LE(2, 12);
-  bytes.writeUInt32LE(1, 16);
-  bytes.writeUInt32LE(24, 20);
-  bytes.writeUInt32LE(0x1b, 32);
-  bytes.writeUInt32LE(24, 36);
-  Buffer.from(uuidHex, "hex").copy(bytes, 40);
-  return bytes;
-};
+const GIBIBYTE = 1024 * 1024 * 1024;
 
 describe("executable format refusal diagnostics", () => {
   it.each([
@@ -326,60 +322,55 @@ describe("raw-binary load rejection diagnostics", () => {
     return projectAnalysisError(result.error);
   };
 
-  it("projects a misaligned arm entry as caller input without path advice", async () => {
-    const projected = await rawBinaryRejection({
-      loadSelection: {
-        format: "raw-binary",
-        architecture: "arm",
-        entryPoint: "0x1",
+  it.each<[string, Parameters<typeof parseBinaryTarget>[1], RegExp, object]>([
+    [
+      "a misaligned arm entry",
+      {
+        loadSelection: {
+          format: "raw-binary",
+          architecture: "arm",
+          entryPoint: "0x1",
+        },
       },
-    });
-    expect(projected).toMatchObject({
-      code: "invalid_request",
-      category: "invalid_input",
-      retryable: false,
-      details: {
-        reason: expect.stringMatching(
-          /raw-binary.*arm.*entry_point.*0x1.*4.byte.*align/i,
-        ),
-        constraint: "load_selection_rejected",
-        related_parameters: RAW_LOAD_PARAMETERS,
-      },
-    });
-  });
-
-  it("projects an x86 entry beyond the address width as caller input", async () => {
-    const projected = await rawBinaryRejection({
-      loadSelection: {
-        format: "raw-binary",
-        architecture: "x86",
-        entryPoint: "0xffffffffff",
-      },
-    });
-    expect(projected).toMatchObject({
-      code: "invalid_request",
-      category: "invalid_input",
-      details: {
-        constraint: "load_selection_rejected",
-        related_parameters: RAW_LOAD_PARAMETERS,
-      },
-    });
-    expect(projected.message).toContain("x86 address width");
-  });
-
-  it("projects architecture and entry without raw-binary format as caller input", async () => {
-    const projected = await rawBinaryRejection({
-      loadSelection: { architecture: "arm", entryPoint: "0x0" },
-    });
-    expect(projected).toMatchObject({
-      code: "invalid_request",
-      category: "invalid_input",
-      message: expect.stringMatching(
-        /architecture.*entry_point.*format=raw-binary/i,
-      ),
-      details: { constraint: "load_selection_rejected" },
-    });
-  });
+      /raw-binary.*arm.*entry_point.*0x1.*4.byte.*align/iu,
+      { related_parameters: RAW_LOAD_PARAMETERS },
+    ],
+    [
+      "an x86 entry beyond the address width",
+      { loadSelection: rawX86At("0xffffffffff") },
+      /x86 address width/u,
+      { related_parameters: RAW_LOAD_PARAMETERS },
+    ],
+    [
+      "architecture and entry without raw-binary format",
+      { loadSelection: { architecture: "arm", entryPoint: "0x0" } },
+      /architecture.*entry_point.*format=raw-binary/iu,
+      {},
+    ],
+    [
+      "a raw binary selected as a database",
+      { loadSelection: rawX86At("0x1000"), targetKind: "database" },
+      /raw-binary format requires an executable target kind/u,
+      {},
+    ],
+    [
+      "a DOS COM image selected as a database",
+      { loadSelection: { format: "dos-com" }, targetKind: "database" },
+      /DOS COM format requires an executable target kind/u,
+      {},
+    ],
+  ])(
+    "projects %s as caller input without path advice",
+    async (_, options, reason, details) => {
+      expect(await rawBinaryRejection(options)).toMatchObject({
+        code: "invalid_request",
+        category: "invalid_input",
+        retryable: false,
+        message: expect.stringMatching(reason),
+        details: { constraint: "load_selection_rejected", ...details },
+      });
+    },
+  );
 
   it("keeps an empty raw-binary file a target refusal", async () => {
     const projected = await rawBinaryRejection(
@@ -401,783 +392,387 @@ describe("raw-binary load rejection diagnostics", () => {
       },
     });
   });
-
-  it("projects the raw-binary target-kind pairing as caller input", async () => {
-    const projected = await rawBinaryRejection({
-      loadSelection: {
-        format: "raw-binary",
-        architecture: "x86",
-        entryPoint: "0x1000",
-      },
-      targetKind: "database",
-    });
-    expect(projected).toMatchObject({
-      code: "invalid_request",
-      category: "invalid_input",
-      details: {
-        reason: "raw-binary format requires an executable target kind",
-        constraint: "load_selection_rejected",
-      },
-    });
-  });
-
-  it("projects the DOS COM target-kind pairing as caller input too", async () => {
-    const projected = await rawBinaryRejection({
-      loadSelection: { format: "dos-com" },
-      targetKind: "database",
-    });
-    expect(projected).toMatchObject({
-      code: "invalid_request",
-      category: "invalid_input",
-      details: {
-        reason: "DOS COM format requires an executable target kind",
-        constraint: "load_selection_rejected",
-      },
-    });
-  });
 });
 
+const X86_64 = 0x01000007;
+const ARM64 = 0x0100000c;
+const UUID = "11111111-2222-3333-4444-555555555555";
+const OTHER_UUID = "66666666-7777-8888-9999-AAAAAAAAAAAA";
+
+const thinMacho = (
+  uuid: string | null = UUID,
+  cpuType = X86_64,
+  cpuSubtype = 3,
+): Buffer => {
+  const wide = cpuType !== 0x0200000c;
+  const header = wide ? 32 : 28;
+  const bytes = Buffer.alloc(header + 24);
+  bytes.writeUInt32LE(wide ? 0xfeedfacf : 0xfeedface, 0);
+  bytes.writeUInt32LE(cpuType, 4);
+  bytes.writeUInt32LE(cpuSubtype, 8);
+  bytes.writeUInt32LE(2, 12);
+  bytes.writeUInt32LE(1, 16);
+  bytes.writeUInt32LE(24, 20);
+  bytes.writeUInt32LE(uuid === null ? 0x29 : 0x1b, header);
+  bytes.writeUInt32LE(24, header + 4);
+  if (uuid !== null)
+    Buffer.from(uuid.replaceAll("-", ""), "hex").copy(bytes, header + 8);
+  return bytes;
+};
+
+const universalMacho = (...slices: readonly Buffer[]): Buffer => {
+  const container = Buffer.alloc(4096 * (slices.length + 1));
+  container.writeUInt32BE(0xcafebabe, 0);
+  container.writeUInt32BE(slices.length, 4);
+  for (const [index, slice] of slices.entries()) {
+    const entry = 8 + index * 20;
+    const offset = 4096 * (index + 1);
+    container.writeUInt32BE(slice.readUInt32LE(4), entry);
+    container.writeUInt32BE(slice.readUInt32LE(8), entry + 4);
+    container.writeUInt32BE(offset, entry + 8);
+    container.writeUInt32BE(slice.length, entry + 12);
+    container.writeUInt32BE(12, entry + 16);
+    slice.copy(container, offset);
+  }
+  return container;
+};
+
+const companionPair = async (
+  target: Uint8Array,
+  members: Readonly<Record<string, Uint8Array>> = {},
+  names: { readonly target?: string; readonly bundle?: string } = {},
+) => {
+  const directory = await createTestTempDirectory("rea-dsym-");
+  const path = join(directory, names.target ?? "pair");
+  const dsymPath = join(directory, names.bundle ?? "pair.dSYM");
+  const dwarf = join(dsymPath, "Contents", "Resources", "DWARF");
+  await writeFile(path, target);
+  await mkdir(dwarf, { recursive: true });
+  for (const [name, bytes] of Object.entries(members))
+    await writeFile(join(dwarf, name), bytes);
+  return { path, dsymPath, dwarf };
+};
+
+const companionRejection = async (
+  { path, dsymPath }: { readonly path: string; readonly dsymPath: string },
+  options: Parameters<typeof parseBinaryTarget>[1] = {},
+) => {
+  const result = await parseBinaryTarget(path, { ...options, dsymPath });
+  if (result.ok) throw new Error("debug companion was admitted");
+  const projected = projectAnalysisError(result.error);
+  expect(projected).toMatchObject({
+    code: "invalid_request",
+    category: "invalid_input",
+    details: { path, constraint: "debug_companion_rejected" },
+  });
+  return projected;
+};
+
+const trailingZip = async () => {
+  const writer = new ZipWriter(new Uint8ArrayWriter());
+  await writer.add("a.txt", new TextReader("hello\n"));
+  return Buffer.concat([
+    Buffer.from("#!/bin/sh\nexit 0\n"),
+    await writer.close(),
+  ]);
+};
+
 describe("debug companion admission diagnostics", () => {
-  it.each([
+  it.each<{
+    readonly name: string;
+    readonly bytes: () => Uint8Array | Promise<Uint8Array>;
+    readonly loadSelection?: NonNullable<
+      Parameters<typeof parseBinaryTarget>[1]
+    >["loadSelection"];
+    readonly diagnostics: object;
+  }>([
     {
-      formatHint: "raw-binary" as const,
-      extra: { architecture: "arm64" as const, entryPoint: "0x100000000" },
+      name: "raw.bin",
+      bytes: () => Buffer.alloc(64),
+      loadSelection: {
+        format: "raw-binary",
+        architecture: "arm64",
+        entryPoint: "0x100000000",
+      },
+      diagnostics: {
+        format_hint: "raw-binary",
+        rejection: "explicit_format_hint",
+      },
     },
-    { formatHint: "dos-com" as const, extra: {} },
-    { formatHint: "gamecube-dol" as const, extra: {} },
-    { formatHint: "esp-flash-image" as const, extra: {} },
+    ...(["dos-com", "gamecube-dol", "esp-flash-image"] as const).map(
+      (format) => ({
+        name: `${format}.bin`,
+        bytes: () => Buffer.alloc(64),
+        loadSelection: { format },
+        diagnostics: { format_hint: format, rejection: "explicit_format_hint" },
+      }),
+    ),
+    {
+      name: "bundle.zip",
+      bytes: () => Buffer.from([0x50, 0x4b, 0x03, 0x04, 0, 0, 0, 0]),
+      diagnostics: { target_format: "zip", rejection: "non_macho_target" },
+    },
+    {
+      name: "selfextractor.tool",
+      bytes: trailingZip,
+      diagnostics: {
+        target_kind: "archive",
+        target_format: "zip",
+        rejection: "trailing_zip_archive",
+      },
+    },
+    ...[
+      { name: "saved.hop", bytes: "hopper-placeholder" },
+      { name: "saved.i64", bytes: "IDA2\0\0\0\0" },
+    ].map(({ name, bytes }) => ({
+      name,
+      bytes: () => Buffer.from(bytes),
+      diagnostics: {
+        target_kind: "database",
+        target_format: "analysis-database",
+        rejection: "non_macho_target",
+      },
+    })),
   ])(
-    "rejects dsym_path paired with explicit formatHint=$formatHint",
-    async ({ formatHint, extra }) => {
-      const directory = await createTestTempDirectory("rea-dsym-pairing-");
-      const path = join(directory, "image.bin");
-      const dsymPath = join(directory, "image.dSYM");
-      await writeFile(path, Buffer.alloc(64));
-      const result = await parseBinaryTarget(path, {
-        loadSelection: { format: formatHint, ...extra },
-        dsymPath,
-      });
-      if (result.ok) throw new Error(`dsym with ${formatHint} was admitted`);
-      const projected = projectAnalysisError(result.error);
-      expect(projected).toMatchObject({
-        code: "invalid_request",
-        category: "invalid_input",
-        details: {
-          path,
-          constraint: "debug_companion_rejected",
-          diagnostics: {
-            dsym_path: dsymPath,
-            format_hint: formatHint,
-            rejection: "explicit_format_hint",
-          },
-        },
+    "rejects dsym_path on $name instead of discarding it",
+    async ({ name, bytes, loadSelection, diagnostics }) => {
+      const pair = await companionPair(await bytes(), {}, { target: name });
+      const { details } = await companionRejection(
+        pair,
+        loadSelection === undefined ? {} : { loadSelection },
+      );
+      expect(details?.diagnostics).toMatchObject({
+        dsym_path: pair.dsymPath,
+        ...diagnostics,
       });
     },
   );
 
-  it("rejects dsym_path on an artifact target instead of discarding it", async () => {
-    const directory = await createTestTempDirectory("rea-dsym-artifact-");
-    const path = join(directory, "bundle.zip");
-    const dsymPath = join(directory, "bundle.dSYM");
-    await writeFile(path, Buffer.from([0x50, 0x4b, 0x03, 0x04, 0, 0, 0, 0]));
-    const result = await parseBinaryTarget(path, {
-      dsymPath,
-    });
-    if (result.ok) throw new Error("dsym on a zip target was admitted");
-    const projected = projectAnalysisError(result.error);
-    expect(projected).toMatchObject({
-      code: "invalid_request",
-      category: "invalid_input",
-      details: {
-        path,
-        constraint: "debug_companion_rejected",
-        diagnostics: {
-          dsym_path: dsymPath,
-          target_format: "zip",
-          rejection: "non_macho_target",
-        },
-      },
-    });
-  });
-
-  it("rejects dsym_path on a trailing-ZIP archive target instead of discarding it", async () => {
-    const directory = await createTestTempDirectory("rea-dsym-zip-tail-");
-    const writer = new ZipWriter(new Uint8ArrayWriter());
-    await writer.add("a.txt", new TextReader("hello\n"));
-    const zip = Buffer.from(await writer.close());
-    const path = join(directory, "selfextractor.tool");
-    const dsymPath = join(directory, "selfextractor.dSYM");
-    await writeFile(
-      path,
-      Buffer.concat([Buffer.from("#!/bin/sh\nexit 0\n"), zip]),
-    );
-    const result = await parseBinaryTarget(path, {
-      dsymPath,
-    });
-    if (result.ok)
-      throw new Error("dsym with a trailing-ZIP archive was admitted");
-    const projected = projectAnalysisError(result.error);
-    expect(projected).toMatchObject({
-      code: "invalid_request",
-      category: "invalid_input",
-      details: {
-        path,
-        constraint: "debug_companion_rejected",
-        diagnostics: {
-          dsym_path: dsymPath,
-          target_kind: "archive",
-          target_format: "zip",
-          rejection: "trailing_zip_archive",
-        },
-      },
-    });
-  });
-
   it("accepts .dSYM paths with trailing slash or dot segments and rejects non-.dSYM directory names", async () => {
-    const directory = await createTestTempDirectory("rea-dsym-naming-");
-    const target = join(directory, "pair");
-    await writeFile(target, thinUuidMacho());
-    const validBundle = join(directory, "selected.dSYM");
-    await mkdir(join(validBundle, "Contents", "Resources", "DWARF"), {
-      recursive: true,
-    });
-    await writeFile(
-      join(validBundle, "Contents", "Resources", "DWARF", "pair"),
-      thinUuidMacho(),
-    );
-    for (const candidate of [`${validBundle}/`, `${validBundle}/.`]) {
-      const admitted = await parseBinaryTarget(target, { dsymPath: candidate });
-      expect(admitted).toMatchObject({
+    const members = { pair: thinMacho() };
+    const { path, dsymPath } = await companionPair(thinMacho(), members);
+    for (const candidate of [`${dsymPath}/`, `${dsymPath}/.`])
+      expect(
+        await parseBinaryTarget(path, { dsymPath: candidate }),
+      ).toMatchObject({
         ok: true,
         value: {
           format: "mach-o",
-          debugCompanion: {
-            sourcePath: candidate,
-            uuid: "11111111-2222-3333-4444-555555555555",
-          },
+          debugCompanion: { sourcePath: candidate, uuid: UUID },
         },
       });
-    }
-    const nonDsymDir = join(directory, "pair-nosuffix");
-    await mkdir(join(nonDsymDir, "Contents", "Resources", "DWARF"), {
-      recursive: true,
+    const unnamed = await companionPair(thinMacho(), members, {
+      bundle: "pair-nosuffix",
     });
-    await writeFile(
-      join(nonDsymDir, "Contents", "Resources", "DWARF", "pair"),
-      thinUuidMacho(),
-    );
-    const rejected = await parseBinaryTarget(target, { dsymPath: nonDsymDir });
-    if (rejected.ok) throw new Error("non-.dSYM directory was admitted");
-    expect(projectAnalysisError(rejected.error)).toMatchObject({
-      code: "invalid_request",
-      category: "invalid_input",
-      details: {
-        path: target,
-        constraint: "debug_companion_rejected",
-        reason: `dsym_path is not a .dSYM bundle directory: ${nonDsymDir}`,
-        diagnostics: {
-          dsym_path: nonDsymDir,
-          rejection: "not_dsym_bundle",
-        },
+    expect((await companionRejection(unnamed)).details).toMatchObject({
+      reason: `dsym_path is not a .dSYM bundle directory: ${unnamed.dsymPath}`,
+      diagnostics: {
+        dsym_path: unnamed.dsymPath,
+        rejection: "not_dsym_bundle",
       },
     });
   });
 });
 
-describe("debug companion database rejection", () => {
-  it.each([
-    { name: "saved.hop", bytes: Buffer.from("hopper-placeholder") },
-    { name: "saved.i64", bytes: Buffer.from("IDA2\x00\x00\x00\x00") },
-  ])(
-    "rejects dsym_path on an analysis database ($name) instead of discarding it",
-    async ({ name, bytes }) => {
-      const directory = await createTestTempDirectory("rea-dsym-database-");
-      const path = join(directory, name);
-      const dsymPath = join(directory, `${name}.dSYM`);
-      await writeFile(path, bytes);
-      const result = await parseBinaryTarget(path, { dsymPath });
-      if (result.ok) throw new Error(`dsym on ${name} was admitted`);
-      const projected = projectAnalysisError(result.error);
-      expect(projected).toMatchObject({
-        code: "invalid_request",
-        category: "invalid_input",
-        details: {
-          path,
-          constraint: "debug_companion_rejected",
-          diagnostics: {
-            dsym_path: dsymPath,
-            target_kind: "database",
-            target_format: "analysis-database",
-            rejection: "non_macho_target",
-          },
-        },
-      });
-    },
-  );
-});
-
-describe("debug companion fixture admission", () => {
+describe("debug companion members", () => {
   it.skipIf(!onDarwin)(
-    "admits a matching dSYM with its UUID and member digest",
+    "admits a dSYM made by the platform tools with its UUID and member digest",
     async () => {
       const directory = await createTestTempDirectory("rea-dsym-admit-");
       const binary = await compilePairFixture(directory, "pair");
-      const result = await parseBinaryTarget(binary, {
-        dsymPath: `${binary}.dSYM`,
-      });
-      if (!result.ok)
-        throw new Error(
-          `matching dSYM was rejected: ${JSON.stringify(projectAnalysisError(result.error))}`,
-        );
-      expect(
-        result.value.format === "mach-o" ||
-          result.value.format === "mach-o-universal",
-      ).toBe(true);
+      const dsymPath = `${binary}.dSYM`;
+      const result = await parseBinaryTarget(binary, { dsymPath });
+      if (!result.ok) throw result.error;
       const companion =
-        result.value.format === "mach-o" ||
-        result.value.format === "mach-o-universal"
+        "debugCompanion" in result.value
           ? result.value.debugCompanion
           : undefined;
       expect(companion).toMatchObject({
-        sourcePath: `${binary}.dSYM`,
+        sourcePath: dsymPath,
         uuid: expect.stringMatching(
           /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/u,
         ),
-        memberSha256: expect.stringMatching(/^[a-f0-9]{64}$/u),
       });
       expect(companion?.memberPath).toContain(
         join("Contents", "Resources", "DWARF"),
       );
-      expect(binaryTargetSummary(result.value)).toMatchObject({
-        debug_companion: {
-          source_path: `${binary}.dSYM`,
-          uuid: companion?.uuid,
-          member_sha256: companion?.memberSha256,
-        },
-      });
     },
   );
 
-  it.skipIf(!onDarwin)(
-    "skips a non-Mach-O DWARF member such as .DS_Store during admission",
-    async () => {
-      const directory = await createTestTempDirectory("rea-dsym-junk-");
-      const binary = await compilePairFixture(directory, "pair");
-      await writeFile(
-        join(`${binary}.dSYM`, "Contents", "Resources", "DWARF", ".DS_Store"),
-        Buffer.alloc(64),
-      );
-      const result = await parseBinaryTarget(binary, {
-        dsymPath: `${binary}.dSYM`,
-      });
-      if (!result.ok)
-        throw new Error(
-          `bundle with a junk member was rejected: ${JSON.stringify(projectAnalysisError(result.error))}`,
-        );
-      expect(
-        result.value.format === "mach-o" ||
-          result.value.format === "mach-o-universal",
-      ).toBe(true);
-    },
-  );
-});
-
-describe("debug companion resource limits and mismatch", () => {
-  it.skipIf(!onDarwin)(
-    "rejects a DWARF directory with too many entries",
-    async () => {
-      const directory = await createTestTempDirectory("rea-dsym-count-");
-      const binary = await compilePairFixture(directory, "pair");
-      const dwarfDirectory = join(
-        `${binary}.dSYM`,
-        "Contents",
-        "Resources",
-        "DWARF",
-      );
-      for (let index = 0; index < 16; index += 1)
-        await writeFile(
-          join(dwarfDirectory, `extra-${String(index)}`),
-          Buffer.alloc(16),
-        );
-      const result = await parseBinaryTarget(binary, {
-        dsymPath: `${binary}.dSYM`,
-      });
-      if (result.ok) throw new Error("oversized member count was admitted");
-      const projected = projectAnalysisError(result.error);
-      expect(projected).toMatchObject({
-        code: "invalid_request",
-        remediation: {
-          action: expect.stringContaining("no runtime override"),
-        },
-        details: {
-          path: binary,
-          constraint: "debug_companion_rejected",
-          reason: expect.stringContaining(
-            "more than 16 DWARF directory entries",
-          ),
-          diagnostics: {
-            limit: "dsym_dwarf_directory_entries",
-            maximum_entries: 16,
-            runtime_override: false,
-          },
-        },
-      });
-    },
-  );
-
-  it.skipIf(!onDarwin)(
-    "rejects an oversized DWARF member before hashing or staging it",
-    async () => {
-      const directory = await createTestTempDirectory("rea-dsym-size-");
-      const binary = await compilePairFixture(directory, "pair");
-      const dwarfDirectory = join(
-        `${binary}.dSYM`,
-        "Contents",
-        "Resources",
-        "DWARF",
-      );
-      const huge = join(dwarfDirectory, "pair");
-      const truncate = (await import("node:fs/promises")).truncate;
-      await truncate(huge, 1024 * 1024 * 1024 + 1);
-      const result = await parseBinaryTarget(binary, {
-        dsymPath: `${binary}.dSYM`,
-      });
-      if (result.ok) throw new Error("oversized member was admitted");
-      const projected = projectAnalysisError(result.error);
-      expect(projected).toMatchObject({
-        code: "invalid_request",
-        remediation: {
-          action: expect.stringContaining("no runtime override"),
-        },
-        details: {
-          path: binary,
-          constraint: "debug_companion_rejected",
-          reason: expect.stringContaining("exceeds the supported size"),
-          diagnostics: {
-            limit: "dsym_member_size_bytes",
-            maximum_bytes: 1024 * 1024 * 1024,
-            observed_bytes: 1024 * 1024 * 1024 + 1,
-            member_path: huge,
-            runtime_override: false,
-          },
-        },
-      });
-    },
-  );
-
-  it("rejects distinct matching DWARF members that exceed the 1 GiB aggregate digest budget while deduplicating hard links", async () => {
-    const directory = await createTestTempDirectory("rea-dsym-agg-budget-");
-    const target = join(directory, "pair");
-    await writeFile(target, thinUuidMacho());
-    const dsymPath = join(directory, "pair.dSYM");
-    const dwarfDirectory = join(dsymPath, "Contents", "Resources", "DWARF");
-    await mkdir(dwarfDirectory, { recursive: true });
-    const first = join(dwarfDirectory, "a-first");
-    await writeFile(first, thinUuidMacho());
-    const { link, open, unlink } = await import("node:fs/promises");
-    const hardlink = join(dwarfDirectory, "b-hardlink");
-    await link(first, hardlink);
-    expect(await parseBinaryTarget(target, { dsymPath })).toMatchObject({
-      ok: true,
+  it("records the matching member beside an unreadable one", async () => {
+    const member = thinMacho();
+    const { path, dsymPath, dwarf } = await companionPair(thinMacho(), {
+      ".DS_Store": Buffer.alloc(64),
+      pair: member,
     });
-    await unlink(hardlink);
-
-    const second = join(dwarfDirectory, "b-second");
-    await writeFile(second, thinUuidMacho());
-    const handle = await open(second, "r+");
-    try {
-      await handle.truncate(1024 * 1024 * 1024);
-    } finally {
-      await handle.close();
-    }
-    const rejected = await parseBinaryTarget(target, { dsymPath });
-    if (rejected.ok)
-      throw new Error("aggregate digest budget overflow was admitted");
-    expect(projectAnalysisError(rejected.error)).toMatchObject({
-      code: "invalid_request",
-      remediation: {
-        action: expect.stringContaining("no runtime override"),
+    const result = await parseBinaryTarget(path, { dsymPath });
+    if (!result.ok) throw result.error;
+    const memberSha256 = createHash("sha256").update(member).digest("hex");
+    expect(result.value).toMatchObject({
+      debugCompanion: {
+        sourcePath: dsymPath,
+        uuid: UUID,
+        memberPath: join(dwarf, "pair"),
+        memberSha256,
       },
+    });
+    expect(binaryTargetSummary(result.value)).toMatchObject({
+      debug_companion: {
+        source_path: dsymPath,
+        uuid: UUID,
+        member_sha256: memberSha256,
+      },
+    });
+  });
+
+  it("rejects a DWARF directory with too many entries", async () => {
+    const pair = await companionPair(thinMacho(), {
+      pair: thinMacho(),
+      ...Object.fromEntries(
+        Array.from({ length: 16 }, (_, index) => [
+          `extra-${String(index)}`,
+          Buffer.alloc(16),
+        ]),
+      ),
+    });
+    expect(await companionRejection(pair)).toMatchObject({
+      remediation: { action: expect.stringContaining("no runtime override") },
       details: {
-        path: target,
-        constraint: "debug_companion_rejected",
-        reason: expect.stringContaining("exceed the aggregate digest budget"),
+        reason: expect.stringContaining("more than 16 DWARF directory entries"),
         diagnostics: {
-          limit: "dsym_aggregate_digest_bytes",
-          maximum_bytes: 1024 * 1024 * 1024,
+          limit: "dsym_dwarf_directory_entries",
+          maximum_entries: 16,
           runtime_override: false,
         },
       },
     });
   });
-});
 
-describe("debug companion UUID mismatch", () => {
-  it.skipIf(!onDarwin)(
-    "rejects a mismatched dSYM as caller input with structured UUID mismatch facts",
-    async () => {
-      const directory = await createTestTempDirectory("rea-dsym-mismatch-");
-      const pair = await compilePairFixture(directory, "pair");
-      const other = await compilePairFixture(directory, "other");
-      const result = await parseBinaryTarget(pair, {
-        dsymPath: `${other}.dSYM`,
-      });
-      if (result.ok) throw new Error("mismatched dSYM was admitted");
-      const projected = projectAnalysisError(result.error);
-      expect(projected).toMatchObject({
-        code: "invalid_request",
-        category: "invalid_input",
-        details: {
-          path: pair,
-          constraint: "debug_companion_rejected",
-          diagnostics: {
-            dsym_path: `${other}.dSYM`,
-            target_uuid: expect.stringMatching(
-              /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/u,
-            ),
-            rejection: "uuid_mismatch",
-          },
+  it("rejects an oversized DWARF member before hashing or staging it", async () => {
+    const pair = await companionPair(thinMacho(), { pair: thinMacho() });
+    const member = join(pair.dwarf, "pair");
+    await truncate(member, GIBIBYTE + 1);
+    expect(await companionRejection(pair)).toMatchObject({
+      remediation: { action: expect.stringContaining("no runtime override") },
+      details: {
+        reason: expect.stringContaining("exceeds the supported size"),
+        diagnostics: {
+          limit: "dsym_member_size_bytes",
+          maximum_bytes: GIBIBYTE,
+          observed_bytes: GIBIBYTE + 1,
+          member_path: member,
+          runtime_override: false,
         },
-      });
-    },
-  );
-});
-
-describe("debug companion universal slice selection", () => {
-  it("honors a UUID-less first slice over a UUID-bearing same-family sibling", async () => {
-    const directory = await createTestTempDirectory("rea-dsym-nouuid-");
-    const target = join(directory, "target.macho");
-    const filler = Buffer.alloc(28 + 8);
-    filler.writeUInt32LE(0xfeedface, 0);
-    filler.writeUInt32LE(0x01000007, 4);
-    filler.writeUInt32LE(3, 8);
-    filler.writeUInt32LE(1, 16);
-    filler.writeUInt32LE(8, 20);
-    filler.writeUInt32LE(0x29, 28);
-    filler.writeUInt32LE(8, 32);
-    const siblingUuid = "55555555-5555-5555-5555-555555555555";
-    const siblingBytes = Buffer.alloc(28 + 24);
-    siblingBytes.writeUInt32LE(0xfeedface, 0);
-    siblingBytes.writeUInt32LE(0x01000007, 4);
-    siblingBytes.writeUInt32LE(8, 8);
-    siblingBytes.writeUInt32LE(1, 16);
-    siblingBytes.writeUInt32LE(24, 20);
-    siblingBytes.writeUInt32LE(0x1b, 28);
-    siblingBytes.writeUInt32LE(24, 32);
-    Buffer.from(siblingUuid.replace(/-/gu, ""), "hex").copy(siblingBytes, 36);
-    const headerSize = 8 + 2 * 20;
-    const container = Buffer.alloc(
-      headerSize + filler.length + siblingBytes.length,
-    );
-    container.writeUInt32BE(0xcafebabe, 0);
-    container.writeUInt32BE(2, 4);
-    container.writeInt32BE(0x01000007, 8);
-    container.writeInt32BE(3, 8 + 4);
-    container.writeUInt32BE(headerSize, 8 + 8);
-    container.writeUInt32BE(filler.length, 8 + 12);
-    container.writeInt32BE(0x01000007, 8 + 20);
-    container.writeInt32BE(8, 8 + 20 + 4);
-    container.writeUInt32BE(headerSize + filler.length, 8 + 20 + 8);
-    container.writeUInt32BE(siblingBytes.length, 8 + 20 + 12);
-    filler.copy(container, headerSize);
-    siblingBytes.copy(container, headerSize + filler.length);
-    await writeFile(target, container);
-    const { readMachoFileUuidEntries } =
-      await import("../../../src/application/DebugCompanionAdmission.js");
-    const { mkdir, open } = await import("node:fs/promises");
-    const handle = await open(target, "r");
-    try {
-      const entries = await readMachoFileUuidEntries(handle, container.length);
-      expect(entries).toMatchObject({
-        ok: true,
-        value: [
-          { cpuType: 0x01000007, cpuSubtypeBase: 3, uuid: null },
-          { cpuType: 0x01000007, cpuSubtypeBase: 8, uuid: siblingUuid },
-        ],
-      });
-    } finally {
-      await handle.close();
-    }
-    const bundle = join(directory, "sibling-only.dSYM");
-    const dwarfDirectory = join(bundle, "Contents", "Resources", "DWARF");
-    await mkdir(dwarfDirectory, { recursive: true });
-    await writeFile(join(dwarfDirectory, "member"), siblingBytes);
-    const result = await parseBinaryTarget(target, {
-      dsymPath: bundle,
-      hostArchitecture: "x64",
-    });
-    if (result.ok) throw new Error("uuid-less target admitted a companion");
-    expect(projectAnalysisError(result.error).details).toMatchObject({
-      path: target,
-      constraint: "debug_companion_rejected",
-      diagnostics: {
-        dsym_path: bundle,
-        architecture: "x86_64",
-        rejection: "target_uuid_absent",
       },
     });
   });
-  it.skipIf(!onDarwin || process.arch !== "arm64")(
-    "rejects a companion that matches only the unselected universal slice",
-    async () => {
-      const directory = await createTestTempDirectory("rea-dsym-universal-");
-      const source = join(directory, "universal.c");
-      await writeFile(
-        source,
-        '#include <stdio.h>\ntypedef struct { int a; int b; } Pair;\n__attribute__((noinline)) int pair_sum(Pair p) { return p.a + p.b; }\nint main(void) { Pair p = {19, 23}; printf("%d\\n", pair_sum(p)); return 0; }\n',
-      );
-      const object = join(directory, "universal.o");
-      const binary = join(directory, "universal");
-      const archFlags = ["-arch", "arm64", "-arch", "x86_64"];
-      await execFileAsync("/usr/bin/xcrun", [
-        "clang",
-        "-O0",
-        "-g",
-        "-c",
-        source,
-        "-o",
-        object,
-        ...archFlags,
-      ]);
-      await execFileAsync("/usr/bin/xcrun", [
-        "clang",
-        object,
-        "-o",
-        binary,
-        ...archFlags,
-      ]);
-      await execFileAsync("/usr/bin/xcrun", [
-        "dsymutil",
-        binary,
-        "-o",
-        `${binary}.dSYM`,
-      ]);
-      const member = `${binary}.dSYM/Contents/Resources/DWARF/universal`;
-      const x86Only = join(directory, "x86-only.dSYM");
-      await execFileAsync("mkdir", [
-        "-p",
-        `${x86Only}/Contents/Resources/DWARF`,
-      ]);
-      await execFileAsync("/usr/bin/xcrun", [
-        "lipo",
-        "-thin",
-        "x86_64",
-        member,
-        "-output",
-        `${x86Only}/Contents/Resources/DWARF/universal`,
-      ]);
-      const result = await parseBinaryTarget(binary, { dsymPath: x86Only });
-      if (result.ok) throw new Error("unselected-slice companion was admitted");
-      expect(projectAnalysisError(result.error)).toMatchObject({
-        code: "invalid_request",
-        category: "invalid_input",
-        details: {
-          path: binary,
-          constraint: "debug_companion_rejected",
-          diagnostics: {
-            dsym_path: x86Only,
-            architecture: "arm64",
-            target_uuid: expect.stringMatching(
-              /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/u,
-            ),
-            rejection: "uuid_mismatch",
-          },
+
+  it("rejects distinct matching DWARF members that exceed the 1 GiB aggregate digest budget while deduplicating hard links", async () => {
+    const pair = await companionPair(thinMacho(), { "a-first": thinMacho() });
+    const hardlink = join(pair.dwarf, "b-hardlink");
+    await link(join(pair.dwarf, "a-first"), hardlink);
+    expect(
+      await parseBinaryTarget(pair.path, { dsymPath: pair.dsymPath }),
+    ).toMatchObject({ ok: true });
+    await unlink(hardlink);
+
+    const second = join(pair.dwarf, "b-second");
+    await writeFile(second, thinMacho());
+    await truncate(second, GIBIBYTE);
+    expect(await companionRejection(pair)).toMatchObject({
+      remediation: { action: expect.stringContaining("no runtime override") },
+      details: {
+        reason: expect.stringContaining("exceed the aggregate digest budget"),
+        diagnostics: {
+          limit: "dsym_aggregate_digest_bytes",
+          maximum_bytes: GIBIBYTE,
+          runtime_override: false,
         },
-      });
-    },
-  );
-});
-
-it("rejects duplicate host-CPU base subtypes through parseBinaryTarget even when the first slice matches", async () => {
-  const directory = await createTestTempDirectory("rea-dsym-dup-host-");
-  const target = join(directory, "dup-x64.macho");
-  const firstUuid = "11111111-2222-3333-4444-555555555555";
-  const secondUuid = "66666666-7777-8888-9999-aaaaaaaaaaaa";
-  const makeThinX64 = (cpuSubtype: number, uuid: string): Buffer => {
-    const bytes = Buffer.alloc(32 + 24);
-    bytes.writeUInt32LE(0xfeedfacf, 0);
-    bytes.writeUInt32LE(0x01000007, 4);
-    bytes.writeUInt32LE(cpuSubtype >>> 0, 8);
-    bytes.writeUInt32LE(2, 12);
-    bytes.writeUInt32LE(1, 16);
-    bytes.writeUInt32LE(24, 20);
-    bytes.writeUInt32LE(0x1b, 32);
-    bytes.writeUInt32LE(24, 36);
-    Buffer.from(uuid.replace(/-/gu, ""), "hex").copy(bytes, 40);
-    return bytes;
-  };
-  const firstSlice = makeThinX64(3, firstUuid);
-  const secondSlice = makeThinX64(0x80000003, secondUuid);
-  const container = Buffer.alloc(4096 * 3);
-  container.writeUInt32BE(0xcafebabe, 0);
-  container.writeUInt32BE(2, 4);
-  container.writeUInt32BE(0x01000007, 8);
-  container.writeUInt32BE(3, 8 + 4);
-  container.writeUInt32BE(4096, 8 + 8);
-  container.writeUInt32BE(firstSlice.length, 8 + 12);
-  container.writeUInt32BE(12, 8 + 16);
-  container.writeUInt32BE(0x01000007, 8 + 20);
-  container.writeUInt32BE(0x80000003, 8 + 20 + 4);
-  container.writeUInt32BE(8192, 8 + 20 + 8);
-  container.writeUInt32BE(secondSlice.length, 8 + 20 + 12);
-  container.writeUInt32BE(12, 8 + 20 + 16);
-  firstSlice.copy(container, 4096);
-  secondSlice.copy(container, 8192);
-  await writeFile(target, container);
-
-  const { mkdir } = await import("node:fs/promises");
-  const bundle = join(directory, "first-slice.dSYM");
-  const dwarfDirectory = join(bundle, "Contents", "Resources", "DWARF");
-  await mkdir(dwarfDirectory, { recursive: true });
-  await writeFile(join(dwarfDirectory, "member"), firstSlice);
-
-  const withoutCompanion = await parseBinaryTarget(target, {
-    hostArchitecture: "x64",
-  });
-  expect(withoutCompanion).toMatchObject({
-    ok: true,
-    value: {
-      format: "mach-o-universal",
-      architecture: "x86_64",
-      universalSlice: { offset: 4096, size: firstSlice.length },
-    },
-  });
-
-  const withCompanion = await parseBinaryTarget(target, {
-    dsymPath: bundle,
-    hostArchitecture: "x64",
-  });
-  if (withCompanion.ok)
-    throw new Error("duplicate host-CPU FAT target admitted a companion");
-  expect(projectAnalysisError(withCompanion.error)).toMatchObject({
-    code: "invalid_request",
-    category: "invalid_input",
-    details: {
-      path: target,
-      constraint: "debug_companion_rejected",
-      diagnostics: {
-        dsym_path: bundle,
-        architecture: "x86_64",
-        rejection: "ambiguous_target_slice",
       },
-    },
+    });
+  });
+
+  it("admits a watchOS arm64_32 companion by its own cputype", async () => {
+    const image = thinMacho(UUID, 0x0200000c, 0);
+    const { path, dsymPath } = await companionPair(image, { watch: image });
+    expect(await parseBinaryTarget(path, { dsymPath })).toMatchObject({
+      ok: true,
+      value: {
+        format: "mach-o",
+        architecture: "arm64_32",
+        debugCompanion: { uuid: UUID },
+      },
+    });
   });
 });
 
 describe("debug companion slice selection", () => {
-  it.skipIf(!onDarwin)(
-    "admits only the first slice of a CPU family, not a same-family sibling",
-    async () => {
-      const directory = await createTestTempDirectory("rea-dsym-sibling-");
-      const source = join(directory, "sibling.c");
-      await writeFile(
-        source,
-        [
-          "#include <stdio.h>",
-          "__attribute__((noinline)) int twice(int x) { return x * 2; }",
-          'int main(void) { printf("%d\\n", twice(21)); return 0; }',
-          "",
-        ].join("\n"),
-      );
-      const object = join(directory, "sibling.o");
-      const binary = join(directory, "sibling");
-      await execFileAsync("/usr/bin/xcrun", [
-        "clang",
-        "-O0",
-        "-g",
-        "-c",
-        source,
-        "-o",
-        object,
-        "-arch",
-        "x86_64",
-        "-arch",
-        "x86_64h",
-      ]);
-      await execFileAsync("/usr/bin/xcrun", [
-        "clang",
-        object,
-        "-o",
-        binary,
-        "-arch",
-        "x86_64",
-        "-arch",
-        "x86_64h",
-      ]);
-      await execFileAsync("/usr/bin/xcrun", [
-        "dsymutil",
-        binary,
-        "-o",
-        `${binary}.dSYM`,
-      ]);
-      const member = `${binary}.dSYM/Contents/Resources/DWARF/sibling`;
-      const siblingOnly = join(directory, "sibling-only.dSYM");
-      await execFileAsync("mkdir", [
-        "-p",
-        `${siblingOnly}/Contents/Resources/DWARF`,
-      ]);
-      await execFileAsync("/usr/bin/xcrun", [
-        "lipo",
-        "-thin",
-        "x86_64h",
-        member,
-        "-output",
-        `${siblingOnly}/Contents/Resources/DWARF/sibling`,
-      ]);
-      const result = await parseBinaryTarget(binary, {
-        dsymPath: siblingOnly,
+  const x64 = thinMacho();
+  const x64h = thinMacho(OTHER_UUID, X86_64, 8);
+
+  it.each([
+    {
+      name: "another build's UUID",
+      target: x64,
+      member: thinMacho(OTHER_UUID),
+      diagnostics: { target_uuid: UUID, rejection: "uuid_mismatch" },
+    },
+    {
+      name: "only the unselected architecture",
+      target: universalMacho(thinMacho(OTHER_UUID, ARM64, 0), x64),
+      member: thinMacho(OTHER_UUID, ARM64, 0),
+      diagnostics: { target_uuid: UUID, rejection: "uuid_mismatch" },
+    },
+    {
+      name: "only a later slice of the same CPU family",
+      target: universalMacho(x64, x64h),
+      member: x64h,
+      diagnostics: { target_uuid: UUID, rejection: "uuid_mismatch" },
+    },
+    {
+      name: "a sibling of a first slice without a UUID",
+      target: universalMacho(thinMacho(null), x64h),
+      member: x64h,
+      diagnostics: { rejection: "target_uuid_absent" },
+    },
+    {
+      name: "one of two slices with the same base subtype",
+      target: universalMacho(x64, thinMacho(OTHER_UUID, X86_64, 0x80000003)),
+      member: x64,
+      diagnostics: { rejection: "ambiguous_target_slice" },
+    },
+  ])(
+    "rejects a companion that matches $name",
+    async ({ target, member, diagnostics }) => {
+      const pair = await companionPair(target, { member });
+      const { details } = await companionRejection(pair, {
         hostArchitecture: "x64",
       });
-      if (result.ok)
-        throw new Error("same-family sibling companion was admitted");
-      const projected = projectAnalysisError(result.error);
-      expect(projected).toMatchObject({
-        code: "invalid_request",
-        details: {
-          path: binary,
-          constraint: "debug_companion_rejected",
-          diagnostics: {
-            dsym_path: siblingOnly,
-            architecture: "x86_64",
-            target_uuid: expect.stringMatching(
-              /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/u,
-            ),
-            rejection: "uuid_mismatch",
-          },
-        },
+      expect(details?.diagnostics).toMatchObject({
+        dsym_path: pair.dsymPath,
+        architecture: "x86_64",
+        ...diagnostics,
       });
+      expect(
+        await parseBinaryTarget(pair.path, { hostArchitecture: "x64" }),
+      ).toMatchObject({ ok: true, value: { architecture: "x86_64" } });
     },
   );
 
-  it("admits a watchOS arm64_32 companion by its own cputype", async () => {
-    const directory = await createTestTempDirectory("rea-dsym-arm6432-");
-    const uuid = "0123456789abcdef0123456789abcdef";
-    const thinArm64_32 = (): Buffer => {
-      const bytes = Buffer.alloc(28 + 24);
-      bytes.writeUInt32LE(0xfeedface, 0);
-      bytes.writeInt32LE(0x0200000c, 4);
-      bytes.writeUInt32LE(1, 16);
-      bytes.writeUInt32LE(24, 20);
-      bytes.writeUInt32LE(0x1b, 28);
-      bytes.writeUInt32LE(24, 32);
-      Buffer.from(uuid, "hex").copy(bytes, 36);
-      return bytes;
-    };
-    const target = join(directory, "watch.macho");
-    await writeFile(target, thinArm64_32());
-    const bundle = join(directory, "watch.dSYM");
-    await mkdir(`${bundle}/Contents/Resources/DWARF`, { recursive: true });
-    await writeFile(`${bundle}/Contents/Resources/DWARF/watch`, thinArm64_32());
-    const result = await parseBinaryTarget(target, { dsymPath: bundle });
-    if (!result.ok) {
-      throw new Error(
-        `arm64_32 companion was rejected: ${JSON.stringify(result.error)}`,
-      );
-    }
-    expect(result.value).toMatchObject({
-      format: "mach-o",
-      architecture: "arm64_32",
-      debugCompanion: { uuid: "01234567-89AB-CDEF-0123-456789ABCDEF" },
+  it("admits the companion of the selected slice", async () => {
+    const { path, dsymPath } = await companionPair(universalMacho(x64, x64h), {
+      member: x64,
+    });
+    expect(
+      await parseBinaryTarget(path, { dsymPath, hostArchitecture: "x64" }),
+    ).toMatchObject({
+      ok: true,
+      value: {
+        format: "mach-o-universal",
+        architecture: "x86_64",
+        universalSlice: { offset: 4096, size: x64.length },
+        debugCompanion: { uuid: UUID },
+      },
     });
   });
 });

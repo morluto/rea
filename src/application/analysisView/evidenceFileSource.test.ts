@@ -1,4 +1,5 @@
 import { unknownTarget } from "../../domain/targetIdentity.js";
+import { createHash, type Hash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -12,8 +13,6 @@ import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirect
 import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
 import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
 import { JsonInputPhysicalReadFailure } from "../JsonInputFile.js";
-import { failFileReadAfterAbort } from "../../../tests/support/failFileReadAfterAbort.js";
-import { holdFirstFileRead } from "../../../tests/support/holdFirstFileRead.js";
 import { createEvidence } from "../../domain/evidence.js";
 import { readEvidence } from "../../domain/evidenceValidation.js";
 import { isImmutableJsonSnapshot } from "../../domain/immutableJson.js";
@@ -26,6 +25,78 @@ import {
 import { EvidenceFileError } from "../../domain/evidenceErrors.js";
 
 describe("evidence-file source reads", () => {
+  it("stops authenticating a standalone Evidence file on cancellation", async () => {
+    const path = join(
+      await createTestTempDirectory("rea-evidence-file-auth-cancel-"),
+      "evidence.json",
+    );
+    const marker = "standalone-evidence-row-";
+    const source = createEvidence(
+      unknownTarget("not-observed"),
+      { id: "fixture", name: "Fixture", version: "1" },
+      {
+        operation: "inspect_fixture",
+        parameters: {},
+        result: {
+          rows: Array.from(
+            { length: 2048 },
+            (_, index) => `${marker}${String(index)}-${"x".repeat(512)}`,
+          ),
+        },
+      },
+    );
+    await writeFile(path, JSON.stringify(source));
+    const reason = new Error("cancel during standalone Evidence verification");
+    const readAndMeasure = async (cancel: boolean) => {
+      const controller = new AbortController();
+      const prototype = Object.getPrototypeOf(createHash("sha256")) as Hash;
+      const update = prototype.update;
+      let authentication: Hash | undefined;
+      let interrupt: ReturnType<typeof setImmediate> | undefined;
+      let bytes = 0;
+      const scan = vi.spyOn(prototype, "update").mockImplementation(function (
+        this: Hash,
+        data,
+        encoding,
+      ) {
+        if (
+          authentication === undefined &&
+          typeof data === "string" &&
+          data.includes(marker)
+        ) {
+          authentication = this;
+          if (cancel) interrupt = setImmediate(() => controller.abort(reason));
+        }
+        if (this === authentication && typeof data === "string")
+          bytes += Buffer.byteLength(data);
+        return update.call(this, data, encoding);
+      });
+      try {
+        const result = await readEvidenceFileSource(path, {
+          signal: controller.signal,
+        });
+        return { result, bytes };
+      } finally {
+        scan.mockRestore();
+        if (interrupt !== undefined) clearImmediate(interrupt);
+      }
+    };
+    const interrupted = await readAndMeasure(true);
+    const retry = await readAndMeasure(false);
+    expect.soft(interrupted.result).toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisCancelledError", cause: reason },
+    });
+    expect(interrupted.bytes).toBeGreaterThan(0);
+    expect(interrupted.bytes).toBeLessThan(retry.bytes);
+    expect(retry.result).toMatchObject({
+      ok: true,
+      value: { evidence_id: source.evidence_id },
+    });
+    if (retry.result.ok)
+      expect(isImmutableJsonSnapshot(retry.result.value)).toBe(true);
+  });
+
   it("uses one authenticated bundle for a pair of selections and reads again for a new request", async () => {
     const root = await createTestTempDirectory("rea-shared-evidence-file-");
     const path = join(root, "bundle.json");
@@ -241,73 +312,6 @@ describe("evidence-file source reads", () => {
         userMessage: expect.stringContaining("Evidence bundle"),
       },
     });
-  });
-});
-
-describe("evidence-file read failure provenance", () => {
-  const abortReason = new Error("later abort");
-  it.each([
-    ["a null cause", null],
-    ["the abort reason itself", abortReason],
-  ])(
-    "keeps a physical read failure with %s after an abort",
-    async (_, cause) => {
-      const root = await createTestTempDirectory("rea-view-late-io-");
-      const path = join(root, "capture.json");
-      await writeFile(path, JSON.stringify(analysisViewCaptureEvidence()));
-      const controller = new AbortController();
-      await failFileReadAfterAbort(path, controller, abortReason, cause);
-      try {
-        const result = await readEvidenceFileSource(path, {
-          signal: controller.signal,
-        });
-        expect(result).toMatchObject({
-          ok: false,
-          error: { _tag: "EvidenceFileError", reason: "io", path },
-        });
-        if (result.ok) throw new Error("Expected physical JSON read failure");
-        expect(result.error.cause).toBe(cause);
-      } finally {
-        vi.restoreAllMocks();
-      }
-    },
-  );
-
-  it("does not treat a caller reason with physical-read shape as a physical read", async () => {
-    const root = await createTestTempDirectory("rea-view-opaque-cancel-");
-    const path = join(root, "capture.json");
-    await writeFile(path, JSON.stringify(analysisViewCaptureEvidence()));
-    const reader = await holdFirstFileRead(path);
-    const controller = new AbortController();
-    const reason = new JsonInputPhysicalReadFailure(
-      new Error("opaque caller reason with physical-failure shape"),
-    );
-    try {
-      const pending = readEvidenceFileSource(path, {
-        signal: controller.signal,
-      });
-      await reader.reached(pending, "first file read");
-      controller.abort(reason);
-      reader.release();
-      const result = await pending;
-      expect(result).toMatchObject({
-        ok: false,
-        error: {
-          _tag: "AnalysisCancelledError",
-          operation: "inspect_analysis_view",
-          cause: reason,
-        },
-      });
-      if (result.ok || !(result.error instanceof AnalysisCancelledError))
-        throw new Error(
-          "Expected caller cancellation, not physical I/O failure",
-        );
-      expect(result.error.cause).toBe(reason);
-    } finally {
-      controller.abort(reason);
-      reader.release();
-      vi.restoreAllMocks();
-    }
   });
 });
 

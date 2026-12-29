@@ -876,7 +876,9 @@ handler must refer to that same type when they prepare and store the
 caught value. The reader keeps the package name where present. If a
 handler overwrites a typed catch register, the new value may have a
 different type. The reader leaves that handler opaque. A hidden
-type name or multiple handlers can prevent reconstruction.
+type name or multiple handlers can prevent reconstruction. A compiler can
+also record an empty `try` as a range that protects no bytes. That method
+reports `unsupported`, and the rest of the block stays readable.
 
 For a handler built with `newcatch`, the ABC exception table can supply
 both the original binding and a public exception type. For example, a
@@ -1167,7 +1169,10 @@ and [`DefineBitsLossless2`](https://open-flash.github.io/mirrors/swf-spec-19.pdf
 REA skips padding at the end of each row and keeps the original tag
 if a pixel refers outside the palette. The older `DefineBitsLossless`
 also supports `bitmap_format: 4` (RGB555). REA scales each five-bit
-channel to the nearest eight-bit value and omits row padding.
+channel to the nearest eight-bit value and omits row padding. Flash
+Professional sets the reserved byte of each opaque 24-bit pixel to 255
+where the specification asks for zero. REA ignores the reserved bits in
+both opaque formats.
 
 All three formats produce an RGB or RGBA PNG in the same definition
 order as embedded images. For RGBA pixels, REA reverses

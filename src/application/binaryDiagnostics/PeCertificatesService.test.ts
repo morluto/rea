@@ -52,13 +52,17 @@ it.each([
   [
     "entry outside its table",
     (value: PeCertificates) => {
-      value.entries[0]!.location.offset = 0;
+      const { location, payload } = value.entries[0]!;
+      location.offset = 0;
+      location.bytes = payload.location.offset + payload.location.bytes;
     },
   ],
   [
     "payload outside its entry",
     (value: PeCertificates) => {
-      value.entries[0]!.payload.location.offset = 0;
+      const { location } = value.entries[0]!.payload;
+      location.bytes += location.offset;
+      location.offset = 0;
     },
   ],
   [

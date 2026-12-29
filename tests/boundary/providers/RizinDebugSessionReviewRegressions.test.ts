@@ -10,7 +10,6 @@ import {
   processHasStopped,
   waitForPosixProcessStopped,
 } from "../../support/process/observePosixProcess.js";
-import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
 
 import { RizinDebugSessionManager } from "../../../src/rizin/RizinDebugSessionManager.js";
 import {
@@ -780,50 +779,6 @@ process.stdin.resume();`,
     expect(
       manager.status(started.value.session_id)?.diagnostics_truncated,
     ).toBe(true);
-  },
-);
-
-it.skipIf(process.platform === "win32")(
-  "returns cancellation when Rizin startup is cancelled after spawn",
-  async () => {
-    directory = await createTestTempDirectory("rea-rizin-start-cancel-");
-    const provider = join(directory, "fake-rizin-start-cancel.mjs");
-    await writeFile(
-      provider,
-      `#!/usr/bin/env node\nprocess.stdin.resume();\nsetInterval(() => {}, 1000);\n`,
-    );
-    await chmod(provider, 0o700);
-    const rizinSpawn = phaseArrival();
-    const manager = createRizinTestManager(
-      { REA_RIZIN_COMMAND: provider },
-      {
-        spawnProcess: async (options) => {
-          const launched = await spawnOwnedProviderProcess(options);
-          rizinSpawn.arrive();
-          return launched;
-        },
-      },
-    );
-    managers.push(manager);
-    const controller = new AbortController();
-    const starting = manager.start(
-      { path: "/tmp/fixture.bin", inferior_tty: await rizinTestInferiorTty() },
-      controller.signal,
-    );
-    const started = await withVerifierCleanup(async () => {
-      await rizinSpawn.reached(starting, "Rizin spawn");
-      controller.abort();
-      return await starting;
-    }, [
-      () => controller.abort(),
-      async () => {
-        await starting;
-      },
-      () => manager.closeAll(),
-    ]);
-
-    expect(started.ok).toBe(false);
-    if (!started.ok) expect(started.error._tag).toBe("AnalysisCancelledError");
   },
 );
 

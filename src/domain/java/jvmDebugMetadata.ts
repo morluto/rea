@@ -11,7 +11,8 @@ import {
 } from "./jvmDebugDescriptors.js";
 import {
   SPLIT_VERIFIER_MAJOR_VERSION,
-  decodeInstructionBoundaries,
+  decodeInstructionBoundariesSteps,
+  type InstructionBoundaries,
 } from "./jvmInstructionBoundaries.js";
 import { matchUtf8Constant } from "./jvmModifiedUtf8.js";
 
@@ -120,6 +121,13 @@ interface DebugMethod extends JvmDebugMethodIdentity {
 }
 
 type ClaimBytes = (n: number) => boolean;
+const DEBUG_SCAN_BATCH_SIZE = 128;
+
+interface DebugTables {
+  readonly lines: DebugTable<LineRow>;
+  readonly locals: DebugTable<VariableRow>;
+  readonly types: DebugTable<VariableTypeRow>;
+}
 
 const emptyTable = <Row>(presence: "absent" | "unread"): DebugTable<Row> => ({
   presence,
@@ -131,29 +139,33 @@ const emptyTable = <Row>(presence: "absent" | "unread"): DebugTable<Row> => ({
   rows: [],
 });
 
-const readTable = <Row>(
+function* readTableSteps<Row>(
   code: DebugCode,
   name: string,
   stride: 4 | 10,
   options: JvmDebugMetadataOptions,
   claim: ClaimBytes,
-  decode: (reader: BinaryReader, at: number) => Row,
+  checkpoint: () => boolean,
+  decode: (reader: BinaryReader, at: number) => Generator<void, Row>,
   isValid: (row: Row) => boolean,
   rowCost: (reader: BinaryReader, at: number) => number,
-): DebugTable<Row> => {
+): Generator<void, DebugTable<Row>> {
   let found = false;
   let malformed = false;
+  let countsReadable = true;
   let declared = 0;
   let available = 0;
   let pageFull = false;
   let reportBudgetExhausted = false;
   const rows: Row[] = [];
   for (const attribute of code.attributes) {
+    if (checkpoint()) yield;
     if (attribute.name !== name) continue;
     found = true;
     const reader = new BinaryReader(bufferView(attribute.info), false, name);
     if (attribute.info.length < 2) {
       malformed = true;
+      countsReadable = false;
       continue;
     }
     const count = reader.u16(0);
@@ -173,7 +185,7 @@ const readTable = <Row>(
         reportBudgetExhausted = true;
         break;
       }
-      const row = decode(reader, at);
+      const row = yield* decode(reader, at);
       if (!isValid(row)) malformed = true;
       rows.push(row);
     }
@@ -189,36 +201,55 @@ const readTable = <Row>(
       rows.length > 0 && coveredThrough < available ? coveredThrough : null,
     report_budget_exhausted: reportBudgetExhausted,
     coverage: knownCoverage(
-      code.complete && options.rowOffset === 0 && rows.length === available,
+      code.complete &&
+        countsReadable &&
+        options.rowOffset === 0 &&
+        rows.length === declared,
     ),
     rows,
   };
-};
+}
 
-const scopeClassifier = (code: Uint8Array, major: number) => {
-  let boundaries: ReturnType<typeof decodeInstructionBoundaries> | undefined;
-  return (start: number, length: number): LocalScope => {
+const scopeClassifier = (
+  code: Uint8Array,
+  major: number,
+  checkpoint: () => boolean,
+) => {
+  let boundaries: InstructionBoundaries | null | undefined;
+  return function* (
+    start: number,
+    length: number,
+  ): Generator<void, LocalScope> {
     const end = start + length;
     if (start >= code.length || end > code.length) return "out-of-range";
     if (major < SPLIT_VERIFIER_MAJOR_VERSION) return "in-code";
-    boundaries ??= decodeInstructionBoundaries(code, major);
-    if (!boundaries.ok) return "unknown";
-    return boundaries.value.startsAt(start) &&
-      (end === code.length || boundaries.value.startsAt(end))
+    if (boundaries === undefined) {
+      const decoded = yield* decodeInstructionBoundariesSteps(
+        code,
+        major,
+        checkpoint,
+      );
+      boundaries = decoded.ok ? decoded.value : null;
+    }
+    if (boundaries === null) return "unknown";
+    return boundaries.startsAt(start) &&
+      (end === code.length || boundaries.startsAt(end))
       ? "aligned"
       : "misaligned";
   };
 };
 
-const readDebugTables = (
+function* readDebugTablesSteps(
   code: DebugCode,
   major: number,
   pool: DebugConstantLookup,
   options: JvmDebugMetadataOptions,
   claim: ClaimBytes,
-) => {
-  const scopeOf = scopeClassifier(code.bytes, major);
-  const local = (reader: BinaryReader, at: number): LocalRow => {
+  checkpoint: () => boolean,
+): Generator<void, DebugTables> {
+  const scopeOf = scopeClassifier(code.bytes, major, checkpoint);
+  function* local(reader: BinaryReader, at: number): Generator<void, LocalRow> {
+    if (checkpoint()) yield;
     const start_pc = reader.u16(at);
     const length = reader.u16(at + 2);
     const name_index = reader.u16(at + 4);
@@ -228,9 +259,9 @@ const readDebugTables = (
       name_index,
       name: pool.debugUtf8(name_index),
       slot: reader.u16(at + 8),
-      scope: scopeOf(start_pc, length),
+      scope: yield* scopeOf(start_pc, length),
     };
-  };
+  }
   const legalName = ({ name }: LocalRow): boolean =>
     name !== null && isLegalFieldName(name, major);
   const legalScope = ({ scope }: LocalRow): boolean =>
@@ -239,13 +270,15 @@ const readDebugTables = (
     192 +
     pool.debugUtf8MaxJsonBytes(reader.u16(at + 4)) +
     pool.debugUtf8MaxJsonBytes(reader.u16(at + 6));
-  const lines = readTable(
+  const lines = yield* readTableSteps(
     code,
     "LineNumberTable",
     4,
     options,
     claim,
-    (reader, at): LineRow => {
+    checkpoint,
+    function* (reader, at): Generator<void, LineRow> {
+      if (checkpoint()) yield;
       const start_pc = reader.u16(at);
       return {
         start_pc,
@@ -256,16 +289,17 @@ const readDebugTables = (
     (row) => !row.out_of_range,
     () => 80,
   );
-  const locals = readTable(
+  const locals = yield* readTableSteps(
     code,
     "LocalVariableTable",
     10,
     options,
     claim,
-    (reader, at): VariableRow => {
+    checkpoint,
+    function* (reader, at): Generator<void, VariableRow> {
       const descriptor_index = reader.u16(at + 6);
       return {
-        ...local(reader, at),
+        ...(yield* local(reader, at)),
         descriptor_index,
         descriptor: pool.debugUtf8(descriptor_index),
       };
@@ -281,16 +315,17 @@ const readDebugTables = (
   );
   if (major < JAVA_5_MAJOR_VERSION)
     return { lines, locals, types: emptyTable<VariableTypeRow>("absent") };
-  const types = readTable(
+  const types = yield* readTableSteps(
     code,
     "LocalVariableTypeTable",
     10,
     options,
     claim,
-    (reader, at): VariableTypeRow => {
+    checkpoint,
+    function* (reader, at): Generator<void, VariableTypeRow> {
       const signature_index = reader.u16(at + 6);
       return {
-        ...local(reader, at),
+        ...(yield* local(reader, at)),
         signature_index,
         signature: pool.debugUtf8(signature_index),
       };
@@ -303,7 +338,7 @@ const readDebugTables = (
     localCost,
   );
   return { lines, ...matchLocalTables(locals, types) };
-};
+}
 
 const localKey = (row: LocalRow): string =>
   [row.start_pc, row.length, row.name_index, row.slot].join(":");
@@ -333,10 +368,7 @@ const matchLocalTables = (
   };
 };
 
-const methodState = (
-  code: DebugCode,
-  tables: Readonly<ReturnType<typeof readDebugTables>>,
-): MethodState => {
+const methodState = (code: DebugCode, tables: DebugTables): MethodState => {
   const { lines, locals, types } = tables;
   const applicable = [lines, locals, types];
   if (
@@ -381,6 +413,7 @@ export class JvmDebugMetadataCollector {
   readonly #matchDescriptor;
   #matching = 0;
   #unresolved = 0;
+  #scannedItems = 0;
   readonly #budget: Budget;
   #unreadableClassAttributes = 0;
   #sourceFile: {
@@ -405,6 +438,9 @@ export class JvmDebugMetadataCollector {
   }
 
   #claim = (bytes: number): boolean => this.#budget.tryCharge(bytes);
+
+  checkpoint = (): boolean =>
+    ++this.#scannedItems % DEBUG_SCAN_BATCH_SIZE === 0;
 
   select(name: number, descriptor: number, pool: DebugConstantLookup): boolean {
     const nameMatch =
@@ -434,13 +470,13 @@ export class JvmDebugMetadataCollector {
     );
   }
 
-  addMethod(
+  *addMethodSteps(
     member: JvmDebugMethodIdentity,
     location: "absent" | "unavailable" | "present",
     code: DebugCode | null,
     pool: DebugConstantLookup,
     major: number,
-  ): void {
+  ): Generator<void> {
     const missing = location === "absent" ? "absent" : "unread";
     const tables =
       code === null
@@ -449,7 +485,14 @@ export class JvmDebugMetadataCollector {
             locals: emptyTable<VariableRow>(missing),
             types: emptyTable<VariableTypeRow>(missing),
           }
-        : readDebugTables(code, major, pool, this.options, this.#claim);
+        : yield* readDebugTablesSteps(
+            code,
+            major,
+            pool,
+            this.options,
+            this.#claim,
+            this.checkpoint,
+          );
     this.#methods.push({
       ...member,
       name: pool.debugUtf8(member.name_index),

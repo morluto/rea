@@ -348,7 +348,8 @@ supports `detail: "summary"` on its first call to retain the complete source
 without returning the body inline; see [native investigation](../guides/native/native-investigation.md).
 
 Configure [Ghidra](installation.md#ghidra), [Hopper](installation.md#hopper), the
-[IDA adapter](../providers/ida-provider.md), or [Kuna](../kuna-provider.md) before analyzing a
+[IDA adapter](../providers/ida-provider.md), [Binary Ninja](../providers/binary-ninja.md),
+or [Kuna](../kuna-provider.md) before analyzing a
 native target. Substitute
 your target, search text, and function name or address in these examples:
 
@@ -528,12 +529,11 @@ invalid existing registration; they do not establish target support. `target`
 entries record a refused kind, format, architecture, or role. An availability-only
 message describes the recorded rejections without claiming that every provider
 is unconfigured or that target support is known.
-For Hopper, Ghidra, IDA, JADX, and Kuna, run
-`rea doctor --provider ID --json` to diagnose the selected engine;
-`--provider desktop_build` checks the desktop application build host instead of
-an analysis engine. Other adapters,
-such as `pwntools-elf`, report their configuration requirements directly and are
-not accepted by `doctor --provider`. See
+For Hopper, Ghidra, IDA, Binary Ninja, JADX, and Kuna, run
+`rea doctor --provider ID --json` to diagnose the selected engine.
+Use `rea doctor --provider desktop_build` to check the desktop application build
+host. Other adapters, such as `pwntools-elf`, report their configuration
+requirements directly and are not accepted by `doctor --provider`. See
 [task readiness](installation.md#check-readiness-for-your-task) and
 [provider selection](../reference/mcp-contracts.md#identity-and-discovery).
 
@@ -1280,7 +1280,8 @@ shape; a final variadic argument continues to accept multiple values.
 backing up client settings or starting registration. Its `--agent` and
 `--command`/`-c` options accept spaced and equals forms. Values must be nonempty.
 If another flag follows a spaced option, registration stops and reports the
-missing value.
+missing value. Keep each option next to its value, even when using global
+flags. For example, use `rea mcp add --agent amp --no-timings --json`.
 
 For the registration schema, run `rea mcp add --schema --format json`.
 Registration reports and schemas are complete documents. Use `--format json`,
@@ -1453,6 +1454,30 @@ establish complete coverage. When exporting
 `guidance` matches, check `pagination.has_more` and pass
 `pagination.next_cursor` to `--cursor` with the same query to continue.
 `pagination.total_matches` counts matches across all pages.
+For paged `inspect-evidence-bundle` summary `records`, repeat the same request
+with `offset` set to `pagination.next_offset` until that field is `null`.
+`pagination.matching_records` counts records matching the filters across all pages.
+When exporting `normalized_result.events` from `inspect-evtx-archive` or
+`inspect-nettrace`, `pagination.returned` counts events on this page and
+`pagination.total` counts events across all pages. Pass `pagination.next_offset`
+to `--offset` on the same input until it is `null`. These offsets apply only to events.
+The same continuation rule applies to `normalized_result.ranges` from
+`inspect-elf-unwind-ranges`, `entries` from `inspect-pe-unwind-ranges`,
+`classes` from `inspect-cpp-classes`, `units` from `inspect-dwarf-units`
+and `rows` from `inspect-delphi-map`. Keep the original filters and use a
+positive limit. Only the named array carries its report's page metadata.
+For DWARF units, `pagination.returned` counts the units in this export and
+`pagination.total` gives the report's `total_units` across all pages.
+For a Delphi MAP, check `pagination.status` and `pagination.table_present`
+before interpreting `pagination.observed_matches`.
+For `inspect-macho-function-starts`, the `pagination` fields `returned`, `total`
+and `next_offset` refer to the selected table, either `normalized_result.starts`
+or `normalized_result.data_in_code_entries`. Check `kind` to see which tables
+the command requested. With a positive limit, pass the selected table's
+`next_offset` to `--offset` until it is `null`. A zero limit returns counts only.
+For `inspect-asset-catalog`, only `normalized_result.records` is paged.
+The `catalogs` and `resource_key_matches` tables span all record pages and
+have empty `pagination` metadata. Export each of those tables once.
 The following line is the header.
 CSV records use CRLF line endings; TSV records use LF. Cells containing the
 delimiter, quotes, or line breaks are quoted and embedded quotes are doubled.
@@ -1482,6 +1507,10 @@ result already contains the exact key with that leading whitespace, that key
 takes precedence. For array results, an exact key in any record takes
 precedence for the entire selection. To request a literal leading space or
 tab explicitly, put the path first or begin it with a dot, as in `setting,. source`.
+
+Repeating a single field path selects it once. For example, `setting,setting`
+returns the same scalar as `setting`. CSV and TSV accept `page.rows,page.rows`
+as one collection. Distinct paths still require separate exports.
 
 Filtering applies to command schemas and structured `--llms` and `--llms-full`
 manifests before token counting or slicing. For example,

@@ -1,35 +1,20 @@
+import { providerlessMcp } from "../../support/mcp/providerlessMcp.js";
 import { expect, it } from "vitest";
 
-import { createServer } from "../../../src/server/createServer.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { analysisViewLayoutEvidence } from "../../fixtures/analysisView.js";
-import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const pageViewError = async (page: { offset: number; limit: number }) => {
-  const session = createTestBinarySession(() => {
-    throw new Error("inspect_analysis_view must not launch a provider");
-  });
-  const server = createServer({ kind: "session", session });
-  const client = await linkFixtureClient(server, {
-    name: "exclusive-bound-issues",
-    version: "1",
-  });
-  try {
-    return parseMcpToolError(
-      await client.callTool({
-        name: "inspect_analysis_view",
-        arguments: {
-          source: { kind: "inline", evidence: analysisViewLayoutEvidence() },
-          view: { kind: "page", collection: "sections", ...page },
-        },
-      }),
-    ).error;
-  } finally {
-    await client.close();
-    await server.close();
-    await session.close();
-  }
+  const { client } = await providerlessMcp();
+  return parseMcpToolError(
+    await client.callTool({
+      name: "inspect_analysis_view",
+      arguments: {
+        source: { kind: "inline", evidence: analysisViewLayoutEvidence() },
+        view: { kind: "page", collection: "sections", ...page },
+      },
+    }),
+  ).error;
 };
 
 it("reports an exclusive page limit without naming the rejected value as allowed", async () => {

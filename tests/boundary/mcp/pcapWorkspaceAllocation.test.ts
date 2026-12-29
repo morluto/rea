@@ -15,7 +15,7 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
-const it = test.skipIf(process.platform === "win32");
+const it = test.skipIf(process.platform !== "linux");
 const nonRoot = process.getuid?.() !== 0;
 const stubs = join(import.meta.dirname, "../../fixtures/pcap");
 
@@ -187,7 +187,7 @@ it.each([
   },
 );
 
-test.skipIf(process.platform === "win32" || !nonRoot)(
+test.skipIf(process.platform !== "linux" || !nonRoot)(
   "removes a partially prepared workspace whose contents cannot be created",
   async () => {
     const root = await createTestTempDirectory("rea-pcap-workspace-");

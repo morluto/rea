@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import {
   ProcessOwnershipInspectionCancelled,
   ProcessOwnershipIdentityBatchFailure,
@@ -330,25 +331,19 @@ it("joins a late launch acknowledgement and its cleanup after shutdown", async (
   type Application = Awaited<
     ReturnType<typeof import("playwright-core")._electron.launch>
   >;
-  let acknowledge = (_application: Application): void => undefined;
-  let started = (): void => undefined;
-  const launching = new Promise<Application>((resolve) => {
-    acknowledge = resolve;
-  });
-  const launchStarted = new Promise<void>((resolve) => {
-    started = resolve;
-  });
+  const launching = createDeferred<Application>();
+  const launchStarted = createDeferred<void>();
   const application = electronApplication();
   const provider = new PlaywrightElectronActiveProvider({}, async () => {
-    started();
-    return launching;
+    launchStarted.resolve();
+    return launching.promise;
   });
   const controller = new AbortController();
   const reason = { caller: "cancel pending launch" };
   const capture = provider.capture(captureInput(), {
     signal: controller.signal,
   });
-  await launchStarted;
+  await launchStarted.promise;
   controller.abort(reason);
   let closed = false;
   const closing = provider.close().then(() => {
@@ -356,7 +351,7 @@ it("joins a late launch acknowledgement and its cleanup after shutdown", async (
   });
   await new Promise<void>((resolve) => setImmediate(resolve));
   expect(closed).toBe(false);
-  acknowledge(application as unknown as Application);
+  launching.resolve(application as unknown as Application);
   const result = await capture;
   await closing;
   expect(application.close).toHaveBeenCalledOnce();

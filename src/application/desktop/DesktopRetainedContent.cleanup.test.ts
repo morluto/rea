@@ -16,6 +16,7 @@ import {
   withRetainedContent,
 } from "./DesktopRetainedContent.js";
 import { retainReaderCleanup } from "./DesktopTaskReaderCleanup.js";
+import { interceptFileCloses } from "../../../tests/support/interceptFileCloses.js";
 
 it("retains both reader and capture-file cleanup until both owners release", async () => {
   const folder = await createTestTempDirectory("reader-mixed-cleanup-");
@@ -100,18 +101,15 @@ it.each([
     );
     let refusingClose = denyClose;
     const owners: OwnedFileHandle[] = [];
-    const nativeClose = OwnedFileHandle.prototype.close;
-    const spy = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        owners.push(this);
-        if (refusingClose) {
-          if (abort) controller.abort(reason);
-          throw closeFailure;
-        }
-        await nativeClose.call(this);
+    const spy = interceptFileCloses(async ({ owner, close }) => {
+      owners.push(owner);
+      if (refusingClose) {
         if (abort) controller.abort(reason);
-      });
+        throw closeFailure;
+      }
+      await close();
+      if (abort) controller.abort(reason);
+    });
     try {
       const result = await content.read(sha256, controller.signal).then(
         (value) => ({ returned: true as const, value }),

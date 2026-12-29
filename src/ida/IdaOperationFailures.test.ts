@@ -1,6 +1,6 @@
 import { rm, stat } from "node:fs/promises";
 import { dirname } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import { z } from "zod";
 import {
   createIdaTarget,
@@ -215,11 +215,36 @@ describe("headless IDA tool diagnostics in partial evidence", () => {
   );
 });
 
+const headlessSession = async (
+  profile?: ReturnType<typeof createAnalysisProfile>,
+) => {
+  const { root, target } = await createIdaTarget();
+  const producer = new RecordingIdaMcp(target, "headless");
+  const client = new IdaSessionClient(
+    {
+      command: "fixture",
+      args: [],
+      env: {},
+      mode: "headless",
+      protocol: "modern",
+      timeoutMs: 1000,
+      workspaceRoot: root,
+    },
+    target,
+    producer,
+    profile,
+  );
+  onTestFinished(async () => {
+    const closed = await client.close();
+    await rm(root, { recursive: true, force: true });
+    expect(closed.ok).toBe(true);
+  });
+  return { client, producer, target };
+};
+
 describe("headless IDA partial operation evidence", () => {
   it("retains completed rows when post-operation target identity changes", async () => {
-    const { root, target } = await createIdaTarget();
-    roots.push(root);
-    const producer = new RecordingIdaMcp(target, "headless");
+    const { client, producer } = await headlessSession();
     let healthReads = 0;
     producer.overrideCall = (name) => {
       if (name !== "server_health") return undefined;
@@ -235,107 +260,57 @@ describe("headless IDA partial operation evidence", () => {
           }
         : undefined;
     };
-    const client = new IdaSessionClient(
-      {
-        command: "fixture",
-        args: [],
-        env: {},
-        mode: "headless",
-        protocol: "modern",
-        timeoutMs: 1000,
-        workspaceRoot: root,
+    const result = await client.execute("list_procedures", {});
+    if (result.ok) throw new Error("Expected the operation to fail");
+    expect(result.error.message).toContain("identity changed");
+    expect(result.error.partialObservation).toMatchObject({
+      normalized_result: {
+        status: "partial",
+        observations: [expect.objectContaining({ tool: "list_funcs" })],
+        target_binding: {
+          status: "not_verified",
+          reason: expect.stringContaining("identity changed"),
+        },
+        metadata_after: {
+          input_path: "/different/target.elf",
+          idb_path: "/different/target.elf.i64",
+        },
       },
-      target,
-      producer,
-    );
-    try {
-      const result = await client.execute("list_procedures", {});
-      expect(result.ok).toBe(false);
-      if (!result.ok) {
-        expect(result.error.message).toContain("identity changed");
-        expect(result.error.partialObservation).toMatchObject({
-          normalized_result: {
-            status: "partial",
-            observations: [expect.objectContaining({ tool: "list_funcs" })],
-            target_binding: {
-              status: "not_verified",
-              reason: expect.stringContaining("identity changed"),
-            },
-            metadata_after: {
-              input_path: "/different/target.elf",
-              idb_path: "/different/target.elf.i64",
-            },
-          },
-          raw_result: {
-            post_operation_identity_check: "started",
-            metadata_after: {
-              input_path: "/different/target.elf",
-              idb_path: "/different/target.elf.i64",
-            },
-          },
-        });
-      }
-    } finally {
-      expect((await client.close()).ok).toBe(true);
-    }
+      raw_result: {
+        post_operation_identity_check: "started",
+        metadata_after: {
+          input_path: "/different/target.elf",
+          idb_path: "/different/target.elf.i64",
+        },
+      },
+    });
   });
 
   it("retains completed replies when cancellation arrives after a reply", async () => {
-    const { root, target } = await createIdaTarget();
-    roots.push(root);
-    const producer = new RecordingIdaMcp(target, "headless");
+    const { client, producer } = await headlessSession();
     const controller = new AbortController();
     producer.beforeCall = async (name) => {
       if (name === "list_funcs") controller.abort();
     };
-    const client = new IdaSessionClient(
-      {
-        command: "fixture",
-        args: [],
-        env: {},
-        mode: "headless",
-        protocol: "modern",
-        timeoutMs: 1000,
-        workspaceRoot: root,
-      },
-      target,
-      producer,
+    const result = await client.execute(
+      "list_procedures",
+      {},
+      { signal: controller.signal },
     );
-    try {
-      const result = await client.execute(
-        "list_procedures",
-        {},
-        { signal: controller.signal },
-      );
-      expect(result.ok).toBe(false);
-      if (!result.ok) {
-        expect(result.error._tag).toBe("AnalysisCancelledError");
-        expect(result.error.cause).toBe(controller.signal.reason);
-        expect(result.error.partialObservation).toMatchObject({
-          analysis_profile: null,
-          normalized_result: {
-            status: "partial",
-            observations: [expect.objectContaining({ tool: "list_funcs" })],
-          },
-        });
-      }
-    } finally {
-      expect((await client.close()).ok).toBe(true);
-    }
+    if (result.ok) throw new Error("Expected the operation to fail");
+    expect(result.error._tag).toBe("AnalysisCancelledError");
+    expect(result.error.cause).toBe(controller.signal.reason);
+    expect(result.error.partialObservation).toMatchObject({
+      analysis_profile: null,
+      normalized_result: {
+        status: "partial",
+        observations: [expect.objectContaining({ tool: "list_funcs" })],
+      },
+    });
   });
 });
 
 it("retains the session analysis profile when an operation fails after a completed reply", async () => {
-  const { root, target } = await createIdaTarget();
-  roots.push(root);
-  const producer = new RecordingIdaMcp(target, "headless");
-  producer.beforeCall = async (name) => {
-    if (name === "decompile")
-      decodeIdaToolResult({
-        isError: true,
-        content: [{ type: "text", text: "Decompiler failed" }],
-      });
-  };
   const profile = createAnalysisProfile(IDA_PROVIDER_IDENTITY, {
     mode: "headless",
     protocol: "modern",
@@ -344,42 +319,30 @@ it("retains the session analysis profile when an operation fails after a complet
     cache_policy: "live",
     registration_digest: "a".repeat(64),
   });
-  const client = new IdaSessionClient(
-    {
-      command: "fixture",
-      args: [],
-      env: {},
-      mode: "headless",
-      protocol: "modern",
-      timeoutMs: 1000,
-      workspaceRoot: root,
+  const { client, producer } = await headlessSession(profile);
+  producer.beforeCall = async (name) => {
+    if (name === "decompile")
+      decodeIdaToolResult({
+        isError: true,
+        content: [{ type: "text", text: "Decompiler failed" }],
+      });
+  };
+  const result = await client.execute("procedure_pseudo_code", {
+    procedure: "main",
+  });
+  if (result.ok) throw new Error("Expected the operation to fail");
+  expect(result.error.partialObservation).toMatchObject({
+    analysis_profile: profile,
+    normalized_result: {
+      status: "partial",
+      observations: [expect.objectContaining({ tool: "lookup_funcs" })],
     },
-    target,
-    producer,
-    profile,
-  );
-  try {
-    const result = await client.execute("procedure_pseudo_code", {
-      procedure: "main",
-    });
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.error.partialObservation).toMatchObject({
-        analysis_profile: profile,
-        normalized_result: {
-          status: "partial",
-          observations: [expect.objectContaining({ tool: "lookup_funcs" })],
-        },
-      });
-      expect(
-        projectAnalysisError(result.error).details?.partial_observation,
-      ).toMatchObject({
-        analysis_profile: profile,
-      });
-    }
-  } finally {
-    expect((await client.close()).ok).toBe(true);
-  }
+  });
+  expect(
+    projectAnalysisError(result.error).details?.partial_observation,
+  ).toMatchObject({
+    analysis_profile: profile,
+  });
 });
 
 describe("headless IDA operation failures", () => {
@@ -419,54 +382,33 @@ describe("headless IDA operation failures", () => {
   ])(
     "preserves $tool failure through $operation when the producer also supplies preview data",
     async ({ tool, operation, parameters, response, observedTools }) => {
-      const { root, target } = await createIdaTarget();
-      roots.push(root);
-      const producer = new RecordingIdaMcp(target, "headless");
+      const { client, producer, target } = await headlessSession();
       producer.overrideCall = (name) => (name === tool ? response : undefined);
-      const client = new IdaSessionClient(
-        {
-          command: "fixture",
-          args: [],
-          env: {},
-          mode: "headless",
-          protocol: "modern",
-          timeoutMs: 1000,
-          workspaceRoot: root,
+      const result = await client.execute(operation, parameters);
+      if (result.ok) throw new Error("Expected the producer's preview error");
+      expect(result.error.message).toContain(failure);
+      const partial = result.error.partialObservation;
+      expect(partial).toMatchObject({
+        provider: { id: "ida" },
+        operation,
+        parameters,
+        locations: expect.arrayContaining([
+          { kind: "artifact-path", path: target.path },
+        ]),
+        normalized_result: {
+          status: "partial",
+          failed_operation: operation,
+          observations: observedTools.map((observed) =>
+            observed === tool ? { tool, result: response } : { tool: observed },
+          ),
+          metadata_before: expect.any(Object),
+          target_binding: { status: "not_verified" },
         },
-        target,
-        producer,
-      );
-      try {
-        const result = await client.execute(operation, parameters);
-        if (result.ok) throw new Error("Expected the producer's preview error");
-        expect(result.error.message).toContain(failure);
-        const partial = result.error.partialObservation;
-        expect(partial).toMatchObject({
-          provider: { id: "ida" },
-          operation,
-          parameters,
-          locations: expect.arrayContaining([
-            { kind: "artifact-path", path: target.path },
-          ]),
-          normalized_result: {
-            status: "partial",
-            failed_operation: operation,
-            observations: observedTools.map((observed) =>
-              observed === tool
-                ? { tool, result: response }
-                : { tool: observed },
-            ),
-            metadata_before: expect.any(Object),
-            target_binding: { status: "not_verified" },
-          },
-        });
-        expect(projectAnalysisError(result.error)).toMatchObject({
-          code: "unreadable_output",
-          details: { partial_observation: partial },
-        });
-      } finally {
-        expect((await client.close()).ok).toBe(true);
-      }
+      });
+      expect(projectAnalysisError(result.error)).toMatchObject({
+        code: "unreadable_output",
+        details: { partial_observation: partial },
+      });
     },
   );
 });
@@ -479,28 +421,13 @@ const knownFunction = { addr: "0x1000", name: "main", size: "0x20" };
 const missingProcedureFixture = async (
   answer: (query: string) => JsonValue | undefined,
 ) => {
-  const { root, target } = await createIdaTarget();
-  roots.push(root);
-  const producer = new RecordingIdaMcp(target, "headless");
+  const { client, producer } = await headlessSession();
   producer.overrideCall = (name, args) => {
     if (name !== "lookup_funcs") return undefined;
     const queries = args.queries;
     const query = Array.isArray(queries) ? String(queries[0]) : "";
     return answer(query);
   };
-  const client = new IdaSessionClient(
-    {
-      command: "fixture",
-      args: [],
-      env: {},
-      mode: "headless",
-      protocol: "modern",
-      timeoutMs: 1000,
-      workspaceRoot: root,
-    },
-    target,
-    producer,
-  );
   return { client, producer };
 };
 
@@ -508,7 +435,6 @@ describe("headless IDA procedure lookup failures", () => {
   it.each([
     ["Not found", "main\nsecond line"],
     ["Not a function", "0x1000"],
-    ["Not found", "main\nsecond line"],
   ] as const)(
     "attributes %s for %s according to the selector origin",
     async (upstream, procedure) => {
@@ -516,65 +442,57 @@ describe("headless IDA procedure lookup failures", () => {
         lookup(query, null, upstream),
       );
       const operation = "procedure_pseudo_code";
-      try {
-        const caller = await client.execute(operation, { procedure });
-        if (caller.ok) throw new Error("Expected invalid caller input");
-        if (!(caller.error instanceof AnalysisInputError)) throw caller.error;
+      const caller = await client.execute(operation, { procedure });
+      if (caller.ok) throw new Error("Expected invalid caller input");
+      if (!(caller.error instanceof AnalysisInputError)) throw caller.error;
 
-        const projected = projectAnalysisError(caller.error);
-        expect(projected).not.toHaveProperty("recovery");
-        expect(projected.remediation.action).toContain(
-          "search_procedures or list_procedures",
-        );
-        expect(projected.remediation.action).not.toMatch(
-          /\bCLI\b|\brea \b|MCP/u,
-        );
-        expect(projected).toMatchObject({
-          code: "invalid_request",
-          category: "invalid_input",
-          retryable: false,
-          details: {
-            operation,
-            related_operations: ["list_procedures", "search_procedures"],
-            issues: [
-              {
-                path: ["procedure"],
-                observed: { procedure },
-                reason: "invalid_value",
-                message: `IDA could not resolve procedure ${JSON.stringify(procedure)}: ${upstream}.`,
-              },
-            ],
-          },
-        });
-        expect(caller.error.cause).toMatchObject({
-          _tag: "AnalysisProtocolError",
-          message: expect.stringContaining(upstream),
-        });
-
-        const derived = await client.execute(
+      const projected = projectAnalysisError(caller.error);
+      expect(projected).not.toHaveProperty("recovery");
+      expect(projected.remediation.action).toContain(
+        "search_procedures or list_procedures",
+      );
+      expect(projected.remediation.action).not.toMatch(/\bCLI\b|\brea \b|MCP/u);
+      expect(projected).toMatchObject({
+        code: "invalid_request",
+        category: "invalid_input",
+        retryable: false,
+        details: {
           operation,
-          { procedure },
-          {
-            selectorOrigin: "provider",
-          },
-        );
-        if (derived.ok) throw new Error("Expected a producer fault");
-        expect(derived.error._tag).toBe("AnalysisProtocolError");
-        expect(projectAnalysisError(derived.error).code).toBe(
-          "unreadable_output",
-        );
-        expect(
-          producer.calls.filter(({ name }) => name === "lookup_funcs"),
-        ).toMatchObject([
-          { args: { queries: [procedure] } },
-          { args: { queries: [procedure] } },
-        ]);
-        expect(producer.calls.map(({ name }) => name)).not.toContain(
-          "decompile",
-        );
-      } finally {
-        expect((await client.close()).ok).toBe(true);
-      }
+          related_operations: ["list_procedures", "search_procedures"],
+          issues: [
+            {
+              path: ["procedure"],
+              observed: { procedure },
+              reason: "invalid_value",
+              message: `IDA could not resolve procedure ${JSON.stringify(procedure)}: ${upstream}.`,
+            },
+          ],
+        },
+      });
+      expect(caller.error.cause).toMatchObject({
+        _tag: "AnalysisProtocolError",
+        message: expect.stringContaining(upstream),
+      });
+
+      const derived = await client.execute(
+        operation,
+        { procedure },
+        {
+          selectorOrigin: "provider",
+        },
+      );
+      if (derived.ok) throw new Error("Expected a producer fault");
+      expect(derived.error._tag).toBe("AnalysisProtocolError");
+      expect(projectAnalysisError(derived.error).code).toBe(
+        "unreadable_output",
+      );
+      expect(
+        producer.calls.filter(({ name }) => name === "lookup_funcs"),
+      ).toMatchObject([
+        { args: { queries: [procedure] } },
+        { args: { queries: [procedure] } },
+      ]);
+      expect(producer.calls.map(({ name }) => name)).not.toContain("decompile");
     },
   );
 });
@@ -601,28 +519,22 @@ describe("headless IDA invalid lookup replies", () => {
     ],
   ])("keeps %s as unreadable output", async (_label, answer) => {
     const { client } = await missingProcedureFixture(() => answer);
-    try {
-      const result = await client.execute("procedure_pseudo_code", {
-        procedure: "main",
-      });
+    const result = await client.execute("procedure_pseudo_code", {
+      procedure: "main",
+    });
 
-      if (result.ok) throw new Error("expected unreadable output");
-      expect(result.error._tag, "a producer fault, not caller input").toBe(
-        "AnalysisProtocolError",
-      );
-      expect(
-        projectAnalysisError(result.error).code,
-        "unknown beats a wrong fact about the caller's input",
-      ).toBe("unreadable_output");
-    } finally {
-      expect((await client.close()).ok).toBe(true);
-    }
+    if (result.ok) throw new Error("expected unreadable output");
+    expect(result.error._tag, "a producer fault, not caller input").toBe(
+      "AnalysisProtocolError",
+    );
+    expect(
+      projectAnalysisError(result.error).code,
+      "unknown beats a wrong fact about the caller's input",
+    ).toBe("unreadable_output");
   });
 
   it("keeps an unresolvable callee reported by IDA itself as unreadable output", async () => {
-    const { root, target } = await createIdaTarget();
-    roots.push(root);
-    const producer = new RecordingIdaMcp(target, "headless");
+    const { client, producer } = await headlessSession();
     producer.overrideCall = (name, args) => {
       if (name === "callees")
         return [
@@ -638,31 +550,14 @@ describe("headless IDA invalid lookup replies", () => {
         ? lookup(query, null, "Not a function")
         : lookup(query, knownFunction, null);
     };
-    const client = new IdaSessionClient(
-      {
-        command: "fixture",
-        args: [],
-        env: {},
-        mode: "headless",
-        protocol: "modern",
-        timeoutMs: 1000,
-        workspaceRoot: root,
-      },
-      target,
-      producer,
-    );
-    try {
-      const result = await client.execute("procedure_callees", {
-        procedure: "main",
-      });
+    const result = await client.execute("procedure_callees", {
+      procedure: "main",
+    });
 
-      if (result.ok) throw new Error("expected unreadable output");
-      expect(
-        projectAnalysisError(result.error).code,
-        "an address IDA itself reported is not the caller's mistake",
-      ).toBe("unreadable_output");
-    } finally {
-      expect((await client.close()).ok).toBe(true);
-    }
+    if (result.ok) throw new Error("expected unreadable output");
+    expect(
+      projectAnalysisError(result.error).code,
+      "an address IDA itself reported is not the caller's mistake",
+    ).toBe("unreadable_output");
   });
 });
