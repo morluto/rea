@@ -27,6 +27,7 @@ import { ArtifactReaderFailure } from "../../../../src/resources/ArtifactReader.
 import { err, ok } from "../../../../src/domain/result.js";
 import { projectAnalysisError } from "../../../../src/domain/analysisErrorProjection.js";
 import { inspectPlistSchema } from "../../../../src/domain/native/nativeInspection.js";
+import { interceptFileHandles } from "../../../support/interceptFileHandles.js";
 
 const fixture = async () => {
   const root = await createTestTempDirectory("rea-native-plist-lifetime-");
@@ -67,9 +68,6 @@ it("keeps mixed client cleanup live until both file and tracer owners resolve", 
   const root = await createTestTempDirectory("rea-native-mixed-close-");
   const path = join(root, "selected.plist");
   await writeFile(path, "<plist><string>value</string></plist>");
-  const probe = await open(path, "r");
-  const prototype = Object.getPrototypeOf(probe) as FileHandle;
-  await probe.close();
   const traceFailure = new ProviderCleanupError(
     "native-macos",
     ["trace-owner"],
@@ -95,22 +93,20 @@ it("keeps mixed client cleanup live until both file and tracer owners resolve", 
     }),
   ).createClient(nativeMachoTarget(join(root, "target")));
   let release: (() => Promise<void>) | undefined;
-  const original = prototype.read;
   let fileAttempts = 0;
-  const read = vi
-    .spyOn(prototype, "read")
-    .mockImplementationOnce(async function (
-      this: FileHandle,
-      ...args: Parameters<FileHandle["read"]>
-    ) {
-      release = this.close.bind(this);
-      this.close = async () => {
+  const read = interceptFileHandles(
+    "read",
+    async ({ handle, args, run }) => {
+      release = handle.close.bind(handle);
+      handle.close = async () => {
         fileAttempts += 1;
         if (fileAttempts < 3) throw new Error("file close failed");
         await release!();
       };
-      return Reflect.apply(original, this, args);
-    });
+      return run(...args);
+    },
+    { once: true },
+  );
   onTestFinished(async () => {
     read.mockRestore();
     await release?.();
@@ -137,26 +133,25 @@ it.for(["path-input", "target"] as const)(
     const root = await createTestTempDirectory("rea-native-plist-close-");
     const path = join(root, "selected.plist");
     await writeFile(path, "<plist><string>value</string></plist>");
-    const probe = await open(path, "r");
-    const prototype = Object.getPrototypeOf(probe) as FileHandle;
-    await probe.close();
     const primary = Object.assign(new Error("controlled prefix read failure"), {
       code: "EIO",
     });
     const cleanup = new Error("controlled prefix close failure");
     let attempts = 0;
     let release: (() => Promise<void>) | undefined;
-    const read = vi
-      .spyOn(prototype, "read")
-      .mockImplementationOnce(async function (this: FileHandle) {
-        release = this.close.bind(this);
-        this.close = async () => {
+    const read = interceptFileHandles(
+      "read",
+      async ({ handle }) => {
+        release = handle.close.bind(handle);
+        handle.close = async () => {
           attempts += 1;
           if (attempts <= 2) throw cleanup;
           await release!();
         };
         throw primary;
-      });
+      },
+      { once: true },
+    );
     onTestFinished(async () => {
       read.mockRestore();
       await release?.();
@@ -469,24 +464,18 @@ it("preserves a failed app plist read and its cleanup when the executable change
   };
   const probe = await open(path, "r");
   const inode = (await probe.stat()).ino;
-  const prototype = Object.getPrototypeOf(probe) as FileHandle;
   await probe.close();
   const primary = Object.assign(new Error("controlled plist read failure"), {
     code: "EIO",
   });
   const cleanup = new Error("controlled plist close failure");
-  const original = prototype.read;
   let release: (() => Promise<void>) | undefined;
   let closeAttempts = 0;
-  const read = vi.spyOn(prototype, "read").mockImplementation(async function (
-    this: FileHandle,
-    ...args: Parameters<FileHandle["read"]>
-  ) {
-    if ((await this.stat()).ino !== inode)
-      return Reflect.apply(original, this, args);
+  const read = interceptFileHandles("read", async ({ handle, args, run }) => {
+    if ((await handle.stat()).ino !== inode) return run(...args);
     await writeFile(executable, "changed executable");
-    release = this.close.bind(this);
-    this.close = async () => {
+    release = handle.close.bind(handle);
+    handle.close = async () => {
       closeAttempts += 1;
       if (closeAttempts === 1) throw cleanup;
       await release!();

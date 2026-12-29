@@ -1,6 +1,6 @@
-import { open, writeFile, type FileHandle } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it, onTestFinished, vi } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 import { ProviderCleanupError } from "../../../../src/domain/providerCleanupError.js";
 import { NativeMacOSProvider } from "../../../../src/native/NativeMacOSProvider.js";
 import {
@@ -9,14 +9,12 @@ import {
   nativeMachoTargetForFile,
 } from "../../../fixtures/nativeCommands.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
+import { interceptFileHandles } from "../../../support/interceptFileHandles.js";
 
 const fixture = async (bindActualDigest: boolean, admissionFailure?: Error) => {
   const root = await createTestTempDirectory("rea-native-dispatch-close-");
   const path = join(root, "fixture.macho");
   await writeFile(path, "bound target bytes");
-  const probe = await open(path, "r");
-  const prototype = Object.getPrototypeOf(probe) as FileHandle;
-  await probe.close();
   const target = bindActualDigest
     ? await nativeMachoTargetForFile(path)
     : nativeMachoTarget(path);
@@ -27,22 +25,20 @@ const fixture = async (bindActualDigest: boolean, admissionFailure?: Error) => {
   ).createClient(target);
   const state = { failing: true, attempts: 0 };
   let release: (() => Promise<void>) | undefined;
-  const original = prototype.stat;
-  const stat = vi
-    .spyOn(prototype, "stat")
-    .mockImplementationOnce(async function (
-      this: FileHandle,
-      ...args: Parameters<FileHandle["stat"]>
-    ) {
-      release = this.close.bind(this);
-      this.close = async () => {
+  const stat = interceptFileHandles(
+    "stat",
+    async ({ handle, args, run }) => {
+      release = handle.close.bind(handle);
+      handle.close = async () => {
         state.attempts += 1;
         if (state.failing) throw new Error("dispatch target close failed");
         await release!();
       };
       if (admissionFailure !== undefined) throw admissionFailure;
-      return Reflect.apply(original, this, args);
-    });
+      return run(...args);
+    },
+    { once: true },
+  );
   onTestFinished(async () => {
     stat.mockRestore();
     state.failing = false;

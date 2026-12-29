@@ -33,6 +33,7 @@ import {
   extractArtifact,
   materializeArtifactInventoryInScope as materializeInScope,
 } from "../../../src/artifacts/extraction/ArtifactExtraction.js";
+import { interceptFileHandles } from "../../support/interceptFileHandles.js";
 
 const AGED_FIXTURE_TIME = new Date("2000-01-01T00:00:00Z");
 
@@ -713,22 +714,9 @@ it.each(["target", "inventory", "reader"])(
     await writeFile(path, inesFixture());
     const sample = await open(path, "r");
     const initial = await sample.stat();
-    const prototype = Object.getPrototypeOf(sample) as {
-      read(
-        buffer: Buffer,
-        offset: number,
-        length: number,
-        position: number | bigint,
-      ): Promise<{ bytesRead: number; buffer: Buffer }>;
-    };
-    const originalRead = prototype.read;
-    const read = vi.spyOn(prototype, "read").mockImplementation(async function (
-      this: FileHandle,
-      ...args
-    ) {
+    const read = interceptFileHandles("read", async ({ args, run }) => {
       const [buffer, offset, length, position] = args;
-      return originalRead.call(
-        this,
+      return run(
         buffer,
         offset,
         typeof position === "number" && position < 16
