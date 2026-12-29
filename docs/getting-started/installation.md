@@ -1671,6 +1671,10 @@ You can ask your agent to run the command. Setup backs up the configuration
 when it replaces the stale registration. After you approve the plan, restart
 the affected client.
 
+npx keeps `rea-agents` and `rea-agents@latest` in separate cache folders. If
+both hold the same build of REA, doctor accepts a registration that uses either
+one with the same runtime.
+
 If the launcher still points to another installed copy of REA, setup can
 refresh it when the saved script matches that package's declared CLI entry.
 If doctor cannot identify a missing installation, setup leaves the registration
