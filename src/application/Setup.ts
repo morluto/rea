@@ -222,6 +222,14 @@ const selectToolPack = async (
   return chooseToolPack(signal);
 };
 
+const toolFamiliesIncludeDeepAnalysis = (
+  families: string | undefined,
+): boolean =>
+  families === undefined ||
+  families
+    .split(",")
+    .some((family) => ["direct", "enhanced"].includes(family.trim()));
+
 const runSetupWorkflow = async (
   options: SetupOptions,
   host: SetupHost,
@@ -585,6 +593,9 @@ const runSetupWorkflow = async (
   );
   if (
     missingGhidra &&
+    toolFamiliesIncludeDeepAnalysis(
+      providerEnvironment.REA_MCP_TOOL_FAMILIES,
+    ) &&
     report.checks.some(({ name, ok }) => name === "host" && ok)
   )
     progress.analysisTools = {

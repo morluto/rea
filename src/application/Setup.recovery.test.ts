@@ -354,6 +354,7 @@ describe("setup next step", () => {
   const setupAdvice = async (
     host: FakeSetupHost,
     inspections: readonly DoctorProviderInspection[] = [missing],
+    toolFamilies?: string,
   ) => {
     if (host.platform === "linux")
       host.distribution = parseLinuxDistribution(
@@ -374,7 +375,11 @@ describe("setup next step", () => {
         scope,
       );
     const result = await runSetup(
-      { ...options(true), installSkill: true },
+      {
+        ...options(true),
+        installSkill: true,
+        ...(toolFamilies === undefined ? {} : { toolFamilies }),
+      },
       host,
     );
     expect(result.status).toBe("ready");
@@ -396,6 +401,23 @@ describe("setup next step", () => {
         new FakeSetupHost(platform, architecture),
       );
       expect(advice?.match(/Hopper|Ghidra/gu) ?? []).toEqual(tools);
+    },
+  );
+
+  it.each([
+    ["native", "native,session", undefined],
+    ["files", "artifact,session", undefined],
+    ["firmware", "firmware,uefi,direct,session", "Ghidra"],
+    ["enhanced", "direct,enhanced,session", "Ghidra"],
+  ] as const)(
+    "suggests a native analysis tool only when the %s selection can use it",
+    async (_, toolFamilies, tool) => {
+      const advice = await setupAdvice(
+        new FakeSetupHost("linux", "arm"),
+        [missing],
+        toolFamilies,
+      );
+      expect(advice?.includes(tool ?? "") ?? false).toBe(tool !== undefined);
     },
   );
 
