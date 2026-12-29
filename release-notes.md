@@ -6871,6 +6871,8 @@
 * **uefi:** share worker startup interruption checks and bound commit waits ([#24829](https://github.com/morluto/rea/issues/24829)) ([06be7a2](https://github.com/morluto/rea/commit/06be7a2dc577504716e9af826d37bed16c057924))
 * **uninstall:** run project uninstall rules on the function ([#25557](https://github.com/morluto/rea/issues/25557)) ([5480edf](https://github.com/morluto/rea/commit/5480edf66d841d9a40672c04b22e192e398b5129))
 * **unityfs:** reuse a known LZMA fixture in the CLI suite ([#25682](https://github.com/morluto/rea/issues/25682)) ([b21696b](https://github.com/morluto/rea/commit/b21696b0a2f815455262f334c663fc9657cee58e))
+* use createDeferred for held steps in boundary suites ([#26406](https://github.com/morluto/rea/issues/26406)) ([680be56](https://github.com/morluto/rea/commit/680be56ed351da62860bc88f6ad00e3f319abbf7))
+* use createDeferred for held steps under src ([#26405](https://github.com/morluto/rea/issues/26405)) ([f2b5f21](https://github.com/morluto/rea/commit/f2b5f216144322c3b12467de869e43978c309a27))
 * **v8:** match cache headers and budget refusals across CLI and MCP ([#20484](https://github.com/morluto/rea/issues/20484)) ([0fb3db4](https://github.com/morluto/rea/commit/0fb3db4ed4f447c76eac14d255861281606d3b23))
 * validate browser comparison policies in the catalog ([#22658](https://github.com/morluto/rea/issues/22658)) ([1e8594d](https://github.com/morluto/rea/commit/1e8594d04db41c4f3a84f7ba9d7d34afe7e71c4f))
 * **verification:** force out-of-order file reads without timing assumptions ([#19307](https://github.com/morluto/rea/issues/19307)) ([5cd4789](https://github.com/morluto/rea/commit/5cd4789a9b7897a2a1e7d98c5433f0f10af45a7a))
