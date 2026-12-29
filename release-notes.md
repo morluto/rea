@@ -7048,6 +7048,7 @@
 * **verify:** own the Windows Android lifecycle MCP process ([#24905](https://github.com/morluto/rea/issues/24905)) ([3f2e034](https://github.com/morluto/rea/commit/3f2e03491415bc1f5c6f3cce8291d64db1b01b1d))
 * **verify:** supervise qlog verifier processes ([#25057](https://github.com/morluto/rea/issues/25057)) ([8b0f1fe](https://github.com/morluto/rea/commit/8b0f1fe2eebbaa2d862d5faedb32cbcdde6d50ba))
 * **verify:** supervise the packaged MCP smoke server ([#25134](https://github.com/morluto/rea/issues/25134)) ([9cfc415](https://github.com/morluto/rea/commit/9cfc4153e8f38880aeec1d872035b324ed3ce0d9))
+* **views:** check row selection on the projectors ([#26576](https://github.com/morluto/rea/issues/26576)) ([1181f41](https://github.com/morluto/rea/commit/1181f418711f0e24d6901acef4a7805df4b8a4a9))
 * **vitest:** isolate the module cache in each checkout ([#25295](https://github.com/morluto/rea/issues/25295)) ([2477409](https://github.com/morluto/rea/commit/24774097a776783ef522d05a983660ccb26309f8))
 * **vsix:** turn entry point rules into a table ([#24835](https://github.com/morluto/rea/issues/24835)) ([06337d8](https://github.com/morluto/rea/commit/06337d85c1c0f407a6fd8a082938d7a559fd9a23))
 * **wasm:** share the fake WABT tools ([#24647](https://github.com/morluto/rea/issues/24647)) ([d5b5d52](https://github.com/morluto/rea/commit/d5b5d525371ec3b8234132359de59aec9c1b2d67))
