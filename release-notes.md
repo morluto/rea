@@ -3625,6 +3625,7 @@
 * **ci:** read static task hashes once per fixture state ([#26285](https://github.com/morluto/rea/issues/26285)) ([87e46f1](https://github.com/morluto/rea/commit/87e46f16de1b48fd5f437882c407f5ef3118b9f2))
 * **ci:** read test paths and modes in one Git walk for shard planning ([#26437](https://github.com/morluto/rea/issues/26437)) ([c29e297](https://github.com/morluto/rea/commit/c29e2976e91c2c34706c09a46f9759d1a2a35746))
 * **ci:** recognize single-character punctuation before testing token patterns ([#22111](https://github.com/morluto/rea/issues/22111)) ([11229ce](https://github.com/morluto/rea/commit/11229ceb6cfc481769fc8a61424adf83f439af4a))
+* **ci:** reduce compression CPU for indexed coverage counters ([#26533](https://github.com/morluto/rea/issues/26533)) ([0d2f9ab](https://github.com/morluto/rea/commit/0d2f9aba1857d7c9d2b37ffbb1c199692e89eca5))
 * **ci:** reduce compression work for indexed coverage shards ([#26059](https://github.com/morluto/rea/issues/26059)) ([07fee89](https://github.com/morluto/rea/commit/07fee89e9973a73e887b43facf2ce31529491eb9))
 * **ci:** reduce fast test shard fanout ([#20259](https://github.com/morluto/rea/issues/20259)) ([7b82afc](https://github.com/morluto/rea/commit/7b82afc6c778e334cf6e07d8ccaff4d083f6f578))
 * **ci:** reduce garbage collection during full coverage merges ([#20662](https://github.com/morluto/rea/issues/20662)) ([84f5488](https://github.com/morluto/rea/commit/84f548873248493eb5a3f10054a90f7a013ec951))
