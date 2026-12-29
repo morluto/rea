@@ -182,13 +182,22 @@ fileInspectionTest(
         mapText,
         "Detailed map of segments",
         " 0001:0020 0003 C=CODE S=.text G=(none) M=UnitA ACBP=79",
+        " 0002:0020 0004 C=DATA S=.data G=DGROUP M=UnitC",
         " 0001:0020 0005 C=CODE S=.text G=(none) M=UnitB ACBP=79",
+        "Start Length Name Class",
+        " 0002:00400000 00000010H .data DATA",
+        " 0001:00400000 00000020H .rodata CONST",
       ].join("\r\n"),
     );
     for (const [collection, address, row, page] of [
       ["lines", "1:20", { kind: "line", source_line: "18" }, [4, 2]],
       ["segments", "1:20", { kind: "segment", module: "UnitB" }, [2, null]],
-      ["segment_summary", "1:400000", undefined, [1, null]],
+      [
+        "segment_summary",
+        "1:400000",
+        { kind: "segment_summary", segment_name: ".rodata" },
+        [2, null],
+      ],
     ] as const) {
       const args = { path, collection, address, offset: 1, limit: 1 };
       const result = await runCli(path, [
@@ -206,7 +215,7 @@ fileInspectionTest(
       expectCliMcpEvidenceParity(result.json, reply, path);
       expect(schema.parse(reply).normalized_result).toMatchObject({
         collection,
-        rows: row === undefined ? [] : [row],
+        rows: [row],
         page: { observed_matches: page[0], next_offset: page[1] },
       });
     }
