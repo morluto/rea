@@ -6365,6 +6365,7 @@
 * **electron:** check bridge syntax in the analyzer suite ([#25237](https://github.com/morluto/rea/issues/25237)) ([badc927](https://github.com/morluto/rea/commit/badc9279dcfb4f63222cc002be91cea02ed394fc))
 * **electron:** check fuse budgets on the provider ([#25364](https://github.com/morluto/rea/issues/25364)) ([28f4800](https://github.com/morluto/rea/commit/28f48009bac20b01ea9f70440f3c415546b3eb50))
 * **electron:** check wrapped call paths directly ([#25769](https://github.com/morluto/rea/issues/25769)) ([52cb65a](https://github.com/morluto/rea/commit/52cb65acba5918cc40d316e21e12ba7bda6b9032))
+* **electron:** compare hooked listeners with Node through one helper ([#26549](https://github.com/morluto/rea/issues/26549)) ([3281da8](https://github.com/morluto/rea/commit/3281da8007fe97aff52e3af9ef6fb5c0cf80d412))
 * **electron:** consolidate fuse descriptor faults and preflight recovery ([#24824](https://github.com/morluto/rea/issues/24824)) ([606c2e8](https://github.com/morluto/rea/commit/606c2e88cbebe896430a289ba32b097f0a6daeb6))
 * **electron:** consolidate fuse inspection and distinguish resolved paths ([#25111](https://github.com/morluto/rea/issues/25111)) ([cb9b0a2](https://github.com/morluto/rea/commit/cb9b0a24a8e447a8cde943dc7a522e0060965103))
 * **electron:** isolate active provider lifecycle tests ([#5116](https://github.com/morluto/rea/issues/5116)) ([e0fc18b](https://github.com/morluto/rea/commit/e0fc18be09f5d85a93608b025abf19d2736884c9))
