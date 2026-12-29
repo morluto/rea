@@ -166,8 +166,11 @@ npx rea-agents@latest setup --client cursor --tool-pack web
 ```
 
 Replace `cursor` with your app's setup ID. For a Windows, Mac or Linux
-program file, use `--tool-pack native`. If the program is still inside an
-archive or installer, use `--tool-pack files` to inspect its contents first.
+program file, use `--tool-pack native`. It reads file details and text strings
+and can run objdump, Rizin or GDB if you have them; Rizin and GDB commands can
+run code and change files. It leaves out deep analysis with tools such as
+Ghidra, so keep all tools if you want pseudocode or cross-references. To look
+inside an archive or installer, use `--tool-pack files`.
 To reopen a saved Evidence bundle and read selected pages of results,
 use `--tool-pack evidence`. You can also choose `android`, `web`, `dotnet`
 or `firmware`.
