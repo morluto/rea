@@ -6042,6 +6042,7 @@
 * **browser:** synchronize source map admission with the first fetch ([#19354](https://github.com/morluto/rea/issues/19354)) ([e5776f4](https://github.com/morluto/rea/commit/e5776f4173bf92c803301feac679ccc2ce1a8b9e))
 * **bundle:** compare relative and absolute path evidence across adapters ([#20733](https://github.com/morluto/rea/issues/20733)) ([e51aa7b](https://github.com/morluto/rea/commit/e51aa7b6e6d6a6b2b1a8a174a5d3134067ddc5e6))
 * **capabilities:** derive the native session tool list from its contract groups ([#10608](https://github.com/morluto/rea/issues/10608)) ([aa975f2](https://github.com/morluto/rea/commit/aa975f2a5a547ebbacefdf0452402834dd66852e))
+* **captures:** run both recording producers through one suite ([#26401](https://github.com/morluto/rea/issues/26401)) ([e3b2742](https://github.com/morluto/rea/commit/e3b2742eaf747c4c04e4c9edca3032724e014a54))
 * **captures:** verify heap recovery through the selected decoder ([#24784](https://github.com/morluto/rea/issues/24784)) ([ba3be75](https://github.com/morluto/rea/commit/ba3be75900d99db43ae1e6bb8702f570ff9b63c3))
 * **cargo:** remove duplicate cases and shrink the allowance inputs ([#24838](https://github.com/morluto/rea/issues/24838)) ([0ada743](https://github.com/morluto/rea/commit/0ada743ebc8e4946755079ef783d9529626ef951))
 * check debug companion refusals on every platform ([#26224](https://github.com/morluto/rea/issues/26224)) ([f80f02a](https://github.com/morluto/rea/commit/f80f02a4f82e07855befb476289e484c43ab579c))
