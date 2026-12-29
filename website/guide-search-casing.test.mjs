@@ -70,6 +70,7 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
             ["Überprüfen", "de-exact"],
             ["Überprüfen und schließen", "de-close"],
             ["Wohin führt „Notizen exportieren“?", "german"],
+            ["Où va « Exporter les notes de test » ?", "fr-test-notes"],
             ["Où va « Exporter les notes » ?", "french"],
             ["「Export notes」（匯出筆記）最終做了什麼？", "chinese"],
             ["检查 CSV 写入函数", "zh-writer"],
@@ -250,6 +251,10 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
   }
   assert.deepEqual(await lookup("solucao problemas"), ["#pt-troubleshooting"]);
   document.documentElement.lang = "fr-CA";
+  assert.deepEqual(await lookup("Où va « Exporter les notes » ?"), [
+    "#french",
+    "#fr-test-notes",
+  ]);
   assert.deepEqual(await lookup("solucao"), []);
   for (const query of [
     "exécuter aperçu",

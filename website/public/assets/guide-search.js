@@ -148,16 +148,14 @@ function foldGuideCharacters(text) {
 }
 
 function searchGuides(guides, query, normalize, labels, language) {
-  const terms = foldGuideCharacters(query)
-    .split(/\s+/)
-    .map(normalize)
-    .filter(Boolean);
+  const foldedQuery = foldGuideCharacters(query).replaceAll(/\s+/gu, " ");
+  const terms = foldedQuery.split(" ").map(normalize).filter(Boolean);
   if (!terms.length) return [];
   const compact = /^zh(?:-|$)/i.test(language)
     ? (text) =>
         text.replaceAll(/(?<=\p{Script=Han})\s+|\s+(?=\p{Script=Han})/gu, "")
     : (text) => text;
-  const phrase = compact(terms.join(" "));
+  const phrase = compact(normalize(foldedQuery));
   const variantsFor = (text) => {
     let variants = labels.get(text);
     if (!variants) {
