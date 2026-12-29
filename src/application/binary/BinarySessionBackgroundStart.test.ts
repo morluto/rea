@@ -19,6 +19,7 @@ import type {
 import { DeferredAnalysisClient } from "../../providers/DeferredAnalysisClient.js";
 import { SharedStartupAttempt } from "../../process/SharedStartupAttempt.js";
 import { openBinaryInputSchema } from "../../contracts/sessionLifecycleInputs.js";
+import { awaitAcknowledgement } from "../../../tests/fixtures/lifecycleAcknowledgement.js";
 import { AnalysisProviderRegistry } from "./AnalysisProviderRegistry.js";
 import { BinarySession } from "./BinarySession.js";
 import { SessionProviderRouter } from "./SessionProviderRouter.js";
@@ -40,10 +41,31 @@ class FakeGhidraClient implements AnalysisClient {
   failNextStart = false;
   dead = false;
   closeGate: Promise<void> | undefined;
+  onCloseEntered: (() => void) | undefined;
+  #resets = 0;
 
   releaseStart(): void {
     this.#release?.();
   }
+
+  resetProgram(): void {
+    this.#resets += 1;
+    this.#attempt = undefined;
+    this.#release = undefined;
+    this.#fail = undefined;
+  }
+
+  sessionResets: NonNullable<AnalysisClient["sessionResets"]> = () =>
+    this.#resets === 0
+      ? []
+      : [
+          {
+            provider_id: "ghidra",
+            reason: "active_request_cancelled",
+            count: this.#resets,
+            remediation: "Check the current Program before reapplying edits.",
+          },
+        ];
 
   failStart(): void {
     this.#fail?.(new Error("analysis exploded"));
@@ -107,6 +129,7 @@ class FakeGhidraClient implements AnalysisClient {
   };
 
   close: AnalysisClient["close"] = async () => {
+    this.onCloseEntered?.();
     await this.closeGate;
     this.closed += 1;
     this.#attempt?.close();
@@ -300,16 +323,31 @@ describe("background analysis start", () => {
     ).toBe(true);
     await settle();
     let releaseClose: (() => void) | undefined;
-    if (clients[0] !== undefined)
+    let signalCloseEntered: (() => void) | undefined;
+    const closeEntered = new Promise<void>((resolve) => {
+      signalCloseEntered = resolve;
+    });
+    if (clients[0] !== undefined) {
       clients[0].closeGate = new Promise<void>((resolve) => {
         releaseClose = resolve;
       });
+      clients[0].onCloseEntered = () => signalCloseEntered?.();
+    }
     const controller = new AbortController();
     const switching = session.open(other, { signal: controller.signal });
-    await settle();
-    controller.abort();
-    releaseClose?.();
-    expect((await switching).ok).toBe(false);
+    let switched: Awaited<typeof switching> | undefined;
+    try {
+      await awaitAcknowledgement(
+        closeEntered,
+        switching,
+        "retired client close",
+      );
+      controller.abort();
+    } finally {
+      releaseClose?.();
+      switched = await switching;
+    }
+    expect(switched?.ok).toBe(false);
     await settle();
     expect(session.activeTarget()?.path).toBe(target);
     expect(clients).toHaveLength(2);
@@ -317,6 +355,38 @@ describe("background analysis start", () => {
     expect((await analysisStart(session))?.state).toBe("preparing");
     clients[1]?.releaseStart();
     await settle();
+    expect((await analysisStart(session))?.state).toBe("ready");
+  });
+
+  it("restarts background preparation after a provider Program reset", async () => {
+    const { session, clients } = createSession();
+    const target = await createSessionExecutable();
+    expect(
+      (await session.open(target, { analysisMode: "background" })).ok,
+    ).toBe(true);
+    await settle();
+    clients[0]?.releaseStart();
+    await settle();
+    expect((await analysisStart(session))?.state).toBe("ready");
+    expect(clients[0]?.starts).toBe(1);
+    clients[0]?.resetProgram();
+    const reopened = await session.open(target, {
+      analysisMode: "background",
+    });
+    expect(reopened.ok).toBe(true);
+    if (reopened.ok) expect(reopened.analysisStart?.state).toBe("preparing");
+    await settle();
+    expect(clients).toHaveLength(1);
+    expect(clients[0]?.starts).toBe(2);
+    expect((await analysisStart(session))?.state).toBe("preparing");
+    clients[0]?.releaseStart();
+    await settle();
+    expect((await analysisStart(session))?.state).toBe("ready");
+    const again = await session.open(target, { analysisMode: "background" });
+    expect(again.ok).toBe(true);
+    if (again.ok) expect(again.analysisStart?.state).toBe("ready");
+    await settle();
+    expect(clients[0]?.starts).toBe(2);
     expect((await analysisStart(session))?.state).toBe("ready");
   });
 

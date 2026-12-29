@@ -154,6 +154,7 @@ export interface AnalysisStartState {
   readonly state: "preparing" | "ready" | "failed";
   readonly providerId: string;
   readonly error?: AnalysisError;
+  readonly sessionResetCount?: number;
 }
 
 interface CleanupFailureTracker {
@@ -431,24 +432,46 @@ export class BinarySession
       if (!imported.ok) return imported;
     }
     this.#active = { ...retained, target };
+    const analysisStart = this.#active.analysisStart;
     if (
       background &&
-      this.#active.analysisStart?.state !== "preparing" &&
-      this.#active.analysisStart?.state !== "ready"
+      analysisStart?.state !== "preparing" &&
+      (analysisStart?.state !== "ready" ||
+        this.#sessionResetCount(this.#active.client) !==
+          (analysisStart.sessionResetCount ?? 0))
     )
       this.#startBackgroundAnalysis(this.#active);
     return ok(target);
   }
 
+  #sessionResetCount(client: AnalysisClient): number {
+    return (client.sessionResets?.() ?? []).reduce(
+      (total, reset) => total + reset.count,
+      0,
+    );
+  }
+
   #startBackgroundAnalysis(binding: SessionBinding): void {
     const providerId = binding.route.binding?.identity.id ?? "ghidra";
-    binding.analysisStart = { state: "preparing", providerId };
+    const sessionResetCount = this.#sessionResetCount(binding.client);
+    binding.analysisStart = {
+      state: "preparing",
+      providerId,
+      sessionResetCount,
+    };
     const runId = binding.runId;
     const settle = (result: Result<null, AnalysisError>): void => {
       const active = this.#active;
       if (active === undefined || active.runId !== runId) return;
+      if (
+        result.ok &&
+        this.#sessionResetCount(active.client) !== sessionResetCount
+      ) {
+        this.#startBackgroundAnalysis(active);
+        return;
+      }
       active.analysisStart = result.ok
-        ? { state: "ready", providerId }
+        ? { state: "ready", providerId, sessionResetCount }
         : { state: "failed", providerId, error: result.error };
     };
     const attempt = (async (): Promise<Result<null, AnalysisError>> => {
@@ -1781,13 +1804,11 @@ export class BinarySession
       currentBinding.runId === sessionBinding?.runId
     ) {
       currentBinding.nativeSourceAdmitted = true;
-      if (
-        currentBinding.analysisStart !== undefined &&
-        currentBinding.analysisStart.state !== "ready"
-      )
+      if (currentBinding.analysisStart !== undefined)
         currentBinding.analysisStart = {
           state: "ready",
           providerId: currentBinding.analysisStart.providerId,
+          sessionResetCount: this.#sessionResetCount(currentBinding.client),
         };
     }
     if (
