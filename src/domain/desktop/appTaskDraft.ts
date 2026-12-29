@@ -220,6 +220,7 @@ const plainChange = (
     difference ?? diffStateViews(format, baseline.view, final.view);
   return {
     ...change,
+    forCounts: change,
     added: change.added.map(keyEntryPointer),
     changed: change.changed.map(keyEntryPointer),
     removed: change.removed.map(keyEntryPointer),
@@ -310,7 +311,7 @@ const valueSuggestions = (
   const removals =
     format === "keyfile"
       ? { checks: [], remaining: change.removed }
-      : jsonRemovals(file, ends, members.removed);
+      : jsonRemovals(file, ends, members);
   listed.push(...removals.checks);
   for (const entry of removals.remaining) {
     const at = pointer(entry);
@@ -323,8 +324,8 @@ const valueSuggestions = (
   const counts = jsonCounts(
     file,
     {
-      added: [...new Set([...change.added, ...members.added])],
-      removed: removals.remaining,
+      added: [...new Set([...change.added, ...members.forCounts.added])],
+      removed: members.forCounts.removed,
       changed: change.changed,
     },
     ends,

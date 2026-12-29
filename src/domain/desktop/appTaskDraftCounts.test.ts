@@ -115,6 +115,52 @@ describe("counts across independently edited lists", () => {
   });
 });
 
+it.each(["json", "zip", "xml"] as const)(
+  "checks both %s lists when the first fills the listed paths",
+  (format) => {
+    const file = `Documents/board.${format}`;
+    const cards = Array.from({ length: 101 }, (_, index) => ({
+      id: String(index),
+      title: `Card ${String(index)}`,
+      done: false,
+    }));
+    const links = Array.from({ length: 16 }, (_, index) => String(index));
+    type Board = { cards: typeof cards; links: typeof links };
+    const view = (data: Board) => {
+      if (format === "json") return data;
+      if (format === "zip") return jsonStateArchive(data);
+      return xml(
+        `<board>${data.cards.map(({ id }) => `<card id="${id}"/>`).join("")}${data.links.map((id) => `<link id="${id}"/>`).join("")}</board>`,
+      );
+    };
+    for (const length of [41, 101]) {
+      const large = { cards: cards.slice(0, length), links };
+      const small = { cards: cards.slice(0, 1), links: links.slice(0, 1) };
+      const edits: [Board, Board][] = [
+        [small, large],
+        [large, small],
+        [large, { ...small, links: [] }],
+      ];
+      for (const [before, after] of edits) {
+        const { suggested, guards } = draftFile(
+          file,
+          format,
+          view(before),
+          view(after),
+        );
+        const accepts = (data: Board) =>
+          passing(file, view(data), [...suggested, ...guards], format).every(
+            Boolean,
+          );
+        expect(accepts(after)).toBe(true);
+        expect(accepts({ ...after, links: before.links })).toBe(false);
+        expect(accepts({ ...after, cards: before.cards })).toBe(false);
+        expect(suggested.length).toBeLessThanOrEqual(10);
+      }
+    }
+  },
+);
+
 describe("bulk edits beyond the draft's suggestion limit", () => {
   const board = (format: "json" | "zip" | "xml", types: string[]) => {
     const cards = types.map((type, i) => ({ id: `card-${String(i)}`, type }));
@@ -124,33 +170,6 @@ describe("bulk edits beyond the draft's suggestion limit", () => {
       `<board>${cards.map(({ id, type }) => `<card id="${id}" type="${type}"/>`).join("")}</board>`,
     );
   };
-
-  it.each(["import", "remove", "clear"])(
-    "checks the second list when card fields fill the listed paths during %s",
-    (operation) => {
-      const file = "Documents/board.json";
-      const cards = Array.from({ length: 41 }, (_, index) => ({
-        id: String(index),
-        title: `Card ${String(index)}`,
-        done: false,
-      }));
-      const links = Array.from({ length: 16 }, (_, index) => String(index));
-      const full = { cards, links };
-      const small = {
-        cards: cards.slice(0, 1),
-        links: operation === "clear" ? [] : links.slice(0, 1),
-      };
-      const [before, after] =
-        operation === "import" ? [small, full] : [full, small];
-      const { suggested, guards } = draftFile(file, "json", before, after);
-      const accepts = (view: typeof full) =>
-        passing(file, view, [...suggested, ...guards], "json").every(Boolean);
-      expect(accepts(after)).toBe(true);
-      expect(accepts({ ...after, links: before.links })).toBe(false);
-      expect(accepts({ ...after, cards: before.cards })).toBe(false);
-      expect(suggested.length).toBeLessThanOrEqual(10);
-    },
-  );
 
   it("counts imported notes when one new task fills the listed JSON paths", () => {
     const file = "Documents/board.json";

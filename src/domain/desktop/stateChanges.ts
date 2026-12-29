@@ -3,7 +3,7 @@ import type { JsonValue } from "../jsonValue.js";
 import { countValues } from "../valueCounts.js";
 import type { DesktopStateFormat } from "./stateFormats.js";
 import { holdsTagOnly, pairMembers } from "./memberPairing.js";
-import { memberLookup } from "./viewPointer.js";
+import { isXmlElement, memberLookup } from "./viewPointer.js";
 import { zipEntryFormatAt, zipLeavesOut } from "./zipView.js";
 import { textViewLines } from "./desktopTextSyntax.js";
 import { isRecord, ownField } from "../../kernel/isRecord.js";
@@ -61,6 +61,7 @@ interface WalkOptions {
   readonly generated?: GeneratedRecordIds | undefined;
   readonly keyed?: boolean;
   readonly outermost?: boolean;
+  readonly unlisted?: { added: string[]; removed: string[] };
   readonly format?: (
     pointer: string,
     older: boolean,
@@ -201,6 +202,7 @@ const walk = (
   };
   if (Array.isArray(from) && into.keyed === true) {
     const list = parent;
+    const format = into.format?.(list, into.older === true);
     const members = keyedMembers(
       from,
       other,
@@ -208,14 +210,27 @@ const walk = (
         generated: into.generated,
         older: into.older === true,
         list,
-        format: into.format?.(list, into.older === true),
+        format,
         otherFormat: into.format?.(list, into.older !== true),
       },
       into.memo,
     );
+    const unlisted = into.older ? into.unlisted?.removed : into.unlisted?.added;
+    let seen: Set<string> | undefined;
+    const sampleForCounts = (item: JsonValue, key: string) => {
+      if (!unlisted || unlisted.length === MAX_LISTED) return;
+      const tag = format === "xml" && isXmlElement(item) ? item.name : "";
+      if (seen?.has(tag)) return;
+      const pointer = `${list}/${escapeJsonPointerToken(key)}`;
+      if (pointer.length > MAX_LISTED_POINTER) return;
+      (seen ??= new Set()).add(tag);
+      if (into.missing.listed.length === MAX_LISTED) unlisted.push(pointer);
+    };
     from.forEach((item, index) => {
       const member = members[index];
-      if (member !== undefined) visit(member.key, item, member.counterpart);
+      if (member === undefined) return;
+      if (member.counterpart === undefined) sampleForCounts(item, member.key);
+      visit(member.key, item, member.counterpart);
     });
   } else if (Array.isArray(from) || isRecord(from)) {
     const lookup = memberLookup(
@@ -517,12 +532,26 @@ export const diffNamedMembers = (
   before: JsonValue,
   after: JsonValue,
   format: "json" | "xml" | "zip" = "xml",
-): DesktopStateDifference =>
-  compareTrees(before, after, {
+) => {
+  const unlisted: { added: string[]; removed: string[] } = {
+    added: [],
+    removed: [],
+  };
+  const change = compareTrees(before, after, {
     keyed: true,
     outermost: true,
+    unlisted,
     format: format === "zip" ? archiveFormat(after, before) : () => format,
   });
+  return {
+    ...change,
+    forCounts: {
+      ...change,
+      added: [...change.added, ...unlisted.added],
+      removed: [...change.removed, ...unlisted.removed],
+    },
+  };
+};
 
 const archiveFormat =
   (after: JsonValue, before: JsonValue) =>

@@ -175,22 +175,27 @@ const namedArrays = (ends: Ends, list: string) => {
 export const jsonRemovals = (
   file: string,
   ends: Ends,
-  removed: readonly string[],
+  change: {
+    readonly removed: readonly string[];
+    readonly forCounts: Pick<DesktopStateDifference, "removed">;
+  },
   canCount: (list: string) => boolean = () => true,
 ) => {
   const cleared = new Set<string>();
-  const remaining: string[] = [];
-  for (const pointer of removed) {
-    const list = pointer.slice(0, pointer.lastIndexOf("/"));
+  const parent = (pointer: string) =>
+    pointer.slice(0, pointer.lastIndexOf("/"));
+  for (const pointer of change.forCounts.removed) {
+    const list = parent(pointer);
     if (cleared.has(list)) continue;
     const arrays = namedArrays(ends, list);
     if (arrays?.seed?.length && arrays.end.length === 0 && canCount(list))
       cleared.add(list);
-    else remaining.push(pointer);
   }
   return {
     checks: [...cleared].map((list) => countOf(file, { list }, 0)),
-    remaining,
+    remaining: change.removed.filter(
+      (pointer) => !cleared.has(parent(pointer)),
+    ),
   };
 };
 

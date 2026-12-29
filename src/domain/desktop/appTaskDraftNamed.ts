@@ -420,7 +420,7 @@ const renamedFrom = (collected: Collected, pointer: string) => {
 
 const collectChecks = (
   context: CollectContext,
-  change: DesktopStateDifference,
+  change: ReturnType<typeof diffNamedMembers>,
 ): Collected & { readonly runs: ReturnType<typeof readsText> } => {
   const collected: Collected = {
     context,
@@ -452,10 +452,15 @@ const collectChecks = (
       completeJsonEntry(view, list) && named(collected, view, list);
     const canCount = (list: string) =>
       readableJson(ends.baseline, list) && readableJson(ends.final, list);
-    const removals = jsonRemovals(context.file, ends, removed, canCount);
+    const removals = jsonRemovals(
+      context.file,
+      ends,
+      { ...change, removed },
+      canCount,
+    );
     const resized = jsonCounts(
       context.file,
-      { added: change.added, removed: removals.remaining, changed: [] },
+      { ...change.forCounts, changed: [] },
       ends,
       canCount,
     );
@@ -559,7 +564,7 @@ const namedDraftWithin = (
       covered: texts.covers,
       coveredRun: checks.runs,
     },
-    xmlChange(change, ends, tree),
+    xmlChange(change.forCounts, ends, tree),
   );
   const clean = withMemberCounts(
     [
