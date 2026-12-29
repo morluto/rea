@@ -319,8 +319,11 @@ it("refuses cumulative UTF-8 output before staging the record that exceeds heap 
       resource: "memory",
       reportedLimits: { available_heap_bytes: 10 * 1024 * 1024 },
       partialObservation: {
-        summary: { total: 3, succeeded: 1, failed: 0 },
-        items: [{ id: "a", status: "ok" }],
+        summary: { total: 3, succeeded: 2, failed: 0 },
+        items: [
+          { id: "a", status: "ok" },
+          { id: "b", status: "ok" },
+        ],
       },
     },
   });

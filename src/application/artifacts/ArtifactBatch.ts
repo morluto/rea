@@ -246,7 +246,6 @@ const readStagedRecords = async (
         items.push(recordSchema.parse(parsed.value));
         recoveredBytes += size;
       } else if (inFlight !== undefined) {
-        requireReportHeadroom(recoveredBytes + inFlight.size, host);
         items.push(inFlight.record);
         recoveredBytes += inFlight.size;
         if (inFlight.record.status === "ok") summary.succeeded++;
