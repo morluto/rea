@@ -1,0 +1,234 @@
+import { buildSchema, introspectionFromSchema } from "graphql";
+import { createHash } from "node:crypto";
+import { expect, it } from "vitest";
+import { parseGraphqlIntrospectionSteps } from "./parseGraphqlContract.js";
+import { graphqlContractSchema } from "./graphqlContract.js";
+import type { GraphqlSourceDocument } from "./GraphqlDocuments.js";
+
+const artifactFor = (text: string) => ({
+  path: "/fixtures/introspection.json",
+  sha256: createHash("sha256").update(text).digest("hex"),
+  bytes: Buffer.byteLength(text),
+});
+const parse = (document: unknown, operations?: string) => {
+  const text = JSON.stringify(document);
+  const operationDocument: GraphqlSourceDocument | undefined =
+    operations === undefined
+      ? undefined
+      : {
+          text: operations,
+          artifact: {
+            path: "/fixtures/operations.graphql",
+            sha256: createHash("sha256").update(operations).digest("hex"),
+            bytes: Buffer.byteLength(operations),
+          },
+        };
+  const steps = parseGraphqlIntrospectionSteps(
+    document,
+    artifactFor(text),
+    operationDocument,
+  );
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+};
+const successful = (document: unknown, operations?: string) => {
+  const result = parse(document, operations);
+  if (!result.ok) throw result.error;
+  return graphqlContractSchema.parse(result.value);
+};
+const introspection = () =>
+  introspectionFromSchema(
+    buildSchema(`
+      schema { query: Root mutation: Mut }
+      interface Node { id: ID! }
+      type User implements Node { id: ID! name: String friends: [User!]! }
+      type Root { viewer: User node: Node }
+      type Mut { rename: User }
+      enum Role { ADMIN USER }
+      union Any = User | Root
+      scalar Date
+      input Filter { role: Role since: Date }
+    `),
+  ) as unknown as {
+    __schema: {
+      types: Record<string, unknown>[];
+      [key: string]: unknown;
+    };
+  };
+
+it("imports a data-wrapped introspection result with pointer provenance and operation bindings", () => {
+  const report = successful(
+    { data: introspection() },
+    "query Q { me: viewer { label: name friends { id } } }",
+  );
+  expect(report.format).toBe("graphql-introspection-json");
+  expect(report.decoder_profile).toBe(
+    "graphql-introspection-json-field-bindings-v1",
+  );
+  expect(report.offset_units).toBe("json-pointer");
+  expect(report.model_roots).toEqual({
+    query: "Root",
+    mutation: "Mut",
+    subscription: null,
+  });
+  expect(report.types.find((row) => row.name === "User")).toMatchObject({
+    kind: "object",
+    extension: false,
+    interfaces: ["Node"],
+    source: {
+      role: "schema",
+      start_utf16: null,
+      source_pointer: expect.stringMatching(/^\/data\/__schema\/types\/\d+$/),
+    },
+  });
+  expect(
+    report.fields
+      .filter((row) => row.owner_type_name === "User")
+      .map((row) => [row.field_key, row.type_ref, row.named_type]),
+  ).toEqual([
+    ["User.id", "ID!", "ID"],
+    ["User.name", "String", "String"],
+    ["User.friends", "[User!]!", "User"],
+  ]);
+  expect(
+    report.fields.find((row) => row.field_key === "Filter.role"),
+  ).toMatchObject({ kind: "input", type_ref: "Role" });
+  expect(report.types.find((row) => row.name === "Any")?.members).toEqual([
+    "User",
+    "Root",
+  ]);
+  expect(
+    report.references.map((row) => [
+      row.field_name,
+      row.response_key,
+      row.parent_type_name,
+      row.state,
+    ]),
+  ).toEqual([
+    ["viewer", "me", "Root", "resolved"],
+    ["name", "label", "User", "resolved"],
+    ["friends", "friends", "User", "resolved"],
+    ["id", "id", "User", "resolved"],
+  ]);
+  for (const reference of report.references) {
+    const field = report.fields.find(
+      (row) => row.field_id === reference.schema_field_id,
+    )!;
+    expect(field.field_key).toBe(
+      reference.parent_type_name + "." + reference.field_name,
+    );
+  }
+  expect(report.diagnostics).toEqual([]);
+  expect(report.source_coverage).toMatchObject({
+    status: "complete-within-scope",
+    schema_declarations: "complete",
+    schema_model: "constructed",
+    endpoint_behavior: "unknown",
+  });
+  expect(report.limitations.join(" ")).toContain("No endpoint was contacted");
+});
+
+it("imports a bare __schema result", () => {
+  const report = successful(introspection());
+  expect(report.types.some((row) => row.name === "Root")).toBe(true);
+  expect(
+    report.types.find((row) => row.name === "Root")?.source.source_pointer,
+  ).toMatch(/^\/__schema\/types\/\d+$/);
+});
+
+it("reports missing referenced types and keeps declarations when no model can be built", () => {
+  const document = introspection();
+  document.__schema.types = document.__schema.types.filter(
+    (type) => type.name !== "User",
+  );
+  const report = successful({ data: document }, "query Q { viewer { name } }");
+  expect(report.types.some((row) => row.name === "Root")).toBe(true);
+  expect(report.model_roots.query).toBe("Root");
+  expect(report.diagnostics.map((row) => row.code)).toContain(
+    "introspection-type-missing",
+  );
+  expect(
+    report.diagnostics.find((row) => row.code === "introspection-type-missing")
+      ?.message,
+  ).toContain("User");
+  expect(report.source_coverage).toMatchObject({
+    status: "partial",
+    schema_declarations: "partial",
+    schema_model: "unavailable",
+  });
+  expect(report.references[0]).toMatchObject({
+    field_name: "viewer",
+    state: "unknown",
+    reason: "schema-model-unavailable",
+    schema_field_id: null,
+  });
+});
+
+it("reports partial field, interface and error coverage explicitly", () => {
+  const document = introspection();
+  for (const type of document.__schema.types) {
+    if (type.name === "User") {
+      delete type.fields;
+      type.interfaces = null;
+    }
+    if (type.name === "Role") type.enumValues = null;
+    if (type.name === "Any") type.possibleTypes = null;
+  }
+  const report = successful({
+    data: document,
+    errors: [{ message: "partial result" }],
+  });
+  expect(report.diagnostics.map((row) => row.code)).toEqual(
+    expect.arrayContaining([
+      "introspection-errors-present",
+      "introspection-fields-unavailable",
+      "introspection-interfaces-unavailable",
+      "introspection-enum-values-unavailable",
+      "introspection-possible-types-unavailable",
+    ]),
+  );
+  expect(report.fields.some((row) => row.owner_type_name === "User")).toBe(
+    false,
+  );
+  expect(report.source_coverage.status).toBe("partial");
+});
+
+it("skips malformed type and field entries with diagnostics", () => {
+  const document = introspection();
+  document.__schema.types.push(
+    { kind: "OBJECT" },
+    { name: "Odd", kind: "WIDGET" },
+  );
+  const root = document.__schema.types.find((type) => type.name === "Root")!;
+  (root.fields as unknown[]).push(
+    { name: "broken", type: { kind: "NON_NULL", name: null, ofType: null } },
+    { type: { kind: "SCALAR", name: "String", ofType: null } },
+  );
+  const report = successful(document);
+  expect(
+    report.diagnostics.filter(
+      (row) => row.code === "introspection-type-malformed",
+    ),
+  ).toHaveLength(2);
+  expect(
+    report.diagnostics.filter(
+      (row) => row.code === "introspection-field-malformed",
+    ),
+  ).toHaveLength(2);
+  expect(report.fields.some((row) => row.name === "broken")).toBe(false);
+  expect(report.source_coverage.status).toBe("partial");
+});
+
+it("refuses JSON without a __schema object and retains partial provenance", () => {
+  const result = parse({ data: { viewer: { name: "x" } } });
+  if (result.ok) throw new Error("Expected an input refusal");
+  expect(result.error._tag).toBe("AnalysisInputError");
+  const partial = graphqlContractSchema.parse(result.error.partialObservation);
+  expect(partial.format).toBe("graphql-introspection-json");
+  expect(partial.diagnostics.map((row) => row.code)).toContain(
+    "introspection-schema-unavailable",
+  );
+  expect(partial.source_coverage.status).toBe("partial");
+});

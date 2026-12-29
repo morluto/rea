@@ -1,4 +1,10 @@
-import { buildASTSchema, version, type GraphQLSchema } from "graphql";
+import {
+  buildASTSchema,
+  buildClientSchema,
+  version,
+  type GraphQLSchema,
+  type IntrospectionQuery,
+} from "graphql";
 import { AnalysisError } from "../analysisErrorBase.js";
 import {
   AnalysisInputError,
@@ -6,7 +12,10 @@ import {
 } from "../analysisErrorCore.js";
 import { err, ok, type Result } from "../result.js";
 import type { GraphqlContract } from "./graphqlContract.js";
-import { API_CONTRACT_OPERATION } from "./apiContract.js";
+import {
+  API_CONTRACT_OPERATION,
+  type ApiContractArtifact,
+} from "./apiContract.js";
 import { GraphqlInventory } from "./GraphqlInventory.js";
 import {
   GraphqlDocumentRefusal,
@@ -16,6 +25,41 @@ import {
 } from "./GraphqlDocuments.js";
 import { collectGraphqlSchemaFacts } from "./GraphqlSchemaFacts.js";
 import { collectGraphqlOperationFacts } from "./GraphqlOperationFacts.js";
+import { collectGraphqlIntrospectionFacts } from "./GraphqlIntrospectionFacts.js";
+
+function* finishWithOperations(
+  inventory: GraphqlInventory,
+  model: GraphQLSchema | undefined,
+  operations?: GraphqlSourceDocument,
+): Generator<void, Result<GraphqlContract, AnalysisError>> {
+  yield;
+  if (operations !== undefined) {
+    try {
+      const operationDocument = parseGraphqlDocument(operations, "operations");
+      yield* collectGraphqlOperationFacts(
+        operationDocument,
+        operations,
+        inventory,
+        model,
+      );
+    } catch (cause) {
+      if (!(cause instanceof GraphqlDocumentRefusal)) throw cause;
+      inventory.diagnostic(
+        "operations-parse-refused",
+        "The operation document was refused by the GraphQL syntax/parser allowance checks; inspect this source location and the documented parser allowances.",
+        "operations",
+        cause.source,
+      );
+    }
+  }
+  return ok(inventory.finish());
+}
+
+const modelRoots = (constructed: GraphQLSchema) => ({
+  query: constructed.getQueryType()?.name ?? null,
+  mutation: constructed.getMutationType()?.name ?? null,
+  subscription: constructed.getSubscriptionType()?.name ?? null,
+});
 
 export function* parseGraphqlContractSteps(
   schema: GraphqlSourceDocument,
@@ -34,13 +78,8 @@ export function* parseGraphqlContractSteps(
     let model: GraphQLSchema | undefined;
     try {
       const constructed = buildASTSchema(document);
-      const roots = {
-        query: constructed.getQueryType()?.name ?? null,
-        mutation: constructed.getMutationType()?.name ?? null,
-        subscription: constructed.getSubscriptionType()?.name ?? null,
-      };
       inventory.schemaModel = "constructed";
-      inventory.roots = roots;
+      inventory.roots = modelRoots(constructed);
       model = constructed;
     } catch (cause) {
       const constraint = graphqlRuntimeConstraint(
@@ -56,30 +95,7 @@ export function* parseGraphqlContractSteps(
         "schema",
       );
     }
-    yield;
-    if (operations !== undefined) {
-      try {
-        const operationDocument = parseGraphqlDocument(
-          operations,
-          "operations",
-        );
-        yield* collectGraphqlOperationFacts(
-          operationDocument,
-          operations,
-          inventory,
-          model,
-        );
-      } catch (cause) {
-        if (!(cause instanceof GraphqlDocumentRefusal)) throw cause;
-        inventory.diagnostic(
-          "operations-parse-refused",
-          "The operation document was refused by the GraphQL syntax/parser allowance checks; inspect this source location and the documented parser allowances.",
-          "operations",
-          cause.source,
-        );
-      }
-    }
-    return ok(inventory.finish());
+    return yield* finishWithOperations(inventory, model, operations);
   } catch (cause) {
     let error: AnalysisError;
     if (cause instanceof GraphqlDocumentRefusal) {
@@ -106,5 +122,71 @@ export function* parseGraphqlContractSteps(
     else throw cause;
     error.retainPartialObservation(inventory.finish(true));
     return err(error);
+  }
+}
+
+export function* parseGraphqlIntrospectionSteps(
+  document: unknown,
+  artifact: ApiContractArtifact,
+  operations?: GraphqlSourceDocument,
+  maxFactBytes?: number,
+): Generator<void, Result<GraphqlContract, AnalysisError>> {
+  const inventory = new GraphqlInventory(
+    artifact,
+    operations?.artifact ?? null,
+    version,
+    maxFactBytes,
+    operations !== undefined,
+    "graphql-introspection-json",
+  );
+  try {
+    const schema = yield* collectGraphqlIntrospectionFacts(
+      document,
+      artifact,
+      inventory,
+    );
+    if (schema === undefined) {
+      const error = new AnalysisInputError(
+        API_CONTRACT_OPERATION,
+        { cause: undefined },
+        [
+          {
+            path: ["path"],
+            reason: "invalid_format",
+            message:
+              "The selected file is not a GraphQL introspection JSON result with a __schema object at the top level or under data.",
+          },
+        ],
+      );
+      error.retainPartialObservation(inventory.finish(true));
+      return err(error);
+    }
+    let model: GraphQLSchema | undefined;
+    try {
+      const constructed = buildClientSchema({
+        __schema: schema,
+      } as unknown as IntrospectionQuery);
+      inventory.schemaModel = "constructed";
+      inventory.roots = modelRoots(constructed);
+      model = constructed;
+    } catch (cause) {
+      const constraint = graphqlRuntimeConstraint(
+        cause,
+        "schema",
+        "buildClientSchema",
+      );
+      if (constraint !== undefined) throw constraint;
+      if (!(cause instanceof Error)) throw cause;
+      inventory.diagnostic(
+        "schema-model-unavailable",
+        "The supplied introspection result could not construct a schema model, so it may be partial or malformed. Declaration occurrences remain available; bindings stay unknown.",
+        "schema",
+      );
+    }
+    return yield* finishWithOperations(inventory, model, operations);
+  } catch (cause) {
+    if (!(cause instanceof AnalysisError)) throw cause;
+    cause.retainPartialObservation(inventory.finish(true));
+    return err(cause);
   }
 }

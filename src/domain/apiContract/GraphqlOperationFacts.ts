@@ -37,9 +37,13 @@ const reference = (
     parent = info?.getParentType();
   const position = field?.astNode?.loc?.start;
   const fieldId =
-    position === undefined
+    (position === undefined
       ? undefined
-      : inventory.fieldIdsByStart.get(position);
+      : inventory.fieldIdsByStart.get(position)) ??
+    (field == null || parent == null
+      ? undefined
+      : (inventory.fieldIdsByKey.get(parent.name + "." + field.name) ??
+        undefined));
   const source = graphqlSource(input.artifact, "operations", node);
   const state =
     fieldId !== undefined
@@ -51,7 +55,9 @@ const reference = (
     fieldId !== undefined
       ? null
       : field != null
-        ? "no-sdl-source"
+        ? inventory.format === "graphql-introspection-json"
+          ? "no-schema-source"
+          : "no-sdl-source"
         : info === undefined
           ? "schema-model-unavailable"
           : parent == null

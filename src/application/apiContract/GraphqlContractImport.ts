@@ -7,7 +7,12 @@ import type { ApiContractArtifact } from "../../domain/apiContract/apiContract.j
 import type { InspectApiContractInput } from "../../domain/apiContract/apiContractQuery.js";
 import { graphqlContractSchema } from "../../domain/apiContract/graphqlContract.js";
 import { GraphqlInventory } from "../../domain/apiContract/GraphqlInventory.js";
-import { parseGraphqlContractSteps } from "../../domain/apiContract/parseGraphqlContract.js";
+import {
+  parseGraphqlContractSteps,
+  parseGraphqlIntrospectionSteps,
+} from "../../domain/apiContract/parseGraphqlContract.js";
+import { parseUtf8Json } from "../Utf8JsonInput.js";
+import { API_CONTRACT_OPERATION } from "../../domain/apiContract/apiContract.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import {
   artifactFailureObservation,
@@ -23,7 +28,10 @@ import {
   readApiContract,
 } from "./ApiContractRead.js";
 
-type GraphqlInput = Extract<InspectApiContractInput, { format: "graphql-sdl" }>;
+type GraphqlInput = Extract<
+  InspectApiContractInput,
+  { format: "graphql-sdl" | "graphql-introspection-json" }
+>;
 const decode = (
   bytes: Buffer,
   parameter: string,
@@ -46,6 +54,28 @@ const decode = (
       ),
     );
   }
+};
+
+const decodeIntrospection = (
+  bytes: Buffer,
+  path: string,
+): Result<unknown, AnalysisError> => {
+  const memoryFailure = apiContractParseMemoryFailure(
+    bytes.length,
+    "Insufficient parser headroom for the admitted JSON representation expansion.",
+    "Select a smaller complete document or free parser memory; paging a reply does not reduce JSON parsing work.",
+  );
+  if (memoryFailure !== undefined) return err(memoryFailure);
+  const parsed = parseUtf8Json(bytes, API_CONTRACT_OPERATION, path);
+  return parsed.ok
+    ? ok(parsed.value)
+    : err(
+        apiContractFormatFailure(
+          parsed.userMessage ??
+            "The selected GraphQL introspection document is not valid JSON. Check syntax in the selected file, or set format to graphql-sdl for SDL text.",
+          { cause: parsed.cause },
+        ),
+      );
 };
 
 const retainFailure = (
@@ -77,6 +107,7 @@ const retainFailure = (
         version,
         input.max_fact_bytes,
         input.operations_path !== undefined,
+        input.format,
       ).finish(true);
   const projected = apiContractEvidence(input, report);
   retainProjectedArtifactObservation(failure, prior, projected);
@@ -91,11 +122,16 @@ export const importGraphqlContract = async (
   const loaded = await readApiContract(input, resources, signal);
   if (!loaded.ok) return loaded;
   const { artifact, bytes: schemaBytes } = loaded.value;
-  const schemaText = await decodeApiContractSnapshot(signal, () =>
-    decode(schemaBytes, "path"),
-  );
-  if (!schemaText.ok)
-    return retainFailure(schemaText.error, input, artifact, null);
+  const introspection = input.format === "graphql-introspection-json";
+  const schemaDocument = introspection
+    ? await decodeApiContractSnapshot(signal, () =>
+        decodeIntrospection(schemaBytes, input.path),
+      )
+    : await decodeApiContractSnapshot(signal, () =>
+        decode(schemaBytes, "path"),
+      );
+  if (!schemaDocument.ok)
+    return retainFailure(schemaDocument.error, input, artifact, null);
   let operations: { artifact: ApiContractArtifact; text: string } | undefined;
   if (input.operations_path !== undefined) {
     const second = await readApiContract(
@@ -117,11 +153,18 @@ export const importGraphqlContract = async (
     operations = { artifact: secondArtifact, text: text.value };
   }
   const parsed = await completeApiContractSteps(
-    parseGraphqlContractSteps(
-      { artifact, text: schemaText.value },
-      operations,
-      input.max_fact_bytes,
-    ),
+    introspection
+      ? parseGraphqlIntrospectionSteps(
+          schemaDocument.value,
+          artifact,
+          operations,
+          input.max_fact_bytes,
+        )
+      : parseGraphqlContractSteps(
+          { artifact, text: schemaDocument.value as string },
+          operations,
+          input.max_fact_bytes,
+        ),
     signal,
   );
   if (!parsed.ok)

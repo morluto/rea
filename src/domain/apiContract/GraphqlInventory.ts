@@ -8,7 +8,9 @@ import {
 } from "./apiContract.js";
 import {
   GRAPHQL_CONTRACT_PROFILE,
+  GRAPHQL_INTROSPECTION_PROFILE,
   type GraphqlContract,
+  type GraphqlContractFormat,
   type GraphqlSource,
 } from "./graphqlContract.js";
 
@@ -38,6 +40,7 @@ export class GraphqlInventory {
   readonly spreads: GraphqlContract["fragment_spreads"] = [];
   readonly diagnostics: GraphqlContract["diagnostics"] = [];
   readonly fieldIdsByStart = new Map<number, string>();
+  readonly fieldIdsByKey = new Map<string, string | null>();
   schemaDeclarations: GraphqlContract["source_coverage"]["schema_declarations"] =
     "unavailable";
   schemaModel: GraphqlContract["source_coverage"]["schema_model"] =
@@ -55,6 +58,7 @@ export class GraphqlInventory {
     readonly interpreterVersion: string,
     maxFactBytes = API_CONTRACT_FACT_BYTES,
     requestedOperations = operationArtifact !== null,
+    readonly format: GraphqlContractFormat = "graphql-sdl",
   ) {
     this.#retainedBytes = new Budget(maxFactBytes);
     this.operations = requestedOperations ? "unavailable" : "not-supplied";
@@ -112,19 +116,23 @@ export class GraphqlInventory {
       unknownReferences > 0 ||
       unresolvedSpreads > 0 ||
       this.diagnostics.length > 0;
+    const introspection = this.format === "graphql-introspection-json";
+    const profile = introspection
+      ? GRAPHQL_INTROSPECTION_PROFILE
+      : GRAPHQL_CONTRACT_PROFILE;
     return {
       kind: "graphql-contract",
-      format: "graphql-sdl",
+      format: this.format,
       contract_id: prefixedCanonicalId("graphql_contract", [
         this.artifact.sha256,
         this.operationArtifact?.sha256 ?? null,
-        GRAPHQL_CONTRACT_PROFILE,
+        profile,
       ]),
-      decoder_profile: GRAPHQL_CONTRACT_PROFILE,
+      decoder_profile: profile,
       interpreter: { id: "graphql-js", version: this.interpreterVersion },
       artifact: this.artifact,
       operations_artifact: this.operationArtifact,
-      offset_units: "utf16-code-units",
+      offset_units: introspection ? "json-pointer" : "utf16-code-units",
       model_roots: this.roots,
       types: this.types,
       fields: this.fields,
@@ -160,11 +168,17 @@ export class GraphqlInventory {
               "Import stopped before the requested interpretation completed; retained rows are partial observations.",
             ]
           : []),
-        "Facts describe supplied SDL and operation text. Schema field bindings are derivations from that SDL and the identified GraphQL library model; reachability, execution and authorization remain unknown.",
-        "Only type/field declarations, operation/fragment owners, field bindings and explicit fragment-spread edges are interpreted. Arguments, defaults, descriptions, directive behavior, enum values, full operation validation, introspection JSON and version comparison are outside this profile.",
+        introspection
+          ? "Facts describe a supplied introspection JSON result and operation text. No endpoint was contacted; the result is an incomplete view unless its provenance establishes completeness, and reachability, execution and authorization remain unknown."
+          : "Facts describe supplied SDL and operation text. Schema field bindings are derivations from that SDL and the identified GraphQL library model; reachability, execution and authorization remain unknown.",
+        "Only type/field declarations, operation/fragment owners, field bindings and explicit fragment-spread edges are interpreted. Arguments, defaults, descriptions, deprecations, directive behavior, enum values, full operation validation and version comparison are outside this profile.",
         "Fragment definitions are visited once in their declared type scope; spreads are retained as edges without expansion. Resolved field bindings do not establish that a whole operation is valid or that a fragment can execute in every spread context.",
-        "Model-only bindings have no matching declaration in the supplied SDL. Missing or ambiguous declarations and unavailable models remain explicit.",
-        "Each supplied file is an independently verified byte snapshot; the pair is not an atomic filesystem observation. UTF-16 offsets and parser token line/column values address decoded UTF-8 text, including an optional BOM.",
+        introspection
+          ? "Model-only bindings have no matching declaration in the supplied introspection result. Missing or ambiguous declarations and unavailable models remain explicit."
+          : "Model-only bindings have no matching declaration in the supplied SDL. Missing or ambiguous declarations and unavailable models remain explicit.",
+        introspection
+          ? "Each supplied file is an independently verified byte snapshot; the pair is not an atomic filesystem observation. Schema facts carry JSON Pointers into the supplied result with null text offsets; operation facts carry UTF-16 offsets into decoded operation text. Duplicate JSON members resolve last-value-wins."
+          : "Each supplied file is an independently verified byte snapshot; the pair is not an atomic filesystem observation. UTF-16 offsets and parser token line/column values address decoded UTF-8 text, including an optional BOM.",
         "Original document bytes are identified by SHA-256 rather than embedded. Complete interpreted Evidence remains available separately from selected replies.",
       ],
     };

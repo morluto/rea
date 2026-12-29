@@ -83,7 +83,7 @@ export const parseGraphqlDocument = (
 export const graphqlRuntimeConstraint = (
   cause: unknown,
   role: GraphqlSource["role"],
-  phase: "parse" | "buildASTSchema",
+  phase: "parse" | "buildASTSchema" | "buildClientSchema",
 ): AnalysisResourceConstraintError | undefined => {
   const limit = hostRangeErrorKind(cause);
   if (limit === undefined) return undefined;

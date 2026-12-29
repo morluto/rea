@@ -48,8 +48,8 @@ it("binds both independently verified byte snapshots and preserves optional-BOM 
   );
   expect(
     schema.slice(
-      report.fields[0]!.source.start_utf16,
-      report.fields[0]!.source.end_utf16,
+      report.fields[0]!.source.start_utf16!,
+      report.fields[0]!.source.end_utf16!,
     ),
   ).toBe("greeting: String");
   expect(report.references[0]).toMatchObject({
@@ -316,3 +316,91 @@ it.each(["query Q", "fragment Q on Query"])(
     }
   },
 );
+
+it("imports a retained introspection JSON file offline and binds operations to it", async () => {
+  const root = await createTestTempDirectory("rea-graphql-introspection-");
+  const path = join(root, "introspection.json");
+  const operations_path = join(root, "operations.graphql");
+  const named = (kind: string, name: string) => ({ kind, name, ofType: null });
+  const type = (kind: string, name: string, extra: object = {}) => ({
+    kind,
+    name,
+    description: null,
+    specifiedByURL: null,
+    isOneOf: null,
+    fields: null,
+    inputFields: null,
+    interfaces: null,
+    enumValues: null,
+    possibleTypes: null,
+    ...extra,
+  });
+  const document = {
+    data: {
+      __schema: {
+        description: null,
+        queryType: named("OBJECT", "Query"),
+        mutationType: null,
+        subscriptionType: null,
+        types: [
+          type("OBJECT", "Query", {
+            interfaces: [],
+            fields: [
+              {
+                name: "greeting",
+                description: null,
+                args: [],
+                type: named("SCALAR", "String"),
+                isDeprecated: false,
+                deprecationReason: null,
+              },
+            ],
+          }),
+          type("SCALAR", "String"),
+        ],
+        directives: [],
+      },
+    },
+  };
+  await writeFile(path, JSON.stringify(document));
+  await writeFile(operations_path, "query Q { renamed: greeting }");
+  const resources = createTestArtifactResourceScope();
+  const result = await inspectApiContractEvidence(
+    { path, format: "graphql-introspection-json", operations_path },
+    resources,
+  );
+  if (!result.ok) throw result.error;
+  const report = reportOf(result.value);
+  expect(report.format).toBe("graphql-introspection-json");
+  expect(report.artifact.path).toBe(path);
+  expect(report.fields[0]).toMatchObject({
+    field_key: "Query.greeting",
+    source: { source_pointer: "/data/__schema/types/0/fields/0" },
+  });
+  expect(report.references[0]).toMatchObject({
+    response_key: "renamed",
+    schema_field_id: report.fields[0]!.field_id,
+    state: "resolved",
+  });
+  expect(result.value.parameters).toMatchObject({
+    format: "graphql-introspection-json",
+    operations_path,
+  });
+});
+
+it("refuses introspection JSON syntax with queryable partial Evidence", async () => {
+  const root = await createTestTempDirectory("rea-graphql-introspection-");
+  const path = join(root, "introspection.json");
+  await writeFile(path, "{not json");
+  const resources = createTestArtifactResourceScope();
+  const result = await inspectApiContractEvidence(
+    { path, format: "graphql-introspection-json" },
+    resources,
+  );
+  if (result.ok) throw new Error("Expected a syntax refusal");
+  expect(result.error._tag).toBe("AnalysisInputError");
+  const partial = reportOf(result.error.partialObservation);
+  expect(partial.format).toBe("graphql-introspection-json");
+  expect(partial.artifact.path).toBe(path);
+  expect(partial.source_coverage.status).toBe("partial");
+});

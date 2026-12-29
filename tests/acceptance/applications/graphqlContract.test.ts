@@ -287,7 +287,7 @@ cliTest(
       expect(
         bytes
           .toString("utf8")
-          .slice(field.source.start_utf16, field.source.end_utf16),
+          .slice(field.source.start_utf16!, field.source.end_utf16!),
       ).toContain(reference.field_name);
       expect(reference.source.sha256).toBe(report.operations_artifact?.sha256);
     }

@@ -139,7 +139,7 @@ export const projectApiContractView = (
 ) => {
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
-  if (parsed.value.format === "graphql-sdl")
+  if ("kind" in parsed.value)
     return projectGraphqlContractView(parent, admitted, parsed.value);
   const view = ownedView<
     SummaryAnalysisView | z.output<typeof apiContractViewRequestSchema>

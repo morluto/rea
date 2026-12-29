@@ -22,21 +22,24 @@ export const registerApiContractCommand = (
     contractNamed(API_CONTRACT_TOOL_CONTRACTS, operation),
     {
       description:
-        "Inspect local OpenAPI JSON/YAML or GraphQL SDL declarations and field bindings offline",
+        "Inspect local OpenAPI JSON/YAML, GraphQL SDL or GraphQL introspection JSON declarations and field bindings offline",
       positionals: ["path"],
       callerPaths: ["path", "operations_path"],
       evidenceDelivery: true,
       viewDelivery: { invalidJson: "view must be valid JSON" },
       fields: {
-        path: { description: "Local OpenAPI JSON/YAML or GraphQL SDL path" },
+        path: {
+          description:
+            "Local OpenAPI JSON/YAML, GraphQL SDL or GraphQL introspection JSON path",
+        },
         format: {
           name: "contractFormat",
           description:
-            "Input API contract syntax: OpenAPI JSON, OpenAPI YAML, or GraphQL SDL",
+            "Input API contract syntax: OpenAPI JSON, OpenAPI YAML, GraphQL SDL, or GraphQL introspection JSON",
         },
         operations_path: {
           description:
-            "Local operation/fragment document, only with --contract-format graphql-sdl",
+            "Local operation/fragment document, only with --contract-format graphql-sdl or graphql-introspection-json",
         },
         max_fact_bytes: {
           description:

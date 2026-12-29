@@ -90,7 +90,7 @@ export function* collectGraphqlSchemaFacts(
           source: location,
         };
         inventory.retain(inventory.fields, fact);
-        inventory.fieldIdsByStart.set(location.start_utf16, fact.field_id);
+        inventory.fieldIdsByStart.set(location.start_utf16!, fact.field_id);
         if (++examined % 128 === 0) yield;
       }
     }
