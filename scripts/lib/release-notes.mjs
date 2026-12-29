@@ -416,6 +416,8 @@ function pluginMetadataWithoutVersions(path, text) {
   return JSON.stringify(manifest);
 }
 
+const withLfLineEndings = (text) => text.replaceAll("\r\n", "\n");
+
 async function changesOnlyReleaseVersions(run, path, from, to, version) {
   try {
     const before = await run("git", ["show", `${from}:${path}`]);
@@ -431,14 +433,17 @@ async function changesOnlyReleaseVersions(run, path, from, to, version) {
         "show",
         `${from}:.agents/skills/reverse-engineer-anything/SKILL.md`,
       ]);
-      // Match the generator's LF comparison without allowing edits to either copy.
-      const normalized = authored.replaceAll("\r\n", "\n");
+      const authoredText = withLfLineEndings(authored);
       return (
         basePackage.version !== version &&
-        before.replaceAll("\r\n", "\n") ===
-          pinnedSkillText(normalized, basePackage.name, basePackage.version) &&
-        after.replaceAll("\r\n", "\n") ===
-          pinnedSkillText(normalized, basePackage.name, version)
+        withLfLineEndings(before) ===
+          pinnedSkillText(
+            authoredText,
+            basePackage.name,
+            basePackage.version,
+          ) &&
+        withLfLineEndings(after) ===
+          pinnedSkillText(authoredText, basePackage.name, version)
       );
     }
     if (path === GITHUB_ACTIONS_EXAMPLE) {
