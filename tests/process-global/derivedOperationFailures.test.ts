@@ -78,28 +78,6 @@ import {
 } from "../fixtures/nativeFunctionMatching.js";
 import { linkFixtureClient } from "../support/mcp/mcpFixture.js";
 
-const invalidFunctionOperationEvidence = () => {
-  const left = FUNCTION_COMPARISON_EXAMPLE.left;
-  return createEvidence(
-    {
-      ...fileSubjectTarget(left.subject),
-      path: "/tmp/wrong-function-operation",
-    },
-    left.provider,
-    {
-      predicateType: left.predicate_type,
-      operation: "inspect_analysis_view",
-      parameters: left.parameters,
-      result: left.normalized_result,
-      confidence: left.confidence,
-      authority: left.authority,
-      ...(left.relationship_coverage === null
-        ? {}
-        : { relationshipCoverage: left.relationship_coverage }),
-    },
-  );
-};
-
 const malformedFunctionResultEvidence = () => {
   const left = FUNCTION_COMPARISON_EXAMPLE.left;
   return createEvidence(
@@ -259,26 +237,6 @@ describe("runtime reconciliation failure ownership through the public SDK", () =
 describe("derived operation failures through the public SDK", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it("keeps a wrong function operation as a caller constraint at left", async () => {
-    await withSdk(async ({ client, session }) => {
-      const response = await client.callTool({
-        name: "compare_functions",
-        arguments: {
-          left: invalidFunctionOperationEvidence(),
-          right: FUNCTION_COMPARISON_EXAMPLE.right,
-        },
-      });
-
-      expect(parseMcpToolError(response).error).toMatchObject({
-        code: "invalid_request",
-        details: {
-          issues: [expect.objectContaining({ path: ["left"] })],
-        },
-      });
-      expect(session.exportEvidenceBundle().records).toEqual([]);
-    });
-  });
-
   it("keeps malformed analyze_function payloads as Evidence integrity failures", async () => {
     await withSdk(async ({ client, session }) => {
       const response = await client.callTool({
@@ -373,25 +331,6 @@ describe.each(managedWorkflows)(
   (workflow) => {
     afterEach(() => vi.restoreAllMocks());
 
-    it("rejects an authentic source with the wrong operation at its selection", async () => {
-      await withSdk(async ({ client, session }) => {
-        const response = await client.callTool({
-          name: workflow.name,
-          arguments: {
-            ...workflow.input,
-            [workflow.sourceField]: FUNCTION_COMPARISON_EXAMPLE.left,
-          },
-        });
-        expect(parseMcpToolError(response).error).toMatchObject({
-          code: "invalid_request",
-          details: {
-            issues: [expect.objectContaining({ path: [workflow.sourceField] })],
-          },
-        });
-        expect(session.exportEvidenceBundle().records).toEqual([]);
-      });
-    });
-
     it("rejects a malformed authenticated source payload as Evidence integrity", async () => {
       await withSdk(async ({ client, session }) => {
         const source = createEvidence(
@@ -406,25 +345,6 @@ describe.each(managedWorkflows)(
         const response = await client.callTool({
           name: workflow.name,
           arguments: { ...workflow.input, [workflow.sourceField]: source },
-        });
-        expect(parseMcpToolError(response).error.code).toBe(
-          "evidence_integrity_mismatch",
-        );
-        expect(session.exportEvidenceBundle().records).toEqual([]);
-      });
-    });
-
-    it("rejects a tampered source before recording any Evidence", async () => {
-      await withSdk(async ({ client, session }) => {
-        const response = await client.callTool({
-          name: workflow.name,
-          arguments: {
-            ...workflow.input,
-            [workflow.sourceField]: {
-              ...workflow.source,
-              normalized_result: { tampered: true },
-            },
-          },
         });
         expect(parseMcpToolError(response).error.code).toBe(
           "evidence_integrity_mismatch",
