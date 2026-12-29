@@ -131,16 +131,17 @@ const wholeLineChecks = (
   return checks;
 };
 
-const addsBulkBlock = (
+const insertsManyLines = (
   shorter: readonly string[],
   longer: readonly string[],
 ): boolean => {
-  const size = longer.length - shorter.length;
-  if (size <= MAX_SUGGESTIONS) return false;
-  const start = shorter.findIndex((line, index) => line !== longer[index]);
-  if (start === -1) return true;
-  for (let index = start; index < shorter.length; index++)
-    if (shorter[index] !== longer[index + size]) return false;
+  if (longer.length - shorter.length <= MAX_SUGGESTIONS) return false;
+  let next = 0;
+  for (const line of shorter) {
+    const match = longer.indexOf(line, next);
+    if (match === -1) return false;
+    next = match + 1;
+  }
   return true;
 };
 
@@ -210,8 +211,8 @@ const textSuggestions = (
       suggestions.every(({ kind }) => kind === "lines_absent");
     const bulkEdit =
       equals < beforeLines.length
-        ? canListRemovals && addsBulkBlock(afterLines, beforeLines)
-        : addsBulkBlock(beforeLines, afterLines);
+        ? canListRemovals && insertsManyLines(afterLines, beforeLines)
+        : insertsManyLines(beforeLines, afterLines);
     if (unverifiedGrowth || bulkEdit)
       suggestions.unshift({ kind: "line_count", file, contains: "", equals });
   }

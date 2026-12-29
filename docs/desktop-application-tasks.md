@@ -116,13 +116,13 @@ operation `describe_desktop_application_task` and predicate type
   If a new or growing file gains more than ten distinct lines and no
   check covers any final line, the draft uses the total from complete
   views.
-  When a new file contains more than ten lines or a single block of more
-  than ten lines is inserted or deleted with the surrounding lines unchanged,
-  the draft keeps the total if both views are complete and a check slot
-  remains. Repeated lines count toward this threshold. For example, inserting
-  249 copies of `0,0` and one `1,1` before the last row of a CSV requires
-  250 more lines. Inserting only `1,1` fails. The total alone cannot detect
-  a different reading substituted for one of those lines.
+  For a new file with more than ten lines, or an insertion or deletion of
+  more than ten lines that keeps the other lines in order, the draft keeps
+  the total if both views are complete and a check slot remains. Repeated
+  lines count even when the edits are spread across the file. For example,
+  adding 125 readings in each of two sensor groups and one distinct reading
+  to a CSV requires 251 more lines. Saving just the distinct reading fails.
+  The total alone cannot detect a different reading substituted for one line.
   A new line holding an XML attribute
   REA recognizes as generated, such as a named epoch time or `ID_329023692`, gets a
   `line_count` of the lines `contains` its text up to that value, as

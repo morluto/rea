@@ -115,6 +115,57 @@ it("omits checks for a lock left out of a selected folder but retains an explici
   ).toBeGreaterThan(0);
 });
 
+it.each(["insert", "delete"])(
+  "rejects a CSV %s that skips repeated readings in separate sensor groups",
+  (edit) => {
+    const file = "Documents/readings.csv";
+    const readings = (copies: number, spike: boolean) =>
+      text(
+        "sensor,value",
+        "1,0",
+        ...Array<string>(copies).fill("1,0"),
+        ...(spike ? ["1,1"] : []),
+        "2,7",
+        "3,0",
+        ...Array<string>(copies).fill("3,0"),
+      );
+    const small = readings(0, false);
+    const full = readings(125, true);
+    const [before, after, partial, offByTwo] =
+      edit === "insert"
+        ? ([small, full, readings(0, true), readings(124, true)] as const)
+        : ([full, small, readings(125, false), readings(1, false)] as const);
+    const { suggested, guards } = draftFile(file, "text", before, after);
+    const passes = (view: JsonValue) =>
+      passingChecks(file, view, [...suggested, ...guards], "text").every(
+        Boolean,
+      );
+
+    expect(passes(after)).toBe(true);
+    expect(passes(partial)).toBe(false);
+    expect(passes(offByTwo)).toBe(false);
+  },
+);
+
+it("does not infer a bulk insertion when the retained rows changed order", () => {
+  const before = text("sensor,value", "1,0", "2,7", "3,0");
+  const after = text(
+    "sensor,value",
+    "2,7",
+    ...Array<string>(250).fill("1,0"),
+    "3,0",
+  );
+  const { suggested } = draftFile(
+    "Documents/readings.csv",
+    "text",
+    before,
+    after,
+  );
+  expect(suggested).not.toContainEqual(
+    expect.objectContaining({ kind: "line_count", contains: "" }),
+  );
+});
+
 describe("draftTaskFiles for bulk text exports", () => {
   it.each([
     { scenario: "creating a file", before: null },
