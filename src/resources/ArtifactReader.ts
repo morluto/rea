@@ -239,6 +239,8 @@ export interface ArtifactReader {
     | "unityfs"
     | "wxapkg"
     | "jimage"
+    | "axml"
+    | "arsc"
     | "tar"
     | "ar"
     | "dotnet-resources"
