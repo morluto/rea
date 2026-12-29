@@ -6571,6 +6571,7 @@
 * **native:** share ELF parser checkpoint and event loop checks ([#24830](https://github.com/morluto/rea/issues/24830)) ([d95b954](https://github.com/morluto/rea/commit/d95b954a2820683aeeb64a9c56eb07ca90aee30c))
 * **native:** share inventory fixtures ([#24649](https://github.com/morluto/rea/issues/24649)) ([46a5853](https://github.com/morluto/rea/commit/46a5853a76f06edc0e0b30dc799c13555e450ff8))
 * **native:** share provider setup and drop a repeated case ([#24998](https://github.com/morluto/rea/issues/24998)) ([5dd7763](https://github.com/morluto/rea/commit/5dd7763c31c6aad7d5414466b22c2556da888048))
+* **native:** share the call trace result ([#26384](https://github.com/morluto/rea/issues/26384)) ([f69e419](https://github.com/morluto/rea/commit/f69e41904e1589fa1b641ec70c53e0e128fcb396))
 * **native:** share the dispatch metadata decode call ([#25062](https://github.com/morluto/rea/issues/25062)) ([7103acc](https://github.com/morluto/rea/commit/7103acc6738ece91b231ba781686c011081dd917))
 * **native:** share the exited-command cleanup fixture ([8fd51c9](https://github.com/morluto/rea/commit/8fd51c9f52960956deeb476fcccd11c2b545641b))
 * **native:** share the fake LLDB bridge in failure cases ([#24569](https://github.com/morluto/rea/issues/24569)) ([7e77063](https://github.com/morluto/rea/commit/7e7706353fee74a6d66a16c20e0088f1c04bed48))
