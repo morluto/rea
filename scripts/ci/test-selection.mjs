@@ -799,12 +799,12 @@ export function traceAffectedTests({ files, snapshot }) {
       references.set(file, referencesOf(file, sourceOf(file)));
     return references.get(file);
   };
-  const candidateImports = (file, targets) =>
-    references.has(file) || mayImport(file, sourceOf(file), targets)
+  const candidateImports = (file, targets, kind) =>
+    references.has(file) || mayImport(file, sourceOf(file), targets, kind)
       ? referencesFor(file).imports
       : undefined;
-  const importsAny = (file, targets) =>
-    candidateImports(file, targets)?.some((target) => targets.has(target));
+  const importsAny = (file, targets, pending = targets) =>
+    candidateImports(file, pending)?.some((target) => targets.has(target));
 
   const selected = new Map();
   const select = (path, reason) => {
@@ -860,15 +860,18 @@ export function traceAffectedTests({ files, snapshot }) {
   const hasLiteralPath = (file, path) =>
     sourceOf(file).includes(path) && referencesFor(file).literalPaths.has(path);
   const matchNames = (paths, matches = mentionsPath) => {
-    const otherPaths = paths.filter(
+    let marker = TEST_SUFFIX;
+    let otherPaths = paths.filter(
       (path) => !isTest(path) || isFixturePath(path),
     );
-    const multipleTests = paths.length - otherPaths.length > 1;
+    if (paths.length > 1 && paths.length - otherPaths.length < 2) {
+      marker = "scripts/";
+      otherPaths = paths.filter((path) => !path.startsWith(marker));
+    }
+    const multiple = paths.length - otherPaths.length > 1;
     return (file) => {
       const candidates =
-        multipleTests && !sourceOf(file).includes(TEST_SUFFIX)
-          ? otherPaths
-          : paths;
+        multiple && !sourceOf(file).includes(marker) ? otherPaths : paths;
       return candidates.some((path) => matches(file, path));
     };
   };
@@ -876,15 +879,16 @@ export function traceAffectedTests({ files, snapshot }) {
   const throughHelpers = (seed, matches = mentionsPath) => {
     const reached = new Set(seed);
     for (let scanned = 0; scanned < reached.size;) {
-      const namesReached = matchNames(
-        [...reached].slice(scanned).filter(isNamedTarget),
-        matches,
-      );
+      const added = [...reached].slice(scanned);
+      const pending = new Set(added);
+      const namesReached = matchNames(added.filter(isNamedTarget), matches);
       scanned = reached.size;
       for (const helper of helpers) {
         if (reached.has(helper)) continue;
-        if (importsAny(helper, reached) || namesReached(helper))
+        if (importsAny(helper, reached, pending) || namesReached(helper)) {
           reached.add(helper);
+          pending.add(helper);
+        }
       }
     }
     return reached;
@@ -965,7 +969,7 @@ export function traceAffectedTests({ files, snapshot }) {
       helpers.filter((path) => LAUNCHES_BUILT_RUNTIME.test(sourceOf(path))),
     );
     for (const test of tests) {
-      const targets = candidateImports(test, changedOwners);
+      const targets = candidateImports(test, changedOwners, "directory");
       if (
         targets?.some((target) => changedOwners.has(posix.dirname(target))) &&
         (LAUNCHES_BUILT_RUNTIME.test(sourceOf(test)) ||

@@ -21,7 +21,7 @@ export interface SetupAnalysisTools {
   readonly offerHopper: boolean;
 }
 
-const addAnalysisToolMessage = (tools: SetupAnalysisTools): string => {
+export const addAnalysisToolMessage = (tools: SetupAnalysisTools): string => {
   if (tools.offerHopper)
     return "To look inside compiled programs, add Hopper (its free demo mode works with REA) or Ghidra: rea.tools/get-started/#native. You can ask your agent to set it up.";
   const programs =
@@ -135,6 +135,26 @@ const agentChoiceAdvice = (
           `Setup ${connectable.length === 0 ? "" : "also "}found ${names(unresolved)}, but the settings there need attention first. To see why, run \`${setupFor(unresolved)} --dry-run\`.`,
         ]),
   ].join(" ");
+};
+
+export const withoutBlockedClientsAdvice = (
+  selected: readonly string[],
+  blocked: readonly string[],
+  selection: "picker" | "named" | "all_detected",
+): string => {
+  const unchanged = "Setup made no changes.";
+  const others = selected.filter((id) => !blocked.includes(id));
+  if (others.length === 0) return unchanged;
+  const names = humanList(blocked.map(clientDisplayName));
+  const flags = (ids: readonly string[]): string =>
+    `\`${ids.map((id) => `--client ${id}`).join(" ")}\``;
+  const how =
+    selection === "picker"
+      ? `run setup again and leave ${names} unselected`
+      : selection === "named"
+        ? `run the same command without ${flags(blocked)}`
+        : `run the same command without \`--all-detected\`, choosing agents with only ${flags(others)}`;
+  return `${unchanged} To set up the other agents now, ${how}.`;
 };
 
 export const agentChoiceRemediation = (

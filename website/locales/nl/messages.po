@@ -6764,17 +6764,6 @@ msgstr ""
 "Vervang {ph0} door een functienaam of adres uit de functielijst van het "
 "doel. Ghidra moet eerst zijn ingesteld."
 
-#: website/public/get-started/index.html:1623
-msgctxt "page:get-started/index.html"
-msgid ""
-"On macOS or Linux, prepare Node.js first. Review an installer from a release"
-" tag before running it. This example uses 6.10.1. The default-branch script "
-"tracks main and is not a pinned release."
-msgstr ""
-"Bereid op macOS of Linux eerst Node.js voor. Bekijk een installatiescript "
-"van een release-tag voordat je het uitvoert. Dit voorbeeld gebruikt 6.10.1. "
-"Het script van de standaardbranch volgt main en is geen vaste release."
-
 #. {ph0}: <code>rea setup</code>
 #: website/public/get-started/index.html:1646
 #, python-brace-format
@@ -15349,17 +15338,17 @@ msgstr ""
 "Bij vermenigvuldigen wordt 10 gelijk aan 0.1. Druk op = om te "
 "vermenigvuldigen."
 
-#: website/public/assets/main.js:319
+#: website/public/assets/main.js:331
 msgctxt "runtime"
 msgid "Copy section as Markdown"
 msgstr "Sectie kopiëren als Markdown"
 
-#: website/public/assets/main.js:346
+#: website/public/assets/main.js:358
 msgctxt "runtime"
 msgid "Copy manually"
 msgstr "Handmatig kopiëren"
 
-#: website/public/assets/main.js:121 website/public/assets/main.js:331
+#: website/public/assets/main.js:121 website/public/assets/main.js:343
 msgctxt "runtime"
 msgid "Copied"
 msgstr "Gekopieerd"
@@ -18409,17 +18398,17 @@ msgctxt "runtime"
 msgid "Search guides"
 msgstr "Gidsen doorzoeken"
 
-#: website/public/assets/guide-search.js:105
+#: website/public/assets/guide-search.js:110
 msgctxt "runtime"
 msgid "No matching guides"
 msgstr "Geen gidsen gevonden"
 
-#: website/public/assets/guide-search.js:112
+#: website/public/assets/guide-search.js:117
 msgctxt "runtime"
 msgid "Guide search unavailable"
 msgstr "Zoeken in gidsen is niet beschikbaar"
 
-#: website/public/assets/guide-search.js:100
+#: website/public/assets/guide-search.js:105
 #, python-brace-format
 msgctxt "runtime"
 msgid "Results ({count})"
@@ -18525,6 +18514,29 @@ msgstr ""
 msgctxt "page:guides/javascript/index.html"
 msgid "Trace the export channel"
 msgstr "Het exportkanaal traceren"
+
+#. {ph0}: <code>latest</code>
+#: website/public/get-started/index.html:1623
+#, python-brace-format
+msgctxt "page:get-started/index.html"
+msgid ""
+"On macOS or Linux, prepare Node.js first. Review an installer from a release"
+" tag before running it. This example uses {ph0}. The default-branch script "
+"tracks main and is not a pinned release."
+msgstr ""
+"Bereid op macOS of Linux eerst Node.js voor. Bekijk een installatiescript "
+"van een release-tag voordat je het uitvoert. Dit voorbeeld gebruikt {ph0}. "
+"Het script van de standaardbranch volgt main en is geen vaste release."
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "On macOS or Linux, prepare Node.js first. Review an installer from a release"
+#~ " tag before running it. This example uses 6.10.1. The default-branch script "
+#~ "tracks main and is not a pinned release."
+#~ msgstr ""
+#~ "Bereid op macOS of Linux eerst Node.js voor. Bekijk een installatiescript "
+#~ "van een release-tag voordat je het uitvoert. Dit voorbeeld gebruikt 6.10.1. "
+#~ "Het script van de standaardbranch volgt main en is geen vaste release."
 
 #, python-brace-format
 #~ msgctxt "page:get-started/index.html"

@@ -11,9 +11,73 @@ import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import {
   executeProviderOperation,
+  ProviderOperationService,
   keepIncompleteObservation,
 } from "./ProviderOperationExecution.js";
+import type { AnalysisError } from "../domain/analysisErrorBase.js";
+import { parseEvidence } from "../domain/evidence.js";
+import { err, ok, type Result } from "../domain/result.js";
+import {
+  createAnalysisExecution,
+  type AnalysisExecution,
+  type ExecutionOptions,
+} from "../ports/AnalysisProvider.js";
 import { releaseOwnedCleanup } from "../../tests/support/cleanupRelease.js";
+
+const readRequestSchema = z.strictObject({
+  operation: z.literal("read"),
+  input: z.strictObject({ path: z.string() }),
+});
+const readService = (
+  execute: (
+    request: unknown,
+    options?: ExecutionOptions,
+  ) => Promise<Result<AnalysisExecution, AnalysisError>>,
+) => new ProviderOperationService({ execute }, readRequestSchema);
+const readExecution = createAnalysisExecution(
+  { rows: 1 },
+  { id: "fixture", name: "Fixture", version: "1" },
+);
+const reason = Object.freeze({ requested: "stop" });
+
+it("honours cancellation before validating input or calling the provider", async () => {
+  const execute = vi.fn();
+  const result = await readService(execute).execute("read", null, {
+    signal: AbortSignal.abort(reason),
+  });
+  if (result.ok) throw new Error("Expected early cancellation");
+  expect(result.error).toBeInstanceOf(AnalysisCancelledError);
+  expect(result.error.cause).toBe(reason);
+  expect(result.error.partialObservation).toBeUndefined();
+  expect(execute).not.toHaveBeenCalled();
+});
+
+it("keeps completed Evidence when the caller cancels as the provider completes", async () => {
+  const controller = new AbortController();
+  const result = await readService(async (_request, options) => {
+    expect(options?.signal).toBe(controller.signal);
+    controller.abort(reason);
+    return ok(readExecution);
+  }).execute("read", { path: "/a" }, { signal: controller.signal });
+  if (result.ok) throw new Error("Expected late cancellation");
+  expect(result.error).toBeInstanceOf(AnalysisCancelledError);
+  expect(result.error.cause).toBe(reason);
+  expect(parseEvidence(result.error.partialObservation)).toMatchObject({
+    operation: "read",
+    parameters: { path: "/a" },
+    normalized_result: { rows: 1 },
+  });
+});
+
+it("keeps the provider's own failure when the caller also cancels", async () => {
+  const controller = new AbortController();
+  const failure = new AnalysisOutputError("read", "undecodable output");
+  const result = await readService(async () => {
+    controller.abort(reason);
+    return err(failure);
+  }).execute("read", { path: "/a" }, { signal: controller.signal });
+  expect(result.ok ? undefined : result.error).toBe(failure);
+});
 
 it("projects request-schema issues without exposing the request envelope", async () => {
   const execute = vi.fn();

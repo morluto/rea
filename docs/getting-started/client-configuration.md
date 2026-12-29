@@ -1615,11 +1615,11 @@ computer. It does not import `mcp.json` from the data directory, and it does
 not attach a stdio server running on this machine. Setup does not call the
 account connector API, does not write a registration file, and does not report
 the data directory as aligned. Ask the Grok Bot chat to add a custom MCP
-server named `rea` that runs on the Bot's computer. Replace `VERSION` with the
-REA package version you want that server to run.
+server named `rea` that runs on the Bot's computer. To keep that server on one
+release, replace `latest` with its version.
 
 ```bash
-npx -y rea-agents@VERSION mcp
+npx -y rea-agents@latest mcp
 ```
 
 Do not put credentials in that command or its arguments. `rea doctor --client grok_bot`

@@ -812,6 +812,76 @@ describe("setup without a selected agent", () => {
     expect(host.configurations).toBe(0);
   });
 
+  it.each([
+    {
+      selection: { clientIds: ["claude_code", "cursor"] },
+      advice: "run the same command without `--client claude_code`.",
+    },
+    {
+      selection: { allDetectedClients: true },
+      advice:
+        "run the same command without `--all-detected`, choosing agents with only `--client cursor`.",
+    },
+  ])(
+    "stops for a selected agent it cannot change and says how to go on: $advice",
+    async ({ selection, advice }) => {
+      const host = detectedHost();
+      host.clientInspections.set("claude_code", {
+        status: "invalid",
+        remediation: "The settings file has a mistake",
+      });
+      const result = await runSetup({ ...options(true), ...selection }, host);
+
+      expect(result.status).toBe("needs_human");
+      expect(result.remediation).toBe(
+        `claude_code: The settings file has a mistake. Setup made no changes. To set up the other agents now, ${advice}`,
+      );
+      expect(host.configurations).toBe(0);
+      expect(host.skillInstalls).toBe(0);
+    },
+  );
+
+  it("names every selected agent it cannot change", async () => {
+    const host = detectedHost();
+    for (const name of ["claude_code", "cursor"])
+      host.clientInspections.set(name, {
+        status: "invalid",
+        remediation: `Repair ${name}.`,
+      });
+    const result = await runSetup(
+      { ...options(true), clientIds: ["claude_code", "cursor"] },
+      host,
+    );
+
+    expect(result.remediation).toBe(
+      "claude_code: Repair claude_code. cursor: Repair cursor. Setup made no changes.",
+    );
+  });
+
+  it("leaves out every agent that shares a settings file it cannot read", async () => {
+    const host = detectedHost();
+    host.clients = [
+      {
+        ...setupClientAt("windsurf", "/shared.json"),
+        registrationOwner: "devin",
+      },
+      setupClientAt("devin", "/shared.json"),
+      setupClientAt("cursor", "/cursor.json"),
+    ];
+    host.clientInspections.set("windsurf", {
+      status: "invalid",
+      remediation: "Repair the shared file.",
+    });
+    const result = await runSetup(
+      { ...options(true), clientIds: ["windsurf", "devin", "cursor"] },
+      host,
+    );
+
+    expect(result.remediation).toBe(
+      "windsurf and devin: Repair the shared file. Setup made no changes. To set up the other agents now, run the same command without `--client windsurf --client devin`.",
+    );
+  });
+
   it("says how to name an agent when none is found", async () => {
     const result = await runSetup(options(true), new FakeSetupHost());
     expect(result.status).toBe("needs_confirmation");

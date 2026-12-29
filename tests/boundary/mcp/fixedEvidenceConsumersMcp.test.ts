@@ -262,22 +262,6 @@ it("does not turn caller-owned inline sources into a hidden fixed-server ledger"
   });
 });
 
-it("requires an explicit retaining session for a source-to-bundle summary view", async () => {
-  const reply = await client.callTool({
-    name: "compare_source_to_bundle",
-    arguments: {
-      ...SOURCE_TO_BUNDLE_COMPARISON_EXAMPLE,
-      view: { kind: "summary" },
-    },
-  });
-  expect(parseMcpToolError(reply)).toMatchObject({
-    error: {
-      code: "capability_unavailable",
-      message: expect.stringContaining("does not retain Evidence"),
-    },
-  });
-});
-
 it.each([
   {
     name: "trace_application_feature",

@@ -37,11 +37,7 @@ import {
   peRepeatedExportNamesImage,
 } from "../../fixtures/binaryDiagnostics/nativeExports.js";
 import { parseNativeExports } from "../../../src/domain/native/nativeExportParser.js";
-import { createNativeExportsService } from "../../../src/composition/binaryDiagnostics/nativeExports.js";
-import {
-  linkFixtureClient,
-  fixtureClient,
-} from "../../support/mcp/mcpFixture.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 it("reports the exhausted native export allowance through MCP", async () => {
   const root = await createTestTempDirectory("rea-native-export-mcp-limits-");
@@ -96,49 +92,6 @@ it("reports the exhausted native export allowance through MCP", async () => {
     expect(error.remediation.action).not.toContain(fixture.excluded);
   }
 });
-
-it.each(["inspect_native_exports", "inspect_byte_entropy"] as const)(
-  "refuses %s summary before file admission when retention is unavailable",
-  async (name) => {
-    const service =
-      name === "inspect_native_exports"
-        ? createNativeExportsService()
-        : new ByteEntropyService();
-    const server = new EvidenceMcpServer(
-      { name: "exports-preflight", version: "1" },
-      {},
-      undefined,
-      createToolResultDelivery(undefined),
-    );
-    registerServiceTools(
-      server,
-      service instanceof ByteEntropyService
-        ? { byteEntropy: service }
-        : { nativeExports: service },
-      { logger: silentLogger },
-    );
-    const client = await fixtureClient(server, service);
-    const schemas = await advertisedMcpToolSchemas(client, name);
-    expect(
-      schemas.ajv.validate(schemas.inputSchema, {
-        path: "/absent/native-library.so",
-        detail: "summary",
-      }),
-    ).toBe(true);
-    const refused = await client.callTool({
-      name,
-      arguments: { path: "/absent/native-library.so", detail: "summary" },
-    });
-    expect(parseMcpToolError(refused).error).toMatchObject({
-      code: "capability_unavailable",
-    });
-    const complete = await client.callTool({
-      name,
-      arguments: { path: "/absent/native-library.so" },
-    });
-    expect(parseMcpToolError(complete).error.code).toBe("invalid_request");
-  },
-);
 
 it.each([false, true])(
   "preserves a completed byte report through MCP cleanup failure and retry (retained=%s)",

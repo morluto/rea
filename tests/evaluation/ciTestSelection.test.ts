@@ -218,7 +218,7 @@ it("revisits earlier helpers as encoded imports reach new module names", () => {
     [consumer]: 'import "../support/wrapper.mjs";',
     "tests/support/wrapper.mts": 'export { read } from "./reader.mjs";',
     "tests/support/reader.mts":
-      'export { read } from "../../src/domain/%69nput.js";',
+      'const bit = 3 % 2; export { read } from "../../src/domain/%69nput.js";',
     "tests/evaluation/unrelated.test.ts": 'import "../other/wrapper.mjs";',
   });
   expect(selectedFiles(result)).toEqual([consumer]);
@@ -850,6 +850,30 @@ it("selects a registry guard when a named test changes or moves", () => {
   ).toEqual([inventory, moved, guard]);
 });
 
+it("traces changed tests through JS aliases, encoded imports and relative URLs", () => {
+  const first = "tests/evaluation/First.test.ts";
+  const second = "tests/evaluation/Second.test.ts";
+  const encoded = "tests/evaluation/encoded.test.ts";
+  const plain = "tests/evaluation/plain.test.ts";
+  const relative = "tests/evaluation/First.test.js/relative.test.ts";
+  const result = plan([first, second], {
+    [first]: "",
+    [second]: "",
+    [encoded]: 'import "./helper.js";',
+    "tests/evaluation/helper.ts": 'import "./Second%2etest%2ejs";',
+    [plain]: 'import "./First.test.js";',
+    [relative]: 'new URL(".", import.meta.url);',
+    "tests/evaluation/other.test.ts": 'import "./other.js";',
+  });
+  expect(selectedFiles(result)).toEqual([
+    relative,
+    first,
+    second,
+    encoded,
+    plain,
+  ]);
+});
+
 it("keeps named tests and fixture readers together in mixed changes", () => {
   const first = "src/domain/First.test.ts";
   const second = "src/domain/Second.test.ts";
@@ -929,6 +953,8 @@ it("selects tests that start the built runtime beside a changed presentation own
     "tests/fixtures/wrapper.ts": 'read("tests/fixtures/router.ts");',
     "tests/fixtures/router.ts": 'read("tests/fixtures/client.ts");',
     "tests/fixtures/client.ts": 'import "../support/launch.js";',
+    "src/relative.test.ts":
+      'new URL("server/recovery.js", import.meta.url); resolve("dist/main.js");',
     "src/server/sibling.test.ts":
       'import "./recovery.js"; resolve("dist/main.js");',
     "tests/boundary/mcp/encoded.test.ts":
@@ -949,6 +975,7 @@ it("selects tests that start the built runtime beside a changed presentation own
       'import { Ajv2020 } from "ajv/dist/2020.js"; import "../../../src/server/recovery.js";',
   };
   expect(selectedFiles(plan(["src/server/Core.ts"], sources))).toEqual([
+    "src/relative.test.ts",
     "src/server/sibling.test.ts",
     "tests/boundary/mcp/direct.test.ts",
     "tests/boundary/mcp/encoded.test.ts",

@@ -144,6 +144,39 @@ describe("Linux Hopper package runtime", () => {
     }
   });
 
+  it.each([
+    ["deb", "apt-get", "sudo apt-get install pkexec"],
+    ["rpm", "dnf", "sudo dnf install polkit"],
+    ["arch", "pacman", "sudo pacman -S polkit"],
+  ] as const)(
+    "reports the program a %s system is missing",
+    async (family, packageManager, installCommand) => {
+      const directory = await createTestTempDirectory(
+        "rea-linux-missing-program-",
+      );
+      const host = systemLinuxHopperInstallHost(
+        { XDG_CACHE_HOME: directory, PATH: directory },
+        async () => undefined,
+      );
+      try {
+        expect(
+          await host.installPackage(family, "/tmp/verified-hopper"),
+        ).toMatchObject({
+          status: "failed",
+          failure: {
+            exitCode: "ENOENT",
+            missingProgram:
+              process.getuid?.() === 0
+                ? { name: packageManager }
+                : { name: "pkexec", installCommand },
+          },
+        });
+      } finally {
+        await host.close?.();
+      }
+    },
+  );
+
   it("preserves a failed runtime APT command and does not verify it as installed", async () => {
     const directory = await createTestTempDirectory(
       "rea-linux-python-failure-",

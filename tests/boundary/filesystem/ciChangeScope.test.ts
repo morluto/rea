@@ -15,7 +15,6 @@ import { fileURLToPath } from "node:url";
 
 import ts from "typescript6";
 import { afterAll, beforeAll, expect, it as sequentialIt } from "vitest";
-import { parse } from "yaml";
 import { z } from "zod";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -39,6 +38,7 @@ import {
 import {
   packageScriptNames,
   packageVerificationCommand,
+  readWorkflow,
   stepsSchema,
   workflowTestPaths,
 } from "../../support/workflowSteps.js";
@@ -225,7 +225,7 @@ it("prepares a parser for TypeScript deletions or changes to the CI workflow", a
   const paths = ["src/provider.ts"];
   const base = await change(directory, paths, "// prose\nexport {};\n");
   const head = await change(directory, paths, "export {};\n");
-  const workflow = stepRuns.parse(await workflowFile("ci.yml"));
+  const workflow = stepRuns.parse(await readWorkflow());
   const script = z
     .string()
     .parse(
@@ -618,6 +618,23 @@ it("preserves Node glob results when selecting lanes by directory", async () => 
   }
 });
 
+it("preserves Node path normalization for a literal lane input", async () => {
+  const entry = "scripts/read-authored-skill-manifest.mjs";
+  for (const path of [
+    entry,
+    entry + ".old",
+    entry + "/",
+    entry.replace("/", "//"),
+    entry.replace("/", "/./"),
+    entry.replace("/", "/nested/../"),
+    entry.replace("/", "\\"),
+  ]) {
+    expect(await classifyPaths([path]), path).toMatchObject({
+      website: matchesGlob(path, entry),
+    });
+  }
+});
+
 it("keeps packaged schema validation for inputs beyond fast PR test files", async () => {
   const testPath = "tests/boundary/filesystem/elfDebugLink.test.ts";
   const sourceTest = "src/domain/elfFormat.test.ts";
@@ -682,7 +699,7 @@ it("matches every lane input pattern to a tracked file", async () => {
 
 it("selects the real Rizin lane for its gates and every file they import", async () => {
   const root = new URL("../../../", import.meta.url);
-  const { jobs } = stepRuns.parse(await workflowFile("real-rizin.yml"));
+  const { jobs } = stepRuns.parse(await readWorkflow("real-rizin.yml"));
   const gates = workflowTestPaths(jobs["real-rizin"]?.steps ?? []);
   expect(gates).not.toEqual([]);
   const inputs = new Set(gates);
@@ -1376,16 +1393,21 @@ async function confirmWindowsCandidates(directory: string) {
 it("uses the same checked-out test for selection and platform gates", async () => {
   const { directory } = await fixture();
   const source = "src/example/Probe.ts";
-  const test = "tests/boundary/filesystem/probe.test.ts";
+  const test = "tests/boundary/filesystem/probe[mac].test.ts";
   const base = await change(directory, [source]);
   const head = await change(directory, [test], portableTest);
   await change(directory, [test], macOSTest);
   const repository = gitRepository(directory);
   const revisions: string[] = [];
+  const lookups: string[][] = [];
   const plan = planChanges(
     { event: "pull_request", base, head, full: false, skipFull: false },
     {
       ...repository,
+      listFiles(revision, paths) {
+        if (revision === head) lookups.push([...paths]);
+        return repository.listFiles(revision, paths);
+      },
       readFiles(revision, paths) {
         if (paths.includes(test)) revisions.push(revision);
         return repository.readFiles(revision, paths);
@@ -1394,7 +1416,41 @@ it("uses the same checked-out test for selection and platform gates", async () =
   );
   expect(plan.testSelection).toMatchObject({ mode: "selected", files: [test] });
   expect(plan.appleTestFiles).toEqual([test]);
+  expect(lookups).toEqual([[test]]);
   expect(revisions).toEqual(["HEAD", head]);
+});
+
+it.each([
+  ["possibly lossy", ["tests/\uFFFD.test.ts"]],
+  [
+    "oversized",
+    Array.from(
+      { length: 100 },
+      (_, i) => `tests/${"長".repeat(30)}${i}.test.ts`,
+    ),
+  ],
+] as const)("keeps the full inventory for %s test paths", (_, files) => {
+  const plan = planChanges(
+    {
+      event: "push",
+      base: PATH_BASE,
+      head: PATH_HEAD,
+      full: false,
+      skipFull: false,
+    },
+    {
+      ...gitRepository(),
+      isAncestor: () => true,
+      changedFiles: () => files,
+      listFiles(revision, paths) {
+        expect(revision).toBe(PATH_HEAD);
+        expect(paths).toEqual([]);
+        return files;
+      },
+      readFiles: (_, paths) => new Map(paths.map((path) => [path, macOSTest])),
+    },
+  );
+  expect(plan.apple).toBe(true);
 });
 
 it("selects only affected Windows candidates from a mixed test plan", async () => {
@@ -1641,7 +1697,7 @@ it("retains all package hosts on mixed, removed and host-specific test inputs", 
   );
   const path = "src/windows/WindowsOwnedProcess.test.ts";
   await change(directory, [path], portableTest);
-  const ci = stepRuns.parse(await workflowFile("ci.yml"));
+  const ci = stepRuns.parse(await readWorkflow());
   const hostTests = (ci.jobs["package-e2e"]?.steps ?? [])
     .flatMap((step) => step.run?.split(/\s+/) ?? [])
     .filter((token) => token.endsWith(".test.ts"));
@@ -2481,7 +2537,7 @@ it("keeps the mutation checker and both suites in the same checkout as their pre
   onTestFinished,
 }) => {
   const checkout = async (filename: string, name: string) => {
-    const { jobs } = stepRuns.parse(await workflowFile(filename));
+    const { jobs } = stepRuns.parse(await readWorkflow(filename));
     return jobs[name]?.steps?.find((step) =>
       step.uses?.startsWith("actions/checkout@"),
     )?.with;
@@ -2910,14 +2966,7 @@ it("retains native Inspector verification on every documented package host", asy
         "windows-curated": z.object({ steps }),
       }),
     })
-    .parse(
-      parse(
-        await readFile(
-          new URL("../../../.github/workflows/ci.yml", import.meta.url),
-          "utf8",
-        ),
-      ),
-    );
+    .parse(await readWorkflow());
   const inspector = "node scripts/verify/inspector/runtime-observation.mjs";
   const packageSteps = workflow.jobs["package-e2e"].steps;
   const verifyPackage = packageSteps.findIndex(
@@ -3869,7 +3918,7 @@ function workflowScriptNames(
 }
 
 async function expectJobScriptsSelected(job: string, scope: string) {
-  const workflow = stepRuns.parse(await workflowFile("ci.yml"));
+  const workflow = stepRuns.parse(await readWorkflow());
   const scripts = z
     .object({ scripts: z.record(z.string(), z.string()) })
     .parse(
@@ -3960,14 +4009,7 @@ it.each([
           .object({ workflow_call: z.object({}).passthrough().nullable() })
           .passthrough(),
       })
-      .parse(
-        parse(
-          await readFile(
-            new URL(`../../../.github/workflows/${name}.yml`, import.meta.url),
-            "utf8",
-          ),
-        ),
-      );
+      .parse(await readWorkflow(`${name}.yml`));
     expect(workflow.on).not.toHaveProperty("pull_request");
     const ci = z
       .object({
@@ -3979,14 +4021,7 @@ it.each([
           }),
         ),
       })
-      .parse(
-        parse(
-          await readFile(
-            new URL("../../../.github/workflows/ci.yml", import.meta.url),
-            "utf8",
-          ),
-        ),
-      );
+      .parse(await readWorkflow());
     expect(ci.jobs[scope]).toMatchObject({
       uses: `./.github/workflows/${name}.yml`,
       if: `needs.changes.outputs.${scope} == 'true'`,
@@ -4187,14 +4222,6 @@ it("keeps macOS x64 package verification only for full qualification", async () 
     expect(await hosts(event, false)).toContainEqual(INTEL_HOST);
 });
 
-const workflowFile = async (name: string): Promise<unknown> =>
-  parse(
-    await readFile(
-      new URL(`../../../.github/workflows/${name}`, import.meta.url),
-      "utf8",
-    ),
-  );
-
 const scopesSchema = z.object({
   CI_FLAGS: z.array(z.string()),
   CI_LANES: z.record(
@@ -4226,7 +4253,7 @@ const stepRuns = z.object({
 });
 
 it("selects the JVM source workflow when its shared verification inputs change", async () => {
-  const workflow = stepRuns.parse(await workflowFile("real-jvm-source.yml"));
+  const workflow = stepRuns.parse(await readWorkflow("real-jvm-source.yml"));
   const { pull_request } = z
     .object({ pull_request: z.object({ paths: z.array(z.string()) }) })
     .parse(workflow.on);
@@ -4266,7 +4293,7 @@ it.each([
 ] as const)(
   "checks the JVM source workflow's Windows input %s",
   async (file, selected) => {
-    const workflow = stepRuns.parse(await workflowFile("real-jvm-source.yml"));
+    const workflow = stepRuns.parse(await readWorkflow("real-jvm-source.yml"));
     const { pull_request } = z
       .object({ pull_request: z.object({ paths: z.array(z.string()) }) })
       .parse(workflow.on);
@@ -4294,7 +4321,7 @@ it.each([
           pull_request: z.object({ paths: z.array(z.string()) }),
         }),
       })
-      .parse(await workflowFile("real-jvm-class-identity.yml"));
+      .parse(await readWorkflow("real-jvm-class-identity.yml"));
     expect(
       workflow.on.pull_request.paths.some((path) => matchesGlob(file, path)),
     ).toBe(selected);
@@ -4303,7 +4330,7 @@ it.each([
 
 it("selects native MCP registration for Windows build and production entry point changes", async () => {
   const workflow = stepRuns.parse(
-    await workflowFile("real-client-registration.yml"),
+    await readWorkflow("real-client-registration.yml"),
   );
   const { pull_request } = z
     .object({ pull_request: z.object({ paths: z.array(z.string()) }) })
@@ -4338,7 +4365,7 @@ it("selects native MCP registration for Windows build and production entry point
 });
 
 it("runs the browser request journey in the real browser lane", async () => {
-  const workflow = stepRuns.parse(await workflowFile("real-browser.yml"));
+  const workflow = stepRuns.parse(await readWorkflow("real-browser.yml"));
   const commands = workflow.jobs["real-browser"]?.steps?.map(
     (step) => step.run,
   );
@@ -4353,7 +4380,7 @@ it("runs JVM source verification when the retained MCP summary owner changes", a
     .object({
       on: z.object({ pull_request: z.object({ paths: z.array(z.string()) }) }),
     })
-    .parse(await workflowFile("real-jvm-source.yml"));
+    .parse(await readWorkflow("real-jvm-source.yml"));
   expect(workflow.on.pull_request.paths).toContain(
     "src/application/analysisView/AnalysisViewService.ts",
   );
@@ -4361,7 +4388,7 @@ it("runs JVM source verification when the retained MCP summary owner changes", a
 
 it("owns every explicit native-host test path with the lane that runs it", async () => {
   const { CI_LANES } = await loadScopes();
-  const ci = stepRuns.parse(await workflowFile("ci.yml"));
+  const ci = stepRuns.parse(await readWorkflow());
   const listed = (job: string) => workflowTestPaths(ci.jobs[job]?.steps ?? []);
   const { requiredAppleTests } = z
     .object({ requiredAppleTests: z.array(z.string()) })
@@ -4414,7 +4441,7 @@ it("never runs a manual-only verifier from an automatic workflow", async () => {
   const directory = new URL("../../../.github/workflows/", import.meta.url);
   const commands: string[] = [];
   for (const name of await readdir(directory)) {
-    const workflow = stepRuns.parse(await workflowFile(name));
+    const workflow = stepRuns.parse(await readWorkflow(name));
     const triggers = JSON.stringify(workflow.on);
     if (
       name !== "ci.yml" &&

@@ -118,7 +118,7 @@ const systemFileSystem = (
 });
 
 export interface UninstallResult {
-  readonly status: "complete" | "failed";
+  readonly status: "complete" | "failed" | "cancelled";
   readonly items: readonly UninstallItem[];
   readonly cleanup?: AnalysisCleanupObservation | undefined;
 }
@@ -129,11 +129,21 @@ export interface UninstallClient extends SetupClient {
   readonly sharedWith?: readonly string[];
 }
 
+export interface UninstallRemovals {
+  readonly clients: readonly UninstallClient[];
+  readonly skills: readonly string[];
+}
+
+export interface UninstallPlan extends UninstallRemovals {
+  readonly purgeData: boolean;
+}
+
 export interface UninstallHost {
   clients(): Promise<readonly UninstallClient[]>;
   inspectClient(client: UninstallClient): Promise<UninstallItem | undefined>;
   removeClient(client: UninstallClient): Promise<UninstallItem>;
   inspectSkill?(): Promise<UninstallItem | undefined>;
+  plannedRemovals(clients: readonly UninstallClient[]): UninstallRemovals;
   removeSkill(): Promise<UninstallItem>;
   purgeData(): Promise<readonly UninstallItem[]>;
   close?(): Promise<AnalysisError | undefined>;
@@ -155,22 +165,36 @@ const uninstallCleanupError = (cause: unknown): AnalysisError => {
 export const runUninstall = async (
   purgeData: boolean,
   host: UninstallHost,
+  approve?: (plan: UninstallPlan) => Promise<boolean>,
 ): Promise<UninstallResult> => {
   let result: UninstallResult | undefined;
   let primaryFailure: unknown;
   let failed = false;
   try {
     const clients = await host.clients();
-    const blocked: UninstallItem[] = [];
-    for (const client of clients) {
-      const blocking = await host.inspectClient(client);
-      if (blocking !== undefined)
-        blocked.push({ ...blocking, configuration_path: client.configPath });
+    let blocked = await uninstallBlockers(clients, host);
+    let approved = true;
+    if (blocked.length === 0 && approve !== undefined) {
+      const plan = { ...host.plannedRemovals(clients), purgeData };
+      approved = await approve(plan);
+      if (approved) {
+        blocked = await uninstallBlockers(clients, host);
+        if (
+          blocked.length === 0 &&
+          !includesRemovals(plan, host.plannedRemovals(clients))
+        )
+          blocked = [
+            item(
+              "approval",
+              "failed",
+              "More REA settings or guides appeared after the list was shown. Run uninstall again to review the new list.",
+            ),
+          ];
+      }
     }
-    const skillBlocker = await host.inspectSkill?.();
-    if (skillBlocker !== undefined) blocked.push(skillBlocker);
-    const items: UninstallItem[] =
-      blocked.length > 0
+    const items: UninstallItem[] = !approved
+      ? []
+      : blocked.length > 0
         ? [
             ...blocked,
             item(
@@ -189,9 +213,11 @@ export const runUninstall = async (
       projectSharedRegistrations(items, clients),
     );
     result = {
-      status: reported.some(({ status }) => status === "failed")
-        ? "failed"
-        : "complete",
+      status: !approved
+        ? "cancelled"
+        : reported.some(({ status }) => status === "failed")
+          ? "failed"
+          : "complete",
       items: reported,
     };
   } catch (cause: unknown) {
@@ -249,6 +275,28 @@ export const runUninstall = async (
     },
   };
 };
+
+const uninstallBlockers = async (
+  clients: readonly UninstallClient[],
+  host: UninstallHost,
+): Promise<readonly UninstallItem[]> => {
+  const blocked: UninstallItem[] = [];
+  for (const client of clients) {
+    const blocking = await host.inspectClient(client);
+    if (blocking !== undefined)
+      blocked.push({ ...blocking, configuration_path: client.configPath });
+  }
+  const skillBlocker = await host.inspectSkill?.();
+  if (skillBlocker !== undefined) blocked.push(skillBlocker);
+  return blocked;
+};
+
+const includesRemovals = (
+  approved: UninstallRemovals,
+  current: UninstallRemovals,
+): boolean =>
+  current.clients.every((client) => approved.clients.includes(client)) &&
+  current.skills.every((path) => approved.skills.includes(path));
 
 const removeAll = async (
   clients: readonly UninstallClient[],
@@ -444,6 +492,7 @@ export const systemUninstallHost = (
   const configurationOperations = new ArtifactResourceScope();
   const fileSystem = selectedFileSystem ?? systemFileSystem(resources);
   const preflightOwnedClients = new WeakSet<UninstallClient>();
+  let ownedSkillPaths: readonly string[] = [];
   const projectTargets = new WeakMap<UninstallClient, ProjectUninstallTarget>();
   const retainedLowerOnly = new WeakMap<UninstallClient, UninstallItem>();
   const inlineReported = new Set<string>();
@@ -849,6 +898,7 @@ export const systemUninstallHost = (
       if (projectDirectory !== undefined) return undefined;
       const selection = selectSkillDestinations();
       if (!selection.ok) return selection.error;
+      const owned: string[] = [];
       for (const destination of selection.value) {
         const inspected = await inspectManagedSkill(
           destination.path,
@@ -859,9 +909,19 @@ export const systemUninstallHost = (
         if (inspected !== undefined) continue;
         const blocker = skillWriteBlocker(destination.path);
         if (blocker !== undefined) return item("skill", "failed", blocker);
+        owned.push(destination.path);
       }
+      ownedSkillPaths = owned;
       return undefined;
     },
+    plannedRemovals: (clients) => ({
+      clients: clients.filter(
+        (client) =>
+          preflightOwnedClients.has(client) ||
+          projectTargets.get(client)?.kind === "planned",
+      ),
+      skills: ownedSkillPaths,
+    }),
     removeSkill: async () => {
       if (projectDirectory !== undefined)
         return item(

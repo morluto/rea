@@ -20,7 +20,7 @@ export interface ChangePlanRepository {
   readonly readFile: (revision: string, path: string) => string;
   readonly listFiles: (
     revision: string,
-    directories: readonly string[],
+    paths: readonly string[],
   ) => readonly string[];
   readonly readFiles: (
     revision: string,

@@ -5,6 +5,7 @@ import {
 import {
   agentChoiceRemediation,
   setupNextStep,
+  withoutBlockedClientsAdvice,
   type SetupAnalysisTools,
 } from "./SetupNextStep.js";
 import type {
@@ -12,6 +13,7 @@ import type {
   SetupAction,
   SetupClientState,
   SetupConfirmation,
+  SetupConfirmationContext,
   SetupConfirmationDecision,
   SetupDoctorSummary,
   SetupHost,
@@ -61,6 +63,7 @@ import type {
 } from "./SetupInstallFailure.js";
 
 interface SetupProgress {
+  selectedClientIds: readonly string[];
   plannedActions: readonly SetupAction[];
   appliedActions: string[];
   clients: Record<string, ClientConfigurationResult>;
@@ -108,6 +111,7 @@ export const runSetup = async (
   confirm?: SetupConfirmation,
 ): Promise<SetupResult> => {
   const progress: SetupProgress = {
+    selectedClientIds: options.clientIds ?? [],
     plannedActions: [],
     appliedActions: [],
     clients: {},
@@ -149,6 +153,16 @@ export const runSetup = async (
     );
   }
   if (result === undefined) throw new Error("Setup returned no result.");
+  result = {
+    ...result,
+    clientStates: reportedClientStates(
+      result.clientStates,
+      progress.selectedClientIds,
+    ),
+    ...(host.elevatedSetupNotice === undefined
+      ? {}
+      : { notice: host.elevatedSetupNotice }),
+  };
   if (pending.skill !== undefined) {
     const settled =
       pending.skill.cleanupOwners.length > 0 &&
@@ -207,6 +221,23 @@ export const runSetup = async (
       : cleanupReason,
   };
 };
+
+const elevatedSetupContext = ({
+  elevatedSetupNotice,
+}: SetupHost): Pick<SetupConfirmationContext, "notice"> =>
+  elevatedSetupNotice === undefined ? {} : { notice: elevatedSetupNotice };
+
+const reportedClientStates = (
+  clientStates: readonly SetupClientState[],
+  selectedClientIds: readonly string[],
+): readonly SetupClientState[] =>
+  clientStates.filter(
+    ({ client, detected, configured, status }) =>
+      detected ||
+      configured ||
+      status !== "missing" ||
+      selectedClientIds.includes(client.name),
+  );
 
 const selectToolPack = async (
   { toolPack, chooseToolPack, toolFamilies, signal }: SetupOptions,
@@ -310,6 +341,7 @@ const runSetupWorkflow = async (
     });
     const decision = await confirm(selectionActions.plannedActions, {
       stage: "select",
+      ...elevatedSetupContext(host),
       clientStates,
       selectedClientIds: discovery.pickerClientIds,
       clientSelectionAllowed,
@@ -372,6 +404,7 @@ const runSetupWorkflow = async (
     skillSelected =
       options.installSkill !== false && selectedClientIds.length > 0;
   }
+  progress.selectedClientIds = selectedClientIds;
   const pack = await selectToolPack(options, selectedClientIds);
   assertSetupActive(options.signal);
   if (pack === "cancel")
@@ -401,7 +434,21 @@ const runSetupWorkflow = async (
   });
   plannedActions = [...desktop.actions, ...planned.plannedActions];
   progress.plannedActions = plannedActions;
-  if (planned.blocker !== undefined) return fail(planned.blocker);
+  if (planned.blocker !== undefined)
+    return fail(
+      planned.blockedClientIds === undefined ||
+        planned.blockedClientIds.length === 0
+        ? planned.blocker
+        : `${planned.blocker} ${withoutBlockedClientsAdvice(
+            selectedClientIds,
+            planned.blockedClientIds,
+            interactiveSelection
+              ? "picker"
+              : options.allDetectedClients === true
+                ? "all_detected"
+                : "named",
+          )}`,
+    );
   const planSelection = {
     installHopper: planDiscovery.installHopper,
     skillSelected,
@@ -451,6 +498,7 @@ const runSetupWorkflow = async (
   if (!approved && confirm !== undefined && !options.structured) {
     const decision = await confirm?.(plannedActions, {
       stage: "confirm",
+      ...elevatedSetupContext(host),
       ...(manualRemediation === undefined
         ? {}
         : { remediation: manualRemediation }),

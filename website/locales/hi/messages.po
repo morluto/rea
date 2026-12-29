@@ -6656,17 +6656,6 @@ msgstr ""
 "{ph0} की जगह टारगेट की फ़ंक्शन लिस्ट से कोई फ़ंक्शन नाम या एड्रेस डालें। "
 "Ghidra पहले से कॉन्फ़िगर होना चाहिए।"
 
-#: website/public/get-started/index.html:1623
-msgctxt "page:get-started/index.html"
-msgid ""
-"On macOS or Linux, prepare Node.js first. Review an installer from a release"
-" tag before running it. This example uses 6.10.1. The default-branch script "
-"tracks main and is not a pinned release."
-msgstr ""
-"macOS या Linux पर पहले Node.js तैयार करें। किसी रिलीज़ टैग के इंस्टॉलर को "
-"चलाने से पहले उसे देख लें। इस उदाहरण में 6.10.1 इस्तेमाल हुआ है। डिफ़ॉल्ट "
-"ब्रांच वाली स्क्रिप्ट main को ट्रैक करती है और पिन की गई रिलीज़ नहीं है।"
-
 #. {ph0}: <code>rea setup</code>
 #: website/public/get-started/index.html:1646
 #, python-brace-format
@@ -15138,17 +15127,17 @@ msgctxt "runtime"
 msgid "For multiplication, 10 becomes 0.1. Press = to multiply."
 msgstr "गुणा में 10 बन जाता है 0.1। गुणा करने के लिए = दबाएँ।"
 
-#: website/public/assets/main.js:319
+#: website/public/assets/main.js:331
 msgctxt "runtime"
 msgid "Copy section as Markdown"
 msgstr "अनुभाग को Markdown के रूप में कॉपी करें"
 
-#: website/public/assets/main.js:346
+#: website/public/assets/main.js:358
 msgctxt "runtime"
 msgid "Copy manually"
 msgstr "खुद कॉपी करें"
 
-#: website/public/assets/main.js:121 website/public/assets/main.js:331
+#: website/public/assets/main.js:121 website/public/assets/main.js:343
 msgctxt "runtime"
 msgid "Copied"
 msgstr "कॉपी हो गया"
@@ -18181,17 +18170,17 @@ msgctxt "runtime"
 msgid "Search guides"
 msgstr "गाइड में खोजें"
 
-#: website/public/assets/guide-search.js:105
+#: website/public/assets/guide-search.js:110
 msgctxt "runtime"
 msgid "No matching guides"
 msgstr "कोई मिलती-जुलती गाइड नहीं मिली"
 
-#: website/public/assets/guide-search.js:112
+#: website/public/assets/guide-search.js:117
 msgctxt "runtime"
 msgid "Guide search unavailable"
 msgstr "गाइड में खोज उपलब्ध नहीं है"
 
-#: website/public/assets/guide-search.js:100
+#: website/public/assets/guide-search.js:105
 #, python-brace-format
 msgctxt "runtime"
 msgid "Results ({count})"
@@ -18296,6 +18285,29 @@ msgstr ""
 msgctxt "page:guides/javascript/index.html"
 msgid "Trace the export channel"
 msgstr "एक्सपोर्ट चैनल को ट्रेस करें"
+
+#. {ph0}: <code>latest</code>
+#: website/public/get-started/index.html:1623
+#, python-brace-format
+msgctxt "page:get-started/index.html"
+msgid ""
+"On macOS or Linux, prepare Node.js first. Review an installer from a release"
+" tag before running it. This example uses {ph0}. The default-branch script "
+"tracks main and is not a pinned release."
+msgstr ""
+"macOS या Linux पर पहले Node.js तैयार करें। किसी रिलीज़ टैग के इंस्टॉलर को "
+"चलाने से पहले उसे देख लें। इस उदाहरण में {ph0} इस्तेमाल हुआ है। डिफ़ॉल्ट "
+"ब्रांच वाली स्क्रिप्ट main को ट्रैक करती है और पिन की गई रिलीज़ नहीं है।"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "On macOS or Linux, prepare Node.js first. Review an installer from a release"
+#~ " tag before running it. This example uses 6.10.1. The default-branch script "
+#~ "tracks main and is not a pinned release."
+#~ msgstr ""
+#~ "macOS या Linux पर पहले Node.js तैयार करें। किसी रिलीज़ टैग के इंस्टॉलर को "
+#~ "चलाने से पहले उसे देख लें। इस उदाहरण में 6.10.1 इस्तेमाल हुआ है। डिफ़ॉल्ट "
+#~ "ब्रांच वाली स्क्रिप्ट main को ट्रैक करती है और पिन की गई रिलीज़ नहीं है।"
 
 #, python-brace-format
 #~ msgctxt "page:get-started/index.html"

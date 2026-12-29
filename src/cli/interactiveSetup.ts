@@ -29,6 +29,7 @@ import {
   type SetupNextStep,
 } from "../application/SetupNextStep.js";
 import { cliInvocation } from "../application/ClientRegistrationIdentity.js";
+import { providerDisplayName } from "./providerDisplayName.js";
 
 const promptStreams = {
   input: process.stdin,
@@ -95,6 +96,7 @@ export const confirmInteractiveSetup = async (
     writeLine(
       "│  REA can inspect files on its own. For deeper analysis of compiled programs, it uses a separate tool such as Ghidra.",
     );
+    renderNotice(context?.notice);
     renderDetectedSummary(context?.clientStates ?? []);
     renderKeyboardHelp(accessible);
   }
@@ -145,11 +147,15 @@ export const renderSetupProgress = (event: SetupProgressEvent): void => {
 };
 
 export const renderSetupPlan = (
-  actions: readonly SetupAction[],
-  remediation: string | undefined,
+  {
+    plannedActions: actions,
+    remediation,
+    notice,
+  }: Pick<SetupResult, "plannedActions" | "remediation" | "notice">,
   closing: string,
 ): void => {
   intro("REA setup plan", promptStreams);
+  renderNotice(notice);
   if (actions.length > 0) renderPreflight(actions);
   const note =
     remediation ??
@@ -170,6 +176,7 @@ export const renderInteractiveSetupResult = (
   if (journey !== undefined && !journey.introduced) {
     journey.introduced = true;
     intro("REA setup", promptStreams);
+    renderNotice(result.notice);
   }
   if (result.status === "ready") {
     const { nextStep } = result;
@@ -297,6 +304,32 @@ const selectClientsAccessibly = async (
   initial: ReadonlySet<string>,
   signal?: AbortSignal,
 ): Promise<readonly string[] | undefined> => {
+  const found = states.filter(
+    ({ client, detected, configured }) =>
+      detected || configured || initial.has(client.name),
+  );
+  const others = states.filter((state) => !found.includes(state));
+  const selected = await confirmClients(found, initial, signal);
+  if (selected === undefined || others.length === 0) return selected;
+  const showOthers = await confirm({
+    ...promptStreams,
+    ...(signal === undefined ? {} : { signal }),
+    message:
+      "Set up an agent that was not found on this computer? If you choose Yes, setup asks about each one.",
+    initialValue: found.length === 0,
+    vertical: true,
+  });
+  if (isCancel(showOthers)) return undefined;
+  if (!showOthers) return selected;
+  const added = await confirmClients(others, initial, signal);
+  return added === undefined ? undefined : [...selected, ...added];
+};
+
+const confirmClients = async (
+  states: readonly SetupClientState[],
+  initial: ReadonlySet<string>,
+  signal?: AbortSignal,
+): Promise<readonly string[] | undefined> => {
   const selected: string[] = [];
   for (const state of states) {
     const included = await confirm({
@@ -312,6 +345,12 @@ const selectClientsAccessibly = async (
   return selected;
 };
 
+const renderNotice = (notice: string | undefined): void => {
+  if (notice === undefined) return;
+  writeLine("│");
+  writeLine(`!  ${notice}`);
+};
+
 const renderDetectedSummary = (states: readonly SetupClientState[]): void => {
   const detected = states.filter(({ detected }) => detected);
   writeLine("│");
@@ -320,6 +359,24 @@ const renderDetectedSummary = (states: readonly SetupClientState[]): void => {
       ? "◆  No agents detected. Choose any supported agent below."
       : `◆  Detected: ${humanList(detected.map(({ client }) => clientDisplayName(client.name)))}`,
   );
+  renderClientsNeedingAttention(states, []);
+};
+
+const renderClientsNeedingAttention = (
+  states: readonly SetupClientState[],
+  readyClients: readonly string[],
+): boolean => {
+  let needed = false;
+  for (const { client, remediation } of states) {
+    if (remediation === undefined || readyClients.includes(client.name))
+      continue;
+    needed = true;
+    writeLine("│");
+    writeLine(
+      `!  ${clientDisplayName(client.name)} can't use REA yet: ${remediation.trim().replaceAll("\n", "\n   ")}`,
+    );
+  }
+  return needed;
 };
 
 const renderKeyboardHelp = (accessible: boolean): void => {
@@ -342,6 +399,10 @@ const renderReadyCapabilities = (
       ? `│  Agents that can use REA: ${humanList(readyClients.map(clientDisplayName))}`
       : "│  No AI agent is connected to REA yet.",
   );
+  if (renderClientsNeedingAttention(result.clientStates, readyClients))
+    writeLine(
+      "│  After fixing that, run setup again. You can ask your agent to help.",
+    );
   const providers = readyProviders(result);
   if (providers.length > 0)
     writeLine(`│  Deep analysis: ${humanList(providers)}`);
@@ -365,17 +426,7 @@ const readyNextStep = (
     : `Next: ${nextStep.message}`;
 
 const readyProviders = (result: SetupResult): readonly string[] =>
-  result.doctor.availableProviders.map(displayProviderId);
-
-const PROVIDER_DISPLAY_NAMES: Readonly<Record<string, string>> = {
-  "binary-ninja": "Binary Ninja",
-  ida: "IDA",
-  jadx: "JADX",
-};
-
-const displayProviderId = (id: string): string =>
-  PROVIDER_DISPLAY_NAMES[id] ??
-  (id.length === 0 ? id : `${id[0]?.toUpperCase() ?? ""}${id.slice(1)}`);
+  result.doctor.availableProviders.map(providerDisplayName);
 
 const renderPreflight = (actions: readonly SetupAction[]): void => {
   writeLine("│");

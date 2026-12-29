@@ -142,7 +142,9 @@ describe("setup workflow", () => {
     );
 
     expect(result.status).toBe("needs_human");
-    expect(result.remediation).toBe("Codex: Repair the existing TOML.");
+    expect(result.remediation).toBe(
+      "Codex: Repair the existing TOML. Setup made no changes.",
+    );
     expect(host.hopperInstalls).toBe(0);
     expect(host.configurations).toBe(0);
     expect(host.skillInstalls).toBe(0);
@@ -174,7 +176,7 @@ describe("setup workflow", () => {
 
     expect(result.status).toBe("needs_human");
     expect(result.remediation).toBe(
-      "Claude Desktop: Repair the existing JSON.",
+      "Claude Desktop: Repair the existing JSON. Setup made no changes.",
     );
     expect(host.configurations).toBe(0);
     expect(host.skillInstalls).toBe(0);
@@ -529,7 +531,48 @@ describe("setup workflow action selection", () => {
     expect(host.configurations).toBe(1);
     expect(result.clientStates).toMatchObject([
       { client: { name: "codex" }, detected: false, status: "missing" },
-      { client: { name: "cursor" }, detected: false, status: "missing" },
+    ]);
+  });
+
+  it.each([false, true])(
+    "tells someone who used sudo whose agents change (dry run: %s)",
+    async (dryRun) => {
+      const host = new FakeSetupHost();
+      host.hopper = "/Applications/Hopper";
+      host.elevatedSetupNotice = "Setup was started with sudo.";
+      host.clients = [codexClient()];
+
+      const result = await runSetup(
+        { ...options(true), clientIds: ["codex"], dryRun },
+        host,
+      );
+
+      expect(result.status).toBe(dryRun ? "planned" : "ready");
+      expect(result.notice).toBe("Setup was started with sudo.");
+    },
+  );
+
+  it("reports an agent the person chose even when setup stops", async () => {
+    const host = new FakeSetupHost();
+    host.availableClients = [codexClient(), cursorClient()];
+    host.clientInspections.set("codex", {
+      status: "invalid",
+      remediation: "Repair the Codex configuration.",
+    });
+
+    const result = await runSetup(
+      { ...options(false), structured: false },
+      host,
+      async () => ({
+        approved: false,
+        selectedActionIds: ["configure_client:codex"],
+      }),
+    );
+
+    expect(result.plannedActions).toEqual([]);
+    expect(result.remediation).toContain("Repair the Codex configuration.");
+    expect(result.clientStates).toMatchObject([
+      { client: { name: "codex" }, detected: false },
     ]);
   });
 

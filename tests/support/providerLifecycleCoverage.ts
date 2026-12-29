@@ -603,7 +603,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         ),
         test(
           "tests/boundary/providers/GdbSessionManagerCoverage.test.ts",
-          "retains failed startup ownership when stop rejects and resolves it on retry",
+          "keeps an incompletely stopped failed startup unavailable and retriable after %s",
         ),
       ),
     },
@@ -777,7 +777,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       cleanup: covered(
         test(
           "tests/boundary/process/jadxIntegration.test.ts",
-          "retains an uncertain workspace and blocks later launches after cleanup cannot be verified",
+          "blocks only its own provider while cleanup is pending and keeps the execution failure",
         ),
       ),
       retry: covered(
@@ -1182,7 +1182,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "tests/boundary/mcp/androidPackageSummaryMcp.test.ts",
-        "rejects unavailable retention, invalid selectors and cancellation before provider execution",
+        "rejects invalid selectors and cancellation before provider execution",
       ),
     ),
   ),
@@ -2291,8 +2291,8 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
       operation: covered(
         test(
-          "tests/boundary/providers/RizinDebugSessionCoverage.part3.test.ts",
-          "correlates an injected command frame with its generated marker",
+          "tests/boundary/providers/RizinDebugSessionManagers.test.ts",
+          "uses an absolute target path and waits for Rizin's completion marker",
         ),
       ),
       cancel: covered(
@@ -2310,7 +2310,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       retry: covered(
         test(
           "tests/boundary/providers/RizinDebugSessionCoverage.part1.test.ts",
-          "retains close failures and resolves their owner after cleanup retry",
+          "retains a Rizin close owner until inherited output writers close",
         ),
       ),
     },

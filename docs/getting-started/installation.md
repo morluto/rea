@@ -92,11 +92,19 @@ build. Otherwise setup changes nothing, even with `--yes`. It returns `needs_con
 agents it found, and `remediation` gives the command that applies that plan. An
 agent running setup for you should show you the plan before it runs that command.
 
-Setup writes prompts and progress to stderr. Use `--accessible` for
-sequential yes/no prompts or `NO_COLOR=1` to turn off color. Redirecting any
-standard stream disables implicit interactive setup. A dry run reports
-`planned` and a declined or cancelled plan reports `cancelled`, both with
-exit code 0. A required approval that was never given reports
+Run setup without `sudo`. With `sudo`, it runs as the administrator account
+and usually doesn't set up your own agents. Setup tells you when this happens. A structured
+result has the same message in `notice`.
+
+`clientStates` lists the agents that setup found, that already have a `rea`
+entry, or that you named. See the [list of supported agents](#supported-agents).
+
+Setup writes prompts and progress to stderr. Use `--accessible` for sequential
+yes/no prompts or `NO_COLOR=1` to turn off color. These prompts ask about the
+agents setup found first, and about the others only if you want one.
+Redirecting any standard stream disables implicit interactive setup. A dry run
+reports `planned` and a declined or cancelled plan reports `cancelled`, both
+with exit code 0. A required approval that was never given reports
 `needs_confirmation` and exits 1.
 
 ### Skill destinations
@@ -130,6 +138,10 @@ recovery, check the named files and backups before retrying.
 Run `npx rea-agents doctor` after `npx rea-agents setup`. If you installed
 the `rea` command, run `rea doctor`. Doctor checks your installation
 without changing it. You can also ask your agent to run the check.
+
+In a terminal, doctor prints a short summary: which agents can use REA, what
+needs attention, and the command to run next. Add `--json` for the full report.
+Piped output always contains the full report.
 
 | What to check                      | Command                                                  |
 | ---------------------------------- | -------------------------------------------------------- |
@@ -218,6 +230,10 @@ Review the setup plan before approving it. Use `rea update` for an npm or Bun
 global installation. For other installations, follow
 [the update instructions for your installation](#update-the-owning-installation).
 
+In a terminal, uninstall lists what it will remove and asks first. Add `--yes`
+to skip the question. It doesn't ask when the input or output is not a
+terminal, or with `--json` or another output option.
+
 - Run `rea uninstall` to remove REA-owned user registrations and managed skills.
 - Run `rea uninstall --project DIR` to remove REA-owned registrations from
   supported project files in that directory. This keeps user registrations,
@@ -269,7 +285,8 @@ software's protection history for a quarantined file.
 Run `rea update` from the npm or Bun global installation you want to update.
 If npm uses a different prefix from the Linux curl installer, run
 `npm_config_prefix="$HOME/.local" rea update` or substitute your install
-prefix. Bun needs version 1.2.17 or later. Update a Nix installation
+prefix. Updating a Bun installation needs Bun 1.2.17 or later; running REA with
+Bun needs 1.5.0 or later. Update a Nix installation
 [through Nix](#nixos), then run `rea setup` again.
 
 The updater uses the manager's configured registry and verifies the new CLI
@@ -280,6 +297,9 @@ Updates leave dependency lifecycle scripts disabled. Check the
 `optionalProviderReadiness` result if you use Frida. It reports whether the
 binding loads under Node.js. Follow the diagnostic if it fails, or reinstall
 with optional dependencies if the package is absent.
+
+In a terminal, update prints a short summary with the next step. Use
+`rea update --json`, or pipe the output, for the full result.
 
 Update may return a maintenance plan for existing registrations and skills.
 Run the scoped setup command it reports, review the plan, and restart the
@@ -1614,8 +1634,13 @@ Setup binds persistent MCP registrations to the installation that performed setu
 Running current setup later migrates recognized legacy package-runner registrations
 through the normal reviewed setup transaction.
 
-With Bun, `bunx rea-agents setup` (or `bunx rea-agents@latest setup`) is the
-equivalent acquisition entry point. Managed registrations use the selected Bun
+With Bun 1.5.0 or later, `bunx rea-agents setup` (or
+`bunx rea-agents@latest setup`) is the equivalent acquisition entry point.
+Older Bun releases are refused because the Node.js version they are compatible
+with is older than REA supports; update them with `bun upgrade`. When Node.js
+is on `PATH`, `bunx` runs REA with that Node.js. Use
+`bunx --bun rea-agents setup` to run REA with Bun instead, for example when the
+installed Node.js is too old. Managed registrations use the selected Bun
 executable and REA entry script directly. Windows registrations likewise use
 absolute runtime and script paths, without a package-runner command shim.
 
@@ -1708,12 +1733,13 @@ without asking npm to resolve the workspace's dependency graph.
 ### Global installation wrapper
 
 The optional curl wrapper installs only the global npm package. Review an
-installer from a release tag before running it. This example uses 6.10.1.
-Replace the version to install a different release.
+installer from a release tag before running it. This example uses the latest
+release. To install a different one, replace the first line with its version,
+such as `rea_version=7.1.0 &&`.
 
 ```bash
-rea_version=6.10.1
-curl -fsSL "https://raw.githubusercontent.com/morluto/rea/rea-agents-${rea_version}/install.sh" -o rea-install.sh &&
+rea_version="$(npm view rea-agents@latest version)" &&
+  curl -fsSL "https://raw.githubusercontent.com/morluto/rea/rea-agents-${rea_version}/install.sh" -o rea-install.sh &&
   less rea-install.sh &&
   bash rea-install.sh --version "$rea_version"
 ```
@@ -1727,10 +1753,8 @@ stdout and stderr are terminals, and you did not pass `--no-setup` or
 `--no-prompt`. Redirecting either stream to a log skips setup.
 
 If the wrapper prints a command to run setup later, use the executable path it
-shows, followed by `setup`, from an interactive terminal. Version 6.10.1 prints
-that path without shell quoting. If it contains spaces, quote the path, for
-example `"$HOME/.local/bin/rea" setup` if that is the path shown. Bare `rea`
-can resolve to an older installation or be missing from `PATH`.
+shows, followed by `setup`, from an interactive terminal. Bare `rea` can
+resolve to an older installation or be missing from `PATH`.
 
 The default-branch URL tracks `main` and is not a pinned release. Use it only
 when that moving script is intentional:
