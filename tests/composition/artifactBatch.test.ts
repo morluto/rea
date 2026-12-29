@@ -195,8 +195,53 @@ it("retains completed Evidence when the next staging write runs out of space", a
   expect(outcome.error).toBeInstanceOf(AnalysisOutputError);
   expect(outcome.error.cause).toBe(full);
   expect(outcome.error.partialObservation).toEqual({
-    summary: { total: 3, succeeded: 1, failed: 0 },
-    items: [{ id: "a", path: "a", status: "ok", result: evidence }],
+    summary: { total: 3, succeeded: 2, failed: 0 },
+    items: [
+      { id: "a", path: "a", status: "ok", result: evidence },
+      { id: "b", path: "b", status: "ok", result: evidence },
+    ],
+  });
+});
+
+it("retains in-flight inspection results when a peer worker fails staging without dispatching more items", async () => {
+  const { options, directory } = batchFixture();
+  const full = Object.assign(new Error("disk full"), { code: "ENOSPC" });
+  const peerGate = createDeferred<void>();
+  const writeFailed = createDeferred<void>();
+  const peerStarted = createDeferred<void>();
+  vi.spyOn(options.host, "writeFile").mockImplementationOnce(async () => {
+    await peerStarted.promise;
+    writeFailed.resolve();
+    throw full;
+  });
+  const inspect = vi.fn(async (path: string) => {
+    if (path === "b") {
+      peerStarted.resolve();
+      await writeFailed.promise;
+      await peerGate.promise;
+      return ok(evidence);
+    }
+    return ok(evidence);
+  });
+  const running = runArtifactBatch(manifest, {
+    ...options,
+    concurrency: artifactBatchConcurrencySchema.parse(2),
+    inspect,
+  });
+  await writeFailed.promise;
+  peerGate.resolve();
+  const outcome = await running;
+  await expectRemoved(directory());
+  expect(inspect).toHaveBeenCalledTimes(2);
+  if (outcome.ok) throw new Error("Expected staging failure");
+  expect(outcome.error).toBeInstanceOf(AnalysisOutputError);
+  expect(outcome.error.cause).toBe(full);
+  expect(outcome.error.partialObservation).toEqual({
+    summary: { total: 3, succeeded: 2, failed: 0 },
+    items: [
+      { id: "a", path: "a", status: "ok", result: evidence },
+      { id: "b", path: "b", status: "ok", result: evidence },
+    ],
   });
 });
 
@@ -226,8 +271,11 @@ it("keeps the staging error and later readable records when recovery encounters 
     { cause: controller.signal.reason },
   ]);
   expect(outcome.error.partialObservation).toMatchObject({
-    summary: { total: 3, succeeded: 1, failed: 1 },
-    items: [{ id: "b", path: "b", status: "error" }],
+    summary: { total: 3, succeeded: 2, failed: 1 },
+    items: [
+      { id: "b", path: "b", status: "error" },
+      { id: "c", path: "c", status: "ok" },
+    ],
   });
 });
 
@@ -311,8 +359,12 @@ it("reserves disk blocks across workers and drains active inspections before cle
     error: {
       resource: "capacity",
       partialObservation: {
-        summary: { total: 3, succeeded: 1, failed: 0 },
-        items: [{ id: "b", status: "ok" }],
+        summary: { total: 3, succeeded: 3, failed: 0 },
+        items: [
+          { id: "a", status: "ok" },
+          { id: "b", status: "ok" },
+          { id: "c", status: "ok" },
+        ],
       },
     },
   });

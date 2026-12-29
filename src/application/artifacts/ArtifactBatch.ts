@@ -152,13 +152,17 @@ interface BatchStage {
   readonly host: BatchHost;
   readonly summary: BatchReport["summary"];
   readonly sizes: (number | undefined)[];
+  readonly settled: (
+    | { readonly record: ArtifactBatchRecord; readonly size: number }
+    | undefined
+  )[];
 }
 
 const stagedFile = (directory: string, index: number) =>
   join(directory, `${index}.json`);
 
 const stageBatch = async (
-  { directory, host, summary, sizes }: BatchStage,
+  { directory, host, summary, sizes, settled }: BatchStage,
   manifest: ArtifactBatchManifest,
   { concurrency, signal, inspect }: BatchOptions,
 ) => {
@@ -175,8 +179,9 @@ const stageBatch = async (
         const record = await inspectItem(item, signal, inspect);
         inspectionFailedAfterAbort ||=
           signal.aborted && record.status === "error";
-        if (failure) return;
         const size = jsonByteLength(record);
+        settled[index] = { record, size };
+        if (failure) return;
         bytes += size;
         blocks += Math.ceil(size / bsize);
         requireReportHeadroom(bytes, host);
@@ -199,6 +204,7 @@ const stageBatch = async (
           },
         );
         sizes[index] = size;
+        settled[index] = undefined;
         if (record.status === "ok") summary.succeeded++;
         else summary.failed++;
       }
@@ -215,22 +221,37 @@ const stageBatch = async (
 };
 
 const readStagedRecords = async (
-  { directory, host, sizes }: BatchStage,
+  { directory, host, summary, sizes, settled }: BatchStage,
   items: ArtifactBatchRecord[],
   mode: "report" | "recover",
 ) => {
   let firstFailure: { cause: unknown } | undefined;
   let recoveredBytes = 0;
-  for (const [index, size] of sizes.entries()) {
-    if (size === undefined) continue;
+  const count = Math.max(sizes.length, settled.length);
+  for (let index = 0; index < count; index++) {
+    const size = sizes[index];
+    const inFlight = settled[index];
+    if (size === undefined && inFlight === undefined) continue;
     try {
-      if (mode === "recover" || firstFailure !== undefined)
-        requireReportHeadroom(recoveredBytes + size, host);
-      const path = stagedFile(directory, index);
-      const parsed = parseUtf8Json(await host.readFile(path), operation, path);
-      if (!parsed.ok) throw parsed.cause ?? new Error(parsed.error);
-      items.push(recordSchema.parse(parsed.value));
-      recoveredBytes += size;
+      if (size !== undefined) {
+        if (mode === "recover" || firstFailure !== undefined)
+          requireReportHeadroom(recoveredBytes + size, host);
+        const path = stagedFile(directory, index);
+        const parsed = parseUtf8Json(
+          await host.readFile(path),
+          operation,
+          path,
+        );
+        if (!parsed.ok) throw parsed.cause ?? new Error(parsed.error);
+        items.push(recordSchema.parse(parsed.value));
+        recoveredBytes += size;
+      } else if (inFlight !== undefined) {
+        requireReportHeadroom(recoveredBytes + inFlight.size, host);
+        items.push(inFlight.record);
+        recoveredBytes += inFlight.size;
+        if (inFlight.record.status === "ok") summary.succeeded++;
+        else summary.failed++;
+      }
     } catch (cause: unknown) {
       if (cause instanceof InternalInvariantError) throw cause;
       if (mode === "report") firstFailure ??= { cause };
@@ -260,6 +281,7 @@ export const runArtifactBatch = async (
       host,
       summary: report.summary,
       sizes: [],
+      settled: [],
     };
     try {
       finalizationSignal = await stageBatch(stage, manifest, options);
