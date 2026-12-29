@@ -3747,6 +3747,7 @@
 * **ci:** skip irrelevant target failure vocabulary scans ([#23940](https://github.com/morluto/rea/issues/23940)) ([1e91359](https://github.com/morluto/rea/commit/1e91359b5c18fb163b423e1b3b8c640ed1edf617))
 * **ci:** skip main evidence downloads for empty PR diagnostics ([#21677](https://github.com/morluto/rea/issues/21677)) ([5c5b024](https://github.com/morluto/rea/commit/5c5b024cdc4efa01c14b9dbad28e6e15f211277b))
 * **ci:** skip main run lookups without PR failures ([#20719](https://github.com/morluto/rea/issues/20719)) ([3be6007](https://github.com/morluto/rea/commit/3be60073eb94a687b88ab4a108a910ebdc6f9542))
+* **ci:** skip native client registration for excluded source fixtures ([#26375](https://github.com/morluto/rea/issues/26375)) ([f4f73f5](https://github.com/morluto/rea/commit/f4f73f5d85b56a76c3d596cc06b3002fd2810384))
 * **ci:** skip native registration for test project configuration ([#20306](https://github.com/morluto/rea/issues/20306)) ([3593182](https://github.com/morluto/rea/commit/35931823495f7d4914418312c1c5c22b9417625f))
 * **ci:** skip nested npm launches in static checks ([#25737](https://github.com/morluto/rea/issues/25737)) ([2f8ac22](https://github.com/morluto/rea/commit/2f8ac228050fdff9cf9dbe87ee45ee33a16183a3))
 * **ci:** skip nested npm startup before package verification ([#25983](https://github.com/morluto/rea/issues/25983)) ([32d163e](https://github.com/morluto/rea/commit/32d163eef9e297bff0e9dbebbb418e73d3d4472c))
