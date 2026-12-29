@@ -377,6 +377,28 @@ it("requires a successful v1 timing report and finite durations", () => {
   ).toBeUndefined();
 });
 
+it.each([
+  "tests/sub/../slow.test.ts",
+  "./tests/slow.test.ts",
+  "tests/slow.test.ts",
+  "tests//slow.test.ts",
+  "tests/./slow.test.ts",
+  "tests/slow.test.ts/",
+])("keeps relative and absolute timings for %s", (path) => {
+  const root = resolve("/workspace/rea");
+  for (const name of [path, `${root}/${path}`]) {
+    const durations = parseTestDurations(
+      JSON.stringify({
+        version: 1,
+        success: true,
+        files: [{ name, durationMs: 70 }],
+      }),
+      root,
+    );
+    expect(durations, name).toEqual(new Map([["tests/slow.test.ts", 70]]));
+  }
+});
+
 it("uses the middle of three large timings without overflowing", () => {
   const large = Number.MAX_VALUE;
   const items = [
@@ -465,6 +487,7 @@ describe("CI test history", () => {
         version: 1,
         success: true,
         files: [
+          { name: "tests/slow.test.ts", durationMs: 75 },
           {
             name: join(root, "tests/slow.test.ts"),
             durationMs: 100,
@@ -477,12 +500,7 @@ describe("CI test history", () => {
             name: resolve(root, "../outside.test.ts"),
             durationMs: 990,
           },
-          { name: "tests/sub/../slow.test.ts", durationMs: 90 },
-          { name: "./tests/slow.test.ts", durationMs: 80 },
-          { name: "tests/slow.test.ts", durationMs: 75 },
-          { name: "tests//slow.test.ts", durationMs: 70 },
-          { name: "tests/./slow.test.ts", durationMs: 65 },
-          { name: "tests/slow.test.ts/", durationMs: 55 },
+          { name: `${root}/tests/../../outside.test.ts`, durationMs: 990 },
           { name: "tests/..", durationMs: 990 },
           { name: "../outside.test.ts", durationMs: 990 },
           { name: root, durationMs: 990 },

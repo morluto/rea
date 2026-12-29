@@ -1,4 +1,4 @@
-import { matchesGlob } from "node:path";
+import { matchesGlob, relative, resolve, sep } from "node:path";
 
 export const LINUX_X64_BUILT_TEST_FILES = Object.freeze([
   "tests/boundary/binaryDiagnostics/pwntoolsDecoderOwnership.test.ts",
@@ -105,6 +105,23 @@ const projects = [...SOURCE_TEST_PROJECTS, ...BUILT_TEST_PROJECTS].map(
     exclude: project.exclude?.map(matchTestPath),
   }),
 );
+
+export function relativeTestPath(root, name) {
+  const posixRoot = sep === "/" && root.startsWith("/");
+  const normalized =
+    posixRoot &&
+    !name.startsWith(".") &&
+    !name.endsWith("/") &&
+    !name.includes("//") &&
+    !name.includes("/.");
+  if (normalized && !name.startsWith("/")) return name;
+  const absolute = normalized ? name : resolve(root, name);
+  if (posixRoot) {
+    const prefix = root + "/";
+    if (absolute.startsWith(prefix)) return absolute.slice(prefix.length);
+  }
+  return relative(root, absolute).replaceAll(sep, "/");
+}
 
 export const projectForTest = (testPath) => {
   if (

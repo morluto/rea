@@ -9,4 +9,5 @@ export interface TestProjectDefinition {
 export const SOURCE_TEST_PROJECTS: readonly TestProjectDefinition[];
 export const BUILT_TEST_PROJECTS: readonly TestProjectDefinition[];
 export const LINUX_X64_BUILT_TEST_FILES: readonly string[];
+export function relativeTestPath(root: string, name: string): string;
 export function projectForTest(testPath: string): TestProjectDefinition;
