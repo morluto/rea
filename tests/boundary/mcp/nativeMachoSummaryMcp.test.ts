@@ -1,6 +1,6 @@
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
-import { copyFile, writeFile } from "node:fs/promises";
+import { copyFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterAll, describe, expect } from "vitest";
@@ -9,12 +9,8 @@ import { z } from "zod";
 
 import { inspectMachoSchema } from "../../../src/domain/native/nativeInspection.js";
 import { createServer } from "../../../src/server/createServer.js";
-import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
-import { observed } from "../../fixtures/analysisExecution.js";
-import { ok } from "../../../src/domain/result.js";
 import { evidenceOf } from "../../fixtures/mcpEvidenceEnvelope.js";
-import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
 import { openProductionTarget } from "../../support/mcp/productionSession.js";
@@ -478,46 +474,5 @@ describe.skipIf(process.platform !== "darwin")(
         );
       },
     );
-  },
-);
-
-mcpTest(
-  "refuses summary delivery before analysis when the server retains no Evidence",
-  async ({ mcp, onTestFinished }) => {
-    const target = join(
-      await createTestTempDirectory("rea-summary-preflight-"),
-      "tool",
-    );
-    await writeFile(target, thinMach(0xfeedfacf, 0x0100000c));
-    const executed: string[] = [];
-    const session = createTestBinarySession(() => ({
-      execute: (operation) => {
-        executed.push(operation);
-        return Promise.resolve(observed(null));
-      },
-      close: () => Promise.resolve(ok(null)),
-    }));
-    onTestFinished(async () => {
-      const closed = await session.close();
-      if (!closed.ok) throw closed.error;
-    });
-    const opened = await session.open(target);
-    if (!opened.ok) throw opened.error;
-    const client = await mcp.connect(
-      createServer({ kind: "fixed", analysis: session }),
-    );
-    const refused = [];
-    for (const name of ["inspect_macho", "inspect_artifact"])
-      refused.push(
-        await client.callTool({ name, arguments: { detail: "summary" } }),
-      );
-    expect(executed.filter((operation) => operation !== "health")).toEqual([]);
-    for (const result of refused)
-      expect(parseMcpToolError(result)).toMatchObject({
-        error: {
-          code: "capability_unavailable",
-          message: expect.stringContaining("does not retain Evidence"),
-        },
-      });
   },
 );

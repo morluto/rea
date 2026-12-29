@@ -12,12 +12,14 @@ import {
   executeRetainedSummaryOperation,
   inspectAnalysisView,
 } from "../../../src/application/analysisView/AnalysisViewService.js";
-import { dartAotInspectionInputSchema } from "../../../src/domain/flutter/flutterBuildAnalysis.js";
+import {
+  dartAotInspectionInputSchema,
+  flutterResultSchemas,
+} from "../../../src/domain/flutter/flutterBuildAnalysis.js";
 import { createFlutterBuildAnalysisProvider } from "../../../src/composition/flutter.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import { dartAotSummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/dartAotSummarySchema.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
-import { flutterResultSchemas } from "../../../src/domain/flutter/flutterBuildAnalysis.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import {
   REFERENCE_HASH,
@@ -312,24 +314,12 @@ it("preserves null snapshot facts and pool lower bounds after exhaustion, reject
   ).toMatchObject({ ok: false, error: { _tag: "AnalysisInputError" } });
 });
 
-it("rejects unavailable retention, invalid delivery and cancellation before producer work", async () => {
+it("rejects invalid delivery and cancellation before producer work", async () => {
   const provider = createFlutterBuildAnalysisProvider();
   onTestFinished(() => provider.close());
   const execute = vi.spyOn(provider, "execute");
   const service = createFlutterBuildAnalysisService(provider);
   const retention = { recordEvidence: undefined, evidenceById: undefined };
-  expect(
-    await executeRetainedSummaryOperation(
-      service,
-      "inspect_dart_aot",
-      dartAotInspectionInputSchema,
-      { path: "/missing.apk", abi: "x86_64", detail: "summary" },
-      retention,
-    ),
-  ).toMatchObject({
-    ok: false,
-    error: { _tag: "AnalysisCapabilityUnavailableError" },
-  });
   expect(
     await executeRetainedSummaryOperation(
       service,

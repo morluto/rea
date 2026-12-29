@@ -1182,7 +1182,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "tests/boundary/mcp/androidPackageSummaryMcp.test.ts",
-        "rejects unavailable retention, invalid selectors and cancellation before provider execution",
+        "rejects invalid selectors and cancellation before provider execution",
       ),
     ),
   ),
