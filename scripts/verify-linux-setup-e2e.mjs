@@ -111,13 +111,14 @@ await withVerifierFixture(modifiedDirectory, async () => {
   }
 });
 
-const repeated = await runJson(["setup", "--dry-run", "--json"]);
+await runJson(["setup", "--skill", "--yes", "--json"]);
+const repeated = await runJson(["setup", "--skill", "--yes", "--json"]);
 if (
-  repeated.status !== "planned" ||
+  repeated.status !== "ready" ||
   repeated.plannedActions.length !== 0 ||
   repeated.appliedActions.length !== 0
 )
-  throw new Error("setup planned changes after the Hopper installation");
+  throw new Error("a second setup was not idempotent");
 await assertCleanLinuxHopperRuntime();
 const completedVerifierRun = await completeVerifierRun(verifierRun);
 if (
