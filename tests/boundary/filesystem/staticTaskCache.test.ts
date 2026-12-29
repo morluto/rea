@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
+import { cpSync } from "node:fs";
 import { cp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -611,13 +612,13 @@ compilerTest.for(compilerCases)(
     const root = await createTestTempDirectory("rea-compiler-cache-inputs-");
     const cache = await createTestTempDirectory("rea-compiler-cache-store-");
     const { hashes } = compilerBaseline;
-    await cp(compilerBaseline.root, root, {
+    cpSync(compilerBaseline.root, root, {
       recursive: true,
       filter: (source) =>
         source !== join(compilerBaseline.root, "node_modules"),
     });
     await linkCompilerDependencies(root);
-    await cp(compilerBaseline.cache, cache, { recursive: true });
+    cpSync(compilerBaseline.cache, cache, { recursive: true });
     expect(taskHashes(root, compilerTasks, cache)).toEqual(hashes);
     const warm = runTurbo(root, compilerTasks, cache);
     expect(warm.status, warm.stdout + warm.stderr).toBe(0);
