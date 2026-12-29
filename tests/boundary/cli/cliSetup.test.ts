@@ -1151,6 +1151,32 @@ describe("interactive setup completion", () => {
     expect(binaryNinja).toContain("Next: Open Codex and ask it to use REA.");
   });
 
+  it("names the detected agent it left out and why", () => {
+    const result = {
+      ...ready({ codex: { status: "configured" } }, ["ghidra"]),
+      clientStates: [
+        {
+          ...clientStates[0]!,
+          status: "invalid",
+          remediation: "Configuration /settings.json is malformed:\n  line 3",
+        },
+        {
+          ...clientStates[0]!,
+          client: { ...clientStates[0]!.client, name: "cursor" },
+          status: "foreign",
+          remediation: "Another tool uses this entry.",
+        },
+      ],
+    } as SetupResult;
+    const stderr = rendered(() => renderInteractiveSetupResult(result, {}));
+
+    expect(stderr).toContain(
+      "Cursor can't use REA yet: Another tool uses this entry.",
+    );
+    expect(stderr).toContain("After fixing that, run setup again.");
+    expect(stderr).not.toContain("Codex can't use REA yet");
+  });
+
   it("tells a person to open an agent that was already connected", () => {
     const stderr = renderReady({}, [{ client: "codex", state: "aligned" }]);
 

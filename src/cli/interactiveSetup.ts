@@ -320,6 +320,24 @@ const renderDetectedSummary = (states: readonly SetupClientState[]): void => {
       ? "◆  No agents detected. Choose any supported agent below."
       : `◆  Detected: ${humanList(detected.map(({ client }) => clientDisplayName(client.name)))}`,
   );
+  renderClientsNeedingAttention(states, []);
+};
+
+const renderClientsNeedingAttention = (
+  states: readonly SetupClientState[],
+  readyClients: readonly string[],
+): boolean => {
+  let needed = false;
+  for (const { client, remediation } of states) {
+    if (remediation === undefined || readyClients.includes(client.name))
+      continue;
+    needed = true;
+    writeLine("│");
+    writeLine(
+      `!  ${clientDisplayName(client.name)} can't use REA yet: ${remediation.trim().replaceAll(/\s+/gu, " ")}`,
+    );
+  }
+  return needed;
 };
 
 const renderKeyboardHelp = (accessible: boolean): void => {
@@ -342,6 +360,10 @@ const renderReadyCapabilities = (
       ? `│  Agents that can use REA: ${humanList(readyClients.map(clientDisplayName))}`
       : "│  No AI agent is connected to REA yet.",
   );
+  if (renderClientsNeedingAttention(result.clientStates, readyClients))
+    writeLine(
+      "│  After fixing that, run setup again. You can ask your agent to help.",
+    );
   const providers = readyProviders(result);
   if (providers.length > 0)
     writeLine(`│  Deep analysis: ${humanList(providers)}`);
