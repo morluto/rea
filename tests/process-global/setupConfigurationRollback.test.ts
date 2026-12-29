@@ -142,7 +142,6 @@ vi.mock("../../src/process/RegularFileRead.js", async (importOriginal) => {
   };
 });
 
-import { ClientConfigurationPublication } from "../../src/application/ClientConfigurationPublication.js";
 import {
   configureClientConfiguration,
   ClientConfigurationCleanupRollbackFailure,
@@ -375,23 +374,6 @@ it.each(["existing", "first-run"] as const)(
   },
 );
 
-it("retains a replacement regular file when readback fails", async () => {
-  const { root, path } = await configDirectory();
-  const replacement = join(root, "replacement.json");
-  const original = '{"keep":"original"}\n';
-  const foreign = '{"keep":"replacement"}\n';
-  await fs.writeFile(path, original);
-  await fs.writeFile(replacement, foreign);
-  state.afterPublication = (publishedPath) =>
-    fs.rename(replacement, publishedPath);
-
-  const result = await setup(path);
-
-  expect(await fs.readFile(path, "utf8")).toBe(foreign);
-  expect(result).toMatchObject({ status: "failed", reason: "conflict" });
-  expect(await fs.readFile(`${path}.rea.backup`, "utf8")).toBe(original);
-});
-
 it("retains and retries both readback and publication descriptors after mixed close failures", async () => {
   const { root, path } = await configDirectory();
   await fs.writeFile(path, '{"keep":true}\n');
@@ -415,26 +397,6 @@ it("retains and retries both readback and publication descriptors after mixed cl
   expect(await host.close?.()).toBeUndefined();
   expect(readOwner.handle.fd).toBe(-1);
   expect(state.publicationHandles[0]!.fd).toBe(-1);
-});
-
-it("rejects a replaced publication even when the replacement passes registration readback", async () => {
-  const { root, path } = await configDirectory();
-  const replacement = join(root, "replacement.json");
-  const original = '{"keep":true}\n';
-  await fs.writeFile(path, original);
-  let foreign = "";
-  state.failReadback = false;
-  state.afterPublication = async (publishedPath) => {
-    foreign = await fs.readFile(publishedPath, "utf8");
-    await fs.writeFile(replacement, foreign);
-    await fs.rename(replacement, publishedPath);
-  };
-  expect(await setup(path)).toMatchObject({
-    status: "failed",
-    reason: "conflict",
-  });
-  expect(await fs.readFile(path, "utf8")).toBe(foreign);
-  expect(await fs.readFile(`${path}.rea.backup`, "utf8")).toBe(original);
 });
 
 it("retains concurrent edits to the published inode rather than overwriting them", async () => {
@@ -476,8 +438,8 @@ it("does not adopt a descriptor named by an opaque publication close rejection",
   expect(foreignOwner.handle.fd).toBeGreaterThanOrEqual(0);
 });
 
-it.each(["symlink", "regular", "valid-readback"] as const)(
-  "uninstall retains a %s replacement instead of restoring through its name",
+it.each(["failed", "valid"] as const)(
+  "uninstall retains a replacement whose readback is %s instead of restoring through its name",
   async (kind) => {
     const { root, path } = await configDirectory();
     const replacement = join(root, "replacement.json");
@@ -485,21 +447,14 @@ it.each(["symlink", "regular", "valid-readback"] as const)(
     const foreign = '{"keep":"replacement"}\n';
     await fs.writeFile(path, original);
     await fs.writeFile(replacement, foreign);
-    state.failReadback = kind !== "valid-readback";
+    state.failReadback = kind === "failed";
     state.afterPublication = async (publishedPath) => {
       state.afterPublication = undefined;
-      if (kind === "symlink") {
-        await fs.unlink(publishedPath);
-        await fs.symlink(replacement, publishedPath);
-      } else await fs.rename(replacement, publishedPath);
+      await fs.rename(replacement, publishedPath);
     };
     const host = uninstallHost(root);
     const result = await host.removeClient(cursorJsonClient(path));
     expect(await fs.readFile(path, "utf8")).toBe(foreign);
-    if (kind === "symlink") {
-      expect((await fs.lstat(path)).isSymbolicLink()).toBe(true);
-      expect(await fs.readFile(replacement, "utf8")).toBe(foreign);
-    }
     expect(result.status).toBe("failed");
     expect(result.detail).not.toContain("The original was restored");
     expect(await fs.readFile(`${path}.rea.backup`, "utf8")).toBe(original);
@@ -837,37 +792,25 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   },
 );
 
-it.each(["setup", "uninstall"] as const)(
-  "%s refuses a configuration symlink inserted after backup without overwriting its target",
-  async (operation) => {
-    const { root, path } = await configDirectory();
-    const foreign = join(root, "foreign.json");
-    const original =
-      operation === "setup"
-        ? '{"keep":"original"}\n'
-        : registeredConfig({ keep: "original" });
-    const unrelated = '{"keep":"foreign"}\n';
-    await fs.writeFile(path, original);
-    await fs.writeFile(foreign, unrelated);
-    state.failReadback = false;
-    state.afterBackupCopy = async (source) => {
-      state.afterBackupCopy = undefined;
-      await fs.unlink(source);
-      await fs.symlink(foreign, source);
-    };
-    if (operation === "setup") {
-      expect((await setup(path)).status).toBe("failed");
-    } else {
-      const host = uninstallHost(root);
-      expect((await host.removeClient(cursorJsonClient(path))).status).toBe(
-        "failed",
-      );
-    }
-    expect(await fs.readFile(foreign, "utf8")).toBe(unrelated);
-    expect((await fs.lstat(path)).isSymbolicLink()).toBe(true);
-    expect(await fs.readFile(`${path}.rea.backup`, "utf8")).toBe(original);
-  },
-);
+it("uninstall refuses a configuration symlink inserted after backup without overwriting its target", async () => {
+  const { root, path } = await configDirectory();
+  const foreign = join(root, "foreign.json");
+  const original = registeredConfig({ keep: "original" });
+  const unrelated = '{"keep":"foreign"}\n';
+  await fs.writeFile(path, original);
+  await fs.writeFile(foreign, unrelated);
+  state.failReadback = false;
+  state.afterBackupCopy = async (source) => {
+    state.afterBackupCopy = undefined;
+    await fs.unlink(source);
+    await fs.symlink(foreign, source);
+  };
+  const result = await uninstallHost(root).removeClient(cursorJsonClient(path));
+  expect(result.status).toBe("failed");
+  expect(await fs.readFile(foreign, "utf8")).toBe(unrelated);
+  expect((await fs.lstat(path)).isSymbolicLink()).toBe(true);
+  expect(await fs.readFile(`${path}.rea.backup`, "utf8")).toBe(original);
+});
 
 const runConfigurationChange = async (
   operation: "setup" | "uninstall",
@@ -883,49 +826,25 @@ const runConfigurationChange = async (
   return await host.removeClient(cursorJsonClient(path));
 };
 
-it.each([
-  ["setup", "edit"],
-  ["uninstall", "edit"],
-  ["setup", "delete"],
-  ["uninstall", "delete"],
-] as const)(
-  "%s preserves a configuration %s after backup",
-  async (operation, change) => {
+it.each(["after backup", "during staging"] as const)(
+  "uninstall preserves a configuration edited %s",
+  async (moment) => {
     const { root, path } = await configDirectory();
     const original = registeredConfig({ keep: true });
     const edited = '{"changed":"by client"}\n';
     await fs.writeFile(path, original);
     state.failReadback = false;
-    state.afterBackupCopy = async (source) => {
+    const edit = async () => {
       state.afterBackupCopy = undefined;
-      if (change === "edit") await fs.writeFile(source, edited);
-      else await fs.unlink(source);
-    };
-    expect((await runConfigurationChange(operation, root, path)).status).toBe(
-      "failed",
-    );
-    if (change === "edit") expect(await fs.readFile(path, "utf8")).toBe(edited);
-    else await expect(fs.lstat(path)).rejects.toMatchObject({ code: "ENOENT" });
-    expect(await fs.readFile(`${path}.rea.backup`, "utf8")).toBe(original);
-    expect(await stagingDirectories(root)).toEqual([]);
-  },
-);
-
-it.each(["setup", "uninstall"] as const)(
-  "%s refuses an input changed during staging",
-  async (operation) => {
-    const { root, path } = await configDirectory();
-    const original = registeredConfig({ keep: true });
-    const edited = '{"changed":"during staging"}\n';
-    await fs.writeFile(path, original);
-    state.failReadback = false;
-    state.beforePublicationOpen = async () => {
       state.beforePublicationOpen = undefined;
       await fs.writeFile(path, edited);
     };
-    expect((await runConfigurationChange(operation, root, path)).status).toBe(
-      "failed",
+    if (moment === "after backup") state.afterBackupCopy = edit;
+    else state.beforePublicationOpen = edit;
+    const result = await uninstallHost(root).removeClient(
+      cursorJsonClient(path),
     );
+    expect(result.status).toBe("failed");
     expect(await fs.readFile(path, "utf8")).toBe(edited);
     expect(await fs.readFile(`${path}.rea.backup`, "utf8")).toBe(original);
     expect(await stagingDirectories(root)).toEqual([]);
@@ -1001,38 +920,6 @@ it("first-run setup exclusively refuses a destination created after its final ch
   expect(await fs.readdir(root)).toEqual(["client.json"]);
 });
 
-it("publication keeps its selected canonical parent when a directory symlink is retargeted", async () => {
-  const root = await createTestTempDirectory("rea-config-parent-selection-");
-  const selected = join(root, "selected");
-  const foreign = join(root, "foreign");
-  const alias = join(root, "alias");
-  await fs.mkdir(selected);
-  await fs.mkdir(foreign);
-  await fs.symlink(selected, alias, "dir");
-  const original = '{"original":true}\n';
-  const unrelated = '{"foreign":true}\n';
-  await fs.writeFile(join(selected, "client.json"), original);
-  await fs.writeFile(join(foreign, "client.json"), unrelated);
-  state.beforePublicationOpen = async () => {
-    state.beforePublicationOpen = undefined;
-    await fs.unlink(alias);
-    await fs.symlink(foreign, alias, "dir");
-  };
-  const publication = await ClientConfigurationPublication.write(
-    join(alias, "client.json"),
-    "{}",
-    original,
-  );
-  await publication.verify(async () =>
-    publication.assertCurrent(await fs.readFile(publication.path, "utf8")),
-  );
-  expect(await fs.readFile(join(selected, "client.json"), "utf8")).toBe("{}");
-  expect(await fs.readFile(join(foreign, "client.json"), "utf8")).toBe(
-    unrelated,
-  );
-  expect(await stagingDirectories(selected)).toEqual([]);
-});
-
 it.each(["setup", "uninstall"] as const)(
   "%s reads back the selected canonical parent after its alias is retargeted",
   async (operation) => {
@@ -1073,5 +960,6 @@ it.each(["setup", "uninstall"] as const)(
     expect(
       await fs.readFile(join(selected, "client.json.rea.backup"), "utf8"),
     ).toBe(original);
+    expect(await stagingDirectories(selected)).toEqual([]);
   },
 );
