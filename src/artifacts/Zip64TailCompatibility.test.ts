@@ -14,7 +14,7 @@ import {
 } from "../../tests/fixtures/temporaryDirectory.js";
 import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
-import { fixtureArtifact } from "../../tests/fixtures/artifactEvidence.js";
+import { fixtureArtifact } from "../../tests/fixtures/artifactMetadata.js";
 import { ZipArtifactReader } from "../resources/index.js";
 import { readZipView } from "../application/desktop/DesktopZipView.js";
 import { vsixPackageFixture } from "../vsix/VsixPackage.fixture.js";
