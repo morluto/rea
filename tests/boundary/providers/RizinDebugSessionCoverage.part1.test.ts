@@ -83,6 +83,7 @@ it.skipIf(process.platform === "win32")(
   "closeAll aborts concurrent startups as owner-closed, waits for them, and blocks later admission",
   async () => {
     let spawnCount = 0;
+    const signals: (AbortSignal | undefined)[] = [];
     let stopCount = 0;
     const bothSpawnsCalled = createDeferred<void>();
     const spawnGate = createDeferred<void>();
@@ -92,6 +93,7 @@ it.skipIf(process.platform === "win32")(
       {
         spawnProcess: async (options) => {
           spawnCount += 1;
+          signals.push(options.signal);
           if (spawnCount === 2) bothSpawnsCalled.resolve();
           await spawnGate.promise;
           return injected.spawnProcess(options);
@@ -114,6 +116,10 @@ it.skipIf(process.platform === "win32")(
     });
     await Promise.resolve();
     expect(closeAllResolved).toBe(false);
+    expect(signals.map((signal) => signal?.reason)).toEqual([
+      OwnerCancellation.ownerClosed,
+      OwnerCancellation.ownerClosed,
+    ]);
     spawnGate.resolve();
     const started = await Promise.all(starts);
     for (const result of started)

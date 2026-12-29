@@ -1,8 +1,7 @@
 import { afterEach, expect, it } from "vitest";
-import { access, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { evidenceSchema } from "../../../src/domain/evidence.js";
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   createRizinCoverageHarness,
   createInjectedProcess,
@@ -284,43 +283,21 @@ else if (line.startsWith("!echo ")) process.stdout.write(line.slice(6) + "\\0");
 it.skipIf(process.platform === "win32")(
   "never sends a cancelled queued command and holds later ones until the running one ends",
   async () => {
-    const release = join(
-      await createTestTempDirectory("rea-rizin-queue-"),
-      "release",
-    );
-    const unexpected = `${release}-second`;
-    const provider = await makeProvider(
-      `process.stdout.write("\\0");
-import * as fs from "node:fs";
-let input = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  input += chunk;
-  for (;;) {
-    const end = input.indexOf("\\n");
-    if (end < 0) break;
-    const line = input.slice(0, end); input = input.slice(end + 1);
-    if (line === "first") process.stdout.write("first-started\\0");
-    else if (line === "second" || (line === "third" && !fs.existsSync(${JSON.stringify(release)}))) fs.writeFileSync(${JSON.stringify(unexpected)}, line);
-    else if (line.startsWith("!echo ")) {
-      const timer = setInterval(() => {
-        if (!fs.existsSync(${JSON.stringify(release)})) return;
-        clearInterval(timer);
-        process.stdout.write(line.slice(6) + "\\0");
-      }, 10);
-    }
-  }
-});`,
-    );
-    const { manager, sessionId } = await start(
-      provider,
-      {},
-      { REA_DEBUGGER_COMMAND_DEADLINE_MS: "5000" },
-    );
+    const writes: string[] = [];
+    let marker = "";
+    const injected = createInjectedProcess({
+      onWrite: (text, control) => {
+        const [command = "", echo = ""] = text.split("\n");
+        writes.push(command);
+        marker = echo.replace("!echo ", "");
+        if (command !== "first") control.output(`${marker}\0`);
+      },
+    });
+    const { manager, started } = await startInjected(injected.spawnProcess);
+    if (!started.ok) throw started.error;
+    const sessionId = started.value.session_id;
     const first = manager.execute(sessionId, "first");
-    await expect
-      .poll(() => manager.status(sessionId)?.recent_output)
-      .toContain("first-started");
+    await expect.poll(() => writes).toEqual(["first"]);
     const abort = new AbortController();
     const queued = manager.execute(sessionId, "second", abort.signal);
     const reason = { stage: "queued command" };
@@ -330,11 +307,12 @@ process.stdin.on("data", (chunk) => {
       error: { _tag: "AnalysisCancelledError", cause: reason },
     });
     const third = manager.execute(sessionId, "third");
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    await writeFile(release, "release");
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(writes).toEqual(["first"]);
+    injected.control.output(`${marker}\0`);
     expect((await first).ok).toBe(true);
     expect((await third).ok).toBe(true);
-    await expect(access(unexpected)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(writes).toEqual(["first", "third"]);
     expect(manager.status(sessionId)?.state).toBe("ready");
   },
 );
