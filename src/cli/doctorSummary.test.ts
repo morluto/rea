@@ -1,0 +1,139 @@
+import { describe, expect, it } from "vitest";
+
+import { createDoctorHostFixture } from "../application/Doctor.fixture.js";
+import {
+  runDoctor,
+  type DoctorHost,
+  type DoctorScope,
+} from "../application/Doctor.js";
+import type { ClientRegistrationStatus } from "../application/ClientRegistrationStatus.js";
+import type { DoctorProviderInspection } from "../ports/DoctorProviderInspection.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
+import { doctorSummary } from "./doctorSummary.js";
+
+const codex: ClientRegistrationStatus = {
+  client: "codex",
+  config_path: "/fixture/home/.codex/config.toml",
+  command: ["rea", "mcp"],
+  command_identity: "owned",
+  state: "aligned",
+  remediation: null,
+};
+
+const ghidra = (configured: boolean): DoctorProviderInspection => ({
+  id: "ghidra",
+  configured,
+  available: false,
+  providerVersion: null,
+  registrationEnvironment: {},
+  checks: [
+    {
+      name: "configuration",
+      ok: false,
+      code: "not_configured",
+      classification: "missing_analysis_engine",
+      detail: "GHIDRA_INSTALL_DIR is not set",
+      remediation: toolSetupRemediation("ghidra", "Install a JDK."),
+    },
+  ],
+});
+
+const summary = async (
+  overrides: Partial<DoctorHost>,
+  scope?: DoctorScope,
+): Promise<string> =>
+  doctorSummary(
+    await runDoctor(
+      undefined,
+      createDoctorHostFixture({
+        platform: "linux",
+        executable: async () => false,
+        ...overrides,
+      }),
+      scope,
+    ),
+    {
+      invocation: "npx rea-agents",
+      tools: { platform: "linux", offerHopper: false },
+    },
+  );
+
+describe("doctor summary for a person", () => {
+  it("says how to connect an agent on a new computer", async () => {
+    const text = await summary({
+      providerInspections: async () => [ghidra(false)],
+    });
+
+    expect(text).toContain("No AI agent can use REA yet.");
+    expect(text).toContain("Optional: To look inside compiled programs");
+    expect(text).toContain("Next: run `npx rea-agents setup` to connect");
+    expect(text).toContain("`npx rea-agents doctor --json`");
+    expect(text).not.toContain("GHIDRA_INSTALL_DIR");
+  });
+
+  it("suggests a first request when everything works", async () => {
+    const text = await summary({ clientRegistrations: async () => [codex] });
+
+    expect(text).toContain("Agents that can use REA: Codex.");
+    expect(text).toContain("Next: ask your agent something like");
+  });
+
+  it.each([
+    {
+      registration: {
+        ...codex,
+        command: [],
+        state: "invalid",
+        remediation: "Line 3 is broken.",
+      },
+      problem: "Codex can't use REA yet: Line 3 is broken.",
+      next: "Next: fix the settings named above, then run `npx rea-agents setup`",
+    },
+    {
+      registration: {
+        ...codex,
+        state: "stale",
+        remediation: "Run rea setup --client codex.",
+      },
+      problem: "Codex can't use REA: its REA settings are out of date.",
+      next: "Next: run `npx rea-agents setup` to repair this",
+    },
+  ] as const)(
+    "names an agent whose registration is $registration.state",
+    async ({ registration, problem, next }) => {
+      const text = await summary({
+        clientRegistrations: async () => [registration],
+      });
+
+      expect(text).toContain(problem);
+      expect(text).toContain(next);
+      expect(text).not.toContain("Agents that can use REA");
+    },
+  );
+
+  it("explains a configured analysis tool that does not work", async () => {
+    const text = await summary({
+      clientRegistrations: async () => [codex],
+      providerInspections: async () => [ghidra(true)],
+    });
+
+    expect(text).toContain(
+      "Ghidra isn't ready: GHIDRA_INSTALL_DIR is not set.",
+    );
+    expect(text).toContain("Install a JDK.");
+    expect(text).not.toContain("Explain this to the person");
+    expect(text).not.toContain("Optional:");
+    expect(text).toContain("Next: ask your agent to fix this");
+  });
+
+  it("reports only what was asked about", async () => {
+    const text = await summary(
+      { providerInspections: async () => [ghidra(false)] },
+      { skill: true },
+    );
+
+    expect(text).toContain("REA's guide for AI agents is up to date.");
+    expect(text).toContain("Everything you asked about is ready.");
+    expect(text).not.toContain("No AI agent can use REA");
+  });
+});

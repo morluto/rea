@@ -21,7 +21,7 @@ export interface SetupAnalysisTools {
   readonly offerHopper: boolean;
 }
 
-const addAnalysisToolMessage = (tools: SetupAnalysisTools): string => {
+export const addAnalysisToolMessage = (tools: SetupAnalysisTools): string => {
   if (tools.offerHopper)
     return "To look inside compiled programs, add Hopper (its free demo mode works with REA) or Ghidra: rea.tools/get-started/#native. You can ask your agent to set it up.";
   const programs =
