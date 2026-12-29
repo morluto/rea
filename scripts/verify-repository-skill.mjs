@@ -107,7 +107,7 @@ async function copySnapshot(options) {
   );
   const clones = [];
   const regular =
-    process.platform === "darwin"
+    process.platform === "darwin" || process.platform === "linux"
       ? await regularSnapshotSources(root, filesToCopy)
       : undefined;
   await runSettledConcurrent(filesToCopy, 32, async (path) => {
