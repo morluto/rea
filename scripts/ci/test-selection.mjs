@@ -377,6 +377,14 @@ const SHARED_WORKFLOW_TESTS = [
   "tests/boundary/filesystem/ciRequiredLanes.test.ts",
   "tests/boundary/filesystem/workflowActionPinning.test.ts",
 ];
+const RELEASE_WORKFLOW_TESTS = [
+  ...SHARED_WORKFLOW_TESTS,
+  "tests/boundary/filesystem/ciVerifiedPackage.test.ts",
+  "tests/boundary/filesystem/mcpRegistryPublication.test.ts",
+  "tests/boundary/filesystem/releaseCheckpoint.test.ts",
+  "tests/boundary/filesystem/releaseRecovery.test.ts",
+  "tests/boundary/filesystem/releaseWorkflow.test.ts",
+];
 const ROUTING_TESTS = [
   "tests/boundary/filesystem/ciChangePlanLifecycleScripts.test.ts",
   CI_CHANGE_SCOPE_TEST,
@@ -425,13 +433,28 @@ const CI_TEST_GROUPS = [
       "docs/development/releasing.md",
       "tests/support/workflowGit.ts",
     ],
+    tests: RELEASE_WORKFLOW_TESTS,
+  },
+  {
+    kind: "release recovery",
+    inputs: ["scripts/ci/release-recovery.mjs"],
+    tests: [
+      ...RELEASE_WORKFLOW_TESTS,
+      "tests/boundary/filesystem/ciCodeqlScope.test.ts",
+      CURATED_WINDOWS_TEST,
+    ],
+  },
+  {
+    kind: "comment checker",
+    inputs: [
+      "scripts/lint/new-comments.mjs",
+      "scripts/lint/fixture-comments.mjs",
+    ],
     tests: [
       ...SHARED_WORKFLOW_TESTS,
-      "tests/boundary/filesystem/ciVerifiedPackage.test.ts",
-      "tests/boundary/filesystem/mcpRegistryPublication.test.ts",
-      "tests/boundary/filesystem/releaseCheckpoint.test.ts",
-      "tests/boundary/filesystem/releaseRecovery.test.ts",
-      "tests/boundary/filesystem/releaseWorkflow.test.ts",
+      "tests/boundary/filesystem/ciPrEvents.test.ts",
+      "tests/boundary/filesystem/ciTestReports.test.ts",
+      "tests/boundary/filesystem/newComments.test.ts",
     ],
   },
   {
