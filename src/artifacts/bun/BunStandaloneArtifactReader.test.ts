@@ -275,6 +275,27 @@ it.each([
   },
 );
 
+it("names Windows virtual-root modules and leaves other drive paths indexed", async () => {
+  const path = await writeAppendedBunGraph("rea-bun-windows-names-", {
+    modules: [
+      { name: "B:/~BUN/root/app.exe" },
+      { name: "B:/~BUN/root/nested/data.txt" },
+      { name: "B:/~BUN/../escape" },
+      { name: "B:/Windows/system.ini" },
+      { name: "C:/~BUN/root/app.js" },
+    ],
+  });
+  const reader = closedAfterTest(new BunStandaloneArtifactReader(path));
+  const entries = await collect(reader.entries());
+  expect(entries.map((entry) => entry.path)).toEqual([
+    "~BUN/root/app.exe",
+    "~BUN/root/nested/data.txt",
+    "bun-modules/2",
+    "bun-modules/3",
+    "bun-modules/4",
+  ]);
+});
+
 it("keeps duplicate and unsafe names distinct while extracting exact bytes", async () => {
   const path = await writeAppendedBunGraph("rea-bun-reader-", {
     modules: [

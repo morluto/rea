@@ -262,3 +262,33 @@ cliTest(
     ).toBe(contents);
   },
 );
+
+cliTest(
+  "extracts Windows Bun modules under their virtual-root names",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-bun-windows-cli-");
+    const source = join(root, "app.exe");
+    const contents = "console.log('Windows Bun fixture');\n";
+    await writeFile(
+      source,
+      elfAppendedBunPayload(
+        bunModuleGraphPayload({
+          modules: [
+            {
+              name: "B:/~BUN/root/main.js",
+              contents: Buffer.from(contents),
+            },
+          ],
+        }),
+      ),
+    );
+    const extracted = await cli.run({
+      arguments: ["extract-artifact", source, "--json"],
+      environment: { TMPDIR: root, TMP: root, TEMP: root },
+    });
+    const result = readArtifactExtraction(extracted);
+    expect(
+      await readFile(join(result.output_root, "~BUN/root/main.js"), "utf8"),
+    ).toBe(contents);
+  },
+);
