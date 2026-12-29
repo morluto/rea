@@ -1,5 +1,6 @@
 import type { JsonValue } from "../../src/domain/jsonValue.js";
 import type { TimedCaptureRow } from "./analysisView.js";
+import { bookmark } from "./environmentBookmark.js";
 import { bookClock, numberedUuid } from "./environmentStateWrites.js";
 
 type Entity = { [field: string]: JsonValue };
@@ -80,23 +81,6 @@ export const FIXED_SIBLING_TAG_ROWS: readonly TimedCaptureRow[] = [
   ["GET", `/api/tags/${numberedUuid(4)}`, FIXED_CREATED_TAG],
   ["GET", "/api/tags", [FIRST_TAG, SECOND_TAG, HEAVY_TAG, FIXED_CREATED_TAG]],
 ];
-
-const archiveDigits = (clock: string): string =>
-  clock.replace(/\D/gu, "").slice(0, 14);
-
-export const bookmark = (
-  id: number,
-  url: string,
-  title: string,
-  added: string,
-): Entity => ({
-  id,
-  url,
-  title,
-  web_archive_snapshot_url: `https://web.archive.org/web/${archiveDigits(added)}/${url}`,
-  date_added: added,
-  date_modified: added,
-});
 
 const FIRST_BOOKMARK = bookmark(
   1,
