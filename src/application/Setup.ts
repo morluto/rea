@@ -63,6 +63,7 @@ import type {
 } from "./SetupInstallFailure.js";
 
 interface SetupProgress {
+  selectedClientIds: readonly string[];
   plannedActions: readonly SetupAction[];
   appliedActions: string[];
   clients: Record<string, ClientConfigurationResult>;
@@ -110,6 +111,7 @@ export const runSetup = async (
   confirm?: SetupConfirmation,
 ): Promise<SetupResult> => {
   const progress: SetupProgress = {
+    selectedClientIds: options.clientIds ?? [],
     plannedActions: [],
     appliedActions: [],
     clients: {},
@@ -153,7 +155,10 @@ export const runSetup = async (
   if (result === undefined) throw new Error("Setup returned no result.");
   result = {
     ...result,
-    clientStates: reportedClientStates(result, options.clientIds),
+    clientStates: reportedClientStates(
+      result.clientStates,
+      progress.selectedClientIds,
+    ),
     ...(host.elevatedSetupNotice === undefined
       ? {}
       : { notice: host.elevatedSetupNotice }),
@@ -223,17 +228,15 @@ const elevatedSetupContext = ({
   elevatedSetupNotice === undefined ? {} : { notice: elevatedSetupNotice };
 
 const reportedClientStates = (
-  { clientStates, clients, plannedActions }: SetupResult,
-  requestedClientIds: readonly string[] | undefined,
+  clientStates: readonly SetupClientState[],
+  selectedClientIds: readonly string[],
 ): readonly SetupClientState[] =>
   clientStates.filter(
-    ({ client: { name }, detected, configured, status }) =>
+    ({ client, detected, configured, status }) =>
       detected ||
       configured ||
       status !== "missing" ||
-      name in clients ||
-      requestedClientIds?.includes(name) === true ||
-      plannedActions.some(({ id }) => id === `configure_client:${name}`),
+      selectedClientIds.includes(client.name),
   );
 
 const selectToolPack = async (
@@ -401,6 +404,7 @@ const runSetupWorkflow = async (
     skillSelected =
       options.installSkill !== false && selectedClientIds.length > 0;
   }
+  progress.selectedClientIds = selectedClientIds;
   const pack = await selectToolPack(options, selectedClientIds);
   assertSetupActive(options.signal);
   if (pack === "cancel")

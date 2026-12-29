@@ -552,6 +552,30 @@ describe("setup workflow action selection", () => {
     },
   );
 
+  it("reports an agent the person chose even when setup stops", async () => {
+    const host = new FakeSetupHost();
+    host.availableClients = [codexClient(), cursorClient()];
+    host.clientInspections.set("codex", {
+      status: "invalid",
+      remediation: "Repair the Codex configuration.",
+    });
+
+    const result = await runSetup(
+      { ...options(false), structured: false },
+      host,
+      async () => ({
+        approved: false,
+        selectedActionIds: ["configure_client:codex"],
+      }),
+    );
+
+    expect(result.plannedActions).toEqual([]);
+    expect(result.remediation).toContain("Repair the Codex configuration.");
+    expect(result.clientStates).toMatchObject([
+      { client: { name: "codex" }, detected: false },
+    ]);
+  });
+
   it("does not default to a foreign command registered under the rea key", async () => {
     const host = new FakeSetupHost();
     host.hopper = "/Applications/Hopper";
