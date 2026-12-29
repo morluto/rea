@@ -464,7 +464,7 @@ const collectClientFacts = async (
       ...auditChecks.filter(({ name }) => name === "target"),
       ...(skillIdentityAligned(skillIdentity, toolCount)
         ? []
-        : [skillIdentityCheck(skillIdentity, toolCount)]),
+        : [skillIdentityCheck(skillIdentity, toolCount, host.packageRunner)]),
     ],
     providers: doctorProviderState(diagnostics),
     skillIdentity,
@@ -707,6 +707,7 @@ const collectDoctorIdentity = async (
             skillIdentityCheck(
               installedSkillIdentity,
               defaultCatalogIdentity.counts.mcp_tools,
+              host.packageRunner,
             ),
           ]),
       ...registrations
@@ -745,7 +746,10 @@ const collectDoctorIdentity = async (
           : { issues: installedSkillIdentity.issues }),
         remediation: skillAligned
           ? null
-          : skillIdentityRemediation(installedSkillIdentity),
+          : skillIdentityRemediation(
+              installedSkillIdentity,
+              host.packageRunner,
+            ),
       },
       registrations,
     },
@@ -788,26 +792,29 @@ const skillIdentityState = (
 
 const skillIdentityRemediation = (
   identity: InstalledSkillIdentity | undefined,
+  packageRunner: DoctorHost["packageRunner"],
 ): string => {
+  const setup = `${packageRunner === undefined ? PRODUCT_IDENTITY.cliBinary : `${packageRunner} ${PRODUCT_IDENTITY.packageName}`} setup`;
   if (identity === undefined)
-    return "Run rea setup --skill-client shared --skill to install the shared REA skill.";
+    return `Run ${setup} --skill-client shared --skill to install the shared REA skill.`;
   const issues = identity.issues;
   if (issues !== undefined && issues.length > 0)
     return issues
       .map(({ path, detail, kind, client }) => {
         const repair =
           kind === "stale" || kind === "missing"
-            ? `Run rea setup --skill-client ${client ?? "shared"} --skill to repair this copy.`
+            ? `Run ${setup} --skill-client ${client ?? "shared"} --skill to repair this copy.`
             : "Repair the selected path/profile before rerunning setup, or use --skill=false to configure clients without installing the skill.";
         return `${detail} (${path}). ${repair}`;
       })
       .join(" ");
-  return "Run rea setup to update the installed REA skill.";
+  return `Run ${setup} to update the installed REA skill.`;
 };
 
 const skillIdentityCheck = (
   identity: InstalledSkillIdentity | undefined,
   expectedToolCount: number,
+  packageRunner: DoctorHost["packageRunner"],
 ): DoctorCheck => {
   const issues = identity?.issues;
   const state = skillIdentityState(identity, expectedToolCount);
@@ -821,7 +828,7 @@ const skillIdentityCheck = (
         : identity === undefined
           ? "Installed REA skill identity is missing."
           : "Installed REA skill identity is stale.",
-    remediation: skillIdentityRemediation(identity),
+    remediation: skillIdentityRemediation(identity, packageRunner),
   };
 };
 
