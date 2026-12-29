@@ -3227,16 +3227,16 @@ body:has(.language-suggestion) .back-to-top {
   display: none;
 }
 .language-suggestion {
-  position: fixed;
-  inset-inline: 1rem;
+  position: sticky;
   inset-block-end: 1rem;
   z-index: 20;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  max-inline-size: 30rem;
+  max-inline-size: min(30rem, 100% - 2rem);
   margin-inline: auto;
+  margin-block-end: 1rem;
   padding-block: 0.35rem;
   padding-inline: 1.1rem 0.35rem;
   border: 1px solid var(--line-strong);

@@ -719,6 +719,39 @@ await test("home navigation tracks section reflow without scrolling", async (t) 
   );
 });
 
+await test("a wrapped language suggestion leaves the footer license reachable", async (t) => {
+  closePagesAfter(t, browser);
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html><html lang="en" style="font-size: 125%">
+     <link rel="stylesheet" href="styles.css">
+     <link rel="alternate" hreflang="id" href="/id/">
+     <details class="language-picker"><summary>Language</summary>
+       <a href="/" data-language="en" aria-current="true">English</a>
+       <a href="/id/" data-language="id" lang="id" data-offer="Lihat halaman ini dalam Bahasa Indonesia">Indonesia</a>
+     </details>
+     <main style="min-height: 150vh"></main>
+     <footer class="site-footer"><div class="container">
+       <a href="/faq/">FAQ</a>
+       <p class="footer-legal"><a href="#license">MIT license</a></p>
+     </div></footer>
+     <script type="module" src="i18n.js"></script>`,
+    "id-ID",
+  );
+  await page.setViewportSize({ width: 320, height: 540 });
+  const offer = page.locator(".language-suggestion");
+  await offer.waitFor({ timeout: 3000 });
+  assert.ok((await offer.boundingBox()).y < 540);
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await page.locator("footer a").first().press("Tab");
+  const license = page.locator(".footer-legal a");
+  assert.ok(await license.evaluate((link) => document.activeElement === link));
+  const box = await license.boundingBox();
+  assert.ok(box.y + box.height <= (await offer.boundingBox()).y);
+  await license.click({ timeout: 3000 });
+  assert.equal(new URL(page.url()).hash, "#license");
+});
+
 await test("removing a focused language suggestion preserves the reading position", async (t) => {
   closePagesAfter(t, browser);
   const page = await openFragmentPage(
