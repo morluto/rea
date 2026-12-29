@@ -38,6 +38,16 @@ export const budgetArtifactReads = (
     throw exhausted(budget, read, "The header prefix");
   return {
     ...handle,
+    admit: (length) => {
+      const requiredBytes = read + length;
+      if (requiredBytes > budget.maximumBytes)
+        throw exhausted(
+          budget,
+          requiredBytes,
+          `Buffering ${String(length)} bytes of reads`,
+        );
+      handle.admit?.(length);
+    },
     readRange: (offset, length) => {
       const requiredBytes = read + length;
       if (requiredBytes > budget.maximumBytes)

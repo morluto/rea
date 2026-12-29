@@ -25,6 +25,8 @@ interface PeBinaryInput {
 interface PeBinaryFailureOptions<Limit extends string> {
   readonly operation: string;
   readonly providerId: string;
+  readonly field?: string;
+  readonly description?: string;
   readonly fileCeiling:
     | { readonly name: string; readonly bytes: number }
     | { readonly parameterLimit: AnalysisParameterLimit };
@@ -42,14 +44,15 @@ export const projectPeBinaryFailure = <Limit extends string = never>(
   options: PeBinaryFailureOptions<Limit>,
   snapshot?: CompletedStableArtifact,
 ): AnalysisError => {
-  const { operation, providerId } = options;
+  const { operation, providerId, field, description = "image" } = options;
   return projectOfflineArtifactFailure(
     cause,
     {
       providerId,
       operation,
       path: input.path,
-      description: "image",
+      description,
+      ...(field === undefined ? {} : { field }),
       recognise: (failure) => {
         const readBudget = artifactReadBudgetConstraint(operation, failure, {
           max_file_bytes: input.max_file_bytes,

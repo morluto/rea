@@ -922,6 +922,14 @@ const delimitedPage = ({
       next_offset: page.next_offset,
     };
   }
+  if (operation === "inspect_pdb" && rows === page.view)
+    return {
+      ...bounds,
+      view: page.view,
+      returned: page.returned,
+      total: page.total,
+      next_offset: page.next_offset,
+    };
   if (operation !== "inspect_macho_function_starts") return undefined;
   if (rows === "starts")
     return {
