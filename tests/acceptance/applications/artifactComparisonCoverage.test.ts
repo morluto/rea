@@ -272,6 +272,8 @@ cliTest.skipIf(process.platform === "win32")(
         expect.objectContaining({
           logical_path: ".",
           dimensions: ["executable"],
+          left_executable: false,
+          right_executable: true,
         }),
       ],
     });

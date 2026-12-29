@@ -6,6 +6,20 @@ for the reviewed setup transaction and [client IDs](installation.md#supported-ag
 The versioned verification notes below describe their stated runs; live service
 acceptance is verified only where explicitly recorded.
 
+## Tool list and model context
+
+REA's full MCP tool catalog is large. On a local model or a client with a small
+context window, loading every tool definition can crowd out the investigation
+instructions and the target's evidence. Prefer a client mode that searches or
+loads tools on demand. OpenCode V2 does this through Code Mode by default; do
+not set `codemode: false` unless the client can fit the full catalog.
+
+For clients that send the complete catalog directly, set
+`REA_MCP_INPUT_SCHEMA_PROFILE=compact` in the REA registration's `env` object
+and restart the client. This reduces advertised schema context without changing
+the operations REA can validate when they are called. A client-side tool filter
+is another option when the client supports one.
+
 ## Fiddler Everywhere alongside REA
 
 Connect Fiddler Everywhere's MCP server separately for HTTP traffic debugging,
