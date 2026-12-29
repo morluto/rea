@@ -662,9 +662,21 @@ const observePlanFailure = () => {
   return observed;
 };
 
+const refusingLease = (resource: string) => {
+  let refusing = true;
+  const lease = new AnalysisCleanupLease(async () => {
+    if (refusing) throw new Error(`${resource} cleanup failed`);
+  }, [resource]);
+  const allowRelease = () => {
+    refusing = false;
+  };
+  return { lease, allowRelease };
+};
+
 const captureRetaining = (
   lease: AnalysisCleanupLease,
   result: Awaited<ReturnType<typeof harness.captureProcessScenario>>,
+  allowRelease?: () => void,
 ) => {
   const capturing = vi
     .spyOn(harness, "captureProcessScenario")
@@ -676,6 +688,7 @@ const captureRetaining = (
     });
   onTestFinished(async () => {
     capturing.mockRestore();
+    allowRelease?.();
     await lease.release();
   });
 };
@@ -793,13 +806,14 @@ it("retains independent process and input owners after mixed cleanup failure", a
     { dry_run: false },
     descriptorRetained,
   );
-  let failProcess = true;
-  const processLease = new AnalysisCleanupLease(async () => {
-    if (failProcess) throw new Error("process cleanup failed");
-  }, ["owned process"]);
-  captureRetaining(processLease, err(new ProcessCaptureError("refused")));
+  const { lease: processLease, allowRelease } = refusingLease("owned process");
+  captureRetaining(
+    processLease,
+    err(new ProcessCaptureError("refused")),
+    allowRelease,
+  );
   const failure = await retainedFailure(path);
-  failProcess = false;
+  allowRelease();
   expect(failure.cleanup?.resources).toEqual(
     expect.arrayContaining(["owned process", path]),
   );
@@ -868,22 +882,19 @@ it("keeps unknown primary cleanup coverage when late cancellation wraps mixed ow
       descriptorRetained();
     },
   );
-  let failProcess = true;
+  const { lease: scopeLease, allowRelease } = refusingLease("other process");
   const priorLease = new AnalysisCleanupLease(async () => {}, [
     "prior process",
   ]);
-  const scopeLease = new AnalysisCleanupLease(async () => {
-    if (failProcess) throw new Error("scope close failed");
-  }, ["other process"]);
   const primary = new ProcessCaptureError("capture refused", {
     reason: "cleanup_incomplete",
     cleanup: { reason: "prior pending", resources: ["prior process"] },
   });
   priorLease.bindCleanupError(primary);
-  captureRetaining(scopeLease, err(primary));
+  captureRetaining(scopeLease, err(primary), allowRelease);
   onTestFinished(() => priorLease.release());
   const failure = await retainedFailure(path, process.env, controller.signal);
-  failProcess = false;
+  allowRelease();
   expect(controller.signal.aborted).toBe(true);
   expect(failure.cleanup?.resources).toContain("prior process");
   expect(failure.cleanupLeases).toBeUndefined();
