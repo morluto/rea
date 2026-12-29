@@ -339,6 +339,51 @@ it("keeps duplicate field declarations and their nested selections ambiguous", (
   expect(report.source_coverage.status).toBe("partial");
 });
 
+it("keeps duplicate fields ambiguous when one declaration is malformed", () => {
+  for (const malformedFirst of [false, true]) {
+    const document = introspection();
+    const root = document.__schema.types.find((type) => type.name === "Root")!;
+    const viewer = (root.fields as Record<string, unknown>[]).find(
+      (field) => field.name === "viewer",
+    )!;
+    const malformed = JSON.parse(JSON.stringify(viewer)) as Record<
+      string,
+      unknown
+    >;
+    malformed.type = { name: "Mut", ofType: null };
+    if (malformedFirst) (root.fields as unknown[]).unshift(malformed);
+    else (root.fields as unknown[]).push(malformed);
+    const report = successful(
+      document,
+      "query Q { viewer { rename { name } } }",
+    );
+    expect(report.diagnostics.map((row) => row.code)).toEqual(
+      expect.arrayContaining([
+        "introspection-field-malformed",
+        "introspection-field-duplicate",
+      ]),
+    );
+    expect(
+      report.references.map((row) => [
+        row.field_name,
+        row.parent_type_name,
+        row.state,
+        row.reason,
+        row.schema_field_id,
+        row.result_type,
+      ]),
+    ).toEqual([
+      ["viewer", "Root", "unknown", "ambiguous-field-declaration", null, null],
+      ["rename", null, "unknown", "ambiguous-parent-scope", null, null],
+      ["name", null, "unknown", "ambiguous-parent-scope", null, null],
+    ]);
+    expect(report.summary).toMatchObject({
+      unknown_references: 3,
+      model_only_references: 0,
+    });
+  }
+});
+
 it("keeps duplicate type declarations ambiguous in operation and fragment scopes", () => {
   const document = introspection();
   const user = document.__schema.types.find((type) => type.name === "User")!;

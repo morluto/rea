@@ -185,6 +185,17 @@ export function* collectGraphqlIntrospectionFacts(
         "This introspection type entry has no usable name or recognized kind and was not inventoried.",
         pointer,
       );
+      if (name !== undefined) {
+        if (declared.has(name)) {
+          inventory.ambiguousTypeNames.add(name);
+          diagnose(
+            "introspection-type-duplicate",
+            `The introspection result declares type ${name} more than once; bindings to it stay ambiguous.`,
+            pointer,
+          );
+        }
+        declared.add(name);
+      }
       if (++examined % 128 === 0) yield;
       continue;
     }
@@ -302,6 +313,16 @@ export function* collectGraphqlIntrospectionFacts(
               `A field entry on type ${name} has no usable name or type reference and was not inventoried.`,
               fieldPointer,
             );
+            if (fieldName !== undefined) {
+              const fieldKey = name + "." + fieldName;
+              if (inventory.fieldIdsByKey.has(fieldKey))
+                diagnose(
+                  "introspection-field-duplicate",
+                  `The introspection result declares field ${fieldKey} more than once; bindings to it stay ambiguous.`,
+                  fieldPointer,
+                );
+              inventory.fieldIdsByKey.set(fieldKey, null);
+            }
             if (++examined % 128 === 0) yield;
             continue;
           }
