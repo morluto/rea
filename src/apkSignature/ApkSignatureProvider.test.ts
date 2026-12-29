@@ -19,6 +19,7 @@ import {
   signedDataBlock,
   signerInfo,
   v2SchemeValue,
+  zipEntryOffsets,
   v3SchemeValue,
   withSigningBlock,
   zipWith,
@@ -425,6 +426,23 @@ const pairArchive = async (overrun = false): Promise<Uint8Array> => {
   return bytes;
 };
 
+const v1EntryArchive = async (overrun = false): Promise<Uint8Array> => {
+  const bytes = Buffer.from(
+    await zipOf(
+      Array.from(
+        { length: 4097 },
+        (_, index) => `META-INF/F${String(index)}.SF`,
+      ),
+    ),
+  );
+  if (overrun)
+    bytes.writeUInt16LE(
+      0xffff,
+      zipEntryOffsets(bytes, "META-INF/F4096.SF").central + 28,
+    );
+  return bytes;
+};
+
 const crowdedV2 = (): Uint8Array => {
   const signer = v2SchemeValue(LEAF_CERTIFICATE).subarray(4);
   return Buffer.concat([
@@ -445,6 +463,12 @@ it.each([
     maximum: 65_536,
     selected: 4096,
     archive: () => pairArchive(),
+  },
+  {
+    parameter: "max_v1_signature_entries",
+    maximum: 65_536,
+    selected: 4096,
+    archive: () => v1EntryArchive(),
   },
   {
     parameter: "max_signers",
@@ -497,18 +521,32 @@ it.each([
   },
 );
 
-it("reports an overrun signing block pair as damage before the pair limit", async () => {
-  const path = await write("pair-overrun.apk", await pairArchive(true));
-  const refused = await provider.inspect({ path });
-  if (refused.ok) throw new Error("Expected a malformed pair refusal");
-  expect(projectAnalysisError(refused.error)).toMatchObject({
-    code: "unsupported_target",
-    details: {
-      failure_kind: "malformed",
-      reason: expect.stringContaining("pair length out of range"),
-    },
-  });
-});
+it.each([
+  {
+    name: "signing block pair",
+    archive: () => pairArchive(true),
+    reason: "pair length out of range",
+  },
+  {
+    name: "directory entry name",
+    archive: () => v1EntryArchive(true),
+    reason: "central-directory file name runs past the directory",
+  },
+])(
+  "reports an overrun $name as damage before the count limit",
+  async ({ archive, reason }) => {
+    const path = await write("overrun.apk", await archive());
+    const refused = await provider.inspect({ path });
+    if (refused.ok) throw new Error("Expected a malformed archive refusal");
+    expect(projectAnalysisError(refused.error)).toMatchObject({
+      code: "unsupported_target",
+      details: {
+        failure_kind: "malformed",
+        reason: expect.stringContaining(reason),
+      },
+    });
+  },
+);
 
 const registerSignatureInputAdmissionCases = () => {
   it("keeps only a non-regular path as input; reader I/O and defects are adapter errors", () => {
