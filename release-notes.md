@@ -3795,6 +3795,7 @@
 * **ci:** skip the full npm cache restore for timing reports ([#23323](https://github.com/morluto/rea/issues/23323)) ([7469bfc](https://github.com/morluto/rea/commit/7469bfc4e116a047f7d7f8c2eaced9a4d1873dc8))
 * **ci:** skip the language selector for complete CodeQL runs ([#20551](https://github.com/morluto/rea/issues/20551)) ([8abcdf9](https://github.com/morluto/rea/commit/8abcdf9b50e0417bac7827ccb7712c3235f9ea20))
 * **ci:** skip the TypeScript loader for inline JavaScript worker fixtures ([#26337](https://github.com/morluto/rea/issues/26337)) ([3e09e1a](https://github.com/morluto/rea/commit/3e09e1afbac0d571db695bcce14205d6875de7e8))
+* **ci:** skip the whitespace regex for printable ASCII ([#26460](https://github.com/morluto/rea/issues/26460)) ([338f408](https://github.com/morluto/rea/commit/338f408ec3164f1f35a1b0b36c9e7d735ccec068))
 * **ci:** skip timing history for single-shard test selections ([#20521](https://github.com/morluto/rea/issues/20521)) ([ab10f7f](https://github.com/morluto/rea/commit/ab10f7f48724fb541bacb897a0735028a861b736))
 * **ci:** skip tokenization for impossible record predicate matches ([#24170](https://github.com/morluto/rea/issues/24170)) ([9c5e344](https://github.com/morluto/rea/commit/9c5e34437f2e270fff07e4067c3fdee9f834b606))
 * **ci:** skip translation catalogs and images in CodeQL checkouts ([#26309](https://github.com/morluto/rea/issues/26309)) ([31f6dd6](https://github.com/morluto/rea/commit/31f6dd61f8ed1db0c5623d7b09c6918f23c0d180))
