@@ -6705,6 +6705,7 @@
 * move function comparison address cases out of the MCP suite ([#26205](https://github.com/morluto/rea/issues/26205)) ([fa72f2d](https://github.com/morluto/rea/commit/fa72f2d31c089a795cb3ce6203404f15c76ab489))
 * **nativeaot:** align producer fixtures with MethodTable API ([#21610](https://github.com/morluto/rea/issues/21610)) ([7e6398d](https://github.com/morluto/rea/commit/7e6398da7b9a59c87527a6f247b2487766aa7444))
 * **native:** check ARM slice joins and CORE profiles without the CLI ([#25612](https://github.com/morluto/rea/issues/25612)) ([7b0fad4](https://github.com/morluto/rea/commit/7b0fad48d27d3eea2189208d7354828b33beed58))
+* **native:** check Delphi MAP rules on the parser ([#26567](https://github.com/morluto/rea/issues/26567)) ([7107e5e](https://github.com/morluto/rea/commit/7107e5e4472a1f0bd1aa0687c4fc31432e6f8619))
 * **native:** check export rules on the export service ([#25764](https://github.com/morluto/rea/issues/25764)) ([c5fff8f](https://github.com/morluto/rea/commit/c5fff8f5fb5cc97e509de47a42ed8b4882177e43))
 * **native:** check initializer symbol rules on the reader ([#25718](https://github.com/morluto/rea/issues/25718)) ([fa7a295](https://github.com/morluto/rea/commit/fa7a29540b738848a3d850a278edf5641d7b03c8))
 * **native:** check note, TLS and block rules on the parsers ([#25785](https://github.com/morluto/rea/issues/25785)) ([0b61d30](https://github.com/morluto/rea/commit/0b61d302988ccfa86cd9f4d157e004a53d92fbcd))
