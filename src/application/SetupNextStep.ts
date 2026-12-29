@@ -51,6 +51,9 @@ export const readySetupClients = (
     ...(doctor.identity?.registrations ?? [])
       .filter(({ state }) => state === "aligned")
       .map(({ client }) => client),
+    ...(doctor.pluginChecks ?? [])
+      .filter(({ name, ok }) => ok && name.startsWith("plugin:"))
+      .map(({ name }) => name.slice("plugin:".length)),
     ...changedSetupClients(clients),
   ]),
 ];

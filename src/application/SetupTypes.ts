@@ -37,6 +37,11 @@ export interface SetupInitialState {
 export type ClientConfigurationResult =
   | {
       readonly status: "failed";
+      readonly reason: "plugin";
+      readonly detail: string;
+    }
+  | {
+      readonly status: "failed";
       readonly reason: "registration_ownership" | "invalid_configuration";
       readonly detail: string;
     }
@@ -114,6 +119,11 @@ export interface SetupHost extends HostPlatform {
   skillDestinations(clientIds: readonly string[]): readonly SkillDestination[];
   readonly registrationCommand: readonly string[];
   readonly registrationCommandBlocker?: string;
+  clientSetupAction?(clientId: string): SetupAction | undefined;
+  prepareClientSetup?(
+    installHopper: boolean,
+    environment: SetupProviderEnvironment,
+  ): void;
   readonly nodeVersion: string;
   macosVersion(): Promise<string | undefined>;
   linuxDistribution(): Promise<LinuxDistribution | undefined>;
@@ -192,6 +202,7 @@ export interface SetupDoctorSummary {
   readonly healthy: boolean;
   readonly environment_healthy: boolean;
   readonly scope: DoctorReport["scope"];
+  readonly pluginChecks?: DoctorReport["scope_checks"];
   readonly hopperPath?: string;
   readonly availableProviders: readonly string[];
   readonly providerInspections?: DoctorReport["providerInspections"];

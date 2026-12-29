@@ -179,14 +179,6 @@ export const planSetupActions = async (input: {
   const hopperCache = input.host.linuxHopperReleaseCache;
   if (input.discovery.installHopper && hopperCache?.ok === false)
     return blockedSetupPlan(selectedClients, hopperCache.error.message);
-  if (
-    selectedClients.length > 0 &&
-    input.host.registrationCommandBlocker !== undefined
-  )
-    return blockedSetupPlan(
-      selectedClients,
-      input.host.registrationCommandBlocker,
-    );
   const registrationOwners = new Set<string>();
   const writeClients = selectedClients.filter((client) => {
     const owner = client.registrationOwner ?? client.name;
@@ -197,6 +189,16 @@ export const planSetupActions = async (input: {
   const inspections = await inspectSelectedClients(input, writeClients);
   if ("blocker" in inspections)
     return blockedSetupPlan(selectedClients, inspections.blocker);
+  if (
+    input.host.registrationCommandBlocker !== undefined &&
+    selectedClients.some(
+      (client) => input.host.clientSetupAction?.(client.name) === undefined,
+    )
+  )
+    return blockedSetupPlan(
+      selectedClients,
+      input.host.registrationCommandBlocker,
+    );
   const skillDestinations: SkillDestination[] = [];
   try {
     if (input.skillMode !== "skip") {
@@ -237,9 +239,17 @@ export const planSetupActions = async (input: {
       ? {}
       : { linuxPackageFamily: input.discovery.linuxPackageFamily }),
     command: input.command,
-  });
+  }).map((action) =>
+    action.kind === "configure_client"
+      ? (input.host.clientSetupAction?.(
+          action.id.slice("configure_client:".length),
+        ) ?? action)
+      : action,
+  );
   const blocker =
-    (clientPlans.length > 0
+    (clientPlans.some(
+      ({ client }) => input.host.clientSetupAction?.(client.name) === undefined,
+    )
       ? input.host.registrationCommandBlocker
       : undefined) ??
     redirectedWriteBlocker(

@@ -16,7 +16,7 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
 cliTest(
-  "rejects a linked skill root during planning before configuring a client",
+  "direct setup rejects a linked skill root during planning before configuring a client",
   async ({ cli }) => {
     const directory = await createTestTempDirectory("rea-skill-preflight-");
     const selected = join(
@@ -42,13 +42,15 @@ cliTest(
         cwd: directory,
         environment: { USERPROFILE: directory },
       });
-    const preview = await run([
+    const setupArguments = [
       "setup",
       "--client",
       "claude_code",
-      "--dry-run",
-    ]);
-    const applied = await run(["setup", "--client", "claude_code", "--yes"]);
+      "--skill-client",
+      "claude_code",
+    ];
+    const preview = await run([...setupArguments, "--dry-run"]);
+    const applied = await run([...setupArguments, "--yes"]);
     const skillOnly = await run([
       "setup",
       "--skill-client",

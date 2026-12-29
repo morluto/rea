@@ -206,6 +206,8 @@ export async function verifyPackagePack({
     throw new Error("package omitted the compiled CLI runtime check");
   if (!packedFileSet.has("package/scripts/lib/cli-process-environment.mjs"))
     throw new Error("package omitted the CLI process environment owner");
+  if (!packedFileSet.has("package/scripts/lib/cli-runtime-files.mjs"))
+    throw new Error("package omitted the shared CLI bootstrap file inventory");
   if (!packedFileSet.has("package/scripts/lib/runtime-admission.mjs"))
     throw new Error("package omitted the CLI runtime admission owner");
   if (packedFiles.some((path) => path.startsWith("package/.agents/")))

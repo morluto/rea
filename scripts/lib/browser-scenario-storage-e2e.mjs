@@ -237,6 +237,7 @@ export const startStorageSite = async () => {
     port = server.address().port;
     return {
       origin: `http://127.0.0.1:${port}`,
+      listenerAddress: server.address().address,
       close: async () => {
         server.close();
         server.closeAllConnections();
@@ -249,6 +250,7 @@ export const startStorageSite = async () => {
   return {
     origin: primary.origin,
     sameSiteOrigin: secondary.origin,
+    listenerAddress: primary.listenerAddress,
     close: async () => {
       await Promise.all([primary.close(), secondary.close()]);
     },

@@ -115,6 +115,8 @@ try {
       GITHUB_ACTIONS: "true",
       RUNNER_OS: "macOS",
       UV_THREADPOOL_SIZE: "2",
+      // Windows owned children need SystemRoot for Node crypto initialization.
+      SystemRoot: process.env.SystemRoot,
       NODE_OPTIONS: "--max-old-space-size=1024",
     },
     commands,

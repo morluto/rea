@@ -99,6 +99,12 @@ const registerSetupCommand = (
         .array(skillClientSchema)
         .default([])
         .describe("Existing client skill destination to update; repeatable"),
+      cursorPlugin: z
+        .boolean()
+        .default(false)
+        .describe(
+          "Opt in to downloading REA as a local Cursor plugin instead of direct setup",
+        ),
       toolPack: z
         .enum(["choose", ...MCP_TOOL_PACKS.map(({ id }) => id)] as const)
         .optional()
@@ -297,6 +303,7 @@ interface SetupCommandOptions {
   readonly installAgentenv: boolean;
   readonly client: readonly string[];
   readonly skillClient: readonly string[];
+  readonly cursorPlugin: boolean;
   readonly toolFamilies?: string | undefined;
   readonly toolPack?: McpToolPackId | "choose" | undefined;
   readonly toolCatalogProfile?: McpToolCatalogProfile | undefined;
@@ -331,24 +338,45 @@ const runSetupCommand = async (
       "The tool picker needs an interactive terminal. Specify a pack directly, for example --tool-pack web.",
     );
   const journey = createSetupJourney();
-  const [{ runSetup }, { systemSetupHost }, { createSystemDoctorHost }] =
-    await Promise.all([
-      import("../application/Setup.js"),
-      import("../application/SetupHost.js"),
-      import("../doctorRuntime.js"),
-    ]);
+  const [
+    { runSetup },
+    { systemSetupHost },
+    { createSystemDoctorHost },
+    { withPluginSetup, preferPluginSetup },
+  ] = await Promise.all([
+    import("../application/Setup.js"),
+    import("../application/SetupHost.js"),
+    import("../doctorRuntime.js"),
+    import("../application/SetupPluginHost.js"),
+  ]);
   const result = await runSetup(
     { ...setupRunOptions(input, interactive), signal },
-    systemSetupHost(
-      createSystemDoctorHost(
+    withPluginSetup(
+      systemSetupHost(
+        createSystemDoctorHost(
+          environment,
+          signal,
+          HOST_PLATFORM,
+          savedDefaults,
+          "user",
+        ),
         environment,
-        signal,
-        HOST_PLATFORM,
         savedDefaults,
-        "user",
       ),
       environment,
-      savedDefaults,
+      {
+        preferPlugins: preferPluginSetup({
+          skill: options.skill,
+          skillClientIds: options.skillClient,
+          toolFamilies: options.toolFamilies,
+          toolCatalogProfile: options.toolCatalogProfile,
+          desktopBuild: options.desktopBuild,
+          installAgentenv: options.installAgentenv,
+        }),
+        cursorPlugin: options.cursorPlugin,
+        signal,
+        ...(savedDefaults === undefined ? {} : { savedDefaults }),
+      },
     ),
     interactive
       ? (actions, context) =>
