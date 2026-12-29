@@ -6246,6 +6246,7 @@
 * **domain:** name refused process and build fields ([#26338](https://github.com/morluto/rea/issues/26338)) ([414e51e](https://github.com/morluto/rea/commit/414e51ea1c565e36216cee711e0732bbb72cbdf6))
 * **domain:** name the field each report refusal is about ([#26332](https://github.com/morluto/rea/issues/26332)) ([ec3475a](https://github.com/morluto/rea/commit/ec3475a1fba9f71344c87c2c8d71f9e7324f7160))
 * **domain:** pin hexadecimal literal spelling ([#19630](https://github.com/morluto/rea/issues/19630)) ([fdd738d](https://github.com/morluto/rea/commit/fdd738d184a7e6e5ec599d327972caeaf4bb047c))
+* **domain:** share ROMFS parsing and authored action setup ([#26424](https://github.com/morluto/rea/issues/26424)) ([1d9fbf6](https://github.com/morluto/rea/commit/1d9fbf6952c6e7426d2e78d35743d7ce075715cd))
 * **domain:** table evidence and format rules ([#25996](https://github.com/morluto/rea/issues/25996)) ([cb9b9a7](https://github.com/morluto/rea/commit/cb9b9a7063614218a2999c979dc93765bd88d547))
 * **domain:** test each parser rule once ([#26396](https://github.com/morluto/rea/issues/26396)) ([8585857](https://github.com/morluto/rea/commit/8585857f93ddba6e52db81ca775e0384b3525e2e))
 * **dotnet:** check CIL decoding against the runtime's opcode list ([#24662](https://github.com/morluto/rea/issues/24662)) ([9b4af85](https://github.com/morluto/rea/commit/9b4af85974c2fbbbe49d7e005c482d71a770c9c2))
