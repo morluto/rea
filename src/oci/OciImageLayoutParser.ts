@@ -1,7 +1,6 @@
 import { detachText } from "../kernel/detachText.js";
 import { nonBlankString as nonempty } from "../domain/nonBlankString.js";
 import { createHash } from "node:crypto";
-import { isDeepStrictEqual } from "node:util";
 
 import { digestCanonicalValue } from "../domain/canonicalDigest.js";
 import { jsonByteLength } from "../domain/jsonSerialization.js";
@@ -545,6 +544,42 @@ const HISTORY_FIELD_ALIASES = [
   ["empty_layer", "emptyLayer"],
 ] as const;
 
+const jsonValuesEqual = (left: unknown, right: unknown): boolean => {
+  const pending: Array<[unknown, unknown]> = [[left, right]];
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    const [first, second] = next;
+    if (first === second) continue;
+    if (Array.isArray(first) && Array.isArray(second)) {
+      if (first.length !== second.length) return false;
+      for (let index = 0; index < first.length; index += 1)
+        pending.push([first[index], second[index]]);
+      continue;
+    }
+    if (
+      first !== null &&
+      second !== null &&
+      typeof first === "object" &&
+      typeof second === "object" &&
+      !Array.isArray(first) &&
+      !Array.isArray(second)
+    ) {
+      const leftKeys = Object.keys(first);
+      const rightKeys = Object.keys(second);
+      if (leftKeys.length !== rightKeys.length) return false;
+      for (const key of leftKeys) {
+        if (!Object.hasOwn(second, key)) return false;
+        pending.push([
+          (first as Record<string, unknown>)[key],
+          (second as Record<string, unknown>)[key],
+        ]);
+      }
+      continue;
+    }
+    return false;
+  }
+  return true;
+};
+
 const aliasesConflict = (
   owner: Record<string, unknown>,
   canonical: string,
@@ -552,7 +587,7 @@ const aliasesConflict = (
 ): boolean =>
   Object.hasOwn(owner, canonical) &&
   Object.hasOwn(owner, alternate) &&
-  !isDeepStrictEqual(owner[canonical], owner[alternate]);
+  !jsonValuesEqual(owner[canonical], owner[alternate]);
 
 const HISTORY_FIELDS = [
   ["created", "string"],
@@ -615,6 +650,10 @@ const historyOf = (
     (typeof HISTORY_FIELDS)[number][0],
     { count: number; first: number }
   >();
+  const aliasDefects = new Map<
+    (typeof HISTORY_FIELD_ALIASES)[number][0],
+    { count: number; first: number }
+  >();
   for (const [position, item] of value.entries()) {
     if (!isRecord(item)) {
       invalid += 1;
@@ -624,10 +663,12 @@ const historyOf = (
     const record = historyRecordOf(item);
     chargeArrayItem(charge, history.length, historyRecordBytes(record));
     for (const [canonical, alternate] of HISTORY_FIELD_ALIASES)
-      if (aliasesConflict(item, canonical, alternate))
-        defects.push(
-          `history member [${String(position)}] declares conflicting ${canonical} and ${alternate} values; the parsed value is ambiguous`,
-        );
+      if (aliasesConflict(item, canonical, alternate)) {
+        const current = aliasDefects.get(canonical);
+        if (current === undefined)
+          aliasDefects.set(canonical, { count: 1, first: position });
+        else current.count += 1;
+      }
     for (const [name, expected] of HISTORY_FIELDS) {
       const member = item[name];
       if (
@@ -647,6 +688,13 @@ const historyOf = (
     defects.push(
       `history has ${String(invalid)} member${invalid === 1 ? "" : "s"} that ${invalid === 1 ? "is" : "are"} not a JSON object, first at [${String(first)}]; ${invalid === 1 ? "it is" : "they are"} omitted`,
     );
+  for (const [canonical, alternate] of HISTORY_FIELD_ALIASES) {
+    const defect = aliasDefects.get(canonical);
+    if (defect === undefined) continue;
+    defects.push(
+      `history has ${String(defect.count)} member${defect.count === 1 ? "" : "s"} declaring conflicting ${canonical} and ${alternate} values, first at [${String(defect.first)}]; the parsed value is ambiguous`,
+    );
+  }
   for (const [name, expected] of HISTORY_FIELDS) {
     const defect = fieldDefects.get(name);
     if (defect === undefined) continue;

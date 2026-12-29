@@ -2635,7 +2635,7 @@ it.each<[string, (document: JsonObject) => void, string[], JsonObject]>([
       (document.history as JsonObject[])[0]!.createdBy = "/bin/other";
     },
     [
-      "history member [0] declares conflicting created_by and createdBy values; the parsed value is ambiguous.",
+      "history has 1 member declaring conflicting created_by and createdBy values, first at [0]; the parsed value is ambiguous.",
     ],
     { user: "nobody" },
   ],
@@ -2694,6 +2694,45 @@ it.each<[string, (document: JsonObject) => void, string[], JsonObject]>([
     );
   },
 );
+
+it("keeps created_by when history field spellings conflict", async () => {
+  const { root, configDigest } = await layoutWithConfig((document) => {
+    (document.history as JsonObject[])[0]!.createdBy = "/bin/other";
+  });
+  const report = await inspectLayout(root);
+  expect(report.findings).toContainEqual({
+    kind: "malformed_blob_json",
+    digest: configDigest,
+    path: null,
+    message: expect.stringContaining(
+      "history has 1 member declaring conflicting created_by and createdBy values, first at [0]; the parsed value is ambiguous.",
+    ),
+  });
+  expect(report.images[0]?.history?.[0]?.created_by).toBe(
+    "/bin/sh -c #(nop) ADD layer",
+  );
+});
+
+it("reports conflicting aliases in deeply nested config values", async () => {
+  const nested = (leaf: string): unknown => {
+    let value: unknown = leaf;
+    for (let depth = 0; depth < 1_000; depth += 1) value = [value];
+    return value;
+  };
+  const { root, configDigest } = await layoutWithConfig(
+    runtime({ User: nested("first"), user: nested("second") }),
+  );
+  const report = await inspectLayout(root);
+  expect(report.findings).toContainEqual({
+    kind: "malformed_blob_json",
+    digest: configDigest,
+    path: null,
+    message: expect.stringContaining(
+      "config.User and config.user declare different values; the parsed value is ambiguous.",
+    ),
+  });
+  expect(report.images[0]?.user).toBeNull();
+});
 
 it("reports empty annotation and label keys as written", async () => {
   const { root } = await layoutFixture({
