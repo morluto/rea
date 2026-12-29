@@ -364,17 +364,9 @@ const runSetupCommand = async (
   if (interactive) renderInteractiveSetupResult(result, environment, journey);
   else if (!input.structuredOutput && input.stdoutIsTerminal) {
     if (result.status === "planned")
-      renderSetupPlan(
-        result.plannedActions,
-        result.remediation,
-        "Dry run complete. No changes were made.",
-      );
+      renderSetupPlan(result, "Dry run complete. No changes were made.");
     else if (result.status === "needs_confirmation")
-      renderSetupPlan(
-        result.plannedActions,
-        result.remediation,
-        "No changes were made.",
-      );
+      renderSetupPlan(result, "No changes were made.");
     else renderInteractiveSetupResult(result, environment, journey);
   }
   return result;
