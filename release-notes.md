@@ -3712,6 +3712,7 @@
 * **ci:** reuse the JUnit duration formatter for passing tests ([#23521](https://github.com/morluto/rea/issues/23521)) ([dd26fff](https://github.com/morluto/rea/commit/dd26fff0131c8d84cba3a2045a65885b864b4f04))
 * **ci:** reuse the macOS tar listing during plugin extraction ([#23533](https://github.com/morluto/rea/issues/23533)) ([99ca33c](https://github.com/morluto/rea/commit/99ca33c26f8d7b0d730021001318584009563613))
 * **ci:** reuse the package build for Inspector verification ([#19351](https://github.com/morluto/rea/issues/19351)) ([22f3292](https://github.com/morluto/rea/commit/22f3292724fdc3f0011ceadfdda230f961cbdb59))
+* **ci:** reuse the packaged process helper in Apple format checks ([#26552](https://github.com/morluto/rea/issues/26552)) ([b191c0e](https://github.com/morluto/rea/commit/b191c0eab83faeca3cc66178509d65f4e5058c09))
 * **ci:** reuse the packaged process helper in Apple tests ([#21164](https://github.com/morluto/rea/issues/21164)) ([74db565](https://github.com/morluto/rea/commit/74db56554562794ed3051e3333a653d249f22989))
 * **ci:** reuse the pinned Node download for CodeQL selection ([#26298](https://github.com/morluto/rea/issues/26298)) ([5877336](https://github.com/morluto/rea/commit/5877336ef5b191081054956f6dbff17f33e5cab3))
 * **ci:** reuse the portable checkout for builds and deep static checks ([#26123](https://github.com/morluto/rea/issues/26123)) ([ace5929](https://github.com/morluto/rea/commit/ace5929f4b0a59d13081c02beeaa67e6fb7719d5))
