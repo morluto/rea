@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { createHash } from "node:crypto";
 import { stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -31,15 +32,9 @@ it.each(
     const deadline = new AbortController();
     const callerReason = { caller: "mapping cancellation during final close" };
     const deadlineReason = new Error("controlled mapping operation deadline");
-    let entered: () => void = () => {};
-    const closing = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    let release: () => void = () => {};
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    onTestFinished(release);
+    const closing = createDeferred<void>();
+    const held = createDeferred<void>();
+    onTestFinished(() => held.resolve());
     const owners: OwnedFileHandle[] = [];
     let failClose = cleanupFails;
     const cleanupCause = new Error(
@@ -56,8 +51,8 @@ it.each(
           owners.length === 0
         ) {
           owners.push(this);
-          entered();
-          await held;
+          closing.resolve();
+          await held.promise;
         }
         if (
           observed.dev === identity.dev &&
@@ -85,7 +80,7 @@ it.each(
         { signal: caller.signal },
       );
       await Promise.race([
-        closing,
+        closing.promise,
         pending.then(() => {
           throw new Error(
             "Mapping ended before its descriptor finalization checkpoint",
@@ -103,7 +98,7 @@ it.each(
       }
       expect(caller.signal.aborted).toBe(true);
       expect(deadline.signal.aborted).toBe(true);
-      release();
+      held.resolve();
       const result = await pending;
       if (result.ok)
         throw new Error(
@@ -145,7 +140,7 @@ it.each(
       expect(launches).toHaveLength(0);
     } finally {
       failClose = false;
-      release();
+      held.resolve();
       caller.abort("test cleanup");
       deadline.abort("test cleanup");
       try {

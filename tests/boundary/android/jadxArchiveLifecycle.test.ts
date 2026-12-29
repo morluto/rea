@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
 import { inspectJadxProvider } from "../../../src/android/JadxDoctor.js";
 import { createInspectionResources } from "../../fixtures/inspectionResources.js";
@@ -169,14 +170,8 @@ it("resolves mixed archive owners independently without reclosing a released pee
   const handles: OwnedFileHandle[] = [];
   const attempts = new Map<OwnedFileHandle, number>();
   const allowed = new Set<OwnedFileHandle>();
-  let release: () => void = () => {};
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  let entered: () => void = () => {};
-  const bothClosing = new Promise<void>((resolve) => {
-    entered = resolve;
-  });
+  const held = createDeferred<void>();
+  const bothClosing = createDeferred<void>();
   const close = vi
     .spyOn(OwnedFileHandle.prototype, "close")
     .mockImplementation(async function (this: OwnedFileHandle) {
@@ -187,8 +182,8 @@ it("resolves mixed archive owners independently without reclosing a released pee
       }
       if (handles.includes(this)) {
         attempts.set(this, (attempts.get(this) ?? 0) + 1);
-        if (handles.length === 2) entered();
-        await held;
+        if (handles.length === 2) bothClosing.resolve();
+        await held.promise;
         if (!allowed.has(this))
           throw new Error("injected concurrent archive close failure");
       }
@@ -201,8 +196,8 @@ it("resolves mixed archive owners independently without reclosing a released pee
     .inspectAvailability()
     .catch((cause: unknown) => cause);
   try {
-    await bothClosing;
-    release();
+    await bothClosing.promise;
+    held.resolve();
     const errors = await Promise.all([first, second]);
     expect(
       errors.every(
@@ -242,7 +237,7 @@ it("resolves mixed archive owners independently without reclosing a released pee
     expect(aggregate.cleanupResources).toEqual([]);
     expect(f.launches).toEqual([]);
   } finally {
-    release();
+    held.resolve();
     close.mockRestore();
     await Promise.allSettled([first, second]);
     await f.provider.close();
@@ -257,22 +252,16 @@ it("joins independent doctor archive finalization and retries its exact failed c
   const original = OwnedFileHandle.prototype.close;
   let owner: OwnedFileHandle | undefined;
   let allowClose = false;
-  let entered: () => void = () => {};
-  const closing = new Promise<void>((resolve) => {
-    entered = resolve;
-  });
-  let release: () => void = () => {};
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const closing = createDeferred<void>();
+  const held = createDeferred<void>();
   const close = vi
     .spyOn(OwnedFileHandle.prototype, "close")
     .mockImplementation(async function (this: OwnedFileHandle) {
       const observed = await this.handle.stat();
       if (observed.dev === identity.dev && observed.ino === identity.ino) {
         owner = this;
-        entered();
-        await held;
+        closing.resolve();
+        await held.promise;
         if (!allowClose)
           throw new Error("injected independent doctor archive close failure");
       }
@@ -286,7 +275,7 @@ it("joins independent doctor archive finalization and retries its exact failed c
   let settled = false;
   let shutdown: Promise<unknown> | undefined;
   try {
-    await closing;
+    await closing.promise;
     shutdown = resources.close().then(
       () => {
         settled = true;
@@ -298,7 +287,7 @@ it("joins independent doctor archive finalization and retries its exact failed c
     );
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(settled).toBe(false);
-    release();
+    held.resolve();
     const error = await inspection;
     expect(error).toMatchObject({
       cleanupIncomplete: true,
@@ -315,7 +304,7 @@ it("joins independent doctor archive finalization and retries its exact failed c
     expect(error.cleanupResources).toEqual([]);
     expect(f.launches).toEqual([]);
   } finally {
-    release();
+    held.resolve();
     allowClose = true;
     close.mockRestore();
     await inspection;

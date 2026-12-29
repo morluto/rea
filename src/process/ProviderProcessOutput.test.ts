@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import {
   createProducer,
   supervise,
@@ -24,23 +25,20 @@ const observe = (
 
 it("retains final stderr between verified exit and output close during stop", async () => {
   const producer = createProducer();
-  let cleanupStarted: () => void = () => {};
-  const started = new Promise<void>((resolve) => {
-    cleanupStarted = resolve;
-  });
+  const started = createDeferred<void>();
   const owner = supervise({
     process: producer,
     ownsProcessLifetime: true,
     cleanup: async () => {
       producer.emit("exit", 2, null);
-      cleanupStarted();
+      started.resolve();
       return { cleaned: true, signaled: false };
     },
   });
   const stopped = owner.stop();
   await withVerifierCleanup(async () => {
     expect(owner.stop()).toBe(stopped);
-    await awaitAcknowledgement(started, stopped, "process cleanup");
+    await awaitAcknowledgement(started.promise, stopped, "process cleanup");
     await new Promise<void>((resolve) => setImmediate(resolve));
     producer.stderr.end("final launcher diagnostic");
     producer.stdout.end();
@@ -138,17 +136,14 @@ it("retries process cleanup with capture attached until output closes", async ()
 
 it("bounds additional retention during held cleanup and across retries", async () => {
   const producer = createProducer();
-  let release: () => void = () => {};
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const held = createDeferred<void>();
   let fails = true;
   const owner = supervise({
     process: producer,
     ownsProcessLifetime: true,
     cleanup: async () => {
       if (fails) {
-        await held;
+        await held.promise;
         return { cleaned: false, reason: "held ownership inspection failed" };
       }
       producer.stdout.end();
@@ -165,7 +160,7 @@ it("bounds additional retention during held cleanup and across retries", async (
       bytes: 65536,
       observedBytes: 65537,
     });
-    release();
+    held.resolve();
     await expect(stopped).resolves.toMatchObject({ status: "incomplete" });
     producer.stderr.write("tail");
     fails = false;
@@ -175,7 +170,7 @@ it("bounds additional retention during held cleanup and across retries", async (
       diagnosticTruncated: true,
     });
   } finally {
-    release();
+    held.resolve();
     await stopped;
   }
 });

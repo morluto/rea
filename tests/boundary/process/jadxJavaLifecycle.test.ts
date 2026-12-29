@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { beforeAll, expect, it as test, vi } from "vitest";
@@ -454,14 +455,8 @@ it("refuses a root's valid listing until an inherited descendant pipe is finaliz
 
 it("joins the whole availability call while its final archive close is held", async () => {
   const f = await createJadxProtocolFixture();
-  let started: () => void = () => {};
-  const closingArchive = new Promise<void>((resolve) => {
-    started = resolve;
-  });
-  let release: () => void = () => {};
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const closingArchive = createDeferred<void>();
+  const held = createDeferred<void>();
   const identity = await stat(f.jar);
   const original = OwnedFileHandle.prototype.close;
   const archive = vi
@@ -469,8 +464,8 @@ it("joins the whole availability call while its final archive close is held", as
     .mockImplementation(async function (this: OwnedFileHandle) {
       const observed = await this.handle.stat();
       if (observed.dev === identity.dev && observed.ino === identity.ino) {
-        started();
-        await held;
+        closingArchive.resolve();
+        await held.promise;
       }
       await original.call(this);
     });
@@ -480,19 +475,19 @@ it("joins the whole availability call while its final archive close is held", as
   let completed = false;
   let close: Promise<void> | undefined;
   try {
-    await closingArchive;
+    await closingArchive.promise;
     close = f.provider.close().then(() => {
       completed = true;
     });
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(completed).toBe(false);
-    release();
+    held.resolve();
     await close;
     expect(await availability).toMatchObject({
       _tag: "AnalysisCancelledError",
     });
   } finally {
-    release();
+    held.resolve();
     archive.mockRestore();
     await availability.catch(() => undefined);
     await close;

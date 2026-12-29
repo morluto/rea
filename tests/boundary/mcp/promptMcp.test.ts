@@ -1287,12 +1287,9 @@ const createWarmCompletionFixture = async (
     },
     holdCompletion: () => {
       const start = phaseArrival();
-      let aborted = (): void => undefined;
-      const observedAbort = new Promise<void>((resolve) => {
-        aborted = resolve;
-      });
-      completionGate = { start, aborted };
-      return { start, aborted: observedAbort };
+      const observedAbort = createDeferred<void>();
+      completionGate = { start, aborted: observedAbort.resolve };
+      return { start, aborted: observedAbort.promise };
     },
   };
 };

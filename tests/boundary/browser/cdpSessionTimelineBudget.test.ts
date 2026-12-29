@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { CdpConnection } from "../../../src/browser/CdpConnection.js";
 import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
@@ -14,10 +15,7 @@ const observeOverBudget = async (
   input: { readonly timeline_retained_bytes?: number },
 ) => {
   let seenLifecycleEvents = 0;
-  let received: () => void = () => {};
-  const delivered = new Promise<void>((resolve) => {
-    received = resolve;
-  });
+  const delivered = createDeferred<void>();
   const onEvent = CdpConnection.prototype.onEvent;
   const delivery = vi
     .spyOn(CdpConnection.prototype, "onEvent")
@@ -26,7 +24,7 @@ const observeOverBudget = async (
         listener(event);
         if (event.registered?.method !== "Page.lifecycleEvent") return;
         seenLifecycleEvents += 1;
-        if (seenLifecycleEvents === 4) received();
+        if (seenLifecycleEvents === 4) delivered.resolve();
       });
     });
   const browser = await startFakeCdpBrowser({ commandEvents: () => [] });
@@ -62,7 +60,7 @@ const observeOverBudget = async (
               },
             });
           }
-          await delivered;
+          await delivered.promise;
         },
       },
     },
