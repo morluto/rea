@@ -3537,6 +3537,7 @@
 * **ci:** narrow schema imports for browser, ADB and capture tests ([#26342](https://github.com/morluto/rea/issues/26342)) ([9488c22](https://github.com/morluto/rea/commit/9488c2219475dba8270b2e192ce55341d1eaf32c))
 * **ci:** narrow selected shards to their test inputs ([#26139](https://github.com/morluto/rea/issues/26139)) ([a3b1988](https://github.com/morluto/rea/commit/a3b1988f491b2f621e04acff2cb8e37c9b55f6ef))
 * **ci:** narrow SQLite runtime checkouts ([#26018](https://github.com/morluto/rea/issues/26018)) ([0b718fc](https://github.com/morluto/rea/commit/0b718fc039b4355909a7583b69544e1ff07b0b01))
+* **ci:** narrow test import scans for changed directories ([#26500](https://github.com/morluto/rea/issues/26500)) ([b4c7e6f](https://github.com/morluto/rea/commit/b4c7e6f80e9a6cf47946b02f4323cf397de58309))
 * **ci:** narrow the checkout for successful selected test reports ([#26135](https://github.com/morluto/rea/issues/26135)) ([6334710](https://github.com/morluto/rea/commit/6334710b24925819203566cf78d255f3b1592e3a))
 * **ci:** narrow the portable report checkout ([#23525](https://github.com/morluto/rea/issues/23525)) ([35aa0ab](https://github.com/morluto/rea/commit/35aa0ab98c65bc537d6193633c0bd59904aa7e50))
 * **ci:** narrow the report checkout after a passing fast suite ([#26024](https://github.com/morluto/rea/issues/26024)) ([a155cec](https://github.com/morluto/rea/commit/a155cecd96e1b93a838cc278d74d9c9b45b06276))
