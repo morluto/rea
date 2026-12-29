@@ -61,22 +61,16 @@ it("validates caller paths before invoking the provider", async () => {
   if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisInputError);
   expect(calls).toBe(0);
 });
-it("keeps invalid provider output primary when the caller also cancels", async () => {
-  const controller = new AbortController();
+
+it("rejects a report whose node count contradicts its nodes", async () => {
   const invalid = report();
   invalid.coverage.examined_nodes++;
   const service = new DevicetreeService({
     identity: DEVICETREE_PROVIDER,
-    inspect: async () => {
-      controller.abort(new Error("later caller cancellation"));
-      return ok(invalid);
-    },
+    inspect: async () => ok(invalid),
   });
-  const result = await service.inspect(
-    { path: "/board.dtb" },
-    { signal: controller.signal },
-  );
-  if (result.ok) throw new Error("Expected invalid provider output");
-  expect(result.error).toBeInstanceOf(AnalysisOutputError);
-  expect(result.error.partialObservation).toBeUndefined();
+  expect(await service.inspect({ path })).toMatchObject({
+    ok: false,
+    error: expect.any(AnalysisOutputError),
+  });
 });

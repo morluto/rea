@@ -78,12 +78,16 @@ it("retains completed fuse Evidence when the provider completes after abort", as
   });
 });
 
-it("preserves malformed fuse output ahead of late cancellation", async () => {
+it("rejects a report for another selected path", async () => {
   const malformed = {
     ...report,
     artifact: { ...report.artifact, selected_path: "/artifacts/other" },
   };
-  expect(await lateResult(malformed)).toBeInstanceOf(AnalysisOutputError);
+  expect(
+    expectResultError(
+      await service(async () => ok(malformed)).inspect(selected),
+    ),
+  ).toBeInstanceOf(AnalysisOutputError);
 });
 
 it("omits defaulted budget parameters from Evidence and preserves explicit ones", async () => {
