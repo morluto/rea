@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import { deflateRawSync, zstdCompressSync } from "node:zlib";
 
 import { describe, expect, it } from "vitest";
@@ -42,6 +43,13 @@ const listing = (
 const BLOCK = 4096;
 const repeated = (unit: string, length: number): Buffer =>
   Buffer.alloc(length, unit);
+const { compressFile } = createRequire(import.meta.url)("lzma-purejs") as {
+  readonly compressFile: (data: Buffer) => Buffer;
+};
+const microLzma = (data: Buffer): Buffer => {
+  const alone = compressFile(data);
+  return Buffer.concat([Buffer.from([alone[0]! ^ 0xff]), alone.subarray(14)]);
+};
 const text = Buffer.from("ro.vendor=1\n");
 const large = repeated("0123456789abcdef", 3 * BLOCK + 100);
 
@@ -365,6 +373,31 @@ const layouts: readonly {
     layout: "compressed",
     options: withAlgorithm(3),
   },
+  {
+    name: "MicroLZMA",
+    data: wideContent,
+    storage: {
+      kind: "compressed",
+      index: "compact",
+      pieces: [{ encoded: microLzma(wideContent), length: 49_000 }],
+      algorithm: 1,
+      large: true,
+    },
+    layout: "compressed",
+    options: withAlgorithm(1),
+  },
+  {
+    name: "a partial MicroLZMA block",
+    data: repeated("m", 4500),
+    storage: {
+      kind: "compressed",
+      index: "full",
+      pieces: [{ partial: microLzma(repeated("m", 20_000)), length: 4500 }],
+      algorithm: 1,
+    },
+    layout: "compressed",
+    options: withAlgorithm(1),
+  },
 ];
 
 it.each(layouts)(
@@ -542,13 +575,14 @@ describe("damaged and incomplete images", () => {
       stage: "content",
     },
     {
-      name: "MicroLZMA",
+      name: "invalid MicroLZMA properties",
       node: compressed([{ encoded: Buffer.alloc(40, 1), length: 9000 }], {
         algorithm: 1,
       }),
       options: withAlgorithm(1),
-      reason: /MicroLZMA, which this reader does not decode/u,
-      stage: "listing",
+      reason:
+        /lzma data at byte \d+ cannot be decoded \(the stream has no valid MicroLZMA properties\)/u,
+      stage: "content",
     },
     {
       name: "an unrecognized algorithm that the superblock lists",

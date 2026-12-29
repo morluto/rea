@@ -37,8 +37,7 @@ with their own content.
 
 ## Compression
 
-LZ4 (including LZ4HC), DEFLATE and Zstandard files are decoded. Files compressed
-with MicroLZMA are listed without content, and a limitation says so.
+LZ4 (including LZ4HC), DEFLATE, Zstandard and MicroLZMA files are decoded.
 
 Each compressed file is decoded when it is hashed or extracted. If its data is
 damaged, that file is reported as unreadable with the reason, and the other files

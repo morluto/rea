@@ -1,15 +1,17 @@
+import { createRequire } from "node:module";
 import { inflateRaw } from "node:zlib";
 import { promisify } from "node:util";
 
+import { decodeLzma1KnownSize, type Lzma1Codec } from "../compression/Lzma1.js";
 import { decodeLz4Block } from "../compression/Lz4Block.js";
 import { decodeZstandardFrames } from "../domain/compression/zstandardExactFrame.js";
 import {
   erofsMalformed,
-  erofsUnsupported,
   type ErofsAlgorithm,
 } from "../domain/firmware/erofsImage.js";
 import type { ErofsExtent } from "../domain/firmware/erofsVolume.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
+import { errorMessage } from "../kernel/errorMessage.js";
 import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 
 const LONGEST_DECODED_BYTES = 12 * 1024 * 1024;
@@ -20,18 +22,96 @@ export type ErofsCompressedExtent = Extract<
 >;
 
 const inflate = promisify(inflateRaw);
+const require = createRequire(import.meta.url);
+const MICRO_LZMA_PROPERTIES_LIMIT = 9 * 5 * 5;
+const MINIMUM_LZMA_DICTIONARY_BYTES = 4096;
 
-export const erofsDecoderRefusal = (
-  algorithm: ErofsAlgorithm,
+let lzmaCodec: Lzma1Codec | undefined;
+const lzma = (): Lzma1Codec =>
+  (lzmaCodec ??= require("lzma-purejs") as Lzma1Codec);
+
+const microLzmaStream = (input: Buffer, length: number): Buffer | undefined => {
+  const properties = input[0] === undefined ? undefined : input[0] ^ 0xff;
+  if (properties === undefined || properties >= MICRO_LZMA_PROPERTIES_LIMIT)
+    return undefined;
+  const dictionaryBytes = Math.max(MINIMUM_LZMA_DICTIONARY_BYTES, length);
+  const alone = Buffer.allocUnsafe(13 + input.length);
+  alone[0] = properties;
+  alone.writeUInt32LE(dictionaryBytes, 1);
+  alone.writeBigUInt64LE(BigInt(length), 5);
+  alone[13] = 0;
+  input.copy(alone, 14, 1);
+  return alone;
+};
+
+const decodePartialMicroLzma = (
+  alone: Buffer,
+  length: number,
   offset: number,
-): ParseFailureError<"unsupported"> | undefined =>
-  algorithm === "lzma"
-    ? erofsUnsupported(
-        "The file is compressed with MicroLZMA, which this reader does not decode",
-        offset,
-        "h_algorithmtype",
-      )
-    : undefined;
+): Buffer => {
+  const output = Buffer.allocUnsafe(length);
+  let used = 0;
+  let position = 0;
+  const enough = Symbol("enough MicroLZMA output");
+  const inputEnded = Symbol("MicroLZMA input ended");
+  try {
+    lzma().decompressFile(
+      {
+        readByte() {
+          if (position >= alone.length) throw inputEnded;
+          return alone[position++]!;
+        },
+      },
+      {
+        writeByte(byte: number) {
+          if (used >= length) throw enough;
+          output[used++] = byte;
+        },
+      },
+    );
+  } catch (cause: unknown) {
+    if (cause !== enough && cause !== inputEnded)
+      throw undecodable("lzma", offset, errorMessage(cause));
+  }
+  if (used !== length)
+    throw undecodable(
+      "lzma",
+      offset,
+      `decoded ${String(used)} bytes instead of ${String(length)}`,
+    );
+  return output;
+};
+
+const decodeMicroLzma = (
+  input: Buffer,
+  length: number,
+  offset: number,
+  partial: boolean,
+): Buffer => {
+  const alone = microLzmaStream(input, length);
+  if (alone === undefined)
+    throw undecodable(
+      "lzma",
+      offset,
+      "the stream has no valid MicroLZMA properties",
+    );
+  if (partial) return decodePartialMicroLzma(alone, length, offset);
+  const dictionaryBytes = Math.max(MINIMUM_LZMA_DICTIONARY_BYTES, length);
+  let decoded: ReturnType<typeof decodeLzma1KnownSize>;
+  try {
+    decoded = decodeLzma1KnownSize(lzma(), alone, dictionaryBytes, length);
+  } catch (cause: unknown) {
+    throw undecodable("lzma", offset, errorMessage(cause));
+  }
+  if (!decoded.ok) throw undecodable("lzma", offset, decoded.message);
+  if (decoded.output.length !== length)
+    throw undecodable(
+      "lzma",
+      offset,
+      `decoded ${String(decoded.output.length)} bytes instead of ${String(length)}`,
+    );
+  return decoded.output;
+};
 
 export const decodeErofsExtent = async (
   extent: ErofsCompressedExtent,
@@ -40,8 +120,6 @@ export const decodeErofsExtent = async (
   signal: AbortSignal | undefined,
 ): Promise<Buffer> => {
   const { algorithm, length, offset, partial } = extent;
-  const refusal = erofsDecoderRefusal(algorithm, offset);
-  if (refusal !== undefined) throw refusal;
   const padded = zeroPadded || algorithm !== "lz4";
   const input = padded
     ? withoutPadding(stored, blockSize - (offset % blockSize), offset)
@@ -50,6 +128,8 @@ export const decodeErofsExtent = async (
     return decodeLz4Block(input, length, length, signal, {
       prefix: partial || !zeroPadded,
     });
+  if (algorithm === "lzma")
+    return decodeMicroLzma(input, length, offset, partial);
   const output =
     algorithm === "deflate"
       ? await inflated(input, offset)

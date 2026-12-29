@@ -26,7 +26,6 @@ import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import { artifactSegmentChunks } from "./ArtifactSegmentStream.js";
 import {
   decodeErofsExtent,
-  erofsDecoderRefusal,
   type ErofsCompressedExtent,
 } from "./ErofsExtentDecoder.js";
 import {
@@ -179,10 +178,8 @@ class ErofsImageVolume implements FilesystemImageVolume<ErofsInode> {
         this.#volume.assertPresent(offset, length, "file data");
         firstStored ??= { offset, length };
       } else if (extent.kind === "compressed") {
-        const { offset, storedBytes, algorithm } = extent;
+        const { offset, storedBytes } = extent;
         this.#volume.assertPresent(offset, storedBytes, "compressed data");
-        const refusal = erofsDecoderRefusal(algorithm, offset);
-        if (refusal !== undefined) throw refusal;
         decoded += 1;
       } else {
         const packed = await this.#packedInode(
