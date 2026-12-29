@@ -6353,6 +6353,7 @@
 * **electron:** consolidate fuse descriptor faults and preflight recovery ([#24824](https://github.com/morluto/rea/issues/24824)) ([606c2e8](https://github.com/morluto/rea/commit/606c2e88cbebe896430a289ba32b097f0a6daeb6))
 * **electron:** consolidate fuse inspection and distinguish resolved paths ([#25111](https://github.com/morluto/rea/issues/25111)) ([cb9b0a2](https://github.com/morluto/rea/commit/cb9b0a24a8e447a8cde943dc7a522e0060965103))
 * **electron:** isolate active provider lifecycle tests ([#5116](https://github.com/morluto/rea/issues/5116)) ([e0fc18b](https://github.com/morluto/rea/commit/e0fc18be09f5d85a93608b025abf19d2736884c9))
+* **electron:** keep one case per fuse descriptor rule ([#26520](https://github.com/morluto/rea/issues/26520)) ([6e4f5e0](https://github.com/morluto/rea/commit/6e4f5e017f1d369b1d872e0a21e7f290a66d745e))
 * **electron:** mark the CLI and MCP boundary suites as distinct adapters ([#20797](https://github.com/morluto/rea/issues/20797)) ([2bc7a96](https://github.com/morluto/rea/commit/2bc7a96334e39a9622a89c63cae3b44c0b2ccb2f))
 * **electron:** reuse fuse architecture coverage across adapters ([#20657](https://github.com/morluto/rea/issues/20657)) ([64e8658](https://github.com/morluto/rea/commit/64e8658521ddd6edbb1e5693428457b42f6e408e))
 * **electron:** table the unknown call-path attribution cases ([#24122](https://github.com/morluto/rea/issues/24122)) ([fdf2e81](https://github.com/morluto/rea/commit/fdf2e81e219799fefeda3c30673f392ede3edc8c))
