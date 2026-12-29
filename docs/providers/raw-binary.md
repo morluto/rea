@@ -338,7 +338,7 @@ rea decompile /absolute/path/to/from-0x2080.bin 0x2080 --target-format raw-binar
 ```
 
 Select headerless Intel MCS-96 code with an explicit entry. Ghidra's
-`MCS96:LE:16:default` language decodes the 80C196 family in the 16-bit `ram`
+`MCS96:LE:16:default` language decodes the 80C196 family in the 16-bit `RAM`
 address space; the 8096, 80C196KB, KC, KD and NU parts share the instruction
 set it decodes. Evidence preserves `architecture: "mcs96"`, the selected
 language, entry, file digest and verified source mapping.
@@ -389,6 +389,5 @@ There is no source-owned `verify:ghidra:mcs96` lane yet.
 - Independent load-image verification covers source identity, mapped file
   bytes, the bound language, and the caller-supplied entry. Original bytes
   stay unchanged.
-  - Big-endian ARM is unsupported; m68k and 8051 are the big-endian families,
-  and mcs96, like 6502, is a 16-bit little-endian family.
+  
 
