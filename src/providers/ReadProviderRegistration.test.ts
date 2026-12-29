@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import { appendFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { readBinaryNinjaConfiguration } from "../binaryNinja/BinaryNinjaConfiguration.js";
 import { ok } from "../domain/result.js";
@@ -27,6 +27,10 @@ const registrationFile = async (content: string | Uint8Array) => {
 
 const resourceOwner = () => {
   const retained: { close(): Promise<void> }[] = [];
+  onTestFinished(async () => {
+    vi.restoreAllMocks();
+    for (const resource of retained) await resource.close();
+  });
   const resourceScope: RetainedResourceScope = {
     retain: (resource) => retained.push(resource),
     run: (operation) => operation(),
@@ -93,9 +97,18 @@ describe("registration content", () => {
     },
   );
 
+  it("reads signed non-ASCII content with CRLF line endings", async () => {
+    const path = await registrationFile('\uFEFF{\r\n"command": "sérver"\r\n}');
+    expect(await read(path)).toEqual({
+      ok: true,
+      value: { command: "sérver" },
+    });
+  });
+
   it.each([
     ["a repeated signature", [SIGNATURE, SIGNATURE, REGISTRATION], "JSON file"],
-    ["a misplaced signature", ["{", SIGNATURE, "}"], "JSON file"],
+    ["a signature after a space", [" ", SIGNATURE, REGISTRATION], "JSON file"],
+    ["a signature inside the JSON", ["{", SIGNATURE, "}"], "JSON file"],
     ["malformed JSON", ["malformed"], "JSON file"],
     [
       "malformed UTF-8",
