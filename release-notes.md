@@ -3429,6 +3429,7 @@
 * **ci:** defer coverage line indexing for ordered ranges ([#24031](https://github.com/morluto/rea/issues/24031)) ([8feef47](https://github.com/morluto/rea/commit/8feef47a9cb2c20aab440a370f4bd2f9c04c12ea))
 * **ci:** defer coverage range keys for ordered columns ([#26206](https://github.com/morluto/rea/issues/26206)) ([a90d9b3](https://github.com/morluto/rea/commit/a90d9b368c27dc83aad3d9efc59586b9d1501933))
 * **ci:** defer loading tool contracts until after package installation ([#24182](https://github.com/morluto/rea/issues/24182)) ([13512b7](https://github.com/morluto/rea/commit/13512b7c6ea70022c13c626147cae2e7e6caedb3))
+* **ci:** defer test selection until Windows timing checks ([#26522](https://github.com/morluto/rea/issues/26522)) ([d735a35](https://github.com/morluto/rea/commit/d735a355ec5171c451774b1571943ab4c26fff4d))
 * **ci:** defer the tool catalog until package metadata validation ([13512b7](https://github.com/morluto/rea/commit/13512b7c6ea70022c13c626147cae2e7e6caedb3))
 * **ci:** defer tool contracts until package canary verification ([#25959](https://github.com/morluto/rea/issues/25959)) ([7fafe2c](https://github.com/morluto/rea/commit/7fafe2c3892a6c74ec6e561aafcb07e1f2187d5a))
 * **ci:** derive matching binary coverage spans from their operands ([#23877](https://github.com/morluto/rea/issues/23877)) ([13992ed](https://github.com/morluto/rea/commit/13992ed38c96a584ae1a21a14b946708f52cf46d))
