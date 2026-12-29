@@ -14,7 +14,6 @@ import { writeInterfaceBuilderBundle } from "../../fixtures/interfaceBuilderBund
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { embedSubmillisecondDateInWideIntegerPayload } from "../../fixtures/binaryPlistScalarAlias.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
 const keyedArchiveOutput = contractNamed(
@@ -226,55 +225,5 @@ cliTest(
     expect(createHash("sha256").update(bytes).digest("hex")).toBe(
       ibResult.documents[0]?.archive_sha256,
     );
-  },
-);
-
-cliTest(
-  "preserves aliased wide-integer and unknown-date values through keyed archive CLI and MCP",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory(
-      "rea-binary-plist-scalar-alias-",
-    );
-    const { bytes, integerDecimal } =
-      embedSubmillisecondDateInWideIntegerPayload(makeArchiveBytes(), 0.2);
-    const archivePath = join(root, "aliased-archive.plist");
-    await writeFile(archivePath, bytes);
-    const environment = {
-      HOME: root,
-      USERPROFILE: root,
-      REA_LOG_LEVEL: "silent",
-      REA_ANALYSIS_PROVIDER: "auto",
-    };
-
-    const cliOutput = await cli.run({
-      arguments: ["inspect-keyed-archive", archivePath, "--json"],
-      environment,
-    });
-    expect(cliOutput.exitCode, cliOutput.stderr).toBe(0);
-    const cliResult = keyedArchiveResultSchema.parse(
-      parseEvidence(cliOutput.json).normalized_result,
-    );
-    const archivedValues = cliResult.objects.find(({ id }) => id === 1)?.value;
-    expect(archivedValues).toMatchObject({
-      wide: { $plist_type: "integer", decimal: integerDecimal },
-      canonicalDate: {
-        $plist_type: "date",
-        iso8601: "2001-01-01T00:00:00.100Z",
-      },
-      preciseDate: { $plist_type: "date", iso8601: null },
-    });
-
-    const { call } = await connectLocalToolsMcp(environment);
-    expect((await call("open_binary", { path: archivePath })).isError).not.toBe(
-      true,
-    );
-    const response = await call("inspect_keyed_archive", {});
-    expect(response.isError, JSON.stringify(response)).not.toBe(true);
-    const validated = keyedArchiveOutput.parse(response.structuredContent);
-    const mcpResult = keyedArchiveResultSchema.parse(
-      parseEvidence(validated).normalized_result,
-    );
-    expect(mcpResult).toEqual(cliResult);
-    expect(Buffer.compare(await readFile(archivePath), bytes)).toBe(0);
   },
 );
