@@ -748,14 +748,31 @@ embedded value or the parent's commitment.
 
 Evidence records retain artifact identity, source locations, observations,
 inferences and unresolved findings. Validate an existing bundle, export its
-canonical form, or compare two supplied bundles:
+canonical form, create an offline report, or compare two supplied bundles.
 
 ```bash
 rea evidence-import /absolute/path/to/evidence/bundle.json
 rea evidence-export /absolute/path/to/evidence/bundle.json /absolute/path/to/evidence/canonical.json
+rea evidence-html /absolute/path/to/evidence/bundle.json /absolute/path/to/evidence/report.html
 rea compare /absolute/path/to/evidence/left.json /absolute/path/to/evidence/right.json
 rea compare left.json right.json --record-pairs '[{"left_evidence_id":"ev_<left-sha256>","right_evidence_id":"ev_<right-sha256>"}]' --json
 ```
+
+`rea evidence-html` validates a saved Evidence bundle and writes a single
+interactive HTML file. Choose a new path in an existing directory. Open the
+file in a browser with JavaScript enabled. No server, provider or network
+connection is needed.
+
+Search record fields and results, filter by confidence or subject, and follow
+direct Evidence references in either direction. Missing references stay
+visible. The Questions view searches the latest revision of each Unknown
+and includes its history. The CLI receipt counts all revisions in `unknowns`.
+Use `--json` to read the receipt as JSON.
+
+**Treat the report like the original bundle.** It embeds all records, paths,
+raw results and revision history without redaction. Filtering only changes
+the display. Review the source before sharing and open reports only from
+trusted sources. Keep the JSON bundle for validation and re-import.
 
 `rea compare` is the CLI form of the MCP `compare_bundles` tool.
 
@@ -1385,7 +1402,8 @@ use YAML or JSONL when selected and JSON otherwise.
 missing format value reports `MISSING_OUTPUT_VALUE`.
 
 Use `--format json` for a complete report from `mcp add`, `config --set`,
-`config --unset`, `evidence-export`, `setup --yes` or `update`. These commands reject JSON Lines
+`config --unset`, `evidence-export`, `evidence-html`, `setup --yes` or `update`.
+These commands reject JSON Lines
 before making changes because their reports have no JSON Lines collection.
 Configuration writes and Evidence exports also reject CSV and TSV. Their
 reports contain setting names or summary counts, with no rows of named fields.
