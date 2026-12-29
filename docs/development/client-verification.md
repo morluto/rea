@@ -616,6 +616,11 @@ standard, non-elevated caller token. They inspect the verifier caller before
 allocating fixture resources and refuse elevated or unobservable tokens; they do
 not change caller authority or claim to inspect the browser process token.
 
+`verify:browser` runs `rea evidence-html` on a saved bundle and opens the report
+in a fresh offline browser context. It checks pagination, search, filters,
+Evidence links, revision history and theme switching. The check fails on
+outbound requests, page errors or Evidence text rendered as active markup.
+
 `verify:browser` also captures a source-owned noise canvas as a real PNG above
 8 MiB through the CLI and stdio MCP, with complete byte/digest parity and real PNG
 decoding. Its SDK client explicitly permits the larger inline JSON response;
