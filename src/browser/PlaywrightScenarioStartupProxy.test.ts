@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { listenOnLoopback } from "../../tests/support/listenOnLoopback.js";
 import { once } from "node:events";
 import { createServer, request as httpRequest } from "node:http";
@@ -35,14 +36,11 @@ const startFakeUpstream = async (): Promise<FakeUpstream> => {
   const wss = new WebSocketServer({ server });
   const received: unknown[] = [];
   let clientSocket: WebSocket | undefined;
-  let connectedResolve: (() => void) | undefined;
-  const connected = new Promise<void>((resolve) => {
-    connectedResolve = resolve;
-  });
+  const connected = createDeferred<void>();
 
   wss.on("connection", (socket) => {
     clientSocket = socket;
-    connectedResolve?.();
+    connected.resolve();
     socket.on("message", (data) => {
       received.push(JSON.parse(data.toString("utf8")));
     });
@@ -66,7 +64,7 @@ const startFakeUpstream = async (): Promise<FakeUpstream> => {
         clientSocket.send(JSON.stringify(message));
         return;
       }
-      void connected.then(() => {
+      void connected.promise.then(() => {
         if (clientSocket?.readyState === WebSocket.OPEN)
           clientSocket.send(JSON.stringify(message));
       });

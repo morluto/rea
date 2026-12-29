@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { createInspectorDiscoveryFixture } from "../../tests/fixtures/inspector/inspectorDiscoveryFixture.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -46,10 +47,7 @@ const inspectorCloseFixture = async () => {
       : new Promise<void>((resolve) => connectionWaiters.set(count, resolve));
 
   const admission = new V8InspectorAdmission();
-  let resolveCloseStarted: (() => void) | undefined;
-  const closeStarted = new Promise<void>((resolve) => {
-    resolveCloseStarted = resolve;
-  });
+  const closeStarted = createDeferred<void>();
   let rejectFirstClose: ((cause: Error) => void) | undefined;
   let closeCalls = 0;
   const closeFailures = new Set<number>([2]);
@@ -63,7 +61,7 @@ const inspectorCloseFixture = async () => {
     .mockImplementation(function (this: CdpConnection): Promise<void> {
       closeCalls += 1;
       if (closeCalls === 1) {
-        resolveCloseStarted?.();
+        closeStarted.resolve();
         return firstClose;
       }
       if (closeFailures.delete(closeCalls))
@@ -95,7 +93,7 @@ const inspectorCloseFixture = async () => {
   return {
     input,
     endpoint,
-    closeStarted,
+    closeStarted: closeStarted.promise,
     closeFailures,
     waitForConnections,
     rejectFirstClose: (cause: Error) => rejectFirstClose?.(cause),

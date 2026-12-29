@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { expectPreAdmissionCancellation } from "../../tests/fixtures/artifactReaderLifecycle.js";
 import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
 import { readFile, writeFile } from "node:fs/promises";
@@ -547,20 +548,17 @@ const checkPreparationInterruption = async (
 ) => {
   const controller = new AbortController();
   const reason = { stage };
-  let acknowledge!: () => void;
-  const acknowledgement = new Promise<void>((resolve) => {
-    acknowledge = resolve;
-  });
+  const acknowledgement = createDeferred<void>();
   let reads = 0;
   const observer = observe(() => {
-    if (++reads === 1) acknowledge();
+    if (++reads === 1) acknowledgement.resolve();
   });
   const pending = reader
     .entries(controller.signal)
     [Symbol.asyncIterator]()
     .next();
   try {
-    await awaitAcknowledgement(acknowledgement, pending, stage);
+    await awaitAcknowledgement(acknowledgement.promise, pending, stage);
     const requestedAt = reads;
     if (action === "cancel") controller.abort(reason);
     await Promise.all([

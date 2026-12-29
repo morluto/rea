@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import {
   createIdaMcpConnection,
   decodeIdaToolResult,
@@ -521,30 +522,23 @@ describe("attached IDA readiness and queued cancellation", () => {
       undefined,
     );
     expect(producer.connects).toBe(0);
-
-    let enterOpen: (() => void) | undefined;
-    let finishOpen: (() => void) | undefined;
-    const openEntered = new Promise<void>((resolve) => {
-      enterOpen = resolve;
-    });
-    const openGate = new Promise<void>((resolve) => {
-      finishOpen = resolve;
-    });
+    const openEntered = createDeferred<void>();
+    const openGate = createDeferred<void>();
     producer.beforeCall = async (name) => {
       if (name === "idb_open") {
-        enterOpen?.();
-        await openGate;
+        openEntered.resolve();
+        await openGate.promise;
       }
     };
     const startup = client.execute("list_procedures", {});
-    await openEntered;
+    await openEntered.promise;
     await expect(client.executeIfReady("list_strings", {})).resolves.toBe(
       undefined,
     );
     expect(
       producer.calls.filter(({ name }) => name === "idb_open"),
     ).toHaveLength(1);
-    finishOpen?.();
+    openGate.resolve();
     const started = await startup;
     if (!started.ok) throw started.error;
     const warm = await client.executeIfReady("list_procedures", {});
@@ -553,23 +547,16 @@ describe("attached IDA readiness and queued cancellation", () => {
     expect(warm.value.result).toEqual([
       expect.objectContaining({ address: "0x1000", value: "main" }),
     ]);
-
-    let enterRead: (() => void) | undefined;
-    let finishRead: (() => void) | undefined;
-    const readEntered = new Promise<void>((resolve) => {
-      enterRead = resolve;
-    });
-    const readGate = new Promise<void>((resolve) => {
-      finishRead = resolve;
-    });
+    const readEntered = createDeferred<void>();
+    const readGate = createDeferred<void>();
     producer.beforeCall = async (name) => {
       if (name === "list_funcs") {
-        enterRead?.();
-        await readGate;
+        readEntered.resolve();
+        await readGate.promise;
       }
     };
     const active = client.execute("list_procedures", {});
-    await readEntered;
+    await readEntered.promise;
     const controller = new AbortController();
     const queued = client.executeIfReady(
       "list_strings",
@@ -583,7 +570,7 @@ describe("attached IDA readiness and queued cancellation", () => {
       ok: false,
       error: { _tag: "AnalysisCancelledError" },
     });
-    finishRead?.();
+    readGate.resolve();
     const activeResult = await active;
     if (!activeResult.ok) throw activeResult.error;
     expect(
@@ -1373,20 +1360,17 @@ describe("headless IDA session ownership and cleanup", () => {
     expect((await client.execute("health", {})).ok).toBe(true);
 
     let release: (() => void) | undefined;
-    let notify: (() => void) | undefined;
-    const closeStarted = new Promise<void>((resolve) => {
-      notify = resolve;
-    });
+    const closeStarted = createDeferred<void>();
     producer.beforeCall = async (name) => {
       if (name !== "idb_close") return;
-      notify?.();
+      closeStarted.resolve();
       await new Promise<void>((resolve) => {
         release = resolve;
       });
     };
 
     const first = client.close();
-    await closeStarted;
+    await closeStarted.promise;
     const second = client.close();
     release?.();
     const results = await Promise.all([first, second]);
@@ -2170,21 +2154,15 @@ it("attributes native IDA metadata timeout to the requested analysis operation",
 it("keeps the session cleanup owner until an ignored-abort HTTP acquisition and body settle", async () => {
   const { root, target } = await createIdaTarget();
   roots.push(root);
-  let deliver!: (response: Response) => void;
   const httpAcquisition = phaseArrival();
-  const response = new Promise<Response>((resolve) => {
-    deliver = resolve;
-  });
-  let release!: () => void;
-  const bodyCleanup = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const cancel = vi.fn(() => bodyCleanup);
+  const response = createDeferred<Response>();
+  const bodyCleanup = createDeferred<void>();
+  const cancel = vi.fn(() => bodyCleanup.promise);
   vi.stubGlobal(
     "fetch",
     vi.fn(() => {
       httpAcquisition.arrive();
-      return response;
+      return response.promise;
     }),
   );
   const config = {
@@ -2212,21 +2190,21 @@ it("keeps the session cleanup owner until an ignored-abort HTTP acquisition and 
       ok: false,
       error: { cleanupIncomplete: true },
     });
-    deliver(new Response(new ReadableStream<Uint8Array>({ cancel })));
+    response.resolve(new Response(new ReadableStream<Uint8Array>({ cancel })));
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(await client.close()).toMatchObject({
       ok: false,
       error: { cleanupIncomplete: true },
     });
     expect(cancel).toHaveBeenCalledOnce();
-    release();
+    bodyCleanup.resolve();
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(await client.close()).toMatchObject({ ok: true });
     if (firstClose.ok) throw new Error("Expected retained outer cleanup");
     expect(firstClose.error.cleanupIncomplete).toBe(false);
   } finally {
-    deliver(new Response(null, { status: 500 }));
-    release();
+    response.resolve(new Response(null, { status: 500 }));
+    bodyCleanup.resolve();
     await executing;
     await new Promise<void>((resolve) => setImmediate(resolve));
     await client.close();

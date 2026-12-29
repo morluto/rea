@@ -1,3 +1,4 @@
+import { createDeferred } from "../../../tests/fixtures/deferred.js";
 import { failedInspectionDescriptor } from "../../../tests/fixtures/processInspectionCleanup.js";
 import { expect, it, vi } from "vitest";
 import { JavaScriptAnalysisWorker } from "./JavaScriptAnalysisWorker.js";
@@ -345,33 +346,24 @@ it("joins a late inspection cleanup handoff before worker close completes", asyn
     {},
     { operation: "prepare_owned_process" },
   );
-  let acknowledgePreparation!: () => void;
-  const preparing = new Promise<void>((resolve) => {
-    acknowledgePreparation = resolve;
-  });
+  const preparing = createDeferred<void>();
   let rejectPreparation!: (cause: unknown) => void;
   const failure = new Promise<never>((_resolve, reject) => {
     rejectPreparation = reject;
   });
-  let acknowledgeRetry!: () => void;
-  const retrying = new Promise<void>((resolve) => {
-    acknowledgeRetry = resolve;
-  });
-  let releaseCleanup!: () => void;
-  const release = new Promise<void>((resolve) => {
-    releaseCleanup = resolve;
-  });
+  const retrying = createDeferred<void>();
+  const release = createDeferred<void>();
   const owner = {
     close: vi.fn(async () => {
-      acknowledgeRetry();
-      await release;
+      retrying.resolve();
+      await release.promise;
       releaseOwnedCleanup(cleanup);
     }),
   };
   const prepare = vi
     .spyOn(ownership, "prepareProcessOwnershipInspection")
     .mockImplementation(async () => {
-      acknowledgePreparation();
+      preparing.resolve();
       return failure;
     });
   const launcher = vi.fn(async () => {
@@ -384,7 +376,7 @@ it("joins a late inspection cleanup handoff before worker close completes", asyn
   let closing: Promise<void> | undefined;
   try {
     const analyzing = worker.analyze(file, { nodes: 100, unknowns: 100 });
-    await preparing;
+    await preparing.promise;
     let closed = false;
     closing = worker.close().then(() => {
       closed = true;
@@ -398,21 +390,21 @@ it("joins a late inspection cleanup handoff before worker close completes", asyn
         cleanupOwner: owner,
       }),
     );
-    await retrying;
+    await retrying.promise;
     const result = await analyzing;
     if (result.ok) throw new Error("Expected delayed inspection failure");
     expect(result.error.error.cleanupIncomplete).toBe(true);
     expect(result.error.error.cleanupResources).toContain("late-inspector");
     expect(primaryAnalysisError(result.error.error).cause).toBe(reason);
     expect(closed).toBe(false);
-    releaseCleanup();
+    release.resolve();
     await closing;
     expect(owner.close).toHaveBeenCalledOnce();
     expect(result.error.error.cleanupIncomplete).toBe(false);
     expect(launcher).not.toHaveBeenCalled();
   } finally {
     rejectPreparation(new Error("finish retained preparation"));
-    releaseCleanup();
+    release.resolve();
     prepare.mockRestore();
     await closing;
     await worker.close();

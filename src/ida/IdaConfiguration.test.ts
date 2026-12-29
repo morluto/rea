@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import * as fs from "node:fs/promises";
 import { appendFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -363,19 +364,13 @@ describe("IDA registration descriptor ownership", () => {
     };
     const reason = new Error("cancel while closing IDA registration");
     const controller = new AbortController();
-    let entered!: () => void;
-    let release!: () => void;
-    const closeEntered = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    const closeGate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const closeEntered = createDeferred<void>();
+    const closeGate = createDeferred<void>();
     const denial = new Error("descriptor close denied after cancellation");
     vi.spyOn(OwnedFileHandle.prototype, "close").mockImplementation(
       async function (this: OwnedFileHandle) {
-        entered();
-        await closeGate;
+        closeEntered.resolve();
+        await closeGate.promise;
         throw denial;
       },
     );
@@ -383,9 +378,9 @@ describe("IDA registration descriptor ownership", () => {
       resourceScope: owner,
       signal: controller.signal,
     });
-    await closeEntered;
+    await closeEntered.promise;
     controller.abort(reason);
-    release();
+    closeGate.resolve();
     const cancellation = await pending.then(
       () => undefined,
       (cause: unknown) => cause,

@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { inspect } from "node:util";
 import {
   Client,
@@ -625,15 +626,12 @@ it("keeps JSON resource identity, media type and JSON parsing strict", async () 
 });
 
 it("uses the actual SDK abort outcome to preserve the caller reason", async () => {
-  let started!: () => void;
-  const requestStarted = new Promise<void>((resolve) => {
-    started = resolve;
-  });
+  const requestStarted = createDeferred<void>();
   mockedHttpBoundary({
     serverName: "ida-abort-fixture",
     tools: [],
     call: (_request, signal) => {
-      started();
+      requestStarted.resolve();
       return stalledResponse(signal);
     },
   });
@@ -648,7 +646,7 @@ it("uses the actual SDK abort outcome to preserve the caller reason", async () =
     const pending = connection
       .call("decompile", {}, { signal: controller.signal })
       .catch((cause: unknown) => cause);
-    await requestStarted;
+    await requestStarted.promise;
     controller.abort(reason);
     const failure = await pending;
     expect(failure).toBeInstanceOf(AnalysisCancelledError);
@@ -812,11 +810,8 @@ it("requires complete native IDA JSON text despite usable structured content", (
 
 const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
 it("refuses an oversized HTTP error promptly and retains its exact pending cancellation for retry", async () => {
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const cancel = vi.fn(() => gate);
+  const gate = createDeferred<void>();
+  const cancel = vi.fn(() => gate.promise);
   vi.stubGlobal(
     "fetch",
     vi.fn(
@@ -850,12 +845,12 @@ it("refuses an oversized HTTP error promptly and retains its exact pending cance
       cleanupIncomplete: true,
     });
     expect(cancel).toHaveBeenCalledOnce();
-    release();
+    gate.resolve();
     await turn();
     await expect(connection.close()).resolves.toBeUndefined();
     expect(closeFailure).toMatchObject({ cleanupIncomplete: false });
   } finally {
-    release();
+    gate.resolve();
     await turn();
     await connection.close();
   }
@@ -918,35 +913,26 @@ it("preserves independent transport-close and exact rejected response-cancellati
 it.each([200, 500])(
   "retains an ignored-abort late HTTP %s acquisition and its later body cancellation",
   async (status) => {
-    let deliver!: (response: Response) => void;
-    let entered!: () => void;
-    const enteredFetch = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    const pendingFetch = new Promise<Response>((resolve) => {
-      deliver = resolve;
-    });
-    let release!: () => void;
-    const cleanup = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const cancel = vi.fn(() => cleanup);
+    const enteredFetch = createDeferred<void>();
+    const pendingFetch = createDeferred<Response>();
+    const cleanup = createDeferred<void>();
+    const cancel = vi.fn(() => cleanup.promise);
     vi.stubGlobal(
       "fetch",
       vi.fn(() => {
-        entered();
-        return pendingFetch;
+        enteredFetch.resolve();
+        return pendingFetch.promise;
       }),
     );
     const connection = idaConnection();
     const connecting = connection.connect().catch((cause: unknown) => cause);
     try {
-      await enteredFetch;
+      await enteredFetch.promise;
       await expect(connection.close()).rejects.toMatchObject({
         cleanupIncomplete: true,
         cleanupResources: ["IDA MCP HTTP response acquisition"],
       });
-      deliver(
+      pendingFetch.resolve(
         new Response(new ReadableStream<Uint8Array>({ cancel }), { status }),
       );
       await connecting;
@@ -956,12 +942,12 @@ it.each([200, 500])(
         cleanupResources: ["IDA MCP HTTP response body"],
       });
       expect(cancel).toHaveBeenCalledOnce();
-      release();
+      cleanup.resolve();
       await turn();
       await expect(connection.close()).resolves.toBeUndefined();
     } finally {
-      deliver(new Response(null, { status: 500 }));
-      release();
+      pendingFetch.resolve(new Response(null, { status: 500 }));
+      cleanup.resolve();
       await connecting;
       await turn();
       await connection.close();
@@ -1018,15 +1004,12 @@ it("allows SDK transport-close session DELETE traffic to finish its own response
 it.each(["completed", "pending", "rejected"] as const)(
   "cancels an acquired parked HTTP error reader at close after deadline with %s cleanup",
   async (outcome) => {
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const gate = createDeferred<void>();
     const rejection = new Error(
       "controlled parked-reader cancellation failure",
     );
     const cancel = vi.fn(async () => {
-      if (outcome === "pending") await gate;
+      if (outcome === "pending") await gate.promise;
       if (outcome === "rejected") throw rejection;
     });
     vi.stubGlobal(
@@ -1073,14 +1056,14 @@ it.each(["completed", "pending", "rejected"] as const)(
             cleanupIncomplete: true,
           });
         } else {
-          release();
+          gate.resolve();
           await turn();
           await expect(connection.close()).resolves.toBeUndefined();
         }
       }
       expect(cancel).toHaveBeenCalledOnce();
     } finally {
-      release();
+      gate.resolve();
       await turn();
       await connection.close().catch(() => undefined);
     }
@@ -1088,15 +1071,9 @@ it.each(["completed", "pending", "rejected"] as const)(
 );
 
 it("closes an acquired parked error reader after caller abort and preserves the exact reason", async () => {
-  let entered!: () => void;
-  let release!: () => void;
-  const parked = new Promise<void>((resolve) => {
-    entered = resolve;
-  });
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const cancel = vi.fn(() => gate);
+  const parked = createDeferred<void>();
+  const gate = createDeferred<void>();
+  const cancel = vi.fn(() => gate.promise);
   mockedHttpBoundary({
     serverName: "parked-error-abort-fixture",
     tools: [],
@@ -1107,7 +1084,7 @@ it("closes an acquired parked error reader after caller abort and preserves the 
             controller.enqueue(new TextEncoder().encode("partial diagnostic"));
           },
           pull() {
-            entered();
+            parked.resolve();
           },
           cancel,
         }),
@@ -1125,7 +1102,7 @@ it("closes an acquired parked error reader after caller abort and preserves the 
     const calling = connection
       .call("decompile", {}, { signal: controller.signal })
       .catch((cause: unknown) => cause);
-    await parked;
+    await parked.promise;
     controller.abort(reason);
     const failure = await calling;
     expect(failure).toBeInstanceOf(AnalysisCancelledError);
@@ -1137,12 +1114,12 @@ it("closes an acquired parked error reader after caller abort and preserves the 
       cleanupIncomplete: true,
       cleanupResources: ["IDA MCP HTTP response body"],
     });
-    release();
+    gate.resolve();
     await turn();
     await expect(connection.close()).resolves.toBeUndefined();
     expect(cancel).toHaveBeenCalledOnce();
   } finally {
-    release();
+    gate.resolve();
     await turn();
     await connection.close().catch(() => undefined);
   }

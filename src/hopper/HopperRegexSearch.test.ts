@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { expect, it, vi } from "vitest";
 
 import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
@@ -300,14 +301,11 @@ it.each(
 it.each([false, true])(
   "joins an active search on close and preserves earlier caller cancellation: %s",
   async (callerFirst) => {
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const gate = createDeferred<void>();
     const controller = new AbortController();
     const search = new HopperRegexSearch({
       callTool: async () => {
-        await gate;
+        await gate.promise;
         return ok([]);
       },
     });
@@ -323,7 +321,7 @@ it.each([false, true])(
     });
     await Promise.resolve();
     expect(finished).toBe(false);
-    release();
+    gate.resolve();
     expect(await pending).toMatchObject({
       ok: false,
       error: {
