@@ -84,7 +84,7 @@ export const ghidraRawBinaryLanguage = (
       return {
         languageId: "MCS96:LE:16:default",
         compilerSpecId: "default",
-        defaultAddressSpace: "ram",
+        defaultAddressSpace: "RAM",
       };
     case "m68k":
       return {
@@ -120,7 +120,7 @@ export const ghidraRawBinaryLanguage = (
 };
 
 const GENERIC_RAW_LANGUAGES =
-  "Little-endian generic Ghidra languages are used for x86, x86_64, arm, arm64, and NMOS 6502; m68k uses the big-endian 68000 default language, which decodes the 68040 superset; 8051 uses the big-endian 16-bit MCS-51 default language with CODE as its default space; MCS-96 uses the little-endian 16-bit MCS96 default language with ram as its default space. Big-endian ARM, the 65C02 and 65816, separate 68020, 68030, CPU32 or ColdFire languages, the 80251, 80390, MX51 and CIP-51 variants, and the part-specific 8096/80C196 SFR maps are not offered. ARM M-profile code needs architecture_variant, which names only ARM M profiles.";
+  "Little-endian generic Ghidra languages are used for x86, x86_64, arm, arm64, and NMOS 6502; m68k uses the big-endian 68000 default language, which decodes the 68040 superset; 8051 uses the big-endian 16-bit MCS-51 default language with CODE as its default space; MCS-96 uses the little-endian 16-bit MCS96 default language with RAM as its default space. Big-endian ARM, the 65C02 and 65816, separate 68020, 68030, CPU32 or ColdFire languages, the 80251, 80390, MX51 and CIP-51 variants, and the part-specific 8096/80C196 SFR maps are not offered. ARM M-profile code needs architecture_variant, which names only ARM M profiles.";
 
 export const ghidraRawBinaryLimitations = (
   load: RawBinaryLoad,
