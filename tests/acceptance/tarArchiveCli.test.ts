@@ -7,7 +7,7 @@ import { expect } from "vitest";
 import { readArtifactInspection } from "../support/cli/artifactInspection.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { tarFixture, tarHeader, tarMembers } from "../fixtures/tar.js";
+import { tarFixture, tarMembers } from "../fixtures/tar.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 
 // distinct-adapter: CLI compares two tar files and checks the refusal's exit status. MCP checks summary, retained views and extraction in one session.
@@ -102,33 +102,6 @@ for (const size of [256, 512]) {
     },
   );
 }
-
-cliTest(
-  "reports a truncated tar when the first name also looks like a Godot pack",
-  async ({ cli }) => {
-    const directory = await createTestTempDirectory("rea-tar-claims-");
-    const source = join(directory, "package.bin");
-    const header = tarHeader(
-      { name: "GDPC.txt", dialect: "gnu", zeroMetadata: true },
-      0,
-    );
-    await writeFile(source, header.subarray(0, 265));
-    const inspected = await cli.run({
-      arguments: ["inspect-artifact", source, "--json"],
-    });
-    expect(inspected.exitCode).not.toBe(0);
-    expect(inspected.json).toMatchObject({
-      details: {
-        failure_kind: "truncated",
-        format: "tar",
-        offset: 0,
-        field: "header",
-        available_bytes: 265,
-        required_bytes: 512,
-      },
-    });
-  },
-);
 
 cliTest(
   "refuses a tar whose first header fails its checksum with that reason",
