@@ -4180,6 +4180,7 @@
 * **tests:** defer MCP setup in JavaScript CLI fixtures ([#23511](https://github.com/morluto/rea/issues/23511)) ([ac5a6cb](https://github.com/morluto/rea/commit/ac5a6cb74951fba576b537dd84c0069741ba7618))
 * **tests:** generate the release notes inventory once per fixture suite ([#23321](https://github.com/morluto/rea/issues/23321)) ([88745e4](https://github.com/morluto/rea/commit/88745e4dd54df7b07c332276ab7e1eff9084b17a))
 * **tests:** isolate JavaScript reconstruction from file fixtures ([#23512](https://github.com/morluto/rea/issues/23512)) ([905845e](https://github.com/morluto/rea/commit/905845ea3d04068b3f63ce762562f51c7fe0188b))
+* **tests:** isolate the desktop doctor runner lookup from host Docker ([#26372](https://github.com/morluto/rea/issues/26372)) ([c8b5760](https://github.com/morluto/rea/commit/c8b5760d541b00ee5490e04ef32f1ec99f62b4b0))
 * **tests:** keep CLI registration out of MCP fixtures ([#23314](https://github.com/morluto/rea/issues/23314)) ([1debdf9](https://github.com/morluto/rea/commit/1debdf927f0591a55b529fe0874499d6ca5d06df))
 * **tests:** keep full CLI registration out of worker startup ([#23469](https://github.com/morluto/rea/issues/23469)) ([71f22ac](https://github.com/morluto/rea/commit/71f22acddd4d28227eb747953c4c306a4925e3c3))
 * **tests:** load MCP contracts during local server startup ([#26160](https://github.com/morluto/rea/issues/26160)) ([f7c2820](https://github.com/morluto/rea/commit/f7c2820693c126026549a4d81d565de0297ed76c))
