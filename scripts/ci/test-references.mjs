@@ -180,7 +180,8 @@ export const referencesOf = (path, source) => {
 
 export const mayImport = (file, source, targets, kind = "file") => {
   let decoded;
-  if (/%[\da-fA-F]{2}/u.test(source)) {
+  const percent = source.indexOf("%");
+  if (percent >= 0 && /%[\da-fA-F]{2}/u.test(source.slice(percent))) {
     try {
       decoded = source.replace(/(?:%[\da-fA-F]{2})+/gu, decodeURIComponent);
     } catch {
