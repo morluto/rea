@@ -32,6 +32,7 @@ import {
 import {
   chooseInteractiveToolPack,
   confirmInteractiveSetup,
+  confirmInteractiveUninstall,
   createSetupJourney,
   renderSetupPlan,
   renderInteractiveSetupResult,
@@ -225,6 +226,10 @@ const registerMaintenanceCommands = (
   registerCliCommand(cli, CLI_COMMANDS.uninstall, {
     description: "Remove REA-owned agent configuration and skill files",
     options: z.object({
+      yes: z
+        .boolean()
+        .default(false)
+        .describe("Remove without asking first in a terminal"),
       project: localPathStringSchema
         .optional()
         .describe(
@@ -235,7 +240,8 @@ const registerMaintenanceCommands = (
         .default(false)
         .describe("Also remove REA caches and state"),
     }),
-    run: ({ options }) =>
+    alias: { yes: "y" },
+    run: ({ options, structuredOutput, stdoutIsTerminal }) =>
       logCliCommand(
         logger,
         "uninstall",
@@ -246,7 +252,11 @@ const registerMaintenanceCommands = (
             );
           const { runUninstall, systemUninstallHost } =
             await import("../application/Uninstall.js");
-          return runUninstall(
+          const interactive =
+            !options.yes &&
+            !structuredOutput &&
+            hasInteractiveTerminal(stdoutIsTerminal);
+          const result = await runUninstall(
             options.purgeData,
             systemUninstallHost(
               homeDirectoryFromEnvironment(environment, HOST_PLATFORM.platform),
@@ -256,7 +266,19 @@ const registerMaintenanceCommands = (
               undefined,
               options.project,
             ),
+            interactive ? confirmInteractiveUninstall : undefined,
           );
+          return interactive
+            ? {
+                ...result,
+                items: result.items.filter(
+                  ({ status, detail }) =>
+                    status !== "skipped" ||
+                    (detail !== "Configuration does not exist." &&
+                      detail !== "REA registration is absent."),
+                ),
+              }
+            : result;
         },
         isUninstallFailure,
       ),

@@ -52,3 +52,51 @@ it.each(["failed", "removed", "retained", "skipped"] as const)(
     }
   },
 );
+
+it.each([true, false])(
+  "asks with the removal plan before changing anything: approved=%s",
+  async (approved) => {
+    const removeSkill = vi.fn<UninstallHost["removeSkill"]>(async () => ({
+      name: "skill",
+      status: "removed",
+      detail: "Removed fixture skill.",
+    }));
+    const purgeData = vi.fn<UninstallHost["purgeData"]>(async () => []);
+    const plan = vi.fn<NonNullable<UninstallHost["plan"]>>(async () => [
+      "Remove the REA registration from Fixture settings (/fixture/config.json).",
+    ]);
+    const confirm = vi.fn(async () => approved);
+    const host: UninstallHost = {
+      clients: async () => [],
+      inspectClient: async () => undefined,
+      removeClient: async () => ({
+        name: "client",
+        status: "skipped",
+        detail: "Absent.",
+      }),
+      removeSkill,
+      purgeData,
+      plan,
+    };
+
+    const result = await runUninstall(true, host, confirm);
+
+    expect(plan).toHaveBeenCalledWith(true);
+    expect(confirm).toHaveBeenCalledWith([
+      "Remove the REA registration from Fixture settings (/fixture/config.json).",
+    ]);
+    if (approved) {
+      expect(removeSkill).toHaveBeenCalledOnce();
+      expect(purgeData).toHaveBeenCalledOnce();
+    } else {
+      expect(removeSkill).not.toHaveBeenCalled();
+      expect(purgeData).not.toHaveBeenCalled();
+      expect(result.items).toContainEqual({
+        name: "uninstall",
+        status: "skipped",
+        detail:
+          "Cancelled. No REA registration, skill, or data was removed.",
+      });
+    }
+  },
+);

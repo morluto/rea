@@ -219,6 +219,8 @@ global installation. For other installations, follow
 [the update instructions for your installation](#update-the-owning-installation).
 
 - Run `rea uninstall` to remove REA-owned user registrations and managed skills.
+  In a terminal it lists what it will remove and asks first; add `--yes` to
+  skip the question. Scripts, piped output and `--json` do not ask.
 - Run `rea uninstall --project DIR` to remove REA-owned registrations from
   supported project files in that directory. This keeps user registrations,
   ancestor files and skills in place.

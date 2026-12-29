@@ -447,3 +447,23 @@ const cancelledDecision = (): SetupConfirmationDecision => {
 const writeLine = (line: string): void => {
   process.stderr.write(`${line}\n`);
 };
+
+export const confirmInteractiveUninstall = async (
+  plan: readonly string[],
+): Promise<boolean> => {
+  intro("REA uninstall", promptStreams);
+  writeLine("│  This will:");
+  for (const line of plan) writeLine(`│  - ${line}`);
+  const approved = await confirm({
+    ...promptStreams,
+    message: "Remove these now?",
+    initialValue: false,
+    active: "Yes, remove",
+    inactive: "No, keep everything",
+  });
+  if (isCancel(approved) || !approved) {
+    outro("Nothing was removed.", promptStreams);
+    return false;
+  }
+  return true;
+};

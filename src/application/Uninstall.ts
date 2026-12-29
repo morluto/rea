@@ -136,6 +136,7 @@ export interface UninstallHost {
   inspectSkill?(): Promise<UninstallItem | undefined>;
   removeSkill(): Promise<UninstallItem>;
   purgeData(): Promise<readonly UninstallItem[]>;
+  plan?(purgeData: boolean): Promise<readonly string[]>;
   close?(): Promise<AnalysisError | undefined>;
 }
 
@@ -155,6 +156,7 @@ const uninstallCleanupError = (cause: unknown): AnalysisError => {
 export const runUninstall = async (
   purgeData: boolean,
   host: UninstallHost,
+  confirm?: (plan: readonly string[]) => Promise<boolean>,
 ): Promise<UninstallResult> => {
   let result: UninstallResult | undefined;
   let primaryFailure: unknown;
@@ -169,6 +171,15 @@ export const runUninstall = async (
     }
     const skillBlocker = await host.inspectSkill?.();
     if (skillBlocker !== undefined) blocked.push(skillBlocker);
+    const plan =
+      blocked.length === 0 && confirm !== undefined
+        ? await host.plan?.(purgeData)
+        : undefined;
+    const approved =
+      confirm === undefined ||
+      plan === undefined ||
+      plan.length === 0 ||
+      (await confirm(plan));
     const items: UninstallItem[] =
       blocked.length > 0
         ? [
@@ -179,7 +190,15 @@ export const runUninstall = async (
               "No REA registration, skill, or data was removed. Repair each failed configuration, then rerun uninstall.",
             ),
           ]
-        : await removeAll(clients, purgeData, host);
+        : approved
+          ? await removeAll(clients, purgeData, host)
+          : [
+              item(
+                "uninstall",
+                "skipped",
+                "Cancelled. No REA registration, skill, or data was removed.",
+              ),
+            ];
     items.push({
       name: "analysis_engine",
       status: "retained",
@@ -444,6 +463,7 @@ export const systemUninstallHost = (
   const configurationOperations = new ArtifactResourceScope();
   const fileSystem = selectedFileSystem ?? systemFileSystem(resources);
   const preflightOwnedClients = new WeakSet<UninstallClient>();
+  let inspectedClients: readonly UninstallClient[] = [];
   const projectTargets = new WeakMap<UninstallClient, ProjectUninstallTarget>();
   const retainedLowerOnly = new WeakMap<UninstallClient, UninstallItem>();
   const inlineReported = new Set<string>();
@@ -586,7 +606,7 @@ export const systemUninstallHost = (
         const directory =
           await resolveProjectUninstallDirectory(projectDirectory);
         if (!directory.ok) throw directory.error;
-        return resolveProjectUninstallClients(
+        inspectedClients = await resolveProjectUninstallClients(
           supported,
           directory.value,
           projectTargets,
@@ -594,6 +614,7 @@ export const systemUninstallHost = (
           resources,
           platform,
         );
+        return inspectedClients;
       }
       const probes = new Map<string, DiscoveryProbe>();
       for (const client of supported)
@@ -643,7 +664,44 @@ export const systemUninstallHost = (
                 }),
           });
         }
+      inspectedClients = clients;
       return clients;
+    },
+    plan: async (purgeData) => {
+      const lines: string[] = [];
+      for (const client of inspectedClients) {
+        const project = projectTargets.get(client);
+        if (
+          !preflightOwnedClients.has(client) &&
+          project?.kind !== "planned"
+        )
+          continue;
+        const readers =
+          client.sharedWith === undefined || client.sharedWith.length === 0
+            ? ""
+            : ` (also read by ${client.sharedWith.join(", ")})`;
+        lines.push(
+          `Remove the REA registration from ${client.displayName ?? client.name} settings (${client.configPath})${readers}. Other servers in the file are kept, and the file is backed up first.`,
+        );
+      }
+      if (projectDirectory === undefined) {
+        const selection = selectSkillDestinations();
+        if (selection.ok)
+          for (const destination of selection.value)
+            if (
+              (await inspectManagedSkill(
+                destination.path,
+                destination.client,
+                fileSystem,
+              )) === undefined
+            )
+              lines.push(
+                `Remove the REA skill files for ${destination.client} (${destination.path}).`,
+              );
+      }
+      if (purgeData && projectDirectory === undefined)
+        lines.push("Delete REA caches and saved state (--purge-data).");
+      return lines;
     },
     inspectClient: (client) =>
       configurationOperations.run(async () => {
