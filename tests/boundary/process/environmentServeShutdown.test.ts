@@ -4,12 +4,10 @@ import { join } from "node:path";
 
 import { describe, expect } from "vitest";
 
-import {
-  scenarioHeaderOnlyCaptureEvidence,
-  scenarioServeFixture,
-} from "../../fixtures/browserScenarioCapture.js";
+import { scenarioHeaderOnlyCaptureEvidence } from "../../fixtures/browserScenarioCapture.js";
 import {
   environmentServeFixture,
+  environmentServeFromCapture,
   writeEnvironmentServeFiles,
 } from "../../fixtures/environmentServe.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -36,7 +34,8 @@ const MODES = [
   },
   {
     mode: "as replay when the capture yields no state",
-    fixture: () => scenarioServeFixture(scenarioHeaderOnlyCaptureEvidence()),
+    fixture: () =>
+      environmentServeFromCapture(scenarioHeaderOnlyCaptureEvidence()),
     flags: [],
     environment: expect.any(String),
     tools: 5,
