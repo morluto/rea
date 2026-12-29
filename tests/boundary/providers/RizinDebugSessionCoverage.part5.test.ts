@@ -83,7 +83,10 @@ ${rizinCommandLoop(`if (line === "aggregate") {
       expect(Buffer.byteLength(result.value.result.output, "utf8")).toBe(
         16 * 1024 * 1024,
       );
-      expect(result.value.result.completion_status).toBe("unknown");
+      expect(result.value.result).toMatchObject({
+        output_truncated: true,
+        completion_status: "unknown",
+      });
     }
   },
 );
@@ -131,10 +134,12 @@ it.skipIf(process.platform === "win32")(
     );
     const result = await manager.execute(sessionId, "large");
     expect(result.ok).toBe(true);
-    if (result.ok)
+    if (result.ok) {
+      expect(result.value.result.output).toHaveLength(16 * 1024 * 1024);
       expect(result.value.result).toMatchObject({
         output_truncated: true,
         completion_status: "unknown",
       });
+    }
   },
 );
