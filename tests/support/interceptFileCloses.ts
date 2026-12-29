@@ -20,7 +20,16 @@ export const interceptFileCloses = (
   else spy.mockImplementation(intercept);
   onTestFinished(async () => {
     spy.mockRestore();
-    for (const { handle } of seen) if (handle.fd >= 0) await handle.close();
+    const closed = await Promise.allSettled(
+      [...seen]
+        .filter(({ handle }) => handle.fd >= 0)
+        .map(({ handle }) => handle.close()),
+    );
+    const failures = closed.flatMap((result) =>
+      result.status === "rejected" ? [result.reason as unknown] : [],
+    );
+    if (failures.length > 0)
+      throw new AggregateError(failures, "Intercepted files stayed open");
   });
   return spy;
 };

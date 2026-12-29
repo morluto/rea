@@ -544,20 +544,23 @@ it.skipIf(process.platform === "win32")(
         throw new Error("fixture private directory close denied");
       return close();
     });
-    const result = await registerMcpClientOnHost(
-      client,
-      launcher,
-      undefined,
-      resources,
-    );
-    expect(result).toMatchObject({
-      ok: false,
-      error: { cleanupIncomplete: true },
-    });
-    expect(resources.hasPending).toBe(true);
-    await expect(resources.close()).rejects.toBeDefined();
-    expect(resources.hasPending).toBe(true);
-    close.mockRestore();
+    try {
+      const result = await registerMcpClientOnHost(
+        client,
+        launcher,
+        undefined,
+        resources,
+      );
+      expect(result).toMatchObject({
+        ok: false,
+        error: { cleanupIncomplete: true },
+      });
+      expect(resources.hasPending).toBe(true);
+      await expect(resources.close()).rejects.toBeDefined();
+      expect(resources.hasPending).toBe(true);
+    } finally {
+      close.mockRestore();
+    }
     await resources.close();
     expect(resources.hasPending).toBe(false);
   },
