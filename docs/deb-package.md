@@ -57,8 +57,9 @@ Maintainer, Installed-Size, Section, Priority, Homepage, the Description
 synopsis, Source, Multi-Arch, and Essential. Relationship fields
 Depends, Pre-Depends, Recommends, Suggests, Conflicts, Breaks, Replaces,
 Provides, and Enhances are parsed into groups of alternatives with version
-operators and architecture qualifiers. Missing optional fields stay `null`,
-not empty lists or empty strings.
+operators and architecture qualifiers. The obsolete operators `<` and `>` are
+reported as `<=` and `>=`, which is how `dpkg` reads them. Missing optional
+fields stay `null`, not empty lists or empty strings.
 
 Relationship versions and `Version` use the same checks for epochs, empty
 version parts, and internal whitespace. For example, `Depends: libold (>= 1:) | libnew (>= 1:2.0-3)`

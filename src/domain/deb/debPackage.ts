@@ -208,7 +208,11 @@ export const parseDebianVersion = (
   return { version: { raw: trimmed, epoch, upstream, revision }, issue };
 };
 
-const OPERATOR_PATTERN = /^(<<|<=|=|>=|>>)/u;
+const OPERATOR_PATTERN = /^(<<|<=|=|>=|>>|[<>](?![<=>]))/u;
+
+const DPKG_READING_OF_OBSOLETE_OPERATORS: Readonly<
+  Record<string, DebVersionOperator>
+> = { "<": "<=", ">": ">=" };
 
 export const MAX_DEB_RELATIONSHIP_ALTERNATIVES = 65_536;
 
@@ -305,7 +309,9 @@ export const parseDebianDependency = (
     const inner = rest.slice(1, close).trim();
     const op = OPERATOR_PATTERN.exec(inner);
     if (op?.[1] === undefined) return null;
-    operator = op[1] as DebVersionOperator;
+    operator =
+      DPKG_READING_OF_OBSOLETE_OPERATORS[op[1]] ??
+      (op[1] as DebVersionOperator);
     version = inner.slice(op[0].length).trim();
     if (parseDebianVersion(version).issue !== null) return null;
     rest = rest.slice(close + 1).trim();

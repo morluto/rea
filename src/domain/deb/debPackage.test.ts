@@ -104,6 +104,24 @@ it("parses relationship alternatives, operators, and architecture qualifiers", (
   ]);
 });
 
+it("reads the obsolete < and > operators as dpkg does", () => {
+  expect(
+    parseDebianRelationshipField(
+      "libold (< 2.0), libnew (>1:1.0-2) | libalt, libbad (<> 3.0)",
+    ),
+  ).toMatchObject({
+    groups: [
+      [{ name: "libold", operator: "<=", version: "2.0" }],
+      [
+        { name: "libnew", operator: ">=", version: "1:1.0-2" },
+        { name: "libalt", operator: null },
+      ],
+    ],
+    unreadCount: 1,
+    firstUnread: "libbad (<> 3.0)",
+  });
+});
+
 it("classifies ar member roles and compression from stored names", () => {
   expect(debArMemberRole("debian-binary")).toBe("debian-binary");
   expect(debArMemberRole("control.tar.gz")).toBe("control");
