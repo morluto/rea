@@ -1393,16 +1393,21 @@ async function confirmWindowsCandidates(directory: string) {
 it("uses the same checked-out test for selection and platform gates", async () => {
   const { directory } = await fixture();
   const source = "src/example/Probe.ts";
-  const test = "tests/boundary/filesystem/probe.test.ts";
+  const test = "tests/boundary/filesystem/probe[mac].test.ts";
   const base = await change(directory, [source]);
   const head = await change(directory, [test], portableTest);
   await change(directory, [test], macOSTest);
   const repository = gitRepository(directory);
   const revisions: string[] = [];
+  const lookups: string[][] = [];
   const plan = planChanges(
     { event: "pull_request", base, head, full: false, skipFull: false },
     {
       ...repository,
+      listFiles(revision, paths) {
+        if (revision === head) lookups.push([...paths]);
+        return repository.listFiles(revision, paths);
+      },
       readFiles(revision, paths) {
         if (paths.includes(test)) revisions.push(revision);
         return repository.readFiles(revision, paths);
@@ -1411,7 +1416,41 @@ it("uses the same checked-out test for selection and platform gates", async () =
   );
   expect(plan.testSelection).toMatchObject({ mode: "selected", files: [test] });
   expect(plan.appleTestFiles).toEqual([test]);
+  expect(lookups).toEqual([[test]]);
   expect(revisions).toEqual(["HEAD", head]);
+});
+
+it.each([
+  ["possibly lossy", ["tests/\uFFFD.test.ts"]],
+  [
+    "oversized",
+    Array.from(
+      { length: 100 },
+      (_, i) => `tests/${"長".repeat(30)}${i}.test.ts`,
+    ),
+  ],
+] as const)("keeps the full inventory for %s test paths", (_, files) => {
+  const plan = planChanges(
+    {
+      event: "push",
+      base: PATH_BASE,
+      head: PATH_HEAD,
+      full: false,
+      skipFull: false,
+    },
+    {
+      ...gitRepository(),
+      isAncestor: () => true,
+      changedFiles: () => files,
+      listFiles(revision, paths) {
+        expect(revision).toBe(PATH_HEAD);
+        expect(paths).toEqual([]);
+        return files;
+      },
+      readFiles: (_, paths) => new Map(paths.map((path) => [path, macOSTest])),
+    },
+  );
+  expect(plan.apple).toBe(true);
 });
 
 it("selects only affected Windows candidates from a mixed test plan", async () => {
