@@ -9,7 +9,10 @@ import {
   nativeMachoTargetForFile,
 } from "../../../fixtures/nativeCommands.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
-import { interceptFileHandles } from "../../../support/interceptFileHandles.js";
+import {
+  interceptFileHandles,
+  interceptHandleClose,
+} from "../../../support/interceptFileHandles.js";
 
 const fixture = async (bindActualDigest: boolean, admissionFailure?: Error) => {
   const root = await createTestTempDirectory("rea-native-dispatch-close-");
@@ -24,16 +27,14 @@ const fixture = async (bindActualDigest: boolean, admissionFailure?: Error) => {
     "darwin",
   ).createClient(target);
   const state = { failing: true, attempts: 0 };
-  let release: (() => Promise<void>) | undefined;
   const stat = interceptFileHandles(
     "stat",
     async ({ handle, args, run }) => {
-      release = handle.close.bind(handle);
-      handle.close = async () => {
-        state.attempts += 1;
+      interceptHandleClose(handle, async (attempt, close) => {
+        state.attempts = attempt;
         if (state.failing) throw new Error("dispatch target close failed");
-        await release!();
-      };
+        await close();
+      });
       if (admissionFailure !== undefined) throw admissionFailure;
       return run(...args);
     },

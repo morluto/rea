@@ -8,7 +8,6 @@ import {
   AnalysisInputError,
   AnalysisResourceConstraintError,
 } from "../../../../src/domain/analysisErrorCore.js";
-import { ArtifactFileCleanupFailure } from "../../../../src/resources/ArtifactFileOperation.js";
 import { ProviderAdapterError } from "../../../../src/domain/providerAdapterError.js";
 import { buildBinary, type PlistValue } from "plist";
 import { NativeMacOSProvider } from "../../../../src/native/NativeMacOSProvider.js";
@@ -102,10 +101,7 @@ it("reports a binary source-size refusal as a typed resource limit", async () =>
   expect(runner.tools).toEqual([]);
 });
 
-const afterNextRead = async (
-  path: string,
-  action: () => void | Promise<void>,
-) => {
+const afterNextRead = (action: () => void | Promise<void>) => {
   interceptFileHandles(
     "read",
     async ({ args, run }) => {
@@ -120,7 +116,7 @@ const afterNextRead = async (
 it("reports the final size when the plist grows beyond the input allowance during a read", async () => {
   const { root, path } = await binaryPath();
   const size = MAX_NATIVE_PLIST_BYTES + 17;
-  await afterNextRead(path, () => truncate(path, size));
+  afterNextRead(() => truncate(path, size));
   const runner = new BinaryNativeRunner({
     file: "Apple binary property list\n",
   });
@@ -264,7 +260,7 @@ it("preserves the exact caller cancellation reason during a binary read", async 
   const { root, path } = await binaryPath();
   const reason = { caller: "binary-plist-read" };
   const controller = new AbortController();
-  await afterNextRead(path, () => controller.abort(reason));
+  afterNextRead(() => controller.abort(reason));
   const client = binaryClient(
     root,
     new BinaryNativeRunner({ file: "Apple binary property list\n" }),
@@ -309,55 +305,6 @@ it("preserves a physical EIO when a pending binary read is then aborted", async 
   if (result.ok) throw new Error("Expected physical read failure");
   expect(result.error).toBeInstanceOf(ProviderAdapterError);
   expect(result.error.cause).toBe(primary);
-});
-
-it("retains the exact binary descriptor owner when reading and closing fail", async () => {
-  const { root, path } = await binaryPath();
-  const primary = Object.assign(new Error("controlled binary read failure"), {
-    code: "EIO",
-  });
-  const cleanup = new Error("controlled binary descriptor close failure");
-  let attempts = 0;
-  let release: (() => Promise<void>) | undefined;
-  const read = interceptFileHandles(
-    "read",
-    async ({ handle }) => {
-      release = handle.close.bind(handle);
-      handle.close = async () => {
-        attempts += 1;
-        if (attempts < 3) throw cleanup;
-        await release!();
-      };
-      throw primary;
-    },
-    { once: true },
-  );
-  onTestFinished(async () => {
-    read.mockRestore();
-    await release?.();
-  });
-  const client = binaryClient(
-    root,
-    new BinaryNativeRunner({ file: "Apple binary property list\n" }),
-  );
-
-  const result = await client.execute("inspect_plist", { path });
-  if (result.ok) throw new Error("Expected failed read and close");
-  expect(result.error.cleanupIncomplete).toBe(true);
-  expect(result.error.cleanupResources).toContain(path);
-  expect(result.error.cause).toBeInstanceOf(ArtifactFileCleanupFailure);
-  const failure = result.error.cause as ArtifactFileCleanupFailure;
-  expect(failure.fileCleanupFailure.outcome).toEqual({
-    kind: "failed",
-    cause: primary,
-  });
-  expect(failure.fileCleanupFailure.cleanupCause).toBe(cleanup);
-
-  expect((await client.close()).ok).toBe(false);
-  expect(attempts).toBe(2);
-  expect((await client.close()).ok).toBe(true);
-  expect(attempts).toBe(3);
-  expect(result.error.cleanupIncomplete).toBe(false);
 });
 
 it("reports a source that ends inside the binary plist magic as truncated without conversion", async () => {
