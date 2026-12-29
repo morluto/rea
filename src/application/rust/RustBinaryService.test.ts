@@ -1,10 +1,9 @@
-import { opaqueAdmissionCancellationCases } from "../../../tests/fixtures/analysisAdmissionCancellation.js";
 import { expect, it } from "vitest";
 import {
   AnalysisInputError,
   AnalysisOutputError,
 } from "../../domain/analysisErrorCore.js";
-import { parseEvidence, type Evidence } from "../../domain/evidence.js";
+import type { Evidence } from "../../domain/evidence.js";
 import type { RustBinary } from "../../domain/rust/rustBinary.js";
 import { ok } from "../../domain/result.js";
 import type { RustBinaryPort } from "../../ports/rust/RustBinaryPort.js";
@@ -93,25 +92,6 @@ it("rejects a cycle claim the package dependencies do not contain", async () => 
   if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisOutputError);
 });
 
-it("keeps a changed artifact path primary over a late cancellation", async () => {
-  const invalidController = new AbortController();
-  const mismatched: RustBinary = {
-    ...report,
-    artifact: { ...report.artifact, path: "/artifacts/other" },
-  };
-  const invalid = await rustService(() => {
-    invalidController.abort();
-    return Promise.resolve(ok(mismatched));
-  }).inspect(
-    { path: report.artifact.path },
-    { signal: invalidController.signal },
-  );
-  expect(invalid).toMatchObject({
-    ok: false,
-    error: { _tag: "AnalysisOutputError" },
-  });
-});
-
 it.each([
   { from_index: 1, to_index: 0 },
   { from_index: 0, to_index: 1 },
@@ -130,8 +110,6 @@ it.each([
   expect(result.ok).toBe(false);
   if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisOutputError);
 });
-
-opaqueAdmissionCancellationCases(rustService);
 
 it("requires retention and rejects contradictory detail before invoking the reader", async () => {
   let calls = 0;

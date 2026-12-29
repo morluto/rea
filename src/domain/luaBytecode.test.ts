@@ -916,95 +916,62 @@ describe("parseLuaBytecode LuaJIT 2.0 and 2.1", () => {
     });
   });
 
-  it("refuses a prototype whose declared length cannot hold its code or debug block", () => {
-    const shortCode = Buffer.from([
-      0x1b, 0x4c, 0x4a, 0x02, 0x02, 0x09, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00,
-      0x02, 0x00, 0x00, 0x00,
-    ]);
-    expect(refusal(shortCode).failure).toMatchObject({
-      kind: "malformed",
-      format: "lua-bytecode",
+  const returnOnly = [0x0000_004b];
+  it.each([
+    {
       field: "code",
-    });
-
-    const badDbg = luajitBytecodeChunk({
-      version: "2.1",
-      flags: 0,
-      source: "@dbg.lua",
-      prototypes: [
-        {
-          instructions: [0x0000_004b],
-          sizedbgOverride: 10,
-          dbgBytes: [0x01],
-          firstline: 1,
-          numline: 1,
-        },
-      ],
-    });
-    expect(refusal(badDbg).failure).toMatchObject({
-      kind: "malformed",
-      format: "lua-bytecode",
+      bytes: Buffer.from([
+        0x1b, 0x4c, 0x4a, 0x02, 0x02, 0x09, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00,
+        0x02, 0x00, 0x00, 0x00,
+      ]),
+    },
+    {
       field: "sizedbg",
-    });
-
-    const badLine = luajitBytecodeChunk({
-      version: "2.1",
-      flags: 0,
-      source: "@line.lua",
-      prototypes: [
-        {
-          instructions: [0x0000_004b],
-          dbgBytes: [0x01],
-          firstline: 0xffff_ffff,
-          numline: 1,
-        },
-      ],
-    });
-    expect(refusal(badLine).failure).toMatchObject({
-      kind: "malformed",
-      format: "lua-bytecode",
+      prototype: {
+        sizedbgOverride: 10,
+        dbgBytes: [1],
+        firstline: 1,
+        numline: 1,
+      },
+    },
+    {
       field: "lastlinedefined",
-    });
-
-    const oversizedConstants = luajitBytecodeChunk({
-      version: "2.1",
-      flags: 0x02,
-      prototypes: [
-        {
-          sizekgc: 0xffff_ffff,
-          sizekn: 0xffff_ffff,
-          instructions: [0x0000_004b],
-        },
-      ],
-    });
-    expect(refusal(oversizedConstants).failure).toMatchObject({
-      kind: "malformed",
-      format: "lua-bytecode",
+      prototype: { dbgBytes: [1], firstline: 0xffff_ffff, numline: 1 },
+    },
+    {
       field: "constants",
-    });
-
-    const overlappingDbg = luajitBytecodeChunk({
-      version: "2.1",
-      flags: 0,
-      source: "@dbg.lua",
-      prototypes: [
-        {
-          sizekgc: 2,
-          sizekn: 1,
-          instructions: [0x0000_004b],
-          kgcBytes: [0x00],
-          dbgBytes: [0x01, 0x02, 0x03],
-          firstline: 1,
-          numline: 1,
-        },
-      ],
-    });
-    expect(refusal(overlappingDbg).failure).toMatchObject({
-      kind: "malformed",
-      format: "lua-bytecode",
+      flags: 0x02,
+      prototype: { sizekgc: 0xffff_ffff, sizekn: 0xffff_ffff },
+    },
+    {
       field: "sizedbg",
-    });
-  });
+      prototype: {
+        sizekgc: 2,
+        sizekn: 1,
+        kgcBytes: [0],
+        dbgBytes: [1, 2, 3],
+        firstline: 1,
+        numline: 1,
+      },
+    },
+  ])(
+    "refuses a LuaJIT prototype whose length cannot hold its $field %#",
+    ({ field, bytes, flags = 0, prototype }) => {
+      const input =
+        bytes ??
+        luajitBytecodeChunk({
+          version: "2.1",
+          flags,
+          ...(flags === 0 ? { source: "@fixture.lua" } : {}),
+          prototypes: [{ instructions: returnOnly, ...prototype }],
+        });
+      expect(refusal(input).failure).toMatchObject({
+        kind: "malformed",
+        format: "lua-bytecode",
+        field,
+      });
+    },
+  );
 
   it("refuses a LuaJIT chunk past the prototype allowance", () => {
     const overLimit = luajitBytecodeChunk({

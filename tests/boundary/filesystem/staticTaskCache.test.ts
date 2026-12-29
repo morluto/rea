@@ -8,6 +8,7 @@ import { expect, it } from "vitest";
 import { z } from "zod";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { scriptImportClosure } from "../../support/scriptImportClosure.js";
 import {
   createTestWorkspace,
   removeTestWorkspace,
@@ -123,17 +124,20 @@ const runtimeEmit = async () => {
 
 const runTurbo = (
   root: string,
-  task: string,
+  tasks: string | readonly string[],
   cacheDirectory: string,
-  dryRun = false,
-  env = process.env,
+  { dryRun, env }: { dryRun?: boolean; env?: NodeJS.ProcessEnv } = {},
 ) =>
   execute(
     turbo,
     [
       "run",
-      task,
-      ...(dryRun ? ["--dry=json"] : ["--output-logs=errors-only"]),
+      ...(typeof tasks === "string" ? [tasks] : tasks),
+      ...(dryRun
+        ? ["--dry=json"]
+        : typeof tasks === "string"
+          ? ["--output-logs=errors-only"]
+          : ["--output-logs=new-only", "--concurrency=1"]),
       "--cache=local:rw,remote:r",
       "--cache-dir",
       cacheDirectory,
@@ -142,14 +146,17 @@ const runTurbo = (
     env,
   );
 
-const taskHash = (root: string, task: string, cacheDirectory: string) => {
-  const result = runTurbo(root, task, cacheDirectory, true);
+const taskHashes = (
+  root: string,
+  names: readonly string[],
+  cacheDirectory: string,
+) => {
+  const result = runTurbo(root, names, cacheDirectory, { dryRun: true });
   expect(result.error).toBeUndefined();
   expect(result.status, result.stderr).toBe(0);
   const { tasks } = dryRunSchema.parse(JSON.parse(result.stdout));
-  const entry = tasks.find(({ taskId }) => taskId === task);
-  if (entry === undefined) throw new Error(`Turbo omitted task ${task}`);
-  return entry.hash;
+  expect(tasks.map(({ taskId }) => taskId).sort()).toEqual([...names].sort());
+  return new Map(tasks.map(({ taskId, hash }) => [taskId, hash]));
 };
 
 it.skipIf(process.platform === "win32")(
@@ -182,11 +189,11 @@ it.skipIf(process.platform === "win32")(
       'sample = "TODO: example text"\n',
     );
     await writeFile(python, "#!/bin/sh\nprintf '[]\\n'\n", { mode: 0o755 });
-    const warm = runTurbo(root, "scan:todos", cache, false, env);
+    const warm = runTurbo(root, "scan:todos", cache, { env });
     expect(warm.status, warm.stdout + warm.stderr).toBe(0);
 
     await writeFile(python, "#!/bin/sh\nexit 1\n");
-    const degraded = runTurbo(root, "scan:todos", cache, false, env);
+    const degraded = runTurbo(root, "scan:todos", cache, { env });
     const output = degraded.stdout + degraded.stderr;
     expect(degraded.status, output).toBe(1);
     expect(output).toContain("bridge/sample.py:1");
@@ -206,7 +213,7 @@ it("restores a real lint report across cold, warm, and fresh consumer checkouts"
       join(root, "node_modules"),
       "junction",
     );
-    await writeTaskFixture(root, ["lint"], { lint: script });
+    await writeTaskFixture(root, ["lint:checks"], { "lint:checks": script });
     await writeFile(
       join(root, ".nvmrc"),
       await readFile(join(repository, ".nvmrc")),
@@ -230,7 +237,7 @@ it("restores a real lint report across cold, warm, and fresh consumer checkouts"
     await workflowGit(root, ["commit", "-m", "test: seed static task cache"]);
   }
 
-  const cold = runTurbo(producer, "lint", cache);
+  const cold = runTurbo(producer, "lint:checks", cache);
   expect(cold.error).toBeUndefined();
   expect(cold.status, cold.stderr).toBe(0);
   expect(cold.stdout).toMatch(/Cached:\s+0 cached/u);
@@ -238,13 +245,13 @@ it("restores a real lint report across cold, warm, and fresh consumer checkouts"
   const cleanReport = await readFile(report, "utf8");
 
   await rm(join(producer, ".cache"), { recursive: true });
-  const warm = runTurbo(producer, "lint", cache);
+  const warm = runTurbo(producer, "lint:checks", cache);
   expect(warm.error).toBeUndefined();
   expect(warm.status, warm.stderr).toBe(0);
   expect(warm.stdout).toMatch(/Cached:\s+1 cached/u);
   expect(await readFile(report, "utf8")).toBe(cleanReport);
 
-  const freshConsumer = runTurbo(consumer, "lint", cache);
+  const freshConsumer = runTurbo(consumer, "lint:checks", cache);
   expect(freshConsumer.error).toBeUndefined();
   expect(freshConsumer.status, freshConsumer.stderr).toBe(0);
   expect(freshConsumer.stdout).toMatch(/Cached:\s+1 cached/u);
@@ -253,7 +260,7 @@ it("restores a real lint report across cold, warm, and fresh consumer checkouts"
   ).toBe(cleanReport);
 
   await writeFile(join(consumer, "src/check.js"), "debugger;\n");
-  const invalid = runTurbo(consumer, "lint", cache);
+  const invalid = runTurbo(consumer, "lint:checks", cache);
   expect(invalid.error).toBeUndefined();
   expect(invalid.status).not.toBe(0);
   expect(invalid.stdout).toMatch(/Cached:\s+0 cached/u);
@@ -573,14 +580,13 @@ const compilerTest = it.extend(
     await workflowGit(root, ["init", "--initial-branch=main"]);
     await workflowGit(root, ["add", "."]);
     await workflowGit(root, ["commit", "-m", "test: seed compiler cache"]);
-    const hashes = new Map<string, string>();
     for (const task of compilerTasks) {
       const cold = runTurbo(root, task, cache);
       expect(cold.error).toBeUndefined();
       expect(cold.status, cold.stdout + cold.stderr).toBe(0);
       expect(cold.stdout).toMatch(/Cached:\s+0 cached/u);
-      hashes.set(task, taskHash(root, task, cache));
     }
+    const hashes = taskHashes(root, compilerTasks, cache);
     await writeFile(
       join(root, "docs/guide.md"),
       "# Documentation-only change\n",
@@ -612,32 +618,46 @@ compilerTest.for(compilerCases)(
     });
     await linkCompilerDependencies(root);
     await cp(compilerBaseline.cache, cache, { recursive: true });
-    for (const task of compilerTasks) {
-      expect(taskHash(root, task, cache)).toBe(hashes.get(task));
-      const warm = runTurbo(root, task, cache);
-      expect(warm.status, warm.stdout + warm.stderr).toBe(0);
-      expect(warm.stdout).toMatch(/Cached:\s+1 cached/u);
-    }
+    expect(taskHashes(root, compilerTasks, cache)).toEqual(hashes);
+    const warm = runTurbo(root, compilerTasks, cache);
+    expect(warm.status, warm.stdout + warm.stderr).toBe(0);
+    expect(warm.stdout, warm.stderr).toMatch(
+      /Cached:\s+2 cached,\s+2 total\b/u,
+    );
     await writeFile(join(root, path), content);
+    const changed = taskHashes(root, compilerTasks, cache);
     for (const task of compilerTasks) {
       const result = runTurbo(root, task, cache);
       expect(result.error).toBeUndefined();
       if (task === "typecheck") {
         expect(result.status, result.stdout + result.stderr).toBeGreaterThan(0);
         expect(result.stdout + result.stderr).toContain(diagnostic);
-        expect(taskHash(root, task, cache)).not.toBe(hashes.get(task));
+        expect(changed.get(task)).not.toBe(hashes.get(task));
       } else if (invalidatesCompile) {
         expect(result.status, result.stdout + result.stderr).toBe(0);
         expect(result.stdout).toMatch(/Cached:\s+0 cached/u);
-        expect(taskHash(root, task, cache)).not.toBe(hashes.get(task));
+        expect(changed.get(task)).not.toBe(hashes.get(task));
       } else {
         expect(result.status, result.stdout + result.stderr).toBe(0);
         expect(result.stdout).toMatch(/Cached:\s+1 cached/u);
-        expect(taskHash(root, task, cache)).toBe(hashes.get(task));
+        expect(changed.get(task)).toBe(hashes.get(task));
       }
     }
   },
 );
+
+it("keys the product catalog on its generator imports and compiled sources", async () => {
+  const config = await readRootConfig();
+  const task = config.tasks["artifacts:product-catalog"];
+  const sources = await scriptImportClosure([
+    "scripts/generate-product-catalog.mjs",
+  ]);
+  expect(task?.dependsOn).toContain("compile");
+  const inputs = z.array(z.string()).parse(task?.inputs);
+  expect(inputs.toSorted()).toEqual(
+    ["package.json", "package-lock.json", ...sources].toSorted(),
+  );
+});
 
 it("invalidates checker task hashes for Node, ignore, and VitePress config changes", async () => {
   const root = await createTestTempDirectory("rea-static-cache-inputs-");
@@ -645,15 +665,14 @@ it("invalidates checker task hashes for Node, ignore, and VitePress config chang
   await mkdir(join(root, "docs/.vitepress"), { recursive: true });
   await mkdir(join(root, "src"), { recursive: true });
   await mkdir(join(root, "tests"), { recursive: true });
+  const otherTasks = ["jscpd", "metadata:check", "scan:todos"];
+  const tasks = [...otherTasks, "knip"];
   await writeTaskFixture(
     root,
-    ["jscpd", "knip", "metadata:check", "scan:todos"],
-    {
-      jscpd: 'node -e "process.exit(0)"',
-      knip: 'node -e "process.exit(0)"',
-      "metadata:check": 'node -e "process.exit(0)"',
-      "scan:todos": 'node -e "process.exit(0)"',
-    },
+    tasks,
+    Object.fromEntries(
+      tasks.map((name) => [name, 'node -e "process.exit(0)"']),
+    ),
   );
   await writeFile(join(root, ".nvmrc"), "24.18.0\n");
   await writeFile(join(root, ".npmrc"), "engine-strict=true\n");
@@ -675,55 +694,48 @@ it("invalidates checker task hashes for Node, ignore, and VitePress config chang
     'export { value } from "./helper.mjs";\n',
   );
 
-  const initial = new Map<string, string>();
-  for (const task of ["jscpd", "knip", "metadata:check", "scan:todos"])
-    initial.set(task, taskHash(root, task, cache));
+  const hashes = () => taskHashes(root, tasks, cache);
+  const initial = hashes();
 
   await writeFile(join(root, ".nvmrc"), "24.19.0\n");
-  for (const task of ["jscpd", "metadata:check", "scan:todos"])
-    expect(
-      taskHash(root, task, cache),
-      `${task} must hash the Node pin`,
-    ).not.toBe(initial.get(task));
+  const nodePin = hashes();
+  for (const task of otherTasks)
+    expect(nodePin.get(task), `${task} must hash the Node pin`).not.toBe(
+      initial.get(task),
+    );
   await writeFile(join(root, ".nvmrc"), "24.18.0\n");
 
   await writeFile(join(root, ".npmrc"), "engine-strict=false\n");
-  for (const task of ["jscpd", "knip", "metadata:check", "scan:todos"])
-    expect(
-      taskHash(root, task, cache),
-      `${task} must hash npm settings`,
-    ).not.toBe(initial.get(task));
-  await writeFile(join(root, ".npmrc"), "engine-strict=true\n");
-  for (const task of ["jscpd", "metadata:check", "scan:todos"])
-    expect(taskHash(root, task, cache), `${task} restores after Node pin`).toBe(
+  const npmSettings = hashes();
+  for (const task of tasks)
+    expect(npmSettings.get(task), `${task} must hash npm settings`).not.toBe(
       initial.get(task),
     );
+  await writeFile(join(root, ".npmrc"), "engine-strict=true\n");
+  expect(hashes()).toEqual(initial);
 
   await writeFile(join(root, ".gitignore"), ".cache/\ncoverage/\n");
+  const ignore = hashes();
   for (const task of ["jscpd", "knip"])
-    expect(taskHash(root, task, cache), `${task} must hash gitignore`).not.toBe(
+    expect(ignore.get(task), `${task} must hash gitignore`).not.toBe(
       initial.get(task),
     );
   await writeFile(join(root, ".gitignore"), ".cache/\n");
-  for (const task of ["jscpd", "knip"])
-    expect(
-      taskHash(root, task, cache),
-      `${task} restores after gitignore`,
-    ).toBe(initial.get(task));
+  expect(hashes()).toEqual(initial);
 
   await writeFile(
     join(root, "docs/.vitepress/config.ts"),
     "export const configRevision = 2;\n",
   );
   expect(
-    taskHash(root, "knip", cache),
+    hashes().get("knip"),
     "knip must hash its configured VitePress entry",
   ).not.toBe(initial.get("knip"));
   await writeFile(join(root, "docs/.vitepress/config.ts"), vitePressEntry);
 
   for (const helper of ownedHelpers) {
     await writeFile(join(root, helper), "export const value = 2;\n");
-    expect(taskHash(root, "knip", cache), helper).not.toBe(initial.get("knip"));
+    expect(hashes().get("knip"), helper).not.toBe(initial.get("knip"));
     await writeFile(join(root, helper), initialHelper);
   }
   await mkdir(join(root, "docs/.vitepress/dist"), { recursive: true });
@@ -731,18 +743,18 @@ it("invalidates checker task hashes for Node, ignore, and VitePress config chang
     join(root, "docs/.vitepress/dist/bundle.js"),
     "export const value = 1;\n",
   );
-  expect(taskHash(root, "knip", cache)).toBe(initial.get("knip"));
+  expect(hashes().get("knip")).toBe(initial.get("knip"));
 
   await writeFile(join(root, "vitest.config.ts"), "export {};\n");
+  const vitestConfig = hashes();
   expect(
-    taskHash(root, "knip", cache),
+    vitestConfig.get("knip"),
     "knip must hash vitest.config.ts so unused sequencer imports invalidate the cache",
   ).not.toBe(initial.get("knip"));
-  for (const task of ["jscpd", "metadata:check", "scan:todos"])
-    expect(
-      taskHash(root, task, cache),
-      `${task} must ignore vitest.config.ts`,
-    ).toBe(initial.get(task));
+  for (const task of otherTasks)
+    expect(vitestConfig.get(task), `${task} must ignore vitest.config.ts`).toBe(
+      initial.get(task),
+    );
 });
 
 it.skipIf(resolveTypeScriptCompiler().name !== "tsrs")(
@@ -767,7 +779,8 @@ it.skipIf(resolveTypeScriptCompiler().name !== "tsrs")(
       );
     await writeTaskFixture(root, ["compile", "typecheck"], {
       compile: await runtimeEmit(),
-      typecheck: "node scripts/run-typescript.mjs --noEmit",
+      typecheck:
+        "node scripts/run-typescript.mjs --application-typecheck --noEmit",
     });
     const rustPath = require.resolve("tsrs/package.json");
     const rust = z
@@ -869,6 +882,17 @@ it.skipIf(resolveTypeScriptCompiler().name !== "tsrs")(
     );
     expect(checkedAgain.stdout).toMatch(/Cached:\s+1 cached/u);
 
+    const state = ".cache/ci-typecheck";
+    const incremental = run("typecheck", false, {
+      ...process.env,
+      REA_TSRS_TYPECHECK_CACHE: state,
+    });
+    expect(incremental.status, incremental.stdout + incremental.stderr).toBe(0);
+    expect(incremental.stdout).toMatch(/Cached:\s+0 cached/u);
+    expect(
+      (await readFile(join(root, state, "application.tsbuildinfo"))).length,
+    ).toBeGreaterThan(0);
+
     const missingChecker = {
       ...process.env,
       TSRS_BINARY: join(root, "missing-tsrs"),
@@ -887,9 +911,67 @@ it.skipIf(resolveTypeScriptCompiler().name !== "tsrs")(
   },
 );
 
+it("reuses module checks across unrelated tests but rechecks source imports and the baseline", async () => {
+  const root = await createTestTempDirectory("rea-module-check-inputs-");
+  const cache = await createTestTempDirectory("rea-module-check-store-");
+  const task = "verify:module-boundaries";
+  const { scripts } = z
+    .object({ scripts: z.record(z.string(), z.string()) })
+    .parse(
+      JSON.parse(await readFile(join(repository, "package.json"), "utf8")),
+    );
+  await writeTaskFixture(root, [task], {
+    [task]: z.string().parse(scripts[task]),
+  });
+  await symlink(
+    join(repository, "node_modules"),
+    join(root, "node_modules"),
+    "junction",
+  );
+  await writeFile(join(root, ".gitignore"), "node_modules/\n.turbo/\n");
+  for (const dir of ["scripts/lib", "src/domain", "tests"])
+    await mkdir(join(root, dir), { recursive: true });
+  for (const path of [
+    "scripts/verify-module-boundaries.mjs",
+    "scripts/lib/module-boundaries.mjs",
+    "scripts/lib/module-layers.mjs",
+    "scripts/lib/import-specifiers.mjs",
+  ])
+    await cp(join(repository, path), join(root, path));
+  const baseline = join(root, "scripts/lib/module-layers.baseline.json");
+  await writeFile(
+    baseline,
+    JSON.stringify({ upward: {}, cycles: [], crossProvider: {}, entry: {} }),
+  );
+  const source = join(root, "src/domain/example.test.ts");
+  await writeFile(source, "export {};\n");
+  await workflowGit(root, ["init", "--initial-branch=main"]);
+  await workflowGit(root, ["add", "."]);
+  await workflowGit(root, ["commit", "-m", "test: seed module checks"]);
+  const check = () => runTurbo(root, task, cache);
+  const cold = check();
+  expect(cold.status, cold.stdout + cold.stderr).toBe(0);
+  expect(cold.stdout).toMatch(/Cached:\s+0 cached/u);
+  await writeFile(join(root, "tests/unrelated.test.ts"), "export {};\n");
+  const warm = check();
+  expect(warm.status, warm.stdout + warm.stderr).toBe(0);
+  expect(warm.stdout).toMatch(/Cached:\s+1 cached/u);
+  await writeFile(source, 'import "../cli/run.js";\n');
+  const rejected = check();
+  expect(rejected.status).toBeGreaterThan(0);
+  expect(rejected.stdout + rejected.stderr).toContain("pure-layer");
+  await writeFile(source, "export {};\n");
+  await writeFile(baseline, JSON.stringify({ cycles: ["missing"] }));
+  const stale = check();
+  expect(stale.status).toBeGreaterThan(0);
+  expect(stale.stdout + stale.stderr).toContain(
+    "recorded mutual import no longer present",
+  );
+});
+
 it("passes REA_OXLINT_THREADS and GITHUB_ACTIONS through Turbo lint without changing its cache hash", async () => {
   const config = await readRootConfig();
-  const lintTask = config.tasks.lint;
+  const lintTask = config.tasks["lint:checks"];
   expect(lintTask).toBeDefined();
   const passThroughEnv = z.array(z.string()).parse(lintTask?.passThroughEnv);
   expect(passThroughEnv).toEqual(
@@ -898,8 +980,8 @@ it("passes REA_OXLINT_THREADS and GITHUB_ACTIONS through Turbo lint without chan
   const root = await createTestTempDirectory("rea-turbo-lint-env-");
   const cache = join(root, ".turbo-cache");
   const observed = join(root, "observed.json");
-  await writeTaskFixture(root, ["lint"], {
-    lint: `node -e 'const fs=require("node:fs"); fs.writeFileSync(${JSON.stringify(observed)}, JSON.stringify({threads: process.env.REA_OXLINT_THREADS ?? null, ci: process.env.GITHUB_ACTIONS ?? null})); fs.mkdirSync(".cache/static-checks", {recursive: true}); fs.writeFileSync(".cache/static-checks/oxlint.json", "{}");'`,
+  await writeTaskFixture(root, ["lint:checks"], {
+    "lint:checks": `node -e 'const fs=require("node:fs"); fs.writeFileSync(${JSON.stringify(observed)}, JSON.stringify({threads: process.env.REA_OXLINT_THREADS ?? null, ci: process.env.GITHUB_ACTIONS ?? null})); fs.mkdirSync(".cache/static-checks", {recursive: true}); fs.writeFileSync(".cache/static-checks/oxlint.json", "{}");'`,
   });
   await writeFile(
     join(root, ".gitignore"),
@@ -914,7 +996,7 @@ it("passes REA_OXLINT_THREADS and GITHUB_ACTIONS through Turbo lint without chan
       [
         turbo,
         "run",
-        "lint",
+        "lint:checks",
         ...(dryRun ? ["--dry=json"] : ["--output-logs=errors-only"]),
         "--cache=local:rw",
         "--cache-dir",
@@ -930,10 +1012,10 @@ it("passes REA_OXLINT_THREADS and GITHUB_ACTIONS through Turbo lint without chan
     );
   const hashOne = dryRunSchema
     .parse(JSON.parse(runWithEnv({ REA_OXLINT_THREADS: "1" }, true).stdout))
-    .tasks.find((entry) => entry.taskId === "lint")?.hash;
+    .tasks.find((entry) => entry.taskId === "lint:checks")?.hash;
   const hashTwo = dryRunSchema
     .parse(JSON.parse(runWithEnv({ REA_OXLINT_THREADS: "3" }, true).stdout))
-    .tasks.find((entry) => entry.taskId === "lint")?.hash;
+    .tasks.find((entry) => entry.taskId === "lint:checks")?.hash;
   expect(hashOne).toBeDefined();
   expect(hashTwo).toBe(hashOne);
   const executed = runWithEnv({

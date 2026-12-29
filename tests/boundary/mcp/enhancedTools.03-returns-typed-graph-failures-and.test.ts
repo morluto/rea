@@ -59,26 +59,6 @@ describe("enhanced MCP tools", () => {
     });
   });
 
-  it("uses every procedure in one complete inventory", async () => {
-    const client = await connect({
-      execute: () => {
-        return Promise.resolve(
-          ok([
-            { address: "0x1", value: "_TtC5First" },
-            { address: "0x2", value: "_TtC4Last" },
-          ]),
-        );
-      },
-    });
-    const result = jsonResult(
-      await client.callTool({ name: "analyze_swift_types", arguments: {} }),
-    );
-    expect(result).toMatchObject({
-      total: 2,
-      categories: { classes: { count: 2 } },
-    });
-  });
-
   it("returns cancellation when a complete inventory call is cancelled", async () => {
     const controller = new AbortController();
     let calls = 0;

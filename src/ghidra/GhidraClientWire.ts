@@ -43,6 +43,19 @@ export interface GhidraWireOptions {
   readonly bridgeMaxReplyBytes: BridgeMaxReplyBytes;
 }
 
+const fittingReadAhead = (
+  names: readonly string[],
+  availableBytes: number,
+): readonly string[] => {
+  let remaining =
+    availableBytes - Buffer.byteLength(',"decompile_read_ahead":[]') + 1;
+  const end = names.findIndex((name) => {
+    remaining -= jsonValueByteLength(name, remaining) + 1;
+    return remaining < 0;
+  });
+  return end === -1 ? names : names.slice(0, end);
+};
+
 export class GhidraWire {
   readonly #options: GhidraWireOptions;
   #replyLimit: BridgeMaxReplyBytes = DEFAULT_BRIDGE_MAX_REPLY;
@@ -149,9 +162,6 @@ export class GhidraWire {
       ...(options.decompileMaxPayloadMiB === undefined
         ? {}
         : { decompile_max_payload_mib: options.decompileMaxPayloadMiB }),
-      ...(options.decompileReadAhead === undefined
-        ? {}
-        : { decompile_read_ahead: [...options.decompileReadAhead] }),
     };
     const payloadBytes = jsonValueByteLength(
       payloadValue,
@@ -168,11 +178,19 @@ export class GhidraWire {
         this.#options.failure("admission", oversize.message, oversize),
       );
     }
-    const payload = JSON.stringify(payloadValue);
+    const readAhead = fittingReadAhead(
+      options.decompileReadAhead ?? [],
+      requestLimit.maximumBytes - payloadBytes,
+    );
+    const payload = JSON.stringify(
+      readAhead.length === 0
+        ? payloadValue
+        : { ...payloadValue, decompile_read_ahead: readAhead },
+    );
     // Ownership of background work moves only with a frame that passed
     // admission. An oversized hint never reaches the socket and must not
     // replace the previous owner.
-    options.onAdmitted?.(id);
+    options.onAdmitted?.(id, readAhead.length);
     this.#replyLimit = replyLimit;
     this.#inFlightReplyLimits.set(id, replyLimit);
     const response = this.#options.pending.wait(id, {

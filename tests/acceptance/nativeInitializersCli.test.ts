@@ -1,7 +1,8 @@
 import { truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../src/cli/contractCliDescription.js";
+import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../../src/contracts/native/binaryDiagnosticsToolContracts.js";
 import { DEFAULT_NATIVE_STRUCTURE_BYTES } from "../../src/domain/binaryContainer.js";
 import {
   elf64PieInitializers,
@@ -15,7 +16,10 @@ import { cliTest } from "../support/cli/cliFixture.js";
 
 // distinct-adapter: CLI checks Mach-O entries and decimal page options. MCP checks discovery, universal slice selection and initializer pages.
 
-const contract = toolContract("inspect_native_initializers");
+const contract = contractNamed(
+  BINARY_DIAGNOSTICS_TOOL_CONTRACTS,
+  "inspect_native_initializers",
+);
 
 cliTest(
   "reports and applies the native initializer structure budget through the CLI",

@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { PassThrough, Writable } from "node:stream";
 import { expect, it } from "vitest";
@@ -7,21 +8,18 @@ it.each(["success", "failure"] as const)(
   "joins the final progress acknowledgement: %s",
   async (outcome) => {
     let acknowledge!: (error?: Error | null) => void;
-    let started!: () => void;
-    const writing = new Promise<void>((resolve) => {
-      started = resolve;
-    });
+    const writing = createDeferred<void>();
     const destination = new Writable({
       write(_chunk, _encoding, callback) {
         acknowledge = callback;
-        started();
+        writing.resolve();
       },
     });
     const progress = new UpdateCommandProgress(destination);
     const source = new PassThrough();
     progress.pipe(source);
     source.end("final progress");
-    await writing;
+    await writing.promise;
     let closed = false;
     const pending = progress.close().then((result) => {
       closed = true;
@@ -94,15 +92,12 @@ it.each(["success", "failure"] as const)(
   "drains after a silent destination close while retaining a late %s acknowledgement",
   async (outcome) => {
     let acknowledge!: (error?: Error | null) => void;
-    let enter!: () => void;
-    const writing = new Promise<void>((resolve) => {
-      enter = resolve;
-    });
+    const writing = createDeferred<void>();
     const destination = new Writable({
       highWaterMark: 1024,
       write(_chunk, _encoding, callback) {
         acknowledge = callback;
-        enter();
+        writing.resolve();
       },
     });
     const progress = new UpdateCommandProgress(destination);
@@ -110,7 +105,7 @@ it.each(["success", "failure"] as const)(
     progress.pipe(source);
     source.write(Buffer.alloc(64 * 1024));
     source.end("remaining output");
-    await writing;
+    await writing.promise;
     const closed = new Promise<void>((resolve) =>
       destination.once("close", resolve),
     );

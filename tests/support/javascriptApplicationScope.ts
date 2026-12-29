@@ -1,5 +1,5 @@
 import { afterAll, expect } from "vitest";
-import { withArtifactResourceScope } from "../fixtures/artifactInventory.js";
+import { withArtifactResourceScope } from "../fixtures/artifactResourceScope.js";
 import {
   analyzeJavaScriptApplication as analyzeOwned,
   type JavaScriptApplicationOptions,

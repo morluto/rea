@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, onTestFinished, vi } from "vitest";
+import { expect } from "vitest";
 import { contractNamed } from "../../../src/cli/contractCliDescription.js";
 import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
 import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../../../src/contracts/native/binaryDiagnosticsToolContracts.js";
@@ -17,9 +17,11 @@ import { isRecord } from "../../../src/kernel/isRecord.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { closedAfterTest } from "../../support/closedAfterTest.js";
-import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
-import { observeToolCall } from "../../support/mcpToolCallObserver.js";
+import {
+  cancelledViewScan,
+  watchRows,
+} from "../../support/mcp/cancelledViewScan.js";
 
 const dependenciesContract = contractNamed(
   BINARY_DIAGNOSTICS_TOOL_CONTRACTS,
@@ -67,95 +69,26 @@ mcpTest.for(["summary", "page"] as const)(
     const report = elfDependenciesSchema.parse(parent.normalized_result);
     const files = report.version_requirements.files;
     expect(files).toHaveLength(520);
-    const recordIds = () =>
-      session.recordsForAnalysis().map(({ evidence_id }) => evidence_id);
-    const before = recordIds();
-    expect(before).toContain(parent.evidence_id);
-    const request = {
-      name: "inspect_analysis_view",
-      arguments: {
-        source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
-        view:
-          kind === "summary"
-            ? { kind: "summary" }
-            : { kind: "elf-dependencies", collection: "needed", limit: 1 },
-      },
-    };
-    const controller = new AbortController();
-    const reason = new Error("cancel retained ELF summary");
-    const queued = phaseArrival();
-    const observed = observeToolCall(request.name, { kind: "none" });
-    const matchesFiles = (rows: readonly unknown[]) =>
-      rows.length === files.length &&
-      [0, 259, 519].every((index) => {
-        const row = rows[index];
-        return isRecord(row) && row.file === files[index]?.file;
-      });
-    let visited = 0;
-    const visit = () => {
-      if (++visited !== 1) return;
-      setImmediate(() => controller.abort(reason));
-      queued.arrive();
-    };
-    const reduceRows = Array.prototype.reduce;
-    const reduce = vi
-      .spyOn(Array.prototype, "reduce")
-      .mockImplementation(function (this: unknown[], reducer, ...initial) {
-        if (!matchesFiles(this))
-          return reduceRows.apply(this, [reducer, ...initial]);
-        return reduceRows.apply(this, [
-          (total, row, index, rows) => {
-            visit();
-            return reducer(total, row, index, rows);
-          },
-          ...initial,
-        ]);
-      });
-    const iterateRows = Array.prototype.values;
-    const values = vi
-      .spyOn(Array.prototype, "values")
-      .mockImplementation(function (this: unknown[]) {
-        const iterator = iterateRows.call(this);
-        if (!matchesFiles(this)) return iterator;
-        const next = iterator.next.bind(iterator);
-        iterator.next = () => {
-          const step = next();
-          if (!step.done) visit();
-          return step;
-        };
-        return iterator;
-      });
-    onTestFinished(() => {
-      controller.abort();
-      reduce.mockRestore();
-      values.mockRestore();
-      observed.restore();
+    const retry = await cancelledViewScan({
+      client,
+      session,
+      parent,
+      total: files.length,
+      view:
+        kind === "summary"
+          ? { kind }
+          : { kind: "elf-dependencies", collection: "needed", limit: 1 },
+      watch: (visit) =>
+        (["reduce", "values"] as const).map((method) =>
+          watchRows(
+            files,
+            method,
+            (row) => (isRecord(row) ? row.file : undefined),
+            visit,
+          ),
+        ),
     });
-    const pending = settledCause(
-      client.callTool(request, { signal: controller.signal }),
-    );
-    await queued.reached(pending, "cancel during ELF version counting");
-    expect(await pending).toMatchObject({
-      code: "REQUEST_TIMEOUT",
-      message: expect.stringContaining(reason.message),
-    });
-    await observed.settled(
-      new Promise<never>(() => undefined),
-      "ELF summary cancellation",
-    );
-    observed.restore();
-    reduce.mockRestore();
-    values.mockRestore();
-    expect.soft(visited).toBeLessThan(files.length);
-    expect.soft(observed.replies).toEqual([]);
-    expect(recordIds()).toEqual(before);
-
-    await expect(client.ping()).resolves.toEqual({});
-    const retry = await client.callTool(request);
-    expect(retry.isError).not.toBe(true);
-    expect(
-      parseEvidence(retry.structuredContent).normalized_result,
-    ).toMatchObject({
+    expect(retry.normalized_result).toMatchObject({
       parent_evidence_id: parent.evidence_id,
       [kind === "summary" ? "summary" : "dependencies"]: {
         needed_count: 520,

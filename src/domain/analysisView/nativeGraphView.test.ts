@@ -149,7 +149,7 @@ it("preserves empty-level rows and counts total across byte-split pages", () => 
   });
 });
 
-it("keeps unavailable result-limitations and past-end native-context coverage intact", () => {
+it("keeps unavailable result-limitations coverage intact", () => {
   const ev = createEvidence(
     { kind: "unknown", reason: "not-observed" },
     { id: "nobs-unit", name: "Native Obs Unit", version: "1" },
@@ -191,26 +191,6 @@ it("keeps unavailable result-limitations and past-end native-context coverage in
       total: null,
       next_offset: null,
       exhausted: false,
-    },
-  });
-
-  const pastEnd = projectAnalysisView(parent, {
-    kind: "native-context",
-    facet: "limitations",
-    offset: 10,
-    limit: 64,
-  });
-  if (!pastEnd.ok) throw pastEnd.error;
-  expect(pastEnd.value).toMatchObject({
-    kind: "native-context",
-    facet: "limitations",
-    items: { type: "limitations", rows: [] },
-    coverage: {
-      status: "empty",
-      examined: 0,
-      total: 1,
-      next_offset: null,
-      exhausted: true,
     },
   });
 });

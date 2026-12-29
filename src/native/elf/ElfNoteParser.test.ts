@@ -17,6 +17,7 @@ import {
   compressedElfNoteSectionFixture,
   coreAuxvNote,
   coreFileNote,
+  coreFileTableWithoutPaths,
   corePrpsinfoDescriptor,
   corePrpsinfoNote,
   coreSiginfoNote,
@@ -398,6 +399,55 @@ it("retains GNU build ID and ABI from program or section notes", async () => {
     });
   }
 });
+
+it.each([true, false])(
+  "reads an ABI tag only from a 16-byte GNU descriptor (little-endian: %s)",
+  async (little) => {
+    const abi = (os: number, bytes = 16) => {
+      const descriptor = Buffer.alloc(Math.max(bytes, 16));
+      const words = [os, 0x01020304, 0x10203040, 0x80010203];
+      for (const [index, word] of words.entries())
+        if (little) descriptor.writeUInt32LE(word, index * 4);
+        else descriptor.writeUInt32BE(word, index * 4);
+      return descriptor.subarray(0, bytes);
+    };
+    const report = await parse(
+      elfNoteFixture({
+        little,
+        ownership: "section",
+        notes: Buffer.concat([
+          elfNote("GNU", 1, abi(0), little),
+          elfNote("GNU", 1, abi(0x01000000), little),
+          elfNote("GNU", 1, abi(0, 12), little),
+          elfNote("GNU", 1, abi(0, 20), little),
+          elfNote("OTHER", 1, abi(0), little),
+        ]),
+      }),
+    );
+    const version = {
+      major: 0x01020304,
+      minor: 0x10203040,
+      subminor: 0x80010203,
+    };
+    expect(report.entries.map(({ gnu }) => gnu?.abi_tag ?? null)).toEqual([
+      { os: 0, os_name: "linux", ...version },
+      { os: 0x01000000, os_name: null, ...version },
+      null,
+      null,
+      null,
+    ]);
+    expect(report.entries.map(({ gnu }) => gnu === null)).toEqual([
+      false,
+      false,
+      false,
+      false,
+      true,
+    ]);
+    expect(report.entries.map(({ descriptor }) => descriptor.bytes)).toEqual([
+      16, 16, 12, 20, 16,
+    ]);
+  },
+);
 
 it.each([
   [32, true],
@@ -1772,16 +1822,56 @@ it.each([32, 64] as const)(
   },
 );
 
+it.each([32, 64] as const)(
+  "keeps raw ELF%d NT_FILE evidence for empty or reversed mapping ranges",
+  async (bits) => {
+    const little = bits === 32;
+    const start = bits === 32 ? 0xf0000000n : 0xf000000000000000n;
+    const mapping = {
+      start,
+      end: start + 4096n,
+      file_ofs: 0,
+      path: "/bin/app",
+    };
+    const valid = coreFileNote([mapping], 4096, bits, little);
+    for (const end of [mapping.end, start]) {
+      const invalid = coreFileNote(
+        [mapping, { ...mapping, start: mapping.end, end }],
+        4096,
+        bits,
+        little,
+      );
+      const { entries } = await parse(
+        elfNoteFixture({
+          bits,
+          little,
+          ownership: little ? "program" : "section",
+          notes: Buffer.concat([invalid, valid]),
+        }),
+      );
+      const size = little ? invalid.readUInt32LE(4) : invalid.readUInt32BE(4);
+      const descriptor = invalid.subarray(20, 20 + size);
+      expect(entries[0]).toMatchObject({
+        type_name: "core_file",
+        core: null,
+        descriptor: {
+          bytes: size,
+          sha256: createHash("sha256").update(descriptor).digest("hex"),
+        },
+      });
+      expect(entries[1]?.core?.file?.mappings).toMatchObject([
+        { path: mapping.path, start_address: `0x${start.toString(16)}` },
+      ]);
+    }
+  },
+);
+
 it("does not spend text budget on malformed or discarded NT_FILE paths", async () => {
-  const header = Buffer.alloc(16);
-  header.writeBigUInt64LE(32n, 0);
-  header.writeBigUInt64LE(4096n, 8);
-  const mappings = Buffer.alloc(32 * 24);
   const paths = Buffer.from(
     "/bin/app\0unterminated_path_without_null",
     "latin1",
   );
-  const malformed = Buffer.concat([header, mappings, paths]);
+  const malformed = Buffer.concat([coreFileTableWithoutPaths(32), paths]);
   const badFileNote = elfNote("CORE", 0x46494c45, malformed);
   const path = "p".repeat(512);
   const valid = coreFileNote([

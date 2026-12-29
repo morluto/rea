@@ -310,12 +310,14 @@ const frameRecord = (
   return ok({ type, name, dataStart, end });
 };
 
-const openedElementSections = (
+const RECORDS_PER_STEP = 128;
+
+function* openedElementSectionSteps(
   reader: BinaryReader,
   bytes: Buffer,
   firstRecord: number,
   maxRecords: number,
-): ReadonlyMap<number, number | null> => {
+): Generator<void, ReadonlyMap<number, number | null>> {
   const opened = new Map<number, number | null>();
   const sections: { readonly start: number; readonly end: number }[] = [];
   let offset = firstRecord;
@@ -324,6 +326,7 @@ const openedElementSections = (
     offset < bytes.length && records < maxRecords;
     records += 1
   ) {
+    if (records > 0 && records % RECORDS_PER_STEP === 0) yield;
     const frame = frameRecord(reader, bytes, offset);
     if (!frame.ok || frame.value.type === RECORD.DocumentEnd) break;
     const { type, dataStart, end } = frame.value;
@@ -336,13 +339,13 @@ const openedElementSections = (
     offset = end;
   }
   return opened;
-};
+}
 
-export const decodeBaml = (
+export function* decodeBamlSteps(
   bytes: Buffer,
   artifact: BamlDocument["artifact"],
   limits: Pick<BamlLimits, "max_records" | "max_elements" | "max_text_bytes">,
-): BamlDocument => {
+): Generator<void, BamlDocument> {
   const reader = new BinaryReader(bytes, true, BAML_FORMAT);
   if (bytes.length < 4)
     throw truncatedInput(BAML_FORMAT, "The BAML header is truncated", {
@@ -755,6 +758,7 @@ export const decodeBaml = (
   let records = 0;
   let ended = false;
   while (offset < bytes.length) {
+    if (records > 0 && records % RECORDS_PER_STEP === 0) yield;
     records += 1;
     if (records > limits.max_records)
       throw decodeLimit(
@@ -789,7 +793,7 @@ export const decodeBaml = (
       const values = new Map<number, KeyEntry>();
       section.values = values;
       if (section.keys.length > 0) {
-        elementSections ??= openedElementSections(
+        elementSections ??= yield* openedElementSectionSteps(
           reader,
           bytes,
           headerBytes,
@@ -1273,4 +1277,4 @@ export const decodeBaml = (
     },
     limitations,
   };
-};
+}

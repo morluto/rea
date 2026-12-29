@@ -50,7 +50,7 @@ const refuse = async (client: Client, path: string) => {
 };
 
 fileInspectionTest(
-  "advertises ELF notes and matches GNU build IDs in programs and sections",
+  "advertises ELF notes and matches GNU build IDs and ABI tags in programs and sections",
   async ({ client }) => {
     await expectInspectionHints(client, operation);
     const root = await createTestTempDirectory("rea-elf-notes-");
@@ -67,6 +67,11 @@ fileInspectionTest(
           (entry) => entry.type_name === "gnu_build_id",
         )?.gnu?.build_id_hex,
       ).toBe("0123456789abcdef0123456789abcdef01234567");
+      expect(
+        normalized_result.entries.find(
+          (entry) => entry.type_name === "gnu_abi_tag",
+        )?.gnu?.abi_tag,
+      ).toEqual({ os: 0, os_name: "linux", major: 3, minor: 2, subminor: 0 });
     }
   },
 );

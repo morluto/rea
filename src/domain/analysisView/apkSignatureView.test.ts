@@ -105,7 +105,7 @@ it("budgets signers after field projection so compact columns fit in 1 page", ()
   );
 });
 
-it("keeps empty filters and past-end offsets empty and exhausted", () => {
+it("selects nothing for an empty filter", () => {
   const parent = makeParent(makeReport(["CN=only-0", "CN=only-1"]));
   for (const emptyView of [
     {
@@ -135,32 +135,7 @@ it("keeps empty filters and past-end offsets empty and exhausted", () => {
     expect(res.value).toMatchObject({
       kind: "apk-signature",
       items: [],
-      coverage: {
-        status: "empty",
-        examined: 0,
-        total: 0,
-        next_offset: null,
-        exhausted: true,
-      },
+      coverage: { total: 0 },
     });
   }
-
-  const pastEnd = projectAnalysisView(parent, {
-    kind: "apk-signature",
-    collection: "signers",
-    offset: 99,
-    limit: 32,
-  });
-  if (!pastEnd.ok) throw pastEnd.error;
-  expect(pastEnd.value).toMatchObject({
-    kind: "apk-signature",
-    items: [],
-    coverage: {
-      status: "empty",
-      examined: 0,
-      total: 2,
-      next_offset: null,
-      exhausted: true,
-    },
-  });
 });

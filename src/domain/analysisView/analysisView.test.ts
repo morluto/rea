@@ -1,4 +1,8 @@
 import {
+  PAGED_TEXTS,
+  readProjectedPages,
+} from "../../../tests/support/viewPages.js";
+import {
   boundedViewLimitationsSteps,
   boundedViewMessages,
   completeWithinViewCoverage,
@@ -44,7 +48,6 @@ import {
   inspectAnalysisViewInputSchema,
   type AnalysisViewRequest,
 } from "./analysisViewRequest.js";
-import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 import { projectAnalysisView } from "./analysisView.js";
 import { AnalysisInputError } from "../analysisErrorCore.js";
 import { RETAINED_VIEW_OPERATIONS } from "./retainedViewOperations.js";
@@ -2840,44 +2843,22 @@ it("caches sealed inspect_byte_entropy and analyze_function parents across repea
   }
 });
 
-it("continues byte-bounded binary layout pages without losing symbol names", () => {
+it("keeps every binary layout symbol across byte-bounded pages", () => {
   const layout = analysisViewLayoutFixture();
   const template = layout.symbols[0]!;
-  const symbols = Array.from({ length: 16 }, (_, index) => {
-    const name = String(index) + ":" + "x".repeat(45_000);
-    return {
-      ...template,
-      name: {
-        ...template.name,
-        display: name,
-        bytes_base64: Buffer.from(name).toString("base64"),
-      },
-    };
-  });
-  const parent = {
-    ...layoutParent(),
-    normalizedResult: { ...layout, symbols },
-  };
-  const read = (offset: number) => {
-    const result = projectAnalysisView(parent, {
-      kind: "page",
-      collection: "symbols",
-      offset,
-      limit: symbols.length,
-    });
-    if (!result.ok) throw result.error;
-    if (result.value.kind !== "page") throw new Error("Expected a layout page");
-    expect(Buffer.byteLength(JSON.stringify(result.value))).toBeLessThanOrEqual(
-      ANALYSIS_VIEW_PAGE_BYTES,
-    );
-    expect(result.value.coverage.total).toBe(symbols.length);
-    return result.value;
-  };
-  const first = read(0);
-  const next = first.coverage.next_offset;
-  if (next === null) throw new Error("Expected a second layout page");
-  expect(next).toBe(first.items.length);
-  const second = read(next);
-  expect(second.coverage.next_offset).toBeNull();
-  expect([...first.items, ...second.items]).toEqual(symbols);
+  const symbols = PAGED_TEXTS.map((display) => ({
+    ...template,
+    name: {
+      ...template.name,
+      display,
+      bytes_base64: Buffer.from(display).toString("base64"),
+    },
+  }));
+  expect(
+    readProjectedPages(
+      { ...layoutParent(), normalizedResult: { ...layout, symbols } },
+      { kind: "page", collection: "symbols" },
+      "items",
+    ),
+  ).toEqual(symbols);
 });

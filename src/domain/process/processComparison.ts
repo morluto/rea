@@ -141,6 +141,20 @@ export const processCaptureComparisonSchema = z
         path: ["status"],
         params: { constraint: "status-matches-dimensions" },
       });
+    const divergence = comparison.first_divergence;
+    if (
+      divergence.status === "found" &&
+      divergence.dimension === "process_events" &&
+      (comparison.process_events === undefined ||
+        comparison.process_events === "unknown")
+    )
+      context.addIssue({
+        code: "custom",
+        message:
+          "A process-event divergence requires comparable event coverage",
+        path: ["first_divergence", "dimension"],
+        params: { constraint: "process-event-divergence-requires-coverage" },
+      });
   });
 export type ProcessCaptureComparison = z.infer<
   typeof processCaptureComparisonSchema
@@ -240,7 +254,9 @@ export const processDimensionObservations = (
     case "process":
       return capture.process_samples;
     case "process_events":
-      return processTreeHistories(capture.process_tree);
+      return processTreeHistories(capture.process_tree).map(
+        ({ observed }) => observed,
+      );
   }
 };
 
@@ -507,16 +523,18 @@ function* firstProcessTreeDivergence(
   const historiesByLineage = (capture: ProcessCapture) => {
     let unresolvedIndex = 0;
     return new Map(
-      processTreeHistories(capture.process_tree).map((history, index) => [
-        history.process === "unknown" ? unresolvedIndex++ : history.process,
-        {
-          index,
-          observed: history,
-          comparable: includeTiming
-            ? history
-            : comparableProcessTreeHistory(history),
-        },
-      ]),
+      processTreeHistories(capture.process_tree).map(
+        ({ observed, projected }, index) => [
+          observed.process === "unknown" ? unresolvedIndex++ : observed.process,
+          {
+            index,
+            observed,
+            comparable: includeTiming
+              ? projected
+              : comparableProcessTreeHistory(projected),
+          },
+        ],
+      ),
     );
   };
   const leftHistories = historiesByLineage(left);
@@ -964,15 +982,18 @@ export function* compareProcessCapturesSteps(
     new Set(timedSources.keys()),
   );
   const ignoredInteractionFields = timedSources.get("interaction");
-  const capturesTruncated = left.truncated || right.truncated;
-  const unresolvedFilesystemEffects =
-    !capturesTruncated &&
-    (hasUnknownFilesystemEffects(left) || hasUnknownFilesystemEffects(right));
+  const firstDivergenceBlocker =
+    left.truncated || right.truncated
+      ? "Incomplete observations prevent locating the first divergence; unaffected dimensions retain their comparisons."
+      : hasUnknownFilesystemEffects(left) || hasUnknownFilesystemEffects(right)
+        ? "Unresolved filesystem effects prevent locating the first divergence, even when another change is observed."
+        : exactDimensions.process_events === "unknown"
+          ? "Incomparable process-tree event coverage prevents locating the first divergence across dimensions."
+          : undefined;
   const divergenceCandidates: FoundDivergence[] = [];
   for (const dimension of PROCESS_COMPARISON_DIMENSIONS) {
     if (
-      capturesTruncated ||
-      unresolvedFilesystemEffects ||
+      firstDivergenceBlocker !== undefined ||
       dimensions[dimension] === undefined ||
       dimensions[dimension] === "unknown"
     )
@@ -1045,18 +1066,9 @@ export function* compareProcessCapturesSteps(
         dimensions[candidate.dimension] !== "unchanged",
     ),
   );
-  const firstDivergence = capturesTruncated
-    ? ({
-        status: "unknown",
-        reason:
-          "Incomplete observations prevent locating the first divergence; unaffected dimensions retain their comparisons.",
-      } as const)
-    : unresolvedFilesystemEffects
-      ? ({
-          status: "unknown",
-          reason:
-            "Unresolved filesystem effects prevent locating the first divergence, even when another change is observed.",
-        } as const)
+  const firstDivergence =
+    firstDivergenceBlocker !== undefined
+      ? ({ status: "unknown", reason: firstDivergenceBlocker } as const)
       : trace?.verdict === "equivalent" &&
           deriveProcessComparisonStatus(
             comparedDimensionStatuses(dimensions),
@@ -1071,7 +1083,6 @@ export function* compareProcessCapturesSteps(
                   "The declared trace differs or has insufficient journal evidence; per-source observations cannot locate its first cross-source divergence.",
               } as const)
             : !sameNormalization ||
-                dimensions.process_events === "unknown" ||
                 left.residual_unknowns.length > 0 ||
                 right.residual_unknowns.length > 0
               ? ({

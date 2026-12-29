@@ -44,7 +44,10 @@ export class ElectronFuseProvider implements ElectronFusePort {
     options?: ExecutionOptions,
   ): Promise<Result<ElectronFuseReport, AnalysisError>> {
     try {
-      return await this.#resources.run(() => this.#inspectFile(input, options));
+      return await this.#resources.run(
+        () => this.#inspectFile(input, options),
+        options?.signal,
+      );
     } catch (cause: unknown) {
       return err(electronFuseFailure(cause, input.path));
     }

@@ -98,3 +98,20 @@ it("ignores class text in strings and comments", () => {
     ),
   ).toBe(0);
 });
+
+it("counts nested classes when only escaped names identify a limit", () => {
+  const source = String.raw`
+    class Ordinary extends Error {}
+    function makeErrors() {
+      class ProbeL\u0069mit extends Error {}
+      const ProbeB\u{75}dget = class extends BinaryResourceFailure {};
+    }
+  `;
+  expect(localLimitErrorClassCount(source)).toBe(2);
+});
+
+it("still rejects invalid syntax in unrelated subclasses", () => {
+  expect(() => localLimitErrorClassCount("class Ordinary extends {}")).toThrow(
+    SyntaxError,
+  );
+});

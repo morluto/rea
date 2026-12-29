@@ -283,6 +283,24 @@ it("reports unattributed workers independently of attachment and origin", async 
   ).toEqual([{ section: "workers", reason: "unattributed_target", count: 2 }]);
 });
 
+it("filters unowned workers outside the URL scope without calling workers unavailable", async () => {
+  const { workers, completeness } = await capture(() => ({
+    targetInfos: [
+      worker("extension", "chrome-extension://fixture/background.js"),
+      worker("foreign-origin", "https://foreign.test/sw.js"),
+    ],
+  }));
+  expect(workers).toEqual([]);
+  expect(completeness.unavailable_sections).not.toContain("workers");
+  expect(completeness.policy_filtered_sections).toContain("workers");
+  expect(
+    completeness.excluded.filter(({ section }) => section === "workers"),
+  ).toEqual([
+    { section: "workers", reason: "disallowed_origin", count: 1 },
+    { section: "workers", reason: "unsupported_url", count: 1 },
+  ]);
+});
+
 it.each([
   { label: "empty", envelope: { targetInfos: [] }, unavailable: false },
   { label: "missing", envelope: {}, unavailable: true },

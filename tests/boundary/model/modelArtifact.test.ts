@@ -10,10 +10,11 @@ import {
   MODEL_HEADER_BYTES,
   MODEL_JSON_NESTING,
   MODEL_METADATA_NESTING,
-  MODEL_REPORT_BYTES,
+  ModelReportBudget,
   modelCapacityConstraint,
   modelCapacityFailure,
 } from "../../../src/model/ModelFormat.js";
+import { MODEL_ARTIFACT_BUDGETS } from "../../../src/domain/model/modelArtifactQuery.js";
 import { readSafetensorsHeader } from "../../../src/model/SafetensorsHeader.js";
 import { ParseFailureError } from "../../../src/domain/parseFailure.js";
 import { GgufHeader } from "../../../src/model/GgufHeader.js";
@@ -34,6 +35,12 @@ import {
 const MALFORMED_TARGET = {
   _tag: "AnalysisTargetFailureError",
   operation: "inspect_model_artifact",
+} as const;
+
+const REPORT_LIMIT = {
+  control_kind: "parameter",
+  parameter: "max_report_bytes",
+  effective_value: MODEL_ARTIFACT_BUDGETS.max_report_bytes.default_value,
 } as const;
 
 const writeModelFixture = async (bytes: Buffer) => {
@@ -360,7 +367,7 @@ it.each([67_324_752, 67_324_760, 99_999_993, 100_000_000])(
     if (result.ok) throw new Error("Representation limit was bypassed");
     expect(result.error).toMatchObject({
       _tag: "AnalysisResourceConstraintError",
-      reportedLimits: { maximum_representation_bytes: MODEL_REPORT_BYTES },
+      limit: REPORT_LIMIT,
     });
   },
 );
@@ -1185,20 +1192,6 @@ it.each([
     "bytes",
   ],
   [
-    "report-bytes",
-    { maximum_report_bytes: MODEL_REPORT_BYTES },
-    `report allowance is ${String(MODEL_REPORT_BYTES)} bytes`,
-    "bytes",
-    "bytes",
-  ],
-  [
-    "representation-bytes",
-    { maximum_representation_bytes: MODEL_REPORT_BYTES },
-    `representation allowance is ${String(MODEL_REPORT_BYTES)} bytes`,
-    "bytes",
-    "bytes",
-  ],
-  [
     "exact-offset",
     { maximum_exact_offset: Number.MAX_SAFE_INTEGER },
     `offset precision stops at ${String(Number.MAX_SAFE_INTEGER)}`,
@@ -1239,17 +1232,7 @@ it.each([
     expect(error.fixedAllowance?.unit).toBe(unit);
     expect(error.remediationAction).toBeUndefined();
     expect(error.reportedLimits).toEqual(reportedLimits);
-    const narrowing =
-      kind === "bytes"
-        ? "Use any partial Evidence returned with this refusal only for the facts decoded before the limit, and select a smaller complete model artifact when a complete report is needed."
-        : undefined;
-    expect(error.fixedAllowance?.narrowing).toBe(narrowing);
     const projected = projectAnalysisError(error);
-    expect(projected.remediation.action).not.toContain(
-      "does not leave a completed report or Evidence record",
-    );
-    if (narrowing !== undefined)
-      expect(projected.remediation.action).toContain(narrowing);
     expect(projected.details?.refusal).toEqual({
       kind: "fixed_ceiling",
       operation: "inspect_model_artifact",
@@ -1257,7 +1240,6 @@ it.each([
       allowance_kind: kind,
       limit: Object.values(reportedLimits)[0],
       ...(unit === undefined ? {} : { unit }),
-      ...(narrowing === undefined ? {} : { narrowing }),
     });
   },
 );
@@ -2040,7 +2022,7 @@ it("retains GGUF representation capacity when declared string bytes can fit", as
   if (result.ok) throw new Error("Oversized representation was accepted");
   expect(result.error).toMatchObject({
     _tag: "AnalysisResourceConstraintError",
-    reportedLimits: { maximum_representation_bytes: MODEL_REPORT_BYTES },
+    limit: REPORT_LIMIT,
   });
 });
 
@@ -2127,7 +2109,7 @@ it.each([
       if (limited.ok) throw new Error("Oversized representation was accepted");
       expect(limited.error).toMatchObject({
         _tag: "AnalysisResourceConstraintError",
-        reportedLimits: { maximum_representation_bytes: MODEL_REPORT_BYTES },
+        limit: REPORT_LIMIT,
       });
     } finally {
       await handle.close();
@@ -2146,13 +2128,11 @@ it("retains GGUF representation capacity when the declared directory can fit", a
   if (result.ok) throw new Error("Oversized representation was accepted");
   expect(result.error).toMatchObject({
     _tag: "AnalysisResourceConstraintError",
-    reportedLimits: { maximum_representation_bytes: MODEL_REPORT_BYTES },
+    limit: REPORT_LIMIT,
   });
   expect(result.error.partialObservation).toBeDefined();
-  const remediation = projectAnalysisError(result.error).remediation.action;
-  expect(remediation).toContain("partial Evidence");
-  expect(remediation).not.toContain(
-    "does not leave a completed report or Evidence record",
+  expect(projectAnalysisError(result.error).remediation.action).toContain(
+    "max_report_bytes",
   );
 });
 
@@ -2387,8 +2367,9 @@ it.each([
       await file.close();
     });
     const reader = new ModelHeaderReader(file, fixture.bytes.length);
-    if (format === "GGUF") await new GgufHeader(reader).read();
-    else await readSafetensorsHeader(reader);
+    if (format === "GGUF")
+      await new GgufHeader(reader, new ModelReportBudget()).read();
+    else await readSafetensorsHeader(reader, new ModelReportBudget());
     expect(await reader.finish(false)).toEqual({
       bytes_read: fixture.header.length,
       header_sha256: hash(fixture.header),
@@ -2677,13 +2658,14 @@ it("retains checked shard mappings when a later mapping exceeds report capacity"
     { length: 80_000 },
     (_, index) => `"t${String(index)}":"one.safetensors"`,
   );
-  const result = await inspectFixtureHeader(
+  const { provider, path } = await providerAt(
     Buffer.from(`{"weight_map":{${entries.join(",")}}}`),
   );
+  const result = await provider.inspect({ path, hash: "header" });
   if (result.ok) throw new Error("Oversized shard index was accepted");
   expect(result.error).toMatchObject({
     _tag: "AnalysisResourceConstraintError",
-    reportedLimits: { maximum_representation_bytes: MODEL_REPORT_BYTES },
+    limit: REPORT_LIMIT,
   });
   const partial = modelArtifactPartialSchema.parse(
     parseEvidence(result.error.partialObservation).normalized_result,
@@ -2702,6 +2684,13 @@ it("retains checked shard mappings when a later mapping exceeds report capacity"
     key: `weight_map.t${String(partial.metadata.length - 1)}`,
     value: "one.safetensors",
   });
+  const complete = await provider.inspect({
+    path,
+    hash: "header",
+    max_report_bytes: 64 * 1024 * 1024,
+  });
+  if (!complete.ok) throw complete.error;
+  expect(complete.value.shard_index?.tensor_count).toBe(entries.length);
 });
 
 it("retains checked shard mappings when a later reference is refused", async () => {

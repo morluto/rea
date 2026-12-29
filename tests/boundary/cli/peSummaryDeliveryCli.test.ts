@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { expect } from "vitest";
 import { z } from "zod";
 
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../../../src/contracts/native/binaryDiagnosticsToolContracts.js";
 import { peImportsSchema } from "../../../src/domain/native/peImports.js";
 import { peResourcesSchema } from "../../../src/domain/native/peResources.js";
 import {
@@ -44,7 +45,8 @@ for (const { command, operation, file, image, completeEvidence } of [
     operation: "inspect_pe_imports",
     file: "kernel32-like.dll",
     image: kernel32LikeImportImage,
-    completeEvidence: toolContract(
+    completeEvidence: contractNamed(
+      BINARY_DIAGNOSTICS_TOOL_CONTRACTS,
       "inspect_pe_imports",
     ).outputSchema.safeExtend({ normalized_result: peImportsSchema }),
   },
@@ -53,7 +55,8 @@ for (const { command, operation, file, image, completeEvidence } of [
     operation: "inspect_pe_resources",
     file: "explorer-like.exe",
     image: explorerLikeResourceImage,
-    completeEvidence: toolContract(
+    completeEvidence: contractNamed(
+      BINARY_DIAGNOSTICS_TOOL_CONTRACTS,
       "inspect_pe_resources",
     ).outputSchema.safeExtend({ normalized_result: peResourcesSchema }),
   },

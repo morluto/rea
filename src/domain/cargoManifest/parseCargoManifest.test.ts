@@ -834,6 +834,49 @@ legacy = { version = "1", default_features = false }
   });
 });
 
+describe("Cargo package workspace membership", () => {
+  it.each(["package", "project"])(
+    "reports conflicting workspace roots at the selected [%s] declaration",
+    (section) => {
+      const value = read(`[${section}]
+name = "demo"
+workspace = ".."
+[workspace]
+members = ["lib"]
+[dependencies]
+helper = "1"
+`);
+      expect(value.diagnostics).toMatchObject([
+        {
+          code: "invalid-package-table",
+          source_pointer: `/${section}/workspace`,
+          message: expect.stringContaining("[workspace]"),
+        },
+      ]);
+      expect(value.source_coverage.status).toBe("partial");
+      expect(value.workspace.members).toEqual(["lib"]);
+      expect(value.packages[0]?.is_workspace_root).toBe(true);
+      expect(value.dependencies[0]?.name).toBe("helper");
+    },
+  );
+
+  it("rejects a boolean workspace path without losing inherited settings", () => {
+    const value = readDemo("workspace = true\nversion.workspace = true");
+    expect(value.diagnostics).toMatchObject([
+      { code: "invalid-package-table", source_pointer: "/package/workspace" },
+    ]);
+    expect(value.source_coverage.status).toBe("partial");
+    expect(value.packages[0]?.version).toBe("inherited");
+  });
+
+  it("accepts a member pointing to a workspace outside the inspected file", () => {
+    const value = readDemo('workspace = "../root"\nversion.workspace = true');
+    expect(value.diagnostics).toEqual([]);
+    expect(value.packages[0]?.is_workspace_root).toBe(false);
+    expect(value.source_coverage.status).toBe("complete-within-scope");
+  });
+});
+
 describe("Cargo source paths", () => {
   it("keeps a local path byte for byte instead of redacting it as a URL", () => {
     const value = readDemo(`

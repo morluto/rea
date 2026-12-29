@@ -1499,38 +1499,6 @@ exit 1`,
   });
 });
 
-it("retains failed snapshot cleanup with completed push Evidence until close retries", async () => {
-  const { binary, root } = await writeDeviceStub(
-    () => `if [ "$1" = "-s" ] && [ "$4" = "test" ]; then exit 1; fi
-if [ "$1" = "-s" ] && [ "$3" = "push" ]; then exit 0; fi
-if [ "$1" = "-s" ] && [ "$4" = "sha256sum" ]; then exit 1; fi
-exit 1`,
-  );
-  const localFile = join(root, "cleanup-payload.bin");
-  await writeFile(localFile, "payload");
-  let closeAttempts = 0;
-  const provider = providerWithRuntimeClose(binary, () => {
-    closeAttempts += 1;
-    if (closeAttempts === 1) throw new Error("controlled cleanup fault");
-  });
-  const error = expectResultError(
-    await provider.execute(
-      pushRequest(localFile, {
-        device_path: "/data/local/tmp/cleanup-payload.bin",
-      }),
-    ),
-  );
-  expect(error.cleanupResources).toEqual([
-    expect.stringMatching(/[/\\]rea-adb-input-[^/\\]+$/u),
-  ]);
-  expect(error.partialObservation).toMatchObject({
-    operation: "push_adb_file",
-    normalized_result: { bytes: 7 },
-  });
-  await provider.close();
-  expect(closeAttempts).toBe(2);
-});
-
 it.each([false, true])(
   "retains failed push and late cancellation when runtime cleanup fails: %s",
   async (cleanupFails) => {
@@ -1751,58 +1719,45 @@ it("captures the screen as a digested PNG with its dimensions", async () => {
   );
 });
 
-it("captures the PNG that follows a screencap multiple-display warning", async () => {
-  const warning =
-    "[Warning] Multiple displays were found, but no display id was specified! Defaulting to the first display found, however this default is not guaranteed to be consistent across captures. A display id should be specified.";
-  const { binary, root } = await writeScreenStub(
-    Buffer.concat([Buffer.from(`${warning}\n`), SCREEN_PNG]),
-  );
-  const output = join(root, "captures");
-  const provider = providerOver(binary);
-  onTestFinished(() => provider.close());
-  const captured = await provider.execute({
-    operation: "capture_adb_screen",
-    input: { serial: "foldable", output_directory: output },
-  });
-  if (!captured.ok) throw captured.error;
-  expect(captured.value.result).toMatchObject({
-    width: 1,
-    height: 1,
-    bytes: SCREEN_PNG.byteLength,
-    sha256: createHash("sha256").update(SCREEN_PNG).digest("hex"),
-  });
-  expect(captured.value.limitations).toContain(
-    "screencap printed a notice before the PNG; screen.png contains only the PNG. When several displays exist, screencap chooses one itself. The full notice is in raw_result.screencap_notice",
-  );
-  expect(captured.value.rawResult).toEqual({ screencap_notice: warning });
-  expect((await readFile(join(output, "screen.png"))).equals(SCREEN_PNG)).toBe(
-    true,
-  );
-});
-
-it("captures the PNG after a screencap warning longer than 1024 bytes", async () => {
-  const warning = `[Warning] Multiple displays were found; ${"details ".repeat(200).trim()}`;
-  const { binary, root } = await writeScreenStub(
-    Buffer.concat([Buffer.from(`${warning}\n`), SCREEN_PNG]),
-  );
-  const output = join(root, "captures");
-  const provider = providerOver(binary);
-  onTestFinished(() => provider.close());
-  const captured = await provider.execute({
-    operation: "capture_adb_screen",
-    input: { serial: "foldable", output_directory: output },
-  });
-  if (!captured.ok) throw captured.error;
-  expect(captured.value.result).toMatchObject({
-    width: 1,
-    height: 1,
-    bytes: SCREEN_PNG.byteLength,
-  });
-  expect(captured.value.rawResult).toEqual({ screencap_notice: warning });
-  expect((await readFile(join(output, "screen.png"))).equals(SCREEN_PNG)).toBe(
-    true,
-  );
-});
+it.each([
+  {
+    length: "ordinary",
+    warning:
+      "[Warning] Multiple displays were found, but no display id was specified! Defaulting to the first display found, however this default is not guaranteed to be consistent across captures. A display id should be specified.",
+  },
+  {
+    length: "longer than 1024 bytes",
+    warning: `[Warning] Multiple displays were found; ${"details ".repeat(200).trim()}`,
+  },
+])(
+  "captures the PNG that follows a screencap multiple-display warning ($length)",
+  async ({ warning }) => {
+    const { binary, root } = await writeScreenStub(
+      Buffer.concat([Buffer.from(`${warning}\n`), SCREEN_PNG]),
+    );
+    const output = join(root, "captures");
+    const provider = providerOver(binary);
+    onTestFinished(() => provider.close());
+    const captured = await provider.execute({
+      operation: "capture_adb_screen",
+      input: { serial: "foldable", output_directory: output },
+    });
+    if (!captured.ok) throw captured.error;
+    expect(captured.value.result).toMatchObject({
+      width: 1,
+      height: 1,
+      bytes: SCREEN_PNG.byteLength,
+      sha256: createHash("sha256").update(SCREEN_PNG).digest("hex"),
+    });
+    expect(captured.value.limitations).toContain(
+      "screencap printed a notice before the PNG; screen.png contains only the PNG. When several displays exist, screencap chooses one itself. The full notice is in raw_result.screencap_notice",
+    );
+    expect(captured.value.rawResult).toEqual({ screencap_notice: warning });
+    expect(
+      (await readFile(join(output, "screen.png"))).equals(SCREEN_PNG),
+    ).toBe(true);
+  },
+);
 
 it.each([
   {

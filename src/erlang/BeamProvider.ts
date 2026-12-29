@@ -35,6 +35,7 @@ export class BeamProvider implements BeamPort {
   }
 
   async inspect(input: InspectErlangBeamInput, options?: ExecutionOptions) {
+    const signal = options?.signal;
     let completed: ErlangBeam | undefined;
     let observed:
       | { readonly sha256: string; readonly bytes: number }
@@ -46,7 +47,7 @@ export class BeamProvider implements BeamPort {
           input.max_file_bytes,
           {
             retainBytes: (size) => Math.min(size, 12),
-            signal: options?.signal,
+            signal,
             resourceScope: this.#resources,
             onIdentity: (identity) => {
               observed = identity;
@@ -63,7 +64,7 @@ export class BeamProvider implements BeamPort {
             ),
         );
         return ok(report);
-      });
+      }, signal);
     } catch (cause) {
       return err(beamFailure(cause, input, observed, completed));
     }

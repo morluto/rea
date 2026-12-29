@@ -70,8 +70,13 @@ interface GgufProgress {
 
 export class GgufHeader {
   #little = true;
-  readonly #budget = new ModelReportBudget();
-  constructor(readonly reader: ModelHeaderReader) {}
+  readonly #budget: ModelReportBudget;
+  constructor(
+    readonly reader: ModelHeaderReader,
+    budget: ModelReportBudget,
+  ) {
+    this.#budget = budget;
+  }
 
   async #unsigned(width: 4 | 8): Promise<bigint> {
     const offset =

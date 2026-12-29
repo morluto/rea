@@ -497,6 +497,60 @@ it.each(["csv", "tsv"] as const)(
   },
 );
 
+it.each([
+  ["inspect_elf_unwind_ranges", "ranges", { returned: 1, total: 2 }],
+  [
+    "inspect_pe_unwind_ranges",
+    "entries",
+    { kind: "primary", returned: 1, total: 2 },
+  ],
+  ["inspect_cpp_classes", "classes", { kind: "rtti", returned: 1, total: 2 }],
+  ["inspect_dwarf_units", "units", {}],
+  [
+    "inspect_delphi_map",
+    "rows",
+    { status: "partial", table_present: true, observed_matches: 2 },
+  ],
+] as const)(
+  "exports the continuation and terminal offsets of %s only for %s",
+  async (operation, table, details) => {
+    for (const [format, offset, next] of [
+      ["csv", 0, 1],
+      ["tsv", 1, null],
+    ] as const) {
+      const page = { offset, limit: 1, next_offset: next, ...details };
+      const report = {
+        operation,
+        normalized_result: {
+          ...(table === "units" ? { total_units: 2 } : {}),
+          page: { ...page, extra: "unselected" },
+          [table]: [{ label: "selected" }],
+          sibling: [{ label: "other" }],
+        },
+      };
+      for (const key of [table, "sibling"]) {
+        const text = await runFilteredCli(
+          report,
+          format,
+          `normalized_result.${key}`,
+          ["label"],
+        );
+        const [line, ...rows] = text.trimEnd().split(/\r?\n/u);
+        expect(rows).toEqual(["label", key === table ? "selected" : "other"]);
+        expect(
+          JSON.parse(line!.slice("# rea-delimited-v1 ".length)).pagination,
+        ).toEqual(
+          key !== table
+            ? {}
+            : key === "units"
+              ? { ...page, returned: 1, total: 2 }
+              : page,
+        );
+      }
+    }
+  },
+);
+
 it.each(["csv", "tsv"] as const)(
   "only exports the asset catalog record cursor for the paged %s table",
   async (format) => {

@@ -1,5 +1,8 @@
 import { evidenceResult } from "../support/mcp/toolResult.js";
-import { parseMetadata } from "../fixtures/il2cpp/report.js";
+import {
+  il2cppMetadataOutput,
+  parseMetadata,
+} from "../fixtures/il2cpp/report.js";
 import { fileIdentity } from "../fixtures/evidenceSubject.js";
 import { desktopSummarySchema } from "../../src/domain/analysisView/desktopApplicationView.js";
 import { analysisRefusalRemediation } from "../../src/domain/analysisRefusal.js";
@@ -16,7 +19,8 @@ import {
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { readEvidenceBundle } from "../../src/application/EvidenceBundleFiles.js";
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../src/cli/contractCliDescription.js";
+import { SESSION_TOOL_CONTRACTS } from "../../src/contracts/sessionToolContracts.js";
 import { analysisViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
 import { il2cppMetadataSummaryViewResultSchema } from "../../src/domain/analysisView/summarySchemas/il2cppMetadataSummarySchema.js";
 import { createEvidence, parseEvidence } from "../../src/domain/evidence.js";
@@ -240,9 +244,7 @@ cliTest(
       arguments: ["inspect-il2cpp-metadata", path, "--json"],
     });
     expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = toolContract("inspect_il2cpp_metadata").outputSchema.parse(
-      result.json,
-    );
+    const evidence = il2cppMetadataOutput.parse(result.json);
     const report = il2cppMetadataSchema.parse(evidence.normalized_result);
     expect(report.magic).toBe(bytes.readUInt32LE(0));
     expect(report.artifact).toEqual({
@@ -442,7 +444,10 @@ cliTest(
       evidence_id: string;
     };
     const bundle = parseEvidenceBundle(
-      toolContract("get_evidence_bundle").outputSchema.parse(
+      contractNamed(
+        SESSION_TOOL_CONTRACTS,
+        "get_evidence_bundle",
+      ).outputSchema.parse(
         (await call("get_evidence_bundle", { detail: "complete" }))
           .structuredContent,
       ).result,
