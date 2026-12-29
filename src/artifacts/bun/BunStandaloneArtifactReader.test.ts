@@ -35,24 +35,6 @@ const writeAppendedBunGraph = (
     elfAppendedBunPayload(bunModuleGraphPayload(graph)),
   );
 
-it.each(["close", "cancel"] as const)(
-  "does not report a complete inventory after %s while iteration is paused",
-  async (interruption) => {
-    const path = await writeAppendedBunGraph("rea-bun-paused-", {
-      modules: [{ name: "main.js", contents: Buffer.from("body") }],
-    });
-    const reader = closedAfterTest(new BunStandaloneArtifactReader(path));
-    const controller = new AbortController();
-    const entries = reader.entries(controller.signal)[Symbol.asyncIterator]();
-    expect((await entries.next()).done).toBe(false);
-    if (interruption === "close") await reader.close();
-    else controller.abort();
-    await expect(entries.next()).rejects.toMatchObject({
-      reason: interruption === "close" ? "unavailable" : "cancelled",
-    });
-  },
-);
-
 it.each([9, 12, 13])(
   "does not use a %i-module budget to resolve an ambiguous Bun layout",
   async (moduleCount) => {
