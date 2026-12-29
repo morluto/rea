@@ -1,3 +1,4 @@
+import { providerlessMcp } from "../../support/mcp/providerlessMcp.js";
 import {
   canonicalOutputSchema,
   withCanonicalOutputSchema,
@@ -133,21 +134,8 @@ it("retains completed capture evidence when the client cancels its summary", asy
 
 it("publishes valid SDK schemas and retains historical inline Evidence with the supplied session", async () => {
   const service = syntheticCaptureService();
-  const session = createTestBinarySession(() => {
-    throw new Error("Binary provider must not start");
-  });
-  const server = createServer(
-    { kind: "session", session },
-    { webNetworkCapture: service },
-  );
-  const client = await linkFixtureClient(server, {
-    name: "historical-capture-contract",
-    version: "1",
-  });
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-    await session.close();
+  const { client, session } = await providerlessMcp({
+    webNetworkCapture: service,
   });
   const advertised = (await client.listTools()).tools.find(
     (tool) => tool.name === "inspect_web_network_capture",

@@ -1,8 +1,9 @@
+import { providerlessMcp } from "../../support/mcp/providerlessMcp.js";
 import { listFixtureFiles } from "../../support/workspace/listFixtureFiles.js";
 import { access, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it } from "vitest";
 
 import {
   DEFAULT_BUILD_TEMPLATE_RULES,
@@ -11,7 +12,6 @@ import {
 import { evidenceFileBytes } from "../../../src/application/environment/environmentEvidenceBytes.js";
 import { environmentExportFile } from "../../../src/application/environment/environmentExport.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
-import { createServer } from "../../../src/server/createServer.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import {
   analysisViewCaptureEvidence,
@@ -19,31 +19,14 @@ import {
   loopbackCapture,
   timedCaptureEvidence,
 } from "../../fixtures/analysisView.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const TOOL = "export_environment_bundle";
 
 const connect = async () => {
-  const session = createTestBinarySession(() => {
-    throw new Error("the bundle export must not start a deep provider");
-  });
-  const server = createServer(
-    { kind: "session", session },
-    {
-      environment: { ...process.env },
-    },
-  );
-  const client = await linkFixtureClient(server, {
-    name: "environment-bundle-mcp",
-    version: "1",
-  });
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-    await session.close();
+  const { client, session } = await providerlessMcp({
+    environment: { ...process.env },
   });
   return { client, session };
 };

@@ -1,13 +1,11 @@
+import { providerlessMcp } from "../support/mcp/providerlessMcp.js";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, onTestFinished } from "vitest";
+import { expect } from "vitest";
 import { createWebModuleTraceService } from "../../src/composition/webModules.js";
-import { createServer } from "../../src/server/createServer.js";
-import { createTestBinarySession } from "../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { webModuleArtifactsFixture } from "../fixtures/webModuleTrace.js";
 import { cliTest } from "../support/cli/cliFixture.js";
-import { connectFixtureClient } from "../support/mcp/mcpFixture.js";
 
 cliTest(
   "accepts zero-based numeric source indices and returns the same engine-free CLI/MCP trace",
@@ -67,25 +65,9 @@ cliTest(
         ],
       },
     });
-    const session = createTestBinarySession(() => {
-      throw new Error("no binary acquisition");
+    const { client } = await providerlessMcp({
+      webModuleTrace: createWebModuleTraceService(environment),
     });
-    const server = createServer(
-      { kind: "session", session },
-      {
-        webModuleTrace: createWebModuleTraceService(environment),
-      },
-    );
-    const resources: Array<{ close(): Promise<void> }> = [];
-    onTestFinished(async () => {
-      for (const resource of resources) await resource.close();
-      await session.close();
-    });
-    const client = await connectFixtureClient(
-      server,
-      { name: "module-cli-parity", version: "1" },
-      resources,
-    );
     const response = await client.callTool({
       name: "trace_web_module_imports",
       arguments: { manifest_path: manifestPath, script_index: 0 },
