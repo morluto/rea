@@ -46,8 +46,6 @@
 
 - Honor cancellation while Go binary and PE resource inspections wait for an earlier file handle to close. The existing cleanup continues.
 
-- List choices from every macOS installer outline. Repeated choices appear once in their original order. [#26256](https://github.com/morluto/rea/pull/26256). Thanks @mvanhorn.
-
 - Honor cancellation while a LabVIEW inspection waits for an earlier file handle to close. The existing cleanup continues. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Omit empty .NET runtime and native group markers from desktop file inventories. [#25638](https://github.com/morluto/rea/pull/25638). Thanks @ShuaixinHuang.
@@ -269,6 +267,8 @@
 - Stop sizing errors with partial Evidence when the MCP caller cancels, while keeping the recorded Evidence recoverable. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop sizing resource links when an MCP caller cancels after the error Evidence is recorded. The complete error remains available in the session. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop ranking inline Evidence omissions in oversized MCP error replies when the caller cancels. [#1065](https://github.com/morluto/rea/issues/1065).
+- List choices from every macOS installer outline. Repeated choices appear once in their original order. [#26256](https://github.com/morluto/rea/pull/26256). Thanks @mvanhorn.
+
 - Stop building a binary-layout name index when MCP cancels an exact-name lookup. The retained layout remains available for retry. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop validating retained bundle comparison and file strings pages when the MCP request is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop authenticating embedded Evidence records when opening a snapshot is cancelled. The prior target and investigation stay available. [#1065](https://github.com/morluto/rea/issues/1065).
