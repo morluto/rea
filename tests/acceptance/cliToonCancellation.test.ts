@@ -1,3 +1,4 @@
+import { createDeferred } from "../fixtures/deferred.js";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
@@ -73,10 +74,7 @@ workspaceCliTest.skipIf(!["linux", "darwin"].includes(process.platform)).for(
     const temporary = join(workspace.root, "temporary");
     await writeFile(target, buildManagedPeFixture());
     await mkdir(temporary);
-    let acknowledgePhase!: () => void;
-    const phaseAcknowledged = new Promise<void>((resolve) => {
-      acknowledgePhase = resolve;
-    });
+    const phaseAcknowledged = createDeferred<void>();
     const child = processes.spawn(
       process.execPath,
       [
@@ -98,7 +96,8 @@ workspaceCliTest.skipIf(!["linux", "darwin"].includes(process.platform)).for(
     });
     child.stderr.on("data", (chunk: Buffer) => {
       stderr += chunk.toString();
-      if (stderr.includes(`REA_TOON_PHASE:${phase}\n`)) acknowledgePhase();
+      if (stderr.includes(`REA_TOON_PHASE:${phase}\n`))
+        phaseAcknowledged.resolve();
     });
     const closed = new Promise<{
       code: number | null;
@@ -109,7 +108,7 @@ workspaceCliTest.skipIf(!["linux", "darwin"].includes(process.platform)).for(
     });
     try {
       await awaitAcknowledgement(
-        phaseAcknowledged,
+        phaseAcknowledged.promise,
         closed,
         `TOON ${phase} phase`,
       );

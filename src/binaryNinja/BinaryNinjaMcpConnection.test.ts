@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../../tests/support/listenOnLoopback.js";
 import { createServer } from "node:http";
 import { phaseGate } from "../../tests/support/lifecycleHarness.js";
 import { afterEach, describe, expect, it } from "vitest";
@@ -104,10 +105,7 @@ const startServer = async (
     });
     response.end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (address === null || typeof address === "string")
-    throw new Error("Expected a TCP listener");
+  const address = await listenOnLoopback(server);
   closers.push(
     () =>
       new Promise<void>((resolve) => {

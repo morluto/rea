@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { browserScenarioCaptureSchema } from "../domain/browserScenarioCapture.js";
 import { primaryAnalysisError } from "../domain/analysisErrorBase.js";
 import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
@@ -154,14 +155,6 @@ const scenario = browserScenarioSchema.parse({
   },
 });
 
-const deferred = () => {
-  let resolve: () => void = () => undefined;
-  const promise = new Promise<void>((complete) => {
-    resolve = complete;
-  });
-  return { promise, resolve };
-};
-
 const connectedScenarioInput = (
   serviceWorkers: "block" | "allow",
   storage: unknown = scenario.storage,
@@ -308,7 +301,7 @@ const prepareHeldPolicyRestoration = async () => {
   const context = await prepareAttachedCleanup("block");
   const restoration = phaseGate();
   const { promise: transportClosed, resolve: signalTransportClosed } =
-    deferred();
+    createDeferred<void>();
   mocks.policyTransportClose.mockImplementation(async () => {
     signalTransportClosed();
   });
@@ -582,8 +575,9 @@ it("does not repeat a stop confirmed by storage during a late retry", async () =
     {},
     { signal: cancellation.signal },
   );
-  const { promise: held, resolve: finishRestoration } = deferred();
-  const { promise: started, resolve: restorationStarted } = deferred();
+  const { promise: held, resolve: finishRestoration } = createDeferred<void>();
+  const { promise: started, resolve: restorationStarted } =
+    createDeferred<void>();
   mocks.policySend.mockImplementation(async (method: string) => {
     if (method === "Runtime.evaluate") {
       restorationStarted();
@@ -1656,7 +1650,8 @@ it("expires the response at the cleanup deadline while retaining the same releas
 });
 
 it("retains late opening failure cleanup after cancellation until the exact profile lease recovers", async () => {
-  const { promise: profileAttempt, resolve: profileStarted } = deferred();
+  const { promise: profileAttempt, resolve: profileStarted } =
+    createDeferred<void>();
   let denied = true;
   const lease = new AnalysisCleanupLease(async () => {
     profileStarted();

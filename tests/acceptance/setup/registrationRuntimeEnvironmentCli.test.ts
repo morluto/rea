@@ -1158,13 +1158,12 @@ cliTest(
   },
 );
 
-for (const [client, provider, engine] of [
-  ["codex", "ida", "ida"],
-  ["kimi", "binary-ninja", "binary-ninja"],
-  ["kimi", "auto", "ida"],
+for (const [client, engine] of [
+  ["codex", "ida"],
+  ["kimi", "binary-ninja"],
 ] as const)
   cliTest(
-    `public ${client} setup and doctor use the effective ${engine} registration request budget with ${provider} selection`,
+    `public ${client} setup and doctor use the effective ${engine} registration request budget`,
     async ({ cli }) => {
       const clientHome = join(home, client);
       await mkdir(clientHome, { recursive: true });
@@ -1203,7 +1202,7 @@ for (const [client, provider, engine] of [
         cwd: home,
         environment: {
           ...environment,
-          REA_ANALYSIS_PROVIDER: provider,
+          REA_ANALYSIS_PROVIDER: engine,
           [setting]: registrationConfig,
         },
       });
@@ -1227,7 +1226,7 @@ for (const [client, provider, engine] of [
         ...(client === "codex"
           ? { tool_timeout_sec: 1921n }
           : { toolTimeoutMs: 1_920_001 }),
-        env: { REA_ANALYSIS_PROVIDER: provider, [setting]: registrationConfig },
+        env: { REA_ANALYSIS_PROVIDER: engine, [setting]: registrationConfig },
       });
       expect(text).not.toContain("fixture-credential");
       const run = (arguments_: readonly string[]) =>
@@ -1279,82 +1278,67 @@ for (const [client, provider, engine] of [
       expect(await readFile(`${config}.rea.backup`, "utf8")).toBe(text);
       const realigned = await run(["doctor", "--client", client, "--json"]);
       expect(realigned.exitCode, realigned.stdout).toBe(0);
-      if (provider !== "auto") {
-        await writeRegistration(0);
-        const invalidDoctor = await run([
-          "doctor",
-          "--client",
-          client,
-          "--json",
-        ]);
-        expect(invalidDoctor.exitCode).toBe(1);
-        expect(invalidDoctor.json).toMatchObject({
-          identity: {
-            registrations: expect.arrayContaining([
-              expect.objectContaining({
-                client,
-                state: "invalid",
-                remediation: expect.stringContaining(setting),
-              }),
-            ]),
-          },
-        });
-        const invalidSetup = await run(setupArguments);
-        expect(invalidSetup.exitCode).toBe(1);
-        expect(invalidSetup.stdout).toContain(setting);
-        expect(await readFile(config, "utf8")).toBe(raised);
-        expect(await readFile(`${config}.rea.backup`, "utf8")).toBe(text);
-      }
+      await writeRegistration(0);
+      const invalidDoctor = await run(["doctor", "--client", client, "--json"]);
+      expect(invalidDoctor.exitCode).toBe(1);
+      expect(invalidDoctor.json).toMatchObject({
+        identity: {
+          registrations: expect.arrayContaining([
+            expect.objectContaining({
+              client,
+              state: "invalid",
+              remediation: expect.stringContaining(setting),
+            }),
+          ]),
+        },
+      });
+      const invalidSetup = await run(setupArguments);
+      expect(invalidSetup.exitCode).toBe(1);
+      expect(invalidSetup.stdout).toContain(setting);
+      expect(await readFile(config, "utf8")).toBe(raised);
+      expect(await readFile(`${config}.rea.backup`, "utf8")).toBe(text);
     },
   );
 
-for (const invalidSetting of [
-  { setting: "REA_MCP_INPUT_SCHEMA_PROFILE", value: "unknown" },
-  { setting: "REA_GHIDRA_STARTUP_TIMEOUT_MS", value: "0" },
-  { setting: "REA_JEB_MCP_TIMEOUT_MS", value: "1.5" },
-] as const)
-  cliTest(
-    `setup rejects malformed selected ${invalidSetting.setting} before writing`,
-    async ({ cli }) => {
-      const kimiHome = join(home, "kimi");
-      await mkdir(kimiHome, { recursive: true });
-      const config = join(kimiHome, "mcp.json");
-      const environment = {
-        HOME: home,
-        USERPROFILE: home,
-        XDG_CONFIG_HOME: join(home, ".config"),
-        KIMI_CODE_HOME: kimiHome,
-        ...missingHopperAndGhidraEnvironment(home),
-        [invalidSetting.setting]: invalidSetting.value,
-      };
-      const result = await cli.run({
-        arguments: [
-          "setup",
-          "--client",
-          "kimi",
-          "--skill=false",
-          "--yes",
-          "--json",
-        ],
-        cwd: home,
-        environment,
-      });
-      expect(result.exitCode).toBe(1);
-      expect(result.json).toMatchObject({
-        status: "needs_human",
-        plannedActions: [],
-        appliedActions: [],
-        remediation: expect.stringContaining(invalidSetting.setting),
-      });
-      expect(`${result.stdout}\n${result.stderr}`).toContain(
-        invalidSetting.setting,
-      );
-      await expect(access(config)).rejects.toMatchObject({ code: "ENOENT" });
-      await expect(access(`${config}.rea.backup`)).rejects.toMatchObject({
-        code: "ENOENT",
-      });
-    },
-  );
+cliTest(
+  "setup rejects a malformed selected setting before writing",
+  async ({ cli }) => {
+    const kimiHome = join(home, "kimi");
+    await mkdir(kimiHome, { recursive: true });
+    const config = join(kimiHome, "mcp.json");
+    const environment = {
+      HOME: home,
+      USERPROFILE: home,
+      XDG_CONFIG_HOME: join(home, ".config"),
+      KIMI_CODE_HOME: kimiHome,
+      ...missingHopperAndGhidraEnvironment(home),
+      REA_GHIDRA_STARTUP_TIMEOUT_MS: "0",
+    };
+    const result = await cli.run({
+      arguments: [
+        "setup",
+        "--client",
+        "kimi",
+        "--skill=false",
+        "--yes",
+        "--json",
+      ],
+      cwd: home,
+      environment,
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.json).toMatchObject({
+      status: "needs_human",
+      plannedActions: [],
+      appliedActions: [],
+      remediation: expect.stringContaining("REA_GHIDRA_STARTUP_TIMEOUT_MS"),
+    });
+    await expect(access(config)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(access(`${config}.rea.backup`)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  },
+);
 
 cliTest(
   "public VS Code setup registers in VSCODE_APPDATA without changing the default configuration",

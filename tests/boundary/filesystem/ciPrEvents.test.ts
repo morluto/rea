@@ -250,9 +250,15 @@ it("checks new comments against the tested merge parent before restoring the sta
   );
   expect(steps[lintIndex]).toMatchObject({
     if: "github.event_name == 'pull_request'",
-    env: { PR_HEAD: "${{ github.event.pull_request.head.sha }}" },
+    env: {
+      CI_PREFETCH_SOURCES: "true",
+      PR_HEAD: "${{ github.event.pull_request.head.sha }}",
+    },
     run: expect.stringContaining(
-      'test "$(git rev-parse HEAD^2)" = "${PR_HEAD:?}"\ngit diff --cached --no-renames --shortstat HEAD^1 --\nnode --run lint:comments -- --staged HEAD^1',
+      [
+        'test "$(git rev-parse HEAD^2)" = "${PR_HEAD:?}"',
+        "node --run lint:comments -- --staged HEAD^1",
+      ].join("\n"),
     ),
   });
   expect(steps.findIndex((step) => step.id === "static-cache")).toBeGreaterThan(
@@ -267,7 +273,10 @@ it("checks the whole push and comments carried over from a cancelled push", asyn
   const step = steps[index];
   expect(step).toMatchObject({
     if: "github.event_name == 'push' && inputs.source_sha == ''",
-    env: { PUSH_BASE: "${{ github.event.before }}" },
+    env: {
+      CI_PREFETCH_SOURCES: "true",
+      PUSH_BASE: "${{ github.event.before }}",
+    },
   });
   expect(step?.run).toContain('node --run lint:comments -- --staged "$1"');
   expect(steps.findIndex((item) => item.id === "static-cache")).toBeGreaterThan(
@@ -276,10 +285,23 @@ it("checks the whole push and comments carried over from a cancelled push", asyn
   const origin = await createTestTempDirectory("rea-comment-origin-");
   const checkout = await createTestTempDirectory("rea-comment-checkout-");
   await workflowGit(origin, ["init", "-q", "--template="]);
+  const publications = [
+    "CHANGELOG.md",
+    "messages.po",
+    "messages.pot",
+    "people.json",
+    "avatars.png",
+    "NOTICE.txt",
+    "poster.jpg",
+    "preview.mp4",
+    "manifest.dat",
+  ];
   const commit = async (source: string, version: number) => {
     await writeFile(join(origin, "inventory.mjs"), source);
+    for (const path of publications)
+      await writeFile(join(origin, path), path + version);
     await writeFile(
-      join(origin, "version.ts"),
+      join(origin, "version[1].ts"),
       `export const version = ${version};\n`,
     );
     await workflowGit(origin, ["add", "."]);
@@ -300,12 +322,24 @@ it("checks the whole push and comments carried over from a cancelled push", asyn
         GIT_DIR: join(checkout, ".git"),
         GIT_WORK_TREE: checkout,
         GIT_TRACE2_EVENT: trace,
+        CI_PREFETCH_SOURCES: step?.env?.CI_PREFETCH_SOURCES,
         PUSH_BASE: base,
         CHECKED_BASE: checked,
       }),
     });
   expect((await run(parent, parent)).stdout).not.toContain("::warning::");
   expect(await fetchRequests(trace)).toHaveLength(1);
+  const missing = await workflowGit(checkout, [
+    "rev-list",
+    "--objects",
+    "--missing=print",
+    "HEAD",
+  ]);
+  const previous = await workflowGit(origin, [
+    "rev-parse",
+    ...publications.map((path) => parent + ":" + path),
+  ]);
+  for (const id of previous.split("\n")) expect(missing).toContain("?" + id);
   expect((await run(parent)).stdout).toContain("::warning::");
   const failure = {
     code: 1,

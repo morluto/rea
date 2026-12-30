@@ -173,10 +173,14 @@ function addHits(merged, file, ids) {
   }
 }
 
-function decode(encoded, maxOutputLength = constants.MAX_STRING_LENGTH) {
+function decode(
+  encoded,
+  maxOutputLength = constants.MAX_STRING_LENGTH,
+  chunkSize = 128 * 1024,
+) {
   return zstdDecompressSync(Buffer.from(encoded, "base64"), {
     maxOutputLength,
-    chunkSize: 128 * 1024,
+    chunkSize,
   });
 }
 
@@ -399,7 +403,8 @@ function createCoverageMerger(coverage, reportCount) {
       throw new Error("Unsupported coverage report version");
     if (counters === undefined) throw new Error("Missing coverage counters");
     previous = readLocations(previous, encoded, version === "v20");
-    const files = JSON.parse(decode(counters, previous.remaining).toString());
+    const raw = decode(counters, previous.remaining, 2 * 1024 * 1024);
+    const files = JSON.parse(raw.toString());
     const { names, rows } = counterRows(files, previous);
     const targets =
       previous.merged > 0 && previous.keyedByPath

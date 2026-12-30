@@ -235,13 +235,27 @@ export const formatRegisteredCommandHelp = (
 
 export const formatCommandListHelp = (
   name: string,
-  help: Pick<CommandHelp, "description" | "version" | "globalOptions"> & {
+  help: Pick<
+    CommandHelp,
+    "description" | "version" | "hint" | "globalOptions"
+  > & {
+    readonly leading?: {
+      readonly title: string;
+      readonly commands: readonly HelpCommandRow[];
+    };
     readonly commands: readonly HelpCommandRow[];
   },
 ): string => {
   const lines = [title(name, help), "", `Usage: ${name} <command>`];
+  if (help.leading !== undefined && help.leading.commands.length > 0)
+    lines.push(
+      "",
+      `${help.leading.title}:`,
+      ...alignedRows(help.leading.commands, false),
+    );
   if (help.commands.length > 0)
     lines.push("", "Commands:", ...alignedRows(help.commands, false));
   lines.push(...globalOptionsLines(help.globalOptions));
+  if (help.hint !== undefined) lines.push("", help.hint);
   return lines.join("\n");
 };

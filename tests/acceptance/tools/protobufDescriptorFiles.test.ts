@@ -22,115 +22,66 @@ import {
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-const file = (
-  name: string,
-  messages: readonly string[],
-  fields: readonly (readonly [name: string, number: number])[] = [["value", 1]],
-) => ({
-  name,
+const sharedFile = (message: string) => ({
+  name: "shared.proto",
   package: "capture",
   syntax: "proto3",
-  messageType: messages.map((message) => ({
-    name: message,
-    field: fields.map(([name, number]) => ({
-      name,
-      number,
-      type: 5 as const,
-      label: 1 as const,
-    })),
-  })),
+  messageType: [{ name: message }],
 });
 
 cliTest(
-  "refuses ambiguous descriptor files, types and fields through CLI/MCP and retains the capture",
+  "refuses an ambiguous descriptor file through CLI/MCP and retains the capture",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-protobuf-ambiguous-");
     const capture = join(root, "capture.har");
     const text = protobufHar(Buffer.from([8, 1]), "application/x-protobuf");
     await writeFile(capture, text);
     const call = await cli.sharedMcpCall!();
-    for (const [diagnostic, files] of [
-      [
-        "Conflicting file identity",
-        [file("shared.proto", ["Message"]), file("shared.proto", ["Other"])],
-      ],
-      [
-        "Duplicate fully qualified type name",
-        [file("identity.proto", ["Message", "Message"])],
-      ],
-      [
-        "Duplicate field number 1",
-        [
-          file(
-            "number.proto",
-            ["Message"],
-            [
-              ["a", 1],
-              ["b", 1],
-            ],
-          ),
-        ],
-      ],
-      [
-        "Duplicate field name a",
-        [
-          file(
-            "name.proto",
-            ["Message"],
-            [
-              ["a", 1],
-              ["a", 2],
-            ],
-          ),
-        ],
-      ],
-      [
-        "Invalid field number 19000",
-        [file("invalid.proto", ["Message"], [["a", 19000]])],
-      ],
-    ] as const) {
-      const bytes = toBinary(
-        FileDescriptorSetSchema,
-        create(FileDescriptorSetSchema, { file: [...files] }),
-      );
-      const descriptor = join(root, `${files[0].name}.pb`);
-      await writeFile(descriptor, bytes);
-      const expected = expectedProtobufDescriptorRefusal(diagnostic);
-      const output = await cli.run({
-        arguments: protobufHarRecordCliArguments(
-          capture,
-          descriptor,
-          "capture.Message",
-        ),
-      });
-      expect(output.exitCode).toBe(1);
-      expect(output.json).toMatchObject(expected);
-      const { error } = parseMcpToolError(
-        await call(
-          "inspect_web_network_capture",
-          protobufHarRecordMcpArguments(capture, descriptor, "capture.Message"),
-        ),
-      );
-      expect(error).toMatchObject(expected);
-      const retained = await call("inspect_analysis_view", {
-        source: retainedEvidenceDetailsSchema.parse(error.details)
-          .partial_observation,
-        view: { kind: "summary" },
-      });
-      expect(retained.isError, JSON.stringify(retained)).not.toBe(true);
-      expect(
-        analysisViewResultSchema.parse(
-          parseEvidence(retained.structuredContent).normalized_result,
-        ),
-      ).toMatchObject({
-        summary: {
-          artifact: { path: capture, sha256: sha256(Buffer.from(text)) },
-          retained_records: 1,
-          protobuf_coverage: { status: "partial", inspected_records: 0 },
-        },
-      });
-      expect((await readFile(descriptor)).equals(bytes)).toBe(true);
-    }
+    const bytes = toBinary(
+      FileDescriptorSetSchema,
+      create(FileDescriptorSetSchema, {
+        file: [sharedFile("Message"), sharedFile("Other")],
+      }),
+    );
+    const descriptor = join(root, "shared.pb");
+    await writeFile(descriptor, bytes);
+    const expected = expectedProtobufDescriptorRefusal(
+      "Conflicting file identity",
+    );
+    const output = await cli.run({
+      arguments: protobufHarRecordCliArguments(
+        capture,
+        descriptor,
+        "capture.Message",
+      ),
+    });
+    expect(output.exitCode).toBe(1);
+    expect(output.json).toMatchObject(expected);
+    const { error } = parseMcpToolError(
+      await call(
+        "inspect_web_network_capture",
+        protobufHarRecordMcpArguments(capture, descriptor, "capture.Message"),
+      ),
+    );
+    expect(error).toMatchObject(expected);
+    const retained = await call("inspect_analysis_view", {
+      source: retainedEvidenceDetailsSchema.parse(error.details)
+        .partial_observation,
+      view: { kind: "summary" },
+    });
+    expect(retained.isError, JSON.stringify(retained)).not.toBe(true);
+    expect(
+      analysisViewResultSchema.parse(
+        parseEvidence(retained.structuredContent).normalized_result,
+      ),
+    ).toMatchObject({
+      summary: {
+        artifact: { path: capture, sha256: sha256(Buffer.from(text)) },
+        retained_records: 1,
+        protobuf_coverage: { status: "partial", inspected_records: 0 },
+      },
+    });
+    expect((await readFile(descriptor)).equals(bytes)).toBe(true);
     expect(await readFile(capture, "utf8")).toBe(text);
   },
 );

@@ -23,6 +23,12 @@ export const SELECTION_TEST_FIXTURES = {
 };
 export const CURATED_WINDOWS_TEST =
   "tests/process-global/curatedWindowsLane.test.ts";
+export const WINDOWS_PACKAGE_TESTS = [
+  "tests/boundary/filesystem/directoryArtifactReaderOpen.test.ts",
+  "tests/boundary/filesystem/javascriptPackagePrecedence.test.ts",
+  "tests/boundary/filesystem/javascriptArtifactContentIdentity.test.ts",
+  "tests/boundary/process/sourceMapUncHosts.test.ts",
+];
 export const PLATFORM_GATE_INPUTS = [
   "scripts/ci/darwin-gate-candidates.mjs",
   "scripts/ci/darwin-gated-tests.mjs",
@@ -146,6 +152,7 @@ const ARTIFACT_VERIFIER_INPUTS = [
 const CLI_LAUNCHER_INPUTS = [
   "scripts/rea.mjs",
   "scripts/lib/cli-compiled-runtime.mjs",
+  "scripts/lib/cli-dispatch.mjs",
   "scripts/lib/cli-process-environment.mjs",
   "scripts/lib/runtime-admission.mjs",
   "scripts/lib/runtime-admission.d.mts",
@@ -169,6 +176,14 @@ const VERIFIER_COMMAND_OWNER = "scripts/lib/verifier-command-owner.mts";
 const VERIFIER_COMMAND_INPUTS = [
   "scripts/lib/verify-commands.mjs",
   VERIFIER_COMMAND_OWNER,
+];
+
+export const SQLITE_TEST_INPUTS = [
+  "src/application/sqlite/**",
+  "tests/boundary/sqlite/**",
+  "tests/fixtures/sqlite/**",
+  "tests/acceptance/sqliteDatabaseCli.test.ts",
+  "tests/boundary/mcp/serverLifecycleMcp.test.ts",
 ];
 
 export const PATH_SCOPES = {
@@ -282,6 +297,7 @@ export const PATH_SCOPES = {
     "src/server/debuggerToolBindings.ts",
     "tests/boundary/mcp/rizin*.test.ts",
     "tests/boundary/mcp/debuggerExternalMutationLifecycleMcp.test.ts",
+    "tests/fixtures/canonicalOutputSchema.ts",
     "tests/fixtures/debuggerMcp.ts",
     "tests/boundary/providers/CutterBridge*.test.ts",
     "tests/boundary/providers/cutterBridgeProducer.test.ts",
@@ -660,17 +676,14 @@ export const PATH_SCOPES = {
     "src/application/Update.test.ts",
     "tests/process-global/updateMaintenance.test.ts",
     "tests/conformance/providers/ghidra/realGhidraWindowsWorkflow.test.ts",
-    "tests/boundary/filesystem/directoryArtifactReaderOpen.test.ts",
-    "tests/boundary/filesystem/javascriptPackagePrecedence.test.ts",
-    "tests/boundary/filesystem/javascriptArtifactContentIdentity.test.ts",
-    "tests/boundary/process/sourceMapUncHosts.test.ts",
+    ...WINDOWS_PACKAGE_TESTS,
   ],
   sqlite: [
     "src/sqlite/**",
     "src/domain/sqlite/**",
     "src/domain/sqliteFormat.ts",
     "src/contracts/sqlite/**",
-    "src/application/sqlite/**",
+    ...SQLITE_TEST_INPUTS,
     "src/ports/sqlite/**",
     "src/composition/capabilityServices.ts",
     "src/composition/sqlite.ts",
@@ -712,10 +725,6 @@ export const PATH_SCOPES = {
     "src/contracts/cliCommandNames.ts",
     "src/cliLogging.ts",
     "src/cli/commandCancellation.ts",
-    "tests/boundary/sqlite/**",
-    "tests/fixtures/sqlite/**",
-    "tests/acceptance/sqliteDatabaseCli.test.ts",
-    "tests/boundary/mcp/serverLifecycleMcp.test.ts",
     ".github/workflows/sqlite-runtime.yml",
   ],
   browser: [

@@ -394,157 +394,149 @@ cliTest(
     }
   },
 );
-it.each(["compact"] as const)(
-  "serves retained route batches through the %s production SDK schemas",
-  async (profile) => {
-    const path = await fixture(),
-      { call } = await connectLocalToolsMcp({
-        REA_MCP_INPUT_SCHEMA_PROFILE: profile,
-      });
-    for (const source_paths of [[], [""], [1]]) {
-      const invalid = await call("analyze_javascript_application", {
-        input_path: path,
-        source_paths,
-      });
-      expect(invalid.isError).toBe(true);
-      expect(JSON.stringify(invalid.content)).toContain("source_paths");
-    }
-    const deliveryView = { kind: "javascript-routes", collection: "routes" };
-    for (const delivery of [
-      { view: deliveryView },
-      { detail: "complete", view: deliveryView },
-    ]) {
-      const invalid = await call("analyze_javascript_application", {
-        input_path: "/not-opened",
-        ...delivery,
-      });
-      expect(invalid.isError).toBe(true);
-    }
-    const invalidBrowser = await call("analyze_web_bundle", {
-      cdp_endpoint: "http://127.0.0.1:1",
-      target_id: "not-opened",
-      allowed_origins: ["https://example.test"],
-      detail: "summary",
-    });
-    expect(invalidBrowser.isError).toBe(true);
-    const response = await call("analyze_javascript_application", {
+it("serves retained route batches through the production SDK schemas", async () => {
+  const path = await fixture(),
+    { call } = await connectLocalToolsMcp({});
+  for (const source_paths of [[], [""], [1]]) {
+    const invalid = await call("analyze_javascript_application", {
       input_path: path,
-      detail: "summary",
-      view: {
-        kind: "javascript-routes",
-        collection: "routes",
-        where: { path_prefix: "/account" },
-      },
+      source_paths,
     });
-    expect(response.isError).not.toBe(true);
-    const selected = routeViewFromEvidence(response.structuredContent);
-    expectAccountRoutes(selected.items);
-    await rm(path, { recursive: true });
-    const occurrences = await call("inspect_analysis_view", {
-      source: {
-        kind: "retained-evidence",
-        evidence_id: selected.parent_evidence_id,
-      },
-      view: {
-        kind: "javascript-routes",
-        collection: "occurrences",
-        where: { route_ids: selected.items.map((row) => row.id) },
-        fields: ["segments"],
-      },
+    expect(invalid.isError).toBe(true);
+    expect(JSON.stringify(invalid.content)).toContain("source_paths");
+  }
+  const deliveryView = { kind: "javascript-routes", collection: "routes" };
+  for (const delivery of [
+    { view: deliveryView },
+    { detail: "complete", view: deliveryView },
+  ]) {
+    const invalid = await call("analyze_javascript_application", {
+      input_path: "/not-opened",
+      ...delivery,
     });
-    expect(occurrences.isError).not.toBe(true);
-    const result = routeViewFromEvidence(occurrences.structuredContent);
-    expect(result.items).toHaveLength(2);
-    expect(result.sources).toHaveLength(1);
-    expect(result.source_coverage.application_routes).toBe("unknown");
-    const dataPaths = await call("inspect_analysis_view", {
-      source: {
-        kind: "retained-evidence",
-        evidence_id: selected.parent_evidence_id,
+    expect(invalid.isError).toBe(true);
+  }
+  const invalidBrowser = await call("analyze_web_bundle", {
+    cdp_endpoint: "http://127.0.0.1:1",
+    target_id: "not-opened",
+    allowed_origins: ["https://example.test"],
+    detail: "summary",
+  });
+  expect(invalidBrowser.isError).toBe(true);
+  const response = await call("analyze_javascript_application", {
+    input_path: path,
+    detail: "summary",
+    view: {
+      kind: "javascript-routes",
+      collection: "routes",
+      where: { path_prefix: "/account" },
+    },
+  });
+  expect(response.isError).not.toBe(true);
+  const selected = routeViewFromEvidence(response.structuredContent);
+  expectAccountRoutes(selected.items);
+  await rm(path, { recursive: true });
+  const occurrences = await call("inspect_analysis_view", {
+    source: {
+      kind: "retained-evidence",
+      evidence_id: selected.parent_evidence_id,
+    },
+    view: {
+      kind: "javascript-routes",
+      collection: "occurrences",
+      where: { route_ids: selected.items.map((row) => row.id) },
+      fields: ["segments"],
+    },
+  });
+  expect(occurrences.isError).not.toBe(true);
+  const result = routeViewFromEvidence(occurrences.structuredContent);
+  expect(result.items).toHaveLength(2);
+  expect(result.sources).toHaveLength(1);
+  expect(result.source_coverage.application_routes).toBe("unknown");
+  const dataPaths = await call("inspect_analysis_view", {
+    source: {
+      kind: "retained-evidence",
+      evidence_id: selected.parent_evidence_id,
+    },
+    view: {
+      kind: "javascript-routes",
+      collection: "routes",
+      where: {
+        paths: [
+          "/download/file",
+          "/query-data",
+          "/download/alias",
+          "/alias-query-data",
+          "/fake",
+          "/download/projected-query",
+          "/download/member-query",
+          "/download/proto-query",
+          "/download/uncertain-query",
+          "/download/possible-query",
+          "/download/finite-query",
+          "/checks/optional/:id",
+          "/download/rest-query",
+          "/checks/array-data",
+          "/checks/string-data",
+        ],
       },
-      view: {
-        kind: "javascript-routes",
-        collection: "routes",
-        where: {
-          paths: [
-            "/download/file",
-            "/query-data",
-            "/download/alias",
-            "/alias-query-data",
-            "/fake",
-            "/download/projected-query",
-            "/download/member-query",
-            "/download/proto-query",
-            "/download/uncertain-query",
-            "/download/possible-query",
-            "/download/finite-query",
-            "/checks/optional/:id",
-            "/download/rest-query",
-            "/checks/array-data",
-            "/checks/string-data",
-          ],
-        },
+    },
+  });
+  expect(dataPaths.isError).not.toBe(true);
+  expect(routeViewFromEvidence(dataPaths.structuredContent).items).toEqual([]);
+  const independent = await call("inspect_analysis_view", {
+    source: {
+      kind: "retained-evidence",
+      evidence_id: selected.parent_evidence_id,
+    },
+    view: {
+      kind: "javascript-routes",
+      collection: "routes",
+      where: {
+        paths: independentPaths,
       },
-    });
-    expect(dataPaths.isError).not.toBe(true);
-    expect(routeViewFromEvidence(dataPaths.structuredContent).items).toEqual(
-      [],
-    );
-    const independent = await call("inspect_analysis_view", {
-      source: {
-        kind: "retained-evidence",
-        evidence_id: selected.parent_evidence_id,
-      },
-      view: {
-        kind: "javascript-routes",
-        collection: "routes",
-        where: {
-          paths: independentPaths,
-        },
-        fields: ["path"],
-      },
-    });
-    expect(independent.isError).not.toBe(true);
-    const independentItems = routeViewFromEvidence(
-      independent.structuredContent,
-    ).items;
-    expect(independentItems).toHaveLength(independentPaths.length);
-    expect(independentItems).toEqual(
-      expect.arrayContaining(
-        independentPaths.map((path) => expect.objectContaining({ path })),
-      ),
-    );
-    const unknowns = await call("inspect_analysis_view", {
-      source: {
-        kind: "retained-evidence",
-        evidence_id: selected.parent_evidence_id,
-      },
-      view: {
-        kind: "javascript-routes",
-        collection: "unknowns",
-        where: { kinds: ["interpretation"] },
-      },
-    });
-    expect(unknowns.isError).not.toBe(true);
-    const gaps = routeViewFromEvidence(unknowns.structuredContent);
-    expect(gaps.items).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          reason: expect.stringContaining("intercepted"),
-        }),
-        expect.objectContaining({ reason: expect.stringMatching(/cyclic/i) }),
-      ]),
-    );
-    expect(gaps.source_coverage.candidate_enumeration).toBe("partial");
-    expect(
-      gaps.sources.some(
-        ({ sha256 }) =>
-          sha256 ===
-          createHash("sha256").update(interceptedSource).digest("hex"),
-      ),
-    ).toBe(true);
-  },
-);
+      fields: ["path"],
+    },
+  });
+  expect(independent.isError).not.toBe(true);
+  const independentItems = routeViewFromEvidence(
+    independent.structuredContent,
+  ).items;
+  expect(independentItems).toHaveLength(independentPaths.length);
+  expect(independentItems).toEqual(
+    expect.arrayContaining(
+      independentPaths.map((path) => expect.objectContaining({ path })),
+    ),
+  );
+  const unknowns = await call("inspect_analysis_view", {
+    source: {
+      kind: "retained-evidence",
+      evidence_id: selected.parent_evidence_id,
+    },
+    view: {
+      kind: "javascript-routes",
+      collection: "unknowns",
+      where: { kinds: ["interpretation"] },
+    },
+  });
+  expect(unknowns.isError).not.toBe(true);
+  const gaps = routeViewFromEvidence(unknowns.structuredContent);
+  expect(gaps.items).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        reason: expect.stringContaining("intercepted"),
+      }),
+      expect.objectContaining({ reason: expect.stringMatching(/cyclic/i) }),
+    ]),
+  );
+  expect(gaps.source_coverage.candidate_enumeration).toBe("partial");
+  expect(
+    gaps.sources.some(
+      ({ sha256 }) =>
+        sha256 === createHash("sha256").update(interceptedSource).digest("hex"),
+    ),
+  ).toBe(true);
+});
 
 cliTest(
   "projects captured route facts through both browser adapters",

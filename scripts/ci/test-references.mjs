@@ -178,11 +178,34 @@ export const referencesOf = (path, source) => {
   };
 };
 
-export const mayImport = (file, source, targets) => {
-  if (/%[\da-fA-F]{2}/u.test(source)) return true;
+export const mayImport = (file, source, targets, kind = "file") => {
+  let decoded;
+  const percent = source.indexOf("%");
+  if (percent >= 0 && /%[\da-fA-F]{2}/u.test(source.slice(percent))) {
+    try {
+      decoded = source.replace(/(?:%[\da-fA-F]{2})+/gu, decodeURIComponent);
+    } catch {
+      return true;
+    }
+  }
+  const mentions = (text, path = file) =>
+    source.includes(text) || decoded?.includes(text) || path.includes(text);
+  const multiple = (targets.size ?? targets.length) > 1;
+  let mentionsTest;
+  let mentionsMjs;
   for (const target of targets) {
-    const stem = posix.basename(target).replace(/\.m?ts$/u, ".");
-    if (source.includes(stem) || file.includes(stem)) return true;
+    if (multiple && target.endsWith(".mjs")) {
+      mentionsMjs ??= mentions(".mjs");
+      if (!mentionsMjs) continue;
+    }
+    if (multiple && target.endsWith(".test.ts")) {
+      mentionsTest ??= mentions(".test.", posix.dirname(file));
+      if (!mentionsTest) continue;
+    }
+    const name = posix.basename(target);
+    const stem =
+      kind === "directory" ? name + "/" : name.replace(/\.m?ts$/u, ".");
+    if (mentions(stem)) return true;
   }
   return false;
 };

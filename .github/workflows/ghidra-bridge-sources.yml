@@ -47,13 +47,19 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /*
+            !/.cursor-plugin/
+            !/.github/workflows/
+            !/assets/
             !/docs/
+            !/licenses/
             !/website/
-            /website/README.md
-            /website/public/assets/licenses/
             !/CHANGELOG.md
             !/scripts/*website*.py
-            !/scripts/verify/advertised-schemas/
+            !/scripts/lint/
+            !/scripts/verify/
+            /scripts/verify/javascript/
+            /scripts/verify/managed/
+            !/src/**/*.fixture.ts
             !/tests/
             /tests/conformance/
             /tests/fixtures/historicalHar.ts

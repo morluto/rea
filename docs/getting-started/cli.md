@@ -529,6 +529,11 @@ invalid existing registration; they do not establish target support. `target`
 entries record a refused kind, format, architecture, or role. An availability-only
 message describes the recorded rejections without claiming that every provider
 is unconfigured or that target support is known.
+When no engine was named and none is ready, `remediation.action` holds the setup
+steps for each engine, so its rejection does not repeat them. An engine nobody
+has configured also leaves out `diagnostics`, and `details.omitted_fields` says
+so. To see them, call `binary_session` with `detail` set to `complete`, or run
+`rea doctor --json`.
 For Hopper, Ghidra, IDA, Binary Ninja, JADX, and Kuna, run
 `rea doctor --provider ID --json` to diagnose the selected engine.
 Use `rea doctor --provider desktop_build` to check the desktop application build

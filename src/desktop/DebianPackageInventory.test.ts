@@ -35,6 +35,7 @@ import {
 } from "./HostQuery.js";
 import { inspectLinuxApplication } from "./LinuxApplicationInventory.js";
 import { expectRemoved } from "../../tests/support/expectRemoved.js";
+import { interceptFileCloses } from "../../tests/support/interceptFileCloses.js";
 
 const NOBLE = "http://ports.ubuntu.com/ubuntu-ports noble/main arm64 Packages";
 const PPA =
@@ -794,12 +795,10 @@ describe.skipIf(process.platform === "win32")(
         "close",
       )?.value as OwnedFileHandle["close"];
       let failing = false;
-      vi.spyOn(OwnedFileHandle.prototype, "close").mockImplementation(function (
-        this: OwnedFileHandle,
-      ) {
+      interceptFileCloses(({ owner }) => {
         return failing
           ? Promise.reject(new Error("close failed"))
-          : close.call(this);
+          : close.call(owner);
       });
 
       const failure = await inspect(async (command, argv, signal) => {

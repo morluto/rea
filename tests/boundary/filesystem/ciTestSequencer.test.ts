@@ -12,6 +12,7 @@ import {
   SELECTION_TEST_FIXTURES,
 } from "../../../scripts/ci/scopes.mjs";
 import { planTestShardInputs } from "../../../scripts/ci/plan-test-shards.mjs";
+import { projectForTest } from "../../../scripts/lib/test-projects.mjs";
 import {
   commitWorkflowInputs,
   workflowGit,
@@ -129,10 +130,10 @@ it("keeps timed shard order when Vitest sorts with a separate sequencer", async 
 
 async function timedCheckout(
   tier: "fast" | "full",
-  project: "boundary" | "evaluation",
   names: string[],
   inputs: string[] = [],
 ) {
+  const projects = new Set(names.map(projectForTest));
   const root = await createTestTempDirectory("rea-planned-shard-");
   await commitWorkflowInputs(
     root,
@@ -143,15 +144,14 @@ async function timedCheckout(
       root,
       config: false,
       watch: false,
-      projects: [
-        {
-          test: {
-            name: project,
-            include: [`tests/${project}/**/*.test.ts`],
-            maxWorkers: 1,
-          },
+      projects: Array.from(projects, ({ name, include, exclude = [] }) => ({
+        test: {
+          name,
+          include: [...include],
+          exclude: [...exclude],
+          maxWorkers: 1,
         },
-      ],
+      })),
       sequence: { sequencer: CiTestSequencer },
       shard: tier === "fast" ? "1/9" : "1/12",
     }),
@@ -166,7 +166,21 @@ async function timedCheckout(
       files: names.map((name) => ({ name, durationMs: 1 })),
     }),
   );
-  const encoded = await planTestShardInputs(vitest, tier);
+  const historyOutput = join(root, "staged");
+  await mkdir(join(root, "previous-2"));
+  await writeFile(
+    join(root, "previous-2", "test-results.json"),
+    JSON.stringify({
+      version: 1,
+      success: true,
+      files: [{ name: names[0], durationMs: 7 }],
+    }),
+  );
+  const encoded = await planTestShardInputs(vitest, tier, historyOutput);
+  const weights = await readTestHistory(historyOutput, root);
+  expect(weights).toEqual(await readTestHistory(root, root));
+  expect(weights?.get(names[0]!)).toBe(4);
+  vi.stubEnv("REA_CI_TEST_HISTORY_DIRECTORY", historyOutput);
   const plan = z
     .record(z.string(), z.object({ files: z.string(), inputs: z.string() }))
     .parse(JSON.parse(encoded ?? "null"));
@@ -184,7 +198,27 @@ it("includes nested test inputs only on the coverage shard that reads them", asy
     vi.unstubAllEnvs();
   });
   const fixtures = Object.values(SELECTION_TEST_FIXTURES);
-  const { plan, shards } = await timedCheckout("full", "evaluation", [
+  const release = "tests/conformance/releaseConfiguration.test.ts";
+  const plugin = "tests/conformance/cursorPlugin.test.ts";
+  const readmes = "tests/conformance/readmeConsistency.test.ts";
+  const catalog = "tests/boundary/filesystem/productCatalog.test.ts";
+  const variants = "tests/conformance/architectureVariantDocs.test.ts";
+  const comparison = "tests/conformance/artifactComparisonDocs.test.ts";
+  const parity = "tests/boundary/cli/cliParityGoldens.test.ts";
+  const efficiency = [
+    "tests/boundary/browser/electronActiveHook.test.ts",
+    "tests/boundary/cli/nativeEfficiencyComparison.test.ts",
+    "tests/evaluation/analysisEfficiencyComparison.test.ts",
+  ];
+  const { plan, shards } = await timedCheckout("full", [
+    release,
+    plugin,
+    readmes,
+    catalog,
+    variants,
+    comparison,
+    parity,
+    ...efficiency,
     CI_TEST_SELECTION_TEST,
     ...fixtures,
     ...Array.from({ length: 164 }, (_, i) => `tests/evaluation/${i}.test.ts`),
@@ -192,19 +226,39 @@ it("includes nested test inputs only on the coverage shard that reads them", asy
   expect(Object.keys(plan)).toEqual(
     Array.from({ length: 12 }, (_, i) => `${i + 1}/12`),
   );
-  expect(shards.some(({ inputs }) => inputs.length > 0)).toBe(true);
+  expect(shards.some(({ inputs }) => inputs.includes(".test.ts"))).toBe(true);
   for (const { files, inputs } of shards) {
     const assigned = files.split("\n");
     const expected = assigned.includes(CI_TEST_SELECTION_TEST)
       ? fixtures.filter((path) => !assigned.includes(path))
       : [];
+    if (!assigned.includes(release)) expected.push("!/CHANGELOG.md");
+    if (!assigned.includes(plugin)) expected.push("!/assets/rea-plugin.png");
+    if (!assigned.includes(release) && !assigned.includes(plugin))
+      expected.push("!/.cursor-plugin/");
+    if (!assigned.includes(readmes))
+      expected.push("!/docs/verification/analysis-efficiency/");
+    if (!assigned.includes(readmes) && !assigned.includes(catalog))
+      expected.push("!/docs/readme/");
+    if (!assigned.includes(catalog)) {
+      expected.push("!/docs/development/");
+      if (!assigned.includes(variants)) expected.push("!/docs/providers/");
+      if (!assigned.includes(comparison)) expected.push("!/docs/reference/");
+      if (![release, plugin, readmes].some((test) => assigned.includes(test)))
+        expected.push("!/docs/getting-started/");
+    }
+    expected.push("!/licenses/");
+    if (!assigned.includes(parity))
+      expected.push("!/tests/fixtures/cli-parity/");
+    if (![readmes, ...efficiency].some((test) => assigned.includes(test)))
+      expected.push("!/tests/support/analysis-efficiency/");
     expect(inputs.split("\n").filter(Boolean).toSorted()).toEqual(
       expected.toSorted(),
     );
   }
 });
 
-it("checks timed assignments against Git and only runs the assigned tests", async ({
+it("runs only assigned tests and preserves weights when Git requires a full checkout", async ({
   onTestFinished,
 }) => {
   onTestFinished(() => {
@@ -214,7 +268,6 @@ it("checks timed assignments against Git and only runs the assigned tests", asyn
   const input = "src/process/ExecFileOutput.test.ts";
   const { root, vitest, plan, shards } = await timedCheckout(
     "fast",
-    "boundary",
     [
       scope,
       ...Array.from({ length: 107 }, (_, i) => `tests/boundary/${i}.test.ts`),
@@ -224,8 +277,21 @@ it("checks timed assignments against Git and only runs the assigned tests", asyn
   expect(Object.keys(plan)).toEqual(
     Array.from({ length: 9 }, (_, i) => `${i + 1}/10`),
   );
-  for (const { files, inputs } of shards)
-    expect(inputs).toBe(files.split("\n").includes(scope) ? input : "");
+  for (const { files, inputs } of shards) {
+    const readsScope = files.split("\n").includes(scope);
+    const expected = [
+      ...(readsScope ? [input] : []),
+      "!/licenses/",
+      ...(readsScope ? [] : ["!/docs/readme/"]),
+      "!/docs/development/",
+      "!/docs/getting-started/",
+      "!/docs/providers/",
+      "!/docs/reference/",
+      "!/tests/fixtures/cli-parity/",
+      "!/tests/support/analysis-efficiency/",
+    ];
+    expect(inputs.split("\n")).toEqual(expected);
+  }
   const specs = await vitest.globTestSpecifications();
   const sequencer = new CiTestSequencer(vitest);
   const paths = (files: typeof specs) =>
@@ -245,7 +311,50 @@ it("checks timed assignments against Git and only runs the assigned tests", asyn
   }
   await workflowGit(root, ["rm", "--cached", scope]);
   await workflowGit(root, ["commit", "-qm", "leave an untracked test"]);
-  await expect(planTestShardInputs(vitest, "fast")).resolves.toBeUndefined();
+  const fallback = join(root, "fallback");
+  await expect(
+    planTestShardInputs(vitest, "fast", fallback),
+  ).resolves.toBeUndefined();
+  expect(await readTestHistory(fallback, root)).toEqual(
+    await readTestHistory(root, root),
+  );
+});
+
+it("checks the original path and mode of every test before narrowing fast shards", async ({
+  onTestFinished,
+}) => {
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  const { root, vitest, plan } = await timedCheckout(
+    "fast",
+    Array.from({ length: 108 }, (_, i) => `tests/boundary/${i}.test.ts`),
+  );
+  const head = await workflowGit(root, ["rev-parse", "HEAD"]);
+  const addGitlink = async (path: string) => {
+    await workflowGit(root, [
+      "update-index",
+      "--add",
+      "--cacheinfo",
+      `160000,${head},${path}`,
+    ]);
+    await workflowGit(root, ["commit", "-qm", "add gitlink"]);
+  };
+  await workflowGit(root, [
+    "update-index",
+    "--chmod=+x",
+    "tests/boundary/0.test.ts",
+  ]);
+  await addGitlink("tests/fixture");
+  await expect(planTestShardInputs(vitest, "fast")).resolves.toBe(
+    JSON.stringify(plan),
+  );
+  await workflowGit(root, ["config", "core.quotePath", "true"]);
+  for (const path of ["src/linked.test.ts", "src/café.test.ts"]) {
+    await addGitlink(path);
+    await expect(planTestShardInputs(vitest, "fast")).resolves.toBeUndefined();
+    await workflowGit(root, ["update-index", "--force-remove", path]);
+  }
 });
 
 it("requires a successful v1 timing report and finite durations", () => {
@@ -266,6 +375,28 @@ it("requires a successful v1 timing report and finite durations", () => {
       root,
     ),
   ).toBeUndefined();
+});
+
+it.each([
+  "tests/sub/../slow.test.ts",
+  "./tests/slow.test.ts",
+  "tests/slow.test.ts",
+  "tests//slow.test.ts",
+  "tests/./slow.test.ts",
+  "tests/slow.test.ts/",
+])("keeps relative and absolute timings for %s", (path) => {
+  const root = resolve("/workspace/rea");
+  for (const name of [path, `${root}/${path}`]) {
+    const durations = parseTestDurations(
+      JSON.stringify({
+        version: 1,
+        success: true,
+        files: [{ name, durationMs: 70 }],
+      }),
+      root,
+    );
+    expect(durations, name).toEqual(new Map([["tests/slow.test.ts", 70]]));
+  }
 });
 
 it("uses the middle of three large timings without overflowing", () => {
@@ -356,6 +487,7 @@ describe("CI test history", () => {
         version: 1,
         success: true,
         files: [
+          { name: "tests/slow.test.ts", durationMs: 75 },
           {
             name: join(root, "tests/slow.test.ts"),
             durationMs: 100,
@@ -368,12 +500,7 @@ describe("CI test history", () => {
             name: resolve(root, "../outside.test.ts"),
             durationMs: 990,
           },
-          { name: "tests/sub/../slow.test.ts", durationMs: 90 },
-          { name: "./tests/slow.test.ts", durationMs: 80 },
-          { name: "tests/slow.test.ts", durationMs: 75 },
-          { name: "tests//slow.test.ts", durationMs: 70 },
-          { name: "tests/./slow.test.ts", durationMs: 65 },
-          { name: "tests/slow.test.ts/", durationMs: 55 },
+          { name: `${root}/tests/../../outside.test.ts`, durationMs: 990 },
           { name: "tests/..", durationMs: 990 },
           { name: "../outside.test.ts", durationMs: 990 },
           { name: root, durationMs: 990 },

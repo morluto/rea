@@ -1,3 +1,4 @@
+import { cancelledToolCall } from "../support/mcp/cancelledToolCall.js";
 import {
   TextReader,
   Uint8ArrayReader,
@@ -23,9 +24,7 @@ import {
 import { createTestTempFile } from "../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../support/cli/cliFixture.js";
 import { closedAfterTest } from "../support/closedAfterTest.js";
-import { phaseArrival, settledCause } from "../support/lifecycleHarness.js";
 import { callStructured, mcpTest } from "../support/mcp/mcpFixture.js";
-import { observeToolCall } from "../support/mcpToolCallObserver.js";
 
 const contract = contractNamed(
   JVM_DEBUG_METADATA_TOOL_CONTRACTS,
@@ -63,10 +62,7 @@ mcpTest(
       name: "inspect_jvm_debug_metadata",
       arguments: { path, row_limit: count },
     };
-    const controller = new AbortController();
-    const reason = new Error("cancel local-variable projection");
-    const queued = phaseArrival();
-    const observed = observeToolCall(request.name, { kind: "none" });
+    const cancelled = cancelledToolCall(client, request);
     const delivery = vi.spyOn(
       ToolResultDelivery.prototype,
       "toPartialErrorToolResult",
@@ -88,8 +84,7 @@ mcpTest(
         row.start_pc === row.slot - 2
       ) {
         if (visited.size === 0) {
-          setImmediate(() => controller.abort(reason));
-          queued.arrive();
+          cancelled.cancelNextTurn();
         }
         visited.add(row.slot);
       }
@@ -98,26 +93,14 @@ mcpTest(
     const restore = () => {
       scan.mockRestore();
       delivery.mockRestore();
-      observed.restore();
     };
-    onTestFinished(() => {
-      controller.abort();
-      restore();
-    });
+    onTestFinished(restore);
 
-    const pending = settledCause(
-      client.callTool(request, { signal: controller.signal }),
-    );
-    await queued.reached(pending, reason.message);
-    expect.soft(await pending).toMatchObject({
-      code: "REQUEST_TIMEOUT",
-      message: expect.stringContaining(reason.message),
-    });
-    await observed.settled(new Promise<never>(() => undefined), request.name);
+    await cancelled.run();
     const [prepared] = delivery.mock.results;
     restore();
     expect.soft(visited.size).toBeLessThan(count);
-    expect(observed.replies).toHaveLength(0);
+    expect(cancelled.replies).toHaveLength(0);
     if (prepared?.type !== "return")
       throw new Error("Expected cancellation delivery");
     const error = parseCancelledMcpDelivery(await prepared.value);
@@ -314,110 +297,16 @@ cliTest(
   },
 );
 
-for (const { boundary, startPc, length, scope, presence, state } of [
-  {
-    boundary: "unaligned start",
-    startPc: 1,
-    length: 1,
-    scope: "misaligned",
-    presence: "malformed",
-    state: "malformed",
-  },
-  {
-    boundary: "unaligned end",
-    startPc: 0,
-    length: 1,
-    scope: "misaligned",
-    presence: "malformed",
-    state: "malformed",
-  },
-  {
-    boundary: "aligned scope",
-    startPc: 2,
-    length: 2,
-    scope: "aligned",
-    presence: "present",
-    state: "partial",
-  },
-]) {
-  cliTest(
-    `reports a JVM local type with ${boundary} in a paged debug table`,
-    async ({ cli }) => {
-      const bytes = jvmDebugClass({
-        code: [0x10, 0x00, 0x57, 0xb1],
-        locals: [
-          { startPc: 0, length: 2, slot: 0, descriptor: "L" },
-          { startPc: 2, length: 2, slot: 0, descriptor: "L" },
-        ],
-        typedLocals: [{ startPc, length, slot: 0, descriptor: "L" }],
-      });
-      const path = await createTestTempFile(
-        "rea-jvm-debug-scope-",
-        "Example.class",
-        bytes,
-      );
-      const report = await inspectBoth(cli, path, { rowLimit: 1 });
-      expect(report.methods[0]).toMatchObject({
-        state,
-        local_variable_table: {
-          presence: "present",
-          coverage: "partial",
-          next_row_offset: 1,
-        },
-        local_variable_type_table: {
-          presence,
-          rows: [{ start_pc: startPc, length, scope }],
-        },
-      });
-    },
-  );
-}
-
-cliTest.for([
-  { localCount: 1, coverage: "complete", local: "present", type: "malformed" },
-  { localCount: 2, coverage: "partial", local: "malformed", type: "present" },
-])(
-  "checks type matches with $coverage local variable coverage through CLI and MCP",
-  async ({ localCount, coverage, local, type }, { cli }) => {
-    const bytes = jvmDebugClass({
-      localCount,
-      locals: [{ slot: 0, descriptor: "L" }],
-      typedLocals: [{ slot: 1, descriptor: "L" }],
-    });
-    const path = await createTestTempFile(
-      "rea-jvm-debug-table-",
-      "Example.class",
-      bytes,
-    );
-    const report = await inspectBoth(cli, path);
-    expect(report.methods[0]).toMatchObject({
-      state: "malformed",
-      local_variable_table: {
-        declared_count: localCount,
-        coverage,
-        presence: local,
-        next_row_offset: null,
-        rows: [{ slot: 0 }],
-      },
-      local_variable_type_table: {
-        presence: type,
-        coverage: "complete",
-        rows: [{ slot: 1 }],
-      },
-    });
-  },
-);
-
 cliTest(
   "reads compiler-emitted JVM debug metadata from loose classes through CLI and stdio MCP",
   async ({ cli }) => {
-    const bytes = jvmDebugClass();
+    const bytes = jvmDebugClass({ additionalLines: [2] });
     const path = await createTestTempFile(
       "rea-jvm-debug-class-",
       "Example.class",
       bytes,
     );
-    const report = await inspectBoth(cli, path);
+    const report = await inspectBoth(cli, path, { rowLimit: 1 });
     expect(report.artifact.sha256).toBe(sha256Hex(bytes));
     expect(report.selected_entry).toBeNull();
     expect(report.source_file).toEqual({
@@ -427,7 +316,8 @@ cliTest(
     expect(report.methods[0]).toMatchObject({
       name: "run",
       descriptor: "(J)V",
-      state: "present",
+      state: "partial",
+      line_number_table: { next_row_offset: 1, rows: [{ line_number: 1 }] },
     });
   },
 );

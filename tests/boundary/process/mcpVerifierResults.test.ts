@@ -8,7 +8,11 @@ import {
   wasmArtifactFixture,
   wasmArtifactExecution,
 } from "../../fixtures/wasm/artifact.js";
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { SESSION_TOOL_CONTRACTS } from "../../../src/contracts/sessionToolContracts.js";
+import { OFFICIAL_TOOL_CONTRACTS } from "../../../src/contracts/officialToolContracts.js";
+import { INSPECT_WASM_ARTIFACT_CONTRACT } from "../../../src/contracts/wasm/wasmToolContracts.js";
+import { ARTIFACT_TOOL_CONTRACTS } from "../../../src/contracts/artifactToolContracts.js";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { runInNewContext } from "node:vm";
@@ -22,6 +26,11 @@ import {
   type EvidenceBundle,
 } from "../../../src/domain/evidenceBundle.js";
 import { expect, it, vi } from "vitest";
+
+const extractionOutput = contractNamed(
+  ARTIFACT_TOOL_CONTRACTS,
+  "extract_artifact",
+).outputSchema;
 
 const zodIssue = (issue: Readonly<Record<string, unknown>>) =>
   expect.objectContaining({ issues: [expect.objectContaining(issue)] });
@@ -412,7 +421,7 @@ it("rejects disagreement in lifecycle envelope fields that the named schema woul
   const result = retainedBundle();
   const text = { result, vendor_note: "text observation" };
   const structuredContent = { result, vendor_note: "different observation" };
-  const contract = toolContract("get_evidence_bundle");
+  const contract = contractNamed(SESSION_TOOL_CONTRACTS, "get_evidence_bundle");
   expect(contract.outputSchema.parse(text)).toEqual(
     contract.outputSchema.parse(structuredContent),
   );
@@ -448,7 +457,7 @@ it("rejects mismatched named contracts, error-marked success and malformed norma
     requireMcpOutput(
       textReply(evidence),
       "address_name",
-      toolContract("set_address_name"),
+      contractNamed(OFFICIAL_TOOL_CONTRACTS, "set_address_name"),
     ),
   ).toThrow("received the set_address_name contract");
   expect(() =>
@@ -625,7 +634,7 @@ it.each(["transport disagreement", "malformed normalized result"])(
       );
       expect(
         parseEvidence(
-          toolContract("inspect_wasm_artifact").outputSchema.parse(structured),
+          INSPECT_WASM_ARTIFACT_CONTRACT.outputSchema.parse(structured),
         ),
       ).toEqual(structured);
       response = { ...textReply(evidence), structuredContent: structured };
@@ -701,9 +710,7 @@ it("preserves raw extraction manifest extensions for separate Evidence authentic
     ...textReply(value),
     structuredContent: value,
   });
-  expect(toolContract("extract_artifact").outputSchema.parse(tampered)).toEqual(
-    evidence,
-  );
+  expect(extractionOutput.parse(tampered)).toEqual(evidence);
   const admittedTampered = requireMcpOutput(
     reply(tampered),
     "extract_artifact",
@@ -712,8 +719,7 @@ it("preserves raw extraction manifest extensions for separate Evidence authentic
   expect(() => parseEvidence(admittedTampered)).toThrow(/semantic identifier/u);
 
   const authentic = evidenceFor(extendedResult);
-  const projected =
-    toolContract("extract_artifact").outputSchema.parse(authentic);
+  const projected = extractionOutput.parse(authentic);
   expect(projected).toEqual({ ...authentic, normalized_result: report });
   const admittedAuthentic = requireMcpOutput(
     reply(authentic),

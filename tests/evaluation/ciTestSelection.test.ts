@@ -78,6 +78,45 @@ it("follows test and verifier imports and directory scans, not production import
   ]);
 });
 
+it("traces TypeScript verifiers and their imports through JavaScript specifiers", () => {
+  const verifier = "scripts/verify/named-guard.mts";
+  const shared = "scripts/verify/shared.mjs";
+  const direct = "tests/evaluation/direct.test.ts";
+  const consumer = "tests/evaluation/typed.test.ts";
+  const sources = {
+    [verifier]: 'import "./shared.mjs";',
+    [shared]: "",
+    [direct]: 'import "../../scripts/verify/shared.mjs";',
+    [consumer]: 'import "../../scripts/verify/named-guard.mjs";',
+    "tests/evaluation/unrelated.test.ts": "",
+  };
+
+  expect(selectedFiles(plan([verifier], sources))).toEqual([consumer]);
+  expect(selectedFiles(plan([shared], sources))).toEqual([direct, consumer]);
+  expectFullPlan(
+    plan([verifier, direct], { ...sources, [consumer]: "" }),
+    `Input is not traced to tests: ${verifier}`,
+  );
+  expectFullPlan(
+    plan([verifier], { [consumer]: sources[consumer] }),
+    `Input is not traced to tests: ${verifier}`,
+  );
+});
+
+it("keeps the full suite for shared script libraries used by TypeScript verifiers", () => {
+  const library = "scripts/lib/shared.mjs";
+  const verifier = "scripts/verify-example.mts";
+  expectFullPlan(
+    plan([library], {
+      [library]: "",
+      [verifier]: 'import "./lib/shared.mjs";',
+      "tests/evaluation/direct.test.ts":
+        'import "../../scripts/lib/shared.mjs";',
+    }),
+    `Script consumer is not traced: ${verifier} uses ${library}`,
+  );
+});
+
 it("selects tests that mock a changed module with vi.doMock", () => {
   const mocked = "src/windows/WindowsNativeLoader.ts";
   const direct = "src/windows/WindowsNativeLoader.test.ts";
@@ -179,7 +218,7 @@ it("revisits earlier helpers as encoded imports reach new module names", () => {
     [consumer]: 'import "../support/wrapper.mjs";',
     "tests/support/wrapper.mts": 'export { read } from "./reader.mjs";',
     "tests/support/reader.mts":
-      'export { read } from "../../src/domain/%69nput.js";',
+      'const bit = 3 % 2; export { read } from "../../src/domain/%69nput.js";',
     "tests/evaluation/unrelated.test.ts": 'import "../other/wrapper.mjs";',
   });
   expect(selectedFiles(result)).toEqual([consumer]);
@@ -278,8 +317,14 @@ const verifierWorkflowInventory = () => {
     "tests/boundary/filesystem/ciBuildArchives.test.ts": [
       "nix",
       "real-client-registration",
+      "real-termux",
     ],
     "tests/boundary/filesystem/ciCodeqlScope.test.ts": ["codeql"],
+    "tests/boundary/filesystem/ciFeedback.test.ts": ["mutation"],
+    "tests/boundary/filesystem/mutationWorkflow.test.ts": ["mutation"],
+    "tests/boundary/filesystem/reverseToolsMutationConfig.test.ts": [
+      "mutation",
+    ],
     "tests/boundary/filesystem/ghidraBridgeSources.test.ts": [
       "ghidra-bridge-sources",
     ],
@@ -303,6 +348,7 @@ const verifierWorkflowInventory = () => {
     ],
   };
   const workflows = new Set([
+    "pages",
     "real-android-metadata",
     "real-evm-interface",
     "real-jvm-class-identity",
@@ -313,6 +359,55 @@ const verifierWorkflowInventory = () => {
   ]);
   return { common, checkout, download, dedicated, workflows };
 };
+
+it("runs the shared build archive checks for all three workflow consumers", () => {
+  const { common, dedicated } = verifierWorkflowInventory();
+  const archive = "scripts/ci/archive-build-sources.sh";
+  const consumers = ["nix", "real-client-registration", "real-termux"].map(
+    (name) => `.github/workflows/${name}.yml`,
+  );
+  const expected = [
+    ...common,
+    ...Object.entries(dedicated).flatMap(([test, names]) =>
+      names.includes("nix") ? [test] : [],
+    ),
+  ].sort();
+  const extra = "tests/evaluation/extra.test.ts";
+  const sources = Object.fromEntries(
+    [archive, ...consumers, ...expected, extra, ...testingGuides].map(
+      (path) => [path, ""],
+    ),
+  );
+
+  expect(selectedFiles(plan([archive], sources))).toEqual(expected);
+  const paths = [archive, ...consumers, extra, ...testingGuides];
+  expect(selectedFiles(plan(paths, sources))).toEqual(
+    [...expected, extra].sort(),
+  );
+  const helper = "tests/support/workflowSteps.ts";
+  const reader = "tests/evaluation/reader.test.ts";
+  expect(
+    selectedFiles(
+      plan([...paths, helper], {
+        ...sources,
+        [helper]: "",
+        [reader]: 'import "../support/workflowSteps.js";',
+      }),
+    ),
+  ).toEqual([...expected, extra, reader].sort());
+  for (const path of [archive, ...consumers, ...expected]) {
+    const { [path]: _removed, ...rest } = sources;
+    expect(plan([archive], rest).mode, path).toBe("full");
+  }
+  for (const path of [
+    ".github/workflows/real-browser.yml",
+    "scripts/verify/termux/emulator.sh",
+    "src/domain/example.ts",
+  ])
+    expect(plan([archive, path], { ...sources, [path]: "" }).mode, path).toBe(
+      "full",
+    );
+});
 
 it("selects shared and dedicated verifier workflow tests with their changed consumers", () => {
   const { common, checkout, download, dedicated, workflows } =
@@ -454,7 +549,75 @@ it("selects the policy tests for changes to the pull request title workflow", ()
   );
 });
 
+const releaseWorkflowTests = [
+  "tests/boundary/filesystem/ciVerifiedPackage.test.ts",
+  "tests/boundary/filesystem/mcpRegistryPublication.test.ts",
+  "tests/boundary/filesystem/releaseCheckpoint.test.ts",
+  "tests/boundary/filesystem/releaseRecovery.test.ts",
+  "tests/boundary/filesystem/releaseWorkflow.test.ts",
+];
+
+it("keeps release guide readers and checkout helper consumers with the release workflows", () => {
+  const workflow = ".github/workflows/release.yml";
+  const recovery = ".github/workflows/release-recovery.yml";
+  const guide = "docs/development/releasing.md";
+  const helper = "tests/support/workflowGit.ts";
+  const reader = "tests/evaluation/guideReader.test.ts";
+  const checkout = "tests/boundary/filesystem/checkouts.test.ts";
+  const owners = [
+    ...verifierWorkflowInventory().common,
+    ...releaseWorkflowTests,
+  ];
+  const sources: Record<string, string> = {
+    ...Object.fromEntries(
+      [workflow, recovery, guide, helper, ...owners].map((path) => [path, ""]),
+    ),
+    [reader]: 'readFile("docs/development/releasing.md");',
+    [checkout]: 'import "../../support/workflowGit.js";',
+  };
+  const files = [workflow, recovery, guide, helper];
+  expect(selectedFiles(plan(files, sources))).toEqual(
+    [...owners, reader, checkout].toSorted(),
+  );
+  for (const input of [guide, helper]) {
+    const { [input]: _missing, ...remaining } = sources;
+    expect(plan(files, remaining).mode).toBe("full");
+  }
+});
+
 it.each([
+  {
+    kind: "release workflow",
+    inputs: [
+      ".github/workflows/release.yml",
+      ".github/workflows/release-recovery.yml",
+    ],
+    dedicated: releaseWorkflowTests,
+    unrelated: "scripts/ci/release-recovery.mjs",
+  },
+  {
+    kind: "release recovery",
+    inputs: ["scripts/ci/release-recovery.mjs"],
+    dedicated: [
+      ...releaseWorkflowTests,
+      "tests/boundary/filesystem/ciCodeqlScope.test.ts",
+      "tests/process-global/curatedWindowsLane.test.ts",
+    ],
+    unrelated: ".github/workflows/release-recovery.yml",
+  },
+  {
+    kind: "comment checker",
+    inputs: [
+      "scripts/lint/new-comments.mjs",
+      "scripts/lint/fixture-comments.mjs",
+    ],
+    dedicated: [
+      "tests/boundary/filesystem/ciPrEvents.test.ts",
+      "tests/boundary/filesystem/ciTestReports.test.ts",
+      "tests/boundary/filesystem/newComments.test.ts",
+    ],
+    unrelated: "scripts/ci/release-recovery.mjs",
+  },
   {
     kind: "module owners",
     inputs: ["scripts/ci/test-owners.mjs"],
@@ -687,6 +850,55 @@ it("selects a registry guard when a named test changes or moves", () => {
   ).toEqual([inventory, moved, guard]);
 });
 
+it("traces changed tests through JS aliases, encoded imports and relative URLs", () => {
+  const first = "tests/evaluation/First.test.ts";
+  const second = "tests/evaluation/Second.test.ts";
+  const encoded = "tests/evaluation/encoded.test.ts";
+  const plain = "tests/evaluation/plain.test.ts";
+  const relative = "tests/evaluation/First.test.js/relative.test.ts";
+  const result = plan([first, second], {
+    [first]: "",
+    [second]: "",
+    [encoded]: 'import "./helper.js";',
+    "tests/evaluation/helper.ts": 'import "./Second%2etest%2ejs";',
+    [plain]: 'import "./First.test.js";',
+    [relative]: 'new URL(".", import.meta.url);',
+    "tests/evaluation/other.test.ts": 'import "./other.js";',
+  });
+  expect(selectedFiles(result)).toEqual([
+    relative,
+    first,
+    second,
+    encoded,
+    plain,
+  ]);
+});
+
+it("keeps named tests and fixture readers together in mixed changes", () => {
+  const first = "src/domain/First.test.ts";
+  const second = "src/domain/Second.test.ts";
+  const fixture = "tests/fixtures/cards/item.json";
+  const reader = "tests/evaluation/reader.test.ts";
+  const registry = "tests/evaluation/registry.test.ts";
+  const template = "tests/evaluation/template.test.ts";
+  const result = plan([first, second, fixture], {
+    [first]: "",
+    [second]: "",
+    [fixture]: "{}",
+    [reader]: `readFileSync("${fixture}");`,
+    [registry]: `const files = ["${second}"];`,
+    [template]: "new URL(`../fixtures/cards/${name}`, import.meta.url);",
+    "tests/evaluation/other.test.ts": 'const file = "other/Second.test.ts";',
+  });
+  expect(selectedFiles(result)).toEqual([
+    first,
+    second,
+    reader,
+    registry,
+    template,
+  ]);
+});
+
 it("runs the inventory owner, not the complete suite, when a change only removes tests", () => {
   const owner = "tests/boundary/filesystem/ciTestProjects.test.ts";
   const removed = "src/domain/Removed.test.ts";
@@ -741,6 +953,8 @@ it("selects tests that start the built runtime beside a changed presentation own
     "tests/fixtures/wrapper.ts": 'read("tests/fixtures/router.ts");',
     "tests/fixtures/router.ts": 'read("tests/fixtures/client.ts");',
     "tests/fixtures/client.ts": 'import "../support/launch.js";',
+    "src/relative.test.ts":
+      'new URL("server/recovery.js", import.meta.url); resolve("dist/main.js");',
     "src/server/sibling.test.ts":
       'import "./recovery.js"; resolve("dist/main.js");',
     "tests/boundary/mcp/encoded.test.ts":
@@ -761,6 +975,7 @@ it("selects tests that start the built runtime beside a changed presentation own
       'import { Ajv2020 } from "ajv/dist/2020.js"; import "../../../src/server/recovery.js";',
   };
   expect(selectedFiles(plan(["src/server/Core.ts"], sources))).toEqual([
+    "src/relative.test.ts",
     "src/server/sibling.test.ts",
     "tests/boundary/mcp/direct.test.ts",
     "tests/boundary/mcp/encoded.test.ts",
@@ -790,6 +1005,7 @@ it("ignores checker-only inputs and selects tests that read documents and assets
         [
           "src/domain/Value.test.ts",
           "scripts/lib/helper.d.mts",
+          "scripts/verify/example.d.mts",
           "scripts/lib/module-layers.baseline.json",
           ".git-blame-ignore-revs",
           "scripts/verify/baselines/some-guard.json",
@@ -1306,13 +1522,14 @@ it("traces shared script modules to their tests and falls back for other consume
     }),
     "Input is not traced to tests: tests/fixtures/unreferenced.bin",
   );
-  expectFullPlan(
-    plan(["scripts/lib/shared.mjs"], {
-      ...sources,
-      "scripts/ci/scopes.mjs": 'import "../lib/shared.mjs";',
-    }),
-    "Script consumer is not traced: scripts/ci/scopes.mjs uses scripts/lib/shared.mjs",
-  );
+  for (const specifier of ["../lib/shared.mjs", "../lib/%73hared.mjs"])
+    expectFullPlan(
+      plan(["scripts/lib/shared.mjs"], {
+        ...sources,
+        "scripts/ci/scopes.mjs": `import "${specifier}";`,
+      }),
+      "Script consumer is not traced: scripts/ci/scopes.mjs uses scripts/lib/shared.mjs",
+    );
   expectFullPlan(
     plan(["scripts/build.mjs"], sources),
     "Input is not traced to tests: scripts/build.mjs",
@@ -1392,6 +1609,29 @@ it("decodes module URL paths exactly once while keeping require paths literal", 
     direct,
     encoded,
     url,
+  ]);
+});
+
+it("traces UTF-8 imports beside invalid escapes and literal percent names", () => {
+  const decoded = "tests/fixtures/café.mjs";
+  const literal = "tests/fixtures/caf%C3%A9.mjs";
+  const direct = "tests/boundary/cli/direct.test.ts";
+  const mixed = "tests/boundary/cli/mixed.test.ts";
+  const common = "tests/boundary/cli/common.test.ts";
+  const sources = {
+    [decoded]: "",
+    [literal]: "",
+    [direct]: 'import "../../fixtures/caf%C3%A9%2Emjs";',
+    [mixed]: 'const data = "%FF"; import("../../fixtures/caf%C3%A9.mjs");',
+    [common]: 'import "../../fixtures/read.cjs";',
+    "tests/fixtures/read.cjs": 'require("./caf%C3%A9.mjs");',
+  };
+  expect(selectedFiles(plan([decoded], sources))).toEqual([direct, mixed]);
+  expect(selectedFiles(plan([literal], sources))).toEqual([common]);
+  expect(selectedFiles(plan([literal, decoded], sources))).toEqual([
+    common,
+    direct,
+    mixed,
   ]);
 });
 

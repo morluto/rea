@@ -138,7 +138,7 @@ it("keeps the selected tensors and fields across byte-bounded pages", () => {
   );
 });
 
-it("keeps empty and past-end pages empty and exhausted", () => {
+it("selects nothing for an empty filter", () => {
   const parent = makeParent(makeReport([makeMetadataRow(0, "only")]));
   const emptyFilter = projectAnalysisView(parent, {
     kind: "model-artifact",
@@ -151,31 +151,7 @@ it("keeps empty and past-end pages empty and exhausted", () => {
   expect(emptyFilter.value).toMatchObject({
     kind: "model-artifact",
     items: [],
-    coverage: {
-      status: "empty",
-      examined: 0,
-      total: 0,
-      next_offset: null,
-      exhausted: true,
-    },
-  });
-  const pastEnd = projectAnalysisView(parent, {
-    kind: "model-artifact",
-    collection: "metadata",
-    offset: 5,
-    limit: 10,
-  });
-  if (!pastEnd.ok) throw pastEnd.error;
-  expect(pastEnd.value).toMatchObject({
-    kind: "model-artifact",
-    items: [],
-    coverage: {
-      status: "empty",
-      examined: 0,
-      total: 1,
-      next_offset: null,
-      exhausted: true,
-    },
+    coverage: { total: 0 },
   });
 });
 

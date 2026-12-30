@@ -34,7 +34,7 @@ import { removePackageSubdirectories } from "./lib/package-workspace-cleanup.mjs
 
 async function openPackageWorkspace(prefix) {
   const fixture = await VerifierFixture.open({ prefix, private: false });
-  if (process.platform === "darwin")
+  if (process.platform === "darwin" || process.platform === "linux")
     fixture.releaseAfter(() => removePackageSubdirectories(fixture.path));
   return { path: fixture.path, close: () => fixture.release() };
 }

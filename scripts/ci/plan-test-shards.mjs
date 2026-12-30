@@ -9,23 +9,33 @@ import {
   projectForTest,
 } from "../lib/test-projects.mjs";
 import { gitRepository } from "./git-repository.mjs";
+import { historyDirectory, writeTestHistory } from "./test-history-file.mjs";
 import {
   additionalCheckoutTests,
+  builtTestResourceRules,
   isCheckoutTest,
   planFastBuiltShard,
+  testResourceRules,
   testShards,
 } from "./test-selection.mjs";
 
-export async function planTestShardInputs(vitest, tier) {
+export async function planTestShardInputs(vitest, tier, historyOutput) {
   if (tier !== "fast" && tier !== "full") return;
+  const sequencer = new vitest.config.sequence.sequencer(vitest);
+  const durations = await sequencer.readHistory();
+  if (!durations) return;
+  if (historyOutput)
+    await writeTestHistory(
+      historyOutput,
+      Array.from(durations, ([name, durationMs]) => ({ name, durationMs })),
+    );
   const full = tier === "full";
   const root = vitest.config.root;
   const repository = gitRepository(root);
-  const tests = repository
-    .listFiles("HEAD", ["src", "tests"])
-    .filter((path) => path.endsWith(".test.ts"));
-  if (!tests.every(isCheckoutTest) || !repository.regularFilesAtHead(tests))
-    return;
+  const tests = repository.listRegularFilesAtHead(["src", "tests"], (path) =>
+    path.endsWith(".test.ts"),
+  );
+  if (!tests?.every(isCheckoutTest)) return;
   const pathOf = (spec) => relative(root, spec.moduleId).replaceAll("\\", "/");
   const onArm = (path) => !LINUX_X64_BUILT_TEST_FILES.includes(path);
   const expected = full
@@ -40,8 +50,7 @@ export async function planTestShardInputs(vitest, tier) {
   const ids = testShards(tier, { mode: "full" }).filter(
     (id) => full || planFastBuiltShard(id).architecture === "arm64",
   );
-  const sequencer = new vitest.config.sequence.sequencer(vitest);
-  const shards = await sequencer.planShards(specs, ids.length);
+  const shards = sequencer.planShards(specs, ids.length, durations);
   if (
     !shards ||
     shards.length !== ids.length ||
@@ -63,15 +72,17 @@ export async function planTestShardInputs(vitest, tier) {
     report.wrongProjects.length
   )
     return;
+  const inherited = full ? [] : builtTestResourceRules();
   const tracked = new Set(tests);
   const inputs = {};
   for (const [index, shard] of shards.entries()) {
     const files = shard.map(pathOf);
     const additional = await additionalCheckoutTests(files, () => tests);
     if (additional.some((path) => !tracked.has(path))) return;
+    const rules = testResourceRules((test) => files.includes(test), inherited);
     inputs[ids[index]] = {
       files: files.join("\n"),
-      inputs: additional.join("\n"),
+      inputs: [...additional, ...rules].join("\n"),
     };
   }
   const encoded = JSON.stringify(inputs);
@@ -87,7 +98,7 @@ if (import.meta.main) {
       : { project: BUILT_TEST_PROJECTS.map(({ name }) => name) }),
   });
   try {
-    const inputs = await planTestShardInputs(vitest, tier);
+    const inputs = await planTestShardInputs(vitest, tier, historyDirectory);
     if (inputs) process.stdout.write("inputs=" + inputs + "\n");
   } finally {
     await vitest.close();

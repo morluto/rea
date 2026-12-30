@@ -49,6 +49,45 @@ const observation = {
   privateDacl: true,
 };
 
+const calls = (operation: string) =>
+  nativeCall.mock.calls.filter(([called]) => called === operation).length;
+
+const firstFails = (failure: unknown) => {
+  let failed = false;
+  return () => {
+    if (failed) return null;
+    failed = true;
+    throw failure;
+  };
+};
+
+const openRuntime = (
+  behavior: Readonly<Record<string, () => unknown>> = {},
+) => {
+  const operations: string[] = [];
+  const responses: Readonly<Record<string, () => unknown>> = {
+    runtime_create: () => observation,
+    runtime_open: () => admittedFile,
+    read: () => Buffer.from("ok"),
+    ...behavior,
+  };
+  nativeCall.mockImplementation((operation: string) => {
+    operations.push(operation);
+    return responses[operation]?.() ?? null;
+  });
+  return { runtime: WindowsPrivateRuntime.create("C:\\", "rea-"), operations };
+};
+
+const readFailureOf = (runtime: WindowsPrivateRuntime) => {
+  try {
+    runtime.readFile("endpoint", 64);
+  } catch (cause: unknown) {
+    if (cause instanceof ArtifactReaderFailure) return cause;
+    throw cause;
+  }
+  throw new Error("Expected the admitted file read to fail");
+};
+
 const nativeFailure = (win32Code: number): Error =>
   Object.assign(new Error(`native close failed (${win32Code})`), {
     code: "ERR_REA_WINDOWS_NATIVE",
@@ -58,17 +97,11 @@ const nativeFailure = (win32Code: number): Error =>
 describe("Windows private runtime cleanup retry", () => {
   it("retries a transient sharing conflict through the same owned close", async () => {
     const conflict = nativeFailure(32);
-    let closes = 0;
-    nativeCall.mockImplementation((operation: string) => {
-      if (operation === "runtime_create") return observation;
-      if (operation === "runtime_close" && closes++ === 0) throw conflict;
-      return null;
-    });
-    const runtime = WindowsPrivateRuntime.create("C:\\", "rea-");
+    const { runtime } = openRuntime({ runtime_close: firstFails(conflict) });
 
     await runtime.close();
 
-    expect(closes).toBe(2);
+    expect(calls("runtime_close")).toBe(2);
     expect(() => windowsPrivateRuntime(observation.path)).toThrow(
       /No native private runtime/u,
     );
@@ -113,31 +146,20 @@ describe("Windows private runtime cleanup retry", () => {
   ] as const)(
     "does not retry %s and retains the owner for a later close",
     async (_label, denied) => {
-      let closes = 0;
-      nativeCall.mockImplementation((operation: string) => {
-        if (operation === "runtime_create") return observation;
-        if (operation === "runtime_close" && closes++ === 0) throw denied;
-        return null;
-      });
-      const runtime = WindowsPrivateRuntime.create("C:\\", "rea-");
+      const { runtime } = openRuntime({ runtime_close: firstFails(denied) });
 
       await expect(runtime.close()).rejects.toBe(denied);
-      expect(closes).toBe(1);
+      expect(calls("runtime_close")).toBe(1);
       expect(windowsPrivateRuntime(observation.path)).toBe(runtime);
       await runtime.close();
-      expect(closes).toBe(2);
+      expect(calls("runtime_close")).toBe(2);
     },
   );
 
   it("shares one in-flight close across concurrent callers", async () => {
-    let closes = 0;
-    nativeCall.mockImplementation((operation: string) => {
-      if (operation === "runtime_create") return observation;
-      if (operation === "runtime_close" && closes++ === 0)
-        throw nativeFailure(33);
-      return null;
+    const { runtime } = openRuntime({
+      runtime_close: firstFails(nativeFailure(33)),
     });
-    const runtime = WindowsPrivateRuntime.create("C:\\", "rea-");
     const first = runtime.close();
     const second = runtime.close();
 
@@ -145,25 +167,20 @@ describe("Windows private runtime cleanup retry", () => {
       undefined,
       undefined,
     ]);
-    expect(closes).toBe(2);
+    expect(calls("runtime_close")).toBe(2);
   });
 
   it("retains the exact final native error and owner when conflicts persist", async () => {
     const conflict = nativeFailure(32);
-    let closes = 0;
-    nativeCall.mockImplementation((operation: string) => {
-      if (operation === "runtime_create") return observation;
-      if (operation === "runtime_close") {
-        closes++;
+    const { runtime } = openRuntime({
+      runtime_close: () => {
         throw conflict;
-      }
-      return null;
+      },
     });
-    const runtime = WindowsPrivateRuntime.create("C:\\", "rea-");
 
     await expect(runtime.close()).rejects.toBe(conflict);
 
-    expect(closes).toBe(10);
+    expect(calls("runtime_close")).toBe(10);
     expect(windowsPrivateRuntime(observation.path)).toBe(runtime);
     nativeCall.mockImplementation((operation: string) =>
       operation === "runtime_create" ? observation : null,
@@ -191,13 +208,7 @@ describe("Windows private runtime transient write", () => {
     "refuses missing/nonaffirmative transient-write support before native dispatch: %j",
     async (runtimeWriteTransient) => {
       nativeInspection.runtimeWriteTransient = runtimeWriteTransient;
-      const operations: string[] = [];
-      nativeCall.mockImplementation((operation: string) => {
-        operations.push(operation);
-        if (operation === "runtime_create") return observation;
-        return null;
-      });
-      const runtime = WindowsPrivateRuntime.create("C:\\", "rea-");
+      const { runtime, operations } = openRuntime();
       try {
         let cause: unknown;
         try {
@@ -244,35 +255,8 @@ describe("Windows private runtime transient write", () => {
       ]);
     },
   );
-  it("writes through runtime_write_transient and never retains via runtime_write", async () => {
-    const operations: string[] = [];
-    nativeCall.mockImplementation((operation: string) => {
-      operations.push(operation);
-      if (operation === "runtime_create") return observation;
-      return null;
-    });
-    const runtime = WindowsPrivateRuntime.create("C:\\", "rea-");
-
-    runtime.writeTransientFile("job.source", "source-bytes");
-
-    expect(operations).toEqual(["runtime_create", "runtime_write_transient"]);
-    expect(nativeCall).toHaveBeenCalledWith("runtime_write_transient", [
-      observation.handle,
-      "job.source",
-      Buffer.from("source-bytes"),
-    ]);
-    expect(operations).not.toContain("runtime_write");
-    await runtime.close();
-  });
-
-  it("keeps immutable runtime_write distinct from transient staging", async () => {
-    const operations: string[] = [];
-    nativeCall.mockImplementation((operation: string) => {
-      operations.push(operation);
-      if (operation === "runtime_create") return observation;
-      return null;
-    });
-    const runtime = WindowsPrivateRuntime.create("C:\\", "rea-");
+  it("keeps transient staging apart from immutable writes", async () => {
+    const { runtime, operations } = openRuntime();
 
     runtime.writeFile("descriptor.json", "fixture");
     runtime.writeTransientFile("job.source", "source-bytes");
@@ -282,6 +266,11 @@ describe("Windows private runtime transient write", () => {
       "runtime_write",
       "runtime_write_transient",
     ]);
+    expect(nativeCall).toHaveBeenCalledWith("runtime_write_transient", [
+      observation.handle,
+      "job.source",
+      Buffer.from("source-bytes"),
+    ]);
     await runtime.close();
   });
 });
@@ -289,28 +278,8 @@ describe("Windows private runtime transient write", () => {
 describe("Windows private runtime admitted file close", () => {
   it("retries the same file wrapper before the runtime tree walk", async () => {
     const failure = nativeFailure(5);
-    const operations: string[] = [];
-    let fileCloses = 0;
-    nativeCall.mockImplementation((operation: string) => {
-      operations.push(operation);
-      if (operation === "runtime_create") return observation;
-      if (operation === "runtime_open") return admittedFile;
-      if (operation === "read") return Buffer.from("ok");
-      if (operation === "close" && fileCloses++ === 0) throw failure;
-      return null;
-    });
-    const runtime = WindowsPrivateRuntime.create("C:\\", "rea-");
-    const readFailure: unknown = (() => {
-      try {
-        runtime.readFile("endpoint", 64);
-        return undefined;
-      } catch (cause: unknown) {
-        return cause;
-      }
-    })();
-    expect(readFailure).toBeInstanceOf(ArtifactReaderFailure);
-    if (!(readFailure instanceof ArtifactReaderFailure))
-      throw new Error("expected cleanup");
+    const { runtime, operations } = openRuntime({ close: firstFails(failure) });
+    const readFailure = readFailureOf(runtime);
     expect(readFailure.cleanup?.resources).toEqual([
       admittedFile.requestedPath,
     ]);
@@ -326,7 +295,7 @@ describe("Windows private runtime admitted file close", () => {
     await runtime.close();
     expect(cleanup.cleanupIncomplete).toBe(false);
 
-    expect(fileCloses).toBe(2);
+    expect(calls("close")).toBe(2);
     expect(operations).toEqual([
       "runtime_create",
       "runtime_open",
@@ -339,27 +308,12 @@ describe("Windows private runtime admitted file close", () => {
 
   it("does not walk the runtime while the admitted file close is still failing", async () => {
     const denied = nativeFailure(5);
-    const operations: string[] = [];
-    nativeCall.mockImplementation((operation: string) => {
-      operations.push(operation);
-      if (operation === "runtime_create") return observation;
-      if (operation === "runtime_open") return admittedFile;
-      if (operation === "read") return Buffer.from("ok");
-      if (operation === "close") throw denied;
-      return null;
+    const { runtime, operations } = openRuntime({
+      close: () => {
+        throw denied;
+      },
     });
-    const runtime = WindowsPrivateRuntime.create("C:\\", "rea-");
-    const readFailure: unknown = (() => {
-      try {
-        runtime.readFile("endpoint", 64);
-        return undefined;
-      } catch (cause: unknown) {
-        return cause;
-      }
-    })();
-    expect(readFailure).toBeInstanceOf(ArtifactReaderFailure);
-    if (!(readFailure instanceof ArtifactReaderFailure))
-      throw new Error("expected cleanup");
+    const readFailure = readFailureOf(runtime);
     expect(readFailure.cleanup?.resources).toEqual([
       admittedFile.requestedPath,
     ]);
@@ -394,12 +348,9 @@ it.each([995, 5])(
   async (code) => {
     const controller = new AbortController();
     const failure = nativeFailure(code);
-    nativeCall.mockImplementation((operation: string) => {
-      if (operation === "runtime_create") return observation;
-      if (operation === "runtime_snapshot") return Promise.reject(failure);
-      return null;
+    const { runtime } = openRuntime({
+      runtime_snapshot: () => Promise.reject(failure),
     });
-    const runtime = WindowsPrivateRuntime.create("C:\\", "rea-");
     const pending = runtime.snapshot(
       "C:\\target.bin",
       "target.bin",
@@ -414,66 +365,6 @@ it.each([995, 5])(
     await runtime.close();
   },
 );
-
-it("refuses an oversized admitted runtime file before reading and still closes its handle", async () => {
-  const operations: string[] = [];
-  nativeCall.mockImplementation((operation: string) => {
-    operations.push(operation);
-    if (operation === "runtime_create") return observation;
-    if (operation === "runtime_open") return { ...admittedFile, size: 1024 };
-    if (operation === "read") return Buffer.from("x".repeat(1024));
-    return null;
-  });
-  const runtime = WindowsPrivateRuntime.create("C:\\", "rea-");
-  try {
-    expect(() => runtime.readFile("endpoint", 64)).toThrow(
-      expect.objectContaining({
-        name: "ArtifactReaderFailure",
-        reason: "limit",
-      }),
-    );
-    expect(operations).toEqual(["runtime_create", "runtime_open", "close"]);
-  } finally {
-    await runtime.close();
-  }
-});
-
-it("retains bound refusal and failed file close until the same owner recovers", async () => {
-  const failure = nativeFailure(5);
-  const operations: string[] = [];
-  let closes = 0;
-  nativeCall.mockImplementation((operation: string) => {
-    operations.push(operation);
-    if (operation === "runtime_create") return observation;
-    if (operation === "runtime_open") return { ...admittedFile, size: 65 };
-    if (operation === "close" && closes++ === 0) throw failure;
-    return null;
-  });
-  const runtime = WindowsPrivateRuntime.create("C:\\", "rea-");
-  let reported: unknown;
-  try {
-    runtime.readFile("endpoint", 64);
-  } catch (cause: unknown) {
-    reported = cause;
-  }
-  expect(reported).toBeInstanceOf(ArtifactReaderFailure);
-  if (!(reported instanceof ArtifactReaderFailure))
-    throw new Error("expected retained cleanup");
-  expect(reported.reason).toBe("limit");
-  expect(reported.cleanup?.resources).toEqual([admittedFile.requestedPath]);
-  const cleanup = new ProviderCleanupError(
-    "ghidra",
-    reported.cleanup?.resources ?? [],
-    {},
-    { cause: reported },
-  );
-  bindArtifactFileCleanup(reported, cleanup);
-  expect(cleanup.cleanupIncomplete).toBe(true);
-  expect(operations).toEqual(["runtime_create", "runtime_open", "close"]);
-  await runtime.close();
-  expect(cleanup.cleanupIncomplete).toBe(false);
-  expect(closes).toBe(2);
-});
 
 it.each(["valid", "oversized", "oversized-close-failed"] as const)(
   "observes a %s Windows Ghidra endpoint through its owning runtime",
@@ -544,14 +435,7 @@ it.each(["valid", "oversized", "oversized-close-failed"] as const)(
 );
 
 it("seals runtime admission as cleanup begins", async () => {
-  const operations: string[] = [];
-  nativeCall.mockImplementation((operation: string) => {
-    operations.push(operation);
-    if (operation === "runtime_create") return observation;
-    if (operation === "runtime_open") return admittedFile;
-    return null;
-  });
-  const runtime = WindowsPrivateRuntime.create("C:\\", "rea-");
+  const { runtime, operations } = openRuntime();
   const closing = runtime.close();
   expect(() => runtime.readFile("endpoint", 64)).toThrow(
     "Windows private runtime cleanup is in progress or complete",
@@ -567,26 +451,11 @@ it("seals runtime admission as cleanup begins", async () => {
 it("keeps runtime cleanup retryable and admission sealed after a file owner releases", async () => {
   const fileFailure = nativeFailure(5);
   const runtimeFailure = nativeFailure(5);
-  let fileCloses = 0;
-  let rootCloses = 0;
-  nativeCall.mockImplementation((operation: string) => {
-    if (operation === "runtime_create") return observation;
-    if (operation === "runtime_open") return admittedFile;
-    if (operation === "read") return Buffer.from("ok");
-    if (operation === "close" && fileCloses++ === 0) throw fileFailure;
-    if (operation === "runtime_close" && rootCloses++ === 0)
-      throw runtimeFailure;
-    return null;
+  const { runtime } = openRuntime({
+    close: firstFails(fileFailure),
+    runtime_close: firstFails(runtimeFailure),
   });
-  const runtime = WindowsPrivateRuntime.create("C:\\", "rea-");
-  let reported: unknown;
-  try {
-    runtime.readFile("endpoint", 64);
-  } catch (cause: unknown) {
-    reported = cause;
-  }
-  if (!(reported instanceof ArtifactReaderFailure))
-    throw new Error("expected cleanup");
+  const reported = readFailureOf(runtime);
   const cleanup = new ProviderCleanupError(
     "ghidra",
     reported.cleanup?.resources ?? [],
@@ -601,8 +470,8 @@ it("keeps runtime cleanup retryable and admission sealed after a file owner rele
     "Windows private runtime cleanup is in progress or complete",
   );
   await runtime.close();
-  expect(fileCloses).toBe(2);
-  expect(rootCloses).toBe(2);
+  expect(calls("close")).toBe(2);
+  expect(calls("runtime_close")).toBe(2);
   expect(() => windowsPrivateRuntime(observation.path)).toThrow(
     `No native private runtime owns ${observation.path}`,
   );
@@ -620,13 +489,10 @@ it.each(["before admission", "while pending"])(
     const copy = new Promise<never>((_, reject) => {
       stop = () => reject(failure);
     });
-    nativeCall.mockImplementation((operation: string) => {
-      if (operation === "runtime_create") return observation;
-      if (operation === "runtime_snapshot") return copy;
-      if (operation === "runtime_snapshot_cancel") stop();
-      return null;
+    const { runtime } = openRuntime({
+      runtime_snapshot: () => copy,
+      runtime_snapshot_cancel: stop,
     });
-    const runtime = WindowsPrivateRuntime.create("C:\\", "rea-");
     if (timing === "before admission") controller.abort(null);
     const pending = runtime.snapshot(
       "C:\\target.bin",

@@ -84,11 +84,17 @@ const pythonProducerJob = z.object({
   steps: stepsSchema,
 });
 
+const shardJob = z.object({
+  steps: stepsSchema,
+  outputs: z.object({ reported: z.string() }),
+});
+
 const workflow = async () =>
   z
     .object({
       jobs: z.object({
         test: z.object({
+          "runs-on": z.string(),
           steps: stepsSchema,
           env: z.object({
             SHARD_RESULT: z.string(),
@@ -98,10 +104,8 @@ const workflow = async () =>
           }),
         }),
         "test-source": z.object({ steps: stepsSchema }),
-        "test-shard": z.object({
-          steps: stepsSchema,
-          outputs: z.object({ reported: z.string() }),
-        }),
+        "test-shard": shardJob,
+        "test-shard-source": shardJob,
         build: z.object({ steps: stepsSchema }),
         docs: z.object({ steps: stepsSchema }),
         python: pythonProducerJob,
@@ -180,6 +184,7 @@ async function expectShardResults(
     ["fast", "full", "test-shard-broad", true],
     ["fast", "full", "test-shard", true],
     ["fast", "selected", "test-shard", false],
+    ["fast", "selected", "test-shard-source", false],
     ["full", "full", "test-shard", false],
   ] as const) {
     for (const shard of results) {
@@ -261,7 +266,7 @@ it("applies default success to step conditions without changing environment valu
   expect(stepConditionValue("true", { success: () => true })).toBe(true);
 });
 
-it("merges one passing ARM64 shard locally when no Windows report is needed", async () => {
+it("merges one passing selected shard locally on both Linux architectures", async () => {
   const { "test-shard": shard, test } = await workflow();
   const merge = shard.steps.find((step) =>
     step.run?.includes("--merge-reports"),
@@ -284,7 +289,9 @@ it("merges one passing ARM64 shard locally when no Windows report is needed", as
     ["skipped", "1/1", 1, "ARM64", "false", "", false],
     ["success", "1/2", 2, "ARM64", "false", "", false],
     ["success", "1/1", 2, "ARM64", "false", "", false],
-    ["success", "1/1", 1, "X64", "false", "", false],
+    ["success", "1/1", 1, "X64", "false", "", true],
+    ["success", "1/1", 1, "X64", "true", "", true],
+    ["success", "1/2", 2, "X64", "false", "", false],
     ["success", "1/1", 1, "ARM64", "true", "", true],
     ["success", "1/1", 1, "ARM64", "", "", false],
     ["success", "1/1", 1, "ARM64", "false", "123", false],
@@ -394,39 +401,88 @@ it("requires complete reports and no pending Windows files before publishing a s
   });
 });
 
-it("requires a published report and a passing shard before skipping report setup", async () => {
-  const { "test-shard": shard, test } = await workflow();
-  const setup = test.steps.filter(
-    (step) =>
-      step.uses?.startsWith("actions/checkout@") ||
-      step.uses?.startsWith("actions/setup-node@") ||
-      step.uses === "./.github/actions/npm-cache" ||
-      step.name === "Run npm ci for portable reports" ||
-      step.with?.pattern === "vitest-report-*" ||
-      step.run?.includes("--merge-reports"),
+it("merges a source selection only when it needs no build inventory", async () => {
+  const { "test-shard-source": source, "test-shard": built } = await workflow();
+  const merge = source.steps.find((step) =>
+    step.run?.includes("--merge-reports"),
   );
-  expect(setup).toHaveLength(6);
-  for (const [result, outcome, id, reuse] of [
-    ["success", "success", "123", true],
-    ["success", "success", "", false],
-    ["success", "skipped", "", false],
-    ["failure", "success", "123", false],
-    ["failure", "failure", "", false],
-  ] as const) {
-    const reported = conditionValue(shard.outputs.reported, {
-      steps: { single_results: { outcome, outputs: { "artifact-id": id } } },
+  expect(merge?.run).toBe(
+    built.steps.find((step) => step.run?.includes("--merge-reports"))?.run,
+  );
+  expect(source.steps.find(isTestReport)?.run).toBe(
+    built.steps.find(isTestReport)?.run,
+  );
+  expect(source.steps.find(isTestReport)?.env).toMatchObject({
+    CI_VERIFY_TEST_INVENTORY: "true",
+    CI_TEST_SELECTION: "${{ needs.changes.outputs.test_selection }}",
+    CI_APPLE_SELECTED: "false",
+    CI_WINDOWS_SELECTED: "false",
+  });
+  for (const step of built.steps.filter(
+    (step) =>
+      step.run?.includes("test-group.mjs selected") ||
+      step.with?.name === "test-results",
+  ))
+    expect(source.steps).toContainEqual(step);
+  const outputs = {
+    apple: "false",
+    package: "false",
+    windows_test_candidates: "",
+    test_shadow_id: "",
+  };
+  const eligible = (changes: Partial<typeof outputs>) =>
+    stepConditionValue(merge?.if, {
+      steps: { selected: { outcome: "success" } },
+      matrix: { shard: "1/1" },
+      strategy: { "job-total": 1 },
+      needs: { changes: { outputs: { ...outputs, ...changes } } },
     });
-    const needs = {
-      changes: { outputs: { code: "true", tier: "fast" } },
-      "test-shard": { result, outputs: { reported: String(reported) } },
-    };
-    const env = { REPORT_READY: needsValue(test.env.REPORT_READY, needs) };
-    for (const step of setup)
-      expect(
-        stepConditionValue(step.if, { needs, env, cancelled: () => false }),
-      ).toBe(!reuse);
-  }
+  expect(eligible({})).toBe(true);
+  expect(eligible({ apple: "true" })).toBe(false);
+  expect(eligible({ package: "true" })).toBe(false);
+  expect(eligible({ windows_test_candidates: "candidates" })).toBe(false);
+  expect(eligible({ test_shadow_id: "123" })).toBe(false);
 });
+
+it.for(["test-shard", "test-shard-source"] as const)(
+  "requires a published report and a passing %s before skipping report setup",
+  async (test_shard_job) => {
+    const { [test_shard_job]: shard, test } = await workflow();
+    const setup = test.steps.filter(
+      (step) =>
+        step.uses?.startsWith("actions/checkout@") ||
+        step.uses?.startsWith("actions/setup-node@") ||
+        step.uses === "./.github/actions/npm-cache" ||
+        step.name === "Run npm ci for portable reports" ||
+        step.with?.pattern === "vitest-report-*" ||
+        step.run?.includes("--merge-reports"),
+    );
+    expect(setup).toHaveLength(6);
+    for (const [result, outcome, id, reuse] of [
+      ["success", "success", "123", true],
+      ["success", "success", "", false],
+      ["success", "skipped", "", false],
+      ["failure", "success", "123", false],
+      ["failure", "failure", "", false],
+    ] as const) {
+      const reported = conditionValue(shard.outputs.reported, {
+        steps: { single_results: { outcome, outputs: { "artifact-id": id } } },
+      });
+      const needs = {
+        changes: { outputs: { code: "true", tier: "fast", test_shard_job } },
+        [test_shard_job]: { result, outputs: { reported: String(reported) } },
+      };
+      const env = { REPORT_READY: needsValue(test.env.REPORT_READY, needs) };
+      expect(needsValue(test["runs-on"], needs)).toBe(
+        reuse ? "ubuntu-slim" : "ubuntu-24.04-arm",
+      );
+      for (const step of setup)
+        expect(
+          stepConditionValue(step.if, { needs, env, cancelled: () => false }),
+        ).toBe(!reuse);
+    }
+  },
+);
 
 it.for([
   ["fast", "full", "success", "reader", "vitest"],
@@ -576,6 +632,9 @@ it("keeps coverage and selected test sources while retaining complete failure di
   const paths = z.string().parse(checkout?.["sparse-checkout"]);
   const required = [
     ".github/actions/npm-cache/action.yml",
+    ".npmrc",
+    ".nvmrc",
+    "package.json",
     "package-lock.json",
     "scripts/ci/coverage-files-reporter.mjs",
     "scripts/ci/coverage-merge-provider.mjs",
@@ -590,13 +649,19 @@ it("keeps coverage and selected test sources while retaining complete failure di
     "vitest.config.ts",
   ];
   const fastTests = ["src/config.test.ts", "src/kernel/isRecord.test.ts"];
-  const selected = ["src/cli/main.test.ts", "tests/evaluation/example.test.ts"];
+  const selected = [
+    "src/cli/main.test.ts",
+    "tests/evaluation/example.test.ts",
+    "tests/support/helper.test.ts",
+  ];
   const checkoutRules = JSON.stringify(
     ["!/src/*/", "!/tests/*/", ...selected.map((path) => `/${path}`)].join(
       "\n",
     ),
   );
+  const broadInputs = ["CHANGELOG.md", ".github/workflows/ci.yml"];
   const diagnostics = [
+    "tests/support/process/processFixture.ts",
     "scripts/lib/advertised-catalog.mjs",
     "scripts/verify/advertised-schemas/engines.py",
     "src/cli/unselected.test.ts",
@@ -666,6 +731,7 @@ it("keeps coverage and selected test sources while retaining complete failure di
       "src/cli/main.ts",
       ...fastTests,
       ...selected,
+      ...broadInputs,
       ...diagnostics,
       "docs/README.md",
     ]);
@@ -676,7 +742,9 @@ it("keeps coverage and selected test sources while retaining complete failure di
           ? ["src/cli/main.ts"]
           : []),
         ...(scope === "full" ? [] : fastTests),
-        ...(scope === "selected" || scope === "diagnostics" ? selected : []),
+        ...(scope === "selected" || scope === "diagnostics"
+          ? [...broadInputs, ...selected]
+          : []),
         ...(scope === "diagnostics" ? diagnostics : []),
       ].sort(),
     );
@@ -784,6 +852,7 @@ it("uploads reports from failed tests when the test command ran", async () => {
   for (const [job, names] of [
     ["test-source", ["source"]],
     ["test-shard", ["full", "built", "selected"]],
+    ["test-shard-source", ["selected"]],
   ] as const) {
     const upload = jobs[job].steps.find((step) =>
       String(step.with?.name).startsWith("vitest-report-"),
@@ -842,7 +911,7 @@ it("requires portable report validation even when the timing report is missing",
   }
 });
 
-it("uses lighter ZIP compression only for full coverage shards", async () => {
+it("sets ZIP compression by suite for shards and merged test results", async () => {
   const jobs = await workflow();
   const source = jobs["test-source"].steps.find(
     (step) => step.with?.name === "vitest-report-source",
@@ -856,18 +925,16 @@ it("uses lighter ZIP compression only for full coverage shards", async () => {
   const single = jobs["test-shard"].steps.find(
     (step) => step.with?.name === "test-results",
   );
-  const blobLevel = z.string().parse(shard?.with?.["compression-level"]);
-  const reportLevel = z.string().parse(results?.with?.["compression-level"]);
-  expect(source?.with?.["compression-level"]).toBe(blobLevel);
-  expect(single?.with?.["compression-level"]).toBe(reportLevel);
-  for (const [tier, test_mode, blob, report] of [
-    ["fast", "selected", 6, 6],
-    ["fast", "full", 5, 5],
-    ["full", "full", 2, 4],
+  const compression = z.string().parse(shard?.with?.["compression-level"]);
+  for (const step of [source, single, results])
+    expect(step?.with?.["compression-level"]).toBe(compression);
+  for (const [tier, test_mode, level] of [
+    ["fast", "selected", 6],
+    ["fast", "full", 4],
+    ["full", "full", 2],
   ] as const) {
     const context = { needs: { changes: { outputs: { tier, test_mode } } } };
-    expect(conditionValue(blobLevel, context)).toBe(blob);
-    expect(conditionValue(reportLevel, context)).toBe(report);
+    expect(conditionValue(compression, context)).toBe(level);
   }
 });
 
@@ -974,7 +1041,7 @@ it("publishes timing history only for complete runs on the default branch", asyn
   }
 });
 
-it("downloads trusted reports into distinct paths and carries them to test shards", async () => {
+it("keeps timing samples separate and sends one history file to test shards", async () => {
   const buildSteps = (await workflow()).build.steps;
   const lookup = buildSteps.find((step) =>
     step.run?.includes("test-history.mjs"),
@@ -991,17 +1058,25 @@ it("downloads trusted reports into distinct paths and carries them to test shard
   );
   expect(downloads).toHaveLength(3);
   for (const [index, download] of downloads.entries()) {
-    const directory =
-      index === 0
-        ? ".cache/ci-test-history"
-        : `.cache/ci-test-history/previous-${index + 1}`;
     expect(download.if).toBe(
       `fromJSON(steps.history.outputs.run-ids || '[]')[${index}] != null`,
     );
     expect(download.with?.["run-id"]).toBe(
       `\${{ fromJSON(steps.history.outputs.run-ids)[${index}] }}`,
     );
-    expect(download.with?.path).toBe(directory);
+    if (index === 0) {
+      const path = z.string().parse(download.with?.path);
+      const destination = (mode: string) =>
+        conditionValue(path, {
+          needs: { changes: { outputs: { test_mode: mode } } },
+        });
+      expect(destination("full")).toBe(".cache/ci-test-samples");
+      expect(destination("selected")).toBe(".cache/ci-test-history");
+    } else {
+      expect(download.with?.path).toBe(
+        `.cache/ci-test-samples/previous-${index + 1}`,
+      );
+    }
   }
   const runtime = buildSteps.find(
     (step) => step.with?.name === "rea-test-runtime",
@@ -1009,9 +1084,8 @@ it("downloads trusted reports into distinct paths and carries them to test shard
   expect(runtime?.with?.path).toContain(
     ".cache/ci-test-history/test-results.json",
   );
-  expect(runtime?.with?.path).toContain(
-    ".cache/ci-test-history/previous-*/test-results.json",
-  );
+  expect(runtime?.with?.path).not.toContain("previous-");
+  expect(runtime?.with?.path).not.toContain("ci-test-samples");
 });
 
 it("reports invalid timing fields together and clears stale history", async () => {
@@ -1708,7 +1782,10 @@ it("runs the existing onboarding and Python producer guards from their selected 
     "node scripts/run-exclusive.mjs artifacts node --run check:ci:fast:tasks",
   );
   expect(scripts["check:ci:fast:tasks"]).toBe(
-    "node scripts/run-turbo.mjs run typecheck lint format:check",
+    "node scripts/run-turbo.mjs run typecheck lint:checks verify:module-boundaries format:check",
+  );
+  expect(scripts.lint).toBe(
+    "npm run lint:checks && npm run verify:module-boundaries",
   );
   expect(scripts["test:python"]).toBe("python3 scripts/run-python-tests.py");
   const downloadCache = jobs.python.steps.findIndex(
@@ -2379,13 +2456,34 @@ it("packs ranges with inherited fields but keeps own position annotations", asyn
   const inherited = range(5, 0, 5, 7);
   Object.setPrototypeOf(inherited.start, { skip: true });
   const annotated = { ...finite, end: { ...finite.end, skip: true } };
-  const statements: unknown[] = [inherited, annotated];
+  const partial = { ...finite, start: { line: 5 } };
+  Object.setPrototypeOf(partial.start, { column: 0 });
+  const statements: unknown[] = [inherited, annotated, partial];
   const tables = [statements, [], []];
   expect(packRanges(tables)).toBe(true);
   expect(typeof statements[0]).toBe("number");
   expect(statements[1]).toEqual(annotated);
+  expect(statements[2]).toBe(partial);
   expect(unpackRanges(tables)).toBe(true);
-  expect(statements).toEqual([finite, annotated]);
+  expect(statements).toEqual([finite, annotated, partial]);
+});
+
+it("packs rows by their own enumerable fields in order", async () => {
+  const { packRanges, unpackRanges } =
+    await import("../../../scripts/ci/coverage-ranges.mjs");
+  const named = functionRow("named");
+  Object.setPrototypeOf(named, { skip: true });
+  const { line, ...partial } = spanned;
+  Object.setPrototypeOf(partial, { line });
+  const functions: unknown[] = [named];
+  const branches: unknown[] = [partial, { line, ...partial }];
+  const tables = [[], functions, branches];
+  const original = JSON.stringify(tables);
+  expect(packRanges(tables)).toBe(true);
+  expect(Array.isArray(functions[0])).toBe(true);
+  expect(branches[0]).not.toHaveProperty("line");
+  expect(unpackRanges(tables)).toBe(true);
+  expect(JSON.stringify(tables)).toBe(original);
 });
 
 it("restores omitted branch positions as separate objects", async () => {

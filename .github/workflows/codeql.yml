@@ -42,7 +42,7 @@ jobs:
        (vars.REA_CODEQL_ADVANCED == '' && github.repository == 'morluto/rea' &&
         github.event.pull_request.head.repo.fork))
     name: Select production languages
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     outputs:
       languages: ${{ steps.scope.outputs.languages }}
@@ -55,6 +55,7 @@ jobs:
             /.nvmrc
             /scripts/ci/check-pr-history.sh
             /scripts/ci/codeql-scope.mjs
+            /scripts/ci/install-required-node.sh
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Check pull request history
@@ -72,7 +73,11 @@ jobs:
           sparse-checkout: *scope-paths
           sparse-checkout-cone-mode: false
           persist-credentials: false
+      - name: Provision pinned Node for language selection
+        id: scope-node
+        run: bash scripts/ci/install-required-node.sh
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.scope-node.outputs.fallback == 'true'
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
@@ -109,6 +114,14 @@ jobs:
             /*
             !/tests/
             !/src/**/*.test.ts
+            !/src/**/*.fixture.ts
+            !/scripts/verify/advertised-schemas/tools/*.json
+            !/docs/assets/**/*.jpg
+            !/docs/assets/**/*.png
+            !/website/**/*.jpg
+            !/website/**/*.png
+            !/website/locales/**/*.po
+            !/website/locales/**/*.pot
       - name: Initialize production analysis
         uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:

@@ -1,3 +1,4 @@
+import { cancelledToolCall } from "../../support/mcp/cancelledToolCall.js";
 import { createHash } from "node:crypto";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { parseEvidence } from "../../../src/domain/evidence.js";
@@ -9,15 +10,11 @@ import { elfExportImage } from "../../fixtures/binaryDiagnostics/nativeExports.j
 import { budgetedSummaryOf } from "../../fixtures/mcpClientProjection.js";
 import { parseCancelledMcpDelivery } from "../../fixtures/mcpToolError.js";
 import { createTestTempFile } from "../../fixtures/temporaryDirectory.js";
-import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";
 import {
   callStructured,
   successfulTool,
 } from "../../support/mcp/mcpFixture.js";
-import {
-  observeToolCall,
-  observeTrackedToolCall,
-} from "../../support/mcpToolCallObserver.js";
+import { cancelledViewScan } from "../../support/mcp/cancelledViewScan.js";
 
 it("stops projecting UniFFI callables when the MCP caller cancels", async () => {
   const names = Array.from({ length: 320 }, (_, index) => `marker${index}`);
@@ -37,10 +34,7 @@ it("stops projecting UniFFI callables when the MCP caller cancels", async () => 
     name: "inspect_uniffi_library",
     arguments: { path, detail: "complete" },
   };
-  const controller = new AbortController();
-  const reason = new Error("cancel UniFFI callable projection");
-  const queued = phaseArrival();
-  const observed = observeToolCall(request.name, { kind: "none" });
+  const cancelled = cancelledToolCall(client, request);
   const delivery = vi.spyOn(
     ToolResultDelivery.prototype,
     "toPartialErrorToolResult",
@@ -60,8 +54,7 @@ it("stops projecting UniFFI callables when the MCP caller cancels", async () => 
       item.checksum === null
     ) {
       if (projected.size === 0) {
-        setImmediate(() => controller.abort(reason));
-        queued.arrive();
+        cancelled.cancelNextTurn();
       }
       projected.add(item.symbol);
     }
@@ -70,26 +63,14 @@ it("stops projecting UniFFI callables when the MCP caller cancels", async () => 
   const restore = () => {
     scan.mockRestore();
     delivery.mockRestore();
-    observed.restore();
   };
-  onTestFinished(() => {
-    controller.abort();
-    restore();
-  });
+  onTestFinished(restore);
 
-  const pending = settledCause(
-    client.callTool(request, { signal: controller.signal }),
-  );
-  await queued.reached(pending, reason.message);
-  expect.soft(await pending).toMatchObject({
-    code: "REQUEST_TIMEOUT",
-    message: expect.stringContaining(reason.message),
-  });
-  await observed.settled(new Promise<never>(() => undefined), request.name);
+  await cancelled.run();
   const [prepared] = delivery.mock.results;
   restore();
   expect.soft(projected.size).toBeLessThan(names.length);
-  expect(observed.replies).toHaveLength(0);
+  expect(cancelled.replies).toHaveLength(0);
   if (prepared?.type !== "return")
     throw new Error("Expected cancellation delivery");
   const error = parseCancelledMcpDelivery(await prepared.value);
@@ -131,7 +112,7 @@ it("stops validating retained UniFFI methods when MCP cancels a summary", async 
       ],
     }),
   );
-  const { client, server, session } = await createApplicationMcpHarness({
+  const { client, session } = await createApplicationMcpHarness({
     testDelivery: "budgeted",
   });
   const parent = parseEvidence(
@@ -150,69 +131,30 @@ it("stops validating retained UniFFI methods when MCP cancels a summary", async 
       ),
     ),
   ).toEqual(symbols);
-  const request = {
-    name: "inspect_analysis_view",
-    arguments: {
-      source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
-      view: { kind: "summary" },
+  const retry = await cancelledViewScan({
+    client,
+    session,
+    parent,
+    total: count,
+    watch: (visit) => {
+      const isArray = Array.isArray;
+      const scan = vi
+        .spyOn(Array, "isArray")
+        .mockImplementation((value: unknown): value is unknown[] => {
+          const array = isArray(value);
+          const method: unknown =
+            array && value.length === 1 ? value[0] : undefined;
+          if (
+            isRecord(method) &&
+            typeof method.symbol === "string" &&
+            symbols.has(method.symbol)
+          )
+            visit(method.symbol);
+          return array;
+        });
+      return [() => scan.mockRestore()];
     },
-  };
-  const controller = new AbortController();
-  const reason = new Error("cancel retained UniFFI method validation");
-  const queued = phaseArrival();
-  const observed = observeTrackedToolCall(server, request.name);
-  const visited = new Set<string>();
-  const isArray = Array.isArray;
-  const scan = vi
-    .spyOn(Array, "isArray")
-    .mockImplementation((value: unknown): value is unknown[] => {
-      const array = isArray(value);
-      const method: unknown =
-        array && value.length === 1 ? value[0] : undefined;
-      if (
-        isRecord(method) &&
-        typeof method.symbol === "string" &&
-        symbols.has(method.symbol)
-      ) {
-        if (visited.size === 0) {
-          setImmediate(() => controller.abort(reason));
-          queued.arrive();
-        }
-        visited.add(method.symbol);
-      }
-      return array;
-    });
-  const restore = async () => {
-    scan.mockRestore();
-    await observed.restore();
-  };
-  onTestFinished(async () => {
-    controller.abort();
-    await restore();
   });
-  const pending = settledCause(
-    client.callTool(request, { signal: controller.signal }),
-  );
-  await queued.reached(pending, reason.message);
-  expect.soft(await pending).toMatchObject({
-    code: "REQUEST_TIMEOUT",
-    message: expect.stringContaining(reason.message),
-  });
-  await observed.settled(reason.message);
-  await restore();
-  expect.soft(visited.size).toBeGreaterThan(0);
-  expect.soft(visited.size).toBeLessThan(count);
-  expect.soft(observed.replies).toEqual([]);
-  expect(
-    session
-      .immutableEvidenceBundle()
-      .records.map(({ evidence_id }) => evidence_id),
-  ).toEqual([parent.evidence_id]);
-  await expect(client.ping()).resolves.toEqual({});
-
-  const retry = parseEvidence(
-    await callStructured(client, request.name, request.arguments),
-  );
   expect(retry.normalized_result).toMatchObject({
     kind: "summary",
     parent_evidence_id: parent.evidence_id,

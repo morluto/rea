@@ -1,11 +1,10 @@
-import { opaqueAdmissionCancellationCases } from "../../../tests/fixtures/analysisAdmissionCancellation.js";
+import { lateCancellationEvidence } from "../../../tests/support/lateCancellationEvidence.js";
 import { fileIdentity } from "../../../tests/fixtures/evidenceSubject.js";
 import { expect, it } from "vitest";
 import { PeResourcesService } from "./PeResourcesService.js";
 import { PE_RESOURCES_PROVIDER } from "../../domain/investigationProviders.js";
 import { peResourceReportFixture } from "../../../tests/fixtures/binaryDiagnostics/peResources.js";
 import { ok } from "../../domain/result.js";
-import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
 
 const path = "/fixtures/example.exe";
 const parsed = await peResourceReportFixture();
@@ -82,7 +81,7 @@ it.each([
   },
 );
 
-it("retains the selected path and rejects a changed path even on late cancellation", async () => {
+it("retains the selected path and rejects a changed path", async () => {
   const accepted = await inspect(structuredClone(parsed));
   if (!accepted.ok) throw accepted.error;
   expect(accepted.value.parameters).toMatchObject({ path });
@@ -92,19 +91,18 @@ it("retains the selected path and rejects a changed path even on late cancellati
     ok: false,
     error: { _tag: "AnalysisOutputError" },
   });
-  const outputController = new AbortController();
-  const invalid = await new PeResourcesService({
-    identity: PE_RESOURCES_PROVIDER,
-    inspect: () => {
-      outputController.abort();
-      return Promise.resolve(ok(malformed));
-    },
-  }).inspect({ path }, { signal: outputController.signal });
-  expect(invalid.ok).toBe(false);
-  if (!invalid.ok) expect(invalid.error).toBeInstanceOf(AnalysisOutputError);
 });
 
-opaqueAdmissionCancellationCases(
-  (inspect) =>
-    new PeResourcesService({ identity: PE_RESOURCES_PROVIDER, inspect }),
-);
+it("passes the caller's cancellation to the shared inspection", async () => {
+  expect(
+    await lateCancellationEvidence(
+      parsed,
+      "stop resource inspection",
+      (read) =>
+        new PeResourcesService({
+          identity: PE_RESOURCES_PROVIDER,
+          inspect: read,
+        }),
+    ),
+  ).toMatchObject({ normalized_result: parsed });
+});

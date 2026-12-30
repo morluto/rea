@@ -1,31 +1,13 @@
 import { readFile } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isAbsolute, join } from "node:path";
 
 import {
   BaseSequencer,
   type TestSpecification,
   type Vitest,
 } from "vitest/node";
+import { relativeTestPath } from "../scripts/lib/test-projects.mjs";
 import { isRecord } from "../src/kernel/isRecord.js";
-
-function testPath(root: string, name: string): string {
-  const posixRoot = sep === "/" && root.startsWith("/");
-  if (
-    posixRoot &&
-    !name.startsWith("/") &&
-    !name.startsWith(".") &&
-    !name.endsWith("/") &&
-    !name.includes("//") &&
-    !name.includes("/.")
-  )
-    return name;
-  const absolute = resolve(root, name);
-  if (posixRoot) {
-    const prefix = root + "/";
-    if (absolute.startsWith(prefix)) return absolute.slice(prefix.length);
-  }
-  return relative(root, absolute).replaceAll(sep, "/");
-}
 
 export function parseTestDurations(
   contents: string,
@@ -58,7 +40,7 @@ export function parseTestDurations(
       durationMs <= 0
     )
       continue;
-    const path = testPath(root, name);
+    const path = relativeTestPath(root, name);
     if (
       path === "" ||
       path === ".." ||
@@ -345,7 +327,7 @@ export class CiTestSequencer extends BaseSequencer {
     if (assignment) {
       const byPath = new Map(
         files.map((file) => [
-          testPath(this.ctx.config.root, file.moduleId),
+          relativeTestPath(this.ctx.config.root, file.moduleId),
           file,
         ]),
       );
@@ -357,30 +339,44 @@ export class CiTestSequencer extends BaseSequencer {
         byPath.delete(path);
         return file;
       });
-      await this.timedFiles(selected);
+      this.timedFiles(selected, await this.readHistory());
       return selected;
     }
 
-    const shards = await this.planShards(files, shard.count);
+    const shards = this.planShards(
+      files,
+      shard.count,
+      await this.readHistory(),
+    );
     return shards?.[shard.index - 1] ?? super.shard(files);
   }
 
-  async planShards(files: TestSpecification[], count: number) {
-    const weighted = await this.timedFiles(files);
+  async readHistory() {
+    const directory = process.env.REA_CI_TEST_HISTORY_DIRECTORY;
+    if (!directory) return;
+    return readTestHistory(directory, this.ctx.config.root);
+  }
+
+  planShards(
+    files: TestSpecification[],
+    count: number,
+    durations: ReadonlyMap<string, number> | undefined,
+  ) {
+    const weighted = this.timedFiles(files, durations);
     return weighted && allocateByDuration(weighted, count);
   }
 
-  private async timedFiles(files: TestSpecification[]) {
+  private timedFiles(
+    files: TestSpecification[],
+    durations: ReadonlyMap<string, number> | undefined,
+  ) {
     parallelDurationsByRun.delete(this.ctx);
-    const historyDirectory = process.env.REA_CI_TEST_HISTORY_DIRECTORY;
-    if (!historyDirectory) return undefined;
-    const root = this.ctx.config.root;
-    const durations = await readTestHistory(historyDirectory, root);
     if (!durations) return undefined;
+    const root = this.ctx.config.root;
 
     const parallelDurations = new WeakMap<TestSpecification, number>();
     const weighted = files.map((item) => {
-      const path = testPath(root, item.moduleId);
+      const path = relativeTestPath(root, item.moduleId);
       const projectWorkers = item.project.config.maxWorkers;
       const laneWidth =
         typeof projectWorkers === "number" &&

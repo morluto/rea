@@ -64,13 +64,20 @@ jobs:
             /*
             !/docs/
             !/website/
+            !/.cursor-plugin/
+            !/.github/workflows/
             !/CHANGELOG.md
             !/assets/rea-plugin.png
+            !/licenses/
             !/scripts/*website*.py
-            !/scripts/verify/advertised-schemas/
+            !/scripts/*/
+            /scripts/lib/
+            !/scripts/verify-*.mjs
+            /scripts/verify/jvm/
             !/src/**/*.test.ts
             !/tests/*/
             /tests/support/
+            !/tests/support/analysis-efficiency/
             /tests/fixtures/*.ts
             /tests/fixtures/jvm/
             !/tests/**/*.test.ts

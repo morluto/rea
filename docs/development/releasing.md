@@ -21,9 +21,12 @@ GitHub release and final tag are created only after the npm checks pass. MCP
 Registry publication follows GitHub. Every step uses the same reviewed commit.
 After qualification, a separate runner with read-only repository/actions
 permissions restores the retained tarball and verifier runtime. This runner
-and the published-package verifier use the same sparse checkout. They keep
-the source, scripts and install inputs and skip the docs, website and Vitest
-suites. The rehearsal runner installs that exact archive into an empty
+and the published-package verifier are Ubuntu jobs with a shared sparse checkout.
+They keep root install inputs, patches, the preparation action, verifier scripts
+and their source dependencies. Unrelated application, adapter and composition
+trees, nested verifier and fixture scripts, Vitest suites, test helpers, authored
+skills and the changelog stay out of these checkouts. The rehearsal runner
+installs that exact archive into an empty
 prefix, then exercises CLI help/discovery and the real stdio MCP
 catalog/session contract. Installation finishes before the
 protocol deadline begins, with dependency lifecycle scripts disabled. The npm
@@ -164,6 +167,11 @@ the separate recovery workflow instead of repeating release creation:
 gh workflow run release-recovery.yml --ref main \
   -f version=6.5.0 -f release_run_id=38564502044
 ```
+
+Recovery uses a sparse controller checkout with complete commit and tag history.
+It keeps source, scripts, install hooks and npm inputs, and omits docs, website
+and Vitest suites. The released-source checkout stays complete so its registry
+metadata checker runs from the selected release revision.
 
 Select the existing version and its original automatic Release run. Recovery
 requires that run's successful exact-source CI gate plus a successful npm write

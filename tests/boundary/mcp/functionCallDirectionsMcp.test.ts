@@ -38,15 +38,11 @@ const observe = (relationshipCoverage: RelationshipCoverage) => {
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
 
-const profiles = ["compact"] as const;
-it.each(profiles)("preserves directional gaps (%s)", async (profile) => {
+it("preserves directional gaps", async () => {
   const session = createTestBinarySession(() => {
     throw new Error("Offline call paths must not launch a provider");
   });
-  const server = createServer(
-    { kind: "session", session },
-    { environment: { ...process.env, REA_MCP_INPUT_SCHEMA_PROFILE: profile } },
-  );
+  const server = createServer({ kind: "session", session });
   const client = new Client(
     { name: "function-call-directions", version: "1" },
     { jsonSchemaValidator: schemaValidation },

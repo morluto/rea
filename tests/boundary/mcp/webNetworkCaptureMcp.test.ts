@@ -1,13 +1,11 @@
-import {
-  canonicalOutputSchema,
-  withCanonicalOutputSchema,
-} from "../../fixtures/canonicalOutputSchema.js";
+import { providerlessMcp } from "../../support/mcp/providerlessMcp.js";
+import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
+import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import {
   parseCancelledMcpDelivery,
   parseMcpToolError,
   retainedEvidenceDetailsSchema,
 } from "../../fixtures/mcpToolError.js";
-import { Ajv2020 } from "ajv/dist/2020.js";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { WebNetworkCaptureService } from "../../../src/application/WebNetworkCaptureService.js";
@@ -133,34 +131,13 @@ it("retains completed capture evidence when the client cancels its summary", asy
 
 it("publishes valid SDK schemas and retains historical inline Evidence with the supplied session", async () => {
   const service = syntheticCaptureService();
-  const session = createTestBinarySession(() => {
-    throw new Error("Binary provider must not start");
+  const { client, session } = await providerlessMcp({
+    webNetworkCapture: service,
   });
-  const server = createServer(
-    { kind: "session", session },
-    { webNetworkCapture: service },
+  const { ajv, inputSchema, advertised } = await advertisedMcpToolSchemas(
+    client,
+    "inspect_web_network_capture",
   );
-  const client = await linkFixtureClient(server, {
-    name: "historical-capture-contract",
-    version: "1",
-  });
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-    await session.close();
-  });
-  const advertised = (await client.listTools()).tools.find(
-    (tool) => tool.name === "inspect_web_network_capture",
-  );
-  if (advertised === undefined)
-    throw new Error("Capture inspection must advertise both schemas");
-  const ajv = new Ajv2020({ strict: false, validateFormats: false });
-  const inputSchema: Record<string, unknown> = advertised.inputSchema;
-  const outputSchema: Record<string, unknown> = canonicalOutputSchema(
-    advertised.name,
-  );
-  expect(ajv.validateSchema(inputSchema)).toBe(true);
-  expect(ajv.validateSchema(outputSchema)).toBe(true);
   const args = { capture_path: "/capture.har", format: "har" };
   expect(ajv.validate(inputSchema, args)).toBe(true);
   const response = await client.callTool(

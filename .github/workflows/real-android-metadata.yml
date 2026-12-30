@@ -133,13 +133,27 @@ jobs:
             !/docs/
             /docs/apk-signature.md
             !/website/
+            !/.cursor-plugin/
+            !/.github/workflows/
             !/CHANGELOG.md
             !/assets/rea-plugin.png
+            !/licenses/
             !/scripts/*website*.py
-            !/scripts/verify/advertised-schemas/
+            !/scripts/*/
+            /scripts/lib/
+            !/scripts/verify-*.mjs
+            /scripts/verify-windows-native-artifact.mjs
+            /scripts/ci/portable-build-cache.mjs
+            /scripts/ci/static-task-context.mjs
+            /scripts/ci/require-provider-tests.mjs
+            /scripts/fixtures/managed/
+            /scripts/verify/managed/
+            /scripts/fixtures/android/
+            /scripts/verify/android/
             !/src/**/*.test.ts
             !/tests/*/
             /tests/support/
+            !/tests/support/analysis-efficiency/
             /tests/fixtures/*.ts
             /tests/conformance/android/
             /tests/fixtures/android/

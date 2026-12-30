@@ -10,6 +10,11 @@ export function workflowCheckoutTests(
   listTests: () => readonly string[],
 ): string[];
 export function isCheckoutTest(path: string): boolean;
+export function builtTestResourceRules(): string[];
+export function testResourceRules(
+  includesTest: (path: string) => boolean,
+  inherited?: readonly string[],
+): string[];
 export function testCheckout(
   rules: readonly string[],
   files?: readonly string[],
@@ -55,6 +60,7 @@ export function planTestSelection(request: {
   readonly tier: string;
   readonly code: boolean;
   readonly packageChecks: boolean;
+  readonly workflowStepsOnly?: boolean;
   readonly snapshot: TestSelectionSnapshot;
 }): TestSelectionPlan;
 export function parseTestSelection(value: unknown): TestSelectionPlan;

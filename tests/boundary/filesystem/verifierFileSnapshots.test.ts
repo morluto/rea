@@ -6,6 +6,7 @@ import {
   readdir,
   readFile,
   readlink,
+  rm,
   symlink,
   unlink,
   writeFile,
@@ -45,6 +46,7 @@ it("reports both a missing tracked file and a failed Skills CLI install", async 
   const root = await createTestTempDirectory("rea-skill-source-");
   const workspace = await createTestTempDirectory("rea-skill-workspace-");
   await writeSkillsTool(root);
+  await writeFile(join(root, "present.txt"), "tracked");
 
   const installFailure = new Error("Skills install failed");
   await expect(
@@ -52,7 +54,9 @@ it("reports both a missing tracked file and a failed Skills CLI install", async 
       root,
       workspace,
       commands: {
-        exec: async () => ({ stdout: "100644 missing.txt\0" }),
+        exec: async () => ({
+          stdout: "100644 present.txt\0" + "100644 missing.txt\0",
+        }),
         execNpm: async () => {
           throw installFailure;
         },
@@ -70,7 +74,7 @@ it("reports both a missing tracked file and a failed Skills CLI install", async 
 });
 
 it.skipIf(process.platform === "win32")(
-  "copies working-tree bytes, preserves relative symlinks and leaves gitlinks empty",
+  "copies working-tree bytes, restores omitted files, preserves symlinks and leaves gitlinks empty",
   async () => {
     const root = await createTestTempDirectory("rea-repository-skill-source-");
     const workspace = await createTestTempDirectory(
@@ -81,12 +85,14 @@ it.skipIf(process.platform === "win32")(
     await workflowGit(root, ["init", "--quiet", "--template="]);
     await writeSkillsTool(root);
     await writeFile(file, "staged bytes");
+    await writeFile(join(root, "omitted.txt"), "recover me");
     await chmod(file, 0o755);
     await writeFile(link, "staged regular file");
     const unusual = "two\nlines";
     await writeFile(join(root, unusual), "literal newline");
     await mkdir(join(root, "nested/inputs"), { recursive: true });
     await writeFile(join(root, "nested/inputs/原名.java"), "tracked");
+    await writeFile(join(root, "nested/inputs/second.java"), "also tracked");
     await workflowGit(root, ["add", "--", "."]);
     await workflowGit(root, ["commit", "-qm", "fixture"]);
     const head = await workflowGit(root, ["rev-parse", "HEAD"]);
@@ -104,21 +110,39 @@ it.skipIf(process.platform === "win32")(
     await symlink("tracked file", link);
 
     const stopBeforeInstall = new Error("Snapshot ready for inspection");
+    const snapshot = join(workspace, "repository");
     const commands = await snapshotCommands(workspace);
+    let installSettled = false;
     await withVerifierCleanup(async () => {
       await expect(
         verifyRepositorySkill({
           root,
           workspace,
           commands: {
-            exec: commands.exec.bind(commands),
+            exec: async (...args: Parameters<typeof commands.exec>) => {
+              if (args[0] === "/usr/bin/mkbom")
+                expect(installSettled).toBe(true);
+              const result = await commands.exec(...args);
+              if (args[0] === "/usr/bin/ditto")
+                await rm(join(snapshot, "omitted.txt"), { force: true });
+              return result;
+            },
             execNpm: async () => {
+              if (process.platform === "darwin")
+                await expect
+                  .poll(() =>
+                    readFile(join(workspace, "snapshot-paths"), "utf8"),
+                  )
+                  .toContain("./tracked file\n");
+              installSettled = true;
               throw stopBeforeInstall;
             },
           },
         }),
       ).rejects.toBe(stopBeforeInstall);
-      const snapshot = join(workspace, "repository");
+      expect(await readFile(join(snapshot, "omitted.txt"), "utf8")).toBe(
+        "recover me",
+      );
       expect(await readFile(join(snapshot, "tracked file"), "utf8")).toBe(
         "working tree bytes",
       );
@@ -130,6 +154,7 @@ it.skipIf(process.platform === "win32")(
       );
       expect(await readdir(join(snapshot, "nested/submodule"))).toEqual([]);
       expect(await readdir(join(snapshot, "nested/inputs"))).toEqual([
+        "second.java",
         "原名.java",
       ]);
       expect(await readFile(join(snapshot, unusual), "utf8")).toBe(

@@ -35,6 +35,17 @@ jobs:
             !/website/
             /website/README.md
             /website/public/assets/licenses/
+            !/CHANGELOG.md
+            !/scripts/*website*.py
+            !/scripts/verify-real-*.mjs
+            !/scripts/*/
+            /scripts/lib/
+            /scripts/ci/archive-build-sources.sh
+            /scripts/ci/install-npm-toolchain.mjs
+            /scripts/ci/npm-toolchain-integrity.json
+            /scripts/verify/clients/
+            /scripts/verify/termux/
+            !/src/**/*.fixture.ts
             !/src/**/*.test.ts
             !/tests/
             /tests/fixtures/jvm/Probe.java

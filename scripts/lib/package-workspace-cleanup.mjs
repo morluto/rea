@@ -27,15 +27,15 @@ export async function removePackageSubdirectories(root) {
       return [];
     },
   );
-  const paths = entries
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => join(root, entry.name));
-  if (paths.length < 2) return;
-  const split = Math.ceil(paths.length / 2);
-  const results = await Promise.allSettled([
-    removeBatch(paths.slice(0, split)),
-    removeBatch(paths.slice(split)),
-  ]);
+  const batches = [[], []];
+  let count = 0;
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    batches[count % 2].push(join(root, entry.name));
+    count++;
+  }
+  if (count < 2) return;
+  const results = await Promise.allSettled(batches.map(removeBatch));
   for (const result of results)
     if (result.status === "rejected") warnBeforeRetry(result.reason);
 }

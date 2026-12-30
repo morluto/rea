@@ -126,10 +126,19 @@ jobs:
             /*
             !/docs/
             !/website/
+            !/.cursor-plugin/
+            !/.github/workflows/
             !/CHANGELOG.md
             !/assets/rea-plugin.png
+            !/licenses/
             !/scripts/*website*.py
-            !/scripts/verify/advertised-schemas/
+            !/scripts/*/
+            /scripts/lib/
+            !/scripts/verify-*.mjs
+            /scripts/verify-jvm.mjs
+            /scripts/verify-windows-native-artifact.mjs
+            /scripts/verify/jvm/
+            !/src/**/*.fixture.ts
             !/src/**/*.test.ts
             !/tests/
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

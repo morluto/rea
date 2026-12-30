@@ -50,6 +50,7 @@ import * as evidenceValidation from "../../domain/evidenceValidation.js";
 import * as evidenceBundleFiles from "../EvidenceBundleFiles.js";
 import * as analysisViewEvidence from "./AnalysisViewEvidence.js";
 import * as evidenceFileSource from "./evidenceFileSource.js";
+import { interceptFileCloses } from "../../../tests/support/interceptFileCloses.js";
 
 const INLINE_VIEW_KINDS = [
   "summary",
@@ -1383,19 +1384,16 @@ it("retries the owned descriptor when queued cancellation supersedes file cleanu
   const controller = new AbortController();
   const path = await writeEvidenceFile(analysisViewCaptureEvidence());
   const resources = new ArtifactResourceScope();
-  const originalClose = OwnedFileHandle.prototype.close;
   const owners = new Set<OwnedFileHandle>();
   let failClose = true;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      owners.add(this);
-      if (failClose) {
-        setImmediate(() => setImmediate(() => controller.abort("stop")));
-        throw new Error("Fixture descriptor close unavailable");
-      }
-      return originalClose.call(this);
-    });
+  interceptFileCloses(async ({ owner, close }) => {
+    owners.add(owner);
+    if (failClose) {
+      setImmediate(() => setImmediate(() => controller.abort("stop")));
+      throw new Error("Fixture descriptor close unavailable");
+    }
+    return close();
+  });
   try {
     const result = await inspectAnalysisView(
       { source: { kind: "evidence-file", path }, view: manifestView },
@@ -1434,7 +1432,6 @@ it("retries the owned descriptor when queued cancellation supersedes file cleanu
   } finally {
     failClose = false;
     await resources.close();
-    close.mockRestore();
   }
 });
 

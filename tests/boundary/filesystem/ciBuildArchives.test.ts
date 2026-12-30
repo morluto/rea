@@ -120,8 +120,17 @@ it("delivers tracked build inputs through sparse container and emulator archives
         "sparse-checkout": rules,
       });
 
-    const nixChecks = [
+    const nixInputs = [
+      "CHANGELOG.md",
+      "scripts/test-website.py",
+      "scripts/verify-real-browser.mjs",
+      "scripts/verify/advertised-schemas/tools/example.json",
+      "scripts/ci/plan.mjs",
+      "scripts/fixtures/browser-network-site.mjs",
+      "scripts/lint/new-comments.mjs",
+      "scripts/verify/apple/fixture.mjs",
       "src/adb/AdbCommand.test.ts",
+      "src/domain/desktop/zipArchive.fixture.ts",
       "tests/boundary/filesystem/nixToolchain.test.ts",
     ];
     const hostInputs =
@@ -143,6 +152,10 @@ it("delivers tracked build inputs through sparse container and emulator archives
       archive,
       "src/main.ts",
       "tsconfig.build.json",
+      "scripts/ci/install-npm-toolchain.mjs",
+      "scripts/ci/npm-toolchain-integrity.json",
+      "scripts/verify/clients/workspace.mjs",
+      "scripts/verify-codex-client.mjs",
       "scripts/verify/termux/in-app.sh",
       "scripts/verify/termux/jvm-in-app.sh",
       ...(target === "nix"
@@ -152,12 +165,12 @@ it("delivers tracked build inputs through sparse container and emulator archives
     const paths = [
       ...inputs,
       ...hostInputs,
-      ...nixChecks,
+      ...nixInputs,
       "docs/releases/notes.json",
       "tests/acceptance/example.test.ts",
       "website/locales/fr/messages.po",
     ];
-    if (target === "nix") inputs.push(...nixChecks);
+    if (target === "nix") inputs.push(...nixInputs);
     const expected = inputs.toSorted();
     const backfill =
       target !== "termux" &&
