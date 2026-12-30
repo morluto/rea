@@ -33,7 +33,7 @@ it("counts the original bytes when checking the pointer limit", () => {
   });
 });
 
-it.each(["Test", "my_ext", "a-b", "a.b"])(
+it.each(["Test", "my_ext", "a-b", "a.b", "_", "1", "render+v2", "aé"])(
   "accepts the extension name %s that Git LFS reads",
   (name) => {
     expect(
@@ -42,7 +42,15 @@ it.each(["Test", "my_ext", "a-b", "a.b"])(
   },
 );
 
-it.each([".name", "-name"])(
+it("accepts a single priority digit and rejects a second", () => {
+  const extension = (priority: string) =>
+    parse(pointer.replace(version, `${version}ext-${priority}-test ${oid}\n`));
+  expect(extension("9")).toEqual({ oid, sizeBytes: "9223372036854775807" });
+  expect(extension("10")).toBeUndefined();
+  expect(extension("01")).toBeUndefined();
+});
+
+it.each([".name", "-name", "", "é"])(
   "leaves the extension name %s starting without a word character unclassified",
   (name) => {
     expect(
