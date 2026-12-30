@@ -741,11 +741,12 @@ export const createCliResultOutput = (
 
       if (format === "toon" && hasUnpairedSurrogate(window.text))
         return refuseUnrepresentableText();
+      const data = window.truncated ? window.text : filtered;
       const outputDocument = options.fullOutput
         ? formatCliOutput(
             {
               ok: true,
-              data: window.truncated ? window.text : filtered,
+              ...(data === undefined && ownsFilteredOutput ? {} : { data }),
               meta: window.truncated
                 ? tokenWindowMeta(resultMeta(metadata), window.nextOffset)
                 : meta,

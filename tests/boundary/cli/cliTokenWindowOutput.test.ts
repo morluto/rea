@@ -88,6 +88,39 @@ describe("successful CLI token windows", () => {
     },
   );
 
+  it.each([
+    { format: "default output", flags: [] },
+    { format: "--format toon", flags: ["--format", "toon"] },
+  ])(
+    "omits a missing selection from a fitting full-output TOON window ($format)",
+    async ({ flags: formatFlags }) => {
+      const render = async (...windowFlags: string[]) => {
+        const { output, text } = captureResultOutput([
+          "fixture",
+          ...formatFlags,
+          "--full-output",
+          "--filter-output",
+          "missing",
+          ...windowFlags,
+        ]);
+        await output?.write(
+          { value: 1 },
+          { command: "fixture", duration: "0ms" },
+        );
+        return text();
+      };
+      for (const windowFlags of [
+        ["--token-limit", "1000"],
+        ["--token-offset", "0"],
+      ]) {
+        const page = await render(...windowFlags);
+        expect(page).not.toContain("data:");
+        expect(page).toContain("meta:");
+        expect(page).toBe(await render());
+      }
+    },
+  );
+
   it("preserves an existing final newline when the whole result fits", async () => {
     const page = await renderWindow("abcdefghij\n", 0, 1000);
     expect(page.handled).toBe(true);
