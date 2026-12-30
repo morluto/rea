@@ -713,6 +713,28 @@ it("reports the link-time banner after the kbuild placeholder banner", async () 
   }
 });
 
+it("reports the dated banner of an Ubuntu 6.8 kernel after its undated placeholder", async () => {
+  const head =
+    "Linux version 6.8.0-71-generic (buildd@lcy02-amd64-053) (x86_64-linux-gnu-gcc-13 (Ubuntu 13.3.0-6ubuntu2~24.04) 13.3.0, GNU ld (GNU Binutils for Ubuntu) 2.42) #71-Ubuntu SMP PREEMPT_DYNAMIC ";
+  const signature = " (Ubuntu 6.8.0-71.71-generic 6.8.12)";
+  const placeholder = `${head}${signature}`;
+  const linked = `${head}Tue Jul 22 16:52:38 UTC 2025${signature}`;
+  expect(
+    (await parse(Buffer.from(`${placeholder}\n\0${linked}\n`))).banner,
+  ).toMatchObject({
+    text: linked,
+    location: { offset: placeholder.length + 2 },
+  });
+  expect((await parse(Buffer.from(`${placeholder}\n`))).banner).toMatchObject({
+    text: placeholder,
+    location: { offset: 0 },
+  });
+  const singleDigitDay = `${head}Tue Jul  1 16:52:38 UTC 2025${signature}`;
+  expect(
+    (await parse(Buffer.from(`${singleDigitDay}\n\0${linked}\n`))).banner,
+  ).toMatchObject({ text: singleDigitDay, location: { offset: 0 } });
+});
+
 it("honors an abort raised while the parse is running", async () => {
   const input = inspectKernelBuildConfigInputSchema.parse({
     path: artifactPath,
