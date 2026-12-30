@@ -21,6 +21,8 @@
 - Return promptly when a desktop directory inspection is cancelled while waiting for an earlier inspection to finish cleanup. REA continues the earlier cleanup. [#1065](https://github.com/morluto/rea/issues/1065).
 - Report malformed PE export directories when a required address, name, or ordinal table has a zero RVA. The failure names the field and its file offset. [#25678](https://github.com/morluto/rea/pull/25678). Thanks @2SinceJuly.
 
+- Request `compact: true` to share repeated fields across full Evidence records. MCP clients can reuse an unchanged `binary_session` inventory and still receive current session counts.
+
 - Read the ARM64 PE exception directory in `inspect_pe_unwind_ranges`, with the packed or `.xdata` unwind fields of each entry. Packed entries have no unwind record, so `unwind_rva` can now be `null`, as can `end_rva` when an entry cannot be decoded. [#25011](https://github.com/morluto/rea/issues/25011).
 
 - Identify the application and its state directories in desktop entries that use a qualified Flatpak reference. [#25651](https://github.com/morluto/rea/pull/25651). Thanks @2SinceJuly.
