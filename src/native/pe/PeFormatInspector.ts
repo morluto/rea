@@ -6,7 +6,10 @@ import {
 } from "../../domain/native/peImage.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
 import { parsePeCertificatesFromBytes } from "./PeCertificateParser.js";
-import { parsePeRichHeader, type PeRichHeader } from "./PeRichHeaderParser.js";
+import {
+  inspectPeRichHeader,
+  type PeRichHeader,
+} from "./PeRichHeaderParser.js";
 
 export interface PeSectionInfo {
   readonly name: string;
@@ -233,6 +236,9 @@ export const inspectPeFormat = (buffer: Buffer): PeFormatReport | null => {
     limitations.push(certLimitation);
   }
 
+  const richInspection = inspectPeRichHeader(buffer);
+  limitations.push(...richInspection.limitations);
+
   const { sections, scannedBytes } = buildSectionInfo(buffer, image.sections);
   const overallEntropy =
     scannedBytes + buffer.length <= MAX_TOTAL_SECTION_SCAN_BYTES
@@ -257,7 +263,7 @@ export const inspectPeFormat = (buffer: Buffer): PeFormatReport | null => {
     dllCharacteristics: decodeDllCharacteristics(image.dll_characteristics),
     sections,
     dataDirectories,
-    richHeader: parsePeRichHeader(buffer) ?? undefined,
+    richHeader: richInspection.richHeader ?? undefined,
     authenticode,
     overallEntropy,
     limitations,

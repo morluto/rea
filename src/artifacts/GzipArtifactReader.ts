@@ -1,12 +1,11 @@
-import { createGunzip } from "node:zlib";
-import { Readable } from "node:stream";
+import type { Readable } from "node:stream";
+import { setImmediate } from "node:timers/promises";
 import { basename } from "node:path";
 import type { FileHandle } from "node:fs/promises";
 
 import { readUint16At } from "../domain/binaryContainer.js";
 import type { ArtifactCommand } from "../domain/artifactGraph.js";
 import { hasGzipHeader } from "../domain/tarFormat.js";
-import { readFileHandleChunks } from "../filesystem/readFileHandleChunks.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import {
@@ -14,13 +13,12 @@ import {
   ArtifactFileSource,
   ArtifactReaderFailure,
   ArtifactResourceScope,
+  artifactFormatFailure,
   artifactReadCancelledBy,
   assertArtifactReadActive,
   assertProducedEntry,
   copyArtifactEntry,
-  malformedArtifact,
   normalizeArtifactPath,
-  truncatedArtifact,
   type ArtifactEntry,
   type ArtifactReader,
   type ArtifactTraversalOptions,
@@ -28,10 +26,14 @@ import {
 import { readArtifactFileBytes } from "./ArtifactFileRange.js";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
 import { OwnedAsyncArtifactStreams } from "./OwnedAsyncArtifactStreams.js";
+import {
+  GzipTarStream,
+  TarStreamEnded,
+  type TrailingCarrierBytes,
+} from "./tar/TarByteStream.js";
 
 const MAX_GZIP_FNAME_BYTES = 4_096;
 const CHUNK_BYTES = 64 * 1024;
-const QUEUE_HIGH_WATER_BYTES = 1024 * 1024;
 
 const normalizeSafeGzipFilename = (name: string): string | null => {
   if (name.includes("/") || name.includes("\\") || /^[A-Za-z]:/u.test(name)) {
@@ -154,48 +156,37 @@ const resolveGzipOriginalFilename = async (
   };
 };
 
-async function* compressedChunks(
-  handle: Pick<FileHandle, "read">,
-  size: number,
-  signal: AbortSignal,
-): AsyncGenerator<Buffer> {
-  if (size <= 0) return;
-  yield* readFileHandleChunks(handle, { start: 0, end: size - 1, signal });
-}
+const trailingCarrierLimitations = (
+  tail: TrailingCarrierBytes,
+): readonly string[] =>
+  tail.nonZeroBytes > 0
+    ? [
+        `${String(tail.nonZeroBytes)} non-zero byte(s) follow the gzip stream at file offset ${String(tail.offset)}; they were not inventoried.`,
+      ]
+    : [];
 
 const gzipStreamFailure = (
   cause: unknown,
-  signal: AbortSignal,
-  source: "input" | "gunzip",
+  signal?: AbortSignal,
 ): ArtifactReaderFailure => {
   if (cause instanceof ArtifactReaderFailure) return cause;
-  if (artifactReadCancelledBy(cause, signal) || signal.aborted) {
+  if (cause instanceof TarStreamEnded) {
+    return artifactFormatFailure(cause.failure, { cause });
+  }
+  if (artifactReadCancelledBy(cause, signal) || signal?.aborted === true) {
     return new ArtifactReaderFailure(
       "cancelled",
       "GZIP member read cancelled",
       {
-        cause: signal.reason ?? cause,
+        cause: signal?.reason ?? cause,
       },
     );
   }
-  const message = errorMessage(cause);
-  if (source === "input") {
-    return new ArtifactReaderFailure(
-      "io",
-      `GZIP carrier read error: ${message}`,
-      { cause },
-    );
-  }
-  const code =
-    cause instanceof Error && "code" in cause ? String(cause.code) : undefined;
-  if (code === "Z_BUF_ERROR") {
-    return truncatedArtifact("gzip", `GZIP stream is truncated: ${message}`, {
-      cause,
-    });
-  }
-  return malformedArtifact("gzip", `GZIP decompression error: ${message}`, {
-    cause,
-  });
+  return new ArtifactReaderFailure(
+    "io",
+    `GZIP carrier read error: ${errorMessage(cause)}`,
+    { cause },
+  );
 };
 
 export class GzipArtifactReader implements ArtifactReader {
@@ -213,6 +204,7 @@ export class GzipArtifactReader implements ArtifactReader {
   );
   readonly #expandedBytes: number | undefined;
   #cachedEntry: ArtifactEntry | undefined;
+  #observedTail: TrailingCarrierBytes | undefined;
   #closing = false;
 
   constructor(
@@ -249,11 +241,15 @@ export class GzipArtifactReader implements ArtifactReader {
     });
     this.#assertOpen(signal);
     const current = this.#cachedEntry!;
-    options?.onCoverage?.({
-      status: "complete",
-      limitations: [...current.limitations],
-    });
     yield copyArtifactEntry(current);
+    this.#assertOpen(signal);
+    const tail = await this.#scope.run(() => this.#inspectTail(signal));
+    this.#assertOpen(signal);
+    const tailLimitations = trailingCarrierLimitations(tail);
+    options?.onCoverage?.({
+      status: tailLimitations.length === 0 ? "complete" : "unknown",
+      limitations: [...current.limitations, ...tailLimitations],
+    });
   }
 
   async open(entry: ArtifactEntry, signal?: AbortSignal): Promise<Readable> {
@@ -283,6 +279,7 @@ export class GzipArtifactReader implements ArtifactReader {
     await this.#scope.close();
     await this.#source.close();
     this.#cachedEntry = undefined;
+    this.#observedTail = undefined;
     this.#preparation.clear();
   }
 
@@ -323,95 +320,74 @@ export class GzipArtifactReader implements ArtifactReader {
     };
   }
 
+  #createMemberStream(
+    handle: Pick<FileHandle, "read">,
+    size: number,
+    budget: ArtifactExpansionBudget,
+  ): GzipTarStream {
+    return new GzipTarStream(
+      handle,
+      size,
+      (bytes) => {
+        const refusal = budget.charge(bytes, "lower-bound");
+        if (refusal !== undefined) throw refusal;
+      },
+      "gzip",
+    );
+  }
+
+  async #inspectTail(signal?: AbortSignal): Promise<TrailingCarrierBytes> {
+    if (this.#observedTail !== undefined) return this.#observedTail;
+    const { handle, initial } = await this.#source.read(signal);
+    this.#assertOpen(signal);
+    const budget = ArtifactExpansionBudget.forArtifact(
+      initial.size,
+      this.#expandedBytes,
+      "memory",
+    );
+    const stream = this.#createMemberStream(handle, initial.size, budget);
+    try {
+      for (let chunks = 0; ; chunks += 1) {
+        if (chunks % 64 === 63) await setImmediate();
+        this.#assertOpen(signal);
+        const skipped = await stream.skip(CHUNK_BYTES, signal);
+        if (skipped === 0) break;
+      }
+      const tail = await stream.trailingCarrierNonZero(signal);
+      await this.#source.read(signal);
+      this.#assertOpen(signal);
+      this.#observedTail = tail;
+      return tail;
+    } catch (cause: unknown) {
+      throw gzipStreamFailure(cause, signal);
+    } finally {
+      stream.close();
+    }
+  }
+
   async *#decompressChunks(
     handle: Pick<FileHandle, "read">,
     size: number,
     budget: ArtifactExpansionBudget,
     signal: AbortSignal,
   ): AsyncGenerator<Buffer> {
-    const input = Readable.from(compressedChunks(handle, size, signal), {
-      objectMode: false,
-    });
-    const gunzip = createGunzip();
-    const queue: Buffer[] = [];
-    let queuedBytes = 0;
-    const streamState: {
-      status: "open" | "ended" | "failed";
-      failure?: ArtifactReaderFailure;
-    } = { status: "open" };
-    let wake: (() => void) | undefined;
-
-    const notify = (): void => {
-      const resolve = wake;
-      wake = undefined;
-      resolve?.();
-    };
-
-    const fail = (cause: unknown, source: "input" | "gunzip"): void => {
-      if (streamState.status === "open") {
-        streamState.status = "failed";
-        streamState.failure = gzipStreamFailure(cause, signal, source);
-      }
-      input.unpipe(gunzip);
-      if (!input.destroyed) input.destroy();
-      if (!gunzip.destroyed) gunzip.destroy();
-      notify();
-    };
-
-    input.on("error", (cause: unknown) => fail(cause, "input"));
-    gunzip.on("error", (cause: unknown) => fail(cause, "gunzip"));
-    gunzip.on("data", (chunk: Buffer) => {
-      if (streamState.status !== "open") return;
-      const refusal = budget.charge(chunk.length, "lower-bound");
-      if (refusal !== undefined) {
-        fail(refusal, "gunzip");
-        return;
-      }
-      queue.push(chunk);
-      queuedBytes += chunk.length;
-      if (queuedBytes > QUEUE_HIGH_WATER_BYTES) gunzip.pause();
-      notify();
-    });
-    gunzip.once("end", () => {
-      if (streamState.status === "open") streamState.status = "ended";
-      notify();
-    });
-
-    input.pipe(gunzip);
-
-    const onAbort = (): void => {
-      fail(
-        new ArtifactReaderFailure("cancelled", "GZIP member read cancelled", {
-          cause: signal.reason,
-        }),
-        "input",
-      );
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-    if (signal.aborted) onAbort();
-
+    const stream = this.#createMemberStream(handle, size, budget);
     try {
-      for (;;) {
-        assertArtifactReadActive(signal);
-        const next = queue.shift();
-        if (next !== undefined) {
-          queuedBytes -= next.length;
-          if (queuedBytes <= QUEUE_HIGH_WATER_BYTES / 2) gunzip.resume();
-          yield next;
-          continue;
-        }
-        if (streamState.status === "ended") return;
-        if (streamState.status === "failed") throw streamState.failure!;
-        gunzip.resume();
-        await new Promise<void>((resolve) => {
-          wake = resolve;
-        });
+      for (let chunks = 0; ; chunks += 1) {
+        if (chunks % 64 === 63) await setImmediate();
+        this.#assertOpen(signal);
+        const chunk = await stream.read(CHUNK_BYTES, signal);
+        if (chunk.length === 0) break;
+        yield chunk;
       }
+      const tail = await stream.trailingCarrierNonZero(signal);
+      await this.#source.read(signal);
+      this.#assertOpen(signal);
+      this.#observedTail = tail;
+    } catch (cause: unknown) {
+      throw gzipStreamFailure(cause, signal);
     } finally {
-      signal.removeEventListener("abort", onAbort);
-      input.unpipe(gunzip);
-      if (!input.destroyed) input.destroy();
-      if (!gunzip.destroyed) gunzip.destroy();
+      stream.close();
     }
   }
 }

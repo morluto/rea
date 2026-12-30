@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { pkcs7SignedDataFixture } from "./PeCertificates.fixture.js";
 import { inspectPeFormat } from "./PeFormatInspector.js";
-import { parsePeRichHeader } from "./PeRichHeaderParser.js";
+import {
+  DEFAULT_MAX_RICH_HEADER_SCAN_BYTES,
+  DEFAULT_MAX_RICH_RECORDS,
+  inspectPeRichHeader,
+  parsePeRichHeader,
+} from "./PeRichHeaderParser.js";
 
 const align8 = (value: number): number => Math.ceil(value / 8) * 8;
 
@@ -171,6 +176,99 @@ describe("PeFormatInspector", () => {
     misaligned.writeUInt32LE(xorKey, 0x68);
     misaligned.writeUInt32LE(0, 0x6c);
     expect(parsePeRichHeader(misaligned)).toBeNull();
+  });
+
+  it("bounds Rich Header record retention and scan extent and reports omitted coverage", () => {
+    const xorKey = 0x11223344;
+    const totalRecords = DEFAULT_MAX_RICH_RECORDS + 200;
+    const dansOffset = 0x40;
+    const richOffset = dansOffset + 16 + totalRecords * 8;
+    const peOffset = richOffset + 16;
+    const wideRecordBuf = Buffer.alloc(peOffset + 512, 0);
+    wideRecordBuf.write("MZ", 0, "ascii");
+    wideRecordBuf.writeUInt32LE(peOffset, 0x3c);
+    wideRecordBuf.writeUInt32LE(0x536e6144 ^ xorKey, dansOffset);
+    wideRecordBuf.writeUInt32LE(xorKey, dansOffset + 4);
+    wideRecordBuf.writeUInt32LE(xorKey, dansOffset + 8);
+    wideRecordBuf.writeUInt32LE(xorKey, dansOffset + 12);
+    for (let i = 0; i < totalRecords; i += 1) {
+      const at = dansOffset + 16 + i * 8;
+      wideRecordBuf.writeUInt32LE(
+        (((0x0103 << 16) | 29244) ^ xorKey) >>> 0,
+        at,
+      );
+      wideRecordBuf.writeUInt32LE(((i + 1) ^ xorKey) >>> 0, at + 4);
+    }
+    wideRecordBuf.writeUInt32LE(0x68636952, richOffset);
+    wideRecordBuf.writeUInt32LE(xorKey, richOffset + 4);
+    wideRecordBuf.write("PE\0\0", peOffset, "ascii");
+    wideRecordBuf.writeUInt16LE(0x8664, peOffset + 4);
+    wideRecordBuf.writeUInt16LE(0, peOffset + 6);
+    wideRecordBuf.writeUInt16LE(240, peOffset + 20);
+    wideRecordBuf.writeUInt16LE(0x0022, peOffset + 22);
+    const optOffset = peOffset + 24;
+    wideRecordBuf.writeUInt16LE(0x20b, optOffset);
+    wideRecordBuf.writeUInt32LE(0x1000, optOffset + 32);
+    wideRecordBuf.writeUInt32LE(0x200, optOffset + 36);
+    wideRecordBuf.writeUInt32LE(0x4000, optOffset + 56);
+    wideRecordBuf.writeUInt32LE(peOffset + 264, optOffset + 60);
+    wideRecordBuf.writeUInt16LE(3, optOffset + 68);
+    wideRecordBuf.writeUInt32LE(16, optOffset + 108);
+
+    const cappedRich = parsePeRichHeader(wideRecordBuf);
+    expect(cappedRich).not.toBeNull();
+    expect(cappedRich?.declaredRecordCount).toBe(totalRecords);
+    expect(cappedRich?.records).toHaveLength(DEFAULT_MAX_RICH_RECORDS);
+    expect(cappedRich?.limitations[0]).toMatch(/200 omitted/);
+
+    const cappedReport = inspectPeFormat(wideRecordBuf);
+    expect(cappedReport?.richHeader?.records).toHaveLength(
+      DEFAULT_MAX_RICH_RECORDS,
+    );
+    expect(cappedReport?.limitations.join(" ")).toMatch(/200 omitted/);
+
+    const beyondScanPeOffset = 0x40 + DEFAULT_MAX_RICH_HEADER_SCAN_BYTES + 128;
+    const beyondScanBuf = Buffer.alloc(beyondScanPeOffset + 512, 0);
+    beyondScanBuf.write("MZ", 0, "ascii");
+    beyondScanBuf.writeUInt32LE(beyondScanPeOffset, 0x3c);
+    const lateDans = beyondScanPeOffset - 32;
+    const lateRich = lateDans + 24;
+    beyondScanBuf.writeUInt32LE(0x536e6144 ^ xorKey, lateDans);
+    beyondScanBuf.writeUInt32LE(xorKey, lateDans + 4);
+    beyondScanBuf.writeUInt32LE(xorKey, lateDans + 8);
+    beyondScanBuf.writeUInt32LE(xorKey, lateDans + 12);
+    beyondScanBuf.writeUInt32LE(
+      (((0x0103 << 16) | 29244) ^ xorKey) >>> 0,
+      lateDans + 16,
+    );
+    beyondScanBuf.writeUInt32LE((1 ^ xorKey) >>> 0, lateDans + 20);
+    beyondScanBuf.writeUInt32LE(0x68636952, lateRich);
+    beyondScanBuf.writeUInt32LE(xorKey, lateRich + 4);
+    beyondScanBuf.write("PE\0\0", beyondScanPeOffset, "ascii");
+    beyondScanBuf.writeUInt16LE(0x8664, beyondScanPeOffset + 4);
+    beyondScanBuf.writeUInt16LE(0, beyondScanPeOffset + 6);
+    beyondScanBuf.writeUInt16LE(240, beyondScanPeOffset + 20);
+    beyondScanBuf.writeUInt16LE(0x0022, beyondScanPeOffset + 22);
+    const lateOptOffset = beyondScanPeOffset + 24;
+    beyondScanBuf.writeUInt16LE(0x20b, lateOptOffset);
+    beyondScanBuf.writeUInt32LE(0x1000, lateOptOffset + 32);
+    beyondScanBuf.writeUInt32LE(0x200, lateOptOffset + 36);
+    beyondScanBuf.writeUInt32LE(0x4000, lateOptOffset + 56);
+    beyondScanBuf.writeUInt32LE(beyondScanPeOffset + 264, lateOptOffset + 60);
+    beyondScanBuf.writeUInt16LE(3, lateOptOffset + 68);
+    beyondScanBuf.writeUInt32LE(16, lateOptOffset + 108);
+
+    const boundedScan = inspectPeRichHeader(beyondScanBuf);
+    expect(boundedScan.richHeader).toBeNull();
+    expect(boundedScan.limitations[0]).toMatch(
+      /scan stopped after 65536 bytes/,
+    );
+
+    const boundedReport = inspectPeFormat(beyondScanBuf);
+    expect(boundedReport?.richHeader).toBeUndefined();
+    expect(boundedReport?.limitations.join(" ")).toMatch(
+      /scan stopped after 65536 bytes/,
+    );
   });
 
   it("rejects short, invalid, or truncated optional headers and data-directory tables", () => {

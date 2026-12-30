@@ -227,14 +227,15 @@ describe("GzipArtifactReader", () => {
       const initial = await handle.stat();
       const reader = new GzipArtifactReader(gzipPath, { handle, initial });
       try {
-        const entries = [];
-        for await (const entry of reader.entries()) entries.push(entry);
-        const stream = await reader.open(entries[0]!);
         let caught: unknown;
-        try {
-          await drainStream(stream);
-        } catch (cause: unknown) {
-          caught = cause;
+        for await (const entry of reader.entries()) {
+          const stream = await reader.open(entry);
+          try {
+            await drainStream(stream);
+          } catch (cause: unknown) {
+            caught = cause;
+          }
+          break;
         }
         expect(caught).toBeInstanceOf(ArtifactReaderFailure);
         expect(caught).toMatchObject({ reason: "malformed" });
@@ -262,23 +263,156 @@ describe("GzipArtifactReader", () => {
         1024,
       );
       try {
-        const entries = [];
-        for await (const entry of reader.entries()) entries.push(entry);
-        const stream = await reader.open(entries[0]!);
         let caught: unknown;
-        try {
-          await drainStream(stream);
-        } catch (cause: unknown) {
-          caught = cause;
+        for await (const entry of reader.entries()) {
+          const stream = await reader.open(entry);
+          try {
+            await drainStream(stream);
+          } catch (cause: unknown) {
+            caught = cause;
+          }
+          const abort = new AbortController();
+          const stream2 = await reader.open(entry, abort.signal);
+          abort.abort("stop");
+          await expect(drainStream(stream2)).rejects.toMatchObject({
+            reason: "cancelled",
+          });
+          break;
         }
         expect(caught).toBeInstanceOf(ArtifactReaderFailure);
         expect(caught).toMatchObject({ reason: "limit" });
+      } finally {
+        await reader.close();
+      }
+      await expect(handle.stat()).resolves.toBeDefined();
+    } finally {
+      await owner.close();
+    }
+  });
 
-        const abort = new AbortController();
-        const stream2 = await reader.open(entries[0]!, abort.signal);
-        abort.abort("stop");
-        await expect(drainStream(stream2)).rejects.toMatchObject({
-          reason: "cancelled",
+  it("reports unknown coverage when non-zero bytes follow GZIP zero padding and keeps zero-only padding complete", async () => {
+    const tempDir = await createTestTempDirectory("rea-gzip-tail-");
+    const payload = Buffer.from("primary gzip payload");
+    const compressed = gzipSync(payload);
+    const paddedNonZeroPath = join(tempDir, "padded-nonzero.gz");
+    const paddedZeroOnlyPath = join(tempDir, "padded-zero.gz");
+    const trailing = Buffer.from("APPENDED");
+    await writeFile(
+      paddedNonZeroPath,
+      Buffer.concat([compressed, Buffer.alloc(16, 0), trailing]),
+    );
+    await writeFile(
+      paddedZeroOnlyPath,
+      Buffer.concat([compressed, Buffer.alloc(16, 0)]),
+    );
+
+    const streamingReader = new GzipArtifactReader(paddedNonZeroPath);
+    try {
+      const coverages: unknown[] = [];
+      const chunks: Buffer[] = [];
+      for await (const entry of streamingReader.entries(undefined, {
+        onCoverage: (cov) => coverages.push(cov),
+      })) {
+        const stream = await streamingReader.open(entry);
+        for await (const chunk of stream) chunks.push(Buffer.from(chunk));
+      }
+      expect(Buffer.concat(chunks).equals(payload)).toBe(true);
+      expect(coverages).toEqual([
+        {
+          status: "unknown",
+          limitations: [
+            `${String(trailing.length)} non-zero byte(s) follow the gzip stream at file offset ${String(compressed.length)}; they were not inventoried.`,
+          ],
+        },
+      ]);
+    } finally {
+      await streamingReader.close();
+    }
+
+    const entriesOnlyReader = new GzipArtifactReader(paddedNonZeroPath);
+    try {
+      const coverages: unknown[] = [];
+      for await (const _entry of entriesOnlyReader.entries(undefined, {
+        onCoverage: (cov) => coverages.push(cov),
+      })) {
+        expect(_entry.path).toBe("padded-nonzero");
+      }
+      expect(coverages).toEqual([
+        {
+          status: "unknown",
+          limitations: [
+            `${String(trailing.length)} non-zero byte(s) follow the gzip stream at file offset ${String(compressed.length)}; they were not inventoried.`,
+          ],
+        },
+      ]);
+    } finally {
+      await entriesOnlyReader.close();
+    }
+
+    const zeroOnlyReader = new GzipArtifactReader(paddedZeroOnlyPath);
+    try {
+      const coverages: unknown[] = [];
+      for await (const _entry of zeroOnlyReader.entries(undefined, {
+        onCoverage: (cov) => coverages.push(cov),
+      })) {
+        expect(_entry.path).toBe("padded-zero");
+      }
+      expect(coverages).toEqual([{ status: "complete", limitations: [] }]);
+    } finally {
+      await zeroOnlyReader.close();
+    }
+  });
+
+  it("revalidates carrier identity before returning successful EOF", async () => {
+    const tempDir = await createTestTempDirectory("rea-gzip-revalidate-");
+    const gzipPath = join(tempDir, "concurrent.gz");
+    const original = gzipSync(Buffer.from("same decompressed content"));
+    await writeFile(gzipPath, original);
+
+    const handle = await open(gzipPath, "r");
+    const owner = new OwnedFileHandle(handle);
+    try {
+      const initial = await handle.stat();
+      let mutated = false;
+      const wrappedHandle = new Proxy(handle, {
+        get(target, prop, receiver) {
+          if (prop === "stat") {
+            return async () => {
+              const observed = await target.stat();
+              if (!mutated) return observed;
+              return Object.assign(
+                Object.create(Object.getPrototypeOf(observed)),
+                observed,
+                {
+                  mtimeMs: observed.mtimeMs + 1000,
+                },
+              );
+            };
+          }
+          const value = Reflect.get(target, prop, receiver);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      const reader = new GzipArtifactReader(gzipPath, {
+        handle: wrappedHandle,
+        initial,
+      });
+      try {
+        let caught: unknown;
+        for await (const entry of reader.entries()) {
+          const stream = await reader.open(entry);
+          mutated = true;
+          try {
+            await drainStream(stream);
+          } catch (cause: unknown) {
+            caught = cause;
+          }
+          break;
+        }
+        expect(caught).toBeInstanceOf(ArtifactReaderFailure);
+        expect(caught).toMatchObject({
+          reason: "integrity",
+          integrityCheck: "container-identity",
         });
       } finally {
         await reader.close();

@@ -64,11 +64,13 @@ it.each(formats)(
       ok: true,
       value: {
         ...format,
+        entryPointRva: 0,
         imageBase: format.bits === 64 ? 0xfedcba9876540000n : 0x87650000n,
         sectionAlignment: 0x1000,
         fileAlignment: 0x200,
         sizeOfImage: 0,
         sizeOfHeaders: 0xffffffff,
+        subsystem: 0,
         dllCharacteristics: 0,
         directoryCountOffset: format.directoryOffset - 4,
         directoryCount: 0,
@@ -172,6 +174,7 @@ it.each(formats)(
     bytes.writeUInt32LE(0x400, 60);
     const fixed = readPeOptionalHeaderFixedFields(bytes);
     if (!fixed.ok) throw new Error(fixed.error.message);
+    expect(fixed.value.subsystem).toBeNull();
     expect(fixed.value.dllCharacteristics).toBeNull();
     expect(fixed.value.sizeOfHeaders).toBe(0x400);
     expect(fixed.value.sizeOfImage).toBe(0x1000);
@@ -183,12 +186,16 @@ it.each(formats)(
 );
 
 it.each(formats)(
-  "copies $format DllCharacteristics from the fixed optional-header fields",
+  "copies $format AddressOfEntryPoint, Subsystem and DllCharacteristics from the fixed optional-header fields",
   (format) => {
     const bytes = header(format, 0);
+    bytes.writeUInt32LE(0x2468, 16);
+    bytes.writeUInt16LE(3, 68);
     bytes.writeUInt16LE(0x4160, 70);
     const result = readPeOptionalHeaderStructure(bytes);
     if (!result.ok) throw new Error(result.error.message);
+    expect(result.value.entryPointRva).toBe(0x2468);
+    expect(result.value.subsystem).toBe(3);
     expect(result.value.dllCharacteristics).toBe(0x4160);
   },
 );
@@ -209,11 +216,13 @@ it("honors a Uint8Array window and detaches facts from later source changes", ()
   backing.fill(0);
   expect(result.value).toEqual({
     ...formats[1],
+    entryPointRva: 0,
     imageBase: 0xfedcba9876540000n,
     sectionAlignment: 0x1000,
     fileAlignment: 0x200,
     sizeOfImage: 0,
     sizeOfHeaders: 0x400,
+    subsystem: 0,
     dllCharacteristics: 0,
     directoryCountOffset: formats[1].directoryOffset - 4,
     directoryCount: 1,

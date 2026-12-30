@@ -12,8 +12,23 @@ export interface PeRichHeader {
   readonly xorKey: number;
   readonly offset: number;
   readonly length: number;
+  readonly declaredRecordCount: number;
   readonly records: readonly PeRichRecord[];
+  readonly limitations: readonly string[];
 }
+
+export interface PeRichHeaderOptions {
+  readonly maxScanBytes?: number | undefined;
+  readonly maxRecords?: number | undefined;
+}
+
+export interface PeRichHeaderInspection {
+  readonly richHeader: PeRichHeader | null;
+  readonly limitations: readonly string[];
+}
+
+export const DEFAULT_MAX_RICH_HEADER_SCAN_BYTES = 64 * 1024;
+export const DEFAULT_MAX_RICH_RECORDS = 1024;
 
 const RICH_MAGIC = 0x68636952;
 const DANS_MAGIC = 0x536e6144;
@@ -57,22 +72,52 @@ const PROD_ID_TOOLS: Readonly<Record<number, { name: string; vs: string }>> = {
   0x010d: { name: "Linker1930", vs: "VS 2022" },
 };
 
-export const parsePeRichHeader = (buffer: Buffer): PeRichHeader | null => {
-  if (buffer.length < 128) return null;
+const resolveLimit = (value: number | undefined, fallback: number): number =>
+  value === undefined || !Number.isFinite(value)
+    ? fallback
+    : Math.max(0, Math.floor(value));
+
+export const inspectPeRichHeader = (
+  buffer: Buffer,
+  options?: PeRichHeaderOptions,
+): PeRichHeaderInspection => {
+  if (buffer.length < 128) return { richHeader: null, limitations: [] };
   const reader = new BinaryReader(buffer, true, "pe");
 
   const peOffset = reader.u32(0x3c);
-  if (peOffset < 64 || peOffset > buffer.length) return null;
+  if (peOffset < 64 || peOffset > buffer.length) {
+    return { richHeader: null, limitations: [] };
+  }
+
+  const maxScanBytes = resolveLimit(
+    options?.maxScanBytes,
+    DEFAULT_MAX_RICH_HEADER_SCAN_BYTES,
+  );
+  const maxRecords = resolveLimit(
+    options?.maxRecords,
+    DEFAULT_MAX_RICH_RECORDS,
+  );
+  const scanEnd = Math.min(peOffset, 0x40 + maxScanBytes);
 
   let richOffset = -1;
-  for (let offset = 0x40; offset <= peOffset - 8; offset += 4) {
+  for (let offset = 0x40; offset <= scanEnd - 8; offset += 4) {
     if (reader.u32(offset) === RICH_MAGIC) {
       richOffset = offset;
       break;
     }
   }
 
-  if (richOffset === -1 || richOffset + 8 > buffer.length) return null;
+  if (richOffset === -1 || richOffset + 8 > buffer.length) {
+    return {
+      richHeader: null,
+      limitations:
+        scanEnd < peOffset
+          ? [
+              `PE Rich header scan stopped after ${String(maxScanBytes)} bytes before e_lfanew (0x${peOffset.toString(16)}); any Rich header beyond that range was omitted.`,
+            ]
+          : [],
+    };
+  }
 
   const xorKey = reader.u32(richOffset + 4);
 
@@ -85,12 +130,19 @@ export const parsePeRichHeader = (buffer: Buffer): PeRichHeader | null => {
     }
   }
 
-  if (dansOffset === -1 || dansOffset + 16 > richOffset) return null;
+  if (dansOffset === -1 || dansOffset + 16 > richOffset) {
+    return { richHeader: null, limitations: [] };
+  }
   const recordsByteLength = richOffset - (dansOffset + 16);
-  if (recordsByteLength % 8 !== 0) return null;
+  if (recordsByteLength % 8 !== 0) {
+    return { richHeader: null, limitations: [] };
+  }
 
+  const declaredRecordCount = recordsByteLength / 8;
+  const retainedCount = Math.min(declaredRecordCount, maxRecords);
   const records: PeRichRecord[] = [];
-  for (let offset = dansOffset + 16; offset < richOffset; offset += 8) {
+  for (let index = 0; index < retainedCount; index += 1) {
+    const offset = dansOffset + 16 + index * 8;
     const dword1 = (reader.u32(offset) ^ xorKey) >>> 0;
     const count = (reader.u32(offset + 4) ^ xorKey) >>> 0;
 
@@ -107,10 +159,27 @@ export const parsePeRichHeader = (buffer: Buffer): PeRichHeader | null => {
     });
   }
 
+  const limitations =
+    declaredRecordCount > retainedCount
+      ? [
+          `PE Rich header declares ${String(declaredRecordCount)} records; only the first ${String(retainedCount)} were retained (${String(declaredRecordCount - retainedCount)} omitted).`,
+        ]
+      : [];
+
   return {
-    xorKey,
-    offset: dansOffset,
-    length: richOffset + 8 - dansOffset,
-    records,
+    richHeader: {
+      xorKey,
+      offset: dansOffset,
+      length: richOffset + 8 - dansOffset,
+      declaredRecordCount,
+      records,
+      limitations,
+    },
+    limitations,
   };
 };
+
+export const parsePeRichHeader = (
+  buffer: Buffer,
+  options?: PeRichHeaderOptions,
+): PeRichHeader | null => inspectPeRichHeader(buffer, options).richHeader;
