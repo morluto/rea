@@ -7,6 +7,7 @@ import { clientRegistrationEnvironmentDetails } from "../application/ClientRegis
 import { explicitSetupRegistrationEnvironment } from "../application/SetupRegistrationEnvironment.js";
 import {
   mcpProviderDeadlineAllowanceMs,
+  mcpProviderDeadlineControl,
   recommendedMcpToolTimeoutMs,
 } from "./mcpStartupPolicy.js";
 
@@ -14,6 +15,23 @@ const inputs = {
   ghidraStartupTimeoutMs: 330_000,
   hopperStartupTimeoutMs: 120_000,
 } as const;
+
+it("names the binding headless startup or request setting in deadline recovery", () => {
+  const selected = {
+    ...inputs,
+    analysisProvider: "binary-ninja-headless",
+    binaryNinjaStartupTimeoutMs: 120_000,
+  };
+  expect(mcpProviderDeadlineAllowanceMs(selected)).toBe(120_000);
+  expect(mcpProviderDeadlineControl(selected)).toBe(
+    "binary-ninja-headless.startup_timeout_ms",
+  );
+  const longer = { ...selected, providerRequestTimeoutMs: 900_000 };
+  expect(mcpProviderDeadlineAllowanceMs(longer)).toBe(900_000);
+  expect(mcpProviderDeadlineControl(longer)).toBe(
+    "the selected provider's request timeout",
+  );
+});
 
 describe("MCP tool deadline allowance for a Ghidra decompile limit", () => {
   it.each([

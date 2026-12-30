@@ -19,6 +19,7 @@ export const NATIVE_ANALYSIS_PROVIDER_IDS: ReadonlySet<string> = new Set([
   "ida",
   "binary-ninja",
   "kuna",
+  "binary-ninja-headless",
 ]);
 
 export const PROVIDER_REJECTION_CODES = [

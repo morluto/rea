@@ -5,6 +5,7 @@ import { isAppleDispatchMetadataTarget } from "../domain/native/objcSwiftMetadat
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import type { AppConfig } from "../config/types.js";
 import type { BinarySession } from "../application/binary/BinarySession.js";
+import { BinaryNinjaHeadlessProvider } from "../binaryNinjaHeadless/BinaryNinjaHeadlessProvider.js";
 import { HopperProvider } from "../hopper/HopperProvider.js";
 import { GhidraProvider } from "../ghidra/GhidraProvider.js";
 import { BinaryNinjaProvider } from "../binaryNinja/BinaryNinjaProvider.js";
@@ -74,6 +75,17 @@ const composeDeepBinarySession = (
     regexWorkerHeapRequest: config.regexWorkerHeapRequest,
   });
   const binaryNinja = new BinaryNinjaProvider(config);
+  const binaryNinjaHeadless = new BinaryNinjaHeadlessProvider(
+    config,
+    environment,
+    {
+      platform,
+      logger: logger.child({
+        layer: "bridge",
+        provider: "binary-ninja-headless",
+      }),
+    },
+  );
   const auxiliaryDeclarations = auxiliaryAnalysisProviderDeclarations(
     environment,
     platform,
@@ -88,7 +100,7 @@ const composeDeepBinarySession = (
     );
   return composeBinarySession(
     new AnalysisProviderRegistry(
-      [hopper, ghidra, ida, kuna, binaryNinja],
+      [hopper, ghidra, ida, kuna, binaryNinja, binaryNinjaHeadless],
       config.analysisProvider,
       nativeInspectionAvailable ? isAppleDispatchMetadataTarget : undefined,
     ),

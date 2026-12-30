@@ -38,6 +38,10 @@ import { settleConcurrent } from "./settleConcurrent.js";
 export interface DoctorDiagnostics {
   readonly nativeConfiguration?: DoctorProviderProbeHost["nativeConfiguration"];
   readonly checks: readonly DoctorCheck[];
+  readonly providerCheckOwners: ReadonlyMap<
+    DoctorCheck,
+    DoctorProviderInspection
+  >;
   readonly hopperPath?: string;
   readonly configuredHopperPath?: string;
   readonly staticProviderSettings?: StaticDoctorProviderSettings;
@@ -131,8 +135,13 @@ const collectProviderDiagnostics = async (
   if (timeout !== undefined) checks.push(timeout);
   checks.push(...runtimeConfigurationChecks(providerHost));
   if (hopperVersionCheck !== undefined) checks.push(hopperVersionCheck);
-  if (providerInspections !== undefined)
-    checks.push(...providerInspections.flatMap(providerDoctorChecks));
+  const providerCheckOwners = new Map<DoctorCheck, DoctorProviderInspection>();
+  for (const inspection of providerInspections ?? []) {
+    for (const check of providerDoctorChecks(inspection)) {
+      providerCheckOwners.set(check, inspection);
+      checks.push(check);
+    }
+  }
   if (ilspyCheck !== undefined) checks.push(ilspyCheck);
   if (hopperDemoCheck !== undefined) checks.push(hopperDemoCheck);
 
@@ -160,6 +169,7 @@ const collectProviderDiagnostics = async (
         };
   return {
     checks,
+    providerCheckOwners,
     nativeConfiguration: providerHost.nativeConfiguration,
     ...(hopperPath === undefined ? {} : { hopperPath }),
     ...(configuredHopperPath === undefined ? {} : { configuredHopperPath }),

@@ -31,10 +31,11 @@ import {
 const exec = promisify(execFile);
 const hopper = "package/bridge/hopper_bridge.py";
 const hexRays = "package/bridge/ida/hexrays_queries.py";
+const binaryNinja = "package/bridge/binaryninja/rea_binaryninja_bridge.py";
+const pythonSources = [hopper, hexRays, binaryNinja];
 const packedFiles = [
-  hopper,
+  ...pythonSources,
   "package/bridge/cutter/rea_bridge.py",
-  hexRays,
   "package/bridge/agentenv/capture.py",
   "package/bridge/agentenv/computer.py",
   "package/bridge/agentenv/solve.py",
@@ -96,17 +97,16 @@ it("parses packed Python without executing it or extracting archive members", as
   expect(command).toHaveBeenCalledTimes(1);
   expect(command.mock.calls[0]?.[1].slice(4)).toEqual([
     input.tarball,
-    hopper,
-    hexRays,
+    ...pythonSources,
   ]);
   expect(await readdir(input.workspace)).toEqual(["caller-owned.txt"]);
   expect(await readFile(sentinel, "utf8")).toBe("preserved\n");
 });
 
 it.each(["cwd", "pythonpath", "sitecustomize"] as const)(
-  "rejects invalid packed Python without importing ambient %s code",
+  "rejects invalid packed Binary Ninja Python without importing ambient %s code",
   async (kind) => {
-    const input = await fixture("def broken(:\n");
+    const input = await fixture("def broken(:\n", false, binaryNinja);
     const modules = join(input.workspace, "local modules");
     await mkdir(modules);
     const marker = join(input.workspace, "ambient-import-executed.txt");
@@ -178,6 +178,7 @@ try {
       code: 1,
       stderr: expect.stringContaining("SyntaxError"),
     });
+    expect(observation.stderr).toContain(binaryNinja);
     await expect(access(marker)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );

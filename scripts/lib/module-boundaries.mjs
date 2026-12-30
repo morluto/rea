@@ -32,6 +32,7 @@ const MIGRATED_PROVIDER_ROOTS = new Set([
   "signals",
   "android",
   "binaryNinja",
+  "binaryNinjaHeadless",
   "firmware",
   "ghidra",
   "hopper",

@@ -202,6 +202,8 @@
 
 - Read POSIX archives whose GNU tar folder lists (`tar -g`), volume label (`-V`) or volume file name (`-M`) are not UTF-8. REA stopped at the first such record. [#25281](https://github.com/morluto/rea/pull/25281). Thanks @Plastic-time.
 
+- Select `binary-ninja-headless` for read-only analysis with a local Binary Ninja installation licensed for headless Python use. Doctor checks the installation without starting the engine. [Headless provider](https://github.com/morluto/rea/pull/7041). Thanks @ihabontop.
+
 - Report newer Android sparse minor versions as unknown inventory coverage while keeping the decoded fields and expanded image readable. [#25009](https://github.com/morluto/rea/pull/25009). Thanks @XiaoBinGan.
 - Read Git path inventories larger than the default Node.js subprocess buffer when planning CI. [#24326](https://github.com/morluto/rea/pull/24326). Thanks @MalikAhed.
 

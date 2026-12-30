@@ -57,7 +57,10 @@ export const doctorProviderSummary = ({
   hopperPath,
   providerInspections: inspections,
   nativeConfiguration,
-}: DoctorDiagnostics): DoctorProviderSummary => {
+}: Pick<
+  DoctorDiagnostics,
+  "checks" | "hopperPath" | "providerInspections" | "nativeConfiguration"
+>): DoctorProviderSummary => {
   const availability = new Map<string, boolean | null>();
   availability.set(
     "hopper",
@@ -121,6 +124,7 @@ export interface DoctorProviderState {
   readonly hopperConfigured: boolean;
   readonly hopperDiscovered?: boolean;
   readonly providerInspections: readonly DoctorProviderInspection[] | undefined;
+  readonly providerCheckOwners: DoctorDiagnostics["providerCheckOwners"];
 }
 
 interface DoctorScopeInput {
@@ -239,18 +243,16 @@ export const doctorHealthy = (
   providers: DoctorProviderState,
 ): boolean => {
   const { providerInspections } = providers;
-  const requiredChecksPass = checks.every(({ name, ok }) => {
-    if (isDesktopBuildCheck(name) || ok) return true;
+  const requiredChecksPass = checks.every((check) => {
+    if (isDesktopBuildCheck(check.name) || check.ok) return true;
     if (
       providerInspections === undefined ||
-      name === "hopper-startup-timeout" ||
-      !isProviderCheck(name, providerInspections)
+      check.name === "hopper-startup-timeout"
     )
       return false;
-    if (isHopperCheck(name)) return !providers.hopperConfigured;
-    return !providerInspections.some(
-      ({ id, configured }) => configured && doctorProviderCheckName(id, name),
-    );
+    const owner = providers.providerCheckOwners.get(check);
+    if (owner !== undefined) return owner.configured !== true;
+    return isHopperCheck(check.name) && !providers.hopperConfigured;
   });
   return (
     requiredChecksPass &&
@@ -267,9 +269,6 @@ export const scopeDoctorChecks = (
   readonly scopeChecks: readonly DoctorCheck[];
   readonly informationalChecks: readonly DoctorCheck[];
 } => {
-  const providerChecks = input.checks.filter((candidate) =>
-    isProviderCheck(candidate.name, input.providers.providerInspections),
-  );
   const coreChecks = input.checks.filter(
     ({ name }) =>
       name === "node" || (input.scope.target !== null && name === "target"),
@@ -291,7 +290,7 @@ export const scopeDoctorChecks = (
   const selectedProviderChecks = input.scope.providers.flatMap((providerId) =>
     providerId === DESKTOP_BUILD_PROVIDER_ID
       ? requiredDesktopBuildChecks(input.checks)
-      : selectedProviderChecksFor(providerId, providerChecks, input.providers),
+      : selectedProviderChecksFor(providerId, input.checks, input.providers),
   );
   const hopperHostChecks = input.scope.providers.includes("hopper")
     ? input.checks.filter(({ name }) => name === "host")
@@ -357,29 +356,31 @@ const registrationEnvironmentInScope = (
 
 const isHopperCheck = (name: string): boolean => name.startsWith("hopper");
 
-const isProviderCheck = (
-  name: string,
-  inspections: readonly DoctorProviderInspection[] | undefined,
-): boolean =>
-  isHopperCheck(name) ||
-  inspections?.some(({ id }) => doctorProviderCheckName(id, name)) === true;
-
 const selectedProviderChecksFor = (
   providerId: string,
   checks: readonly DoctorCheck[],
   providers: DoctorProviderState,
 ): readonly DoctorCheck[] => {
-  const selected = checks.filter(({ name }) =>
+  const selected = checks.filter((check) =>
     providerId === "hopper"
-      ? isHopperCheck(name)
-      : doctorProviderCheckName(providerId, name),
+      ? isHopperCheck(check.name)
+      : providers.providerCheckOwners.get(check)?.id === providerId,
+  );
+  const inspection = providers.providerInspections?.find(
+    ({ id }) => id === providerId,
   );
   const available =
     providerId === "hopper"
       ? providers.hopperAvailable
-      : providers.providerInspections?.find(({ id }) => id === providerId)
-          ?.available === true;
-  if (available || selected.some(({ ok }) => !ok)) return selected;
+      : inspection?.available === true;
+  if (
+    available ||
+    selected.some(({ ok }) => !ok) ||
+    (inspection?.verifiedScope === "installation" &&
+      inspection.available === null &&
+      selected.length > 0)
+  )
+    return selected;
   return [
     ...selected,
     {
@@ -470,6 +471,3 @@ const selectedSkillCheck = (
                 : "Run rea setup to update the installed REA skill.",
         }),
   };
-
-const doctorProviderCheckName = (providerId: string, name: string): boolean =>
-  name === providerId || name.startsWith(`${providerId}-`);

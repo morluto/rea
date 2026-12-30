@@ -54,7 +54,13 @@ const registration = (
         };
 };
 const unconfigured = (
-  id: "binary-ninja" | "ghidra" | "ida" | "jadx" | "kuna",
+  id:
+    | "binary-ninja"
+    | "binary-ninja-headless"
+    | "ghidra"
+    | "ida"
+    | "jadx"
+    | "kuna",
 ): DoctorProviderInspection => ({
   id,
   configured: false,
@@ -113,6 +119,7 @@ const workstation = (
         unconfigured("jadx"),
         unconfigured("kuna"),
         unconfigured("binary-ninja"),
+        unconfigured("binary-ninja-headless"),
       ]),
     inspectTarget: (path) =>
       Promise.resolve({
@@ -129,6 +136,73 @@ const suggestedScope = {
 };
 
 describe("doctor configured scope", () => {
+  it("keeps explicit, configured and audit checks with the inspected provider", async () => {
+    const gui: DoctorProviderInspection = {
+      id: "binary-ninja",
+      configured: true,
+      available: true,
+      providerVersion: null,
+      registrationEnvironment: {},
+      checks: [
+        {
+          name: "registration",
+          ok: true,
+          code: null,
+          detail: "Valid registration.",
+          remediation: null,
+          classification: "healthy",
+        },
+      ],
+    };
+    const headless = unconfigured("binary-ninja-headless");
+    const system = host({
+      executable: async () => false,
+      providerInspections: async () => [
+        gui,
+        {
+          ...headless,
+          checks: headless.checks.map((check) => ({
+            ...check,
+            name: "installation",
+          })),
+        },
+      ],
+    });
+    const audit = await runDoctor(undefined, system);
+    expect(audit).toMatchObject({
+      healthy: true,
+      environment_healthy: true,
+      configured_scope: {
+        healthy: true,
+        providers: [gui.id],
+        failing_checks: [],
+      },
+    });
+    const installation = "binary-ninja-headless-installation";
+    const registration = "binary-ninja-registration";
+    for (const { providers, expected, healthy } of [
+      { providers: [gui.id], expected: [registration], healthy: true },
+      { providers: [headless.id], expected: [installation], healthy: false },
+      {
+        providers: [gui.id, headless.id],
+        expected: [registration, installation],
+        healthy: false,
+      },
+    ]) {
+      const report = await runDoctor(undefined, system, { providers });
+      expect(report.healthy).toBe(healthy);
+      expect(report.scope_checks?.map(({ name }) => name)).toEqual([
+        "node",
+        ...expected,
+      ]);
+      expect(
+        report.informational_checks
+          .map(({ name }) => name)
+          .includes(installation),
+      ).toBe(!providers.includes(headless.id));
+    }
+  });
+
   it.each([
     [{ REA_IDA_MCP_CONFIG: "relative.json" }, ["ghidra"]],
     [{ REA_GHIDRA_PROGRAM_NAME: "unpaired" }, ["ida"]],
@@ -176,6 +250,7 @@ describe("doctor configured scope", () => {
           },
           unconfigured("kuna"),
           unconfigured("binary-ninja"),
+          unconfigured("binary-ninja-headless"),
         ],
       });
       const result = await runDoctor(undefined, system, {
@@ -216,6 +291,7 @@ describe("doctor configured scope", () => {
           unconfigured("ida"),
           unconfigured("kuna"),
           unconfigured("binary-ninja"),
+          unconfigured("binary-ninja-headless"),
         ],
       }),
     );
@@ -255,7 +331,12 @@ describe("doctor configured scope", () => {
       native_analysis: {
         status: "unknown",
         available_providers: [],
-        unknown_providers: ["ida", "binary-ninja", "kuna"],
+        unknown_providers: [
+          "ida",
+          "binary-ninja",
+          "kuna",
+          "binary-ninja-headless",
+        ],
         target_support: "not_checked",
       },
     });

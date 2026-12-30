@@ -7,6 +7,7 @@ export const DOCTOR_PROVIDER_IDS = [
   "binary-ninja",
   "jadx",
   "kuna",
+  "binary-ninja-headless",
   DESKTOP_BUILD_PROVIDER_ID,
 ] as const;
 

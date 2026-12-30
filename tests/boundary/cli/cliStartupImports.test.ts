@@ -474,6 +474,14 @@ describe("CLI startup imports", () => {
       unsupported: "resolve_containing_procedure",
       closed: "AnalysisProtocolError",
     },
+    {
+      provider: "headless Binary Ninja",
+      setup: `import { BinaryNinjaHeadlessSessionClient } from "./dist/binaryNinjaHeadless/BinaryNinjaHeadlessSessionClient.js";
+        const client = new BinaryNinjaHeadlessSessionClient({});`,
+      input: "/dist/binaryNinjaHeadless/BinaryNinjaHeadlessInput.js",
+      unsupported: "list_names",
+      closed: "ProviderAdapterError",
+    },
   ])(
     "refuses closed, cancelled and unavailable $provider calls without loading input contracts",
     async ({ setup, input, unsupported, closed }) => {

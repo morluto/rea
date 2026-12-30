@@ -6,18 +6,20 @@ New to REA? The [step-by-step guide on rea.tools](https://rea.tools/get-started/
 walks through setup for your computer and agent. Check [host compatibility](../reference/supported-targets.md#host-compatibility)
 for Node.js versions on older Macs, Windows on ARM, WSL2 and provider requirements.
 
-| Task                                  | Section                                                                                                                                                           |
-| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Connect an agent                      | [Start setup](#start-setup), then [review changes](#review-setup-changes)                                                                                         |
-| Run REA without registering MCP       | [One-off CLI use](#one-off-cli-use)                                                                                                                               |
-| Install with Nix                      | [Nix profile](#nixos) or [NixOS configuration](#declarative-nixos-installation)                                                                                   |
-| Install a Claude Code/Codex plugin    | [Agent plugins and marketplaces](#agent-plugins-and-marketplaces)                                                                                                 |
-| Install the Cursor Marketplace plugin | [Cursor Marketplace](#cursor-marketplace)                                                                                                                         |
-| Run unreleased code                   | [Run REA from a checkout](#run-rea-from-a-checkout)                                                                                                               |
-| Diagnose one task                     | [Scoped readiness checks](#check-readiness-for-your-task)                                                                                                         |
-| Configure an analysis engine          | [Hopper](#hopper), [Ghidra](#ghidra), the [IDA guide](../providers/ida-provider.md), [Binary Ninja](../providers/binary-ninja.md), or [Kuna](../kuna-provider.md) |
-| Update or remove REA                  | [Maintenance](#diagnose-update-and-remove)                                                                                                                        |
-| Resolve a client-specific problem     | [Client configuration](client-configuration.md)                                                                                                                   |
+| Task                                  | Section                                                                                                             |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Connect an agent                      | [Start setup](#start-setup), then [review changes](#review-setup-changes)                                           |
+| Run REA without registering MCP       | [One-off CLI use](#one-off-cli-use)                                                                                 |
+| Install with Nix                      | [Nix profile](#nixos) or [NixOS configuration](#declarative-nixos-installation)                                     |
+| Install a Claude Code/Codex plugin    | [Agent plugins and marketplaces](#agent-plugins-and-marketplaces)                                                   |
+| Install the Cursor Marketplace plugin | [Cursor Marketplace](#cursor-marketplace)                                                                           |
+| Run unreleased code                   | [Run REA from a checkout](#run-rea-from-a-checkout)                                                                 |
+| Diagnose one task                     | [Scoped readiness checks](#check-readiness-for-your-task)                                                           |
+| Configure an analysis engine          | [Hopper](#hopper), [Ghidra](#ghidra), the [IDA guide](../providers/ida-provider.md), or [Kuna](../kuna-provider.md) |
+| Configure the Binary Ninja GUI        | [GUI prerequisites and setup](../providers/binary-ninja.md)                                                         |
+| Configure Binary Ninja headless       | [Headless prerequisites and setup](../providers/binary-ninja-headless.md)                                           |
+| Update or remove REA                  | [Maintenance](#diagnose-update-and-remove)                                                                          |
+| Resolve a client-specific problem     | [Client configuration](client-configuration.md)                                                                     |
 
 ## Start setup
 
@@ -146,6 +148,7 @@ Piped output always contains the full report.
 | What to check                      | Command                                                  |
 | ---------------------------------- | -------------------------------------------------------- |
 | One analysis engine                | `rea doctor --provider ghidra --json`                    |
+| Binary Ninja installation files    | `rea doctor --provider binary-ninja-headless --json`     |
 | One agent registration             | `rea doctor --client codex --json`                       |
 | Installed workflow instructions    | `rea doctor --skill --json`                              |
 | Agent and analysis engine together | `rea doctor --client qwen_code --provider ghidra --json` |
@@ -174,6 +177,10 @@ If `native_analysis.status` is `blocked`, look up each name in
 `unknown_providers` lists the tools Doctor could not verify. If no tool is
 available, ask your agent to help you [choose one](cli.md#choose-a-provider)
 before installing anything.
+
+For [Binary Ninja headless](../providers/binary-ninja-headless.md), Doctor
+checks for the Python package and interpreter. It leaves the engine stopped
+and does not verify your license.
 
 Even with `--target`, Doctor does not open your file with a provider.
 `native_analysis.target_support` therefore says `not_checked`.

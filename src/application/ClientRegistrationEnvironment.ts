@@ -16,6 +16,7 @@ import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 
 import { launchAnalysisSetting } from "../config/analysisSettings.js";
 import {
+  DEFAULT_BINARY_NINJA_STARTUP_TIMEOUT_MS,
   DEFAULT_GHIDRA_STARTUP_TIMEOUT_MS,
   DEFAULT_HOPPER_STARTUP_TIMEOUT_MS,
 } from "../domain/analysisResourceLimits.js";
@@ -32,7 +33,10 @@ import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
 import { mergeEnvironmentOverrides } from "../process/snapshotEnvironment.js";
 import { dshDocument } from "./DshCordisPatch.js";
 import { mergeRegistrationEnvironment } from "./UserConfigurationLocation.js";
-import type { McpToolTimeoutInputs } from "../config/mcpStartupPolicy.js";
+import {
+  mcpStartupSources,
+  type McpToolTimeoutInputs,
+} from "../config/mcpStartupPolicy.js";
 import type { AnalysisProviderSelector } from "../domain/providerSelection.js";
 
 export interface ProviderRequestBudgetResolver {
@@ -58,13 +62,26 @@ interface ResolvedClientRegistrationEnvironmentDetails extends ClientRegistratio
   readonly timeoutInputs: McpToolTimeoutInputs;
 }
 
-const TIMEOUT_INPUT_SETTINGS: ReadonlySet<string> = new Set([
-  "REA_ANALYSIS_PROVIDER",
-  "REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS",
-  "REA_GHIDRA_STARTUP_TIMEOUT_MS",
-  "REA_HOPPER_STARTUP_TIMEOUT_MS",
-  "REA_JEB_MCP_TIMEOUT_MS",
-]);
+const isTimeoutInput = (
+  setting: string,
+  environment: Readonly<Record<string, string>>,
+): boolean => {
+  const sources = mcpStartupSources(environment.REA_ANALYSIS_PROVIDER);
+  switch (setting) {
+    case "REA_ANALYSIS_PROVIDER":
+    case "REA_JEB_MCP_TIMEOUT_MS":
+      return true;
+    case "REA_BINARY_NINJA_STARTUP_TIMEOUT_MS":
+      return sources.binaryNinja;
+    case "REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS":
+    case "REA_GHIDRA_STARTUP_TIMEOUT_MS":
+      return sources.ghidra;
+    case "REA_HOPPER_STARTUP_TIMEOUT_MS":
+      return sources.hopper;
+    default:
+      return false;
+  }
+};
 
 const environmentSchema = clientConfigurationRecordSchema.transform(
   (values, context) => {
@@ -335,7 +352,7 @@ export const clientRegistrationEnvironmentDetailsWithBudget = async (
         );
   const unresolved = [...details.value.unresolvedSettings].filter(
     (setting) =>
-      TIMEOUT_INPUT_SETTINGS.has(setting) ||
+      isTimeoutInput(setting, runtimeEnvironment) ||
       (timeoutInputs !== undefined &&
         resolveProviderRequestBudget !== undefined &&
         (budgetSettings === undefined || budgetSettings.has(setting))),
@@ -390,6 +407,7 @@ const registrationTimeoutInputs = (
   environment: Readonly<Record<string, string>>,
 ): Pick<
   McpToolTimeoutInputs,
+  | "binaryNinjaStartupTimeoutMs"
   | "ghidraStartupTimeoutMs"
   | "hopperStartupTimeoutMs"
   | "ghidraDecompileTimeoutMs"
@@ -401,6 +419,15 @@ const registrationTimeoutInputs = (
   );
   const jeb = launchAnalysisSetting("jeb.mcp_timeout_ms", environment);
   return {
+    ...(mcpStartupSources(environment.REA_ANALYSIS_PROVIDER).binaryNinja
+      ? {
+          binaryNinjaStartupTimeoutMs: admittedTimeout(
+            "binary-ninja-headless.startup_timeout_ms",
+            environment,
+            DEFAULT_BINARY_NINJA_STARTUP_TIMEOUT_MS,
+          ),
+        }
+      : {}),
     ghidraStartupTimeoutMs: admittedTimeout(
       "ghidra.startup_timeout_ms",
       environment,
@@ -441,7 +468,7 @@ const environmentDetails = (
   runtimeEnvironment,
   unresolvedSettings,
   timeoutInputs: [...unresolvedSettings].some((setting) =>
-    TIMEOUT_INPUT_SETTINGS.has(setting),
+    isTimeoutInput(setting, runtimeEnvironment),
   )
     ? undefined
     : {

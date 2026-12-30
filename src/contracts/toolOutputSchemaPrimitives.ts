@@ -666,7 +666,7 @@ export const sessionProviderFacts = z
         release_verification: providerReleaseVerificationSchema.optional(),
       })
       .describe(
-        "Binding for the active target. Fresh matching Hopper, Ghidra, IDA and Kuna observations retain this selection as provider_selection. Historical and replayed Evidence preserve their original metadata, including absence; REA-derived and other provider records are not attributed to this binding.",
+        "Binding for the active target. Fresh observations from the selected native provider retain this selection as provider_selection. Historical and replayed Evidence preserve their original metadata, including absence; REA-derived and other provider records are not attributed to this binding.",
       )
       .nullable(),
     client_features: clientFeatureAvailability(),

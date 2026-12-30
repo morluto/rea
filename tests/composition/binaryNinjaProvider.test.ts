@@ -1,3 +1,9 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { AnalysisProviderRegistry } from "../../src/application/binary/AnalysisProviderRegistry.js";
+import { BinaryNinjaProvider } from "../../src/binaryNinja/BinaryNinjaProvider.js";
+import { BinaryNinjaHeadlessProvider } from "../../src/binaryNinjaHeadless/BinaryNinjaHeadlessProvider.js";
+import { parseConfig } from "../../src/config/parseConfig.js";
 import { expect, it } from "vitest";
 import { EnhancedTools } from "../../src/application/EnhancedTools.js";
 import { executeWithNativeSymbolSelection } from "../../src/application/NativeSymbolSelection.js";
@@ -129,5 +135,44 @@ it("resolves the same import slot for named xrefs and callers across symbol page
       });
   } finally {
     await client.close();
+  }
+});
+
+it("keeps headless opt-in when both Binary Ninja providers are configured", async () => {
+  const { target } = await createBinaryNinjaTarget();
+  const root = dirname(target.path);
+  const registration = join(root, "mcp.json");
+  const api = join(root, "python", "binaryninja");
+  await mkdir(api, { recursive: true });
+  await writeFile(join(api, "__init__.py"), "");
+  await writeFile(
+    registration,
+    JSON.stringify({ url: "http://127.0.0.1:24642/mcp" }),
+  );
+  const config = parseConfig({
+    REA_BINARY_NINJA_MCP_CONFIG: registration,
+    BINARY_NINJA_INSTALL_DIR: root,
+    REA_BINARY_NINJA_PYTHON: process.execPath,
+  });
+  if (!config.ok) throw config.error;
+  const gui = new BinaryNinjaProvider(config.value);
+  const headless = new BinaryNinjaHeadlessProvider(
+    config.value,
+    {},
+    { platform: process.platform },
+  );
+  const registry = new AnalysisProviderRegistry([headless, gui]);
+  try {
+    for (const [selector, expected] of [
+      ["auto", gui],
+      ["binary-ninja-headless", headless],
+      ["auto", gui],
+    ] as const) {
+      const selected = await registry.select(target, selector);
+      if (!selected.ok) throw selected.error;
+      expect(selected.value.binding?.provider).toBe(expected);
+    }
+  } finally {
+    await registry.closeOwnedResources();
   }
 });
