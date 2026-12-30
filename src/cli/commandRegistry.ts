@@ -60,6 +60,7 @@ export type CliCommandSource =
     }
   | {
       readonly kind: "document";
+      readonly result: "contract" | "local";
       readonly description: ContractCliDocumentDescription;
     }
   | {

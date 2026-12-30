@@ -142,6 +142,19 @@ it("deduplicates single-contract routed commands and exposes document command ou
   );
 });
 
+it("keeps shared browser scenario input separate from capture output", async () => {
+  const capture = await schemaJson("capture-browser-scenario");
+  const validation = await schemaJson("validate-browser-scenario");
+  expect(capture.outputSchemas).toEqual({
+    "capture-browser-scenario": canonicalOutputSchema(
+      "capture_browser_scenario",
+    ),
+  });
+  expect(validation).toHaveProperty("args.type", "object");
+  expect(validation).toHaveProperty("globals.type", "object");
+  expect(validation).not.toHaveProperty("outputSchemas");
+});
+
 it("exposes owned output schemas for hand-built commands that return canonical results", async () => {
   const captured = await schemaJson("capture-process");
   const capturedOutputs = captured.outputSchemas as Record<

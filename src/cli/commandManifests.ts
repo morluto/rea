@@ -234,6 +234,7 @@ const hasOutputSchema = (contract: {
 const commandOutputContracts = ({
   source,
 }: CliCommandEntry): readonly OutputSchemaContract[] => {
+  if (source.kind === "document" && source.result === "local") return [];
   const candidates =
     source.kind === "contract"
       ? [

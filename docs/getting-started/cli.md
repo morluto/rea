@@ -1524,6 +1524,10 @@ single contract, look up the CLI command name. For commands with several
 contracts, such as `analyze`, `search` and `guidance`, look up the canonical
 REA operation name. Other formats keep the input and global schemas only.
 
+For example, `validate-browser-scenario` accepts the same scenario as
+`capture-browser-scenario` and returns only `valid`, `actions` and `secrets`.
+Only the capture command advertises a result schema.
+
 Each JSON Schema uses Draft 2020-12 and describes the canonical result before
 `--full-output` adds the `{ok, data, meta}` envelope. With `--detail summary`
 and `--evidence_output`, CLI delivery uses `{summary, evidence_bundle}`. The
