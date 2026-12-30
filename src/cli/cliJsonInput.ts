@@ -5,7 +5,10 @@ import type { Readable } from "node:stream";
 import { getHeapStatistics } from "node:v8";
 
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
-import { jsonCallerPathSchema } from "../domain/localPath.js";
+import {
+  jsonCallerPathSchema,
+  URL_REFERENCE_PATTERN,
+} from "../domain/localPath.js";
 
 import { sealOwnedJsonInput } from "../application/OwnedJsonInput.js";
 import {
@@ -295,7 +298,7 @@ export const selectCliJsonPaths = (
       (parent, key) => (isRecord(parent) ? parent[key] : undefined),
       value,
     );
-    return typeof selected === "string" && !URL_REFERENCE.test(selected)
+    return typeof selected === "string" && !URL_REFERENCE_PATTERN.test(selected)
       ? [selected]
       : [];
   });
