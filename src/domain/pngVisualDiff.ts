@@ -391,6 +391,17 @@ const readSamples = (
   return samples;
 };
 
+const paletteColorAt = (
+  colors: Uint32Array,
+  index: number,
+  field: PngField,
+): number => {
+  const color = colors[index];
+  if (color === undefined)
+    throw new InvalidPngError(field, "Invalid PNG palette index");
+  return color;
+};
+
 const inspectPaletteSamples = (
   samples: Buffer,
   { field, width, rowBytes }: ParsedPng,
@@ -412,10 +423,8 @@ const inspectPaletteSamples = (
   let oneColour = true;
   for (let byte = 0; byte < longestPrefixBits.length; byte++) {
     for (let bit = 0; bit < longestPrefixBits[byte]!; bit += bitDepth) {
-      const color = colors[(byte >>> (8 - bit - bitDepth)) & mask];
-      if (color === undefined)
-        throw new InvalidPngError(field, "Invalid PNG palette index");
-      if (color !== first) oneColour = false;
+      const index = (byte >>> (8 - bit - bitDepth)) & mask;
+      if (paletteColorAt(colors, index, field) !== first) oneColour = false;
     }
   }
   return { oneColour };
@@ -735,21 +744,25 @@ const expandPalette = (
   const { bitDepth } = indexed;
   const colors = paletteColors(indexed);
   const pixels = new Uint32Array(Number(rgbaBytes) / 4);
-  const mask = (1 << bitDepth) - 1;
-  let target = 0;
-  for (let row = 0; row < samples.length; row += rowBytes) {
-    for (let x = 0; x < width; x += 1) {
-      const bit = x * bitDepth;
-      const index =
-        bitDepth === 8
-          ? samples[row + x]!
-          : (samples[row + Math.floor(bit / 8)]! >>
-              (8 - bitDepth - (bit % 8))) &
-            mask;
-      const color = colors[index];
-      if (color === undefined)
-        throw new InvalidPngError(field, "Invalid PNG palette index");
-      pixels[target++] = color;
+  if (bitDepth === 8) {
+    for (let i = 0; i < samples.length; i++)
+      pixels[i] = paletteColorAt(colors, samples[i]!, field);
+  } else {
+    const mask = (1 << bitDepth) - 1;
+    let target = 0;
+    for (let row = 0; row < samples.length; row += rowBytes) {
+      const end = target + width;
+      for (let i = row; i < row + rowBytes; i++) {
+        const byte = samples[i]!;
+        for (
+          let shift = 8 - bitDepth;
+          shift >= 0 && target < end;
+          shift -= bitDepth
+        ) {
+          const index = (byte >>> shift) & mask;
+          pixels[target++] = paletteColorAt(colors, index, field);
+        }
+      }
     }
   }
   return Buffer.from(pixels.buffer);

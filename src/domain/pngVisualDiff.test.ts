@@ -107,17 +107,17 @@ describe("PNG visual diff", () => {
   });
 
   it.each([
-    [1, [1, 0xbf, 2, 0xa0]],
-    [2, [1, 0x47, 2, 0xcc]],
-    [4, [1, 0x10, 15, 2, 0xf1, 0xf0]],
-    [8, [1, 1, 255, 1, 2, 255, 1, 255]],
+    [1, 9, [1, 0xaa, 0x55, 2, 0xab, 0x80]],
+    [2, 9, [1, 0x44, 0, 0x3b, 2, 0xcd, 0xcd, 0xc0]],
+    [4, 3, [1, 0x10, 15, 2, 0xf1, 0xf0]],
+    [8, 3, [1, 1, 255, 1, 2, 255, 1, 255]],
   ] as const)(
     "unfilters %i-bit palette bytes before skipping row padding",
-    (depth, rows) => {
+    (depth, width, rows) => {
       const palette = Buffer.from([10, 20, 30, 60, 70, 80]);
       const indexed = createWebScreenshotArtifact(
         pngFromIdat(
-          3,
+          width,
           2,
           3,
           deflateSync(Buffer.from(rows)),
@@ -128,7 +128,10 @@ describe("PNG visual diff", () => {
       );
       const a = [10, 20, 30, 0];
       const b = [60, 70, 80, 255];
-      const rgba = artifact(3, 2, [...b, ...a, ...b, ...a, ...b, ...a]);
+      const pixels = Array.from({ length: width * 2 }, (_, i) =>
+        i % 2 === 0 ? b : a,
+      );
+      const rgba = artifact(width, 2, pixels.flat());
       for (const [before, after] of [
         [indexed, rgba],
         [rgba, indexed],
@@ -136,7 +139,7 @@ describe("PNG visual diff", () => {
       ] as const)
         expect(compareFixture({ before, after })).toMatchObject({
           status: "identical",
-          compared_pixels: 6,
+          compared_pixels: width * 2,
           maximum_channel_delta: 0,
         });
     },
