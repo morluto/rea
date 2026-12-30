@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { constants as zlibConstants, inflateSync } from "node:zlib";
 
 import type {
@@ -72,13 +73,20 @@ interface ParsedPng {
   readonly channels: number;
   readonly rowBytes: number;
   readonly indexed: IndexedPng | undefined;
-  readonly compressed: Buffer | readonly Buffer[];
+  readonly compressed: readonly Buffer[];
   readonly transparentColor: readonly number[] | undefined;
   readonly expectedRawBytes: bigint;
   readonly rgbaBytes: bigint;
 }
 
 const PNG_INFLATE_CHUNK_BYTES = zlibConstants.Z_DEFAULT_CHUNK;
+
+const samePixelInputs = (before: ParsedPng, after: ParsedPng): boolean =>
+  before.channels === after.channels &&
+  before.compressed.length === after.compressed.length &&
+  before.compressed.every((chunk, i) => chunk.equals(after.compressed[i]!)) &&
+  isDeepStrictEqual(before.indexed, after.indexed) &&
+  isDeepStrictEqual(before.transparentColor, after.transparentColor);
 
 export const comparePngScreenshots = ({
   region_cell_pixels = DEFAULT_REGION_CELL_PIXELS,
@@ -137,7 +145,7 @@ export const comparePngScreenshots = ({
     after: dimensions(afterPlan),
     channel_threshold: input.channel_threshold,
   };
-  if (samePng) {
+  if (samePng || (sameSize && samePixelInputs(beforePlan, afterPlan))) {
     validatePngPixels(beforePlan);
     return {
       ...context,
@@ -360,7 +368,7 @@ const parsePng = (
     channels,
     rowBytes,
     indexed,
-    compressed: compressed.length === 1 ? compressed[0]! : compressed,
+    compressed,
     transparentColor,
     expectedRawBytes,
     rgbaBytes: pixels * 4n,
@@ -369,9 +377,10 @@ const parsePng = (
 
 const readScanlines = (plan: ParsedPng): Buffer => {
   const expected = Number(plan.expectedRawBytes);
-  const compressed = Buffer.isBuffer(plan.compressed)
-    ? plan.compressed
-    : Buffer.concat(plan.compressed);
+  const compressed =
+    plan.compressed.length === 1
+      ? plan.compressed[0]!
+      : Buffer.concat(plan.compressed);
   const raw = inflatePng(compressed, expected + 1, plan.field);
   if (raw.byteLength !== expected)
     throw new InvalidPngError(plan.field, "Unexpected PNG size");
@@ -489,12 +498,13 @@ const admitPngPair = (
     BigInt(before.bytes.byteLength + after.bytes.byteLength) +
     regionMetadataBytes;
   const estimate = (current: ParsedPng, retained: ParsedPng | undefined) => {
-    const compressedBytes = Buffer.isBuffer(current.compressed)
-      ? 0n
-      : current.compressed.reduce(
-          (total, chunk) => total + BigInt(chunk.byteLength),
-          0n,
-        );
+    const compressedBytes =
+      current.compressed.length === 1
+        ? 0n
+        : current.compressed.reduce(
+            (total, chunk) => total + BigInt(chunk.byteLength),
+            0n,
+          );
     const separateRgba =
       current.channels !== 4 || retained === undefined ? current.rgbaBytes : 0n;
     const paletteBytes =

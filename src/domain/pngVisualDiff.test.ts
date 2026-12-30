@@ -145,6 +145,95 @@ describe("PNG visual diff", () => {
     },
   );
 
+  it("validates split image data without expanding indexed frames when only the note differs", () => {
+    const width = 1024;
+    const data = deflateSync(Buffer.alloc(1 + width));
+    const frame = pngFromIdat(
+      width,
+      1,
+      3,
+      data.subarray(0, 2),
+      undefined,
+      8,
+      Buffer.alloc(6),
+    );
+    const annotated = (note: string, tail = data.subarray(2)) =>
+      createWebScreenshotArtifact(
+        Buffer.concat([
+          frame.subarray(0, -12),
+          pngChunk("IDAT", tail),
+          pngChunk("tEXt", Buffer.from("Comment\0" + note)),
+          frame.subarray(-12),
+        ]),
+      );
+    const before = annotated("first");
+    const after = annotated("second");
+    expect(before.sha256).not.toBe(after.sha256);
+    const pixels = vi.spyOn(globalThis, "Uint32Array");
+    onTestFinished(() => pixels.mockRestore());
+    const result = compareFixture({
+      before,
+      after,
+      include_diff_image: true,
+      regions: [{ x: 4, y: 0, width: 40, height: 1 }],
+    });
+    expect(result).toMatchObject({
+      status: "identical",
+      compared_pixels: width,
+      region_diffs: [{ compared_pixels: 40, maximum_channel_delta: 0 }],
+    });
+    expect(result).not.toHaveProperty("diff_image");
+    expect(pixels).not.toHaveBeenCalledWith(width);
+
+    const truncated = data.subarray(2, -1);
+    const damaged = annotated("short", truncated);
+    for (const [first, field] of [
+      [before, "after"],
+      [annotated("also short", truncated), "before"],
+    ] as const)
+      expect(() => compareFixture({ before: first, after: damaged })).toThrow(
+        expect.objectContaining({ field, message: "Invalid PNG image data" }),
+      );
+  });
+
+  it("distinguishes palette, transparency and sample depth with identical IDAT bytes", () => {
+    const data = deflateSync(Buffer.of(0, 0x40));
+    const palette = Buffer.of(20, 0, 0, 90, 0, 0);
+    const frame = (colors: Buffer, depth = 1, alpha = 255) =>
+      createWebScreenshotArtifact(
+        pngFromIdat(1, 1, 3, data, Buffer.of(alpha), depth, colors),
+      );
+    const before = frame(palette);
+    for (const [after, delta] of [
+      [frame(Buffer.of(30, 0, 0, 90, 0, 0)), 10],
+      [frame(palette, 1, 200), 55],
+      [frame(palette, 2), 70],
+    ] as const)
+      expect(compareFixture({ before, after })).toMatchObject({
+        changed_pixels: 1,
+        maximum_channel_delta: delta,
+      });
+  });
+
+  it("checks color keys and channel counts before sharing PNG scanlines", () => {
+    const data = deflateSync(Buffer.of(0, 20));
+    const before = createWebScreenshotArtifact(pngFromIdat(1, 1, 0, data));
+    const keyed = createWebScreenshotArtifact(
+      pngFromIdat(1, 1, 0, data, Buffer.of(0, 20)),
+    );
+    expect(compareFixture({ before, after: keyed })).toMatchObject({
+      changed_pixels: 1,
+      maximum_channel_delta: 255,
+    });
+    const after = createWebScreenshotArtifact(pngFromIdat(1, 1, 2, data));
+    expect(() => compareFixture({ before, after })).toThrow(
+      expect.objectContaining({
+        field: "after",
+        message: "Unexpected PNG size",
+      }),
+    );
+  });
+
   it.each([0, 2])(
     "skips drawing a diff when an indexed screenshot matches within threshold %i",
     (delta) => {
