@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import { evtxLog } from "../../../fixtures/evtxLog.js";
 import { hermesBytecodeFixture } from "../../../fixtures/hermesBytecode.js";
+import { debPackageFixture } from "../../../../src/deb/DebPackage.fixture.js";
 import { windowsShortcutBytes } from "../../../fixtures/binaryDiagnostics/windowsShortcut.js";
 import { javaClassFile } from "../../../fixtures/javaClassFile.js";
 import { pythonPycEqualityGolden } from "../../../fixtures/python-pyc-equality/golden.js";
@@ -302,4 +303,15 @@ describe("directory inspection probes", () => {
       "open_binary",
     ]);
   });
+  it("proposes Debian package inspection for a directory member", async () => {
+    const root = await createTestTempDirectory("rea-artifact-deb-member-");
+    const bundle = join(root, "bundle");
+    await mkdir(bundle);
+    await writeFile(join(bundle, "hello.deb"), debPackageFixture());
+
+    expect((await nextProbes(bundle)).map(({ operation }) => operation)).toEqual([
+      "inspect_deb_package",
+    ]);
+  });
+
 });
