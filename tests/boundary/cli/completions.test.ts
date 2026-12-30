@@ -6,11 +6,11 @@ import { expect, it } from "vitest";
 import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
 import { createCliShell } from "../../../src/cli/cliShell.js";
 import { createCliCompletions } from "../../../src/cli/completions.js";
+import { formatCommandHelp } from "../../../src/cli/help.js";
 import {
-  skillClientSchema,
-  supportedClientSchema,
-} from "../../../src/cli/clientNameInput.js";
-import type { CompletionShell } from "../../../src/cli/completionProtocol.js";
+  completeWords,
+  type CompletionShell,
+} from "../../../src/cli/completionProtocol.js";
 import { writeCommandStub } from "../../fixtures/shellStub.js";
 import { workspaceCliTest } from "../../support/cli/workspaceCliFixture.js";
 import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
@@ -79,45 +79,29 @@ const completeBash = (
     _COMPLETE_BASH_FRAGMENT: fragment,
   });
 
-it("completes normalized client names for setup and doctor", () => {
-  const cli = createCommandCli();
+it("suggests finite input choices without offering transformed output", () => {
   const options = z.object({
-    client: z.array(supportedClientSchema).default([]),
-    skillClient: z.array(skillClientSchema).default([]),
+    mode: z.union([z.literal(["one", "two"]), z.enum(["two", "three"])]),
+    source: z
+      .enum(["upper", "lower"])
+      .transform(() => "result" as const)
+      .pipe(z.literal("result")),
+    mapped: z.transform(() => "internal" as const).pipe(z.literal("internal")),
+    free: z.union([z.literal("default"), z.string()]),
   });
-  for (const name of ["setup", "doctor"])
-    registerCliCommand(cli, name, {
-      options,
-      run: () => {
-        throw new Error("Completion must not execute a command");
-      },
-    });
-  const completeClients = (words: string[]) => {
-    let text = "";
-    createCliCompletions(cli, { COMPLETE: "bash" }).complete(["--", ...words], {
-      stdout: (value) => {
-        text += value;
-      },
-    });
-    return text === "" ? [] : text.split("\v");
-  };
-  for (const command of ["setup", "doctor"]) {
-    expect(completeClients(["rea", command, "--client", "cur"])).toEqual([
-      "cursor",
-    ]);
-    expect(
-      completeClients(["rea", command, "--client", "codex", "--client", "cur"]),
-    ).toEqual(["cursor"]);
-    expect(completeClients(["rea", command, "--client=gem"])).toEqual([
-      "--client=gemini_cli",
-    ]);
-  }
-  expect(completeClients(["rea", "setup", "--skill-client", "sha"])).toEqual([
-    "shared",
-  ]);
-  expect(completeClients(["rea", "setup", "--skill-client=codeb"])).toEqual([
-    "--skill-client=codebuddy",
-  ]);
+  const commands = new Map([["choose", { options }]]);
+  const choices = (flag: string) =>
+    completeWords(commands, ["choose", flag, ""], 2, {
+      schema: z.object({}),
+    }).map(({ value }) => value);
+  expect(choices("--mode")).toEqual(["one", "two", "three"]);
+  expect(choices("--source")).toEqual(["upper", "lower"]);
+  expect(choices("--free")).toEqual([]);
+  expect(choices("--mapped")).toEqual([]);
+  const help = formatCommandHelp("choose", { options });
+  expect(help).toContain("--mode <one|two|three>");
+  expect(help).toContain("--source <upper|lower>");
+  expect(help).not.toContain("result");
 });
 
 it("resolves enabled builtin scopes in the same tree as registered commands", () => {
@@ -383,6 +367,14 @@ it("signals native Nushell fallback after the end-of-options marker", () => {
 });
 
 it.each([
+  ["mcp doctor --hel", "", ["mcp", "doctor", "--hel"], "--help"],
+  ["mcp doctor --format=y", "y", ["mcp", "doctor", "--format=yZZ"], "yaml"],
+  [
+    "mcp doctor --format=y",
+    "--format=y",
+    ["mcp", "doctor", "--format=yZZ"],
+    "--format=yaml",
+  ],
   ["mcp d", "d", ["mcp", "dZZ"], "doctor"],
   ["mcp doctor --hel", "--hel", ["mcp", "doctor", "--helZZ"], "--help"],
   ["mcp doctor --format y", "y", ["mcp", "doctor", "--format", "yZZ"], "yaml"],
@@ -548,6 +540,9 @@ it("does not suggest flags inside a spaced Bash filter value", () => {
 });
 
 it("offers Bash enum values when the cursor is just after the equals sign", () => {
+  expect(
+    completeBash("providers --format=", "", ["providers", "--format=y"]),
+  ).toBe("toon\vjson\vyaml\vmd\vjsonl\vcsv\vtsv");
   expect(
     completeBash("providers --format=", "", [
       "providers",

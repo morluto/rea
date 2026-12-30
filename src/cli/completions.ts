@@ -158,7 +158,7 @@ export const readCliCompletionInput = (
     kind: "words",
     before: bash?.before ?? words.slice(1, index),
     current: bash?.current ?? words[index] ?? "",
-    prefixLength: bash?.replacementPrefix.length ?? 0,
+    prefixLength: bash?.prefixLength ?? 0,
   };
 };
 
