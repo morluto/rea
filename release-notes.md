@@ -2403,6 +2403,7 @@
 * **readers:** report feasible file size retries for BEAM and V8 code caches ([#25368](https://github.com/morluto/rea/issues/25368)) ([b5519b8](https://github.com/morluto/rea/commit/b5519b8d55fd773ee0652d18975904a1ce218a72))
 * **readers:** report feasible file sizes for shortcuts and Python bytecode ([#25335](https://github.com/morluto/rea/issues/25335)) ([f5e8b54](https://github.com/morluto/rea/commit/f5e8b543b92d736db8b85b8401cdd73592829b4e))
 * **readers:** retain BEAM and V8 budgets on file-size refusals ([#26640](https://github.com/morluto/rea/issues/26640)) ([fef392e](https://github.com/morluto/rea/commit/fef392e82598f17b899f00425d17c004491ffa11))
+* **reference:** cancel reference reads during retained cleanup ([#26900](https://github.com/morluto/rea/issues/26900)) ([e5df230](https://github.com/morluto/rea/commit/e5df230ed3a822c7a0b290777c9aa6988da3e81c))
 * **release-exposure:** detect the new GitHub App installation token format ([#23773](https://github.com/morluto/rea/issues/23773)) ([25cedcb](https://github.com/morluto/rea/commit/25cedcb20cfb28cdcb2c05e523ccc44c071017b8))
 * **release-exposure:** keep absence of exposure unknown without assessed checks ([#15133](https://github.com/morluto/rea/issues/15133)) ([a1b63c5](https://github.com/morluto/rea/commit/a1b63c5d867ca4452592bdd1ed6b0f5aa4e16c9f))
 * **release-exposure:** percent-decode inline data: source maps the way Fetch does ([#20465](https://github.com/morluto/rea/issues/20465)) ([3a86dc8](https://github.com/morluto/rea/commit/3a86dc821d8ec626a263d60ab76378190bdce09f))
