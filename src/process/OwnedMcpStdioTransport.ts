@@ -243,6 +243,7 @@ export class OwnedMcpStdioTransport implements Transport {
       () => undefined,
       (cause: unknown) => cause,
     );
+    this.#supervisor?.markStopRequested();
     const process = this.#supervisor?.launch.process;
     process?.stdout?.off("data", this.#read);
     process?.stdout?.off("error", this.#error);

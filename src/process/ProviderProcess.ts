@@ -766,8 +766,9 @@ export class ProviderProcessSupervisor {
   }
 
   markStopRequested(): void {
-    if (this.launch.ownsProcessLifetime && this.#exitObservation === undefined)
-      this.#stopRequested = true;
+    if (!this.launch.ownsProcessLifetime) return;
+    this.limitAdditionalOutputBytes(MAX_LATE_OUTPUT_BYTES);
+    if (this.#exitObservation === undefined) this.#stopRequested = true;
   }
 
   stop(
@@ -821,10 +822,7 @@ export class ProviderProcessSupervisor {
   async #stop(
     options: ProviderProcessStopOptions,
   ): Promise<ProviderProcessStopResult> {
-    if (this.launch.ownsProcessLifetime) {
-      this.ref();
-      this.limitAdditionalOutputBytes(MAX_LATE_OUTPUT_BYTES);
-    }
+    if (this.launch.ownsProcessLifetime) this.ref();
     let completed = false;
     try {
       const result = await this.#stopWithin(options);

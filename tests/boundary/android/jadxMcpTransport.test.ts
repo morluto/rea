@@ -204,6 +204,46 @@ it("decodes split UTF-8 and newline bytes, then routes multiple complete frames"
   await transport.close();
 });
 
+it.each(["complete", "output limit"] as const)(
+  "bounds shutdown diagnostics after %s while counting all bytes",
+  async (reason) => {
+    const child = new FixtureProcess();
+    const before = reason === "complete" ? "ok" : "too long";
+    const bounded = 64 * 1024;
+    const extra = bounded + 31;
+    child.stdin.once("finish", () => {
+      child.stderr.write(Buffer.alloc(extra, "z"));
+    });
+    const transport = new OwnedMcpStdioTransport(
+      { command: "fixture", arguments: [] },
+      {
+        provider: "fixture",
+        label: "Fixture",
+        maxFrameBytes: 1024,
+        maxOperationBytes: 4,
+        gracefulInputCloseMs: 2_000,
+      },
+      fixtureLauncher(child),
+    );
+    await transport.start();
+    child.stderr.write(before);
+    await transport.close();
+    if (reason === "output limit")
+      expect(transport.observedFailure()).toMatchObject({
+        kind: "output_limit",
+        scope: "operation",
+      });
+    else expect(transport.observedFailure()).toBeUndefined();
+    const diagnostics = transport.diagnostics();
+    expect(diagnostics?.stderr.length).toBe(before.length + bounded);
+    expect(diagnostics?.stderr.startsWith(before)).toBe(true);
+    expect(diagnostics).toMatchObject({
+      stderr_bytes: before.length + extra,
+      truncated: true,
+    });
+  },
+);
+
 it("delivers buffered protocol output before reporting process close", async () => {
   const process = new FixtureProcess();
   const transport = new OwnedMcpStdioTransport(
