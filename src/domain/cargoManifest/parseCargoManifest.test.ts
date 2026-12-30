@@ -323,8 +323,63 @@ helper = { version = "1", optional = true }
 [dev-dependencies]
 driver = "1"
 `);
-    expect(value.diagnostics).toEqual([]);
+    expect(value.diagnostics).toMatchObject([
+      { code: "invalid-dependency-table", source_pointer: "/dev_dependencies" },
+    ]);
     expect(value.dependencies).toHaveLength(2);
+  });
+
+  it.each([
+    { edition: 'edition = "2015"', reason: "Cargo ignores" },
+    { edition: 'edition = "2021"', reason: "Cargo ignores" },
+    { edition: "edition.workspace = true", reason: "Cargo ignores" },
+    { edition: 'edition = "2024"', reason: "does not support" },
+  ])(
+    "diagnoses each legacy table declared beside its replacement with $edition",
+    ({ edition, reason }) => {
+      const value = readDemo(`${edition}
+[dev-dependencies]
+driver = "1"
+[dev_dependencies]
+unused = "1"
+[build-dependencies]
+[build_dependencies]
+unused = "1"
+[target.'cfg(unix)'.build-dependencies]
+generator = "1"
+[target.'cfg(unix)'.build_dependencies]
+unused = "1"
+`);
+      const pointers = [
+        "/dev_dependencies",
+        "/build_dependencies",
+        "/target/cfg(unix)/build_dependencies",
+      ];
+      expect(value.diagnostics).toMatchObject(
+        pointers.map((source_pointer) => ({
+          code: "invalid-dependency-table",
+          source_pointer,
+          message: expect.stringContaining(reason),
+        })),
+      );
+      expect([...keyedByPointer(value).keys()]).toEqual(
+        expect.arrayContaining(pointers.map((pointer) => `${pointer}/unused`)),
+      );
+      expect(value.source_coverage.status).toBe("partial");
+    },
+  );
+
+  it("accepts a legacy table whose replacement is in another scope", () => {
+    const value = readDemo(`edition = "2021"
+[dev-dependencies]
+driver = "1"
+[build_dependencies]
+generator = "1"
+[target.'cfg(unix)'.dev_dependencies]
+helper = "1"
+`);
+    expect(value.diagnostics).toEqual([]);
+    expect(value.source_coverage.status).toBe("complete-within-scope");
   });
 
   it("keeps a renamed dependency's manifest key apart from its package name", () => {

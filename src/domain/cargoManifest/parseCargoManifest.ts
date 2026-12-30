@@ -46,9 +46,28 @@ interface DependencyTable {
   readonly target: string | null;
   readonly declaredBy: "package" | "workspace";
   readonly development: boolean;
-  readonly legacyName?: "dev_dependencies" | "build_dependencies";
+  readonly legacy?: {
+    readonly name: "dev_dependencies" | "build_dependencies";
+    readonly replacement: "dev-dependencies" | "build-dependencies";
+    readonly ignored: boolean;
+  };
   readonly entries: Record<string, unknown>;
 }
+
+const LEGACY_TABLE_REPLACEMENTS = {
+  dev_dependencies: "dev-dependencies",
+  build_dependencies: "build-dependencies",
+} as const;
+
+const legacyTable = (
+  name: (typeof DEPENDENCY_TABLES)[number],
+  container: Record<string, unknown>,
+): DependencyTable["legacy"] => {
+  if (name !== "dev_dependencies" && name !== "build_dependencies")
+    return undefined;
+  const replacement = LEGACY_TABLE_REPLACEMENTS[name];
+  return { name, replacement, ignored: container[replacement] !== undefined };
+};
 
 const tableFailure = (
   value: unknown,
@@ -591,17 +610,15 @@ export function* parseCargoManifestSteps(
         if (!recorded.ok) return recorded;
         continue;
       }
+      const legacy = legacyTable(name, container);
       dependencyTables.push({
         pointer: `${prefix}${name}`,
         target,
         declaredBy: "package",
         development:
           name === "dev-dependencies" ||
-          (name === "dev_dependencies" &&
-            container["dev-dependencies"] === undefined),
-        ...(name === "dev_dependencies" || name === "build_dependencies"
-          ? { legacyName: name }
-          : {}),
+          (name === "dev_dependencies" && legacy?.ignored === false),
+        ...(legacy === undefined ? {} : { legacy }),
         entries,
       });
     }
@@ -741,15 +758,15 @@ export function* parseCargoManifestSteps(
 
   for (const dependencyTable of dependencyTables) {
     yield;
-    const { legacyName } = dependencyTable;
-    if (
-      legacyName !== undefined &&
-      inventory.packageLegacyStatus === "unsupported"
-    ) {
+    const { legacy } = dependencyTable;
+    const unsupported = inventory.packageLegacyStatus === "unsupported";
+    if (legacy !== undefined && (unsupported || legacy.ignored)) {
       const recorded = inventory.diagnostic(
         "invalid-dependency-table",
         dependencyTable.pointer,
-        `Cargo edition 2024 or later does not support "${legacyName}". Use "${legacyName.replace("_", "-")}".`,
+        unsupported
+          ? `Cargo edition 2024 or later does not support "${legacy.name}". Use "${legacy.replacement}".`
+          : `Cargo ignores "${legacy.name}" when "${legacy.replacement}" is declared beside it.`,
       );
       if (!recorded.ok) return recorded;
     }
