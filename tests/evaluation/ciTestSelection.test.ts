@@ -1628,7 +1628,8 @@ it("traces UTF-8 imports beside invalid escapes and literal percent names", () =
   const sources = {
     [decoded]: "",
     [literal]: "",
-    [direct]: 'import "../../fixtures/caf%C3%A9%2Emjs";',
+    [direct]:
+      'import "./first.mjs"; import "../../fixtures/caf%C3%A9%2Emjs"; import "./last.mjs";',
     [mixed]: 'const data = "%FF"; import("../../fixtures/caf%C3%A9.mjs");',
     [common]: 'import "../../fixtures/read.cjs";',
     "tests/fixtures/read.cjs": 'require("./caf%C3%A9.mjs");',
