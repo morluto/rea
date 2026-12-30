@@ -51,6 +51,7 @@ import type { JvmDebugMetadataService } from "../application/java/JvmDebugMetada
 import type { MavenGradleMetadataService } from "../application/java/MavenGradleMetadataService.js";
 import type { ModelArtifactService } from "../application/model/ModelArtifactService.js";
 import type { NugetNupkgService } from "../application/nuget/NugetNupkgService.js";
+import type { SquirrelPackageService } from "../application/squirrel/SquirrelPackageService.js";
 import type { PythonWheelService } from "../application/python/PythonWheelService.js";
 import type { OciImageLayoutService } from "../application/oci/OciImageLayoutService.js";
 import type { PythonPycService } from "../application/python/PythonPycService.js";
@@ -309,6 +310,12 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
   nugetNupkg: ((service) => ({
     inspect_nuget_nupkg: applicationSummary(service),
   })) satisfies Bind<NugetNupkgService>,
+  squirrelPackage: ((service) => ({
+    inspect_squirrel_package: {
+      admission: "application",
+      summary: (input, options) => service.inspect(input, options),
+    },
+  })) satisfies Bind<SquirrelPackageService>,
   pythonWheel: ((service) => ({
     inspect_python_wheel: applicationSummary(service),
   })) satisfies Bind<PythonWheelService>,

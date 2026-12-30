@@ -38,6 +38,7 @@ const sharedResultParents = {
   inspect_deb_package: AGENT_BUDGET,
   inspect_sqlite_database: AGENT_BUDGET,
   inspect_nuget_nupkg: AGENT_BUDGET,
+  inspect_squirrel_package: AGENT_BUDGET,
   inspect_python_wheel: AGENT_BUDGET,
   inspect_vsix_package: AGENT_BUDGET,
   inspect_baml: AGENT_BUDGET,

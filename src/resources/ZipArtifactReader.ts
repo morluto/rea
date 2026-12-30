@@ -161,6 +161,11 @@ export const ZIP_READER_OPTIONS = {
   extractAppendedData: true,
 } as const satisfies ZipReaderConstructorOptions;
 
+interface ZipCarrierRegion {
+  readonly offset: number;
+  readonly bytes: number;
+}
+
 const ZIP_READ_AHEAD_BYTES = 4096;
 const ZIP_MAXIMUM_READ_AHEAD_BYTES = 256 * 1024;
 const ZIP_BUFFERED_READ_BYTES = 64 * 1024;
@@ -183,11 +188,13 @@ class NodeFileReader extends Reader<string> {
   readonly #source: ArtifactFileSource;
   readonly #sourceLabel: string;
   #initPromise: Promise<void> | undefined;
+  #base = 0;
 
   constructor(
     path: string,
     readonly maximumReadBytes?: number,
     admitted?: StableRegularFileDescriptor,
+    private readonly region?: ZipCarrierRegion,
   ) {
     super(path);
     this.#sourceLabel = `ZIP source ${path}`;
@@ -202,7 +209,22 @@ class NodeFileReader extends Reader<string> {
   async #initialize(): Promise<void> {
     const source = await this.#source.read();
     this.#handle = source.handle;
-    this.size = source.initial.size;
+    const region = this.region;
+    if (
+      region !== undefined &&
+      (!Number.isSafeInteger(region.offset) ||
+        !Number.isSafeInteger(region.bytes) ||
+        region.offset < 0 ||
+        region.bytes < 0 ||
+        region.offset > source.initial.size - region.bytes)
+    )
+      throw malformedArtifact(
+        "zip",
+        `ZIP region ${String(region.offset)} + ${String(region.bytes)} leaves the ${String(source.initial.size)}-byte carrier`,
+        { offset: region.offset },
+      );
+    this.#base = region?.offset ?? 0;
+    this.size = region?.bytes ?? source.initial.size;
     const shortfall = await zipRecordShortfall(this.size, (offset, length) =>
       this.readUint8Array(offset, length),
     );
@@ -286,8 +308,14 @@ class NodeFileReader extends Reader<string> {
         "limit",
         `ZIP metadata read requires ${readBytes} bytes, exceeding the ${this.maximumReadBytes}-byte read budget`,
       );
-    const bytes = await readFileHandleRange(handle, index, readBytes);
-    assertArtifactReadLength(this.#sourceLabel, index, readBytes, bytes.length);
+    const position = this.#base + index;
+    const bytes = await readFileHandleRange(handle, position, readBytes);
+    assertArtifactReadLength(
+      this.#sourceLabel,
+      position,
+      readBytes,
+      bytes.length,
+    );
     const end = index + readBytes;
     const buffers =
       readBytes > 0 &&
@@ -304,7 +332,7 @@ class NodeFileReader extends Reader<string> {
       : 0;
     const ahead =
       headroom > 0
-        ? await readFileHandleRange(handle, end, headroom).catch(
+        ? await readFileHandleRange(handle, this.#base + end, headroom).catch(
             () => undefined,
           )
         : undefined;
@@ -332,6 +360,7 @@ interface ZipArtifactReaderOptions {
   readonly memberCount?: number | undefined;
   readonly integrity?: ArtifactIntegrityPolicyName | undefined;
   readonly memberNames?: ZipMemberNames;
+  readonly region?: ZipCarrierRegion;
 }
 
 interface ZipMemberCrcPolicy {
@@ -349,7 +378,7 @@ interface StoredZipMember {
 }
 
 export class ZipArtifactReader implements ArtifactReader {
-  readonly format: ZipPackageFormat;
+  readonly format: ZipPackageFormat | "squirrel-setup";
   readonly #source: NodeFileReader;
   readonly #reader: ZipReader<string>;
   readonly #streams = new Map<Readable, Promise<void>>();
@@ -371,7 +400,7 @@ export class ZipArtifactReader implements ArtifactReader {
 
   constructor(
     path: string,
-    format: ZipPackageFormat,
+    format: ZipPackageFormat | "squirrel-setup",
     options: ZipArtifactReaderOptions = {},
   ) {
     this.format = format;
@@ -384,6 +413,7 @@ export class ZipArtifactReader implements ArtifactReader {
       path,
       options.maximumMetadataReadBytes,
       options.admitted,
+      options.region,
     );
     this.#reader = new ZipReader(
       new Zip64TailReader(this.#source),
@@ -957,7 +987,7 @@ class ZipMemberPaths {
 const projectZipEntry = (
   entry: Entry,
   index: number,
-  format: ZipPackageFormat,
+  format: ZipArtifactReader["format"],
   paths: ZipMemberPaths,
 ): ArtifactEntry | undefined => {
   const member = paths.resolve(entry);

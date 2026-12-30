@@ -112,13 +112,20 @@ const wrapZipFailure = (cause: unknown, compressionMethod?: number): never =>
     compressionMethod,
   );
 
+export interface NupkgMetadataAllowance {
+  readonly remaining: number;
+  charge(bytes: number): void;
+  refusal(bytes: number): Error;
+}
+
 const readMemberBytes = async (
   entry: FileEntry,
   signal: AbortSignal | undefined,
   maximum: number,
   label: string,
+  shared: NupkgMetadataAllowance | undefined,
 ): Promise<Uint8Array> => {
-  const exceeded = (required?: number) =>
+  const ownExceeded = (required?: number) =>
     decodeLimit(
       NUGET_NUPKG_FORMAT,
       `${label} exceeds the ${String(maximum)}-byte budget.`,
@@ -128,8 +135,23 @@ const readMemberBytes = async (
         ...(required === undefined ? {} : { required }),
       },
     );
+  const remaining = shared?.remaining ?? maximum;
+  const declared = zipMemberSize(entry.uncompressedSize);
+  const exceeded =
+    shared === undefined ||
+    remaining >= maximum ||
+    (declared !== null && declared > maximum)
+      ? ownExceeded
+      : (required?: number) => shared.refusal(required ?? remaining + 1);
   try {
-    return await readBoundedZipMember(entry, signal, maximum, exceeded);
+    const bytes = await readBoundedZipMember(
+      entry,
+      signal,
+      Math.min(maximum, remaining),
+      exceeded,
+    );
+    shared?.charge(bytes.length);
+    return bytes;
   } catch (cause: unknown) {
     return wrapZipFailure(cause, entry.compressionMethod);
   }
@@ -497,6 +519,7 @@ export const parseNugetNupkg = async (
   artifact: { path: string; sha256: string; bytes: number },
   input: InspectNugetNupkgInput,
   signal?: AbortSignal,
+  metadataAllowance?: NupkgMetadataAllowance,
 ): Promise<NugetNupkg> => {
   if (source.size !== artifact.bytes)
     throw malformedInput(
@@ -619,6 +642,7 @@ export const parseNugetNupkg = async (
           zipSignal,
           input.max_nuspec_bytes,
           "OPC relationships member",
+          metadataAllowance,
         ),
         limitations,
       );
@@ -658,6 +682,7 @@ export const parseNugetNupkg = async (
       zipSignal,
       input.max_nuspec_bytes,
       "Selected .nuspec",
+      metadataAllowance,
     );
     const nuspec = {
       path: selected.member.name,

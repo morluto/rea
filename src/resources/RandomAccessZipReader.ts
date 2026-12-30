@@ -1,16 +1,16 @@
 import { Reader } from "@zip.js/zip.js";
 
-import type { PrefixedByteSource } from "../domain/byteSource.js";
+import type { ByteSource } from "../domain/byteSource.js";
 import {
   assertArtifactReadLength,
   malformedArtifactFor,
 } from "./ArtifactReader.js";
 
 export class RandomAccessZipReader extends Reader<undefined> {
-  readonly #source: PrefixedByteSource;
+  readonly #source: ByteSource;
   readonly #sourceLabel: string;
 
-  constructor(source: PrefixedByteSource, path: string) {
+  constructor(source: ByteSource, path: string) {
     super(undefined);
     this.#source = source;
     this.#sourceLabel = `ZIP source ${path}`;

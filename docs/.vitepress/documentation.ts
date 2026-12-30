@@ -349,6 +349,11 @@ export const documentationSections = [
       ),
       guideAtRoute("NuGet packages", "/nuget-nupkg", "guides/managed/"),
       guideAtRoute(
+        "Squirrel.Windows installers",
+        "/squirrel-windows",
+        "guides/artifacts/",
+      ),
+      guideAtRoute(
         "VS Code extension packages",
         "/vsix-package",
         "guides/managed/",

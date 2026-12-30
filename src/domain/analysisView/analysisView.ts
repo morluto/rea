@@ -65,6 +65,7 @@ import {
 } from "./debPackageView.js";
 import { projectSqliteDatabaseView } from "./sqliteDatabaseView.js";
 import { projectNugetNupkgView } from "./nugetNupkgView.js";
+import { projectSquirrelPackageView } from "./squirrelPackageView.js";
 import {
   projectPythonWheelView,
   projectPythonWheelViewSteps,
@@ -326,6 +327,13 @@ export function* prepareReportArrayProjector(
     const result = yield* projectNugetNupkgView.steps(parent, view);
     return () => result;
   }
+  if (
+    view.kind === "summary" &&
+    parent.operation === "inspect_squirrel_package"
+  ) {
+    const result = yield* projectSquirrelPackageView.steps(parent, view);
+    return () => result;
+  }
   if (view.kind === "summary" && parent.operation === "inspect_deb_package") {
     const result = yield* projectDebPackageViewSteps(parent, view);
     return () => result;
@@ -509,6 +517,7 @@ const retainedViewProjectors: {
   inspect_deb_package: projectDebPackageView,
   inspect_sqlite_database: projectSqliteDatabaseView,
   inspect_nuget_nupkg: projectNugetNupkgView,
+  inspect_squirrel_package: projectSquirrelPackageView,
   inspect_python_wheel: projectPythonWheelView,
   inspect_vsix_package: projectVsixPackageView,
   inspect_baml: projectBamlDocumentView,
