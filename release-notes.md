@@ -3704,6 +3704,7 @@
 * **ci:** reuse temporary branch counters in coverage merges ([#23843](https://github.com/morluto/rea/issues/23843)) ([6169e81](https://github.com/morluto/rea/commit/6169e812a2bc2372a058e75cf32d8f0c841735ad))
 * **ci:** reuse test checkout rules on native and coverage runners ([#26065](https://github.com/morluto/rea/issues/26065)) ([d90db5e](https://github.com/morluto/rea/commit/d90db5e2e09df0beace4bbb594d2700ed8d51eb5))
 * **ci:** reuse the built checkout for matching test selections ([#26104](https://github.com/morluto/rea/issues/26104)) ([be80fb7](https://github.com/morluto/rea/commit/be80fb79cf2bbc1c3d8af6a957ac0fd6bff5aec7))
+* **ci:** reuse the checkout tree when reading test sources ([#26600](https://github.com/morluto/rea/issues/26600)) ([b5deaff](https://github.com/morluto/rea/commit/b5deaffe5ca32c207b73408aba0298eae6c9169e))
 * **ci:** reuse the CLI session for config requests ([#26287](https://github.com/morluto/rea/issues/26287)) ([f7fe26b](https://github.com/morluto/rea/commit/f7fe26b1218fae7dab263bf95d9e26ad9a6041f7))
 * **ci:** reuse the CLI session for Electron command checks ([#26311](https://github.com/morluto/rea/issues/26311)) ([9a00a31](https://github.com/morluto/rea/commit/9a00a314aab0fada9db2f098c518cfeee733f602))
 * **ci:** reuse the CLI session for environment bundle checks ([#26264](https://github.com/morluto/rea/issues/26264)) ([0fa75ca](https://github.com/morluto/rea/commit/0fa75caf43d51c088e54656a2fcf9adb0483e8ec))
