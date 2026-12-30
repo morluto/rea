@@ -982,7 +982,7 @@ const openCoordinatedScenarioBrowser = async (input: {
   } = input;
   const chromiumSandbox = chromiumSandboxEnabled(environment, platform);
   let coordinated: CoordinatedChromiumInstance | undefined;
-  let startupProcessCleanup: (() => Promise<void>) | undefined;
+  let releaseProcess: (() => Promise<void>) | undefined;
   let browser: ScenarioBrowserHandle | undefined;
   let createdContext: BrowserContext | undefined;
   let contextClosed = false;
@@ -1005,8 +1005,8 @@ const openCoordinatedScenarioBrowser = async (input: {
     throwIfScenarioCancelled(signal);
     launchStarted = true;
     coordinated = await withScenarioCommandDeadline(
-      () =>
-        launchCoordinatedBrowser({
+      async () => {
+        const instance = await launchCoordinatedBrowser({
           executablePath: scenario.executable_path,
           profilePath,
           headless: scenario.headless,
@@ -1015,10 +1015,13 @@ const openCoordinatedScenarioBrowser = async (input: {
           env: allowedBrowserEnvironment(environment, platform),
           commandTimeoutMs,
           signal: launchAbortController.signal,
-          onStartupCleanup: (cleanupFn) => {
-            startupProcessCleanup = cleanupFn;
+          onStartupCleanup: (cleanup) => {
+            releaseProcess = cleanup;
           },
-        }),
+        });
+        releaseProcess = () => instance.close();
+        return instance;
+      },
       commandTimeoutMs,
       "launch",
       undefined,
@@ -1028,32 +1031,18 @@ const openCoordinatedScenarioBrowser = async (input: {
   } catch (cause: unknown) {
     if (!launchAbortController.signal.aborted)
       launchAbortController.abort(cause);
-    let lateReleased = false;
-    let processCleaned = false;
-    let profileRemoved = false;
     const cleanup = new AnalysisCleanupLease(
       async () => {
-        if (!lateReleased) {
-          await releaseLateScenarioCommand(cause);
-          lateReleased = true;
-        }
-        if (!processCleaned && startupProcessCleanup !== undefined) {
-          await startupProcessCleanup();
-          processCleaned = true;
-        }
-        if (!profileRemoved) {
-          await removeDirectory(profilePath);
-          profileRemoved = true;
-        }
+        await settleScenarioCommand(cause);
+        await releaseProcess?.();
+        releaseProcess = undefined;
+        await removeDirectory(profilePath);
       },
       {
         get cleanupResources() {
-          return [
-            ...(!processCleaned && startupProcessCleanup !== undefined
-              ? ["browser_process"]
-              : []),
-            ...(!profileRemoved ? ["browser_profile"] : []),
-          ];
+          return releaseProcess === undefined
+            ? ["browser_profile"]
+            : ["browser_process", "browser_profile"];
         },
       },
     );
