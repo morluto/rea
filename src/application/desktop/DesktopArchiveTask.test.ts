@@ -5,6 +5,8 @@ import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+import type { DesktopTaskCheck } from "../../domain/desktop/appTask.js";
+import { evaluateTaskChecks } from "../../domain/desktop/appTaskChecks.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import type { DesktopApplicationCapture } from "../../domain/desktop/desktopCapture.js";
 import { desktopApplicationStateSchema } from "../../domain/desktop/desktopState.js";
@@ -205,6 +207,66 @@ it("retains typed cancellation at the retained ZIP reader boundary", async () =>
   expect(failure.reason).toBe("cancelled");
   expect(failure.cause).toBe(reason);
   expect(failure.cancellation?.reason).toBe(reason);
+});
+
+it("rejects incomplete saves of the entries a draft reads, even when their text metadata matches", async () => {
+  const members = [
+    {
+      name: "state.json",
+      seed: '{"keep":1,"obsolete":true}',
+      end: '{"keep":1}',
+      partial: '{"keep":1,"obsolete":',
+    },
+    {
+      name: "notes/old~1.xml",
+      seed: '<settings obsolete="true" keep="yes"/>',
+      end: '<settings keep="yes"/>',
+      partial: '<settings obsolete="true"',
+    },
+    {
+      name: "options.ini",
+      seed: "[options]\nobsolete=true\nkeep=yes",
+      end: "[options]\nkeep=yes",
+      partial: "[options",
+    },
+    {
+      name: "totals.json",
+      seed: '{"line_count":3}',
+      end: '{"line_count":1}',
+      partial: '{"line_count":3,',
+    },
+  ];
+  const folder = await archiveCapture([
+    zipArchive(members.map(({ name, seed }) => ({ name, data: seed }))),
+    zipArchive(members.map(({ name, end }) => ({ name, data: end }))),
+  ]);
+  const drafted = await draftDesktopApplicationTask(folder, readers);
+  if (drafted instanceof Error) throw drafted;
+  const { task } = drafted.normalized_result as {
+    task: { checks: DesktopTaskCheck[] };
+  };
+  const checks = task.checks.filter(
+    (check) => "file" in check && check.file === LIST,
+  );
+  expect(checks).toHaveLength(members.length);
+  const { result } = await exportTask(folder, checks);
+  if (result instanceof Error) throw result;
+
+  const failures = async (damaged?: string) => {
+    const replay = members.map(({ name, end, partial }) => ({
+      name,
+      data: name === damaged ? partial : end,
+    }));
+    const view = await readZipView(zipArchive(replay.reverse()));
+    if (!view.ok) throw new Error(view.error);
+    return evaluateTaskChecks(
+      checks,
+      new Map([[LIST, { format: "zip", view: view.value }]]),
+    ).filter(({ passed }) => !passed);
+  };
+  expect(await failures()).toHaveLength(0);
+  for (const { name } of members)
+    expect.soft(await failures(name), name).toHaveLength(1);
 });
 
 const HOLE_ADDED =

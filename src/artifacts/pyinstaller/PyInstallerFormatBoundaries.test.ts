@@ -2,7 +2,7 @@ import { buffer } from "node:stream/consumers";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { deflateSync } from "node:zlib";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { collectEntries } from "../../../tests/fixtures/artifactEntries.js";
 import { withPyInstallerReader } from "../../../tests/fixtures/pyinstallerReader.js";
@@ -844,6 +844,216 @@ it.each([false, true])(
   },
 );
 
+it.each([
+  {
+    name: "recognized opaque magic agrees with cookie",
+    cookie: 309,
+    magic: PYTHON_39_MAGIC,
+    version: "3.9",
+    conflict: false,
+    derived: true,
+  },
+  {
+    name: "recognized opaque magic disagrees with cookie",
+    cookie: 312,
+    magic: PYTHON_39_MAGIC,
+    version: "3.9",
+    conflict: false,
+    derived: false,
+  },
+  {
+    name: "unknown opaque magic with invalid TOC",
+    cookie: 309,
+    magic: Buffer.alloc(4),
+    version: null,
+    conflict: false,
+    derived: false,
+  },
+  {
+    name: "recognized opaque siblings disagree",
+    cookie: 309,
+    magic: PYTHON_39_MAGIC,
+    version: "3.9",
+    conflict: true,
+    derived: false,
+  },
+])(
+  "retains PYZ header evidence: $name",
+  async ({ cookie, magic, version, conflict, derived }) => {
+    const toc = Buffer.from([0x4e]);
+    const payload = pyzArchive({ magic, modules: [], toc });
+    if (version === null) payload.writeUInt32BE(0xffffffff, 8);
+    await withPyInstallerReader(
+      cArchiveExecutable({
+        layout: "2.1",
+        pythonVersion: cookie,
+        members: [
+          storedMember("hello", "s", Buffer.from("entry script")),
+          { name: "PYZ.pyz", typeCode: "z", payload, compress: true },
+          ...(conflict
+            ? [
+                storedMember(
+                  "other.pyz",
+                  "z",
+                  pyzArchive({
+                    magic: Buffer.from("f30d0d0a", "hex"),
+                    modules: [],
+                    toc,
+                  }),
+                ),
+              ]
+            : []),
+        ],
+      }),
+      async (_reader, _handle, path) => {
+        const inventory = await scanCanonicalArtifactInventory(path);
+        expect(inventory.coverage.status).toBe("unknown");
+        const opaque = occurrenceAt(inventory, "PYZ.pyz");
+        if (version !== null)
+          expect(opaque?.limitations.join(" ")).toContain(
+            "uses a type outside the supported subset",
+          );
+        expect(opaque).toMatchObject({
+          entry_kind: "file",
+          hash_status: "verified",
+          source_location: null,
+          format_metadata: {
+            compression_flag: 1,
+            pyz_status: "opaque",
+            pyz_sha256: createHash("sha256").update(payload).digest("hex"),
+            pyz_python_magic: magic.toString("hex"),
+            pyz_python_version: version,
+            pyz_entry_count: null,
+          },
+        });
+        expect(occurrenceAt(inventory, "hello")?.format_metadata).toMatchObject(
+          {
+            bytecode_header: derived ? "derived" : "unknown",
+            bytecode_magic: derived ? magic.toString("hex") : null,
+          },
+        );
+        if (conflict)
+          expect(
+            occurrenceAt(inventory, "other.pyz")?.format_metadata,
+          ).toMatchObject({
+            pyz_status: "opaque",
+            pyz_python_version: "3.13",
+            pyz_python_magic: "f30d0d0a",
+          });
+      },
+    );
+  },
+);
+
+it("keeps a namespace declaration beside a file at the same path", async () => {
+  await withPyInstallerReader(
+    python309Archive(
+      storedPyzMember({
+        magic: PYTHON_39_MAGIC,
+        modules: [{ name: "ns", typeCode: 3, body: Buffer.alloc(0) }],
+      }),
+      storedDataMember("PYZ.pyz/ns", Buffer.from("outer data")),
+    ),
+    async (_reader, _handle, path) => {
+      const inventory = await scanCanonicalArtifactInventory(path);
+      expect(inventory.coverage.status).toBe("complete");
+      const rows = inventory.occurrences.filter(
+        (row) => row.logical_path === "PYZ.pyz/ns",
+      );
+      const namespace = rows.find((row) => row.entry_kind === "metadata");
+      const file = rows.find((row) => row.entry_kind === "file");
+      expect(rows).toHaveLength(2);
+      expect(namespace).toMatchObject({
+        artifact_id: null,
+        format_metadata: {
+          container: "pyz",
+          container_name: "PYZ.pyz",
+          index: 0,
+          source_name: "ns",
+          type_code: 3,
+        },
+      });
+      expect(file).toMatchObject({
+        hash_status: "verified",
+        format_metadata: {
+          container: "carchive",
+          index: 1,
+          source_name: "PYZ.pyz/ns",
+          type_code: "x",
+        },
+      });
+      expect(namespace?.occurrence_id).not.toBe(file?.occurrence_id);
+      const { output } = await extracted(path, inventory);
+      expect(await readFile(join(output, "PYZ.pyz/ns"), "utf8")).toBe(
+        "outer data",
+      );
+    },
+  );
+});
+
+it("maps Windows source names of a distant PE carrier to portable paths", async () => {
+  const stored = Buffer.from("stored bytes");
+  const icon = Buffer.from("icon bytes");
+  const module = Buffer.from("module bytes");
+  const members = [
+    ["pkg/data.bin", String.raw`pkg\data.bin`, stored],
+    ["PYZ.pyz/res/icon.bin", String.raw`res\icon.bin`, icon],
+    [
+      "PYZ.pyz/pkg/mod.pyc",
+      "pkg.mod",
+      Buffer.concat([PYTHON_39_MAGIC, Buffer.alloc(12), module]),
+    ],
+  ] as const;
+  await withPyInstallerReader(
+    cArchiveExecutable({
+      carrier: "pe",
+      peHeaderOffset: 8_190,
+      layout: "2.1",
+      pythonVersion: 309,
+      members: [
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [
+            { name: members[1][1], typeCode: 2, body: icon },
+            { name: "pkg.mod", typeCode: 0, body: module },
+          ],
+        }),
+        storedDataMember(members[0][1], stored),
+      ],
+    }),
+    async (_reader, _handle, path) => {
+      const inventory = await scanCanonicalArtifactInventory(path);
+      expect(inventory.manifest.root_format).toBe("pyinstaller");
+      expect(inventory.coverage.status).toBe("complete");
+      const location = occurrenceAt(inventory, members[0][0])?.source_location;
+      expect(location?.length).toBe(stored.length);
+      expect(
+        (await readFile(path))
+          .subarray(location!.offset)
+          .subarray(0, stored.length)
+          .equals(stored),
+      ).toBe(true);
+      const { output, result } = await extracted(path, inventory);
+      for (const [logicalPath, sourceName, bytes] of members) {
+        expect(occurrenceAt(inventory, logicalPath)).toMatchObject({
+          hash_status: "verified",
+          source_path: sourceName,
+          format_metadata: { source_name: sourceName },
+        });
+        expect((await readFile(join(output, logicalPath))).equals(bytes)).toBe(
+          true,
+        );
+        expect(
+          result.artifacts.find((item) => item.relative_path === logicalPath),
+        ).toMatchObject({
+          sha256: createHash("sha256").update(bytes).digest("hex"),
+          bytes_written: bytes.length,
+        });
+      }
+    },
+  );
+});
+
 it("retains legacy namespace payload extents without materializing them", async () => {
   const image = pyzArchive({
     magic: PYTHON_39_MAGIC,
@@ -960,6 +1170,7 @@ it.each([false, true])(
           encrypted: marker,
           compressed_size: expect.any(Number),
           format_metadata: {
+            bytecode_magic: null,
             encryption_source: marker ? "carchive-marker" : null,
           },
         });
@@ -969,6 +1180,10 @@ it.each([false, true])(
           compressed_size: 0,
           format_metadata: { encryption_source: null },
         });
+        const { result } = await extracted(path, inventory);
+        expect(result.artifacts.map((item) => item.relative_path)).toEqual(
+          marker ? ["pyimod00_crypto_key"] : [],
+        );
       },
     );
   },

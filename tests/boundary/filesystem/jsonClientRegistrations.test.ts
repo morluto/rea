@@ -56,6 +56,15 @@ it.each([
   },
 );
 
+it.each(["cline", "vibe"] as const)(
+  "%s uses the shared personal skills",
+  (name) => {
+    expect(locate(name, "linux", {}).skills).toEqual(
+      skillIn("/home/a/.agents"),
+    );
+  },
+);
+
 it.each([
   ["qoder", { QODER_CONFIG_DIR: "/opt/qoder" }, "/opt/qoder", "settings.json"],
   [

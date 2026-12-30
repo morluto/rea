@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { expect, it } from "vitest";
 
 import { SetupCleanupOwner } from "./SetupCleanupOwner.js";
@@ -111,15 +112,12 @@ it("keeps opaque cleanup unresolved without inventing paths or retaining release
 
 it("starts child finalization synchronously and shares concurrent closes", async () => {
   let calls = 0;
-  let complete: (() => void) | undefined;
-  const gate = new Promise<void>((resolve) => {
-    complete = resolve;
-  });
+  const gate = createDeferred<void>();
   const owner = new SetupCleanupOwner([
     {
       close: () => {
         calls++;
-        return gate;
+        return gate.promise;
       },
     },
   ]);
@@ -132,7 +130,7 @@ it("starts child finalization synchronously and shares concurrent closes", async
   });
   await Promise.resolve();
   expect(secondSettled).toBe(false);
-  complete?.();
+  gate.resolve();
   expect(await first).toBeUndefined();
   expect(await second).toBeUndefined();
   expect(await owner.close()).toBeUndefined();
@@ -191,10 +189,7 @@ it.each(["group", "direct"])(
     const lease = new AnalysisCleanupLease(async () => {}, ["/shared"]);
     if (binding === "direct") lease.bindCleanupError(source);
     else new AnalysisCleanupLeaseGroup(source, [lease]);
-    let finish: (() => void) | undefined;
-    const gate = new Promise<void>((resolve) => {
-      finish = resolve;
-    });
+    const gate = createDeferred<void>();
     let sourceCalls = 0;
     const owner = new SetupCleanupOwner([
       {
@@ -203,11 +198,11 @@ it.each(["group", "direct"])(
           throw source;
         },
       },
-      { close: () => gate },
+      { close: () => gate.promise },
     ]);
     const closing = owner.close();
     await lease.release();
-    finish?.();
+    gate.resolve();
     expect(await closing).toBeUndefined();
     expect(await owner.close()).toBeUndefined();
     expect(sourceCalls).toBe(1);

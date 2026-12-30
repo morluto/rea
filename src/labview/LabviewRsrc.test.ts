@@ -277,30 +277,6 @@ describe("parseLabviewRsrc", () => {
     expect(parsed.value.blocks[0]?.sections[0]?.name).toBe(name);
   });
 
-  it("rejects a block-info extent that ends before the section-start tables", () => {
-    const name = "MDFBuildDevPartMerger_PopulateMsiDriverPackagesTable.vi";
-    const container = singleBlockRsrc("LVSR", [Buffer.from("x")], [name]);
-    const infoOffset = container.readUInt32BE(16);
-    const infoEnd = infoOffset + container.readUInt32BE(20);
-    const blockInfo = infoOffset + container.readUInt32BE(infoOffset + 44);
-    const headerAt = blockInfo + 4;
-    const startsAt = blockInfo + container.readUInt32BE(headerAt + 8);
-    const structureEnd = infoOffset + container.readUInt32BE(infoOffset + 48);
-    const declared = structureEnd - infoOffset - 1;
-    expect(blockInfo + declared).toBeGreaterThanOrEqual(structureEnd);
-    expect(infoEnd).toBeGreaterThan(blockInfo + declared);
-    container.writeUInt32BE(declared, infoOffset + 48);
-    const parsed = parseLabviewRsrc(container);
-    expect(parsed.ok).toBe(false);
-    if (parsed.ok) return;
-    expect(parsed.failure.failure).toMatchObject({
-      kind: "truncated",
-      format: "labview-rsrc",
-      offset: startsAt,
-      field: "LVSR",
-    });
-  });
-
   it("accepts a list extent that runs past the resource payload", () => {
     const container = Buffer.from(labviewContainer());
     const infoOffset = container.readUInt32BE(16);
@@ -355,233 +331,316 @@ describe("parseLabviewRsrc", () => {
     ).toEqual(["none", "none", "none"]);
     expect(parsed.value.decodeOmissions).toEqual({});
   });
+});
 
-  it("reports an undecodable vers record as unknown rather than absent", () => {
-    const corrupted = labviewZlibSection(labviewVersionSection("11.0"));
-    corrupted.writeUInt32BE(corrupted.readUInt32BE(0) + 1, 0);
-    const parsed = parseLabviewRsrc(singleBlockRsrc("vers", [corrupted]));
-    if (!parsed.ok) throw new Error(parsed.failure.message);
-    expect(parsed.value.blocks[0]?.sections[0]?.coding).toBe("unknown");
-    expect(parsed.value.labviewVersion).toBeNull();
-    expect(parsed.value.versionCoverage).toBe("unknown");
-  });
+const layoutOf = (container: Buffer) => {
+  const info = container.readUInt32BE(16);
+  const blockInfo = info + container.readUInt32BE(info + 44);
+  return {
+    info,
+    blockInfo,
+    headers: blockInfo + 4,
+    starts: blockInfo + container.readUInt32BE(blockInfo + 12),
+    listEnd: info + container.readUInt32BE(info + 48),
+  };
+};
 
-  it("selects the first valid version after a damaged record", () => {
-    const damaged = Buffer.alloc(8, 0xff);
-    const valid = labviewVersionSection("11.0");
-    const parsed = parseLabviewRsrc(
-      singleBlockRsrc("vers", [damaged, valid, labviewVersionSection("12.3")]),
-    );
-    if (!parsed.ok) throw new Error(parsed.failure.message);
-    expect(parsed.value.labviewVersion).toBe("11.0");
-    expect(parsed.value.versionCoverage).toBe("observed");
-  });
+interface Refusal {
+  readonly name: string;
+  readonly build?: () => Buffer;
+  readonly change: (
+    container: Buffer,
+    at: ReturnType<typeof layoutOf>,
+  ) => Record<string, unknown>;
+}
 
-  it("reads major.minor without validating the build field", () => {
-    const record = Buffer.from([0x11, 0x00, 0x80, 0x0a, 0, 0, 0, 0]);
-    const parsed = parseLabviewRsrc(singleBlockRsrc("vers", [record]));
-    if (!parsed.ok) throw new Error(parsed.failure.message);
-    expect(parsed.value.labviewVersion).toBe("11.0");
-    expect(parsed.value.versionCoverage).toBe("observed");
-  });
-
-  it("reports a minor nibble above 9 as an unknown version", () => {
-    const record = Buffer.from([0x11, 0xa0, 0x80, 0x00, 0, 0, 0, 0]);
-    const parsed = parseLabviewRsrc(singleBlockRsrc("vers", [record]));
-    if (!parsed.ok) throw new Error(parsed.failure.message);
-    expect(parsed.value.labviewVersion).toBeNull();
-    expect(parsed.value.versionCoverage).toBe("unknown");
-  });
-
-  it("treats a preset-dictionary zlib vers section as undecodable zlib", () => {
-    // Declared length 8, then RFC 1950 header 78 bb (FDICT set, FCHECK
-    // valid) and a dictionary id. The length prefix must not read as 0.0.
-    const stored = Buffer.from([
-      0, 0, 0, 8, 0x78, 0xbb, 0x12, 0x34, 0x56, 0x78, 0x03, 0x00,
-    ]);
-    const parsed = parseLabviewRsrc(singleBlockRsrc("vers", [stored]));
-    if (!parsed.ok) throw new Error(parsed.failure.message);
-    expect(parsed.value.blocks[0]?.sections[0]?.coding).toBe("unknown");
-    expect(parsed.value.labviewVersion).toBeNull();
-    expect(parsed.value.versionCoverage).toBe("unknown");
-    expect(parsed.value.decodeOmissions).toEqual({ preset_dictionary: 1 });
-  });
-
-  it("names the decode allowance that stopped a section", () => {
-    const stored = Buffer.concat([
-      Buffer.from([0x04, 0x00, 0x00, 0x01]),
-      deflateSync(Buffer.from("x")),
-    ]);
-    const parsed = parseLabviewRsrc(singleBlockRsrc("DFDS", [stored]));
-    if (!parsed.ok) throw new Error(parsed.failure.message);
-    expect(parsed.value.blocks[0]?.sections[0]?.coding).toBe("unknown");
-    expect(parsed.value.decodeOmissions).toEqual({ decoded_allowance: 1 });
-  });
-
-  it("reports a damaged-only vers record as unknown", () => {
-    const parsed = parseLabviewRsrc(
-      singleBlockRsrc("vers", [Buffer.alloc(8, 0xff)]),
-    );
-    if (!parsed.ok) throw new Error(parsed.failure.message);
-    expect(parsed.value.labviewVersion).toBeNull();
-    expect(parsed.value.versionCoverage).toBe("unknown");
-  });
-
-  it("reports version coverage absent when the container has no vers record", () => {
-    const parsed = parseLabviewRsrc(
-      singleBlockRsrc("DFDS", [Buffer.from("x")]),
-    );
-    if (!parsed.ok) throw new Error(parsed.failure.message);
-    expect(parsed.value.labviewVersion).toBeNull();
-    expect(parsed.value.versionCoverage).toBe("absent");
-  });
-
-  it("reports a header cut short after its RSRC magic as truncated", () => {
-    for (const size of [6, 15, 31]) {
-      const bytes = Buffer.concat([
-        Buffer.from("RSRC\r\n"),
-        Buffer.alloc(size - "RSRC\r\n".length),
-      ]);
-      expect(parseLabviewRsrc(bytes)).toMatchObject({
-        ok: false,
-        failure: {
-          failure: {
-            kind: "truncated",
-            format: "labview-rsrc",
-            offset: 0,
-            field: "header",
-            extent: { availableBytes: size, requiredBytes: 32 },
-          },
-        },
-      });
-    }
-    expect(parseLabviewRsrc(Buffer.from("RSRC\r\r"))).toMatchObject({
-      ok: false,
-      failure: { failure: { kind: "malformed" } },
-    });
-  });
-
-  it("reports an info range that extends past the file", () => {
-    const container = singleBlockRsrc("DFDS", [Buffer.from("123456789")]);
-    const infoOffset = container.readUInt32BE(16);
-    const infoBytes = container.readUInt32BE(20);
-    container.writeUInt32BE(infoBytes + 10, 20);
-    const parsed = parseLabviewRsrc(container);
-    if (parsed.ok) throw new Error("expected a parse refusal");
-    expect(parsed.failure.failure).toMatchObject({
-      kind: "truncated",
-      format: "labview-rsrc",
-      offset: infoOffset,
-      field: "info offset",
-      extent: {
-        availableBytes: container.length - infoOffset,
-        requiredBytes: infoBytes + 10,
-      },
-    });
-  });
-
-  it("names the overflowing data range when the data and info offsets are equal", () => {
-    const container = singleBlockRsrc("DFDS", [Buffer.from("x")]);
-    const infoOffset = container.readUInt32BE(16);
-    const availableBytes = container.length - infoOffset;
-    container.writeUInt32BE(infoOffset, 24);
-    container.writeUInt32BE(availableBytes + 1, 28);
-    const parsed = parseLabviewRsrc(container);
-    if (parsed.ok) throw new Error("expected a parse refusal");
-    expect(parsed.failure.failure).toMatchObject({
-      kind: "truncated",
-      offset: infoOffset,
-      field: "data offset",
-      extent: { availableBytes, requiredBytes: availableBytes + 1 },
-    });
-  });
-
-  it.each([
-    [3, 0],
-    [54, 2],
-  ])(
-    "reports the block count's extent for list end %i",
-    (listBytes, availableBytes) => {
-      const container = singleBlockRsrc("DFDS", [Buffer.from("x")]);
-      const infoOffset = container.readUInt32BE(16);
-      const blockInfo = infoOffset + container.readUInt32BE(infoOffset + 44);
-      container.writeUInt32BE(listBytes, infoOffset + 48);
-      const origin = 8192;
-      const parsed = parseLabviewRsrc(container, origin);
-      if (parsed.ok) throw new Error("expected a parse refusal");
-      expect(parsed.failure.failure).toMatchObject({
+it.each<Refusal>([
+  {
+    name: "an info range past the file",
+    change: (container, { info }) => {
+      const requiredBytes = container.readUInt32BE(20) + 10;
+      container.writeUInt32BE(requiredBytes, 20);
+      return {
         kind: "truncated",
-        offset: origin + blockInfo,
-        field: "block count",
-        extent: { availableBytes, requiredBytes: 4 },
-      });
+        offset: info,
+        field: "info offset",
+        extent: { availableBytes: container.length - info, requiredBytes },
+      };
     },
-  );
-
-  it("reports a fully contained info range that overlaps the fixed header as malformed", () => {
-    const container = singleBlockRsrc("DFDS", [Buffer.from("x")]);
-    container.writeUInt32BE(0, 16);
-    container.writeUInt32BE(0, 28);
-    const parsed = parseLabviewRsrc(container);
-    if (parsed.ok) throw new Error("expected a parse refusal");
-    expect(parsed.failure.failure).toMatchObject({
-      kind: "malformed",
-      offset: 16,
-      field: "info offset",
-    });
-    expect(parsed.failure.failure).not.toHaveProperty("extent");
-  });
-
-  it("reports a section-start table cut inside the list with its byte extent", () => {
-    const container = singleBlockRsrc("LVSR", [Buffer.from("x")]);
-    const info = container.readUInt32BE(16);
-    const blockInfo = info + container.readUInt32BE(info + 44);
-    const startsAt = blockInfo + container.readUInt32BE(blockInfo + 4 + 8);
-    const listEnd = info + container.readUInt32BE(info + 48);
-    container.writeUInt32BE(10, blockInfo + 4 + 4);
-    const parsed = parseLabviewRsrc(container);
-    expect(parsed.ok).toBe(false);
-    if (parsed.ok) return;
-    expect(parsed.failure.failure).toMatchObject({
-      kind: "truncated",
+  },
+  {
+    name: "an info range over the fixed header",
+    change: (container) => {
+      container.writeUInt32BE(0, 16);
+      container.writeUInt32BE(0, 28);
+      return { kind: "malformed", offset: 16, field: "info offset" };
+    },
+  },
+  {
+    name: "a data range past the file that starts at the info range",
+    change: (container, { info }) => {
+      const availableBytes = container.length - info;
+      container.writeUInt32BE(info, 24);
+      container.writeUInt32BE(availableBytes + 1, 28);
+      return {
+        kind: "truncated",
+        offset: info,
+        field: "data offset",
+        extent: { availableBytes, requiredBytes: availableBytes + 1 },
+      };
+    },
+  },
+  {
+    name: "a data range over the fixed header",
+    change: (container) => {
+      container.writeUInt32BE(0, 24);
+      container.writeUInt32BE(32 + container.readUInt32BE(28), 28);
+      return {
+        kind: "malformed",
+        detail: "RSRC data section overlaps the fixed header",
+        offset: 24,
+        field: "data offset",
+      };
+    },
+  },
+  {
+    name: "data and info ranges that overlap",
+    change: (container, { info }) => {
+      container.writeUInt32BE(info, 24);
+      container.writeUInt32BE(container.readUInt32BE(20), 28);
+      return {
+        kind: "malformed",
+        detail: "RSRC data and info sections overlap",
+        offset: 24,
+        field: "data offset",
+      };
+    },
+  },
+  {
+    name: "a list that ends before its block count",
+    change: (container, { info, blockInfo }) => {
+      container.writeUInt32BE(3, info + 48);
+      return {
+        kind: "truncated",
+        offset: blockInfo,
+        field: "block count",
+        extent: { availableBytes: 0, requiredBytes: 4 },
+      };
+    },
+  },
+  {
+    name: "a list that ends inside its block count",
+    change: (container, { info, blockInfo }) => {
+      container.writeUInt32BE(54, info + 48);
+      return {
+        kind: "truncated",
+        offset: blockInfo,
+        field: "block count",
+        extent: { availableBytes: 2, requiredBytes: 4 },
+      };
+    },
+  },
+  {
+    name: "more block headers than the list holds",
+    change: (container, { blockInfo, headers, listEnd }) => {
+      container.writeUInt32BE(4999, blockInfo);
+      return {
+        kind: "truncated",
+        offset: headers,
+        field: "block headers",
+        extent: { availableBytes: listEnd - headers, requiredBytes: 60_000 },
+      };
+    },
+  },
+  {
+    name: "more section starts than the list holds",
+    change: (container, { headers, starts, listEnd }) => {
+      container.writeUInt32BE(4999, headers + 4);
+      return {
+        kind: "truncated",
+        offset: starts,
+        field: "LVSR",
+        extent: { availableBytes: listEnd - starts, requiredBytes: 100_000 },
+      };
+    },
+  },
+  {
+    name: "a list that ends inside a section start",
+    build: () =>
+      singleBlockRsrc(
+        "LVSR",
+        [Buffer.from("x")],
+        ["MDFBuildDevPartMerger_PopulateMsiDriverPackagesTable.vi"],
+      ),
+    change: (container, { info, starts, listEnd }) => {
+      container.writeUInt32BE(listEnd - info - 1, info + 48);
+      return {
+        kind: "truncated",
+        offset: starts,
+        field: "LVSR",
+        extent: { availableBytes: 19, requiredBytes: 20 },
+      };
+    },
+  },
+  {
+    name: "section starts over the block headers",
+    change: (container, { headers }) => {
+      container.writeUInt32BE(0, headers + 8);
+      return {
+        kind: "malformed",
+        detail: "RSRC section-start table overlaps the block headers",
+        offset: headers + 8,
+        field: "LVSR",
+      };
+    },
+  },
+  {
+    name: "more blocks than the allowance",
+    build: () =>
+      buildLabviewRsrc(
+        Array.from({ length: 4097 }, () => ({
+          ident: "DFDS",
+          sections: [Buffer.from("x")],
+        })),
+      ),
+    change: (_container, { blockInfo }) => ({
+      kind: "limit",
+      offset: blockInfo,
+      limit: { name: "labview_rsrc_blocks", maximum: 4096, required: 4097 },
+    }),
+  },
+  {
+    name: "more sections in a block than the allowance",
+    build: () =>
+      singleBlockRsrc(
+        "DFDS",
+        Array.from({ length: 4097 }, () => Buffer.from("x")),
+      ),
+    change: (_container, { headers }) => ({
+      kind: "limit",
+      offset: headers + 4,
+      field: "DFDS",
+      limit: {
+        name: "labview_rsrc_sections_per_block",
+        maximum: 4096,
+        required: 4097,
+      },
+    }),
+  },
+])(
+  "refuses $name",
+  ({
+    build = () => singleBlockRsrc("LVSR", [Buffer.from("123456789")]),
+    change,
+  }) => {
+    const container = build();
+    const expected = change(container, layoutOf(container));
+    const origin = 8192;
+    const parsed = parseLabviewRsrc(container, origin);
+    if (parsed.ok) throw new Error("Expected a refusal");
+    expect(parsed.failure.failure).toEqual({
       format: "labview-rsrc",
-      offset: startsAt,
-      field: "LVSR",
-      extent: {
-        availableBytes: listEnd - startsAt,
-        requiredBytes: 11 * 20,
+      detail: expect.any(String),
+      ...expected,
+      offset: origin + Number(expected["offset"]),
+    });
+  },
+);
+
+it("reports a header cut short after its magic as truncated", () => {
+  for (const availableBytes of [6, 15, 31])
+    expect(
+      parseLabviewRsrc(labviewContainer().subarray(0, availableBytes)),
+    ).toMatchObject({
+      ok: false,
+      failure: {
+        failure: {
+          kind: "truncated",
+          offset: 0,
+          field: "header",
+          extent: { availableBytes, requiredBytes: 32 },
+        },
       },
     });
+  expect(parseLabviewRsrc(Buffer.from("RSRC\r\r"))).toMatchObject({
+    ok: false,
+    failure: { failure: { kind: "malformed" } },
   });
+});
 
-  it("reports block headers cut inside the info list with their byte extent", () => {
-    const container = singleBlockRsrc("LVSR", [Buffer.from("x")]);
-    const info = container.readUInt32BE(16);
-    const blockInfo = info + container.readUInt32BE(info + 44);
-    const listEnd = info + container.readUInt32BE(info + 48);
-    container.writeUInt32BE(4, blockInfo);
-    const parsed = parseLabviewRsrc(container);
-    expect(parsed.ok).toBe(false);
-    if (parsed.ok) return;
-    expect(parsed.failure.failure).toMatchObject({
-      kind: "truncated",
-      format: "labview-rsrc",
-      offset: blockInfo + 4,
-      field: "block headers",
-      extent: {
-        availableBytes: listEnd - (blockInfo + 4),
-        requiredBytes: 5 * 12,
-      },
-    });
+const undecodableVersion = labviewZlibSection(labviewVersionSection("11.0"));
+undecodableVersion.writeUInt32BE(undecodableVersion.readUInt32BE(0) + 1, 0);
+
+it.each<
+  [
+    string,
+    readonly Buffer[],
+    {
+      coding?: string;
+      version: string | null;
+      coverage: string;
+      omissions?: Record<string, number>;
+    },
+  ]
+>([
+  [
+    "an undecodable record",
+    [undecodableVersion],
+    { coding: "unknown", version: null, coverage: "unknown" },
+  ],
+  [
+    "a preset-dictionary zlib record",
+    [Buffer.from("0000000878bb123456780300", "hex")],
+    {
+      coding: "unknown",
+      version: null,
+      coverage: "unknown",
+      omissions: { preset_dictionary: 1 },
+    },
+  ],
+  [
+    "a damaged record",
+    [Buffer.alloc(8, 0xff)],
+    { version: null, coverage: "unknown" },
+  ],
+  [
+    "a minor nibble above 9",
+    [Buffer.from("11a0800000000000", "hex")],
+    { version: null, coverage: "unknown" },
+  ],
+  [
+    "a major.minor with an unread build field",
+    [Buffer.from("1100800a00000000", "hex")],
+    { version: "11.0", coverage: "observed" },
+  ],
+  [
+    "a damaged record before two valid ones",
+    [
+      Buffer.alloc(8, 0xff),
+      labviewVersionSection("11.0"),
+      labviewVersionSection("12.3"),
+    ],
+    { version: "11.0", coverage: "observed" },
+  ],
+])("reads the version from %s", (_name, sections, expected) => {
+  const parsed = parseLabviewRsrc(singleBlockRsrc("vers", sections));
+  if (!parsed.ok) throw new Error(parsed.failure.message);
+  expect(parsed.value).toMatchObject({
+    labviewVersion: expected.version,
+    versionCoverage: expected.coverage,
   });
+  if (expected.coding !== undefined)
+    expect(parsed.value.blocks[0]?.sections[0]?.coding).toBe(expected.coding);
+  if (expected.omissions !== undefined)
+    expect(parsed.value.decodeOmissions).toEqual(expected.omissions);
+});
 
-  it("fails a truncated or non-RSRC container instead of returning a partial inventory", () => {
-    expect(parseLabviewRsrc(Buffer.from("not a container"))).toMatchObject({
-      ok: false,
-    });
-    expect(parseLabviewRsrc(labviewContainer().subarray(0, 40))).toMatchObject({
-      ok: false,
-    });
+it("reports the version absent without a vers record", () => {
+  const parsed = parseLabviewRsrc(singleBlockRsrc("DFDS", [Buffer.from("x")]));
+  if (!parsed.ok) throw new Error(parsed.failure.message);
+  expect(parsed.value).toMatchObject({
+    labviewVersion: null,
+    versionCoverage: "absent",
   });
 });
 
@@ -721,18 +780,6 @@ describe("LabviewArtifactProvider", () => {
     });
   });
 
-  it("rejects a section-start table that overlaps the block headers", () => {
-    const container = singleBlockRsrc("vers", [labviewVersionSection()]);
-    const info = container.readUInt32BE(16);
-    const blockInfo = info + container.readUInt32BE(info + 44);
-    container.writeUInt32BE(0, blockInfo + 4 + 8);
-    const parsed = parseLabviewRsrc(container);
-    expect(parsed.ok).toBe(false);
-    if (parsed.ok) return;
-    expect(parsed.failure.failure.kind).toBe("malformed");
-    expect(parsed.failure.message).toContain("overlaps the block headers");
-  });
-
   it("reports an embedded container's parse failure in file coordinates", async () => {
     const container = labviewContainer();
     const info = container.readUInt32BE(16);
@@ -762,92 +809,6 @@ describe("LabviewArtifactProvider", () => {
       kind: "malformed",
       offset: origin + fieldAt,
     });
-  });
-
-  const blockInfoOf = (container: Buffer): number => {
-    const info = container.readUInt32BE(16);
-    return info + container.readUInt32BE(info + 44);
-  };
-
-  it("reports an impossible block count as truncated, not as capacity", () => {
-    const container = singleBlockRsrc("vers", [labviewVersionSection()]);
-    container.writeUInt32BE(4999, blockInfoOf(container));
-    const parsed = parseLabviewRsrc(container);
-    expect(parsed.ok).toBe(false);
-    if (parsed.ok) return;
-    expect(parsed.failure.failure.kind).toBe("truncated");
-  });
-
-  it("keeps a fully framed block count over its allowance a capacity refusal", () => {
-    const parsed = parseLabviewRsrc(
-      buildLabviewRsrc(
-        Array.from({ length: 4097 }, () => ({
-          ident: "DFDS",
-          sections: [Buffer.from("x")],
-        })),
-      ),
-    );
-    expect(parsed.ok).toBe(false);
-    if (parsed.ok) return;
-    expect(parsed.failure.failure).toMatchObject({
-      kind: "limit",
-      limit: { name: "labview_rsrc_blocks", maximum: 4096, required: 4097 },
-    });
-  });
-
-  it("reports an impossible section count as truncated, not as capacity", () => {
-    const container = singleBlockRsrc("vers", [labviewVersionSection()]);
-    container.writeUInt32BE(4999, blockInfoOf(container) + 4 + 4);
-    const parsed = parseLabviewRsrc(container);
-    expect(parsed.ok).toBe(false);
-    if (parsed.ok) return;
-    expect(parsed.failure.failure.kind).toBe("truncated");
-  });
-
-  it("keeps a fully framed section count over its allowance a capacity refusal", () => {
-    const parsed = parseLabviewRsrc(
-      singleBlockRsrc(
-        "DFDS",
-        Array.from({ length: 4097 }, () => Buffer.from("x")),
-      ),
-    );
-    expect(parsed.ok).toBe(false);
-    if (parsed.ok) return;
-    expect(parsed.failure.failure).toMatchObject({
-      kind: "limit",
-      limit: {
-        name: "labview_rsrc_sections_per_block",
-        maximum: 4096,
-        required: 4097,
-      },
-    });
-  });
-
-  it("rejects a data section that starts inside the fixed header", () => {
-    const container = singleBlockRsrc("DFDS", [Buffer.from("123456789")]);
-    container.writeUInt32BE(0, 24);
-    container.writeUInt32BE(32 + container.readUInt32BE(28), 28);
-    const parsed = parseLabviewRsrc(container);
-    expect(parsed.ok).toBe(false);
-    if (parsed.ok) return;
-    expect(parsed.failure.failure).toMatchObject({
-      kind: "malformed",
-      offset: 24,
-    });
-  });
-
-  it("rejects data and info sections that overlap", () => {
-    const container = singleBlockRsrc("DFDS", [Buffer.from("123456789")]);
-    container.writeUInt32BE(container.readUInt32BE(16), 24);
-    container.writeUInt32BE(container.readUInt32BE(20), 28);
-    const parsed = parseLabviewRsrc(container);
-    expect(parsed.ok).toBe(false);
-    if (parsed.ok) return;
-    expect(parsed.failure.failure).toMatchObject({
-      kind: "malformed",
-      offset: 24,
-    });
-    expect(parsed.failure.message).toContain("data and info sections overlap");
   });
 
   it("keeps the completed file identity on a later parse failure", async () => {

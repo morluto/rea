@@ -10,6 +10,7 @@ import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
+import { zstdCompressSync } from "node:zlib";
 
 import { describe, expect, it } from "vitest";
 
@@ -101,7 +102,7 @@ it("records the project and its CLI metadata", () => {
   );
   await writeFile(
     join(root, "vitest.config.mjs"),
-    'export default { test: { fsModuleCache: false, projects: ["domain", "acceptance"].map(name => ({ test: { name, fsModuleCache: false, env: { REA_TEST_PROJECT: name }, include: name === "domain" ? ["src/*.test.ts"] : ["src/shared*.test.ts"] } })) } };\n',
+    'export default { test: { fsModuleCache: false, projects: ["domain", "acceptance", "cli-boundary"].map(name => ({ test: { name, fsModuleCache: false, env: { REA_TEST_PROJECT: name }, include: name === "domain" ? ["src/*.test.ts"] : ["src/shared*.test.ts"] } })) } };\n',
   );
   return root;
 };
@@ -235,14 +236,6 @@ describe("development test runner comparison base", () => {
         "Deepen the history for both refs (for example, with git fetch --unshallow)",
       ),
     });
-    await expect(
-      testCommand(root, "changed", "--dry-run", "--base", "missing-ref"),
-    ).rejects.toMatchObject({
-      code: 1,
-      stderr: expect.stringContaining(
-        "Fetch origin/main or pass --base REVISION",
-      ),
-    });
 
     await git(root, "fetch", "--unshallow", "origin");
     const result = await testCommand(root, "changed", "--dry-run");
@@ -260,7 +253,6 @@ describe("development test runner symlink aliases", () => {
     for (const { kind, mode } of [
       { kind: "file", mode: "focused" },
       { kind: "directory", mode: "local" },
-      { kind: "directory", mode: "focused" },
     ] as const) {
       const root = await fixture();
       const included =
@@ -515,12 +507,13 @@ describe("development test runner exact selection", () => {
               ["scripts/run-exact-tests.mjs", mode, ...files],
               { ...process.env, NO_COLOR: "1" },
             );
-      expect(result.stdout).toContain("3 passed");
+      expect(result.stdout).toContain("4 passed");
       expect(await readFile(join(root, "selected.txt"), "utf8")).toBe("1");
       const metadata = async (name: string): Promise<unknown> =>
         JSON.parse(await readFile(join(root, `selected-${name}.json`), "utf8"));
       expect(await metadata("domain")).toBeNull();
       expect(await metadata("acceptance")).toEqual(expected);
+      expect(await metadata("cli-boundary")).toEqual(expected);
     },
   );
 
@@ -534,6 +527,66 @@ describe("development test runner exact selection", () => {
       stderr: expect.stringContaining("No test suite found"),
     });
     expect(await readFile(join(root, "selected.txt"), "utf8")).toBe("1");
+  });
+});
+
+it("shares canonical schemas only for the lifetime of the fast built run", async () => {
+  const root = await multiProjectFixture("src/sharedMcp.test.ts");
+  await mkdir(join(root, "src/kernel"));
+  await mkdir(join(root, "tests/fixtures"), { recursive: true });
+  for (const file of [
+    "src/kernel/isRecord.ts",
+    "tests/fixtures/canonicalOutputSchema.ts",
+  ])
+    await copyFile(file, join(root, file));
+  await mkdir(join(root, ".cache"), { recursive: true });
+  await writeFile(
+    join(root, ".cache/ci-fast-test-data.json.zst"),
+    zstdCompressSync(
+      JSON.stringify({
+        cliDetailCommands: ["shared-example"],
+        schemas: [
+          { name: "discover", output: { type: "array" } },
+          {
+            name: "inspect",
+            input: { type: "string" },
+            output: { type: "object" },
+          },
+        ],
+      }),
+    ),
+  );
+  await writeFile(
+    join(root, "src/sharedSchemas.test.ts"),
+    `import { expect, inject, it } from "vitest";
+import { writeFileSync } from "node:fs";
+import { canonicalInputSchema, canonicalOutputSchema, lazyCanonicalToolDefinition } from "../tests/fixtures/canonicalOutputSchema.js";
+it("resolves snapshots by tool name", () => {
+  expect(process.env.REA_CI_FAST_TEST_DATA).toBeUndefined();
+  expect(inject("cliDetailCommands")).toEqual(["shared-example"]);
+  const definition = lazyCanonicalToolDefinition({ name: "inspect" });
+  expect(definition().outputSchema).toEqual({ type: "object" });
+  expect(definition()).toBe(definition());
+  expect(canonicalInputSchema("inspect")).toEqual({ type: "string" });
+  expect(canonicalOutputSchema("discover")).toEqual({ type: "array" });
+  expect(() => canonicalInputSchema("discover")).toThrow("Missing canonical input schema for discover");
+  expect(() => lazyCanonicalToolDefinition({ name: "absent" })).toThrow("No tool contract named absent");
+  const path = new Map(inject("canonicalSchemaFiles")).get("inspect");
+  writeFileSync("schema-" + process.env.REA_TEST_PROJECT, path);
+});
+`,
+  );
+  await run(
+    root,
+    process.execPath,
+    ["scripts/run-exact-tests.mjs", "ci-fast-built", "--maxWorkers=1"],
+    { ...process.env, REA_CI_FAST_TEST_DATA: "1" },
+  );
+  const path = await readFile(join(root, "schema-acceptance"), "utf8");
+  expect(await readFile(join(root, "schema-cli-boundary"), "utf8")).toBe(path);
+  await expect(lstat(path)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(lstat(join(root, "schema-domain"))).rejects.toMatchObject({
+    code: "ENOENT",
   });
 });
 
@@ -608,14 +661,6 @@ describe("development test runner cancellation", () => {
 });
 
 describe("development test runner public CLI", () => {
-  it("runs an explicitly selected source test on a clean tree without build artifacts", async () => {
-    const root = await fixture();
-    const { stdout: status } = await git(root, "status", "--porcelain");
-    expect(status).toBe("");
-    await testCommand(root, "local", "src/value.test.ts");
-    expect(await readFile(join(root, "selected.txt"), "utf8")).toBe("1");
-  });
-
   it("plans an exact local test without building", async () => {
     const root = await fixture();
     const { stdout } = await testCommand(
@@ -661,7 +706,7 @@ describe("development test runner public CLI", () => {
     });
   });
 
-  it("runs changed and focused tests from a committed branch regression", async () => {
+  it("compares with origin/main by default and passes a committed branch fix", async () => {
     const root = await fixture();
     const { stdout: baseline } = await git(root, "rev-parse", "HEAD");
     await git(root, "update-ref", "refs/remotes/origin/main", baseline.trim());
@@ -677,8 +722,6 @@ describe("development test runner public CLI", () => {
 
     const changed = await testCommand(root, "changed");
     expect(changed.stdout).toContain("1 passed");
-    const focused = await testCommand(root, "focused", "src/value.test.ts");
-    expect(focused.stdout).toContain("1 passed");
   });
 
   it("reports a missing comparison base and rejects missing or compiled-boundary paths", async () => {

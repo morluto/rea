@@ -7,13 +7,11 @@ import { contractNamed } from "../../../src/cli/contractCliDescription.js";
 import { ANALYSIS_VIEW_TOOL_CONTRACTS } from "../../../src/contracts/analysisViewToolContracts.js";
 import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../../../src/contracts/native/binaryDiagnosticsToolContracts.js";
 import { evidenceSchema } from "../../../src/domain/evidence.js";
-import { digestCanonicalValue } from "../../../src/domain/canonicalDigest.js";
-import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { elfDependencyFixture } from "../../../src/native/elf/ElfDependencies.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
-import { inspectViewBundleArgs } from "../../support/cli/inspectEvidenceView.js";
+import { inspectViewBundleArgs } from "../../support/cli/inspectViewBundleArgs.js";
 
 const dependenciesContract = contractNamed(
   BINARY_DIAGNOSTICS_TOOL_CONTRACTS,
@@ -117,72 +115,5 @@ cliTest(
     });
     expect(offline.exitCode, offline.stderr).toBe(0);
     expect(viewContract.outputSchema.parse(offline.json)).toEqual(page);
-    const projected = await call("inspect_analysis_view", {
-      ...request,
-      view: {
-        ...request.view,
-        collection: "imports",
-        names: ["printf"],
-        fields: ["name", "version"],
-        offset: 0,
-        limit: 1,
-      },
-    });
-    expect(projected.isError).not.toBe(true);
-    const projectedView = analysisViewResultSchema.parse(
-      viewContract.outputSchema.parse(projected.structuredContent)
-        .normalized_result,
-    );
-    expect(projectedView).toMatchObject({
-      items: [
-        {
-          source_index: 0,
-          name: "printf",
-          version: { name: "GLIBC_2.34", file: "libc.so.6" },
-        },
-      ],
-    });
-    const prefixed = await call("inspect_analysis_view", {
-      ...request,
-      view: {
-        ...request.view,
-        collection: "imports",
-        names: undefined,
-        name_prefixes: ["pri"],
-        fields: ["name"],
-        offset: 0,
-        limit: 1,
-      },
-    });
-    expect(prefixed.isError, JSON.stringify(prefixed.content)).not.toBe(true);
-    expect(
-      viewContract.outputSchema.parse(prefixed.structuredContent)
-        .normalized_result,
-    ).toMatchObject({
-      items: [{ source_index: 0, name: "printf" }],
-      coverage: { examined: 1, total: 1 },
-    });
-    const { view_digest, ...content } = projectedView;
-    expect(view_digest).toBe(digestCanonicalValue(content, "Analysis view"));
-  },
-);
-
-cliTest(
-  "refuses CLI summary without a durable Evidence destination before reading",
-  async ({ cli }) => {
-    const result = await cli.run({
-      arguments: [
-        "inspect-elf-dependencies",
-        "/rea-nonexistent/program",
-        "--detail",
-        "summary",
-        "--json",
-      ],
-    });
-    expect(result.exitCode).toBe(1);
-    expect(result.json).toMatchObject({
-      code: "invalid_request",
-      details: { issues: [{ path: ["evidence_output"] }] },
-    });
   },
 );

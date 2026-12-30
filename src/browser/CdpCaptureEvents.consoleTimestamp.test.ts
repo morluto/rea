@@ -59,3 +59,33 @@ it("preserves finite console timestamps and reports missing or malformed values 
     ).success,
   ).toBe(true);
 });
+
+it("drops console events from origins that were not approved", () => {
+  const origin = "http://127.0.0.1:43127";
+  const capture = new CdpCaptureEvents(
+    inspectWebPageInputSchema.parse({
+      cdp_endpoint: origin,
+      allowed_origins: [origin],
+      target_id: "allowed-page",
+    }),
+    new Set([origin]),
+  );
+  for (const url of [`${origin}/app.js`, "https://outside.invalid/app.js"])
+    capture.ingest(
+      receiveCdpEvent({
+        method: "Runtime.consoleAPICalled",
+        params: {
+          type: "log",
+          timestamp: 1,
+          args: [{ type: "string", value: "message" }],
+          stackTrace: {
+            callFrames: [{ url, lineNumber: 0, columnNumber: 0 }],
+          },
+        },
+      }),
+    );
+  expect(capture.console.map(({ url }) => url)).toEqual([`${origin}/app.js`]);
+  expect(capture.completeness.snapshot().excluded).toEqual([
+    { section: "console_events", reason: "disallowed_origin", count: 1 },
+  ]);
+});

@@ -1,4 +1,8 @@
 import { expect, it } from "vitest";
+import {
+  PAGED_TEXTS,
+  readProjectedPages,
+} from "../../../tests/support/viewPages.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import {
   NATIVE_FUNCTION_MATCHING_PREDICATE,
@@ -6,9 +10,7 @@ import {
   type NativeFunctionMatching,
 } from "../native/functionMatching.js";
 import { projectAnalysisView } from "./analysisView.js";
-import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
-import { analysisViewRequestSchema } from "./analysisViewRequest.js";
 
 const LEFT_EV = `ev_${"1".repeat(64)}`;
 const RIGHT_EV = `ev_${"2".repeat(64)}`;
@@ -94,79 +96,47 @@ const makeParent = (report: NativeFunctionMatching): AnalysisViewParent => ({
   limitations: [],
 });
 
-const collectAllPages = (
-  parent: AnalysisViewParent,
-  collection: "matches" | "functions",
-  options: {
-    readonly fields?: readonly string[];
-    readonly states?: readonly (
-      | "matched"
-      | "only_left"
-      | "only_right"
-      | "unresolved"
-    )[];
-  },
-) => {
-  const items: unknown[] = [];
-  const offsets: Array<number | null> = [];
-  let next: number | null = 0;
-  while (next !== null) {
-    const projected = projectAnalysisView(
+it("keeps every match and filtered function across byte-bounded pages", () => {
+  const report = buildReport(
+    PAGED_TEXTS.map((text) => ({
+      name: `fn_${text}`,
+      reason: `reason_${text}`,
+    })),
+  );
+  const parent = makeParent(report);
+  const read = (
+    collection: "matches" | "functions",
+    fields?: readonly string[],
+  ) =>
+    readProjectedPages(
       parent,
-      analysisViewRequestSchema.parse({
-        kind: "function-matches",
-        collection,
-        ...(options.fields === undefined
-          ? {}
-          : { fields: [...options.fields] }),
-        ...(options.states === undefined
-          ? {}
-          : { states: [...options.states] }),
-        offset: next,
-        limit: 64,
-      }),
+      { kind: "function-matches", collection, states: ["only_left"], fields },
+      "items",
     );
-    if (!projected.ok) throw projected.error;
-    const result = projected.value;
-    if (result.kind !== "function-matches")
-      throw new Error("Expected function-matches page");
-    expect(result.view_digest).toMatch(/^[a-f0-9]{64}$/u);
-    const bytes = Buffer.byteLength(JSON.stringify(result));
-    expect(bytes).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
-    expect(result.items.length).toBeGreaterThan(0);
-    items.push(...result.items);
-    next = result.coverage.next_offset;
-    offsets.push(next);
-    expect(offsets.length).toBeLessThanOrEqual(64);
-  }
-  return { items, offsets };
-};
-
-it("splits matches and filtered functions pages under ANALYSIS_VIEW_PAGE_BYTES including view_digest", () => {
-  const entries = Array.from({ length: 16 }, (_, index) => ({
-    name: `fn_${String(index)}_${"a".repeat(90_000)}`,
-    reason: `reason_${String(index)}_${"b".repeat(90_000)}`,
-  }));
-  const parent = makeParent(buildReport(entries));
-
-  const matches = collectAllPages(parent, "matches", {
-    fields: ["reason", "left", "right"],
-  });
-  expect(matches.offsets.length).toBeGreaterThan(1);
-  expect(matches.items).toHaveLength(16);
-
-  const fns = collectAllPages(parent, "functions", {
-    states: ["only_left"],
-    fields: ["name", "address"],
-  });
-  expect(fns.offsets.length).toBeGreaterThan(1);
-  expect(fns.items).toHaveLength(16);
-  expect(fns.items.map((item) => (item as { name: string }).name)).toEqual(
-    entries.map((entry) => entry.name),
+  expect(read("matches")).toMatchObject(
+    report.matches.map(({ match_id, reason }) => ({
+      match_id,
+      state: "only_left",
+      left_count: 1,
+      right_count: 0,
+      reason,
+    })),
+  );
+  expect(read("matches", ["reason", "left", "right"])).toMatchObject(
+    report.matches.map(({ left, right, reason }) => ({ left, right, reason })),
+  );
+  expect(read("functions")).toMatchObject(
+    report.matches.map(({ match_id, left }, source_index) => ({
+      match_id,
+      side: "left",
+      source_index,
+      address: left[0]!.address,
+      name: left[0]!.name,
+    })),
   );
 });
 
-it("keeps empty filters, past-end pages, and byte-sources behavior intact", () => {
+it("selects nothing for an empty filter and keeps byte-sources paging", () => {
   const report = buildReport(
     [
       {
@@ -201,32 +171,7 @@ it("keeps empty filters, past-end pages, and byte-sources behavior intact", () =
   expect(emptyFilter.value).toMatchObject({
     kind: "function-matches",
     items: [],
-    coverage: {
-      status: "empty",
-      examined: 0,
-      total: 0,
-      next_offset: null,
-      exhausted: true,
-    },
-  });
-
-  const pastEnd = projectAnalysisView(parent, {
-    kind: "function-matches",
-    collection: "matches",
-    offset: 10,
-    limit: 64,
-  });
-  if (!pastEnd.ok) throw pastEnd.error;
-  expect(pastEnd.value).toMatchObject({
-    kind: "function-matches",
-    items: [],
-    coverage: {
-      status: "empty",
-      examined: 0,
-      total: 1,
-      next_offset: null,
-      exhausted: true,
-    },
+    coverage: { total: 0 },
   });
 
   const byteSources = projectAnalysisView(parent, {

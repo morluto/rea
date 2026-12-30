@@ -14,8 +14,8 @@ import {
   readBinaryContainerCooperative,
   readBinaryContainerFromReader,
 } from "../../domain/native/readBinaryContainer.js";
+import { readGoFixture } from "../../../tests/fixtures/go/readImage.js";
 import {
-  readGoFixture,
   GO_MODULE_TEXT,
   createGoBinaryFixture,
   setGoPeVirtualSize,

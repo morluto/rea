@@ -33,6 +33,7 @@ import {
 import {
   cells,
   devicetreeFixture,
+  type FixtureNode,
   dtString,
 } from "../domain/firmware/devicetree.fixture.js";
 import {
@@ -175,6 +176,37 @@ it.each([
     });
   },
 );
+
+it("gives equal embedded image-data one artifact at two locations", async () => {
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeFit(
+      "shared.itb",
+      fitFixture({
+        images: [
+          { name: "target", data: Buffer.from("AAAA") },
+          {
+            name: "linked",
+            data: Buffer.from("AAAA"),
+            properties: { "image-data": dtString("target") },
+          },
+        ],
+      }),
+    ),
+  );
+  const [target, linked] = ["target", "linked"].map((name) =>
+    snapshot.occurrences.find(
+      (row) => row.logical_path === `images/${name}.bin`,
+    ),
+  );
+  expect(linked?.format_metadata).toMatchObject({ image_data: "target" });
+  expect(target?.artifact_id).toEqual(expect.any(String));
+  expect(linked?.artifact_id).toBe(target?.artifact_id);
+  expect(linked?.source_location?.offset).toEqual(expect.any(Number));
+  expect(target?.source_location?.offset).toEqual(expect.any(Number));
+  expect(linked?.source_location?.offset).not.toBe(
+    target?.source_location?.offset,
+  );
+});
 
 it.each(["crc32", "md5", "sha1", "sha256", "sha384", "sha512"])(
   "fails a %s hash mismatch naming the image, node and algorithm",
@@ -392,6 +424,56 @@ it("fails /images followed by a malformed structure, and reads a plain DTB as a 
     await writeFit("board.dtb", devicetreeFixture()),
   );
   expect(plain.manifest.root_format).toBe("devicetree");
+});
+
+it("points memory reservations to the devicetree inspector", async () => {
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeFit(
+      "reservations.itb",
+      fitFixture({
+        images: [{ name: "kernel", data: FIT_KERNEL }],
+        memoryReservations: [
+          { address: 0x8000_0000n, size: 0x1000n },
+          { address: 0xa000_0000n, size: 0x2000n },
+        ],
+      }),
+    ),
+  );
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(snapshot.limitations).toContainEqual(
+    expect.stringMatching(
+      /2 memory reservations.*offset 40.*inspect_devicetree/u,
+    ),
+  );
+});
+
+it("reads a FIT devicetree 64 nodes deep and refuses 65", async () => {
+  const nested = (depth: number) => {
+    let node: FixtureNode = { name: "leaf" };
+    for (let level = 2; level < depth; level += 1)
+      node = { name: "nested", children: [node] };
+    return writeFit(
+      "nested.itb",
+      devicetreeFixture({
+        name: "",
+        children: [
+          {
+            name: "images",
+            children: [{ name: "kernel", properties: { data: FIT_KERNEL } }],
+          },
+          node,
+        ],
+      }),
+    );
+  };
+  const admitted = await scanCanonicalArtifactInventory(await nested(64));
+  expect(admitted.manifest.root_format).toBe("fit");
+  await expect(
+    scanCanonicalArtifactInventory(await nested(65)),
+  ).rejects.toMatchObject({
+    reason: "limit",
+    message: expect.stringContaining("fixed max_depth"),
+  });
 });
 
 it("rejects a changed carrier during extraction preparation", async () => {

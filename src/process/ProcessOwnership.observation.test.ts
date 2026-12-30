@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { ProcessOwnershipInspectionCancelled } from "./ProcessInspectionCancellation.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { withVerifierCleanup } from "../../scripts/lib/verifier-cleanup.mjs";
@@ -194,16 +195,13 @@ describe("multi-group ownership observation cancellation", () => {
     const rows = [processes[0]!];
     let releaseSecondList: (() => void) | undefined;
     let signalAtSecondList: AbortSignal | undefined;
-    let announceSecondList: (() => void) | undefined;
-    const secondListStarted = new Promise<void>((resolve) => {
-      announceSecondList = resolve;
-    });
+    const secondListStarted = createDeferred<void>();
     const listProcesses = vi
       .fn<ProcessOwnershipHost["listProcesses"]>()
       .mockResolvedValueOnce(rows)
       .mockImplementation((signal) => {
         signalAtSecondList = signal;
-        announceSecondList?.();
+        secondListStarted.resolve();
         return new Promise((resolve, reject) => {
           releaseSecondList = () => resolve(rows);
           if (signal === undefined) return;
@@ -236,7 +234,7 @@ describe("multi-group ownership observation cancellation", () => {
     });
     await withVerifierCleanup(async () => {
       await awaitAcknowledgement(
-        secondListStarted,
+        secondListStarted.promise,
         observed,
         "liveness recheck",
       );

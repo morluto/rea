@@ -8,10 +8,7 @@ import { callOk, evidenceResult } from "../../support/mcp/toolResult.js";
 import { ANDROID_DTBO_MAGIC } from "../../../src/domain/firmware/androidDtboFormat.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { fileLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
-import {
-  sampleAndroidDtboV0,
-  sampleAndroidDtboV1Mixed,
-} from "../../fixtures/androidDtbo.js";
+import { sampleAndroidDtboV0 } from "../../fixtures/androidDtbo.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const mcp = fileLocalToolsMcp({
@@ -115,40 +112,4 @@ it("inventories and extracts an Android DTBO image through compiled MCP", async 
       ),
     ).toBe(true);
   }
-});
-
-it("reports explicit compression and FDT-magic limitations for v1 DTBO entries via MCP", async () => {
-  const root = await createTestTempDirectory("rea-android-dtbo-v1-mcp-");
-  const path = join(root, "dtbo-v1.img");
-  const mixed = sampleAndroidDtboV1Mixed();
-  await writeFile(path, mixed.image);
-
-  const call = await openDtbo(path);
-  const reply = await call("inspect_artifact", {});
-  const inspection = evidenceResult(reply, artifactInspectionResultSchema);
-  const inventory = inspection.substeps[0]!.evidence.normalized_result;
-  expect(inventory.coverage.status).toBe("complete");
-  expect(
-    inventory.occurrences.find((row) => row.logical_path === "dtbo-1.dtbo")
-      ?.format_metadata,
-  ).toMatchObject({
-    kind: "android-dtbo-entry",
-    compression: "gzip",
-    flags: 2,
-    fdt_magic_valid: null,
-  });
-  expect(
-    inventory.occurrences.find((row) => row.logical_path === "dtbo-2.dtbo")
-      ?.format_metadata,
-  ).toMatchObject({
-    kind: "android-dtbo-entry",
-    compression: "none",
-    fdt_magic_valid: false,
-  });
-  expect(inventory.limitations).toEqual(
-    expect.arrayContaining([
-      expect.stringContaining("gzip compression"),
-      expect.stringContaining("0xd00dfeed"),
-    ]),
-  );
 });

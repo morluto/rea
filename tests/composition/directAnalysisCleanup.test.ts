@@ -167,6 +167,27 @@ it("rejects malformed one-shot operation inputs before creating a session", asyn
     await runProviderAnalysis(guarded, "/missing", "observe_native_calls", {
       breakpoints: [],
     }),
+    await runManagedProviderExecution(
+      guarded,
+      "/missing",
+      "inspect_managed_members",
+      undefined,
+      { type_names: ["Duplicate", "Duplicate"] },
+    ),
+    await runManagedProviderExecution(
+      guarded,
+      "/missing",
+      "inspect_managed_artifact",
+      undefined,
+      { detail: "summary" },
+    ),
+    await runManagedProviderExecution(
+      guarded,
+      "/missing",
+      "inspect_managed_native_boundaries",
+      undefined,
+      { type_names: ["Program"] },
+    ),
     await runProviderAnalysis(guarded, "/missing", "inspect_asset_catalog", {
       limit: -1,
     }),
@@ -182,18 +203,6 @@ it("rejects malformed one-shot operation inputs before creating a session", asyn
     address: "table_only",
     extra: true,
   });
-  const managed = await runManagedProviderExecution(
-    guarded,
-    "/missing",
-    "inspect_managed_members",
-    undefined,
-    { type_names: ["Duplicate", "Duplicate"] },
-  );
-  expect(managed.ok).toBe(false);
-  if (!managed.ok)
-    expect(projectAnalysisError(managed.error)).toMatchObject({
-      code: "invalid_request",
-    });
   expect(create).not.toHaveBeenCalled();
   if (xrefs.ok) throw new Error("Expected malformed arguments");
   expect(projectAnalysisError(xrefs.error)).toMatchObject({
@@ -798,6 +807,48 @@ describe("snapshot publication finalization", () => {
       }
     },
   );
+
+  it("retains completed Evidence without a snapshot when cancelled before publication", async () => {
+    const [path] = await createBinarySessionTargets();
+    const snapshotPath = join(dirname(path), "snapshot.json");
+    const controller = new AbortController();
+    const profile = createAnalysisProfile(createFixtureProviderIdentity(), {
+      fixture: true,
+    });
+    const { dependencies, session } = factories({ profile });
+    const verify = OwnedStagedOutput.prototype.assertReadyForPublication;
+    const staging = vi
+      .spyOn(OwnedStagedOutput.prototype, "assertReadyForPublication")
+      .mockImplementationOnce(async function (this: OwnedStagedOutput, path) {
+        await verify.call(this, path);
+        controller.abort({ during: "snapshot staging" });
+      });
+    try {
+      const result = analysisCliErrorEnvelopeSchema.parse(
+        await runDirectAnalysis(
+          dependencies,
+          path,
+          "read_bytes",
+          { address: "0x1000" },
+          { signal: controller.signal, snapshotPath },
+        ).then(projectCliAnalysisResult),
+      );
+      expect(result).toMatchObject({
+        code: "cancelled",
+        details: { partial_observation: { operation: "read_bytes" } },
+      });
+      expect(result).not.toHaveProperty(
+        "details.diagnostics.analysis_snapshot",
+      );
+      expect((await readdir(dirname(path))).toSorted()).toEqual([
+        "first.hop",
+        "second.hop",
+      ]);
+      expect(session.activeTarget()).toBeUndefined();
+    } finally {
+      staging.mockRestore();
+    }
+  });
 
   it("preserves a snapshot write failure over later cancellation without a publication receipt", async () => {
     const [path] = await createBinarySessionTargets();

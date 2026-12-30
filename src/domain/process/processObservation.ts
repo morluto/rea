@@ -5,6 +5,7 @@ import type {
   TerminalFrame,
   UnverifiedProcessCapture,
 } from "./processCapture.js";
+import { reportedProcessTreeEvent } from "./processTreeEvents.js";
 
 export const comparableTerminalFrame = (frame: TerminalFrame) => ({
   sequence: frame.sequence,
@@ -18,6 +19,7 @@ export const processObservationSourceSchema = z.enum([
   "interaction",
   "lifecycle",
   "process",
+  "process_events",
   "filesystem",
 ]);
 export type ProcessObservationSource = z.infer<
@@ -31,6 +33,7 @@ export const processObservationLocationSchema = z.strictObject({
     "interaction_events",
     "lifecycle",
     "process_samples",
+    "process_tree_events",
     "filesystem_checkpoints",
   ]),
   index: z.int().nonnegative(),
@@ -92,6 +95,12 @@ export const processObservationSubject = (
   if (source === "process" && "pid" in value && typeof value.pid === "number")
     return `process:${String(value.pid)}`;
   if (
+    source === "process_events" &&
+    "process" in value &&
+    typeof value.process === "number"
+  )
+    return `process-instance:${String(value.process)}`;
+  if (
     source === "filesystem" &&
     "name" in value &&
     typeof value.name === "string"
@@ -141,6 +150,14 @@ const projectedRecord = (
           source: "process" as const,
           value: capture.process_samples[location.index],
         };
+      case "process_tree_events": {
+        const event = capture.process_tree?.events[location.index];
+        return {
+          source: "process_events" as const,
+          value:
+            event === undefined ? undefined : reportedProcessTreeEvent(event),
+        };
+      }
       case "filesystem_checkpoints":
         return {
           source: "filesystem" as const,

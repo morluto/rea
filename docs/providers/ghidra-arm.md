@@ -6,17 +6,21 @@ uses a pinned decoder to handle ARM and Thumb-2 interworking.
 
 ## Admission boundary
 
-REA preserves ELF class, byte order, `e_type`, raw `e_flags`, a validated
-`PT_INTERP` declaration when present, and inspected `.ARM.attributes`.
+REA preserves ELF class, byte order, `e_type`, raw `e_flags`, whether the file
+declares a `PT_INTERP` segment inside its bounds, and inspected
+`.ARM.attributes`.
 The supported little-endian ELF32 shapes are:
 
-| ELF shape                                                                                            | Ghidra import language                       |
-| ---------------------------------------------------------------------------------------------------- | -------------------------------------------- |
-| EABI5 hard-float ARMv7-A `ET_EXEC`                                                                   | Pinned `ARM:LE:32:v7`, default compiler spec |
-| EABI5 hard-float ARMv7-A `ET_DYN` with `PT_INTERP`                                                   | Header-selected                              |
-| EABI5 soft-float ARMv5TE or ARMv5TEJ, no Application profile, `ET_EXEC` or `ET_DYN` with `PT_INTERP` | Header-selected                              |
-| EABI5 soft-float ARMv7-A, `ET_EXEC` or `ET_DYN` with `PT_INTERP`                                     | Header-selected                              |
-| EABI4 `ET_EXEC`                                                                                      | Header-selected                              |
+| ELF shape                                                                           | Ghidra import language                       |
+| ----------------------------------------------------------------------------------- | -------------------------------------------- |
+| EABI5 hard-float ARMv7-A `ET_EXEC`                                                  | Pinned `ARM:LE:32:v7`, default compiler spec |
+| EABI5 hard-float ARMv7-A `ET_DYN`                                                   | Header-selected                              |
+| EABI5 soft-float ARMv5TE or ARMv5TEJ, no Application profile, `ET_EXEC` or `ET_DYN` | Header-selected                              |
+| EABI5 soft-float ARMv7-A, `ET_EXEC` or `ET_DYN`                                     | Header-selected                              |
+| EABI4 `ET_EXEC`                                                                     | Header-selected                              |
+
+`ET_DYN` covers position-independent programs and shared libraries. Ghidra
+places them at its own base address, not at the address a device's loader picks.
 
 The ARMv7-A cases require the ARMv7 Application profile. The soft-float
 ARMv5TE and ARMv5TEJ row requires no `Tag_CPU_arch_profile` declaration or the
@@ -29,8 +33,8 @@ TrustZone and virtualization extensions (`Tag_Virtualization_use` 1 to 3), as
 compilers do for Cortex-A7 and Cortex-A15. Both Ghidra languages above decode
 those instructions. Elsewhere these declarations still require separate
 verification, as does nonzero `Tag_T2EE_use` everywhere. Big-endian
-and BE8 images, relocatable objects, `ET_DYN` without `PT_INTERP`, and
-conflicting float ABI flags are refused. An unexamined attributes declaration
+and BE8 images, relocatable objects, and conflicting float ABI flags are
+refused. An unexamined attributes declaration
 also prevents admission. REA bounds attributes inspection and refuses
 declaration ranges that overlap the ELF, section, or program headers.
 The interpreter declaration is a load-shape fact.
@@ -65,8 +69,9 @@ instruction-set states, walks a snapshot round-trip, and proves typed
 refusals for EABI3, BE8, v8-A, Realtime-profile, and stripped
 attributes variants plus CLI/MCP parity. The same check decompiles a
 freestanding function in source-owned hard-float PIE, soft-float ARMv5TE,
-soft-float ARMv5TEJ PIE and `softfp` ARMv7-A PIE fixtures, plus an EABI4 header
-variant of the ARMv5TE one. For the ARMv7-A PIE and a hard-float `ET_EXEC` built
+soft-float ARMv5TEJ PIE and `softfp` ARMv7-A PIE fixtures, three shared
+libraries (soft-float ARMv5TEJ, `softfp` and hard-float ARMv7-A), plus an EABI4
+header variant of the ARMv5TE program. For the ARMv7-A PIE and a hard-float `ET_EXEC` built
 for Cortex-A7, it also requires ARM `sdiv` and Thumb-2 `udiv` to decompile as
 divisions, and `hvc` and `smc` to decode. No third-party binary is analyzed
 and no target code is executed. The build tools can be redirected with

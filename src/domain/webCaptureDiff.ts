@@ -1,5 +1,12 @@
+import {
+  createResponseMatchBudget,
+  describeResponseMatching,
+  type ResponseMatchPolicy,
+  responseSamplesContained,
+  type ResponseFacts,
+} from "./webCaptureResponseMatching.js";
+import { incrementCount, samplesContained } from "./valueCounts.js";
 import { appendToMapList, groupByNonNullKey } from "./appendToMapList.js";
-import { consumeCount, countValues, incrementCount } from "./valueCounts.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import { comparisonStatusForRows } from "./comparisonStatus.js";
 import {
@@ -26,7 +33,8 @@ export const compareWebCaptures = (
 ): WebCaptureDiff => {
   const before = input.before.inspection;
   const after = input.after.inspection;
-  const dimensions = compareWebCaptureDimensions(input);
+  const policy = createResponseMatchBudget(input.max_response_match_work);
+  const dimensions = compareWebCaptureDimensions(input, policy);
   return webCaptureDiffSchema.parse({
     overall_status: comparisonStatusForRows(Object.values(dimensions)),
     before_target: {
@@ -38,6 +46,10 @@ export const compareWebCaptures = (
       url: after.target.url,
     },
     dimensions,
+    response_matching: describeResponseMatching(
+      policy,
+      input.max_response_match_work !== undefined,
+    ),
     limitations: [
       "A changed status proves an observed difference; an unknown status means necessary comparison facts or coverage were unavailable. A changed dimension with a non-null reason had incomplete coverage, so its total_changes is a lower bound and further changes may be hidden.",
       ...(!domValueLengthsComparable(before.dom, after.dom)
@@ -163,6 +175,7 @@ const storageDimension = (
 
 const compareWebCaptureDimensions = (
   input: CompareWebCapturesInput,
+  policy: ResponseMatchPolicy,
 ): WebCaptureDiff["dimensions"] => {
   const before = input.before.inspection;
   const after = input.after.inspection;
@@ -177,7 +190,7 @@ const compareWebCaptureDimensions = (
       resourceInventoryReadable(before),
       resourceInventoryReadable(after),
     ),
-    network: networkDimension(before, after),
+    network: networkDimension(before, after, policy),
     metadata: compareAggregate(
       "metadata",
       metadataProjection(before),
@@ -334,58 +347,54 @@ const networkIdentityCoverage = (
   return { complete, ambiguousIdentities };
 };
 
-const networkResponseFields = [
+const requiredNetworkResponseFields = [
   "status",
   "mime_type",
   "encoded_data_length",
 ] as const;
+const networkResponseFields = [
+  ...requiredNetworkResponseFields,
+  "service_worker",
+  "disk_cache",
+  "service_worker_response_source",
+] as const;
 const redirectMetadataFields = [
+  ...requiredNetworkResponseFields,
+  "resource_type",
+] as const;
+const redirectComparableFields = [
   ...networkResponseFields,
   "resource_type",
 ] as const;
-type NetworkMetadataField = (typeof redirectMetadataFields)[number];
+type NetworkMetadataField =
+  | (typeof networkResponseFields)[number]
+  | (typeof redirectMetadataFields)[number];
+const networkResponseValue = (
+  request: Pick<
+    WebPageInspection["network"]["requests"][number],
+    | "status"
+    | "mime_type"
+    | "encoded_data_length"
+    | "resource_type"
+    | "response_source"
+  >,
+  field: NetworkMetadataField,
+): string | number | boolean | null =>
+  field === "service_worker" ||
+  field === "disk_cache" ||
+  field === "service_worker_response_source"
+    ? (request.response_source?.[field] ?? null)
+    : request[field];
 
-const sharedNetworkMetadata = (
-  before: WebPageInspection,
-  after: WebPageInspection,
-): {
-  readonly fields: ReadonlyMap<string, ReadonlySet<NetworkMetadataField>>;
-  readonly complete: boolean;
-} => {
-  const shared = new Map<string, Set<NetworkMetadataField>>();
-  let complete = true;
-  const retainKnownFields = (
-    identity: string,
-    metadata: Pick<
-      WebPageInspection["network"]["requests"][number],
-      NetworkMetadataField
-    >,
-    required: readonly NetworkMetadataField[],
-  ): void => {
-    const fields = shared.get(identity) ?? new Set(required);
-    for (const field of required)
-      if (metadata[field] === null) {
-        fields.delete(field);
-        complete = false;
-      }
-    shared.set(identity, fields);
-  };
-  for (const inspection of [before, after])
-    for (const request of inspection.network.requests) {
-      const identity = networkIdentity(request);
-      retainKnownFields(identity, request, networkResponseFields);
-      for (const [index, redirect] of request.redirects.entries())
-        retainKnownFields(
-          redirectNetworkIdentity(identity, index),
-          redirect,
-          redirectMetadataFields,
-        );
-    }
-  return { fields: shared, complete };
-};
+const responseMetadataComplete = (inspection: WebPageInspection): boolean =>
+  inspection.network.requests.every(
+    (request) =>
+      requiredNetworkResponseFields.every((field) => request[field] !== null) &&
+      request.redirects.every((redirect) =>
+        redirectMetadataFields.every((field) => redirect[field] !== null),
+      ),
+  );
 
-const redirectNetworkIdentity = (identity: string, index: number): string =>
-  compositeKey([identity, "redirect", index]);
 const networkInventoryComplete = (
   inspection: WebPageInspection,
   sections: readonly (
@@ -422,10 +431,14 @@ const webSocketOpcodesKnown = (inspection: WebPageInspection): boolean =>
 const networkDimension = (
   before: WebPageInspection,
   after: WebPageInspection,
+  policy: ResponseMatchPolicy,
 ): Dimension => {
-  const requestsComplete = [before, after].every((inspection) =>
-    networkInventoryComplete(inspection, ["network_requests"]),
-  );
+  const beforeRequestsComplete = networkInventoryComplete(before, [
+    "network_requests",
+  ]);
+  const afterRequestsComplete = networkInventoryComplete(after, [
+    "network_requests",
+  ]);
   const webSocketFramesComplete = [before, after].every((inspection) =>
     networkInventoryComplete(inspection, [
       "websocket_connections",
@@ -435,12 +448,10 @@ const networkDimension = (
   const webSocketInventoryComplete =
     webSocketFramesComplete && [before, after].every(webSocketOpcodesKnown);
   const requestIdentities = networkIdentityCoverage(before, after);
-  const metadata = sharedNetworkMetadata(before, after);
   const selected = bodyShapesSelected(before) && bodyShapesSelected(after);
   const webSocketShapes =
     webSocketShapesSelected(before) && webSocketShapesSelected(after);
   const projection = {
-    metadataFields: metadata.fields,
     ambiguousIdentities: requestIdentities.ambiguousIdentities,
     initiatorsComplete: [before, after].every((inspection) =>
       sectionsComplete(inspection, ["network_initiators"]),
@@ -504,28 +515,29 @@ const networkDimension = (
     webSocketShapes,
     webSocketFramesComplete,
   );
-  const [beforeRequests, afterRequests] = networkComparisonMaps(
-    networkMap(before, sources, projection),
-    networkMap(after, sources, projection),
-    networkInventoryComplete(before, ["network_requests"]),
-    networkInventoryComplete(after, ["network_requests"]),
+  const requests = networkChanges(
+    networkSamples(before, sources, projection),
+    networkSamples(after, sources, projection),
+    beforeRequestsComplete,
+    afterRequestsComplete,
+    policy,
   );
+  policy.limited = requests.limited;
   const compared = compareDimension(
     new Map([
-      ...beforeRequests,
       ...(webSocketInventoryComplete
         ? webSocketMetadataMap(beforeWebSockets)
         : []),
       ...beforeWebSocketPayload,
     ]),
     new Map([
-      ...afterRequests,
       ...(webSocketInventoryComplete
         ? webSocketMetadataMap(afterWebSockets)
         : []),
       ...afterWebSocketPayload,
     ]),
-    requestsComplete &&
+    beforeRequestsComplete &&
+      afterRequestsComplete &&
       requestIdentities.complete &&
       projection.initiatorsComplete &&
       webSocketInventoryComplete &&
@@ -535,68 +547,46 @@ const networkDimension = (
     requestIdentities.complete
       ? "Network capture or selected HTTP/WebSocket payload-shape coverage is limited, unavailable, incomplete, or includes dropped network events."
       : "HTTP request identity is incomplete because a resource type is unavailable; potentially matching type groups cannot establish membership/content changes or complete network equality.",
-    (identity) =>
-      identity.startsWith("net_")
-        ? true
-        : identity.startsWith("ws_") && webSocketInventoryComplete,
+    webSocketInventoryComplete,
   );
-  if (metadata.complete) return compared;
-  const responseEvidenceReason =
-    "HTTP response or redirect status, MIME type, byte count, or resource-type evidence is incomplete.";
+  const reasons = [];
+  if (requests.limited)
+    reasons.push(
+      "Matching partially known HTTP response samples exceeded the comparison work limit.",
+    );
+  if (!responseMetadataComplete(before) || !responseMetadataComplete(after))
+    reasons.push(
+      "HTTP response or redirect status, MIME type, byte count, or resource-type evidence is incomplete.",
+    );
+  if (compared.reason !== null) reasons.push(compared.reason);
+  const changes = [...compared.changes, ...requests.changes].sort(
+    (left, right) => compareUnicodeCodePoints(left.identity, right.identity),
+  );
   return finishDimension(
-    compared.changes,
-    compared.reason === null
-      ? responseEvidenceReason
-      : `${responseEvidenceReason} ${compared.reason}`,
+    changes,
+    reasons.length === 0 ? null : reasons.join(" "),
   );
 };
 
-const networkMap = (
+const networkSamples = (
   inspection: WebPageInspection,
   sources: ReadonlyMap<string, BodyShapeSources>,
   projection: {
-    readonly metadataFields: ReadonlyMap<
-      string,
-      ReadonlySet<NetworkMetadataField>
-    >;
     readonly ambiguousIdentities: ReadonlySet<string>;
     readonly initiatorsComplete: boolean;
   },
-): ReadonlyMap<string, readonly string[]> => {
-  const grouped = new Map<string, string[]>();
+): ReadonlyMap<string, ResponseFacts[]> => {
+  const grouped = new Map<string, ResponseFacts[]>();
   for (const request of inspection.network.requests) {
     const identity = networkIdentity(request);
     if (projection.ambiguousIdentities.has(identity)) continue;
     const shapes = sources.get(identity);
-    const response: Record<string, unknown> = {};
-    for (const field of projection.metadataFields.get(identity) ?? [])
-      response[field] = request[field];
-    const fingerprint = digestCanonicalValue({
-      ...response,
-      redirects: request.redirects.map(
-        (
-          {
-            request_timestamp: _requestTimestamp,
-            redirect_event_timestamp: _redirectEventTimestamp,
-            ...redirect
-          },
-          index,
-        ) => {
-          const response: Partial<
-            Record<NetworkMetadataField, number | string>
-          > = {};
-          for (const field of projection.metadataFields.get(
-            redirectNetworkIdentity(identity, index),
-          ) ?? [])
-            if (redirect[field] !== null) response[field] = redirect[field];
-          return {
-            url: redirect.url,
-            response_url: redirect.response_url,
-            method: redirect.method,
-            ...response,
-          };
-        },
-      ),
+    const stable = digestCanonicalValue({
+      redirects: request.redirects.map(({ url, response_url, method }) => ({
+        url,
+        response_url,
+        method,
+      })),
       ...(projection.initiatorsComplete
         ? { initiator: request.initiator }
         : {}),
@@ -607,43 +597,54 @@ const networkMap = (
         ? { response_shape: request.body_shapes.response }
         : {}),
     });
-    appendToMapList(grouped, identity, fingerprint);
+    appendToMapList(grouped, identity, [
+      stable,
+      ...networkResponseFields.map((field) =>
+        networkResponseValue(request, field),
+      ),
+      ...request.redirects.flatMap((redirect) =>
+        redirectComparableFields.map((field) =>
+          networkResponseValue(redirect, field),
+        ),
+      ),
+    ]);
   }
   return grouped;
 };
 
-const networkComparisonMaps = (
-  before: ReadonlyMap<string, readonly string[]>,
-  after: ReadonlyMap<string, readonly string[]>,
+const networkChanges = (
+  before: ReadonlyMap<string, ResponseFacts[]>,
+  after: ReadonlyMap<string, ResponseFacts[]>,
   beforeComplete: boolean,
   afterComplete: boolean,
-): readonly [ReadonlyMap<string, string>, ReadonlyMap<string, string>] => {
-  const left = new Map<string, string>();
-  const right = new Map<string, string>();
-  for (const identity of new Set([...before.keys(), ...after.keys()])) {
+  budget: ResponseMatchPolicy,
+): { changes: Change[]; limited: boolean } => {
+  const changes: Change[] = [];
+  let limited = false;
+  if (!beforeComplete && !afterComplete) return { changes, limited };
+  const identities = new Set([...before.keys(), ...after.keys()]);
+  for (const identity of [...identities].sort(compareUnicodeCodePoints)) {
     const previous = before.get(identity) ?? [];
     const next = after.get(identity) ?? [];
-    if (
-      !(beforeComplete && afterComplete) &&
-      !(beforeComplete && !samplesContained(next, previous)) &&
-      !(afterComplete && !samplesContained(previous, next))
-    )
-      continue;
-    if (before.has(identity))
-      left.set(identity, digestCanonicalValue([...previous].sort()));
-    if (after.has(identity))
-      right.set(identity, digestCanonicalValue([...next].sort()));
+    const contained =
+      beforeComplete && afterComplete && previous.length !== next.length
+        ? false
+        : afterComplete
+          ? responseSamplesContained(previous, next, budget)
+          : responseSamplesContained(next, previous, budget);
+    if (contained === undefined) limited = true;
+    if (contained === false)
+      changes.push({
+        identity,
+        change:
+          previous.length === 0
+            ? "added"
+            : next.length === 0
+              ? "removed"
+              : "modified",
+      });
   }
-  return [left, right];
-};
-
-const samplesContained = (
-  samples: readonly string[],
-  complete: readonly string[],
-): boolean => {
-  const counts = countValues(complete);
-  for (const sample of samples) if (!consumeCount(counts, sample)) return false;
-  return true;
+  return { changes, limited };
 };
 
 type WebSocketGroup = {
@@ -1190,7 +1191,22 @@ const scriptMapFactsExceed = <Metadata>(
   );
 };
 
-const scriptsDimension = (
+const declarationMayBeOmitted = (coverage: WebPageInspection["completeness"]) =>
+  coverage.policy_filtered_sections.includes("source_maps") ||
+  coverage.truncated_sections.includes("source_maps") ||
+  coverage.excluded.some(
+    (item) =>
+      item.section === "source_maps" &&
+      item.count !== 0 &&
+      [
+        "disallowed_origin",
+        "unsupported_url",
+        "resource_budget_exhausted",
+        "invalid_protocol_value",
+      ].includes(item.reason),
+  );
+
+const pageScriptsDimension = (
   before: WebPageInspection,
   after: WebPageInspection,
 ): Dimension => {
@@ -1208,22 +1224,8 @@ const scriptsDimension = (
   const afterComplete =
     sectionsComplete(after, ["scripts"]) &&
     after.completeness.dropped_events.scripts === 0;
-  const declarationMayBeOmitted = (inspection: WebPageInspection) =>
-    inspection.completeness.policy_filtered_sections.includes("source_maps") ||
-    inspection.completeness.truncated_sections.includes("source_maps") ||
-    inspection.completeness.excluded.some(
-      (item) =>
-        item.section === "source_maps" &&
-        item.count !== 0 &&
-        [
-          "disallowed_origin",
-          "unsupported_url",
-          "resource_budget_exhausted",
-          "invalid_protocol_value",
-        ].includes(item.reason),
-    );
-  const beforeMayOmitDeclaration = declarationMayBeOmitted(before);
-  const afterMayOmitDeclaration = declarationMayBeOmitted(after);
+  const beforeMayOmitDeclaration = declarationMayBeOmitted(before.completeness);
+  const afterMayOmitDeclaration = declarationMayBeOmitted(after.completeness);
   const left = new Map<string, string>();
   const right = new Map<string, string>();
   let valuesComplete = true;
@@ -1363,6 +1365,124 @@ const scriptsDimension = (
     beforeComplete && afterComplete && valuesComplete,
     "Script inventory, source-map declarations, or corresponding source/metadata evidence was incomplete in at least one observation.",
     true,
+  );
+};
+
+const workerScriptsDimension = (
+  before: WebPageInspection,
+  after: WebPageInspection,
+): Dimension => {
+  const selectedObservations = (inspection: WebPageInspection) =>
+    inspection.workers.flatMap(({ target_id, observation }) =>
+      observation &&
+      (observation.ownership !== "unknown" || observation.selected_explicitly)
+        ? [{ targetId: target_id, observation }]
+        : [],
+    );
+  const workerComplete = [before, after].every(
+    (inspection) =>
+      sectionsComplete(inspection, ["workers"]) &&
+      inspection.workers.every((worker) => worker.observation !== undefined) &&
+      selectedObservations(inspection).every(({ observation }) => {
+        const coverage = observation.completeness;
+        return (
+          !incompleteSections(coverage).has("scripts") &&
+          !incompleteSections(coverage).has("workers") &&
+          coverage.dropped_events.scripts === 0
+        );
+      }),
+  );
+  const workerScriptIdentity = (targetId: string, scriptId: string) =>
+    `worker:${compositeKey([targetId, scriptId])}`;
+  const workerScripts = (inspection: WebPageInspection) =>
+    new Map(
+      selectedObservations(inspection).flatMap(({ targetId, observation }) =>
+        observation.scripts.map(
+          (script) =>
+            [
+              workerScriptIdentity(targetId, script.script_id),
+              {
+                script,
+                mayOmitMap: declarationMayBeOmitted(observation.completeness),
+              },
+            ] as const,
+        ),
+      ),
+    );
+  const beforeScripts = workerScripts(before),
+    afterScripts = workerScripts(after);
+  let valuesComplete = true;
+  const fingerprints = (
+    ownScripts: ReturnType<typeof workerScripts>,
+    peerScripts: ReturnType<typeof workerScripts>,
+  ) => {
+    const result = new Map<string, string>();
+    for (const [identity, { script, mayOmitMap }] of ownScripts) {
+      const other = peerScripts.get(identity);
+      const peer = other?.script;
+      const comparable = !(
+        (script.source_map_url === null && mayOmitMap) ||
+        (peer?.source_map_url === null && other?.mayOmitMap)
+      );
+      const sourceComparable =
+        script.source.included && peer?.source.included === true;
+      const fields = (
+        ["cdp_hash", "length", "is_module", "language"] as const
+      ).filter((key) => script[key] != null && peer?.[key] != null);
+      if (
+        peer &&
+        (!comparable ||
+          !fields.includes("length") ||
+          !fields.includes("is_module") ||
+          !fields.includes("language") ||
+          (!sourceComparable &&
+            (!fields.includes("cdp_hash") ||
+              script.source.included ||
+              peer.source.included)))
+      )
+        valuesComplete = false;
+      result.set(
+        identity,
+        digestCanonicalValue({
+          url: script.url,
+          ...Object.fromEntries(fields.map((key) => [key, script[key]])),
+          ...(comparable ? { source_map_url: script.source_map_url } : {}),
+          ...(script.source.included && peer?.source.included
+            ? { source_sha256: script.source.artifact.sha256 }
+            : {}),
+        }),
+      );
+    }
+    return result;
+  };
+  return compareDimension(
+    fingerprints(beforeScripts, afterScripts),
+    fingerprints(afterScripts, beforeScripts),
+    workerComplete && valuesComplete,
+    workerComplete
+      ? "Worker script content, metadata, or source-map evidence was incomplete in at least one observation."
+      : "Worker script inventory was incomplete in at least one observation.",
+    workerComplete,
+  );
+};
+
+const scriptsDimension = (
+  before: WebPageInspection,
+  after: WebPageInspection,
+): Dimension => {
+  const page = pageScriptsDimension(before, after);
+  const worker = workerScriptsDimension(before, after);
+  const changes = [...page.changes, ...worker.changes].sort(
+    (left, right) =>
+      compareUnicodeCodePoints(left.identity, right.identity) ||
+      compareUnicodeCodePoints(left.change, right.change),
+  );
+  const reasons = [page.reason, worker.reason].filter(
+    (reason): reason is string => reason !== null,
+  );
+  return finishDimension(
+    changes,
+    reasons.length === 0 ? null : reasons.join(" "),
   );
 };
 

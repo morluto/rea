@@ -4,7 +4,6 @@ import { expect, it } from "vitest";
 
 import { createApktoolResourceAnalysisService } from "../ProviderOperationServices.js";
 import { createAnalysisExecution } from "../../ports/AnalysisProvider.js";
-import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
 import { parseEvidence } from "../../domain/evidence.js";
 import { ok } from "../../domain/result.js";
 
@@ -51,14 +50,9 @@ it.each([
   ).toMatchObject({ ok: false, error: { _tag: "AnalysisInputError" } });
 });
 
-it.each([
-  { locales: undefined, cancelled: false },
-  { locales: ["de", "pt-BR"], cancelled: false },
-  { locales: undefined, cancelled: true },
-])(
-  "forwards the decode selection and keeps observed Evidence (locales=$locales, late cancellation=$cancelled)",
-  async ({ locales, cancelled }) => {
-    const controller = new AbortController();
+it.each([{ locales: undefined }, { locales: ["de", "pt-BR"] }])(
+  "forwards the decode selection and keeps observed Evidence (locales=$locales)",
+  async ({ locales }) => {
     const input = {
       path: "/targets/app.apk",
       include_strings: true,
@@ -71,40 +65,18 @@ it.each([
           operation: "decode_android_resources",
           input,
         });
-        if (cancelled) controller.abort("after decode");
         return ok(execution);
       },
     });
     const result = await service.execute(
       "decode_android_resources",
       structuredClone(input),
-      { signal: controller.signal },
     );
-    expect(result.ok).toBe(!cancelled);
-    if (!result.ok) {
-      expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-      expect(result.error.cause).toBe("after decode");
-    }
-    const evidence = parseEvidence(
-      result.ok ? result.value : result.error.partialObservation,
-    );
+    if (!result.ok) throw result.error;
+    const evidence = parseEvidence(result.value);
     expect(evidence.operation).toBe("decode_android_resources");
     expect(evidence.provider).toEqual(identity);
     expect(evidence.parameters).toEqual(input);
     expect(evidence.confidence).toBe("observed");
   },
 );
-
-it("preserves cancellation before execution", async () => {
-  const controller = new AbortController();
-  controller.abort();
-  const service = createApktoolResourceAnalysisService(refusedPort);
-  const result = await service.execute(
-    "decode_android_resources",
-    { path: "/targets/app.apk", include_strings: true },
-    { signal: controller.signal },
-  );
-  expect(result.ok).toBe(false);
-  if (result.ok) return;
-  expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-});

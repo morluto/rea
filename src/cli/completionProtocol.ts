@@ -71,7 +71,16 @@ export const bashCompletionInput = (
     }
     end = start + word.length;
   }
-  const current = assembled.pop() ?? "";
+  let current = assembled.pop() ?? "";
+  const opening = /^(?:--[\w-]+=)?["']/u.exec(current);
+  if (
+    opening !== null &&
+    !fragment.startsWith("-") &&
+    current.slice(opening[0].length) === fragment
+  ) {
+    replacementPrefix = opening[0].slice(0, -1);
+    current = replacementPrefix + fragment;
+  }
   return {
     before: assembled.slice(1),
     current,

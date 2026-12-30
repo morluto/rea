@@ -25,11 +25,12 @@ Detection reads the bytes, so the file name does not matter:
   `payload.bin`. For block-compressed formats (BC1–BC7, DXT1–DXT5, ATI1/ATI2),
   DXGI formats with a fixed number of bytes per texel, legacy uncompressed
   formats, `R1_UNORM`, packed RGB pairs (`R8G8_B8G8`, `G8R8_G8B8`, and
-  their legacy FourCCs `RGBG` and `GRGB`), and packed YUV FourCCs
-  `UYVY` and `YUY2`, `expected_payload_bytes` is derived
-  from the dimensions, mips, cube faces, array layers and volume depth. Each
-  packed mip row rounds up to a whole byte for `R1_UNORM` or to a whole
-  four-byte pair for packed pairs. The size stays null for formats without
+  their legacy FourCCs `RGBG` and `GRGB`), and packed 4:2:2 YUV formats,
+  `expected_payload_bytes` is derived from the dimensions, mips, cube faces,
+  array layers and volume depth. Each mip row rounds up to a whole
+  byte for `R1_UNORM` or a whole pixel pair for packed RGB and YUV. Packed RGB,
+  legacy `UYVY` and `YUY2`, and DXGI `YUY2` use four bytes per pair.
+  DXGI `Y210` and `Y216` use eight. The size stays null for formats without
   a derived layout, including planar video, and for rows with a declared
   padded pitch. Legacy signed FourCCs `BC4S` and `BC5S` use 8 and 16 bytes per
   4×4 block, respectively. Files written for Direct3D 9 can store a D3DFORMAT
@@ -47,9 +48,13 @@ Detection reads the bytes, so the file name does not matter:
   by its `mimeType` (`images/<n>.png`). An embedded image therefore gets its
   own content hash. The image must fit within both `buffers[0].byteLength`
   and the BIN chunk. Alignment padding remains in the raw chunk region.
-  If `buffers[0]` declares a byte length and omits `uri`, a missing or
-  shorter BIN chunk makes coverage `unknown` even for models without images.
+  If `buffers[0]` declares a byte length and omits `uri`, GLB 2 permits up to
+  three extra BIN bytes for alignment. A missing, short or excessively padded
+  BIN chunk makes coverage `unknown` even for models without images.
   The inventory still lists readable chunks and images that fit.
+  When an image declares both `uri` and `bufferView`, its source is ambiguous.
+  Coverage becomes `unknown`. The reader skips that image without counting it
+  as external and preserves the indices of other images.
   `external_images` counts images stored outside the GLB, either named by a
   non-`data:` URI or held in a buffer with a non-`data:` URI. These are not
   regions of the file and do not make coverage unknown. An image whose `uri`
@@ -57,6 +62,9 @@ Detection reads the bytes, so the file name does not matter:
   the JSON chunk; it is not counted as external or listed as a region, and
   coverage stays unchanged. An image whose `bufferView` resolves to neither the
   BIN chunk nor a URI-backed buffer is not listed, and coverage is `unknown`.
+  This includes a zero-length view into the BIN chunk or a view of a buffer
+  with a non-string `uri`, such as `null`. Only a buffer that omits `uri` can
+  supply embedded image bytes from the BIN chunk.
 - **KTX 1.1**: endianness, the GL type and format fields, dimensions, array
   elements, faces, mip levels and key/value byte count. Regions are the
   key/value data and one region per mip level. The level region holds the
@@ -86,6 +94,10 @@ disagreement is reported as a fact, not a refusal:
 - A GLB, KTX or KTX2 region that ends past the file is not listed. A region
   is never clipped. A limitation names the region and the file end.
 - Bytes after every declared region are counted in a limitation.
+- KTX and KTX2 declare one face or six square cubemap faces with zero
+  pixel depth. Paletted KTX 1.1 textures allow only one face. Conflicting
+  declarations make coverage `unknown`. The reader preserves the header
+  fields and readable level bytes. The byte extent can still be consistent.
 - KTX 1.1 pads each mip level to a four-byte boundary with zeros. Nonzero
   padding bytes are counted in a limitation with the first offset, and make
   coverage `unknown`. The level region still ends at its stored size.

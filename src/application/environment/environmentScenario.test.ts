@@ -3,16 +3,18 @@ import { describe, expect, it } from "vitest";
 import {
   scenarioCaptureEvidence,
   scenarioCaptureFixture,
-  scenarioServeFixture,
 } from "../../../tests/fixtures/browserScenarioCapture.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { inspectAnalysisView } from "../analysisView/AnalysisViewService.js";
 import { planEnvironmentBundle } from "./environmentBundle.js";
 import { replayEnvironmentTool } from "./environmentReplay.js";
-import { environmentServeSource } from "../../../tests/fixtures/environmentServe.js";
+import {
+  environmentServeFromCapture,
+  environmentServeSource,
+} from "../../../tests/fixtures/environmentServe.js";
 import { prepareServedState } from "./environmentState.js";
 
-const fixture = scenarioServeFixture();
+const fixture = environmentServeFromCapture(scenarioCaptureEvidence());
 const source = environmentServeSource(fixture);
 
 describe("environment manifests from capture_browser_scenario parents", () => {

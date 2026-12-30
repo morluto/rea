@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import {
   closeVerifierResources,
@@ -46,7 +47,9 @@ import {
   createTestBinarySession,
 } from "../../fixtures/binarySession.js";
 import type { BinarySession } from "../../../src/application/binary/BinarySession.js";
+import * as processEvidence from "../../../src/application/process/ProcessEvidence.js";
 import { PROMPT_CONTRACTS } from "../../../src/contracts/promptContracts.js";
+import { PROCESS_CAPTURE_REFERENCE } from "../../../src/contracts/investigationExamples.js";
 import { TOOL_CONTRACTS } from "../../../src/contracts/toolContracts.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
 import { createServer } from "../../../src/server/createServer.js";
@@ -491,6 +494,65 @@ it("preserves caller-selected paths and verbatim crash signals", async () => {
       arguments: { feature: "valid", target_path: " \t " },
     }),
   ).rejects.toThrow(/Invalid arguments/u);
+});
+
+it("observes cancellation before validating a cold capture candidate", async () => {
+  const session = fixtureSession();
+  const server = createServer({ kind: "session", session });
+  const client = new Client(
+    { name: "capture-completion-cancellation", version: "1" },
+    { jsonSchemaValidator: createMcpSchemaValidation() },
+  );
+  retainPromptResources(session, client, server);
+  expect(session.recordEvidence(PROCESS_CAPTURE_REFERENCE).ok).toBe(true);
+  server.enableRequestTracking();
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  await server.connect(serverTransport);
+  await client.connect(clientTransport);
+  const clientSend = vi.spyOn(clientTransport, "send");
+  const serverSend = vi.spyOn(serverTransport, "send");
+  const parses = vi.spyOn(processEvidence, "parseProcessCaptureEvidence");
+  const controller = new AbortController();
+  const readEvidence = session.evidenceForAnalysis.bind(session);
+  let cancellation: NodeJS.Immediate | undefined;
+  const lookup = vi
+    .spyOn(session, "evidenceForAnalysis")
+    .mockImplementationOnce((id) => {
+      const record = readEvidence(id);
+      cancellation = setImmediate(() => controller.abort());
+      return record;
+    });
+  const id = PROCESS_CAPTURE_REFERENCE.evidence_id;
+  const completion = {
+    ref: { type: "ref/prompt", name: "prepare_bounded_process_capture" },
+    argument: { name: "prior_capture_evidence_id", value: id },
+  } as const;
+  try {
+    await expect(
+      client.complete(completion, { signal: controller.signal }),
+    ).rejects.toMatchObject({ code: "REQUEST_TIMEOUT" });
+    const request = clientSend.mock.calls[0]?.[0];
+    expect(request).toMatchObject({ method: "completion/complete" });
+    expect(await server.drainRequests()).toBe(true);
+    expect(parses).not.toHaveBeenCalled();
+    expect(
+      serverSend.mock.calls.some(
+        ([message]) =>
+          request !== undefined &&
+          "id" in request &&
+          "id" in message &&
+          message.id === request.id,
+      ),
+    ).toBe(false);
+    await client.ping();
+    expect((await client.complete(completion)).completion.values).toEqual([id]);
+    expect(parses).toHaveBeenCalledTimes(1);
+  } finally {
+    if (cancellation !== undefined) clearImmediate(cancellation);
+    lookup.mockRestore();
+    parses.mockRestore();
+  }
 });
 
 describe("retained ID completion over MCP", () => {
@@ -1005,10 +1067,7 @@ describe("guided prompt completion lifecycle", () => {
   it("survives a cancelled completion and ignores its late result", async () => {
     let calls = 0;
     const completionStart = phaseGate();
-    let producerDone!: () => void;
-    const producerFinished = new Promise<void>((resolve) => {
-      producerDone = resolve;
-    });
+    const producerFinished = createDeferred<void>();
     const delivery = createToolResultDelivery(STDIO_DEFAULT_MAX_BUFFER_SIZE);
     const server = new EvidenceMcpServer(
       { name: "prompt-cancellation-test", version: "1" },
@@ -1024,7 +1083,7 @@ describe("guided prompt completion lifecycle", () => {
             await completionStart.hold();
             return observed(["late-document"]);
           } finally {
-            producerDone();
+            producerFinished.resolve();
           }
         }
         return observed(["fresh-document"]);
@@ -1066,7 +1125,7 @@ describe("guided prompt completion lifecycle", () => {
         await pending.catch(() => undefined);
       },
       async () => {
-        await producerFinished;
+        await producerFinished.promise;
       },
     ]);
   });
@@ -1228,12 +1287,9 @@ const createWarmCompletionFixture = async (
     },
     holdCompletion: () => {
       const start = phaseArrival();
-      let aborted = (): void => undefined;
-      const observedAbort = new Promise<void>((resolve) => {
-        aborted = resolve;
-      });
-      completionGate = { start, aborted };
-      return { start, aborted: observedAbort };
+      const observedAbort = createDeferred<void>();
+      completionGate = { start, aborted: observedAbort.resolve };
+      return { start, aborted: observedAbort.promise };
     },
   };
 };

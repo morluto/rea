@@ -178,9 +178,9 @@ export class GhidraRequestQueue {
                 signal: interruption.abandon.signal,
                 interrupt: interruption.interrupt.signal,
               }),
-          onAdmitted: (requestId) => {
+          onAdmitted: (requestId, readAhead) => {
             this.#queue.admit(entry, requestId);
-            entry.options.onAdmitted?.(requestId);
+            entry.options.onAdmitted?.(requestId, readAhead);
           },
         });
       } catch (cause: unknown) {

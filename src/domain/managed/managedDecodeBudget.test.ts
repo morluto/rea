@@ -91,6 +91,26 @@ describe("managed decoding bounds", () => {
     expect(() => budget.reserve(900, null)).not.toThrow();
     expect(() => budget.reserve(1, null)).toThrow(ManagedReaderFailure);
   });
+
+  it("refunds interrupted scan charges and preserves the outer transient charge", () => {
+    const budget = new ManagedDecodeBudget(1000);
+    budget.admitTransient(600, null);
+
+    const steps = budget.withTransientScopeSteps(function* () {
+      budget.admitTransient(300, null);
+      yield;
+    });
+    expect(steps.next().done).toBe(false);
+    expect(() => budget.reserve(101, null)).toThrow(ManagedReaderFailure);
+    expect(steps.return(undefined).done).toBe(true);
+    expect(() => budget.admitTransient(401, null)).toThrow(
+      ManagedReaderFailure,
+    );
+    expect(() => budget.admitTransient(400, null)).not.toThrow();
+
+    budget.releaseTransient();
+    expect(() => budget.reserve(1000, null)).not.toThrow();
+  });
 });
 
 it.each([0, -1, 1.5])(

@@ -1,3 +1,4 @@
+import { inspectClientConfiguration } from "../../../src/application/SetupClientConfiguration.js";
 import { currentClientRegistrationCommand } from "../../../src/application/ClientRegistrationIdentity.js";
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -54,6 +55,33 @@ describe("OMP configuration paths", () => {
         "/home/a/.omp/agent/mcp.json",
       );
   });
+});
+
+it.each([
+  ["OMP_PROFILE", "Bad Name"],
+  ["OMP_PROFILE", "../escape"],
+  ["OMP_PROFILE", "trailing."],
+  ["OMP_PROFILE", "con.txt"],
+  ["OMP_PROFILE", "com0"],
+  ["OMP_PROFILE", "lpt0"],
+  ["OMP_PROFILE", "a".repeat(65)],
+  ["PI_PROFILE", "Bad Name"],
+])("refuses the OMP profile %s=%s", async (name, profile) => {
+  const client = ompPath({ [name]: profile });
+  if (client === undefined) throw new Error("missing OMP client");
+  expect(client.configPathError).toContain(
+    `Invalid OMP profile ${JSON.stringify(profile)}`,
+  );
+  expect(await inspectClientConfiguration(client, {}, command)).toEqual({
+    status: "invalid",
+    remediation: client.configPathError,
+  });
+});
+
+it("ignores an invalid legacy profile when OMP selects its default", () => {
+  const client = ompPath({ OMP_PROFILE: " ", PI_PROFILE: "Bad Name" });
+  expect(client?.configPathError).toBeUndefined();
+  expect(client?.configPath).toBe("/home/a/.omp/agent/mcp.json");
 });
 
 describe("OMP disabledServers denylist", () => {

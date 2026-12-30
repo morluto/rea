@@ -167,7 +167,9 @@ it("counts each lookup in a file", () => {
       [
         "const a = rows.find((row) => row.name === first);",
         "const b = rows.filter(({ tag }) => tag === second)[0];",
+        "const c = rows.filter((row) => row.type === third).map(pick).shift();",
+        "const d = rows.filter((row) => row.name === last).map(pick);",
       ].join("\n"),
     ),
-  ).toBe(2);
+  ).toBe(3);
 });

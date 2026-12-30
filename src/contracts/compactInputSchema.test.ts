@@ -717,8 +717,8 @@ describe("compact input schema budget and reduction", () => {
 });
 
 describe("compact input guidance and inline budget", () => {
-  it("states the smallest example whose UTF-8 JSON fits the guidance budget", () => {
-    const fits = { query: "a".repeat(1010) };
+  it("keeps the first smallest example that fits the UTF-8 byte budget", () => {
+    const fits = { query: "a".repeat(1012) };
     const { guidance } = compactAdvertisedInputSchema(
       {
         type: "object",
@@ -726,7 +726,12 @@ describe("compact input guidance and inline budget", () => {
           query: { type: "string" },
           nested: oversizedPairSchema(),
         },
-        examples: [fits, { query: "é".repeat(600) }],
+        examples: [
+          undefined,
+          { query: "é".repeat(507) },
+          fits,
+          { query: "é".repeat(506) },
+        ],
       },
       1024,
     );

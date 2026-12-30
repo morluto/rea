@@ -129,15 +129,17 @@ const sample = <Item>(items: readonly Item[]) => {
   return { items: kept, omitted: items.length - kept.length };
 };
 
-const summarize = (
+function* summarizeExtractionSteps(
   extraction: ArtifactExtractionResult,
-): z.output<typeof artifactExtractionSummarySchema> => {
+): Generator<void, z.output<typeof artifactExtractionSummarySchema>> {
   let created = 0;
   let bytesWritten = 0;
-  for (const artifact of extraction.artifacts) {
+  for (const [index, artifact] of extraction.artifacts.entries()) {
+    if (index > 0 && index % EXTRACTION_ROWS_PER_CHECKPOINT === 0) yield;
     if (artifact.created) created += 1;
     bytesWritten += artifact.bytes_written;
   }
+  yield;
   const { selected_occurrence_ids, ...manifest } =
     extraction.extraction_manifest;
   const { residual_paths, ...cleanup } = extraction.cleanup;
@@ -163,7 +165,7 @@ const summarize = (
     provenance: sample(extraction.provenance),
     integrity_contradictions: sample(extraction.integrity_contradictions),
   };
-};
+}
 
 const artifactMatcher = (
   view: Extract<ExtractionView, { collection: "artifacts" }>,
@@ -255,7 +257,11 @@ export function* projectArtifactExtractionViewSteps(
     ],
   };
   if (view.kind === "summary")
-    return completeSummaryView(shared, view, summarize(extraction));
+    return completeSummaryView(
+      shared,
+      view,
+      yield* summarizeExtractionSteps(extraction),
+    );
   const context = {
     ...shared,
     kind: "artifact-extraction" as const,

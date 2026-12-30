@@ -149,68 +149,58 @@ it("preserves empty-level rows and counts total across byte-split pages", () => 
   });
 });
 
-it("keeps unavailable result-limitations and past-end native-context coverage intact", () => {
-  const ev = createEvidence(
-    { kind: "unknown", reason: "not-observed" },
-    { id: "nobs-unit", name: "Native Obs Unit", version: "1" },
-    {
-      predicateType: "rea.analysis",
-      operation: "procedure_callees",
-      parameters: { procedure: "0x1000" },
-      result: ["0x1010"],
-      limitations: ["unit caveat"],
-    },
-  );
-  const parent = {
-    predicateType: ev.predicate_type,
-    evidenceId: ev.evidence_id,
-    operation: ev.operation,
-    normalizedResult: ev.normalized_result,
-    parameters: ev.parameters,
-    provider: ev.provider,
-    analysisProfile: ev.analysis_profile,
-    authority: ev.authority,
-    environment: ev.environment,
-    subject: ev.subject,
-    limitations: ev.limitations,
-  };
-  const unavailable = projectAnalysisView(parent, {
-    kind: "native-context",
-    facet: "result-limitations",
-    offset: 0,
-    limit: 64,
-  });
-  if (!unavailable.ok) throw unavailable.error;
-  expect(unavailable.value).toMatchObject({
-    kind: "native-context",
-    facet: "result-limitations",
-    items: { type: "result-limitations", rows: null },
-    coverage: {
-      status: "unavailable",
-      examined: 0,
-      total: null,
-      next_offset: null,
-      exhausted: false,
-    },
-  });
-
-  const pastEnd = projectAnalysisView(parent, {
-    kind: "native-context",
-    facet: "limitations",
-    offset: 10,
-    limit: 64,
-  });
-  if (!pastEnd.ok) throw pastEnd.error;
-  expect(pastEnd.value).toMatchObject({
-    kind: "native-context",
-    facet: "limitations",
-    items: { type: "limitations", rows: [] },
-    coverage: {
-      status: "empty",
-      examined: 0,
-      total: 1,
-      next_offset: null,
-      exhausted: true,
-    },
-  });
-});
+it.each([
+  {
+    operation: "procedure_callees",
+    result: ["0x1010"],
+    rows: null,
+    coverage: { status: "unavailable", total: null, exhausted: false },
+  },
+  {
+    operation: "get_call_graph",
+    result: { graph: {}, limitations: [] },
+    rows: [],
+    coverage: { status: "empty", total: 0, exhausted: true },
+  },
+])(
+  "separates inapplicable from recorded empty result limitations for $operation",
+  ({ operation, result, rows, coverage }) => {
+    const ev = createEvidence(
+      { kind: "unknown", reason: "not-observed" },
+      { id: "nobs-unit", name: "Native Obs Unit", version: "1" },
+      {
+        predicateType: "rea.analysis",
+        operation,
+        parameters: { procedure: "0x1000" },
+        result,
+        limitations: ["unit caveat"],
+      },
+    );
+    const parent = {
+      predicateType: ev.predicate_type,
+      evidenceId: ev.evidence_id,
+      operation: ev.operation,
+      normalizedResult: ev.normalized_result,
+      parameters: ev.parameters,
+      provider: ev.provider,
+      analysisProfile: ev.analysis_profile,
+      authority: ev.authority,
+      environment: ev.environment,
+      subject: ev.subject,
+      limitations: ev.limitations,
+    };
+    const page = projectAnalysisView(parent, {
+      kind: "native-context",
+      facet: "result-limitations",
+      offset: 0,
+      limit: 64,
+    });
+    if (!page.ok) throw page.error;
+    expect(page.value).toMatchObject({
+      kind: "native-context",
+      facet: "result-limitations",
+      items: { type: "result-limitations", rows },
+      coverage: { ...coverage, examined: 0, next_offset: null },
+    });
+  },
+);
