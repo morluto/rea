@@ -202,7 +202,7 @@ export const prepareDelimitedOutput = (
     typeof metadata.command === "string" ? metadata.command : undefined;
   const invalid = (path: readonly string[], message: string) =>
     err(delimitedOutputInputError(path, message, operation));
-  if (!isPlainObjectArray(rows))
+  if (!isRecordArray(rows, "plain"))
     return invalid(
       ["--filter-output"],
       Array.isArray(rows)
@@ -297,27 +297,26 @@ const encodeDelimitedScalar = (
 const isSpreadsheetFormula = (value: string): boolean =>
   /^[\u0000-\u0020]*[=+\-@]/u.test(value) || /^[\t\r]/u.test(value);
 
-const isPlainObjectArray = (
+const isRecordArray = (
   value: unknown,
-): value is readonly Readonly<Record<string, unknown>>[] =>
-  Array.isArray(value) &&
-  value.every(
-    (row: unknown) =>
-      isRecord(row) &&
-      (Object.getPrototypeOf(row) === Object.prototype ||
-        Object.getPrototypeOf(row) === null),
-  );
+  kind: "plain" | "any",
+): value is Record<string, unknown>[] => {
+  if (!Array.isArray(value)) return false;
+  for (const row of value) {
+    if (!isRecord(row)) return false;
+    if (kind === "plain") {
+      const prototype: unknown = Object.getPrototypeOf(row);
+      if (prototype !== Object.prototype && prototype !== null) return false;
+    }
+  }
+  return true;
+};
 
 const isScalar = (value: unknown): boolean =>
   value === null || value === undefined || typeof value !== "object";
 
 const isFlatObject = (value: Record<string, unknown>): boolean =>
   Object.values(value).every(isScalar);
-
-const isObjectArray = (value: unknown): value is Record<string, unknown>[] =>
-  Array.isArray(value) &&
-  value.length > 0 &&
-  value.every((item) => isRecord(item));
 
 const escapeInlineSyntax = (
   match: string,
@@ -487,7 +486,7 @@ const formatMarkdown = (value: unknown): string => {
     let text: string;
     if (isScalar(current)) text = escapeMarkdownText(String(current));
     else if (Array.isArray(current))
-      text = isObjectArray(current)
+      text = isRecordArray(current, "any")
         ? formatObjectTable(current)
         : escapeMarkdownText(markdownCell(current));
     else {

@@ -118,6 +118,36 @@ it("renders records with only absent fields like empty records at every depth", 
   }
 });
 
+it("keeps gaps in Markdown arrays and refuses them as delimited rows", () => {
+  for (const record of [{}, { absent: undefined }, { n: 0 }]) {
+    for (let hole = 0; hole < 3; hole++) {
+      const rows: unknown[] = [record, record, record];
+      Reflect.deleteProperty(rows, hole);
+      const explicit = rows.slice();
+      explicit[hole] = null;
+      expect(formatCliOutput(rows, "md")).toBe(formatCliOutput(explicit, "md"));
+      expect(formatCliOutput({ rows }, "md")).toBe(
+        formatCliOutput({ rows: explicit }, "md"),
+      );
+      for (const format of ["csv", "tsv"] as const) {
+        const result = prepareDelimitedOutput(rows, format, {
+          fields: ["n"],
+          metadata: {},
+        });
+        expect(result).toMatchObject({
+          ok: false,
+          error: { _tag: "AnalysisInputError" },
+        });
+      }
+    }
+  }
+  const empty: unknown[] = [];
+  empty.length = 2;
+  expect(formatCliOutput(empty, "md")).toBe(
+    formatCliOutput([null, null], "md"),
+  );
+});
+
 it("counts only populated fields when selecting the sparse Markdown layout", () => {
   const records = Array.from({ length: 5 }, (_, i) => ({
     [`value_${i}`]: i,
