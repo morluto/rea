@@ -6080,6 +6080,7 @@
 * **artifacts:** cancel extraction views without extracting files ([#26605](https://github.com/morluto/rea/issues/26605)) ([68fb164](https://github.com/morluto/rea/commit/68fb164c5e11a00b5ce94259cb5ee5c9c0a4e3a9))
 * **artifacts:** check .NET bundle manifests in memory ([#25793](https://github.com/morluto/rea/issues/25793)) ([dbe2da1](https://github.com/morluto/rea/commit/dbe2da14798ebf7fbcff20cd958b291344ed64ac))
 * **artifacts:** check container framing on the readers ([#25663](https://github.com/morluto/rea/issues/25663)) ([202922a](https://github.com/morluto/rea/commit/202922a453a47d06fa7c0ff95671d10b7ada66c0))
+* **artifacts:** check embedded programs and packages on the provider ([#26617](https://github.com/morluto/rea/issues/26617)) ([fe0ba64](https://github.com/morluto/rea/commit/fe0ba649dc13cc4733352d3fe468cfd4348cc831))
 * **artifacts:** check extraction coverage on the extractor ([#25767](https://github.com/morluto/rea/issues/25767)) ([3c6d91d](https://github.com/morluto/rea/commit/3c6d91d26b0e70e020004f64da72ded7e533210a))
 * **artifacts:** check files cut inside their magic from one format table ([#24073](https://github.com/morluto/rea/issues/24073)) ([72af6c7](https://github.com/morluto/rea/commit/72af6c710ec3cbf75f1efe6b80140812b52b56b2))
 * **artifacts:** check more container formats on the provider ([#26615](https://github.com/morluto/rea/issues/26615)) ([2433fdc](https://github.com/morluto/rea/commit/2433fdc64ec62864907a40fd0036229ed3346b9b))
