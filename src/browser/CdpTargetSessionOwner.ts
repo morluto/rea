@@ -69,9 +69,16 @@ type ConnectionActivity =
   | { readonly kind: "idle" | "active" }
   | { readonly kind: "draining"; readonly settle: () => void };
 
+interface EvictedSocket {
+  readonly kind: "evicted";
+  release?:
+    | { readonly kind: "closing" }
+    | { readonly kind: "failed"; readonly failure: ProviderCleanupError };
+}
+
 type SocketMembership =
   | { readonly kind: "dedicated" }
-  | { readonly kind: "evicted" }
+  | EvictedSocket
   | { readonly kind: "candidate"; readonly url: string }
   | {
       readonly kind: "admitted";
@@ -87,10 +94,13 @@ interface OwnedConnection {
   activity: ConnectionActivity;
   activeLeases: number;
   socket: SocketMembership;
-  closingTransport: boolean;
   readonly finishAttempt: RetryableClose;
-  failure: ProviderCleanupError | undefined;
 }
+
+const hasPendingRelease = (record: OwnedConnection): boolean =>
+  !record.cleanupLease.released &&
+  record.socket.kind === "evicted" &&
+  (record.socket.release !== undefined || record.activity.kind === "idle");
 
 const drainActivity = (record: OwnedConnection): Promise<void> =>
   new Promise((settle) => {
@@ -154,7 +164,7 @@ export class CdpTargetSessionOwner {
           options,
           commandTimeoutMs,
         );
-      if (record.failure === undefined && record.connection.isReusable()) {
+      if (record.connection.isReusable()) {
         if (record.activity.kind === "idle")
           record.activity = { kind: "active" };
         record.activeLeases += 1;
@@ -357,7 +367,8 @@ export class CdpTargetSessionOwner {
       !cleanup.ok ||
       !cleanup.value ||
       !record.connection.isReusable() ||
-      record.failure !== undefined
+      (record.socket.kind === "evicted" &&
+        record.socket.release?.kind === "failed")
     )
       return "close";
     if (this.#shutdown !== undefined || record.socket.kind === "evicted")
@@ -444,9 +455,7 @@ export class CdpTargetSessionOwner {
       activity: { kind: "active" },
       activeLeases: 1,
       socket: { kind: "dedicated" },
-      closingTransport: false,
       finishAttempt: new RetryableClose(),
-      failure: undefined,
     });
   }
 
@@ -456,9 +465,9 @@ export class CdpTargetSessionOwner {
   ): Promise<void> {
     const record = this.#connections.get(connection.transportRoot);
     if (record === undefined) return;
-    if (record.failure !== undefined) throw record.failure;
+    const evicted = this.#evictRecord(record);
+    if (evicted.release?.kind === "failed") throw evicted.release.failure;
     return record.finishAttempt.run(async () => {
-      this.#evictRecord(record);
       record.activeLeases = 0;
       try {
         if (cleanup !== undefined) await cleanup();
@@ -468,7 +477,7 @@ export class CdpTargetSessionOwner {
           cause instanceof CdpTransportCleanupFailure
             ? cause
             : cleanupError(record, cause);
-        record.failure = failure;
+        evicted.release = { kind: "failed", failure };
         throw failure;
       } finally {
         settleActivity(record);
@@ -481,16 +490,14 @@ export class CdpTargetSessionOwner {
     return shutdown.attempt.run(() => this.#closeAll(shutdown));
   }
 
-  async retryPending(): Promise<void> {
+  retryPending(): Promise<void> {
+    return this.#releaseTransports("pending");
+  }
+
+  async #releaseTransports(scope: "pending" | "all"): Promise<void> {
     const failures: CdpTransportCleanupFailure[] = [];
     for (const record of this.#connections.values()) {
-      const needsRelease =
-        !record.cleanupLease.released &&
-        (record.failure !== undefined ||
-          record.closingTransport ||
-          (record.activity.kind === "idle" &&
-            record.socket.kind === "evicted"));
-      if (!needsRelease) continue;
+      if (scope === "pending" && !hasPendingRelease(record)) continue;
       try {
         await this.#releaseTransportRecord(record);
       } catch (cause: unknown) {
@@ -511,26 +518,27 @@ export class CdpTargetSessionOwner {
     );
   }
 
-  #evictRecord(record: OwnedConnection): void {
+  #evictRecord(record: OwnedConnection): EvictedSocket {
     const { socket } = record;
-    if (socket.kind === "evicted") return;
-    record.socket = { kind: "evicted" };
-    if (socket.kind === "dedicated") return;
+    if (socket.kind === "evicted") return socket;
+    const evicted: EvictedSocket = { kind: "evicted" };
+    record.socket = evicted;
+    if (socket.kind === "dedicated") return evicted;
     if (this.#browserSockets.get(socket.url) === record)
       this.#browserSockets.delete(socket.url);
     if (socket.kind === "admitted") socket.unsubscribe();
+    return evicted;
   }
 
   async #releaseTransportRecord(
     record: OwnedConnection,
     primaryFailure?: { readonly error: unknown },
   ): Promise<void> {
-    record.closingTransport = true;
-    this.#evictRecord(record);
+    const evicted = this.#evictRecord(record);
+    evicted.release ??= { kind: "closing" };
     try {
       await record.cleanupLease.release();
-      record.closingTransport = false;
-      record.failure = undefined;
+      delete evicted.release;
       if (record.activeLeases === 0)
         this.#connections.delete(record.connection);
     } catch (cause: unknown) {
@@ -543,7 +551,7 @@ export class CdpTargetSessionOwner {
               { cause: primaryFailure.error },
             );
       const failure = cleanupError(record, combinedCause);
-      record.failure = failure;
+      evicted.release = { kind: "failed", failure };
       throw failure;
     }
   }
@@ -559,17 +567,7 @@ export class CdpTargetSessionOwner {
       ({ activity }) => activity.kind === "active",
     );
     if (active.length > 0) await Promise.all(active.map(drainActivity));
-    const failures: CdpTransportCleanupFailure[] = [];
-    for (const record of this.#connections.values()) {
-      try {
-        await this.#releaseTransportRecord(record);
-      } catch (cause: unknown) {
-        if (cause instanceof CdpTransportCleanupFailure) failures.push(cause);
-        else throw cause;
-      }
-    }
-    if (failures.length === 1) throw failures[0];
-    if (failures.length > 1) throw aggregateCleanupFailures(failures);
+    await this.#releaseTransports("all");
   }
 }
 
