@@ -50,16 +50,13 @@ const discoveryFixture = async () => {
   const browser = await startFakeCdpBrowser();
   const owner = new CdpTargetSessionOwner();
   const url = browser.browserWebSocketUrl;
-  const discover = async (options: ExecutionOptions = {}) => {
-    const connection = await owner.acquireBrowserSocket(
-      url,
-      "list_browser_targets",
-      options,
-      5_000,
-    );
+  const acquire = (options: ExecutionOptions = {}) =>
+    owner.acquireBrowserSocket(url, "list_browser_targets", options, 5_000);
+  const discover = async (options?: ExecutionOptions) => {
+    const connection = await acquire(options);
     try {
       const inventory = await connection.send("Target.getTargets");
-      owner.admitBrowserSocket(url, connection);
+      owner.admitBrowserSocket(connection);
       return inventory;
     } finally {
       await owner.releaseBrowserSocket(connection);
@@ -75,8 +72,47 @@ const discoveryFixture = async () => {
       await browser.close();
     }
   });
-  return { owner, browser, connect, discover, dial };
+  return { owner, browser, connect, acquire, discover, dial };
 };
+
+it.each([
+  { confirmed: "neither", connections: 2 },
+  { confirmed: "first", connections: 1 },
+  { confirmed: "last", connections: 1 },
+  { confirmed: "both", connections: 1 },
+])(
+  "keeps a shared socket only after confirmed discovery ($confirmed)",
+  async ({ confirmed, connections }) => {
+    const { owner, browser, acquire, discover } = await discoveryFixture();
+    const remaining = await acquire();
+    const inspect = async (connection: CdpConnection, confirm: boolean) => {
+      const reply = await connection.send("Target.getTargets");
+      expect(reply.targetInfos).toContainEqual(
+        expect.objectContaining({ targetId: "allowed-page" }),
+      );
+      if (confirm) owner.admitBrowserSocket(connection);
+    };
+    try {
+      const peer = await acquire();
+      try {
+        expect(peer.transportRoot).toBe(remaining.transportRoot);
+        await inspect(peer, confirmed === "first" || confirmed === "both");
+      } finally {
+        await owner.releaseBrowserSocket(peer);
+      }
+      await inspect(remaining, confirmed === "last" || confirmed === "both");
+    } finally {
+      await owner.releaseBrowserSocket(remaining);
+    }
+    const next = await discover();
+    expect(next.targetInfos).toContainEqual(
+      expect.objectContaining({ targetId: "allowed-page" }),
+    );
+    expect(browser.openedConnectionCount()).toBe(connections);
+    await owner.close();
+    await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+  },
+);
 
 it("shares one socket when another discovery starts as the handshake returns", async () => {
   const { owner, browser, connect, discover, dial } = await discoveryFixture();

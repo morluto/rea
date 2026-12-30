@@ -200,7 +200,7 @@ export const openCdpEndpoint = async (
         const selectedTimeout =
           commandTimeoutMs ?? DEFAULT_CDP_COMMAND_TIMEOUT_MS;
         if (reuseBrowserSocket) {
-          owner.admitBrowserSocket(endpoint.url, connection);
+          owner.admitBrowserSocket(connection);
           return {
             discovery,
             connection: connection.withOperation(operation, selectedTimeout),
