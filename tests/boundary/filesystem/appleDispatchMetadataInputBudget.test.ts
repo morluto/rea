@@ -14,7 +14,7 @@ import {
   appleDispatchMetadataFailure,
   inspectAppleDispatchMetadata,
 } from "../../../src/native/AppleDispatchMetadata.js";
-import { withArtifactResourceScope } from "../../fixtures/artifactInventory.js";
+import { withArtifactResourceScope } from "../../fixtures/artifactResourceScope.js";
 import { machoWithPropertyAttributes } from "../../fixtures/objcPropertyMacho.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 

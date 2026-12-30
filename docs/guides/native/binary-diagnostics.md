@@ -335,15 +335,20 @@ with the original directory range and each path's own entry locations. These
 rows are included in the metadata budget. A present empty root remains distinct
 from an absent resource data directory (`directory: null`, `directories: []`).
 
+Some files hold two leaves with the same type, name and language, such as the
+two version resources in Microsoft's `System.ValueTuple.dll`. REA lists each leaf
+in stored order with its own `index` and does not choose the one Windows would
+load.
+
 RT_GROUP_ICON records expose original image descriptors and RT_ICON candidates.
-A reference resolves only when an icon with the same numeric ID and language
-exists. Missing references, other-language candidates and declared-size mismatch
-remain explicit. Encoded dimensions are preserved (zero denotes 256 pixels).
+A reference resolves only when exactly one icon with the same numeric ID and
+language exists. Missing references, repeated or other-language candidates and
+declared-size mismatch remain explicit. Encoded dimensions are preserved (zero denotes 256 pixels).
 This is static reference inspection; no image decoding, language fallback,
 resource loading or selected-file execution occurs.
 
 An absent resource data directory is a complete empty inventory. Headers follow
-[PE header admission](#pe-header-admission). Truncated tables, cycles, duplicate sibling identities, unbacked or
+[PE header admission](#pe-header-admission). Truncated tables, cycles, duplicate sibling types or names, unbacked or
 ambiguous RVA mappings, nonidentical overlapping ranges and unsupported tree
 shapes fail explicitly, rather than returning partial inventories. Exact shared
 payload ranges are supported. The supported tree has three levels: type, name,
@@ -357,7 +362,11 @@ to 8 MiB (maximum 256 MiB). CLI options are `--max-file-bytes`,
 `--max-entries` and `--max-metadata-bytes`. Exceeding any budget fails without
 truncation.
 Parser refusals report the exhausted limit and enforced maximum in
-`details.reported_limits`.
+`details.reported_limits`. For `max_entries`, `lower_bound` counts entries
+already examined plus the current directory when later directories may add
+more. At the final language directory, the complete count is known and
+`details.limit.required_value` gives the retry value if it fits. A count
+above 65,536 reports `fixed_ceiling` and omits `details.limit`.
 Large Evidence envelopes may require a caller-configured MCP transport receive
 buffer because envelope copies add overhead. Requests honor cancellation during
 snapshot reading, directory traversal and payload hashing. The operation reads
@@ -534,10 +543,14 @@ reads as UTF-16BE one byte later.
 past EOF fail. A string that touches a window edge which is not a file edge
 carries `window_edge` (`start`, `end` or `both`) because it may continue
 outside the window. This includes a window edge that splits a UTF-8 character
-or a UTF-16 code unit next to the string. A `value` keeps at most 256 characters and then carries
-`value_truncated: true`; its `offset`, `byte_length` and `length` still cover
-the whole string. SHA-256 always covers the whole file. File identity, size and
-timestamps are checked across the read.
+or a UTF-16 code unit next to the string. A split UTF-16 unit counts only
+when the visible byte permits a printable Latin-1 character. A visible high
+byte must be zero. A visible low byte must be printable.
+
+A `value` keeps at most 256 characters and then carries `value_truncated: true`.
+Its `offset`, `byte_length` and `length` still cover the whole string. SHA-256
+always covers the whole file. File identity, size and timestamps are checked
+across the read.
 
 A window may retain at most 32,768 strings. A larger one fails with a capacity
 error whose `details.limit` names `length` and gives a known fitting window
@@ -621,6 +634,11 @@ Complete Evidence includes `artifact` (original path, byte size and SHA-256),
 - `next_probes` names the follow-up calls. No native tool opens an image at an
   offset, so copy an embedded PE, ELF or Mach-O range to its own file first.
 
+`unrecognised` means only that the header checks matched nothing.
+`inspect_artifact` also checks for UEFI firmware volumes, ESP flash partition
+layouts, embedded Godot PCK and appended ZIP archives, large JVM classes and
+formats selected by file name, so `next_probes` names it for the whole file.
+
 A zlib header is two bytes and matches random data, so a truncated zlib stream,
 or one that needs a preset dictionary, is not listed. LZ4 is matched by signature
 only, and raw deflate has no signature. A gzip header longer than 1,048,576 bytes
@@ -692,6 +710,52 @@ A budget of 1 GiB on the file with a header at every second byte took 41.5 s at
 428 MiB. Two gzip candidates in the random data were coincidental matches and
 are marked as failed probes. Unexplained ranges are read again for the zlib
 search and for their entropy. Cold disk reads and token counts were not measured.
+
+## Raw bytes at an offset
+
+`read_file_bytes` / `read-file-bytes` returns the exact bytes of one window of
+any local regular file, including one no format route recognizes, without a
+provider session, an analysis engine, execution or network access. Use it to
+look at a header or a record after `inspect_file_strings` or
+`details.leading_bytes` points to an offset.
+
+```sh
+rea read-file-bytes ./unknown.dat --offset 0 --length 64 --json
+```
+
+```json
+{
+  "name": "read_file_bytes",
+  "arguments": { "path": "/artifacts/unknown.dat", "offset": 0, "length": 64 }
+}
+```
+
+`length` is required, from 1 through 1,042,022 (derived from the minimum MCP
+response size; read longer ranges as consecutive calls). `offset` is a file byte offset,
+default 0. `expected_sha256` is optional: when the file's SHA-256 differs, the
+call fails and names both digests instead of returning bytes.
+
+Evidence includes `artifact` (original path, byte size and SHA-256), `window`
+(`offset`, `length`), `hex` (lowercase, two characters per byte, no
+separators), `ascii` (one character per byte, `.` outside U+0020 to U+007E),
+`next_offset` and `limitations`. `next_offset` is the offset after the window,
+or `null` when the window ends at the end of the file; pass it as `offset` to
+continue.
+
+```json
+{
+  "window": { "offset": 0, "length": 4 },
+  "hex": "7f454c46",
+  "ascii": ".ELF",
+  "next_offset": 4
+}
+```
+
+A window that starts or ends past the end of the file fails; the error states
+the file size and the bytes remaining from `offset`, so retry with a `length`
+that fits. SHA-256 always covers the whole file, and file identity, size and
+timestamps are checked across the read. Offsets are raw file offsets, never
+load addresses. `ascii` is a display aid, not decoded text.
 
 ## Portable native exports
 
@@ -808,7 +872,9 @@ A PE export directory `Size` below its 40-byte table is read at its RVA and
 reported in `header_anomalies`; `Size` still bounds forwarder strings. See
 [PE header admission](#pe-header-admission).
 PE export tables and strings use file-backed headers and declared section
-content. A name's terminating NUL must also fit within those mapped bytes.
+content. A nonempty address, name pointer or name ordinal table with a zero
+RVA makes the directory malformed. Empty tables can have zero RVAs.
+A name's terminating NUL must also fit within those mapped bytes.
 PE export names are bounded null-terminated byte strings and may continue
 across adjacent file-backed section mappings when the virtual bytes are
 unambiguous. Gaps, zero-fill and conflicting mappings remain unreadable names.

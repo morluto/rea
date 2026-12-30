@@ -342,7 +342,11 @@ it("keeps wrapper require separate from global-object property writes", () => {
   expect(ir.configurationOperations.map(({ key }) => key)).toEqual(["kept"]);
 });
 
-it.each(["import fs from 'node:fs';", "const fs = require('node:fs');"])(
+it.each([
+  "import fs from 'node:fs';",
+  "import {default as fs} from 'node:fs';",
+  "const fs = require('node:fs');",
+])(
   "retains reads and saved methods before a later write: %s",
   (declaration) => {
     const ir = analyzeCommonJsSemanticFixture(`${declaration}

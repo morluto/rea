@@ -260,8 +260,10 @@ export class GhidraClient {
         message === GHIDRA_STARTUP_DEADLINE_ELAPSED
       )
         this.#elapsedStartup = { timeoutMs, failure };
+      else if (kind !== "cancelled") this.#startupFailed = true;
     },
     onStartupRejection: (cause) => {
+      this.#startupFailed = true;
       this.#logger.debug(
         { error: errorMessage(cause) },
         "Ghidra startup promise rejected during bookkeeping",
@@ -276,6 +278,7 @@ export class GhidraClient {
         { cause, cleanupFailure: this.#cleanupError(cause) },
       ),
   });
+  #startupFailed = false;
   #elapsedStartup:
     | { readonly timeoutMs: number; readonly failure: GhidraSessionError }
     | undefined;
@@ -563,8 +566,8 @@ export class GhidraClient {
           : { decompileReadAhead: options.decompileReadAhead }),
         ...(carriesReadAhead
           ? {
-              onAdmitted: () =>
-                this.#readAheadCancellation.takeOwnership(options.signal),
+              onAdmitted: (_id: number, sent: number) =>
+                this.#readAheadCancellation.admitted(sent, options.signal),
             }
           : {}),
       },
@@ -1105,6 +1108,16 @@ export class GhidraClient {
     return this.#cleanupRelease.bind(failure);
   }
 
+  get awaitingStart(): boolean {
+    return (
+      !this.#startupFailed &&
+      !this.#startup.hasStartupAttempt &&
+      this.#startup.activeClose === undefined &&
+      !this.#hasOwnedResources() &&
+      this.#repeatedElapsedStartup() === undefined
+    );
+  }
+
   operationHealthSnapshot(): ProviderOperationHealth | undefined {
     const exit = this.#process?.observedExit();
     const state =
@@ -1143,6 +1156,7 @@ export class GhidraClient {
     if (signal.aborted) return err(this.#startupWaitCancellation(signal));
     if (this.#hasOwnedResources())
       return err(this.#failure("protocol", "Ghidra client is already started"));
+    this.#startupFailed = false;
     this.#lastDiagnostics = {};
     this.#exportOutcome = undefined;
     this.#launchLogPaths = undefined;
@@ -1768,6 +1782,7 @@ export class GhidraClient {
         }
       }
       const socket = this.#socket;
+      let exitGraceMs = 500;
       if (!forceStop && socket !== undefined && !socket.destroyed) {
         const limits = this.#wire.sessionLimits();
         const shutdown = await this.#wire
@@ -1784,7 +1799,9 @@ export class GhidraClient {
               this.#failure("process", "Ghidra shutdown request failed", cause),
             ),
           );
-        if (!shutdown.ok || !isGhidraShutdownAcknowledgement(shutdown.value))
+        if (shutdown.ok && isGhidraShutdownAcknowledgement(shutdown.value))
+          exitGraceMs = SHUTDOWN_TIMEOUT_MS;
+        else
           this.#logger.warn(
             {
               status: shutdown.ok ? "invalid-acknowledgement" : "failed",
@@ -1802,7 +1819,7 @@ export class GhidraClient {
       this.#failAll(this.#failure("process", "Ghidra session closed"));
       this.#releaseSocket();
       if (this.#process !== undefined) {
-        await this.#process.waitForExit(500);
+        await this.#process.waitForExit(exitGraceMs, escalation);
         this.#processSnapshot = this.#process.snapshot();
         const stopped = await this.#process.stop();
         this.#processSnapshot = this.#process.snapshot();

@@ -21,6 +21,14 @@ import { jsonValueSchema } from "../../../src/domain/jsonValue.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
 import { createEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import {
+  snapshotBinding,
+  snapshotTarget,
+} from "../../../src/domain/analysisSnapshot.js";
+import {
+  ANALYSIS_SNAPSHOT_PROFILE,
+  ANALYSIS_SNAPSHOT_TARGET,
+} from "../../../src/domain/analysisSnapshot.fixture.js";
+import {
   createResidualUnknown,
   updateResidualUnknown,
 } from "../../../src/domain/residualUnknown.js";
@@ -66,6 +74,104 @@ const revisionBundle = () => {
   );
   return createEvidenceBundle(records, [initial, revised]);
 };
+
+cliTest(
+  "exports continuation and final offsets with ordinary and compact delimited Evidence summaries",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-delimited-summary-");
+    const path = join(root, "bundle.json");
+    const bundle = createEvidenceBundle(
+      Array.from({ length: 4 }, (_, index) =>
+        createEvidence(
+          unknownTarget("not-observed"),
+          { id: "fixture", name: "Fixture", version: "1" },
+          { operation: "read", parameters: { index }, result: { index } },
+        ),
+      ),
+    );
+    await writeFile(path, JSON.stringify(bundle));
+
+    for (const [format, compact, offset, next_offset] of [
+      ["csv", false, 0, 2],
+      ["tsv", false, 2, null],
+      ["tsv", true, 0, 2],
+      ["csv", true, 2, null],
+    ] as const) {
+      const args = [
+        "inspect-evidence-bundle",
+        JSON.stringify({ path, detail: "summary", compact, offset, limit: 2 }),
+      ];
+      const summary = await cli.run({ arguments: [...args, "--json"] });
+      expect(summary.json).toMatchObject({
+        kind: compact
+          ? "evidence-bundle-summary-compact"
+          : "evidence-bundle-summary",
+      });
+      const result = await cli.run({
+        arguments: [
+          ...args,
+          "--format",
+          format,
+          "--filter-output",
+          "records",
+          "--columns",
+          "evidence_id",
+        ],
+      });
+      expect(result.exitCode).toBe(0);
+      const [metadata, ...rows] = result.stdout.trimEnd().split(/\r?\n/u);
+      expect(
+        JSON.parse(metadata!.slice("# rea-delimited-v1 ".length)).pagination,
+      ).toEqual({ offset, limit: 2, next_offset, matching_records: 4 });
+      expect(rows).toEqual([
+        "evidence_id",
+        ...bundle.records
+          .slice(offset, offset + 2)
+          .map((row) => row.evidence_id),
+      ]);
+    }
+  },
+);
+
+cliTest(
+  "validates a selected analysis snapshot and counts its historical records",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-snapshot-evidence-cli-");
+    const path = "historical.json";
+    const evidence = createEvidence(
+      ANALYSIS_SNAPSHOT_TARGET,
+      ANALYSIS_SNAPSHOT_PROFILE.provider,
+      { operation: "historical", parameters: {}, result: { observed: true } },
+    );
+    const snapshot = {
+      target: snapshotTarget(ANALYSIS_SNAPSHOT_TARGET),
+      binding: snapshotBinding(ANALYSIS_SNAPSHOT_PROFILE),
+      entries: [],
+      workflow_entries: [],
+      evidence_bundle: createEvidenceBundle([evidence]),
+    };
+    const encoded = JSON.stringify(snapshot);
+    await writeFile(join(root, path), encoded);
+
+    const wrong = await cli.run({
+      arguments: ["evidence-import", path, "--json"],
+      cwd: root,
+    });
+    expect(wrong.exitCode).toBe(1);
+    expect(wrong.json).toMatchObject({
+      details: { detected_kind: "analysis-snapshot" },
+      remediation: { action: expect.stringContaining("--snapshot") },
+    });
+    const imported = await cli.run({
+      arguments: ["evidence-import", path, "--snapshot", "--json"],
+      cwd: root,
+    });
+    expect(imported.exitCode, imported.stderr).toBe(0);
+    expect(imported.json).toEqual({ imported: 1, unknowns_added: 0, total: 1 });
+    expect(await readFile(join(root, path), "utf8")).toBe(encoded);
+    expect(await readdir(root)).toEqual([path]);
+  },
+);
 
 cliTest(
   "explains whole-bundle export and rejects JSON Lines before overwriting",

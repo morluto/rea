@@ -671,11 +671,13 @@ export const tomlCommentLines = (text: string): readonly string[] => {
   return comments;
 };
 
+export const GROK_DISABLED_SERVERS_KEY = "disabled_mcp_servers";
+
 const upsertTomlServerSection = (
   originalText: string,
   serverKey: string,
   entry: unknown,
-  format: "toml" | "grok",
+  enableServer = false,
 ): string => {
   const {
     source: text,
@@ -745,11 +747,11 @@ const upsertTomlServerSection = (
       }
       const open = skipWsAndComments(text, valueOffset);
       if (
-        format === "grok" &&
+        enableServer &&
         entry !== undefined &&
         tablePath.length === 0 &&
         assignment.segments.length === 1 &&
-        assignment.segments[0] === "disabled_mcp_servers" &&
+        assignment.segments[0] === GROK_DISABLED_SERVERS_KEY &&
         text[open] === "["
       ) {
         const replacement = disabledServerListReplacement(
@@ -848,6 +850,7 @@ const tomlServerEntry = (
 export const serializeGrokConfiguration = (
   document: Record<string, unknown>,
   originalText: string | undefined,
+  editedPaths?: readonly (readonly string[])[],
 ): string => {
   const entry = tomlServerEntry(document, PRODUCT_IDENTITY.mcpServerKey);
   if (originalText === undefined) return stringifyToml(document);
@@ -855,7 +858,10 @@ export const serializeGrokConfiguration = (
     originalText,
     PRODUCT_IDENTITY.mcpServerKey,
     entry,
-    "grok",
+    editedPaths === undefined ||
+      editedPaths.some(
+        (path) => path.length === 1 && path[0] === GROK_DISABLED_SERVERS_KEY,
+      ),
   );
 };
 
@@ -884,7 +890,6 @@ export const serializeCodexConfiguration = (
     originalText,
     PRODUCT_IDENTITY.mcpServerKey,
     tomlServerEntry(document, PRODUCT_IDENTITY.mcpServerKey),
-    "toml",
   );
   return tomlTextHolds(edited, document, withoutEmptyServerTable)
     ? edited

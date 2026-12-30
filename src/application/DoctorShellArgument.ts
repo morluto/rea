@@ -10,3 +10,15 @@ export const doctorShellArgument = (
     ? value
     : `'${value.replaceAll("'", "'\\''")}'`;
 };
+
+export const doctorShellCommand = (
+  argv: readonly string[],
+  platform: NodeJS.Platform,
+): string => {
+  const command = argv
+    .map((argument) => doctorShellArgument(argument, platform))
+    .join(" ");
+  return platform === "win32" && command.startsWith("'")
+    ? `& ${command}`
+    : command;
+};

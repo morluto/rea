@@ -28,7 +28,10 @@ import { GhidraAdmissionError } from "../../../src/ghidra/GhidraAdmissionError.j
 import { GhidraClient } from "../../../src/ghidra/GhidraClient.js";
 import { stageGhidraDebugCompanion } from "../../../src/ghidra/GhidraDebugCompanion.js";
 import { silentLogger } from "../../../src/logger.js";
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import {
+  createTestTempDirectory,
+  writeTestFileWithMode,
+} from "../../fixtures/temporaryDirectory.js";
 
 const stagingFixture = async () => {
   const root = await createTestTempDirectory("rea-dsym-staging-");
@@ -36,7 +39,7 @@ const stagingFixture = async () => {
   const runtime = join(root, "private-runtime");
   await mkdir(runtime);
   const memberPath = join(root, "original-member");
-  await writeFile(memberPath, bytes, { mode: 0o640 });
+  await writeTestFileWithMode(memberPath, bytes, 0o640);
   return {
     bytes,
     runtime,
@@ -84,6 +87,7 @@ it("stages verified bytes under the snapshot name with private permissions and s
     (await readFile(fixture.companion.memberPath)).equals(fixture.bytes),
   ).toBe(true);
   if (process.platform !== "win32") {
+    expect(sourceBefore.mode & 0o777).toBe(0o640);
     expect((await stat(fixture.stagedMember)).mode & 0o777).toBe(0o600);
     expect((await stat(fixture.companion.memberPath)).mode).toBe(
       sourceBefore.mode,

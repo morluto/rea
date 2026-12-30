@@ -8,14 +8,18 @@ import {
 import { readGoBinaryImageFromHandle } from "../../../src/go/GoBinaryImage.js";
 import { BinaryResourceFailure } from "../../../src/domain/binaryContainer.js";
 import { readMachoImage } from "../../../src/domain/apple/machoImage.js";
+import { readGoFixture } from "../../fixtures/go/readImage.js";
 import {
-  readGoFixture,
   createGoBinaryFixture,
   createGoCrossLoadPointerFixture,
   createGoPeHeaderPointerFixture,
   createGoSplitElfFixture,
   createGoOverlappingElfFixture,
   GO_MODULE_TEXT,
+  setGoElfLoadFileSize,
+  setGoMachOSectionSize,
+  setGoMachOSegmentFileSize,
+  setGoPeVirtualSize,
 } from "../../fixtures/go/image.js";
 
 const readBuildInfo = async (bytes: Buffer) =>
@@ -251,6 +255,49 @@ it("reads inline build strings past the ELF build-info discovery section", async
     header_offset: fixture.headerOffset,
     encoding: "inline",
     go_version: "go1.26.0",
+    module_text: GO_MODULE_TEXT,
+    ...expectedBuildStringLocations(fixture),
+  });
+});
+
+it("reads inline build strings past the Mach-O build-info section but not past its segment", async () => {
+  const fixture = createGoBinaryFixture({ format: "macho" });
+  setGoMachOSectionSize(fixture.bytes, 32);
+  expect(await readBuildInfo(fixture.bytes)).toMatchObject({
+    header_offset: fixture.headerOffset,
+    module_text: GO_MODULE_TEXT,
+    ...expectedBuildStringLocations(fixture),
+  });
+  setGoMachOSegmentFileSize(
+    fixture.bytes,
+    fixture.moduleOffset + fixture.moduleBytes.length - 1,
+  );
+  await expect(readBuildInfo(fixture.bytes)).rejects.toThrow(
+    /range is truncated/u,
+  );
+});
+
+it("does not read an inline build string past its ELF load", async () => {
+  const fixture = createGoBinaryFixture();
+  setGoElfLoadFileSize(
+    fixture.bytes,
+    fixture.moduleOffset + fixture.moduleBytes.length - 1,
+  );
+  await expect(readBuildInfo(fixture.bytes)).rejects.toThrow(
+    /string range is not file mapped/u,
+  );
+});
+
+it("reads PE32 pointer metadata from a section with zero VirtualSize", async () => {
+  const fixture = createGoBinaryFixture({
+    format: "pe",
+    bits: 32,
+    encoding: "pointer",
+  });
+  setGoPeVirtualSize(fixture.bytes, 0);
+  expect(await readBuildInfo(fixture.bytes)).toMatchObject({
+    header_offset: fixture.headerOffset,
+    encoding: "pointer",
     module_text: GO_MODULE_TEXT,
     ...expectedBuildStringLocations(fixture),
   });
@@ -1051,6 +1098,15 @@ it.each(pointerMappingCases)(
     });
   },
 );
+
+it("rejects a pointer that crosses a one-byte gap between ELF loads", async () => {
+  const { bytes } = createGoCrossLoadPointerFixture("contents");
+  bytes.writeBigUInt64LE(4095n, 160);
+  bytes.writeBigUInt64LE(4095n, 168);
+  await expect(readGoFixture(bytes)).rejects.toMatchObject({
+    failure: { kind: expect.stringMatching(/^(?:malformed|truncated)$/u) },
+  });
+});
 
 it("uses a retained prefix for Go build info and rejects extra bytes from an admitted read", async () => {
   const { bytes, headerOffset } = createGoSplitElfFixture({

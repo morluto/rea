@@ -133,22 +133,48 @@ export class AnalysisResourceConstraintError extends AnalysisError {
   }
 }
 
+export const measuredResourceConstraint = (
+  operation: string,
+  resource: (typeof ANALYSIS_RESOURCE_KINDS)[number],
+  reason: string,
+  reportedLimits: Readonly<Record<string, JsonValue>>,
+  options?: ExclusiveLimitOrRemediation & ResourceConstraintRecovery,
+): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(
+    operation,
+    resource,
+    reason,
+    reportedLimits,
+    options,
+  );
+
+export const measuredReaderConstraint = (
+  operation: string,
+  resource: "capacity" | "memory",
+  cause: Error,
+  reportedLimits: Readonly<Record<string, JsonValue>>,
+): AnalysisResourceConstraintError =>
+  measuredResourceConstraint(
+    operation,
+    resource,
+    cause.message,
+    reportedLimits,
+    {
+      cause,
+      measuredExhaustion: true,
+    },
+  );
+
 export const measuredHeapConstraint = (
   operation: string,
   reason: string,
   reportedLimits: Readonly<Record<string, JsonValue>>,
   remediationAction: string,
 ): AnalysisResourceConstraintError =>
-  new AnalysisResourceConstraintError(
-    operation,
-    "memory",
-    reason,
-    reportedLimits,
-    {
-      measuredExhaustion: true,
-      remediationAction,
-    },
-  );
+  measuredResourceConstraint(operation, "memory", reason, reportedLimits, {
+    measuredExhaustion: true,
+    remediationAction,
+  });
 
 export const UNREADABLE_ANALYSIS_OUTPUT_CLASSIFICATION = {
   code: "unreadable_output",
@@ -274,31 +300,47 @@ export const hostFileCapacityConstraint = (
     },
   );
 
+export const parameterFileSizeCeiling = (
+  limit: AnalysisParameterLimit,
+  observedBytes: bigint | undefined,
+): FixedAllowance | undefined =>
+  observedBytes !== undefined && observedBytes > BigInt(limit.maximum)
+    ? {
+        name: `${limit.parameter} maximum`,
+        kind: "input",
+        limit: limit.maximum,
+        unit: limit.unit,
+      }
+    : undefined;
+
 export const parameterFileSizeConstraint = (
   operation: string,
   reason: string,
   limit: AnalysisParameterLimit,
   observedBytes: bigint | undefined,
-  options?: AnalysisErrorOptions,
+  {
+    reportedLimitContext,
+    ...options
+  }: AnalysisErrorOptions & {
+    readonly reportedLimitContext?: Readonly<Record<string, JsonValue>>;
+  } = {},
 ): AnalysisResourceConstraintError => {
+  const observation = fileSizeObservation(observedBytes);
   const reportedLimits = {
+    ...reportedLimitContext,
     [limit.parameter]: limit.effective_value,
-    ...fileSizeObservation(observedBytes),
+    ...observation,
   };
-  if (observedBytes !== undefined && observedBytes > BigInt(limit.maximum))
+  const fileSizeCeiling = parameterFileSizeCeiling(limit, observedBytes);
+  if (fileSizeCeiling !== undefined)
     return fixedCeilingConstraint(
       operation,
       "file-size",
       reason,
-      {
-        name: `${limit.parameter} maximum`,
-        kind: "input",
-        limit: limit.maximum,
-        unit: limit.unit,
-      },
+      fileSizeCeiling,
       { ...options, reportedLimits },
     );
-  const required = reportedLimits.observed_file_bytes;
+  const required = observation.observed_file_bytes;
   return new AnalysisResourceConstraintError(
     operation,
     "file-size",

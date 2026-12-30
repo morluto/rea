@@ -42,6 +42,7 @@ export const suggestCommand = (
   input: string,
   candidates: Iterable<string>,
 ): string | undefined => {
+  if (input === "") return undefined;
   const threshold = input.length <= 4 ? 2 : Math.floor(input.length / 2);
   const lower = input.toLowerCase();
   let best: string | undefined;

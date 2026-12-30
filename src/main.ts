@@ -108,6 +108,7 @@ export const run = async (
   for (const [provider, failure] of [
     ["Ghidra", config.value.ghidraConfigurationFailure],
     ["IDA", config.value.idaConfigurationFailure],
+    ["Binary Ninja", config.value.binaryNinjaConfigurationFailure],
   ] as const)
     if (failure !== undefined)
       dependencies.writeStderr(

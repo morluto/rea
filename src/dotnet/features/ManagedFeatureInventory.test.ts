@@ -5,7 +5,8 @@ import {
   FIXTURE_GUID,
   featureAssembly,
 } from "../../../tests/fixtures/featureAssembly.js";
-import { inventoryManagedFeatures } from "./ManagedFeatureInventory.js";
+import { completeSteps } from "../../../tests/support/completeSteps.js";
+import { inventoryManagedFeaturesSteps } from "./ManagedFeatureInventory.js";
 
 const inventory = (
   bytes: Buffer,
@@ -13,14 +14,16 @@ const inventory = (
   maxTextBytes = 1 << 20,
   maxMetadataRepresentationBytes?: number,
 ) =>
-  inventoryManagedFeatures(
-    bytes,
-    { path: "/x/Demo.dll", sha256: "0".repeat(64), bytes: bytes.length },
-    {
-      max_entries: maxEntries,
-      max_text_bytes: maxTextBytes,
-      max_metadata_representation_bytes: maxMetadataRepresentationBytes,
-    },
+  completeSteps(
+    inventoryManagedFeaturesSteps(
+      bytes,
+      { path: "/x/Demo.dll", sha256: "0".repeat(64), bytes: bytes.length },
+      {
+        max_entries: maxEntries,
+        max_text_bytes: maxTextBytes,
+        max_metadata_representation_bytes: maxMetadataRepresentationBytes,
+      },
+    ),
   );
 
 const site = { method: "Demo.Program.Main", method_token: "0x06000002" };

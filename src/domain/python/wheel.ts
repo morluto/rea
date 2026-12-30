@@ -271,7 +271,7 @@ export const pythonWheelSchema = z.strictObject({
   top_level: z
     .array(text)
     .describe(
-      "Distinct first path components outside .dist-info and .data, as stored",
+      "Distinct nonempty first components of logical member paths outside .dist-info and .data directories",
     ),
   contents: z.array(contentSchema),
   coverage: z.strictObject({

@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { expect, test } from "vitest";
 
 import {
@@ -61,30 +62,22 @@ const useFileSession = async (cli: TestCli): Promise<SharedMcpCall> => {
   return current;
 };
 
-const held = (): { gate: Promise<void>; release: () => void } => {
-  let release: () => void = () => {};
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return { gate, release };
-};
-
 const fakeCall = (async () => ({
   isError: false,
 })) as unknown as SharedMcpCall;
 
 test("does not open a shared MCP server after file cleanup starts", async () => {
-  const startup = held();
+  const startup = createDeferred<void>();
   let opened = false;
   const session = createSharedMcpSession(async (_registerCleanup, isClosed) => {
-    await startup.gate;
+    await startup.promise;
     if (isClosed()) throw new Error("Shared MCP session is closed");
     opened = true;
     return fakeCall;
   });
   const opening = session.session.call();
   const closing = session.close();
-  startup.release();
+  startup.resolve();
   await closing;
   await expect(opening).rejects.toThrow("Shared MCP session is closed");
   expect(opened).toBe(false);
@@ -231,10 +224,10 @@ test("does not open another MCP server while failed cleanup is retained", async 
 });
 
 test("closes a shared MCP server registered after file cleanup starts", async () => {
-  const startup = held();
+  const startup = createDeferred<void>();
   let closedServer = false;
   const session = createSharedMcpSession(async (registerCleanup) => {
-    await startup.gate;
+    await startup.promise;
     registerCleanup(async () => {
       closedServer = true;
     });
@@ -242,7 +235,7 @@ test("closes a shared MCP server registered after file cleanup starts", async ()
   });
   const opening = session.session.call();
   const closing = session.close();
-  startup.release();
+  startup.resolve();
   await closing;
   await expect(opening).rejects.toThrow("Shared MCP session is closed");
   expect(closedServer).toBe(true);

@@ -8,6 +8,7 @@ import {
 } from "../cliLogging.js";
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { err } from "../domain/result.js";
+import { budgetUndeliveredFailure } from "./analysisEvidenceDelivery.js";
 import { withCommandCancellation } from "./commandCancellation.js";
 import { describeContractCommand } from "./contractCliDescription.js";
 import { withoutDefault } from "./contractCliSchemaProjection.js";
@@ -30,6 +31,8 @@ import {
   admitContractInputs,
   commandOptions,
   commandPositionals,
+  contractFailureDelivery,
+  contractInputPaths,
   jsonInputKeys,
   projectCliResult,
   readJsonInputs,
@@ -80,11 +83,13 @@ export const contractInputBranch = <
   Name extends string,
   Branches extends readonly z.ZodObject[],
   Field extends string,
+  OutputSchema extends z.ZodType | undefined = undefined,
 >(
   contract: {
     readonly name: Name;
     readonly cli?: true;
     readonly inputSchema: z.ZodUnion<Branches>;
+    readonly outputSchema?: OutputSchema;
   },
   field: Field,
 ): {
@@ -94,6 +99,7 @@ export const contractInputBranch = <
     Branches[number],
     { readonly shape: { readonly [Key in Field]: z.ZodType } }
   >;
+  readonly outputSchema?: OutputSchema;
 } => {
   const branches = contract.inputSchema.options.filter((branch) =>
     Object.hasOwn(branch.shape, field),
@@ -107,6 +113,9 @@ export const contractInputBranch = <
       Branches[number],
       { readonly shape: { readonly [Key in Field]: z.ZodType } }
     >,
+    ...(contract.outputSchema === undefined
+      ? {}
+      : { outputSchema: contract.outputSchema }),
   };
 };
 
@@ -249,7 +258,8 @@ export const registerRoutedCommand = (
   command: { readonly description: string },
   routes: readonly [...CliCommandRoute[], CliCommandRoute],
 ): void => {
-  const name = routes[0]!.description.command;
+  const fallback = routes.at(-1)!;
+  const name = fallback.description.command;
   const shapes = routes.map(({ description }) => {
     if (
       description.command !== name ||
@@ -312,13 +322,26 @@ export const registerRoutedCommand = (
         return withCommandCancellation((signal) =>
           logCliOutcome(logger, name, async () => {
             const shared = await readJsonInputs(
-              routes[0]!.description,
+              fallback.description,
               values,
               signal,
               sharedJson,
             );
-            if (!shared.ok) return shared.error;
-            let route = routes.at(-1)!;
+            if (!shared.ok)
+              return budgetUndeliveredFailure(shared.error, {
+                operation: fallback.description.contract.name,
+                signal,
+                values,
+                inputPaths: () =>
+                  routes.flatMap(({ description }) =>
+                    contractInputPaths(
+                      description,
+                      values,
+                      description.callerInputs(values),
+                    ),
+                  ),
+              });
+            let route = fallback;
             for (const candidate of routes)
               if (
                 candidate.takes !== undefined &&
@@ -329,18 +352,25 @@ export const registerRoutedCommand = (
                 break;
               }
             const { description } = route;
+            const { callerInputs, budgetFailure } = contractFailureDelivery(
+              description,
+              values,
+              signal,
+            );
             const refused = supplied.filter((key) => !owns(route, key));
             if (refused.length > 0)
-              return cliOutcomeFromResult(
-                err(
-                  new AnalysisInputError(
-                    description.contract.name,
-                    undefined,
-                    refused.map((key) => ({
-                      path: [key],
-                      reason: "invalid_value" as const,
-                      message: `--${optionFlagName(key)} requires ${owners.get(key)!.requirement}; the given input selects ${route.requirement}, which does not take it.`,
-                    })),
+              return budgetFailure(
+                cliOutcomeFromResult(
+                  err(
+                    new AnalysisInputError(
+                      description.contract.name,
+                      undefined,
+                      refused.map((key) => ({
+                        path: [key],
+                        reason: "invalid_value" as const,
+                        message: `--${optionFlagName(key)} requires ${owners.get(key)!.requirement}; the given input selects ${route.requirement}, which does not take it.`,
+                      })),
+                    ),
                   ),
                 ),
               );
@@ -353,26 +383,28 @@ export const registerRoutedCommand = (
                 remainingJson: ownJsonInputs(description, sharedJson),
               },
             );
-            if (!admitted.ok) return admitted.error;
+            if (!admitted.ok) return budgetFailure(admitted.error);
             return projectCliResult(
-              await route.run(admitted.value.input, {
-                signal,
-                operation: description.contract.name,
-                callerInputs: description.callerInputs(values),
-                sessionTarget:
-                  description.sessionTarget === undefined
-                    ? undefined
-                    : (values[description.sessionTarget.key] as string),
-                evidenceTargets: undefined,
-                opening: admitted.value.opening,
-                delivery: admitted.value.delivery,
-                parsed: admitted.value.parsed,
-                parseWholeInput: admitted.value.parseWholeInput,
-                checked: { ...shared.checked, ...admitted.value.checked },
-                cliOptions: description.cliOptionValues(
-                  withCliOnlyDefaults(description, values),
-                ),
-              }),
+              await budgetFailure(
+                await route.run(admitted.value.input, {
+                  signal,
+                  operation: description.contract.name,
+                  callerInputs,
+                  sessionTarget:
+                    description.sessionTarget === undefined
+                      ? undefined
+                      : (values[description.sessionTarget.key] as string),
+                  evidenceTargets: undefined,
+                  opening: admitted.value.opening,
+                  delivery: admitted.value.delivery,
+                  parsed: admitted.value.parsed,
+                  parseWholeInput: admitted.value.parseWholeInput,
+                  checked: { ...shared.checked, ...admitted.value.checked },
+                  cliOptions: description.cliOptionValues(
+                    withCliOnlyDefaults(description, values),
+                  ),
+                }),
+              ),
               {
                 ...description.inputBinding,
                 operations: contractDescriptionOperations(description),

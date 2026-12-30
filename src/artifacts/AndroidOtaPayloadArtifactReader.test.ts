@@ -14,6 +14,7 @@ import {
   fullAndroidOtaPayload,
   v1AndroidOtaPayload,
 } from "../domain/firmware/androidOtaPayload.fixture.js";
+import { ANDROID_OTA_MAX_SIGNATURE_BYTES } from "../domain/firmware/androidOtaPayload.js";
 import { zipArchive } from "../domain/desktop/zipArchive.fixture.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
@@ -264,6 +265,88 @@ it.each([false, true])(
     ).toMatchObject({ hash_status: "verified" });
   },
 );
+
+it.each([
+  { signaturesOffset: 0, signaturesSize: null },
+  {
+    signaturesOffset: null,
+    signaturesSize: ANDROID_OTA_MAX_SIGNATURE_BYTES + 1,
+  },
+])(
+  "reports one declared signature field without its pair ($signaturesOffset, $signaturesSize)",
+  async ({ signaturesOffset, signaturesSize }) => {
+    const { occurrences } = await scanCanonicalArtifactInventory(
+      await writeCarrier(
+        "one-signature-field.bin",
+        buildAndroidOtaPayload({
+          signaturesOffset,
+          signaturesSize,
+          payloadSignature: new Uint8Array(),
+          partitions: [
+            {
+              name: "boot",
+              operations: [{ type: 0, data: Buffer.from("BOOT") }],
+            },
+          ],
+        }),
+      ),
+    );
+    expect(occurrences).toMatchObject([
+      {
+        logical_path: ".",
+        format_metadata: {
+          signatures_offset: signaturesOffset,
+          signatures_size: signaturesSize,
+          payload_signature_blob_size: null,
+          payload_signature_count: null,
+        },
+      },
+      { logical_path: "boot.img", hash_status: "verified" },
+    ]);
+  },
+);
+
+it("reports partition metadata split into size and hash in either order", async () => {
+  const partitions = ["boot", "vendor"].map((name, index) => {
+    const data = Buffer.from(name);
+    const next = [
+      { size: data.length },
+      { hash: createHash("sha256").update(data).digest() },
+    ];
+    const previous = [
+      { size: data.length + 1 },
+      { hash: Buffer.alloc(32, 0xab + index) },
+    ];
+    return {
+      name,
+      oldInfoFragments: index === 0 ? previous : previous.toReversed(),
+      newInfoFragments: index === 0 ? next : next.toReversed(),
+      operations: [{ type: 0, data }],
+    };
+  });
+  const { occurrences } = await scanCanonicalArtifactInventory(
+    await writeCarrier(
+      "split-info.bin",
+      buildAndroidOtaPayload({ partitions }),
+    ),
+  );
+  expect(occurrences.slice(1)).toMatchObject(
+    ["boot", "vendor"].map((name, index) => ({
+      logical_path: `${name}.img`,
+      hash_status: "verified",
+      format_metadata: {
+        new_partition_info: {
+          size: name.length,
+          hash_hex: createHash("sha256").update(name).digest("hex"),
+        },
+        old_partition_info: {
+          size: name.length + 1,
+          hash_hex: Buffer.alloc(32, 0xab + index).toString("hex"),
+        },
+      },
+    })),
+  );
+});
 
 it("reports unknown coverage when optional trailing payloadSignature is truncated", async () => {
   const signature = Buffer.from(

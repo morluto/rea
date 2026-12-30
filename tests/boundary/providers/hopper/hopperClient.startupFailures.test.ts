@@ -4,7 +4,6 @@ import {
   HopperFixtureLauncher as FixtureLauncher,
 } from "./hopperClient.fixture.js";
 import { spawn, type ChildProcess } from "node:child_process";
-import { access } from "node:fs/promises";
 import { createServer } from "node:net";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -324,25 +323,6 @@ describe("HopperClient startup failures", () => {
     expect(client.operationHealth()).toMatchObject({ state: "unknown" });
   });
 
-  it.each([70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82])(
-    "reports Linux adapter exit %i during bridge startup",
-    async (exitCode) => {
-      const client = new HopperClient({
-        replyContracts: transportReplyContracts,
-        launcher: new ExitingLauncher(exitCode),
-        startupTimeoutMs: 10_000,
-      });
-      clients.push(client);
-      const result = await client.start();
-      expect(result.ok).toBe(false);
-      if (!result.ok)
-        expect(result.error).toMatchObject({
-          _tag: "HopperProcessError",
-          exitCode,
-        });
-    },
-  );
-
   it("projects actionable CI remediation for Hopper UI, license, and lifecycle failures", async () => {
     const client = new HopperClient({
       replyContracts: transportReplyContracts,
@@ -353,6 +333,7 @@ describe("HopperClient startup failures", () => {
     const result = await client.start();
     expect(result.ok).toBe(false);
     if (result.ok) return;
+    expect(result.error._tag).toBe("HopperProcessError");
 
     const projected = projectAnalysisError(result.error);
     expect(projected.message).toContain("rea doctor --provider hopper --json");

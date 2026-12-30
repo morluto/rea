@@ -15,6 +15,14 @@ import {
   classifyAndHashRoot,
   inventoryArtifact,
 } from "../../fixtures/artifactInventory.js";
+import { ArtifactProvider } from "../../../src/artifacts/ArtifactProvider.js";
+import { artifactInspectionResultSchema } from "../../../src/domain/artifactInspection.js";
+import {
+  unicodePathExtra,
+  zipArchive,
+} from "../../../src/domain/desktop/zipArchive.fixture.js";
+import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import * as androidPackageDirectory from "../../../src/domain/zip/androidPackageDirectory.js";
 import { artifactOccurrenceAt } from "../../fixtures/artifactEvidence.js";
@@ -45,6 +53,53 @@ describe("ZIP signature detection", () => {
           ok: false,
           error: { _tag: "BinaryTargetError" },
         });
+    },
+  );
+
+  it.each([
+    ["archive.JAR", "jar", "app/Main.class", undefined, "jar_class"],
+    ["sources.jar", "jar", "app/Main.java", undefined, "occurrence_ids"],
+    ["shown.jar", "jar", "app/A.CLASS", "app/A.class", "occurrence_ids"],
+    ["stored.jar", "jar", "app/A.class", "resource.bin", "jar_class"],
+    ["archive.war", "war", "WEB-INF/lib/a.jar", undefined, "occurrence_ids"],
+    ["archive.ear", "ear", "server.war", undefined, "occurrence_ids"],
+    ["archive.zip", "zip", "app/Main.class", undefined, undefined],
+    ["library.aar", "zip", "classes.jar", undefined, undefined],
+  ] as const)(
+    "opens %s as %s and suggests how to extract its members",
+    async (...[name, format, stored, displayed, selector]) => {
+      const path = join(await createTestTempDirectory("rea-jvm-zip-"), name);
+      const centralExtra =
+        displayed === undefined
+          ? Buffer.alloc(0)
+          : unicodePathExtra(stored, displayed);
+      await writeFile(
+        path,
+        zipArchive([{ name: stored, data: "bytes", centralExtra }]),
+      );
+      const session = closedAfterTest(
+        createTestBinarySession(new ArtifactProvider({})),
+      );
+      const opened = await session.open(path);
+      if (!opened.ok) throw opened.error;
+      expect(opened.value.format).toBe(format);
+      const inspected = await session.execute("inspect_artifact", {});
+      if (!inspected.ok) throw inspected.error;
+      const inspection = artifactInspectionResultSchema.parse(
+        inspected.value.result,
+      );
+      const inventory = inspection.substeps[0]!.evidence.normalized_result;
+      expect(inventory.manifest.root_format).toBe(format);
+      expect(inventory.occurrences.map((row) => row.logical_path)).toEqual([
+        ".",
+        displayed ?? stored,
+      ]);
+      const rationale =
+        inspection.next_probes.find(
+          (probe) => probe.operation === "extract_artifact",
+        )?.rationale ?? "";
+      expect(rationale).toContain(selector ?? "");
+      expect(rationale.includes("jar_class")).toBe(selector === "jar_class");
     },
   );
 

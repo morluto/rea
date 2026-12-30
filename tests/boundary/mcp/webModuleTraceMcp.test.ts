@@ -1,3 +1,4 @@
+import { providerlessMcp } from "../../support/mcp/providerlessMcp.js";
 import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
@@ -30,21 +31,8 @@ it("publishes valid SDK schemas and records the named module trace without a bin
     { load: () => Promise.resolve(ok(artifacts)) },
     webModuleResolverFixture,
   );
-  const session = createTestBinarySession(() => {
-    throw new Error("binary provider must not start");
-  });
-  const server = createServer(
-    { kind: "session", session },
-    { webModuleTrace: service },
-  );
-  const client = await linkFixtureClient(server, {
-    name: "module-contract",
-    version: "1",
-  });
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-    await session.close();
+  const { client, session } = await providerlessMcp({
+    webModuleTrace: service,
   });
   const advertised = (await client.listTools()).tools.find(
     (tool) => tool.name === "trace_web_module_imports",

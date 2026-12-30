@@ -4,7 +4,10 @@ import {
   recordedCrashSchema,
   type RecordedCrash,
 } from "./recordedCrash.js";
+import type { RecordedCrashRule } from "./recordedCrashRules.js";
+import { issueFacts } from "../../../tests/support/issueFacts.js";
 import {
+  recordedCrashDebuggerFixture,
   recordedCrashFixture,
   recordedCrashSignalFixture,
 } from "../../../tests/fixtures/binaryDiagnostics/recordedCrash.js";
@@ -35,263 +38,259 @@ it("preserves a short zero-filled note-segment tail", () => {
   expect(recordedCrashSchema.safeParse(value).success).toBe(true);
 });
 
-it.each([
-  "missing-thread",
-  "duplicate-thread",
-  "missing-signal",
-  "duplicate-signal",
-  "missing-register",
-  "unknown-register",
-  "duplicated-physical-thread",
-  "duplicated-physical-signal",
-  "omitted-physical-note",
-  "expanded-note-span",
-  "forged-padding",
-])("rejects an incomplete or duplicate interpretation: %s", (scenario) => {
-  const value = recordedCrashSignalFixture();
-  if (
-    scenario === "duplicated-physical-thread" ||
-    scenario === "duplicated-physical-signal"
-  ) {
-    const noteIndex = scenario === "duplicated-physical-thread" ? 0 : 1;
-    const note = value.notes[noteIndex];
-    if (note === undefined) throw new Error("missing fixture note");
-    value.notes.push({ ...note, index: 2 });
-    if (noteIndex === 0)
-      value.threads.push(
-        ...value.threads.map((thread) => ({ ...thread, note_index: 2 })),
-      );
-    else
-      value.signals.push(
-        ...value.signals.map((signal) => ({ ...signal, note_index: 2 })),
-      );
-  }
-  if (
-    ["omitted-physical-note", "expanded-note-span", "forged-padding"].includes(
-      scenario,
-    )
-  ) {
-    value.notes = value.notes.filter((note) => note.index === 0);
-    value.signals = [];
-  }
-  if (scenario === "expanded-note-span")
-    value.notes = value.notes.map((note) => ({
-      ...note,
-      location: { ...note.location, bytes: "0x198" },
-    }));
-  if (scenario === "forged-padding")
-    value.note_padding.push({
-      segment_index: 0,
-      location: { offset: "0x1e4", bytes: "0x34" },
-      bytes_base64: Buffer.alloc(52).toString("base64"),
-    });
-  if (scenario === "missing-thread") value.threads = [];
-  if (scenario === "duplicate-thread")
-    value.threads = [...value.threads, ...value.threads];
-  if (scenario === "missing-signal") value.signals = [];
-  if (scenario === "duplicate-signal")
-    value.signals = [...value.signals, ...value.signals];
-  if (scenario === "missing-register")
-    value.threads = value.threads.map((thread) => ({
-      ...thread,
-      registers: thread.registers.slice(1),
-    }));
-  if (scenario === "unknown-register")
-    value.threads = value.threads.map((thread) => ({
-      ...thread,
-      registers: thread.registers.map((register) =>
-        register.name === "rdi"
-          ? { ...register, name: "unrecognized" }
-          : register,
-      ),
-    }));
-  expect(recordedCrashSchema.safeParse(value).success).toBe(false);
-});
+const appendNote = (value: RecordedCrash, index: 0 | 1): void => {
+  value.notes.push({ ...value.notes[index]!, index: 2 });
+  if (index === 0) value.threads.push({ ...value.threads[0]!, note_index: 2 });
+  else value.signals.push({ ...value.signals[0]!, note_index: 2 });
+};
+const keepThreadNote = (value: RecordedCrash): void => {
+  value.notes.pop();
+  value.signals = [];
+};
+const mapping = (
+  change: Partial<
+    ReturnType<typeof recordedCrashDebuggerFixture>["maps"][number]
+  >,
+) => {
+  const context = recordedCrashDebuggerFixture();
+  return {
+    ...context,
+    maps: context.maps.map((map) => ({ ...map, ...change })),
+  };
+};
 
-it.each([
+it.each<[string, (value: RecordedCrash) => void, RecordedCrashRule[]]>([
   [
-    "unsafe register number",
-    (v: ReturnType<typeof recordedCrashFixture>) => ({
-      ...v,
-      threads: [
-        {
-          ...v.threads[0],
-          registers: v.threads[0]!.registers.map((register) =>
-            register.name === "rdi"
-              ? { ...register, value: 9007199254740992 }
-              : register,
-          ),
-        },
-      ],
-    }),
+    "a numeric segment type that differs from its identity",
+    (value) => void (value.segments[0]!.type = 5),
+    ["segment-type-matches-identity"],
   ],
   [
-    "source outside artifact",
-    (v: ReturnType<typeof recordedCrashFixture>) => ({
-      ...v,
-      artifact: { ...v.artifact, bytes: 120 },
-    }),
+    "a segment header outside the artifact",
+    (value) => void (value.segments[0]!.header_location.offset = "0x400"),
+    ["segment-identity-and-header"],
   ],
   [
-    "invalid note reference",
-    (v: ReturnType<typeof recordedCrashFixture>) => ({
-      ...v,
-      threads: [{ ...v.threads[0], note_index: 1 }],
-    }),
+    "a segment outside the artifact",
+    (value) => void (value.artifact.bytes = 120),
+    ["segment-inside-artifact"],
   ],
   [
-    "register outside descriptor",
-    (v: ReturnType<typeof recordedCrashFixture>) => ({
-      ...v,
-      threads: [
-        {
-          ...v.threads[0],
-          registers: v.threads[0]!.registers.map((register) =>
-            register.name === "rdi"
-              ? { ...register, location: { offset: "0x1e4", bytes: "0x8" } }
-              : register,
-          ),
-        },
-      ],
-    }),
-  ],
-  [
-    "raw descriptor length",
-    (v: ReturnType<typeof recordedCrashFixture>) => ({
-      ...v,
-      notes: v.notes.map((n) => ({ ...n, descriptor_bytes_base64: "AA==" })),
-    }),
-  ],
-  [
-    "different owner ABI",
-    (v: ReturnType<typeof recordedCrashFixture>) => ({
-      ...v,
-      notes: v.notes.map((n) => ({ ...n, owner_display: "OTHER" })),
-    }),
-  ],
-  [
-    "raw owner ABI hidden by a CORE display label",
-    (v: ReturnType<typeof recordedCrashFixture>) => ({
-      ...v,
-      notes: v.notes.map((n) => ({
-        ...n,
-        owner_bytes_base64: Buffer.from("EVIL\0").toString("base64"),
-      })),
-    }),
-  ],
-  [
-    "duplicate register",
-    (v: ReturnType<typeof recordedCrashFixture>) => ({
-      ...v,
-      threads: v.threads.map((t) => ({
-        ...t,
-        registers: [...t.registers, ...t.registers],
-      })),
-    }),
-  ],
-] as const)("rejects %s before Evidence serialization", (name, change) => {
-  const result = recordedCrashSchema.safeParse(change(recordedCrashFixture()));
-  expect(result.success).toBe(false);
-  if (result.success) throw new Error("Expected invalid recorded crash");
-  if (name === "register outside descriptor")
-    expect(result.error.issues).toContainEqual(
-      expect.objectContaining({
-        message: "Register source exceeds its descriptor.",
-      }),
-    );
-  if (name === "unsafe register number")
-    expect(result.error.issues).toContainEqual(
-      expect.objectContaining({
-        code: "invalid_type",
-        path: ["threads", 0, "registers", 14, "value"],
-      }),
-    );
-});
-
-it("does not interpret a signal through a mislabeled raw owner ABI", () => {
-  const value = recordedCrashFixture();
-  expect(
-    recordedCrashSchema.safeParse({
-      ...value,
-      threads: [],
-      notes: value.notes.map((note) => ({
-        ...note,
-        type: "NT_SIGINFO",
-        type_id: 0x53494749,
-        owner_bytes_base64: Buffer.from("EVIL\0").toString("base64"),
-      })),
-      signals: [
-        {
-          note_index: 0,
-          number: 11,
-          code: 1,
-          errno: 0,
-          fault_address: "0x123",
-          fault_address_meaning: "recorded-sigsegv-address",
-          thread_association: "unknown",
-        },
-      ],
-    }).success,
-  ).toBe(false);
-});
-
-it("keeps absent map flags unknown and validates reported permission bits", () => {
-  const value = recordedCrashFixture();
-  const context = {
-    status: "available",
-    gdb_version: "fixture",
-    pwndbg_version: "fixture",
-    connection: "core",
-    executable: null,
-    historical_pid: 123,
-    reported_limits: {
-      address_space_bytes: 3221225472,
-      cpu_seconds: 30,
-      file_size_bytes: 67108864,
+    "a load segment with more file bytes than memory",
+    (value) => {
+      value.segments.push({
+        ...value.segments[0]!,
+        index: 1,
+        type: "PT_LOAD",
+        type_id: 1,
+        file_size: "0x2",
+        memory_size: "0x1",
+      });
     },
-    maps: [
-      {
-        start: "0x1000",
-        end: "0x2000",
-        offset: "0x0",
-        reported_flags: 0,
-        permissions: null,
-        pathname_display: "recorded pathname",
-        current_file_identity: "unknown",
-      },
+    ["load-fits-memory"],
+  ],
+  [
+    "a note out of order",
+    (value) => void (value.notes[1]!.index = 2),
+    ["note-identity-and-segment", "one-interpretation-per-note"],
+  ],
+  [
+    "a relabelled note owner",
+    (value) => void (value.notes[0]!.owner_display = "OTHER"),
+    ["note-owner-matches-bytes"],
+  ],
+  [
+    "a foreign note owner shown as CORE",
+    (value) => {
+      value.notes[0]!.owner_bytes_base64 =
+        Buffer.from("EVIL\0").toString("base64");
+    },
+    [
+      "note-owner-matches-bytes",
+      "foreign-note-type-numeric",
+      "one-interpretation-per-note",
+      "thread-note-kind",
     ],
-    confidence: "derived",
-    completeness: "unknown",
-    diagnostics: value.diagnostics,
-  } as const;
-  expect(
-    recordedCrashSchema.safeParse({ ...value, debugger: context }).success,
-  ).toBe(true);
-  expect(
-    recordedCrashSchema.safeParse({
-      ...value,
-      debugger: {
-        ...context,
-        maps: context.maps.map((m) => ({
-          ...m,
-          permissions: { read: false, write: false, execute: false },
-        })),
-      },
-    }).success,
-  ).toBe(false);
-  expect(
-    recordedCrashSchema.safeParse({
-      ...value,
-      debugger: {
-        ...context,
-        maps: context.maps.map((m) => ({
-          ...m,
-          reported_flags: 4,
-          permissions: { read: false, write: false, execute: false },
-        })),
-      },
-    }).success,
-  ).toBe(false);
+  ],
+  [
+    "a signal read from a foreign owner's note",
+    (value) => {
+      const note = value.notes[1]!;
+      note.owner_bytes_base64 = Buffer.from("EVIL\0").toString("base64");
+      note.owner_display = "EVIL";
+      note.type = note.type_id;
+    },
+    ["one-interpretation-per-note", "signal-note-kind"],
+  ],
+  [
+    "a numeric note type that differs from its identity",
+    (value) => void (value.notes[0]!.type = 2),
+    ["note-type-matches-identity"],
+  ],
+  [
+    "a shortened descriptor",
+    (value) => void (value.notes[0]!.descriptor_bytes_base64 = "AA=="),
+    ["note-lengths-match-ranges"],
+  ],
+  [
+    "a descriptor outside its note",
+    (value) => void (value.notes[1]!.descriptor_location.offset = "0x80"),
+    ["note-layout-aligned", "note-inside-segment"],
+  ],
+  [
+    "a repeated thread note",
+    (value) => appendNote(value, 0),
+    ["note-ranges-disjoint", "note-ranges-contiguous"],
+  ],
+  [
+    "a repeated signal note",
+    (value) => appendNote(value, 1),
+    ["note-ranges-disjoint", "note-ranges-contiguous"],
+  ],
+  ["an omitted note", keepThreadNote, ["note-ranges-cover-segment"]],
+  [
+    "a note stretched over its neighbour",
+    (value) => {
+      keepThreadNote(value);
+      value.notes[0]!.location.bytes = "0x198";
+    },
+    ["note-layout-aligned"],
+  ],
+  [
+    "padding in place of a note",
+    (value) => {
+      keepThreadNote(value);
+      value.note_padding.push({
+        segment_index: 0,
+        location: { offset: "0x1e4", bytes: "0x34" },
+        bytes_base64: Buffer.alloc(52).toString("base64"),
+      });
+    },
+    ["padding-short-zero-tail"],
+  ],
+  [
+    "padding outside any note segment",
+    (value) => {
+      value.note_padding.push({
+        segment_index: 1,
+        location: { offset: "0x20c", bytes: "0x1" },
+        bytes_base64: "AA==",
+      });
+    },
+    [
+      "padding-short-zero-tail",
+      "note-ranges-disjoint",
+      "padding-inside-note-segment",
+    ],
+  ],
+  [
+    "a missing thread",
+    (value) => void (value.threads = []),
+    ["one-interpretation-per-note"],
+  ],
+  [
+    "a repeated thread",
+    (value) => void value.threads.push(value.threads[0]!),
+    ["one-interpretation-per-note"],
+  ],
+  [
+    "a missing signal",
+    (value) => void (value.signals = []),
+    ["one-interpretation-per-note"],
+  ],
+  [
+    "a repeated signal",
+    (value) => void value.signals.push(value.signals[0]!),
+    ["one-interpretation-per-note"],
+  ],
+  [
+    "a thread read from the signal note",
+    (value) => void (value.threads[0]!.note_index = 1),
+    ["thread-note-kind"],
+  ],
+  [
+    "a signal read from the thread note",
+    (value) => void (value.signals[0]!.note_index = 0),
+    ["signal-note-kind"],
+  ],
+  [
+    "a missing register",
+    (value) => void value.threads[0]!.registers.shift(),
+    ["complete-register-set"],
+  ],
+  [
+    "an unknown register",
+    (value) => void (value.threads[0]!.registers[14]!.name = "unrecognized"),
+    ["complete-register-set"],
+  ],
+  [
+    "a register named twice",
+    (value) => void (value.threads[0]!.registers[14]!.name = "r15"),
+    ["complete-register-set"],
+  ],
+  [
+    "a register outside its descriptor",
+    (value) =>
+      void (value.threads[0]!.registers[14]!.location.offset = "0x1e4"),
+    ["register-inside-descriptor"],
+  ],
+  [
+    "a 4-byte register",
+    (value) => void (value.threads[0]!.registers[14]!.location.bytes = "0x4"),
+    ["register-inside-descriptor"],
+  ],
+  [
+    "a fault address on another signal",
+    (value) => void (value.signals[0]!.number = 6),
+    ["signal-meaning-matches-code"],
+  ],
+  [
+    "a mapping that ends before it starts",
+    (value) => {
+      value.debugger = mapping({ end: "0xfff" });
+    },
+    ["mapping-ordered"],
+  ],
+  [
+    "permissions for unreported flags",
+    (value) => {
+      value.debugger = mapping({
+        permissions: { read: false, write: false, execute: false },
+      });
+    },
+    ["unknown-flags-unknown-permissions"],
+  ],
+  [
+    "permissions that differ from their flags",
+    (value) => {
+      value.debugger = mapping({
+        reported_flags: 4,
+        permissions: { read: false, write: false, execute: false },
+      });
+    },
+    ["mapping-permissions-match-flags"],
+  ],
+])("rejects %s", (_name, change, rules) => {
+  const value = recordedCrashSignalFixture();
+  expect(recordedCrashSchema.safeParse(value).success).toBe(true);
+  change(value);
+  expect(issueFacts(recordedCrashSchema.safeParse(value).error)).toEqual(
+    rules.map((rule) => `#${rule}`),
+  );
+});
+
+it("rejects a register value that JSON numbers cannot hold", () => {
+  const value = recordedCrashFixture();
+  Object.assign(value.threads[0]!.registers[14]!, { value: 9007199254740992 });
+  expect(recordedCrashSchema.safeParse(value).error?.issues).toMatchObject([
+    { code: "invalid_type", path: ["threads", 0, "registers", 14, "value"] },
+  ]);
+});
+
+it("accepts unknown permissions for unreported mapping flags", () => {
+  const value = recordedCrashFixture();
+  value.debugger = recordedCrashDebuggerFixture();
+  expect(recordedCrashSchema.safeParse(value).success).toBe(true);
 });
 
 describe("recorded AArch64 core profile", () => {
@@ -327,52 +326,31 @@ describe("recorded AArch64 core profile", () => {
     expect(value.signals[0]?.fault_address).toBe("0x1122334455667788");
   });
 
-  it.each([
+  it.each<[string, (value: RecordedCrash) => void, RecordedCrashRule]>([
     [
       "an amd64 register name inside an AArch64 window",
-      (v: RecordedCrash) => ({
-        ...v,
-        threads: v.threads.map((thread) => ({
-          ...thread,
-          registers: thread.registers.map((register, index) =>
-            index === 0 ? { ...register, name: "rax" } : register,
-          ),
-        })),
-      }),
+      (value) => void (value.threads[0]!.registers[0]!.name = "rax"),
+      "complete-register-set",
     ],
     [
       "the amd64 register count",
-      (v: RecordedCrash) => ({
-        ...v,
-        threads: v.threads.map((thread) => ({
-          ...thread,
-          registers: thread.registers.slice(0, 27),
-        })),
-      }),
+      (value) => void (value.threads[0]!.registers.length = 27),
+      "complete-register-set",
     ],
     [
       "a 4-byte AArch64 register source",
-      (v: RecordedCrash) => ({
-        ...v,
-        threads: v.threads.map((thread) => ({
-          ...thread,
-          registers: thread.registers.map((register, index) =>
-            index === 0
-              ? {
-                  ...register,
-                  location: { ...register.location, bytes: "0x4" },
-                }
-              : register,
-          ),
-        })),
-      }),
+      (value) => void (value.threads[0]!.registers[0]!.location.bytes = "0x4"),
+      "register-inside-descriptor",
     ],
-  ] as const)("rejects %s", (_name, change) => {
+  ])("rejects %s", (_name, change, rule) => {
     const value = recordedCrashFixture(
       "/selected/aarch64.core",
       "aarch64-little-endian",
     );
-    expect(recordedCrashSchema.safeParse(change(value)).success).toBe(false);
+    change(value);
+    expect(issueFacts(recordedCrashSchema.safeParse(value).error)).toEqual([
+      `#${rule}`,
+    ]);
   });
 
   it("rejects an architecture outside the interpreted profiles", () => {

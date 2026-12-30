@@ -6,6 +6,7 @@ import { buffer } from "node:stream/consumers";
 
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { expect, it, onTestFinished } from "vitest";
+import { z } from "zod";
 
 import { closedAfterTest } from "../../support/closedAfterTest.js";
 
@@ -29,6 +30,7 @@ import {
   artifactExtractionResultSchema,
   artifactInventoryResultSchema,
 } from "../../../src/domain/artifactGraph.js";
+import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { artifactInspectionResultSchema } from "../../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { ZipArtifactReader } from "../../../src/resources/index.js";
@@ -804,6 +806,190 @@ it("reports a member with an unsupported compression method as unavailable and k
     scope: "container-entries",
     status: "complete",
   });
+});
+
+cliTest(
+  "names an unreadable ZIP member and extracts the other files by following the advice",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-zip-unreadable-member-");
+    const path = join(root, "mixed.zip");
+    const readable = Array.from(
+      { length: 40 },
+      (_, index) => `file-${String(index)}.txt`,
+    ).sort();
+    await writeFile(
+      path,
+      zipArchive([
+        ...readable.map((name) => ({ name, data: `bytes of ${name}` })),
+        { name: "packed.txt", data: "opaque bytes", method: 12 },
+        { name: "sealed.jar", data: "opaque bytes", method: 14 },
+      ]),
+    );
+    const extract = (outputRoot: string, occurrenceIds: readonly string[]) =>
+      cli.run({
+        arguments: [
+          "extract-artifact",
+          path,
+          "--output-root",
+          outputRoot,
+          ...occurrenceIds.flatMap((id) => ["--occurrence-id", id]),
+          "--json",
+        ],
+      });
+    const inspected = await cli.run({
+      arguments: ["inspect-artifact", path, "--detail", "complete", "--json"],
+    });
+    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
+    const { occurrences } = artifactInventoryResultSchema.parse(
+      artifactInspectionResultSchema.parse(
+        parseEvidence(inspected.json).normalized_result,
+      ).substeps[0]?.evidence?.normalized_result,
+    );
+    const sealed = occurrences.find(
+      ({ logical_path }) => logical_path === "sealed.jar",
+    );
+    if (sealed === undefined) throw new Error("Expected sealed.jar");
+
+    const refusedRoot = join(root, "refused");
+    for (const [selection, name, method] of [
+      [[], "packed.txt", "method 12"],
+      [[sealed.occurrence_id], "sealed.jar", "method 14"],
+    ] as const) {
+      const refused = await extract(refusedRoot, selection);
+      expect(refused.exitCode, refused.stdout + refused.stderr).toBe(1);
+      const failure = unavailableExtractionSchema.parse(refused.json);
+      for (const text of [failure.message, failure.remediation.action]) {
+        expect(text).toContain(name);
+        expect(text).toContain(method);
+        expect(text).toContain("rea inspect-artifact with --detail complete");
+        expect(text).toContain("--occurrence-id");
+      }
+      await expect(readdir(refusedRoot)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    }
+
+    const outputRoot = join(root, "extracted");
+    const extracted = await extract(
+      outputRoot,
+      occurrences
+        .filter(
+          ({ entry_kind, hash_status, logical_path }) =>
+            entry_kind === "file" &&
+            hash_status !== "unavailable" &&
+            logical_path !== ".",
+        )
+        .map(({ occurrence_id }) => occurrence_id),
+    );
+    expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
+    expect((await readdir(outputRoot)).sort()).toEqual(readable);
+    expect(await readFile(join(outputRoot, "file-7.txt"), "utf8")).toBe(
+      "bytes of file-7.txt",
+    );
+  },
+);
+
+it("keeps the recovery advice when the unreadable ZIP member has a long multi-line name", async () => {
+  const root = await createTestTempDirectory("rea-zip-long-member-name-");
+  const path = join(root, "mixed.zip");
+  await writeFile(
+    path,
+    zipArchive([
+      { name: "good.txt", data: "readable bytes" },
+      {
+        name: `first\nsecond${"x".repeat(20_000)}`,
+        data: "opaque bytes",
+        method: 12,
+      },
+    ]),
+  );
+  const target = await parseBinaryTarget(path);
+  if (!target.ok) throw target.error;
+  const result = await withArtifactClient(target.value, (client) =>
+    client.execute("extract_artifact", { output_root: join(root, "out") }),
+  );
+  if (result.ok) throw new Error("Expected extraction to be refused");
+  const { message } = projectAnalysisError(result.error);
+  expect(message).toContain(String.raw`"first\nsecond`);
+  expect(message).toContain("method 12");
+  expect(message).toContain("inspect_artifact with detail complete");
+  expect(message).toContain("occurrence_ids");
+  expect(message.length).toBeLessThan(1_000);
+});
+
+cliTest(
+  "keeps the read failure ahead of a long legacy ZIP name note",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-zip-legacy-failure-");
+    const path = join(root, "legacy.zip");
+    const raw = Buffer.concat([
+      Buffer.of(0x82),
+      Buffer.from("x".repeat(235) + ".txt"),
+    ]);
+    const name = "x".repeat(raw.length);
+    const archive = zipArchive([{ name, data: "opaque bytes", method: 14 }]);
+    await writeFile(
+      path,
+      rewriteZipMemberName(archive, name, raw, { utf8Flag: false }),
+    );
+    const outputRoot = join(root, "out");
+    const refused = await cli.run({
+      arguments: [
+        "extract-artifact",
+        path,
+        "--output-root",
+        outputRoot,
+        "--json",
+      ],
+    });
+    expect(refused.exitCode, refused.stdout + refused.stderr).toBe(1);
+    const failure = unavailableExtractionSchema.parse(refused.json);
+    for (const text of [failure.message, failure.remediation.action]) {
+      expect(text).toContain("method 14");
+      expect(text).toContain("éxxx");
+      expect(text.length).toBeLessThan(1000);
+    }
+    await expect(readdir(outputRoot)).rejects.toMatchObject({ code: "ENOENT" });
+    const inventory = await inventoryArtifact(path);
+    expect(inventory.occurrences).toContainEqual(
+      expect.objectContaining({
+        hash_status: "unavailable",
+        limitations: [
+          expect.stringContaining(raw.toString("hex")),
+          expect.stringContaining("method 14"),
+        ],
+      }),
+    );
+  },
+);
+
+it("does not suggest selecting other files when a ZIP has no readable member", async () => {
+  const root = await createTestTempDirectory("rea-zip-no-readable-member-");
+  const path = join(root, "packed.zip");
+  await writeFile(
+    path,
+    zipArchive([{ name: "packed.txt", data: "opaque bytes", method: 12 }]),
+  );
+  const target = await parseBinaryTarget(path);
+  if (!target.ok) throw target.error;
+  const result = await withArtifactClient(target.value, (client) =>
+    client.execute("extract_artifact", { output_root: join(root, "out") }),
+  );
+  if (result.ok) throw new Error("Expected extraction to be refused");
+  const { message, remediation } = projectAnalysisError(result.error);
+  for (const text of [message, remediation.action]) {
+    expect(text).toContain("packed.txt");
+    expect(text).toContain("method 12");
+    expect(text).toContain("No other file at this level");
+    expect(text).not.toContain("occurrence_ids");
+  }
+});
+
+const unavailableExtractionSchema = z.object({
+  code: z.literal("artifact_operation_failed"),
+  message: z.string(),
+  remediation: z.object({ action: z.string() }),
+  details: z.object({ reason: z.literal("unavailable") }),
 });
 
 const expectInventoryFailure = async (

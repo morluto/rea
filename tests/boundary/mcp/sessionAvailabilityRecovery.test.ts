@@ -32,9 +32,9 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import {
   createBinarySessionTargets,
   createCacheProvider,
-  createDeferred,
   createTestBinarySession,
 } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 
 const readStatus = async (
   client: Awaited<ReturnType<typeof createApplicationMcpHarness>>["client"],
@@ -576,237 +576,137 @@ it("returns provider-inferred siblings to declared availability after one succes
   });
 });
 
-it("marks declared sibling operations unavailable when a shared prerequisite fails", async () => {
-  const respond = {
-    current: (operation: string): Promise<Reply> => {
-      if (operation === "procedure_assembly")
-        return Promise.resolve(
-          err(
-            new AnalysisCapabilityUnavailableError(
-              FIXTURE.id,
-              operation,
-              "project export failed",
-              { siblingOperations: ["procedure_assembly", "procedure_info"] },
-            ),
-          ),
-        );
-      return Promise.resolve(observed("fixture-text"));
-    },
-  };
-  const { call, availability } = await connectScripted({
-    operations: DIRECT_OPERATIONS,
-    respond,
-  });
-  expect(await call("procedure_assembly", PROCEDURE)).toBe("error");
-  expect(await call("address_name", ADDRESS)).toBe("ok");
-  expect(
-    await availability([
-      "procedure_assembly",
-      "procedure_info",
-      "address_name",
-      "list_procedures",
-    ]),
-  ).toEqual({
-    procedure_assembly: refusal("procedure_assembly", "project export failed"),
-    procedure_info: refusal("procedure_info", "project export failed"),
-    address_name: "available",
-    list_procedures: "available",
-  });
-});
+type RefusalOptions = NonNullable<
+  ConstructorParameters<typeof AnalysisCapabilityUnavailableError>[3]
+>;
 
-it("marks declared sibling operations unavailable when fallback reports export failure", async () => {
-  const respond = {
-    current: (operation: string): Promise<Reply> => {
-      if (operation === "procedure_pseudo_code")
-        return Promise.resolve(
-          ok(
-            createAnalysisExecution("int main() { return 0; }", FIXTURE, {
-              siblingUnavailability: new AnalysisCapabilityUnavailableError(
-                FIXTURE.id,
-                operation,
-                "project export failed",
-                {
-                  siblingOperations: ["procedure_assembly", "procedure_info"],
-                },
-              ),
-            }),
-          ),
-        );
-      return Promise.resolve(observed("fixture-text"));
-    },
-  };
-  const { call, availability } = await connectScripted({
+const exportFailure = (operation: string, options: RefusalOptions) =>
+  new AnalysisCapabilityUnavailableError(
+    FIXTURE.id,
+    operation,
+    "project export failed",
+    options,
+  );
+
+const fallbackWithExportFailure = (
+  operation: string,
+  options: RefusalOptions,
+) =>
+  Promise.resolve(
+    ok(
+      createAnalysisExecution("int main() { return 0; }", FIXTURE, {
+        siblingUnavailability: exportFailure(operation, options),
+      }),
+    ),
+  );
+
+const EXPORTED = {
+  siblingOperations: ["procedure_assembly", "procedure_info"],
+} as const;
+
+const connectWithFallback = (answers: Readonly<Record<string, Responder>>) =>
+  connectScripted({
     operations: [...DIRECT_OPERATIONS, "procedure_pseudo_code"],
-    respond,
+    respond: {
+      current: (operation) =>
+        answers[operation]?.(operation) ??
+        Promise.resolve(observed("fixture-text")),
+    },
   });
-  expect(await call("procedure_pseudo_code", PROCEDURE)).toBe("ok");
-  expect(await call("address_name", ADDRESS)).toBe("ok");
-  expect(
-    await availability([
-      "procedure_pseudo_code",
-      "procedure_assembly",
-      "procedure_info",
-      "address_name",
-      "list_procedures",
-    ]),
-  ).toEqual({
-    procedure_pseudo_code: "available",
-    procedure_assembly: refusal("procedure_assembly", "project export failed"),
-    procedure_info: refusal("procedure_info", "project export failed"),
-    address_name: "available",
-    list_procedures: "available",
-  });
-});
+
+it.each([
+  { failing: "procedure_assembly", outcome: "error" },
+  { failing: "procedure_pseudo_code", outcome: "ok" },
+])(
+  "marks declared sibling operations unavailable when $failing reports an export failure with $outcome",
+  async ({ failing, outcome }) => {
+    const { call, availability } = await connectWithFallback({
+      [failing]: (operation) =>
+        outcome === "ok"
+          ? fallbackWithExportFailure(operation, EXPORTED)
+          : Promise.resolve(err(exportFailure(operation, EXPORTED))),
+    });
+    expect(await call(failing, PROCEDURE)).toBe(outcome);
+    expect(await call("address_name", ADDRESS)).toBe("ok");
+    expect(
+      await availability([
+        "procedure_pseudo_code",
+        "procedure_assembly",
+        "procedure_info",
+        "address_name",
+        "list_procedures",
+      ]),
+    ).toEqual({
+      procedure_pseudo_code: "available",
+      procedure_assembly: refusal(
+        "procedure_assembly",
+        "project export failed",
+      ),
+      procedure_info: refusal("procedure_info", "project export failed"),
+      address_name: "available",
+      list_procedures: "available",
+    });
+  },
+);
 
 it("preserves observed sibling recovery instructions when a later fallback reports sibling unavailability", async () => {
-  const recoveryMessage =
+  const userMessage =
     "Project export failed. Set REA_FIXTURE_TIMEOUT_MS and restart REA.";
-  const respond = {
-    current: (operation: string): Promise<Reply> => {
-      if (operation === "procedure_assembly")
-        return Promise.resolve(
-          err(
-            new AnalysisCapabilityUnavailableError(
-              FIXTURE.id,
-              operation,
-              "project export failed",
-              {
-                userMessage: recoveryMessage,
-                siblingOperations: ["procedure_assembly", "procedure_info"],
-              },
-            ),
-          ),
-        );
-      if (operation === "procedure_pseudo_code")
-        return Promise.resolve(
-          ok(
-            createAnalysisExecution("int main() { return 0; }", FIXTURE, {
-              siblingUnavailability: new AnalysisCapabilityUnavailableError(
-                FIXTURE.id,
-                operation,
-                "project export failed",
-                {
-                  siblingOperations: ["procedure_assembly", "procedure_info"],
-                },
-              ),
-            }),
-          ),
-        );
-      return Promise.resolve(observed("fixture-text"));
-    },
-  };
-  const { call, availability } = await connectScripted({
-    operations: [...DIRECT_OPERATIONS, "procedure_pseudo_code"],
-    respond,
+  const { call, availability } = await connectWithFallback({
+    procedure_assembly: (operation) =>
+      Promise.resolve(
+        err(exportFailure(operation, { ...EXPORTED, userMessage })),
+      ),
+    procedure_pseudo_code: (operation) =>
+      fallbackWithExportFailure(operation, EXPORTED),
   });
-  expect(await call("procedure_assembly", PROCEDURE)).toBe("error");
-  expect(await availability(["procedure_assembly"])).toEqual({
-    procedure_assembly: recoveryMessage,
-  });
-
-  expect(await call("procedure_pseudo_code", PROCEDURE)).toBe("ok");
-  expect(await availability(["procedure_assembly"])).toEqual({
-    procedure_assembly: recoveryMessage,
-  });
+  for (const [operation, outcome] of [
+    ["procedure_assembly", "error"],
+    ["procedure_pseudo_code", "ok"],
+  ] as const) {
+    expect(await call(operation, PROCEDURE)).toBe(outcome);
+    expect(await availability(["procedure_assembly"])).toEqual({
+      procedure_assembly: userMessage,
+    });
+  }
 });
 
-it("replaces inactive past sibling failures with the current export failure when fallback reports sibling unavailability", async () => {
-  let assemblyFails = true;
-  const oldRefusal = "Import slot 0x4000 cannot be disassembled.";
+it("replaces an inactive sibling failure with the current export failure and keeps its paths unchanged", async () => {
+  const userMessage = "Import slot 0x4000 cannot be disassembled.";
   const exportFailureMessage =
-    "Kuna's project export failed, so procedure_assembly is unavailable in this session.";
-  const respond = {
-    current: (operation: string): Promise<Reply> => {
-      if (operation === "procedure_assembly") {
-        if (assemblyFails)
-          return Promise.resolve(
-            err(
+    "Kuna's project export failed, so procedure_assembly is unavailable in this session: Error compiling /var/log/procedure_pseudo_code/target.c.";
+  let assemblyFails = true;
+  const { call, availability } = await connectWithFallback({
+    procedure_assembly: (operation) =>
+      Promise.resolve(
+        assemblyFails
+          ? err(
               new AnalysisCapabilityUnavailableError(
                 FIXTURE.id,
                 operation,
-                oldRefusal,
-                { userMessage: oldRefusal },
+                userMessage,
+                { userMessage },
               ),
-            ),
-          );
-        return Promise.resolve(observed("mov eax, 1"));
-      }
-      if (operation === "procedure_pseudo_code")
-        return Promise.resolve(
-          ok(
-            createAnalysisExecution("int main() { return 0; }", FIXTURE, {
-              siblingUnavailability: new AnalysisCapabilityUnavailableError(
-                FIXTURE.id,
-                operation,
-                "project export failed",
-                {
-                  siblingOperations: ["procedure_assembly"],
-                  siblingReasons: {
-                    procedure_assembly: exportFailureMessage,
-                  },
-                },
-              ),
-            }),
-          ),
-        );
-      return Promise.resolve(observed("fixture-text"));
-    },
-  };
-  const { call, availability } = await connectScripted({
-    operations: [...DIRECT_OPERATIONS, "procedure_pseudo_code"],
-    respond,
+            )
+          : observed("mov eax, 1"),
+      ),
+    procedure_pseudo_code: (operation) =>
+      fallbackWithExportFailure(operation, {
+        siblingOperations: ["procedure_assembly"],
+        siblingReasons: { procedure_assembly: exportFailureMessage },
+      }),
   });
+  const assembly = async () =>
+    (await availability(["procedure_assembly"])).procedure_assembly;
   expect(await call("procedure_assembly", PROCEDURE)).toBe("error");
-  expect(await availability(["procedure_assembly"])).toEqual({
-    procedure_assembly: oldRefusal,
-  });
+  expect(await assembly()).toBe(userMessage);
 
   assemblyFails = false;
   expect(await call("procedure_assembly", PROCEDURE)).toBe("ok");
-  expect(await availability(["procedure_assembly"])).toEqual({
-    procedure_assembly: "available",
-  });
+  expect(await assembly()).toBe("available");
 
   expect(await call("procedure_pseudo_code", PROCEDURE)).toBe("ok");
-  expect(await availability(["procedure_assembly"])).toEqual({
-    procedure_assembly: exportFailureMessage,
-  });
-});
-
-it("preserves source paths and diagnostics unchanged in structured sibling unavailability", async () => {
-  const pathWithOpName = "/var/log/procedure_pseudo_code/target.c";
-  const siblingMessage = `Kuna's project export failed, so procedure_assembly is unavailable in this session: Error compiling ${pathWithOpName}.`;
-  const respond = {
-    current: (operation: string): Promise<Reply> => {
-      if (operation === "procedure_pseudo_code")
-        return Promise.resolve(
-          ok(
-            createAnalysisExecution("int main() { return 0; }", FIXTURE, {
-              siblingUnavailability: new AnalysisCapabilityUnavailableError(
-                FIXTURE.id,
-                operation,
-                `export failed for ${pathWithOpName}`,
-                {
-                  siblingOperations: ["procedure_assembly"],
-                  siblingReasons: {
-                    procedure_assembly: siblingMessage,
-                  },
-                },
-              ),
-            }),
-          ),
-        );
-      return Promise.resolve(observed("fixture-text"));
-    },
-  };
-  const { call, availability } = await connectScripted({
-    operations: [...DIRECT_OPERATIONS, "procedure_pseudo_code"],
-    respond,
-  });
-  expect(await call("procedure_pseudo_code", PROCEDURE)).toBe("ok");
-  expect(await availability(["procedure_assembly"])).toEqual({
-    procedure_assembly: siblingMessage,
-  });
+  expect(await assembly()).toBe(exportFailureMessage);
 });
 
 it("keeps each provider's failures and ignores cancelled requests", async () => {

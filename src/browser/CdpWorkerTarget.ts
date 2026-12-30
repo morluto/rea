@@ -15,7 +15,7 @@ export interface CdpWorkerTarget extends CdpWorkerRelationships {
   readonly attached: boolean;
 }
 
-const parseCdpWorkerTarget = (
+export const parseCdpWorkerTarget = (
   input: unknown,
 ): Result<
   CdpWorkerTarget | { readonly kind: "non_worker" },
@@ -54,7 +54,7 @@ const parseCdpWorkerTarget = (
 
 export type CdpWorkerTargetOwnership = "selected" | "foreign" | "unknown";
 
-const workerTargetOwnership = (
+export const workerTargetOwnership = (
   relationships: CdpWorkerRelationships,
   selectedTargetId: string,
   frameIds: ReadonlySet<string>,

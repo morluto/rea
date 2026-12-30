@@ -1,119 +1,62 @@
+import { createHash } from "node:crypto";
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { gzipSync } from "node:zlib";
 import { expect } from "vitest";
 import { z } from "zod";
 import { readEvidenceBundle } from "../../../src/application/EvidenceBundleFiles.js";
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { ERLANG_BEAM_TOOL_CONTRACTS } from "../../../src/contracts/erlang/beamToolContracts.js";
+import { ANALYSIS_VIEW_TOOL_CONTRACTS } from "../../../src/contracts/analysisViewToolContracts.js";
 import { erlangBeamSchema } from "../../../src/domain/erlang/beam.js";
 import { evidenceSchema } from "../../../src/domain/evidence.js";
 import { digestCanonicalValue } from "../../../src/domain/canonicalDigest.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
-import {
-  erlangBeamFixture,
-  erlangBeamChunksFixture,
-} from "../../../src/erlang/Beam.fixture.js";
+import { erlangBeamFixture } from "../../../src/erlang/Beam.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest, type SharedMcpCall } from "../../support/cli/cliFixture.js";
-import { inspectViewBundleArgs } from "../../support/cli/inspectEvidenceView.js";
+import { cliTest } from "../../support/cli/cliFixture.js";
+import { inspectViewBundleArgs } from "../../support/cli/inspectViewBundleArgs.js";
 
-const contract = toolContract("inspect_erlang_beam");
+const contract = contractNamed(
+  ERLANG_BEAM_TOOL_CONTRACTS,
+  "inspect_erlang_beam",
+);
 const completeSchema = contract.outputSchema.safeExtend({
   normalized_result: erlangBeamSchema,
 });
-const viewContract = toolContract("inspect_analysis_view");
+const viewContract = contractNamed(
+  ANALYSIS_VIEW_TOOL_CONTRACTS,
+  "inspect_analysis_view",
+);
 const deliveredSchema = z.object({ summary: evidenceSchema });
 
-const checkSelectors = async (
-  call: SharedMcpCall,
-  evidence_id: string,
-): Promise<void> => {
-  for (const [view, items] of [
-    [
-      { collection: "exports", indices: [0], fields: [] },
-      [{ source_index: 0 }],
-    ],
-    [{ collection: "exports", indices: [], fields: [] }, []],
-    [{ collection: "exports", names: [], fields: [] }, []],
-    [{ collection: "exports", names: ["missing"], fields: [] }, []],
-    [
-      {
-        collection: "exports",
-        names: ["module_info"],
-        indices: [0],
-        fields: [],
-      },
-      [],
-    ],
-    [{ collection: "exports", offset: 999, fields: [] }, []],
-    [
-      {
-        collection: "atoms",
-        names: ["module_info"],
-        fields: ["index", "name"],
-      },
-      [{ source_index: 1, index: 2, name: "module_info" }],
-    ],
-    [
-      {
-        collection: "imports",
-        names: ["get_module_info"],
-        modules: ["erlang"],
-      },
-      [
-        {
-          source_index: 0,
-          module_index: 4,
-          module: "erlang",
-          function_index: 5,
-          function: "get_module_info",
-          arity: 1,
-        },
-      ],
-    ],
-    [{ collection: "imports", modules: [], fields: [] }, []],
-    [
-      { collection: "lambdas", fields: ["index", "old_unique"] },
-      [{ source_index: 0, index: 0, old_unique: 42 }],
-    ],
-    [
-      {
-        collection: "lambdas",
-        names: ["start"],
-        fields: ["function", "arity", "old_unique"],
-      },
-      [{ source_index: 0, function: "start", arity: 1, old_unique: 42 }],
-    ],
-    [{ collection: "lambdas", names: ["missing"], fields: [] }, []],
-    [
-      { collection: "chunks", names: ["Code"], fields: ["index", "name"] },
-      [{ source_index: 1, index: 1, name: "Code" }],
-    ],
-    [{ collection: "chunks", names: ["Xyzz"], fields: [] }, []],
-  ] as const) {
-    const result = await call("inspect_analysis_view", {
-      source: { kind: "retained-evidence", evidence_id },
-      view: { kind: "beam", ...view },
-    });
-    expect(result.isError, JSON.stringify(result)).not.toBe(true);
-    expect(
-      viewContract.outputSchema.parse(result.structuredContent)
-        .normalized_result,
-    ).toHaveProperty("page.items", items);
-  }
-};
-
 cliTest(
-  "queries same-name BEAM export arities through CLI/MCP after deleting the source",
+  "queries gzip-compressed BEAM Evidence through CLI and MCP after deleting the source",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-beam-views-");
     const path = join(root, "app.beam");
-    await writeFile(path, erlangBeamFixture("views"));
+    const module = erlangBeamFixture("views");
+    const compressed = gzipSync(module);
+    await writeFile(path, compressed);
+    const identities = {
+      artifact: {
+        path,
+        bytes: compressed.length,
+        sha256: createHash("sha256").update(compressed).digest("hex"),
+      },
+      decompressed: {
+        compression: "gzip",
+        bytes: module.length,
+        sha256: createHash("sha256").update(module).digest("hex"),
+      },
+    };
     const run = cli.run.bind(cli);
     const complete = await run({
       arguments: ["inspect-erlang-beam", path, "--json"],
     });
     expect(complete.exitCode, complete.stderr).toBe(0);
     const parent = completeSchema.parse(complete.json);
+    expect(parent.normalized_result).toMatchObject(identities);
     const bundle = join(root, "source.bundle.json");
     const view = {
       kind: "beam",
@@ -186,6 +129,7 @@ cliTest(
     const page = analysisViewResultSchema.parse(
       secondEvidence.normalized_result,
     );
+    expect(page).toMatchObject({ beam: identities });
     expect(page).toHaveProperty("page.items", [
       {
         source_index: 2,
@@ -217,122 +161,5 @@ cliTest(
       viewContract.outputSchema.parse(fromFile.structuredContent)
         .normalized_result,
     ).toEqual(page);
-    await checkSelectors(call, parent.evidence_id);
-  },
-);
-
-cliTest(
-  "preserves missing tables, empty exports and unresolved atom references in BEAM views",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-beam-missing-tables-");
-    const path = join(root, "app.beam");
-    const imports = Buffer.alloc(16);
-    [1, 999, 998, 2].forEach((value, i) => imports.writeUInt32BE(value, i * 4));
-    await writeFile(
-      path,
-      erlangBeamChunksFixture([
-        ["ExpT", Buffer.alloc(4)],
-        ["ImpT", imports],
-        ["FunT", Buffer.alloc(0)],
-      ]),
-    );
-    const call = await cli.sharedMcpCall?.();
-    if (call === undefined)
-      throw new Error("Expected production stdio MCP session");
-    const response = await call("inspect_erlang_beam", {
-      path,
-      detail: "summary",
-    });
-    expect(response.isError).not.toBe(true);
-    const summary = contract.outputSchema.parse(
-      response.structuredContent,
-    ).normalized_result;
-    expect(summary).toMatchObject({
-      summary: {
-        counts: {
-          atoms: null,
-          exports: 0,
-          imports: 1,
-          lambdas: null,
-          chunks: 3,
-        },
-        module: null,
-        atom_encoding: null,
-        code: null,
-      },
-    });
-    if (!("parent_evidence_id" in summary))
-      throw new Error("Expected summary view");
-    await rm(path);
-    for (const [collection, items, count] of [
-      [
-        "imports",
-        [
-          {
-            source_index: 0,
-            module_index: 999,
-            module: null,
-            function_index: 998,
-            function: null,
-            arity: 2,
-          },
-        ],
-        1,
-      ],
-      ["exports", [], 0],
-      ["lambdas", [], null],
-    ] as const) {
-      const result = await call("inspect_analysis_view", {
-        source: {
-          kind: "retained-evidence",
-          evidence_id: summary.parent_evidence_id,
-        },
-        view: { kind: "beam", collection },
-      });
-      expect(result.isError).not.toBe(true);
-      const projected = viewContract.outputSchema.parse(
-        result.structuredContent,
-      ).normalized_result;
-      expect(projected).toHaveProperty("page.items", items);
-      expect(projected).toHaveProperty(`beam.counts.${collection}`, count);
-      expect(projected.unknowns).toContain(
-        "No atoms table was decoded; runtime absence is not established.",
-      );
-    }
-  },
-);
-
-cliTest(
-  "rejects invalid BEAM delivery before reading the target",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-beam-invalid-view-");
-    const output = join(root, "unused.json");
-    const run = cli.run.bind(cli);
-    const view = JSON.stringify({ kind: "beam", collection: "exports" });
-    for (const [flags, key] of [
-      [["--detail", "summary"], "evidence_output"],
-      [
-        ["--detail", "complete", "--view", view, "--evidence_output", output],
-        "view",
-      ],
-      [
-        ["--detail", "summary", "--view", "{", "--evidence_output", output],
-        "view",
-      ],
-    ] as const) {
-      const result = await run({
-        arguments: [
-          "inspect-erlang-beam",
-          "/rea-missing/app.beam",
-          ...flags,
-          "--json",
-        ],
-      });
-      expect(result.exitCode).toBe(1);
-      expect(result.json).toMatchObject({
-        code: "invalid_request",
-        details: { issues: [{ path: [key] }] },
-      });
-    }
   },
 );

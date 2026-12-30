@@ -12,6 +12,10 @@ import { LABVIEW_PROVIDER_IDENTITY } from "../labview/LabviewProviderIdentity.js
 import { APK_SIGNATURE_PROVIDER_IDENTITY } from "../apkSignature/ApkSignatureRelease.js";
 import { APKTOOL_PROVIDER_IDENTITY } from "../apktool/ApktoolProviderIdentity.js";
 import {
+  BINARY_NINJA_OPERATIONS,
+  BINARY_NINJA_PROVIDER_IDENTITY,
+} from "../binaryNinja/BinaryNinjaProviderCapabilities.js";
+import {
   HAR_CAPTURE_PROVIDER_IDENTITY,
   MITMPROXY_CAPTURE_PROVIDER_IDENTITY,
   QLOG_CAPTURE_PROVIDER_IDENTITY,
@@ -34,6 +38,7 @@ import {
   ARTIFACT_GRAPH_PROVIDER,
   BINARY_HARDENING_PROVIDER,
   BYTE_ENTROPY_PROVIDER,
+  FILE_BYTES_PROVIDER,
   FILE_STRINGS_PROVIDER,
   RAW_INVENTORY_PROVIDER,
   DEVICETREE_PROVIDER,
@@ -60,7 +65,7 @@ import {
   PE_IMPORTS_PROVIDER,
   PE_LOAD_CONFIG_PROVIDER,
   PE_UNWIND_RANGES_PROVIDER,
-  MFC_CLASSES_PROVIDER,
+  CPP_CLASSES_PROVIDER,
   PE_OVERLAY_PROVIDER,
   PE_RESOURCES_PROVIDER,
   UNIFFI_LIBRARY_PROVIDER,
@@ -200,6 +205,11 @@ export const CAPABILITY_DECLARATIONS = {
       }),
     ],
   },
+  binaryNinja: {
+    providers: [
+      providerBinding(BINARY_NINJA_PROVIDER_IDENTITY, BINARY_NINJA_OPERATIONS),
+    ],
+  },
   appleApplicationGraph: singleOperation(
     APPLE_APPLICATION_PROVIDER,
     "project_apple_application_graph",
@@ -261,6 +271,7 @@ export const CAPABILITY_DECLARATIONS = {
     RAW_INVENTORY_PROVIDER,
     "inspect_raw_inventory",
   ),
+  fileBytes: singleOperation(FILE_BYTES_PROVIDER, "read_file_bytes"),
   cutter: {
     providers: [
       providerBinding(CUTTER_PROVIDER_IDENTITY, {
@@ -546,7 +557,7 @@ export const CAPABILITY_DECLARATIONS = {
     PE_LOAD_CONFIG_PROVIDER,
     "inspect_pe_load_config",
   ),
-  mfcClasses: singleOperation(MFC_CLASSES_PROVIDER, "inspect_mfc_classes"),
+  cppClasses: singleOperation(CPP_CLASSES_PROVIDER, "inspect_cpp_classes"),
   peUnwindRanges: singleOperation(
     PE_UNWIND_RANGES_PROVIDER,
     "inspect_pe_unwind_ranges",

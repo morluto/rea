@@ -128,6 +128,7 @@ const probeSchema = z.strictObject({
     "inspect_byte_entropy",
     "inspect_file_strings",
     "inspect_raw_inventory",
+    "read_file_bytes",
   ]),
   range: z
     .strictObject({ offset: offsetSchema, length: offsetSchema.nullable() })
@@ -417,7 +418,7 @@ export const createRawInventoryScanner = ({
 }) => {
   const end = offset + length;
   const zeros = createZeroRunScanner();
-  const pendingPe = new Map<number, number>();
+  const pendingPe = new Map<number, number[]>();
   let candidates: RawInventoryCandidate[] = [];
   let stop = Number.POSITIVE_INFINITY;
   const carry = Buffer.alloc(CARRY_BYTES);
@@ -450,16 +451,17 @@ export const createRawInventoryScanner = ({
         if (!matchesAt(bytes, index, magic)) continue;
         const at = base + index;
         if (format === "pe-signature") {
-          const mz = pendingPe.get(at);
-          if (mz !== undefined)
+          for (const mz of pendingPe.get(at) ?? [])
             record({ format: "pe", offset: mz, ...UNDECLARED });
           continue;
         }
         if (at >= stop) continue;
         if (format === "mz") {
           const target = declaredPeTarget(bytes, index, at, fileBytes);
-          if (target !== undefined && !pendingPe.has(target))
-            pendingPe.set(target, at);
+          if (target === undefined) continue;
+          const starts = pendingPe.get(target);
+          if (starts === undefined) pendingPe.set(target, [at]);
+          else starts.push(at);
           continue;
         }
         const admitted = admits?.(

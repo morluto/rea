@@ -196,9 +196,9 @@ msgstr ""
 #: website/public/first-investigation/index.html:572
 #: website/public/get-started/index.html:1789
 #: website/public/guides/browser/index.html:545
-#: website/public/guides/ghidra-ida-ai-agent/index.html:458
-#: website/public/guides/index.html:368 website/public/guides/javascript/index.html:575
-#: website/public/guides/native/index.html:550
+#: website/public/guides/ghidra-ida-ai-agent/index.html:457
+#: website/public/guides/index.html:368 website/public/guides/javascript/index.html:610
+#: website/public/guides/native/index.html:549
 #: website/public/guides/new-to-ai-agents/index.html:471
 #: website/public/guides/reverse-engineering-with-ai/index.html:454
 #: website/public/guides/rl-environments/index.html:557
@@ -222,9 +222,9 @@ msgstr ""
 #: website/public/first-investigation/index.html:575
 #: website/public/get-started/index.html:1792
 #: website/public/guides/browser/index.html:548
-#: website/public/guides/ghidra-ida-ai-agent/index.html:461
-#: website/public/guides/index.html:371 website/public/guides/javascript/index.html:578
-#: website/public/guides/native/index.html:553
+#: website/public/guides/ghidra-ida-ai-agent/index.html:460
+#: website/public/guides/index.html:371 website/public/guides/javascript/index.html:613
+#: website/public/guides/native/index.html:552
 #: website/public/guides/new-to-ai-agents/index.html:474
 #: website/public/guides/reverse-engineering-with-ai/index.html:457
 #: website/public/guides/rl-environments/index.html:560
@@ -248,9 +248,9 @@ msgstr ""
 #: website/public/first-investigation/index.html:577
 #: website/public/get-started/index.html:1794
 #: website/public/guides/browser/index.html:550
-#: website/public/guides/ghidra-ida-ai-agent/index.html:463
-#: website/public/guides/index.html:373 website/public/guides/javascript/index.html:580
-#: website/public/guides/native/index.html:555
+#: website/public/guides/ghidra-ida-ai-agent/index.html:462
+#: website/public/guides/index.html:373 website/public/guides/javascript/index.html:615
+#: website/public/guides/native/index.html:554
 #: website/public/guides/new-to-ai-agents/index.html:476
 #: website/public/guides/reverse-engineering-with-ai/index.html:459
 #: website/public/guides/rl-environments/index.html:562
@@ -275,9 +275,9 @@ msgstr ""
 #: website/public/first-investigation/index.html:578
 #: website/public/get-started/index.html:1795
 #: website/public/guides/browser/index.html:551
-#: website/public/guides/ghidra-ida-ai-agent/index.html:464
-#: website/public/guides/index.html:374 website/public/guides/javascript/index.html:581
-#: website/public/guides/native/index.html:556
+#: website/public/guides/ghidra-ida-ai-agent/index.html:463
+#: website/public/guides/index.html:374 website/public/guides/javascript/index.html:616
+#: website/public/guides/native/index.html:555
 #: website/public/guides/new-to-ai-agents/index.html:477
 #: website/public/guides/reverse-engineering-with-ai/index.html:460
 #: website/public/guides/rl-environments/index.html:563
@@ -302,9 +302,9 @@ msgstr ""
 #: website/public/first-investigation/index.html:579
 #: website/public/get-started/index.html:1796
 #: website/public/guides/browser/index.html:552
-#: website/public/guides/ghidra-ida-ai-agent/index.html:465
-#: website/public/guides/index.html:375 website/public/guides/javascript/index.html:582
-#: website/public/guides/native/index.html:557
+#: website/public/guides/ghidra-ida-ai-agent/index.html:464
+#: website/public/guides/index.html:375 website/public/guides/javascript/index.html:617
+#: website/public/guides/native/index.html:556
 #: website/public/guides/new-to-ai-agents/index.html:478
 #: website/public/guides/reverse-engineering-with-ai/index.html:461
 #: website/public/guides/rl-environments/index.html:564
@@ -329,9 +329,9 @@ msgstr ""
 #: website/public/first-investigation/index.html:581
 #: website/public/get-started/index.html:1798
 #: website/public/guides/browser/index.html:554
-#: website/public/guides/ghidra-ida-ai-agent/index.html:467
-#: website/public/guides/index.html:377 website/public/guides/javascript/index.html:584
-#: website/public/guides/native/index.html:559
+#: website/public/guides/ghidra-ida-ai-agent/index.html:466
+#: website/public/guides/index.html:377 website/public/guides/javascript/index.html:619
+#: website/public/guides/native/index.html:558
 #: website/public/guides/new-to-ai-agents/index.html:480
 #: website/public/guides/reverse-engineering-with-ai/index.html:463
 #: website/public/guides/rl-environments/index.html:566
@@ -354,9 +354,9 @@ msgstr ""
 #: website/public/first-investigation/index.html:585
 #: website/public/get-started/index.html:1802
 #: website/public/guides/browser/index.html:558
-#: website/public/guides/ghidra-ida-ai-agent/index.html:471
-#: website/public/guides/index.html:381 website/public/guides/javascript/index.html:588
-#: website/public/guides/native/index.html:563
+#: website/public/guides/ghidra-ida-ai-agent/index.html:470
+#: website/public/guides/index.html:381 website/public/guides/javascript/index.html:623
+#: website/public/guides/native/index.html:562
 #: website/public/guides/new-to-ai-agents/index.html:484
 #: website/public/guides/reverse-engineering-with-ai/index.html:467
 #: website/public/guides/rl-environments/index.html:570
@@ -380,9 +380,9 @@ msgstr ""
 #: website/public/first-investigation/index.html:589
 #: website/public/get-started/index.html:1806
 #: website/public/guides/browser/index.html:562
-#: website/public/guides/ghidra-ida-ai-agent/index.html:475
-#: website/public/guides/index.html:385 website/public/guides/javascript/index.html:592
-#: website/public/guides/native/index.html:567
+#: website/public/guides/ghidra-ida-ai-agent/index.html:474
+#: website/public/guides/index.html:385 website/public/guides/javascript/index.html:627
+#: website/public/guides/native/index.html:566
 #: website/public/guides/new-to-ai-agents/index.html:488
 #: website/public/guides/reverse-engineering-with-ai/index.html:471
 #: website/public/guides/rl-environments/index.html:574
@@ -407,9 +407,9 @@ msgstr ""
 #: website/public/first-investigation/index.html:590
 #: website/public/get-started/index.html:1807
 #: website/public/guides/browser/index.html:563
-#: website/public/guides/ghidra-ida-ai-agent/index.html:476
-#: website/public/guides/index.html:386 website/public/guides/javascript/index.html:593
-#: website/public/guides/native/index.html:568
+#: website/public/guides/ghidra-ida-ai-agent/index.html:475
+#: website/public/guides/index.html:386 website/public/guides/javascript/index.html:628
+#: website/public/guides/native/index.html:567
 #: website/public/guides/new-to-ai-agents/index.html:489
 #: website/public/guides/reverse-engineering-with-ai/index.html:472
 #: website/public/guides/rl-environments/index.html:575
@@ -434,9 +434,9 @@ msgstr ""
 #: website/public/first-investigation/index.html:594
 #: website/public/get-started/index.html:1811
 #: website/public/guides/browser/index.html:567
-#: website/public/guides/ghidra-ida-ai-agent/index.html:480
-#: website/public/guides/index.html:390 website/public/guides/javascript/index.html:597
-#: website/public/guides/native/index.html:572
+#: website/public/guides/ghidra-ida-ai-agent/index.html:479
+#: website/public/guides/index.html:390 website/public/guides/javascript/index.html:632
+#: website/public/guides/native/index.html:571
 #: website/public/guides/new-to-ai-agents/index.html:493
 #: website/public/guides/reverse-engineering-with-ai/index.html:476
 #: website/public/guides/rl-environments/index.html:579
@@ -461,9 +461,9 @@ msgstr ""
 #: website/public/first-investigation/index.html:598
 #: website/public/get-started/index.html:1815
 #: website/public/guides/browser/index.html:571
-#: website/public/guides/ghidra-ida-ai-agent/index.html:484
-#: website/public/guides/index.html:394 website/public/guides/javascript/index.html:601
-#: website/public/guides/native/index.html:576
+#: website/public/guides/ghidra-ida-ai-agent/index.html:483
+#: website/public/guides/index.html:394 website/public/guides/javascript/index.html:636
+#: website/public/guides/native/index.html:575
 #: website/public/guides/new-to-ai-agents/index.html:497
 #: website/public/guides/reverse-engineering-with-ai/index.html:480
 #: website/public/guides/rl-environments/index.html:583
@@ -6023,12 +6023,14 @@ msgid ""
 "must be configured first."
 msgstr ""
 
+#. {ph0}: <code>latest</code>
 #: website/public/get-started/index.html:1623
+#, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
 "On macOS or Linux, prepare Node.js first. Review an installer from a release tag "
-"before running it. This example uses 6.10.1. The default-branch script tracks main and"
-" is not a pinned release."
+"before running it. This example uses {ph0}. The default-branch script tracks main and "
+"is not a pinned release."
 msgstr ""
 
 #. {ph0}: <code>rea setup</code>
@@ -7018,7 +7020,7 @@ msgstr ""
 
 #. {ph0}: <code>--provider ghidra</code>
 #. {ph1}: <code>--provider ida</code>
-#: website/public/guides/ghidra-ida-ai-agent/index.html:423
+#: website/public/guides/ghidra-ida-ai-agent/index.html:422
 #, python-brace-format
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid "If you set up IDA, replace {ph0} with {ph1}."
@@ -7028,7 +7030,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/guides/ghidra-ida-ai-agent/index.html:428
+#: website/public/guides/ghidra-ida-ai-agent/index.html:427
 #, python-brace-format
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid ""
@@ -7040,7 +7042,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/guides/ghidra-ida-ai-agent/index.html:434
+#: website/public/guides/ghidra-ida-ai-agent/index.html:433
 #, python-brace-format
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid ""
@@ -7051,7 +7053,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/guides/ghidra-ida-ai-agent/index.html:438
+#: website/public/guides/ghidra-ida-ai-agent/index.html:437
 #, python-brace-format
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid ""
@@ -7086,7 +7088,7 @@ msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid "Copy function analysis command"
 msgstr ""
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:484
+#: website/public/guides/ghidra-ida-ai-agent/index.html:483
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid "Back to top"
 msgstr ""
@@ -7557,7 +7559,9 @@ msgstr ""
 
 #: website/public/guides/javascript/index.html:319
 #: website/public/guides/javascript/index.html:476
-#: website/public/guides/javascript/index.html:507
+#: website/public/guides/javascript/index.html:494
+#: website/public/guides/javascript/index.html:525
+#: website/public/guides/javascript/index.html:545
 msgctxt "page:guides/javascript/index.html"
 msgid "Copy"
 msgstr ""
@@ -7687,7 +7691,7 @@ msgstr ""
 #. {ph0}: <code>notes-evidence.json</code>
 #. {ph1}: <code>normalized_result.summary.ipc</code>
 #. {ph2}: <code>normalized_result.graph</code>
-#: website/public/guides/javascript/index.html:488
+#: website/public/guides/javascript/index.html:506
 #, python-brace-format
 msgctxt "page:guides/javascript/index.html"
 msgid ""
@@ -7696,26 +7700,26 @@ msgid ""
 "are in {ph2}."
 msgstr ""
 
-#: website/public/guides/javascript/index.html:495
+#: website/public/guides/javascript/index.html:513
 msgctxt "page:guides/javascript/index.html"
 msgid ""
 "For your own app, use the same command with its directory or ASAR path. An agent can "
 "follow a literal string, API name or IPC channel with REA's feature tracing tools."
 msgstr ""
 
-#: website/public/guides/javascript/index.html:502
+#: website/public/guides/javascript/index.html:520
 msgctxt "page:guides/javascript/index.html"
 msgid "Inspect the CSV writer"
 msgstr ""
 
 #. {ph0}: <code>notes:export</code>
-#: website/public/guides/javascript/index.html:503
+#: website/public/guides/javascript/index.html:521
 #, python-brace-format
 msgctxt "page:guides/javascript/index.html"
 msgid "From the same directory, trace {ph0}."
 msgstr ""
 
-#: website/public/guides/javascript/index.html:506
+#: website/public/guides/javascript/index.html:524
 msgctxt "page:guides/javascript/index.html"
 msgid "Trace the export channel"
 msgstr ""
@@ -7724,7 +7728,7 @@ msgstr ""
 #. {ph1}: <code>normalized_result.graph.nodes</code>
 #. {ph2}: <code>preload.js:4</code>
 #. {ph3}: <code>main.js:8</code>
-#: website/public/guides/javascript/index.html:522
+#: website/public/guides/javascript/index.html:557
 #, python-brace-format
 msgctxt "page:guides/javascript/index.html"
 msgid ""
@@ -7733,7 +7737,7 @@ msgid ""
 msgstr ""
 
 #. {ph0}: <code>notes:export</code>
-#: website/public/guides/javascript/index.html:529
+#: website/public/guides/javascript/index.html:564
 #, python-brace-format
 msgctxt "page:guides/javascript/index.html"
 msgid ""
@@ -7741,7 +7745,7 @@ msgid ""
 "writing the file fails?"
 msgstr ""
 
-#: website/public/guides/javascript/index.html:535
+#: website/public/guides/javascript/index.html:570
 msgctxt "page:guides/javascript/index.html"
 msgid ""
 "Use the source locations to inspect those details. Computed channel names and "
@@ -7753,7 +7757,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/guides/javascript/index.html:541
+#: website/public/guides/javascript/index.html:576
 #, python-brace-format
 msgctxt "page:guides/javascript/index.html"
 msgid ""
@@ -7765,7 +7769,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/guides/javascript/index.html:547
+#: website/public/guides/javascript/index.html:582
 #, python-brace-format
 msgctxt "page:guides/javascript/index.html"
 msgid ""
@@ -7777,7 +7781,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/guides/javascript/index.html:553
+#: website/public/guides/javascript/index.html:588
 #, python-brace-format
 msgctxt "page:guides/javascript/index.html"
 msgid ""
@@ -7815,16 +7819,18 @@ msgid "Copy example prompt"
 msgstr ""
 
 #: website/public/guides/javascript/index.html:476
+#: website/public/guides/javascript/index.html:494
 msgctxt "page:guides/javascript/index.html"
 msgid "Copy static application analysis"
 msgstr ""
 
-#: website/public/guides/javascript/index.html:507
+#: website/public/guides/javascript/index.html:525
+#: website/public/guides/javascript/index.html:545
 msgctxt "page:guides/javascript/index.html"
 msgid "Copy the export channel trace"
 msgstr ""
 
-#: website/public/guides/javascript/index.html:601
+#: website/public/guides/javascript/index.html:636
 msgctxt "page:guides/javascript/index.html"
 msgid "Back to top"
 msgstr ""
@@ -8306,7 +8312,7 @@ msgid "Function analysis"
 msgstr ""
 
 #. {ph0}: <code>main</code>
-#: website/public/guides/native/index.html:525
+#: website/public/guides/native/index.html:524
 #, python-brace-format
 msgctxt "page:guides/native/index.html"
 msgid ""
@@ -8315,7 +8321,7 @@ msgid ""
 "queries reuse the imported binary while that session is open."
 msgstr ""
 
-#: website/public/guides/native/index.html:531
+#: website/public/guides/native/index.html:530
 msgctxt "page:guides/native/index.html"
 msgid ""
 "Read the pseudocode alongside instructions and references. When a result leaves a call"
@@ -8355,7 +8361,7 @@ msgctxt "page:guides/native/index.html"
 msgid "Copy function analysis"
 msgstr ""
 
-#: website/public/guides/native/index.html:576
+#: website/public/guides/native/index.html:575
 msgctxt "page:guides/native/index.html"
 msgid "Back to top"
 msgstr ""
@@ -15407,7 +15413,7 @@ msgctxt "runtime"
 msgid "REA on GitHub ({count})"
 msgstr ""
 
-#: website/public/assets/main.js:121 website/public/assets/main.js:335
+#: website/public/assets/main.js:121 website/public/assets/main.js:343
 msgctxt "runtime"
 msgid "Copied"
 msgstr ""
@@ -15427,12 +15433,12 @@ msgctxt "runtime"
 msgid "Code selected. Use your keyboard to copy it."
 msgstr ""
 
-#: website/public/assets/main.js:323
+#: website/public/assets/main.js:331
 msgctxt "runtime"
 msgid "Copy section as Markdown"
 msgstr ""
 
-#: website/public/assets/main.js:350
+#: website/public/assets/main.js:358
 msgctxt "runtime"
 msgid "Copy manually"
 msgstr ""

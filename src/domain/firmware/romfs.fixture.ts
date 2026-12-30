@@ -1,7 +1,6 @@
 import {
   ROMFS_ALIGNMENT,
   ROMFS_HEADER_BYTES,
-  ROMFS_MAGIC,
   ROMFS_SUPERBLOCK_CHECKSUM_BYTES,
   romfsPaddedStringBytes,
   romfsWordSum,
@@ -282,7 +281,7 @@ export const buildRomfsImage = (
   const declaredFullSize = options.overrideFullSize ?? computedFullSize;
   const image = Buffer.alloc(computedFullSize);
 
-  image.write(ROMFS_MAGIC, 0, "ascii");
+  image.write("-rom1fs-", 0, "ascii");
   image.writeUInt32BE(declaredFullSize >>> 0, 8);
   image.writeUInt32BE(0, 12);
   paddedVolumeName.copy(image, ROMFS_HEADER_BYTES);

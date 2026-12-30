@@ -52,6 +52,44 @@ without regard to case. Reading stops at the first blank line, where the
 description body begins. A field the format allows once that appears more than
 once is `null` and named in a limitation. Missing fields are `null`.
 
+When REA reads `METADATA`, it lists any missing or blank
+[required fields](https://packaging.python.org/en/latest/specifications/core-metadata/)
+in one limitation. These are `Metadata-Version`, `Name` and `Version`.
+Repeated fields get a separate diagnostic. A matching digest in `RECORD`
+can still describe an incomplete metadata file.
+
+When the wheel file name and a single `Name` field are available, REA
+compares their distribution names. Case and runs of hyphens, underscores
+or periods do not distinguish projects. For example, `Demo.Pkg` matches
+`demo_pkg`, but `demopkg` does not. A mismatch adds a limitation and keeps
+both spellings. Renaming a wheel can leave every recorded file digest
+intact, so the comparison is independent of `RECORD` verification.
+
+REA compares the file name version with a single `Version` field using
+[Python version normalization](https://packaging.python.org/en/latest/specifications/version-specifiers/#normalization).
+For example, `1.02` and `1.2.0` compare equal, as do `1.2rc1` and
+`1.2.0-Preview_01`, or `1.2+CPU.01` and `1.2+cpu-1`. A file named for
+`1.2` with metadata declaring `1.2rc1`, `1.2.post1`, `1.2.dev7`, `1!1.2`
+or `1.2+cpu` gets a limitation. Both spellings remain in the report.
+REA skips the comparison if it cannot parse either version.
+
+REA applies the same name and version comparisons independently to the
+single top-level `{distribution}-{version}.dist-info` directory. For
+example, `demo_pkg-1.2rc1.dist-info` conflicts with `Version: 1.2` even
+when the wheel file name agrees with the field and every recorded digest
+matches. REA skips this check if the directory stem has empty components
+or more or fewer than one hyphen. The comparison does not predict whether
+a particular installer accepts the wheel.
+
+For metadata version 2.4 and later, the [wheel format](https://packaging.python.org/en/latest/specifications/binary-distribution-format/#the-dist-info-licenses-directory)
+places each `License-File` under `.dist-info/licenses/`, preserving its relative
+path. REA unfolds continued lines before removing the spaces and tabs
+between the colon and the path. It preserves whitespace within the path
+and at its end.
+REA lists missing files in one limitation, even if every file in `RECORD`
+is accounted for. The check uses the ZIP inventory alone and does not
+interpret license text.
+
 Check the line before an indented continuation when a field looks short.
 For example, these lines give `summary: "first\nsecond"` and `version: "1"`.
 
@@ -68,7 +106,11 @@ The summary now ends at `first`. REA reports two omitted lines in
 
 `wheel` reports `Wheel-Version`, `Generator`, `Root-Is-Purelib` (`true` or
 `false` without regard to case, otherwise `null`), `Build`, and every `Tag`
-from `WHEEL`. REA preserves the spelling on both sides and ignores case when
+from `WHEEL`. If the decoded file has a missing or blank `Wheel-Version`,
+REA returns `wheel.wheel_version: null` and names the field in `limitations`.
+The compatibility tags cannot supply the wheel format version.
+
+REA preserves the spelling on both sides and ignores case when
 comparing the file name's expanded tag set with the declared `Tag` fields.
 A limitation reports differences between the two sets. If REA decodes
 `WHEEL` but finds no nonempty `Tag` field, it returns `wheel.tags: []` and
@@ -90,6 +132,13 @@ label appears, but two combinations are missing. The inventory flags the
 disagreement. Check which combinations the publisher intended before
 using the file name to select a wheel.
 
+When the file name and a single nonempty `Build` field both give a build
+tag, REA reports a limitation if they disagree. It compares the initial
+digits as a number and the suffix as case-sensitive text, following the
+[wheel build tag rules](https://packaging.python.org/en/latest/specifications/binary-distribution-format/#file-name-convention).
+For example, `007a` matches `7a` but differs from `7A`. The original values
+remain in `filename.build` and `wheel.build`.
+
 `entry_points` lists each `name = value` line of `entry_points.txt` with its
 `[group]`. Values are the declared object references as text; nothing is
 resolved or imported.
@@ -100,8 +149,9 @@ an `encrypted` flag, a `path`-derived `role` (`dist-info`, `data`,
 `python-source`, `python-bytecode`, `native-extension`, or `other`), and a
 `record` state. `native-extension` covers `.so`, `.pyd`, `.dylib` and `.dll`
 names, including versioned shared objects such as `libdemo.so.1`. Directory
-markers are omitted. `top_level` lists the distinct first path components
-outside `.dist-info` and `.data`.
+markers are omitted. `top_level` lists the distinct nonempty first path
+components outside `.dist-info` and `.data`. A member whose logical path
+starts with `/` stays in `contents` without contributing a top-level name.
 
 Each member's `record` state compares it with its `RECORD` row:
 

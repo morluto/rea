@@ -1,3 +1,4 @@
+import { directAnalysisDependencies } from "../../fixtures/directAnalysisDependencies.js";
 import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { noProviderEffects } from "../../fixtures/analysisExecution.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
@@ -11,9 +12,7 @@ import {
   type AnalysisProvider,
 } from "../../../src/ports/AnalysisProvider.js";
 import { runDirectAnalysis } from "../../../src/application/DirectAnalysis.js";
-import type { DirectAnalysisDependencies } from "../../../src/application/DirectAnalysisDependencies.js";
 import { registerCoreNativeCommands } from "../../../src/cli/coreNativeCommands.js";
-import { parseConfig } from "../../../src/config/parseConfig.js";
 import { createAnalysisProfile } from "../../../src/domain/analysisProfile.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
 import { parseEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
@@ -76,14 +75,7 @@ it.each([false, true])(
       }),
     };
     const createSession = () => createTestBinarySession(provider);
-    const dependencies: DirectAnalysisDependencies = {
-      readConfiguration: () => parseConfig({}),
-      createBinarySession: createSession,
-      createNativeDispatchBinarySession: createSession,
-      createArtifactBinarySession: createSession,
-      createNativeBinarySession: createSession,
-      createManagedBinarySession: createSession,
-    };
+    const dependencies = directAnalysisDependencies(createSession);
     const cli = createCommandCli();
     registerCoreNativeCommands(
       cli,

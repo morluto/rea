@@ -702,52 +702,35 @@ it("charges failed decompression attempts against the shared allowance", async (
   }
 });
 
-it("charges valid empty streams against the shared allowance", async () => {
-  const empty = elfCompressedBody(Buffer.alloc(0), "zlib");
-  const blocks = Buffer.alloc(5 * 2048);
-  for (let at = 0; at < blocks.length; at += 5)
-    blocks.set([0, 0, 0, 0xff, 0xff], at);
-  const body = Buffer.concat([
-    empty.subarray(0, 26),
-    blocks,
-    empty.subarray(26),
-  ]);
-  const payloadLength = body.length - 24;
-  const image = elfImage({
-    sections: Array.from({ length: 3 }, () => ({
-      name: ".debug_info",
-      body,
-      flags: 0x800n,
-    })),
-  });
-  await expect(
-    locateDwarfSectionsFromHandle(bufferByteSource(image), payloadLength * 2),
-  ).rejects.toThrow(DwarfSectionAllowanceFailure);
-});
-
-it("charges zero-output streams with bad checksums against the shared allowance", async () => {
-  const empty = elfCompressedBody(Buffer.alloc(0), "zlib");
-  const blocks = Buffer.alloc(5 * 2048);
-  for (let at = 0; at < blocks.length; at += 5)
-    blocks.set([0, 0, 0, 0xff, 0xff], at);
-  const body = Buffer.concat([
-    empty.subarray(0, 26),
-    blocks,
-    empty.subarray(26),
-  ]);
-  body[body.length - 1] = body[body.length - 1]! ^ 1;
-  const payloadLength = body.length - 24;
-  const image = elfImage({
-    sections: Array.from({ length: 3 }, () => ({
-      name: ".debug_info",
-      body,
-      flags: 0x800n,
-    })),
-  });
-  await expect(
-    locateDwarfSectionsFromHandle(bufferByteSource(image), payloadLength * 2),
-  ).rejects.toThrow(DwarfSectionAllowanceFailure);
-});
+it.each([
+  ["valid", 0],
+  ["bad", 1],
+])(
+  "charges zero-output streams with %s checksums against the shared allowance",
+  async (_name, corruption) => {
+    const empty = elfCompressedBody(Buffer.alloc(0), "zlib");
+    const blocks = Buffer.alloc(5 * 2048);
+    for (let at = 0; at < blocks.length; at += 5)
+      blocks.set([0, 0, 0, 0xff, 0xff], at);
+    const body = Buffer.concat([
+      empty.subarray(0, 26),
+      blocks,
+      empty.subarray(26),
+    ]);
+    body[body.length - 1] = body[body.length - 1]! ^ corruption;
+    const payloadLength = body.length - 24;
+    const image = elfImage({
+      sections: Array.from({ length: 3 }, () => ({
+        name: ".debug_info",
+        body,
+        flags: 0x800n,
+      })),
+    });
+    await expect(
+      locateDwarfSectionsFromHandle(bufferByteSource(image), payloadLength * 2),
+    ).rejects.toThrow(DwarfSectionAllowanceFailure);
+  },
+);
 
 it("keeps the inflate allowance after a truncated optional section header", async () => {
   const named = namedUnit({ name: "kept.c" });
