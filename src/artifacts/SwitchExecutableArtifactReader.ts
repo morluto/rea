@@ -3,7 +3,6 @@ import { createHash } from "node:crypto";
 import type { Readable } from "node:stream";
 
 import { decodeLz4Block } from "../compression/Lz4Block.js";
-import type { Budget } from "../domain/budget.js";
 import {
   BinaryFormatFailure,
   BinaryResourceFailure,
@@ -36,8 +35,7 @@ import {
   ArtifactReaderFailure,
   artifactParseFailure,
   artifactReadCancelledBy,
-  chargeArtifactExpansion,
-  createArtifactExpansionBudget,
+  ArtifactExpansionBudget,
   malformedArtifactFor,
   truncatedArtifactFor,
   unsupportedArtifact,
@@ -226,7 +224,11 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
     if (!parsed.ok) throw artifactParseFailure(parsed.error, signal);
     const header = parsed.value;
     const expansion = {
-      budget: createArtifactExpansionBudget(fileSize, this.#expandedBytes),
+      budget: ArtifactExpansionBudget.forArtifact(
+        fileSize,
+        this.#expandedBytes,
+        "memory",
+      ),
       required: header.segments.reduce(
         (total, segment) =>
           segment.compression === "lz4" && !segment.truncated
@@ -353,7 +355,10 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
   async #loadNsoSegment(
     segment: NsoSegment,
     read: (offset: number, length: number) => Promise<Buffer>,
-    expansion: { readonly budget: Budget; readonly required: number },
+    expansion: {
+      readonly budget: ArtifactExpansionBudget;
+      readonly required: number;
+    },
     signal?: AbortSignal,
   ): Promise<
     | { readonly ok: true; readonly sha256: string; readonly prefix: Buffer }
@@ -377,12 +382,10 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
     }
     if (segment.compression === "lz4") {
       const { budget, required } = expansion;
-      const failure = chargeArtifactExpansion(
-        budget,
-        nsoExpansionBytes(segment),
-        "memory",
-        () => ({ bytes: required, precision: "exact" }),
-      );
+      const failure = budget.charge(nsoExpansionBytes(segment), () => ({
+        bytes: required,
+        precision: "exact",
+      }));
       if (failure !== undefined) {
         return {
           ok: false,
