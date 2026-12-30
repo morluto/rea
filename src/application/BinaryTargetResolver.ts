@@ -33,7 +33,6 @@ import {
   AnalysisCleanupLeaseGroup,
   type ArtifactResourceScope,
   ArtifactReaderFailure,
-  artifactFileCancellationError,
 } from "../resources/index.js";
 import { jsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
 import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
@@ -239,7 +238,9 @@ export const parseBinaryTarget = async (
     try {
       const resolved = await (options.resources === undefined
         ? operation()
-        : options.resources.run(operation, signal));
+        : options.resources.run(operation, signal, (reason) => {
+            throw cancelledBy("resolve_binary_target", carriedReason(reason));
+          }));
       return finalizedTargetResolution(resolved, signal);
     } catch (cause: unknown) {
       if (cause instanceof RegularFileCleanupFailure) {
@@ -277,14 +278,6 @@ export const parseBinaryTarget = async (
         return finalizedTargetResolution(
           cause.outcome.value as TargetResolution,
           signal,
-        );
-      if (
-        cause instanceof ArtifactReaderFailure &&
-        cause.reason === "cancelled" &&
-        cause.cleanup === undefined
-      )
-        return err(
-          artifactFileCancellationError("resolve_binary_target", cause),
         );
       if (
         cause instanceof ArtifactReaderFailure &&
