@@ -1,6 +1,5 @@
 import { addAbortListener } from "node:events";
 import { unknownTarget } from "../../domain/targetIdentity.js";
-import { capturedProviderOutput } from "../../process/capturedProviderOutput.js";
 import { HOST_PLATFORM } from "../../platform/HostPlatform.js";
 import { nativeDeadlineRecovery } from "../../domain/native/nativeDeadlines.js";
 import { Budget } from "../../domain/budget.js";
@@ -18,7 +17,7 @@ import {
   processInspectionFailure,
   processInspectionCancellationError,
 } from "../../providers/OwnedCommandCleanup.js";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { stat as statPath } from "node:fs/promises";
 import type { Stats } from "node:fs";
@@ -89,7 +88,12 @@ import {
   systemProcessOwnershipHost,
 } from "../../process/ProcessOwnershipObservation.js";
 import { ProcessAdmissionError } from "../../process/ProcessAdmissionError.js";
-import type { ProviderProcessSupervisor } from "../../process/ProviderProcess.js";
+import {
+  OwnedCommandOutputFailure,
+  createOwnedCommandOutputRunner,
+  type OwnedCommandOutputRunner,
+  type RetainedCleanupOwner,
+} from "../../providers/OwnedCommandOutput.js";
 import { utf8HeadExcerpt } from "../../domain/utf8HeadExcerpt.js";
 import {
   lookupExecutable,
@@ -164,27 +168,6 @@ const HOST_PROCESSES: ReverseEngineeringProcesses = {
   runOwned: runOwnedCommand,
 };
 
-interface ReverseEngineeringCommandRunner {
-  (
-    command: string,
-    arguments_: readonly string[],
-    options: {
-      readonly env: NodeJS.ProcessEnv;
-      readonly signal: AbortSignal | undefined;
-      readonly timeout: number;
-      readonly maxBuffer: number;
-    },
-  ): Promise<{
-    readonly stdout: string;
-    readonly stderr: string;
-    readonly stdoutInvalidUtf8?: boolean;
-    readonly stderrInvalidUtf8?: boolean;
-    readonly stdoutBytes?: number;
-    readonly stderrBytes?: number;
-    readonly outputTruncated?: boolean;
-  }>;
-}
-
 export type ReverseEngineeringServiceRuntimeOptions = Omit<
   ReverseEngineeringServiceOptions,
   "commands" | "environment"
@@ -253,7 +236,7 @@ export class ReverseEngineeringService {
   readonly #environment: Readonly<NodeJS.ProcessEnv>;
   readonly #commands: ReverseEngineeringCommandPort;
   readonly #lookup: typeof lookupExecutable;
-  readonly #run: ReverseEngineeringCommandRunner;
+  readonly #run: OwnedCommandOutputRunner;
   readonly #digest: typeof digestFile;
   readonly #stat: (path: string) => Promise<Stats>;
   readonly #inspectionResources = new ArtifactResourceScope();
@@ -283,13 +266,15 @@ export class ReverseEngineeringService {
     this.#commands = options.commands;
     const processes = options.processes ?? HOST_PROCESSES;
     this.#lookup = processes.lookup;
-    this.#run = runOwnedCommandOutput(processes.runOwned, (owner, cleanup) =>
-      this.#pendingCleanup.set(owner, {
-        observation: cleanup,
-        release:
-          this.#pendingCleanup.get(owner)?.release ??
-          new AnalysisCleanupRelease(),
-      }),
+    this.#run = createOwnedCommandOutputRunner(
+      processes.runOwned,
+      (owner, cleanup) =>
+        this.#pendingCleanup.set(owner, {
+          observation: cleanup,
+          release:
+            this.#pendingCleanup.get(owner)?.release ??
+            new AnalysisCleanupRelease(),
+        }),
     );
     this.#digest = options.digest ?? digestFile;
     this.#stat = options.stat ?? statPath;
@@ -334,7 +319,7 @@ export class ReverseEngineeringService {
       }
       for (const owner of owners) {
         visited.add(owner);
-        let stopped: Awaited<ReturnType<ProviderProcessSupervisor["stop"]>>;
+        let stopped: Awaited<ReturnType<RetainedCleanupOwner["stop"]>>;
         try {
           stopped = await owner.stop();
         } catch (cause) {
@@ -756,14 +741,14 @@ export class ReverseEngineeringService {
       });
       stdout = output.stdout;
       stderr = output.stderr;
-      stdoutBytes = output.stdoutBytes ?? Buffer.byteLength(stdout);
-      stderrBytes = output.stderrBytes ?? Buffer.byteLength(stderr);
-      stdoutInvalidUtf8 = output.stdoutInvalidUtf8 === true;
-      stderrInvalidUtf8 = output.stderrInvalidUtf8 === true;
-      outputTruncated = output.outputTruncated === true;
+      stdoutBytes = output.stdoutBytes;
+      stderrBytes = output.stderrBytes;
+      stdoutInvalidUtf8 = output.stdoutInvalidUtf8;
+      stderrInvalidUtf8 = output.stderrInvalidUtf8;
+      outputTruncated = output.outputTruncated;
     } catch (cause) {
       const ownedCause =
-        cause instanceof OwnedOutputFailure ? cause.cause : cause;
+        cause instanceof OwnedCommandOutputFailure ? cause.cause : cause;
       const preparation = ownershipPreparationFailure(cause);
       const inspection = preparation?.inspection;
       if (
@@ -781,32 +766,37 @@ export class ReverseEngineeringService {
           profile.repair,
         );
       cleanupOwner =
-        cause instanceof OwnedOutputFailure ? cause.cleanupOwner : undefined;
-      if (
-        cause instanceof OwnedOutputFailure &&
-        cause.capabilityError !== undefined
-      )
+        cause instanceof OwnedCommandOutputFailure
+          ? cause.cleanupOwner
+          : undefined;
+      const capabilityError =
+        cause instanceof OwnedCommandOutputFailure &&
+        ownedCause instanceof OwnedCommandFailure &&
+        ownedCause.cause instanceof AnalysisCapabilityUnavailableError
+          ? ownedCause.cause
+          : undefined;
+      if (capabilityError !== undefined)
         earlyFailure = new AnalysisCapabilityUnavailableError(
-          cause.capabilityError.providerId,
-          cause.capabilityError.operation,
-          cause.capabilityError.reason,
+          capabilityError.providerId,
+          capabilityError.operation,
+          capabilityError.reason,
           {
-            cause: cause.capabilityError,
-            ...(cause.capabilityError.diagnostics === undefined
+            cause: capabilityError,
+            ...(capabilityError.diagnostics === undefined
               ? {}
-              : { diagnostics: cause.capabilityError.diagnostics }),
-            ...(cause.capabilityError.capturedOutput === undefined
+              : { diagnostics: capabilityError.diagnostics }),
+            ...(capabilityError.capturedOutput === undefined
               ? {}
-              : { capturedOutput: cause.capabilityError.capturedOutput }),
-            ...(cause.capabilityError.partialObservation === undefined
+              : { capturedOutput: capabilityError.capturedOutput }),
+            ...(capabilityError.partialObservation === undefined
               ? {}
               : {
-                  partialObservation: cause.capabilityError.partialObservation,
+                  partialObservation: capabilityError.partialObservation,
                 }),
-            ...(cause.capabilityError.userMessage === undefined
+            ...(capabilityError.userMessage === undefined
               ? {}
-              : { userMessage: cause.capabilityError.userMessage }),
-            retry: cause.capabilityError.retry,
+              : { userMessage: capabilityError.userMessage }),
+            retry: capabilityError.retry,
             ...ownedCleanupOptions(cause),
           },
         );
@@ -852,7 +842,7 @@ export class ReverseEngineeringService {
       const admissionFailure =
         cause instanceof ProcessAdmissionError
           ? cause
-          : cause instanceof OwnedOutputFailure &&
+          : cause instanceof OwnedCommandOutputFailure &&
               cause.cause instanceof ProcessAdmissionError
             ? cause.cause
             : undefined;
@@ -949,7 +939,7 @@ export class ReverseEngineeringService {
       if (
         earlyFailure === undefined &&
         (capture === undefined ||
-          (cause instanceof OwnedOutputFailure && cause.launchFailure) ||
+          (cause instanceof OwnedCommandOutputFailure && cause.launchFailure) ||
           code === "ENOENT" ||
           code === "EACCES" ||
           code === "EPERM" ||
@@ -1047,7 +1037,7 @@ export class ReverseEngineeringService {
             ...reverseCommandTimeoutGuidance(provider, timeoutMs),
           });
         if (
-          cause instanceof OwnedOutputFailure &&
+          cause instanceof OwnedCommandOutputFailure &&
           cause.cleanup !== undefined
         ) {
           cleanupIncomplete = true;
@@ -1073,7 +1063,7 @@ export class ReverseEngineeringService {
         }
         if (
           failure === undefined &&
-          cause instanceof OwnedOutputFailure &&
+          cause instanceof OwnedCommandOutputFailure &&
           cause.collectionFailure
         )
           failure = new AnalysisOutputError(
@@ -1530,10 +1520,7 @@ export class ReverseEngineeringService {
         timeout: timeoutMs,
         maxBuffer: outputBudgetBytes,
       });
-      if (
-        output.stdoutInvalidUtf8 === true ||
-        output.stderrInvalidUtf8 === true
-      )
+      if (output.stdoutInvalidUtf8 || output.stderrInvalidUtf8)
         return ok({
           status: "undecodable",
           diagnostics: versionProbeDiagnostics(0, output),
@@ -1541,7 +1528,7 @@ export class ReverseEngineeringService {
       const line = output.stdout.split(/\r?\n/u, 1)[0] ?? "";
       const banner = utf8HeadExcerpt(line, VERSION_PROBE_TEXT_BYTES);
       const identification =
-        banner.truncated || output.outputTruncated === true
+        banner.truncated || output.outputTruncated
           ? undefined
           : probe.identify(line.trim());
       return ok(
@@ -1563,10 +1550,12 @@ export class ReverseEngineeringService {
       const capture = execFileOutputFailure(cause);
       const code = capture?.code ?? commandFailureCode(cause);
       const cleanupOwner =
-        cause instanceof OwnedOutputFailure ? cause.cleanupOwner : undefined;
+        cause instanceof OwnedCommandOutputFailure
+          ? cause.cleanupOwner
+          : undefined;
       const preparation = ownershipPreparationFailure(cause);
       const capacity = preparationHostCapacityFailure(
-        cause instanceof OwnedOutputFailure ? cause.cause : cause,
+        cause instanceof OwnedCommandOutputFailure ? cause.cause : cause,
       );
       const preparationFailure =
         preparation === undefined
@@ -1619,7 +1608,10 @@ export class ReverseEngineeringService {
             cleanupOwner,
           ),
         );
-      if (cause instanceof OwnedOutputFailure && cause.cleanup !== undefined)
+      if (
+        cause instanceof OwnedCommandOutputFailure &&
+        cause.cleanup !== undefined
+      )
         return err(
           this.#registerCleanupFailure(
             code === "ETIMEDOUT"
@@ -1748,173 +1740,10 @@ const versionProbeDiagnostics = (
   };
 };
 
-type RetainedCleanupOwner = Pick<ProviderProcessSupervisor, "stop">;
-
-interface OwnedOutputFailureOptions {
-  readonly stdout: string;
-  readonly stderr: string;
-  readonly code: number | string | null;
-  readonly signal: string | null;
-  readonly outputTruncated: boolean;
-  readonly stdoutInvalidUtf8: boolean;
-  readonly stderrInvalidUtf8: boolean;
-  readonly stdoutBytes: number;
-  readonly stderrBytes: number;
-  readonly capabilityError?: AnalysisCapabilityUnavailableError;
-  readonly collectionFailure?: boolean;
-  readonly cleanup?: AnalysisCleanupObservation;
-  readonly cleanupOwner?: RetainedCleanupOwner;
-  readonly cause?: unknown;
-  readonly launchFailure?: boolean;
-}
-
-class OwnedOutputFailure extends Error {
-  readonly stdout: string;
-  readonly stderr: string;
-  readonly code: number | string | null;
-  readonly signal: string | null;
-  readonly outputTruncated: boolean;
-  readonly stdoutInvalidUtf8: boolean;
-  readonly stderrInvalidUtf8: boolean;
-  readonly stdoutBytes: number;
-  readonly stderrBytes: number;
-  readonly capabilityError: AnalysisCapabilityUnavailableError | undefined;
-  readonly collectionFailure: boolean;
-  readonly cleanup: AnalysisCleanupObservation | undefined;
-  readonly cleanupOwner: RetainedCleanupOwner | undefined;
-  readonly launchFailure: boolean;
-
-  constructor(options: OwnedOutputFailureOptions) {
-    super("Owned provider command did not produce a complete result.", {
-      cause: options.cause,
-    });
-    this.stdout = options.stdout;
-    this.stderr = options.stderr;
-    this.code = options.code;
-    this.signal = options.signal;
-    this.outputTruncated = options.outputTruncated;
-    this.stdoutInvalidUtf8 = options.stdoutInvalidUtf8;
-    this.stderrInvalidUtf8 = options.stderrInvalidUtf8;
-    this.stdoutBytes = options.stdoutBytes;
-    this.stderrBytes = options.stderrBytes;
-    this.capabilityError = options.capabilityError;
-    this.collectionFailure = options.collectionFailure ?? false;
-    this.cleanup = options.cleanup;
-    this.cleanupOwner = options.cleanupOwner;
-    this.launchFailure = options.launchFailure ?? false;
-  }
-}
-
-const runOwnedCommandOutput =
-  (
-    runOwned: typeof runOwnedCommand,
-    onCleanupOwner: (
-      owner: RetainedCleanupOwner,
-      cleanup: AnalysisCleanupObservation,
-    ) => void,
-  ): ReverseEngineeringCommandRunner =>
-  async (command, args, options) => {
-    const spawnEnv = { ...options.env };
-    try {
-      const snapshot = await runOwned(
-        {
-          command,
-          arguments: [...args],
-          runId: randomUUID(),
-          expectedCommand: null,
-          env: spawnEnv,
-          hostEnvironment: {},
-          sweepTokenOwnedProcesses: true,
-        },
-        {
-          timeoutMs: options.timeout,
-          diagnosticBytes: options.maxBuffer,
-          acceptNonZeroExit: true,
-        },
-        { signal: options.signal },
-      );
-      const captured = capturedProviderOutput(snapshot);
-      const output = {
-        stdout: captured.stdout,
-        stderr: captured.stderr,
-        outputTruncated: captured.truncated,
-        stdoutInvalidUtf8: snapshot.stdout.invalidUtf8 === true,
-        stderrInvalidUtf8: snapshot.stderr.invalidUtf8 === true,
-        stdoutBytes: snapshot.stdout.bytes,
-        stderrBytes: snapshot.stderr.bytes,
-      };
-      if (snapshot.signal !== null && snapshot.signal !== undefined)
-        throw new OwnedOutputFailure({
-          ...output,
-          code: captured.exit_code ?? null,
-          signal: snapshot.signal,
-        });
-      if (snapshot.exitCode !== 0)
-        throw new OwnedOutputFailure({
-          ...output,
-          code: captured.exit_code ?? null,
-          signal: null,
-        });
-      return output;
-    } catch (cause) {
-      if (!(cause instanceof OwnedCommandFailure)) throw cause;
-      if (cause.cleanupOwner !== undefined && cause.cleanupFailure !== null)
-        onCleanupOwner(cause.cleanupOwner, {
-          reason: cause.cleanupFailure,
-          resources: cause.resources,
-        });
-      const snapshot = cause.snapshot;
-      const launchErrorCode =
-        cause.cause instanceof Error
-          ? Reflect.get(cause.cause, "code")
-          : undefined;
-      const code =
-        cause.reason === "cancelled"
-          ? "ABORT_ERR"
-          : cause.reason === "timeout"
-            ? "ETIMEDOUT"
-            : cause.reason === "output-limit"
-              ? "ERR_CHILD_PROCESS_STDIO_MAXBUFFER"
-              : snapshot === null
-                ? typeof launchErrorCode === "string"
-                  ? launchErrorCode
-                  : "ERR_PROVIDER_LAUNCH"
-                : (snapshot.exitCode ?? null);
-      throw new OwnedOutputFailure({
-        stdout: snapshot?.stdout.text ?? "",
-        stderr: snapshot?.stderr.text ?? "",
-        code,
-        launchFailure: cause.reason === "process" && snapshot === null,
-        signal: snapshot?.signal ?? null,
-        outputTruncated: snapshot?.diagnosticTruncated === true,
-        stdoutInvalidUtf8: snapshot?.stdout.invalidUtf8 === true,
-        stderrInvalidUtf8: snapshot?.stderr.invalidUtf8 === true,
-        stdoutBytes: snapshot?.stdout.bytes ?? 0,
-        stderrBytes: snapshot?.stderr.bytes ?? 0,
-        ...(cause.cause instanceof AnalysisCapabilityUnavailableError
-          ? { capabilityError: cause.cause }
-          : {}),
-        ...(cause.collectionFailure ? { collectionFailure: true } : {}),
-        ...(cause.cleanupFailure === null
-          ? {}
-          : {
-              cleanup: {
-                reason: cause.cleanupFailure,
-                resources: cause.resources,
-              },
-            }),
-        ...(cause.cleanupOwner === undefined
-          ? {}
-          : { cleanupOwner: cause.cleanupOwner }),
-        cause,
-      });
-    }
-  };
-
 const ownedCleanupOptions = (
   cause: unknown,
 ): { readonly cleanup?: AnalysisCleanupObservation } =>
-  cause instanceof OwnedOutputFailure && cause.cleanup !== undefined
+  cause instanceof OwnedCommandOutputFailure && cause.cleanup !== undefined
     ? { cleanup: cause.cleanup }
     : {};
 
@@ -1922,7 +1751,7 @@ const runtimeControlPreparationError = (
   cause: unknown,
 ): RuntimeControlUnavailableError | undefined => {
   if (cause instanceof RuntimeControlUnavailableError) return cause;
-  if (cause instanceof OwnedOutputFailure)
+  if (cause instanceof OwnedCommandOutputFailure)
     return runtimeControlPreparationError(cause.cause);
   if (cause instanceof OwnedCommandFailure && cause.reason === "process")
     return runtimeControlPreparationError(cause.cause);
@@ -1938,7 +1767,8 @@ interface OwnershipPreparationFailure {
 const ownershipPreparationFailure = (
   cause: unknown,
 ): OwnershipPreparationFailure | undefined => {
-  const ownedCause = cause instanceof OwnedOutputFailure ? cause.cause : cause;
+  const ownedCause =
+    cause instanceof OwnedCommandOutputFailure ? cause.cause : cause;
   const inspection = processInspectionFailure(ownedCause);
   return inspection === undefined ||
     !(cause instanceof Error) ||
@@ -2134,7 +1964,7 @@ const commandCancelled = (
   code: string | number | undefined,
 ): boolean => {
   if (
-    cause instanceof OwnedOutputFailure &&
+    cause instanceof OwnedCommandOutputFailure &&
     cause.cause instanceof OwnedCommandFailure
   )
     return cause.cause.reason === "cancelled";

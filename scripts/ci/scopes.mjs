@@ -280,6 +280,8 @@ export const PATH_SCOPES = {
   reverse_tools: [
     ".github/workflows/mutation.yml",
     "src/application/reverse/**",
+    "src/providers/OwnedCommandOutput.ts",
+    "src/providers/OwnedCommandOutput.test.ts",
     "src/application/binary/BinarySession.ts",
     "src/cutter/**",
     "src/domain/analysisResourceLimits.ts",

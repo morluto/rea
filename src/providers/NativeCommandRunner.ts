@@ -5,9 +5,12 @@ import {
   type FileStatStamp,
 } from "../filesystem/FileStatStamp.js";
 import type { ProcessInspectionFailure } from "../process/ProcessInspectionCleanup.js";
-import { capturedProviderOutput } from "../process/capturedProviderOutput.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { processInspectionFailure } from "./OwnedCommandCleanup.js";
+import {
+  ownedCommandOutputFromSnapshot,
+  type OwnedCommandOutput,
+} from "./OwnedCommandOutput.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
@@ -22,7 +25,6 @@ import {
 } from "../process/OwnedCommand.js";
 import type {
   OwnedProviderProcessSpawnOptions,
-  ProviderProcessSnapshot,
   ProviderProcessSupervisor,
   SpawnedOwnedProviderProcess,
 } from "../process/ProviderProcess.js";
@@ -575,16 +577,17 @@ const captureProcess = async (
       },
       launcher === undefined ? {} : { launcher },
     );
-    return ok(processCaptureFromSnapshot(snapshot));
+    return ok(processCapture(ownedCommandOutputFromSnapshot(snapshot)));
   } catch (cause: unknown) {
     if (cause instanceof OwnedCommandFailure) {
-      const capture =
+      const output =
         cause.snapshot === null
           ? null
-          : failureCapture(
-              processCaptureFromSnapshot(cause.snapshot),
-              cause.snapshot.diagnosticTruncated === true,
-            );
+          : ownedCommandOutputFromSnapshot(cause.snapshot);
+      const capture =
+        output === null
+          ? null
+          : failureCapture(processCapture(output), output.outputTruncated);
       return err(
         new NativeCommandFailure(
           tool,
@@ -630,19 +633,14 @@ const processFailureReason = (
     ? "nonzero-exit"
     : "io";
 
-const processCaptureFromSnapshot = (
-  snapshot: ProviderProcessSnapshot,
-): ProcessCapture => {
-  const captured = capturedProviderOutput(snapshot);
-  return {
-    stdout: captured.stdout,
-    stderr: captured.stderr,
-    stdoutBytes: snapshot.stdout.bytes,
-    stderrBytes: snapshot.stderr.bytes,
-    exitCode: captured.exit_code ?? null,
-    signal: captured.signal ?? null,
-  };
-};
+const processCapture = (output: OwnedCommandOutput): ProcessCapture => ({
+  stdout: output.stdout,
+  stderr: output.stderr,
+  stdoutBytes: output.stdoutBytes,
+  stderrBytes: output.stderrBytes,
+  exitCode: output.code,
+  signal: output.signal,
+});
 
 const hashFile = (path: string, signal?: AbortSignal): Promise<string> =>
   new Promise((resolve, reject) => {
