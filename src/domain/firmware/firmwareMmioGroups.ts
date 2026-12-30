@@ -1,5 +1,6 @@
 import { compareBigInt as compareBigints } from "../compareBigInt.js";
 import { boundedList } from "../boundedList.js";
+import { jsonStringByteLength } from "../jsonStringByteLength.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import {
   formatHexAddress,
@@ -95,7 +96,7 @@ export class MmioGroupIndex<T> {
 }
 
 export const mmioGroupNameBytes = (identity: MmioGroupIdentity): number =>
-  identity.kind === "page" ? 0 : Buffer.byteLength(identity.name, "utf8");
+  identity.kind === "page" ? 0 : jsonStringByteLength(identity.name) - 2;
 
 const groupAccess = (access: FirmwareMmioAccess) =>
   mmioGroupIdentity({
@@ -116,7 +117,7 @@ const groupBytes = (
   let bytes =
     BASE_GROUP_JSON_BYTES + nameBytes * 2 + (shownAddresses + samples) * 22;
   for (const name of registerNames) {
-    bytes += Buffer.byteLength(name, "utf8") + 3;
+    bytes += jsonStringByteLength(name) - 2 + 3;
   }
   return bytes;
 };

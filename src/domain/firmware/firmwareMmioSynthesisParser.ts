@@ -1,5 +1,6 @@
 import { boundedList } from "../boundedList.js";
 import { CoverageAccumulator } from "../coverageAccumulator.js";
+import { jsonStringByteLength } from "../jsonStringByteLength.js";
 import {
   decodeLimit,
   malformedInput,
@@ -249,7 +250,7 @@ export const parseFirmwareMmioSynthesis = (
   try {
     const anomalies: string[] = [];
     for (const skippedMsg of svdSkipped) {
-      chargeRepresentation(Buffer.byteLength(skippedMsg, "utf8") + 8);
+      chargeRepresentation(jsonStringByteLength(skippedMsg) - 2 + 8);
       anomalies.push(skippedMsg);
     }
     const limitations: string[] = [];
@@ -314,7 +315,7 @@ export const parseFirmwareMmioSynthesis = (
               synthHex,
               svdHit.candidatePeripherals,
             );
-            chargeRepresentation(Buffer.byteLength(message, "utf8") + 8);
+            chargeRepresentation(jsonStringByteLength(message) - 2 + 8);
             anomalies.push(message);
           }
         } else if (resolved !== null) {
@@ -328,8 +329,12 @@ export const parseFirmwareMmioSynthesis = (
             cand.highMnemonic.length +
             cand.lowMnemonic.length +
             cand.pattern.length +
-            Buffer.byteLength(peripheralName ?? "", "utf8") +
-            Buffer.byteLength(registerName ?? "", "utf8"),
+            (peripheralName === null
+              ? 0
+              : jsonStringByteLength(peripheralName) - 2) +
+            (registerName === null
+              ? 0
+              : jsonStringByteLength(registerName) - 2),
         );
 
         if (cand.accessKind === "load") loadCount += 1;
