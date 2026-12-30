@@ -59,6 +59,35 @@ describe("successful CLI token windows", () => {
     },
   );
 
+  it.each([
+    ["--token-limit", "1000"],
+    ["--token-offset", "0"],
+  ])(
+    "omits a missing selection from a fitting full-output Markdown window (%s %s)",
+    async (...windowFlags) => {
+      const render = async (...flags: string[]) => {
+        const { output, text } = captureResultOutput([
+          "fixture",
+          "--format",
+          "md",
+          "--full-output",
+          "--filter-output",
+          "missing",
+          ...flags,
+        ]);
+        await output?.write(
+          { value: 1 },
+          { command: "fixture", duration: "0ms" },
+        );
+        return text();
+      };
+      const page = await render(...windowFlags);
+      expect(page).not.toContain("undefined");
+      expect(page).toContain("## meta");
+      expect(page).toBe(await render());
+    },
+  );
+
   it("preserves an existing final newline when the whole result fits", async () => {
     const page = await renderWindow("abcdefghij\n", 0, 1000);
     expect(page.handled).toBe(true);
