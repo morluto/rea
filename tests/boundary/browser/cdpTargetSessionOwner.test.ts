@@ -161,7 +161,9 @@ it.each(["success", "failure"] as const)(
     const first = owner.finish(connection, cleanup);
     await child.reached(first, "child cleanup");
     const second = owner.finish(
-      connection.withOperation("inspect_web_page", 1_000),
+      connection
+        .withOperation("list_browser_targets", 2_000)
+        .withOperation("inspect_web_page", 1_000),
       cleanup,
     );
     const duringCleanup =
