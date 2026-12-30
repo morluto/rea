@@ -1425,8 +1425,8 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
   "rea-dotnet-static": inProcess(
     covered(
       test(
-        "tests/acceptance/managedMemberPointers.test.ts",
-        "CLI and stdio MCP retain physical member identities through reordered pointers",
+        "tests/acceptance/managedMetadataDelta.test.ts",
+        "keeps EnC baseline-dependent metadata unknown through CLI and stdio MCP, then compares retained sources after deletion",
       ),
     ),
     covered(
