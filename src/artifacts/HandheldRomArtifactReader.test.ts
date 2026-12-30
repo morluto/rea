@@ -95,6 +95,23 @@ describe("Game Boy ROM reader", () => {
     },
   );
 
+  it("carries an unassigned destination through inventory with valid checksums", async () => {
+    const rom = gameBoyRom({ destinationCode: 0x80 });
+    const graph = await inventoryArtifact(await write(rom, "game.gbc"));
+    expect(graph.manifest.root_format).toBe("game-boy-rom");
+    expect(graph.manifest.root_sha256).toBe(sha256(rom));
+    expect(graph.coverage.status).toBe("unknown");
+    expect(
+      graph.occurrences.find((row) => row.logical_path === ".")
+        ?.format_metadata,
+    ).toMatchObject({
+      kind: "game-boy-rom",
+      destination_code: 0x80,
+      destination: null,
+      header_checksum: { status: "match" },
+      global_checksum: { status: "match" },
+    });
+  });
   it("inventories a bad global checksum as unknown coverage", async () => {
     const rom = gameBoyRom({ badGlobalChecksum: true });
     const graph = await inventoryArtifact(await write(rom, "game.gbc"));
