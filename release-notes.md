@@ -6996,6 +6996,7 @@
 * **setup:** share the mise package installation fixture ([#18514](https://github.com/morluto/rea/issues/18514)) ([84a535d](https://github.com/morluto/rea/commit/84a535d6aba1256365be7875cdc054df9a3487e0))
 * **setup:** share the npm dispatcher file fixture ([#18607](https://github.com/morluto/rea/issues/18607)) ([4f1cd53](https://github.com/morluto/rea/commit/4f1cd5336f11947c62102a8ce19ed3a174d8bbd8))
 * **setup:** share TOML CLI round-trip checks ([#18542](https://github.com/morluto/rea/issues/18542)) ([efe921f](https://github.com/morluto/rea/commit/efe921f5a49aa7f8aa63df7052da83c3e5f6788b))
+* **setup:** stop repeating launcher and Hermes lifecycles ([#26598](https://github.com/morluto/rea/issues/26598)) ([ddab028](https://github.com/morluto/rea/commit/ddab028d7bac45fc2a2db238375c8547037d580e))
 * **setup:** table DeepSeek Harness repairs and removals ([#25811](https://github.com/morluto/rea/issues/25811)) ([2d738ca](https://github.com/morluto/rea/commit/2d738cab2a26a4fefb2491d80dae711ef5ef543a))
 * **setup:** table Pi project-scope reports ([#25825](https://github.com/morluto/rea/issues/25825)) ([49872a7](https://github.com/morluto/rea/commit/49872a7b8e001229a639528648545c2cdb948b5e))
 * **setup:** use the shared file helper for client dialects ([#24743](https://github.com/morluto/rea/issues/24743)) ([f2275d2](https://github.com/morluto/rea/commit/f2275d28d1936ee2a363423eaa35e705ccd1306c))
