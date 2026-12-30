@@ -71,9 +71,12 @@ export const dyldSliceRefusal = (
 ): string | null => {
   if (isMissingUuidDyldFailure(capture)) return MISSING_UUID_DIAGNOSTIC;
   const diagnostic = dyldFailureDiagnostic(capture);
-  return diagnostic !== null && UNSUPPORTED_SLICE_DIAGNOSTICS.has(diagnostic)
-    ? diagnostic
-    : null;
+  if (diagnostic === null) return null;
+  const refused =
+    capture.exitCode === 0
+      ? diagnostic !== `${capture.arguments[0]}:`
+      : UNSUPPORTED_SLICE_DIAGNOSTICS.has(diagnostic);
+  return refused ? diagnostic : null;
 };
 
 export const isUnbackedTextDyldFailure = (
@@ -113,7 +116,7 @@ export const dyldRefusalLimitation = (
   diagnostic: string,
 ): string =>
   mode === "imports"
-    ? `dyld_info -imports reported '${diagnostic}'; import observations are unavailable.`
+    ? `dyld_info -imports reported '${diagnostic}'; imports include nm symbol-table names only, without their libraries.`
     : `dyld_info -exports reported '${diagnostic}'; exports include nm symbol-table observations only.`;
 
 export const unusableNativeCommandOutput = (

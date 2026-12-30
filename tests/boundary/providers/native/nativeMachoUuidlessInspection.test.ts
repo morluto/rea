@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -100,6 +100,7 @@ class UuidlessDyldRunner implements NativeCommandRunner {
     this.fixture = new NativeFixtureRunner({
       lipo: "Non-fat file: fixture is architecture: arm64\n",
       dwarfdump: "",
+      "nm:-gju": "_puts\n",
     });
   }
 
@@ -238,7 +239,11 @@ it.for([1, 0])(
     expect(result.value.result).toMatchObject({
       uuid: null,
       load_commands: { exhaustive: true },
-      imports: { items: [], total: null, exhaustive: false },
+      imports: {
+        items: [expect.objectContaining({ name: "_puts", source: null })],
+        total: null,
+        exhaustive: false,
+      },
       exports: {
         items: expect.arrayContaining([
           expect.objectContaining({ name: "_main", source: "nm" }),
@@ -257,7 +262,7 @@ it.for([1, 0])(
       ]),
     });
     expect(result.value.limitations).toContain(
-      "dyld_info -imports reported 'missing LC_UUID load command'; import observations are unavailable.",
+      "dyld_info -imports reported 'missing LC_UUID load command'; imports include nm symbol-table names only, without their libraries.",
     );
     expect(result.value.limitations).toContain(
       "dyld_info -exports reported 'missing LC_UUID load command'; exports include nm symbol-table observations only.",
@@ -385,7 +390,11 @@ it("delivers partial UUID-less inspection Evidence through production MCP", asyn
   expect(inspected.structuredContent).toMatchObject({
     normalized_result: {
       uuid: null,
-      imports: { items: [], total: null, exhaustive: false },
+      imports: {
+        items: [expect.objectContaining({ name: "_puts", source: null })],
+        total: null,
+        exhaustive: false,
+      },
       exports: {
         items: expect.arrayContaining([
           expect.objectContaining({ name: "_main", source: "nm" }),
@@ -394,21 +403,34 @@ it("delivers partial UUID-less inspection Evidence through production MCP", asyn
         exhaustive: false,
       },
       limitations: expect.arrayContaining([
-        "dyld_info -imports reported 'missing LC_UUID load command'; import observations are unavailable.",
+        "dyld_info -imports reported 'missing LC_UUID load command'; imports include nm symbol-table names only, without their libraries.",
       ]),
     },
   });
 });
 
 it.each([
-  { diagnostic: "unknown platform", commands: undefined },
-  { diagnostic: "old arm64e bind opcodes not supported", commands: undefined },
-  { diagnostic: segCountDiagnostic, commands: trailingDwarfChainedImage() },
+  { diagnostic: "unknown platform", exitCode: 1, commands: undefined },
+  {
+    diagnostic: "old arm64e bind opcodes not supported",
+    exitCode: 1,
+    commands: undefined,
+  },
+  {
+    diagnostic: segCountDiagnostic,
+    exitCode: 1,
+    commands: trailingDwarfChainedImage(),
+  },
+  {
+    diagnostic: "segment '__DWARF' filesize exceeds vmsize",
+    exitCode: 0,
+    commands: undefined,
+  },
 ])(
-  "keeps nm exports and the load table when dyld_info refuses the slice with $diagnostic",
-  async ({ diagnostic, commands }) => {
+  "keeps nm symbols and the load table when dyld_info exits $exitCode refusing the slice with $diagnostic",
+  async ({ diagnostic, exitCode, commands }) => {
     const target = await makeTarget("refused-slice", 2, true, commands);
-    const runner = new UuidlessDyldRunner(diagnostic);
+    const runner = new UuidlessDyldRunner(diagnostic, "", null, exitCode);
     const result = await new NativeMacOSProvider({}, runner, "darwin")
       .createClient(target)
       .execute("inspect_macho", {});
@@ -417,12 +439,18 @@ it.each([
       true,
     );
     if (!result.ok) return;
-    const importsLimitation = `dyld_info -imports reported '${diagnostic}'; import observations are unavailable.`;
+    const importsLimitation = `dyld_info -imports reported '${diagnostic}'; imports include nm symbol-table names only, without their libraries.`;
     const exportsLimitation = `dyld_info -exports reported '${diagnostic}'; exports include nm symbol-table observations only.`;
     expect(result.value.result).toMatchObject({
       load_commands: { exhaustive: true },
       imports: {
-        items: [],
+        items: [
+          expect.objectContaining({
+            name: "_puts",
+            name_status: "exact",
+            source: null,
+          }),
+        ],
         total: null,
         exhaustive: false,
         limitations: expect.arrayContaining([importsLimitation]),
@@ -444,6 +472,10 @@ it.each([
         tool: "nm",
         args: ["-gjU", "--no-dyldinfo", "-arch", "arm64", target.path],
       },
+      {
+        tool: "nm",
+        args: ["-gju", "--no-dyldinfo", "-arch", "arm64", target.path],
+      },
     ]);
     if (commands !== undefined) {
       expect(result.value.result).toMatchObject({
@@ -464,3 +496,27 @@ it.each([
     }
   },
 );
+
+it("reads a header without entries as an empty listing, not a refusal", async () => {
+  const target = await makeTarget("empty-listing", 2, true);
+  const runner = new NativeFixtureRunner({
+    lipo: "Non-fat file: fixture is architecture: arm64\n",
+    dwarfdump: "",
+    "dyld_info:-imports": dyldDiagnosticOutput(target.path, "-imports:"),
+    "dyld_info:-exports": dyldDiagnosticOutput(target.path, "-exports:"),
+    "nm:-gju": "_puts\n",
+  });
+  const run = vi.spyOn(runner, "run");
+  const result = await new NativeMacOSProvider({}, runner, "darwin")
+    .createClient(target)
+    .execute("inspect_macho", {});
+
+  expect(result).toMatchObject({
+    ok: true,
+    value: { result: { imports: { items: [] } } },
+  });
+  expect(JSON.stringify(result)).not.toContain("dyld_info -");
+  expect(run.mock.calls.map(([, arguments_]) => arguments_[0])).not.toContain(
+    "-gju",
+  );
+});

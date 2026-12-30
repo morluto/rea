@@ -364,11 +364,24 @@ export const inspectNativeMacho = async (
   const hasChainedFixups = load.commands.some(
     ({ kind }) => kind === "LC_DYLD_CHAINED_FIXUPS",
   );
+  const readImportNames = async () => {
+    const importNames = await runSliceCommand(SYMBOL_TABLE_IMPORTS);
+    if (!importNames.ok) return importNames;
+    captures.push(importNames.value);
+    return ok(parseNmSymbolNames(importNames.value.stdout));
+  };
   let parsedImports = parseDyldImports(
     sliceOutput(dyldImports),
     hasChainedFixups,
   );
-  if (parsedImports.needsNameInventory || parsedImports.needsImportTable) {
+  if (dyldSliceRefusal(dyldImports) !== null) {
+    const importNames = await readImportNames();
+    if (!importNames.ok) return importNames;
+    parsedImports = symbolTableImports(importNames.value);
+  } else if (
+    parsedImports.needsNameInventory ||
+    parsedImports.needsImportTable
+  ) {
     const chainedTable = hasChainedFixups
       ? await readChainedImportNames(context, binary, offset, size)
       : undefined;
@@ -389,13 +402,12 @@ export const inspectNativeMacho = async (
         limitations.push(
           `The chained-fixup import table is unusable (${chainedTable.error}); chained import names are matched against the undefined symbol table instead.`,
         );
-      const importNames = await runSliceCommand(SYMBOL_TABLE_IMPORTS);
+      const importNames = await readImportNames();
       if (!importNames.ok) return importNames;
-      captures.push(importNames.value);
       parsedImports = parseDyldImports(
         sliceOutput(dyldImports),
         hasChainedFixups,
-        parseNmSymbolNames(importNames.value.stdout),
+        importNames.value,
       );
     }
   }
@@ -498,8 +510,7 @@ const normalizeMacho = (
   const dyldExportsCapture = byTool("dyld_info", 1);
   const importsRefusal = dyldSliceRefusal(dyldImportsCapture);
   const exportsRefusal = dyldSliceRefusal(dyldExportsCapture);
-  const imports =
-    importsRefusal === null ? parsedImports.map(withRuntimeName) : [];
+  const imports = parsedImports.map(withRuntimeName);
   const nmNames =
     precomputedExports?.nmNames ?? parseNmSymbolNames(exportNames.stdout);
   const dyldExports =
@@ -718,6 +729,23 @@ const parseNmSymbolNames = (output: string): ReadonlySet<string> => {
   for (const name of output.split("\n")) if (name.length !== 0) names.add(name);
   return names;
 };
+
+const symbolTableImports = (
+  names: ReadonlySet<string>,
+): ReturnType<typeof parseDyldImports> => ({
+  items: [...names].map((name) => ({
+    name,
+    raw_name: null,
+    name_status: "exact",
+    addend: null,
+    address: null,
+    weak: null,
+    reexport: null,
+    source: null,
+  })),
+  needsNameInventory: false,
+  needsImportTable: false,
+});
 
 const covered = <Value>(
   items: readonly Value[],
