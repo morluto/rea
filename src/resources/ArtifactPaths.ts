@@ -61,7 +61,7 @@ export const withoutRedundantSegments = (name: string): string =>
   name.startsWith("/") ? name : name.replace(REDUNDANT_SEGMENTS, "$1");
 
 export const redundantSegmentsLimitation = (
-  format: "ZIP" | "tar",
+  format: "ZIP" | "tar" | "cpio",
   members: number,
   prefix: "./" | ".\\" = "./",
 ): string =>

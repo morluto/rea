@@ -6,6 +6,7 @@ import {
   type ArtifactReaderLimitParameter,
   artifactMemberCountSelected,
   DEFAULT_ANDROID_VBMETA_READER_LIMITS,
+  DEFAULT_CPIO_READER_LIMITS,
   DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS,
   DEFAULT_UBI_IMAGE_READER_LIMITS,
   DEFAULT_ZIP_READER_LIMITS,
@@ -125,4 +126,16 @@ it("takes member counts from the shared setting unless a reader selects its own"
         `artifact_limits.${reader}.resource_count`,
       ),
     ).toBe(true);
+});
+
+it("resolves cpio admission and keeps Evidence recorded before it", () => {
+  expect(
+    resolveArtifactReaderLimits({ cpio: { path_bytes: 255 } }).cpio,
+  ).toEqual({ ...DEFAULT_CPIO_READER_LIMITS, path_bytes: 255 });
+  const { cpio: _omitted, ...recorded } = resolveArtifactReaderLimits();
+  expect(artifactReaderLimitsSchema.parse(recorded)).toEqual(recorded);
+  expect(
+    artifactReaderLimitsInputSchema.safeParse({ cpio: { metadata_bytes: 0 } })
+      .success,
+  ).toBe(false);
 });

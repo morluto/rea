@@ -34,6 +34,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   jimage: "archive",
   tar: "archive",
   ar: "archive",
+  cpio: "archive",
   "dotnet-resources": "archive",
   dds: "archive",
   glb: "archive",
