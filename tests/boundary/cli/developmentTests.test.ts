@@ -10,6 +10,7 @@ import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
+import { zstdCompressSync } from "node:zlib";
 
 import { describe, expect, it } from "vitest";
 
@@ -540,18 +541,20 @@ it("shares canonical schemas only for the lifetime of the fast built run", async
     await copyFile(file, join(root, file));
   await mkdir(join(root, ".cache"), { recursive: true });
   await writeFile(
-    join(root, ".cache/ci-fast-test-data.json"),
-    JSON.stringify({
-      cliDetailCommands: ["shared-example"],
-      schemas: [
-        { name: "discover", output: { type: "array" } },
-        {
-          name: "inspect",
-          input: { type: "string" },
-          output: { type: "object" },
-        },
-      ],
-    }),
+    join(root, ".cache/ci-fast-test-data.json.zst"),
+    zstdCompressSync(
+      JSON.stringify({
+        cliDetailCommands: ["shared-example"],
+        schemas: [
+          { name: "discover", output: { type: "array" } },
+          {
+            name: "inspect",
+            input: { type: "string" },
+            output: { type: "object" },
+          },
+        ],
+      }),
+    ),
   );
   await writeFile(
     join(root, "src/sharedSchemas.test.ts"),
