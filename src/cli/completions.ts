@@ -210,8 +210,7 @@ export const createCliCompletions = (
       VALUED_OUTPUT_FLAGS.has(previous);
     const suppressOutputValueCandidates =
       pendingOutputValue &&
-      (previous !== "--format" ||
-        (current.startsWith("--") && current.includes("=")));
+      (previous !== "--format" || current.startsWith("-"));
     const input = [cli.name, ...before, current];
     const doctor = before[0] === "mcp" && before[1] === "doctor";
     const candidates =
