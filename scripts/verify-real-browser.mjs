@@ -75,9 +75,8 @@ const scenarioEnv = {
 };
 
 await requireOrdinaryWindowsVerifierCaller();
-const scenarioCommands = await createVerifierCommands();
 const runScenarioCli = (scenario, env) =>
-  runBrowserScenarioCli(scenario, scenarioCommands, env);
+  runBrowserScenarioCli(scenario, createVerifierCommands, env);
 let site;
 let browser;
 let pageProxy;
@@ -373,7 +372,7 @@ await withVerifierCleanup(async () => {
   const scenarioFailure = await verifyScenarioFailureEvidence(
     executable,
     site.origin,
-    scenarioCommands,
+    runScenarioCli,
   );
   const scenarioResults = JSON.stringify([
     attachedScenario,
@@ -465,7 +464,6 @@ await withVerifierCleanup(async () => {
     verified: true,
   };
 }, [
-  () => scenarioCommands.close(),
   async () => {
     if (pageProxy !== undefined) {
       process.stderr.write("Browser verifier cleanup: closing page proxy\n");
