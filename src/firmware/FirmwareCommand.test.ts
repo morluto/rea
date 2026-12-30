@@ -36,6 +36,36 @@ import {
 
 const it = test.skipIf(process.platform !== "linux");
 
+type FirmwareCommandInput = Parameters<typeof runFirmwareCommand>[0];
+
+const analysisDeadline = (
+  signal: AbortSignal = new AbortController().signal,
+  timeoutMs = 30_000,
+) => ({
+  phase: "analysis" as const,
+  signal,
+  timeoutMs,
+  expiresAtMs: performance.now() + timeoutMs,
+});
+
+const runCommand = (
+  input: Partial<FirmwareCommandInput> &
+    Pick<
+      FirmwareCommandInput,
+      "command" | "limiter" | "cwd" | "signal" | "deadline" | "launcher"
+    >,
+) =>
+  runFirmwareCommand({
+    resources: createTestArtifactResourceScope(),
+    fileSizeCeiling: Number.MAX_SAFE_INTEGER,
+    engine: "binwalk",
+    operation: "inspect_firmware_regions",
+    args: [],
+    environment: process.env,
+    retainCleanup: vi.fn(),
+    ...input,
+  });
+
 it.each([
   { source: "analysis", wrapped: false },
   { source: "caller", wrapped: false },
@@ -51,23 +81,13 @@ it.each([
         ? new DOMException("selected deadline", "TimeoutError")
         : { caller: "opaque admission cancellation" };
     const retainCleanup = vi.fn();
-    const failure: unknown = await runFirmwareCommand({
-      resources: createTestArtifactResourceScope(),
-      fileSizeCeiling: Number.MAX_SAFE_INTEGER,
-      engine: "binwalk",
-      operation: "inspect_firmware_regions",
+    const failure: unknown = await runCommand({
       command: "/usr/bin/true",
       limiter: "/usr/bin/true",
       args: ["--version"],
       cwd: await createTestTempDirectory("rea-firmware-admission-"),
-      environment: process.env,
       signal: AbortSignal.any([analysis.signal, caller.signal]),
-      deadline: {
-        phase: "analysis",
-        signal: analysis.signal,
-        timeoutMs: 1234,
-        expiresAtMs: performance.now() + 1234,
-      },
+      deadline: analysisDeadline(analysis.signal, 1234),
       launcher: async (options) => {
         const admission = wrapped
           ? undefined
@@ -125,33 +145,23 @@ test.each([
     );
     const source =
       kind === "direct" ? cancelled : kind.endsWith("batch") ? batch : physical;
-    const failure = await runFirmwareCommand({
-      resources: createTestArtifactResourceScope(),
-      fileSizeCeiling: Number.MAX_SAFE_INTEGER,
-      engine: "binwalk",
-      operation: "inspect_firmware_regions",
+    const failure = await runCommand({
       command: "/unused/binwalk",
       limiter: "/unused/prlimit",
-      args: [],
       cwd: "/unused",
       environment: {},
       signal: controller.signal,
-      deadline: {
-        phase: "analysis",
-        signal:
-          kind === "deadline-batch"
-            ? controller.signal
-            : new AbortController().signal,
-        timeoutMs: 30_000,
-        expiresAtMs: performance.now() + 30_000,
-      },
+      deadline: analysisDeadline(
+        kind === "deadline-batch"
+          ? controller.signal
+          : new AbortController().signal,
+      ),
       launcher: async () => {
         if (kind.startsWith("physical"))
           controller.abort(kind === "physical-identity" ? physical : reason);
         else if (kind === "deadline-batch") controller.abort(reason);
         throw source;
       },
-      retainCleanup: vi.fn(),
     }).catch((cause: unknown) => cause);
     if (!(failure instanceof AnalysisError)) throw failure;
     if (kind.startsWith("physical")) {
@@ -188,28 +198,16 @@ it("does not relabel an unrelated launch failure when a deadline also fires", as
   const analysis = new AbortController();
   const failure = new Error("distinct launch refusal");
   await expect(
-    runFirmwareCommand({
-      resources: createTestArtifactResourceScope(),
-      fileSizeCeiling: Number.MAX_SAFE_INTEGER,
-      engine: "binwalk",
-      operation: "inspect_firmware_regions",
+    runCommand({
       command: "/usr/bin/true",
       limiter: "/usr/bin/true",
-      args: [],
       cwd: await createTestTempDirectory("rea-firmware-admission-error-"),
-      environment: process.env,
       signal: analysis.signal,
-      deadline: {
-        phase: "analysis",
-        signal: analysis.signal,
-        timeoutMs: 1234,
-        expiresAtMs: performance.now() + 1234,
-      },
+      deadline: analysisDeadline(analysis.signal, 1234),
       launcher: async () => {
         analysis.abort();
         throw failure;
       },
-      retainCleanup: vi.fn(),
     }),
   ).rejects.toMatchObject({ _tag: "ProviderAdapterError", cause: failure });
 });
@@ -331,32 +329,19 @@ const signalledLauncher = (
   };
 };
 
-const analysisDeadline = (signal: AbortSignal) => ({
-  phase: "analysis" as const,
-  signal,
-  timeoutMs: 30_000,
-  expiresAtMs: performance.now() + 30_000,
-});
-
 test("projects the fixed CPU limit and captured output when firmware stops on SIGXCPU", async () => {
   const analysis = new AbortController();
-  const failure: unknown = await runFirmwareCommand({
-    resources: createTestArtifactResourceScope(),
-    fileSizeCeiling: Number.MAX_SAFE_INTEGER,
-    engine: "binwalk",
-    operation: "inspect_firmware_regions",
+  const failure: unknown = await runCommand({
     command: "/opt/binwalk",
     limiter: "/usr/bin/prlimit",
     args: ["--quiet"],
     cwd: await createTestTempDirectory("rea-firmware-signal-"),
-    environment: process.env,
     signal: analysis.signal,
     deadline: analysisDeadline(analysis.signal),
     launcher: signalledLauncher("SIGXCPU", {
       stdout: "scan ✓\n",
       stderr: "cpu limit\n",
     }),
-    retainCleanup: vi.fn(),
   }).catch((cause: unknown) => cause);
   if (!(failure instanceof AnalysisError)) throw failure;
   expect(failure).toMatchObject({ retryable: false });
@@ -395,16 +380,13 @@ test.each([
   async ({ inherited, limit, hostBound }) => {
     const root = await createTestTempDirectory("rea-firmware-fsize-signal-");
     const analysis = new AbortController();
-    const failure: unknown = await runFirmwareCommand({
-      resources: createTestArtifactResourceScope(),
+    const failure: unknown = await runCommand({
       fileSizeCeiling: inherited,
       engine: "unblob",
       operation: "extract_firmware",
       command: "/opt/unblob",
       limiter: "/usr/bin/prlimit",
-      args: [],
       cwd: root,
-      environment: process.env,
       signal: analysis.signal,
       deadline: analysisDeadline(analysis.signal),
       launcher: signalledLauncher("SIGXFSZ", {
@@ -412,7 +394,6 @@ test.each([
         stderr: "file limit\n",
       }),
       outputBudget: { root, bytes: sixteenMiB, entries: 10 },
-      retainCleanup: vi.fn(),
     }).catch((cause: unknown) => cause);
     if (!(failure instanceof AnalysisError)) throw failure;
     expect(failure).toMatchObject({ retryable: false });
@@ -483,26 +464,18 @@ test.each([
         throw refused;
       },
     );
-    const failure: unknown = await runFirmwareCommand({
-      resources: createTestArtifactResourceScope(),
+    const failure: unknown = await runCommand({
       engine: "unblob",
       operation: "extract_firmware",
       command: "/synthetic/unblob",
       limiter: "/synthetic/prlimit",
       fileSizeCeiling: inherited,
-      args: [],
       cwd: root,
       environment: {},
       signal: new AbortController().signal,
-      deadline: {
-        phase: "analysis",
-        signal: new AbortController().signal,
-        timeoutMs: 120_000,
-        expiresAtMs: performance.now() + 120_000,
-      },
+      deadline: analysisDeadline(undefined, 120_000),
       launcher,
       outputBudget: { root, bytes: selected, entries: 10 },
-      retainCleanup: vi.fn(),
     }).catch((cause: unknown) => cause);
     expect(failure).toMatchObject({ _tag: "ProviderAdapterError" });
     if (!(failure instanceof AnalysisError)) throw failure;
@@ -526,23 +499,12 @@ test.each([
     const retained: ProviderProcessSupervisor[] = [];
     let ownedProcess: ProviderProcessHandle | undefined;
     try {
-      const failure: unknown = await runFirmwareCommand({
-        resources: createTestArtifactResourceScope(),
-        engine: "binwalk",
-        operation: "inspect_firmware_regions",
+      const failure: unknown = await runCommand({
         command: process.execPath,
         limiter: process.execPath,
-        fileSizeCeiling: Number.MAX_SAFE_INTEGER,
-        args: [],
         cwd: root,
-        environment: process.env,
         signal: caller.signal,
-        deadline: {
-          phase: "analysis",
-          signal: new AbortController().signal,
-          timeoutMs: 30_000,
-          expiresAtMs: performance.now() + 30_000,
-        },
+        deadline: analysisDeadline(),
         launcher: async (options) => {
           const owned = await spawnOwnedProviderProcess({
             ...options,
@@ -753,23 +715,12 @@ test.skipIf(process.platform === "win32").each([
     let closed = false;
     let exited = false;
     try {
-      const failure: unknown = await runFirmwareCommand({
-        resources: createTestArtifactResourceScope(),
-        engine: "binwalk",
-        operation: "inspect_firmware_regions",
+      const failure: unknown = await runCommand({
         command: process.execPath,
         limiter: process.execPath,
-        fileSizeCeiling: Number.MAX_SAFE_INTEGER,
-        args: [],
         cwd: root,
-        environment: process.env,
         signal: caller.signal,
-        deadline: {
-          phase: "analysis",
-          signal: new AbortController().signal,
-          timeoutMs: 30_000,
-          expiresAtMs: performance.now() + 30_000,
-        },
+        deadline: analysisDeadline(),
         acceptReportedExtractionFailure: acceptFailure,
         launcher: async (options) => {
           const exitRelease = join(root, "exit-release");
