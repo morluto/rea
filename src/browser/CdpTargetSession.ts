@@ -169,34 +169,30 @@ export const openCdpEndpoint = async (
     MAX_NODE_TIMER_DELAY_MS,
     discoveryTimeoutMs + 1_000,
   );
-  const discoveryLimits = {
-    commandTimeoutMs: discoveryGuardTimeoutMs,
-    handshakeTimeoutMs: discoveryGuardTimeoutMs,
-  };
   return await withCdpDiscoveryDeadline(
     operation,
     signal,
     async (deadlineSignal) => {
-      const acquired = reuseBrowserSocket
+      const connection = reuseBrowserSocket
         ? await owner.acquireBrowserSocket(
             endpoint.url,
             operation,
             { signal: deadlineSignal },
-            discoveryLimits,
+            discoveryGuardTimeoutMs,
           )
-        : {
-            connection: await owner.connect(
-              endpoint.url,
-              operation,
-              { signal: deadlineSignal },
-              "browser-endpoint",
-              discoveryLimits,
-            ),
-            reused: false,
-          };
+        : await owner.connect(
+            endpoint.url,
+            operation,
+            { signal: deadlineSignal },
+            "browser-endpoint",
+            {
+              commandTimeoutMs: discoveryGuardTimeoutMs,
+              handshakeTimeoutMs: discoveryGuardTimeoutMs,
+            },
+          );
       try {
         const discovery = await discoverCdpBrowserSocket(
-          acquired.connection,
+          connection,
           endpoint.url,
           operation,
           deadlineSignal,
@@ -204,28 +200,25 @@ export const openCdpEndpoint = async (
         const selectedTimeout =
           commandTimeoutMs ?? DEFAULT_CDP_COMMAND_TIMEOUT_MS;
         if (reuseBrowserSocket) {
-          owner.admitBrowserSocket(endpoint.url, acquired.connection);
+          owner.admitBrowserSocket(endpoint.url, connection);
           return {
             discovery,
-            connection: acquired.connection.withOperation(
-              operation,
-              selectedTimeout,
-            ),
+            connection: connection.withOperation(operation, selectedTimeout),
           };
         }
-        acquired.connection.selectCommandTimeout(selectedTimeout);
+        connection.selectCommandTimeout(selectedTimeout);
         return {
           discovery,
-          connection: acquired.connection,
+          connection,
         };
       } catch (cause: unknown) {
         const releaseLeaseOnly =
           reuseBrowserSocket &&
           isAborted(deadlineSignal) &&
           cause instanceof AnalysisCancelledError &&
-          acquired.connection.isReusable();
+          connection.isReusable();
         return await failCdpOpenAfterCleanup(
-          acquired.connection,
+          connection,
           cause,
           operation,
           owner,

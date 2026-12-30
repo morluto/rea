@@ -31,15 +31,7 @@ it.each(["connect", "acquireBrowserSocket"] as const)(
     const failure = await (
       method === "connect"
         ? owner.connect(endpoint, "inspect_web_page", {}, "not-acquired")
-        : owner.acquireBrowserSocket(
-            endpoint,
-            "inspect_web_page",
-            {},
-            {
-              commandTimeoutMs: 100,
-              handshakeTimeoutMs: 100,
-            },
-          )
+        : owner.acquireBrowserSocket(endpoint, "inspect_web_page", {}, 100)
     ).catch((cause: unknown) => cause);
     expect(failure).toBeInstanceOf(AnalysisCapabilityUnavailableError);
     expect(failure).toMatchObject({
@@ -58,11 +50,11 @@ it("shares one socket when another discovery starts as the handshake returns", a
   const owner = new CdpTargetSessionOwner();
   const url = browser.browserWebSocketUrl;
   const discover = async () => {
-    const { connection } = await owner.acquireBrowserSocket(
+    const connection = await owner.acquireBrowserSocket(
       url,
       "list_browser_targets",
       {},
-      { commandTimeoutMs: 5_000, handshakeTimeoutMs: 5_000 },
+      5_000,
     );
     try {
       const inventory = await connection.send("Target.getTargets");
@@ -464,7 +456,6 @@ it.each(["upgrade rejection", "last waiter cancellation"] as const)(
       { controller: new AbortController(), operation: "list_browser_targets" },
       { controller: new AbortController(), operation: "inspect_web_page" },
     ] as const;
-    const limits = { commandTimeoutMs: 5_000, handshakeTimeoutMs: 5_000 };
     const url = `ws://127.0.0.1:${String(address.port)}/devtools/browser/cold`;
     callers[0].controller.signal.addEventListener("abort", (event) => {
       event.stopImmediatePropagation();
@@ -474,7 +465,7 @@ it.each(["upgrade rejection", "last waiter cancellation"] as const)(
         url,
         operation,
         { signal: controller.signal },
-        limits,
+        5_000,
       ),
     );
     const outcomes = pending.map((request) =>
