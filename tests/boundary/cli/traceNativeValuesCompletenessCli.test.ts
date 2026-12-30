@@ -1,3 +1,4 @@
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { noProviderEffects } from "../../fixtures/analysisExecution.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
 import { readFile, writeFile } from "node:fs/promises";
@@ -85,17 +86,14 @@ const serveTraceCli = async (
       runDirectAnalysis(dependencies, target, tool, arguments_, options),
   );
   return async (options: readonly string[]) => {
-    let stdout = "";
-    await cli.serve(
-      ["trace-native-values", path, "0x1000", "--max-depth", "1", ...options],
-      {
-        env: {},
-        stdout: (text) => {
-          stdout += text;
-        },
-        exit: () => undefined,
-      },
-    );
+    const { stdout } = await serveInProcessCli(cli, [
+      "trace-native-values",
+      path,
+      "0x1000",
+      "--max-depth",
+      "1",
+      ...options,
+    ]);
     return { path, output: JSON.parse(stdout) as unknown };
   };
 };

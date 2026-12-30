@@ -5,7 +5,6 @@ import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../contracts/native/binaryDia
 import { contractNamed } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import { inspectWithService } from "./contractCommandRunners.js";
-/** The canonical contract owns bounds, defaults and repeated numeric options. */
 export function registerRawRasterCommands(
   cli: CliInstance,
   logger: Logger,

@@ -79,7 +79,6 @@ export const exportStructuredRasterResourcesInputSchema =
       }),
     })
     .superRefine(refineStructuredControls);
-/** Normalized mappings are hash-linked separately, not copied into this receipt. */
 export const rasterExportResolvedControlsSchema = exportRequestShape
   .omit({
     path: true,

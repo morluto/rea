@@ -13,8 +13,13 @@ it.each([
   ["\u00a0🙂\ufeff", "&#160;🙂&#65279;"],
   ["\u00a0\u0000\u202f", "&#160;\\\\u0000&#8239;"],
   ["\u00a0\r\n\u202f", "&#160;<br>&#8239;"],
-  ["\v \u00a0x\u202f \f", "\v \u00a0x\u202f \f"],
-  [" \v\u00a0x\u202f\f ", "&#32;\v\u00a0x\u202f\f&#32;"],
+  [
+    "\tx-);-)\r\n&);(\rB-)\nY-) ; ",
+    "&#9;x-&#41;&#59;-)<br>&amp;)&#59;(<br>B-&#41;<br>Y-) ;&#32;",
+  ],
+  ["\v \u00a0x\u202f \f", "&#11;&#32;&#160;x&#8239;&#32;&#12;"],
+  [" \v\u00a0x\u202f\f ", "&#32;&#11;&#160;x&#8239;&#12;&#32;"],
+  ["\fleft\fright", "&#12;left\fright"],
 ])(
   "preserves Markdown table edge spacing in the header and cell for %j",
   (value, expected) => {
@@ -31,6 +36,12 @@ it.each<[string, unknown, "toon" | "json" | "yaml" | "jsonl" | "md", string]>([
   ["no value as JSON", undefined, "json", ""],
   ["no value as YAML", undefined, "yaml", ""],
   ["no value as Markdown", undefined, "md", ""],
+  [
+    "only present members as Markdown sections",
+    { a: undefined, b: { c: undefined, d: [1] }, e: null, f: "undefined" },
+    "md",
+    "## b.d\n\n\\[1\\]\n\n## e\n\nnull\n\n## f\n\nundefined",
+  ],
   ["a scalar as TOON", 12, "toon", "12"],
   ["text as TOON", "text", "toon", "text"],
   [

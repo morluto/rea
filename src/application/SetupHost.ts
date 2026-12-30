@@ -1,6 +1,5 @@
 import { omitEnvironmentSettings } from "../process/snapshotEnvironment.js";
 import { userConfigRegistrationFallback } from "./UserConfigurationLocation.js";
-import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
   isClientConfigurationCleanupFailure,
   retryClientConfigurationCleanup,
@@ -13,15 +12,15 @@ import {
   AnalysisCleanupLeaseGroup,
   type AnalysisCleanupLease,
 } from "../resources/index.js";
+import { PRODUCT_IDENTITY } from "../identity.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import {
+  cliInvocation,
   currentClientRegistrationCommand,
   defaultClientRegistrationBlocker,
 } from "./ClientRegistrationIdentity.js";
-import {
-  SUPPORTED_NODE_VERSION_PROSE,
-  supportsNodeVersion,
-} from "../domain/runtimeVersion.js";
+import { supportsNodeVersion } from "../domain/runtimeSupport.js";
+import { SUPPORTED_NODE_VERSION_PROSE } from "../domain/runtimeVersion.js";
 import {
   runDoctor,
   systemDoctorHost,
@@ -110,7 +109,7 @@ export const filterClientsNeedingConfigure = async (
     detectedClients.map((client) =>
       host.clientNeedsConfigure(
         client,
-        clientEnvironment(environment, client.name),
+        clientEnvironment(environment, client),
         command,
       ),
     ),
@@ -122,6 +121,21 @@ export const hostRemediation = (host: SetupHost): string | undefined =>
   supportsNodeVersion(host.nodeVersion)
     ? undefined
     : `Install ${SUPPORTED_NODE_VERSION_PROSE} and rerun setup.`;
+
+export const elevatedSetupNotice = (
+  environment: Readonly<NodeJS.ProcessEnv>,
+  userId: number | undefined,
+  homeDirectory: string,
+  command: string,
+): string | undefined => {
+  const person = environment.SUDO_USER;
+  return userId === 0 &&
+    person !== undefined &&
+    person !== "" &&
+    person !== "root"
+    ? `Setup was started with sudo, so it runs as the administrator account (root) and uses the agent settings in ${homeDirectory}. The agents you use as ${person} may not get REA, or may not be able to change their settings afterwards. To set up your own agents, run \`${command} setup\` without sudo.`
+    : undefined;
+};
 
 export const systemSetupHost = (
   selectedDoctorHost: DoctorHost | undefined = undefined,
@@ -160,6 +174,17 @@ export const systemSetupHost = (
       await linuxHopperHost.close?.();
     },
   };
+  const setupInvocation = cliInvocation(
+    environment,
+    platform,
+    PRODUCT_IDENTITY.packageSpecifier,
+  );
+  const elevated = elevatedSetupNotice(
+    environment,
+    process.getuid?.(),
+    homeDirectory,
+    setupInvocation,
+  );
   const registration = setupRegistration(platform, homeDirectory, environment);
   const cleanup = new SetupCleanupOwner([
     macCleanup,
@@ -184,6 +209,8 @@ export const systemSetupHost = (
     skillDestinations: (clientIds) =>
       skillDestinations(homeDirectory, clientIds, environment, platform),
     ...registration,
+    cliInvocation: setupInvocation,
+    ...(elevated === undefined ? {} : { elevatedSetupNotice: elevated }),
     nodeVersion: process.versions.node,
     macosVersion: () => doctorHost.macosVersion(),
     linuxDistribution,
@@ -258,6 +285,7 @@ export const systemSetupHost = (
               platform: "linux",
               download: result.download,
               distribution: result.distribution,
+              invocation: setupInvocation,
             });
             const detail =
               result.download !== undefined
@@ -275,7 +303,9 @@ export const systemSetupHost = (
               : failure;
           }
           if (macHopperHost === undefined)
-            return setupInstallFailure("unsupported_host");
+            return setupInstallFailure("unsupported_host", {
+              invocation: setupInvocation,
+            });
           const result = await installMacHopper(
             { replaceExisting, ...cancellation },
             macHopperHost,
@@ -295,6 +325,7 @@ export const systemSetupHost = (
             };
           const failure = setupInstallFailure(result.reason, {
             download: result.download,
+            invocation: setupInvocation,
           });
           const diagnostic = setupInstallerDiagnostic(result.diagnostic);
           return {
@@ -313,7 +344,7 @@ export const systemSetupHost = (
           cleanup.admit(publisher);
         }
       }),
-    detectedClients: () => detectClients(homeDirectory, platform, environment),
+    detectedClients: detectClients,
     supportedClients: () =>
       resolveSupportedClients(
         homeDirectory,
@@ -478,17 +509,11 @@ const configurationCleanupError = (
   return error;
 };
 
-export const detectClients = async (
-  home: string,
-  platform: NodeJS.Platform = HOST_PLATFORM.platform,
-  environment: Readonly<NodeJS.ProcessEnv> = process.env,
+const detectClients = async (
+  candidates: readonly SetupClient[],
 ): Promise<readonly SetupClient[]> => {
   const detected: SetupClient[] = [];
-  for (const candidate of await resolveSupportedClients(
-    home,
-    platform,
-    environment,
-  )) {
+  for (const candidate of candidates) {
     if (
       candidate.configPathError !== undefined ||
       candidate.registrationApplicability === true

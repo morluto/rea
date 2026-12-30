@@ -4,7 +4,7 @@ import {
   type ClientOptions,
 } from "@modelcontextprotocol/client";
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
-import { expect, test as base } from "vitest";
+import { expect, onTestFinished, test as base } from "vitest";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import {
   applyCompleteEvidenceByDefault,
@@ -22,10 +22,51 @@ export const createSchemaClient = (name: string) =>
     { jsonSchemaValidator: createMcpSchemaValidation() },
   );
 
+export const linkFixtureClient = async (
+  server: McpServer,
+  identity: McpClientIdentity,
+): Promise<Client> => {
+  const client = new Client(identity, {
+    jsonSchemaValidator: createMcpSchemaValidation(),
+  });
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  try {
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+  } catch (cause: unknown) {
+    const closed = await Promise.allSettled([client.close(), server.close()]);
+    const failures = closed.flatMap((result) =>
+      result.status === "rejected" ? [result.reason as unknown] : [],
+    );
+    if (failures.length === 0) throw cause;
+    throw new AggregateError(
+      [cause, ...failures],
+      "In-memory MCP connection and its cleanup failed",
+      { cause },
+    );
+  }
+  return client;
+};
+
+export const fixtureClient = async (
+  server: McpServer,
+  ...owners: readonly { close(): Promise<unknown> }[]
+): Promise<Client> => {
+  const client = await linkFixtureClient(server, {
+    name: "rea-fixture",
+    version: "1",
+  });
+  onTestFinished(async () => {
+    for (const owner of [client, server, ...owners]) await owner.close();
+  });
+  return client;
+};
+
 export const connectFixtureClient = async (
   server: McpServer,
   identity: McpClientIdentity,
-  resources: Array<{ close(): Promise<void> }>,
+  resources: Array<{ close(): Promise<unknown> }>,
 ): Promise<Client> => {
   const client = new Client(identity, {
     jsonSchemaValidator: createMcpSchemaValidation(),

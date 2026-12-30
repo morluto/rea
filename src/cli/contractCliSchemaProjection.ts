@@ -107,14 +107,13 @@ export const jsonTextField = (declared: z.ZodType, flag: string): z.ZodType => {
       : declared;
   const expected =
     core(value) instanceof z.ZodObject ? "a JSON object" : "valid JSON";
-  const decoded = cliJsonText(`${flag} must be ${expected}`).pipe(value);
+  const decoded = cliJsonText(`${flag} must be ${expected}`, value);
   const admitted = admitsOmission(declared) ? decoded.optional() : decoded;
   return declared.description === undefined
     ? admitted
     : admitted.describe(declared.description);
 };
 
-/** Nonnegative integer choices remain owned by the exact contract literal/union. */
 const numericLiteralValues = (field: z.ZodType): number[] | undefined => {
   const value = core(field);
   if (value instanceof z.ZodLiteral) {
@@ -190,11 +189,6 @@ export const inboundView = (field: z.ZodType): z.ZodType | undefined => {
   return description === undefined ? optional : optional.describe(description);
 };
 
-/**
- * The argv schema of a field: a number, or each element of an array of
- * numbers, takes decimal tokens only. An array keeps its own bounds.
- */
-/** Replace only the array element, retaining the declared array checks and wrappers. */
 const argvNumericArray = (field: z.ZodType, element: z.ZodType): z.ZodType => {
   if (field instanceof z.ZodArray)
     return z.clone(field, { ...field.def, element }, { parent: true });
@@ -227,16 +221,12 @@ export const argvDecimal = (field: z.ZodType): z.ZodType => {
   let decimalElement: z.ZodType;
   if (literals === undefined) decimalElement = cliDecimalField(element);
   else {
-    // Enumerate legal integer spellings, including leading zeroes, so the
-    // advertised input schema retains the same choices as runtime admission.
     const token: z.ZodType = z
       .string()
       .regex(new RegExp(`^0*(?:${literals.join("|")})$`, "u"))
       .transform(Number);
     decimalElement = z.union([element, token.pipe(element)]);
   }
-  // Keep an outer array: Incur collects repeated flags from that shape. Cloning
-  // the declared checks avoids applying array refinements twice via a pipe.
   return publishArgvInput(argvNumericArray(field, decimalElement));
 };
 
@@ -248,7 +238,16 @@ export const argvOptional = (field: z.ZodType): z.ZodType => {
     : optional.describe(field.description);
 };
 
-const OBJECT_CONSTRAINTS = ["dependentRequired", "if", "then", "else"] as const;
+const CONDITIONAL_KEYWORDS: ReadonlySet<string> = new Set([
+  "if",
+  "then",
+  "else",
+]);
+const OBJECT_CONSTRAINTS = [
+  "dependentRequired",
+  "allOf",
+  ...CONDITIONAL_KEYWORDS,
+];
 
 const ROOT_ANNOTATIONS: ReadonlySet<string> = new Set([
   "description",
@@ -265,6 +264,8 @@ const renameConstraint = (
     throw new Error(`${contract} has an unsupported object constraint`);
   return Object.fromEntries(
     Object.entries(value).map(([keyword, inner]) => {
+      if (CONDITIONAL_KEYWORDS.has(keyword))
+        return [keyword, renameConstraint(contract, inner, rename)];
       if (keyword === "required" && Array.isArray(inner))
         return [keyword, inner.map((field: string) => rename(field))];
       if (keyword === "properties" && typeof inner === "object" && inner)
@@ -293,10 +294,7 @@ export const projectObjectConstraints = (
 ): Record<string, unknown> | undefined => {
   const metadata = contract.inputSchema.meta() ?? {};
   for (const keyword of Object.keys(metadata))
-    if (
-      !ROOT_ANNOTATIONS.has(keyword) &&
-      !(OBJECT_CONSTRAINTS as readonly string[]).includes(keyword)
-    )
+    if (!ROOT_ANNOTATIONS.has(keyword) && !OBJECT_CONSTRAINTS.includes(keyword))
       throw new Error(
         `${contract.name} input keyword ${keyword} has no CLI projection`,
       );
@@ -312,6 +310,14 @@ export const projectObjectConstraints = (
   for (const keyword of OBJECT_CONSTRAINTS) {
     const value = metadata[keyword];
     if (value === undefined) continue;
+    if (keyword === "allOf") {
+      if (!Array.isArray(value) || value.length === 0)
+        throw new Error(`${contract.name} has an unsupported allOf constraint`);
+      projected[keyword] = value.map((condition) =>
+        renameConstraint(contract.name, condition, rename),
+      );
+      continue;
+    }
     projected[keyword] =
       keyword === "dependentRequired"
         ? Object.fromEntries(

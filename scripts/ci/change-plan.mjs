@@ -1,18 +1,42 @@
 import { matchesGlob } from "node:path";
 import { verifiedCommentRemovals } from "./comment-removals.mjs";
+import { CI_WORKFLOW, verifiedWorkflowSteps } from "./workflow-steps.mjs";
 import { isLivingProsePath } from "../lib/docs-facts.mjs";
-import { mayGateTestToDarwin } from "./darwin-gate-candidates.mjs";
+import {
+  mayGateTestToDarwin,
+  mayGateTestToWindows,
+} from "./darwin-gate-candidates.mjs";
 import {
   CI_FLAGS as flags,
   MANUAL_VERIFIERS,
   AUTOMATIC_VERIFIERS,
   CI_LANES,
+  FULL_COVERAGE_REPORT_INPUTS,
+  JOB_TIMINGS,
+  PR_CI_HEALTH_INPUTS,
   SHARED_BOUNDARY,
+  STATIC_REPORT_INPUTS,
+  TEST_REPORT_INPUTS,
+  TIMING_BATCH_REPORT_INPUTS,
+} from "./lanes.mjs";
+import {
+  CACHE_RETENTION_SCRIPT,
+  CACHE_RETENTION_WORKFLOW,
+  CHANGE_PLAN_INPUTS,
+  CI_TEST_DOCS,
+  LANE_PATHS,
+  PLATFORM_GATE_INPUTS,
+  SQLITE_TEST_INPUTS,
+  TEST_OWNERS,
+  TEST_REFERENCES,
 } from "./scopes.mjs";
-import { planTestSelection, testShards } from "./test-selection.mjs";
+import { SELECTION_CAP, testShards } from "./test-plan.mjs";
+import {
+  isNixCheckInput,
+  isTestHelperModule,
+  planTestSelection,
+} from "./test-selection.mjs";
 
-// Actionlint validates workflow syntax only. The semantic suite asserts these
-// workflows' release, publication and self-hosted runner safeguards.
 const GUARDED_WORKFLOWS = new Set([
   ".github/workflows/codeql.yml",
   ".github/workflows/pr-title.yml",
@@ -23,10 +47,9 @@ const GUARDED_WORKFLOWS = new Set([
   ".github/workflows/real-ghidra-windows.yml",
   ".github/workflows/sqlite-runtime.yml",
   ".github/workflows/ci-timings.yml",
-  ".github/workflows/cache-retention.yml",
+  CACHE_RETENTION_WORKFLOW,
   ".github/workflows/mutation.yml",
 ]);
-// Sources compiled by build-conformance-fixtures.mjs.
 const FIXTURE_SOURCES = [
   "scripts/build-conformance-fixtures.mjs",
   "scripts/verify-conformance-fixtures.mjs",
@@ -37,27 +60,38 @@ const FIXTURE_SOURCES = [
   "tests/conformance/swift/**",
   "tests/conformance/versions/**",
 ];
-// These reporters affect CI output only; they do not select a host or provider
-// verification lane when changed on their own.
+const CI_ROUTING_SCRIPTS = new Set([
+  LANE_PATHS,
+  TEST_OWNERS,
+  TEST_REFERENCES,
+  "scripts/ci/test-selection.mjs",
+  "scripts/ci/test-selection.d.mts",
+  "scripts/ci/test-plan.mjs",
+  "scripts/ci/test-plan.d.mts",
+  ...CHANGE_PLAN_INPUTS,
+  ...PLATFORM_GATE_INPUTS,
+  CACHE_RETENTION_SCRIPT,
+]);
 const PORTABLE_CI_REPORTERS = new Set([
   "scripts/ci/artifacts.d.mts",
   "scripts/ci/artifacts.mjs",
-  "scripts/ci/failure-report.d.mts",
-  "scripts/ci/failure-report.mjs",
+  ...FULL_COVERAGE_REPORT_INPUTS,
+  ...TIMING_BATCH_REPORT_INPUTS,
+  "scripts/ci/test-blob-reporter.mjs",
   "scripts/ci/github-api.d.mts",
   "scripts/ci/github-api.mjs",
-  "scripts/ci/job-timings.mjs",
-  "scripts/ci/job-timings-batch.mjs",
-  "scripts/ci/pr-ci-health.d.mts",
-  "scripts/ci/pr-ci-health.mjs",
+  JOB_TIMINGS,
+  "scripts/ci/junit-reporter.mjs",
+  ...PR_CI_HEALTH_INPUTS,
+  "scripts/ci/summary-text.mjs",
   "scripts/ci/test-progress-reporter.mjs",
-  "scripts/ci/test-report.mjs",
   "scripts/ci/test-timing-reporter.mjs",
-  "scripts/ci/test-history.mjs",
+  ...TEST_REPORT_INPUTS,
 ]);
-// Static architecture/lint/schema/test-project verifiers and baselines run in
-// static/build/portable lanes (`code: true`) without requiring host package lanes.
 const STATIC_CODE_ONLY_INPUTS = [
+  ...STATIC_REPORT_INPUTS,
+  "scripts/ci/static-task-context.d.mts",
+  "scripts/ci/static-task-context.mjs",
   "scripts/lib/module-layers.baseline.json",
   "scripts/lib/module-layers.*",
   "scripts/lib/module-boundaries.*",
@@ -82,8 +116,6 @@ const STATIC_CODE_ONLY_INPUTS = [
   "scripts/verify-test-temp-hygiene.mjs",
   "scripts/lib/test-projects.mjs",
 ];
-// Documentation and product-catalog verifiers/generators exercised by `docs:check`
-// and portable tests without changing packaged host behavior.
 const DOCS_AND_CODE_INPUTS = [
   "scripts/check-doc-facts.mjs",
   "scripts/generate-completion-ledger.mjs",
@@ -94,7 +126,6 @@ const DOCS_AND_CODE_INPUTS = [
   "scripts/lib/catalog-core.*",
   "scripts/lib/catalog-cli.*",
 ];
-// Commands the documentation job runs directly or through its npm scripts.
 const DOCS_CHECK_SCRIPTS = [
   "artifacts:error-schema",
   "artifacts:managed-evidence",
@@ -107,8 +138,23 @@ const DOCS_CHECK_SCRIPTS = [
   "test:local",
   "verify:docs:routes",
 ];
-const matchesAny = (file, patterns) =>
-  patterns.some((pattern) => matchesGlob(file, pattern));
+const isLiteralPath = (path) =>
+  /^[\w.-]+(?:\/[\w.-]+)*$/u.test(path) &&
+  !/(?:^|\/)\.{1,2}(?:\/|$)/u.test(path);
+
+const literalTopDirectory = (path) =>
+  path.includes("..") ? undefined : /^[a-z0-9_-]+\//u.exec(path)?.[0];
+
+const matchesAny = (file, patterns) => {
+  const literal = isLiteralPath(file);
+  const directory = literalTopDirectory(file);
+  return patterns.some((pattern) => {
+    const required = literalTopDirectory(pattern);
+    if (directory && required && directory !== required) return false;
+    if (literal && isLiteralPath(pattern)) return file === pattern;
+    return matchesGlob(file, pattern);
+  });
+};
 
 const isTestFile = (file) =>
   /^(src|tests)\/.*\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file);
@@ -117,48 +163,78 @@ const isTestFileExcludedFromBuild = (file) =>
   isTestFile(file) && (file.startsWith("tests/") || file.endsWith(".test.ts"));
 
 const TYPED_LINT_FILE_EXTENSION = /\.(?:[cm]?[jt]s|[jt]sx)$/u;
-// Leave space in the Linux runner's environment for JSON-escaped job outputs
-// and the other lane outputs consumed by the required gate.
 const TYPED_LINT_OUTPUT_MAX_BYTES = 16 * 1024;
 
-const selectTypedLintFiles = (files, listCheckedOutFiles) => {
+const selectTypedLintFiles = (files, isCheckedOut) => {
   const candidates = files.filter((file) =>
     TYPED_LINT_FILE_EXTENSION.test(file),
   );
   if (!candidates.length) return [];
-  // Deletions still affect lane and test selection. Oxlint only takes files
-  // tracked in the checkout it will check, and owns its own ignore patterns.
-  const checkedOutFiles = new Set(listCheckedOutFiles());
-  const selected = candidates.filter((file) => checkedOutFiles.has(file));
+  const selected = candidates.filter(isCheckedOut);
   return Buffer.byteLength(JSON.stringify(selected)) <=
     TYPED_LINT_OUTPUT_MAX_BYTES
     ? selected
     : null;
 };
 
-/**
- * The first changed test at `head` that may gate a test to macOS. A deleted
- * test has nothing to run.
- */
-const changedTestMayGateDarwin = (repository, head, files) => {
+const TEST_PATHSPEC_MAX_BYTES = 8 * 1024;
+
+const readChangedTests = (repository, head, files) => {
   const changedTests = files.filter((file) =>
     /^(src|tests)\/.*\.test\.ts$/u.test(file),
   );
-  if (changedTests.length === 0) return undefined;
-  const present = new Set(repository.listFiles(head, []));
-  return firstDarwinCandidate(
-    repository,
+  if (changedTests.length === 0) return new Map();
+  const paths = changedTests.join("\0");
+  const useLiteralPaths =
+    !paths.includes("\uFFFD") &&
+    Buffer.byteLength(paths) <= TEST_PATHSPEC_MAX_BYTES;
+  const present = new Set(
+    repository.listFiles(head, useLiteralPaths ? changedTests : []),
+  );
+  return repository.readFiles(
     head,
     changedTests.filter((file) => present.has(file)),
   );
 };
 
-const firstDarwinCandidate = (repository, revision, files) => {
-  const sources = repository.readFiles(revision, files);
-  for (const [file, source] of sources)
-    if (mayGateTestToDarwin(source)) return file;
-  return undefined;
+const testSelectionSnapshot = (repository) => {
+  const batches = [];
+  let checkout;
+  let tracked;
+  const view = () =>
+    (checkout ??= {
+      files: repository.listFiles("HEAD", []),
+      read: (paths) => repository.readFiles("HEAD", paths),
+    });
+  return {
+    list() {
+      checkout ??= repository.fileSnapshot?.("HEAD");
+      return view().files;
+    },
+    has: (file) => (tracked ??= new Set(view().files)).has(file),
+    read(paths) {
+      const sources = view().read(paths);
+      batches.push(sources);
+      return sources;
+    },
+    selectedSource: (path) => {
+      const source = batches.find((batch) => batch.has(path))?.get(path);
+      if (source === undefined)
+        throw new Error(`Missing selected test source: ${path}`);
+      return [path, source];
+    },
+  };
 };
+
+const gatedTestCandidates = (sources, mayGateTest) => [
+  ...new Set(
+    sources.filter(([, source]) => mayGateTest(source)).map(([file]) => file),
+  ),
+];
+
+const isGhidraSource = (path) =>
+  !isTestFile(path) &&
+  matchesAny(path, ["src/ghidra/*.ts", "bridge/ghidra/*.java"]);
 
 const owningLanes = (file, namedOnly = false) =>
   Object.entries(CI_LANES)
@@ -170,10 +246,12 @@ const owningLanes = (file, namedOnly = false) =>
     )
     .map(([owner]) => owner);
 
+const isUnscopedTestHelper = (path) =>
+  !isTestFile(path) &&
+  isTestHelperModule(path) &&
+  owningLanes(path).length === 0;
+
 /**
- * Plan the CI lanes for one event. `repository` answers the Git questions the
- * plan asks, so the classification runs without a process per decision.
- *
  * @param {import("./change-plan.d.mts").ChangePlanRequest} request
  * @param {import("./change-plan.d.mts").ChangePlanRepository} repository
  * @returns {import("./change-plan.d.mts").ChangePlan}
@@ -222,7 +300,6 @@ export function planChanges(request, repository) {
       JSON.stringify(compilerDependencies(before)) !==
         JSON.stringify(compilerDependencies(after)) ||
       compilerScripts.some(lifecycleChanged);
-    // The metadata fallback selects only code and runtime on fast PRs.
     selected.docs ||= DOCS_CHECK_SCRIPTS.some(lifecycleChanged);
     selected.readiness ||= [
       "build:fixtures",
@@ -241,7 +318,10 @@ export function planChanges(request, repository) {
       ]),
     ].filter((key) => beforeScripts?.[key] !== afterScripts?.[key]);
     for (const script of changed) {
-      const lifecycleTarget = script.replace(/^(?:pre|post)(?=test:)/u, "");
+      const lifecycleTarget = script.replace(
+        /^(?:pre|post)(?=(?:test|check|lint|format|knip)(?::|$)|jscpd(?::details)?$)/u,
+        "",
+      );
       if (/^test:(coverage|mutation):reverse-tools$/.test(lifecycleTarget)) {
         selected.reverse_tools = true;
         continue;
@@ -258,13 +338,13 @@ export function planChanges(request, repository) {
         continue;
       }
       if (
-        /^(test(?::|$)|check(?::|$)|lint(?::|$)|format(?::|$)|knip(?::|$)|jscpd$)/.test(
-          script,
+        /^(?:(?:test|check|lint|format|knip)(?::|$)|jscpd(?::details)?$)/u.test(
+          lifecycleTarget,
         )
       )
         continue;
       if (
-        ["compile:termux", "build:termux", "build:termux:run"].includes(script)
+        /^(?:pre|post)?(?:compile:termux|build:termux(?::run)?)$/u.test(script)
       ) {
         selected.workflows = true;
         reasons.push(
@@ -272,8 +352,6 @@ export function planChanges(request, repository) {
         );
         continue;
       }
-      // Verify scripts own provider setup as well as execution. Reuse their
-      // existing source-file ownership rather than maintaining a second map.
       const entrypoint = (command) =>
         /^(?:npm run build:cached && )?node (scripts\/[\w/-]+\.mjs)(?: [\w./=-]+)*$/.exec(
           command ?? "",
@@ -310,14 +388,15 @@ export function planChanges(request, repository) {
         : requestedFull
           ? "full"
           : "fast";
-  /** Select the lanes one changed path owns on the fast tier. */
-  const classifyFile = (file, base, head) => {
+  const fastPullRequest = event === "pull_request" && tier === "fast";
+  const snapshot = testSelectionSnapshot(repository);
+  const nixChecks = [];
+  const classifyFile = (file, base, head, routingOnly) => {
     for (const [owner, { paths, earlyAll, earlyInputs = [] }] of Object.entries(
       CI_LANES,
     ))
       if (matchesAny(file, earlyAll ? paths : earlyInputs))
         selected[owner] = true;
-    // The documentation check validates living prose and the lockfile inventory.
     if (
       isLivingProsePath(file) ||
       file === "package-lock.json" ||
@@ -340,16 +419,15 @@ export function planChanges(request, repository) {
         file,
       ) ||
       file.startsWith("docs/") ||
+      file === "scripts/documentation-routes.mjs" ||
       file === "scripts/verify-documentation-routes.mjs" ||
       file.startsWith(".github/ISSUE_TEMPLATE/")
     ) {
       selected.docs = true;
-      // Authored code and its Node package scopes belong to static checkers.
       selected.code ||=
         file.startsWith("docs/") &&
         (/\.(?:[cm]?[jt]s|[jt]sx)$/u.test(file) ||
           file.endsWith("/package.json"));
-      // Authored docs copied into a shipped artifact also own package checks.
       const packaged =
         file.startsWith("docs/") && matchesAny(file, CI_LANES.package.paths);
       selected.package ||= packaged;
@@ -370,8 +448,6 @@ export function planChanges(request, repository) {
       selected.code = true;
       return;
     }
-    // Timing and report helpers stay on the portable suite. They are not a
-    // runtime or provider change.
     if (PORTABLE_CI_REPORTERS.has(file)) {
       selected.code = true;
       return;
@@ -385,20 +461,15 @@ export function planChanges(request, repository) {
       selected.code = true;
       return;
     }
-    // A shared boundary is not evidence that every provider or host changed.
-    // One lane that names the file is path evidence; a lane that only covers
-    // it through a `**` directory glob is not. Several naming lanes means the
-    // same registration file is listed by many lanes; fast qualification does
-    // not fan those out or start the multi-host package matrix.
     if (SHARED_BOUNDARY.test(file)) {
-      selectRuntime(`Shared boundary on fast tier: ${file}`);
       const owners = owningLanes(file, true);
+      if (routingOnly && owners.length <= 1) selected.code = true;
+      else selectRuntime(`Shared boundary on fast tier: ${file}`);
       if (owners.length === 1) selected[owners[0]] = true;
       return;
     }
     const owners = owningLanes(file);
     for (const owner of owners) selected[owner] = true;
-    // Workflow callers can become invalid when local action inputs or outputs change.
     selected.workflows ||= /^\.github\/actions\/.+\/action\.ya?ml$/u.test(file);
     if (
       file.startsWith(".github/workflows/") ||
@@ -408,9 +479,8 @@ export function planChanges(request, repository) {
       selected.workflows = true;
       if (GUARDED_WORKFLOWS.has(file) || file.startsWith(".github/codeql/"))
         selected.code = true;
-      if (file !== ".github/workflows/ci.yml") return;
+      if (file !== CI_WORKFLOW) return;
     }
-    // The Notes example is also the source-owned agent evaluation fixture.
     if (file.startsWith("website/public/examples/notes-electron/"))
       selected.code = true;
     if (owners.length === 1 && owners[0] === "website") return;
@@ -426,8 +496,6 @@ export function planChanges(request, repository) {
       if (file.startsWith("src/") || file.startsWith("bridge/"))
         selected.runtime = true;
     } else if (/^(src|bridge)\//.test(file)) {
-      // Unowned runtime sources keep the Linux x64 installed-package baseline;
-      // full qualification retains every native host.
       selectRuntime(`Unowned runtime source: ${file}`);
     } else if (
       file.startsWith(".agents/skills/") ||
@@ -435,12 +503,15 @@ export function planChanges(request, repository) {
     ) {
       selected.runtime = true;
       selected.docs = true;
+    } else if (fastPullRequest && isNixCheckInput(file)) {
+      nixChecks.push(file);
     } else {
       selectRuntime(`Unclassified input: ${file}`);
     }
   };
   let files = [];
-  let appleFromTestGates = false;
+  let commentsOnly = false;
+  let workflowStepsOnly = false;
   if (tier === "reused") {
     reasons.push(
       "Recent exact-SHA qualification reused; no fresh provider observation",
@@ -459,36 +530,23 @@ export function planChanges(request, repository) {
       base = repository.mergeBase(request.base, head);
     } else {
       const candidate = request.base;
-      const { baselineReason } = request;
-      try {
-        if (!candidate || !/^[0-9a-f]{40}$/i.test(candidate))
-          throw new Error(
-            baselineReason || "No valid successful baseline was found",
-          );
-        if (!repository.isAncestor(candidate, head))
-          throw new Error("Baseline is not an ancestor");
-        base = candidate;
-      } catch {
-        if (event === "schedule") {
-          // A scheduled fast sweep advances the verified schedule baseline.
-          // Without a proven ancestor, select every canonical lane rather than
-          // only code + runtime so changed providers cannot be skipped.
-          selectAll(
-            baselineReason ||
-              "No valid successful scheduled baseline ancestor; selecting all lanes",
-          );
-        } else {
-          selectRuntime(
-            baselineReason ||
-              "No valid successful baseline ancestor; selecting all lanes",
-          );
+      if (candidate && /^[0-9a-f]{40}$/i.test(candidate)) {
+        try {
+          if (repository.isAncestor(candidate, head)) base = candidate;
+        } catch {
+          base = undefined;
         }
+      }
+      if (!base) {
+        const selectFallback = event === "schedule" ? selectAll : selectRuntime;
+        selectFallback(
+          request.baselineReason || "No valid successful baseline ancestor",
+        );
       }
     }
     if (base) {
-      // Disable rename detection so both the removed and added paths participate.
       files = repository.changedFiles(base, head);
-      const commentsOnly =
+      commentsOnly =
         event === "pull_request" &&
         request.commentMerge &&
         verifiedCommentRemovals(
@@ -499,72 +557,140 @@ export function planChanges(request, repository) {
         );
       if (commentsOnly)
         reasons.push("Verified standalone TypeScript comment removals");
-      else for (const file of files) classifyFile(file, base, head);
-      // Linux lanes skip a test gated to macOS, so a change to one runs the
-      // macOS lane that does.
-      const gated =
-        commentsOnly || selected.apple
-          ? undefined
-          : changedTestMayGateDarwin(repository, head, files);
-      if (gated !== undefined) {
-        selected.apple = true;
-        appleFromTestGates = true;
-        reasons.push(`Changed test may be gated to macOS: ${gated}`);
+      else {
+        const routingOnly =
+          fastPullRequest &&
+          files.some((path) => CI_ROUTING_SCRIPTS.has(path)) &&
+          files.every(
+            (path) =>
+              snapshot.has(path) &&
+              (CI_ROUTING_SCRIPTS.has(path) ||
+                path === CACHE_RETENTION_WORKFLOW ||
+                CI_TEST_DOCS.has(path) ||
+                isTestFileExcludedFromBuild(path)),
+          );
+        for (const file of files) classifyFile(file, base, head, routingOnly);
+        if (
+          fastPullRequest &&
+          request.workflowMerge &&
+          files.includes(CI_WORKFLOW)
+        )
+          workflowStepsOnly = verifiedWorkflowSteps(repository, request, {
+            base,
+            files,
+            packageChecks: selected.package,
+          });
       }
     }
-    // Scheduled fast sweeps always execute the complete portable suite and
-    // refresh test-timings-fast, even when only prose changed since the ancestor.
     if (event === "schedule") selected.code = true;
   }
   selected.runtime ||= selected.package;
-  const linux = { os: "ubuntu-latest", platform: "linux", architecture: "x64" };
-  // macOS x64 is the slowest package host. Fast qualification omits it.
-  const intel =
-    tier === "full"
-      ? [{ os: "macos-15-intel", platform: "darwin", architecture: "x64" }]
-      : [];
-  const matrix = {
-    include: selected.package
-      ? [
-          linux,
-          { os: "ubuntu-24.04-arm", platform: "linux", architecture: "arm64" },
-          { os: "macos-15", platform: "darwin", architecture: "arm64" },
-          ...intel,
-        ]
-      : [linux],
-  };
-  let checkedOutFiles;
-  const listCheckedOutFiles = () =>
-    (checkedOutFiles ??= repository.listFiles("HEAD", []));
   const testSelection = planTestSelection({
     files,
     event,
     tier,
     code: selected.code,
-    // The checked-out revision is the one whose tests run. Script and
-    // configuration files are listed so shared script modules can be traced.
-    snapshot: {
-      list: listCheckedOutFiles,
-      read: (paths) => repository.readFiles("HEAD", paths),
-    },
+    packageChecks: selected.package,
+    workflowStepsOnly,
+    snapshot,
   });
-  // A portable sibling can pass on Linux while a selected macOS test never
-  // runs. Let the build confirm any candidate in the selected snapshot.
-  if (!selected.apple && testSelection.mode === "selected") {
-    const gated = firstDarwinCandidate(repository, "HEAD", testSelection.files);
-    if (gated !== undefined) {
-      selected.apple = true;
-      appleFromTestGates = true;
-      reasons.push(`Selected test may be gated to macOS: ${gated}`);
-    }
+  if (testSelection.mode !== "selected")
+    for (const file of nixChecks) selectRuntime(`Unclassified input: ${file}`);
+  const changedTests = commentsOnly
+    ? new Map()
+    : readChangedTests(repository, request.head, files);
+  const selectedTestInputsOnly =
+    fastPullRequest &&
+    testSelection.mode === "selected" &&
+    files.length > 0 &&
+    files.every((path) =>
+      changedTests.has(path)
+        ? testSelection.files.includes(path)
+        : snapshot.has(path) && isUnscopedTestHelper(path),
+    );
+  const selectedTestsOnly =
+    selectedTestInputsOnly && changedTests.size === files.length;
+  const packageTestsOnly =
+    selected.package &&
+    selectedTestInputsOnly &&
+    !testSelection.files.includes(
+      "tests/evaluation/package/nativeAotDiagnostics.test.ts",
+    );
+  if (packageTestsOnly)
+    reasons.push(
+      "Selected tests only, keeping Linux x64 and Windows installed package checks",
+    );
+  const linux = { os: "ubuntu-latest", platform: "linux", architecture: "x64" };
+  const intel =
+    tier === "full"
+      ? [{ os: "macos-15-intel", platform: "darwin", architecture: "x64" }]
+      : [];
+  const matrix = {
+    include:
+      selected.package && !packageTestsOnly
+        ? [
+            linux,
+            {
+              os: "ubuntu-24.04-arm",
+              platform: "linux",
+              architecture: "arm64",
+            },
+            { os: "macos-15", platform: "darwin", architecture: "arm64" },
+            ...intel,
+          ]
+        : [linux],
+  };
+  const selectedSources =
+    testSelection.mode === "selected"
+      ? testSelection.files.map(snapshot.selectedSource)
+      : [];
+  const candidateSources = [...changedTests, ...selectedSources];
+  const appleCandidates = selected.apple
+    ? []
+    : gatedTestCandidates(candidateSources, mayGateTestToDarwin);
+  if (appleCandidates.length > 0) {
+    selected.apple = true;
+    reasons.push(`Test may be gated to macOS: ${appleCandidates[0]}`);
   }
-  const fastPullRequest = event === "pull_request" && tier === "fast";
+  const appleTestFiles =
+    fastPullRequest && appleCandidates.length <= SELECTION_CAP
+      ? appleCandidates
+      : [];
+  const selectApplePackagedTests =
+    selected.apple && selectedTestInputsOnly && !selectedTestsOnly;
+  const gatedSelection =
+    appleTestFiles.length > 0 && testSelection.mode === "selected";
+  const ghidraTestGate =
+    gatedSelection &&
+    files.some(isGhidraSource) &&
+    files.every(
+      (path) =>
+        snapshot.has(path) &&
+        (isGhidraSource(path) ||
+          changedTests.has(path) ||
+          matchesAny(path, [
+            "CHANGELOG.md",
+            "docs/getting-started/installation.md",
+            "docs/providers/ghidra*.md",
+          ])),
+    );
+  const windowsTestFiles = gatedTestCandidates(
+    candidateSources,
+    mayGateTestToWindows,
+  ).sort();
+  if (windowsTestFiles.length > 0)
+    reasons.push(
+      `Affected Windows test candidates: ${windowsTestFiles.length}`,
+    );
   const typedLintFiles =
-    fastPullRequest && selected.code
-      ? selectTypedLintFiles(files, listCheckedOutFiles)
+    fastPullRequest && (selected.code || selected.website)
+      ? selectTypedLintFiles(files, snapshot.has)
       : [];
   return {
     ...selected,
+    sqlite: selectedTestsOnly
+      ? files.some((path) => matchesAny(path, SQLITE_TEST_INPUTS))
+      : selected.sqlite,
     tier,
     matrix,
     files,
@@ -572,20 +698,27 @@ export function planChanges(request, repository) {
     testSelection,
     advertisedSchemaChecks:
       selected.code &&
+      !selectedTestInputsOnly &&
       !(
         fastPullRequest &&
         files.length > 0 &&
         files.every(isTestFileExcludedFromBuild)
       ),
-    // Only refine a text match when the snapshot the build will parse covers
-    // every changed test. Explicit Apple scopes and broad plans keep the lane.
-    confirmAppleTests:
-      appleFromTestGates &&
-      testSelection.mode === "selected" &&
-      files.every(
-        (path) =>
-          !path.endsWith(".test.ts") || testSelection.files.includes(path),
-      ),
+    appleTestFiles,
+    selectApplePackagedTests,
+    appleSuites:
+      (selected.apple && selectedTestsOnly) ||
+      (gatedSelection && nixChecks.length > 0)
+        ? ["selected"]
+        : ghidraTestGate || selectApplePackagedTests
+          ? ["tests"]
+          : ["tests", "formats"],
+    windowsTestFiles,
+    windowsSuites: !selected.package
+      ? ["capabilities"]
+      : packageTestsOnly
+        ? ["capabilities", "package", "typecheck"]
+        : ["capabilities", "package", "portable", "typecheck"],
     testShards: testShards(tier, testSelection),
     typedLintFiles,
   };

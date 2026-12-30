@@ -15,8 +15,9 @@ export const readMachoSegmentHeader = (
   const headerSize = machoSegmentHeaderSize(wide);
   if (bytes.byteLength < headerSize)
     return err({
-      kind: "malformed" as const,
-      message: "Mach-O segment header is truncated",
+      kind: "truncated" as const,
+      extent: { availableBytes: bytes.byteLength, requiredBytes: headerSize },
+      message: `Mach-O segment header is truncated: ${String(bytes.byteLength)} bytes available, ${String(headerSize)} required`,
     });
   const reader = BinaryReader.fromView(bytes, littleEndian, "macho");
   const bits = wide ? 64 : 32;
@@ -64,11 +65,11 @@ const malformedSegment = <Code extends keyof typeof segmentMessages>(
 ) => err({ kind: "malformed" as const, code, message: segmentMessages[code] });
 
 export const admitMachoSegmentMapping = (
-  segment: MachoSegmentMemoryFields & { readonly protection: number },
+  segment: MachoSegmentMemoryFields,
   bits: 32 | 64,
 ) => {
-  const { address, memorySize, fileSize, protection } = segment;
-  const unmapped = memorySize === 0n && protection === 0;
+  const { address, memorySize, fileSize } = segment;
+  const unmapped = memorySize === 0n;
   if (!unmapped && fileSize > memorySize)
     return malformedSegment("file-exceeds-vm");
   if (address + memorySize > 1n << BigInt(bits))

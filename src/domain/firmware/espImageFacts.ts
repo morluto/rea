@@ -31,6 +31,8 @@ import {
 } from "./espImageStructures.js";
 import { byteToHex } from "../../kernel/byteToHex.js";
 
+const ESP32_RESERVED_HEADER_OFFSET = 19;
+const ESP32_RESERVED_HEADER_BYTES = 4;
 const SIGNATURE_SLOTS = 3;
 
 export interface EspImageSegment {
@@ -68,6 +70,7 @@ export interface EspImageObservations {
   readonly segments: readonly ObservedSegmentHeader[];
   readonly descriptorBytes: Uint8Array;
   readonly checksum: number;
+  readonly firstNonzeroPadding: number | undefined;
   readonly checksumOffset: number | undefined;
   readonly storedChecksum: number | undefined;
   readonly imageSha256: string | undefined;
@@ -85,6 +88,8 @@ type ByteRange = EspImageMetadata["undescribed_trailing"][number];
 const hexByte = (value: number): string => `0x${byteToHex(value)}`;
 
 export const ESP_IMAGE_LIMITATIONS = {
+  addressOverlap: (first: number, second: number, start: number): string =>
+    `ESP image segments ${String(first)} and ${String(second)} declare overlapping addresses starting at ${offsetText(start)}. Check both file ranges before attributing bytes to that address.`,
   inventoryScope:
     "ESP image inventory reads the header-declared segments, checksum, appended SHA-256, descriptor and Secure Boot v2 signature blocks. Segment classification follows ESP-IDF v6.1 should_map and should_load for a cold boot and does not check RAM ranges; signatures are not cryptographically verified, and code is not disassembled.",
   undescribedTrailing: (
@@ -159,6 +164,19 @@ export const ESP_IMAGE_LIMITATIONS = {
     `${String(bytes)} bytes after the ESP8266 image, from offset ${offsetText(firstOffset)}, are not described by its header or erased flash. They may be other flash contents, or the SHA-256 that esptool appends to a version 3 image.`,
 } as const;
 
+const imageCoverage = (
+  observed: EspImageObservations,
+  limitations: string[],
+): CoverageAccumulator => {
+  const coverage = new CoverageAccumulator().recordComplete();
+  if (observed.firstNonzeroPadding !== undefined) {
+    const detail = `The first nonzero byte in the padding before the ESP image checksum is at file offset ${offsetText(observed.firstNonzeroPadding)}.`;
+    limitations.push(detail);
+    coverage.recordUnknown(detail);
+  }
+  return coverage;
+};
+
 export const deriveEspImage = (observed: EspImageObservations): EspImage => {
   const limitations: string[] = [];
   const chipId = espImageHeaderChipId(observed.header);
@@ -176,6 +194,7 @@ export const deriveEspImage = (observed: EspImageObservations): EspImage => {
     segmentFacts(observed, segment, chip),
   );
   limitations.push(...segmentLimitations(chipId, chip, segments));
+  reportAddressOverlap(segments, limitations);
   const truncated = truncation(observed, segments, limitations);
   const checksum = checksumFacts(observed, truncated, limitations);
   const appendedSha256 = digestFacts(observed, limitations);
@@ -193,7 +212,18 @@ export const deriveEspImage = (observed: EspImageObservations): EspImage => {
         firstUndescribed.offset,
       ),
     );
-  const coverageAccumulator = new CoverageAccumulator().recordComplete();
+  const coverageAccumulator = imageCoverage(observed, limitations);
+  const reserved = observed.header.subarray(
+    ESP32_RESERVED_HEADER_OFFSET,
+    ESP32_RESERVED_HEADER_OFFSET + ESP32_RESERVED_HEADER_BYTES,
+  );
+  const firstNonzeroReserved = reserved.findIndex((byte) => byte !== 0);
+  if (firstNonzeroReserved >= 0) {
+    const offset = ESP32_RESERVED_HEADER_OFFSET + firstNonzeroReserved;
+    const detail = `The first nonzero reserved byte in the ESP image header is at file offset ${offsetText(offset)}.`;
+    limitations.push(detail);
+    coverageAccumulator.recordUnknown(detail);
+  }
   if (truncated) coverageAccumulator.recordUnknown("ESP image is truncated");
   if (!imageComplete(observed))
     coverageAccumulator.recordUnknown("ESP image metadata is incomplete");
@@ -208,7 +238,7 @@ export const deriveEspImage = (observed: EspImageObservations): EspImage => {
   return {
     metadata: {
       kind: "esp-image",
-      header: headerFacts(observed.header),
+      header: headerFacts(observed.header, reserved),
       chip:
         chip === undefined
           ? null
@@ -244,6 +274,7 @@ export const deriveEsp8266Image = (
   const segments = observed.segments.map((segment) =>
     segmentFacts(observed, segment, undefined),
   );
+  reportAddressOverlap(segments, limitations);
   for (const { metadata } of segments) {
     if (metadata.data_len % 4 !== 0)
       limitations.push(
@@ -279,7 +310,7 @@ export const deriveEsp8266Image = (
         first,
       ),
     );
-  const coverageAccumulator = new CoverageAccumulator().recordComplete();
+  const coverageAccumulator = imageCoverage(observed, limitations);
   if (truncated)
     coverageAccumulator.recordUnknown("ESP8266 image is truncated");
   if (!imageComplete(observed))
@@ -316,7 +347,10 @@ const commonHeaderFacts = (
   entry_addr: u32(header, 4),
 });
 
-const headerFacts = (header: Uint8Array): EspImageMetadata["header"] => ({
+const headerFacts = (
+  header: Uint8Array,
+  reserved: Uint8Array,
+): EspImageMetadata["header"] => ({
   ...commonHeaderFacts(header),
   wp_pin: header[8] ?? 0,
   spi_pin_drv: hex(header.subarray(9, 12)),
@@ -324,7 +358,7 @@ const headerFacts = (header: Uint8Array): EspImageMetadata["header"] => ({
   min_chip_rev: header[14] ?? 0,
   min_chip_rev_full: u16(header, 15),
   max_chip_rev_full: u16(header, 17),
-  reserved: hex(header.subarray(19, 23)),
+  reserved: hex(reserved),
   hash_appended: header[23] === 1,
 });
 
@@ -349,6 +383,26 @@ const segmentFacts = (
       classification: classifyEspSegment(chip, segment.loadAddress),
     },
   };
+};
+
+const reportAddressOverlap = (
+  segments: readonly EspImageSegment[],
+  limitations: string[],
+): void => {
+  for (const { metadata: a } of segments) {
+    if (a.classification === "not-loaded") continue;
+    for (const { metadata: b } of segments) {
+      if (b.index <= a.index || b.classification === "not-loaded") continue;
+      const start = Math.max(a.load_addr, b.load_addr);
+      const end = Math.min(a.load_addr + a.data_len, b.load_addr + b.data_len);
+      if (start < end) {
+        limitations.push(
+          ESP_IMAGE_LIMITATIONS.addressOverlap(a.index, b.index, start),
+        );
+        return;
+      }
+    }
+  }
 };
 
 const segmentLimitations = (

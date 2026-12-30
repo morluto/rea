@@ -1,6 +1,5 @@
 import type { RasterRegistryFamilyReport } from "../../domain/rasterRegistryFamily.js";
 import type { StructuredRasterRange } from "../../domain/structuredRasterDiscovery.js";
-/** Project one bounded page without losing alternative registries or changing coordinate systems twice. */
 export function projectRasterFamily(
   family: RasterRegistryFamilyReport,
   logicalBase: number,

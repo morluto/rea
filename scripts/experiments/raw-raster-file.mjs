@@ -1,4 +1,3 @@
-// Unregistered experimental file workflow. No target execution or source writes.
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
@@ -14,9 +13,6 @@ import {
   writePreviewResult,
 } from "./raw-raster-preview.mjs";
 
-// Keep both the primary failure and the exact cleanup capability on failure.
-// The existing resource scope owns retry/idempotence; do not invent another
-// descriptor owner or discard a source whose close did not complete.
 async function withFileSource(path, label, operation) {
   const source = new ArtifactFileSource(path, label);
   const resources = new ArtifactResourceScope();
@@ -38,10 +34,6 @@ async function withFileSource(path, label, operation) {
   return result;
 }
 
-/** Reads only the admitted selected range. Rejects leaf symlinks and non-files.
- * Metadata stability is observed before/after reading, not an immutable snapshot
- * guarantee. Hashes bind the exact decoded bytes, not a whole-file REA subject.
- */
 export async function previewRawRasterFile(
   inputPath,
   inputLayout,
@@ -54,7 +46,6 @@ export async function previewRawRasterFile(
     throw new Error(
       "includeSourcePaths must be a boolean; only true opts in to exporting personal source paths.",
     );
-  // Let native lookup interpret the caller's spelling; do not normalize file/.. .
   return withFileSource(inputPath, "Experimental raster", async (source) => {
     const descriptor = await source.readSelectedPath();
     const sourceResolvedPath = await resolveArtifactSourcePath(inputPath);
@@ -82,7 +73,6 @@ export async function previewRawRasterFile(
     );
     if (bytes === undefined)
       throw new Error("Selected raster range was truncated during reading.");
-    // Rechecks both the descriptor and the caller-selected path against admission.
     await source.readSelectedPath();
     await assertArtifactFileSelectedSource(
       sourceResolvedPath,

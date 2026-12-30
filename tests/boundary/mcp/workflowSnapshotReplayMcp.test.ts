@@ -3,7 +3,7 @@ import { parseConfig } from "../../../src/config/parseConfig.js";
 import { access, chmod, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import type { Client } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   phaseArrival,
@@ -35,7 +35,7 @@ import { silentLogger } from "../../../src/logger.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { recordUnknownInputSchema } from "../../../src/domain/residualUnknown.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const identity = { id: "fixture", name: "Fixture", version: "1" } as const;
 const profile = createAnalysisProfile(identity, { fixture: true });
@@ -813,7 +813,10 @@ const expectSnapshotImportGuidance = async (mcp: Client, path: string) => {
   expect(error.remediation.action).toContain("open_binary");
   expect(error.remediation.action).toContain("close_binary");
   expect(error.remediation.action).toContain("snapshot_path");
-  expect(error.remediation.action).not.toContain("--snapshot");
+  expect(error.remediation.action).toContain("snapshot: true");
+  expect(error.remediation.action).toContain(
+    "rea evidence-import <path> --snapshot",
+  );
   expect((await readFile(path)).equals(before)).toBe(true);
 };
 
@@ -915,15 +918,11 @@ const connectWorkflowMcp = async (
       ...(providerEnvironment === undefined ? {} : { providerEnvironment }),
     },
   );
-  const mcp = new Client(
+  const mcp = await connectFixtureClient(
+    server,
     { name: clientName, version: "1.0.0" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
+    resources,
   );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(mcp, server);
-  await server.connect(serverTransport);
-  await mcp.connect(clientTransport);
   return { mcp };
 };
 

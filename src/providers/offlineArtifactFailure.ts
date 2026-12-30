@@ -11,6 +11,11 @@ import type {
   AnalysisErrorOptions,
 } from "../domain/analysisErrorBase.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
+import {
+  measuredReaderConstraint,
+  parameterFileSizeCeiling,
+  parameterFileSizeConstraint,
+} from "../domain/analysisErrorCore.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { ArtifactOperationError } from "../domain/artifactOperationError.js";
 import {
@@ -34,7 +39,6 @@ export type OfflineArtifactDialectOptions = {
     cause: unknown,
     origin: ArtifactFilePrimaryFacts["origin"],
   ) => AnalysisError | undefined;
-  readonly fileSize?: (cause: ArtifactReaderFailure) => AnalysisError;
   readonly unclassified?: (
     cause: unknown,
     origin: ArtifactFilePrimaryFacts["origin"],
@@ -42,25 +46,63 @@ export type OfflineArtifactDialectOptions = {
 } & (
   | { readonly operation: ArtifactOperation; readonly fallbackMessage: string }
   | { readonly operation: string; readonly fallbackMessage?: never }
-);
+) &
+  (
+    | {
+        readonly fileSize?: (cause: ArtifactReaderFailure) => AnalysisError;
+        readonly readerLimits?: never;
+      }
+    | {
+        readonly fileSize?: never;
+        readonly readerLimits: {
+          readonly fileSize: AnalysisParameterLimit;
+          readonly context: Readonly<Record<string, number>>;
+        };
+      }
+  );
 
 export const offlineArtifactFailureDialect = (
   facts: ArtifactFilePrimaryFacts,
   options: OfflineArtifactDialectOptions,
 ): ProviderFailureDialect => {
-  const { operation, providerId, path, description, field } = options;
+  const { operation, providerId, path, description, field, readerLimits } =
+    options;
   const { origin } = facts;
+  const fileSize =
+    readerLimits === undefined
+      ? options.fileSize
+      : (cause: ArtifactReaderFailure) =>
+          parameterFileSizeConstraint(
+            operation,
+            cause.message,
+            readerLimits.fileSize,
+            cause.observedBytes,
+            { cause, reportedLimitContext: readerLimits.context },
+          );
+  const readerLimitConstraint = (failure: ArtifactReaderFailure) => {
+    if (failure.boundary === "file-size") return fileSize?.(failure);
+    if (readerLimits === undefined)
+      return failure.boundary === undefined ? fileSize?.(failure) : undefined;
+    return measuredReaderConstraint(
+      operation,
+      failure.boundary ?? "memory",
+      failure,
+      {
+        ...readerLimits.context,
+        [readerLimits.fileSize.parameter]:
+          readerLimits.fileSize.effective_value,
+      },
+    );
+  };
   return {
     providerId,
     operation,
     recognise: (failure) =>
       options.recognise?.(failure, origin) ??
-      (options.fileSize !== undefined &&
-      origin === "owned-or-classified" &&
+      (origin === "owned-or-classified" &&
       failure instanceof ArtifactReaderFailure &&
-      failure.reason === "limit" &&
-      (failure.boundary === "file-size" || failure.boundary === undefined)
-        ? options.fileSize(failure)
+      failure.reason === "limit"
+        ? readerLimitConstraint(failure)
         : undefined) ??
       parseFailureAnalysisError(operation, path, failure) ??
       projectOwnedArtifactInputFailure(facts, operation, path, field),
@@ -68,7 +110,7 @@ export const offlineArtifactFailureDialect = (
       path,
       description,
       ...(field === undefined ? {} : { field }),
-      ...(options.fileSize === undefined ? {} : { fileSize: options.fileSize }),
+      ...(fileSize === undefined ? {} : { fileSize }),
     },
     unclassified: (failure) => {
       if (options.unclassified !== undefined)
@@ -97,23 +139,32 @@ export const artifactFileSizeConstraint = (
   format: string,
   cause: ArtifactReaderFailure,
   limit: AnalysisParameterLimit,
-  details: AnalysisErrorOptions = {},
-) =>
-  parseLimitConstraint(
+  details: AnalysisErrorOptions & { readonly path?: string } = {},
+) => {
+  const required = cause.observedBytes;
+  const ceiling = parameterFileSizeCeiling(limit, required);
+  return parseLimitConstraint(
     operation,
     "file-size",
     decodeLimit(
       format,
       cause.message,
-      { name: limit.parameter, maximum: limit.effective_value },
+      {
+        name: limit.parameter,
+        maximum: limit.effective_value,
+        ...(required === undefined ? {} : { required }),
+      },
       { cause },
     ),
     {
       ...details,
       retryable: false,
-      limit: { ...limit, ...selectedFileRequirement(cause) },
+      ...(ceiling === undefined
+        ? { limit: { ...limit, ...selectedFileRequirement(cause) } }
+        : { limit: undefined, fixedAllowance: ceiling }),
     },
   );
+};
 
 export const artifactFileSizeConstraintFor =
   (

@@ -1,3 +1,5 @@
+import { artifactComparisonViewRequestSchema } from "./artifactComparisonView.js";
+import { bundleComparisonViewRequestSchema } from "./bundleComparisonView.js";
 import { webSourceLocationViewRequestSchema } from "./webSourceLocationView.js";
 import { nativeProcedureReferencesViewRequestSchema } from "./nativeProcedureReferencesView.js";
 import { graphqlContractViewRequestSchema } from "../apiContract/graphqlContractQuery.js";
@@ -53,6 +55,7 @@ import {
 } from "../evidenceReference.js";
 import { z } from "zod";
 import { browserScenarioViewRequestSchema } from "./browserScenarioViewSchemas.js";
+import { nativeUiScenarioViewRequestSchema } from "./nativeUiScenarioView.js";
 import { nativeLoadImageViewRequestSchema } from "./nativeLoadImageView.js";
 import { desktopViewRequestSchema } from "./desktopApplicationView.js";
 import { javascriptModuleReferencesRequestSchema } from "./javascriptModuleReferences.js";
@@ -106,6 +109,8 @@ export const analysisViewRequestSchema = z.discriminatedUnion("kind", [
   nativeContextViewRequestSchema,
   recordedArrayViewSchema,
   evidenceJsonViewRequestSchema,
+  artifactComparisonViewRequestSchema,
+  bundleComparisonViewRequestSchema,
   byteEntropyViewRequestSchema,
   fileStringsViewRequestSchema,
   devicetreeViewRequestSchema,
@@ -167,6 +172,7 @@ export const analysisViewRequestSchema = z.discriminatedUnion("kind", [
   environmentCoverageViewRequestSchema,
   captureViewRequestSchema,
   browserScenarioViewRequestSchema,
+  nativeUiScenarioViewRequestSchema,
   protobufViewRequestSchema,
   qlogViewRequestSchema,
   pcapViewRequestSchema,

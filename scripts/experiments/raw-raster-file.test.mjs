@@ -276,8 +276,6 @@ test("records original relative spelling and canonical absolute selected path", 
 test("preserves native file path component semantics", async () =>
   withSource(async ({ path, bytes }) => {
     const selected = `${path}/../source.bin`;
-    // POSIX rejects traversing a regular file; Windows resolves dot segments
-    // before opening it. Compare with native I/O, not a POSIX-only assumption.
     const native = await readFile(selected).then(
       (value) => ({ bytes: value }),
       (error) => ({ error }),

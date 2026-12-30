@@ -23,6 +23,7 @@ import {
   type PathSearchCandidate,
 } from "../process/executableSearch.js";
 import { inspectWindowsNativeReadiness } from "../process/WindowsAuthority.js";
+import { isLinuxCompatiblePlatform } from "../process/LinuxCompatibleHost.js";
 import { systemWindowsNativeAuthority } from "../windows/WindowsNativeLoader.js";
 import { providerStartupTimeoutSchema } from "../config/providerStartupTimeout.js";
 import {
@@ -260,7 +261,7 @@ const readJadxConfigurationInputs = async (
   signal?: AbortSignal,
 ): Promise<JadxConfiguration> => {
   throwIfJadxInterrupted(signal);
-  requireSupportedHost(host);
+  requireSupportedHost(host, environment);
   const jar = await resolveJar(environment);
   const java = await resolveJava(environment, host.platform, signal);
   await requireJavaHomeExecutable(environment.JAVA_HOME, java);
@@ -331,12 +332,10 @@ const requireEngineArchive = async (
         options.signal,
         async ({ handle, initial }) => {
           try {
-            const reader = new ZipArtifactReader(
-              jar,
-              "zip",
-              JAR_METADATA_READ_MAX_BYTES,
-              { handle, initial },
-            );
+            const reader = new ZipArtifactReader(jar, "zip", {
+              maximumMetadataReadBytes: JAR_METADATA_READ_MAX_BYTES,
+              admitted: { handle, initial },
+            });
             const missing = new Set([
               "com/atxx/jhmcp/JadxSession.class",
               "com/atxx/jhmcp/SessionHolder.class",
@@ -471,9 +470,13 @@ const archiveCancellation = (
     : cancelledBy(operation, carriedReason(reason), { diagnostics });
 };
 
-const requireSupportedHost = (host: HostPlatform): void => {
+const requireSupportedHost = (
+  host: HostPlatform,
+  environment: Readonly<Record<string, string | undefined>>,
+): void => {
   const { platform, architecture } = host;
-  if (platform === "linux" || platform === "darwin") return;
+  if (isLinuxCompatiblePlatform(platform, environment) || platform === "darwin")
+    return;
   if (platform === "win32" && architecture === "x64") {
     const loaded = systemWindowsNativeAuthority(host);
     if (loaded.available) {
@@ -519,7 +522,7 @@ const requireSupportedHost = (host: HostPlatform): void => {
   }
   throw configurationFailure(
     "unsupported_host",
-    `Android JADX subprocess ownership is unsupported on ${platform}/${architecture}; use Linux, macOS, or Windows x64 with its bundled native controls.`,
+    `Android JADX subprocess ownership is unsupported on ${platform}/${architecture}; use Linux (including Termux on Android), macOS, or Windows x64 with its bundled native controls.`,
     { platform: platform },
     "unsupported_host",
   );

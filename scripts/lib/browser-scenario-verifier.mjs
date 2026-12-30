@@ -7,9 +7,13 @@ import { readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 
+import { SCENARIO_PROFILE_PREFIX } from "../../dist/browser/PlaywrightScenarioBrowser.js";
 import { browserScenarioSchema } from "../../dist/domain/browserScenario.js";
 import { requireMcpToolError } from "./mcp-verifier-results.mjs";
 import { completeEvidenceCliArguments } from "./complete-evidence.mjs";
+import { openScenarioProfileFixture } from "./browser-scenario-profiles.mjs";
+import { withVerifierFixture } from "./verifier-fixture.mjs";
+import { registerVerifierMcpCleanup } from "./verifier-mcp-owner.mjs";
 
 const duplicateOriginStorage = (origin) => ({
   local_storage: [
@@ -130,30 +134,51 @@ export function browserScenario(browser, origin) {
   return browserScenarioSchema.parse(browserScenarioInput(browser, origin));
 }
 
-export async function runScenarioCli(scenario, commands) {
-  const { stdout } = await commands.exec(
-    process.execPath,
-    [
-      "scripts/rea.mjs",
-      ...(await completeEvidenceCliArguments([
-        "capture-browser-scenario",
-        JSON.stringify(scenario),
-        "--json",
-      ])),
-    ],
-    {
-      cwd: process.cwd(),
-      env: process.env,
-      maxBuffer: 64 * 1_024 * 1_024,
-    },
-  );
-  return JSON.parse(stdout);
+export async function runScenarioCli(
+  scenario,
+  createCommands,
+  env = process.env,
+) {
+  const { fixture, temporary } = await openScenarioProfileFixture();
+  return withVerifierFixture(fixture, async () => {
+    const commands = await createCommands();
+    fixture.releaseAfter(() => commands.close());
+    const args = await completeEvidenceCliArguments([
+      "capture-browser-scenario",
+      JSON.stringify(scenario),
+      "--json",
+    ]);
+    const { stdout } = await commands.exec(
+      process.execPath,
+      ["scripts/rea.mjs", ...args],
+      {
+        cwd: process.cwd(),
+        env: { ...env, ...temporary },
+        maxBuffer: 64 * 1_024 * 1_024,
+      },
+    );
+    return JSON.parse(stdout);
+  });
+}
+
+export async function withScenarioMcpClient(name, env, verify) {
+  const { fixture, temporary } = await openScenarioProfileFixture();
+  return withVerifierFixture(fixture, async () => {
+    const transport = browserVerifierMcpTransport(
+      fileURLToPath(new URL("../rea.mjs", import.meta.url)),
+      { ...env, ...temporary },
+    );
+    const client = browserVerifierMcpClient(name);
+    registerVerifierMcpCleanup(fixture, client, transport);
+    await client.connect(transport);
+    return verify(client);
+  });
 }
 
 export async function verifyScenarioFailureEvidence(
   executable,
   origin,
-  commands,
+  captureCli,
 ) {
   const scenario = browserScenarioSchema.parse({
     browser: { mode: "launch", executable_path: executable },
@@ -163,35 +188,30 @@ export async function verifyScenarioFailureEvidence(
     ],
     capture: { events: ["network"] },
   });
-  const profilesBefore = await scenarioProfiles();
   let cliFailure;
   try {
-    await runScenarioCli(scenario, commands);
+    await captureCli(scenario);
     assert.fail("The fixture must fail before initial navigation completes");
   } catch (cause) {
     if (cause?.name !== "VerifierCommandExitError") throw cause;
     cliFailure = JSON.parse(cause.snapshot.stdout.text);
   }
   assertFailedNavigation(cliFailure, scenario.start_url.url);
-  const transport = browserVerifierMcpTransport(
-    fileURLToPath(new URL("../rea.mjs", import.meta.url)),
+  await withScenarioMcpClient(
+    "browser-scenario-failure-e2e",
     process.env,
+    async (client) => {
+      const result = await client.callTool({
+        name: "capture_browser_scenario",
+        arguments: { ...scenario, detail: "complete" },
+      });
+      assert.equal(result.isError, true);
+      assertFailedNavigation(
+        requireMcpToolError(result),
+        scenario.start_url.url,
+      );
+    },
   );
-  const client = browserVerifierMcpClient("browser-scenario-failure-e2e");
-  try {
-    await client.connect(transport);
-    const result = await client.callTool({
-      name: "capture_browser_scenario",
-      arguments: { ...scenario, detail: "complete" },
-    });
-    assert.equal(result.isError, true);
-    assertFailedNavigation(requireMcpToolError(result), scenario.start_url.url);
-  } finally {
-    await client.close();
-    await transport.close();
-  }
-  const profilesAfter = await scenarioProfiles();
-  assert.ok([...profilesAfter].every((profile) => profilesBefore.has(profile)));
   return {
     mocked: false,
     cli: true,
@@ -215,10 +235,10 @@ const assertFailedNavigation = (error, requestedUrl) => {
   );
 };
 
-export async function scenarioProfiles() {
+export async function localScenarioProfiles() {
   return new Set(
     (await readdir(tmpdir())).filter((entry) =>
-      entry.startsWith("rea-browser-scenario-"),
+      entry.startsWith(SCENARIO_PROFILE_PREFIX),
     ),
   );
 }

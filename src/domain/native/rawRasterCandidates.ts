@@ -7,7 +7,6 @@ import {
 const nonnegative = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const dimensions = z.array(z.number().int().min(8).max(4096)).min(1).max(32);
 const format = z.enum(["gray8", "rgb888", "rgba8888"]);
-/** Explicit search grid and resource budgets, never a claim of exhaustive image detection. */
 export const inspectRawRasterCandidatesInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema,
   max_file_bytes: rasterFileBytesSchema.default(DEFAULT_RASTER_FILE_BYTES),
@@ -37,7 +36,6 @@ export const inspectRawRasterCandidatesInputSchema = z.strictObject({
   max_hypotheses: z.number().int().min(1).max(100000).default(20000),
   max_candidates: z.number().int().min(1).max(100).default(20),
 });
-/** Public admission preserves omission; resolution happens only in the service. */
 export const inspectRawRasterCandidatesRequestSchema =
   inspectRawRasterCandidatesInputSchema.extend({
     max_file_bytes: rasterFileBytesSchema.optional(),

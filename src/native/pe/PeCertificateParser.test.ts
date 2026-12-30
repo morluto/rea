@@ -1,3 +1,4 @@
+import { repeatedCertificateSignedData } from "../../../tests/fixtures/peCertificateAllowance.js";
 import { parsePeCertificateFixture } from "../../../tests/fixtures/binaryDiagnostics/peCertificates.js";
 import { recordedByteSource } from "../../../tests/fixtures/recordedByteSource.js";
 import { createHash } from "node:crypto";
@@ -37,6 +38,7 @@ const parse = (bytes: Buffer) => parsePeCertificateFixture(bytes, defaults);
 const tableFailure = (
   kind: "malformed" | "truncated" | "unsupported",
   detail: RegExp,
+  facts: Readonly<Record<string, unknown>> = {},
 ) =>
   expect.objectContaining({
     name: "ParseFailureError",
@@ -44,6 +46,7 @@ const tableFailure = (
       kind,
       format: "pe-certificate-table",
       detail: expect.stringMatching(detail),
+      ...facts,
     }),
   });
 
@@ -193,6 +196,7 @@ it.each([false, true])(
 it("names the declared range when the certificate table leaves the file", async () => {
   const bytes = peCertificateFixture();
   const directoryAt = 0x98 + 96 + 4 * 8;
+  const offset = bytes.readUInt32LE(directoryAt);
   const size = bytes.readUInt32LE(directoryAt + 4);
   bytes.writeUInt32LE(size + 8, directoryAt + 4);
   await expect(parse(bytes)).rejects.toThrow(
@@ -202,6 +206,14 @@ it("names the declared range when the certificate table leaves the file", async 
         `PE certificate table range leaves the artifact\\. Declared range: offset 512, size ${String(size + 8)}\\.`,
         "u",
       ),
+      {
+        offset,
+        field: "certificate table",
+        extent: {
+          availableBytes: bytes.length - offset,
+          requiredBytes: size + 8,
+        },
+      },
     ),
   );
 });
@@ -257,7 +269,14 @@ it.each([false, true])(
           truncated.writeUInt32LE(tableSize - missing, directoryAt + 4);
           expect(length).toBeLessThanOrEqual(tableSize - missing);
           await expect(parse(truncated)).rejects.toThrow(
-            tableFailure("truncated", /alignment padding is truncated/u),
+            tableFailure("truncated", /alignment padding is truncated/u, {
+              offset: 0x200 + length,
+              field: "WIN_CERTIFICATE alignment padding",
+              extent: {
+                availableBytes: gap - missing,
+                requiredBytes: gap,
+              },
+            }),
           );
         }
       }
@@ -370,6 +389,40 @@ it("retains certificate and signer facts for ASCII TeletexString names", async (
   );
 });
 
+it("reads TeletexString accents as ISO 8859-1 compatibility text", async () => {
+  const payload = pkcs7SignedDataFixture("é");
+  const nameAt = payload.indexOf(Buffer.from([0x0c, 0x02, 0xc3, 0xa9]));
+  expect(nameAt).toBeGreaterThanOrEqual(0);
+  Buffer.from([0x14, 0x02, 0xc2, 0x65]).copy(payload, nameAt);
+  const report = await parse(peCertificateFixture(false, payload));
+  expect(report.entries[0]?.pkcs7?.certificates[0]?.issuer.text).toBe(
+    "commonName=Âe, organizationName=REA Tests",
+  );
+  expect(report.limitations).toContainEqual(
+    expect.stringMatching(/TeletexString.*ISO.8859.1.*not a full T.61/iu),
+  );
+});
+
+it("rejects a non-minimal PKCS#7 content OID", async () => {
+  const payload = pkcs7SignedDataIndefiniteEnvelopeFixture();
+  expect([...payload.subarray(0, 5)]).toEqual([0x30, 0x80, 0x06, 0x09, 0x2a]);
+  const malformed = Buffer.concat([
+    payload.subarray(0, 3),
+    Buffer.from([0x0a, 0x80]),
+    payload.subarray(4),
+  ]);
+  await expect(parse(peCertificateFixture(false, malformed))).rejects.toThrow(
+    tableFailure("malformed", /Non-minimal OBJECT IDENTIFIER/u),
+  );
+});
+
+it("inventories repeated certificates within both decoder allowances", async () => {
+  const report = await parse(
+    peCertificateFixture(false, repeatedCertificateSignedData(200)),
+  );
+  expect(report.entries[0]?.pkcs7?.certificates).toHaveLength(200);
+});
+
 it.each([
   ["primitive", 0x04],
   ["constructed", 0x24],
@@ -455,7 +508,11 @@ it("rejects short and unaligned security directory sizes as truncated entries", 
     bytes.writeUInt32LE(size, securityDirectoryAt + 4);
     bytes.fill(0, tableOffset, tableOffset + size);
     await expect(parse(bytes)).rejects.toThrow(
-      tableFailure("truncated", /header is truncated/u),
+      tableFailure("truncated", /header is truncated/u, {
+        offset: tableOffset,
+        field: "WIN_CERTIFICATE header",
+        extent: { availableBytes: size, requiredBytes: 8 },
+      }),
     );
   }
   const bytes = peCertificateFixture();
@@ -465,7 +522,11 @@ it("rejects short and unaligned security directory sizes as truncated entries", 
   extended.writeUInt32LE(tableSize + 4, securityDirectoryAt + 4);
   expect(extended.readUInt32LE(tableOffset)).toBeGreaterThan(0);
   await expect(parse(extended)).rejects.toThrow(
-    tableFailure("truncated", /header is truncated/u),
+    tableFailure("truncated", /header is truncated/u, {
+      offset: tableOffset + tableSize,
+      field: "WIN_CERTIFICATE header",
+      extent: { availableBytes: 4, requiredBytes: 8 },
+    }),
   );
 });
 

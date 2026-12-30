@@ -13,12 +13,10 @@ export interface CommandCancellationHost {
 
 const committedCommands = new WeakSet<AbortSignal>();
 
-/** A verified success receipt is not a cancelled invocation. */
 export const markCommandPublicationCommitted = (signal: AbortSignal): void => {
   committedCommands.add(signal);
 };
 
-/** Own process signals until both the operation and its resources settle. */
 export class CommandCancellationScope {
   readonly #controller = new AbortController();
   #exitStatus: CommandCancellationExitStatus | undefined;

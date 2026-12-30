@@ -22,6 +22,7 @@ import {
   AnalysisResourceConstraintError,
   cancelledBy,
   carriedReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
@@ -209,7 +210,7 @@ const normalizeManagedReadFailure = (
   signal?: AbortSignal,
   expectedSha256?: string,
 ): unknown => {
-  if (signal?.aborted === true && cause === signal.reason)
+  if (isAborted(signal) && cause === signal.reason)
     return normalizeReadFailure(cause, fallbackPath, operation, signal);
   const cleanupError = managedCleanupError(
     cause,
@@ -308,7 +309,7 @@ const normalizeReadFailure = (
   operation: string,
   signal?: AbortSignal,
 ): unknown => {
-  if (signal?.aborted === true && cause === signal.reason)
+  if (isAborted(signal) && cause === signal.reason)
     return cancelledBy(operation, carriedReason(cause));
   if (cause instanceof RegularFileChangedError)
     return new AnalysisArtifactChangedError(operation, path, cause.message, {
@@ -317,8 +318,6 @@ const normalizeReadFailure = (
   if (cause instanceof AnalysisError) return cause;
   return (
     classifyBinaryTargetFilesystemFailure(path, cause) ??
-    (signal?.aborted === true
-      ? cancelledBy(operation, carriedReason(cause))
-      : cause)
+    (isAborted(signal) ? cancelledBy(operation, carriedReason(cause)) : cause)
   );
 };

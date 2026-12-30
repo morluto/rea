@@ -96,12 +96,20 @@ interface StaticProcedure {
   readonly operations: ReturnType<typeof pcodeOperation>[];
   readonly parameters?: { ordinal: number; name: string; data_type: string }[];
   readonly def_use?: { definition: string; use: string; input_index: number }[];
+  readonly parameter_uses?: {
+    ordinal: number;
+    use: string;
+    input_index: number;
+  }[];
+  readonly limitations?: string[];
   readonly pcodeTruncated?: boolean;
 }
 
 interface GraphOptions {
   readonly sessionSubject?: boolean;
   readonly procedureAliases?: Readonly<Record<string, string>>;
+  readonly callLimitations?: string[];
+  readonly failures?: Readonly<Record<string, AnalysisError>>;
 }
 
 export const staticValueGraph = (
@@ -144,7 +152,7 @@ export const staticValueGraph = (
                 basis: "provider-reference",
                 references: [],
               })),
-              limitations: [],
+              limitations: options.callLimitations ?? [],
             },
             valueTraceProvider,
             subject,
@@ -156,6 +164,8 @@ export const staticValueGraph = (
       const selector = String(parameters.procedure);
       const address = options.procedureAliases?.[selector] ?? selector;
       analyzed.push(selector);
+      const failure = options.failures?.[selector];
+      if (failure !== undefined) return err(failure);
       const facts = procedures[address];
       if (facts === undefined) throw new Error(`Unexpected ${address}`);
       const dossier = functionDossierSchema.parse(
@@ -169,6 +179,8 @@ export const staticValueGraph = (
       if (!dossier.native_value_flow?.available)
         throw new Error("Invalid fixture");
       dossier.native_value_flow.def_use = facts.def_use ?? [];
+      dossier.native_value_flow.parameter_uses = facts.parameter_uses ?? [];
+      dossier.native_value_flow.limitations = facts.limitations ?? [];
       if (facts.pcodeTruncated === true) {
         dossier.native_value_flow.truncated = true;
         dossier.native_value_flow.omitted_operations_lower_bound = 1;

@@ -7,14 +7,16 @@ import assert from "node:assert/strict";
 import { access, mkdir, symlink, writeFile } from "node:fs/promises";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { TOOL_CONTRACTS } from "../../../dist/contracts/toolContracts.js";
 import { analysisErrorProjectionSchema } from "../../../dist/domain/analysisErrorProjectionSchema.js";
 import {
   VerifierFixture,
   withVerifierFixture,
 } from "../../lib/verifier-fixture.mjs";
+import { withVerifierCleanup } from "../../lib/verifier-cleanup.mjs";
+import { registerVerifierMcpCleanup } from "../../lib/verifier-mcp-owner.mjs";
 import { completeEvidenceClient } from "../../lib/complete-evidence.mjs";
+import { createOwnedMcpStdioTransport } from "../../lib/owned-mcp-stdio.mjs";
 
 export async function verifyAndroidFailureRecovery({
   java,
@@ -37,6 +39,7 @@ export async function verifyAndroidFailureRecovery({
     const withoutJar = { ...environment };
     delete withoutJar.REA_JADX_MCP_JAR;
     await verifyAndroidReadiness({
+      fixture: rootFixture,
       entrypoint,
       environment: withoutJar,
       repository,
@@ -194,6 +197,7 @@ export async function verifyAndroidFailureRecovery({
         assert.doesNotMatch(failure.message, scenario.forbiddenGuidance);
       assert.doesNotMatch(JSON.stringify(failure), /rea doctor/u);
       await verifyAndroidReadiness({
+        fixture: rootFixture,
         entrypoint,
         environment: scenario.env,
         repository,
@@ -204,17 +208,19 @@ export async function verifyAndroidFailureRecovery({
       console.log(`PASS CLI applicable recovery: ${scenario.label}`);
     }
     await verifyAndroidReadiness({
+      fixture: rootFixture,
       entrypoint,
       environment,
       repository,
       available: true,
     });
-    const transport = new StdioClientTransport({
+    const transport = await createOwnedMcpStdioTransport({
       command: process.execPath,
-      args: [entrypoint, "mcp"],
+      arguments: [entrypoint, "mcp"],
       cwd: repository,
-      env: environment,
-      stderr: "pipe",
+      hostEnvironment: environment,
+      expectedCommand: null,
+      sweepTokenOwnedProcesses: true,
     });
     const client = completeEvidenceClient(
       new Client({
@@ -222,7 +228,8 @@ export async function verifyAndroidFailureRecovery({
         version: "1",
       }),
     );
-    try {
+    const cleanup = registerVerifierMcpCleanup(rootFixture, client, transport);
+    await withVerifierCleanup(async () => {
       await client.connect(transport);
       for (const name of [
         "inspect_android_class",
@@ -284,14 +291,12 @@ export async function verifyAndroidFailureRecovery({
         fixture.package,
       );
       console.log("PASS MCP valid package after selector failures");
-    } finally {
-      await client.close();
-      await transport.close();
-    }
+    }, cleanup);
   });
 }
 
 const verifyAndroidReadiness = async ({
+  fixture,
   entrypoint,
   environment,
   repository,
@@ -299,17 +304,19 @@ const verifyAndroidReadiness = async ({
   remediation,
   unavailableReason = "provider_missing",
 }) => {
-  const transport = new StdioClientTransport({
+  const transport = await createOwnedMcpStdioTransport({
     command: process.execPath,
-    args: [entrypoint, "mcp"],
+    arguments: [entrypoint, "mcp"],
     cwd: repository,
-    env: environment,
-    stderr: "pipe",
+    hostEnvironment: environment,
+    expectedCommand: null,
+    sweepTokenOwnedProcesses: true,
   });
   const client = completeEvidenceClient(
     new Client({ name: "rea-android-readiness", version: "1" }),
   );
-  try {
+  const cleanup = registerVerifierMcpCleanup(fixture, client, transport);
+  await withVerifierCleanup(async () => {
     await client.connect(transport);
     const catalog = await client.listTools();
     const catalogNames = sortVerifierNames(
@@ -358,8 +365,5 @@ const verifyAndroidReadiness = async ({
     console.log(
       `PASS stdio Android readiness: ${available ? "ready" : "unavailable"}`,
     );
-  } finally {
-    await client.close();
-    await transport.close();
-  }
+  }, cleanup);
 };

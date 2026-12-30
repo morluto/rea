@@ -8,7 +8,6 @@ import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../contracts/native/binaryDia
 import { contractNamed } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import { inspectWithService } from "./contractCommandRunners.js";
-/** Configured family search: JSON decoding and argv admission use the contract owner. */
 export function registerStructuredRasterCommands(
   cli: CliInstance,
   logger: Logger,

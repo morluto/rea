@@ -8,7 +8,6 @@ import type {
   RasterColorPolicy,
   RasterRenderLayout,
 } from "./RasterResourceRendering.js";
-/** One admitted identity rule for export and preview; never pick the first alternative. */
 export function selectRasterRegistries(
   registries: RasterRegistryCandidate[],
   logicalBase: number,
@@ -22,7 +21,6 @@ export function selectRasterRegistries(
       )
     : registries;
 }
-/** Indexed palettes come only from the admitted registry. Direct RGB565 has no palette dependency. */
 export function resolveRasterColorPolicy(
   p: z.infer<typeof rasterColorPolicyInputSchema>,
   registry: RasterRegistryCandidate | undefined,

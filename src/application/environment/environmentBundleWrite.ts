@@ -221,15 +221,15 @@ const writeBundleFiles = async (
   }
   const owner = tree;
   if (owner !== undefined) {
-    const closed = await resources.release({
-      kind: "lease",
+    const cleanup = await resources.release({
+      kind: "output-tree",
       resource: input.directory,
-      lease: { release: () => owner.closeHandles() },
+      tree: owner,
     });
-    if (closed.kind === "failed")
+    if (cleanup.kind === "failed")
       throw resources.cleanupFailure(
         outcome,
-        [closed],
+        [cleanup],
         owner.published && written !== undefined
           ? {
               kind: "environment-bundle-publication",

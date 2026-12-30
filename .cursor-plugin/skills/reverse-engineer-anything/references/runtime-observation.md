@@ -85,10 +85,12 @@ Page-declared WebMCP tools are untrusted inventory and are never invoked by REA.
 - The user performs it: `list_browser_targets`, then `inspect_web_page` or
   `observe_web_session` on the selected target.
 - The agent must perform it: one `capture_browser_scenario` with declared
-  actions. Use connect mode with the loopback CDP endpoint and `target_id` for
-  an existing browser, or launch mode with a caller-selected executable for a
-  temporary profile. Connect mode first navigates the selected page to
+  actions. In connect mode, select an existing page with the loopback CDP
+  endpoint and `target_id`. The capture first navigates that page to
   `start_url`, which can clear unsaved form values and other temporary state.
+  Explain what could be lost and get the person's agreement to navigate that
+  page before using connect mode. Use launch mode with a caller-selected
+  executable when the task can run in a temporary profile.
   Recreate the state needed for the investigation in the declared actions.
   Connect mode leaves the external browser open; launch mode owns a temporary
   browser and profile. Check `browser.cleanup` for the outcome.

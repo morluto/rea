@@ -1,3 +1,4 @@
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { parseCliArgv } from "../../../src/cli/argvParser.js";
 import { isRecord } from "../../../src/kernel/isRecord.js";
@@ -40,8 +41,6 @@ const bounds = (
       : typeof schema.maximum === "number"
         ? schema.maximum
         : Number.MAX_SAFE_INTEGER;
-  // A numeric branch can be a closed choice, not the whole interval. Select
-  // witnesses from that declared set instead of inventing zero below its values.
   const choices = Object.hasOwn(schema, "const")
     ? [schema.const]
     : Array.isArray(schema.enum)
@@ -306,17 +305,11 @@ describe("decimal integer CLI admission", () => {
 
 describe("decimal integer CLI advertisement", () => {
   const schemaOf = async (command: string): Promise<unknown> => {
-    let stdout = "";
-    let exitCode = 0;
-    await createCli({}).serve([command, "--schema", "--json"], {
-      env: {},
-      exit: (code) => {
-        exitCode = code;
-      },
-      stdout: (text) => {
-        stdout += text;
-      },
-    });
+    const { stdout, exitCode } = await serveInProcessCli(createCli({}), [
+      command,
+      "--schema",
+      "--json",
+    ]);
     expect(exitCode, command).toBe(0);
     return JSON.parse(stdout) as unknown;
   };

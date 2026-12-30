@@ -1,5 +1,4 @@
 import { crc32 } from "node:zlib";
-/** Synthetic descriptor ABI fixture; deliberately no production firmware identifiers. */
 export function structuredRasterFixture(): Buffer {
   const table = Buffer.alloc(12 * 12);
   const payload: number[] = [];

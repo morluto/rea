@@ -130,6 +130,11 @@ it("reports default address resolution unavailable for an artifact while retaini
   expect(parseMcpToolError(implicit)).toMatchObject({
     error: {
       code: "capability_unavailable",
+      remediation: {
+        action: expect.stringContaining(
+          "No other available provider has confirmed support",
+        ),
+      },
       details: { selection_reason: "target_unsupported" },
     },
   });

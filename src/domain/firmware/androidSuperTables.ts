@@ -265,7 +265,10 @@ export const readSuperPartitions = (
     readonly logicalBlockSize: number;
   },
   minorVersion: number,
-): SuperPartition[] => {
+): {
+  readonly partitions: SuperPartition[];
+  readonly superDeviceBytes: bigint;
+} => {
   const records = <T>(
     name: TableName,
     parse: (record: Buffer, offset: number, index: number) => T,
@@ -296,7 +299,7 @@ export const readSuperPartitions = (
     "partitions",
     (record, offset, index): SuperPartition => {
       const name = readNameBytes(record, offset).toString("latin1");
-      if (!/^[A-Za-z0-9_]+$/u.test(name))
+      if (!/^[A-Za-z0-9_-]+$/u.test(name))
         throw malformedSuper(
           "Invalid Android super partition name",
           "name",
@@ -413,5 +416,5 @@ export const readSuperPartitions = (
       );
     previous = extent;
   }
-  return partitions;
+  return { partitions, superDeviceBytes: devices[0]!.sectors * SECTOR };
 };

@@ -278,3 +278,11 @@ describe("the reader runner's command and answer", () => {
     );
   });
 });
+
+it("reads a final answer after a large diagnostic stream", () => {
+  const log = "diagnostic\r\n".repeat(120000);
+  expect(readerAnswerView(log + '{"absent":true}\r\n \n')).toBeUndefined();
+  expect(() => readerAnswerView(log + '{"absent":true}\ninvalid')).toThrow(
+    "invalid",
+  );
+});

@@ -2,10 +2,8 @@ import { BinaryReader } from "./binaryContainer.js";
 
 import { decodeLimit, malformedInput, truncatedInput } from "./parseFailure.js";
 
-/** Maximum retained record/coverage spans in the bounded logical image. */
 export const MAX_RASTER_LOGICAL_SEGMENTS = 500000;
 
-/** Explicit logical/file mappings. Logical offsets are not runtime addresses. */
 export interface RasterLogicalSegment {
   logicalOffset: number;
   fileOffset: number;
@@ -26,7 +24,6 @@ function lowerRasterBound<T>(
   return firstSegment;
 }
 
-/** Project uncapped references from the admitted segment and coverage indexes. */
 export function referenceRasterLogicalSegments(
   segments: readonly RasterLogicalSegment[],
   offset: number,
@@ -66,9 +63,6 @@ export function referenceRasterLogicalSegments(
   };
 }
 
-/** Walk a range in the sorted, non-overlapping segment table admitted by materialization.
- * Publication callers may bound visits; full export retains table indices without allocations.
- */
 export function walkRasterLogicalSegments(
   segments: readonly RasterLogicalSegment[],
   offset: number,
@@ -111,7 +105,6 @@ export interface RasterLogicalImage {
 }
 const LIMIT = 16 * 1024 * 1024;
 const integer = (n: number) => Number.isSafeInteger(n) && n >= 0;
-/** Materialize only a bounded logical span. Gaps remain uncovered, never evidence of zero bytes. */
 export function materializeRasterSegments(
   source: Uint8Array,
   segments: readonly RasterLogicalSegment[],
@@ -219,7 +212,6 @@ function crc32(bytes: Uint8Array): number {
   for (const b of bytes) c = (c >>> 8) ^ crcTable[(c ^ b) & 255]!;
   return (c ^ 0xffffffff) >>> 0;
 }
-/** A named record-container grammar, not firmware identification or image-layout knowledge. */
 export function parseFgsRasterSegments(
   source: Uint8Array,
 ): RasterLogicalSegment[] {

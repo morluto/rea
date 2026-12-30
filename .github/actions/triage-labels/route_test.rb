@@ -150,13 +150,46 @@ class TriageLabelsTest < Minitest::Test
     end
   end
 
-  def test_closed_pull_requests_do_not_read_files_or_write
+  def test_closed_pull_requests_stop_after_the_initial_query
     ["CLOSED", "MERGED"].each do |state|
       request = lambda do |*args|
         assert_equal "graphql", args.first
         JSON.generate(state: state)
       end
       TriageLabels.apply(repo: "example/rea", number: 12, is_pr: true, request: request)
+    end
+  end
+
+  def test_pr_routes_complete_paths_without_a_second_read
+    calls = []
+    request = lambda do |*args|
+      calls << args
+      next "[]" if args.include?("POST")
+
+      assert_equal "graphql", args.first
+      JSON.generate(state: "OPEN", title: "fix: explain a parser error", label_count: 1,
+                    labels: ["bug"], linked_issues: [], changed_files: 1,
+                    files: {totalCount: 1, pageInfo: {hasNextPage: false}, nodes: [{path: "src/hopper/parser.ts"}]})
+    end
+    capture_io { TriageLabels.apply(repo: "example/rea", number: 12, is_pr: true, request: request) }
+    assert_equal 2, calls.length
+    assert_equal ["repos/example/rea/issues/12/labels", "--method", "POST", "-f", "labels[]=provider: hopper"], calls.last
+  end
+
+  def test_pr_recovers_unavailable_or_incomplete_paths
+    page = {totalCount: 1, pageInfo: {hasNextPage: false}, nodes: [{path: "src/hopper/parser.ts"}]}
+    [nil, page.merge(pageInfo: {hasNextPage: true}), page.merge(totalCount: 2),
+     page.merge(nodes: [nil]), page.merge(totalCount: 0, nodes: [])].each do |files|
+      calls = []
+      request = lambda do |path, *|
+        calls << path
+        next '["CHANGELOG.md"]' unless path == "graphql"
+
+        JSON.generate(state: "OPEN", title: "fix: explain a parser error", label_count: 1,
+                      labels: ["bug"], linked_issues: [], changed_files: 1, files: files)
+      end
+      TriageLabels.apply(repo: "example/rea", number: 12, is_pr: true, request: request)
+      assert_equal ["graphql", "repos/example/rea/pulls/12/files?per_page=100"], calls
     end
   end
 

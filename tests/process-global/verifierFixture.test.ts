@@ -119,6 +119,51 @@ it("shares one concurrent release and refuses late registration", async () => {
   expect(closes).toBe(1);
 });
 
+it.each(["resource", "root"] as const)(
+  "shares a release reentered by %s cleanup and retries its failure",
+  async (source) => {
+    const failure = new Error("close interrupted");
+    let calls = 0;
+    let nested: Promise<void> | undefined;
+    const interrupt = () => {
+      if (++calls === 1) {
+        nested = fixture.release();
+        throw failure;
+      }
+    };
+    const fixture = new VerifierFixture({
+      path: "/fixture/reentrant",
+      close: async () => {
+        if (source === "root") interrupt();
+      },
+    });
+    if (source === "resource") fixture.releaseAfter(interrupt);
+    const first = fixture.release();
+    await expect(first).rejects.toMatchObject({
+      cleanupLeases: [fixture],
+      errors: expect.arrayContaining([failure]),
+    });
+    expect(nested).toBe(first);
+    expect(calls).toBe(1);
+    expect(fixture.released).toBe(false);
+    await fixture.release();
+    expect(calls).toBe(2);
+    expect(fixture.released).toBe(true);
+  },
+);
+
+it("refuses to claim an in-flight or completed removal kept the fixture", async () => {
+  const fixture = new VerifierFixture({
+    path: "/fixture/removed",
+    close: async () => undefined,
+  });
+  const release = fixture.release();
+  await expect(fixture.keep("for review")).rejects.toThrow(/cannot keep/iu);
+  await release;
+  await expect(fixture.keep("for review")).rejects.toThrow(/cannot keep/iu);
+  expect(fixture.released).toBe(true);
+});
+
 it("keeps the verification failure and the cleanup failure", async () => {
   const primary = new Error("verification failed");
   const cleanup = new Error("command cleanup failed");
@@ -339,7 +384,9 @@ it("keeps a root on request after its cleanups confirm, and names it", async () 
     });
     expect(written).toEqual([]);
     failing = false;
-    await fixture.keep("kept for review");
+    const keeping = fixture.keep("kept for review");
+    await expect(fixture.release()).rejects.toThrow(/cannot release/iu);
+    await keeping;
     expect(written).toEqual([
       "Keeping verifier fixture /fixture/kept: kept for review\n",
     ]);
@@ -392,3 +439,28 @@ it("closes early resources now and keeps a failed one for release to retry", asy
   expect(closes).toBe(1);
   expect(fixture.released).toBe(true);
 });
+
+it.each(["client", "transport", "server"])(
+  "finishes every early cleanup once when %s starts fixture release",
+  async (trigger) => {
+    const order: string[] = [];
+    const fixture = new VerifierFixture({
+      path: "/fixture/closing",
+      close: async () => {
+        order.push("root");
+      },
+    });
+    let release: Promise<void> | undefined;
+    const names = ["client", "transport", "server"];
+    await fixture.closeEarly(
+      names.map((name) => () => {
+        order.push(name);
+        if (name === trigger) release = fixture.release();
+      }),
+    );
+    expect(release).toBeDefined();
+    await release;
+    expect(order).toEqual([...names, "root"]);
+    expect(fixture.released).toBe(true);
+  },
+);

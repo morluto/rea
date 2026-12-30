@@ -32,9 +32,9 @@ The report has three lists:
   normalised to lower case, with their method and IL offset.
 
 For example, on a WPF application whose localization keys live in a
-separate assembly, `enum_arguments` lists each `Loc.Get(LocKey, …)` call
-with the key's value. Running the inventory on the localization assembly
-gives the `LocKey` members to name those values.
+separate assembly, `enum_arguments` lists matching `Loc.Get(LocKey, …)` calls
+when it can attribute a directly pushed key to the call. Run the inventory on
+the localization assembly to find the `LocKey` member names.
 
 The scan reads every method body once and keeps only the rows it reports.
 What it does not attribute is listed in `limitations`:
@@ -46,8 +46,9 @@ What it does not attribute is listed in `limitations`:
   name, and `member` is null;
 - GUIDs built from integers or byte arrays.
 
-A method whose CIL cannot be decoded completely is counted in
-`undecoded_methods`, and coverage is then `partial`.
+A method whose CIL cannot be decoded completely adds to `undecoded_methods` and
+makes coverage `partial`. Incomplete metadata can also make coverage `partial`
+when `undecoded_methods` is zero.
 
 The per-call budgets are:
 
@@ -59,7 +60,49 @@ The per-call budgets are:
   `inspect_managed_artifact`.
 
 An exhausted budget fails without partial success and names the parameter to
-raise. A large result returns its summary: kind-named enums first, enum
-arguments grouped by enum with the most sites first, and a sample of the
-GUID literals. Page the complete record with `inspect_analysis_view` kind
-`evidence-json`.
+raise.
+
+For example, suppose `Demo.Mode` has two members and two argument
+sites. A third argument site uses `External.Shade` from another
+assembly, and one method loads a GUID literal. The inventory needs
+six entries even though it lists only one local enum. The external
+site counts even when its `member` is null.
+
+```sh
+rea inventory-managed-features feature.dll --max-entries 5 --detail summary --evidence_output low.json --json
+rea inventory-managed-features feature.dll --max-entries 6 --detail summary --evidence_output high.json --json
+```
+
+The first call returns `resource_constraint` with
+`details.limit.parameter: "max_entries"`. The second succeeds and
+shows two groups in `enum_argument_groups` with `sites` of 2 and 1.
+Use the sum of those site counts when accounting for these three
+arguments. Requesting a summary groups the rows after the budget check.
+
+## Delivery when detail is omitted
+
+`inventory_managed_features` uses the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget)
+when you omit `detail`. The CLI and an MCP server that retains Evidence and
+offers `inspect_analysis_view` return the complete report inline when it fits.
+A larger result can return a summary with `delivery` metadata. The summary
+shows kind-named enums first, enum arguments grouped by enum with the most
+sites first, and a sample of the GUID literals.
+
+Follow `delivery.next` when present to page the retained complete report with
+`inspect_analysis_view` kind `evidence-json` without rescanning the assembly.
+When the CLI returns `evidence_bundle.path`, use that path with an
+`evidence-file` source. If the summary and its delivery metadata also exceed
+the budget, the CLI omits `summary`. MCP returns `resource_constraint`. Look
+for the paging request in `details.reported_limits.agent_budget.next`.
+
+`--detail complete` / `detail: "complete"` requests the full report inline
+even when it exceeds the agent result budget. With `--detail summary` the CLI
+requires `--evidence_output` to save the complete report at a path you choose.
+If the CLI cannot retain a budgeted result, `delivery` reports
+`retained: "not-retained"`. Follow `delivery.rerun` to request the full report
+or save it with `--evidence_output`.
+
+On MCP, explicit `detail: "summary"` requires a server that retains Evidence.
+Without retention the server refuses explicit summary before scanning and
+returns complete Evidence when `detail` is omitted.

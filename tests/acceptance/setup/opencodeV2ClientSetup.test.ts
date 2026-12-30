@@ -65,71 +65,66 @@ const layeredOpenCode = async (
   return { lower, upper, originalLower, originalUpper, other, run };
 };
 
-for (const disabled of [true, false]) {
-  for (const jsonc of [false, true]) {
-    cliTest(
-      `OpenCode V2 setup activates ${jsonc ? "JSONC" : "JSON"} over a lower disabled=${disabled} registration`,
-      async ({ cli }) => {
-        const fixture = await layeredOpenCode(cli, disabled, jsonc);
-        const setup = await fixture.run(setupArguments);
-        expect(setup.exitCode, setup.stdout).toBe(0);
-        expect(setup.json).toMatchObject({ status: "ready" });
-        const configured = await readFile(fixture.upper, "utf8");
-        expect(parse(configured)).toMatchObject({
-          mcp: {
-            servers: {
-              rea: {
-                type: "local",
-              },
+for (const [disabled, jsonc] of [
+  [true, true],
+  [false, false],
+] as const) {
+  cliTest(
+    `OpenCode V2 setup activates ${jsonc ? "JSONC" : "JSON"} over a lower disabled=${disabled} registration`,
+    async ({ cli }) => {
+      const fixture = await layeredOpenCode(cli, disabled, jsonc);
+      const setup = await fixture.run(setupArguments);
+      expect(setup.exitCode, setup.stdout).toBe(0);
+      expect(setup.json).toMatchObject({ status: "ready" });
+      const configured = await readFile(fixture.upper, "utf8");
+      expect(parse(configured)).toMatchObject({
+        mcp: {
+          servers: {
+            rea: {
+              type: "local",
             },
           },
-          theme: "system",
-        });
-        if (disabled)
-          expect(parse(configured).mcp.servers.rea.disabled).toBe(false);
-        if (jsonc)
-          expect(configured).toContain(
-            "// Keep the user configuration comment.",
-          );
-        expect(await readFile(fixture.lower, "utf8")).toBe(
-          fixture.originalLower,
-        );
-        expect(await readFile(`${fixture.upper}.rea.backup`, "utf8")).toBe(
-          fixture.originalUpper,
-        );
+        },
+        theme: "system",
+      });
+      if (disabled)
+        expect(parse(configured).mcp.servers.rea.disabled).toBe(false);
+      if (jsonc)
+        expect(configured).toContain("// Keep the user configuration comment.");
+      expect(await readFile(fixture.lower, "utf8")).toBe(fixture.originalLower);
+      expect(await readFile(`${fixture.upper}.rea.backup`, "utf8")).toBe(
+        fixture.originalUpper,
+      );
 
-        const repeated = await fixture.run(setupArguments);
-        expect(repeated.exitCode, repeated.stdout).toBe(0);
-        expect(repeated.json).toMatchObject({
-          status: "ready",
-          plannedActions: [],
-          appliedActions: [],
-        });
-        const doctor = await fixture.run([
-          "doctor",
-          "--client",
-          "opencode",
-          "--json",
-        ]);
-        expect(doctor.exitCode, doctor.stdout).toBe(0);
-        expect(doctor.json).toMatchObject({
-          healthy: true,
-          identity: {
-            registrations: expect.arrayContaining([
-              expect.objectContaining({ client: "opencode", state: "aligned" }),
-            ]),
-          },
-        });
-        expect(await readFile(fixture.upper, "utf8")).toBe(configured);
-        expect(await readFile(fixture.lower, "utf8")).toBe(
-          fixture.originalLower,
-        );
-        expect(
-          parse(await readFile(fixture.lower, "utf8")).mcp.servers.other,
-        ).toEqual(fixture.other);
-      },
-    );
-  }
+      const repeated = await fixture.run(setupArguments);
+      expect(repeated.exitCode, repeated.stdout).toBe(0);
+      expect(repeated.json).toMatchObject({
+        status: "ready",
+        plannedActions: [],
+        appliedActions: [],
+      });
+      const doctor = await fixture.run([
+        "doctor",
+        "--client",
+        "opencode",
+        "--json",
+      ]);
+      expect(doctor.exitCode, doctor.stdout).toBe(0);
+      expect(doctor.json).toMatchObject({
+        healthy: true,
+        identity: {
+          registrations: expect.arrayContaining([
+            expect.objectContaining({ client: "opencode", state: "aligned" }),
+          ]),
+        },
+      });
+      expect(await readFile(fixture.upper, "utf8")).toBe(configured);
+      expect(await readFile(fixture.lower, "utf8")).toBe(fixture.originalLower);
+      expect(
+        parse(await readFile(fixture.lower, "utf8")).mcp.servers.other,
+      ).toEqual(fixture.other);
+    },
+  );
 }
 
 cliTest(

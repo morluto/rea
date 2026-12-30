@@ -57,7 +57,10 @@ it("preserves Name suffixes through the existing single-argument field expansion
       { name: parsed.value.name, icon: null, location: null },
       [],
     ),
-  ).toEqual(["notes", "--title=My application "]);
+  ).toMatchObject({
+    ok: true,
+    value: { argv: ["notes", "--title=My application "] },
+  });
 });
 
 it("keeps existing Type and Terminal token normalization and command separators", () => {

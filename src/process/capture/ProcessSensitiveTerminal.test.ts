@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 import type { TerminalFrame } from "../../domain/process/processCapture.js";
 import { processScenarioSchema } from "../../domain/process/processScenario.js";
 import {
@@ -13,6 +13,7 @@ import { TerminalRenderer } from "./TerminalRenderer.js";
 
 const fixture = (
   outputBytes: number,
+  chunks: readonly string[],
   throwOnProjection = false,
   throwOnDispose = false,
 ) => {
@@ -36,9 +37,7 @@ const fixture = (
   });
   const normalize = createBoundedProcessTextNormalizer(scenario, "/tmp", -1);
   const renderer = new TerminalRenderer({
-    columns: 60,
-    rows: 2,
-    scrollback: 0,
+    ...scenario.terminal,
     maxBytes: outputBytes,
     normalize,
   });
@@ -84,72 +83,61 @@ const fixture = (
     retention,
     observations,
   );
-  return {
-    frames,
-    observations,
-    renderer,
-    owner,
-    emit: (value: string) => onData?.(value),
-    seal: () => {
-      project = true;
-    },
-    disposed: () => disposed,
-  };
+  onTestFinished(() => owner.dispose());
+  for (const chunk of chunks) onData?.(chunk);
+  project = true;
+  return { frames, observations, owner, disposed: () => disposed };
 };
 
-it("redacts before deferred parsing so early rendered snapshots cannot retain split prefixes", async () => {
-  const run = fixture(4096);
-  run.emit("public:sec");
-  run.emit("ret\r\nTAIL");
-  run.seal();
-  try {
-    const result = await run.owner.complete();
-    if (!result.ok) throw result.error;
-    expect(run.frames.map(({ data }) => data).join("")).toBe("public:\r\nTAIL");
-    expect(JSON.stringify(result.value.renderedFrames)).not.toContain("sec");
-    expect(result.value.retention.raw_terminal).toMatchObject({
-      observed_bytes: 19,
-      retained_bytes: 13,
-      redacted_bytes: 6,
-      observed_frames: 2,
-      retained_frames: 2,
-    });
-    expect(await run.owner.complete()).toEqual(result);
-  } finally {
-    await run.owner.dispose();
-  }
+it.each([
+  {
+    name: "removes the split echo before rendering and keeps public text",
+    budget: 4096,
+    chunks: ["public:sec", "ret\r\nTAIL"],
+    expected: ["public:", "\r\nTAIL"],
+    observed: 19,
+    redacted: 6,
+    lines: [
+      ["public:", ""],
+      ["public:", "TAIL"],
+    ],
+  },
+  {
+    name: "withholds all retained fragments across an admission gap",
+    budget: 10,
+    chunks: ["sec", "omitted long output", "ret!"],
+    expected: ["", ""],
+    observed: 26,
+    redacted: 7,
+    lines: [
+      ["", ""],
+      ["", ""],
+    ],
+  },
+])("$name", async ({ budget, chunks, expected, observed, redacted, lines }) => {
+  const run = fixture(budget, chunks);
+  const result = await run.owner.complete();
+  if (!result.ok) throw result.error;
+  expect(run.frames.map(({ data }) => data)).toEqual(expected);
+  expect(JSON.stringify(result.value.renderedFrames)).not.toContain("sec");
+  expect(result.value.renderedFrames.map((frame) => frame.lines)).toEqual(
+    lines,
+  );
+  expect(result.value.retention.raw_terminal).toMatchObject({
+    observed_bytes: observed,
+    retained_bytes: Buffer.byteLength(expected.join("")),
+    redacted_bytes: redacted,
+    observed_frames: chunks.length,
+    retained_frames: expected.length,
+  });
+  expect(await run.owner.complete()).toEqual(result);
   expect(run.disposed()).toBe(true);
-});
-
-it("withholds all retained terminal fragments when output admission has gaps", async () => {
-  const run = fixture(10);
-  run.emit("sec");
-  run.emit("omitted long output");
-  run.emit("ret!");
-  run.seal();
-  try {
-    const result = await run.owner.complete();
-    if (!result.ok) throw result.error;
-    expect(run.frames.map(({ data }) => data)).toEqual(["", ""]);
-    expect(result.value.retention.raw_terminal).toMatchObject({
-      observed_bytes: 26,
-      retained_bytes: 0,
-      redacted_bytes: 7,
-      observed_frames: 3,
-      retained_frames: 2,
-    });
-    expect(JSON.stringify(result.value.renderedFrames)).not.toContain("sec");
-  } finally {
-    await run.owner.dispose();
-  }
 });
 
 it.each([false, true])(
   "withholds terminal observations when final projection fails, disposal failure=%s",
   async (disposeFails) => {
-    const run = fixture(4096, true, disposeFails);
-    run.emit("secret\r\nPUBLIC");
-    run.seal();
+    const run = fixture(4096, ["secret\r\nPUBLIC"], true, disposeFails);
     const result = await run.owner.complete();
     if (result.ok)
       throw new Error("Expected private terminal projection failure");
@@ -165,6 +153,5 @@ it.each([false, true])(
     expect(run.observations.rendered_frames.state).toBe("unavailable");
     expect(JSON.stringify(run.observations)).not.toContain("secret");
     expect(run.disposed()).toBe(true);
-    await run.owner.dispose();
   },
 );

@@ -12,9 +12,6 @@ function chunk(type: string, data: Uint8Array): Buffer {
   return result;
 }
 
-/** Frame admitted 8-bit grayscale/RGBA rows without changing their compression.
- * The caller owns dimension validation, filtering, compression and memory budget.
- */
 export function packRasterPng(
   width: number,
   height: number,

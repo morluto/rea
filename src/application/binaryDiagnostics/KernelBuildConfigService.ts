@@ -71,6 +71,7 @@ const valueAgrees = (entry: KernelBuildConfigEntry): boolean => {
   if (entry.kind === "y" || entry.kind === "m")
     return entry.value === entry.kind;
   if (entry.kind === "not_set") return entry.value === null;
+  if (entry.kind === "empty") return entry.value === "";
   if (entry.kind === "number")
     return entry.value !== null && KERNEL_BUILD_CONFIG_NUMBER.test(entry.value);
   return entry.value !== null;

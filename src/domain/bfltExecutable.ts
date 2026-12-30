@@ -6,7 +6,7 @@ import type {
   BfltSegmentMetadata,
 } from "./formatMetadata/firmwareMetadata.js";
 import { artifactExpansionBudgetBytes } from "./artifactExpansionBudget.js";
-import { gunzip } from "./desktop/gzipDocument.js";
+import { inflateFirstGzipMember } from "./compression/gzipMember.js";
 import { err, ok, type Result } from "./result.js";
 import {
   createBufferedRegionDecoder,
@@ -51,8 +51,12 @@ export interface BfltExecutable {
   readonly complete: boolean;
 }
 
-export const hasBfltMagic = (prefix: Uint8Array): boolean =>
-  BFLT_MAGIC.every((byte, index) => prefix[index] === byte);
+export const hasBfltMagic = (prefix: Uint8Array, fileSize: number): boolean =>
+  (prefix.length >= BFLT_MAGIC.length ||
+    (prefix.length > 0 && prefix.length === fileSize)) &&
+  BFLT_MAGIC.every(
+    (byte, index) => index >= prefix.length || prefix[index] === byte,
+  );
 
 const hex = hexLiteral;
 
@@ -62,8 +66,10 @@ export const createBfltDecoder = (
 ): Result<RegionDecoder<BfltExecutable>, RegionDecodeFailure> => {
   const refusal = regionFileSizeLimit(fileBytes, BFLT_MAX_FILE_BYTES);
   if (refusal !== undefined) return refusal;
-  const expansionBudget =
-    expandedBytes ?? artifactExpansionBudgetBytes(fileBytes);
+  const expansionBudget = artifactExpansionBudgetBytes(
+    fileBytes,
+    expandedBytes,
+  );
   return ok(
     createBufferedRegionDecoder(fileBytes, (bytes) =>
       parseBflt(bytes, expansionBudget),
@@ -104,6 +110,7 @@ const inflatedImage = (
 interface Inflation {
   readonly image: LoaderImage | null;
   readonly inflatedBytes: number | null;
+  readonly storedEnd?: number;
   readonly limitation?: string;
 }
 
@@ -130,12 +137,18 @@ const inflateBody = (
     0,
     callerBound ? expandedBytes : maxInflatedBytes,
   );
-  const inflated = gunzip(bytes.subarray(compressedFrom), effectiveLimit);
-  if (inflated.ok)
+  const inflated = inflateFirstGzipMember(
+    bytes.subarray(compressedFrom),
+    effectiveLimit,
+  );
+  if (inflated.ok) {
+    const { output, end } = inflated.value;
     return {
-      image: inflatedImage(bytes, compressedFrom, inflated.value),
-      inflatedBytes: inflated.value.length,
+      image: inflatedImage(bytes, compressedFrom, output),
+      inflatedBytes: output.length,
+      storedEnd: compressedFrom + end,
     };
+  }
   return {
     image: null,
     inflatedBytes: null,
@@ -153,13 +166,16 @@ export const parseBflt = (
   expandedBytes = artifactExpansionBudgetBytes(bytes.length),
   maxInflatedBytes = BFLT_MAX_INFLATED_BYTES,
 ): Result<BfltExecutable, RegionDecodeFailure> => {
-  if (bytes.length < BFLT_HEADER_SIZE || !hasBfltMagic(bytes))
+  if (!hasBfltMagic(bytes, bytes.length))
     return err({
       kind: "malformed",
-      message:
-        bytes.length < BFLT_HEADER_SIZE
-          ? `bFLT header is truncated: ${String(bytes.length)} bytes, expected ${String(BFLT_HEADER_SIZE)}`
-          : "the file does not begin with the bFLT magic",
+      message: "the file does not begin with the bFLT magic",
+    });
+  if (bytes.length < BFLT_HEADER_SIZE)
+    return err({
+      kind: "truncated",
+      message: `bFLT header needs ${String(BFLT_HEADER_SIZE)} bytes; the file has ${String(bytes.length)}`,
+      extent: { availableBytes: bytes.length, requiredBytes: BFLT_HEADER_SIZE },
     });
   const revision = readUint32At(bytes, 4, false);
   const entry = readUint32At(bytes, 8, false);
@@ -172,9 +188,10 @@ export const parseBflt = (
   const flags = readUint32At(bytes, 36, false);
   const buildDate = readUint32At(bytes, 40, false);
   const limitations: string[] = [];
-  let complete = true;
+  let layoutComplete = true;
 
-  if (!KNOWN_REVISIONS.has(revision))
+  const recognizedRevision = KNOWN_REVISIONS.has(revision);
+  if (!recognizedRevision)
     limitations.push(
       `Revision ${String(revision)} is not a known bFLT revision (2 or 4); header fields are reported using the revision 4 layout.`,
     );
@@ -204,6 +221,7 @@ export const parseBflt = (
         : undefined;
   let image: LoaderImage | null = storedImage(bytes);
   let inflatedBytes: number | null = null;
+  let storedEnd = bytes.length;
   if (compressedFrom !== undefined) {
     const inflation = inflateBody(
       bytes,
@@ -213,9 +231,10 @@ export const parseBflt = (
     );
     image = inflation.image;
     inflatedBytes = inflation.inflatedBytes;
+    storedEnd = inflation.storedEnd ?? storedEnd;
     if (inflation.limitation !== undefined) {
       limitations.push(inflation.limitation);
-      complete = false;
+      layoutComplete = false;
     }
   }
 
@@ -225,13 +244,15 @@ export const parseBflt = (
     limitations.push(
       `Header segment offsets are inconsistent: data_start ${hex(dataStart)} and data_end ${hex(dataEnd)} must satisfy ${hex(BFLT_HEADER_SIZE)} <= data_start <= data_end; text and data are not served.`,
     );
-    complete = false;
+    layoutComplete = false;
   }
-  if (bssEnd < dataEnd)
+  const bssSize = bssEnd >= dataEnd ? bssEnd - dataEnd : null;
+  const entryInText = entry >= BFLT_HEADER_SIZE && entry < dataStart;
+  if (bssSize === null)
     limitations.push(
       `bss_end ${hex(bssEnd)} precedes data_end ${hex(dataEnd)}; the bss size is unknown.`,
     );
-  if (segmentsConsistent && (entry < BFLT_HEADER_SIZE || entry >= dataStart))
+  if (segmentsConsistent && !entryInText)
     limitations.push(
       `The entry point ${hex(entry)} lies outside the text segment [${hex(BFLT_HEADER_SIZE)}, ${hex(dataStart)}).`,
     );
@@ -268,7 +289,7 @@ export const parseBflt = (
       limitations.push(
         `The data segment ends at ${hex(dataEnd)}, past the ${String(image.length)}-byte ${compressedFrom === undefined ? "file" : "inflated image"}; ${omitted} not served.`,
       );
-      complete = false;
+      layoutComplete = false;
     }
   }
   if (image === null && compressedFrom !== undefined) {
@@ -303,10 +324,7 @@ export const parseBflt = (
   }
 
   const relocLimit =
-    !oldFormat &&
-    dataStart >= BFLT_HEADER_SIZE &&
-    dataEnd >= dataStart &&
-    bssEnd >= dataEnd
+    !oldFormat && segmentsConsistent && bssSize !== null
       ? bssEnd - BFLT_HEADER_SIZE
       : null;
   const relocations: number[] = [];
@@ -318,12 +336,12 @@ export const parseBflt = (
       limitations.push(
         `The relocation table starts before the end of the data segment at ${hex(relocStart)}; relocations are not listed.`,
       );
-      complete = false;
+      layoutComplete = false;
     } else if (relocEnd > image.length) {
       limitations.push(
         `The relocation table [${hex(relocStart)}, ${hex(relocEnd)}) runs past the ${String(image.length)}-byte ${compressedFrom === undefined ? "file" : "inflated image"}; relocations are not listed.`,
       );
-      complete = false;
+      layoutComplete = false;
     } else {
       const table = image.range(relocStart, relocEnd);
       tableRead = true;
@@ -343,18 +361,23 @@ export const parseBflt = (
   } else if (relocCount === 0 && !oldFormat) {
     outOfRange = 0;
   }
-  if (complete && image !== null) {
+  const reportUnmapped = (
+    from: number,
+    to: number,
+    source: "file" | "inflated image",
+  ): void => {
+    if (to <= from) return;
+    limitations.push(
+      `${String(to - from)} unmapped byte(s) at offset ${hex(from)} in the ${source} are not exposed as entries.`,
+    );
+    layoutComplete = false;
+  };
+  if (layoutComplete && image !== null) {
     const source = compressedFrom === undefined ? "file" : "inflated image";
-    const reportUnmapped = (from: number, to: number): void => {
-      if (to <= from) return;
-      limitations.push(
-        `${String(to - from)} unmapped byte(s) at offset ${hex(from)} in the ${source} are not exposed as entries.`,
-      );
-      complete = false;
-    };
-    if (tableRead) reportUnmapped(dataEnd, relocStart);
-    reportUnmapped(tableRead ? relocEnd : dataEnd, image.length);
+    if (tableRead) reportUnmapped(dataEnd, relocStart, source);
+    reportUnmapped(tableRead ? relocEnd : dataEnd, image.length, source);
   }
+  reportUnmapped(storedEnd, bytes.length, "file");
   const truncated = relocations.length < relocCount && tableRead;
   if (truncated)
     limitations.push(
@@ -383,7 +406,7 @@ export const parseBflt = (
       compression,
       text_size: segmentsConsistent ? dataStart : null,
       data_size: segmentsConsistent ? dataEnd - dataStart : null,
-      bss_size: bssEnd >= dataEnd ? bssEnd - dataEnd : null,
+      bss_size: bssSize,
       inflated_bytes: inflatedBytes,
       relocations,
       relocations_truncated: truncated,
@@ -391,6 +414,11 @@ export const parseBflt = (
     },
     segments,
     limitations,
-    complete,
+    complete:
+      layoutComplete &&
+      recognizedRevision &&
+      (oldFormat || unknownFlags === 0) &&
+      bssSize !== null &&
+      entryInText,
   });
 };

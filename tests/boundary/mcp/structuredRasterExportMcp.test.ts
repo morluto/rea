@@ -68,8 +68,6 @@ mcpTest(
           sentinel: "disabled",
         },
       };
-      // Compact discovery may omit nested palette rules. Check acceptance
-      // against the advertised schema, and rejection at the live MCP boundary.
       expect(contract.inputSchema.safeParse(input).success).toBe(accepted);
       if (accepted) {
         expect(validate(input)).toBe(true);
@@ -94,7 +92,6 @@ mcpTest(
       expect(validate(input)).toBe(accepted);
       expect(contract.inputSchema.safeParse(input).success).toBe(accepted);
     }
-    // The compact wire schema omits the JS safe-integer representation ceiling.
     expect(
       contract.inputSchema.safeParse({
         ...arguments_,

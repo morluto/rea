@@ -1,12 +1,18 @@
-import { crc32 } from "node:zlib";
+import { deflateSync } from "node:zlib";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
-import { captureWebScreenshotInputSchema } from "../../../src/domain/webScreenshot.js";
+import { comparePngScreenshots } from "../../../src/domain/pngVisualDiff.js";
+import {
+  captureWebScreenshotInputSchema,
+  compareWebScreenshotsInputSchema,
+  createWebScreenshotArtifact,
+} from "../../../src/domain/webScreenshot.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import {
   startFakeCdpBrowser,
   type FakeOptions,
 } from "../../fixtures/fakeCdpBrowser.js";
+import { pngFromIdat } from "../../fixtures/pngChunk.js";
 import { frameNavigated } from "./cdpBrowserProvider.support.js";
 
 const captureWithFake = async (options: FakeOptions) => {
@@ -14,24 +20,23 @@ const captureWithFake = async (options: FakeOptions) => {
   onTestFinished(() => browser.close());
   const result = await new CdpBrowserProvider().captureScreenshot(
     captureWebScreenshotInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
     }),
   );
   return { browser, result };
 };
 
-const screenshotData = (width: number, height: number) => {
-  const bytes = Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==",
-    "base64",
-  );
-  bytes.writeUInt32BE(width, 16);
-  bytes.writeUInt32BE(height, 20);
-  bytes.writeUInt32BE(crc32(bytes.subarray(12, 29)), 29);
-  return { data: bytes.toString("base64") };
+const viewportPng = (width: number, height: number, bottomRightRed = 255) => {
+  const stride = 1 + width * 4;
+  const rows = Buffer.alloc(stride * height, 255);
+  for (let y = 0; y < height; y += 1) rows[y * stride] = 0;
+  rows[rows.length - 4] = bottomRightRed;
+  return pngFromIdat(width, height, 6, deflateSync(rows));
 };
+
+const screenshotData = (width: number, height: number) => ({
+  data: viewportPng(width, height).toString("base64"),
+});
 
 const withCssViewport = (metrics: Readonly<Record<string, unknown>>) => ({
   ...metrics,
@@ -111,9 +116,7 @@ describe("screenshot authorization during metrics reads", () => {
     onTestFinished(() => browser.close());
     const provider = new CdpBrowserProvider();
     const input = captureWebScreenshotInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
     });
     try {
       for (const transition of scenarios) {
@@ -187,9 +190,7 @@ describe("screenshot initial root identity", () => {
     onTestFinished(() => browser.close());
     const provider = new CdpBrowserProvider();
     const input = captureWebScreenshotInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
     });
     try {
       const refusal = {
@@ -325,9 +326,7 @@ describe("screenshot viewport freshness", () => {
     });
     onTestFinished(() => browser.close());
     const input = captureWebScreenshotInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
     });
     const provider = new CdpBrowserProvider();
     try {
@@ -427,6 +426,18 @@ describe("screenshot surface compatibility", () => {
     if (!result.ok) throw result.error;
     expect(result.value.viewport).toEqual({ width: 1295, height: 735 });
     expect(result.value.artifact.data_base64).toBe(image.data);
+    const comparison = comparePngScreenshots(
+      compareWebScreenshotsInputSchema.parse({
+        before: result.value.artifact,
+        after: createWebScreenshotArtifact(viewportPng(1295, 735, 0)),
+      }),
+    );
+    expect(comparison).toMatchObject({
+      status: "different",
+      compared_pixels: 1295 * 735,
+      changed_pixels: 1,
+      changed_bounds: { x: 1294, y: 734, width: 1, height: 1 },
+    });
     expect(
       browser.commands.filter(
         ({ method }) => method === "Page.captureScreenshot",
@@ -524,9 +535,7 @@ it("rejects malformed viewport metrics at the relevant field before capture can 
   onTestFinished(() => browser.close());
   const provider = new CdpBrowserProvider();
   const input = captureWebScreenshotInputSchema.parse({
-    cdp_endpoint: browser.endpoint,
-    allowed_origins: [browser.allowedOrigin],
-    target_id: "allowed-page",
+    ...browser.approvedPage,
   });
   const screenshotCount = () =>
     browser.commands.filter(({ method }) => method === "Page.captureScreenshot")
@@ -596,9 +605,7 @@ it("rejects unreadable and self-parented root navigation before retrying a cropp
   onTestFinished(() => browser.close());
   const provider = new CdpBrowserProvider();
   const input = captureWebScreenshotInputSchema.parse({
-    cdp_endpoint: browser.endpoint,
-    allowed_origins: [browser.allowedOrigin],
-    target_id: "allowed-page",
+    ...browser.approvedPage,
   });
   try {
     for (const invalid of cases) {
@@ -705,6 +712,63 @@ it("preserves the screenshot when navigation events leave the selected document 
   expect(result.value.completeness.attach_limited_sections).toEqual([]);
 });
 
+describe("screenshot navigation precedence", () => {
+  const changes = [
+    {
+      name: "route",
+      reason: "target_changed",
+      frame: { id: "frame-main", loaderId: "loader-main" },
+    },
+    {
+      name: "unidentified",
+      reason: "protocol_error",
+      frame: { id: "frame-main", parentId: "frame-main" },
+    },
+    {
+      name: "outside",
+      reason: "target_not_allowed",
+      frame: {
+        id: "frame-main",
+        loaderId: "loader-main",
+        url: "https://outside.test/",
+      },
+    },
+    {
+      name: "replacement",
+      reason: "target_changed",
+      frame: { id: "frame-main", loaderId: "replacement" },
+    },
+  ] as const;
+  it.each(
+    changes.flatMap((first, i) =>
+      changes.map((second, j) => ({
+        first,
+        second,
+        reason: (i >= j ? first : second).reason,
+      })),
+    ),
+  )(
+    "keeps the stronger refusal for $first.name then $second.name",
+    async ({ first, second, reason }) => {
+      const { browser, result } = await captureWithFake({
+        eventsBeforeReply: ["Page.getLayoutMetrics"],
+        commandEvents: (command, origin) =>
+          command.method === "Page.getLayoutMetrics"
+            ? [first, second].map(({ frame }) =>
+                frameNavigated(command, { url: `${origin}/next`, ...frame }),
+              )
+            : undefined,
+      });
+      expect(result).toMatchObject({ ok: false, error: { reason } });
+      expect(
+        browser.commands.some(
+          ({ method }) => method === "Page.captureScreenshot",
+        ),
+      ).toBe(false);
+    },
+  );
+});
+
 it("rejects a changed root frame or loader even when the screenshot URL is unchanged", async () => {
   const replacements = [
     { id: "replacement-main", loaderId: "loader-main" },
@@ -726,9 +790,7 @@ it("rejects a changed root frame or loader even when the screenshot URL is uncha
   onTestFinished(() => browser.close());
   const provider = new CdpBrowserProvider();
   const input = captureWebScreenshotInputSchema.parse({
-    cdp_endpoint: browser.endpoint,
-    allowed_origins: [browser.allowedOrigin],
-    target_id: "allowed-page",
+    ...browser.approvedPage,
   });
   try {
     for (const changed of replacements) {
@@ -817,9 +879,7 @@ it("separates unreadable screenshot document URLs from known scope loss at each 
   onTestFinished(() => browser.close());
   const provider = new CdpBrowserProvider();
   const input = captureWebScreenshotInputSchema.parse({
-    cdp_endpoint: browser.endpoint,
-    allowed_origins: [browser.allowedOrigin],
-    target_id: "allowed-page",
+    ...browser.approvedPage,
   });
   try {
     for (const invalid of scenarios) {
@@ -853,9 +913,7 @@ it("rejects invalid screenshot replies without attempting a clipped capture", as
   onTestFinished(() => browser.close());
   const provider = new CdpBrowserProvider();
   const input = captureWebScreenshotInputSchema.parse({
-    cdp_endpoint: browser.endpoint,
-    allowed_origins: [browser.allowedOrigin],
-    target_id: "allowed-page",
+    ...browser.approvedPage,
   });
   const png = screenshotData(1, 1).data;
   const invalidHeader = Buffer.from(png, "base64");
@@ -906,9 +964,7 @@ it("describes refused documents without exposing out-of-scope URL values", async
   onTestFinished(() => browser.close());
   const provider = new CdpBrowserProvider();
   const input = captureWebScreenshotInputSchema.parse({
-    cdp_endpoint: browser.endpoint,
-    allowed_origins: [browser.allowedOrigin],
-    target_id: "allowed-page",
+    ...browser.approvedPage,
   });
   try {
     const outOfScope = await provider.captureScreenshot(input);

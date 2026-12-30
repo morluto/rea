@@ -11,9 +11,6 @@ export type RasterCoverageFailure = {
 const integer = (value: number, min: number, max: number) =>
   Number.isSafeInteger(value) && value >= min && value <= max;
 
-/** Owns normalized observed spans; zero-filled gaps never become coverage.
- * Callers admit source size/range count and translate failures at their boundary.
- */
 export class RasterCoverageIndex {
   private constructor(
     readonly bytesLength: number,

@@ -137,22 +137,15 @@ def main():
 
     legit = serve(bridge, request_line(bridge, {}) + b"\n", False)
 
-    # The payload may fill the limit; the framing LF is additional.
     padding = limit - len(request_line(bridge, {"padding": ""}))
     at_limit_line = request_line(bridge, {"padding": "p" * padding}) + b"\n"
     assert len(at_limit_line) == limit + 1, len(at_limit_line)
     at_limit = serve(bridge, at_limit_line, False, authenticate=True)
 
-    # One byte past the limit, still unterminated and still open.
     past_limit = serve(bridge, b"x" * (limit + 1), False, authenticate=True)
 
-    # The payload limit plus one byte, without a terminator. The peer stays
-    # connected so the bounded read must reject it without waiting for EOF.
     stalled_line = serve(bridge, b"x" * (limit + 1), True, authenticate=True)
 
-    # This is a valid request, but omitting LF makes it an
-    # incomplete frame. EOF must terminate the read and produce a rejection;
-    # the application dispatch must never see it.
     eof_partial = serve(
         bridge, request_line(bridge, {}), True, half_close_write=True
     )

@@ -1,12 +1,13 @@
 import { lstat } from "node:fs/promises";
-import { Ajv2020 } from "ajv/dist/2020.js";
 
 export const verifyCompleteToolCatalog = async (client, options) => {
   const [
+    { Ajv2020 },
     { requireMcpLifecycleResult, sortVerifierNames },
     { TOOL_CONTRACTS },
     dialect,
   ] = await Promise.all([
+    import("ajv/dist/2020.js"),
     import("./mcp-verifier-results.mjs"),
     import("../../dist/contracts/toolContracts.js"),
     import("../../dist/contracts/advertisedDialect.js"),

@@ -1,15 +1,65 @@
 import { execFileSync } from "node:child_process";
-import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import {
+  appendFile,
+  mkdir,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { isAbsolute, join, sep } from "node:path";
 
-import { z } from "zod";
-
-import { isDarwinGatedTestSource } from "./darwin-gated-tests.mjs";
+import { relativeTestPath } from "../lib/test-projects.mjs";
 import { compareSelectionShadow } from "./selection-shadow.mjs";
-import { parseTestSelection } from "./test-selection.mjs";
+import { summaryCell, summaryTextLine } from "./summary-text.mjs";
+import { historyDirectory, writeTestHistory } from "./test-history-file.mjs";
+import { parseTestSelection } from "./test-plan.mjs";
+
+function parseTimingReport(contents) {
+  const report = JSON.parse(contents);
+  if (report === null || typeof report !== "object" || Array.isArray(report))
+    throw new Error("Invalid test-timings.json, expected an object");
+  const issues = [];
+  if (report.version !== 1) issues.push("version must be 1");
+  if (typeof report.success !== "boolean")
+    issues.push("success must be a boolean");
+  if (report.reason !== undefined && typeof report.reason !== "string")
+    issues.push("reason must be a string");
+  if (
+    report.unhandledErrors !== undefined &&
+    (!Number.isSafeInteger(report.unhandledErrors) ||
+      report.unhandledErrors < 0)
+  )
+    issues.push("unhandledErrors must be a nonnegative safe integer");
+  if (!Array.isArray(report.files)) issues.push("files must be an array");
+  else
+    report.files.forEach((file, index) => {
+      if (file === null || typeof file !== "object" || Array.isArray(file)) {
+        issues.push(`files[${index}] must be an object`);
+        return;
+      }
+      if (typeof file.name !== "string" || !file.name)
+        issues.push(`files[${index}].name must be a nonempty string`);
+      if (!Number.isFinite(file.durationMs) || file.durationMs < 0)
+        issues.push(
+          `files[${index}].durationMs must be a finite nonnegative number`,
+        );
+      if (file.state !== undefined && typeof file.state !== "string")
+        issues.push(`files[${index}].state must be a string`);
+    });
+  if (issues.length)
+    throw new Error(`Invalid test-timings.json\n${issues.join("\n")}`);
+  return report;
+}
 
 const root = process.cwd();
-const historyDirectory = join(root, ".cache/ci-test-history");
+const checkoutRoot = `${await realpath(root)}${sep}`;
+const readSkippedSource = async (name) => {
+  const target = await realpath(join(root, name));
+  if (!target.startsWith(checkoutRoot))
+    throw new Error(`Skipped test source is outside the checkout: ${name}`);
+  return readFile(target, "utf8");
+};
 const historyPath = join(historyDirectory, "test-results.json");
 const windowsSelectionDirectory = join(root, ".cache");
 const windowsSelectionPath = join(
@@ -18,32 +68,18 @@ const windowsSelectionPath = join(
 );
 await rm(historyPath, { force: true });
 await rm(windowsSelectionPath, { force: true });
-const report = z
-  .object({
-    version: z.literal(1),
-    success: z.boolean(),
-    reason: z.string().optional(),
-    unhandledErrors: z.number().int().nonnegative().optional(),
-    files: z.array(
-      z.object({
-        name: z.string().min(1),
-        durationMs: z.number().finite().nonnegative(),
-        state: z.string().optional(),
-      }),
-    ),
-  })
-  .parse(JSON.parse(await readFile("test-timings.json", "utf8")));
+const report = parseTimingReport(await readFile("test-timings.json", "utf8"));
 
 const files = report.files.map(({ name, durationMs, state }) => {
-  const path = relative(root, resolve(root, name));
+  const path = relativeTestPath(root, name);
   if (
     path === "" ||
     path === ".." ||
-    path.startsWith(".." + sep) ||
+    path.startsWith("../") ||
     isAbsolute(path)
   )
     throw new Error(`Test report path is outside the checkout: ${name}`);
-  return { name: path.split(sep).join("/"), durationMs, state };
+  return { name: path, durationMs, state };
 });
 const groupResults = [
   process.env.SHARD_RESULT,
@@ -58,9 +94,11 @@ const failedFiles = files
   .filter(({ state }) => state === "failed")
   .map(({ name }) => name)
   .sort();
-const incompleteFiles = files.filter(
-  ({ state }) =>
-    state !== undefined && !["passed", "failed", "skipped"].includes(state),
+const verifyInventory = process.env.CI_VERIFY_TEST_INVENTORY === "true";
+const incompleteFiles = files.filter(({ state }) =>
+  state === undefined
+    ? verifyInventory
+    : !["passed", "failed", "skipped"].includes(state),
 );
 const workflowPassed =
   groupResults.every((state) => state === "success") &&
@@ -72,7 +110,6 @@ const passed =
   incompleteFiles.length === 0 &&
   failedFiles.length === 0 &&
   (report.unhandledErrors ?? 0) === 0;
-const verifyInventory = process.env.CI_VERIFY_TEST_INVENTORY === "true";
 const selection = process.env.CI_TEST_SELECTION
   ? parseTestSelection(process.env.CI_TEST_SELECTION)
   : undefined;
@@ -87,6 +124,8 @@ const expected = !verifyInventory
       })
         .split("\0")
         .filter((path) => path.endsWith(".test.ts"));
+const skippedFiles = files.filter(({ state }) => state === "skipped");
+const windowsSelected = process.env.CI_WINDOWS_SELECTED === "true";
 let macosOnlySelection = false;
 let windowsTestFiles = [];
 if (passed && verifyInventory) {
@@ -101,29 +140,49 @@ if (passed && verifyInventory) {
     throw new Error(
       `Incomplete ${selected ? "selected" : "portable"} test inventory: ${JSON.stringify({ missing, unexpected, duplicateFiles: actual.length - actualSet.size })}`,
     );
-  if (files.every(({ state }) => state === "skipped")) {
+  if (skippedFiles.length === files.length) {
+    if (!selected) throw new Error("Every portable test module was skipped");
+    const { isDarwinGatedTestSource } =
+      await import("./darwin-gated-tests.mjs");
     const gated = await Promise.all(
       files.map(async ({ name }) =>
-        isDarwinGatedTestSource(await readFile(join(root, name), "utf8")),
+        isDarwinGatedTestSource(await readSkippedSource(name)),
       ),
     );
-    const appleSelected = selected && process.env.CI_APPLE_SELECTED === "true";
+    const appleSelected = process.env.CI_APPLE_SELECTED === "true";
     macosOnlySelection = appleSelected && gated.every(Boolean);
     if (!macosOnlySelection) {
-      if (!selected || process.env.CI_WINDOWS_SELECTED !== "true")
+      if (!windowsSelected)
         throw new Error("Every portable test module was skipped");
       windowsTestFiles = actual.filter(
         (_, index) => !appleSelected || !gated[index],
       );
-      await mkdir(windowsSelectionDirectory, { recursive: true });
-      await writeFile(windowsSelectionPath, JSON.stringify(windowsTestFiles), {
-        flag: "wx",
-      });
     }
+  } else if (selected && skippedFiles.length > 0) {
+    const { isWindowsX64GatedTestSource } =
+      await import("./darwin-gated-tests.mjs");
+    const gated = await Promise.all(
+      skippedFiles.map(async ({ name }) =>
+        isWindowsX64GatedTestSource(await readSkippedSource(name)),
+      ),
+    );
+    windowsTestFiles = skippedFiles
+      .filter((_, index) => gated[index])
+      .map(({ name }) => name);
+    if (windowsTestFiles.length > 0 && !windowsSelected)
+      throw new Error(
+        "Selected Windows tests require a Windows lane: " +
+          windowsTestFiles.join(", "),
+      );
+  }
+  if (windowsTestFiles.length > 0) {
+    await mkdir(windowsSelectionDirectory, { recursive: true });
+    await writeFile(windowsSelectionPath, JSON.stringify(windowsTestFiles), {
+      flag: "wx",
+    });
   }
 }
 const publishesHistory = passed && !selected;
-const skippedFiles = files.filter(({ state }) => state === "skipped");
 const failureListLimit = 20;
 const failureDetails = [];
 if (!passed) {
@@ -184,7 +243,7 @@ const summary = [
   "",
   ...(selection
     ? [
-        `Portable tests: ${selected ? `${selection.files.length} selected files` : "complete suite"}. ${selection.reason}.`,
+        `Portable tests: ${selected ? `${selection.files.length} selected files` : "complete suite"}. ${summaryTextLine(selection.reason)}.`,
         "",
       ]
     : []),
@@ -210,7 +269,7 @@ const summary = [
       ]
     : []),
   ...(skippedFiles.length ? [""] : []),
-  ...skippedFiles.map(({ name }) => `- ${name.replaceAll("|", "\\|")}`),
+  ...skippedFiles.map(({ name }) => `- ${summaryCell(name)}`),
   "",
   publishesHistory
     ? "Successful timing history is available."
@@ -223,10 +282,7 @@ const summary = [
   ...files
     .toSorted((left, right) => right.durationMs - left.durationMs)
     .slice(0, 20)
-    .map(
-      ({ name, durationMs }) =>
-        `| ${name.replaceAll("|", "\\|")} | ${durationMs} |`,
-    ),
+    .map(({ name, durationMs }) => `| ${summaryCell(name)} | ${durationMs} |`),
   "",
 ].join("\n");
 if (process.env.GITHUB_STEP_SUMMARY) {
@@ -237,14 +293,8 @@ if (process.env.GITHUB_STEP_SUMMARY) {
 if (workflowPassed && !passed)
   throw new Error("Merged test report does not confirm successful tests");
 
-if (publishesHistory) {
-  await mkdir(historyDirectory, { recursive: true });
-  await writeFile(
-    historyPath,
-    JSON.stringify({
-      version: 1,
-      success: true,
-      files: files.map(({ name, durationMs }) => ({ name, durationMs })),
-    }),
+if (publishesHistory)
+  await writeTestHistory(
+    historyDirectory,
+    files.map(({ name, durationMs }) => ({ name, durationMs })),
   );
-}

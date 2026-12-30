@@ -1,5 +1,3 @@
-// Test-only, independent complete-file validator for the encoder's RGBA8 profile.
-// Uses Node's CRC implementation, not the production encoder's checksum code.
 import assert from "node:assert/strict";
 import { crc32, inflateSync } from "node:zlib";
 

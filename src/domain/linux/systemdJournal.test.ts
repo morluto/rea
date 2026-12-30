@@ -53,11 +53,19 @@ const decodeAll = (bytes: Buffer, objectHeaderStart = 0, chunkSize = 64) => {
 };
 
 describe("hasSystemdJournalHeader", () => {
-  it("recognizes the 8-byte LPKSHHRH signature and rejects shorter or mismatched prefixes", () => {
-    expect(hasSystemdJournalHeader(MAGIC)).toBe(true);
-    expect(hasSystemdJournalHeader(makeJournalHeader())).toBe(true);
-    expect(hasSystemdJournalHeader(MAGIC.subarray(0, 7))).toBe(false);
-    expect(hasSystemdJournalHeader(Buffer.from("NOTJRNAL", "ascii"))).toBe(
+  it("recognizes the 8-byte LPKSHHRH signature or a whole file cut inside it and rejects mismatched prefixes", () => {
+    const header = makeJournalHeader();
+    expect(hasSystemdJournalHeader(MAGIC, MAGIC.length)).toBe(true);
+    expect(hasSystemdJournalHeader(header, header.length)).toBe(true);
+    expect(hasSystemdJournalHeader(MAGIC.subarray(0, 7), 7)).toBe(true);
+    expect(hasSystemdJournalHeader(MAGIC.subarray(0, 7), HEADER_SIZE)).toBe(
+      false,
+    );
+    expect(hasSystemdJournalHeader(Buffer.alloc(0), 0)).toBe(false);
+    expect(hasSystemdJournalHeader(Buffer.from("LPKX", "latin1"), 4)).toBe(
+      false,
+    );
+    expect(hasSystemdJournalHeader(Buffer.from("NOTJRNAL", "ascii"), 8)).toBe(
       false,
     );
   });
@@ -74,6 +82,55 @@ describe("createJournalDecoder", () => {
   it("rejects input without a valid journal signature", () => {
     const result = decodeAll(Buffer.alloc(HEADER_SIZE, 0x41));
     expect(result.ok).toBe(false);
+  });
+
+  it("reports header bytes beyond the modeled journal header as uninterpreted", () => {
+    const header = Buffer.alloc(280, 0);
+    makeJournalHeader({ headerSize: 280n }).copy(header);
+    header.writeBigUInt64LE(0x123456789abcdefn, 272);
+    const result = decodeAll(header);
+    if (!result.ok) throw new Error(result.error.message);
+    expect(result.value.metadata.header.header_size).toBe(280);
+    expect(result.value.metadata.header.unread_fields).toEqual([]);
+    expect(result.value.limitations).toContain(
+      "the header declares 280 bytes; 8 byte(s) after the modeled 272-byte header were not interpreted",
+    );
+  });
+
+  it("reports a file shorter than the 208-byte header with its byte extent", () => {
+    for (const available of [8, 40, 207]) {
+      const bytes = Buffer.alloc(available);
+      MAGIC.copy(bytes, 0);
+      const result = decodeAll(bytes);
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.error).toMatchObject({
+        kind: "truncated",
+        extent: { availableBytes: available, requiredBytes: HEADER_SIZE },
+      });
+    }
+  });
+
+  it("keeps short input without a journal signature malformed", () => {
+    expect(decodeAll(Buffer.alloc(40))).toMatchObject({
+      ok: false,
+      error: { kind: "malformed" },
+    });
+  });
+
+  it("reports the bytes the decoder received when the journal header stream ends early", () => {
+    const decoder = createJournalDecoder(HEADER_SIZE);
+    if (!decoder.ok) throw new Error(decoder.error.message);
+    const bytes = Buffer.alloc(40);
+    MAGIC.copy(bytes, 0);
+    expect(decoder.value.write(bytes).ok).toBe(true);
+    expect(decoder.value.finish()).toMatchObject({
+      ok: false,
+      error: {
+        kind: "truncated",
+        extent: { availableBytes: bytes.length, requiredBytes: HEADER_SIZE },
+      },
+    });
   });
 
   it("parses header facts and distinguishes boot_id from tail_entry_boot_id via compatible flags", () => {
@@ -201,6 +258,22 @@ describe("createJournalDecoder", () => {
       `the header declares a tail object at ${String(HEADER_SIZE)} that the walked chain never reached; the object area is not complete`,
     );
   });
+
+  it.each([0, 1, 15])(
+    "reports %i of 16 bytes for the first declared object header across chunks",
+    (available) => {
+      const header = makeJournalHeader({ arenaSize: 16n, nObjects: 1n });
+      const result = decodeAll(
+        Buffer.concat([header, Buffer.alloc(available)]),
+        0,
+        3,
+      );
+      if (!result.ok) throw new Error(result.error.message);
+      expect(result.value.limitations).toContain(
+        `the object chain ends before the next 16-byte object header at byte offset ${String(HEADER_SIZE)}: ${String(available)} of 16 bytes are present`,
+      );
+    },
+  );
 
   it("does not emit a clamped MAX_SAFE_INTEGER tail-object limitation when tail_object_offset overflows 2^53-1", () => {
     const header = makeJournalHeader({

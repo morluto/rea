@@ -7,6 +7,7 @@ import { analyzeJavaScriptApplication } from "../../support/javascriptApplicatio
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { traceApplicationFeature } from "../../../src/domain/javascript/javascriptFeatureTrace.js";
 import { WebNetworkApiSurfaceAccumulator } from "../../../src/domain/analysisView/WebNetworkApiSurfaceAccumulator.js";
+import { ENDPOINT_COMPARISON_PROJECTION_REQUEST } from "../../../src/domain/analysisView/webNetworkProjectionBudget.js";
 import { compareStaticObservedEndpoints } from "../../../src/domain/javascript/staticObservedEndpoints.js";
 import { analyzeWebBundleFixture } from "../../support/browser/analyzeWebBundleFixture.js";
 import { createWebPageInspection } from "../../support/browser/webPageInspection.js";
@@ -103,9 +104,11 @@ describe("supabase-js end-to-end static analysis, feature trace, endpoint compar
     expect(traced.coverage.status).not.toBe("no-match");
     expect(traced.seed_matches.length).toBeGreaterThan(0);
 
-    const accumulator = new WebNetworkApiSurfaceAccumulator(undefined, false, {
-      operation: "compare_static_and_observed_endpoints",
-    });
+    const accumulator = new WebNetworkApiSurfaceAccumulator(
+      undefined,
+      false,
+      ENDPOINT_COMPARISON_PROJECTION_REQUEST,
+    );
     const observedRequests = [
       {
         method: "GET",
@@ -205,9 +208,11 @@ describe("supabase-js end-to-end static analysis, feature trace, endpoint compar
     const { graph } = javascriptApplicationAnalysisResultSchema.parse(
       analyzed.value.normalized_result,
     );
-    const accumulator = new WebNetworkApiSurfaceAccumulator(undefined, false, {
-      operation: "compare_static_and_observed_endpoints",
-    });
+    const accumulator = new WebNetworkApiSurfaceAccumulator(
+      undefined,
+      false,
+      ENDPOINT_COMPARISON_PROJECTION_REQUEST,
+    );
     for (const [ordinal, path] of [
       "/rest/v1/rpc/create_item",
       "/functions/v1/send-alert",

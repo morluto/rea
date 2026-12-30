@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
 
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import type {
   Device,
   DeviceManager,
@@ -45,8 +44,8 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { phaseGate } from "../../support/lifecycleHarness.js";
 import { waitFor } from "../../support/testWait.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const nativeFixture = () => {
   const created: string[] = [];
@@ -207,10 +206,10 @@ const connectedFixture = async () => {
     { kind: "session", session },
     { fridaInstrumentation: manager },
   );
-  const client = new Client(
-    { name: "frida-lifecycle", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = await linkFixtureClient(server, {
+    name: "frida-lifecycle",
+    version: "1",
+  });
   onTestFinished(async () => {
     native.controls.detachFailures = 0;
     native.controls.removalFailures = 0;
@@ -219,10 +218,6 @@ const connectedFixture = async () => {
     await manager.closeAll();
     await session.close();
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   const start = async () => {
     const result = await client.callTool({
       name: "start_frida_session",
@@ -802,17 +797,10 @@ const callPartialFridaLoadError = async (
     { frida: new FridaInstrumentationService(provider) },
     { logger: silentLogger, recordEvidence },
   );
-  const client = new Client(
-    {
-      name: "frida-partial-probe-client",
-      version: "1",
-    },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const client = await linkFixtureClient(server, {
+    name: "frida-partial-probe-client",
+    version: "1",
+  });
   try {
     const response = await client.callTool({
       name: "load_frida_script",

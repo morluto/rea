@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { requirePermissionDenial } from "../../tests/fixtures/permissionDenial.js";
 import { createHash } from "node:crypto";
 import {
@@ -755,14 +756,8 @@ it("retains an owned partial thin image and exact cancellation reason after a wr
   const destination = join(sessionDirectory, "image.macho");
   const controller = new AbortController();
   const reason = { owner: "caller", request: 44 };
-  let releaseWrite: (() => void) | undefined;
-  let announceWrite: ((copiedBytes: number) => void) | undefined;
-  const writeGate = new Promise<void>((resolve) => {
-    releaseWrite = resolve;
-  });
-  const firstWrite = new Promise<number>((resolve) => {
-    announceWrite = resolve;
-  });
+  const writeGate = createDeferred<void>();
+  const firstWrite = createDeferred<number>();
   const preparing = prepareHopperMachOImage(
     path,
     target.sha256,
@@ -774,23 +769,20 @@ it("retains an owned partial thin image and exact cancellation reason after a wr
       fileSystem: hopperImageCopyFileSystem(
         destination,
         async (copiedBytes) => {
-          announceWrite?.(copiedBytes);
-          await writeGate;
+          firstWrite.resolve(copiedBytes);
+          await writeGate.promise;
         },
       ),
     },
   );
 
-  const copiedBytes = await firstWrite;
+  const copiedBytes = await firstWrite.promise;
   const partial = await readFile(destination);
   expect(partial.byteLength).toBe(copiedBytes);
   expect(copiedBytes).toBeGreaterThan(0);
   expect(copiedBytes).toBeLessThan(bytes.length);
   controller.abort(reason);
-  const finishWrite = releaseWrite;
-  if (finishWrite === undefined)
-    throw new Error("Copy barrier was not created");
-  finishWrite();
+  writeGate.resolve();
 
   const prepared = await preparing;
   if (prepared.ok) throw new Error("Cancelled partial copy was accepted");

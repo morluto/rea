@@ -1,3 +1,4 @@
+import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import { setImmediate } from "node:timers/promises";
 import { absoluteCallerPath } from "../../filesystem/callerPath.js";
 import { createHash } from "node:crypto";
@@ -15,7 +16,7 @@ import {
   cancelledBy,
   carriedReason,
   AnalysisInputError,
-  fixedCeilingConstraint,
+  AnalysisResourceConstraintError,
   parameterBudgetConstraint,
 } from "../../domain/analysisErrorCore.js";
 import type { FileSnapshotPartialObservation } from "../../domain/fileSnapshotObservation.js";
@@ -56,7 +57,6 @@ interface SnapshotReadOptions {
   completedObservation?: ((value: unknown) => Evidence | undefined) | undefined;
 }
 
-/** One bounded selected-file admission owner shared by inspection and export. */
 export class SelectedRasterSnapshotReader {
   constructor(
     private readonly files: Pick<
@@ -82,7 +82,6 @@ export class SelectedRasterSnapshotReader {
           options,
           admittedScope ?? this.resources,
         );
-      // Composed workflows hold admission for the entire operation.
       return await (admittedScope === undefined
         ? this.resources.run(read)
         : read());
@@ -123,8 +122,6 @@ export class SelectedRasterSnapshotReader {
     const failureDialect: ProviderFailureDialect = {
       providerId: REA_WORKFLOW_PROVIDER.id,
       operation: operation,
-      // Admission owns the distinction between an unavailable selected path
-      // and a path that disappeared after its identity was admitted.
       recognise: (cause, details) => {
         if (!(cause instanceof Error) || !("code" in cause)) return undefined;
         if (cause.code === "EACCES" || cause.code === "EPERM")
@@ -169,8 +166,6 @@ export class SelectedRasterSnapshotReader {
       const before = await this.files.stat(input.path);
       if (!before.isFile()) throw invalid("path", "Expected a regular file.");
       admitted = true;
-      // Only an admitted selected file may consult filesystem spelling. Do not
-      // replace symlink/junction/8.3 aliases or touch source-derived paths.
       if (this.platform === "win32") {
         const canonical = await realpath(input.path).catch(() => undefined);
         assertArtifactReadActive(options.signal);
@@ -189,8 +184,6 @@ export class SelectedRasterSnapshotReader {
               "File identity, size or timestamps changed during raster candidate inspection.",
             );
           const preflight = regularFileState(before);
-          // A pending Windows ChangeTime may settle during admission. Check
-          // it from the admitted baseline onwards, not against preflight.
           const expected =
             this.platform === "win32"
               ? { ...preflight, ctimeMs: initial.ctimeMs }
@@ -233,17 +226,20 @@ export class SelectedRasterSnapshotReader {
               },
             );
           if (length > 16 * 1024 * 1024)
-            throw fixedCeilingConstraint(
+            throw new AnalysisResourceConstraintError(
               operation,
               "capacity",
               "Discovery accepts at most a 16 MiB selected range.",
-              {
-                name: "Raster discovery selected range",
-                kind: "bytes",
-                limit: 16 * 1024 * 1024,
-                unit: "bytes",
-                narrowing: "Select a smaller complete byte range.",
-              },
+              null,
+              fixedAllowanceOptions(
+                "Raster discovery selected range",
+                "bytes",
+                {
+                  limit: 16 * 1024 * 1024,
+                  unit: "bytes",
+                  narrowing: "Select a smaller complete byte range.",
+                },
+              ),
             );
           if (length === 0)
             throw invalid("length", "Select at least one byte.");
@@ -285,11 +281,8 @@ export class SelectedRasterSnapshotReader {
             bytes: size,
             sha256: hash.digest("hex"),
           };
-          // The entire file and final descriptor/path metadata are checked now.
-          // Retain these facts before cancellation, decoding or cleanup can fail.
           acquiredIdentity = { kind: "file-snapshot-hash", ...artifact };
           assertArtifactReadActive(options.signal);
-          // Yield before bounded synchronous scoring so queued cancellation is observed.
           await setImmediate();
           assertArtifactReadActive(options.signal);
           return consume({

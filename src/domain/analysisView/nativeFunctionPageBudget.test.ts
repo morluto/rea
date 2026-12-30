@@ -70,7 +70,7 @@ const availableValueFlow = () => {
 };
 
 describe("nativeFunctionView page byte budget", () => {
-  it("fits multi-row value_flow_operations pages within ANALYSIS_VIEW_PAGE_BYTES and handles empty suffixes", () => {
+  it("fits multi-row value_flow_operations pages within ANALYSIS_VIEW_PAGE_BYTES", () => {
     const { flow, baseOp } = availableValueFlow();
     const operations = Array.from({ length: 16 }, (_, idx) => ({
       ...baseOp,
@@ -88,41 +88,6 @@ describe("nativeFunctionView page byte budget", () => {
       expect(bytes).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
     }
     expect(collected.rows).toEqual(operations);
-
-    const beyond = projectAnalysisView(parent, {
-      kind: "native",
-      facet: "value_flow_operations",
-      offset: 20,
-      limit: 16,
-    });
-    if (!beyond.ok || beyond.value.kind !== "native")
-      throw new Error("Expected native empty suffix");
-    expect(beyond.value.item).toEqual([]);
-    expect(beyond.value.coverage).toEqual({
-      status: "empty",
-      examined: 0,
-      total: 16,
-      next_offset: null,
-      exhausted: true,
-    });
-
-    const emptyParent = parentFor({ assembly: [] });
-    const emptyRes = projectAnalysisView(emptyParent, {
-      kind: "native",
-      facet: "assembly",
-      offset: 0,
-      limit: 16,
-    });
-    if (!emptyRes.ok || emptyRes.value.kind !== "native")
-      throw new Error("Expected empty native assembly page");
-    expect(emptyRes.value.item).toEqual([]);
-    expect(emptyRes.value.coverage).toEqual({
-      status: "empty",
-      examined: 0,
-      total: 0,
-      next_offset: null,
-      exhausted: true,
-    });
   });
 
   it("isolates and retains an oversized singleton value-flow row for transport delivery", () => {

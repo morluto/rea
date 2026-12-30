@@ -1,6 +1,6 @@
 # Release exposure
 
-`audit_release_exposure` / `audit-release-exposure` reads one shipped artifact and reports what static analysis of that artifact recovers. The input is a macOS `.app` bundle, an install directory, an ASAR, or a single executable. Each reported check has a stable id, a status, the observation behind that status, and fixed remediation text. A check that cannot apply to the artifact's detected formats is omitted from `checks` and named in `coverage.inapplicable_checks`.
+`audit_release_exposure` / `audit-release-exposure` reads one shipped artifact and reports what static analysis of that artifact recovers. The input is a macOS `.app` bundle, an install directory, or any single selected file, such as an ASAR, an executable, or another package. Each reported check has a stable id, a status, the observation behind that status, and fixed remediation text. A check that cannot apply to the artifact's detected formats is omitted from `checks` and named in `coverage.inapplicable_checks`.
 
 The report does not establish that an application is secure. A check that could not be completed is `unknown` or `not_assessed`, and those counts stay beside the findings. There is no pass verdict and no letter grade.
 
@@ -26,8 +26,8 @@ The audit composes existing readers. It does not reread Electron fuse bytes itse
 
 | Check                           | Exposed when                                                                   | Severity |
 | ------------------------------- | ------------------------------------------------------------------------------ | -------- |
-| `javascript.source_map_sources` | A shipped source map has `sourcesContent`                                      | high     |
-| `javascript.source_maps`        | A shipped source map has no embedded sources                                   | medium   |
+| `javascript.source_map_sources` | A shipped source map embeds nonempty text for a declared source                | high     |
+| `javascript.source_maps`        | A fully parsed source map has no embedded source text                          | medium   |
 | `electron.run_as_node`          | The fuse implication is honored                                                | high     |
 | `electron.asar_integrity`       | Embedded ASAR integrity is not enforced                                        | medium   |
 | `electron.only_load_from_asar`  | Loading is not restricted to `app.asar`                                        | medium   |
@@ -41,6 +41,12 @@ The audit composes existing readers. It does not reread Electron fuse bytes itse
 | `native.hardening`              | Not assessed in this audit                                                     |          |
 | `macho.hardened_runtime`        | Not assessed in this audit                                                     |          |
 | `android.manifest`              | Not assessed in this audit                                                     |          |
+
+For the two JavaScript checks, read `observation.counts`. A map with one
+source and `"sourcesContent":[""]` counts toward `without_sources`, as does
+a map with only a null entry. Text past the end of the `sources` array does
+not count as embedded. If the only map ends at the anti-XSSI prefix `)]}'`,
+it counts toward `unparsed` and both checks remain `unknown`.
 
 `native.pdb_path` retains undecodable CodeView paths as hex in
 `observation.pdb_path_bytes` with the containing image path and an explicit
@@ -88,6 +94,24 @@ A package member skipped by a read allowance still counts as readable for `packa
 Node and `nodejs` shebang scripts are examined for source-map directives even without a JavaScript extension. For `env` launchers, options and their operands are consumed before the command, including grouped short options such as `-iu NODE_OPTIONS` and GNU `env`'s `-a`/`--argv0` operand. The first environment assignment ends option parsing; a later dash-prefixed word is the command. An interpreter whose name depends on an unresolved `env -S` variable leaves source-map coverage unknown.
 
 A map read counts against the source-map allowance when it starts, so an oversized or unreadable `.map` uses a read as a parsed one does. A sibling `.map` beside a selected file spends the same allowance, after the selected artifact has been read, and past it only the bounded header is read. A sibling whose header can begin a JSON object is then counted as skipped. A sibling `.map` that a selected HTML file loads as a script, or whose header is an ELF, Mach-O, or PE image, is not a linker map. A `.map` too large to parse is a linker map when its header cannot begin a JSON object. A larger `.map` that begins as JSON, or that has a JavaScript name such as `app.js.map`, is counted as skipped. `native.debug_companions` identifies a companion from its name or from a `.map` body that is not a source map, so its `exposed` result has `inferred` confidence. A symlink with a companion name counts by that name, and its target is not read. A symlink named as a source map, script, HTML, SVG, or CSS file is counted as skipped, whatever it points at, because links are not followed and that name is all the audit knows of what it would load. The target can still be scanned as a member under its own name, where a name such as `payload` is not read for map directives.
+
+## Identify which check counted a generic map
+
+An unparsed `.map` does not automatically count as a linker map. For
+example, run `rea audit-release-exposure ./dist --fail-on medium --json`
+on a directory containing only `bundle.map`. Keep the filename fixed and
+compare the results for three different contents.
+
+| Contents of `bundle.map`                         | `javascript.source_maps` | `native.debug_companions` | Exit |
+| ------------------------------------------------ | ------------------------ | ------------------------- | ---- |
+| Version 3 source map with one source and no text | `exposed`                | `not_observed`            | 3    |
+| Version 3 index map with an external section URL | `unknown`                | `not_observed`            | 0    |
+| Linker output starting with `Archive member`     | `not_observed`           | `exposed`                 | 3    |
+
+The external section leaves `observation.counts.unparsed` at 1 for the
+source map check. Inspect that count even on exit 0. On exit 3, use the
+exposed check's ID to decide whether to investigate JavaScript packaging
+or native debug files.
 
 ## Status
 

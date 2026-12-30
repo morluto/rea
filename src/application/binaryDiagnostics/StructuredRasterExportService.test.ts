@@ -302,6 +302,17 @@ it("refuses renderer allocation ceilings before output creation", async () => {
   try {
     const result = await s.export(args(f));
     expect(result.ok).toBe(false);
+    if (result.ok) throw Error("Expected render capacity refusal");
+    expect(result.error).toMatchObject({
+      recovery: {
+        retryable: false,
+        fixedAllowance: {
+          name: "Decoded raster output pixels",
+          limit: 4194304,
+          unit: "pixels",
+        },
+      },
+    });
     expect(preflight).toHaveBeenCalled();
     expect(create).not.toHaveBeenCalled();
     await expect(access(f.output_directory)).rejects.toMatchObject({

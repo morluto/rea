@@ -8,7 +8,7 @@ records provenance rather than vendoring a second parser implementation.
 | --- | --- | --- |
 | [har-schema](https://github.com/ahmadnassri/har-schema) | npm 2.0.0, ISC | HAR 1.2 draft-06 schemas |
 | [jsonc-parser](https://github.com/microsoft/node-jsonc-parser) | npm 3.3.1, MIT | Strict JSON visitor; member sequence, duplicate detection and prototype-safe materialization |
-| [lossless-json](https://github.com/josdejong/lossless-json) | npm 4.3.1 | Original JSON numeric lexemes and safe-number classification |
+| [lossless-json](https://github.com/josdejong/lossless-json) | [npm lockfile](../../package-lock.json) | Original JSON numeric lexemes and safe-number classification |
 | [AJV](https://github.com/ajv-validator/ajv) | npm 8.20.0 | Upstream schema validation |
 | [ajv-formats](https://github.com/ajv-validator/ajv-formats) | npm 3.0.1 | Upstream URI, timestamp and address formats |
 | [mitmproxy](https://github.com/mitmproxy/mitmproxy) | v12.3.1, commit `51c1d6b2d8d3367a773411eb7a3eeccec82b3ea7`, MIT | Unchanged native `mitmproxy.io.tnetstring.load`; upstream `FlowWriter` / `SaveHar` for ephemeral verification fixtures |

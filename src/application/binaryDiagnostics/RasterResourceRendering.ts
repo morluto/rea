@@ -37,7 +37,6 @@ export type RasterColorPolicy =
   | {
       kind: "record12-lut-registry";
       themeSlot: number;
-      /** Null for direct RGB565; indexed family colors require an admitted range. */
       paletteRange: RasterRenderRange | null;
       precision: "byte8" | "expand-high6";
       alpha: "palette" | "opaque";
@@ -58,7 +57,6 @@ export type RasterRenderFailure =
 export interface RasterRenderOptions {
   coverage: readonly RasterRenderRange[] | PreparedRasterRenderCoverage;
   signal?: AbortSignal;
-  /** An owning operation can record cancellation before an opaque reason escapes. */
   checkCancellation?: () => void;
   maxPixels?: number;
   maxOutputBytes?: number;
@@ -92,9 +90,6 @@ const limited = (
   reason: `${name} exceeds its fixed ${maximum} ${unit} allowance.`,
   limit: { name, maximum, unit },
 });
-/** Renderer facade preserves its admission/cancellation contract; the domain
- * index owns normalization and lookup, not presentation-specific failures.
- */
 export class PreparedRasterRenderCoverage {
   private constructor(private readonly index: RasterCoverageIndex) {}
   get bytesLength(): number {
@@ -300,7 +295,6 @@ export async function copyRasterResourceRaw(
     ),
   };
 }
-/** Shared allocation admission. Coverage/color eligibility remains a separate check. */
 export function preflightRasterResource(
   layout: RasterRenderLayout,
   options: Pick<RasterRenderOptions, "maxPixels" | "maxOutputBytes"> & {

@@ -30,9 +30,10 @@ length, plus ELF class, byte order, machine, and object type.
 
 `eh_frame.status` is `present`, `absent`, `incomplete`, or `unknown`. A
 present table names its source: `section` when section headers name
-`.eh_frame`, or `program` when section headers are missing and
-`PT_GNU_EH_FRAME` supplies the bytes. `location` is the file range that was
-examined. A `.eh_frame` section that is `SHT_NOBITS` or lies outside the file
+`.eh_frame`. If the section is unavailable by name, REA can follow a usable
+`.eh_frame_hdr` pointer to the bytes in a load segment. That path reports
+`program`. REA reads the header from its named section or from
+`PT_GNU_EH_FRAME`. `location` is the file range that was examined. A `.eh_frame` section that is `SHT_NOBITS` or lies outside the file
 is `incomplete` with a null `location`. One that runs past the end of the
 file is `incomplete`, `location` is clamped to its in-file bytes, and the
 records in those bytes are still decoded. Only the first `.eh_frame` and
@@ -49,9 +50,20 @@ the file is `incomplete` with a null `location` and is not decoded.
 row per decoded FDE, the sorted starts match including repeats, and each row
 points at a distinct FDE with that start. It is `disagree` otherwise, and
 `unavailable` when the header is absent, unknown, or incomplete. Disagreement
-is a limitation. The decoded FDEs stay in the result. The search table is
-read for at most `max_ranges` rows, and for no more rows than the header bytes
-can hold. When the declared FDE count is larger than either bound, the header
+is a limitation. The decoded FDEs stay in the result. Check agreement even
+when `coverage.status` is `complete`. A fully decoded table can still disagree
+with the FDEs.
+
+For example, suppose two CIEs and two FDEs have a three-row search table
+with a duplicate row. With `--limit 1 --max-ranges 2`, the first page reports
+`page.total: 2`, but only two table rows were read and agreement is
+`unavailable`. Paging to the second range leaves that cap in place. Rerun
+with `--limit 1 --max-ranges 3` to compare all three rows. Coverage can now
+be `complete` while `coverage.eh_frame_hdr_agreement` is `disagree`.
+
+The search table is read for at most `max_ranges` rows, and for no more rows
+than the header bytes can hold. When the declared FDE count is larger than
+either bound, the header
 is `incomplete`, `table_entries` counts only the rows read, the comparison is
 `unavailable`, and a limitation names the cap. A declared count that does not fit
 in 32 bits is not decoded: `fde_count` is null, the header is `incomplete`,
@@ -108,10 +120,25 @@ version 1 or 3, augmentation, code and data alignment,
 return-address register, pointer encoding, LSDA encoding, personality address
 when the augmentation carries one, signal-frame and B-key flags, and the byte
 length of the CFA program. CFA instructions are counted and not evaluated.
-A CIE whose augmentation has a letter other than `z`, `L`, `P`, `R`, `S`, or
-`B` is not decoded: the encodings of later letters cannot be trusted, so its
-FDEs are not decoded either. A limitation counts those FDEs and coverage is
+A CIE whose augmentation has a letter other than `z`, `L`, `P`, `R`, `S`,
+`B`, or `G` is not decoded: the encodings of later letters cannot be trusted,
+so its FDEs are not decoded either. A limitation counts those FDEs and coverage is
 `partial`.
+
+Use `cie_index` as a key when joining a range to its CIE. Array positions
+start at zero on each page, while CIE indices carry over between pages.
+For example, inspect a file with two ranges that use different CIEs.
+
+```sh
+rea inspect-elf-unwind-ranges program --offset 0 --limit 1 --json
+rea inspect-elf-unwind-ranges program --offset 1 --limit 1 --json
+```
+
+If the first range references CIE 0 and the second references CIE 1,
+the second result has `ranges[0].cie_index: 1` and `cies[0].index: 1`.
+There is no `cies[1]` on that page. In a script, look up the row with
+`cies.find(cie => cie.index === range.cie_index)` before reading its
+augmentation or return-address register.
 
 `ranges` is one page of FDEs. Each range has `start`, `end`, decimal `size`,
 the containing `SHF_ALLOC` section, an exact symbol name when a symbol starts
@@ -151,6 +178,20 @@ skipped, and `coverage.status` is `partial`.
 match a symbol, and how many do not. `examined_records` counts CIE and FDE records visited, including
 records that could not be decoded.
 
+Use `page.total` when counting ranges. Subtracting `total_cies` from
+`examined_records` can overcount even with `complete` coverage. For
+example, take a table with two CIEs, two ordinary FDEs and a search
+header matching those two ranges.
+
+| Additional FDE                               | `examined_records` | `page.total` | `coverage.status` |
+| -------------------------------------------- | ------------------ | ------------ | ----------------- |
+| None                                         | 4                  | 2            | `complete`        |
+| One discarded FDE with initial location zero | 5                  | 2            | `complete`        |
+
+Both reports can have `eh_frame_hdr_agreement: "agree"`. The extra
+record contributes no range. Check the discarded FDE count in
+`limitations` before treating the difference as a missing page.
+
 A missing `.eh_frame` section and a missing `PT_GNU_EH_FRAME` segment are
 observed absence of those declarations. That absence is not proof the image
 has no functions. Program headers come from the shared ELF section
@@ -187,9 +228,12 @@ partial success. One page returns at most 4096 ranges. Symbol lookup stops
 after 65536 entries across `.symtab` and `.dynsym` combined. Reaching that
 cap keeps `coverage.status` at `partial`. Only symbols at decoded FDE
 starts are kept, and a name is decoded only for a returned range. The names
-on one page share a fixed 16 MiB text allowance; a page that exceeds it fails
-with a resource error whose recovery is a smaller `limit`, because
-`max_ranges` and `max_file_bytes` do not raise it.
+on one page share `max_text_bytes` (16 MiB by default, 256 MiB maximum); a
+page that exceeds it fails without partial success with `details.limit` naming
+`max_text_bytes` (omitting `required_value`, because decoding stops at the
+first excess), and you can pass a higher `max_text_bytes`, request a smaller
+`limit`, or page with `offset`. `max_ranges` and `max_file_bytes` do not raise
+it.
 
 Compressed symbol or name tables and symbol-table links that do not name a
 file-backed `SHT_STRTAB` section leave symbol names unknown and coverage

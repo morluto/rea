@@ -57,8 +57,6 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
-      # The source checkout intentionally omits native/windows/build. Use the
-      # same Linux/MinGW lane as ci.yml, built from this run's exact checkout.
       - name: Prepare cross compiler
         uses: ./.github/actions/windows-cross-compiler
       - run: npm run build:windows-native
@@ -92,9 +90,6 @@ jobs:
           path: native/windows/build/
       - if: runner.os == 'Windows'
         run: npm run verify:windows-native:artifact
-      # Node's .test.mjs harness is deliberately invoked explicitly: Vitest's
-      # canonical .test.ts discovery does not own these experiment tests.
-      # All inputs are synthetic temporary files, never private firmware.
       - name: Verify decoder and file-to-PNG workflow
         run: npm run test:raw-raster
       - name: Verify raster discovery through public CLI and MCP

@@ -94,7 +94,6 @@ public final class ReaLoaderRelocationProbe extends GhidraScript {
                 return;
             }
             catch (NoSuchFieldException ignored) {
-                // Continue through HeadlessScript's inherited state.
             }
         }
         throw new IllegalStateException("Missing bridge field: " + name);
@@ -353,9 +352,6 @@ public final class ReaLoaderRelocationProbe extends GhidraScript {
 
             MemoryBlock functionGotBlock = memory.getBlock(functionGotRelocation.getAddress());
             MemoryBlock dataGotBlock = memory.getBlock(dataGotRelocation.getAddress());
-            // Applied GOT relocations already hold the loader's value; protecting
-            // them would turn external calls into opaque pointer calls. The
-            // unapplied TLS slot in the same block must not change that.
             require("applied_got_relocations_not_volatile",
                 functionGotBlock != null && !functionGotBlock.isVolatile() &&
                 dataGotBlock != null && !dataGotBlock.isVolatile() &&

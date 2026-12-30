@@ -5,7 +5,7 @@ import {
   composedLimitationBudget,
   createObservedWorkflowEvidence,
   executeComposedWorkflow,
-  recordWorkflowUnknowns,
+  recordWorkflowUnknownsForRequest,
   retainComposedWorkflowSources,
   retainPartialWorkflowEvidence,
   workflowSnapshotRecord,
@@ -36,7 +36,13 @@ export interface SessionWorkflowOutcome {
   readonly recorded?: Result<"added" | "duplicate", AnalysisError>;
 }
 
-type WorkflowRequest = Required<Pick<ExecutionOptions, "signal" | "progress">>;
+export type SessionWorkflowRequest = Required<
+  Pick<ExecutionOptions, "signal" | "progress">
+> & {
+  readonly callerParameters: (
+    resolved: Readonly<Record<string, JsonValue>>,
+  ) => Readonly<Record<string, JsonValue>>;
+};
 
 const jsonParameters = (
   input: Readonly<Record<string, JsonValue | undefined>>,
@@ -51,10 +57,10 @@ export const executeSessionWorkflowEvidence = async (
   call: ValidatedEnhancedCall,
   admitted: AnalysisOperationPort,
   session: WorkflowSession | undefined,
-  { signal, progress }: WorkflowRequest,
+  { signal, progress, callerParameters }: SessionWorkflowRequest,
 ): Promise<Result<SessionWorkflowOutcome, AnalysisError>> => {
   const { name } = call;
-  const parameters = jsonParameters(call.input);
+  const parameters = callerParameters(jsonParameters(call.input));
   const analysis: AnalysisOperationPort = {
     resourceScope: admitted.resourceScope,
     execute: (operation, operationParameters, options) =>
@@ -114,13 +120,16 @@ export const executeSessionWorkflowEvidence = async (
       if (!snapshot.ok) return err(snapshot.error);
     }
   }
-  const unknowns = recordWorkflowUnknowns({
-    name,
-    result: result.value.result,
-    evidenceId: evidence.evidence_id,
-    recordUnknown: (unknown) => session.recordUnknown(unknown),
-    evidenceRetained: true,
-  });
+  const unknowns = await recordWorkflowUnknownsForRequest(
+    {
+      name,
+      result: result.value.result,
+      evidenceId: evidence.evidence_id,
+      recordUnknown: (unknown) => session.recordUnknown(unknown),
+      evidenceRetained: true,
+    },
+    signal,
+  );
   return unknowns.ok ? ok({ evidence, recorded }) : unknowns;
 };
 
@@ -128,7 +137,7 @@ export const executeSessionFunctionAnalysis = async (
   input: Readonly<Record<string, JsonValue | undefined>>,
   analysis: AnalysisOperationPort,
   session: WorkflowSession | undefined,
-  request: WorkflowRequest,
+  { signal, progress }: SessionWorkflowRequest,
 ): Promise<Result<SessionWorkflowOutcome, AnalysisError>> => {
   const { executeFunctionAnalysisEvidence } =
     await import("./FunctionAnalysisEvidence.js");
@@ -141,7 +150,7 @@ export const executeSessionFunctionAnalysis = async (
       analysis,
       jsonParameters(input),
       session?.activeTarget(),
-      request,
+      { signal, progress },
       {
         admitRecovery: session?.admitRecoveryObservation.bind(session),
         evidenceById: session?.evidenceForAnalysis.bind(session),

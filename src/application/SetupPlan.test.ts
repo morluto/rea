@@ -164,7 +164,12 @@ it.each([
     });
     expect(discovery.defaultClientIds).toEqual([]);
     expect(discovery.clientStates).toEqual([
-      expect.objectContaining({ detected: true, status, configured: false }),
+      expect.objectContaining({
+        detected: true,
+        status,
+        configured: false,
+        remediation: registrations[0]!.remediation,
+      }),
     ]);
     expect(discovery.pickerClientIds).toEqual([]);
   },

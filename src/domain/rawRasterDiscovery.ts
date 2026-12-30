@@ -1,6 +1,5 @@
 import { RasterControlError } from "./rasterControlError.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
-/** Bounded, format-agnostic raw raster hypotheses. Scores are not probabilities. */
 export interface RawRasterDiscoveryOptions {
   widths?: number[];
   heights?: number[];
@@ -61,10 +60,6 @@ function integer(
     );
   return value;
 }
-/** Validates all budgets before inspecting bytes; no decoding or RGBA allocation.
- * At most 256 pixel locations per hypothesis, three channels each. The selected
- * range must already be admitted by the caller. Not a complete image detector.
- */
 export function discoverRawRaster(
   bytes: Uint8Array,
   options: RawRasterDiscoveryOptions = {},
@@ -90,7 +85,6 @@ export function discoverRawRaster(
   scan: for (let offset = 0; offset <= lastOffset; offset += offsetStep) {
     signal?.throwIfAborted();
     for (const { width, height, format, length } of layouts) {
-      // Sorted spans make non-fitting layouts one bounded check per offset.
       if (length > bytes.length - offset) break;
       if (tested === maxHypotheses) {
         complete = false;
@@ -159,8 +153,6 @@ function measureLayout(
     squares = 0,
     samples = 0;
   const count = Math.min((width - 1) * (height - 1), 256);
-  // Evenly cover the entire candidate, avoiding row-edge pairs. Distant
-  // comparisons provide an internal baseline, not a calibrated classifier.
   for (let i = 0; i < count; i++) {
     const position = Math.floor((i * (width - 1) * (height - 1)) / count);
     const y = Math.floor(position / (width - 1)),

@@ -1,4 +1,3 @@
-/** Independent numerical registry fixture, never copied from a firmware image. */
 export function registryFixture(shift = 0, bias = 0x240000, count = 10) {
   const bytes = new Uint8Array(shift + 12288).fill(255);
   const v = new DataView(bytes.buffer),

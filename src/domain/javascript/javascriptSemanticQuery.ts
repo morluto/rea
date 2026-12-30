@@ -52,6 +52,7 @@ export const queryJavaScriptSemanticGraph = (
   ): JavaScriptSemanticQueryResult => {
     const assessment = assessJavaScriptSemanticQuery({
       graph,
+      seed: input.seed,
       totalSeeds: seeds.length,
       expectedMatches: expectedMatches.length,
       hasExpectation: input.expected !== null,

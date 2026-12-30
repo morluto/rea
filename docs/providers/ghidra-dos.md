@@ -23,6 +23,15 @@ not name its entry function `entry`. MCP uses `open_binary`, `list_procedures`,
 `procedure_info`, `read_function_instructions`, and `analyze_function` with the
 same admitted target and provider semantics.
 
+If the file begins with `MZ` but is shorter than the 28-byte fixed header,
+REA rejects it before Ghidra import. Check the file with
+`rea inspect-artifact /absolute/path/to/legacy.exe --json`. For a 27-byte
+file, the CLI returns `target_unavailable` with `details.constraint` set to
+`file_format_rejected` and `details.reason` set to
+`truncated DOS MZ header: 27 bytes available, at least 28 required`.
+Retrieve a complete copy before retrying. The 28-byte minimum covers only
+the fixed fields, so padding the file cannot recover the missing declarations.
+
 The DOS MZ parser validates page counts, initialized module length, header and
 relocation-table bounds, relocation destinations, and the initialized entry
 point using the available structural bytes and actual file length. It reports
@@ -249,4 +258,20 @@ rea annotate-native-function /local/rejected.com 0x10100 --target-format dos-com
 
 `0x100` is the ComLoader entry. A fallback image is annotated at `0x10100`.
 
-The CLI returns the updated analysis before closing its isolated session. MCP edits remain visible to later reads until `close_binary`. Original bytes remain unchanged, database edits are discarded on close, and immutable analysis snapshots are invalidated after edits. This operation does not save a Ghidra project, change ABI/types/body ranges, patch instructions, or emulate a DOS runtime. Windows P0 does not admit it.
+The CLI returns the updated analysis before closing its isolated session.
+In MCP, reopening the target keeps your edits when REA
+[reuses the same live analysis](../reference/mcp-contracts.md#identity-and-discovery). Closing with `close_binary`
+or switching to another target or provider discards these DOS edits. A
+switch can release the old session even if opening the next target fails.
+
+To keep a record, call `analyze_function` after editing and
+`export_evidence_bundle` before switching. Importing that Evidence lets you
+read the earlier result without reapplying the edits. After a failed switch,
+check `binary_session`. If `open` is true and the original target and
+`analysis_run.run_id` are still active, use `analyze_function` to check the
+live annotations. A run retained for cleanup alone cannot answer new reads.
+
+The original bytes stay unchanged. Edits invalidate immutable analysis
+snapshots. This operation does not save a Ghidra project, change ABI, types
+or function body ranges, patch instructions, or emulate a DOS runtime.
+Windows P0 does not admit it.

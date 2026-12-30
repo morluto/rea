@@ -27,6 +27,7 @@ export class DrainingStdioTransport implements Transport {
   private readonly drainTimeoutMs: number;
   private readonly onDrainTimeout: ((pendingCount: number) => void) | undefined;
   private readonly onDeliveryError: ((error: Error) => void) | undefined;
+  private bufferedStdin: readonly Buffer[] | undefined;
   private readonly pendingWrites = new Set<(error?: Error | null) => void>();
   private deliveryFailed = false;
   private readonly pendingCounts = new Map<RequestId, number>();
@@ -49,6 +50,7 @@ export class DrainingStdioTransport implements Transport {
       readonly drainTimeoutMs?: number;
       readonly onDrainTimeout?: (pendingCount: number) => void;
       readonly onDeliveryError?: (error: Error) => void;
+      readonly bufferedStdin?: readonly Buffer[] | undefined;
     },
   ) {
     this.stdin = stdin;
@@ -56,6 +58,7 @@ export class DrainingStdioTransport implements Transport {
     this.drainTimeoutMs = options?.drainTimeoutMs ?? STDIO_EOF_DRAIN_TIMEOUT_MS;
     this.onDrainTimeout = options?.onDrainTimeout;
     this.onDeliveryError = options?.onDeliveryError;
+    this.bufferedStdin = options?.bufferedStdin;
     this.inner = new StdioServerTransport(
       this.proxyInput,
       stdout,
@@ -81,6 +84,10 @@ export class DrainingStdioTransport implements Transport {
     if (this.pendingWrites.size > 0)
       this.failDelivery(
         new Error("MCP stdout closed before write acknowledgement"),
+      );
+    else if (this.pendingCounts.size > 0)
+      this.failDelivery(
+        new Error("MCP stdout closed before pending replies could be written"),
       );
   };
 
@@ -184,6 +191,8 @@ export class DrainingStdioTransport implements Transport {
     if (this.closed) throw new Error("MCP stdio transport closed");
     if (this.started) throw new Error("DrainingStdioTransport already started");
     this.started = true;
+    const buffered = this.bufferedStdin;
+    this.bufferedStdin = undefined;
     this.inner.onmessage = (message: JSONRPCMessage) => {
       if (isJSONRPCRequest(message)) {
         this.trackPending(message.id);
@@ -214,6 +223,8 @@ export class DrainingStdioTransport implements Transport {
       throw cause;
     }
     if (this.closed) return;
+    if (buffered !== undefined)
+      for (const chunk of buffered) this.proxyInput.write(chunk);
     this.stdin.pipe(this.proxyInput, { end: false });
     this.stdin.on("error", this.onStdinError);
     this.stdin.on("end", this.onStdinEnd);
@@ -261,6 +272,7 @@ export class DrainingStdioTransport implements Transport {
 
   private clearClosedState(): void {
     this.closed = true;
+    this.bufferedStdin = undefined;
     this.abortWrites(new Error("MCP stdio transport closed"));
     this.stdout.off("error", this.onStdoutError);
     this.stdout.off("close", this.onStdoutClose);
@@ -294,11 +306,12 @@ export const createDrainingStdioServe =
       process.exitCode = 1;
     },
   ): McpServe =>
-  (factory, options) =>
+  (factory, { bufferedStdin, ...options }) =>
     serveStdio(factory, {
       ...options,
       transport: new DrainingStdioTransport(process.stdin, process.stdout, {
         onDrainTimeout,
         onDeliveryError,
+        bufferedStdin,
       }),
     });

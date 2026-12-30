@@ -8,11 +8,15 @@ import {
 export const compareInspections = (
   before: WebPageInspection,
   after: WebPageInspection,
+  maxResponseMatchWork?: number,
 ) =>
   compareWebCaptures(
     compareWebCapturesInputSchema.parse({
       before: { inspection: before },
       after: { inspection: after },
+      ...(maxResponseMatchWork === undefined
+        ? {}
+        : { max_response_match_work: maxResponseMatchWork }),
     }),
   );
 

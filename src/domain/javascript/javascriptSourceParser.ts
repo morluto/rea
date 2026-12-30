@@ -166,13 +166,13 @@ const detectsJavaScriptLoader = (
 ): boolean =>
   packageContext === "unspecified" && posix.extname(sourcePath ?? "") === ".js";
 
-const COMMONJS_WRAPPER_PARAMETERS = new Set([
+export const COMMONJS_WRAPPER_PARAMETERS: readonly string[] = [
   "exports",
   "require",
   "module",
   "__filename",
   "__dirname",
-]);
+];
 
 export const recoveredJavaScriptSyntaxErrorCount = (
   errors: readonly ParsedJavaScriptSource["errors"][number][],
@@ -195,7 +195,7 @@ const lexicalWrapperBindings = (program: t.Program): t.Identifier[] => {
       continue;
     for (const identifier of javaScriptBindingIdentifiers(statement).values())
       if (
-        COMMONJS_WRAPPER_PARAMETERS.has(identifier.name) &&
+        COMMONJS_WRAPPER_PARAMETERS.includes(identifier.name) &&
         !bindings.has(identifier.name)
       )
         bindings.set(identifier.name, identifier);

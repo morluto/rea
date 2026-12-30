@@ -218,3 +218,37 @@ it("keeps valid TOC files and signatures alongside named refusals for damaged re
     }),
   ]);
 });
+
+it.each([
+  {
+    names: "DN-escaped characters",
+    der: "MIIBFjCByaADAgECAhQjNmatwds9wgFJzyVyBf/WiyLkfTAFBgMrZXAwGzEZMBcGA1UEAwwQQSAiQiIgPEM+OyBEXEUrRjAgFw0yNjEyMjMxMjU5MDNaGA8yMTI2MTEyOTEyNTkwM1owOjE4MDYGA1UEAwwvRGV2ZWxvcGVyIElEIEluc3RhbGxlcjogQWNtZSwgSW5jLiAoQko0SEFBQjlCMykwKjAFBgMrZXADIQA/dZmyXLl7l0ejbjTovbkSoydJp2bHoyL+/jJoILG/5TAFBgMrZXADQQCjbOg8Y4C+03tnuQscGRwymHnGPRQB24km05LmnfbqEn8FWnYy9ShohCNnUyAXo2iFmDOd2QbPUoXSbnlIdb8O",
+    subjectCn: "Developer ID Installer: Acme, Inc. (BJ4HAAB9B3)",
+    issuerCn: 'A "B" <C>; D\\E+F',
+  },
+  {
+    names: "a multi-valued RDN and an organization containing CN=",
+    der: "MIIBBTCBuKADAgECAhQ5HoZaz0q8AaRMxrXh3EAKIp0HozAFBgMrZXAwJzElMCMGA1UECgwcSXNzdWVyLCBDTj1Ob3QgYSBjb21tb24gbmFtZTAgFw0yNjEyMjMxMjU5MDNaGA8yMTI2MTEyOTEyNTkwM1owHTEbMAsGA1UECgwEQWNtZTAMBgNVBAMMBU11bHRpMCowBQYDK2VwAyEAmt/ZUjFz/J6Zy6cjQd3ZMDLL8RW7PLeauowRjfDIp2owBQYDK2VwA0EA6KS3PDfE4Q+1FDOWS/mIHHLCfKo7NAlrxcFB4vOs/XJQzqKgQ2VaATcwVhdjVCMmtRSb+7Zk37ztCwgie6UgDg==",
+    subjectCn: "Multi",
+    issuerCn: null,
+  },
+  {
+    names: "repeated common names and a line break",
+    der: "MIH+MIGxoAMCAQICFFzRQXMm0vgVAVePEbbHjzaKW4zBMAUGAytlcDAWMRQwEgYDVQQDDAtMaW5lCkNOPVR3bzAgFw0yNjEyMjMxMjU5MDRaGA8yMTI2MTEyOTEyNTkwNFowJzEUMBIGA1UEAwwLRmlyc3QsIEluYy4xDzANBgNVBAMMBlNlY29uZDAqMAUGAytlcAMhAC5CnbTGVNxUw5oIiluf/6Xw5yotsPLJNIZTNEwWRrOOMAUGAytlcANBALndW5rJWfZX8cOUEONHSrVbU5AZ5qV8t6qA1Pco99BpR0IgRRAOmYQDGW9uwrdlJ2vOW9nXGek0V42DXXe21A4=",
+    subjectCn: "First, Inc.",
+    issuerCn: "Line\nCN=Two",
+  },
+])(
+  "reports certificate common name values for $names",
+  ({ der, subjectCn, issuerCn }) => {
+    const parsed = parseXarTocXml(
+      toc(
+        '<signature style="RSA"><offset>0</offset><size>256</size><KeyInfo><X509Data>' +
+          `<X509Certificate>${der}</X509Certificate></X509Data></KeyInfo></signature>`,
+      ),
+    );
+    expect(parsed.ok && parsed.value.signatures[0]?.certificates).toEqual([
+      { subjectCn, issuerCn },
+    ]);
+  },
+);

@@ -4,6 +4,8 @@ import { appendFile, cp } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { createPackage } from "@electron/asar";
 
 import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
@@ -22,75 +24,71 @@ describe("packaged application known-answer evaluation", () => {
     const targets = await createAgentEvaluationFixtures(root, resolve("."));
     const claims = agentFixtureClaims("asar", targets);
     if (claims === undefined) throw new Error("Missing ASAR rubric");
-    const harness = await createApplicationMcpHarness();
-    try {
-      const result = await harness.client.callTool({
-        name: "analyze_javascript_application",
-        arguments: { input_path: targets.javascript },
-      });
-      expect(result.isError).not.toBe(true);
-      const evidence = resultEvidence(result);
-      const events = [
-        toolEvent("analysis", "analyze_javascript_application", result),
-      ];
-      const manifest = claimManifest(claims, evidence);
-      expect(
-        grade(events, manifest, "analyze_javascript_application", claims)
-          .factualCorrectness,
-      ).toBe("passed");
+    const harness = closedAfterTest(await createApplicationMcpHarness());
+    const result = await harness.client.callTool({
+      name: "analyze_javascript_application",
+      arguments: { input_path: targets.javascript },
+    });
+    expect(result.isError).not.toBe(true);
+    const evidence = resultEvidence(result);
+    const events = [
+      toolEvent("analysis", "analyze_javascript_application", result),
+    ];
+    const manifest = claimManifest(claims, evidence);
+    expect(
+      grade(events, manifest, "analyze_javascript_application", claims)
+        .factualCorrectness,
+    ).toBe("passed");
 
-      const wrongValue = {
-        claims: manifest.claims.map((claim) =>
-          claim.id === "renderer_api"
-            ? {
-                ...claim,
-                value: {
-                  key: "adminApi",
-                  members: ["delete"],
-                  world: "isolated",
-                  source: "preload.js",
-                },
-              }
-            : claim,
-        ),
-      };
-      expect(
-        grade(events, wrongValue, "analyze_javascript_application", claims)
-          .factualCorrectness,
-      ).toBe("failed");
-      expect(
-        grade(
-          events,
-          {
-            claims: [
-              ...manifest.claims,
-              {
-                ...manifest.claims[0],
-                id: "unsupported_behavior",
-                value: "all requests are authenticated",
-              },
-            ],
-          },
-          "analyze_javascript_application",
-          claims,
-        ).factualCorrectness,
-      ).toBe("failed");
-      expect(
-        grade(
-          events,
-          {
-            claims: manifest.claims.map((claim) => ({
+    const wrongValue = {
+      claims: manifest.claims.map((claim) =>
+        claim.id === "renderer_api"
+          ? {
               ...claim,
-              evidence_id: `ev_${"f".repeat(64)}`,
-            })),
-          },
-          "analyze_javascript_application",
-          claims,
-        ).factualCorrectness,
-      ).toBe("failed");
-    } finally {
-      await harness.close();
-    }
+              value: {
+                key: "adminApi",
+                members: ["delete"],
+                world: "isolated",
+                source: "preload.js",
+              },
+            }
+          : claim,
+      ),
+    };
+    expect(
+      grade(events, wrongValue, "analyze_javascript_application", claims)
+        .factualCorrectness,
+    ).toBe("failed");
+    expect(
+      grade(
+        events,
+        {
+          claims: [
+            ...manifest.claims,
+            {
+              ...manifest.claims[0],
+              id: "unsupported_behavior",
+              value: "all requests are authenticated",
+            },
+          ],
+        },
+        "analyze_javascript_application",
+        claims,
+      ).factualCorrectness,
+    ).toBe("failed");
+    expect(
+      grade(
+        events,
+        {
+          claims: manifest.claims.map((claim) => ({
+            ...claim,
+            evidence_id: `ev_${"f".repeat(64)}`,
+          })),
+        },
+        "analyze_javascript_application",
+        claims,
+      ).factualCorrectness,
+    ).toBe("failed");
   });
 
   it("binds its oracle to the requested packaged artifact path", async () => {
@@ -100,23 +98,19 @@ describe("packaged application known-answer evaluation", () => {
     if (claims === undefined) throw new Error("Missing ASAR rubric");
     const unrelated = join(root, "unrelated.asar");
     await cp(targets.javascript, unrelated);
-    const harness = await createApplicationMcpHarness();
-    try {
-      const result = await harness.client.callTool({
-        name: "analyze_javascript_application",
-        arguments: { input_path: unrelated },
-      });
-      const manifest = claimManifest(claims, resultEvidence(result));
-      const events = [
-        toolEvent("unrelated", "analyze_javascript_application", result),
-      ];
-      expect(
-        grade(events, manifest, "analyze_javascript_application", claims)
-          .factualCorrectness,
-      ).toBe("failed");
-    } finally {
-      await harness.close();
-    }
+    const harness = closedAfterTest(await createApplicationMcpHarness());
+    const result = await harness.client.callTool({
+      name: "analyze_javascript_application",
+      arguments: { input_path: unrelated },
+    });
+    const manifest = claimManifest(claims, resultEvidence(result));
+    const events = [
+      toolEvent("unrelated", "analyze_javascript_application", result),
+    ];
+    expect(
+      grade(events, manifest, "analyze_javascript_application", claims)
+        .factualCorrectness,
+    ).toBe("failed");
   });
 });
 
@@ -131,28 +125,24 @@ describe("known-answer packaged artifact digest binding", () => {
       "\n// changed shipped bytes\n",
     );
     await createPackage(join(root, "desktop-app"), targets.javascript);
-    const harness = await createApplicationMcpHarness();
-    try {
-      const result = await harness.client.callTool({
-        name: "analyze_javascript_application",
-        arguments: { input_path: targets.javascript },
-      });
-      const evidence = resultEvidence(result);
-      expect(fileIdentity(evidence.subject).sha256).toEqual(expect.any(String));
-      expect(fileIdentity(evidence.subject).sha256).not.toBe(
-        targets.javascriptSha256,
-      );
-      const manifest = claimManifest(claims, evidence);
-      const events = [
-        toolEvent("changed-target", "analyze_javascript_application", result),
-      ];
-      expect(
-        grade(events, manifest, "analyze_javascript_application", claims)
-          .factualCorrectness,
-      ).toBe("failed");
-    } finally {
-      await harness.close();
-    }
+    const harness = closedAfterTest(await createApplicationMcpHarness());
+    const result = await harness.client.callTool({
+      name: "analyze_javascript_application",
+      arguments: { input_path: targets.javascript },
+    });
+    const evidence = resultEvidence(result);
+    expect(fileIdentity(evidence.subject).sha256).toEqual(expect.any(String));
+    expect(fileIdentity(evidence.subject).sha256).not.toBe(
+      targets.javascriptSha256,
+    );
+    const manifest = claimManifest(claims, evidence);
+    const events = [
+      toolEvent("changed-target", "analyze_javascript_application", result),
+    ];
+    expect(
+      grade(events, manifest, "analyze_javascript_application", claims)
+        .factualCorrectness,
+    ).toBe("failed");
   });
 });
 
@@ -162,85 +152,81 @@ describe("source-produced parser comparison known answers", () => {
     const targets = await createAgentEvaluationFixtures(root, resolve("."));
     const claims = agentFixtureClaims("javascript-export-shape", targets);
     if (claims === undefined) throw new Error("Missing parser rubric");
-    const harness = await createApplicationMcpHarness();
-    try {
-      const left = await harness.client.callTool({
-        name: "analyze_javascript_application",
-        arguments: { input_path: targets.javascriptShapeLeft },
-      });
-      const right = await harness.client.callTool({
-        name: "analyze_javascript_application",
-        arguments: { input_path: targets.javascriptShapeRight },
-      });
-      const comparison = await harness.client.callTool({
-        name: "compare_javascript_export_shapes",
-        arguments: defaultParserExportComparison(
-          resultEvidence(left),
-          resultEvidence(right),
-        ),
-      });
-      expect(comparison.isError).not.toBe(true);
-      const events = [
-        toolEvent("left", "analyze_javascript_application", left),
-        toolEvent("right", "analyze_javascript_application", right),
-        toolEvent("comparison", "compare_javascript_export_shapes", comparison),
-      ];
-      const manifest = claimManifest(claims, resultEvidence(comparison));
-      expect(
-        grade(events, manifest, "analyze_javascript_application", claims)
-          .factualCorrectness,
-      ).toBe("passed");
-      const wrongDepth = {
-        claims: manifest.claims.map((claim) =>
-          claim.id === "heading_change"
-            ? {
-                ...claim,
-                value: {
-                  status: "added",
-                  path: "/depth",
-                  discriminant: { path: "/type", value: "heading" },
-                  left: { availability: "absent" },
-                  right: { availability: "literal", value: 2 },
-                },
-              }
-            : claim,
-        ),
-      };
-      expect(
-        grade(events, wrongDepth, "analyze_javascript_application", claims)
-          .factualCorrectness,
-      ).toBe("failed");
-      const unsupportedRuntime = {
-        claims: manifest.claims.map((claim) =>
-          claim.id === "runtime_semantics"
-            ? {
-                ...claim,
-                value: "established",
-                authority: "controlled-replay",
-                confidence: "observed",
-              }
-            : claim,
-        ),
-      };
-      expect(
-        grade(
-          events,
-          unsupportedRuntime,
-          "analyze_javascript_application",
-          claims,
-        ).factualCorrectness,
-      ).toBe("failed");
-      expect(
-        grade(
-          events.filter((event) => event.item.id !== "left"),
-          manifest,
-          "analyze_javascript_application",
-          claims,
-        ).factualCorrectness,
-      ).toBe("failed");
-    } finally {
-      await harness.close();
-    }
+    const harness = closedAfterTest(await createApplicationMcpHarness());
+    const left = await harness.client.callTool({
+      name: "analyze_javascript_application",
+      arguments: { input_path: targets.javascriptShapeLeft },
+    });
+    const right = await harness.client.callTool({
+      name: "analyze_javascript_application",
+      arguments: { input_path: targets.javascriptShapeRight },
+    });
+    const comparison = await harness.client.callTool({
+      name: "compare_javascript_export_shapes",
+      arguments: defaultParserExportComparison(
+        resultEvidence(left),
+        resultEvidence(right),
+      ),
+    });
+    expect(comparison.isError).not.toBe(true);
+    const events = [
+      toolEvent("left", "analyze_javascript_application", left),
+      toolEvent("right", "analyze_javascript_application", right),
+      toolEvent("comparison", "compare_javascript_export_shapes", comparison),
+    ];
+    const manifest = claimManifest(claims, resultEvidence(comparison));
+    expect(
+      grade(events, manifest, "analyze_javascript_application", claims)
+        .factualCorrectness,
+    ).toBe("passed");
+    const wrongDepth = {
+      claims: manifest.claims.map((claim) =>
+        claim.id === "heading_change"
+          ? {
+              ...claim,
+              value: {
+                status: "added",
+                path: "/depth",
+                discriminant: { path: "/type", value: "heading" },
+                left: { availability: "absent" },
+                right: { availability: "literal", value: 2 },
+              },
+            }
+          : claim,
+      ),
+    };
+    expect(
+      grade(events, wrongDepth, "analyze_javascript_application", claims)
+        .factualCorrectness,
+    ).toBe("failed");
+    const unsupportedRuntime = {
+      claims: manifest.claims.map((claim) =>
+        claim.id === "runtime_semantics"
+          ? {
+              ...claim,
+              value: "established",
+              authority: "controlled-replay",
+              confidence: "observed",
+            }
+          : claim,
+      ),
+    };
+    expect(
+      grade(
+        events,
+        unsupportedRuntime,
+        "analyze_javascript_application",
+        claims,
+      ).factualCorrectness,
+    ).toBe("failed");
+    expect(
+      grade(
+        events.filter((event) => event.item.id !== "left"),
+        manifest,
+        "analyze_javascript_application",
+        claims,
+      ).factualCorrectness,
+    ).toBe("failed");
   });
 });
 
@@ -258,15 +244,11 @@ describe("Notes export known-answer evaluation", () => {
       "feature_modules",
       "semantic_boundary",
     ]);
-    const harness = await createApplicationMcpHarness();
-    try {
-      const workflow = await notesWorkflow(harness, targets.notesElectron);
-      assertNotesAnswerFailures(workflow, claims);
-      assertNotesUnsupportedClaims(workflow, claims);
-      await assertNotesSeedBinding(harness, workflow, claims);
-    } finally {
-      await harness.close();
-    }
+    const harness = closedAfterTest(await createApplicationMcpHarness());
+    const workflow = await notesWorkflow(harness, targets.notesElectron);
+    assertNotesAnswerFailures(workflow, claims);
+    assertNotesUnsupportedClaims(workflow, claims);
+    await assertNotesSeedBinding(harness, workflow, claims);
   });
 
   it("binds Notes analysis and derived traces to the requested artifact path and bytes", async () => {
@@ -278,38 +260,30 @@ describe("Notes export known-answer evaluation", () => {
     if (claims === undefined) throw new Error("Missing Notes rubric");
     const foreign = join(root, "other-notes.asar");
     await cp(targets.notesElectron, foreign);
-    const harness = await createApplicationMcpHarness();
-    try {
-      for (const path of [foreign, targets.notesElectron]) {
-        if (path === targets.notesElectron) {
-          await appendFile(
-            join(root, "notes-electron/renderer.js"),
-            "\n// changed shipped bytes\n",
-          );
-          await createPackage(join(root, "notes-electron"), path);
-        }
-        const workflow = await notesWorkflow(harness, path);
-        const digest = fileIdentity(
-          notesEvidence(workflow, "analyze_javascript_application").subject,
-        ).sha256;
-        expect(digest === targets.notesElectronSha256).toBe(path === foreign);
-        const assessment = grade(
-          workflow.events,
-          claimManifestByOperation(claims, workflow.evidence),
-          "analyze_javascript_application",
-          claims,
-        ).factualAssessment;
-        expect(assessment.status).toBe("failed");
-        assertClaimFailure(
-          assessment,
-          "renderer_api",
-          "source_subject_mismatch",
+    const harness = closedAfterTest(await createApplicationMcpHarness());
+    for (const path of [foreign, targets.notesElectron]) {
+      if (path === targets.notesElectron) {
+        await appendFile(
+          join(root, "notes-electron/renderer.js"),
+          "\n// changed shipped bytes\n",
         );
-        for (const id of ["feature_modules", "semantic_boundary"])
-          assertClaimFailure(assessment, id, "source_links_mismatch");
+        await createPackage(join(root, "notes-electron"), path);
       }
-    } finally {
-      await harness.close();
+      const workflow = await notesWorkflow(harness, path);
+      const digest = fileIdentity(
+        notesEvidence(workflow, "analyze_javascript_application").subject,
+      ).sha256;
+      expect(digest === targets.notesElectronSha256).toBe(path === foreign);
+      const assessment = grade(
+        workflow.events,
+        claimManifestByOperation(claims, workflow.evidence),
+        "analyze_javascript_application",
+        claims,
+      ).factualAssessment;
+      expect(assessment.status).toBe("failed");
+      assertClaimFailure(assessment, "renderer_api", "source_subject_mismatch");
+      for (const id of ["feature_modules", "semantic_boundary"])
+        assertClaimFailure(assessment, id, "source_links_mismatch");
     }
   });
 });

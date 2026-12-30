@@ -75,6 +75,24 @@ it.each([
   ['const ok = status === "complete";', 0],
   ['// const s = truncated ? "partial" : "complete";', 0],
   ['const s = a ? "partial" : "unknown";', 0],
+  ['const s = a ? b : "complete" ? c : d;', 0],
+  ["const s = a ? b : `complete` ? c : d;", 0],
+  ['const s = a ? "complete" : b ? "complete" : "x";', 2],
+  ['const s = a ? b : c ? "complete" : d ? "complete" : e;', 2],
+  ['const s = failed ? "partial" : "complete" ? cached : "partial";', 0],
+  ['const s = failed ? "partial" : "complete" ? cached : "complete";', 1],
+  ['const s = failed ? "partial" : (`complete` ? cached : "partial");', 0],
+  ['const s = failed ? "partial" : ("complete" ? cached : "complete");', 1],
+  [
+    'const s = failed ? "partial" : "complete" as const ? cached : "complete";',
+    1,
+  ],
+  [
+    'const s = failed ? "partial" : ("complete" as const ? cached : "complete");',
+    1,
+  ],
+  ['const s = a ? b : ("complete") ? c : "complete";', 1],
+  ['const s = a ? b : ("complete") ? c : "partial";', 0],
 ] as const)(
   "counts ad-hoc completeness ternaries in %j",
   (source, expected) => {

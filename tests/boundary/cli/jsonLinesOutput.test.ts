@@ -9,7 +9,10 @@ import { estimateTokenCount } from "tokenx";
 import { describe, expect, it } from "vitest";
 
 import { createCliResultOutput } from "../../../src/cli/cliResultOutput.js";
-import { jsonLinesErrorRecord } from "../../../src/cli/jsonLines.js";
+import {
+  jsonLinesErrorRecord,
+  prepareJsonLines,
+} from "../../../src/cli/jsonLines.js";
 import { parseCliOutputArguments } from "../../../src/cli/cliOutput.js";
 import { CliOutcome, logCliCommand } from "../../../src/cliLogging.js";
 import { silentLogger } from "../../../src/logger.js";
@@ -33,6 +36,20 @@ const lines = (text: string): unknown[] =>
 const metadata = { command: "fixture", duration: "1ms", format: "jsonl" };
 
 describe("row-oriented CLI JSON Lines", () => {
+  it("does not treat changes as a record collection for unrelated commands or locations", () => {
+    const changes = [{ logical_path: "index.txt", classification: "changed" }];
+    expect(
+      prepareJsonLines(
+        { normalized_result: { changes } },
+        { command: "fixture" },
+      ).ok,
+    ).toBe(false);
+    expect(
+      prepareJsonLines({ page: { changes } }, { command: "compare-artifacts" })
+        .ok,
+    ).toBe(false);
+  });
+
   it.each(["rows", "items", "records", "occurrences"])(
     "preserves all context around %s without a field whitelist",
     async (key) => {
@@ -184,6 +201,11 @@ describe("JSON Lines selection refusals", () => {
   it.each<[string[], "format" | "filter-output", Observed]>([
     [[], "format", [at("null", "data", "normalized_result", "rows")]],
     [
+      ["--filter-output", "normalized_result.list.0.id"],
+      "filter-output",
+      [at("string", "data", "normalized_result", "list", "0", "id")],
+    ],
+    [
       ["--filter-output", "normalized_result.missing"],
       "filter-output",
       [at("absent", "data", "normalized_result", "missing")],
@@ -193,7 +215,10 @@ describe("JSON Lines selection refusals", () => {
     async (filter, option, observed) => {
       const stream = capture(["--format", "jsonl", "--full-output", ...filter]);
       await stream.output.write(
-        { evidence_id: "ev:parent", normalized_result: { rows: null } },
+        {
+          evidence_id: "ev:parent",
+          normalized_result: { rows: null, list: [{ id: "first" }] },
+        },
         metadata,
       );
       expect(lines(stream.text())).toEqual([
@@ -216,6 +241,11 @@ describe("JSON Lines selection refusals", () => {
     ["nested.value", [at("null", "nested", "value")]],
     ["nested.absent", [at("absent", "nested", "absent")]],
     ["nested.list[0,1]", [at("array", "nested", "list")]],
+    ["nested.list.0", [at("number", "nested", "list", "0")]],
+    ["nested.list.2", [at("absent", "nested", "list", "2")]],
+    ["nested.list.map", [at("absent", "nested", "list", "map")]],
+    ["nested.list.length", [at("number", "nested", "list", "length")]],
+    ["table.values.0.0", [at("object", "table", "values", "0", "0")]],
     ["table", [at("object", "table")]],
     ["table.values", [at("array", "table", "values")]],
     ["rows,items", [at("array", "rows"), at("array", "items")]],
@@ -245,6 +275,11 @@ describe("JSON Lines selection refusals", () => {
 describe("JSON Lines admission and selection", () => {
   it.each([
     { value: [1, "two", null, false, [3]] },
+    {
+      value: Object.assign([1, "two", null, false, [3]], {
+        page: { rows: [4] },
+      }),
+    },
     { value: { rows: [1, "two", null, false, [3]] } },
   ])(
     "emits primitive and array records verbatim, one per line: %j",

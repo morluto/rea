@@ -1,18 +1,9 @@
 import { expectInspectionHints } from "../../support/mcp/fileInspection.js";
-import pino from "pino";
-import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
-import { registerServiceTools } from "../../../src/server/serviceToolBindings.js";
-import { createToolResultDelivery } from "../../../src/server/toolResult.js";
-import { BeamService } from "../../../src/application/erlang/BeamService.js";
-import { BeamProvider } from "../../../src/erlang/BeamProvider.js";
-import {
-  erlangBeamSchema,
-  ERLANG_BEAM_BUDGETS,
-} from "../../../src/domain/erlang/beam.js";
+import { ERLANG_BEAM_BUDGETS } from "../../../src/domain/erlang/beam.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
@@ -25,10 +16,7 @@ import {
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { mcpTest, type TestMcp } from "../../support/mcp/mcpFixture.js";
 
-const completeBeamEvidenceSchema = toolContract(
-  "inspect_erlang_beam",
-).outputSchema.safeExtend({ normalized_result: erlangBeamSchema });
-
+// distinct-adapter: Packaged CLI and MCP acceptance covers source Evidence and relative paths. This suite checks advertised hints, limit recovery, and retention.
 const connect = async (mcp: TestMcp) => {
   const session = createTestBinarySession(() => {
     throw new Error("BEAM inspection must not start a deep provider");
@@ -38,38 +26,14 @@ const connect = async (mcp: TestMcp) => {
 };
 
 mcpTest(
-  "advertises inspect_erlang_beam and reads the module atom",
-  async ({ mcp }) => {
-    const { client, session } = await connect(mcp);
-    try {
-      await expectInspectionHints(client, "inspect_erlang_beam");
-      const root = await createTestTempDirectory("rea-beam-mcp-");
-      const path = join(root, "app.beam");
-      await writeFile(path, erlangBeamFixture("mcp_mod"));
-      const response = await client.callTool({
-        name: "inspect_erlang_beam",
-        arguments: { path },
-      });
-      expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
-      const evidence = completeBeamEvidenceSchema.parse(
-        response.structuredContent,
-      );
-      expect(evidence.normalized_result.module).toBe("mcp_mod");
-      expect(evidence.normalized_result.atom_encoding).toBe("utf8");
-    } finally {
-      await session.close();
-    }
-  },
-);
-
-mcpTest(
-  "returns recovery for the actual exhausted BEAM allowance",
+  "advertises inspection hints and returns recovery for exhausted BEAM allowances",
   async ({ mcp }) => {
     const { client, session } = await connect(mcp);
     const root = await createTestTempDirectory("rea-beam-capacity-");
     const rowLimit = ERLANG_BEAM_BUDGETS.max_table_rows.default_value;
     const halfRowLimit = Math.floor(rowLimit / 2);
     try {
+      await expectInspectionHints(client, "inspect_erlang_beam");
       for (const [label, bytes, settings, budget, remediation] of [
         [
           "atoms",
@@ -169,55 +133,6 @@ mcpTest(
       });
     } finally {
       await session.close();
-    }
-  },
-);
-
-mcpTest(
-  "refuses BEAM summary before file access without retention and still delivers complete output",
-  async ({ mcp }) => {
-    const root = await createTestTempDirectory("rea-beam-no-retention-");
-    const service = new BeamService(new BeamProvider());
-    const server = new EvidenceMcpServer(
-      { name: "beam-no-retention", version: "1" },
-      {},
-      undefined,
-      createToolResultDelivery(2 * 1024 * 1024),
-    );
-    registerServiceTools(
-      server,
-      { erlangBeam: service },
-      { logger: pino({ enabled: false }) },
-    );
-    const client = await mcp.connect(server);
-    try {
-      for (const delivery of [
-        { detail: "summary" },
-        { detail: "summary", view: { kind: "beam", collection: "exports" } },
-      ]) {
-        const reply = await client.callTool({
-          name: "inspect_erlang_beam",
-          arguments: { path: join(root, "does-not-exist.beam"), ...delivery },
-        });
-        expect(reply.isError).toBe(true);
-        expect(parseMcpToolError(reply).error).toMatchObject({
-          code: "capability_unavailable",
-          details: { operation: "inspect_erlang_beam" },
-        });
-      }
-      const path = join(root, "complete.beam");
-      await writeFile(path, erlangBeamFixture("without_retention"));
-      const complete = await client.callTool({
-        name: "inspect_erlang_beam",
-        arguments: { path },
-      });
-      expect(complete.isError).not.toBe(true);
-      expect(
-        completeBeamEvidenceSchema.parse(complete.structuredContent)
-          .normalized_result.module,
-      ).toBe("without_retention");
-    } finally {
-      await service.close();
     }
   },
 );

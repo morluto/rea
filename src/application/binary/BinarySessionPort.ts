@@ -61,11 +61,15 @@ export interface BinarySessionPort
   extends AnalysisOperationPort, InvestigationRecordPort, EvidenceRecordLookup {
   recordsForAnalysis(): readonly Evidence[];
   readonly admitRecoveryObservation: RecoveryAdmission;
-  executeIfProviderReady(
+  withReadyProviderResult<Value>(
     operation: AnalysisOperation,
     parameters: Readonly<Record<string, JsonValue>>,
+    project: (
+      execution: AnalysisExecution,
+      signal: AbortSignal,
+    ) => Promise<Value>,
     options?: Pick<ExecutionOptions, "signal" | "selectorOrigin">,
-  ): Promise<Result<AnalysisExecution, AnalysisError> | undefined>;
+  ): Promise<Result<Value, AnalysisError> | undefined>;
   withAdmittedAnalysis<Value>(
     operationName: string,
     signal: AbortSignal | undefined,
@@ -113,7 +117,7 @@ export interface BinarySessionPort
   closeWithSnapshot(
     path: string,
     overwrite: boolean,
-    options?: Pick<ExecutionOptions, "progress"> & {
+    options?: Pick<ExecutionOptions, "progress" | "signal"> & {
       readonly cleanupRetry?: AnalysisCleanupRetry;
     },
   ): Promise<Result<ClosedWithSnapshot, AnalysisError>>;
@@ -130,6 +134,10 @@ export interface BinarySessionPort
   exportAnalysisSnapshot(
     ownership?: "immutable",
   ): Result<AnalysisSnapshot, AnalysisError>;
+  prepareAnalysisSnapshot(
+    operation: string,
+    signal?: AbortSignal,
+  ): Promise<Result<AnalysisSnapshot, AnalysisError>>;
   importAnalysisSnapshot(
     snapshot: AnalysisSnapshot,
   ): Result<number, AnalysisError>;

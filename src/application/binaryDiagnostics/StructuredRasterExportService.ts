@@ -34,7 +34,6 @@ import {
   preflightExport,
   writeExport,
 } from "./StructuredRasterExportArtifacts.js";
-/** Write-capable operation; admitted source snapshot is fully released before output creation. */
 export class StructuredRasterExportService {
   private readonly reader: SelectedRasterSnapshotReader;
   private readonly operations: ArtifactResourceScope;

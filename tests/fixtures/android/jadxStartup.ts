@@ -4,7 +4,7 @@ import { onTestFinished } from "vitest";
 import { JadxProvider } from "../../../src/android/JadxProvider.js";
 import { AndroidAnalysisService } from "../../../src/application/android/AndroidAnalysisService.js";
 import type { ProviderProcessHandle } from "../../../src/process/ProviderProcess.js";
-import { createJadxProtocolFixture } from "./jadx.js";
+import { createJadxInputs } from "./jadx.js";
 
 class StartupProcess extends EventEmitter implements ProviderProcessHandle {
   readonly pid = 1;
@@ -34,8 +34,8 @@ class StartupProcess extends EventEmitter implements ProviderProcessHandle {
   }
 }
 
-export const createJadxStartupFixture = async () => {
-  const base = await createJadxProtocolFixture();
+export const createJadxStartupFixture = async (jdk?: string) => {
+  const base = await createJadxInputs(jdk);
   let requested: () => void = () => {};
   const request = new Promise<void>((resolve) => {
     requested = resolve;

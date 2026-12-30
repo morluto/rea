@@ -5,7 +5,6 @@ const mapping = z.strictObject({
   ranges: z.array(range).max(256),
   complete: z.boolean(),
 });
-/** Published coordinates are logical; encoded pointer bias is adjusted once by logicalBase. */
 export const rasterRegistryFamilyReportSchema = z.strictObject({
   family: z.literal("record12-lut-registry"),
   provenance: z.literal("profile-declared"),

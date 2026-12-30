@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout } from "node:timers/promises";
@@ -24,8 +24,14 @@ export async function attemptAll(actions) {
   return failures;
 }
 
+function attemptId(value) {
+  if (typeof value !== "string" || !/^[a-z0-9][a-z0-9-]*$/u.test(value))
+    throw new Error("Invalid HTTP/3 verification attempt ID");
+  return value;
+}
+
 async function latest(root, report) {
-  const temporary = join(root, `.verification-${report.run_id}.tmp`);
+  const temporary = join(root, `.verification-${attemptId(report.run_id)}.tmp`);
   await writeFile(temporary, JSON.stringify(report, null, 2), { flag: "wx" });
   await rename(temporary, join(root, "verification-latest.json"));
 }
@@ -53,9 +59,14 @@ async function withLatestLock(root, action) {
 }
 
 export async function prepareAttempt(root, inspectExisting, run) {
+  const runId = attemptId(run.run_id);
   if (!inspectExisting) await mkdir(root, { mode: 0o700 });
-  const directory = join(root, "verifications", run.run_id);
-  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const attempts = join(root, "verifications");
+  await mkdir(attempts, { recursive: true, mode: 0o700 });
+  if (!(await lstat(attempts)).isDirectory())
+    throw new Error("HTTP/3 verifications must use a local directory");
+  const directory = join(attempts, runId);
+  await mkdir(directory, { mode: 0o700 });
   await withLatestLock(root, async () => {
     try {
       await rename(
@@ -66,7 +77,7 @@ export async function prepareAttempt(root, inspectExisting, run) {
       if (error.code !== "ENOENT") throw error;
     }
     await latest(root, {
-      run_id: run.run_id,
+      run_id: runId,
       status: "running",
       started_at: new Date().toISOString(),
       directory,

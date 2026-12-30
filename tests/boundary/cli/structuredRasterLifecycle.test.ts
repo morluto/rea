@@ -13,7 +13,7 @@ import {
   ArtifactResourceScope,
   SafeOutputTree,
 } from "../../../src/resources/index.js";
-import { resetCleanupRetry } from "../../../src/server/sessionLifecycle.js";
+import { sessionResourceCleanupRetry } from "../../../src/server/sessionLifecycle.js";
 import { structuredRasterFixture } from "../../fixtures/structuredRaster.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
@@ -47,7 +47,7 @@ it("shared reset retries retained raster output without closing admission", asyn
     expect(result.error.cleanupIncomplete).toBe(true);
     expect(rollback).toHaveBeenCalledTimes(1);
     await access(request.output_directory);
-    const reset = await resetCleanupRetry(
+    const reset = await sessionResourceCleanupRetry(
       {
         artifactResources,
         closeProcessResources: async () => ok(null),

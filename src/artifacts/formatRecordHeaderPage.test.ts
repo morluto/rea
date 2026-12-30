@@ -186,7 +186,6 @@ it("keeps a completed page when its reader fails to close", async () => {
         },
         (items) => {
           observed.push(items);
-          return undefined;
         },
       ),
     ).rejects.toMatchObject({

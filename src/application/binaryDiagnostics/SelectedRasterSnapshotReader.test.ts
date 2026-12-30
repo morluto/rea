@@ -162,7 +162,6 @@ it.each([false, true])(
   },
 );
 
-/** Inject at the pathname check after the descriptor has been fully read and rechecked. */
 function finalPathCheck(
   path: string,
   length: number,
@@ -391,7 +390,6 @@ it("reports the exact whole-file budget needed even for a smaller selection", as
     await reader.close();
   }
 });
-
 
 it("uses settled Windows change time as the snapshot baseline", async () => {
   const root = await createTestTempDirectory("rea-raster-change-time-");

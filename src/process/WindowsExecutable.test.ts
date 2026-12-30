@@ -2,9 +2,22 @@ import { beforeEach, expect, it, vi } from "vitest";
 
 import { findWindowsExecutable } from "./WindowsExecutable.js";
 
-const lookup = vi.hoisted(() => ({ stat: vi.fn() }));
-vi.mock("node:fs/promises", () => ({ stat: lookup.stat }));
-beforeEach(() => lookup.stat.mockReset());
+const lookup = vi.hoisted(() => ({
+  stat: vi.fn(),
+  lstat: vi.fn(),
+  readlink: vi.fn(),
+}));
+vi.mock("node:fs/promises", () => ({
+  stat: lookup.stat,
+  lstat: lookup.lstat,
+  readlink: lookup.readlink,
+}));
+beforeEach(() => {
+  lookup.stat.mockReset();
+  lookup.lstat.mockReset();
+  lookup.readlink.mockReset();
+  lookup.lstat.mockResolvedValue({ isSymbolicLink: () => false });
+});
 const options = () => ({
   signal: new AbortController().signal,
   cwd: "C:\\project",
@@ -34,26 +47,147 @@ it.each([{}, { PATH: "" }, { PATH: ';"";;' }])(
   },
 );
 
-it("retains the failed candidate and cause rather than selecting a later executable", async () => {
-  const cause = Object.assign(new Error("denied"), { code: "EACCES" });
-  lookup.stat
-    .mockRejectedValueOnce(cause)
-    .mockResolvedValue({ isFile: () => true });
+const local = "C:\\Users\\saim\\AppData\\Local";
+const aliases = local + "\\Microsoft\\WindowsApps";
+const denied = () => Object.assign(new Error("denied"), { code: "EACCES" });
+
+it.each([
+  ["regular file", "C:\\tools", undefined],
+  [
+    "ordinary link into WindowsApps",
+    "C:\\tools",
+    "D:\\WindowsApps\\Restricted\\python.exe",
+  ],
+  ["link out of the alias directory", aliases, "C:\\tools\\real\\python.exe"],
+] as const)(
+  "stops on access denial for %s",
+  async (_kind, directory, target) => {
+    const cause = denied();
+    lookup.stat
+      .mockRejectedValueOnce(cause)
+      .mockResolvedValue({ isFile: () => true });
+    if (target !== undefined) {
+      lookup.lstat.mockResolvedValue({ isSymbolicLink: () => true });
+      lookup.readlink.mockResolvedValue(target);
+    }
+    const result = await findWindowsExecutable(
+      "python",
+      { LOCALAPPDATA: local, PATH: directory + ";D:\\Python", PATHEXT: ".EXE" },
+      options(),
+    );
+    expect(result).toEqual({
+      ok: false,
+      error: {
+        kind: "inspection",
+        path: directory + "\\python.EXE",
+        code: "EACCES",
+        cause,
+      },
+    });
+    expect(lookup.stat).toHaveBeenCalledOnce();
+  },
+);
+
+it.each([
+  [
+    "D:\\LocalAppData",
+    "D:\\LocalAppData\\Microsoft\\WindowsApps",
+    "D:\\WindowsApps\\PythonSoftwareFoundation.Python.3.13\\python.exe",
+  ],
+  [local, "C:\\tools", aliases + "\\python.exe"],
+])(
+  "continues past the Store alias from %s in %s",
+  async (root, directory, target) => {
+    const candidate = directory + "\\python.EXE";
+    lookup.stat.mockImplementation(async (path: string) => {
+      if (path === candidate) throw denied();
+      return { isFile: () => path === "D:\\Python\\python.EXE" };
+    });
+    lookup.lstat.mockImplementation(async (path: string) => ({
+      isSymbolicLink: () => path === candidate,
+    }));
+    lookup.readlink.mockImplementation(async (path: string) =>
+      path === candidate ? target : undefined,
+    );
+    expect(
+      await findWindowsExecutable(
+        "python",
+        {
+          LOCALAPPDATA: root,
+          PATH: directory + ";D:\\Python",
+          PATHEXT: ".EXE",
+        },
+        options(),
+      ),
+    ).toEqual({ ok: true, value: "D:\\Python\\python.EXE" });
+  },
+);
+
+it("retains a Microsoft Store alias when it is the only match", async () => {
+  const alias =
+    "C:\\Users\\saim\\AppData\\Local\\Microsoft\\WindowsApps\\pwsh.EXE";
+  const target =
+    "C:\\Program Files\\WindowsApps\\Microsoft.PowerShell\\pwsh.exe";
+  const cause = denied();
+  lookup.stat.mockRejectedValue(cause);
+  lookup.lstat.mockResolvedValue({ isSymbolicLink: () => true });
+  lookup.readlink.mockResolvedValue(target);
   expect(
     await findWindowsExecutable(
-      "adb",
-      { PATH: "C:\\tools;D:\\tools", PATHEXT: ".EXE" },
+      "pwsh",
+      {
+        PATH: aliases,
+        PATHEXT: ".EXE",
+      },
       options(),
     ),
   ).toEqual({
     ok: false,
-    error: {
-      kind: "inspection",
-      path: "C:\\tools\\adb.EXE",
-      code: "EACCES",
-      cause,
-    },
+    error: { kind: "store_alias", path: alias, target, cause },
   });
+});
+
+it("retains a permission denial without checking for a Store alias", async () => {
+  const alias =
+    "C:\\Users\\saim\\AppData\\Local\\Microsoft\\WindowsApps\\python.EXE";
+  const cause = Object.assign(new Error("denied"), { code: "EPERM" });
+  lookup.stat.mockRejectedValue(cause);
+  expect(
+    await findWindowsExecutable(
+      "python",
+      {
+        LOCALAPPDATA: local,
+        PATH: aliases,
+        PATHEXT: ".EXE",
+      },
+      options(),
+    ),
+  ).toEqual({
+    ok: false,
+    error: { kind: "inspection", path: alias, code: "EPERM", cause },
+  });
+  expect(lookup.lstat).not.toHaveBeenCalled();
+  expect(lookup.readlink).not.toHaveBeenCalled();
+});
+
+it("reports interruption while checking a denied candidate", async () => {
+  const controller = new AbortController();
+  const cause = denied();
+  lookup.stat.mockRejectedValue(cause);
+  lookup.lstat.mockImplementation(async () => {
+    controller.abort();
+    return new Promise(() => undefined);
+  });
+  expect(
+    await findWindowsExecutable(
+      "python",
+      {
+        PATH: aliases,
+        PATHEXT: ".EXE",
+      },
+      { signal: controller.signal, cwd: "C:\\project" },
+    ),
+  ).toEqual({ ok: false, error: { kind: "interrupted" } });
 });
 
 it.each([true, false])(

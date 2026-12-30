@@ -30,15 +30,18 @@ rea inspect-native-load-image /absolute/path/to/kernel.img --target-format raw-b
 }
 ```
 
-The example maps a 32-bit ARM-state image at `0x8000`. For `arm`, decoding
-starts at the entry in ARM (A32) state, so Thumb-only images, including Cortex-M
-firmware, are not supported. See [Limitations](#limitations).
+The example maps a 32-bit ARM-state image at `0x8000`. For `arm` without
+`architecture_variant`, decoding starts at the entry in ARM (A32) state.
+For Cortex-M firmware, select the Thumb decoder with `architecture_variant`.
+See [ARM M-profile images](#arm-m-profile-images).
 
 `architecture` is one of `x86`, `x86_64`, `arm`, `arm64`, `6502`, `m68k`, or `8051`. `entry_point` is a
 hexadecimal address of the form `0x…`. The complete file is mapped starting at
 that address, and Ghidra seeds an `entry` function there before auto-analysis.
-ARM and AArch64 entries must be 4-byte aligned; m68k entries must be 2-byte
-aligned; x86, 6502 and 8051 entries may be byte-aligned.
+Raw ARM entries without `architecture_variant` and AArch64 entries must be
+4-byte aligned; an ARM entry with an `architecture_variant` must be 2-byte
+aligned; m68k entries must be 2-byte aligned; x86, x86_64, 6502 and 8051 entries
+may be byte-aligned.
 For 6502 and 8051, the entry and complete mapped file must fit within `0x0000..0xffff`;
 images that cross the 16-bit boundary are rejected before provider startup.
 For m68k, the mapping must fit within `0x0..0xffffffff`.

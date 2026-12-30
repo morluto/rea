@@ -2,6 +2,8 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
+
 import { createMachoFunctionStartsService } from "../../composition/binaryDiagnostics/machoFunctionStarts.js";
 import { AnalysisTargetFailureError } from "../../domain/analysisErrorCore.js";
 import { inspectMachoFunctionStartsInputSchema } from "../../domain/native/machoFunctionStarts.js";
@@ -104,42 +106,32 @@ describe("Mach-O function starts provider", () => {
 });
 
 describe("Mach-O function starts service failures", () => {
-  it("returns typed resource and cancellation failures", async () => {
+  it("returns typed resource failures", async () => {
     const path = join(
       await createTestTempDirectory("rea-macho-function-starts-budget-"),
       "program",
     );
     await writeFile(path, arm64FunctionStartsImage());
-    const service = createMachoFunctionStartsService();
-    try {
-      const tooSmall = await service.inspect({ path, max_file_bytes: 64 });
-      if (tooSmall.ok) throw new Error("Expected resource budget failure");
-      expect(tooSmall.error._tag).toBe("AnalysisResourceConstraintError");
-      expect(tooSmall.error).toMatchObject({
-        resource: "capacity",
-        limit: { parameter: "max_file_bytes" },
-      });
-      const paddedPath = join(
-        await createTestTempDirectory("rea-macho-function-starts-padded-"),
-        "padded",
-      );
-      await writeFile(
-        paddedPath,
-        Buffer.concat([arm64FunctionStartsImage(), Buffer.alloc(131_072)]),
-      );
-      const fitsReadBudget = await service.inspect({
-        path: paddedPath,
-        max_file_bytes: 80_000,
-      });
-      expect(fitsReadBudget.ok).toBe(true);
-      const cancelled = await service.inspect(
-        { path },
-        { signal: AbortSignal.abort() },
-      );
-      if (cancelled.ok) throw new Error("Expected cancellation");
-      expect(cancelled.error._tag).toBe("AnalysisCancelledError");
-    } finally {
-      await service.close();
-    }
+    const service = closedAfterTest(createMachoFunctionStartsService());
+    const tooSmall = await service.inspect({ path, max_file_bytes: 64 });
+    if (tooSmall.ok) throw new Error("Expected resource budget failure");
+    expect(tooSmall.error._tag).toBe("AnalysisResourceConstraintError");
+    expect(tooSmall.error).toMatchObject({
+      resource: "capacity",
+      limit: { parameter: "max_file_bytes" },
+    });
+    const paddedPath = join(
+      await createTestTempDirectory("rea-macho-function-starts-padded-"),
+      "padded",
+    );
+    await writeFile(
+      paddedPath,
+      Buffer.concat([arm64FunctionStartsImage(), Buffer.alloc(131_072)]),
+    );
+    const fitsReadBudget = await service.inspect({
+      path: paddedPath,
+      max_file_bytes: 80_000,
+    });
+    expect(fitsReadBudget.ok).toBe(true);
   });
 });

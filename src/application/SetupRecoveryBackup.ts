@@ -33,9 +33,13 @@ export const selectCurrentRecoveryBackup = async (
     Result<RecoveryBackupSelection, RecoveryBackupSelectionFailure>
   > => {
     let bytes: Buffer;
+    let hardLinked = false;
     try {
       bytes = await readRegularFile(path, {
         symlinks: "reject",
+        admit: (state) => {
+          hardLinked = state.nlink > 1;
+        },
         ...(resources === undefined ? {} : { resources }),
       });
     } catch (cause: unknown) {
@@ -48,6 +52,12 @@ export const selectCurrentRecoveryBackup = async (
         detail: `The recovery backup could not be checked: ${errorMessage(cause)}`,
       });
     }
+    if (hardLinked)
+      return err({
+        kind: "occupied",
+        path,
+        detail: `The recovery path has multiple hard links, so the original cannot be preserved there: ${path}`,
+      });
     if (bytes.equals(expected)) return ok({ backupPath: path, present: true });
     return err({
       kind: "occupied",

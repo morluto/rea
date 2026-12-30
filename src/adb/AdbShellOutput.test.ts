@@ -4,9 +4,95 @@ import {
   parseAmStartOutput,
   parsePackageChangeOutput,
   parseDumpsysPackageOutput,
+  parseFeatureListOutput,
+  parseProcessListOutput,
   parseWmDensityOutput,
+  parseWmSizeOutput,
   parseWindowFocusOutput,
 } from "./AdbShellOutput.js";
+
+const UNSAFE = "9007199254740993";
+
+it("keeps process rows whose parent or memory number is unsafe and reports the raw line", () => {
+  const overflow = "9".repeat(400);
+  const line = (name: string, pid: unknown, ppid: unknown, rss: unknown) =>
+    `shell ${String(pid)} ${String(ppid)} 1 ${String(rss)} wait 0 S ${name}  \t`;
+  const row = (
+    name: string,
+    pid: number,
+    ppid: number | null,
+    rss: number | null,
+  ) => ({
+    user: "shell",
+    pid,
+    ppid,
+    rss,
+    state: "S",
+    name: `${name}  \t`,
+  });
+  const boundary = Number.MAX_SAFE_INTEGER;
+  const unsafe = [
+    line("pid", UNSAFE, 0, 0),
+    line("overflow-pid", overflow, 0, 0),
+    line("ppid", 43, UNSAFE, 3),
+    line("rss", 44, 1, UNSAFE),
+    line("both", 45, overflow, overflow),
+    " \tunexpected process row  \t",
+  ];
+  expect(
+    parseProcessListOutput(
+      [
+        "USER PID PPID VSZ RSS WCHAN ADDR S NAME  \t",
+        line("zero", 0, 0, 0),
+        line("boundary", boundary, boundary, boundary),
+        ...unsafe,
+        line("adjacent", 46, 1, 3),
+        "",
+      ].join("\n"),
+    ),
+  ).toEqual({
+    columns: "USER PID PPID VSZ RSS WCHAN ADDR S NAME",
+    processes: [
+      row("zero", 0, 0, 0),
+      row("boundary", boundary, boundary, boundary),
+      row("ppid", 43, null, 3),
+      row("rss", 44, 1, null),
+      row("both", 45, null, null),
+      row("adjacent", 46, 1, 3),
+    ],
+    unparsedLines: { sample: unsafe, total: unsafe.length },
+  });
+});
+
+it("reads decimal and hexadecimal feature versions and reports the unsafe ones", () => {
+  const rows: readonly (readonly [string, number | null, "unsafe"?])[] = [
+    [" \tfeature:without-version  \t", null],
+    [` \tfeature:unsafe-decimal=${UNSAFE}  \t`, null, "unsafe"],
+    ["feature:decimal-zero=0", 0],
+    ["feature:hex-zero=0x0", 0],
+    ["feature:unsafe-hex=0x20000000000001  \t", null, "unsafe"],
+    ["feature:decimal-boundary=9007199254740991", Number.MAX_SAFE_INTEGER],
+    [`feature:overflow-decimal=${"9".repeat(400)}`, null, "unsafe"],
+    ["feature:hex-boundary=0x1fffffffffffff", Number.MAX_SAFE_INTEGER],
+    [`feature:overflow-hex=0x${"f".repeat(300)}`, null, "unsafe"],
+    ["feature:glEsVersion=0x30002", 196610],
+  ];
+  const unparsed = [
+    ...rows.flatMap(([line, , mark]) => (mark === undefined ? [] : [line])),
+    " \tunexpected feature row  \t",
+  ];
+  expect(
+    parseFeatureListOutput(
+      [...rows.map(([line]) => line), ...unparsed.slice(-1), ""].join("\n"),
+    ),
+  ).toEqual({
+    features: rows.map(([line, version]) => ({
+      name: /feature:([a-zA-Z-]+)/u.exec(line)?.[1],
+      version,
+    })),
+    unparsedLines: { sample: unparsed, total: unparsed.length },
+  });
+});
 
 const packageDump = (installerLine: string | undefined): string =>
   [
@@ -56,6 +142,41 @@ describe("parseDumpsysPackageOutput", () => {
       total: 4,
     });
   });
+  it.each([
+    ["  appId=0 shared\n  userId=10001", 0, []],
+    ["  userId=9007199254740991 target", Number.MAX_SAFE_INTEGER, []],
+    [
+      ` \tappId=${UNSAFE}  \t\n  userId=10001\n  appId=20002\n \tappId=-1  \t`,
+      10001,
+      [
+        ["unsafe_integer", ` \tappId=${UNSAFE}  \t`],
+        ["invalid_format", " \tappId=-1  \t"],
+      ],
+    ],
+    [
+      `  userId=${"9".repeat(400)}`,
+      null,
+      [["unsafe_integer", `  userId=${"9".repeat(400)}`]],
+    ],
+    ["  userId=10123abc", null, [["invalid_format", "  userId=10123abc"]]],
+  ] as const)(
+    "admits the first safe user ID from %j",
+    (lines, userId, issues) => {
+      const parsed = parseDumpsysPackageOutput(
+        `${lines}\nHidden system packages:\n  userId=hidden\n  appId=777\n  versionCode=8`,
+      );
+      expect(parsed).toMatchObject({ userId, versionCode: null });
+      expect(parsed.numericIssues).toEqual({
+        sample: issues.map(([reason, raw_line]) => ({
+          command: "dumpsys package",
+          field: "user_id",
+          reason,
+          raw_line,
+        })),
+        total: issues.length,
+      });
+    },
+  );
   it.each(["userId", "appId"])(
     "retains the printed %s package identifier",
     (key) => {
@@ -161,6 +282,19 @@ describe("parseWindowFocusOutput display contexts", () => {
       });
     },
   );
+
+  it("summarizes the focus of a single named display", () => {
+    expect(
+      parseWindowFocusOutput(
+        "  Display: mDisplayId=0 rootTasks=12\n  mCurrentFocus=Window{active}\n  mFocusedApp=ActivityRecord{active}\n",
+      ),
+    ).toMatchObject({
+      focus_summary: "single_context",
+      focused_window: "Window{active}",
+      focused_app: "ActivityRecord{active}",
+      focus_contexts: [{ scope: "display", display_id: "0" }],
+    });
+  });
 
   it("does not pair declarations from different displays", () => {
     expect(
@@ -315,19 +449,104 @@ describe("parseDumpsysPackageOutput", () => {
     ).toBe(1);
   });
 
-  it("counts permission names containing hyphens and dollar signs", () => {
+  it.each([
+    [
+      "hyphens and dollar signs",
+      2,
+      [
+        "    com.example.permission-Hyphen",
+        "    com.example.permission$Dollar",
+      ],
+    ],
+    [
+      "restricted markers before the next section",
+      2,
+      [
+        "    android.permission.WRITE_EXTERNAL_STORAGE: restricted=true",
+        "    android.permission.CAMERA",
+        "  install permissions:",
+        "    android.permission.CAMERA: granted=true",
+      ],
+    ],
+    [
+      "Unicode names with spaces",
+      2,
+      [
+        "    com.example.permission.\u00c9CRIRE WITH SPACE",
+        "    android.permission.CAMERA",
+      ],
+    ],
+    [
+      "a same-indent field that ends the section",
+      1,
+      [
+        "    android.permission.INTERNET",
+        "  gids=[1000]",
+        "    android.permission.CAMERA",
+      ],
+    ],
+  ])("counts requested permissions with %s", (_case, count, lines) => {
     expect(
       parseDumpsysPackageOutput(
         [
           "Package [com.example] (abcdef):",
           "  pkg=Package{abcdef com.example}",
           "  requested permissions:",
-          "    com.example.permission-Hyphen",
-          "    com.example.permission$Dollar",
+          ...lines,
         ].join("\n"),
       ).requestedPermissions,
-    ).toBe(2);
+    ).toBe(count);
   });
+});
+
+describe("parseWmSizeOutput", () => {
+  it("reads both declarations up to the largest safe integer", () => {
+    expect(
+      parseWmSizeOutput(
+        "Physical size: 9007199254740991x1\nOverride size: 1x9007199254740991\n",
+      ),
+    ).toEqual({
+      physical: { width: Number.MAX_SAFE_INTEGER, height: 1 },
+      override: { width: 1, height: Number.MAX_SAFE_INTEGER },
+      physicalDeclared: true,
+      numericIssues: { sample: [], total: 0 },
+    });
+  });
+
+  it.each([
+    ["portrait", "invalid_format"],
+    [`${UNSAFE}x2`, "unsafe_integer"],
+    [`2x${UNSAFE}`, "unsafe_integer"],
+    ["0x2", "nonpositive"],
+    ["2x0", "nonpositive"],
+  ])(
+    "uses the last declaration around the malformed size %s",
+    (value, reason) => {
+      const malformed = ` \tOverride size: ${value}  \t`;
+      const numericIssues = {
+        sample: [
+          {
+            command: "wm size",
+            field: "override_size",
+            reason,
+            raw_line: malformed,
+          },
+        ],
+        total: 1,
+      };
+      const physical = "Physical size: 1x2\nPhysical size: 1080x2340\n";
+      expect(
+        parseWmSizeOutput(`${physical}${malformed}\nOverride size: 640x480\n`),
+      ).toMatchObject({
+        physical: { width: 1080, height: 2340 },
+        override: { width: 640, height: 480 },
+        numericIssues,
+      });
+      expect(
+        parseWmSizeOutput(`${physical}Override size: 640x480\n${malformed}\n`),
+      ).toMatchObject({ override: null, numericIssues });
+    },
+  );
 });
 
 describe("parseWmDensityOutput", () => {
@@ -347,6 +566,9 @@ describe("parseWmDensityOutput", () => {
     expect(parseWmDensityOutput("Physical density: 420\n")).toEqual(
       expectedDensity(420, null),
     );
+    expect(
+      parseWmDensityOutput(`Physical density: ${Number.MAX_SAFE_INTEGER}\n`),
+    ).toEqual(expectedDensity(Number.MAX_SAFE_INTEGER, null));
   });
 
   // Older builds print the physical density as a bare number
@@ -360,6 +582,58 @@ describe("parseWmDensityOutput", () => {
     expect(parseWmDensityOutput("560\nPhysical density: 420\n")).toEqual(
       expectedDensity(420, null),
     );
+  });
+
+  it("uses the last labeled density and the first bare one, even when malformed", () => {
+    const issue = (field: string, reason: string, raw_line: string) => ({
+      command: "wm density",
+      field,
+      reason,
+      raw_line,
+    });
+    const unsafe = ` \tPhysical density: ${UNSAFE}  \t`;
+    const zero = " \tOverride density: 0  \t";
+    const word = " \tPhysical density: many  \t";
+    const bareZero = " \t0  \t";
+    const overflow = ` \tOverride density: ${"9".repeat(400)}  \t`;
+    expect(
+      parseWmDensityOutput(
+        `${unsafe}\nPhysical density: 320\n${zero}\nOverride density: 480\n`,
+      ),
+    ).toEqual({
+      physical: 320,
+      override: 480,
+      numericIssues: {
+        sample: [
+          issue("physical_density", "unsafe_integer", unsafe),
+          issue("override_density", "nonpositive", zero),
+        ],
+        total: 2,
+      },
+    });
+    expect(
+      parseWmDensityOutput(
+        `420\nPhysical density: 320\n${word}\n480\n${overflow}\n`,
+      ),
+    ).toEqual({
+      physical: null,
+      override: null,
+      numericIssues: {
+        sample: [
+          issue("physical_density", "invalid_format", word),
+          issue("override_density", "unsafe_integer", overflow),
+        ],
+        total: 2,
+      },
+    });
+    expect(parseWmDensityOutput(`${bareZero}\n420\n`)).toEqual({
+      physical: null,
+      override: null,
+      numericIssues: {
+        sample: [issue("physical_density", "nonpositive", bareZero)],
+        total: 1,
+      },
+    });
   });
 
   it("reports no density for unrecognized output", () => {

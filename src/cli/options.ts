@@ -22,8 +22,6 @@ const fractionalTokenPattern = (domain: z.ZodNumber): RegExp => {
     minimum > 0 &&
     Number.isSafeInteger(minimum)
   ) {
-    // A whole-number floor bounds the integer part, not the decimal suffix.
-    // Keep exclusive bounds and other refinements in the domain parser.
     const integerPart = decimalTokenPattern(z.number().min(minimum));
     return new RegExp(`^${integerPart.slice(1, -1)}(?:\\.[0-9]+)?$`, "u");
   }

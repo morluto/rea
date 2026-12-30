@@ -21,7 +21,6 @@ const policy = {
 function withoutPalette(rgb565: boolean) {
   const fixture = registryFixture();
   const view = new DataView(fixture.bytes.buffer);
-  // Break only palette-array grammar, preserving the independently valid registry.
   view.setUint32(fixture.start - 4, 0, true);
   if (rgb565) {
     let offset = 0;

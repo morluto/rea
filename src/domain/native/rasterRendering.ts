@@ -2,7 +2,6 @@ import { z } from "zod";
 import { fixedTupleSchema } from "../fixedTupleSchema.js";
 const byte = z.number().int().min(0).max(255);
 const sentinel = z.enum(["profile", "disabled"]);
-/** Choices are explicit; neither theme nor alpha is inferred from image bytes. */
 export const rasterColorPolicyInputSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("diagnostic-indices") }),
   z.strictObject({

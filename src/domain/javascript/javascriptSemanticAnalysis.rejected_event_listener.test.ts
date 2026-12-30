@@ -35,6 +35,8 @@ it.each([
   ["a prependOnceListener numeric listener", `e.prependOnceListener("x", 1)`],
   ["a removeListener numeric listener", `e.removeListener("x", 1)`],
   ["an off numeric listener", `e.off("x", 1)`],
+  ["an overflowing numeric listener", `e.on("x", 1e999)`],
+  ["another overflowing numeric listener", `e.on("x", 1e400)`],
 ] as const)("emits no event operation for %s", (_name, call) => {
   expect(eventsFor(call)).toEqual([]);
 });
@@ -68,13 +70,6 @@ it("keeps removeAllListeners with a literal event name", () => {
   expect(eventsFor(`e.removeAllListeners("x")`)).toEqual([
     { kind: "remove", method: "removeAllListeners", eventName: "x" },
   ]);
-});
-
-it.each([
-  ["an overflowing numeric listener", `e.on("x", 1e999)`],
-  ["another overflowing numeric listener", `e.on("x", 1e400)`],
-] as const)("emits no event operation for %s", (_name, call) => {
-  expect(eventsFor(call)).toEqual([]);
 });
 
 it.each([

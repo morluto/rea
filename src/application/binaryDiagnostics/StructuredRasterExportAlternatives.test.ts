@@ -11,7 +11,6 @@ it("publishes all skipped family registry alternatives as evidence without expor
     f = registryFixture(),
     second = 11520,
     v = new DataView(f.bytes.buffer);
-  // Independent second registry references the same descriptors with a different lookup.
   for (let i = 0; i < 7; i++)
     v.setUint32(second + i * 4, v.getUint32(f.start + i * 4, true), true);
   v.setUint32(second + 4, f.lookup + 4 + f.bias, true);

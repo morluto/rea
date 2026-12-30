@@ -7,7 +7,6 @@ import {
 import { BinaryReader } from "./binaryContainer.js";
 import { MAX_RASTER_LOGICAL_SEGMENTS } from "./rasterLogicalSegments.js";
 
-/** Explicit grammar hypotheses, not inference of arbitrary descriptor ABIs. */
 export interface StructuredRasterField {
   offset: number;
   byteWidth: 1 | 2 | 4;
@@ -132,9 +131,6 @@ const integer = (n: number, name: string, min: number, max: number): number => {
     );
   return n;
 };
-/** Every candidate record read and every size-equation comparison consumes work.
- * No source, decoded pixel or palette allocation is performed by this core.
- */
 export function discoverStructuredRasters(
   bytes: Uint8Array,
   options: StructuredRasterDiscoveryOptions = {},
@@ -290,8 +286,6 @@ export function discoverStructuredRasters(
       payloadOffset: readField(at, f.payloadOffset),
     };
   };
-  // Per alignment phase retain the end of the previously visited maximal run.
-  // There are at most 128 phases, rather than one retained marker per source byte.
   const visitedEnd = new Map<number, number>();
   scan: for (
     let at = 0;
@@ -338,7 +332,6 @@ export function discoverStructuredRasters(
       if (!pairsByFormat.has(record.format))
         pairsByFormat.set(record.format, []);
     const conflictingDescriptors = new Set<number>();
-    // Identical references contribute one equation, not one per alias.
     for (let i = 0; i < records.length;) {
       const record = records[i]!;
       let next = i + 1;
@@ -361,7 +354,6 @@ export function discoverStructuredRasters(
             delta: records[next]!.payloadOffset - record.payloadOffset,
           });
       } else {
-        // Unequal aliases stay mismatches even when their areas agree.
         for (const conflict of aliases) {
           conflictingDescriptors.add(conflict.descriptorOffset);
           pairsByFormat

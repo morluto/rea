@@ -44,10 +44,13 @@ import {
 import {
   msixPackagesDirectory,
   packagePrivateLauncherBlocker,
-} from "./MsixPackageStorage.js";
+} from "../filesystem/MsixPackageStorage.js";
 import {
   installedReaPackageEvidence,
-  removedNpxReaScript,
+  nixRegistrationLauncher,
+  removedReaInstallation,
+  startsSameReaBuild,
+  type RemovedReaInstallation,
 } from "./InstalledReaPackage.js";
 
 type PackageRunner = "npx" | "bunx";
@@ -78,6 +81,17 @@ export const invokingPackageRunner = (
   )?.startsWith("bun/") === true
     ? "bunx"
     : "npx";
+};
+
+export const cliInvocation = (
+  environment: Readonly<NodeJS.ProcessEnv>,
+  platform: NodeJS.Platform,
+  packageSpecifier: string = PRODUCT_IDENTITY.packageName,
+): string => {
+  const runner = invokingPackageRunner(environment, platform);
+  return runner === undefined
+    ? PRODUCT_IDENTITY.cliBinary
+    : `${runner} ${packageSpecifier}`;
 };
 
 export const withoutPackageRunnerIdentity = (
@@ -113,6 +127,7 @@ export const managedClientLauncher = (
     entrypoint,
     PRODUCT_IDENTITY.cliBinary,
     process.execPath,
+    platform,
   );
   if (launcher === undefined || usesTransientLauncherPath(launcher.shim, roots))
     return undefined;
@@ -125,7 +140,7 @@ export const managedClientLauncher = (
   );
   return fallbackRuntime === undefined
     ? undefined
-    : { shim: launcher.shim, fallbackRuntime };
+    : { shim: launcher.shim, fallbackRuntime, wrapper: launcher.wrapper };
 };
 
 export const defaultClientRegistrationBlocker = (
@@ -170,9 +185,11 @@ export const currentClientRegistrationCommand = (
     environment,
     platform,
   );
-  return runtime === undefined || script === undefined
-    ? []
-    : [runtime, script, "mcp"];
+  if (runtime === undefined || script === undefined) return [];
+  const nix = nixRegistrationLauncher(script, process.execPath, platform);
+  if (nix?.kind === "profile") return [nix.path, "mcp"];
+  if (nix?.kind === "result") return [process.execPath, nix.path, "mcp"];
+  return [runtime, script, "mcp"];
 };
 
 const commandFileName = (path: string): string =>
@@ -389,6 +406,20 @@ const entrypointOwnership = (
   return evidence === "unknown" ? { identity: "unknown" } : { identity };
 };
 
+const runtimeScriptOwnership = (
+  script: string,
+  currentCommandPath: string,
+): EntrypointOwnership => {
+  const ownership = entrypointOwnership(
+    entrypointIdentity(script, currentCommandPath),
+    script,
+  );
+  return ownership.installation === "other" &&
+    startsSameReaBuild(script, currentCommandPath)
+    ? { ...ownership, installation: "same_build" }
+    : ownership;
+};
+
 const otherRuntimeScriptOwnership = (
   script: string,
   currentCommandPath: string,
@@ -550,6 +581,19 @@ const transientLauncherRoots = (
   });
 };
 
+const WINDOWS_SESSION_PATH =
+  /(?:^|[\\/])fnm_multishells[\\/]\d+_\d+(?:_\d{10})?(?:[\\/]|$)/iu;
+
+const persistentWindowsPath = (path: string): string | undefined => {
+  if (!WINDOWS_SESSION_PATH.test(path)) return path;
+  try {
+    const target = realpathSync.native(path);
+    return WINDOWS_SESSION_PATH.test(target) ? undefined : target;
+  } catch {
+    return undefined;
+  }
+};
+
 const transientLauncherPath = (
   path: string,
   roots: readonly string[],
@@ -567,7 +611,6 @@ export const transientClientLauncherPaths = (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
 ): readonly string[] => {
-  if (platform === "win32") return [];
   const shim = registeredAubeShim(command);
   const paths =
     shim !== undefined
@@ -575,6 +618,8 @@ export const transientClientLauncherPaths = (
       : command.length === 3 && command[2] === "mcp"
         ? command.slice(0, 2)
         : [];
+  if (platform === "win32")
+    return paths.filter((path) => WINDOWS_SESSION_PATH.test(path));
   if (paths.length === 0) return [];
   const roots = transientLauncherRoots(environment);
   return paths.filter((path) => usesTransientLauncherPath(path, roots));
@@ -584,15 +629,26 @@ const registrationEntrypointPath = (
   entrypoint: string,
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
-): string | undefined =>
-  platform === "win32"
-    ? entrypoint
-    : sameFileExecutableAlias(
-        entrypoint,
-        PRODUCT_IDENTITY.cliBinary,
-        environment,
-        directEntrypointIdentity,
-      );
+): string | undefined => {
+  if (platform === "win32") return persistentWindowsPath(entrypoint);
+  const alias = sameFileExecutableAlias(
+    entrypoint,
+    PRODUCT_IDENTITY.cliBinary,
+    environment,
+    directEntrypointIdentity,
+  );
+  if (
+    alias !== undefined &&
+    alias !== entrypoint &&
+    (nixRegistrationLauncher(entrypoint, process.execPath, platform)?.kind ===
+      "profile" ||
+      nixRegistrationLauncher(alias, process.execPath, platform)?.kind ===
+        "profile") &&
+    !usesTransientLauncherPath(entrypoint, transientLauncherRoots(environment))
+  )
+    return entrypoint;
+  return alias;
+};
 
 export const registrationRuntimePath = (
   executable: string,
@@ -602,7 +658,7 @@ export const registrationRuntimePath = (
   excludedPath?: string,
 ): string | undefined =>
   platform === "win32"
-    ? executable
+    ? persistentWindowsPath(executable)
     : sameFileExecutableAlias(
         executable,
         runtime,
@@ -610,6 +666,33 @@ export const registrationRuntimePath = (
         entrypointIdentity,
         excludedPath,
       );
+
+export const selectedNixProfile = (
+  entrypointPath: string | undefined,
+  environment: Readonly<NodeJS.ProcessEnv>,
+  platform: NodeJS.Platform,
+): string | undefined => {
+  if (
+    nixRegistrationLauncher(entrypointPath, process.execPath, platform)
+      ?.kind !== "profile"
+  )
+    return undefined;
+  const selected = currentClientRegistrationCommand({
+    entrypointPath,
+    environment,
+    platform,
+  });
+  return selected.length === 2 ? selected[0] : undefined;
+};
+
+export const matchesNixProfile = (
+  prior: ClientRegistrationCommandFacts,
+  selected: string | undefined,
+): boolean =>
+  selected === undefined ||
+  prior.launch !== "nix_profile" ||
+  (prior.entrypoint !== undefined &&
+    dirname(prior.entrypoint) === dirname(selected));
 
 export const equivalentClientRegistrationCommands = (
   previous: readonly string[],
@@ -628,11 +711,20 @@ export const equivalentClientRegistrationCommands = (
   const current = requestedFacts.entrypoint;
   if (current === undefined) return false;
   const prior = inspectClientRegistrationCommand(previous, current);
+  const keepProfile =
+    platform === "linux" &&
+    prior.launch === "nix_profile" &&
+    requestedFacts.launch === "runtime_script" &&
+    requestedFacts.removedInstallation === undefined;
   return (
     prior.entrypoint !== undefined &&
     prior.identity === "owned" &&
     prior.installation === "current" &&
-    prior.launch === requestedFacts.launch &&
+    matchesNixProfile(
+      prior,
+      requestedFacts.launch === "nix_profile" ? current : undefined,
+    ) &&
+    (prior.launch === requestedFacts.launch || keepProfile) &&
     (prior.launch !== "managed_shim" || prior.independentFallback === true)
   );
 };
@@ -642,12 +734,14 @@ export interface ClientRegistrationCommandFacts {
   readonly launch:
     | "runtime_script"
     | "managed_shim"
+    | "nix_profile"
+    | "nix_result"
     | "direct"
     | "package_runner"
     | "unknown";
   readonly entrypoint: string | undefined;
-  readonly installation?: "current" | "other";
-  readonly removedNpxCache?: true;
+  readonly installation?: "current" | "same_build" | "other";
+  readonly removedInstallation?: RemovedReaInstallation;
   readonly independentFallback?: boolean;
   readonly package:
     | {
@@ -749,11 +843,16 @@ const inspectDirectRegistrationCommand = (
     const entrypoint = command[1] ?? "";
     if (!isAbsolute(interpreter) || !isAbsolute(entrypoint))
       return unresolvedRegistrationCommand("runtime_script");
-    if (removedNpxReaScript(entrypoint, HOST_PLATFORM.platform))
+    const removedInstallation = removedReaInstallation(
+      interpreter,
+      entrypoint,
+      HOST_PLATFORM.platform,
+    );
+    if (removedInstallation !== undefined)
       return {
         identity: "owned",
         installation: "other",
-        removedNpxCache: true,
+        removedInstallation,
         launch: "runtime_script",
         entrypoint,
         package: undefined,
@@ -791,13 +890,17 @@ const inspectDirectRegistrationCommand = (
     }
     const selectedEntrypoint = normalizeEntrypointPath(entrypoint);
     return {
-      launch: "runtime_script",
+      launch:
+        nixRegistrationLauncher(
+          entrypoint,
+          process.execPath,
+          HOST_PLATFORM.platform,
+        )?.kind === "result"
+          ? "nix_result"
+          : "runtime_script",
       ...(selectedEntrypoint === undefined || !currentPathAvailable
         ? { identity: "unknown" }
-        : entrypointOwnership(
-            entrypointIdentity(selectedEntrypoint, currentCommandPath),
-            selectedEntrypoint,
-          )),
+        : runtimeScriptOwnership(selectedEntrypoint, currentCommandPath)),
       entrypoint: selectedEntrypoint,
       package: undefined,
     };
@@ -859,7 +962,14 @@ const inspectDirectRegistrationCommand = (
         };
       }
       return {
-        launch: "direct",
+        launch:
+          nixRegistrationLauncher(
+            executable,
+            process.execPath,
+            HOST_PLATFORM.platform,
+          )?.kind === "profile"
+            ? "nix_profile"
+            : "direct",
         ...(currentPathAvailable
           ? entrypointOwnership(
               directEntrypointIdentity(executable, currentCommandPath),

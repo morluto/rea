@@ -31,6 +31,22 @@ length. `applicability` is `applicable` only for `ET_REL`. Other ELF types are
 `extended_versions`, `__ksymtab*`, `__kcrctab*`, and the signature trailer are
 not examined.
 
+Before treating a module as having no metadata, run
+`rea inspect-kernel-module demo.ko --json` and check `applicability`
+and `modinfo.status` under `normalized_result`. For example, the
+following ELF inputs can all yield no decoded key/value pairs.
+
+| Input                                                            | `modinfo`                                | `coverage.status` |
+| ---------------------------------------------------------------- | ---------------------------------------- | ----------------- |
+| Relocatable object with a zero-byte `.modinfo`                   | `status: "present"`, `location.bytes: 0` | `complete`        |
+| Relocatable object with readable section names and no `.modinfo` | `status: "absent"`                       | `complete`        |
+| Relocatable object without a section-name table                  | `status: "unknown"`                      | `partial`         |
+| Shared object (`ET_DYN`) named `demo.ko`                         | `null`                                   | `not_applicable`  |
+
+The first three results have `modinfo.entries: []`. Only the second
+establishes that the named section is absent. Check for a null
+`modinfo` before accessing its entries in a script.
+
 `.modinfo` entries stay in file order. Duplicate keys such as `alias` and
 `parm` are preserved. Each entry keeps its key, value, file range, and
 SHA-256. Values are the bytes after the first `=`. NUL padding between
@@ -39,6 +55,21 @@ each source byte becomes the same-numbered Unicode code point. They are not
 decoded as UTF-8. `raw_sha256` hashes the original entry bytes, including its
 terminating NUL when present; `raw_hex` shows those bytes when they fit the
 inline limit.
+
+Check each entry's `status` and `reason` before using a decoded value.
+For example, these single-entry `.modinfo` sections all report
+`modinfo.status: "present"`. Here `\0` denotes a NUL byte.
+
+| Stored bytes    | `key`       | `value` | Entry status and reason                   |
+| --------------- | ----------- | ------- | ----------------------------------------- |
+| `license=GPL\0` | `"license"` | `"GPL"` | `observed`                                |
+| `license=\0`    | `"license"` | `""`    | `observed`                                |
+| `license\0`     | `null`      | `null`  | `malformed`, `modinfo_missing_separator`  |
+| `=GPL\0`        | `null`      | `"GPL"` | `malformed`, `modinfo_empty_key`          |
+| `license=GPL`   | `"license"` | `"GPL"` | `malformed`, `unterminated_modinfo_entry` |
+
+The first and last rows decode to the same key and value. Only the
+first has a terminator. The last three cases give `partial` coverage.
 
 `__versions` entries are `struct modversion_info`: a 64-byte record whose CRC
 is an `unsigned long` and whose name occupies the remaining bytes. ELF32
@@ -56,6 +87,17 @@ the paired entries) paired 1:1 in order with `u32` CRCs in ELF byte order from
 `__version_ext_crcs` (`entry_crc_bytes: 4`, 8-character lowercase hex). Both
 sections' file ranges, SHA-256 digests, and counts are reported in
 `names_section` and `crcs_section`.
+
+Check `crcs_section.count` before treating trailing NUL bytes as padding.
+For example, suppose `__version_ext_names` contains the eight bytes
+`printk\0\0`. The same bytes give different results depending on the CRCs.
+
+- With one CRC, the last NUL is padding and `names_section.count` is 1.
+- With two CRCs, the last NUL supplies an empty second name. The first row
+  remains readable and the second reports `version_ext_empty_name`. The
+  section pair is still `present`, with `partial` coverage.
+- With three CRCs, there are only two names. `extended_versions.reason`
+  is `version_ext_count_mismatch` and `entries` is empty.
 
 `.gnu.linkonce.this_module` is reported as present, absent, unknown, or
 unsupported. `unsupported` means the section is stored `SHF_COMPRESSED`; its
@@ -120,6 +162,21 @@ CLI flags are `--max-modinfo-key-bytes` and `--max-modinfo-value-bytes`.
 Each accepts an integer from 1 through 536870912 bytes, matching the maximum
 input size. No restart is required; file, entry and raw-hex budgets do not
 change. These are per-call controls, not runtime settings.
+
+Check `modinfo.entries[].raw_hex` before sharing a result. Lowering
+`--max-modinfo-value-bytes` can hide the decoded value while leaving its
+bytes readable. For example, consider a module with one NUL-terminated
+`alias=demo` record. Compare the same entry in the two JSON results.
+
+```sh
+rea inspect-kernel-module demo.ko --max-modinfo-value-bytes 3 --json
+rea inspect-kernel-module demo.ko --max-modinfo-value-bytes 4 --json
+```
+
+At three bytes the entry has `value: null` and `omitted_fields: ["value"]`.
+At four bytes it has `value: "demo"` and `omitted_fields: []`. Both entries
+have `status: "observed"` and the same `raw_hex` of `616c6961733d64656d6f00`,
+including the four value bytes and the terminating NUL.
 
 A `__ksymtab*` section name longer than
 256 bytes keeps its range with `name: null` and `ksymtab_name_exceeds_limit`.

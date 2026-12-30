@@ -101,6 +101,7 @@ export interface WriteDraft {
   contradictedBy: number | undefined;
   sideEffect: boolean;
   calls: number;
+  numericReceipt?: { first: number; distinct: boolean; mismatch: boolean };
   readonly updates: UpdateCall[];
   readonly sequences: Map<string, number>;
   readonly starts: Map<string, number>;
@@ -164,6 +165,7 @@ export interface EffectContext {
   ) => boolean;
   readonly isWrite: (record: StateRecordFacts) => boolean;
   readonly viewOf: (ordinal: number) => StateView | undefined;
+  readonly checkedCollections?: (type: string) => Iterable<string>;
   readonly idField: (type: string) => string;
   readonly volatileOf: (type: string) => ReadonlySet<string>;
   readonly observed: (ordinal: number) => void;

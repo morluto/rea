@@ -196,6 +196,34 @@ describe("deriveApkPosture", () => {
       inspectApkSignatureInputSchema.safeParse({ path: "/a/b.apk" }).success,
     ).toBe(true);
     expect(
+      inspectApkSignatureInputSchema.safeParse({
+        path: "/a/b.apk",
+        max_file_bytes: 4 * 1024 * 1024 * 1024,
+        max_output_bytes: 128 * 1024 * 1024,
+        max_signing_block_pairs: 65_536,
+        max_v1_signature_entries: 65_536,
+        max_v1_signers: 512,
+        max_signers: 512,
+        max_lineage_nodes: 512,
+        max_scheme_elements: 65_536,
+      }).success,
+    ).toBe(true);
+    for (const bad of [
+      { max_file_bytes: 0 },
+      { max_file_bytes: 4 * 1024 * 1024 * 1024 + 1 },
+      { max_output_bytes: 128 * 1024 * 1024 + 1 },
+      { max_signing_block_pairs: 65_537 },
+      { max_v1_signature_entries: 65_537 },
+      { max_v1_signers: 513 },
+      { max_signers: 513 },
+      { max_lineage_nodes: 513 },
+      { max_scheme_elements: 65_537 },
+    ])
+      expect(
+        inspectApkSignatureInputSchema.safeParse({ path: "/a/b.apk", ...bad })
+          .success,
+      ).toBe(false);
+    expect(
       inspectApkSignatureInputSchema.safeParse({ path: "/a/b.apk", extra: 1 })
         .success,
     ).toBe(false);

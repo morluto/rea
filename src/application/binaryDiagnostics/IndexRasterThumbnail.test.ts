@@ -123,8 +123,6 @@ it.each([1, 2, 4, 8] as const)(
       gray.width,
       gray.height,
     ]);
-    // The existing endpoint remains grayscale PNG (color type 0); the richer
-    // renderer remains RGBA PNG (color type 6), with identical selector samples.
     expect(rendered.png[25]).toBe(6);
     for (let y = 0; y < gray.height; y++)
       for (let x = 0; x < gray.width; x++) {

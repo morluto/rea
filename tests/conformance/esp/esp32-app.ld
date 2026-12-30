@@ -1,9 +1,4 @@
 ENTRY(rea_entry)
-/*
- * ESP32 (Xtensa) address ranges from ESP-IDF v6.1
- * components/soc/esp32/include/soc/soc.h, for app.c built with
- * xtensa-esp32-elf-gcc -mtext-section-literals.
- */
 PHDRS
 {
   drom PT_LOAD;

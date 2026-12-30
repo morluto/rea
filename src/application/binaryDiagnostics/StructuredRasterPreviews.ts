@@ -37,7 +37,6 @@ function genericPreviewLayout(
     bitOrder: "msb-first",
   };
 }
-/** Sequential sampled rendering, independent of export publication and full-image allocation. */
 export async function createRasterPreviews(
   prepared: ReturnType<typeof prepareStructuredRasterAnalysis>,
   input: z.infer<typeof inspectStructuredRasterCandidatesInputSchema>,
@@ -128,9 +127,6 @@ export async function createRasterPreviews(
       }
     }
   } catch (cause) {
-    // Optional presentation must not erase the completed descriptor scan. Only
-    // the exact signal reason is cancellation; unrelated rendering failures
-    // retain their normal classification even if the signal is also aborted.
     if (!signal?.aborted || cause !== signal.reason) throw cause;
     for (const resource of resources)
       if (!results.has(resource.descriptorOffset))
@@ -138,9 +134,6 @@ export async function createRasterPreviews(
           previewUnavailable:
             "Optional color preview cancelled after descriptor analysis completed.",
         });
-    // Return the completed scan projection through the snapshot owner. Its
-    // completion boundary publishes cancellation with this report retained as
-    // partialObservation, rather than treating this as a successful operation.
   }
   return results;
 }

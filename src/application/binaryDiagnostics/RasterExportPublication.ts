@@ -1,3 +1,4 @@
+import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import type { SafeOutputFile } from "../../resources/index.js";
 import { Readable } from "node:stream";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
@@ -11,7 +12,7 @@ import {
 } from "../../resources/index.js";
 import {
   AnalysisOutputError,
-  fixedCeilingConstraint,
+  AnalysisResourceConstraintError,
   parameterBudgetConstraint,
   cancelledBy,
   isAborted,
@@ -26,21 +27,29 @@ import type { Evidence } from "../../domain/evidence.js";
 import { REA_WORKFLOW_PROVIDER } from "../../domain/investigationProviders.js";
 import { DEFAULT_RASTER_EXPORT_BYTES } from "../../domain/native/structuredRasterExport.js";
 export const RASTER_EXPORT_OPERATION = "export_structured_raster_resources";
+const RESOURCE_OUTCOME_LIMIT = 4096;
 export const RASTER_EXPORT_LIMITS = {
-  resource_outcomes: 4096,
-  output_files: 8194,
+  resource_outcomes: RESOURCE_OUTCOME_LIMIT,
+  output_files: RESOURCE_OUTCOME_LIMIT * 2 + 2,
 } as const;
 export function rasterExportCapacity(
   reason: string,
   ceiling: keyof typeof RASTER_EXPORT_LIMITS,
 ) {
-  return fixedCeilingConstraint(RASTER_EXPORT_OPERATION, "capacity", reason, {
-    name: `Raster export ${ceiling}`,
-    kind: "input",
+  const facts = {
     limit: RASTER_EXPORT_LIMITS[ceiling],
     unit: "items",
     narrowing: "Select fewer resources or smaller raster hypotheses.",
-  });
+  };
+  return new AnalysisResourceConstraintError(
+    RASTER_EXPORT_OPERATION,
+    "capacity",
+    reason,
+    null,
+    ceiling === "resource_outcomes"
+      ? fixedAllowanceOptions("Raster export resource_outcomes", "input", facts)
+      : fixedAllowanceOptions("Raster export output_files", "input", facts),
+  );
 }
 export const throwIfRasterExportCancelled = (signal?: AbortSignal): void => {
   if (isAborted(signal)) throw cancelledBy(RASTER_EXPORT_OPERATION, signal);
@@ -62,7 +71,6 @@ export interface RasterExportWriter {
   readonly publishedBytes: number;
   readonly fileCount: number;
 }
-/** Owns exclusive output, rollback retry, and the commit point independently of source reads. */
 export class RasterExportPublication {
   private readonly resources = new ArtifactResourceScope();
   constructor(
@@ -91,7 +99,6 @@ export class RasterExportPublication {
         maxBytes,
         admittedScope ?? this.resources,
       );
-    // The export service holds shared admission from source read through commit.
     return admittedScope === undefined
       ? this.resources.run(publish)
       : publish();
@@ -113,7 +120,6 @@ export class RasterExportPublication {
       tree = await this.trees.create(destination);
       const writer = createExportWriter(tree, maxBytes, signal);
       receipt = await produce(writer);
-      // Validate the deliverable before committing. Do not allow post-commit cancellation to erase it.
       observation(receipt);
       throwIfRasterExportCancelled(signal);
       committing = true;
@@ -136,8 +142,6 @@ export class RasterExportPublication {
           : new AnalysisCleanupLease(async () => {
               await owned.rollback();
             }, [destination]);
-      // Cleanup reported by acquisition or commit belongs to this exact tree.
-      // A producer failure may carry a different resource's cleanup.
       if (
         (committing || cause instanceof SafeOutputTreeCreationFailure) &&
         cause instanceof ArtifactReaderFailure &&

@@ -1,5 +1,3 @@
-// Experimental harness only: not registered in REA CLI, MCP or provider catalogs.
-// Run with: node --import tsx scripts/experiments/raw-raster-preview.mjs NEW_DIRECTORY
 import { createHash } from "node:crypto";
 import { mkdir, writeFile, unlink } from "node:fs/promises";
 import { resolve, join } from "node:path";
@@ -11,7 +9,6 @@ import { admitRawRaster, decodeRawRaster } from "../../src/domain/rawRaster.ts";
 export const DEFAULT_MAX_MEMORY_MIB = 64;
 export const MAX_MEMORY_MIB = 512;
 
-/** Conservative working-buffer estimate, not a process RSS guarantee. */
 export function admitPreview(sourceLength, input, options = {}) {
   const maxMemoryMiB = options.maxMemoryMiB ?? DEFAULT_MAX_MEMORY_MIB;
   if (
@@ -43,15 +40,12 @@ export function admitPreview(sourceLength, input, options = {}) {
   const { layout } = admission.value;
   const rgba = layout.width * layout.height * 4;
   const rows = rgba + layout.height;
-  // zlib compressBound for default deflate parameters, without 32-bit shifts.
   const compressed =
     rows +
     Math.floor(rows / 4096) +
     Math.floor(rows / 16384) +
     Math.floor(rows / 33554432) +
     13;
-  // Include deflate chunk storage/concatenation, CRC/chunk/final PNG copies,
-  // plus 512 KiB for zlib workspace and small framing buffers.
   const estimatedBytes =
     layout.length + rgba + rows + 5 * (compressed + 64) + 512 * 1024;
   if (!Number.isSafeInteger(estimatedBytes) || estimatedBytes > maxBytes)
@@ -122,7 +116,6 @@ export function previewRawRasterExperiment(source, input, options = {}) {
 }
 
 export async function writeSyntheticPreview(outputDirectory) {
-  // Red, green / blue, white, with a prefix and one inter-row padding byte.
   const source = Uint8Array.from([
     99, 255, 0, 0, 0, 255, 0, 42, 0, 0, 255, 255, 255, 255,
   ]);
@@ -140,7 +133,6 @@ export async function writeSyntheticPreview(outputDirectory) {
 }
 
 export async function writePreviewResult(preview, outputDirectory) {
-  // Serialize before claiming a directory. Existing directories are never touched.
   const manifest = JSON.stringify(preview.manifest, null, 2) + "\n";
   await mkdir(outputDirectory);
   try {

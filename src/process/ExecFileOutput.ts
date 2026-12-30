@@ -17,6 +17,7 @@ type ExecFileOutputOptions = Omit<
 > & {
   readonly maxBuffer?: number;
   readonly preserveFailedStdout?: true;
+  readonly includeCompletedPid?: true;
   /**
    * Signal that stops the process on abort or timeout. On POSIX the command
    * leads its own process group, and the stop signal goes to that group
@@ -194,8 +195,12 @@ const admitSpawnFailure = (error: Error): boolean => {
 export const execFileBytes = (
   command: string,
   arguments_: readonly string[],
-  options: ExecFileOutputOptions = {},
-): Promise<{ readonly stdout: Buffer; readonly stderr: Buffer }> =>
+  { includeCompletedPid, ...options }: ExecFileOutputOptions = {},
+): Promise<{
+  readonly stdout: Buffer;
+  readonly stderr: Buffer;
+  readonly completedPid?: number;
+}> =>
   new Promise((resolve, reject) => {
     const {
       stopSignal,
@@ -222,6 +227,7 @@ export const execFileBytes = (
       error: Error | null,
       stdout: Buffer,
       stderr: Buffer,
+      completedPid?: number,
     ): void => {
       if (error !== null) {
         admitSpawnFailure(error);
@@ -235,7 +241,13 @@ export const execFileBytes = (
         reject(error);
         return;
       }
-      resolve({ stdout, stderr });
+      resolve({
+        stdout,
+        stderr,
+        ...(includeCompletedPid && completedPid !== undefined
+          ? { completedPid }
+          : {}),
+      });
     };
     try {
       if (stopSignal === undefined) {
@@ -256,6 +268,7 @@ export const execFileBytes = (
                 : error,
               stdout,
               stderr,
+              child.pid,
             ),
         );
         child.stdin?.end();
@@ -278,7 +291,12 @@ const startStoppableCommand = (
   command: string,
   arguments_: readonly string[],
   options: ExecFileOutputOptions & { readonly stopSignal: NodeJS.Signals },
-  complete: (error: Error | null, stdout: Buffer, stderr: Buffer) => void,
+  complete: (
+    error: Error | null,
+    stdout: Buffer,
+    stderr: Buffer,
+    completedPid: number | undefined,
+  ) => void,
 ): void => {
   const { stopSignal, signal, timeout, lifetimePipe, ...execOptions } = options;
   const maxBuffer = options.maxBuffer ?? Number.POSITIVE_INFINITY;
@@ -392,7 +410,7 @@ const startStoppableCommand = (
             : (outputError ?? processError);
     if (failure !== null && outputError !== undefined)
       Reflect.set(failure, "outputTruncated", true);
-    complete(failure, out, diagnostic);
+    complete(failure, out, diagnostic, child.pid);
   });
   if (timeout !== undefined && timeout > 0)
     deadline = setTimeout(() => {
@@ -405,6 +423,7 @@ export const execFileOutput = (
   arguments_: readonly string[],
   options: ExecFileOutputOptions = {},
 ): Promise<{
+  readonly completedPid?: number;
   readonly stdout: string;
   readonly stderr: string;
   readonly stdoutBytes: number;
@@ -412,11 +431,14 @@ export const execFileOutput = (
   readonly stdoutInvalidUtf8?: true;
   readonly stderrInvalidUtf8?: true;
 }> =>
-  execFileBytes(command, arguments_, options).then(({ stdout, stderr }) => ({
-    stdout: stdout.toString("utf8"),
-    stderr: stderr.toString("utf8"),
-    stdoutBytes: stdout.byteLength,
-    stderrBytes: stderr.byteLength,
-    ...(isUtf8(stdout) ? {} : { stdoutInvalidUtf8: true as const }),
-    ...(isUtf8(stderr) ? {} : { stderrInvalidUtf8: true as const }),
-  }));
+  execFileBytes(command, arguments_, options).then(
+    ({ stdout, stderr, ...completion }) => ({
+      ...completion,
+      stdout: stdout.toString("utf8"),
+      stderr: stderr.toString("utf8"),
+      stdoutBytes: stdout.byteLength,
+      stderrBytes: stderr.byteLength,
+      ...(isUtf8(stdout) ? {} : { stdoutInvalidUtf8: true as const }),
+      ...(isUtf8(stderr) ? {} : { stderrInvalidUtf8: true as const }),
+    }),
+  );

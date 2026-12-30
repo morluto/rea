@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { createPackageWithOptions } from "@electron/asar";
 import { describe, expect, it } from "vitest";
 
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+
 import {
   buildDenoSection,
   denoElf,
@@ -70,21 +72,17 @@ describe("release exposure Deno filesystem boundary", () => {
           ),
         ),
       );
-      const service = createReleaseExposureService();
-      try {
-        const result = await service.inspect({ path });
-        if (!result.ok) throw result.error;
-        const report = releaseExposureReportSchema.parse(
-          result.value.normalized_result,
-        );
-        expect(
-          report.checks.find(
-            (check) => check.id === "javascript.source_map_sources",
-          )?.status,
-        ).toBe("exposed");
-      } finally {
-        await service.close();
-      }
+      const service = closedAfterTest(createReleaseExposureService());
+      const result = await service.inspect({ path });
+      if (!result.ok) throw result.error;
+      const report = releaseExposureReportSchema.parse(
+        result.value.normalized_result,
+      );
+      expect(
+        report.checks.find(
+          (check) => check.id === "javascript.source_map_sources",
+        )?.status,
+      ).toBe("exposed");
     },
   );
 });
@@ -99,27 +97,23 @@ describe("release exposure filesystem boundary", () => {
         sections: [{ offset: { line: 0, column: 0 }, url: "external.map" }],
       }),
     );
-    const service = createReleaseExposureService();
-    try {
-      const result = await service.inspect({ path: root });
-      if (!result.ok) throw result.error;
-      const report = releaseExposureReportSchema.parse(
-        result.value.normalized_result,
+    const service = closedAfterTest(createReleaseExposureService());
+    const result = await service.inspect({ path: root });
+    if (!result.ok) throw result.error;
+    const report = releaseExposureReportSchema.parse(
+      result.value.normalized_result,
+    );
+    for (const id of [
+      "javascript.source_maps",
+      "javascript.source_map_sources",
+    ])
+      expect(report.checks.find((check) => check.id === id)?.status).toBe(
+        "unknown",
       );
-      for (const id of [
-        "javascript.source_maps",
-        "javascript.source_map_sources",
-      ])
-        expect(report.checks.find((check) => check.id === id)?.status).toBe(
-          "unknown",
-        );
-      expect(
-        report.checks.find((check) => check.id === "native.debug_companions")
-          ?.status,
-      ).toBe("not_observed");
-    } finally {
-      await service.close();
-    }
+    expect(
+      report.checks.find((check) => check.id === "native.debug_companions")
+        ?.status,
+    ).toBe("not_observed");
   });
 
   it("audits an ASAR whose unpacked module was signed after packaging", async () => {
@@ -133,22 +127,18 @@ describe("release exposure filesystem boundary", () => {
       join(`${archive}.unpacked`, "native.node"),
       "signed module",
     );
-    const service = createReleaseExposureService();
-    try {
-      const result = await service.inspect({ path: archive });
-      if (!result.ok) throw result.error;
-      expect(result.value.limitations.join("\n")).toContain(
-        "integrity contradiction",
-      );
-      expect(
-        releaseExposureReportSchema
-          .parse(result.value.normalized_result)
-          .checks.find((check) => check.id === "packaging.extractable_payload")
-          ?.status,
-      ).toBe("exposed");
-    } finally {
-      await service.close();
-    }
+    const service = closedAfterTest(createReleaseExposureService());
+    const result = await service.inspect({ path: archive });
+    if (!result.ok) throw result.error;
+    expect(result.value.limitations.join("\n")).toContain(
+      "integrity contradiction",
+    );
+    expect(
+      releaseExposureReportSchema
+        .parse(result.value.normalized_result)
+        .checks.find((check) => check.id === "packaging.extractable_payload")
+        ?.status,
+    ).toBe("exposed");
   });
 
   it("rejects a missing path and a symlink", async () => {
@@ -157,22 +147,18 @@ describe("release exposure filesystem boundary", () => {
     const alias = join(root, "alias.txt");
     await writeFile(path, "hello\n");
     await symlink(path, alias);
-    const service = createReleaseExposureService();
-    try {
-      for (const [candidate, reason] of [
-        [alias, "invalid_format"],
-        [join(root, "missing.txt"), "invalid_value"],
-      ] as const) {
-        const result = await service.inspect({ path: candidate });
-        if (result.ok) throw new Error("Expected file acquisition failure");
-        expect(result.error).toMatchObject({
-          _tag: "AnalysisInputError",
-          operation: "audit_release_exposure",
-          issues: [{ path: ["path"], reason, message: expect.any(String) }],
-        });
-      }
-    } finally {
-      await service.close();
+    const service = closedAfterTest(createReleaseExposureService());
+    for (const [candidate, reason] of [
+      [alias, "invalid_format"],
+      [join(root, "missing.txt"), "invalid_value"],
+    ] as const) {
+      const result = await service.inspect({ path: candidate });
+      if (result.ok) throw new Error("Expected file acquisition failure");
+      expect(result.error).toMatchObject({
+        _tag: "AnalysisInputError",
+        operation: "audit_release_exposure",
+        issues: [{ path: ["path"], reason, message: expect.any(String) }],
+      });
     }
   });
 
@@ -180,20 +166,16 @@ describe("release exposure filesystem boundary", () => {
     const root = await createTestTempDirectory("rea-release-exposure-budget-");
     const path = join(root, "blob.bin");
     await writeFile(path, Buffer.alloc(128, 1));
-    const service = createReleaseExposureService();
-    try {
-      const tooSmall = await service.inspect({ path, max_file_bytes: 64 });
-      if (tooSmall.ok) throw new Error("Expected resource budget failure");
-      expect(tooSmall.error._tag).toBe("AnalysisResourceConstraintError");
-      const cancelled = await service.inspect(
-        { path },
-        { signal: AbortSignal.abort() },
-      );
-      if (cancelled.ok) throw new Error("Expected cancellation");
-      expect(cancelled.error._tag).toBe("AnalysisCancelledError");
-    } finally {
-      await service.close();
-    }
+    const service = closedAfterTest(createReleaseExposureService());
+    const tooSmall = await service.inspect({ path, max_file_bytes: 64 });
+    if (tooSmall.ok) throw new Error("Expected resource budget failure");
+    expect(tooSmall.error._tag).toBe("AnalysisResourceConstraintError");
+    const cancelled = await service.inspect(
+      { path },
+      { signal: AbortSignal.abort() },
+    );
+    if (cancelled.ok) throw new Error("Expected cancellation");
+    expect(cancelled.error._tag).toBe("AnalysisCancelledError");
   });
 });
 
@@ -233,46 +215,42 @@ describe("release exposure app bundle boundary", () => {
       );
       await writeFile(sidecar, exposed);
       const fuses = createElectronFuseService();
-      const service = new ReleaseExposureService({
-        reader: new ReleaseExposureReader(),
-        desktop: createDesktopApplicationService(),
-        electronFuses: {
-          inspect: async (input, options) => {
-            if (
-              (input as { path: string }).path === app &&
-              scenario === "replaced"
-            )
-              await writeFile(frameworkImage, exposed);
-            return fuses.inspect(input, options);
+      const service = closedAfterTest(
+        new ReleaseExposureService({
+          reader: new ReleaseExposureReader(),
+          desktop: createDesktopApplicationService(),
+          electronFuses: {
+            inspect: async (input, options) => {
+              if (
+                (input as { path: string }).path === app &&
+                scenario === "replaced"
+              )
+                await writeFile(frameworkImage, exposed);
+              return fuses.inspect(input, options);
+            },
+            close: () => fuses.close(),
           },
-          close: () => fuses.close(),
-        },
-        goBinaries: createGoBinaryService(),
-        rustBinaries: createRustBinaryService(),
-      });
-      try {
-        const result = await service.inspect({ path: app });
-        if (!result.ok) throw result.error;
-        const check = releaseExposureReportSchema
-          .parse(result.value.normalized_result)
-          .checks.find((item) => item.id === "electron.run_as_node");
-        expect(check?.status).toBe("exposed");
-        expect(check?.locations).toEqual(
-          (scenario === "identical" ? [app, sidecar] : [sidecar]).map(
-            (path) => ({
-              kind: "artifact-path",
-              path,
-            }),
-          ),
-        );
-        const changed =
-          "The file changed after inventory, so its findings were not attached.";
-        expect(check?.observation.samples.includes(changed)).toBe(
-          scenario === "replaced",
-        );
-      } finally {
-        await service.close();
-      }
+          goBinaries: createGoBinaryService(),
+          rustBinaries: createRustBinaryService(),
+        }),
+      );
+      const result = await service.inspect({ path: app });
+      if (!result.ok) throw result.error;
+      const check = releaseExposureReportSchema
+        .parse(result.value.normalized_result)
+        .checks.find((item) => item.id === "electron.run_as_node");
+      expect(check?.status).toBe("exposed");
+      expect(check?.locations).toEqual(
+        (scenario === "identical" ? [app, sidecar] : [sidecar]).map((path) => ({
+          kind: "artifact-path",
+          path,
+        })),
+      );
+      const changed =
+        "The file changed after inventory, so its findings were not attached.";
+      expect(check?.observation.samples.includes(changed)).toBe(
+        scenario === "replaced",
+      );
     },
   );
 });
@@ -290,33 +268,29 @@ describe("release exposure ASAR header admission", () => {
     prefix.writeUInt32LE(json.length, 12);
     await writeFile(archive, Buffer.concat([prefix, json]));
     await truncate(archive, headerBytes + 8);
-    const service = createReleaseExposureService({});
-    try {
-      const result = await service.inspect({ path: root });
-      expect(result.ok).toBe(false);
-      if (result.ok) return;
-      const error = result.error;
-      expect(error).toBeInstanceOf(AnalysisResourceConstraintError);
-      if (!(error instanceof AnalysisResourceConstraintError)) return;
-      expect(error.resource).not.toBe("file-size");
-      expect(error.reportedLimits).not.toHaveProperty("max_file_bytes");
-      expect(error.reportedLimits).toMatchObject({
-        asar_max_header_bytes: DEFAULT_ASAR_MAX_HEADER_BYTES,
-        required_header_bytes: headerBytes,
-      });
-      expect(error.reason).toContain("ASAR header/index");
-      expect(error.fixedAllowance).toBeUndefined();
-      expect(projectAnalysisError(error).remediation.action).toContain(
-        "asar.max_header_bytes",
-      );
-      expect(error.limit).toMatchObject({
-        setting: "asar.max_header_bytes",
-        effective_value: DEFAULT_ASAR_MAX_HEADER_BYTES,
-        source: "default",
-      });
-    } finally {
-      await service.close();
-    }
+    const service = closedAfterTest(createReleaseExposureService({}));
+    const result = await service.inspect({ path: root });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    const error = result.error;
+    expect(error).toBeInstanceOf(AnalysisResourceConstraintError);
+    if (!(error instanceof AnalysisResourceConstraintError)) return;
+    expect(error.resource).not.toBe("file-size");
+    expect(error.reportedLimits).not.toHaveProperty("max_file_bytes");
+    expect(error.reportedLimits).toMatchObject({
+      asar_max_header_bytes: DEFAULT_ASAR_MAX_HEADER_BYTES,
+      required_header_bytes: headerBytes,
+    });
+    expect(error.reason).toContain("ASAR header/index");
+    expect(error.fixedAllowance).toBeUndefined();
+    expect(projectAnalysisError(error).remediation.action).toContain(
+      "asar.max_header_bytes",
+    );
+    expect(error.limit).toMatchObject({
+      setting: "asar.max_header_bytes",
+      effective_value: DEFAULT_ASAR_MAX_HEADER_BYTES,
+      source: "default",
+    });
   });
 
   it("reads a 20 MiB header under a 32 MiB setting and refuses it under a lower caller limit", async () => {
@@ -347,26 +321,24 @@ describe("release exposure ASAR header admission", () => {
       await admitted.close();
     }
 
-    const lowered = createReleaseExposureService(environment, () => ({
-      revision: 1,
-      overrides: { "asar.max_header_bytes": DEFAULT_ASAR_MAX_HEADER_BYTES },
-    }));
-    try {
-      const result = await lowered.inspect({ path: install });
-      if (result.ok) throw new Error("Expected ASAR header admission refusal");
-      const error = result.error;
-      expect(error).toBeInstanceOf(AnalysisResourceConstraintError);
-      if (!(error instanceof AnalysisResourceConstraintError)) return;
-      expect(error.reportedLimits).toMatchObject({
-        asar_max_header_bytes: DEFAULT_ASAR_MAX_HEADER_BYTES,
-      });
-      expect(error.limit).toMatchObject({
-        setting: "asar.max_header_bytes",
-        effective_value: DEFAULT_ASAR_MAX_HEADER_BYTES,
-        source: "runtime",
-      });
-    } finally {
-      await lowered.close();
-    }
+    const lowered = closedAfterTest(
+      createReleaseExposureService(environment, () => ({
+        revision: 1,
+        overrides: { "asar.max_header_bytes": DEFAULT_ASAR_MAX_HEADER_BYTES },
+      })),
+    );
+    const result = await lowered.inspect({ path: install });
+    if (result.ok) throw new Error("Expected ASAR header admission refusal");
+    const error = result.error;
+    expect(error).toBeInstanceOf(AnalysisResourceConstraintError);
+    if (!(error instanceof AnalysisResourceConstraintError)) return;
+    expect(error.reportedLimits).toMatchObject({
+      asar_max_header_bytes: DEFAULT_ASAR_MAX_HEADER_BYTES,
+    });
+    expect(error.limit).toMatchObject({
+      setting: "asar.max_header_bytes",
+      effective_value: DEFAULT_ASAR_MAX_HEADER_BYTES,
+      source: "runtime",
+    });
   });
 });

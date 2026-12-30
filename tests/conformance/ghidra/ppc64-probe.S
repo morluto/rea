@@ -1,8 +1,3 @@
-/* Source-owned 64-bit PowerPC instructions with fixed, reviewable encodings.
- * No target execution. The conditional branch at +8 targets +20. The VSX
- * xxlor at +12 decodes only in a Power ISA language, not in Ghidra's G2-era
- * 64-bit default.
- */
 .text
 .p2align 2
 .globl rea_ppc64_probe

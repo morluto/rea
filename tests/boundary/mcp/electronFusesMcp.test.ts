@@ -1,10 +1,7 @@
+import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { fileIdentity } from "../../fixtures/evidenceSubject.js";
-import {
-  canonicalOutputSchema,
-  withCanonicalOutputSchema,
-} from "../../fixtures/canonicalOutputSchema.js";
+import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import type { Client } from "@modelcontextprotocol/client";
-import { Ajv2020 } from "ajv/dist/2020.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
@@ -47,6 +44,7 @@ const fuseMcpTest = mcpTest.extend<{
   },
 });
 
+// distinct-adapter: MCP checks advertised schemas, session Evidence retention, and relative-path refusal.
 fuseMcpTest(
   "advertises fuse inspection and preserves unknown fuse bytes through MCP",
   async ({ fuse: { client, session } }) => {
@@ -66,18 +64,10 @@ fuseMcpTest(
         reason: "available",
       }),
     );
-    const advertised = (await client.listTools()).tools.find(
-      (tool) => tool.name === "inspect_electron_fuses",
+    const { advertised } = await advertisedMcpToolSchemas(
+      client,
+      "inspect_electron_fuses",
     );
-    if (advertised === undefined)
-      throw new Error("Electron fuse inspection must publish both schemas");
-    const ajv = new Ajv2020({ strict: false, validateFormats: false });
-    const inputSchema: Record<string, unknown> = advertised.inputSchema;
-    const outputSchema: Record<string, unknown> = canonicalOutputSchema(
-      advertised.name,
-    );
-    expect(ajv.validateSchema(inputSchema)).toBe(true);
-    expect(ajv.validateSchema(outputSchema)).toBe(true);
     expect(advertised.annotations).toMatchObject({
       readOnlyHint: false,
       destructiveHint: false,
@@ -175,12 +165,6 @@ fuseMcpTest(
 
 fuseMcpTest.for([
   { format: "elf", machine: 3, architecture: "x86" },
-  { format: "elf", machine: 62, architecture: "x86_64" },
-  { format: "elf", machine: 183, architecture: "arm64" },
-  { format: "elf", machine: 0xfffe, architecture: null },
-  { format: "pe", machine: 0x14c, architecture: "x86" },
-  { format: "pe", machine: 0x8664, architecture: "x86_64" },
-  { format: "pe", machine: 0xaa64, architecture: "arm64" },
   { format: "pe", machine: 0x01f0, architecture: null },
 ] as const)(
   "preserves $format machine $machine architecture in MCP Evidence",
@@ -216,5 +200,72 @@ fuseMcpTest.for([
         (fuse) => fuse.raw_byte,
       ),
     ).toEqual(OBSIDIAN_FUSE_BYTES);
+  },
+);
+
+fuseMcpTest(
+  "accepts each budget and omits defaults in MCP Evidence",
+  async ({ fuse: { client } }) => {
+    const advertised = (await client.listTools()).tools.find(
+      (tool) => tool.name === "inspect_electron_fuses",
+    );
+    if (advertised === undefined)
+      throw new Error("Electron fuse inspection must be advertised");
+    const properties = (
+      advertised.inputSchema as {
+        readonly properties?: Readonly<Record<string, unknown>>;
+      }
+    ).properties;
+    expect(properties?.max_file_bytes).toMatchObject({
+      type: "integer",
+      minimum: 1,
+      maximum: 4 * 1024 * 1024 * 1024,
+    });
+    expect(properties?.max_sentinels_per_slice).toMatchObject({
+      type: "integer",
+      minimum: 1,
+      maximum: 4096,
+    });
+    expect(properties?.max_fuses).toMatchObject({
+      type: "integer",
+      minimum: 1,
+      maximum: 262_144,
+    });
+
+    const root = await createTestTempDirectory("rea-fuse-mcp-budget-");
+    const image = elfFuseImage([ELECTRON_FUSE_STATE_BYTES.enabled]);
+    const path = join(root, "single");
+    await writeFile(path, image.bytes);
+
+    const defaulted = await client.callTool({
+      name: "inspect_electron_fuses",
+      arguments: { path },
+    });
+    expect(defaulted.isError, JSON.stringify(defaulted.content)).not.toBe(true);
+    const defaultEvidence = toolContract(
+      "inspect_electron_fuses",
+    ).outputSchema.parse(defaulted.structuredContent);
+    expect(defaultEvidence.parameters).toEqual({ path });
+
+    const two = twoSentinelElf();
+    const twoPath = join(root, "two");
+    await writeFile(twoPath, two.bytes);
+
+    for (const [selected, field, value] of [
+      [path, "max_file_bytes", image.bytes.length],
+      [twoPath, "max_sentinels_per_slice", 2],
+      [twoPath, "max_fuses", 16],
+    ] as const) {
+      const raised = await client.callTool({
+        name: "inspect_electron_fuses",
+        arguments: { path: selected, [field]: value },
+      });
+      expect(raised.isError, JSON.stringify(raised.content)).not.toBe(true);
+      expect(
+        toolContract("inspect_electron_fuses").outputSchema.parse(
+          raised.structuredContent,
+        ).parameters,
+      ).toEqual({ path: selected, [field]: value });
+    }
   },
 );

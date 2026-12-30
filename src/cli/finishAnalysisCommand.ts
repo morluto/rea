@@ -28,7 +28,6 @@ export const finishAnalysisCommand = async <
   options: {
     readonly failureProjection?: "initial" | "final";
     readonly successIsCommitted?: true;
-    /** Apply invocation-specific exclusions after all owned cleanup is composed. */
     readonly redactFailure?: (error: AnalysisError) => AnalysisError;
     readonly recoverCompletedObservation?: (
       observation: AnalysisPartialObservation,

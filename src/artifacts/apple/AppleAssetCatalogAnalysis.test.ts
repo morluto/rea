@@ -1,5 +1,6 @@
+import { createDeferred } from "../../../tests/fixtures/deferred.js";
 import { createHash } from "node:crypto";
-import { access, mkdir, symlink, writeFile } from "node:fs/promises";
+import { access, mkdir, symlink, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -276,6 +277,26 @@ describe("Apple asset catalog application workflow", () => {
       expect.stringContaining("No compiled Assets.car catalog"),
     );
   });
+
+  it("inspects a catalog larger than 64 MiB", async () => {
+    const bundle = await createTestTempDirectory("rea-asset-catalog-large-");
+    const resources = join(bundle, "Contents", "Resources");
+    await mkdir(resources, { recursive: true });
+    const catalog = join(resources, "Assets.car");
+    await writeFile(catalog, "");
+    await truncate(catalog, 64 * 1024 * 1024 + 1);
+    const result = await analyzeFixtureCatalogs(bundle, () =>
+      Promise.resolve(JSON.stringify([{ Name: "Toolbar" }])),
+    );
+    expect(result.catalogs).toMatchObject([
+      {
+        path: "Contents/Resources/Assets.car",
+        sha256:
+          "91990977345985aaf03af1358f4f989d7eaf985b58529efb72f613c588f6599a",
+      },
+    ]);
+    expect(result.catalog_coverage.status).toBe("complete");
+  });
 });
 
 it.skipIf(process.platform === "win32")(
@@ -484,20 +505,17 @@ describe("Apple asset catalog and Interface Builder concurrency", () => {
   } as unknown as Awaited<ReturnType<typeof analyzeInterfaceBuilderBundle>>;
 
   it("keeps the Interface Builder analysis running while catalogs are inspected", async () => {
-    let catalogStarted!: () => void;
-    const catalogStart = new Promise<void>((resolve) => {
-      catalogStarted = resolve;
-    });
+    const catalogStart = createDeferred<void>();
     const result = await analyzeAppleAssetCatalogs({
       environment: {},
       bundlePath: await catalogBundle(),
       targetSha256: "a".repeat(64),
       analyzeInterfaceBuilder: async () => {
-        await catalogStart;
+        await catalogStart.promise;
         return emptyGraph;
       },
       runAssetUtil: async () => {
-        catalogStarted();
+        catalogStart.resolve();
         return "[]";
       },
     });

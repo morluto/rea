@@ -104,9 +104,7 @@ interface RunOwnedBaseOptions<Value> {
   readonly fallbackResource?: string;
   readonly cleanupLeases?: readonly AnalysisCleanupLease[];
   readonly commit?: (value: Value) => Promise<void>;
-  /** The producer can return success only after committing its output. */
   readonly successIsCommitted?: true;
-  /** Observe the primary outcome before close may change its cleanup status. */
   readonly inspectPrimary?: (primary: Result<Value, AnalysisError>) => void;
   readonly recoverCompleted?: (
     primary: AnalysisError,

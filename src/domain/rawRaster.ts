@@ -26,7 +26,6 @@ export type RawRasterLayout = RawRasterExtent &
         readonly palette: readonly RawRasterPaletteEntry[];
       }
   );
-/** Supplied by the operation owner; this core defines no runtime defaults. */
 export interface RawRasterAllowance {
   readonly maxSourceBytes: number;
   readonly maxOutputBytes: number;
@@ -84,7 +83,6 @@ const parsePalette = (
         return invalid(
           "Palette RGBA components must be integers from 0 to 255.",
         );
-    // Own a snapshot of every tuple; caller mutation cannot rewrite provenance.
     palette.push([
       entry[0] as number,
       entry[1] as number,
@@ -149,7 +147,6 @@ const parseLayout = (
   return ok({ layout, channelCount });
 };
 
-/** Validate source and RGBA representation bounds without allocating either. */
 export const admitRawRaster = (
   sourceLength: number,
   input: unknown,
@@ -175,7 +172,6 @@ export const admitRawRaster = (
   const { offset, length, width, height, stride } = layout;
   if (offset > sourceLength || length > sourceLength - offset)
     return invalid("Selected range exceeds source bytes.");
-  // Divide before multiplying so hostile dimensions cannot overflow admission.
   if (
     length > allowance.maxSourceBytes ||
     width > Math.floor(allowance.maxOutputBytes / 4 / height)
@@ -196,10 +192,6 @@ export const admitRawRaster = (
   return ok({ layout, channelCount, consumedSpan });
 };
 
-/** Experimental pure decoder. Selected ranges are relative to the supplied view.
- * RGBA8 has straight alpha; no premultiplication or colour-space inference.
- * The final row need not include padding. Source bytes are never modified.
- */
 export const decodeRawRaster = (
   source: Uint8Array,
   input: unknown,
@@ -223,7 +215,6 @@ export const decodeRawRaster = (
       }
       const s = offset + sourceRow * stride + x * channelCount;
       const d = (y * width + x) * 4;
-      // Full source coverage was admitted above, including every component.
       rgba[d] = source[s + (bgr ? 2 : 0)]!;
       rgba[d + 1] = source[s + (channelCount === 1 ? 0 : 1)]!;
       rgba[d + 2] = source[s + (channelCount === 1 || bgr ? 0 : 2)]!;

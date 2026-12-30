@@ -6,6 +6,7 @@ const invalidDeadline = { REA_MCP_DOCTOR_DEADLINE_MS: "0" };
 const deadlineReport = {
   healthy: false,
   adapter: "production-stdio",
+  catalog: null,
   checks: [
     expect.objectContaining({ name: "REA_MCP_DOCTOR_DEADLINE_MS", ok: false }),
   ],

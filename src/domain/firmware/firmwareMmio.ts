@@ -108,7 +108,7 @@ export const inspectFirmwareMmioInputSchema = z.strictObject({
   base_address: z
     .string()
     .regex(
-      /^0x[0-9a-fA-F]{1,16}$/u,
+      /^0[xX][0-9a-fA-F]{1,16}$/u,
       "base_address must be a hex load address such as 0x08000000 or 0xbfc00000",
     )
     .describe(
@@ -153,7 +153,7 @@ export const inspectFirmwareMmioInputSchema = z.strictObject({
   max_svd_expanded_chars: parameterBudgetSchema(
     FIRMWARE_MMIO_BUDGETS.max_svd_expanded_chars,
   ).describe(
-    "Split-immediate architectures: maximum peripheral and register name characters expanded from svd_xml.",
+    "Maximum peripheral and register name characters expanded from svd_xml; literal-pool architectures count only peripheral array instance names.",
   ),
   max_representation_bytes: parameterBudgetSchema(
     FIRMWARE_MMIO_BUDGETS.max_representation_bytes,

@@ -5,9 +5,10 @@ import { createHash } from "node:crypto";
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
+
 import { malformedArtifact } from "../../resources/ArtifactReader.js";
 import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
-import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
 import { openRegularFile } from "../../filesystem/RegularFile.js";
 import {
   ZipArtifactReader,
@@ -16,6 +17,7 @@ import {
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { asarHeaderBytes } from "../../../tests/fixtures/asarHeader.js";
 import { extractArtifact } from "./ArtifactExtraction.js";
+import { interceptFileCloses } from "../../../tests/support/interceptFileCloses.js";
 
 const zipBytes = async (content?: string): Promise<Buffer> => {
   const writer = new ZipWriter(new Uint8ArrayWriter());
@@ -389,16 +391,13 @@ it("keeps the detection error primary and reports a failed detection close", asy
   const path = join(directory, "target.elf");
   await writeFile(path, Buffer.from("not an archive"));
   const resourceScope = new ArtifactResourceScope();
-  const originalClose = OwnedFileHandle.prototype.close;
   const closeFailure = new Error("detection close failed");
   let attempts = 0;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      attempts += 1;
-      if (attempts === 1) throw closeFailure;
-      await originalClose.call(this);
-    });
+  const close = interceptFileCloses(async ({ close }) => {
+    attempts += 1;
+    if (attempts === 1) throw closeFailure;
+    await close();
+  });
   try {
     await expect(
       extractArtifact({
@@ -438,19 +437,15 @@ it("materializes the classified ASAR instead of repeating the adapter format hin
     ]),
   );
   const output = join(directory, "out");
-  const resourceScope = new ArtifactResourceScope();
-  try {
-    const result = await extractArtifact(zipInput(path, output, resourceScope));
-    expect(result.manifest.root_format).toBe("asar");
-    expect(result.artifacts).toMatchObject([
-      { relative_path: "member.txt", bytes_written: content.length },
-    ]);
-    expect((await readFile(join(output, "member.txt"))).equals(content)).toBe(
-      true,
-    );
-  } finally {
-    await resourceScope.close();
-  }
+  const resourceScope = closedAfterTest(new ArtifactResourceScope());
+  const result = await extractArtifact(zipInput(path, output, resourceScope));
+  expect(result.manifest.root_format).toBe("asar");
+  expect(result.artifacts).toMatchObject([
+    { relative_path: "member.txt", bytes_written: content.length },
+  ]);
+  expect((await readFile(join(output, "member.txt"))).equals(content)).toBe(
+    true,
+  );
 });
 
 it("refuses a classified non-container before publishing extraction output", async () => {
@@ -460,37 +455,27 @@ it("refuses a classified non-container before publishing extraction output", asy
   const path = join(directory, "source.zip");
   await writeFile(path, "ordinary file bytes");
   const output = join(directory, "out");
-  const resourceScope = new ArtifactResourceScope();
-  try {
-    await expect(
-      extractArtifact(zipInput(path, output, resourceScope)),
-    ).rejects.toMatchObject({
-      operation: "extract_artifact",
-      message: expect.stringContaining(
-        "Artifact format has no extraction reader: file",
-      ),
-    });
-    await expect(stat(output)).rejects.toMatchObject({ code: "ENOENT" });
-  } finally {
-    await resourceScope.close();
-  }
+  const resourceScope = closedAfterTest(new ArtifactResourceScope());
+  await expect(
+    extractArtifact(zipInput(path, output, resourceScope)),
+  ).rejects.toMatchObject({
+    operation: "extract_artifact",
+    message: expect.stringContaining(
+      "Artifact format has no extraction reader: file",
+    ),
+  });
+  await expect(stat(output)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 it("refuses an existing output root before reading the source", async () => {
   const root = await createTestTempDirectory("rea-extraction-destination-");
   const output = join(root, "existing");
   await mkdir(output);
-  const resourceScope = new ArtifactResourceScope();
-  try {
-    await expect(
-      extractArtifact(
-        zipInput(join(root, "absent.zip"), output, resourceScope),
-      ),
-    ).rejects.toMatchObject({
-      reason: "path",
-      message: "Output root already exists",
-    });
-  } finally {
-    await resourceScope.close();
-  }
+  const resourceScope = closedAfterTest(new ArtifactResourceScope());
+  await expect(
+    extractArtifact(zipInput(join(root, "absent.zip"), output, resourceScope)),
+  ).rejects.toMatchObject({
+    reason: "path",
+    message: "Output root already exists",
+  });
 });

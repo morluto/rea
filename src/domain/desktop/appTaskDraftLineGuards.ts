@@ -50,33 +50,34 @@ export const lineGuards = (
   const at = after.findIndex((line) => !seed.has(line));
   if (at < 0) return [];
   const kind = kindOf(after, at);
-  const kept = after
-    .map((line, index) => ({ line, index }))
-    .filter(
-      ({ line, index }) =>
-        index !== at &&
-        seed.get(line) === 1 &&
-        end.get(line) === 1 &&
-        line.length <= MAX_GUARD_TEXT &&
-        /[\p{L}\d]/u.test(line) &&
-        !isMarkup(line),
-    )
-    .toSorted(
-      (left, right) =>
-        Math.abs(left.index - at) - Math.abs(right.index - at) ||
-        left.index - right.index,
-    );
-  const siblings = kept.filter(
-    ({ index }) => kind !== undefined && kindOf(after, index) === kind,
-  );
-  const near = kept.filter(
-    ({ index }) => Math.abs(index - at) <= NEIGHBOURHOOD,
-  );
+  const siblings: number[] = [];
+  const near: number[] = [];
+  const preferred = kind === undefined ? near : siblings;
+  const radius =
+    kind === undefined ? NEIGHBOURHOOD : Math.max(at, after.length - 1 - at);
+  search: for (let distance = 1; distance <= radius; distance += 1) {
+    for (const index of [at - distance, at + distance]) {
+      const line = after[index];
+      if (
+        line === undefined ||
+        seed.get(line) !== 1 ||
+        end.get(line) !== 1 ||
+        line.length > MAX_GUARD_TEXT ||
+        !/[\p{L}\d]/u.test(line) ||
+        isMarkup(line)
+      )
+        continue;
+      if (kind !== undefined && kindOf(after, index) === kind)
+        siblings.push(index);
+      else if (distance <= NEIGHBOURHOOD && near.length < MAX_GUARD_LINES)
+        near.push(index);
+      // generation-cap: suggested line guards
+      if (preferred.length === MAX_GUARD_LINES) break search;
+    }
+  }
   const lines = (siblings.length > 0 ? siblings : near)
-    // generation-cap: suggested line guards
-    .slice(0, MAX_GUARD_LINES)
-    .toSorted((left, right) => left.index - right.index)
-    .map(({ line }) => line);
+    .toSorted((left, right) => left - right)
+    .map((index) => after[index]!);
   return lines.length === 0 ? [] : [{ kind: "lines_present", file, lines }];
 };
 
@@ -130,31 +131,22 @@ const volatileAt = (
   return -1;
 };
 
-export const addedLineChecks = (
-  file: string,
-  lines: {
-    readonly before: readonly string[];
-    readonly after: readonly string[];
-  },
-  {
-    added,
-    counted,
-  }: { readonly added: readonly string[]; readonly counted: boolean },
-): { readonly checks: DesktopTaskCheckInput[]; readonly notes: FileNote[] } => {
-  const holding = (all: readonly string[], text: string) =>
-    all.filter((line) => line.includes(text)).length;
-  const isXml = textOpensXml(lines.after);
-  const source = isXml ? lines.after.join("\n") : "";
+const classifyAddedLines = (
+  after: readonly string[],
+  added: readonly string[],
+) => {
+  const isXml = textOpensXml(after);
+  const source = isXml ? after.join("\n") : "";
   const parsed = isXml ? xmlAttributeQuoteRanges(source) : undefined;
   const ranges =
     parsed === undefined ? [] : parsed.ok ? parsed.value : parsed.error.ranges;
   const examined = parsed?.ok === false ? parsed.error.examined : source.length;
   const addedSet = new Set(added);
-  const classifications = new Map<string, number>();
+  const volatileOffsets = new Map<string, number>();
   const unexamined = new Set<string>();
   let lineStart = 0;
   let nextRange = 0;
-  for (const line of lines.after) {
+  for (const line of after) {
     const quoteStarts = new Set<number>();
     const lineEnd = lineStart + line.length;
     while (nextRange < ranges.length && ranges[nextRange]!.end < lineStart)
@@ -173,20 +165,40 @@ export const addedLineChecks = (
         continue;
       }
       const at = volatileAt(line, quoteStarts, enclosingQuote);
-      const previous = classifications.get(line);
-      if (
-        previous === undefined ||
-        (at >= 0 && (previous < 0 || at < previous))
-      )
-        classifications.set(line, at);
+      if (at >= 0 && at < (volatileOffsets.get(line) ?? Infinity))
+        volatileOffsets.set(line, at);
     }
     lineStart = lineEnd + 1;
   }
+  return { volatileOffsets, unexamined };
+};
+
+export const addedLineChecks = (
+  file: string,
+  lines: {
+    readonly before: readonly string[];
+    readonly after: readonly string[];
+  },
+  {
+    added,
+    counted,
+  }: { readonly added: readonly string[]; readonly counted: boolean },
+): {
+  readonly wholeLines: readonly string[];
+  readonly checks: DesktopTaskCheckInput[];
+  readonly notes: FileNote[];
+} => {
+  const holding = (all: readonly string[], text: string) =>
+    all.filter((line) => line.includes(text)).length;
+  const { volatileOffsets, unexamined } = classifyAddedLines(
+    lines.after,
+    added,
+  );
   const whole: string[] = [];
   const prefixes = new Set<string>();
   let unnamed = 0;
   for (const line of added.filter((value) => !unexamined.has(value))) {
-    const at = classifications.get(line) ?? -1;
+    const at = volatileOffsets.get(line) ?? -1;
     if (at < 0) {
       whole.push(line);
       continue;
@@ -203,17 +215,13 @@ export const addedLineChecks = (
     else unnamed += 1;
   }
   return {
-    checks: [
-      ...(whole.length > 0
-        ? [{ kind: "lines_present" as const, file, lines: whole }]
-        : []),
-      ...[...prefixes].map((contains) => ({
-        kind: "line_count" as const,
-        file,
-        contains,
-        equals: holding(lines.after, contains),
-      })),
-    ],
+    wholeLines: whole,
+    checks: [...prefixes].map((contains) => ({
+      kind: "line_count",
+      file,
+      contains,
+      equals: holding(lines.after, contains),
+    })),
     notes: [
       ...(unexamined.size === 0
         ? []

@@ -34,10 +34,6 @@ const boundedInteger = (
     );
   return value;
 };
-/** Bounded nearest-neighbour diagnostic view of packed indices, not a color
- * decoder. The caller owns segment coverage; this helper also bounds every byte
- * access and allocates only the thumbnail, never a full source-size pixel array.
- */
 export function renderIndexThumbnail(
   bytes: Uint8Array,
   layout: IndexThumbnailLayout,

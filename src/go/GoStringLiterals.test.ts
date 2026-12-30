@@ -1,4 +1,4 @@
-import { readGoFixture } from "../../tests/fixtures/go/image.js";
+import { readGoFixture } from "../../tests/fixtures/go/readImage.js";
 import type { FileMapping } from "../domain/virtualFileMapping.js";
 import { expect, it } from "vitest";
 import { GO_ANALYSIS_BUDGET_DEFAULTS } from "../domain/go/goBinary.js";
@@ -851,4 +851,58 @@ it("charges and reads only the admitted bytes of distant short string candidates
   expect(payloadBytes).toBeLessThanOrEqual(
     rodata.length + placements.length * 2,
   );
+});
+
+it("rejects short readRange reads in header and string recovery as read-coverage integrity failures", async () => {
+  const fixture = createGoRodataStringFixture({
+    format: "elf",
+    rodata: PACKED_RODATA,
+    headers: [
+      {
+        section: "data",
+        offsetInSection: 8,
+        ptr: 0x102000n,
+        len: BigInt(Buffer.byteLength(LITERALS[0])),
+      },
+    ],
+  });
+  const container = await readBinaryContainerFromReader(
+    bufferByteSource(fixture.bytes, 4096),
+    "inspect_go_binary",
+    async () => {},
+  );
+  await expect(
+    recoverGoStringLiteralsFromReader(
+      {
+        size: fixture.bytes.length,
+        readRange: async (offset, length) =>
+          fixture.bytes.subarray(offset, offset + Math.max(0, length - 1)),
+      },
+      container,
+    ),
+  ).rejects.toMatchObject({
+    reason: "integrity",
+    integrityCheck: "read-coverage",
+    message: expect.stringContaining("Go string header span"),
+  });
+
+  await expect(
+    recoverGoStringLiteralsFromReader(
+      {
+        size: fixture.bytes.length,
+        readRange: async (offset, length) => {
+          const slice = fixture.bytes.subarray(offset, offset + length);
+          return offset === fixture.rodataOffset &&
+            length === Buffer.byteLength(LITERALS[0])
+            ? slice.subarray(0, Math.max(0, length - 1))
+            : slice;
+        },
+      },
+      container,
+    ),
+  ).rejects.toMatchObject({
+    reason: "integrity",
+    integrityCheck: "read-coverage",
+    message: expect.stringContaining("Go string literal"),
+  });
 });

@@ -4,8 +4,6 @@ import { structuredRasterCandidatesSchema } from "../domain/native/structuredRas
 import { evidenceResultOf } from "../contracts/toolOutputSchemaPrimitives.js";
 import { measureMcpResultWithinBudget } from "./toolResultEncoding.js";
 
-/** Images duplicate bounded data already present in Evidence, but the complete
- * wire representation must still pass the shared delivery budget. */
 export function appendIndexThumbnailContent(
   result: CallToolResult,
   blocks: CallToolResult["content"],
@@ -17,8 +15,6 @@ export function appendIndexThumbnailContent(
     combined,
     delivery.resultBudgetBytes,
   );
-  // The images duplicate PNGs already in the validated Evidence. Optional
-  // presentation must not replace a completed observation or its reference.
   return measured.ok ? combined : result;
 }
 
@@ -26,7 +22,6 @@ const structuredRasterEvidenceSchema = evidenceResultOf(
   structuredRasterCandidatesSchema,
 );
 
-/** Present only thumbnails retained in a successfully delivered raster report. */
 export function appendStructuredRasterThumbnails(
   result: CallToolResult,
   delivery: ToolResultDelivery,

@@ -168,37 +168,45 @@ export function resolveEvidenceRequest(
     : result;
 }
 
+export const summaryParentReference = (selected: unknown) => {
+  if (!isRecord(selected) || selected.operation !== "inspect_analysis_view")
+    return undefined;
+  const summary = selected.normalized_result;
+  if (
+    !isRecord(summary) ||
+    summary.kind !== "summary" ||
+    typeof summary.parent_operation !== "string" ||
+    typeof summary.parent_evidence_id !== "string"
+  )
+    return undefined;
+  return {
+    operation: summary.parent_operation,
+    source: {
+      kind: "retained-evidence",
+      evidence_id: summary.parent_evidence_id,
+    },
+  } as const;
+};
+
 export const resolveSummaryParent = <Selected>(
   selected: Selected,
   acceptsProducer: (operation: string) => boolean,
   lookup: EvidenceLookup | undefined,
   referenceScope?: EvidenceReferenceError["referenceScope"],
 ): Result<Selected | Evidence, EvidenceReferenceError> => {
-  if (!isRecord(selected) || selected.operation !== "inspect_analysis_view")
+  const reference = summaryParentReference(selected);
+  if (reference === undefined || !acceptsProducer(reference.operation))
     return ok(selected);
-  const summary = selected.normalized_result;
-  if (
-    !isRecord(summary) ||
-    summary.kind !== "summary" ||
-    typeof summary.parent_operation !== "string" ||
-    !acceptsProducer(summary.parent_operation) ||
-    typeof summary.parent_evidence_id !== "string"
-  )
-    return ok(selected);
-  const parent = resolveEvidenceInput(
-    { kind: "retained-evidence", evidence_id: summary.parent_evidence_id },
-    lookup,
-    referenceScope,
-  );
+  const parent = resolveEvidenceInput(reference.source, lookup, referenceScope);
   if (!parent.ok) return parent;
-  return parent.value.operation === summary.parent_operation
+  return parent.value.operation === reference.operation
     ? parent
     : err(
         new EvidenceReferenceError(
-          summary.parent_evidence_id,
+          reference.source.evidence_id,
           "wrong_operation",
           {
-            expected: summary.parent_operation,
+            expected: reference.operation,
             actual: parent.value.operation,
           },
         ),

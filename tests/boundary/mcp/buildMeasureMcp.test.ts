@@ -1,9 +1,13 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, it } from "vitest";
 
+import {
+  guestFileAnswerCeiling,
+  guestFileAnswerWorkingBytes,
+} from "../../../src/desktop/AgentEnvComputer.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { parseDesktopTask } from "../../../src/domain/desktop/appTask.js";
 import {
@@ -220,5 +224,43 @@ it("refuses a task the bundle does not hold before running a solve", async () =>
 
   expect(error.code).toBe("invalid_request");
   expect(error.message).toContain("add-bread");
+  expect(await runner.notes("solves.jsonl")).toEqual([]);
+});
+
+it("reports a file read budget and the exact task size before starting a solve", async () => {
+  const { runner, bundle, call } = await measure([passed()]);
+  const path = join(bundle, "tasks", "set-year.json");
+  const ceiling = guestFileAnswerCeiling();
+  const maximum = guestFileAnswerWorkingBytes(ceiling);
+  await truncate(path, maximum + 1);
+  const { error: failure } = parseMcpToolError(await call());
+  expect(failure).toMatchObject({
+    code: "resource_constraint",
+    retryable: false,
+    retry_class: "change_first",
+    details: {
+      resource: "capacity",
+      reported_limits: { max_bytes: maximum, path },
+      refusal: {
+        kind: "host_capacity",
+        operation: "measure_build_task",
+        representation: "file",
+        effective_value: maximum,
+        required_value: maximum + 1,
+        unit: "bytes",
+        derivation: {
+          source: "v8.heap_size_limit/4",
+          observed_bytes: ceiling,
+          simultaneous_copies: 3,
+        },
+        recovery: "node-heap-startup",
+        applies_at: "next_startup",
+      },
+    },
+  });
+  expect(failure.remediation.action).toContain(
+    `${String(maximum + 1)} file bytes`,
+  );
+  expect(failure.remediation.action).toContain("Restart REA");
   expect(await runner.notes("solves.jsonl")).toEqual([]);
 });

@@ -1,10 +1,11 @@
+import { providerlessMcp } from "../../support/mcp/providerlessMcp.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { expect, it, onTestFinished } from "vitest";
+import type { Client } from "@modelcontextprotocol/client";
+import { expect, it } from "vitest";
 
 import { compareProcessCaptureFiles } from "../../support/cli/processComparisonCli.js";
 import { PROCESS_PROVIDER } from "../../../src/domain/process/processEvidenceProvider.js";
@@ -24,12 +25,9 @@ import {
 } from "../../../src/domain/evidence.js";
 import { createEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import { correlateStaticAndRuntime } from "../../../src/domain/staticRuntimeCorrelation.js";
-import { createServer } from "../../../src/server/createServer.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-import { verifyReconstruction } from "../../../src/domain/reconstructionVerification.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { verifyReconstruction } from "../../support/verifyReconstruction.js";
 const providerNames = [
   "REA process capture",
   "REA deterministic process harness",
@@ -58,24 +56,7 @@ const inlineEvidence = (response: { structuredContent?: unknown }) =>
   parseEvidence(response.structuredContent);
 
 const connectedComparison = async () => {
-  const session = createTestBinarySession(() => {
-    throw new Error("Process comparison must not launch a provider");
-  });
-  const server = createServer({ kind: "session", session });
-  const client = new Client(
-    {
-      name: "process-evidence-identity",
-      version: "1",
-    },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  onTestFinished(async () => {
-    await Promise.allSettled([client.close(), server.close(), session.close()]);
-  });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const { client, session } = await providerlessMcp();
   for (const evidence of [
     FUNCTION_COMPARISON_EXAMPLE.left,
     FUNCTION_COMPARISON_EXAMPLE.right,
@@ -194,7 +175,7 @@ it("advertises the same process comparison Evidence that its example inputs prod
   const { client } = await connectedComparison();
   const response = await client.callTool({
     name: "compare_process_captures",
-    arguments: INVESTIGATION_EXAMPLES.compare_process_captures.input,
+    arguments: INVESTIGATION_EXAMPLES.compare_process_captures,
   });
   expect(response.isError, JSON.stringify(response)).not.toBe(true);
   expect(inlineEvidence(response)).toEqual(PROCESS_COMPARISON_EVIDENCE);

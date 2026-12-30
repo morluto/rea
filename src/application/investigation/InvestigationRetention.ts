@@ -4,7 +4,7 @@ import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
 import { EvidenceIntegrityError } from "../../domain/evidenceErrors.js";
 import { jsonValueValidationIssue } from "../../domain/jsonValue.js";
-import { err, ok, type Result } from "../../domain/result.js";
+import { err, type Result } from "../../domain/result.js";
 import {
   estimateJsonStorage,
   requireAuthenticationHeadroom,
@@ -74,28 +74,52 @@ export const investigationValueBytes = (
     includeSerialized: false,
   }).valueBytes;
 
-export const admitInvestigationRetention = (
+const INVESTIGATION_RETENTION_RECOVERY =
+  "Export the retained Evidence with export_evidence_bundle, then call reset_investigation, which discards every retained record of this investigation. The allowance (maximum_representation_bytes) is one quarter of the V8 heap that the REA process had available when its session started; reset_investigation keeps it. Only a larger process heap at the next REA start raises it, for example NODE_OPTIONS=--max-old-space-size=8192. Analysis settings, including delivery.cli_retained_evidence_bytes, do not change it. binary_session reports retained_representation_bytes and maximum_representation_bytes. Retention never evicts existing Evidence or Unknown history.";
+
+const INVESTIGATION_RETENTION_INVOCATION_RECOVERY =
+  "This REA invocation retains the records it produces in memory up to an allowance (maximum_representation_bytes) of one quarter of the V8 heap that the process had available when it started. Analysis settings, including delivery.cli_retained_evidence_bytes, do not change it. Request a smaller result, or start the next REA invocation with a larger process heap, for example NODE_OPTIONS=--max-old-space-size=8192. Retention never evicts existing Evidence or Unknown history.";
+
+const OVERSIZED_REQUEST_RECOVERY =
+  "This request (requested_delta_bytes) cannot fit the whole allowance (maximum_representation_bytes) even in an empty investigation, so the same call cannot succeed in this REA process, and export_evidence_bundle with reset_investigation cannot make room for it. requested_delta_bytes counts the request only until it passes the remaining space. Request a smaller result, for example semantic_analysis structure-only or fewer source_paths per analyze_javascript_application call, or restart REA with a larger process heap, for example NODE_OPTIONS=--max-old-space-size=8192; the allowance is one quarter of the V8 heap available when the session started.";
+
+const OVERSIZED_REQUEST_INVOCATION_RECOVERY =
+  "This request (requested_delta_bytes) cannot fit the whole allowance (maximum_representation_bytes) even in an empty investigation, so the same command cannot succeed with this process heap. requested_delta_bytes counts the request only until it passes the remaining space. Request a smaller result, for example --semantic-analysis structure-only or fewer --source-path values per JavaScript application analysis, or start the next REA invocation with a larger process heap, for example NODE_OPTIONS=--max-old-space-size=8192; the allowance is one quarter of the V8 heap available when the invocation started.";
+
+export interface InvestigationRetentionRequest {
+  readonly retainedBytes: number;
+  readonly deltaBytes: number;
+  readonly maximumBytes: number;
+  readonly fitsEmptyInvestigation: boolean;
+}
+
+export const investigationRetentionRefusal = (
   operation: string,
-  retainedBytes: number,
-  deltaBytes: number,
-  maximumBytes: number,
-): Result<void, AnalysisError> =>
-  retainedBytes + deltaBytes <= maximumBytes
-    ? ok(undefined)
-    : err(
-        new AnalysisResourceConstraintError(
-          operation,
-          "capacity",
-          "The investigation's retained representation allowance is exhausted.",
-          {
-            retained_representation_bytes: retainedBytes,
-            requested_delta_bytes: deltaBytes,
-            maximum_representation_bytes: maximumBytes,
+  request: InvestigationRetentionRequest,
+): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(
+    operation,
+    "capacity",
+    "The investigation's retained representation allowance is exhausted.",
+    {
+      retained_representation_bytes: request.retainedBytes,
+      requested_delta_bytes: request.deltaBytes,
+      maximum_representation_bytes: request.maximumBytes,
+    },
+    request.fitsEmptyInvestigation
+      ? {
+          measuredExhaustion: true,
+          remediationAction: INVESTIGATION_RETENTION_INVOCATION_RECOVERY,
+          continuingCallerGuidance: {
+            remediationAction: INVESTIGATION_RETENTION_RECOVERY,
           },
-          {
-            measuredExhaustion: true,
-            remediationAction:
-              "Export the retained investigation and start a new investigation, or increase the parent Node process heap before starting it. Retention never evicts existing Evidence or Unknown history.",
+        }
+      : {
+          measuredExhaustion: true,
+          retryable: false,
+          remediationAction: OVERSIZED_REQUEST_INVOCATION_RECOVERY,
+          continuingCallerGuidance: {
+            remediationAction: OVERSIZED_REQUEST_RECOVERY,
           },
-        ),
-      );
+        },
+  );

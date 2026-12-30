@@ -103,6 +103,28 @@ it("visits only valid indexed candidates before filtering and offset", () => {
   expect(projected).toEqual([9_999]);
 });
 
+it("pages valid indices in source order even after a late inversion", () => {
+  for (const indices of [
+    [0, 2, -1, 4, 6, 8],
+    [0, 2, 6, 8, -1, 4],
+  ]) {
+    const page = selectByteBoundedViewRows(
+      [0, 1, 2, 3, 4, 5, 6],
+      { offset: 2, limit: 1 },
+      {
+        candidateIndices: new Set(indices),
+        matches: undefined,
+        project: (row) => row,
+      },
+      owner,
+    );
+    expect(page).toEqual({
+      ok: true,
+      value: { rows: [4], total: 4, byte_limited: false },
+    });
+  }
+});
+
 it("keeps an empty indexed selection empty without visiting rows", () => {
   const page = selectByteBoundedViewRows(
     [1, 2, 3],
@@ -221,6 +243,35 @@ it("accounts for a nested page envelope without adding top-level items", () => {
       }),
     ),
   ).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
+});
+
+it("retains the first oversized match without replaying the page", () => {
+  const visited: number[] = [];
+  const projected: number[] = [];
+  const big = "x".repeat(ANALYSIS_VIEW_PAGE_BYTES);
+  const page = selectByteBoundedViewRowsWithSingleRowFallback(
+    [0, 1, 2, 3, 4, 5],
+    { offset: 1, limit: 3 },
+    {
+      candidateIndices: new Set([5, 3, 2, 1]),
+      matches: (row) => {
+        visited.push(row);
+        return row !== 2;
+      },
+      project: (row) => {
+        projected.push(row);
+        return { row, big };
+      },
+    },
+    owner,
+  );
+  expect(page).toEqual({
+    rows: [{ row: 3, big }],
+    total: 3,
+    byte_limited: true,
+  });
+  expect(visited).toEqual([1, 2, 3, 5]);
+  expect(projected).toEqual([3]);
 });
 
 it("retains the oversized-final-row flag only in contracts that expose it", () => {

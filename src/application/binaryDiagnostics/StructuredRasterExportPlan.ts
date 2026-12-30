@@ -24,7 +24,6 @@ export const invalid = (field: string, message: string) =>
   new AnalysisInputError(RASTER_EXPORT_OPERATION, undefined, [
     { path: [field], reason: "invalid_value", message },
   ]);
-/** Full segment-table references, never the bounded inspection projection. */
 export function reference(prepared: Prepared, range: StructuredRasterRange) {
   const offset = range.offset + prepared.logical.logicalBase;
   const traversal = referenceRasterLogicalSegments(
@@ -60,7 +59,6 @@ export interface ExportOutcome {
   status: "exported" | "skipped";
   reason?: string;
   missing_formats?: Partial<Record<"raw" | "png", MissingRasterFormat>>;
-  /** Admitted interpretations withheld by ambiguity policy, not executable export plans. */
   alternatives?: ExportAlternative[];
   hypothesis?: { bits_per_pixel: number; offset_unit: number };
   descriptor: ReturnType<typeof reference>;
@@ -86,7 +84,6 @@ export type ExportAlternative = Required<
       "matches" | "consistency" | "stride" | "covered"
     >;
   };
-/** Keep the same projected facts as an exportable candidate, without granting write eligibility. */
 function alternativeEvidence(
   prepared: Prepared,
   plan: Plan,
@@ -273,7 +270,6 @@ function familyPlan(
     registry: c,
   };
 }
-/** Rebuilt orchestration from admitted domain facts, not previous response pagination. */
 export function planExport(
   prepared: Prepared,
   input: StructuredRasterExportInput,

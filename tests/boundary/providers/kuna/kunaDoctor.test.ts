@@ -1,3 +1,4 @@
+import { createDeferred } from "../../../fixtures/deferred.js";
 import {
   chmod,
   lstat,
@@ -47,6 +48,31 @@ it("reports an unconfigured Kuna as a missing optional engine", async () => {
     ],
   });
 });
+
+test.each([
+  { name: "unset", environment: {}, configured: false },
+  { name: "empty", environment: { REA_KUNA_COMMAND: "" }, configured: false },
+  {
+    name: "set",
+    environment: { REA_KUNA_COMMAND: "/opt/kuna/bin/kuna" },
+    configured: true,
+  },
+])(
+  "reports the same configured state on an unsupported host when REA_KUNA_COMMAND is $name",
+  async ({ environment, configured }) => {
+    expect(await inspectKunaProvider(environment, "win32")).toMatchObject({
+      configured,
+      available: false,
+      checks: [
+        {
+          code: "unsupported_host",
+          classification: "unsupported_host",
+          details: { configured },
+        },
+      ],
+    });
+  },
+);
 
 it("publishes the caller's explicit settings once the installation validates", async () => {
   const root = await createTestTempDirectory("rea-kuna-doctor-");
@@ -441,6 +467,14 @@ it("projects the fake Kuna through the completed doctor workflow", async () => {
       skill: false,
       clients: [],
     });
+    expect(report).toMatchObject({
+      native_analysis: {
+        status: "available",
+        available_providers: expect.arrayContaining(["kuna"]),
+        blocking_checks: [],
+        target_support: "not_checked",
+      },
+    });
     expect(report.providerInspections).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -520,6 +554,12 @@ it.each([
       name: "version",
       ok: false,
       code: "version_unresolved",
+      details: {
+        probe_failure_reason: "process",
+        exit_code: 3,
+        signal: null,
+        deadline_ms: VERSION_PROBE_DEADLINE_MS,
+      },
     });
 });
 
@@ -531,17 +571,14 @@ it("reports a spec read that exceeds the function timeout as a failed check", as
   const specs = join(root, "specs");
   await mkdir(specs);
   await writeFile(join(specs, "x.sla"), "spec");
-  let releaseHash: () => void = () => undefined;
-  const hashReleased = new Promise<void>((resolve) => {
-    releaseHash = resolve;
-  });
+  const hashReleased = createDeferred<void>();
   const original = StableFileHash.hashStableFile;
   const hash = vi
     .spyOn(StableFileHash, "hashStableFile")
     .mockImplementation(async (path, options) => {
       if (String(path).endsWith(".sla"))
         await new Promise<void>((resolve) => {
-          void hashReleased.then(resolve);
+          void hashReleased.promise.then(resolve);
           if (options.signal?.aborted === true) resolve();
           options.signal?.addEventListener("abort", () => resolve(), {
             once: true,
@@ -571,7 +608,7 @@ it("reports a spec read that exceeds the function timeout as a failed check", as
       }),
     );
   } finally {
-    releaseHash();
+    hashReleased.resolve();
     hash.mockRestore();
   }
 });

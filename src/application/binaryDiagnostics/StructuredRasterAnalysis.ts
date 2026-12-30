@@ -36,7 +36,6 @@ export type StructuredRasterAnalysisInput = Pick<
   | "family_max_work"
 >;
 
-/** Shared preparation for discovery and export; all offsets remain materialized-relative. */
 export function prepareStructuredRasterAnalysis(
   bytes: Uint8Array,
   input: StructuredRasterAnalysisInput,

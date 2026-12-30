@@ -40,9 +40,17 @@ reset, fault, timer, and peripheral interrupt vectors rather than a hosted
   ARMv5T–v7 interworking rules differ or violate A32 alignment), `MOV pc, #imm`,
   or `SUBS pc, lr, #imm` / `MOVS pc, lr`, checking 32-byte `VBAR` alignment and
   flagging infinite self-branches (`b .`).
-- Disassemble Atmel AVR (`avr`) 2-byte `RJMP` and 4-byte `JMP` / `RETI` flash
-  interrupt vector tables (detecting 2-byte vs 4-byte slot stride from `RESET`,
-  including `rjmp; nop` slots emitted by `avr-gcc`).
+- Decode Atmel AVR (`avr`) flash interrupt vectors with 2-byte or 4-byte slots.
+  A padded `RJMP` can look like two short slots with an empty interrupt.
+  When the width is ambiguous, REA reports only RESET. Use the device layout
+  to set both `avr_slot_bytes` (CLI `--avr-slot-bytes`) and `max_entries`
+  (including RESET). This also
+  keeps trailing startup code out of the interrupt table.
+  Use the byte address of file offset zero for `base_address`. REA also reports
+  `slot_address`, `reset_code_address` and `target_code_address` in bytes.
+  For example, if a listing gives a target as program word `0x10`, look
+  for byte address `0x20` in REA. The conversion is the same for both slot
+  widths. If the listing already uses byte addresses, compare them directly.
 - Decode Motorola 68000 (`m68k`) 32-bit big-endian exception vector tables
   (`InitialSSP`, `Reset`, `BusError`, `AddressError`, `IllegalInstruction`,
   `ZeroDivide`, `CHK`, `TRAPV`, `PrivilegeViolation`, `Trace`, Line 1010/1111
@@ -71,30 +79,84 @@ rea inspect-firmware-vector-table firmware.bin \
 ```
 
 In MCP, call `inspect_firmware_vector_table` with `path`, `architecture`, and
-`base_address`, plus optional `vector_table_offset`, `max_entries`, `svd_xml`,
-`max_svd_xml_nodes`, `max_svd_expanded_chars`, `max_file_bytes`, and `detail`
-(`"complete"` or `"summary"`). When `detail: "summary"` is selected (or when
-omitted `detail` exceeds the agent response budget), complete Evidence is
-retained and individual slots, shared-handler groups, and anomalies can be paged
-with `inspect_analysis_view` (`kind: "firmware-vector-table"`, collections
-`arm_entries`, `riscv_slots`, `shared_handler_groups`, and `anomalies`, or
-`kind: "evidence-json"`).
+`base_address`, plus optional `vector_table_offset`, `avr_slot_bytes`,
+`max_entries`, `svd_xml`, `max_svd_xml_nodes`, `max_svd_expanded_chars`,
+`max_file_bytes`, and `detail` (`"complete"` or `"summary"`).
+
+`inspect_firmware_vector_table` is an agent-budget operation. With `detail`
+omitted, the CLI and an MCP session that retains Evidence and offers
+`inspect_analysis_view` return complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget)
+(32,768 bytes by default). A larger CLI result prints delivery facts and
+includes a summary only when the summary fits. Follow `delivery.next` to page a
+saved result with `inspect-analysis-view`; if the CLI saved no copy, use
+`delivery.rerun.complete` for inline output or `delivery.rerun.retained` to save
+a new bundle. `--detail complete` returns the full Evidence inline, and
+`--detail summary --evidence_output /absolute/path/vector-table.evidence.json`
+saves a bundle before printing the summary.
+
+On MCP, an over-budget result returns the retained summary when it fits and can
+be retained; if the summary is withheld, use
+`details.reported_limits.agent_budget.next` from the `resource_constraint`
+error. Other sessions return complete Evidence within the transport limit.
+Explicit `detail: "complete"` returns all decoded slots inline;
+`detail: "summary"` retains the complete Evidence and returns its summary. Page
+retained Evidence with `inspect_analysis_view` (`kind:
+"firmware-vector-table"`, collections `arm_entries`, `arm_ar_slots`,
+`riscv_slots`, `avr_slots`, `m68k_entries`, `shared_handler_groups`, and
+`anomalies`, or `kind: "evidence-json"`).
+
+## Locate an ARM vector table after a header
+
+Set `base_address` to the address of file byte zero. REA adds
+`vector_table_offset` in bytes to obtain `vector_table_address`. For example,
+if the image starts at `0x08000000` and the first 512 bytes are a header,
+the table starts at `0x08000200`.
+
+```bash
+rea inspect-firmware-vector-table firmware.bin --architecture armv7-m \
+  --base-address 0x08000000 --vector-table-offset 512 \
+  --max-entries 16 --detail complete --json
+```
+
+Check both the file offset and the mapped address. The Reset slot at file
+offset 516 has `slot_address` equal to `0x8000204`. Passing the table address
+as the base counts the header twice and shifts that slot to `0x8000404`.
+Both choices yield `vtor_aligned: true` and read the same Reset word, so
+alignment and a plausible reset handler alone cannot confirm the mapping.
+
+### Include external IRQs in the slot count
+
+The ARM M-profile example above stops at SysTick. The first 16 slots
+include InitialSP and the core exception slots. To examine external IRQ
+`n`, include at least `17 + n` entries and check that the corresponding
+four bytes are present. For IRQ 0, repeat the command with
+`--max-entries 17`. Look for `slot_index: 16` and `irq_number: 0` in
+`arm_entries`. With the 512-byte prefix, this word starts at file offset 576.
+
+The bound also affects `shared_handler_groups`. If slots 2, 3 and 16
+all contain `0x08000291`, the group for `0x8000290` lists only slots
+2 and 3 at the original limit. Raising it to 17 includes slot 16 and
+changes `slot_count` from 2 to 3.
 
 ## Provenance and limitations
 
 - Architectural slot names (`Reset`, `HardFault`, `SysTick`,
   `MachineTimerInterrupt`) carry `name_basis: "architecture_manual"`.
 - External IRQs matched through `svd_xml` carry `name_basis: "explicit_profile"`
-  and `peripheral_name`; duplicate IRQ numbers in an SVD file keep `name: null`
-  and list `ambiguous_profile_names`.
+  and `peripheral_name`. If several peripherals give the same IRQ number the
+  same name, the slot keeps that name and reports `peripheral_name: null`.
+  If the names differ, the slot reports `name: null` and lists the candidates
+  in `ambiguous_profile_names`.
 - Unmapped external IRQs keep `name: null` (`name_basis: "observed_slot"`).
 - On RISC-V, whether the CPU uses `mtvec` in `DIRECT` or `VECTORED` mode at
   runtime is determined by `csrw mtvec` code rather than the table bytes alone.
   In vectored mode slot 0 also receives every synchronous exception. A CLIC
   table (`mtvt`) holds handler addresses rather than jumps, so its slots decode
   as `unrecognized`.
-- CMSIS-SVD `<interrupt>` values are bound as ARM IRQ numbers, or as RISC-V
-  `mcause` codes 16 and up. A declaration without a name or with a value that
+- CMSIS-SVD `<interrupt>` values are bound as ARM IRQ numbers, M68000
+  user-device `irq_number` values (value `n` names slot `64 + n`, through slot
+  255), or RISC-V `mcause` codes 16 and up. A declaration without a name or with a value that
   is not a non-negative integer is reported in `anomalies` rather than dropped.
 - Slots that would lie past the end of the 32-bit address space are not
   decoded, and coverage is `partial`.

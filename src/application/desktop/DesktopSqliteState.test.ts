@@ -113,31 +113,20 @@ describe("readSqliteStateView", () => {
       ),
       "/staged/state.db",
     );
-    expect(real).toMatchObject({
-      ok: true,
-      view: {
-        tables: {
-          notes: {
-            rows: [
-              [{ real: "Infinity" }],
-              [{ real: "-Infinity" }],
-              [{ real: "-0" }],
-            ],
-          },
-        },
-      },
-    });
-    expect(text).toMatchObject({
-      ok: true,
-      view: {
-        tables: {
-          notes: {
-            rows: [["Infinity"], ["-Infinity"], ["-0"]],
-          },
-        },
-      },
-    });
     if (!real.ok || !text.ok) throw new Error("Expected readable SQLite views");
+    const notes = (rows: unknown[][]) => ({
+      tables: { notes: { primary_key: ["id"], rows } },
+    });
+    expect(real.view).toMatchObject(
+      notes([
+        [{ real: "Infinity" }],
+        [{ real: "-Infinity" }],
+        [{ real: "-0" }],
+      ]),
+    );
+    expect(text.view).toMatchObject(
+      notes([["Infinity"], ["-Infinity"], ["-0"]]),
+    );
     expect(diffStateViews("sqlite", real.view, text.view)).toMatchObject({
       added_count: 3,
       removed_count: 3,

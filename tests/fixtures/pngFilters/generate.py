@@ -49,7 +49,6 @@ def png(pixels, channels, filters):
 vectors = []
 for channels in (3, 4):
     pixels = bytearray(hashlib.shake_256(b"rea-png-filter-oracle").digest(36 * channels))
-    # Paeth ties at row 4, pixel 1: above/upper-left and left/upper-left.
     for y, x, values in ((3, 0, (20, 20)), (3, 1, (40, 10)), (4, 0, (10, 40))):
         pixels[(y * 6 + x) * channels:(y * 6 + x) * channels + 2] = bytes(values)
     original = bytes(pixels)

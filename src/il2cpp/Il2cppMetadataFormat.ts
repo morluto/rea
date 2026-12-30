@@ -1,6 +1,10 @@
 import type { BinaryReader } from "../domain/binaryContainer.js";
 export const IL2CPP_METADATA_FAILURE_REASONS = {
-  unsupported: ["unrecognized-magic", "unsupported-version"],
+  unsupported: [
+    "unrecognized-magic",
+    "unsupported-version",
+    "unsupported-layout",
+  ],
   corrupt: [
     "truncated-header",
     "unexpected-header-size",
@@ -21,9 +25,15 @@ export type Il2cppMetadataFailureReason =
 
 export const IL2CPP_METADATA_FORMAT = "il2cpp-metadata";
 
+export type Il2cppMetadataTruncatedSite = Pick<
+  TargetFailureFacts,
+  "offset" | "field"
+> & { readonly extent?: TruncatedExtent };
+
 const metadataFailure = (
   reason: Il2cppMetadataFailureReason,
   detail: string,
+  site: Il2cppMetadataTruncatedSite,
 ): ParseFailure & {
   readonly kind: "malformed" | "truncated" | "unsupported";
 } =>
@@ -36,11 +46,9 @@ const metadataFailure = (
         detail,
         undecodedContent: false,
       }
-    : {
-        kind: reason === "truncated-header" ? "truncated" : "malformed",
-        format: IL2CPP_METADATA_FORMAT,
-        detail,
-      };
+    : reason === "truncated-header"
+      ? { kind: "truncated", format: IL2CPP_METADATA_FORMAT, detail, ...site }
+      : { kind: "malformed", format: IL2CPP_METADATA_FORMAT, detail };
 
 export class Il2cppMetadataFormatFailure extends ParseFailureError<
   "malformed" | "truncated" | "unsupported"
@@ -48,9 +56,12 @@ export class Il2cppMetadataFormatFailure extends ParseFailureError<
   constructor(
     readonly reason: Il2cppMetadataFailureReason,
     message: string,
-    options?: ErrorOptions,
+    {
+      site = {},
+      ...options
+    }: ErrorOptions & { readonly site?: Il2cppMetadataTruncatedSite } = {},
   ) {
-    super(metadataFailure(reason, `${reason}: ${message}`), options);
+    super(metadataFailure(reason, `${reason}: ${message}`, site), options);
     this.name = "Il2cppMetadataFormatFailure";
   }
 }
@@ -107,3 +118,7 @@ import {
   ParseFailureError,
   type ParseFailure,
 } from "../domain/parseFailure.js";
+import type {
+  TargetFailureFacts,
+  TruncatedExtent,
+} from "../domain/targetFailure.js";

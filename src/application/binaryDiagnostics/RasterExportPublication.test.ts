@@ -8,7 +8,11 @@ import {
   ArtifactReaderFailure,
   SafeOutputTree,
 } from "../../resources/index.js";
-import { RasterExportPublication } from "./RasterExportPublication.js";
+import {
+  RASTER_EXPORT_LIMITS,
+  rasterExportCapacity,
+  RasterExportPublication,
+} from "./RasterExportPublication.js";
 const observation = (result: { value: number }) =>
   createEvidence(
     { path: "/synthetic-source", format: "file", sha256: "0".repeat(64) },
@@ -23,6 +27,23 @@ const observation = (result: { value: number }) =>
       locations: [],
     },
   );
+it("reports distinct resource and derived file ceilings", () => {
+  expect(RASTER_EXPORT_LIMITS.output_files).toBe(
+    RASTER_EXPORT_LIMITS.resource_outcomes * 2 + 2,
+  );
+  for (const ceiling of ["resource_outcomes", "output_files"] as const) {
+    expect(rasterExportCapacity("capacity", ceiling)).toMatchObject({
+      recovery: {
+        retryable: false,
+        fixedAllowance: {
+          name: `Raster export ${ceiling}`,
+          limit: RASTER_EXPORT_LIMITS[ceiling],
+          unit: "items",
+        },
+      },
+    });
+  }
+});
 it("publishes exclusive verified files and preserves existing output", async () => {
   const root = await createTestTempDirectory("rea-publication-");
   const output = join(root, "output");
@@ -203,7 +224,6 @@ it("does not clear unrelated producer cleanup after rolling back the output", as
   const root = await createTestTempDirectory("rea-publication-producer-");
   const output = join(root, "output");
   const p = new RasterExportPublication();
-  // Use the same label to ensure attribution depends on ownership, not paths.
   const producerFailure = new ArtifactReaderFailure("io", "producer failed", {
     cleanup: { reason: "source close failed", resources: [output] },
   });

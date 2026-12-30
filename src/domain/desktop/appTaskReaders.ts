@@ -296,7 +296,8 @@ const answerSchema = z.union([
 ]);
 
 export const readerAnswerView = (stdout: string): TaskFileView | undefined => {
-  const last = stdout.trim().split("\n").at(-1) ?? "";
+  const output = stdout.trim();
+  const last = output.slice(output.lastIndexOf("\n") + 1);
   let parsed: unknown;
   try {
     parsed = JSON.parse(last);

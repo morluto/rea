@@ -5,7 +5,11 @@ import {
   assertArtifactReadActive,
   artifactSelectedPathErrno,
 } from "./ArtifactFileOperation.js";
-import { ArtifactReaderFailure, malformedArtifact } from "./ArtifactReader.js";
+import {
+  assertArtifactReadLength,
+  ArtifactReaderFailure,
+  malformedArtifact,
+} from "./ArtifactReader.js";
 import type { ArtifactResourceScope } from "./ArtifactResourceScope.js";
 import { hashStableRootArtifactHandle } from "./StableRootArtifact.js";
 import { targetDigestChangedFailure } from "./withArtifactTargetIdentity.js";
@@ -109,12 +113,12 @@ export const withMachoTargetSource = <T>(
             length,
             () => assertArtifactReadActive(signal),
           );
-          if (bytes.byteLength !== length)
-            throw new ArtifactReaderFailure(
-              "integrity",
-              "Mach-O source changed during slice read.",
-              { integrityCheck: "read-coverage" },
-            );
+          assertArtifactReadLength(
+            "Mach-O slice",
+            sliceOffset + offset,
+            length,
+            bytes.byteLength,
+          );
           return bytes;
         },
       };

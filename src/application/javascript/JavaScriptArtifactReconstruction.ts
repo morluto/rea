@@ -1,9 +1,14 @@
 import { javaScriptSemanticPrecisionControls } from "./JavaScriptSemanticPrecisionControls.js";
 import type { JavaScriptMemberMutationAllowance } from "../../domain/javascript/javascriptSemanticWorkAllowance.js";
 import { discoverJavaScriptPreloadPaths } from "./JavaScriptPreloadDiscovery.js";
-import { artifactNameForClassification } from "../../domain/artifactNameSelection.js";
+import {
+  selectsAsarArchive,
+  asarUnpackedPath,
+} from "../../domain/artifactNameSelection.js";
 import type { AnalysisSettingValues } from "../../domain/analysisSettings.js";
+import { currentAnalysisRefusalSpelling } from "../../domain/analysisRefusalSpelling.js";
 import { selectedAnalysisSetting } from "../../domain/analysisSettingDefinitions.js";
+import { withCacheOutsideInput } from "../../filesystem/cacheWriteScope.js";
 import { absoluteCallerPath } from "../../filesystem/callerPath.js";
 import {
   DEFAULT_ASAR_HEADER_ADMISSION,
@@ -12,10 +17,13 @@ import {
 import { constants, type Stats } from "node:fs";
 import { buildJavaScriptRouteInventorySteps } from "../../domain/javascript/javascriptRouteInventory.js";
 import { access, realpath, stat } from "node:fs/promises";
+import { basename, dirname } from "node:path";
 import { setImmediate } from "node:timers/promises";
 
 import {
+  absoluteArtifactPathBasename,
   type ArtifactResourceScope,
+  normalizeArtifactPath,
   unsupportedArtifact,
 } from "../../resources/index.js";
 import {
@@ -27,6 +35,7 @@ import {
 import { createJavaScriptArtifactReader as createReader } from "../../artifacts/javascript/JavaScriptArtifactReader.js";
 import {
   JAVASCRIPT_ABSENT_INPUT_OPERATIONS,
+  isJavaScriptSourcePath,
   javaScriptAbsentInputDiagnostics,
   javaScriptApplicationInputPresence,
 } from "../../domain/javascript/javascriptArtifactFiles.js";
@@ -77,6 +86,12 @@ export interface JavaScriptArtifactReconstructionResult extends Readonly<
   readonly limitations: readonly string[];
 }
 
+interface SelectedInput {
+  readonly selectedPath: string;
+  readonly path: string;
+  readonly metadata: Stats;
+}
+
 export const reconstructJavaScriptArtifact = async (
   input: AnalyzeJavaScriptApplicationInput,
   scope: ArtifactResourceScope,
@@ -86,8 +101,11 @@ export const reconstructJavaScriptArtifact = async (
   asarHeaderAdmission: AsarHeaderAdmission = DEFAULT_ASAR_HEADER_ADMISSION,
   overrides?: Readonly<Partial<AnalysisSettingValues>>,
   memberMutationAllowance?: JavaScriptMemberMutationAllowance,
-): Promise<JavaScriptArtifactReconstructionResult> =>
-  scope.run(async () => {
+): Promise<JavaScriptArtifactReconstructionResult> => {
+  const reconstruct = async (
+    { selectedPath, path }: SelectedInput,
+    format: "asar" | "directory",
+  ): Promise<JavaScriptArtifactReconstructionResult> => {
     const reportPhase = async (
       phase: string,
       message: string,
@@ -100,10 +118,6 @@ export const reconstructJavaScriptArtifact = async (
       });
       await checkpointJavaScriptAnalysis(signal);
     };
-    assertReconstructionActive(signal);
-    const selectedPath = absoluteCallerPath(input.input_path);
-    const { path, metadata } = await resolveSelectedInput(selectedPath);
-    const format = resolveFormat(path, metadata, input, selectedPath);
     const snapshot = await scanCanonicalArtifactInventoryInScope(
       path,
       {
@@ -158,6 +172,7 @@ export const reconstructJavaScriptArtifact = async (
           kind: "artifact-inventory",
           inventory: snapshot,
         });
+      assertReconstructionActive(signal);
       if (javaScriptApplicationInputPresence(files, snapshot) === "absent")
         throw unrecognizedTarget(
           OPERATION,
@@ -382,6 +397,9 @@ export const reconstructJavaScriptArtifact = async (
                           ? "Script parsing recovered from errors"
                           : null)),
                 facts: javascript?.routes ?? null,
+                route_enumeration_partial:
+                  javascript?.analysis_coverage.examination.refused_phase ===
+                  "member-mutations",
               })),
             ...files.unavailable_relevant_files
               .filter((file) => file.kind === "javascript")
@@ -477,21 +495,46 @@ export const reconstructJavaScriptArtifact = async (
     if (reconstructionOutcome.kind === "failed")
       throw reconstructionOutcome.cause;
     return reconstructionOutcome.result;
+  };
+  return scope.run(async () => {
+    assertReconstructionActive(signal);
+    const selected = await resolveSelectedInput(
+      absoluteCallerPath(input.input_path),
+      signal,
+    );
+    const format = resolveFormat(
+      selected.path,
+      selected.metadata,
+      input,
+      selected.selectedPath,
+    );
+    const directory =
+      format === "asar"
+        ? asarUnpackedPath(selected.selectedPath)
+        : selected.path;
+    return withCacheOutsideInput(directory, () =>
+      reconstruct(selected, format),
+    );
   });
+};
 
 const OPERATION = "analyze_javascript_application";
 
 const resolveSelectedInput = async (
   inputPath: string,
-): Promise<{ readonly path: string; readonly metadata: Stats }> => {
+  signal: AbortSignal | undefined,
+): Promise<SelectedInput> => {
   try {
     const metadata = await stat(inputPath);
+    assertReconstructionActive(signal);
     const path = await realpath(inputPath);
+    assertReconstructionActive(signal);
     await access(
       path,
       metadata.isDirectory() ? constants.R_OK | constants.X_OK : constants.R_OK,
     );
-    return { path, metadata };
+    assertReconstructionActive(signal);
+    return { selectedPath: inputPath, path, metadata };
   } catch (cause: unknown) {
     const code =
       cause instanceof Error && "code" in cause ? String(cause.code) : "";
@@ -527,6 +570,43 @@ const selectedInputResolutionMessage = (
     ? `Selected input path exceeds the host path or component length limit (ENAMETOOLONG): ${inputPath}`
     : `Selected input path could not be resolved because symbolic-link traversal looped or exceeded the host limit (ELOOP): ${inputPath}`;
 
+const singleFileRefusal = (
+  inputPath: string,
+  resolvedPath: string,
+  metadata: Stats,
+): AnalysisError => {
+  const accepted =
+    "JavaScript application analysis accepts only a directory or an .asar file.";
+  const filename = basename(resolvedPath);
+  if (
+    !metadata.isFile() ||
+    !isJavaScriptSourcePath(filename) ||
+    absoluteArtifactPathBasename(filename) !== undefined
+  )
+    return unsupportedTarget(
+      OPERATION,
+      inputPath,
+      "file",
+      `${accepted} Select an extracted application directory, an app bundle, or an .asar file such as Contents/Resources/app.asar.`,
+    );
+  const name = normalizeArtifactPath(filename);
+  const directory = dirname(resolvedPath);
+  const spelling = currentAnalysisRefusalSpelling();
+  const recovery = `Select the containing directory ${JSON.stringify(directory)} and name this file in ${spelling.control("source_paths", OPERATION)} as ${JSON.stringify(name)} on ${spelling.call(OPERATION)}. Only the named file is analyzed, but the inventory still covers the whole directory; if that directory is large, select one that holds only the application files.`;
+  return unsupportedTarget(
+    OPERATION,
+    inputPath,
+    "file",
+    `${accepted} ${recovery}`,
+    {
+      diagnostics: {
+        suggested_arguments: { input_path: directory, source_paths: [name] },
+      },
+      selectorRecovery: [{ kind: "text", text: recovery }],
+    },
+  );
+};
+
 const resolveFormat = (
   path: string,
   metadata: Stats,
@@ -535,19 +615,11 @@ const resolveFormat = (
 ): "asar" | "directory" => {
   const observed = metadata.isDirectory()
     ? "directory"
-    : metadata.isFile() &&
-        artifactNameForClassification(selectedPath, path)
-          .toLowerCase()
-          .endsWith(".asar")
+    : metadata.isFile() && selectsAsarArchive(selectedPath, path)
       ? "asar"
       : undefined;
   if (observed === undefined)
-    throw unsupportedTarget(
-      OPERATION,
-      input.input_path,
-      "file",
-      "JavaScript application analysis accepts only a directory or an .asar file. Select an extracted application directory, an app bundle, or an .asar file such as Contents/Resources/app.asar.",
-    );
+    throw singleFileRefusal(input.input_path, path, metadata);
   if (input.format !== "auto" && input.format !== observed)
     throw new AnalysisInputError(OPERATION, undefined, [
       {

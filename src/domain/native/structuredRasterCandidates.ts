@@ -159,7 +159,6 @@ export function refineStructuredControls(
 }
 export const inspectStructuredRasterCandidatesInputSchema =
   structuredRasterInputShape.superRefine(refineStructuredControls);
-/** Caller-supplied controls preserve omission; resolved defaults are reported separately. */
 export const structuredRasterRequestShape = structuredRasterInputShape.extend({
   max_file_bytes: rasterFileBytesSchema.optional(),
   color_policy: structuredRasterInputShape.shape.color_policy

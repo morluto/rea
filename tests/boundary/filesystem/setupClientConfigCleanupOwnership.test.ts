@@ -22,11 +22,16 @@ import { planIntegrationMaintenance } from "../../../src/application/UpdateMaint
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import { ok } from "../../../src/domain/result.js";
 import type { DoctorHost } from "../../../src/application/Doctor.js";
+import { createDoctorHostFixture } from "../../../src/application/Doctor.fixture.js";
 import { ConfigurationError } from "../../../src/domain/configurationErrors.js";
 import {
   filterClientsNeedingConfigure,
   systemSetupHost,
 } from "../../../src/application/SetupHost.js";
+import { FakeSetupHost } from "../../../src/application/Setup.fixture.js";
+import { discoverSetupState } from "../../../src/application/SetupPlan.js";
+import type { SupportedClientName } from "../../../src/application/SupportedClients.js";
+import * as clientLocations from "../../../src/application/SupportedClientLocations.js";
 import { RegularFileCleanupFailure } from "../../../src/filesystem/OwnedRegularFile.js";
 import { configureDetectedClients } from "../../../src/application/SetupClients.js";
 import { configureClientConfiguration } from "../../../src/application/SetupClientConfiguration.js";
@@ -107,16 +112,44 @@ const holdReadHandle = (
   };
 };
 
-const preparedVsCodeSetupHost = async (prefix: string) => {
-  const home = await createTestTempDirectory(prefix);
+const registrationCommand = ["npx", "-y", "rea-agents@6.6.0", "mcp"] as const;
+
+const jsonClient = (name: "cursor" | "freebuff", configPath: string) => ({
+  name,
+  registrationProfile: supportedClientRegistrationProfile(name),
+  format: "json" as const,
+  configPath,
+});
+
+const writeFixture = async (path: string, content: string | Buffer) => {
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, content);
+};
+
+const uninstallHost = (home: string) =>
+  systemUninstallHost(home, undefined, { HOME: home }, "linux");
+
+const linuxSetupClient = async (
+  home: string,
+  id: SupportedClientName,
+  environment: NodeJS.ProcessEnv = {},
+) => {
   const host = systemSetupHost(
     { platform: "linux", homeDirectory: home } as DoctorHost,
-    { HOME: home, XDG_CONFIG_HOME: join(home, "xdg") },
+    { HOME: home, ...environment },
   );
   const client = (await host.supportedClients()).find(
-    ({ name }) => name === "vscode",
+    ({ name }) => name === id,
   );
-  if (client === undefined) throw new Error("VS Code setup client missing");
+  if (client === undefined) throw new Error(`${id} setup client missing`);
+  return { host, client };
+};
+
+const preparedVsCodeSetupHost = async (prefix: string) => {
+  const home = await createTestTempDirectory(prefix);
+  const { host, client } = await linuxSetupClient(home, "vscode", {
+    XDG_CONFIG_HOME: join(home, "xdg"),
+  });
   await mkdir(dirname(client.configPath), { recursive: true });
   return { home, host, client };
 };
@@ -150,16 +183,9 @@ it("retains invalid UTF-8 diagnostics and the uninstall read owner when close fa
     path,
     "held uninstall handle",
   );
-  const host = systemUninstallHost(home, undefined, { HOME: home }, "linux");
+  const host = uninstallHost(home);
   try {
-    expect(
-      await host.removeClient({
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        format: "json",
-        configPath: path,
-      }),
-    ).toMatchObject({
+    expect(await host.removeClient(jsonClient("cursor", path))).toMatchObject({
       status: "failed",
       detail: expect.stringContaining("not valid UTF-8"),
     });
@@ -177,27 +203,17 @@ it("retains invalid UTF-8 diagnostics and the uninstall read owner when close fa
 it("stops uninstall and retains the backup read owner when its close fails", async () => {
   const home = await createTestTempDirectory("rea-uninstall-backup-close-");
   const path = join(home, "client.json");
-  const client = {
-    name: "cursor",
-    registrationProfile: supportedClientRegistrationProfile("cursor"),
-    format: "json",
-    configPath: path,
-  } as const;
+  const client = jsonClient("cursor", path);
   await writeFile(path, '{"keep":"before setup"}\n');
   expect(
-    await configureClientConfiguration(client, {}, [
-      "npx",
-      "-y",
-      "rea-agents@6.6.0",
-      "mcp",
-    ]),
+    await configureClientConfiguration(client, {}, registrationCommand),
   ).toMatchObject({ status: "configured" });
   const configured = await readFile(path, "utf8");
   const { closeAttempts, release } = holdReadHandle(
     `${path}.rea.backup`,
     "held backup handle",
   );
-  const host = systemUninstallHost(home, undefined, { HOME: home }, "linux");
+  const host = uninstallHost(home);
   try {
     expect(await host.removeClient(client)).toEqual({
       name: "cursor",
@@ -239,7 +255,7 @@ it("reports a completed uninstall edit while publication cleanup remains owned",
     stagingDirectory = directory;
     return true;
   }, "held configuration publication handle");
-  const host = systemUninstallHost(home, undefined, { HOME: home }, "linux");
+  const host = uninstallHost(home);
   try {
     const result = await runUninstall(true, host);
     if (stagingDirectory === undefined)
@@ -274,14 +290,7 @@ it.each(["owned registration", "shadowed duplicate"] as const)(
   "stops uninstall and preserves managed data after a $0 ownership read cannot close",
   async (scenario) => {
     const home = await createTestTempDirectory("rea-freebuff-ownership-close-");
-    const setupHost = systemSetupHost(
-      { platform: "linux", homeDirectory: home } as DoctorHost,
-      { HOME: home },
-    );
-    const client = (await setupHost.supportedClients()).find(
-      ({ name }) => name === "freebuff",
-    );
-    if (client === undefined) throw new Error("freebuff client missing");
+    const { client } = await linuxSetupClient(home, "freebuff");
     const path = client.configPath;
     await mkdir(dirname(path), { recursive: true });
     if (scenario === "shadowed duplicate") {
@@ -292,20 +301,14 @@ it.each(["owned registration", "shadowed duplicate"] as const)(
     } else {
       await writeFile(path, '{"mcpServers":{"other":{"command":"other"}}}');
       expect(
-        await configureClientConfiguration(client, {}, [
-          "npx",
-          "-y",
-          "rea-agents@6.6.0",
-          "mcp",
-        ]),
+        await configureClientConfiguration(client, {}, registrationCommand),
       ).toMatchObject({ status: "configured" });
     }
     const registration = await readFile(path, "utf8");
     const marker = join(home, ".rea", "cache", "marker");
-    await mkdir(dirname(marker), { recursive: true });
-    await writeFile(marker, "managed data");
+    await writeFixture(marker, "managed data");
     const { release } = holdReadHandle(path, "held ownership read handle");
-    const host = systemUninstallHost(home, undefined, { HOME: home }, "linux");
+    const host = uninstallHost(home);
     try {
       const result = await runUninstall(true, host);
       expect(result.status).toBe("failed");
@@ -331,28 +334,19 @@ it.each(["owned registration", "shadowed duplicate"] as const)(
 
 it("stops removal when a completed reread leaves its handle unreleased", async () => {
   const home = await createTestTempDirectory("rea-freebuff-reread-leak-");
-  const setupHost = systemSetupHost(
-    { platform: "linux", homeDirectory: home } as DoctorHost,
-    { HOME: home },
-  );
-  const client = (await setupHost.supportedClients()).find(
-    ({ name }) => name === "freebuff",
-  );
-  if (client === undefined) throw new Error("freebuff client missing");
-  await mkdir(dirname(client.configPath), { recursive: true });
-  await writeFile(
+  const { client } = await linuxSetupClient(home, "freebuff");
+  await writeFixture(
     client.configPath,
     '{"mcpServers":{"rea":{"command":"foreign-server","args":[]}}}',
   );
   const marker = join(home, ".rea", "cache", "marker");
-  await mkdir(dirname(marker), { recursive: true });
-  await writeFile(marker, "managed data");
+  await writeFixture(marker, "managed data");
   const { hold, release } = holdReadHandle(
     client.configPath,
     "held removal reread handle",
     false,
   );
-  const base = systemUninstallHost(home, undefined, { HOME: home }, "linux");
+  const base = uninstallHost(home);
   const host = {
     ...base,
     inspectSkill: async () => {
@@ -403,12 +397,7 @@ it("keeps the shared registration fail-closed when ZCode's probe is unresolved",
         )
       : actualFs.lstat(path),
   );
-  const unresolved = systemUninstallHost(
-    home,
-    undefined,
-    { HOME: home },
-    "linux",
-  );
+  const unresolved = uninstallHost(home);
   try {
     const rows = (await unresolved.clients()).filter(
       (candidate) => candidate.configPath === fallback,
@@ -426,7 +415,7 @@ it("keeps the shared registration fail-closed when ZCode's probe is unresolved",
     await unresolved.close?.();
   }
   lstatMock.mockImplementation((...args) => actualFs.lstat(...args));
-  const absent = systemUninstallHost(home, undefined, { HOME: home }, "linux");
+  const absent = uninstallHost(home);
   try {
     const rows = (await absent.clients()).filter(
       (candidate) => candidate.configPath === fallback,
@@ -454,17 +443,12 @@ it("removes a shared registration once and reports that outcome to both clients"
   await mkdir(join(home, ".config", "freebuff-desktop"), { recursive: true });
   expect(
     await configureClientConfiguration(
-      {
-        name: "freebuff",
-        registrationProfile: supportedClientRegistrationProfile("freebuff"),
-        format: "json",
-        configPath: shared,
-      },
+      jsonClient("freebuff", shared),
       {},
-      ["npx", "-y", "rea-agents@6.6.0", "mcp"],
+      registrationCommand,
     ),
   ).toMatchObject({ status: "configured" });
-  const host = systemUninstallHost(home, undefined, { HOME: home }, "linux");
+  const host = uninstallHost(home);
   try {
     const result = await runUninstall(false, host);
     expect(result.status).toBe("complete");
@@ -584,20 +568,13 @@ it("does not treat a dangling FreeBuff profile link as installed", async () => {
   const shared = join(home, ".agents", "mcp.json");
   const profile = join(home, ".config", "freebuff-desktop");
   const cursor = join(home, ".cursor", "mcp.json");
-  await mkdir(dirname(shared), { recursive: true });
-  await writeFile(shared, "{ not json");
-  await mkdir(dirname(cursor), { recursive: true });
-  await writeFile(cursor, '{"keep":"before setup"}\n');
+  await writeFixture(shared, "{ not json");
+  await writeFixture(cursor, '{"keep":"before setup"}\n');
   expect(
     await configureClientConfiguration(
-      {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        format: "json",
-        configPath: cursor,
-      },
+      jsonClient("cursor", cursor),
       {},
-      ["npx", "-y", "rea-agents@6.6.0", "mcp"],
+      registrationCommand,
     ),
   ).toMatchObject({ status: "configured" });
   lstatMock.mockImplementation((path) =>
@@ -619,7 +596,7 @@ it("does not treat a dangling FreeBuff profile link as installed", async () => {
         )
       : actualFs.realpath(path),
   );
-  const host = systemUninstallHost(home, undefined, { HOME: home }, "linux");
+  const host = uninstallHost(home);
   try {
     const result = await runUninstall(false, host);
     expect(result.status).toBe("complete");
@@ -639,29 +616,20 @@ it("does not treat a dangling FreeBuff profile link as installed", async () => {
 
 it("serves a completed removal reread when its close retry releases the handle", async () => {
   const home = await createTestTempDirectory("rea-freebuff-reread-close-");
-  const setupHost = systemSetupHost(
-    { platform: "linux", homeDirectory: home } as DoctorHost,
-    { HOME: home },
-  );
-  const client = (await setupHost.supportedClients()).find(
-    ({ name }) => name === "freebuff",
-  );
-  if (client === undefined) throw new Error("freebuff client missing");
-  await mkdir(dirname(client.configPath), { recursive: true });
-  await writeFile(
+  const { client } = await linuxSetupClient(home, "freebuff");
+  await writeFixture(
     client.configPath,
     '{"mcpServers":{"rea":{"command":"foreign-server","args":[]}}}',
   );
   const cacheOwned = join(home, ".rea", "cache", "owned");
-  await mkdir(dirname(cacheOwned), { recursive: true });
-  await writeFile(cacheOwned, "owned\n");
+  await writeFixture(cacheOwned, "owned\n");
   const { hold, release } = holdReadHandle(
     client.configPath,
     "held removal reread handle",
     false,
     1,
   );
-  const base = systemUninstallHost(home, undefined, { HOME: home }, "linux");
+  const base = uninstallHost(home);
   const host = {
     ...base,
     inspectSkill: async () => {
@@ -693,14 +661,8 @@ describe("ZCode fallback cleanup ownership", () => {
     "retains a failed ZCode fallback close during %s until host cleanup",
     async (operation) => {
       const home = await createTestTempDirectory("rea-zcode-fallback-close-");
-      const host = systemSetupHost(
-        { platform: "linux", homeDirectory: home } as DoctorHost,
-        { HOME: home },
-      );
-      const client = (await host.supportedClients()).find(
-        ({ name }) => name === "zcode",
-      );
-      if (client?.zcodeFallbackPath === undefined)
+      const { host, client } = await linuxSetupClient(home, "zcode");
+      if (client.zcodeFallbackPath === undefined)
         throw new Error("ZCode fallback path missing");
       const fallback = client.zcodeFallbackPath;
       await mkdir(dirname(fallback), { recursive: true });
@@ -713,18 +675,8 @@ describe("ZCode fallback cleanup ownership", () => {
       try {
         const action =
           operation === "preflight"
-            ? host.inspectClientConfiguration?.(client, {}, [
-                "npx",
-                "-y",
-                "rea-agents@6.6.0",
-                "mcp",
-              ])
-            : host.configureClient(client, {}, [
-                "npx",
-                "-y",
-                "rea-agents@6.6.0",
-                "mcp",
-              ]);
+            ? host.inspectClientConfiguration?.(client, {}, registrationCommand)
+            : host.configureClient(client, {}, registrationCommand);
         if (action === undefined) throw new Error("setup preflight missing");
         await expect(action).rejects.toMatchObject({
           _tag: "ConfigurationError",
@@ -768,14 +720,14 @@ describe("setup client configuration cleanup ownership", () => {
           host,
           [client],
           { providerEnvironment: {} },
-          ["npx", "-y", "rea-agents@6.6.0", "mcp"],
+          registrationCommand,
         )
           .then((detectedClients) =>
             configureDetectedClients({
               host,
               detectedClients,
               providerEnvironment: {},
-              command: ["npx", "-y", "rea-agents@6.6.0", "mcp"],
+              command: registrationCommand,
               clients: {},
               appliedActions: [],
             }),
@@ -842,12 +794,11 @@ describe("setup client configuration cleanup ownership", () => {
     });
 
     let hostCloseFinished = false;
-    const alignment = host.clientNeedsConfigure(client, {}, [
-      "npx",
-      "-y",
-      "rea-agents@6.6.0",
-      "mcp",
-    ]);
+    const alignment = host.clientNeedsConfigure(
+      client,
+      {},
+      registrationCommand,
+    );
     let closeResult: ReturnType<NonNullable<typeof host.close>> | undefined;
     await withVerifierCleanup(async () => {
       await configurationRead.reached(alignment, "configuration read");
@@ -860,12 +811,7 @@ describe("setup client configuration cleanup ownership", () => {
       });
 
       const lateAdmission = await host
-        .clientNeedsConfigure(client, {}, [
-          "npx",
-          "-y",
-          "rea-agents@6.6.0",
-          "mcp",
-        ])
+        .clientNeedsConfigure(client, {}, registrationCommand)
         .then(
           () => undefined,
           (cause: unknown) => cause,
@@ -1008,8 +954,7 @@ it.each(unscopedRegistrationReaders)(
 it("keeps a supplied registration scope responsible for diagnostics and cleanup retry", async () => {
   const home = await createTestTempDirectory("rea-registration-scoped-close-");
   const config = join(home, ".cursor/mcp.json");
-  await mkdir(dirname(config), { recursive: true });
-  await writeFile(
+  await writeFixture(
     config,
     '{"mcpServers":{"rea":{"command":"npx","args":["-y","rea-agents@6.6.0","mcp"]}}}',
   );
@@ -1116,8 +1061,7 @@ it.each([
     const home = await createTestTempDirectory("rea-opencode-upper-close-");
     await mkdir(join(home, ".config", "opencode"), { recursive: true });
     const path = join(home, relative);
-    await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, content);
+    await writeFixture(path, content);
     const { closeAttempts, release } = holdReadHandle(path, "held upper file");
     const resources = new ArtifactResourceScope();
     try {
@@ -1142,6 +1086,61 @@ it.each([
     } finally {
       release();
       await resources.close();
+    }
+  },
+);
+
+it.each([false, true])(
+  "reads the OpenCode setup inventory once when descriptor close fails: %s",
+  async (failClose) => {
+    const home = await createTestTempDirectory("rea-setup-opencode-discovery-");
+    const configHome = join(home, ".config");
+    await mkdir(join(configHome, "opencode"), { recursive: true });
+    const path = join(home, "system", "opencode.json");
+    await writeFixture(path, "{}");
+    const systemPaths = vi
+      .spyOn(clientLocations, "openCodeSystemConfigPaths")
+      .mockReturnValue([path]);
+    const { closeAttempts, release } = holdReadHandle(
+      path,
+      "held setup discovery descriptor",
+      failClose,
+    );
+    const host = systemSetupHost(
+      createDoctorHostFixture({ platform: "linux", homeDirectory: home }),
+      { HOME: home, XDG_CONFIG_HOME: configHome },
+    );
+    const supported = vi.spyOn(host, "supportedClients");
+    try {
+      const discovery = await discoverSetupState({
+        host,
+        initialDoctor: await new FakeSetupHost("linux").doctor(),
+        providerConfigured: true,
+        forceHopperInstall: false,
+        proposeHopper: false,
+      });
+      expect(new Set(closeAttempts).size).toBe(1);
+      const row = discovery.clients.find(({ name }) => name === "opencode");
+      expect(row?.name).toBe("opencode");
+      expect(discovery.detectedClientIds.includes("opencode")).toBe(!failClose);
+      if (failClose) {
+        expect(row).toMatchObject({
+          configPath: path,
+          configPathError: expect.stringContaining(
+            "Regular file cleanup failed",
+          ),
+        });
+        await expectCloseReclaimsHandle(host, closeAttempts, release);
+      }
+      expect(closeAttempts.every(({ fd }) => fd === -1)).toBe(true);
+    } finally {
+      const initialInventory = supported.mock.results[0];
+      if (initialInventory?.type === "return")
+        await initialInventory.value.catch(() => undefined);
+      await cleanupHeldHandle(host, release);
+      for (const handle of new Set(closeAttempts))
+        if (handle.fd !== -1) await handle.close();
+      systemPaths.mockRestore();
     }
   },
 );

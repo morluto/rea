@@ -8,7 +8,7 @@ import {
 import type { AnalysisError } from "../analysisErrorBase.js";
 import {
   immutableJsonSnapshotMember,
-  cachedImmutableJsonIndex,
+  isImmutableJsonSnapshot,
 } from "../immutableJson.js";
 import type { BinaryLayout } from "../native/binaryLayout.js";
 import { err, ok, type Result } from "../result.js";
@@ -28,6 +28,9 @@ import {
 } from "./analysisViewCoverage.js";
 
 type LayoutName = BinaryLayout["sections"][number]["name"];
+type NamedLayoutRows = readonly { readonly name: LayoutName }[];
+
+const LAYOUT_NAMES_PER_CHECKPOINT = 128;
 
 const layoutUnknowns = (layout: BinaryLayout): readonly string[] => {
   const unknowns = [
@@ -44,45 +47,44 @@ const layoutUnknowns = (layout: BinaryLayout): readonly string[] => {
   return unknowns;
 };
 
-const layoutNameIndex = cachedImmutableJsonIndex(
-  (
-    rows: readonly { readonly name: LayoutName }[],
-  ): ReadonlyMap<string, readonly number[]> => {
-    const built = new Map<string, number[]>();
-    for (let i = 0; i < rows.length; i += 1) {
-      const row = rows[i]!;
-      if (row.name.unknown_reason !== null || row.name.bytes_base64 === null)
-        continue;
-      appendToMapList(built, row.name.bytes_base64, i);
-    }
-    return built;
-  },
-);
+const layoutNameIndexes = new WeakMap<
+  NamedLayoutRows,
+  ReadonlyMap<string, readonly number[]>
+>();
 
-const namedRowIndices = (
-  rows: readonly { readonly name: LayoutName }[],
+function* namedRowIndices(
+  rows: NamedLayoutRows,
   name: string,
-): readonly number[] => {
+): Generator<void, readonly number[]> {
   const bytes = Buffer.from(name, "utf8");
   if (bytes.toString("utf8") !== name) return [];
   const encoded = bytes.toString("base64");
-  const indexed = layoutNameIndex(rows);
+  const indexed = layoutNameIndexes.get(rows);
   if (indexed !== undefined) return indexed.get(encoded) ?? [];
+
+  const built = isImmutableJsonSnapshot(rows)
+    ? new Map<string, number[]>()
+    : undefined;
   const matches: number[] = [];
   for (let index = 0; index < rows.length; index += 1) {
-    const row = rows[index]!;
-    if (row.name.unknown_reason === null && row.name.bytes_base64 === encoded)
-      matches.push(index);
+    if (index > 0 && index % LAYOUT_NAMES_PER_CHECKPOINT === 0) yield;
+    const { bytes_base64, unknown_reason } = rows[index]!.name;
+    if (unknown_reason !== null || bytes_base64 === null) continue;
+    if (built !== undefined) appendToMapList(built, bytes_base64, index);
+    else if (bytes_base64 === encoded) matches.push(index);
   }
-  return matches;
-};
+  yield;
+  if (built === undefined) return matches;
+  layoutNameIndexes.set(rows, built);
+  return built.get(encoded) ?? [];
+}
 
-const selectNamed = <Row extends { readonly name: LayoutName }>(
+function* selectNamed<Row extends { readonly name: LayoutName }>(
   collection: "sections" | "symbols",
   rows: readonly Row[],
   name: string,
-): Result<Row, AnalysisError> => {
-  const matches = namedRowIndices(rows, name);
+): Generator<void, Result<Row, AnalysisError>> {
+  const matches = yield* namedRowIndices(rows, name);
   if (matches.length === 1) return ok(rows[matches[0]!]!);
   if (matches.length === 0)
     return invalidAnalysisView(
@@ -100,7 +102,7 @@ const selectNamed = <Row extends { readonly name: LayoutName }>(
       },
     ]),
   );
-};
+}
 
 const selectIndexed = <Row>(
   collection: "sections" | "symbols",
@@ -160,11 +162,11 @@ const OTHER_VIEW_REQUIREMENTS: ReadonlyMap<AdmittedView["kind"], string> =
     ["evm", "EVM views require inspect_evm_interface Evidence."],
   ]);
 
-export const projectBinaryLayoutView = (
+export function* projectBinaryLayoutViewSteps(
   parent: AnalysisViewParent,
   layout: BinaryLayout,
   view: AdmittedView,
-) => {
+) {
   const shared = parentFields(parent, layout);
   const requirement = OTHER_VIEW_REQUIREMENTS.get(view.kind);
   if (requirement !== undefined) return invalidAnalysisView(requirement);
@@ -200,7 +202,11 @@ export const projectBinaryLayoutView = (
     immutableJsonSnapshotMember(layout, view.collection);
   const rows = layout[view.collection];
   if (view.kind === "item") {
-    const selected = selectLayoutItem(view.collection, rows, view.selector);
+    const selected = yield* selectLayoutItem(
+      view.collection,
+      rows,
+      view.selector,
+    );
     if (!selected.ok) return selected;
     return ok({
       kind: "item" as const,
@@ -220,17 +226,29 @@ export const projectBinaryLayoutView = (
     `binary layout ${view.collection}`,
   );
   return ok({ ...base, ...page });
+}
+
+export const projectBinaryLayoutView = (
+  parent: AnalysisViewParent,
+  layout: BinaryLayout,
+  view: AdmittedView,
+) => {
+  const steps = projectBinaryLayoutViewSteps(parent, layout, view);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
 };
 
-const selectLayoutItem = (
+function* selectLayoutItem(
   collection: "sections" | "symbols",
   rows: ReadonlyArray<BinaryLayout["sections" | "symbols"][number]>,
   selector: ItemAnalysisView["selector"],
-) => {
+) {
   if ("index" in selector)
     return selectIndexed(collection, rows, selector.index);
-  if ("name" in selector) return selectNamed(collection, rows, selector.name);
+  if ("name" in selector)
+    return yield* selectNamed(collection, rows, selector.name);
   return invalidAnalysisView(
     "Section and symbol items are selected by index or exact name.",
   );
-};
+}

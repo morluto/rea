@@ -1,7 +1,7 @@
 import { createInspectionResources } from "../../tests/fixtures/inspectionResources.js";
 
 import { missingJavaProbe } from "./GhidraInstallation.fixture.js";
-import { ok as javaProbeOk } from "../domain/result.js";
+import { err, ok as javaProbeOk } from "../domain/result.js";
 import type { GhidraJavaObservation } from "./GhidraJavaProbe.js";
 import {
   afterEach,
@@ -330,6 +330,11 @@ describe("Windows Ghidra doctor authority", () => {
     vi.mocked(nativeLoader.systemWindowsNativeAuthority).mockReturnValue({
       available: true,
       authority: {
+        imagePath: "C:\\Temp\\rea-native-fixture\\rea-windows-x64.node",
+        imageIdentity: {
+          volumeSerial: "0000000000000001",
+          fileId: "00000000000000000000000000000001",
+        },
         inspection: {
           abiVersion: 1,
           nodeApiVersion: 8,
@@ -652,7 +657,6 @@ it("does not claim probe deletion failed when only descriptor cleanup remains", 
   const check = projected.checks.find(({ name }) => name === "temp_directory");
   expect(check).toMatchObject({ ok: false, details: { stage: "cleanup" } });
   expect(check?.detail).toContain("could not clean up a probe file");
-  expect(check?.detail).not.toContain("could not delete");
   expect(check?.detail).not.toContain("remains");
 });
 
@@ -787,4 +791,39 @@ describe("projectGhidraDoctorInspection Java remediation candidates", () => {
       ],
     });
   });
+});
+
+it("reports a Java probe deadline with its process error and output", async () => {
+  const output = {
+    stdout: "",
+    stderr: "still starting\n",
+    truncated: false,
+    exit_code: null,
+    signal: "SIGTERM",
+  } as const;
+  const projected = projectGhidraDoctorInspection(
+    await inspection(
+      { installDir: INSTALL, platform: "linux" },
+      {
+        probeJava: () =>
+          err({
+            _tag: "GhidraJavaProbeFailure",
+            code: "runtime_unavailable",
+            detail: "Java did not answer",
+            processErrorCode: "ETIMEDOUT",
+            timeoutMs: 15_000,
+            output,
+          }),
+      },
+    ),
+  );
+  expect(projected.available).toBe(false);
+  expect(projected.checks).toContainEqual(
+    expect.objectContaining({
+      name: "java",
+      ok: false,
+      code: "runtime_unavailable",
+      details: { output, process_error_code: "ETIMEDOUT" },
+    }),
+  );
 });

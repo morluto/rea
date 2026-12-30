@@ -6,15 +6,12 @@ const deflateBound = (bytes: number) =>
   Math.ceil(bytes / 16384) +
   Math.ceil(bytes / 33554432) +
   64;
-/** Conservative working-buffer bound for the fixed stored-DEFLATE encoder. */
 export function rasterPngWorkingBytes(width: number, height: number): number {
   const rgba = width * height * 4,
     rows = rgba + height;
   const compressed = deflateBound(rows);
-  // RGBA, filtered rows, compressed payload, IDAT chunk, final PNG.
   return rgba + rows + compressed * 3 + 128;
 }
-/** Caller validates dimensions, RGBA size and working allowance before allocation. */
 export function encodeRasterRgbaPng(
   width: number,
   height: number,

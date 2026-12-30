@@ -96,18 +96,23 @@ export const applicationContainerIdentity = (
 
 export const applicationManifestPath = (
   context: JavaScriptArtifactGraphContext,
-): string | undefined =>
-  context.analysis.packages
-    .map(({ path }) => path)
-    .filter((path) => {
-      const file = context.filesByPath.get(path);
-      return file !== undefined && !dependencyManifest(path);
-    })
-    .sort(
-      (left, right) =>
-        left.split("/").length - right.split("/").length ||
-        compareUnicodeCodePoints(left, right),
-    )[0];
+): string | undefined => {
+  let best: string | undefined;
+  let depth = Infinity;
+  for (const { path } of context.analysis.packages) {
+    if (!context.filesByPath.has(path) || dependencyManifest(path)) continue;
+    const current = path.split("/").length;
+    if (
+      best === undefined ||
+      current < depth ||
+      (current === depth && compareUnicodeCodePoints(path, best) < 0)
+    ) {
+      best = path;
+      depth = current;
+    }
+  }
+  return best;
+};
 
 export const applicationRootPath = (
   context: JavaScriptArtifactGraphContext,

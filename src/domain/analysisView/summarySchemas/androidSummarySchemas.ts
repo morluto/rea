@@ -16,10 +16,12 @@ import {
 import { androidJniSummarySchema } from "../androidJniView.js";
 import {
   androidComponentSummarySchema,
+  androidPackageSummarySchema,
+} from "../androidPackageSummarySource.js";
+import {
   androidComponentViewContextSchema,
   androidComponentViewRowSchema,
   androidManifestViewItemSchema,
-  androidPackageSummarySchema,
 } from "../androidPackageView.js";
 import { androidMethodSummarySchema } from "../androidSymbolView.js";
 import {

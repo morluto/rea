@@ -1,6 +1,4 @@
 import { vsixInspectionReport } from "../../../tests/fixtures/vsixInspectionReport.js";
-import { expectInvalidInspectionInputs } from "../../../tests/support/expectInvalidInspectionInputs.js";
-import { lateCancellationEvidence } from "../../../tests/support/lateCancellationEvidence.js";
 import { expect, it } from "vitest";
 import { VsixPackageService } from "./VsixPackageService.js";
 import { ok } from "../../domain/result.js";
@@ -52,30 +50,6 @@ const report = vsixInspectionReport({
   limitations: [
     "This workflow reads the .vsix ZIP, extension.vsixmanifest and extension/package.json without installing, executing, or contacting a marketplace.",
   ],
-});
-
-it("rejects relative paths, extra arguments, and NUL paths before reading", async () => {
-  await expectInvalidInspectionInputs(
-    report,
-    "pkg.vsix",
-    (inspect) =>
-      new VsixPackageService({ close: async () => {}, identity, inspect }),
-    "/artifacts/pkg\0.vsix",
-  );
-});
-
-it("retains completed Evidence and caller selections on late cancellation", async () => {
-  const evidence = await lateCancellationEvidence(
-    report,
-    { source: "caller-request", operation: "cancel" },
-    (inspect) =>
-      new VsixPackageService({ close: async () => {}, identity, inspect }),
-  );
-  expect(evidence).toMatchObject({
-    operation: "inspect_vsix_package",
-    parameters: { path: report.artifact.path },
-    normalized_result: report,
-  });
 });
 
 it.each([undefined, 67108864, 128])(

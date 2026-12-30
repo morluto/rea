@@ -197,20 +197,23 @@ const locateDesktopEntry = async (
       signal,
     );
     if (!located.ok) return located;
-    if (!located.value.entry.hidden) {
+    const { type, hidden, malformed_line } = located.value.entry;
+    if (
+      type === "Application" &&
+      hidden !== false &&
+      malformed_line !== undefined
+    )
+      return err({
+        reason: "desktop_entry_invalid",
+        detail: `malformed desktop entry structure at line ${String(malformed_line)}`,
+      });
+    if (hidden !== true) {
       const program = await tryExecUnavailable(located.value.entry, request);
       assertArtifactReadActive(signal);
       if (program !== undefined) continue;
       return located;
     }
-    const { type, malformed_line } = located.value.entry;
-    if (type !== "Application") continue;
-    if (malformed_line !== undefined)
-      return err({
-        reason: "desktop_entry_invalid",
-        detail: `malformed desktop entry structure at line ${String(malformed_line)}`,
-      });
-    break;
+    if (type === "Application") break;
   }
   return err({ reason: "desktop_entry_not_found", searched });
 };
@@ -413,16 +416,22 @@ const launchCommand = async (
     path: workingDirectory,
     ...fields
   } = entry;
+  const expanded = expandDesktopExec(
+    tokens.value,
+    {
+      icon: entry.icon,
+      name: entry.name,
+      location: located.value.path,
+    },
+    request.arguments,
+  );
+  if (!expanded.ok)
+    return err({
+      reason: "desktop_entry_invalid",
+      detail: `unknown field code ${expanded.error.code} in Exec ${JSON.stringify(entry.exec)}`,
+    });
   return ok({
-    argv: expandDesktopExec(
-      tokens.value,
-      {
-        icon: entry.icon,
-        name: entry.name,
-        location: located.value.path,
-      },
-      request.arguments,
-    ),
+    argv: expanded.value.argv,
     workingDirectory: workingDirectory || request.home,
     entry: {
       id: located.value.id,

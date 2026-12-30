@@ -360,6 +360,48 @@ describe("browser correction facts", () => {
   );
 
   cliTest(
+    "asks for the inspection wrapper when given a bare page inspection",
+    async ({ cli, workspace }) => {
+      const bareInspection = JSON.stringify({
+        browser: { product: "Chrome/159.0.0.0" },
+        target: { target_id: "page", url: "https://app.example.test/" },
+        dom: { total_nodes: 0, nodes: [] },
+        completeness: { status: "complete_within_window" },
+        limitations: [],
+      });
+      const result = await cli.run({
+        arguments: [
+          "compare-web-captures",
+          bareInspection,
+          bareInspection,
+          "--json",
+        ],
+        cwd: workspace.root,
+        environment: { ...workspace.environment, REA_LOG_LEVEL: "silent" },
+      });
+
+      expect(result.exitCode).toBe(1);
+      expect(result.json).toMatchObject({
+        code: "invalid_request",
+        details: {
+          operation: "compare_web_captures",
+          issues: expect.arrayContaining([
+            expect.objectContaining({
+              path: ["beforeJson", "inspection"],
+              reason: "missing_argument",
+            }),
+            expect.objectContaining({
+              path: ["afterJson", "inspection"],
+              reason: "missing_argument",
+            }),
+          ]),
+        },
+      });
+      expect(JSON.stringify(result.json)).not.toContain('"steps"');
+    },
+  );
+
+  cliTest(
     "preserves the parser diagnostic for an omitted endpoint",
     async ({ cli, workspace }) => {
       const result = await cli.run({

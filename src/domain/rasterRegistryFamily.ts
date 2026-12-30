@@ -230,7 +230,6 @@ function scanLinks(ctx: Context, tables: StructuredRasterTable[]): Link[] {
     byLength.set(t.length, list);
   }
   let retainedBindings = 0;
-  // Materialized zero may have any source alignment; the chain grid remains 28 bytes.
   for (let at = 0; at + 28 <= ctx.bytes.length; at++) {
     if (!ctx.spend(at)) break;
     if (!ctx.covered(at, 28)) continue;
@@ -336,10 +335,6 @@ function groupRegistries(
     (a, b) => a.range.offset - b.range.offset || a.pointerBias - b.pointerBias,
   );
 }
-/** Explicit family post-pass, never automatic generic inference. Domain offsets
- * are relative to materialized bytes. Every scan position, table attempt,
- * descriptor and LUT entry spends separate family work. Retained alternatives
- * share 128 rows / 4096 bindings. No color, alpha or active theme is selected. */
 export function discoverRasterRegistryFamily(
   bytes: Uint8Array,
   report: StructuredRasterReport,

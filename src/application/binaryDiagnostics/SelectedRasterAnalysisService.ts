@@ -48,7 +48,6 @@ export interface SelectedRasterAnalysisDefinition<
     | Promise<{ limitations: string[]; [key: string]: unknown }>;
 }
 
-/** Decode only inside the shared source owner; publish completed observations after cleanup. */
 export class SelectedRasterAnalysisService<
   Input extends RasterAnalysisInput,
   Report extends RasterAnalysisReport,

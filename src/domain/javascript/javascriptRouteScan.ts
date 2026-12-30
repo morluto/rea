@@ -325,6 +325,34 @@ export class JavaScriptRouteScan {
     return scan;
   }
 
+  static *collectExpoContextFactsSteps(
+    root: t.Node,
+    index: JavaScriptBindingIndex,
+  ): Generator<void, JavaScriptRouteSourceFacts | undefined> {
+    const scan = new JavaScriptRouteScan(index);
+    yield* traverseJavaScriptValueAstSteps(
+      root,
+      index.bindings.erasedSyntaxNodes,
+      {
+        skip: (node) =>
+          scan.#result.capacity !== null || t.isAssignmentPattern(node),
+        enter(node) {
+          if (
+            (t.isCallExpression(node) || t.isOptionalCallExpression(node)) &&
+            calleeName(node.callee) === "Object.defineProperties"
+          )
+            scan.#recordExpoContext(node);
+        },
+      },
+    );
+    const facts = yield* scan.finishSteps();
+    return facts.candidates.length === 0 &&
+      facts.unresolved.length === 0 &&
+      facts.capacity === null
+      ? undefined
+      : facts;
+  }
+
   *#prepareNavigationSteps(root: t.Node): Generator<void> {
     const requests: { node: t.Node; site: t.Node }[] = [];
     const remember = (node: t.Node, site: t.Node): void => {
@@ -651,20 +679,7 @@ export class JavaScriptRouteScan {
     }
     if (this.#result.capacity !== null || t.isNewExpression(node)) return;
     if (fullName === "Object.defineProperties") {
-      const [target, map] = node.arguments;
-      if (
-        node.arguments.length === 2 &&
-        t.isObjectExpression(target) &&
-        target.properties.length === 0 &&
-        t.isObjectExpression(map) &&
-        map.properties.length > 0 &&
-        globalReferenceNamespace(node.callee, this.index.bindings, [
-          "Object",
-          "defineProperties",
-        ]) === null &&
-        this.#queue(map)
-      )
-        this.#contextMaps.push(map);
+      this.#recordExpoContext(node);
       return;
     }
     if (structuredCalls.has(name)) {
@@ -878,6 +893,23 @@ export class JavaScriptRouteScan {
         );
     }
     return this.#result;
+  }
+
+  #recordExpoContext(node: t.CallExpression | t.OptionalCallExpression): void {
+    const [target, map] = node.arguments;
+    if (
+      node.arguments.length === 2 &&
+      t.isObjectExpression(target) &&
+      target.properties.length === 0 &&
+      t.isObjectExpression(map) &&
+      map.properties.length > 0 &&
+      globalReferenceNamespace(node.callee, this.index.bindings, [
+        "Object",
+        "defineProperties",
+      ]) === null &&
+      this.#queue(map)
+    )
+      this.#contextMaps.push(map);
   }
 
   *#expoRouterContextSteps(map: t.ObjectExpression): Generator<void> {

@@ -320,133 +320,81 @@ it("keeps duplicate, truncated, wrapped and out-of-text tables as limitations", 
   });
 });
 
-it("counts shape and range issues across duplicate linkedit commands while decoding the first", async () => {
-  const firstRecord = {
-    status: "present" as const,
-    dataoff: 0x4000,
-    datasize: 7,
-    file_offset: 0x4000,
-    in_linkedit: true,
-  };
+const badDuplicate = { commandSize: 24, offset: 0x2000, declaredSize: 0x4000 };
 
-  const misSizedDup = await parse(
-    machoFunctionStartsImage({
-      starts: { deltas: ARM64_DELTAS, duplicate: { commandSize: 24 } },
-    }),
-  );
-  expect(misSizedDup.function_starts).toEqual(firstRecord);
-  expect(misSizedDup.starts.map((start) => start.vmaddr)).toEqual(ARM);
-  expect(misSizedDup.coverage).toMatchObject({
-    status: "partial",
-    total_starts: 3,
-    duplicate_commands: 1,
-    mis_sized_commands: 1,
-    outside_linkedit: 0,
-    truncated_commands: 0,
-  });
-  expect(misSizedDup.limitations).toEqual(
-    expect.arrayContaining([TEXT.duplicateStarts, TEXT.misSizedStarts]),
-  );
+it.each([
+  {
+    name: "too large",
+    duplicate: { commandSize: 24 },
+    issues: { mis_sized_commands: 1 },
+    texts: [TEXT.misSizedStarts],
+  },
+  {
+    name: "too short for its range",
+    duplicate: { commandSize: 8 },
+    issues: { mis_sized_commands: 1 },
+    texts: [TEXT.misSizedStarts],
+  },
+  {
+    name: "outside __LINKEDIT",
+    duplicate: { offset: 0x2000 },
+    issues: { outside_linkedit: 1 },
+    texts: [TEXT.outsideStarts],
+  },
+  {
+    name: "past the end of the file",
+    duplicate: { declaredSize: 0x2000 },
+    issues: { outside_linkedit: 1, truncated_commands: 1 },
+    texts: [TEXT.outsideStarts, TEXT.startsPastFile],
+  },
+  {
+    name: "wrong in every way",
+    duplicate: badDuplicate,
+    issues: {
+      mis_sized_commands: 1,
+      outside_linkedit: 1,
+      truncated_commands: 1,
+    },
+    texts: [TEXT.misSizedStarts, TEXT.outsideStarts, TEXT.startsPastFile],
+  },
+])(
+  "decodes the first function starts beside a duplicate that is $name",
+  async ({ duplicate, issues, texts }) => {
+    const report = await parse(
+      machoFunctionStartsImage({
+        starts: { deltas: ARM64_DELTAS, duplicate },
+      }),
+    );
+    expect(report.function_starts).toEqual({
+      status: "present",
+      dataoff: 0x4000,
+      datasize: 7,
+      file_offset: 0x4000,
+      in_linkedit: true,
+    });
+    expect(report.starts.map((start) => start.vmaddr)).toEqual(ARM);
+    expect(report.coverage).toMatchObject({
+      status: "partial",
+      total_starts: 3,
+      duplicate_commands: 1,
+      mis_sized_commands: 0,
+      outside_linkedit: 0,
+      truncated_commands: 0,
+      ...issues,
+    });
+    expect(report.limitations).toEqual(
+      expect.arrayContaining([TEXT.duplicateStarts, ...texts]),
+    );
+  },
+);
 
-  const outsideDup = await parse(
-    machoFunctionStartsImage({
-      starts: { deltas: ARM64_DELTAS, duplicate: { offset: 0x2000 } },
-    }),
-  );
-  expect(outsideDup.function_starts).toEqual(firstRecord);
-  expect(outsideDup.starts.map((start) => start.vmaddr)).toEqual(ARM);
-  expect(outsideDup.coverage).toMatchObject({
-    status: "partial",
-    total_starts: 3,
-    duplicate_commands: 1,
-    mis_sized_commands: 0,
-    outside_linkedit: 1,
-    truncated_commands: 0,
-  });
-  expect(outsideDup.limitations).toEqual(
-    expect.arrayContaining([TEXT.duplicateStarts, TEXT.outsideStarts]),
-  );
-
-  const pastFileDup = await parse(
-    machoFunctionStartsImage({
-      starts: { deltas: ARM64_DELTAS, duplicate: { declaredSize: 0x2000 } },
-    }),
-  );
-  expect(pastFileDup.function_starts).toEqual(firstRecord);
-  expect(pastFileDup.starts.map((start) => start.vmaddr)).toEqual(ARM);
-  expect(pastFileDup.coverage).toMatchObject({
-    status: "partial",
-    total_starts: 3,
-    duplicate_commands: 1,
-    mis_sized_commands: 0,
-    outside_linkedit: 1,
-    truncated_commands: 1,
-  });
-  expect(pastFileDup.limitations).toEqual(
-    expect.arrayContaining([
-      TEXT.duplicateStarts,
-      TEXT.outsideStarts,
-      TEXT.startsPastFile,
-    ]),
-  );
-
-  const overlappingDup = await parse(
-    machoFunctionStartsImage({
-      starts: {
-        deltas: ARM64_DELTAS,
-        duplicate: { commandSize: 24, offset: 0x2000, declaredSize: 0x4000 },
-      },
-    }),
-  );
-  expect(overlappingDup.function_starts).toEqual(firstRecord);
-  expect(overlappingDup.starts.map((start) => start.vmaddr)).toEqual(ARM);
-  expect(overlappingDup.coverage).toMatchObject({
-    status: "partial",
-    total_starts: 3,
-    duplicate_commands: 1,
-    mis_sized_commands: 1,
-    outside_linkedit: 1,
-    truncated_commands: 1,
-  });
-  expect(overlappingDup.limitations).toEqual(
-    expect.arrayContaining([
-      TEXT.duplicateStarts,
-      TEXT.misSizedStarts,
-      TEXT.outsideStarts,
-      TEXT.startsPastFile,
-    ]),
-  );
-});
-
-it("handles short null-range linkedit commands and duplicate LC_DATA_IN_CODE counters", async () => {
-  const shortDup = await parse(
-    machoFunctionStartsImage({
-      starts: { deltas: ARM64_DELTAS, duplicate: { commandSize: 8 } },
-    }),
-  );
-  expect(shortDup.function_starts).toEqual({
-    status: "present",
-    dataoff: 0x4000,
-    datasize: 7,
-    file_offset: 0x4000,
-    in_linkedit: true,
-  });
-  expect(shortDup.starts.map((start) => start.vmaddr)).toEqual(ARM);
-  expect(shortDup.coverage).toMatchObject({
-    status: "partial",
-    total_starts: 3,
-    duplicate_commands: 1,
-    mis_sized_commands: 1,
-    outside_linkedit: 0,
-    truncated_commands: 0,
-  });
-
+it("reports no range for a first command too short to hold one", async () => {
   const shortFirstWithBadDup = await parse(
     machoFunctionStartsImage({
       starts: {
         deltas: ARM64_DELTAS,
         commandSize: 8,
-        duplicate: { commandSize: 24, offset: 0x2000, declaredSize: 0x4000 },
+        duplicate: badDuplicate,
       },
     }),
   );
@@ -466,13 +414,15 @@ it("handles short null-range linkedit commands and duplicate LC_DATA_IN_CODE cou
     outside_linkedit: 1,
     truncated_commands: 1,
   });
+});
 
+it("decodes the first data-in-code command beside a bad duplicate", async () => {
   const badDataDup = await parse(
     machoFunctionStartsImage({
       starts: { deltas: ARM64_DELTAS },
       data: {
         entries: [{ offset: 0x1080, length: 8, kind: 1 }],
-        duplicate: { commandSize: 24, offset: 0x2000, declaredSize: 0x4000 },
+        duplicate: badDuplicate,
       },
     }),
   );
@@ -776,6 +726,32 @@ it("assigns each data-in-code entry the greatest start at or before it", async (
     }),
   );
   expect(before.data_in_code_entries[0]?.owner).toBeNull();
+});
+
+it("reads starts beside a zero-size read-only segment that keeps file bytes", async () => {
+  const starts = { deltas: ARM64_DELTAS, padding: 4 };
+  const plain = await parse(
+    machoFunctionStartsImage({ starts, fileBytes: 0x6000 }),
+  );
+  const result = await parse(
+    machoFunctionStartsImage({
+      starts,
+      fileBytes: 0x6000,
+      extraSegments: [
+        {
+          name: "__CTF",
+          address: MACHO_TEXT_BASE + 0x10000n,
+          memorySize: 0,
+          fileOffset: 0x5000,
+          fileSize: 0x800,
+          protection: 1,
+        },
+      ],
+    }),
+  );
+  expect(result.starts).toHaveLength(ARM64_DELTAS.length);
+  expect(result.starts).toEqual(plain.starts);
+  expect(result.coverage).toEqual(plain.coverage);
 });
 
 it("leaves data-in-code unmapped when the mach_header address is ambiguous", async () => {

@@ -140,7 +140,6 @@ it("closes the descriptor and retains staged content when its final identity is 
     allocation.statFailure = false;
     allocation.staged = [];
     await resources.close().catch(() => undefined);
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -244,7 +243,6 @@ it.each([false, true])(
     } finally {
       allocation.deferred = false;
       await resources.close();
-      await rm(root, { recursive: true, force: true });
     }
   },
 );
@@ -278,7 +276,6 @@ it("removes cancelled staging after the first write assigned its file ID", async
   } finally {
     allocation.deferred = false;
     await resources.close();
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -321,7 +318,6 @@ it("reports committed output when post-publication staging cleanup remains owned
     expect(released.details).not.toHaveProperty("cleanup");
   } finally {
     await resources.close();
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -377,7 +373,6 @@ it("preserves cancellation when staging cleanup also fails", async () => {
     if (unexpected !== undefined) await fs.rm(unexpected, { force: true });
     await resources.close();
     expect(requireStages(root)).toEqual([]);
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -425,7 +420,6 @@ it("restores an unpublished write failure once its retained stage is released", 
     expect(released.details).not.toHaveProperty("resources");
   } finally {
     await resources.close().catch(() => undefined);
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -471,7 +465,6 @@ it("clears an admission retry failure only after every retained owner releases",
   } finally {
     await fs.rm(unexpected, { force: true });
     await resources.close().catch(() => undefined);
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -501,7 +494,6 @@ it("refuses to publish a staged path replaced after its descriptor opened", asyn
     }
   } finally {
     await resources.close();
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -585,7 +577,6 @@ it("retains a failed file close owner and retries before removing its stage", as
     });
   } finally {
     await resources.close();
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -606,7 +597,6 @@ it("refuses to remove unexpected files from an owned staging directory", async (
   } finally {
     await fs.rm(unexpected, { force: true });
     await owner.close();
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -637,7 +627,6 @@ it("keeps unexpected staging names on the publication error", async () => {
   } finally {
     close.mockRestore();
     await resources.close().catch(() => undefined);
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -670,7 +659,6 @@ it("retains cleanup when its staging directory was renamed", async () => {
     await expect(resources.close()).resolves.toBeUndefined();
   } finally {
     await resources.close();
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -701,6 +689,5 @@ it("retains cleanup when owned staged content was renamed", async () => {
     await expect(resources.close()).resolves.toBeUndefined();
   } finally {
     await resources.close();
-    await rm(root, { recursive: true, force: true });
   }
 });

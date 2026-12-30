@@ -31,7 +31,9 @@ Supported `hardware_architecture` families:
 - `xtensa`: `rsr`/`wsr`/`xsr` special registers (`PS`, `INTENABLE`, `VECBASE`,
   `CCOUNT`, `EXCCAUSE`), `rsil`, `waiti`, and `memw`/`isync`/`dsync`.
 - `mips`: `mfc0`/`mtc0` CP0 transfers, `ei`/`di`, `eret`, `sync`/`ehb`, and
-  `cache`/`tlbwi`/`tlbwr`.
+  `cache`/`tlbwi`/`tlbwr`. Ghidra writes an instruction in a branch delay slot
+  with a leading underscore, such as `_mtc0`; `mnemonic` omits it and
+  `raw_instruction` keeps it.
 - `x86` and `x86_64`: `in`/`out`/`ins*`/`outs*` port I/O (attributing 8-bit
   immediate ports `0x00..0xff` such as `0x70`/`0x71` CMOS/RTC, `0x60`/`0x64`
   8042/EC, `0x80` POST, and `0xb2`/`0xb3` APM/SMI across `0x`, Intel `h`, `$`,
@@ -59,8 +61,10 @@ In MCP, open a target with `open_binary`, then call
   pair with `trace_native_values` or `analyze_function` when constant
   propagation is needed. Symbolic or unparsed operand tokens report
   `target_basis: "unresolved_operand"` without counting as register-dynamic.
-- Space-qualified native coordinates from multi-space providers (such as
-  `rom:0x1000` or `overlay%3Aspace:0x1000`) are preserved verbatim on
-  `instruction_address`.
+- `instruction_address` retains the provider's address space. Addresses with
+  lowercase `0x` prefixes and hex digits, and uppercase percent escapes in
+  the space name, keep their spelling, including leading zeros in
+  `rom:0x0010`. Other accepted spellings are normalized. For example,
+  `overlay%3aspace:0X0010` becomes `overlay%3Aspace:0x10`.
 - Body coverage reflects the selected provider's `read_function_instructions`
   extent and inherits any provider terminal-call caveats in `limitations`.

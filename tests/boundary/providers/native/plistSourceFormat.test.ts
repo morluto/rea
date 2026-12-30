@@ -431,7 +431,9 @@ it("rejects malformed XML requested to classify valid unsafe JSON", async () => 
   ]);
   if (inspected.ok) throw new Error("Expected malformed XML conversion output");
   expect(inspected.error).toBeInstanceOf(AnalysisOutputError);
-  expect(inspected.error.cause).toBeInstanceOf(TypeError);
+  expect(inspected.error.cause).toMatchObject({
+    failure: { kind: "malformed", format: "plist" },
+  });
   expect(inspected.error.message).toContain("First element should be <plist>");
 });
 

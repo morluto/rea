@@ -9,6 +9,7 @@ import {
 import {
   PE_MAX_DATA_DIRECTORIES,
   peOptionalHeaderReadBytes,
+  requirePeOptionalHeaderExtent,
 } from "../peOptionalHeader.js";
 import type { PeHeaderAnomaly } from "./peHeaderAnomalies.js";
 import {
@@ -36,6 +37,15 @@ const requireFileRange = (
     throw new BinaryFormatFailure(
       "truncated",
       `${label} range exceeds the artifact size`,
+      {
+        format: "pe",
+        field: label,
+        offset: Number(offset),
+        extent: {
+          availableBytes: Math.max(0, fileSize - Number(offset)),
+          requiredBytes: Number(size),
+        },
+      },
     );
   return { offset: range.offset, size: range.size };
 };
@@ -46,8 +56,19 @@ const admitPeHeaderEvidence = (
 ): number => {
   if (evidence.magic === "other")
     throw new BinaryFormatFailure("unrecognized", "Missing DOS MZ signature");
-  if (!evidence.declarations.ok)
-    throw new BinaryFormatFailure("malformed", evidence.declarations.error);
+  if (!evidence.declarations.ok) {
+    const truncation = evidence.headerTruncation;
+    throw truncation === undefined
+      ? new BinaryFormatFailure("malformed", evidence.declarations.error)
+      : new BinaryFormatFailure("truncated", evidence.declarations.error, {
+          offset: truncation.offset,
+          field: truncation.field,
+          extent: {
+            availableBytes: truncation.availableBytes,
+            requiredBytes: truncation.requiredBytes,
+          },
+        });
+  }
   const { windowsHeader } = evidence;
   if (windowsHeader.state === "candidate")
     throw new BinaryFormatFailure(
@@ -124,18 +145,6 @@ type PeOptionalFacts = Extract<
   ReturnType<typeof readPeOptionalHeader>,
   { ok: true }
 >["value"];
-
-const peOptionalHeaderRange = (
-  fileSize: number,
-  optional: number,
-  optionalSize: number,
-) =>
-  requireFileRange(
-    fileSize,
-    BigInt(optional),
-    BigInt(peOptionalHeaderReadBytes(optionalSize, fileSize - optional)),
-    "PE optional header",
-  );
 
 const optionalHeaderAnomalies = (
   facts: PeOptionalFacts,
@@ -328,7 +337,15 @@ function* readPeImageRecords(
     sectionCount: count,
     optionalHeaderSize: optionalSize,
   } = coff.value;
-  const optionalRange = peOptionalHeaderRange(fileSize, optional, optionalSize);
+  const available = requirePeOptionalHeaderExtent(
+    fileSize,
+    optional,
+    optionalSize,
+  );
+  const optionalRange = {
+    offset: optional,
+    size: peOptionalHeaderReadBytes(optionalSize, available),
+  };
   requireBinaryTableBudget(
     BigInt(optionalRange.size),
     "PE optional header",

@@ -83,6 +83,21 @@ describe("cooperative canonical JSON digest", () => {
     },
   );
 
+  it("reuses canonical order only for matching row keys", () => {
+    const rows: JsonValue[] = [
+      { z: 1, a: 2 },
+      { z: 3, a: 4 },
+      { z: 5, b: 6 },
+      { a: 7, z: 8 },
+    ];
+    const text = '[{"a":2,"z":1},{"a":4,"z":3},{"b":6,"z":5},{"a":7,"z":8}]';
+    const counted = { bytes: 0 };
+    expect(completeSteps(canonicalJsonDigestSteps(rows, counted))).toBe(
+      createHash("sha256").update(text).digest("hex"),
+    );
+    expect(counted.bytes).toBe(Buffer.byteLength(text));
+  });
+
   it("supports repeated references without treating them as cycles", () => {
     const shared = { nested: ["value"] };
     const value = { a: shared, b: shared };

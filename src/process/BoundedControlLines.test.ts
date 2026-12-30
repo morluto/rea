@@ -23,37 +23,25 @@ const collect = async (
   return lines;
 };
 
+const bytewise = (bytes: Uint8Array) =>
+  Array.from(bytes, (byte) => Uint8Array.of(byte));
+
 const exceeded: BoundedControlLine = err({ _tag: "ControlLineLimitExceeded" });
 const malformed: BoundedControlLine = err({ _tag: "ControlLineMalformedUtf8" });
 describe("bounded control line decoding", () => {
-  it("preserves multibyte text at the wire limit across UTF-8 and delimiter cuts", async () => {
-    for (const delimiter of ["\n", "\r\n"]) {
+  it.each(["\n", "\r\n"])(
+    "preserves multibyte text at the wire limit across UTF-8 and %j cuts",
+    async (delimiter) => {
       const encoded = Buffer.from(`é😀${delimiter}`);
-      expect(await collect([encoded], 6)).toEqual([ok("é😀")]);
-      expect(
-        await collect(
-          [
-            encoded.subarray(0, 2),
-            encoded.subarray(2, -1),
-            encoded.subarray(-1),
-          ],
-          6,
-        ),
-      ).toEqual([ok("é😀")]);
-      for (let at = 1; at < encoded.length; at += 1) {
+      for (let at = 0; at < encoded.length; at += 1) {
         expect(
           await collect([encoded.subarray(0, at), encoded.subarray(at)], 6),
           `delimiter=${JSON.stringify(delimiter)} cut=${String(at)}`,
         ).toEqual([ok("é😀")]);
       }
-      expect(
-        await collect(
-          Array.from(encoded, (byte) => Uint8Array.of(byte)),
-          6,
-        ),
-      ).toEqual([ok("é😀")]);
-    }
-  });
+      expect(await collect(bytewise(encoded), 6)).toEqual([ok("é😀")]);
+    },
+  );
 
   it.each([
     { bytes: [0xe2, 0x82], maximum: 2, expected: [malformed] },
@@ -65,12 +53,7 @@ describe("bounded control line decoding", () => {
     async ({ bytes, maximum, expected }) => {
       const encoded = Buffer.from(bytes);
       expect(await collect([encoded], maximum)).toEqual(expected);
-      expect(
-        await collect(
-          bytes.map((byte) => Uint8Array.of(byte)),
-          maximum,
-        ),
-      ).toEqual(expected);
+      expect(await collect(bytewise(encoded), maximum)).toEqual(expected);
     },
   );
 });

@@ -1,39 +1,17 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { expect, it as test, onTestFinished } from "vitest";
+import { providerlessMcp } from "../../support/mcp/providerlessMcp.js";
+import { expect, it as test } from "vitest";
 import { FIRMWARE_TOOL_CONTRACTS } from "../../../src/contracts/firmware/firmwareToolContracts.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
-import { createServer } from "../../../src/server/createServer.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
 import { firmwareFixture } from "../../fixtures/firmware/provider.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 const it = test.skipIf(process.platform !== "linux");
 
 it("executes named firmware contracts with inline Evidence and no native binary admission", async () => {
   const fixture = await firmwareFixture();
-  const session = createTestBinarySession(() => {
-    throw new Error("Firmware inspection must not acquire a native provider");
+  const { client } = await providerlessMcp({
+    firmwareAnalysis: fixture.provider,
   });
-  const server = createServer(
-    { kind: "session", session },
-    {
-      firmwareAnalysis: fixture.provider,
-    },
-  );
-  const client = new Client(
-    { name: "firmware-regression", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-    await session.close();
-  });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   const advertised = await client.listTools();
   for (const contract of FIRMWARE_TOOL_CONTRACTS) {
     expect(

@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { addAbortListener } from "node:events";
 import type { FileHandle } from "node:fs/promises";
 import { Readable } from "node:stream";
@@ -50,7 +51,7 @@ export const readFileHandleChunks = (
     options.cancellationFailure?.(options.signal?.reason) ??
     new FileReadCancelled(options.signal?.reason);
   const assertActive = (): void => {
-    if (options.signal?.aborted) throw cancellationFailure();
+    if (isAborted(options.signal)) throw cancellationFailure();
   };
   const source = Readable.from(
     (async function* () {
@@ -106,7 +107,7 @@ export const readFileHandleChunks = (
       source.destroy(cancellationFailure());
   };
   const signal = options.signal;
-  if (signal?.aborted) onAbort();
+  if (isAborted(signal)) onAbort();
   else if (signal !== undefined) {
     const subscription = addAbortListener(signal, onAbort);
     source.once("close", () => subscription[Symbol.dispose]());

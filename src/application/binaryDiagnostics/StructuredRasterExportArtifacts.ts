@@ -1,4 +1,5 @@
-import { fixedCeilingConstraint } from "../../domain/analysisErrorCore.js";
+import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
+import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import {
   rasterExportResolvedControlsSchema,
   type StructuredRasterExportInput,
@@ -32,17 +33,20 @@ import { resolveRasterColorPolicy } from "./RasterRenderingSelection.js";
 function failLimit(
   failure: Extract<RasterRenderFailure, { status: "limit-exceeded" }>,
 ): never {
-  throw fixedCeilingConstraint(
+  throw new AnalysisResourceConstraintError(
     RASTER_EXPORT_OPERATION,
     "capacity",
     failure.reason,
-    {
-      name: failure.limit.name,
-      kind: failure.limit.unit === "bytes" ? "bytes" : "count",
-      limit: failure.limit.maximum,
-      unit: failure.limit.unit,
-      narrowing: "Select fewer resources or a smaller raster hypothesis.",
-    },
+    null,
+    fixedAllowanceOptions(
+      failure.limit.name,
+      failure.limit.unit === "bytes" ? "bytes" : "count",
+      {
+        limit: failure.limit.maximum,
+        unit: failure.limit.unit,
+        narrowing: "Select fewer resources or a smaller raster hypothesis.",
+      },
+    ),
   );
 }
 function encoded(text: string, writer: RasterExportWriter): Buffer {
@@ -73,7 +77,6 @@ export function resolvedExportControls(
     segment_count: prepared.logical.segments.length,
   });
 }
-/** Admit renderer-owned allocation ceilings before creating any output. */
 export function preflightExport(
   plans: Plan[],
   input: StructuredRasterExportInput,
@@ -186,8 +189,6 @@ async function writeResources(
                   checkCancellation: () => throwIfRasterExportCancelled(signal),
                 }
               : {}),
-            // Renderer allowance bounds transient working buffers, not disk bytes.
-            // Publication separately admits the encoded PNG against aggregate output.
             maxOutputBytes: RASTER_RENDER_MAX_WORKING_BYTES,
           },
         );
@@ -208,7 +209,6 @@ async function writeResources(
     if (outcome.files.raw || outcome.files.png) outcome.status = "exported";
   }
 }
-/** Sequential full-resource publication. Mapping table is canonical, never duplicated in settings. */
 export async function writeExport(
   writer: RasterExportWriter,
   {

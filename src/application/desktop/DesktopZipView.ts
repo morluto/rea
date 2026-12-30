@@ -13,10 +13,11 @@ import {
 import {
   assertArtifactReadActive,
   decodeZipEntryText,
+  readZipMemberData,
   ZIP_READER_OPTIONS,
   Zip64TailReader,
   zipEntryPath,
-  zipListingCoverage,
+  zipMemberCoverage,
 } from "../../resources/index.js";
 import {
   DAMAGED_ZIP_ENTRY,
@@ -77,7 +78,7 @@ const readEntry = async (
 ): Promise<JsonValue> => {
   let bytes: Uint8Array;
   try {
-    bytes = await entry.getData(new Uint8ArrayWriter(), {
+    bytes = await readZipMemberData(entry, new Uint8ArrayWriter(), {
       checkSignature: true,
       ...(signal === undefined ? {} : { signal }),
     });
@@ -131,7 +132,7 @@ const readMember = async (
   const refusal = zipEntryRefusal(header, spent, policy);
   if (refusal !== undefined) return err(`${header.name}: ${refusal}`);
   try {
-    const data = await entry.getData(new Uint8ArrayWriter(), {
+    const data = await readZipMemberData(entry, new Uint8ArrayWriter(), {
       checkSignature: true,
       ...(signal === undefined ? {} : { signal }),
     });
@@ -211,7 +212,7 @@ export const readZipMemberBytes = async (
           bytes.subarray(offset, Math.min(bytes.length, offset + length)),
         ),
     );
-    if (zipListingCoverage(account).status !== "complete")
+    if (zipMemberCoverage(account).status !== "complete")
       return err(UNREADABLE_ZIP);
     for await (const entry of opened.reader.getEntriesGenerator({
       decodeText: decodeZipEntryText,

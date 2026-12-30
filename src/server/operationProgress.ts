@@ -1,4 +1,5 @@
 import type { CallToolResult } from "@modelcontextprotocol/server";
+import { cancelledBy, isAborted } from "../domain/analysisErrorCore.js";
 import type {
   ProgressReporter,
   ProgressUpdate,
@@ -34,7 +35,10 @@ export const createOperationProgress = (
       terminal = update.terminal === true ? update : undefined;
       return progress.report(update);
     },
-    start: () => reportOperationStart(progress, phase),
+    async start(signal?: AbortSignal): Promise<void> {
+      await reportOperationStart(progress, phase);
+      if (isAborted(signal)) throw cancelledBy(phase, signal);
+    },
     async complete(response: CallToolResult): Promise<CallToolResult> {
       const final = completionProgress === "workflow" ? terminal : undefined;
       if (final === undefined)

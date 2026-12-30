@@ -1,6 +1,3 @@
-/** Pixel arithmetic for admitted layouts. Callers retain validation, coverage,
- * resource budgets, color-policy interpretation and cancellation ownership.
- */
 export function rasterThumbnailDimensions(
   width: number,
   height: number,

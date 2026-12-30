@@ -74,21 +74,16 @@ export interface PefFixtureOptions {
   readonly loader?: PefFixtureLoaderOptions;
 }
 
-/** Sample synthetic PowerPC machine words (`li r3, 0; blr`). */
 export const SAMPLE_PPC_CODE = Buffer.from([
   0x38, 0x60, 0x00, 0x00, 0x4e, 0x80, 0x00, 0x20,
 ]);
 
-/** Sample synthetic constant section payload. */
 export const SAMPLE_CONST_DATA = Buffer.from("ClassicMacPEF\0", "ascii");
 
-/** Sample synthetic pattern-initialized data (`pidata`) opcode stream. */
 export const SAMPLE_PIDATA = Buffer.from([0x04, 0x00, 0x00, 0x00]);
 
-/** Synthetic HFS-epoch timestamp: 2001-03-24T00:00:00.000Z. */
 export const SAMPLE_HFS_TIMESTAMP = 3_068_236_800;
 
-/** Build a synthetic PEF loader section payload with imports and exports. */
 export const pefLoaderSection = (
   options: PefFixtureLoaderOptions = {},
 ): Buffer => {
@@ -100,7 +95,7 @@ export const pefLoaderSection = (
       currentVersion: 0x0850_0000,
       importedSymbolCount: 2,
       firstImportedSymbol: 0,
-      options: 0x80, // init-before
+      options: 0x80,
     },
     {
       name: "StdCLib",
@@ -108,7 +103,7 @@ export const pefLoaderSection = (
       currentVersion: 0x0102_0000,
       importedSymbolCount: 1,
       firstImportedSymbol: 2,
-      options: 0x40, // weak
+      options: 0x40,
     },
   ];
   const importedSymbols = options.importedSymbols ?? [
@@ -126,7 +121,6 @@ export const pefLoaderSection = (
     },
   ];
 
-  // Build loader string table for null-terminated import names and sized export names.
   const stringChunks: Buffer[] = [];
   let stringCursor = 0;
   const appendCString = (value: string): number => {
@@ -232,7 +226,6 @@ export const pefLoaderSection = (
   return out;
 };
 
-/** Build a synthetic Classic Mac OS PEF (`Joy!peff`) container for tests and demos. */
 export const applePefContainer = (options: PefFixtureOptions = {}): Buffer => {
   const sections: readonly PefFixtureSectionOptions[] = options.sections ?? [
     {
@@ -259,7 +252,6 @@ export const applePefContainer = (options: PefFixtureOptions = {}): Buffer => {
     },
   ];
 
-  // Build section name table for named sections.
   const nameChunks: Buffer[] = [];
   let nameCursor = 0;
   const nameOffsets: number[] = [];
@@ -280,7 +272,6 @@ export const applePefContainer = (options: PefFixtureOptions = {}): Buffer => {
   const sectionTableBytes = sections.length * PEF_SECTION_HEADER_BYTES;
   const dataStartUnaligned =
     PEF_CONTAINER_HEADER_BYTES + sectionTableBytes + nameTable.length;
-  // Pad to 16-byte boundary before section payloads when any section has data.
   const dataStart = (dataStartUnaligned + 15) & ~15;
 
   const sectionOffsets: number[] = [];

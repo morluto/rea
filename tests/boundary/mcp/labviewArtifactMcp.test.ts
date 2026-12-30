@@ -1,37 +1,20 @@
+import { providerlessMcp } from "../../support/mcp/providerlessMcp.js";
+import { cancelledToolCall } from "../../support/mcp/cancelledToolCall.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
 import { silentLogger } from "../../../src/logger.js";
-import { createServer } from "../../../src/server/createServer.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { buildLabviewRsrc } from "../../fixtures/labview/rsrc.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { parseEvidence } from "../../../src/domain/evidence.js";
 
 const connect = async () => {
-  const session = createTestBinarySession(() => {
-    throw new Error("No deep provider should start");
+  const { client, session } = await providerlessMcp({
+    environment: {},
+    logger: silentLogger,
   });
-  const server = createServer(
-    { kind: "session", session },
-    { environment: {}, logger: silentLogger },
-  );
-  const client = new Client(
-    { name: "labview-test", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-    await session.close();
-  });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
-  return client;
+  return { client, session };
 };
 
 describe("inspect_labview_artifact delivery", () => {
@@ -49,7 +32,7 @@ describe("inspect_labview_artifact delivery", () => {
         { ident: "LIvi", sections: [Buffer.from("e")] },
       ]),
     );
-    const client = await connect();
+    const { client } = await connect();
 
     const summaryRes = await client.callTool({
       name: "inspect_labview_artifact",
@@ -160,7 +143,7 @@ it("continues a filtered LabVIEW section page at the byte limit", async () => {
       [name],
     ),
   );
-  const client = await connect();
+  const { client } = await connect();
   const inspection = await client.callTool({
     name: "inspect_labview_artifact",
     arguments: { path, detail: "summary" },
@@ -215,4 +198,83 @@ it("continues a filtered LabVIEW section page at the byte limit", async () => {
     total: sectionCount,
     exhausted: true,
   });
+});
+
+it("cancels a cold retained LabVIEW sections index and rebuilds it on retry", async () => {
+  const count = 520;
+  const blocks = Array.from({ length: count }, (_, index) => ({
+    ident: `Q${String(index).padStart(3, "0")}`,
+    sections: [Buffer.from("fixture")],
+  }));
+  const directory = await createTestTempDirectory("rea-labview-index-cancel-");
+  const path = join(directory, "sections.vi");
+  await writeFile(path, buildLabviewRsrc(blocks));
+  const { client, session } = await connect();
+  const inspected = await client.callTool({
+    name: "inspect_labview_artifact",
+    arguments: { path, detail: "complete" },
+  });
+  expect(inspected.isError).not.toBe(true);
+  const parent = parseEvidence(inspected.structuredContent);
+  expect(parent.operation).toBe("inspect_labview_artifact");
+  const recordIds = () =>
+    session.recordsForAnalysis().map(({ evidence_id }) => evidence_id);
+  const before = recordIds();
+  expect(before).toContain(parent.evidence_id);
+  const request = {
+    name: "inspect_analysis_view",
+    arguments: {
+      source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
+      view: {
+        kind: "labview-artifact",
+        collection: "sections",
+        block: "Q519",
+        limit: 1,
+      },
+    },
+  };
+  const cancelled = cancelledToolCall(client, request);
+  const keys = new Set(blocks.map(({ ident }) => ident));
+  const set = Map.prototype.set;
+  let inserted = 0;
+  const indexed = vi.spyOn(Map.prototype, "set").mockImplementation(function (
+    this: Map<unknown, unknown>,
+    key: unknown,
+    value: unknown,
+  ) {
+    if (
+      typeof key === "string" &&
+      keys.has(key) &&
+      Array.isArray(value) &&
+      value.length === 0 &&
+      ++inserted === 1
+    ) {
+      cancelled.cancelNextTurn();
+    }
+    return set.call(this, key, value);
+  });
+  onTestFinished(() => {
+    indexed.mockRestore();
+  });
+
+  await cancelled.run();
+  const cancelledAt = inserted;
+  expect.soft(cancelledAt).toBeLessThan(count);
+  expect.soft(cancelled.replies).toEqual([]);
+  expect(recordIds()).toEqual(before);
+  await expect(client.ping()).resolves.toEqual({});
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const retry = await client.callTool(request);
+    expect(retry.isError).not.toBe(true);
+    expect(
+      parseEvidence(retry.structuredContent).normalized_result,
+    ).toMatchObject({
+      parent_evidence_id: parent.evidence_id,
+      items: [{ block: "Q519", block_index: 519, source_index: 519 }],
+      coverage: { total: 1, exhausted: true },
+    });
+    expect(inserted - cancelledAt).toBe(count);
+  }
+  indexed.mockRestore();
 });

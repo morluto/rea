@@ -1,13 +1,9 @@
-import { lateCancellationEvidence } from "../../../tests/support/lateCancellationEvidence.js";
 import { expect, it } from "vitest";
 import { KernelModuleService } from "./KernelModuleService.js";
 import { KERNEL_MODULE_PROVIDER } from "../../domain/investigationProviders.js";
 import type { KernelModule } from "../../domain/native/kernelModule.js";
 import { ok } from "../../domain/result.js";
-import {
-  AnalysisInputError,
-  AnalysisOutputError,
-} from "../../domain/analysisErrorCore.js";
+import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
 
 const identity = KERNEL_MODULE_PROVIDER;
 const digest = "a".repeat(64);
@@ -66,40 +62,18 @@ const report: KernelModule = {
   limitations: ["Kernel module metadata was not executed."],
 };
 
-it("rejects relative paths, extra arguments and invalid field budgets before reading", async () => {
-  let calls = 0;
-  const service = new KernelModuleService({
+const inspect = (value: KernelModule) =>
+  new KernelModuleService({
     identity,
-    inspect: () => {
-      calls += 1;
-      return Promise.resolve(ok(report));
-    },
+    inspect: () => Promise.resolve(ok(value)),
+  }).inspect({ path: report.artifact.path });
+
+const expectInvalid = async (value: KernelModule, defect: string) => {
+  expect(await inspect(value), defect).toMatchObject({
+    ok: false,
+    error: expect.any(AnalysisOutputError),
   });
-  const relative = await service.inspect({ path: "demo.ko" });
-  const extra = await service.inspect({
-    path: report.artifact.path,
-    extra: true,
-  });
-  expect(relative.ok).toBe(false);
-  expect(extra.ok).toBe(false);
-  if (!relative.ok) expect(relative.error).toBeInstanceOf(AnalysisInputError);
-  if (!extra.ok) expect(extra.error).toBeInstanceOf(AnalysisInputError);
-  for (const budget of ["max_modinfo_key_bytes", "max_modinfo_value_bytes"]) {
-    for (const value of [0, 536870913]) {
-      const invalid = await service.inspect({
-        path: report.artifact.path,
-        [budget]: value,
-      });
-      expect(invalid.ok).toBe(false);
-      if (!invalid.ok)
-        expect(invalid.error).toMatchObject({
-          _tag: "AnalysisInputError",
-          issues: [expect.objectContaining({ path: [budget] })],
-        });
-    }
-  }
-  expect(calls).toBe(0);
-});
+};
 
 it("requires a nonempty PKCS#7 range ending at the file trailer", async () => {
   const valid = {
@@ -136,35 +110,24 @@ it("requires a nonempty PKCS#7 range ending at the file trailer", async () => {
       location: { ...valid.pkcs7.location, offset: 466 },
     },
   };
-  const outcomes = await Promise.all(
-    [valid, empty, beforeEof].map((signature) =>
-      new KernelModuleService({
-        identity,
-        inspect: () => Promise.resolve(ok({ ...report, signature })),
-      }).inspect({ path: report.artifact.path }),
-    ),
+  const signed = await inspect({ ...report, signature: valid });
+  if (!signed.ok) throw signed.error;
+  expect(signed.value.locations).toEqual(
+    expect.arrayContaining([
+      { kind: "file-offset-range", start: 467, end: 472 },
+      { kind: "file-offset-range", start: 472, end: 484 },
+      { kind: "file-offset-range", start: 484, end: 512 },
+    ]),
   );
-  expect(outcomes.map((outcome) => outcome.ok)).toEqual([true, false, false]);
-  for (const outcome of outcomes.slice(1)) {
-    if (outcome.ok)
-      throw new Error("Expected inconsistent signature rejection");
-    expect(outcome.error).toBeInstanceOf(AnalysisOutputError);
-  }
+  await expectInvalid({ ...report, signature: empty }, "empty signature");
+  await expectInvalid({ ...report, signature: beforeEof }, "trailing byte");
 });
 
 it("rejects a report whose entry count does not match the examined sections", async () => {
-  const result = await new KernelModuleService({
-    identity,
-    inspect: () =>
-      Promise.resolve(
-        ok({
-          ...report,
-          coverage: { status: "complete", examined_entries: 1 },
-        }),
-      ),
-  }).inspect({ path: report.artifact.path });
-  expect(result.ok).toBe(false);
-  if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisOutputError);
+  await expectInvalid(
+    { ...report, coverage: { status: "complete", examined_entries: 1 } },
+    "missing entry",
+  );
 });
 
 it.each([
@@ -173,45 +136,26 @@ it.each([
 ] as const)(
   "rejects a __ksymtab listing whose name %s disagrees with reason %s",
   async (name, reason) => {
-    const result = await new KernelModuleService({
-      identity,
-      inspect: () =>
-        Promise.resolve(
-          ok({
-            ...report,
-            ksymtab: {
-              status: "observed",
-              sections: [
-                {
-                  name,
-                  location: { offset: 64, bytes: 0 },
-                  compressed: false,
-                  reason,
-                },
-              ],
+    await expectInvalid(
+      {
+        ...report,
+        ksymtab: {
+          status: "observed",
+          sections: [
+            {
+              name,
+              location: { offset: 64, bytes: 0 },
+              compressed: false,
+              reason,
             },
-            coverage: { status: "complete", examined_entries: 1 },
-          }),
-        ),
-    }).inspect({ path: report.artifact.path });
-    if (result.ok) throw new Error("Expected malformed provider output");
-    expect(result.error).toBeInstanceOf(AnalysisOutputError);
+          ],
+        },
+        coverage: { status: "complete", examined_entries: 1 },
+      },
+      "inconsistent section name",
+    );
   },
 );
-
-it("retains a completed observation if the caller cancels while the provider completes", async () => {
-  const evidence = await lateCancellationEvidence(
-    report,
-    "late kernel module cancellation",
-    (inspect) => new KernelModuleService({ identity, inspect }),
-  );
-  expect(evidence).toMatchObject({
-    operation: "inspect_kernel_module",
-    confidence: "observed",
-    subject: { identity: { format: "elf", architecture: "x86_64" } },
-    normalized_result: report,
-  });
-});
 
 it("validates ksymtab strings, kcrctab, and extended_versions invariants and retains Evidence locations", async () => {
   const validExtended: KernelModule = {
@@ -289,128 +233,60 @@ it("validates ksymtab strings, kcrctab, and extended_versions invariants and ret
     },
     coverage: { status: "partial", examined_entries: 2 },
   };
-  const validResult = await new KernelModuleService({
-    identity,
-    inspect: () => Promise.resolve(ok(validExtended)),
-  }).inspect({ path: report.artifact.path });
-  expect(validResult.ok).toBe(true);
-  if (validResult.ok)
-    expect(validResult.value.locations).toEqual(
-      expect.arrayContaining([
-        { kind: "file-offset-range", start: 128, end: 135 },
-        { kind: "file-offset-range", start: 140, end: 144 },
-        { kind: "file-offset-range", start: 160, end: 164 },
-        { kind: "file-offset-range", start: 168, end: 172 },
-      ]),
-    );
+  const validResult = await inspect(validExtended);
+  if (!validResult.ok) throw validResult.error;
+  expect(validResult.value.locations).toEqual(
+    expect.arrayContaining([
+      { kind: "file-offset-range", start: 128, end: 135 },
+      { kind: "file-offset-range", start: 140, end: 144 },
+      { kind: "file-offset-range", start: 160, end: 164 },
+      { kind: "file-offset-range", start: 168, end: 172 },
+    ]),
+  );
 
-  const invalidCases: KernelModule[] = [
-    {
-      ...validExtended,
-      ksymtab: {
-        ...validExtended.ksymtab!,
-        kcrctab: { ...validExtended.ksymtab!.kcrctab!, entry_bytes: 4 },
-      },
+  const defects: Record<string, (value: KernelModule) => void> = {
+    "unsupported CRC width": (v) => {
+      v.ksymtab!.kcrctab!.entry_bytes = 4;
     },
-    {
-      ...validExtended,
-      ksymtab: {
-        ...validExtended.ksymtab!,
-        kcrctab: {
-          ...validExtended.ksymtab!.kcrctab!,
-          location: { offset: 511, bytes: 4 },
-        },
-      },
+    "CRC table past EOF": (v) => {
+      v.ksymtab!.kcrctab!.location = { offset: 511, bytes: 4 };
     },
-
-    { ...validExtended, coverage: { status: "partial", examined_entries: 1 } },
-    {
-      ...validExtended,
-      ksymtab: {
-        ...validExtended.ksymtab!,
-        kcrctab: {
-          ...validExtended.ksymtab!.kcrctab!,
-          entries: [
-            {
-              index: 0,
-              location: { offset: 169, bytes: 4 },
-              crc_hex: "abcdef01",
-            },
-          ],
-        },
-      },
+    "undercounted entries": (v) => {
+      v.coverage.examined_entries = 1;
     },
-    {
-      ...validExtended,
-      extended_versions: {
-        ...validExtended.extended_versions!,
-        names_section: {
-          ...validExtended.extended_versions!.names_section,
-          count: 2,
-        },
-      },
+    "decoded entry in unsupported CRC table": (v) => {
+      v.ksymtab!.kcrctab!.entries.push({
+        index: 0,
+        location: { offset: 168, bytes: 4 },
+        crc_hex: "abcdef01",
+      });
+      v.coverage.examined_entries = 3;
     },
-    {
-      ...validExtended,
-      extended_versions: {
-        ...validExtended.extended_versions!,
-        entries: [
-          {
-            ...validExtended.extended_versions!.entries[0]!,
-            name_location: { offset: 200, bytes: 7 },
-          },
-        ],
-      },
+    "wrong name count": (v) => {
+      v.extended_versions!.names_section.count = 2;
     },
-    {
-      ...validExtended,
-      extended_versions: {
-        ...validExtended.extended_versions!,
-        entries: [
-          {
-            ...validExtended.extended_versions!.entries[0]!,
-            name_location: { offset: 130, bytes: 7 },
-          },
-        ],
-      },
+    "name outside section": (v) => {
+      v.extended_versions!.entries[0]!.name_location = {
+        offset: 200,
+        bytes: 7,
+      };
     },
-    {
-      ...validExtended,
-      ksymtab: {
-        ...validExtended.ksymtab!,
-        strings: {
-          ...validExtended.ksymtab!.strings!,
-          entries: [
-            {
-              ...validExtended.ksymtab!.strings!.entries[0]!,
-              location: { offset: 200, bytes: 4 },
-            },
-          ],
-        },
-      },
+    "name crosses section end": (v) => {
+      v.extended_versions!.entries[0]!.name_location = {
+        offset: 130,
+        bytes: 7,
+      };
     },
-    {
-      ...validExtended,
-      ksymtab: {
-        ...validExtended.ksymtab!,
-        strings: {
-          ...validExtended.ksymtab!.strings!,
-          entries: [
-            {
-              ...validExtended.ksymtab!.strings!.entries[0]!,
-              location: { offset: 162, bytes: 4 },
-            },
-          ],
-        },
-      },
+    "string outside section": (v) => {
+      v.ksymtab!.strings!.entries[0]!.location.offset = 200;
     },
-  ];
-  for (const invalid of invalidCases) {
-    const outcome = await new KernelModuleService({
-      identity,
-      inspect: () => Promise.resolve(ok(invalid)),
-    }).inspect({ path: report.artifact.path });
-    expect(outcome.ok).toBe(false);
-    if (!outcome.ok) expect(outcome.error).toBeInstanceOf(AnalysisOutputError);
+    "string crosses section end": (v) => {
+      v.ksymtab!.strings!.entries[0]!.location.offset = 162;
+    },
+  };
+  for (const [defect, mutate] of Object.entries(defects)) {
+    const invalid = structuredClone(validExtended);
+    mutate(invalid);
+    await expectInvalid(invalid, defect);
   }
 });

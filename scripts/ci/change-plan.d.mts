@@ -1,4 +1,4 @@
-import type { TestSelectionPlan } from "./test-selection.d.mts";
+import type { TestSelectionPlan } from "./test-plan.d.mts";
 
 export interface ChangePlanRequest {
   readonly event: string | undefined;
@@ -9,18 +9,22 @@ export interface ChangePlanRequest {
   readonly base: string | undefined;
   readonly head: string | undefined;
   readonly commentMerge?: string | undefined;
+  readonly workflowMerge?: string | undefined;
   readonly baselineReason?: string | undefined;
 }
 
-/** The Git questions a plan asks; a failure propagates as a planning failure. */
 export interface ChangePlanRepository {
   readonly mergeBase: (base: string, head: string) => string;
   readonly isAncestor: (ancestor: string, head: string) => boolean;
   readonly changedFiles: (base: string, head: string) => readonly string[];
   readonly readFile: (revision: string, path: string) => string;
+  readonly fileSnapshot?: (revision: string) => {
+    readonly files: readonly string[];
+    readonly read: (paths: readonly string[]) => ReadonlyMap<string, string>;
+  };
   readonly listFiles: (
     revision: string,
-    directories: readonly string[],
+    paths: readonly string[],
   ) => readonly string[];
   readonly readFiles: (
     revision: string,
@@ -41,9 +45,17 @@ export type ChangePlan = Readonly<Record<string, unknown>> & {
   readonly reasons: readonly string[];
   readonly testSelection: TestSelectionPlan;
   readonly advertisedSchemaChecks: boolean;
-  readonly confirmAppleTests: boolean;
+  readonly appleTestFiles: readonly string[];
+  readonly selectApplePackagedTests: boolean;
+  readonly appleSuites: readonly ("tests" | "formats" | "selected")[];
+  readonly windowsTestFiles: readonly string[];
+  readonly windowsSuites: readonly (
+    | "capabilities"
+    | "package"
+    | "portable"
+    | "typecheck"
+  )[];
   readonly testShards: readonly string[];
-  /** null requests full typed lint when the file list exceeds the output bound. */
   readonly typedLintFiles: readonly string[] | null;
 };
 
