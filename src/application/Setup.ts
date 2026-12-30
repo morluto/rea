@@ -305,8 +305,9 @@ const runSetupWorkflow = async (
     options.readinessScope?.clients === undefined &&
     options.allDetectedClients !== true &&
     options.installHopper !== true &&
+    options.desktopBuild !== true &&
     options.skillClientIds === undefined &&
-    options.installSkill === undefined;
+    options.installSkill !== true;
   const interactiveSelection =
     confirm !== undefined && !options.structured && clientSelectionAllowed;
   const requestedClientIds =
@@ -382,9 +383,7 @@ const runSetupWorkflow = async (
       ({ id, kind }) => kind === "install_skill" && selectedActionIds.has(id),
     );
     skillSelected =
-      options.installSkill === true ||
-      (skillActionSelected && selectedClientIds.length === 0) ||
-      (options.installSkill !== false && selectedClientIds.length > 0);
+      offerSkillAction && (skillActionSelected || selectedClientIds.length > 0);
     selectedSkillClientIds = selectedClientIds;
   }
   const needsAgentChoice =

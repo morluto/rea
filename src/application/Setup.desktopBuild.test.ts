@@ -137,6 +137,29 @@ describe("desktop setup cancellation", () => {
   );
 });
 
+it("keeps desktop-only setup out of the agent picker when skills are off", async () => {
+  const { host, calls } = desktopHost();
+  const result = await runSetup(
+    {
+      approved: false,
+      installHopper: false,
+      structured: false,
+      desktopBuild: true,
+      installSkill: false,
+    },
+    host,
+    async (actions, context) => {
+      expect(context?.stage).toBe("confirm");
+      expect(actions.map(({ id }) => id)).toEqual(["pack_build_runtime"]);
+      return false;
+    },
+  );
+
+  expect(result.status).toBe("cancelled");
+  expect(calls).toEqual([]);
+  expect(host.configurations).toBe(0);
+});
+
 describe("rea setup --desktop-build", () => {
   it("plans packing and the build settings without applying them", async () => {
     const { host, calls } = desktopHost();
