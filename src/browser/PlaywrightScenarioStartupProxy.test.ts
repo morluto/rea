@@ -1,5 +1,6 @@
 import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { listenOnLoopback } from "../../tests/support/listenOnLoopback.js";
+import { testWaitDeadline } from "../../tests/support/testWait.js";
 import { once } from "node:events";
 import { createServer, request as httpRequest } from "node:http";
 import { connect } from "node:net";
@@ -28,7 +29,7 @@ const observeFrames = (socket: WebSocket) => {
       return Buffer.from(text);
     },
     async expectReceived(...expected: Buffer[]): Promise<void> {
-      const signal = AbortSignal.timeout(1_000);
+      const signal = AbortSignal.timeout(testWaitDeadline());
       while (received.length < expected.length)
         await once(socket, "message", { signal });
       expect(received).toStrictEqual(expected);
