@@ -902,7 +902,7 @@ export const artifactReaderParameterLimit = (fact: ArtifactReaderLimitFact) => {
   );
 };
 
-const artifactReaderLimitMaximum = (
+export const artifactReaderLimitMaximum = (
   parameter: ArtifactReaderLimitParameter,
 ): number => {
   const [, group, field] = parameter.split(".");
@@ -919,46 +919,4 @@ const artifactReaderLimitMaximum = (
   if (maximum === undefined || maximum === null || !Number.isFinite(maximum))
     throw new TypeError(`${parameter} names no bounded reader admission`);
   return maximum;
-};
-
-export type ArtifactReaderRequirement =
-  | number
-  | bigint
-  | { readonly lowerBound: number | bigint };
-
-export const artifactReaderLimitFact = (
-  parameter: ArtifactReaderLimitParameter,
-  effectiveValue: number,
-  unit: ArtifactReaderLimitFact["unit"],
-  requirement?: ArtifactReaderRequirement,
-): ArtifactReaderLimitFact => {
-  const partial = typeof requirement === "object";
-  const value = partial ? requirement.lowerBound : requirement;
-  const required =
-    typeof value === "bigint"
-      ? value <= Number.MAX_SAFE_INTEGER
-        ? Number(value)
-        : value.toString()
-      : value;
-  const maximum = artifactReaderLimitMaximum(parameter);
-  const canIncrease =
-    effectiveValue < maximum && (value === undefined || value <= maximum);
-
-  return {
-    parameter,
-    effective_value: effectiveValue,
-    unit,
-    minimum: 1,
-    maximum,
-    ...(required === undefined
-      ? {}
-      : partial
-        ? { lower_bound: required }
-        : { required_value: required }),
-    applies_at: "next_operation",
-    agent_editable: true,
-    can_increase: canIncrease,
-    update_mode: "parameter",
-    pending_restart: false,
-  };
 };

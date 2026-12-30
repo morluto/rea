@@ -7,10 +7,9 @@ import { zipMemberCountConstraint } from "../config/artifactMemberCount.js";
 import type { ArtifactLimitBoundary } from "../domain/artifactOperationError.js";
 import { ArtifactReaderFailure } from "./ArtifactReader.js";
 import {
-  artifactReaderLimitFact,
-  type ArtifactReaderLimitFact,
-  type ArtifactReaderRequirement,
+  artifactReaderLimitMaximum,
   type ArtifactMemberCount,
+  type ArtifactReaderLimitFact,
   type ArtifactReaderLimitParameter,
 } from "../domain/artifactReaderLimits.js";
 
@@ -18,27 +17,47 @@ export const artifactReaderLimitFailure = (
   parameter: ArtifactReaderLimitParameter,
   effectiveValue: number,
   unit: ArtifactReaderLimitFact["unit"],
-  requirement?: ArtifactReaderRequirement,
+  requirement?: number | bigint | { readonly lowerBound: number | bigint },
   boundary: ArtifactLimitBoundary = "capacity",
 ): ArtifactReaderFailure => {
-  const readerLimit = artifactReaderLimitFact(
-    parameter,
-    effectiveValue,
-    unit,
-    requirement,
-  );
-  const { required_value: required, lower_bound: lowerBound } = readerLimit;
+  const partial = typeof requirement === "object";
+  const value = partial ? requirement.lowerBound : requirement;
+  const required =
+    typeof value === "bigint"
+      ? value <= Number.MAX_SAFE_INTEGER
+        ? Number(value)
+        : value.toString()
+      : value;
+  const maximum = artifactReaderLimitMaximum(parameter);
+  const canIncrease =
+    effectiveValue < maximum && (value === undefined || value <= maximum);
   const amount =
-    lowerBound !== undefined
-      ? `. The operation requires at least ${String(lowerBound)} ${unit}. The full total is unknown.`
-      : required !== undefined
-        ? `; requires ${String(required)} ${unit}.`
-        : ".";
+    required === undefined
+      ? "."
+      : partial
+        ? `. The operation requires at least ${String(required)} ${unit}. The full total is unknown.`
+        : `; requires ${String(required)} ${unit}.`;
   const detail = `Artifact admission reached ${parameter} (${String(effectiveValue)} ${unit})${amount}`;
   return new ArtifactReaderFailure("limit", detail, {
     boundary,
     userMessage: detail,
-    readerLimit,
+    readerLimit: {
+      parameter,
+      effective_value: effectiveValue,
+      unit,
+      minimum: 1,
+      maximum,
+      ...(required === undefined
+        ? {}
+        : partial
+          ? { lower_bound: required }
+          : { required_value: required }),
+      applies_at: "next_operation",
+      agent_editable: true,
+      can_increase: canIncrease,
+      update_mode: "parameter",
+      pending_restart: false,
+    },
   });
 };
 
