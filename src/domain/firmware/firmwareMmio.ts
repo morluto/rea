@@ -108,7 +108,7 @@ export const inspectFirmwareMmioInputSchema = z.strictObject({
   base_address: z
     .string()
     .regex(
-      /^0x[0-9a-fA-F]{1,16}$/u,
+      /^0[xX][0-9a-fA-F]{1,16}$/u,
       "base_address must be a hex load address such as 0x08000000 or 0xbfc00000",
     )
     .describe(
