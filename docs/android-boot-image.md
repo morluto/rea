@@ -15,8 +15,9 @@ file had.
 Versions 0 through 2 store a page size from 2048 through 65536, a power of
 two. The header occupies the first page. Kernel, ramdisk, and second stage
 follow, each padded up to the next page. Version 1 adds a recovery DTBO at
-a page-aligned file offset. Version 2 adds a DTB after that offset. The
-32-byte header digest is recorded and not checked.
+a page-aligned file offset. Version 2 adds a DTB after that offset. A nonzero 32-byte header digest is compared against the SHA-1 of the
+declared components and their little-endian sizes; a mismatch leaves
+coverage `unknown` with a limitation naming both digests.
 
 Versions 3 and 4 use a fixed 4096-byte page. The kernel and ramdisk follow
 the header page. Version 4 can append a signature. That signature is a

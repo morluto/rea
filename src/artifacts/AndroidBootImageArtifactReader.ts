@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { androidParserFailure } from "./AndroidParserFailure.js";
 import type { FileHandle } from "node:fs/promises";
 import { malformedInput } from "../domain/parseFailure.js";
@@ -46,6 +47,8 @@ type BootEntry = PositionalArtifactEntry & {
 
 const COMPRESSION_LIMITATION =
   "Compression was identified from the leading magic only and the stored bytes were not decompressed.";
+const DIGEST_CHUNK_BYTES = 64 * 1024;
+const ZERO_HEADER_DIGEST_HEX = "0".repeat(64);
 
 export class AndroidBootImageArtifactReader extends PositionalArtifactReader<AndroidBootImageMetadata> {
   override readonly format = "android-boot-image" as const;
@@ -95,6 +98,13 @@ export class AndroidBootImageArtifactReader extends PositionalArtifactReader<And
       footerResult.avb,
       signal,
     );
+    const digestLimitations = await this.#headerDigestLimitations({
+      handle,
+      fileSize: initial.size,
+      header,
+      plans,
+      signal,
+    });
     const compressions = await this.#compression(
       handle,
       initial.size,
@@ -115,7 +125,8 @@ export class AndroidBootImageArtifactReader extends PositionalArtifactReader<And
       tableResult.table?.unexposedLayoutBytes === true ||
       footerResult.avb.undecodedTrailingBytes > 0 ||
       footerResult.avb.reservedNonZero ||
-      gapLimitations.length > 0;
+      gapLimitations.length > 0 ||
+      digestLimitations.length > 0;
     return {
       entries: [...entries.values()],
       formatMetadata: toMetadata(header, footerResult.avb, plans.length),
@@ -127,6 +138,7 @@ export class AndroidBootImageArtifactReader extends PositionalArtifactReader<And
           ...tableResult.limitations,
           ...footerResult.avb.limitations,
           ...gapLimitations,
+          ...digestLimitations,
         ],
       },
     };
@@ -270,6 +282,71 @@ export class AndroidBootImageArtifactReader extends PositionalArtifactReader<And
       ? []
       : [
           `${String(nonzeroBytes)} nonzero byte(s) in Android boot image layout gaps or page padding, the first at offset ${String(firstNonzero)}, were not exposed as entries.`,
+        ];
+  }
+
+  async #headerDigestLimitations({
+    handle,
+    fileSize,
+    header,
+    plans,
+    signal,
+  }: {
+    readonly handle: Pick<FileHandle, "read">;
+    readonly fileSize: number;
+    readonly header: AndroidBootParse;
+    readonly plans: readonly AndroidBootComponentPlan[];
+    readonly signal?: AbortSignal;
+  }): Promise<readonly string[]> {
+    const stored = header.headerDigestHex;
+    if (stored === null || stored === ZERO_HEADER_DIGEST_HEX) return [];
+    const byRole = new Map<
+      AndroidBootComponentPlan["role"],
+      AndroidBootComponentPlan
+    >();
+    for (const plan of plans) byRole.set(plan.role, plan);
+    const slots: readonly (readonly [
+      AndroidBootComponentPlan["role"],
+      number,
+    ])[] = [
+      ["kernel", header.kernelSize ?? 0],
+      ["ramdisk", header.ramdiskSize ?? 0],
+      ["second", header.secondSize ?? 0],
+      ...(header.headerVersion >= 1
+        ? ([["recovery-dtbo", header.recoveryDtboSize ?? 0]] as const)
+        : []),
+      ...(header.headerVersion >= 2
+        ? ([["dtb", header.dtbSize ?? 0]] as const)
+        : []),
+    ];
+    const hash = createHash("sha1");
+    const sizeBuf = Buffer.allocUnsafe(4);
+    for (const [role, size] of slots) {
+      if (size > 0) {
+        const plan = byRole.get(role);
+        if (plan === undefined) continue;
+        for (let offset = 0; offset < plan.size; offset += DIGEST_CHUNK_BYTES) {
+          this.assertOpen(signal);
+          const length = Math.min(DIGEST_CHUNK_BYTES, plan.size - offset);
+          const chunk = await readArtifactFileBytes(
+            this.format,
+            handle,
+            plan.offset + offset,
+            length,
+            fileSize,
+            signal,
+          );
+          hash.update(chunk);
+        }
+      }
+      sizeBuf.writeUInt32LE(size >>> 0, 0);
+      hash.update(sizeBuf);
+    }
+    const computed = `${hash.digest("hex")}${"00".repeat(12)}`;
+    return computed === stored
+      ? []
+      : [
+          `Android boot header digest ${stored} does not match computed SHA-1 digest ${computed}.`,
         ];
   }
 
