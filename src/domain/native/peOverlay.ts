@@ -66,6 +66,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "godot-pck",
   "qt-rcc",
   "unityfs",
+  "gamemaker-data",
   "wxapkg",
   "jimage",
   "uimage",

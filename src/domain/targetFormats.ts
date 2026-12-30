@@ -30,6 +30,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   "godot-pck": "archive",
   "qt-rcc": "archive",
   unityfs: "archive",
+  "gamemaker-data": "archive",
   wxapkg: "archive",
   jimage: "archive",
   tar: "archive",

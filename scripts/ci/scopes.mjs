@@ -414,6 +414,8 @@ export const PATH_SCOPES = {
     "src/domain/formatMetadata/javaCardCapMetadata.ts",
     "src/resources/zipJavaCardCap*.ts",
     "docs/guides/artifacts/java-card-cap.md",
+    "src/artifacts/GameMakerDataArtifactReader*.ts",
+    "src/domain/gameMakerData*.ts",
     "src/artifacts/RenpyArchiveArtifactReader*.ts",
     "src/domain/renpyArchive*.ts",
     "src/domain/memberPathClaims*.ts",

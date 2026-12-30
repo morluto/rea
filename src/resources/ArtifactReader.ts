@@ -237,6 +237,7 @@ export interface ArtifactReader {
     | "godot-pck"
     | "qt-rcc"
     | "unityfs"
+    | "gamemaker-data"
     | "wxapkg"
     | "jimage"
     | "tar"
