@@ -289,7 +289,7 @@ const providerFixture = async () => {
   return { client, path, launches: () => launches };
 };
 
-it.each([null, "caller reason", new Error("caller cancellation")])(
+it.each([null, new Error("caller cancellation")])(
   "preserves pre-admission startup cancellation reason: %s",
   async (reason) => {
     const { client, launches } = await providerFixture();

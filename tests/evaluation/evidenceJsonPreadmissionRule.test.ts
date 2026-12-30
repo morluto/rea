@@ -214,6 +214,14 @@ createRuleTester({
       "rawResult",
     ),
     invalid(
+      "aliased schemas imported after their use retain their owner",
+      `
+          import { createEvidence } from "../domain/evidence.js";
+          createEvidence(target, provider, { result: schema.parse(input) });
+          import { "jsonValueSchema" as schema } from "../domain/jsonValue.js";`,
+      "result",
+    ),
+    invalid(
       "namespace members retain their owner",
       `
           import * as evidence from "../domain/evidence.js";

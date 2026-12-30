@@ -35,7 +35,7 @@ let requested = ciWindowsGated
     )
   : filter;
 if (ciWindowsCurated && process.env.CI_CURATED_WINDOWS_SELECTION) {
-  const { parseTestSelection } = await import("./ci/test-selection.mjs");
+  const { parseTestSelection } = await import("./ci/test-plan.mjs");
   const plan = parseTestSelection(process.env.CI_CURATED_WINDOWS_SELECTION);
   if (plan.mode === "selected" && plan.shards === 1)
     requested = [...new Set([...filter, ...plan.files])];

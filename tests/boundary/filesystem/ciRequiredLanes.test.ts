@@ -12,7 +12,7 @@ import {
   planFastBuiltShard,
   testShards,
   type TestSelectionPlan,
-} from "../../../scripts/ci/test-selection.mjs";
+} from "../../../scripts/ci/test-plan.mjs";
 import { LINUX_X64_BUILT_TEST_FILES } from "../../../scripts/lib/test-projects.mjs";
 import {
   NUMERIC_LIMIT_REGISTRY,

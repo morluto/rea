@@ -1,9 +1,6 @@
 import { matchesGlob, posix } from "node:path";
 
-import {
-  LINUX_X64_BUILT_TEST_FILES,
-  projectForTest,
-} from "../lib/test-projects.mjs";
+import { projectForTest } from "../lib/test-projects.mjs";
 import {
   CI_LANES,
   FULL_COVERAGE_REPORT_INPUTS,
@@ -29,7 +26,18 @@ import {
   TEST_REFERENCES,
 } from "./scopes.mjs";
 import { MODULE_TEST_OWNERS } from "./test-owners.mjs";
-import { isFixturePath, mayImport, referencesOf } from "./test-references.mjs";
+import {
+  MAX_SHARDS,
+  SELECTION_CAP,
+  TEST_SUFFIX,
+  isTest,
+} from "./test-plan.mjs";
+import {
+  isFixturePath,
+  mayImport,
+  mayNameFixtureDirectory,
+  referencesOf,
+} from "./test-references.mjs";
 import { CI_WORKFLOW } from "./workflow-steps.mjs";
 
 export async function providerCoverageTests(selected) {
@@ -152,12 +160,9 @@ export function testCheckout(rules, files = []) {
   );
 }
 
-export const SELECTION_CAP = 400;
 const SHADOW_CAP = 600;
 const FILES_PER_SHARD = 50;
 const FILES_PER_PACKAGE_SHARD = 100;
-const MAX_SHARDS = 8;
-
 const OWNERS = [
   "adb",
   "apktool",
@@ -309,8 +314,6 @@ const ownedTests = (path) => [
   ...bridgeOwnersFor(path).flatMap(({ ownerGlobs }) => ownerGlobs),
 ];
 
-const TEST_SUFFIX = ".test.ts";
-const isTest = (path) => path.endsWith(TEST_SUFFIX);
 const isPresentationOwner = (path) =>
   !isTest(path) &&
   /^src\/(?:server|contracts|main|cli)\/|^src\/(?:main|cli)\.ts$/u.test(path);
@@ -852,8 +855,7 @@ export function traceAffectedTests({ files, snapshot }) {
   const mentionsPath = (file, path) =>
     sourceOf(file).includes(path) ||
     (isFixturePath(path) &&
-      sourceOf(file).includes("URL") &&
-      sourceOf(file).includes("${") &&
+      mayNameFixtureDirectory(file, sourceOf(file)) &&
       referencesFor(file).fixtureDirectories.some((directory) =>
         path.startsWith(directory),
       ));
@@ -1055,58 +1057,4 @@ export function planTestSelection({
     files: paths,
     shards: Math.min(MAX_SHARDS, Math.ceil(paths.length / filesPerShard)),
   };
-}
-
-export function parseTestSelection(value) {
-  const plan = typeof value === "string" ? JSON.parse(value) : value;
-  const files = plan?.files;
-  const valid =
-    plan?.version === 3 &&
-    typeof plan.reason === "string" &&
-    (plan.mode === "full"
-      ? files === undefined && plan.shards === undefined
-      : plan.mode === "selected" &&
-        Array.isArray(files) &&
-        files.length > 0 &&
-        files.length <= SELECTION_CAP &&
-        new Set(files).size === files.length &&
-        files.every(
-          (path) =>
-            typeof path === "string" &&
-            isTest(path) &&
-            /^(src|tests)\//u.test(path) &&
-            !path.split("/").some((part) => ["", ".", ".."].includes(part)),
-        ) &&
-        Number.isInteger(plan.shards) &&
-        plan.shards >= 1 &&
-        plan.shards <= Math.min(MAX_SHARDS, files.length));
-  if (!valid) throw new Error("Invalid portable test selection plan");
-  return plan;
-}
-
-export function linuxX64TestShards(tier, plan) {
-  if (tier !== "fast") return [];
-  const shards = testShards(tier, plan);
-  if (plan.mode === "full") return shards.slice(-1);
-  return plan.files.some((path) => LINUX_X64_BUILT_TEST_FILES.includes(path))
-    ? shards
-    : [];
-}
-
-export function planFastBuiltShard(shard) {
-  const selection = { mode: "full" };
-  const shards = testShards("fast", selection);
-  const index = shards.indexOf(shard);
-  if (index < 0) throw new Error(`Invalid fast built shard: ${shard ?? ""}`);
-  if (linuxX64TestShards("fast", selection).includes(shard))
-    return { architecture: "x64" };
-  return { architecture: "arm64", shard: `${index + 1}/${shards.length - 1}` };
-}
-
-const shardsOf = (count) =>
-  Array.from({ length: count }, (_, index) => `${index + 1}/${count}`);
-
-export function testShards(tier, plan) {
-  if (plan.mode === "selected") return shardsOf(plan.shards);
-  return shardsOf(tier === "fast" ? 10 : 12);
 }

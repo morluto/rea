@@ -1,7 +1,7 @@
+import { cpSync } from "node:fs";
 import {
   access,
   chmod,
-  cp,
   mkdir,
   mkdtemp,
   readFile,
@@ -28,7 +28,7 @@ import { SELECTION_TEST_FIXTURES } from "../../../scripts/ci/scopes.mjs";
 import {
   parseTestSelection,
   SELECTION_CAP,
-} from "../../../scripts/ci/test-selection.mjs";
+} from "../../../scripts/ci/test-plan.mjs";
 import {
   executeWorkflowFixture as execFileAsync,
   sparseCheckoutFiles,
@@ -105,7 +105,7 @@ async function fixture() {
   if (initial === undefined)
     throw new Error("CI scope seed was not initialized");
   const directory = await mkdtemp(join(initial.root, "case-"));
-  await cp(initial.directory, directory, { recursive: true });
+  cpSync(initial.directory, directory, { recursive: true });
   return { directory, base: initial.base };
 }
 
@@ -1095,6 +1095,8 @@ it("keeps platform checks without packaging for fast CI routing edits", async ()
     "scripts/ci/change-plan.d.mts",
     "scripts/ci/test-selection.mjs",
     "scripts/ci/test-selection.d.mts",
+    "scripts/ci/test-plan.mjs",
+    "scripts/ci/test-plan.d.mts",
     "scripts/ci/test-owners.mjs",
     "scripts/ci/test-references.mjs",
     "scripts/ci/darwin-gate-candidates.mjs",
@@ -1393,16 +1395,31 @@ async function confirmWindowsCandidates(directory: string) {
 it("uses the same checked-out test for selection and platform gates", async () => {
   const { directory } = await fixture();
   const source = "src/example/Probe.ts";
-  const test = "tests/boundary/filesystem/probe.test.ts";
+  const test = "tests/boundary/filesystem/probe[mac].test.ts";
   const base = await change(directory, [source]);
   const head = await change(directory, [test], portableTest);
   await change(directory, [test], macOSTest);
   const repository = gitRepository(directory);
   const revisions: string[] = [];
+  const lookups: string[][] = [];
   const plan = planChanges(
     { event: "pull_request", base, head, full: false, skipFull: false },
     {
       ...repository,
+      listFiles(revision, paths) {
+        if (revision === head) lookups.push([...paths]);
+        return repository.listFiles(revision, paths);
+      },
+      fileSnapshot(revision) {
+        const snapshot = repository.fileSnapshot(revision);
+        return {
+          ...snapshot,
+          read(paths) {
+            if (paths.includes(test)) revisions.push(revision);
+            return snapshot.read(paths);
+          },
+        };
+      },
       readFiles(revision, paths) {
         if (paths.includes(test)) revisions.push(revision);
         return repository.readFiles(revision, paths);
@@ -1411,7 +1428,41 @@ it("uses the same checked-out test for selection and platform gates", async () =
   );
   expect(plan.testSelection).toMatchObject({ mode: "selected", files: [test] });
   expect(plan.appleTestFiles).toEqual([test]);
+  expect(lookups).toEqual([[test]]);
   expect(revisions).toEqual(["HEAD", head]);
+});
+
+it.each([
+  ["possibly lossy", ["tests/\uFFFD.test.ts"]],
+  [
+    "oversized",
+    Array.from(
+      { length: 100 },
+      (_, i) => `tests/${"長".repeat(30)}${i}.test.ts`,
+    ),
+  ],
+] as const)("keeps the full inventory for %s test paths", (_, files) => {
+  const plan = planChanges(
+    {
+      event: "push",
+      base: PATH_BASE,
+      head: PATH_HEAD,
+      full: false,
+      skipFull: false,
+    },
+    {
+      ...gitRepository(),
+      isAncestor: () => true,
+      changedFiles: () => files,
+      listFiles(revision, paths) {
+        expect(revision).toBe(PATH_HEAD);
+        expect(paths).toEqual([]);
+        return files;
+      },
+      readFiles: (_, paths) => new Map(paths.map((path) => [path, macOSTest])),
+    },
+  );
+  expect(plan.apple).toBe(true);
 });
 
 it("selects only affected Windows candidates from a mixed test plan", async () => {
@@ -1971,8 +2022,8 @@ it.for([
   [
     "src/artifacts/ArArtifactReader.ts",
     [
-      "tests/acceptance/arArchiveExtraction.test.ts",
       "tests/boundary/filesystem/arArchiveExtraction.test.ts",
+      "tests/boundary/providers/native/artifactProvider.containerRegions.test.ts",
     ],
   ],
   [
@@ -1985,8 +2036,8 @@ it.for([
   [
     "src/artifacts/tar/TarArtifactReader.ts",
     [
-      "tests/acceptance/tarArchiveCli.test.ts",
       "tests/boundary/mcp/tarArchiveMcp.test.ts",
+      "tests/boundary/providers/native/artifactProvider.containerRegions.test.ts",
     ],
   ],
   [
@@ -4532,8 +4583,14 @@ it("reads blobs at the requested revision with tabs and newlines in their paths"
   const { directory } = await fixture();
   const path = "src/tab\ttwo\nlines.test.ts";
   const head = await change(directory, [path], "multiline path\n");
-  await change(directory, [path], "later revision\n");
   const repository = gitRepository(directory);
+  const snapshot = repository.fileSnapshot("HEAD");
+  expect(snapshot.files).toContain(path);
+  await change(directory, [path], "later revision\n");
+  expect(snapshot.read([path]).get(path)).toBe("multiline path\n");
+  expect(repository.fileSnapshot("HEAD").read([path]).get(path)).toBe(
+    "later revision\n",
+  );
   expect(repository.readFiles(head, [path, "README.md"])).toEqual(
     new Map([
       [path, "multiline path\n"],
@@ -4565,10 +4622,16 @@ it("keeps a non-UTF-8 Git name distinct from a literal replacement character", a
     "tree",
     "raw-tree",
   ]);
-  for (const revision of [tree, `${tree}^{tree}`])
-    expect(() =>
-      gitRepository(directory).readFiles(revision, ["\uFFFD.ts"]),
-    ).toThrow(`Git could not read ${revision}:\uFFFD.ts`);
+  const repository = gitRepository(directory);
+  for (const revision of [tree, `${tree}^{tree}`]) {
+    const message = `Git could not read ${revision}:\uFFFD.ts`;
+    expect(() => repository.readFiles(revision, ["\uFFFD.ts"])).toThrow(
+      message,
+    );
+    expect(() => repository.fileSnapshot(revision).read(["\uFFFD.ts"])).toThrow(
+      message,
+    );
+  }
 });
 
 it("outputs only changed, tracked JS and TS paths for fast PR typed lint", async () => {

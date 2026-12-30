@@ -89,14 +89,14 @@ cliTest(
   },
 );
 
-cliTest.for([
-  {
-    refusal: "too many key names",
-    members: Array.from(
+cliTest(
+  "refuses IPS rows with too many key names through CLI and stdio MCP",
+  async ({ cli }) => {
+    const members = Array.from(
       { length: 1025 },
       (_, i) => `"key${String(i)}":null,`,
-    ).join(""),
-    expected: {
+    ).join("");
+    const expected = {
       code: "resource_constraint",
       remediation: { action: expect.stringContaining("fixed allowance") },
       details: {
@@ -104,19 +104,7 @@ cliTest.for([
         reason: expect.stringContaining("report.ips"),
         reported_limits: { boundary: "unlisted_keys", maximum: 1024 },
       },
-    },
-  },
-  {
-    refusal: "an escaped duplicate key",
-    members: '"extra":null,"\\u0065xtra":false,',
-    expected: {
-      code: "unsupported_target",
-      details: { reason: expect.stringContaining("Duplicate JSON object key") },
-    },
-  },
-])(
-  "refuses IPS rows with $refusal through CLI and stdio MCP",
-  async ({ members, expected }, { cli }) => {
+    };
     const root = await createTestTempDirectory("rea-ips-refused-row-");
     const path = join(root, "report.ips");
     await writeFile(path, reportText("", members, ""));

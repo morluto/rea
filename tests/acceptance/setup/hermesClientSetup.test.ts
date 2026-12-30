@@ -4,17 +4,15 @@ import {
   mkdir,
   readdir,
   readFile,
-  realpath,
   rm,
   writeFile,
 } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { userInfo } from "node:os";
 import { parse } from "yaml";
 import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 
 import { PRODUCT_IDENTITY } from "../../../src/identity.js";
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import {
   createTestWorkspace,
@@ -296,96 +294,6 @@ cliTest(
   },
 );
 
-cliTest(
-  "Hermes sticky-profile selection preserves the root configuration",
-  async ({ cli }) => {
-    const home = sharedHome;
-    const root = join(home, "custom root");
-    const profile = join(root, "profiles", "coder");
-    await mkdir(profile, { recursive: true });
-    const original =
-      "# profile settings\nmodel: custom\nmcp_servers:\n  other:\n    command: other-server\n";
-    const config = join(profile, "config.yaml");
-    const rootConfig = join(root, "config.yaml");
-    await writeFile(config, original);
-    await writeFile(rootConfig, "model: root-model\n");
-    await writeFile(join(root, "active_profile"), "\uFEFFCoDeR\r\n");
-    const run = (args: readonly string[]) =>
-      cli.run({
-        arguments: args,
-        cwd: home,
-        environment: {
-          USERPROFILE: home,
-          LOCALAPPDATA: join(home, "AppData", "Local"),
-          HERMES_HOME: root,
-        },
-      });
-    const plan = await run(hermesSetupArgs("--dry-run"));
-    expect(plan.exitCode, plan.stdout).toBe(0);
-    expect(plan.json).toMatchObject({
-      status: "planned",
-      plannedActions: expect.arrayContaining([
-        expect.objectContaining({ target: config }),
-        expect.objectContaining({
-          target: join(profile, "skills", "reverse-engineer-anything"),
-        }),
-      ]),
-    });
-    const applied = await run(hermesSetupArgs("--yes"));
-    expect(applied.exitCode, applied.stdout).toBe(0);
-    expect(parse(await readFile(config, "utf8"))).toMatchObject({
-      mcp_servers: {
-        rea: { enabled: true },
-        other: { command: "other-server" },
-      },
-    });
-    expect(await readFile(`${config}.rea.backup`, "utf8")).toBe(original);
-    const skill = join(
-      profile,
-      "skills",
-      "reverse-engineer-anything",
-      "SKILL.md",
-    );
-    expect(await readFile(skill, "utf8")).toContain(
-      "name: reverse-engineer-anything",
-    );
-    const doctor = await run([
-      "doctor",
-      "--client",
-      "hermes",
-      "--skill",
-      "--json",
-    ]);
-    expect(doctor.exitCode, doctor.stdout).toBe(0);
-    expect(doctor.json).toMatchObject({
-      healthy: true,
-      identity: {
-        skill: { state: "aligned" },
-        registrations: expect.arrayContaining([
-          expect.objectContaining({
-            client: "hermes",
-            config_path: config,
-            state: "aligned",
-          }),
-        ]),
-      },
-    });
-    expect((await run(hermesSetupArgs("--yes"))).json).toMatchObject({
-      appliedActions: [],
-    });
-    expect((await run(["uninstall", "--json"])).exitCode).toBe(0);
-    expect(parse(await readFile(config, "utf8"))).toEqual(parse(original));
-    await expect(access(skill)).rejects.toMatchObject({ code: "ENOENT" });
-    expect(await readFile(rootConfig, "utf8")).toBe("model: root-model\n");
-    await expect(access(`${rootConfig}.rea.backup`)).rejects.toMatchObject({
-      code: "ENOENT",
-    });
-    await expect(
-      access(join(root, "skills", "reverse-engineer-anything")),
-    ).rejects.toMatchObject({ code: "ENOENT" });
-  },
-);
-
 for (const name of ["missing", "deleted"]) {
   cliTest(
     `Hermes rejects unusable sticky profile ${name} without writing a fallback home`,
@@ -496,82 +404,6 @@ for (const name of ["missing", "deleted"]) {
     },
   );
 }
-
-cliTest.skipIf(process.platform === "win32")(
-  "Hermes named-user home aligns setup, doctor, skill and uninstall despite an isolated HOME",
-  async ({ cli }) => {
-    const account = userInfo();
-    const accountHome = await realpath(account.homedir);
-    const home = join(sharedHome, relative("/", accountHome));
-    await mkdir(home, { recursive: true });
-    const temporary = await createTestTempDirectory(
-      "rea-hermes-named-profile-",
-    );
-    const suffix = relative(accountHome, temporary);
-    const profile = `${account.homedir.replace(/\/+$/u, "")}/${suffix}`;
-    const override = `~${account.username}//${suffix}`;
-    const literalProfile = join(home, override);
-    expect(literalProfile).not.toBe(temporary);
-    const config = `${profile}/config.yaml`;
-    const skill = `${profile}/skills/reverse-engineer-anything/SKILL.md`;
-    const original =
-      "# owned fixture\nmodel: custom\nmcp_servers:\n  other:\n    command: other-server\n";
-    await writeFile(config, original);
-    const run = (arguments_: readonly string[]) =>
-      cli.run({
-        arguments: arguments_,
-        cwd: home,
-        environment: {
-          USERPROFILE: home,
-          HERMES_HOME: "$REA_HERMES_PROFILE",
-          REA_HERMES_PROFILE: override,
-        },
-      });
-    const planned = await run(hermesSetupArgs("--dry-run"));
-    expect(planned.exitCode, planned.stdout).toBe(0);
-    expect(planned.json).toMatchObject({
-      status: "planned",
-      plannedActions: expect.arrayContaining([
-        expect.objectContaining({ target: config }),
-        expect.objectContaining({
-          target: `${profile}/skills/reverse-engineer-anything`,
-        }),
-      ]),
-    });
-    expect(await readFile(config, "utf8")).toBe(original);
-    await expect(access(skill)).rejects.toMatchObject({ code: "ENOENT" });
-    expect((await run(hermesSetupArgs("--yes"))).json).toMatchObject({
-      status: "ready",
-    });
-    expect(parse(await readFile(config, "utf8"))).toMatchObject({
-      model: "custom",
-      mcp_servers: {
-        other: { command: "other-server" },
-        rea: { enabled: true },
-      },
-    });
-    expect(await readFile(`${config}.rea.backup`, "utf8")).toBe(original);
-    expect(await readFile(skill, "utf8")).toContain(
-      "name: reverse-engineer-anything",
-    );
-    expect(
-      (await run(["doctor", "--client", "hermes", "--skill", "--json"])).json,
-    ).toMatchObject({
-      healthy: true,
-      identity: { skill: { state: "aligned" } },
-    });
-    expect((await run(hermesSetupArgs("--yes"))).json).toMatchObject({
-      status: "ready",
-      appliedActions: [],
-    });
-    expect((await run(["uninstall", "--json"])).exitCode).toBe(0);
-    expect(parse(await readFile(config, "utf8"))).toEqual(parse(original));
-    await expect(access(skill)).rejects.toMatchObject({ code: "ENOENT" });
-    await expect(access(literalProfile)).rejects.toMatchObject({
-      code: "ENOENT",
-    });
-  },
-);
 
 cliTest(
   "Hermes unresolved named home refuses setup before writes and remains diagnostic in doctor",

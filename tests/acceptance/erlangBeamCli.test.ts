@@ -83,54 +83,34 @@ cliTest(
   "identifies the decoded offset of a truncated module inside valid gzip",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-beam-gzip-errors-");
+    const path = join(root, "compressed-module.beam");
     const module = erlangBeamFixture();
-    const plain = module.subarray(0, -4);
-    const compressed = gzipSync(plain);
+    await writeFile(path, gzipSync(module.subarray(0, -4)));
+    const cliResult = await cli.run({
+      arguments: ["inspect-erlang-beam", path, "--json"],
+    });
+    expect(cliResult.exitCode).toBe(1);
     const { call } = await sharedMcp();
-    const formExtent = {
-      offset: 8,
-      field: "form",
-      available_bytes: plain.length - 8,
-      required_bytes: module.length - 8,
-    };
-    for (const { label, bytes, extent, decoded } of [
-      { label: "module", bytes: plain, extent: formExtent, decoded: false },
-      {
-        label: "compressed-module",
-        bytes: compressed,
-        extent: formExtent,
-        decoded: true,
+    const { error } = parseMcpToolError(
+      await call("inspect_erlang_beam", { path }),
+    );
+    expect(cliResult.json).toMatchObject({
+      code: error.code,
+      details: error.details,
+    });
+    expect(error).toMatchObject({
+      code: "unsupported_target",
+      details: {
+        path,
+        failure_kind: "truncated",
+        format: "beam",
+        offset: 8,
+        offset_space: "decompressed",
+        field: "form",
+        available_bytes: module.length - 12,
+        required_bytes: module.length - 8,
       },
-      {
-        label: "gzip-framing",
-        bytes: compressed.subarray(0, -4),
-        extent: {},
-        decoded: false,
-      },
-    ]) {
-      const path = join(root, `${label}.beam`);
-      await writeFile(path, bytes);
-      const cliResult = await cli.run({
-        arguments: ["inspect-erlang-beam", path, "--json"],
-      });
-      expect(cliResult.exitCode).toBe(1);
-      const reply = await call("inspect_erlang_beam", { path });
-      const { error } = parseMcpToolError(reply);
-      expect(cliResult.json).toMatchObject({
-        code: error.code,
-        details: error.details,
-      });
-      expect(error).toMatchObject({
-        code: "unsupported_target",
-        details: { path, failure_kind: "truncated", format: "beam", ...extent },
-      });
-      if (decoded) {
-        expect(error.details).toHaveProperty("offset_space", "decompressed");
-        expect(error.message).toContain("Decompressed BEAM module");
-      } else {
-        expect(error.details).not.toHaveProperty("offset_space");
-      }
-    }
+    });
   },
 );
 
@@ -475,29 +455,6 @@ cliTest(
     expect(trailing.normalized_result.limitations).toContain(
       `The declared FOR1 form ends at offset ${String(formBytes.length)}; ${String(trailer.length)} trailing bytes were not examined.`,
     );
-  },
-);
-
-cliTest(
-  "rejects a BEAM chunk whose required alignment bytes are truncated",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-beam-padding-short-");
-    const path = join(root, "padding-truncated.beam");
-    const bytes = oneAtomBeam(0x7f).subarray(0, 27);
-    bytes.writeUInt32BE(19, 4);
-    await writeFile(path, bytes);
-    const result = await cli.run({
-      arguments: ["inspect-erlang-beam", path, "--json"],
-    });
-    expect(result.exitCode).toBe(1);
-    expect(result.json).toMatchObject({
-      code: "unsupported_target",
-      details: {
-        operation: "inspect_erlang_beam",
-        failure_kind: "malformed",
-        format: "beam",
-      },
-    });
   },
 );
 

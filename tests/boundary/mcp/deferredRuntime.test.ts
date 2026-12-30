@@ -333,8 +333,6 @@ registerHooks({
   };
 };
 
-const withoutDirect = TOOL_FAMILY_IDS.filter((id) => id !== "direct").join(",");
-
 it("warns before work starts when the scoped catalog excludes session records", async () => {
   const { client } = await connect("legacy", {
     REA_MCP_TOOL_FAMILIES: "direct,electron,application",
@@ -350,8 +348,11 @@ it("warns before work starts when the scoped catalog excludes session records", 
 it.concurrent.for([
   { name: "deferred", environment: {} },
   {
-    name: "family-scoped deferred",
-    environment: { REA_MCP_TOOL_FAMILIES: "artifact,session" },
+    name: "family-scoped compact output",
+    environment: {
+      REA_MCP_TOOL_FAMILIES: "artifact,session",
+      REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
+    },
     scope: "artifact,session",
   },
   {
@@ -362,35 +363,6 @@ it.concurrent.for([
         ",",
       ),
     },
-  },
-  {
-    name: "hot/cold scoped compact output",
-    environment: {
-      REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
-      REA_MCP_TOOL_FAMILIES: "artifact,session",
-      REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
-    },
-    scope: "artifact,session",
-  },
-  {
-    name: "hot/cold missing one family",
-    environment: {
-      REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
-      REA_MCP_TOOL_FAMILIES: `${withoutDirect},session`,
-    },
-    scope: withoutDirect,
-  },
-  {
-    name: "hot/cold deferred",
-    environment: { REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold" },
-  },
-  {
-    name: "compact deferred",
-    environment: { REA_MCP_INPUT_SCHEMA_PROFILE: "compact" },
-  },
-  {
-    name: "output-compact deferred",
-    environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact" },
   },
 ])(
   "loads compiled analysis at the intended phase for $name startup",

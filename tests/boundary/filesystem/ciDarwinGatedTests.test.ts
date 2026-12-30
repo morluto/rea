@@ -386,13 +386,15 @@ it("runs every discovered macOS-gated test in the macOS lane", async () => {
     },
   });
   const compiler = phase("${{ needs.build.outputs.apple_compiler_tests }}");
+  const buildHelper = { run: "node scripts/ci/prepare-apple-test-helper.mjs" };
   const packaged = [
-    { run: "node scripts/ci/prepare-apple-test-helper.mjs" },
+    buildHelper,
     phase("${{ needs.build.outputs.apple_packaged_tests }}"),
   ];
   const both = ["tests", "formats"];
   expect(runs("formats", both)).toMatchObject([
     compiler,
+    buildHelper,
     { name: "Verify Apple artifact formats and metadata" },
   ]);
   expect(runs("tests", both)).toMatchObject([

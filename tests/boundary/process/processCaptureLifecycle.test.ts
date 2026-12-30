@@ -24,6 +24,7 @@ import { projectAnalysisError } from "../../../src/domain/analysisErrorProjectio
 import { snapshotRoots } from "../../../src/process/capture/FilesystemSnapshot.js";
 import { ProcessCaptureError } from "../../../src/process/capture/ProcessCaptureError.js";
 import { expectUnverifiedHostCleanup } from "../../support/hostCleanup.js";
+import { waitFor } from "../../support/testWait.js";
 import {
   PROCESS_CAPTURE_CLEANUP_INTERVENTION_UNKNOWN,
   ProcessCaptureResourceScope,
@@ -675,10 +676,11 @@ const finalizationFixture = fileURLToPath(
 const captureFinalizationFixture = async (
   mode: "cooperative" | "ignoring" | "exits",
   scenario: Readonly<Record<string, unknown>>,
-  signal?: AbortSignal,
-): Promise<{ readonly result: CaptureRun; readonly root: string }> => {
+  cancelOn?: "periodic.json" | "sigterm-received",
+): Promise<CaptureRun> => {
   const root = await createTestTempDirectory("rea-finalization-");
-  const result = await captureProcessScenario(
+  const controller = new AbortController();
+  const capture = captureProcessScenario(
     processScenarioSchema.parse({
       executable: process.execPath,
       arguments: [finalizationFixture, mode, root],
@@ -687,10 +689,18 @@ const captureFinalizationFixture = async (
       idle_timeout_ms: 10_000,
       ...scenario,
     }),
-    signal,
+    cancelOn ? controller.signal : undefined,
     process.platform,
   );
-  return { result, root };
+  if (cancelOn) {
+    try {
+      await waitFor(() => access(join(root, cancelOn)));
+    } finally {
+      controller.abort();
+      await capture;
+    }
+  }
+  return capture;
 };
 
 const observedFile = (
@@ -702,7 +712,7 @@ const observedFile = (
 itWithCaptureCapability(
   "lets a cooperative target write its final report within the finalization interval",
   async () => {
-    const { result } = await captureFinalizationFixture("cooperative", {
+    const result = await captureFinalizationFixture("cooperative", {
       timeout_ms: 1_500,
       finalization_ms: 1_500,
     });
@@ -741,7 +751,7 @@ itWithCaptureCapability(
 itWithCaptureCapability(
   "records no finalization when the target exits before any deadline",
   async () => {
-    const { result } = await captureFinalizationFixture("exits", {
+    const result = await captureFinalizationFixture("exits", {
       finalization_ms: 1_500,
     });
     const { capture } = captureObservations(result);
@@ -759,7 +769,7 @@ itWithCaptureCapability(
 itWithCaptureCapability(
   "starts finalization when the idle deadline fires",
   async () => {
-    const { result } = await captureFinalizationFixture("cooperative", {
+    const result = await captureFinalizationFixture("cooperative", {
       timeout_ms: 10_000,
       idle_timeout_ms: 1_500,
       finalization_ms: 1_200,
@@ -787,7 +797,7 @@ itWithCaptureCapability(
 itWithCaptureCapability(
   "forces the kill when the target ignores the finalization signal",
   async () => {
-    const { result } = await captureFinalizationFixture("ignoring", {
+    const result = await captureFinalizationFixture("ignoring", {
       timeout_ms: 500,
       finalization_ms: 1_500,
     });
@@ -829,7 +839,7 @@ itWithCaptureCapability(
 itWithCaptureCapability(
   "keeps the immediate kill when no finalization interval is configured",
   async () => {
-    const { result } = await captureFinalizationFixture("cooperative", {
+    const result = await captureFinalizationFixture("cooperative", {
       timeout_ms: 500,
     });
     const { capture } = captureObservations(result);
@@ -854,13 +864,11 @@ itWithCaptureCapability(
 itWithCaptureCapability(
   "cancels before any deadline without starting finalization",
   async () => {
-    const controller = new AbortController();
-    setTimeout(() => controller.abort(), 1_500);
     const started = Date.now();
-    const { result } = await captureFinalizationFixture(
+    const result = await captureFinalizationFixture(
       "ignoring",
       { timeout_ms: 20_000, finalization_ms: 20_000 },
-      controller.signal,
+      "periodic.json",
     );
 
     if (result.ok) throw new Error("expected cancellation");
@@ -891,13 +899,11 @@ itWithCaptureCapability(
 itWithCaptureCapability(
   "cancels immediately while a finalization interval is running",
   async () => {
-    const controller = new AbortController();
-    setTimeout(() => controller.abort(), 2_000);
     const started = Date.now();
-    const { result } = await captureFinalizationFixture(
+    const result = await captureFinalizationFixture(
       "ignoring",
       { timeout_ms: 300, finalization_ms: 20_000 },
-      controller.signal,
+      "sigterm-received",
     );
 
     if (result.ok) throw new Error("expected cancellation");

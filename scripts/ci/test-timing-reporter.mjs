@@ -1,8 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { relative, sep } from "node:path";
 
-import { parseTestSelection } from "./test-selection.mjs";
-
 /** @implements {import("vitest/node").Reporter} */
 export default class TestTimingReporter {
   /**
@@ -35,6 +33,9 @@ export default class TestTimingReporter {
     const selection = process.env.CI_CURATED_WINDOWS_SELECTION;
     let selectionPassed;
     if (success && selection) {
+      const { parseTestSelection } = await import(
+        new URL("./test-plan.mjs", import.meta.url).href
+      );
       const plan = parseTestSelection(selection);
       const paths = files.map(({ name }) =>
         relative(root, name).split(sep).join("/"),

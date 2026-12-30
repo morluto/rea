@@ -8,11 +8,8 @@ import { expect, it } from "vitest";
 
 import { SELECTION_TEST_FIXTURES } from "../../scripts/ci/scopes.mjs";
 import { MODULE_TEST_OWNERS } from "../../scripts/ci/test-owners.mjs";
-import {
-  parseTestSelection,
-  planTestSelection,
-  testShards,
-} from "../../scripts/ci/test-selection.mjs";
+import { parseTestSelection, testShards } from "../../scripts/ci/test-plan.mjs";
+import { planTestSelection } from "../../scripts/ci/test-selection.mjs";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
 const execute = promisify(execFile);
@@ -218,7 +215,7 @@ it("revisits earlier helpers as encoded imports reach new module names", () => {
     [consumer]: 'import "../support/wrapper.mjs";',
     "tests/support/wrapper.mts": 'export { read } from "./reader.mjs";',
     "tests/support/reader.mts":
-      'export { read } from "../../src/domain/%69nput.js";',
+      'const bit = 3 % 2; export { read } from "../../src/domain/%69nput.js";',
     "tests/evaluation/unrelated.test.ts": 'import "../other/wrapper.mjs";',
   });
   expect(selectedFiles(result)).toEqual([consumer]);
@@ -767,6 +764,8 @@ it.each([
     for (const shared of [
       "scripts/ci/plan.mjs",
       "scripts/ci/test-selection.mjs",
+      "scripts/ci/test-plan.mjs",
+      "scripts/ci/test-plan.d.mts",
       "scripts/ci/github-api.mjs",
       "scripts/ci/summary-text.mjs",
     ])
@@ -959,6 +958,12 @@ it("selects tests that start the built runtime beside a changed presentation own
       'import "./recovery.js"; resolve("dist/main.js");',
     "tests/boundary/mcp/encoded.test.ts":
       'import "../../../src/%73erver/recovery.js"; resolve("dist/main.js");',
+    "tests/boundary/mcp/dot.test.ts":
+      'import "../../../src/other/../server/recovery.js"; resolve("dist/main.js");',
+    "tests/boundary/mcp/slash.test.ts":
+      'import "../../../src//server/recovery.js"; resolve("dist/main.js");',
+    "tests/boundary/mcp/unrelatedServer.test.ts":
+      'import "../../support/server/recovery.js"; resolve("dist/main.js");',
     "tests/boundary/mcp/direct.test.ts":
       'import "../../../src/server/recovery.js"; resolve("dist/main.js");',
     "tests/boundary/mcp/helper.test.ts":
@@ -978,10 +983,12 @@ it("selects tests that start the built runtime beside a changed presentation own
     "src/relative.test.ts",
     "src/server/sibling.test.ts",
     "tests/boundary/mcp/direct.test.ts",
+    "tests/boundary/mcp/dot.test.ts",
     "tests/boundary/mcp/encoded.test.ts",
     "tests/boundary/mcp/helper.test.ts",
     "tests/boundary/mcp/joined.test.ts",
     "tests/boundary/mcp/named.test.ts",
+    "tests/boundary/mcp/slash.test.ts",
   ]);
   expect(plan(["src/domain/Value.ts"], sources)).toMatchObject({
     reason: "Affected tests: 1 imports",
@@ -1621,13 +1628,19 @@ it("traces UTF-8 imports beside invalid escapes and literal percent names", () =
   const sources = {
     [decoded]: "",
     [literal]: "",
-    [direct]: 'import "../../fixtures/caf%C3%A9.mjs";',
+    [direct]:
+      'import "./first.mjs"; import "../../fixtures/caf%C3%A9%2Emjs"; import "./last.mjs";',
     [mixed]: 'const data = "%FF"; import("../../fixtures/caf%C3%A9.mjs");',
     [common]: 'import "../../fixtures/read.cjs";',
     "tests/fixtures/read.cjs": 'require("./caf%C3%A9.mjs");',
   };
   expect(selectedFiles(plan([decoded], sources))).toEqual([direct, mixed]);
   expect(selectedFiles(plan([literal], sources))).toEqual([common]);
+  expect(selectedFiles(plan([literal, decoded], sources))).toEqual([
+    common,
+    direct,
+    mixed,
+  ]);
 });
 
 it("adds possible fixture URL readers without using them as proof of coverage", () => {

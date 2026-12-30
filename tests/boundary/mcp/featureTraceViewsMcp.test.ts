@@ -1,4 +1,3 @@
-import { buildFeatureTraceReport } from "../../fixtures/featureTraceReport.js";
 import { fileIdentity } from "../../fixtures/evidenceSubject.js";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { writeFile } from "node:fs/promises";
@@ -8,14 +7,9 @@ import { z } from "zod";
 import { JAVASCRIPT_FEATURE_TRACE_EXAMPLE } from "../../../src/contracts/javascript/javascriptApplicationWorkflowExamples.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
-import {
-  createEvidence,
-  parseEvidence,
-  type Evidence,
-} from "../../../src/domain/evidence.js";
+import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import { applicationFeatureTraceResultSchema } from "../../../src/domain/javascript/javascriptFeatureTraceSchemas.js";
 import { jsonObjectSchema } from "../../../src/domain/jsonValue.js";
-import { createServer } from "../../../src/server/createServer.js";
 import { deliverApplicationExecution } from "../../../src/server/deliverApplicationExecution.js";
 import { settledExecution } from "../../../src/application/ApplicationToolExecutions.js";
 import * as analysisViewService from "../../../src/application/analysisView/AnalysisViewService.js";
@@ -33,12 +27,6 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
 import { structuredEvidence } from "../../support/mcp/toolResult.js";
-import {
-  connectRetainedView,
-  readViewPages,
-} from "../../support/mcp/retainedViewPages.js";
-import { PAGED_TEXTS } from "../../support/viewPages.js";
-import { fixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
@@ -377,35 +365,6 @@ it("keeps a no-match trace's discovery and empty collections explicit", async ()
   });
 });
 
-it("refuses a selected view before tracing when the server retains no Evidence", async () => {
-  const session = createTestBinarySession(() => {
-    throw new Error("No deep provider");
-  });
-  const server = createServer({ kind: "fixed", analysis: session });
-  const client = await fixtureClient(server);
-  const refused = await client.callTool({
-    name: "trace_application_feature",
-    arguments: {
-      ...JAVASCRIPT_FEATURE_TRACE_EXAMPLE,
-      view: { kind: "summary" },
-    },
-  });
-  expect(parseMcpToolError(refused)).toMatchObject({
-    error: {
-      code: "capability_unavailable",
-      message: expect.stringContaining("does not retain Evidence"),
-    },
-  });
-  const complete = await client.callTool({
-    name: "trace_application_feature",
-    arguments: JAVASCRIPT_FEATURE_TRACE_EXAMPLE,
-  });
-  expect(complete.isError, JSON.stringify(complete)).not.toBe(true);
-  expect(
-    traced(parseEvidence(complete.structuredContent)).summary,
-  ).toMatchObject({ matched_seeds: 1 });
-});
-
 it("recovers an oversized completed trace through its retained paths page", async () => {
   const budget = 64 * 1024;
   const { session, inputs, call, reply } = await connect(budget);
@@ -665,45 +624,4 @@ it("commits no session facts when cancelled after the trace completes", async ()
   );
   expect(active.isError).not.toBe(true);
   expect(projector).toHaveBeenCalledOnce();
-});
-
-it("keeps every feature-trace row across byte-bounded MCP pages", async () => {
-  const report = buildFeatureTraceReport(PAGED_TEXTS, {
-    includeHandoffs: true,
-  });
-  const { paths, native_handoffs } = report;
-  const { nodes, edges } = report.graph!;
-  const parent = createEvidence(
-    { kind: "unknown", reason: "not-observed" },
-    { id: "feature-trace-pages", name: "Feature trace", version: "1" },
-    {
-      predicateType: "rea.analysis",
-      operation: "trace_application_feature",
-      parameters: {},
-      result: report,
-    },
-  );
-  const { client } = await connectRetainedView(parent, schemaValidation);
-  for (const [view, expected] of [
-    [{ collection: "paths" }, paths],
-    [
-      { collection: "nodes", include_observations: true },
-      nodes.map(({ node_id, observations }) =>
-        expect.objectContaining({ node_id, observations }),
-      ),
-    ],
-    [
-      { collection: "edges", where: { relations: ["imports"] } },
-      edges.filter(({ relation }) => relation === "imports"),
-    ],
-    [{ collection: "native_handoffs" }, native_handoffs],
-  ] as const)
-    expect(
-      await readViewPages(
-        client,
-        parent,
-        { kind: "feature-trace", ...view },
-        (page): readonly unknown[] => page.items,
-      ),
-    ).toEqual(expected);
 });

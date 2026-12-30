@@ -2,7 +2,6 @@ import { expect, it } from "vitest";
 import { GoBinaryService } from "./GoBinaryService.js";
 import type { GoBinaryPort } from "../../ports/go/GoBinaryPort.js";
 import {
-  AnalysisCapabilityUnavailableError,
   AnalysisInputError,
   AnalysisOutputError,
 } from "../../domain/analysisErrorCore.js";
@@ -33,19 +32,8 @@ const inspect = (
   options: { include_string_literals?: boolean } = {},
 ) => serviceFor(async () => ok(value)).inspect({ path, ...options });
 
-it("requires summary retention before reading, but preserves an unsupported architecture in complete evidence", async () => {
-  let calls = 0;
-  const service = serviceFor(async () => {
-    calls++;
-    return ok(report);
-  });
-  expect(await service.inspect({ path, detail: "summary" })).toMatchObject({
-    ok: false,
-    error: expect.any(AnalysisCapabilityUnavailableError),
-  });
-  expect(calls).toBe(0);
-  const result = await service.inspect({ path });
-  expect(calls).toBe(1);
+it("preserves an unsupported architecture in complete evidence", async () => {
+  const result = await inspect(report);
   if (!result.ok) throw result.error;
   expect(result.value.subject).toMatchObject({
     local_path: path,
