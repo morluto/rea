@@ -1,4 +1,3 @@
-import { lazyCanonicalToolDefinition } from "./canonicalOutputSchema.js";
 import {
   Client,
   type CallToolRequestOptions,
@@ -80,10 +79,18 @@ export async function connectLocalToolsMcp(
     ]);
     if (ownedHome !== undefined) await removeTestWorkspace(ownedHome.root);
   });
-  await client.connect(transport);
-  const tools = (await client.listTools()).tools;
+  const [discovery, schemas] = await Promise.allSettled([
+    client.connect(transport).then(() => client.listTools()),
+    import("./canonicalOutputSchema.js"),
+  ]);
+  if (discovery.status === "rejected") throw discovery.reason;
+  if (schemas.status === "rejected") throw schemas.reason;
+  const { lazyCanonicalToolDefinition } = schemas.value;
   const definitions = new Map(
-    tools.map((tool) => [tool.name, lazyCanonicalToolDefinition(tool)]),
+    discovery.value.tools.map((tool) => [
+      tool.name,
+      lazyCanonicalToolDefinition(tool),
+    ]),
   );
   const call = async (
     name: string,

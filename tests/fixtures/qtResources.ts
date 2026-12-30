@@ -6,6 +6,7 @@ export interface QtFixtureFile {
   readonly compression?: "none" | "zlib" | "zstd";
   readonly language?: number;
   readonly territory?: number;
+  readonly modifiedMs?: bigint;
 }
 
 export interface QtTableOptions {
@@ -117,7 +118,8 @@ export const buildQtTables = (
     const stored = storedBytes(node.file);
     data.push(stored);
     dataBytes += stored.length;
-    if (modified > 0) time.writeBigUInt64BE(1_700_000_000_000n);
+    if (modified > 0)
+      time.writeBigInt64BE(node.file.modifiedMs ?? 1_700_000_000_000n);
     return Buffer.concat([
       name,
       u16(FLAGS[compression]),

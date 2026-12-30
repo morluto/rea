@@ -137,6 +137,23 @@ const cli = async (path: string, extra: string[] = []) => {
   return parseEvidence(JSON.parse(result.stdout));
 };
 
+type CaptureSelection = Partial<
+  Parameters<Awaited<ReturnType<typeof connectSazMcp>>["call"]>[1]
+>;
+const requestCapture = async (path: string, selection: CaptureSelection) => {
+  const { call } = await connectSazMcp();
+  return call("inspect_web_network_capture", {
+    capture_path: path,
+    format: "saz",
+    ...selection,
+  });
+};
+const inspectSaz = async (path: string, selection: CaptureSelection = {}) => {
+  const response = await requestCapture(path, selection);
+  expect(response.isError, JSON.stringify(response)).not.toBe(true);
+  return parseEvidence(response.structuredContent);
+};
+
 it("uses HTTP optional whitespace for SAZ identity codings without changing raw headers", async () => {
   const body = Buffer.from([0, 0, 0, 0, 2, 8, 1]);
   const codings = [
@@ -365,8 +382,10 @@ it("keeps automatic framing applicability unknown when SAZ Content-Type is exclu
     ],
   ]);
   const path = await fixture(bytes);
-  const inspect = async (extra: string[]) =>
-    webNetworkCaptureSchema.parse((await cli(path, extra)).normalized_result);
+  const inspect = async (selection: CaptureSelection) =>
+    webNetworkCaptureSchema.parse(
+      (await inspectSaz(path, selection)).normalized_result,
+    );
   const unknown = expect.stringMatching(
     /^Selected body's MIME metadata is excluded, conflicting or unavailable/,
   );
@@ -376,14 +395,7 @@ it("keeps automatic framing applicability unknown when SAZ Content-Type is exclu
     sha256: createHash("sha256").update(body).digest("hex"),
   });
 
-  const visible = await inspect([
-    "--record",
-    "0",
-    "--record",
-    "1",
-    "--record",
-    "4",
-  ]);
+  const visible = await inspect({ record_ordinals: [0, 1, 4] });
   const record = (ordinal: number) =>
     visible.records.find((item) => item.ordinal === ordinal);
   for (const ordinal of [0, 4]) {
@@ -401,7 +413,7 @@ it("keeps automatic framing applicability unknown when SAZ Content-Type is exclu
     inspected_records: 3,
   });
 
-  const known = await inspect(["--record", "2", "--record", "3"]);
+  const known = await inspect({ record_ordinals: [2, 3] });
   expect(known.protobuf_coverage?.status).toBe("complete");
   expect(known.records.map(({ ordinal }) => ordinal)).toEqual([2, 3]);
   for (const record of known.records) {
@@ -410,12 +422,10 @@ it("keeps automatic framing applicability unknown when SAZ Content-Type is exclu
   }
 
   for (const sensitive of ["application/grpc", "Content-Type"]) {
-    const excluded = await inspect([
-      "--record",
-      "0",
-      "--sensitive-value",
-      sensitive,
-    ]);
+    const excluded = await inspect({
+      record_ordinals: [0],
+      sensitive_values: [sensitive],
+    });
     expect(excluded.protobuf_coverage, sensitive).toEqual({
       status: "partial",
       selected_records: 1,
@@ -430,14 +440,11 @@ it("keeps automatic framing applicability unknown when SAZ Content-Type is exclu
     });
   }
 
-  const explicit = await inspect([
-    "--record",
-    "0",
-    "--sensitive-value",
-    "application/grpc",
-    "--protobuf-framing",
-    "grpc",
-  ]);
+  const explicit = await inspect({
+    record_ordinals: [0],
+    sensitive_values: ["application/grpc"],
+    protobuf: { framing: "grpc" },
+  });
   expect(explicit.protobuf_coverage?.status).toBe("complete");
   expect(explicit.records[0]?.protobuf).toMatchObject([
     { status: "complete", fields: [{ number: 1, value: "1" }] },
@@ -667,7 +674,7 @@ it("keeps CRLF separators inside a body after LF-only HTTP headers", async () =>
   ]);
   const path = await fixture(bytes);
   const capture = webNetworkCaptureSchema.parse(
-    (await cli(path)).normalized_result,
+    (await inspectSaz(path)).normalized_result,
   );
   expect(capture.records[0]?.reported).toMatchObject({
     request: {
@@ -715,7 +722,7 @@ it("splits mixed CRLF and bare LF SAZ headers so transport credentials are redac
     ],
   ]);
   const path = await fixture(bytes);
-  const evidence = await cli(path);
+  const evidence = await inspectSaz(path);
   const capture = webNetworkCaptureSchema.parse(evidence.normalized_result);
 
   expect(capture.records[0]?.reported).toMatchObject({
@@ -784,7 +791,7 @@ it("recognizes mixed CRLF and LF SAZ header/body boundaries without altering bod
     ],
   ]);
   const path = await fixture(bytes);
-  const evidence = await cli(path, ["--record", "0", "--record", "1"]);
+  const evidence = await inspectSaz(path, { record_ordinals: [0, 1] });
   const capture = webNetworkCaptureSchema.parse(evidence.normalized_result);
 
   expect(capture.records[0]?.reported).toMatchObject({
@@ -847,7 +854,7 @@ it("reports zero-byte SAZ HTTP members as null instead of rejecting the archive"
   ]);
   const path = await fixture(bytes);
   const capture = webNetworkCaptureSchema.parse(
-    (await cli(path, ["--record", "0", "--record", "1"])).normalized_result,
+    (await inspectSaz(path, { record_ordinals: [0, 1] })).normalized_result,
   );
   expect(capture.total_records).toBe(2);
   expect(capture.records.map(({ ordinal }) => ordinal)).toEqual([0, 1]);
@@ -901,9 +908,10 @@ it.each([
       ["raw/1_m.xml", metadata],
       ["raw/2_c.txt", Buffer.from("GET /valid HTTP/1.1\r\n\r\n")],
     ]);
-    const rejected = await cliResponse(await fixture(bytes), ["--record", "1"]);
-    expect(rejected.ok).toBe(false);
-    expect(JSON.parse(rejected.stdout)).toMatchObject({
+    const rejected = await requestCapture(await fixture(bytes), {
+      record_ordinals: [1],
+    });
+    expect(parseMcpToolError(rejected).error).toMatchObject({
       code: "invalid_request",
       category: "invalid_input",
       details: {
@@ -940,7 +948,7 @@ it("excludes explicit literals from XML, HTTP byte views, member coordinates and
     sha256: null,
     content_base64: null,
   });
-  const { evidence_id, ...redactedRecord } = result;
+  const { evidence_id: _evidenceId, ...redactedRecord } = result;
   expect(JSON.stringify(redactedRecord)).not.toContain("0042");
 
   const text = JSON.stringify(result);
@@ -984,7 +992,7 @@ it("retains folded headers, stored chunk framing and both XML encodings", async 
       ],
     ]),
   );
-  const evidence = await cli(path);
+  const evidence = await inspectSaz(path);
   const capture = webNetworkCaptureSchema.parse(evidence.normalized_result);
   expect(capture.records[0]?.reported).toMatchObject({
     request: null,
@@ -1050,7 +1058,6 @@ it.each([
   "encrypted",
   "duplicate",
   "crc",
-  "expanded-limit",
 ])("rejects %s before returning a selected subset", async (variant) => {
   let entries = members();
   if (variant === "bad-http")
@@ -1071,8 +1078,6 @@ it.each([
       ["raw/8_c.txt", Buffer.from("GET /a HTTP/1.1\r\n\r\n")],
       ["raw/9_c.txt", Buffer.from("GET /b HTTP/1.1\r\n\r\n")],
     ];
-  if (variant === "expanded-limit")
-    entries.push(["raw/8_c.txt", Buffer.alloc(33 * 1024 * 1024, 0x61)]);
   let bytes = await archive(
     entries,
     variant === "encrypted" ? "fixture-password" : undefined,
@@ -1088,62 +1093,71 @@ it.each([
     expect(offset).toBeGreaterThan(0);
     bytes[offset + 9] = 0x35;
   }
-  const path = await fixture(bytes);
-  const result = await cliResponse(path, ["--record", "0"]);
-  expect(result.ok, result.stdout).toBe(false);
-  const failure = JSON.parse(result.stdout);
-  expect(failure.category, result.stdout).toBe(
+  const response = await requestCapture(await fixture(bytes), {
+    record_ordinals: [0],
+  });
+  const { error } = parseMcpToolError(response);
+  expect(error.category, JSON.stringify(error)).toBe(
     ["encrypted", "unknown-member", "dtd"].includes(variant)
       ? "unsupported_provider"
       : "invalid_input",
   );
   if (variant === "encrypted")
-    expect(failure.message).toContain("export an unencrypted copy");
-  if (variant === "expanded-limit") {
-    const error = failure;
-    expect(error.code).toBe("invalid_request");
-    expect(error.details.issues).toEqual([
-      expect.objectContaining({
-        path: ["capturePath", ""],
-        reason: "out_of_range",
-        expected: {
-          maximum_expanded_capture_bytes: WEB_NETWORK_CAPTURE_LIMITS.inputBytes,
-        },
-      }),
-    ]);
-    const { call } = await connectSazMcp();
-    const response = await call("inspect_web_network_capture", {
-      capture_path: path,
-      format: "saz",
-      record_ordinals: [0],
-    });
-    expect(response.isError).toBe(true);
-    const mcpFailure = parseMcpToolError(response);
-    const cliError = issuesByContractField(error, {
-      capturePath: "capture_path",
-    }) as typeof error;
-    expect(mcpFailure).toMatchObject({
-      error: {
-        code: cliError.code,
-        category: cliError.category,
-        details: cliError.details,
+    expect(error.message).toContain("export an unencrypted copy");
+  expect(JSON.stringify(response)).not.toContain("malformed-private-input");
+});
+
+it("refuses an archive that expands past the capture limit through CLI and MCP", async () => {
+  const bytes = await archive([
+    ...members(),
+    ["raw/8_c.txt", Buffer.alloc(33 * 1024 * 1024, 0x61)],
+  ]);
+  const path = await fixture(bytes);
+  const result = await cliResponse(path, ["--record", "0"]);
+  expect(result.ok, result.stdout).toBe(false);
+  const error = JSON.parse(result.stdout);
+  expect(error.category).toBe("invalid_input");
+  expect(error.code).toBe("invalid_request");
+  expect(error.details.issues).toEqual([
+    expect.objectContaining({
+      path: ["capturePath", ""],
+      reason: "out_of_range",
+      expected: {
+        maximum_expanded_capture_bytes: WEB_NETWORK_CAPTURE_LIMITS.inputBytes,
       },
-    });
-    expect(error).not.toHaveProperty("normalized_result");
-    const sourceObservation = {
-      kind: "file-snapshot-hash",
-      path,
-      sha256: createHash("sha256").update(bytes).digest("hex"),
-      bytes: bytes.length,
-    };
-    expect(error.details.partial_observation).toEqual(sourceObservation);
-    expect(mcpFailure).not.toHaveProperty("normalized_result");
-    expect(mcpFailure.error.details?.partial_observation).toEqual(
-      sourceObservation,
-    );
-    expect(Buffer.compare(await readFile(path), bytes)).toBe(0);
-  }
-  expect(JSON.stringify(result)).not.toContain("malformed-private-input");
+    }),
+  ]);
+  const { call } = await connectSazMcp();
+  const response = await call("inspect_web_network_capture", {
+    capture_path: path,
+    format: "saz",
+    record_ordinals: [0],
+  });
+  expect(response.isError).toBe(true);
+  const mcpFailure = parseMcpToolError(response);
+  const cliError = issuesByContractField(error, {
+    capturePath: "capture_path",
+  }) as typeof error;
+  expect(mcpFailure).toMatchObject({
+    error: {
+      code: cliError.code,
+      category: cliError.category,
+      details: cliError.details,
+    },
+  });
+  expect(error).not.toHaveProperty("normalized_result");
+  const sourceObservation = {
+    kind: "file-snapshot-hash",
+    path,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+    bytes: bytes.length,
+  };
+  expect(error.details.partial_observation).toEqual(sourceObservation);
+  expect(mcpFailure).not.toHaveProperty("normalized_result");
+  expect(mcpFailure.error.details?.partial_observation).toEqual(
+    sourceObservation,
+  );
+  expect(Buffer.compare(await readFile(path), bytes)).toBe(0);
 });
 
 it("names the ZIP decoder window instead of the expanded-input budget for a large-window member", async () => {

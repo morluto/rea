@@ -370,7 +370,7 @@ export const walkPaxRecords = (
     if (space === -1 || space - offset > 20)
       return { offset, reason: "pax record has no length field" };
     const lengthText = view.toString("latin1", offset, space);
-    if (!/^[1-9][0-9]*$/u.test(lengthText))
+    if (!/^0*[1-9][0-9]*$/u.test(lengthText))
       return { offset, reason: "pax record length is not a decimal number" };
     const length = Number(lengthText);
     const end = offset + length;

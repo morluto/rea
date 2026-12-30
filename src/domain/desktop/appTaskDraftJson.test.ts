@@ -1033,6 +1033,42 @@ describe("jsonCounts over many edited records", () => {
   });
 });
 
+it.each(["json", "zip"] as const)(
+  "checks a cleared %s list even when another kind of record replaces its members",
+  (format) => {
+    const file = format === "zip" ? "Documents/state.zip" : FILE;
+    const wrap = (view: JsonValue) =>
+      format === "zip" ? jsonStateArchive(view) : view;
+    const tasks = Array.from({ length: 15 }, (_, index) => ({
+      kind: "task",
+      id: String(index),
+    }));
+    const before = wrap({ tasks, selected: "first" });
+    const after = wrap({ tasks: [], selected: "none" });
+    const { suggested } = draftFile(file, format, before, after);
+    const accepts = (view: JsonValue) =>
+      passingChecks(file, wrap(view), suggested, format).every(Boolean);
+    expect(accepts({ tasks: [], selected: "none" })).toBe(true);
+    expect(
+      accepts({ tasks: [{ kind: "note", id: "new" }], selected: "none" }),
+    ).toBe(false);
+    expect(accepts({ selected: "none" })).toBe(false);
+    expect(accepts({ tasks: [], selected: "first" })).toBe(false);
+    expect(suggested).toHaveLength(2);
+  },
+);
+
+it("requires an empty root array after removing its only record", () => {
+  const { suggested } = draftFile(FILE, "json", [{ id: "old" }], []);
+  expect(suggested).toEqual([
+    { kind: "member_count", file: FILE, pointer: "", equals: 0 },
+  ]);
+  expect(passingChecks(FILE, [], suggested, "json")).toEqual([true]);
+  expect(passingChecks(FILE, [{ id: "other" }], suggested, "json")).toEqual([
+    false,
+  ]);
+});
+
 it("counts a large named array and preserves an unchanged sibling guard", () => {
   const items = Array.from({ length: 100000 }, (_, i) => i);
   const stable = [1, 2];

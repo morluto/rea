@@ -97,19 +97,25 @@ it("keeps valid supplementary characters and an authored replacement character",
   });
 });
 
-it.each(["true", "42", "null", "", " key ", "key: value", "one\ntwo"])(
-  "round-trips a filtered string as a TOON document for %j",
-  async (value) => {
-    const { output, capturedText } = await writeCaptured(
-      "toon",
-      { selected: value },
-      "--filter-output",
-      "selected",
-    );
-    expect(output.error).toBeUndefined();
-    expect(decode(capturedText())).toBe(value);
-  },
-);
+it.each([
+  "true",
+  "42",
+  "null",
+  "",
+  " key ",
+  "key: value",
+  "one\ntwo",
+  "My\u0000Class",
+])("round-trips a filtered string as a TOON document for %j", async (value) => {
+  const { output, capturedText } = await writeCaptured(
+    "toon",
+    { selected: value },
+    "--filter-output",
+    "selected",
+  );
+  expect(output.error).toBeUndefined();
+  expect(decode(capturedText())).toBe(value);
+});
 
 it("counts the emitted TOON document for a filtered string", async () => {
   const selected = "text that needs quoting\n".repeat(24);

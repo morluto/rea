@@ -1,7 +1,9 @@
-import { inspectBufferedArtifact } from "../../providers/inspectBufferedArtifact.js";
+import { inspectScopedBufferedArtifact } from "../../providers/inspectBufferedArtifact.js";
 import { MANAGED_FEATURE_INVENTORY_PROVIDER_IDENTITY } from "./ManagedFeatureInventoryProviderIdentity.js";
 import {
+  assertArtifactReadActive,
   closeArtifactScope,
+  yieldArtifactRead,
   type StableArtifactSnapshot,
   ArtifactResourceScope,
 } from "../../resources/index.js";
@@ -24,7 +26,7 @@ import {
 } from "../../domain/parseFailureAnalysisError.js";
 import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import { artifactFileSizeConstraintFor } from "../../providers/offlineArtifactFailure.js";
-import { inventoryManagedFeatures } from "./ManagedFeatureInventory.js";
+import { inventoryManagedFeaturesSteps } from "./ManagedFeatureInventory.js";
 
 const OPERATION = "inventory_managed_features";
 
@@ -84,13 +86,28 @@ export class ManagedFeatureInventoryProvider implements ManagedFeatureInventoryP
   }
 
   inspect(input: InventoryManagedFeaturesInput, options?: ExecutionOptions) {
-    return inspectBufferedArtifact(
+    const signal = options?.signal;
+    return inspectScopedBufferedArtifact(
       this.#resources,
-      input,
+      {
+        ...input,
+        max_file_bytes:
+          input.max_snapshot_bytes ?? DEFAULT_MANAGED_SNAPSHOT_BYTES,
+      },
       options,
-      (selected) =>
-        selected.max_snapshot_bytes ?? DEFAULT_MANAGED_SNAPSHOT_BYTES,
-      inventoryManagedFeatures,
+      async (bytes, artifact) => {
+        assertArtifactReadActive(signal);
+        const steps = inventoryManagedFeaturesSteps(bytes, artifact, input);
+        try {
+          while (true) {
+            const step = steps.next();
+            if (signal !== undefined) await yieldArtifactRead(signal);
+            if (step.done) return step.value;
+          }
+        } finally {
+          steps.return(undefined as never);
+        }
+      },
       failureFor,
     );
   }

@@ -302,6 +302,34 @@ describe("GLB image bufferView and buffer resolution", () => {
       ["chunks/0.json", "chunks/1.bin"],
     ],
     [
+      "an explicit null URI on the first buffer",
+      {
+        buffers: [{ uri: null, byteLength: GLB_IMAGE.length }],
+      },
+      ["chunks/0.json", "chunks/1.bin"],
+    ],
+    [
+      "a numeric URI on the first buffer",
+      {
+        buffers: [{ uri: 0, byteLength: GLB_IMAGE.length }],
+      },
+      ["chunks/0.json", "chunks/1.bin"],
+    ],
+    [
+      "an empty image view before a valid sibling",
+      {
+        bufferViews: [
+          { buffer: 0, byteLength: 0 },
+          { buffer: 0, byteLength: GLB_IMAGE.length },
+        ],
+        images: [
+          { bufferView: 0, mimeType: "image/png" },
+          { bufferView: 1, mimeType: "image/png" },
+        ],
+      },
+      ["chunks/0.json", "chunks/1.bin", "images/1.png"],
+    ],
+    [
       "an explicit null byteOffset",
       {
         bufferViews: [
@@ -341,6 +369,7 @@ describe("GLB image bufferView and buffer resolution", () => {
       const layout = await readGlb(glbWithJson(JSON.stringify(document)));
       expect(layout.metadata.json_status).toBe("parsed");
       expect(layout.regionsExamined).toBe("unknown");
+      expect(layout.metadata.external_images).toBe(0);
       expect(layout.regions.map(({ path }) => path)).toEqual(expectedPaths);
       expect(layout.limitations).toEqual([
         "1 GLB image(s) name no URI and no bufferView that resolves inside the BIN chunk; they were not listed.",

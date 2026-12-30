@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { expectPreAdmissionCancellation } from "../../tests/fixtures/artifactReaderLifecycle.js";
 import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
 import { ESP_IMAGE_LIMITATIONS } from "../domain/firmware/espImageFacts.js";
@@ -618,10 +619,7 @@ it.each(["cancel", "close"] as const)(
     let completion: Promise<void> | undefined;
     let pending: Promise<unknown> | undefined;
     let decoded = 0;
-    let acknowledge = (): void => undefined;
-    const decoding = new Promise<void>((resolve) => {
-      acknowledge = resolve;
-    });
+    const decoding = createDeferred<void>();
     const create = espImageDecoding.createEspImageDecoder;
     const observer = vi
       .spyOn(espImageDecoding, "createEspImageDecoder")
@@ -631,7 +629,7 @@ it.each(["cancel", "close"] as const)(
           write: (chunk) => {
             decoder.write(chunk);
             decoded += 1;
-            acknowledge();
+            decoding.resolve();
           },
           get satisfied() {
             return decoder.satisfied;
@@ -644,7 +642,11 @@ it.each(["cancel", "close"] as const)(
         .entries(controller.signal)
         [Symbol.asyncIterator]()
         .next();
-      await awaitAcknowledgement(decoding, pending, "ESP image decoding");
+      await awaitAcknowledgement(
+        decoding.promise,
+        pending,
+        "ESP image decoding",
+      );
       const requestedAt = decoded;
       if (action === "cancel") controller.abort(reason);
       else completion = reader.close();

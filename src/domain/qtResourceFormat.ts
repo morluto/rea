@@ -1,8 +1,4 @@
-import {
-  BinaryReader,
-  matchesMagic,
-  safeUnsignedBinaryNumber,
-} from "./binaryContainer.js";
+import { BinaryReader, matchesMagic } from "./binaryContainer.js";
 import {
   ZSTANDARD_MAXIMUM_HEADER_BYTES,
   zstandardDeclaredContentBytes,
@@ -141,6 +137,8 @@ export const readQtResourceTree = (
     const compression = compressionOf(flags);
     if (compression === undefined)
       return invalid(index, `has unknown flags ${String(flags)}`);
+    const modifiedMs =
+      nodeBytes === 14 ? null : Number(reader.i64(offset + 14));
     const file: QtResourceFileNode = {
       kind: "file",
       nameOffset,
@@ -149,10 +147,7 @@ export const readQtResourceTree = (
       territory: reader.u16(offset + 6),
       language: reader.u16(offset + 8),
       dataOffset: reader.u32(offset + 10),
-      modifiedMs:
-        nodeBytes === 14
-          ? null
-          : safeUnsignedBinaryNumber(reader.word(offset + 14, 64)),
+      modifiedMs: Number.isSafeInteger(modifiedMs) ? modifiedMs : null,
     };
     if (isZeroFill(nodes.at(-1), file)) return invalid(index, "is zero fill");
     nodes.push(file);

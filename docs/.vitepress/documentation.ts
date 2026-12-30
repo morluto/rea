@@ -166,7 +166,7 @@ export const documentationSections = [
         "/pe-unwind-ranges",
         "guides/native/",
       ),
-      guideAtRoute("MFC classes", "/mfc-classes", "guides/native/"),
+      guideAtRoute("C++ and MFC classes", "/cpp-classes", "guides/native/"),
       guideAtRoute("PE overlay", "/pe-overlay", "guides/native/"),
       guideAtRoute("Qt resources", "/qt-resources", "guides/native/"),
       guideAtRoute(
@@ -688,6 +688,7 @@ export const documentationSections = [
         "providers/",
       ),
       guideAtRoute("IDA provider", "/ida-provider", "providers/"),
+      guideAtRoute("Binary Ninja provider", "/binary-ninja", "providers/"),
       guideAtRoute(
         "JEB instrumentation and analysis",
         "/jeb-analysis",

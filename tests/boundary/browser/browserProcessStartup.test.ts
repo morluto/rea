@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { describe, expect } from "vitest";
+import { describe, expect, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
@@ -93,7 +93,9 @@ describe("browser process startup", () => {
       stderr: "signal fixture",
     });
   });
+});
 
+describe("DevToolsActivePort", () => {
   it("checks only the first DevTools port line and accepts CRLF", async () => {
     const activePortPath = join(await temporaryRoot(), "DevToolsActivePort");
     const readPort = async (contents: string) => {
@@ -107,12 +109,82 @@ describe("browser process startup", () => {
         pollIntervalMs: 5,
       });
     };
-    for (const contents of ["1e3\n/browser", "\n9222\n/browser"])
+    const line = "43117\r\n";
+    for (let end = 1; end < line.length; end++)
+      await expect(readPort(line.slice(0, end))).rejects.toMatchObject({
+        failure: "timeout",
+      });
+    await expect(readPort(line)).resolves.toBe(43117);
+    for (const contents of [
+      "1e3\n/browser",
+      "\n9222\n/browser",
+      "0\n",
+      "65536\n",
+    ])
       await expect(readPort(contents)).rejects.toMatchObject({
         failure: "timeout",
       });
     await expect(readPort("9222\r\n/browser")).resolves.toBe(9222);
   });
+
+  it("reports a directory in place of the port file and removes child listeners", async () => {
+    const child = new ChildProcess();
+    const before = [child.listenerCount("exit"), child.listenerCount("error")];
+    await expect(
+      waitForBrowserDevtoolsPort({
+        child,
+        executable: process.execPath,
+        activePortPath: await temporaryRoot(),
+        stderr: () => "",
+        timeoutMs: 100,
+      }),
+    ).rejects.toMatchObject({ code: "EISDIR" });
+    expect([child.listenerCount("exit"), child.listenerCount("error")]).toEqual(
+      before,
+    );
+  });
+});
+
+describe("browser startup outcomes", () => {
+  it.each(
+    (["running", "paused"] as const).flatMap((timers) =>
+      [49, 50, 51].map((elapsed) => ({ timers, elapsed })),
+    ),
+  )(
+    "settles a valid port read at $elapsed ms with timers $timers",
+    async ({ elapsed, timers }) => {
+      const activePortPath = join(await temporaryRoot(), "DevToolsActivePort");
+      await writeFile(activePortPath, "43117\n/devtools/browser/fixture");
+      const child = new ChildProcess();
+      const timeoutMs = 50;
+      vi.useFakeTimers({
+        toFake: ["performance", "setTimeout", "clearTimeout"],
+      });
+      const clock = vi.spyOn(performance, "now");
+      try {
+        const pending = waitForBrowserDevtoolsPort({
+          child,
+          executable: process.execPath,
+          activePortPath,
+          stderr: () => "pending read",
+          timeoutMs,
+        });
+        if (timers === "running") vi.advanceTimersByTime(elapsed);
+        else clock.mockReturnValue(elapsed);
+        if (elapsed < timeoutMs) await expect(pending).resolves.toBe(43117);
+        else
+          await expect(pending).rejects.toMatchObject({
+            failure: "timeout",
+            startupTimeoutMs: timeoutMs,
+            stderr: "pending read",
+          });
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        clock.mockRestore();
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it("reports bounded timeout diagnostics", async () => {
     await expect(
@@ -161,30 +233,34 @@ describe("browser process startup", () => {
     );
   });
 
-  it("keeps a terminal startup outcome observed during a valid port read", async () => {
-    const portPath = join(await temporaryRoot(), "DevToolsActivePort");
-    await writeFile(portPath, "43117\n/devtools/browser/fixture");
-    const spawnError = new Error("fixture launch failed");
-    for (const failure of ["exited", "spawn-error"] as const) {
-      const child = new ChildProcess();
-      const pending = waitForBrowserDevtoolsPort({
-        child,
-        executable: process.execPath,
-        activePortPath: portPath,
-        stderr: () => "fixture startup diagnostic",
-      });
-      if (failure === "spawn-error") child.emit("error", spawnError);
-      Object.defineProperty(child, "exitCode", { value: 3 });
-      child.emit("exit", 3, null);
-      await expect(pending, failure).rejects.toMatchObject({
-        _tag: "BrowserStartupError",
-        failure,
-        exitCode: failure === "exited" ? 3 : null,
-        stderr: "fixture startup diagnostic",
-        ...(failure === "spawn-error" ? { cause: spawnError } : {}),
-      });
-    }
-  });
+  it.each(["valid", "failed"] as const)(
+    "keeps a terminal startup outcome observed during a %s port read",
+    async (read) => {
+      const root = await temporaryRoot();
+      const portPath = join(root, "DevToolsActivePort");
+      await writeFile(portPath, "43117\n/devtools/browser/fixture");
+      const spawnError = new Error("fixture launch failed");
+      for (const failure of ["exited", "spawn-error"] as const) {
+        const child = new ChildProcess();
+        const pending = waitForBrowserDevtoolsPort({
+          child,
+          executable: process.execPath,
+          activePortPath: read === "valid" ? portPath : root,
+          stderr: () => "fixture startup diagnostic",
+        });
+        if (failure === "spawn-error") child.emit("error", spawnError);
+        Object.defineProperty(child, "exitCode", { value: 3 });
+        child.emit("exit", 3, null);
+        await expect(pending, failure).rejects.toMatchObject({
+          _tag: "BrowserStartupError",
+          failure,
+          exitCode: failure === "exited" ? 3 : null,
+          stderr: "fixture startup diagnostic",
+          ...(failure === "spawn-error" ? { cause: spawnError } : {}),
+        });
+      }
+    },
+  );
 });
 
 const temporaryRoot = async (): Promise<string> => {

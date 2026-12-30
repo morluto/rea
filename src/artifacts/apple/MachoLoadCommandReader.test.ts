@@ -895,7 +895,50 @@ it("reports a hidden ARM64 FAT row declared past the end of the file as truncate
   });
 });
 
+it("does not resolve a dylib by the last of two LC_ID_DYLIB commands", async () => {
+  const root = await createTestTempDirectory("rea-dylib-duplicate-id-");
+  const name = "@loader_path/lib.dylib";
+  const executable = machoImage({
+    commands: [buildVersionCommand(1), dylibCommand(LC.LOAD_DYLIB, name)],
+  });
+  const candidate = machoImage({
+    fileType: FILE_TYPE.dylib,
+    commands: [
+      buildVersionCommand(1),
+      dylibCommand(LC.ID_DYLIB, "@rpath/other.dylib"),
+      dylibCommand(LC.ID_DYLIB, name),
+    ],
+  });
+  await writeFile(join(root, "App"), executable);
+  await writeFile(join(root, "lib.dylib"), candidate);
+  const trace = await traceDylibResolution({
+    rootPath: root,
+    targetPath: join(root, "App"),
+    targetSha256: createHash("sha256").update(executable).digest("hex"),
+    enumerateRoots: false,
+    parameters: { roots: ["App"] },
+  });
+  expect(trace.edges).toMatchObject([
+    {
+      candidates: [{ outcome: "malformed" }],
+      resolution: { image: null },
+      install_name_matches: null,
+    },
+  ]);
+});
+
 describe("Mach-O load command reader: decodes thin-image load commands", () => {
+  it("rejects repeated LC_ID_DYLIB even when both names agree", async () => {
+    const id = dylibCommand(LC.ID_DYLIB, "@rpath/lib.dylib");
+    const bytes = machoImage({ fileType: FILE_TYPE.dylib, commands: [id, id] });
+    expect(await read(bytes)).toMatchObject(
+      expectedReadFailure(
+        "malformed",
+        expect.stringMatching(/load command 1.*LC_ID_DYLIB/u),
+      ),
+    );
+  });
+
   it("preserves leading U+FEFF in load-command strings", async () => {
     const image = machoImage({
       commands: [

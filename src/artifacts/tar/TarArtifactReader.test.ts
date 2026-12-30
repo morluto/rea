@@ -12,6 +12,9 @@ import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
 import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
 import { waitFor } from "../../../tests/support/testWait.js";
 
+import { observedFileInventoryEvidence } from "../../../tests/fixtures/artifactComparisonInventory.js";
+import { compareArtifacts } from "../../domain/artifactComparison.js";
+import { artifactInventoryResultSchema } from "../../domain/artifactGraph.js";
 import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
 import {
   inventoryArtifact,
@@ -388,6 +391,26 @@ describe.each([
       pax_headers: 1,
       dialects: ["gnu", "ustar"],
     });
+  });
+
+  it("reads zero-padded decimal pax lengths from OCaml tar and keeps later members", async () => {
+    const data = "a".repeat(513);
+    const result = await read(
+      build([
+        {
+          name: "PaxHeader",
+          type: "x",
+          data: "00000024 path=café.txt\n00000018 size=513\n",
+        },
+        { name: "short", size: 0, data },
+        { name: "after", data: "ok" },
+      ]),
+    );
+    expect([...result.contents]).toEqual([
+      ["café.txt", data],
+      ["after", "ok"],
+    ]);
+    expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
   });
 
   it("applies a Solaris X header to just the following member and reads past its extended size", async () => {
@@ -1278,6 +1301,33 @@ describe("tar root inventory", () => {
       ).toEqual(["app/data.pck", "app/run.x86_64"]);
     },
   );
+});
+
+it("compares a stored symlink's destination apart from its permissions", async () => {
+  const link = { name: "current", type: "2", linkname: "", mode: 0o777 };
+  const evidence = async (member: TarFixtureMember) =>
+    observedFileInventoryEvidence(
+      artifactInventoryResultSchema.parse(
+        await inventoryArtifact(await write("links.tar", tarFixture([member]))),
+      ),
+      "links.tar",
+      "tar",
+    );
+  const left = await evidence(link);
+  expect(compareArtifacts(left, await evidence(link)).changes).toEqual([]);
+  for (const [change, dimension] of [
+    [{ linkname: "target-b" }, "content"],
+    [{ mode: 0o755 }, "metadata"],
+  ] as const)
+    expect(
+      compareArtifacts(left, await evidence({ ...link, ...change })).changes,
+    ).toContainEqual(
+      expect.objectContaining({
+        logical_path: "current",
+        classification: "changed",
+        dimensions: [dimension],
+      }),
+    );
 });
 
 describe("tar extraction", () => {

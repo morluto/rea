@@ -223,6 +223,30 @@ export const clientConfigurationSyntaxName = (
     : "JSONC";
 };
 
+const linePosition = (text: string, offset: number): string => {
+  const lines = text.slice(0, offset).split(/\r\n|\n|\r/u);
+  return `line ${lines.length} column ${lines.at(-1)!.length + 1}`;
+};
+
+const JSONC_PROBLEMS: Readonly<Record<string, string>> = {
+  InvalidSymbol: "unexpected text",
+  InvalidNumberFormat: "a number is not written correctly",
+  PropertyNameExpected: "expected a name in double quotes",
+  ValueExpected: "a value is missing",
+  ColonExpected: "a colon (:) is missing",
+  CommaExpected: "a comma (,) is missing",
+  CloseBraceExpected: "a closing brace (}) is missing",
+  CloseBracketExpected: "a closing bracket (]) is missing",
+  EndOfFileExpected: "there is extra text after the end of the settings",
+  UnexpectedEndOfComment: "a comment is not closed",
+  UnexpectedEndOfString: "a closing quote is missing",
+};
+
+const jsoncProblem = (error: ParseError["error"]): string => {
+  const code = printParseErrorCode(error);
+  return JSONC_PROBLEMS[code] ?? code;
+};
+
 const parseDocument = (
   text: string,
   format: Exclude<ClientConfigurationFormat, "unsupported">,
@@ -254,7 +278,7 @@ const parseDocument = (
   const firstError = errors[0];
   if (firstError !== undefined)
     throw new SyntaxError(
-      `Invalid JSON/JSONC at offset ${firstError.offset}: ${printParseErrorCode(firstError.error)}`,
+      `Invalid JSON/JSONC at ${linePosition(jsonText, firstError.offset)}: ${jsoncProblem(firstError.error)}`,
     );
   return {
     document: requireObject(
@@ -321,6 +345,16 @@ const fxConfigurationServersKey = (
   return legacy ? "mcp" : "mcpServers";
 };
 
+const copilotServerLike = (value: unknown): boolean => {
+  const entry = clientConfigurationRecordSchema.safeParse(value);
+  return (
+    entry.success &&
+    [entry.data.command, entry.data.url].some(
+      (value) => typeof value === "string" && value.trim().length > 0,
+    )
+  );
+};
+
 const readClientDocument = (
   text: string,
   format: Exclude<ClientConfigurationFormat, "unsupported">,
@@ -334,30 +368,24 @@ const readClientDocument = (
     format === "copilot_cli_project" &&
     !Object.hasOwn(document, "mcpServers")
   ) {
-    const serverLike = (value: unknown): boolean => {
-      const entry = clientConfigurationRecordSchema.safeParse(value);
-      return (
-        entry.success &&
-        ["command", "url", "type"].some(
-          (key) => typeof entry.data[key] === "string",
-        )
-      );
-    };
     const wrapper = clientConfigurationRecordSchema.safeParse(document.servers);
     if (
       wrapper.success &&
-      !serverLike(wrapper.data) &&
-      Object.values(wrapper.data).some(serverLike)
+      !copilotServerLike(wrapper.data) &&
+      Object.values(wrapper.data).some(copilotServerLike)
     )
       throw new ClientConfigurationShapeError(
         'Copilot CLI reads mcpServers or a bare server map, not the VS Code "servers" wrapper. Select --agent vscode for that document.',
       );
-    const entries = Object.values(document);
-    if (entries.length > 0 && entries.every(serverLike))
+    const entries = Object.entries(document).filter(
+      ([name, value]) =>
+        name === PRODUCT_IDENTITY.mcpServerKey || copilotServerLike(value),
+    );
+    if (entries.length > 0)
       return {
         document,
         ...(requiresRewrite === undefined ? {} : { requiresRewrite }),
-        servers: document,
+        servers: Object.fromEntries(entries),
         serversPath: [],
         dialect: format,
         environmentKey: "env",
@@ -524,6 +552,8 @@ export const effectiveClientServer = (
     : Object.hasOwn(parsed.legacyServers, name)
       ? parsed.legacyServers[name]
       : undefined;
+  if (parsed.dialect === "copilot_cli_project")
+    return copilotServerLike(value) ? value : undefined;
   if (
     (parsed.dialect !== "opencode" && parsed.dialect !== "opencode_v2") ||
     typeof value !== "object" ||
@@ -609,7 +639,12 @@ export const withClientServers = (
       : editDshDocument(parsed);
   if (parsed.dialect === "vibe")
     return withVibeServers(parsed.document, servers);
-  if (parsed.serversPath.length === 0) return { ...servers };
+  if (parsed.serversPath.length === 0) {
+    const document = { ...parsed.document, ...servers };
+    for (const key of Object.keys(parsed.servers))
+      if (!Object.hasOwn(servers, key)) delete document[key];
+    return document;
+  }
   const [key = "", nested] = parsed.serversPath;
   const outerValue = parsed.document[key];
   const outer =
@@ -620,12 +655,11 @@ export const withClientServers = (
     ...parsed.document,
     [key]: nested === undefined ? servers : { ...outer, [nested]: servers },
   };
-  const legacyKey = parsed.legacyServersKey;
-  if (
-    removeLegacy !== undefined &&
-    legacyKey !== undefined &&
-    Object.hasOwn(parsed.legacyServers, removeLegacy)
-  ) {
+  if (removeLegacy === undefined) return document;
+  const legacyPath = legacyClientServerPath(parsed, removeLegacy);
+  if (legacyPath?.length === 1) delete document[removeLegacy];
+  else if (legacyPath !== undefined) {
+    const legacyKey = legacyPath[0]!;
     const legacy = clientConfigurationRecordSchema.parse(document[legacyKey]);
     delete legacy[removeLegacy];
     document[legacyKey] = legacy;
@@ -800,16 +834,16 @@ export const shadowedClientServers = (
   )
     return NO_SHADOWED_SERVERS;
   const root = parseTree(text, [], { allowTrailingComma: true });
+  const legacyPath = legacyClientServerPath(parsed, name);
   return {
     servers: shadowedJsonMembers(
       effectiveJsonObject(root, parsed.serversPath),
       name,
     ),
     legacyServers:
-      parsed.legacyServersKey !== undefined &&
-      Object.hasOwn(parsed.legacyServers, name)
+      legacyPath !== undefined
         ? shadowedJsonMembers(
-            effectiveJsonObject(root, [parsed.legacyServersKey]),
+            effectiveJsonObject(root, legacyPath.slice(0, -1)),
             name,
           )
         : [],
@@ -1075,6 +1109,28 @@ const appendJsonMembers = (
   );
 };
 
+const jsonMemberMigrationSource = (
+  format: ClientConfigurationFormat,
+  path: readonly string[],
+): string[] | undefined => {
+  const name = PRODUCT_IDENTITY.mcpServerKey;
+  if (path.at(-1) !== name) return undefined;
+  if (
+    format === "opencode" &&
+    path.length === 3 &&
+    path[0] === clientConfigurationServersKey(format) &&
+    path[1] === "servers"
+  )
+    return [path[0], name];
+  if (
+    format === "copilot_cli_project" &&
+    path.length === 2 &&
+    path[0] === clientConfigurationServersKey(format)
+  )
+    return [name];
+  return undefined;
+};
+
 const jsonMemberEditOptions = (
   format: ClientConfigurationFormat,
   path: readonly string[],
@@ -1086,14 +1142,7 @@ const jsonMemberEditOptions = (
         allowed.length === path.length &&
         allowed.every((key, index) => key === path[index]),
     ) ?? false,
-  migrationSource:
-    format === "opencode" &&
-    path.length === 3 &&
-    path[0] === clientConfigurationServersKey(format) &&
-    path[1] === "servers" &&
-    path[2] === PRODUCT_IDENTITY.mcpServerKey
-      ? [path[0], path[2]]
-      : undefined,
+  migrationSource: jsonMemberMigrationSource(format, path),
 });
 
 const editJsonMember = (
@@ -1296,14 +1345,29 @@ export const clientServerPath = (
   name: string,
 ): string[] => [...parsed.serversPath, name];
 
+export const legacyClientServer = (
+  parsed: ClientConfigurationDocument,
+  name: string,
+): { path: string[]; value: unknown } | undefined => {
+  if (
+    parsed.dialect === "copilot_cli_project" &&
+    Object.hasOwn(parsed.document, "mcpServers") &&
+    Object.hasOwn(parsed.document, name)
+  )
+    return { path: [name], value: parsed.document[name] };
+  return parsed.legacyServersKey !== undefined &&
+    Object.hasOwn(parsed.legacyServers, name)
+    ? {
+        path: [parsed.legacyServersKey, name],
+        value: parsed.legacyServers[name],
+      }
+    : undefined;
+};
+
 export const legacyClientServerPath = (
   parsed: ClientConfigurationDocument,
   name: string,
-): string[] | undefined =>
-  parsed.legacyServersKey !== undefined &&
-  Object.hasOwn(parsed.legacyServers, name)
-    ? [parsed.legacyServersKey, name]
-    : undefined;
+): string[] | undefined => legacyClientServer(parsed, name)?.path;
 
 const serializeHermesConfiguration = (
   document: Record<string, unknown>,

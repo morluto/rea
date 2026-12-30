@@ -34,8 +34,10 @@ Each file is an occurrence:
 - `source_path` is the path that Qt code uses, for example `:/app/Main.qml`.
 - `logical_path` is the path used for lookup and extraction: `app/Main.qml`.
 - `format_metadata` (`kind: "qt-rcc-entry"`) has the collection index, the
-  compression, Qt's language and territory numbers, and the modification time
-  when the format stores one.
+  compression, Qt's language and territory numbers, and `modified_ms`, the signed
+  number of milliseconds since the Unix epoch. Version 1 has no timestamp and
+  reports `null`, as do values outside the safe integer range. REA preserves an
+  encoded `0`, which Qt also uses when the time is unavailable.
 
 A file stored for one language gets a suffix with those numbers, for example
 `Main.qml@lang42-territory82`. When several files have the same path, the later

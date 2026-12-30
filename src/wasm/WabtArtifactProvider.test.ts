@@ -294,6 +294,25 @@ const replyWith = (
   input: LaunchInput,
   { stdout = "", stderr = "", exitCode = 0 }: ToolReply,
 ) => {
+  if (
+    process.platform !== "win32" &&
+    typeof stdout === "string" &&
+    typeof stderr === "string" &&
+    !stdout.includes("\0") &&
+    !stderr.includes("\0")
+  )
+    return spawnOwnedProviderProcess({
+      ...input,
+      command: "/bin/sh",
+      arguments: [
+        "-c",
+        'printf "%s" "$1"; printf "%s" "$2" >&2; exit "$3"',
+        "wabt-fixture",
+        stdout,
+        stderr,
+        String(exitCode),
+      ],
+    });
   const bytes = (value: string | Buffer) =>
     `Buffer.from("${Buffer.from(value).toString("base64")}", "base64")`;
   return runScript(

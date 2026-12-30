@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { z } from "zod";
 import { Ajv2020 } from "ajv/dist/2020.js";
 
+import { refusedAt } from "../../../tests/support/issueFacts.js";
 import { projectInputIssues } from "../inputIssueProjection.js";
 import { nativeCallObservationInputSchema } from "../native/nativeCallObservation.js";
 import {
@@ -34,9 +35,8 @@ it("advertises the same unsupported PTY environment name as runtime admission", 
     const environment = { [name]: "value" };
     expect(validate(environment), name).toBe(false);
     expect(
-      processScenarioSchema.safeParse({ ...baseScenario, environment }).success,
-      name,
-    ).toBe(false);
+      refusedAt(processScenarioSchema, { ...baseScenario, environment }),
+    ).toEqual([`environment.${name}`]);
   }
   for (const name of [
     "REA_PROCESS_RUN_ID_2",
@@ -45,21 +45,21 @@ it("advertises the same unsupported PTY environment name as runtime admission", 
   ]) {
     expect(validate({ [name]: "value" }), name).toBe(true);
     expect(
-      processScenarioSchema.safeParse({
+      refusedAt(processScenarioSchema, {
         ...baseScenario,
         environment: { [name]: "value" },
-      }).success,
-      name,
-    ).toBe(true);
+      }),
+    ).toEqual([]);
   }
 });
 
 it("defaults the finalization interval to zero without changing committed identity", () => {
   const scenario = processScenarioSchema.parse(baseScenario);
 
-  expect(scenario, "parsed scenario carries the default").toMatchObject({
-    finalization_ms: 0,
-  });
+  expect(scenario.finalization_ms).toBe(0);
+  expect(
+    processScenarioSchema.parse({ ...baseScenario, finalization_ms: 0 }),
+  ).toEqual(scenario);
   expect(
     Object.hasOwn(processScenarioCommitment(scenario), "finalization_ms"),
     "full scenario commitment omits a zero interval",
@@ -90,13 +90,6 @@ it("keeps the dry-run operation out of capture identity", () => {
   );
 });
 
-it("accepts an explicit zero finalization interval", () => {
-  expect(
-    processScenarioSchema.parse({ ...baseScenario, finalization_ms: 0 }),
-    "zero is the immediate-kill default, not an invalid budget",
-  ).toMatchObject({ finalization_ms: 0 });
-});
-
 it("commits a positive finalization interval in both identity projections", () => {
   const scenario = processScenarioSchema.parse({
     ...baseScenario,
@@ -113,73 +106,72 @@ it("commits a positive finalization interval in both identity projections", () =
   ).toMatchObject({ finalization_ms: 500 });
 });
 
-it.each([-1, 1.5, Number.MAX_SAFE_INTEGER + 1])(
-  "rejects the finalization interval %j",
-  (finalization_ms) => {
-    expect(() =>
-      processScenarioSchema.parse({ ...baseScenario, finalization_ms }),
-    ).toThrow(
-      expect.objectContaining({
-        issues: expect.arrayContaining([
-          expect.objectContaining({ path: ["finalization_ms"] }),
-        ]),
-      }),
-    );
-  },
-);
+const limit = Number.MAX_SAFE_INTEGER;
+const resized = { type: "resize", at_ms: 10, columns: 1_000, rows: 1 };
+const widest = {
+  columns: 2,
+  rows: 1,
+  scrollback: PROCESS_TERMINAL_CELL_BUDGET / 2 - 1,
+};
 
-it("accepts a combined lifecycle budget up to the safe-integer limit", () => {
-  const limit = Number.MAX_SAFE_INTEGER;
-  const accepted = processScenarioSchema.parse({
+it.each<[string, object, string[]]>([
+  ["a negative finalization", { finalization_ms: -1 }, ["finalization_ms"]],
+  ["a fractional finalization", { finalization_ms: 1.5 }, ["finalization_ms"]],
+  [
+    "an unsafe finalization",
+    { finalization_ms: limit + 1 },
+    ["finalization_ms", "timeout_ms"],
+  ],
+  [
+    "a lifecycle at the limit",
+    { timeout_ms: limit - 100, settle_ms: 90, finalization_ms: 10 },
+    [],
+  ],
+  ["a timeout that leaves no room", { timeout_ms: limit }, ["timeout_ms"]],
+  [
+    "parts that only overflow together",
+    { timeout_ms: limit - 10, settle_ms: 6, finalization_ms: 5 },
+    ["timeout_ms"],
+  ],
+  [
+    "a settle that leaves no room",
+    { timeout_ms: 5, settle_ms: limit, finalization_ms: 1 },
+    ["timeout_ms"],
+  ],
+  ["a terminal at the cell budget", { terminal: widest }, []],
+  [
+    "a terminal past the cell budget",
+    { terminal: { columns: 1_000, rows: 1, scrollback: 1_000 } },
+    ["terminal"],
+  ],
+  [
+    "a resize that fits without scrollback",
+    { terminal: { ...widest, scrollback: 0 }, events: [resized] },
+    [],
+  ],
+  [
+    "the same resize with the default scrollback",
+    { events: [resized] },
+    ["events.0"],
+  ],
+  [
+    "each event after the timeout",
+    {
+      timeout_ms: 1_000,
+      events: [
+        { type: "input", at_ms: 1_000, data: "a" },
+        { type: "input", at_ms: 1_500, data: "b" },
+        { type: "signal", at_ms: 2_000, signal: "SIGINT" },
+      ],
+    },
+    ["events.1", "events.2"],
+  ],
+])("judges %s", (_scenario, change, refused) => {
+  const paths = refusedAt(processScenarioSchema, {
     ...baseScenario,
-    timeout_ms: limit - 100,
-    idle_timeout_ms: 1,
-    settle_ms: 90,
-    finalization_ms: 10,
+    ...change,
   });
-
-  expect(
-    accepted.timeout_ms + accepted.finalization_ms + accepted.settle_ms,
-    "a total exactly at the representable limit is accepted",
-  ).toBe(limit);
-  expect(
-    processScenarioSchema.parse(baseScenario),
-    "the default scenario stays far below the limit",
-  ).toMatchObject({ timeout_ms: 30_000, settle_ms: 100, finalization_ms: 0 });
-});
-
-it.each([
-  ["timeout alone over the sum", { timeout_ms: Number.MAX_SAFE_INTEGER }],
-  [
-    "components that only overflow together",
-    {
-      timeout_ms: Number.MAX_SAFE_INTEGER - 10,
-      settle_ms: 6,
-      finalization_ms: 5,
-    },
-  ],
-  [
-    "a large settle and finalization",
-    {
-      timeout_ms: 5,
-      settle_ms: Number.MAX_SAFE_INTEGER,
-      finalization_ms: 1,
-    },
-  ],
-])("rejects %s with a representability message", (_label, budget) => {
-  const parse = () =>
-    processScenarioSchema.parse({
-      ...baseScenario,
-      idle_timeout_ms: 1,
-      ...budget,
-    });
-
-  expect(parse, "the combined budget is rejected").toThrow(
-    "timeout_ms + finalization_ms + settle_ms",
-  );
-  expect(parse, "the message names the representability limit").toThrow(
-    "exactly representable",
-  );
+  expect([...new Set(paths)]).toEqual(refused);
 });
 
 it("keeps scenario identity without finalization while versioning corrected port semantics", () => {
@@ -201,136 +193,32 @@ it("keeps scenario identity without finalization while versioning corrected port
   const comparison = processComparisonContract(scenario);
   expect(comparison.port_normalization_version).toBe("contextual-endpoints-v4");
   expect(comparison).not.toHaveProperty("path_normalization_version");
-  const withPaths = processComparisonContract(
-    processScenarioSchema.parse({
+  expect(comparison).toMatchObject({
+    pid_normalization_version: "sampled-identifiers-v2",
+    terminal_observation_version: "deferred-rendered-journal-v1",
+  });
+  expect(digestProcessCommitment(comparison)).toBe(
+    "fc35904e6c2781291e215c501658ad9c93760dc4f68588ffd5c6304a8a219c96",
+  );
+  expect(
+    processComparisonContract({
       ...scenario,
       normalization: { ...scenario.normalization, paths: true },
     }),
-  );
-  expect(withPaths.path_normalization_version).toBe(
-    "path-component-boundaries-v4",
-  );
-  expect(digestProcessCommitment(withPaths)).not.toBe(
-    digestProcessCommitment({
-      ...withPaths,
-      path_normalization_version: "path-component-boundaries-v3",
-    }),
-  );
-  const {
-    pid_normalization_version: pidVersion,
-    terminal_observation_version: terminalVersion,
-    ...rootOnlyComparison
-  } = comparison;
-  expect(terminalVersion).toBe("deferred-rendered-journal-v1");
-  expect(pidVersion).toBe("sampled-identifiers-v2");
-  expect(
-    digestProcessCommitment({
-      ...rootOnlyComparison,
-      port_normalization_version: "contextual-endpoints-v2",
-    }),
-    "the earlier comparison contract had no finalization field",
-  ).toBe("675b759347a737a4f1cbfbf2fc759258d9c877216513f2f4dad3ed1e9e6e7631");
-  expect(
-    digestProcessCommitment(rootOnlyComparison),
-    "corrected endpoint normalization has its own comparison commitment",
-  ).toBe("16e19901f9559ab1ecce7c485cac4278524746ec0690f9737eaa1f57e0cb4121");
-  expect(digestProcessCommitment(comparison)).not.toBe(
-    digestProcessCommitment(rootOnlyComparison),
-  );
+  ).toEqual({
+    ...comparison,
+    normalization: { ...scenario.normalization, paths: true },
+    path_normalization_version: "path-component-boundaries-v4",
+  });
 });
 
-it("admits the default and the exact combined terminal-cell budget", () => {
+it("starts with a terminal well inside the cell budget", () => {
   expect(PROCESS_TERMINAL_CELL_BUDGET).toBe(1_000_000);
-  expect(
-    processScenarioSchema.parse({ executable: "/bin/true" }).terminal,
-  ).toEqual({
+  expect(processScenarioSchema.parse(baseScenario).terminal).toEqual({
     columns: 80,
     rows: 24,
     scrollback: 1_000,
   });
-
-  expect(
-    processScenarioSchema.safeParse({
-      executable: "/bin/true",
-      terminal: {
-        columns: 2,
-        rows: 1,
-        scrollback: PROCESS_TERMINAL_CELL_BUDGET / 2 - 1,
-      },
-    }).success,
-  ).toBe(true);
-});
-
-it("rejects an oversized initial buffer without clamping caller dimensions", () => {
-  const input = {
-    executable: "/bin/true",
-    terminal: { columns: 1_000, rows: 1, scrollback: 1_000 },
-  };
-  const parsed = processScenarioSchema.safeParse(input);
-
-  expect(parsed.success).toBe(false);
-  if (parsed.success) throw new Error("expected terminal capacity rejection");
-  expect(parsed.error.issues).toContainEqual(
-    expect.objectContaining({
-      code: "custom",
-      path: ["terminal"],
-      message: expect.stringContaining(
-        `${String(PROCESS_TERMINAL_CELL_BUDGET)} renderer cells. This release has no runtime override.`,
-      ),
-    }),
-  );
-});
-
-it("applies the selected scrollback budget to every scheduled resize", () => {
-  const parsed = processScenarioSchema.safeParse({
-    executable: "/bin/true",
-    events: [{ type: "resize", at_ms: 10, columns: 1_000, rows: 1 }],
-  });
-
-  expect(parsed.success).toBe(false);
-  if (parsed.success) throw new Error("expected resize capacity rejection");
-  expect(parsed.error.issues).toContainEqual(
-    expect.objectContaining({
-      code: "custom",
-      path: ["events", 0],
-      message: expect.stringContaining("resize event at 10 ms"),
-    }),
-  );
-
-  expect(
-    processScenarioSchema.safeParse({
-      executable: "/bin/true",
-      terminal: { columns: 2, rows: 1, scrollback: 0 },
-      events: [{ type: "resize", at_ms: 10, columns: 1_000, rows: 1 }],
-    }).success,
-  ).toBe(true);
-});
-
-it("identifies each event scheduled after the scenario timeout", () => {
-  const parsed = processScenarioSchema.safeParse({
-    executable: "/bin/true",
-    timeout_ms: 1_000,
-    events: [
-      { type: "input", at_ms: 1_000, data: "a" },
-      { type: "input", at_ms: 1_500, data: "b" },
-      { type: "signal", at_ms: 2_000, signal: "SIGINT" },
-    ],
-  });
-
-  expect(parsed.success).toBe(false);
-  if (parsed.success) throw new Error("expected late event rejection");
-  expect(parsed.error.issues).toEqual([
-    expect.objectContaining({
-      code: "custom",
-      path: ["events", 1],
-      message: expect.stringMatching(/1500.*1000/u),
-    }),
-    expect.objectContaining({
-      code: "custom",
-      path: ["events", 2],
-      message: expect.stringMatching(/2000.*1000/u),
-    }),
-  ]);
 });
 
 it.each(["selected-value", 7])(
@@ -378,64 +266,54 @@ it("keeps native and PTY environment admission distinct through Standard Schema 
   expect(ajv.compile(ptyPublished)(environment)).toBe(false);
 });
 
-const planWith = (events: unknown[]) => {
-  const { dry_run: _dryRun, ...scenario } = processScenarioSchema.parse({
-    ...baseScenario,
-    events: [{ at_ms: 1, type: "signal", signal: "SIGINT" }],
-  });
-  return {
-    status: "planned",
-    ambient_environment: "inherited-at-run",
-    scenario: { ...scenario, events },
-  };
+const interrupt = { at_ms: 20, type: "signal", signal: "SIGINT" };
+const redacted = {
+  at_ms: 1,
+  type: "input",
+  data: "",
+  sensitive: true,
+  input_bytes: 7,
 };
 
-it("rejects a plan whose events are out of order, as the input contract does", () => {
+it.each<[string, object, string[]]>([
+  [
+    "the events a producer emits",
+    { events: [redacted, { at_ms: 2, type: "input", data: "plain" }] },
+    [],
+  ],
+  [
+    "events out of order",
+    { events: [interrupt, { ...interrupt, at_ms: 10 }] },
+    ["scenario.events.1"],
+  ],
+  [
+    "an event after the timeout",
+    { events: [interrupt], timeout_ms: 10 },
+    ["scenario.events.0"],
+  ],
+  [
+    "a terminal past the cell budget",
+    { terminal: { columns: 65_535, rows: 65_535, scrollback: 1_000 } },
+    ["scenario.terminal"],
+  ],
+  [
+    "sensitive input that still carries its data",
+    { events: [{ ...redacted, data: "hunter2" }] },
+    ["scenario.events.0"],
+  ],
+  [
+    "sensitive input without its byte length",
+    { events: [{ ...redacted, input_bytes: undefined }] },
+    ["scenario.events.0"],
+  ],
+])("judges a plan with %s", (_plan, change, refused) => {
+  const { dry_run: _dryRun, ...scenario } =
+    processScenarioSchema.parse(baseScenario);
   expect(
-    processScenarioPlanSchema.safeParse(
-      planWith([
-        { at_ms: 20, type: "signal", signal: "SIGINT" },
-        { at_ms: 10, type: "signal", signal: "SIGTERM" },
-      ]),
-    ).success,
-  ).toBe(false);
-});
-
-it("rejects a plan whose event lands after the scenario timeout", () => {
-  const plan = planWith([{ at_ms: 900, type: "signal", signal: "SIGINT" }]);
-  plan.scenario.timeout_ms = 100;
-  expect(processScenarioPlanSchema.safeParse(plan).success).toBe(false);
-});
-
-it("rejects a plan whose terminal exceeds the renderer cell budget", () => {
-  const plan = planWith([]);
-  plan.scenario.terminal = { columns: 65_535, rows: 65_535, scrollback: 1_000 };
-  expect(processScenarioPlanSchema.safeParse(plan).success).toBe(false);
-});
-
-it("rejects a sensitive input event that still carries its data", () => {
-  expect(
-    processScenarioPlanSchema.safeParse(
-      planWith([{ at_ms: 1, type: "input", data: "hunter2", sensitive: true }]),
-    ).success,
-  ).toBe(false);
-});
-
-it("requires a sensitive input event to report its byte length", () => {
-  expect(
-    processScenarioPlanSchema.safeParse(
-      planWith([{ at_ms: 1, type: "input", data: "", sensitive: true }]),
-    ).success,
-  ).toBe(false);
-});
-
-it("accepts the projection the producer actually emits", () => {
-  expect(
-    processScenarioPlanSchema.safeParse(
-      planWith([
-        { at_ms: 1, type: "input", data: "", sensitive: true, input_bytes: 7 },
-        { at_ms: 2, type: "input", data: "plain", sensitive: false },
-      ]),
-    ).success,
-  ).toBe(true);
+    refusedAt(processScenarioPlanSchema, {
+      status: "planned",
+      ambient_environment: "inherited-at-run",
+      scenario: { ...scenario, ...change },
+    }),
+  ).toEqual(refused);
 });

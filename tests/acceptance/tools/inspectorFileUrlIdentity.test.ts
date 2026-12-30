@@ -6,7 +6,9 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, it, onTestFinished } from "vitest";
 
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { JAVASCRIPT_RUNTIME_OBSERVATION_TOOL_CONTRACTS } from "../../../src/contracts/javascript/javascriptRuntimeObservationToolContracts.js";
+import { SESSION_TOOL_CONTRACTS } from "../../../src/contracts/sessionToolContracts.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
@@ -69,7 +71,8 @@ it("preserves file URL scheme spelling and script identity after real Inspector 
     inspector_endpoint: endpoint,
   });
   expect(listed.isError, JSON.stringify(listed.content)).not.toBe(true);
-  const discovery = toolContract(
+  const discovery = contractNamed(
+    JAVASCRIPT_RUNTIME_OBSERVATION_TOOL_CONTRACTS,
     "list_javascript_runtime_targets",
   ).outputSchema.parse(listed.structuredContent);
   const targetId = discovery.normalized_result.targets[0]?.target_id;
@@ -82,9 +85,10 @@ it("preserves file URL scheme spelling and script identity after real Inspector 
   const observe = async () => {
     const response = await call("observe_javascript_runtime", request);
     expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
-    return toolContract("observe_javascript_runtime").outputSchema.parse(
-      response.structuredContent,
-    );
+    return contractNamed(
+      JAVASCRIPT_RUNTIME_OBSERVATION_TOOL_CONTRACTS,
+      "observe_javascript_runtime",
+    ).outputSchema.parse(response.structuredContent);
   };
   const first = await observe();
   const initialScript = first.normalized_result.scripts.items.find(
@@ -119,9 +123,10 @@ it("preserves file URL scheme spelling and script identity after real Inspector 
   const retained = await call("get_evidence_bundle", {});
   expect(retained.isError, JSON.stringify(retained.content)).not.toBe(true);
   const { records } = evidenceBundleSchema.parse(
-    toolContract("get_evidence_bundle").outputSchema.parse(
-      retained.structuredContent,
-    ).result,
+    contractNamed(
+      SESSION_TOOL_CONTRACTS,
+      "get_evidence_bundle",
+    ).outputSchema.parse(retained.structuredContent).result,
   );
   const original = records.find(
     (record) => record.evidence_id === first.evidence_id,

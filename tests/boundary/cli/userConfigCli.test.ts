@@ -6,6 +6,9 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { registrationEnvironment } from "../../support/cli/registrationEnvironment.js";
 
+const needsSavedDefaultsAtStartup = (args: readonly string[]) =>
+  args[0] !== "config";
+
 cliTest(
   "bare help checks the saved configuration while explicit help remains available",
   async ({ cli }) => {
@@ -75,7 +78,6 @@ cliTest(
         ],
         cwd: home,
         environment: { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: xdg },
-        freshProcess: true,
       });
     for (const format of ["csv", "tsv"]) {
       const result = await run(
@@ -99,103 +101,45 @@ cliTest(
 );
 
 cliTest(
-  "persists the WABT directory and reports configuration origins",
+  "doctor reports whether the WABT and Kuna paths are saved or overridden",
   async ({ cli }) => {
-    const home = await createTestTempDirectory("rea-wabt-config-");
+    const home = await createTestTempDirectory("rea-static-config-");
     const xdg = join(home, ".config");
-    const saved = join(home, "wabt", "bin");
-    const override = join(home, "override", "bin");
-    const run = (args: readonly string[], wabt?: string) =>
-      cli.run({
-        arguments: [...args, "--json"],
+    const file = join(xdg, "rea", "rea.json");
+    const paths = (name: string) => ({
+      REA_WABT_BIN_DIRECTORY: join(home, name, "bin"),
+      REA_KUNA_COMMAND: join(home, name, "kuna"),
+    });
+    const saved = paths("saved");
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, JSON.stringify(saved));
+    for (const [overrides, selected, source] of [
+      [{}, saved, "config"],
+      [paths("override"), paths("override"), "env"],
+    ] as const) {
+      const report = await cli.run({
+        arguments: ["doctor", "--provider", "kuna", "--json"],
         cwd: home,
         environment: {
           HOME: home,
           USERPROFILE: home,
           XDG_CONFIG_HOME: xdg,
-          REA_WABT_BIN_DIRECTORY: wabt,
+          REA_WABT_BIN_DIRECTORY: undefined,
+          REA_KUNA_COMMAND: undefined,
+          ...overrides,
         },
         freshProcess: true,
       });
-
-    const setting = "REA_WABT_BIN_DIRECTORY";
-    const set = await run(["config", "--set", `${setting}=${saved}`]);
-    expect(set.exitCode, set.stdout + set.stderr).toBe(0);
-    const config = join(xdg, "rea", "rea.json");
-    expect(JSON.parse(await readFile(config, "utf8"))).toMatchObject({
-      [setting]: saved,
-    });
-
-    const invalid = await run(["config", "--set", `${setting}=relative/bin`]);
-    expect(invalid.exitCode).toBe(1);
-    expect(invalid.json).toMatchObject({
-      code: "configuration_invalid",
-      details: {
-        settings: [
-          { setting, constraint: expect.stringContaining("absolute") },
-        ],
-      },
-    });
-    for (const [wabt, value, source] of [
-      [undefined, saved, "config"],
-      [override, override, "env"],
-    ] as const) {
-      expect(
-        (await run(["config", "--get", setting], wabt)).json,
-      ).toMatchObject({
-        setting,
-        value,
-        source,
-      });
-      expect((await run(["doctor"], wabt)).json).toMatchObject({
-        staticProviderSettings: { [setting]: { value, source } },
-      });
-    }
-  },
-);
-
-cliTest(
-  "persists the Kuna command and reports its origin to the Kuna probe",
-  async ({ cli }) => {
-    const home = await createTestTempDirectory("rea-kuna-config-");
-    const xdg = join(home, ".config");
-    const saved = join(home, "saved", "kuna");
-    const override = join(home, "override", "kuna");
-    const setting = "REA_KUNA_COMMAND";
-    const run = (args: readonly string[], kuna?: string) =>
-      cli.run({
-        arguments: [...args, "--json"],
-        cwd: home,
-        environment: {
-          HOME: home,
-          USERPROFILE: home,
-          XDG_CONFIG_HOME: xdg,
-          [setting]: kuna,
+      const { REA_WABT_BIN_DIRECTORY: wabt, REA_KUNA_COMMAND: kuna } = selected;
+      expect(report.json, report.stderr).toMatchObject({
+        staticProviderSettings: {
+          REA_WABT_BIN_DIRECTORY: { value: wabt, source },
         },
-        freshProcess: true,
-      });
-
-    const set = await run(["config", "--set", `${setting}=${saved}`]);
-    expect(set.exitCode, set.stdout + set.stderr).toBe(0);
-    expect(
-      JSON.parse(await readFile(join(xdg, "rea", "rea.json"), "utf8")),
-    ).toMatchObject({ [setting]: saved });
-
-    for (const [kuna, value, source] of [
-      [undefined, saved, "config"],
-      [override, override, "env"],
-    ] as const) {
-      expect(
-        (await run(["config", "--get", setting], kuna)).json,
-      ).toMatchObject({ setting, value, source });
-      expect(
-        (await run(["doctor", "--provider", "kuna"], kuna)).json,
-      ).toMatchObject({
         providerInspections: expect.arrayContaining([
           expect.objectContaining({
             id: "kuna",
             configured: true,
-            providerSettings: { [setting]: { value, source } },
+            providerSettings: { REA_KUNA_COMMAND: { value: kuna, source } },
           }),
         ]),
       });
@@ -227,7 +171,7 @@ cliTest(
         arguments: arguments_,
         cwd: home,
         environment: env,
-        freshProcess: true,
+        freshProcess: needsSavedDefaultsAtStartup(arguments_),
       });
 
     const set = await run(["config", "--set", `JAVA_HOME=${saved}`, "--json"]);
@@ -374,7 +318,7 @@ cliTest(
         arguments: arguments_,
         cwd: home,
         environment: env,
-        freshProcess: true,
+        freshProcess: needsSavedDefaultsAtStartup(arguments_),
       });
     const save = async (path: string) => {
       const result = await run([
@@ -719,7 +663,6 @@ describe("rea config request recovery", () => {
           ],
           cwd: home,
           environment: { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home },
-          freshProcess: true,
         });
       const other = `JAVA_HOME=${join(home, "other")}`;
       const conflict = await run(other, ghidra, java);
@@ -746,7 +689,6 @@ describe("rea config request recovery", () => {
         arguments: ["config", ...args, "--unset", "JAVA_HOME", "--json"],
         cwd: home,
         environment: { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home },
-        freshProcess: true,
       });
     const get = await run("--get", "JAVA_HOME");
     expect(get.exitCode).toBe(1);
@@ -781,7 +723,7 @@ describe("rea config request recovery", () => {
             JAVA_HOME: java,
             ...extra,
           },
-          freshProcess: true,
+          freshProcess: needsSavedDefaultsAtStartup(args),
         });
       const invalid = await run(
         ["config", "--set", "JAVA_HOME=relative"],

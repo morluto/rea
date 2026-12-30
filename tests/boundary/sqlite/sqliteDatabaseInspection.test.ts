@@ -402,50 +402,28 @@ it("keeps unrelated catalog names outside the selected-table reply budget", asyn
     );
 });
 
-it.each(["inventory", "selected_table", "database"] as const)(
-  "reads sqlite_schema rows using PRAGMA row-source facts in %s scope",
-  async (schema_scope) => {
+it.each(
+  (["inventory", "selected_table", "database"] as const).flatMap(
+    (schema_scope) =>
+      ["sqlite_schema", "sqlite_master"].map((table) => ({
+        schema_scope,
+        table,
+      })),
+  ),
+)(
+  "reads $table rows in $schema_scope scope",
+  async ({ schema_scope, table }) => {
     const path = await createDatabase(
       "CREATE TABLE records(id INTEGER); INSERT INTO records VALUES (1);",
     );
     const result = inspectFixture(path, {
-      table: "sqlite_schema",
+      table,
       columns: ["name", "type"],
       schema_scope,
     });
 
     expect(result.rows).toMatchObject({
-      table: "sqlite_schema",
-      columns: ["name", "type"],
-      values: [
-        [
-          { type: "text", value: "records" },
-          { type: "text", value: "table" },
-        ],
-      ],
-    });
-    expect(result.schema.tables).not.toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ name: "sqlite_schema" }),
-      ]),
-    );
-  },
-);
-
-it.each(["inventory", "selected_table", "database"] as const)(
-  "reads the documented sqlite_master spelling in %s scope",
-  async (schema_scope) => {
-    const path = await createDatabase(
-      "CREATE TABLE records(id INTEGER); INSERT INTO records VALUES (1);",
-    );
-    const result = inspectFixture(path, {
-      table: "sqlite_master",
-      columns: ["name", "type"],
-      schema_scope,
-    });
-
-    expect(result.rows).toMatchObject({
-      table: "sqlite_master",
+      table,
       columns: ["name", "type"],
       order: "rowid",
       values: [
@@ -456,9 +434,7 @@ it.each(["inventory", "selected_table", "database"] as const)(
       ],
     });
     expect(result.schema.tables).not.toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ name: "sqlite_master" }),
-      ]),
+      expect.arrayContaining([expect.objectContaining({ name: table })]),
     );
   },
 );

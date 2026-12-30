@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright-core";
+import { closePagesAfter, launchBrowser } from "./page-fixture.mjs";
+
+const browser = await launchBrowser();
 
 const origin = "https://rea.tools";
 const body =
@@ -18,10 +20,7 @@ const body =
   '<p data-dino-status role="status">Original rule</p></figure><button type="button" data-speed-check hidden>Run the speed check</button><table><tr><td data-speed-updates="0"></td><td>6.000</td></tr></table><p data-speed-check-status></p></body></html>';
 
 async function dinoPage(t, translations) {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await browser.newPage();
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url());
@@ -469,3 +468,5 @@ await test("a canceled speed-check click leaves the replay unchanged", async (t)
     .filter({ hasText: "Replayed the recovered rule." })
     .waitFor({ timeout: 5000 });
 });
+
+await browser.close();

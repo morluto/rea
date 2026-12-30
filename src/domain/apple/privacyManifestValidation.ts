@@ -47,6 +47,12 @@ type Report = (
   source: RuleSource,
 ) => void;
 
+interface ValidationRun {
+  readonly report: Report;
+  readonly checkpoint: () => boolean;
+}
+
+const VALIDATION_ITEMS_PER_STEP = 128;
 const TOP_LEVEL_KEYS = [
   "NSPrivacyTracking",
   "NSPrivacyTrackingDomains",
@@ -67,64 +73,72 @@ const COLLECTED_KEYS = [
 const isDictionary = (value: JsonValue | undefined): value is Dictionary =>
   isRecord(value);
 
-const strings = (value: JsonValue | undefined): string[] =>
-  Array.isArray(value)
-    ? value.filter((entry): entry is string => typeof entry === "string")
-    : [];
-
-const dictionaries = (
+function* dictionarySteps(
   root: Dictionary,
   key: string,
   source: RuleSource,
-  report: Report,
-): (readonly [string, Dictionary])[] => {
+  { report, checkpoint }: ValidationRun,
+): Generator<void, (readonly [string, Dictionary])[]> {
   const value = root[key];
   if (value === undefined) return [];
   if (!Array.isArray(value)) {
     report(key, value, "Must be an array of dictionaries.", source);
     return [];
   }
-  return value.flatMap((entry, index) => {
+  const entries: (readonly [string, Dictionary])[] = [];
+  for (const [index, entry] of value.entries()) {
+    if (checkpoint()) yield;
     const path = `${key}[${String(index)}]`;
-    if (isDictionary(entry)) return [[path, entry] as const];
-    report(path, entry, "Must be a dictionary.", source);
-    return [];
-  });
-};
+    if (isDictionary(entry)) entries.push([path, entry]);
+    else report(path, entry, "Must be a dictionary.", source);
+  }
+  return entries;
+}
 
-const checkKeys = (
+function* checkKeySteps(
   path: string,
   dictionary: Dictionary,
-  expected: readonly string[],
-  source: RuleSource,
-  report: Report,
-): void => {
+  { report, checkpoint }: ValidationRun,
+  { expected, source }: { expected: readonly string[]; source: RuleSource },
+): Generator<void, void> {
   const rule = `The dictionary must have exactly these keys: ${expected.join(", ")}.`;
-  for (const [key, value] of Object.entries(dictionary))
+  for (const [key, value] of Object.entries(dictionary)) {
+    if (checkpoint()) yield;
     if (!expected.includes(key)) report(`${path}.${key}`, value, rule, source);
+  }
   for (const key of expected)
     if (!Object.hasOwn(dictionary, key))
       report(`${path}.${key}`, undefined, rule, source);
-};
+}
 
-const checkStrings = (
+function* checkStringSteps(
   path: string,
   value: JsonValue | undefined,
-  source: RuleSource,
-  report: Report,
-  invalid: (entry: string) => string | null,
-): void => {
+  { report, checkpoint }: ValidationRun,
+  {
+    source,
+    invalid,
+    observedStrings,
+  }: {
+    source: RuleSource;
+    invalid: (entry: string) => string | null;
+    observedStrings?: string[];
+  },
+): Generator<void, void> {
   if (value === undefined) return;
   if (!Array.isArray(value)) {
     report(path, value, "Must be an array of strings.", source);
     return;
   }
   for (const [index, entry] of value.entries()) {
+    if (checkpoint()) yield;
     const rule =
       typeof entry === "string" ? invalid(entry) : "Must be a string.";
     if (rule !== null) report(`${path}[${String(index)}]`, entry, rule, source);
+    if (observedStrings !== undefined && typeof entry === "string")
+      observedStrings.push(entry);
   }
-};
+}
 
 const domainRule = (domain: string): string | null => {
   if (/[/?#]/u.test(domain))
@@ -134,18 +148,21 @@ const domainRule = (domain: string): string | null => {
     : "A tracking domain is a domain or subdomain name, such as example.com.";
 };
 
-const checkTracking = (root: Dictionary, report: Report): void => {
+function* trackingSteps(
+  root: Dictionary,
+  run: ValidationRun,
+): Generator<void, string[]> {
+  const { report } = run;
   const tracking = root.NSPrivacyTracking;
   const domains = root.NSPrivacyTrackingDomains;
+  const domainFacts: string[] = [];
   if (tracking !== undefined && typeof tracking !== "boolean")
     report("NSPrivacyTracking", tracking, "Must be a Boolean.", "TN3181");
-  checkStrings(
-    "NSPrivacyTrackingDomains",
-    domains,
-    "TN3181",
-    report,
-    domainRule,
-  );
+  yield* checkStringSteps("NSPrivacyTrackingDomains", domains, run, {
+    source: "TN3181",
+    invalid: domainRule,
+    observedStrings: domainFacts,
+  });
   if (tracking === true && domains === undefined)
     report(
       "NSPrivacyTrackingDomains",
@@ -153,7 +170,7 @@ const checkTracking = (root: Dictionary, report: Report): void => {
       "Must list the tracking domains when NSPrivacyTracking is true.",
       "NSPrivacyTracking",
     );
-  if (!Array.isArray(domains)) return;
+  if (!Array.isArray(domains)) return domainFacts;
   if (tracking === true && domains.length === 0)
     report(
       "NSPrivacyTrackingDomains",
@@ -175,18 +192,26 @@ const checkTracking = (root: Dictionary, report: Report): void => {
       "Needs NSPrivacyTracking set to true.",
       "NSPrivacyTrackingDomains",
     );
-};
+  return domainFacts;
+}
 
-const accessedApis = (
+function* accessedApiSteps(
   root: Dictionary,
-  report: Report,
-): PrivacyDeclaration[] => {
+  run: ValidationRun,
+): Generator<void, PrivacyDeclaration[]> {
+  const { report, checkpoint } = run;
   const key = "NSPrivacyAccessedAPITypes";
   const value = root[key];
   if (Array.isArray(value) && value.length === 0)
     report(key, value, "Must not be empty when the key is present.", "TN3181");
-  return dictionaries(root, key, "TN3181", report).flatMap(([path, entry]) => {
-    checkKeys(path, entry, ACCESSED_KEYS, "TN3183", report);
+  const declarations: PrivacyDeclaration[] = [];
+  const entries = yield* dictionarySteps(root, key, "TN3181", run);
+  for (const [path, entry] of entries) {
+    if (checkpoint()) yield;
+    yield* checkKeySteps(path, entry, run, {
+      expected: ACCESSED_KEYS,
+      source: "TN3183",
+    });
     const category = entry.NSPrivacyAccessedAPIType;
     const reasons = entry.NSPrivacyAccessedAPITypeReasons;
     const known = isRequiredReasonCategory(category);
@@ -204,56 +229,77 @@ const accessedApis = (
         "Must have at least one reason.",
         "TN3181",
       );
-    checkStrings(
+    const reasonFacts: string[] = [];
+    yield* checkStringSteps(
       `${path}.NSPrivacyAccessedAPITypeReasons`,
       reasons,
-      "TN3181",
-      report,
-      (reason) =>
-        !known || REQUIRED_REASONS[category].includes(reason)
-          ? null
-          : `Not in Apple's documented reasons for ${category}.`,
+      run,
+      {
+        source: "TN3181",
+        invalid: (reason) =>
+          !known || REQUIRED_REASONS[category].includes(reason)
+            ? null
+            : `Not in Apple's documented reasons for ${category}.`,
+        ...(known ? { observedStrings: reasonFacts } : {}),
+      },
     );
-    return known
-      ? [{ key_path: path, category, reasons: strings(reasons) }]
-      : [];
-  });
-};
+    if (known)
+      declarations.push({ key_path: path, category, reasons: reasonFacts });
+  }
+  return declarations;
+}
 
-const collectedDataTypes = (root: Dictionary, report: Report): string[] =>
-  dictionaries(root, "NSPrivacyCollectedDataTypes", "TN3184", report).flatMap(
-    ([path, entry]) => {
-      checkKeys(path, entry, COLLECTED_KEYS, "TN3184", report);
-      const type = entry.NSPrivacyCollectedDataType;
-      if (
-        type !== undefined &&
-        (typeof type !== "string" || !COLLECTED_DATA_TYPES.has(type))
-      )
-        report(
-          `${path}.NSPrivacyCollectedDataType`,
-          type,
-          "Not in Apple's documented set of collected data types.",
-          "TN3184",
-        );
-      for (const key of [
-        "NSPrivacyCollectedDataTypeLinked",
-        "NSPrivacyCollectedDataTypeTracking",
-      ])
-        if (entry[key] !== undefined && typeof entry[key] !== "boolean")
-          report(`${path}.${key}`, entry[key], "Must be a Boolean.", "TN3184");
-      checkStrings(
-        `${path}.NSPrivacyCollectedDataTypePurposes`,
-        entry.NSPrivacyCollectedDataTypePurposes,
+function* collectedDataTypeSteps(
+  root: Dictionary,
+  run: ValidationRun,
+): Generator<void, string[]> {
+  const { report, checkpoint } = run;
+  const types: string[] = [];
+  const entries = yield* dictionarySteps(
+    root,
+    "NSPrivacyCollectedDataTypes",
+    "TN3184",
+    run,
+  );
+  for (const [path, entry] of entries) {
+    if (checkpoint()) yield;
+    yield* checkKeySteps(path, entry, run, {
+      expected: COLLECTED_KEYS,
+      source: "TN3184",
+    });
+    const type = entry.NSPrivacyCollectedDataType;
+    if (
+      type !== undefined &&
+      (typeof type !== "string" || !COLLECTED_DATA_TYPES.has(type))
+    )
+      report(
+        `${path}.NSPrivacyCollectedDataType`,
+        type,
+        "Not in Apple's documented set of collected data types.",
         "TN3184",
-        report,
-        (purpose) =>
+      );
+    for (const key of [
+      "NSPrivacyCollectedDataTypeLinked",
+      "NSPrivacyCollectedDataTypeTracking",
+    ])
+      if (entry[key] !== undefined && typeof entry[key] !== "boolean")
+        report(`${path}.${key}`, entry[key], "Must be a Boolean.", "TN3184");
+    yield* checkStringSteps(
+      `${path}.NSPrivacyCollectedDataTypePurposes`,
+      entry.NSPrivacyCollectedDataTypePurposes,
+      run,
+      {
+        source: "TN3184",
+        invalid: (purpose) =>
           COLLECTED_DATA_PURPOSES.has(purpose)
             ? null
             : "Not in Apple's documented set of purposes.",
-      );
-      return typeof type === "string" ? [type] : [];
-    },
-  );
+      },
+    );
+    if (typeof type === "string") types.push(type);
+  }
+  return types;
+}
 
 export const invalidPropertyList = (reason: string): PrivacyManifestFacts => ({
   tracking: null,
@@ -270,14 +316,18 @@ export const invalidPropertyList = (reason: string): PrivacyManifestFacts => ({
   ],
 });
 
-export const validatePrivacyManifest = (
+export function* validatePrivacyManifestSteps(
   value: Dictionary,
-): PrivacyManifestFacts => {
+): Generator<void, PrivacyManifestFacts> {
   const findings: PrivacyFinding[] = [];
   const report: Report = (key_path, observed, rule, source) => {
     findings.push({ key_path, value: observed ?? null, rule, source });
   };
-  for (const [key, entry] of Object.entries(value))
+  let checkedItems = 0;
+  const checkpoint = () => ++checkedItems % VALIDATION_ITEMS_PER_STEP === 0;
+  const run = { report, checkpoint };
+  for (const [key, entry] of Object.entries(value)) {
+    if (checkpoint()) yield;
     if (!TOP_LEVEL_KEYS.includes(key))
       report(
         key,
@@ -285,17 +335,28 @@ export const validatePrivacyManifest = (
         "Not a documented privacy manifest key.",
         "Adding a privacy manifest",
       );
-  checkTracking(value, report);
-  const collected = collectedDataTypes(value, report);
-  const accessed = accessedApis(value, report);
+  }
+  const domains = yield* trackingSteps(value, run);
+  const collected = yield* collectedDataTypeSteps(value, run);
+  const accessed = yield* accessedApiSteps(value, run);
   return {
     tracking:
       typeof value.NSPrivacyTracking === "boolean"
         ? value.NSPrivacyTracking
         : null,
-    tracking_domains: strings(value.NSPrivacyTrackingDomains),
+    tracking_domains: domains,
     collected_data_types: collected,
     accessed_apis: accessed,
     findings,
   };
+}
+
+export const validatePrivacyManifest = (
+  value: Dictionary,
+): PrivacyManifestFacts => {
+  const steps = validatePrivacyManifestSteps(value);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
 };

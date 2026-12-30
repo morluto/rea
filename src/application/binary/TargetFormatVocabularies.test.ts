@@ -267,6 +267,7 @@ describe("target format vocabularies", () => {
       "dos-com": "executable",
       "raw-binary": "executable",
       "gamecube-dol": "executable",
+      "gameboy-rom": "executable",
       "esp-flash-image": "archive",
       "esp8266-image": "archive",
     });

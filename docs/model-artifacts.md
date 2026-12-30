@@ -91,7 +91,8 @@ decimal string and is null when absent. Any other value is null with a
 limitation. The UTF-8 JSON object must have a nonempty `weight_map` from tensor names to strings ending
 in `.safetensors`, and its opening brace must be within the first nine bytes.
 Duplicate keys are rejected. The entire index must fit the header and report
-budgets. Both hash modes cover only the selected index.
+budgets; for a model with tens of thousands of tensors or more, pass a larger
+[`max_report_bytes`](#bounds-and-unsupported-inputs). Both hash modes cover only the selected index.
 
 Look up `weight_map.output.weight` in the metadata collection. Each
 `SHARD_REFERENCE` row carries the original string and JSON pointer.
@@ -434,12 +435,19 @@ type identities; malformed reports return a typed input error before indexing.
 
 The reader admits one active inspection per provider. It enforces a 100,000,000
 byte header ceiling (safetensors counts its declared JSON bytes separately from
-the fixed eight-byte length prefix; GGUF counts the complete header) and a separate 32 MiB
-retained representation budget before retaining rows or expanding strings.
+the fixed eight-byte length prefix; GGUF counts the complete header) and a separate
+report budget, `max_report_bytes`, before retaining rows or expanding strings.
+The budget covers the estimated memory of decoded declarations, the finished
+report and the directory of a PyTorch ZIP. It defaults to 32 MiB and accepts at
+most 512 MiB. The estimate is several times the size of the file read: the
+12.5 MB index of Kimi-K2 (139,644 tensors) needs more than 128 MiB, and 256 MiB
+is enough. A refusal names the parameter in `details.limit`, without a required
+value because reading stops there. Inspecting that index used about 650 MB of
+process memory.
 GGUF checks that a declared string leaves room for the minimum framing of
 later metadata rows, tensor descriptors and array elements before charging
-its representation budget. A short checked header range reports `truncated`
-before that range is charged. A header that exhausts its representation budget
+its report budget. A short checked header range reports `truncated`
+before that range is charged. A header that exhausts its report budget
 can stop inspection before later tensor data extents are checked.
 Numeric products use exact integer arithmetic. GGUF follows its four-dimensional
 tensor layout and limits metadata array nesting to 32 frames. Resource refusals

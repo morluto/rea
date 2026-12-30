@@ -50,6 +50,7 @@ import {
 } from "./jsonValue.js";
 import {
   freezeJsonSnapshot,
+  freezeOwnedJsonSnapshotSteps,
   freezeOwnedJsonTreeSnapshot,
   canBorrowParsedJsonSnapshot,
   immutableJsonSnapshotMember,
@@ -279,12 +280,11 @@ export const detachedEvidenceSchema = evidenceBaseSchema
   })
   .superRefine(validateAnalysisProfileProvider);
 
-const evidenceIdIssue = (
-  record: EvidenceSchemaValue,
-  keys?: JsonKeyEncoder,
-) => {
-  const { evidence_id: evidenceId, ...withoutId } = record;
-  if (computeEvidenceId(withoutId, keys) === evidenceId) return undefined;
+const evidenceIdIssue = (record: EvidenceSchemaValue, keys?: JsonKeyEncoder) =>
+  evidenceIdMismatch(record.evidence_id, computeEvidenceId(record, keys));
+
+const evidenceIdMismatch = (observed: string, expected: string) => {
+  if (observed === expected) return undefined;
   return {
     code: "custom" as const,
     path: ["evidence_id"],
@@ -599,6 +599,19 @@ export const immutableEvidence = (input: unknown): Evidence => {
   );
 };
 
+export function* parseOwnedImmutableEvidenceSteps(
+  input: unknown,
+): Generator<void, Evidence> {
+  admitEvidenceRecordFormat(input);
+  const record = ownedEvidenceSchema.parse(input);
+  const digest = yield* canonicalJsonDigestSteps(
+    evidenceSemanticContent(record),
+  );
+  const issue = evidenceIdMismatch(record.evidence_id, `ev_${digest}`);
+  if (issue !== undefined) throw new z.ZodError([issue]);
+  return rememberSealedEvidence(yield* freezeOwnedJsonSnapshotSteps(record));
+}
+
 export const authenticateParsedEvidence = (
   record: Evidence,
   seal: boolean,
@@ -693,11 +706,13 @@ const rememberReboundEvidence = (
 export const isImmutableEvidence = (evidence: Evidence): boolean =>
   immutableEvidenceSnapshots.has(evidence);
 
-const rememberImmutableEvidence = (evidence: Evidence): Evidence => {
-  freezeJsonSnapshot(evidence);
+const rememberSealedEvidence = (evidence: Evidence): Evidence => {
   immutableEvidenceSnapshots.set(evidence, evidence);
   return evidence;
 };
+
+const rememberImmutableEvidence = (evidence: Evidence): Evidence =>
+  rememberSealedEvidence(freezeJsonSnapshot(evidence));
 
 export interface EvidenceCreationOptions {
   readonly immutable?: boolean;

@@ -57,8 +57,19 @@ Maintainer, Installed-Size, Section, Priority, Homepage, the Description
 synopsis, Source, Multi-Arch, and Essential. Relationship fields
 Depends, Pre-Depends, Recommends, Suggests, Conflicts, Breaks, Replaces,
 Provides, and Enhances are parsed into groups of alternatives with version
-operators and architecture qualifiers. Missing optional fields stay `null`,
-not empty lists or empty strings.
+operators and architecture qualifiers. The obsolete operators `<` and `>` are
+reported as `<=` and `>=`, which is how `dpkg` reads them, and
+`obsolete_operator` holds the operator the package declares. Missing optional
+fields stay `null`, not empty lists or empty strings.
+
+Relationship versions and `Version` use the same checks for epochs, empty
+version parts, and internal whitespace. For example, `Depends: libold (>= 1:) | libnew (>= 1:2.0-3)`
+retains `libnew` and reports an unreadable alternative for `libold` because
+its upstream version is empty. Coverage is `partial`.
+
+REA checks `Package`, `Version`, and `Architecture` in the first paragraph.
+Each missing or empty identity field produces a `malformed` issue and makes
+coverage `partial`. Values in later paragraphs cannot fill these gaps.
 
 A repeated field in the first paragraph makes coverage `partial`.
 For example, `Depends: libc6` followed by `depends: zlib1g` leaves
@@ -81,9 +92,14 @@ never executed. The `triggers` file is a dpkg directive list, not a maintainer
 script, so it is not counted here.
 
 `data_entries` inventories data.tar paths with type, mode, size, owner, and
-symlink or hardlink target. `md5sums_cross_check` compares listed md5sums
-paths to regular files and hard links in that inventory. It skips symbolic
-links and does not hash file contents.
+symlink or hardlink target. PAX `uid` and `gid` records override the numeric
+owner IDs in the tar header. An empty value restores the header ID. A
+nonempty value outside the decimal range 0 through 9007199254740991 or
+with nondecimal characters gives `null` for that ID.
+
+`md5sums_cross_check` compares listed md5sums paths to regular files and
+hard links in that inventory. It skips symbolic links and does not hash
+file contents.
 
 For example, suppose `md5sums` lists `usr/bin/tool` and `usr/bin/alias`.
 The data archive contains the regular file `tool` and an alias pointing

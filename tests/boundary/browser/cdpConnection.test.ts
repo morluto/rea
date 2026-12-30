@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../../support/listenOnLoopback.js";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { createServer as createNetServer, type Socket } from "node:net";
@@ -21,6 +22,7 @@ import {
   startFakeCdpBrowser,
   type FakeCdpBrowser,
 } from "../../fixtures/fakeCdpBrowser.js";
+import { settledCause } from "../../support/lifecycleHarness.js";
 import { waitFor } from "../../support/testWait.js";
 
 expectTypeOf<"Accessibility.getPartialAXTree">().not.toExtend<
@@ -108,6 +110,26 @@ describe("CDP connection admission cancellation", () => {
       throw new Error("Expected admission cancellation");
     expect(failure.cause).toBe(reason);
   });
+});
+
+it("shares the transport close with callers reentering from disconnect listeners", async () => {
+  const browser = await startFakeCdpBrowser();
+  browsers.push(browser);
+  const root = await CdpConnection.connect(
+    browser.browserWebSocketUrl,
+    "inspect_web_page",
+  );
+  const peer = root.withOperation("list_browser_targets", 5_000);
+  const joined: Promise<void>[] = [];
+  for (const connection of [peer, root])
+    connection.onDisconnect(() => joined.push(connection.close()));
+
+  const closing = root.close();
+  await Promise.all([closing, ...joined]);
+  expect(joined).toHaveLength(2);
+  for (const attempt of joined) expect(attempt).toBe(closing);
+  expect(peer.isReusable()).toBe(false);
+  await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
 });
 
 describe("CDP connection response correlation", () => {
@@ -291,13 +313,7 @@ describe("CDP handshake cancellation", () => {
       socket.once("close", () => sockets.delete(socket));
       socket.resume();
     });
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(0, "127.0.0.1", resolve);
-    });
-    const address = server.address();
-    if (address === null || typeof address === "string")
-      throw new Error("Expected a TCP listener address");
+    const address = await listenOnLoopback(server);
     const controller = new AbortController();
     const reason = new Error("cancel pending CDP handshake");
     const connecting = CdpConnection.connect(
@@ -490,6 +506,13 @@ describe("CDP connection payload budgets", () => {
       await expect(connection.send("Debugger.enable")).rejects.toMatchObject({
         reason: "payload_limit",
       });
+      await connection.close();
+      const afterClose = vi.fn();
+      connection.onDisconnect(afterClose);
+      expect(afterClose).toHaveBeenCalledWith(
+        expect.objectContaining({ reason: "payload_limit" }),
+      );
+      expect(disconnected).toHaveBeenCalledTimes(1);
       expect(browser.commands).toHaveLength(2);
     } finally {
       await connection?.close();
@@ -591,13 +614,7 @@ const startOversizedFrameServer = async (payloadBytes: number) => {
       socket.write(header);
     });
   });
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
-  });
-  const address = server.address();
-  if (address === null || typeof address === "string")
-    throw new TypeError("Expected a TCP listener address");
+  const address = await listenOnLoopback(server);
   return {
     url: `ws://127.0.0.1:${String(address.port)}`,
     async close(): Promise<void> {
@@ -630,10 +647,7 @@ describe("CDP event subscriber failures", () => {
       connection.onEvent(later);
       const protocolFailures: unknown[] = [];
       connection.onProtocolFailure((error) => protocolFailures.push(error));
-      const pending = connection.send("Storage.getStorageKey", {}).then(
-        () => undefined,
-        (cause: unknown) => cause,
-      );
+      const pending = settledCause(connection.send("Storage.getStorageKey"));
       await waitFor(() => expect(browser.commands).toHaveLength(1));
       browser.emitEvent({ method: "Target.targetCreated", params: {} });
 
@@ -657,6 +671,20 @@ describe("CDP event subscriber failures", () => {
       expect(connection.isReusable()).toBe(false);
       connection.beginCleanupGrace(1_000);
       await expect(connection.send("Page.enable")).resolves.toEqual({});
+
+      const cleanup = settledCause(connection.send("Storage.getStorageKey"));
+      await waitFor(() => expect(browser.commands).toHaveLength(3));
+      browser.emitRawMessage('{"id":0}');
+      expect(await cleanup).toMatchObject({
+        reason: "protocol_error",
+        cause: listenerFailure,
+      });
+      await expect(connection.send("Page.disable")).rejects.toMatchObject({
+        reason: "protocol_error",
+        cause: listenerFailure,
+      });
+      expect(protocolFailures).toHaveLength(1);
+      expect(browser.commands).toHaveLength(3);
     } finally {
       await connection.close();
     }

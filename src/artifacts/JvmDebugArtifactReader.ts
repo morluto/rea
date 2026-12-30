@@ -236,4 +236,4 @@ export const readJvmDebugArtifact = async (
       bytes,
       selectedEntry: null,
     };
-  });
+  }, signal);

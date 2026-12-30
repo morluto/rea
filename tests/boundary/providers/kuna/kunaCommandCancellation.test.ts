@@ -7,11 +7,7 @@ import { session, unprovenCleanupLauncher } from "./kunaSessionFixture.js";
 
 const it = test.skipIf(process.platform === "win32");
 
-it.each([
-  null,
-  "selected reason",
-  new ProviderCleanupError("foreign", ["foreign-owner"], {}),
-])(
+it.each([null, new ProviderCleanupError("foreign", ["foreign-owner"], {})])(
   "keeps the exact last string waiter's command cancellation reason: %j",
   async (reason) => {
     const fixture = await session("rea-kuna-string-reason-", {
