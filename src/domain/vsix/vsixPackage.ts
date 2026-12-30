@@ -11,6 +11,7 @@ import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import { coverageStatusSchema } from "../coverage.js";
+import { hasZipSignature } from "../zipPackageFormat.js";
 import { zipLogicalPath } from "../zipLogicalPath.js";
 
 export const VSIX_PACKAGE_FORMAT = "vsix-package";
@@ -179,10 +180,17 @@ export const vsixMemberMagicKind = (
     return "executable";
   if (b0 === 0x4d && b1 === 0x5a) return "executable";
   if (hasMachoMagic(bytes) && !isJvmClassFile(bytes)) return "executable";
-  if (b0 === 0x50 && b1 === 0x4b && (b2 === 0x03 || b2 === 0x05 || b2 === 0x07))
-    return "nested_archive";
+  if (hasZipSignature(bytes)) return "nested_archive";
   if (b0 === 0x1f && b1 === 0x8b) return "nested_archive";
-  if (b0 === 0x37 && b1 === 0x7a && b2 === 0xbc && b3 === 0xaf)
+  if (
+    b0 === 0x37 &&
+    b1 === 0x7a &&
+    b2 === 0xbc &&
+    b3 === 0xaf &&
+    bytes.length >= 6 &&
+    reader.u8(4) === 0x27 &&
+    reader.u8(5) === 0x1c
+  )
     return "nested_archive";
   return undefined;
 };
