@@ -125,15 +125,20 @@ const selectBundle = async (
     options?.signal === undefined ? {} : { signal: options.signal },
   );
   if (!executable.ok) return executable;
-  const macos = layout === "contents";
+  const macosProfile = await embeddedProfile(
+    join(
+      canonicalPath,
+      ...(layout === "contents" ? ["Contents"] : []),
+      "embedded.provisionprofile",
+    ),
+  );
+  const macos = layout === "contents" || macosProfile !== null;
   return ok({
     path: canonicalPath,
     platform: macos ? "macos" : "other",
     executable: executable.value.executable,
-    profile: await embeddedProfile(
-      macos
-        ? join(canonicalPath, "Contents", "embedded.provisionprofile")
-        : join(canonicalPath, "embedded.mobileprovision"),
-    ),
+    profile: macos
+      ? macosProfile
+      : await embeddedProfile(join(canonicalPath, "embedded.mobileprovision")),
   });
 };

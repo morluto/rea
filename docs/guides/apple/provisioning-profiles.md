@@ -12,7 +12,7 @@ rea inspect-provisioning-profile /absolute/path/to/App.app --json
 `path` accepts:
 
 - a `.mobileprovision` or `.provisionprofile` file
-- an app or app extension directory
+- an app, app extension or driver extension (`.dext`) directory
 - an IPA. The single app under `Payload/` is used. Set `bundle_path` to read
   another bundle, such as `Payload/App.app/PlugIns/Widget.appex`.
   `other_profiles` lists the profiles of the bundles that were not read.
