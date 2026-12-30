@@ -29,13 +29,26 @@ export interface SemanticCapturedSelection {
   readonly ownEnumerable?: true;
 }
 
+const capturesAreNormalized = (
+  selections: readonly SemanticCapturedSelection[],
+  pathLength: number | undefined,
+): boolean => {
+  let deepest = 0;
+  for (const { depth } of selections) {
+    if (depth <= deepest) return false;
+    deepest = depth;
+  }
+  return pathLength === undefined || deepest <= pathLength;
+};
+
 export const semanticNormalizeCapturedSelections = (
   selections: readonly SemanticCapturedSelection[] | undefined,
   pathLength?: number,
 ): readonly SemanticCapturedSelection[] | undefined => {
   if (selections === undefined || selections.length === 0) return undefined;
+  if (capturesAreNormalized(selections, pathLength)) return selections;
   const byDepth = new Map<number, SemanticCapturedSelection>();
-  for (const capture of selections ?? [])
+  for (const capture of selections)
     if (
       capture.depth > 0 &&
       (pathLength === undefined || capture.depth <= pathLength)
