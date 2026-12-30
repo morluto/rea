@@ -6926,6 +6926,7 @@
 * **native:** name the dispatch coverage lookup ([#24654](https://github.com/morluto/rea/issues/24654)) ([0982f97](https://github.com/morluto/rea/commit/0982f9715285565629984bea26352adae48599af))
 * **native:** preserve parser facts at the adapter boundary ([#25824](https://github.com/morluto/rea/issues/25824)) ([ed61410](https://github.com/morluto/rea/commit/ed61410faaf06e38daf8435e84073acafc173b1e))
 * **native:** preserve relocation indices across filtered MCP pages ([#19283](https://github.com/morluto/rea/issues/19283)) ([17dae8d](https://github.com/morluto/rea/commit/17dae8df3c9e3e2db6c6921a05ef6bc788f17fd9))
+* **native:** remove repeated plist and extraction rows ([#26801](https://github.com/morluto/rea/issues/26801)) ([bd5ef3d](https://github.com/morluto/rea/commit/bd5ef3df4f7dd58da8f9c43c2ad2cc35d881b2b0))
 * **native:** reuse one helper in two native suites ([#26415](https://github.com/morluto/rea/issues/26415)) ([54b8f02](https://github.com/morluto/rea/commit/54b8f021b672962313f98a3edec13475b6da5d9f))
 * **native:** run real codesign checks with the caller's environment ([#24086](https://github.com/morluto/rea/issues/24086)) ([789db75](https://github.com/morluto/rea/commit/789db75d31ac686c68110675b8c018e0d95d50c2))
 * **native:** run value trace cases on the shared graph ([#26430](https://github.com/morluto/rea/issues/26430)) ([5f91922](https://github.com/morluto/rea/commit/5f91922034e6e0b4de9926175fbaffe5c1126efd))
