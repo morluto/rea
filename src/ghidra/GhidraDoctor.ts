@@ -282,6 +282,7 @@ const checkFacts = (
   detail: check.detail,
   ...(check.name === "java" &&
   (javaFailure?.output !== undefined ||
+    javaFailure?.processErrorCode !== undefined ||
     javaFailure?.processObservationFailure !== undefined ||
     javaCandidates.length > 0)
     ? {

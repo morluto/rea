@@ -293,7 +293,11 @@ export const selectGhidraJava = async (
       const failure = fallback.error;
       if (failure instanceof AnalysisError) throw failure;
       javaDiscoveryFailures.push({ command: candidate, failure });
-      if (failure.cancellation !== undefined || options.signal?.aborted) {
+      if (
+        failure.cancellation !== undefined ||
+        failure.processObservationFailure !== undefined ||
+        options.signal?.aborted
+      ) {
         javaCommand = candidate;
         javaProbe = fallback;
         break;

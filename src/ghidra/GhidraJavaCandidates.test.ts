@@ -444,6 +444,40 @@ describe("discoverCompatibleGhidraJavaCandidates failures", () => {
     ).resolves.toEqual([]);
     expect(probed).toEqual([]);
   });
+
+  it("stops scanning remaining candidates when a candidate probe hits a process-observation failure", async () => {
+    const installation = await failedJavaInstallation(
+      "linux",
+      "x64",
+      "/opt/jdk-17/bin/java",
+    );
+    const probed: string[] = [];
+    await expect(
+      discoverCompatibleGhidraJavaCandidates(
+        installation,
+        { environment: {}, resourceOwner: inspectionResources.owner },
+        {
+          directoryEntries: (directory) =>
+            directory === "/usr/lib/jvm" ? ["jdk-25", "jdk-26"] : [],
+          executable: () => true,
+          realpath: (target) => target,
+          probeJava: (command) => {
+            probed.push(command);
+            return err({
+              _tag: "GhidraJavaProbeFailure",
+              code: "runtime_unavailable",
+              detail: `Host process ownership observation failed (identity_snapshot_unavailable) before probing ${command}; Java was not executed.`,
+              processErrorCode: "identity_snapshot_unavailable",
+              processObservationFailure: {
+                admissionCode: "identity_snapshot_unavailable",
+              },
+            });
+          },
+        },
+      ),
+    ).resolves.toEqual([]);
+    expect(probed).toEqual(["/usr/lib/jvm/jdk-25/bin/java"]);
+  });
 });
 
 describe("doctor Java candidate search", () => {

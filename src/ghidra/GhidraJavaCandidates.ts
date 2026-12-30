@@ -128,6 +128,7 @@ export const discoverCompatibleGhidraJavaCandidates = async (
           OPERATION,
           carriedReason(probe.error.cancellation.reason),
         );
+      if (probe.error.processObservationFailure !== undefined) break;
       continue;
     }
     const observed = probe.value;

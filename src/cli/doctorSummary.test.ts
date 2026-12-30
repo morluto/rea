@@ -153,6 +153,69 @@ describe("doctor summary for a person", () => {
     expect(text).toContain("Next: ask your agent to fix this");
   });
 
+  it.each([
+    {
+      id: "ghidra",
+      display: "Ghidra",
+      checkName: "java",
+      detail:
+        "Host process ownership observation failed (baseline_unavailable, EPERM) before probing /opt/homebrew/opt/openjdk@25/bin/java; Java was not executed.",
+      remediation:
+        "Host process ownership observation failed (baseline_unavailable, EPERM) before probing Java, so the selected JDK was not executed or verified. Verify host process table inspection can execute ps (EPERM) before launching captured children, then retry.",
+    },
+    {
+      id: "jadx",
+      display: "JADX",
+      checkName: "configuration",
+      detail:
+        "Host process ownership observation failed (baseline_unavailable, EPERM) before probing /opt/homebrew/opt/openjdk@25/bin/java; Java was not executed.",
+      remediation:
+        "Host process ownership observation failed (baseline_unavailable, EPERM) before probing Java, so the selected JDK was not executed or verified. Verify host process table inspection can execute ps (EPERM) before launching captured children, then retry.",
+    },
+  ] as const)(
+    "translates $id process-observation failures into plain language for human doctor output",
+    async ({ id, display, checkName, detail, remediation }) => {
+      const text = await summary({
+        clientRegistrations: async () => [codex],
+        providerInspections: async () => [
+          {
+            id,
+            configured: true,
+            available: false,
+            providerVersion: null,
+            registrationEnvironment: {},
+            checks: [
+              {
+                name: checkName,
+                ok: false,
+                code: "runtime_unavailable",
+                detail,
+                remediation,
+                classification: "runtime_failure",
+                details: {
+                  process_error_code: "baseline_unavailable",
+                  process_observation_failure: {
+                    boundary: "process-ownership",
+                    admission_code: "baseline_unavailable",
+                    system_code: "EPERM",
+                  },
+                },
+              },
+            ],
+          },
+        ],
+      });
+
+      expect(text).toContain(
+        `${display} isn't ready: This computer blocked REA from checking running programs, so Java couldn't be tested.`,
+      );
+      expect(text).not.toMatch(
+        /baseline_unavailable|EPERM|ownership|\bps\b|JAVA_HOME|java --list-modules/u,
+      );
+      expect(text).toContain("Next: ask your agent to fix this");
+    },
+  );
+
   it("reports an unsupported host instead of calling this computer ready", async () => {
     const text = await summary({
       platform: "freebsd",

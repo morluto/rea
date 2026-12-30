@@ -798,6 +798,33 @@ describe("projectGhidraDoctorInspection Java remediation candidates", () => {
   });
 });
 
+it("preserves process_error_code in doctor details when no probe output or JDK candidates exist", async () => {
+  const projected = projectGhidraDoctorInspection(
+    await inspection(
+      { installDir: INSTALL, platform: "linux" },
+      {
+        probeJava: () =>
+          err({
+            _tag: "GhidraJavaProbeFailure",
+            code: "runtime_unavailable",
+            detail: "/usr/lib/jvm/jdk-25/bin/java: spawn EACCES",
+            processErrorCode: "EACCES",
+          }),
+      },
+    ),
+  );
+  expect(projected.checks.find((check) => check.name === "java")).toMatchObject(
+    {
+      ok: false,
+      code: "runtime_unavailable",
+      classification: "runtime_failure",
+      details: {
+        process_error_code: "EACCES",
+      },
+    },
+  );
+});
+
 it("reports a Java probe deadline with its process error and output", async () => {
   const output = {
     stdout: "",

@@ -11,6 +11,7 @@ import { clientDisplayName } from "../application/SupportedClients.js";
 import { isDesktopBuildCheck } from "../domain/doctorProviderIds.js";
 import { ASK_BEFORE_INSTALLING } from "../domain/toolSetupRemediation.js";
 import type { DoctorCheck } from "../ports/DoctorProviderInspection.js";
+import { isRecord } from "../kernel/isRecord.js";
 import { providerDisplayName } from "./providerDisplayName.js";
 
 type Repair = "steps" | "agent";
@@ -59,11 +60,20 @@ const failingChecks = (report: DoctorReport): readonly DoctorCheck[] => {
   ];
 };
 
-const checkText = ({ name, detail, remediation }: DoctorCheck): string =>
-  [detail, remediation?.replace(`${ASK_BEFORE_INSTALLING} `, "")]
-    .filter((text) => text !== undefined && text !== "")
-    .map((text) => (/[.!?]$/u.test(text!) ? text : `${text}.`))
-    .join(" ") || `${name} needs attention.`;
+const isProcessObservationCheck = ({ details }: DoctorCheck): boolean =>
+  isRecord(details) && details["process_observation_failure"] !== undefined;
+
+const checkText = (check: DoctorCheck): string => {
+  if (isProcessObservationCheck(check))
+    return "This computer blocked REA from checking running programs, so Java couldn't be tested.";
+  const { name, detail, remediation } = check;
+  return (
+    [detail, remediation?.replace(`${ASK_BEFORE_INSTALLING} `, "")]
+      .filter((text) => text !== undefined && text !== "")
+      .map((text) => (/[.!?]$/u.test(text!) ? text : `${text}.`))
+      .join(" ") || `${name} needs attention.`
+  );
+};
 
 const registrationProblem = (
   check: DoctorCheck,
