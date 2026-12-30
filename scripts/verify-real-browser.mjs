@@ -5,9 +5,11 @@ import {
 } from "../dist/application/BrowserObservationService.js";
 
 import { access } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { CdpBrowserProvider } from "../dist/browser/CdpBrowserProvider.js";
+import { browserObservationReadyPhase } from "../dist/browser/CdpCaptureValues.js";
 import { startRuntimeFixtureBrowser } from "./lib/browser-runtime-fixture-lifecycle.mjs";
 
 import { createBrowserScenarioProvider } from "../dist/composition/browserScenario.js";
@@ -220,17 +222,15 @@ await withVerifierCleanup(async () => {
   )
     throw new Error("Real Chrome PNG artifact did not compare identically");
 
-  const sessionPromise = provider.observeSession(
+  const session = await provider.observeSession(
     observeWebSessionInputSchema.parse({
       cdp_endpoint: endpoint,
       allowed_origins: [site.origin],
       target_id: target,
       observation_ms: 1_500,
     }),
+    { progress: whenSessionArmed(() => site.triggerSessionNavigation()) },
   );
-  await delay(250);
-  site.triggerSessionNavigation();
-  const session = await sessionPromise;
   if (!session.ok) throw session.error;
   if (
     !session.value.timeline.some(
@@ -525,6 +525,15 @@ async function verifyPublicBundle(endpoint, target, origin) {
   return evidence.normalized_result;
 }
 
+function whenSessionArmed(action) {
+  return {
+    report({ phase, completed }) {
+      if (phase === "browser_observation" && completed === 1) action();
+      return Promise.resolve();
+    },
+  };
+}
+
 async function verifyPageScopedTransport(provider, proxy, origin) {
   const target = await pageTarget(provider, proxy.endpoint);
   const input = inspectWebPageInputSchema.parse({
@@ -539,40 +548,39 @@ async function verifyPageScopedTransport(provider, proxy, origin) {
     throw new Error("Page-scoped CDP transport returned no DOM nodes");
 
   const controller = new AbortController();
-  const cancelledPromise = provider.inspectPage(
+  const cancelled = await provider.inspectPage(
     { ...input, observation_ms: 5_000 },
-    { signal: controller.signal },
+    {
+      signal: controller.signal,
+      progress: {
+        report({ phase }) {
+          if (phase === browserObservationReadyPhase)
+            setImmediate(() => controller.abort());
+          return Promise.resolve();
+        },
+      },
+    },
   );
-  await delay(100);
-  controller.abort();
-  const cancelled = await cancelledPromise;
   if (
     cancelled.ok ||
+    !controller.signal.aborted ||
     cancelled.error._tag !== "AnalysisCancelledError" ||
+    cancelled.error.cause !== controller.signal.reason ||
     cancelled.error.operation !== "inspect_web_page"
   )
     throw new Error(
       "Page-scoped CDP cancellation lost its operation semantics",
     );
 
-  const disconnectedPromise = provider.observeSession(
+  const disconnected = await provider.observeSession(
     observeWebSessionInputSchema.parse({
       cdp_endpoint: proxy.endpoint,
       allowed_origins: [origin],
       target_id: target,
       observation_ms: 5_000,
     }),
-    {
-      progress: {
-        report(event) {
-          if (event.phase === "browser_observation" && event.completed === 1)
-            proxy.disconnectClients();
-          return Promise.resolve();
-        },
-      },
-    },
+    { progress: whenSessionArmed(() => proxy.disconnectClients()) },
   );
-  const disconnected = await disconnectedPromise;
   if (
     !disconnected.ok ||
     disconnected.value.window.end_reason !== "transport_disconnected" ||
@@ -629,8 +637,4 @@ async function pageTarget(provider, endpoint) {
     await delay(25);
   }
   throw new Error("Real Chrome did not expose the local test page target");
-}
-
-function delay(milliseconds) {
-  return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
