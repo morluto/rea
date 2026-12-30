@@ -1,3 +1,4 @@
+import { yamlStringTag } from "../domain/yamlString.js";
 import { isWordCharacter } from "../domain/wordCharacter.js";
 import { hasUnpairedSurrogate } from "../kernel/hasUnpairedSurrogate.js";
 /*
@@ -144,20 +145,10 @@ export const loadToonEncoder = (): Toon =>
 
 const formatYaml = (value: unknown): string => {
   const { Document, isMap, isScalar, Scalar } = loadYaml();
-  const quoteBlankLines = (_key: unknown, item: unknown) => {
-    if (
-      typeof item !== "string" ||
-      !item.endsWith("\n") ||
-      !item.includes(" ") ||
-      /[^ \t\n]/u.test(item)
-    )
-      return item;
-    const scalar = new Scalar(item);
-    scalar.type = Scalar.QUOTE_DOUBLE;
-    return scalar;
-  };
-  const document = new Document(value, quoteBlankLines, {
+  const document = new Document(value, {
+    customTags: (tags) => tags.map(yamlStringTag),
     aliasDuplicateObjects: false,
+    compat: "yaml-1.1",
   });
   const root = document.contents;
   const first = isMap(root) ? root.items[0]?.key : root;
@@ -167,7 +158,11 @@ const formatYaml = (value: unknown): string => {
     (first.value.startsWith("\ufeff") || first.value.includes("\n"))
   )
     first.type = Scalar.QUOTE_DOUBLE;
-  return document.toString({ blockQuote: "literal", doubleQuotedAsJSON: true });
+  return document.toString({
+    blockQuote: "literal",
+    doubleQuotedAsJSON: true,
+    ...(isScalar(root) ? { lineWidth: 0 } : {}),
+  });
 };
 
 const formatDocument = (
@@ -185,7 +180,9 @@ const formatDocument = (
         ? value.map((item) => stringifyJson(item)).join("\n")
         : stringifyJson(value);
     case "toon":
-      return typeof value !== "string" && isScalar(value)
+      return typeof value !== "string" &&
+        typeof value !== "bigint" &&
+        isScalar(value)
         ? String(value)
         : loadToonEncoder().encode(value);
   }
@@ -390,7 +387,7 @@ const markdownHeading = (path: readonly string[]): string =>
 
 const markdownEdgeWhitespace = /\s/u;
 
-const encodeMarkdownTableCell = (value: string): string =>
+export const encodeMarkdownTableCell = (value: string): string =>
   encodeMarkdownEdges(escapeTableCell(value));
 
 const MAX_TABLE_EXPANSION = 4;

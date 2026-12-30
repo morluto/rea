@@ -251,6 +251,57 @@ it.each(["UTF-8", "UTF-16le", "UTF-16be"])(
   },
 );
 
+it.each(["UTF-16le", "UTF-16be"])(
+  "keeps %s names apart when their characters share a low byte with ASCII letters",
+  async (encoding) => {
+    const path = await createDatabase(`
+      PRAGMA encoding = '${encoding}';
+      CREATE TABLE "\u0141_table"(id INTEGER);
+      CREATE TABLE "\u0161_table"(id INTEGER);
+      CREATE TRIGGER first_trigger AFTER INSERT ON "\u0141_TABLE" BEGIN SELECT 1; END;
+      CREATE TRIGGER second_trigger AFTER INSERT ON "\u0161_TABLE" BEGIN SELECT 1; END;
+    `);
+    expect(inspectFixture(path).schema.triggers).toEqual([
+      { name: "first_trigger", table: "\u0141_table" },
+      { name: "second_trigger", table: "\u0161_table" },
+    ]);
+  },
+);
+
+it("reads a table whose U+FFFD name matches the replacement text of malformed bytes", async () => {
+  const path = await createDatabase(`
+    CREATE TABLE "col"(id INTEGER PRIMARY KEY, value TEXT) WITHOUT ROWID, STRICT;
+    INSERT INTO "col" VALUES(1, 'unrelated');
+    CREATE TABLE "\ufffdol"(value TEXT);
+    INSERT INTO "\ufffdol" VALUES('selected');
+  `);
+  const bytes = await readFile(path);
+  let changed = 0;
+  for (
+    let at = bytes.indexOf("col");
+    at !== -1;
+    at = bytes.indexOf("col", at + 1)
+  ) {
+    bytes[at] = 0xff;
+    changed += 1;
+  }
+  expect(changed).toBeGreaterThanOrEqual(2);
+  await writeFile(path, bytes);
+  const result = inspectFixture(path, { table: "\ufffdol", row_limit: 1 });
+  expect(result.schema.tables).toMatchObject([
+    {
+      name: "\ufffdol",
+      without_rowid: false,
+      strict: false,
+      column_count: 1,
+      columns_completeness: "complete",
+    },
+  ]);
+  expect(result.rows?.values).toMatchObject([
+    [{ type: "text", value: "selected" }],
+  ]);
+});
+
 it("counts schema names once when enforcing the complete reply budget", async () => {
   const names = Array.from(
     { length: 48 },
@@ -351,50 +402,28 @@ it("keeps unrelated catalog names outside the selected-table reply budget", asyn
     );
 });
 
-it.each(["inventory", "selected_table", "database"] as const)(
-  "reads sqlite_schema rows using PRAGMA row-source facts in %s scope",
-  async (schema_scope) => {
+it.each(
+  (["inventory", "selected_table", "database"] as const).flatMap(
+    (schema_scope) =>
+      ["sqlite_schema", "sqlite_master"].map((table) => ({
+        schema_scope,
+        table,
+      })),
+  ),
+)(
+  "reads $table rows in $schema_scope scope",
+  async ({ schema_scope, table }) => {
     const path = await createDatabase(
       "CREATE TABLE records(id INTEGER); INSERT INTO records VALUES (1);",
     );
     const result = inspectFixture(path, {
-      table: "sqlite_schema",
+      table,
       columns: ["name", "type"],
       schema_scope,
     });
 
     expect(result.rows).toMatchObject({
-      table: "sqlite_schema",
-      columns: ["name", "type"],
-      values: [
-        [
-          { type: "text", value: "records" },
-          { type: "text", value: "table" },
-        ],
-      ],
-    });
-    expect(result.schema.tables).not.toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ name: "sqlite_schema" }),
-      ]),
-    );
-  },
-);
-
-it.each(["inventory", "selected_table", "database"] as const)(
-  "reads the documented sqlite_master spelling in %s scope",
-  async (schema_scope) => {
-    const path = await createDatabase(
-      "CREATE TABLE records(id INTEGER); INSERT INTO records VALUES (1);",
-    );
-    const result = inspectFixture(path, {
-      table: "sqlite_master",
-      columns: ["name", "type"],
-      schema_scope,
-    });
-
-    expect(result.rows).toMatchObject({
-      table: "sqlite_master",
+      table,
       columns: ["name", "type"],
       order: "rowid",
       values: [
@@ -405,9 +434,7 @@ it.each(["inventory", "selected_table", "database"] as const)(
       ],
     });
     expect(result.schema.tables).not.toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ name: "sqlite_master" }),
-      ]),
+      expect.arrayContaining([expect.objectContaining({ name: table })]),
     );
   },
 );
@@ -1046,6 +1073,27 @@ it("classifies SQLite's result-column capacity refusal without blaming the datab
   );
 });
 
+it("reports more inventory columns than bind parameters as the same capacity refusal", async () => {
+  const path = await createDatabase("CREATE TABLE records(value TEXT);");
+  const reader = new DatabaseSync(path, { readOnly: true });
+  onTestFinished(() => reader.close());
+  const { column: engineColumnLimit, variableNumber } = reader.limits;
+  const selectedColumns = Math.max(variableNumber, engineColumnLimit) + 1;
+  expect(() =>
+    inspectFixture(path, {
+      table: "records",
+      schema_scope: "inventory",
+      columns: Array.from({ length: selectedColumns }, () => "value"),
+    }),
+  ).toThrow(
+    expect.objectContaining({
+      reason: "column-limit",
+      selectedColumns,
+      engineColumnLimit,
+    }),
+  );
+});
+
 it.each(["inventory", "selected_table", "database"] as const)(
   "keeps unavailable row sources separate from generated expressions in %s scope",
   async (schema_scope) => {
@@ -1337,4 +1385,106 @@ describe("SQLite lenient text decoder isolation across cells", () => {
       ]);
     },
   );
+});
+
+it("omits index terms by default and returns ordered pragma_index_xinfo terms when opted in", async () => {
+  const path = await createDatabase(`
+    CREATE TABLE items(team TEXT, key TEXT, note TEXT, UNIQUE(team, key));
+    CREATE INDEX items_expr ON items(lower(note) COLLATE NOCASE DESC, team);
+    CREATE TABLE other(code TEXT UNIQUE);
+  `);
+
+  const defaultResult = inspectFixture(path, { schema_scope: "database" });
+  expect(defaultResult.schema.indexes.length).toBeGreaterThanOrEqual(3);
+  for (const index of defaultResult.schema.indexes) {
+    expect(index.terms).toBeUndefined();
+    expect("terms" in index).toBe(false);
+  }
+
+  const expanded = inspectFixture(path, {
+    schema_scope: "database",
+    include_index_terms: true,
+  });
+  const autoUnique = expanded.schema.indexes.find(
+    (index) => index.table === "items" && index.sql === null,
+  );
+  expect(autoUnique).toBeDefined();
+  expect(autoUnique?.terms).toEqual([
+    {
+      seqno: 0,
+      cid: 0,
+      name: "team",
+      desc: false,
+      collation: "BINARY",
+      key: true,
+    },
+    {
+      seqno: 1,
+      cid: 1,
+      name: "key",
+      desc: false,
+      collation: "BINARY",
+      key: true,
+    },
+    {
+      seqno: 2,
+      cid: -1,
+      name: null,
+      desc: false,
+      collation: "BINARY",
+      key: false,
+    },
+  ]);
+
+  const exprIndex = expanded.schema.indexes.find(
+    (index) => index.name === "items_expr",
+  );
+  expect(exprIndex?.terms).toEqual([
+    {
+      seqno: 0,
+      cid: -2,
+      name: null,
+      desc: true,
+      collation: "NOCASE",
+      key: true,
+    },
+    {
+      seqno: 1,
+      cid: 0,
+      name: "team",
+      desc: false,
+      collation: "BINARY",
+      key: true,
+    },
+    {
+      seqno: 2,
+      cid: -1,
+      name: null,
+      desc: false,
+      collation: "BINARY",
+      key: false,
+    },
+  ]);
+
+  const selected = inspectFixture(path, {
+    table: "items",
+    schema_scope: "selected_table",
+    include_index_terms: true,
+  });
+  expect(
+    selected.schema.indexes.every((index) => index.table === "items"),
+  ).toBe(true);
+  expect(
+    selected.schema.indexes.every((index) => Array.isArray(index.terms)),
+  ).toBe(true);
+
+  const inventory = inspectFixture(path, {
+    schema_scope: "inventory",
+    include_index_terms: true,
+  });
+  expect(inventory.schema.indexes).toHaveLength(expanded.schema.indexes.length);
+  for (const index of inventory.schema.indexes) {
+    expect(index.sql).toBeUndefined();
+    expect(Array.isArray(index.terms)).toBe(true);
+  }
 });

@@ -6023,12 +6023,14 @@ msgid ""
 "must be configured first."
 msgstr ""
 
+#. {ph0}: <code>latest</code>
 #: website/public/get-started/index.html:1623
+#, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
 "On macOS or Linux, prepare Node.js first. Review an installer from a release tag "
-"before running it. This example uses 6.10.1. The default-branch script tracks main and"
-" is not a pinned release."
+"before running it. This example uses {ph0}. The default-branch script tracks main and "
+"is not a pinned release."
 msgstr ""
 
 #. {ph0}: <code>rea setup</code>
@@ -15407,7 +15409,7 @@ msgctxt "runtime"
 msgid "REA on GitHub ({count})"
 msgstr ""
 
-#: website/public/assets/main.js:121 website/public/assets/main.js:335
+#: website/public/assets/main.js:121 website/public/assets/main.js:343
 msgctxt "runtime"
 msgid "Copied"
 msgstr ""
@@ -15427,12 +15429,12 @@ msgctxt "runtime"
 msgid "Code selected. Use your keyboard to copy it."
 msgstr ""
 
-#: website/public/assets/main.js:323
+#: website/public/assets/main.js:331
 msgctxt "runtime"
 msgid "Copy section as Markdown"
 msgstr ""
 
-#: website/public/assets/main.js:350
+#: website/public/assets/main.js:358
 msgctxt "runtime"
 msgid "Copy manually"
 msgstr ""

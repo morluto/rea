@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../../support/listenOnLoopback.js";
 import { createServer, type Socket } from "node:net";
 
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -488,10 +489,11 @@ const expectDiscoveryTimeout = async (
 ): Promise<void> => {
   const controller = new AbortController();
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const owner = new CdpTargetSessionOwner();
   const opening = openCdpEndpoint(
     browserObservationEndpointSchema.parse(url),
     "list_browser_targets",
-    { signal: controller.signal, discoveryTimeoutMs: 50 },
+    { owner, signal: controller.signal, discoveryTimeoutMs: 50 },
   );
   try {
     await reached.reached(opening, "discovery producer request");
@@ -512,6 +514,7 @@ const expectDiscoveryTimeout = async (
     controller.abort();
     vi.useRealTimers();
     await Promise.allSettled([opening]);
+    await owner.close();
   }
 };
 
@@ -538,12 +541,7 @@ describe("CdpBrowserProvider: browser socket discovery deadline", () => {
       socket.on("close", () => sockets.delete(socket));
       socket.once("data", () => sent.arrive());
     });
-    await new Promise<void>((resolve) =>
-      server.listen(0, "127.0.0.1", resolve),
-    );
-    const address = server.address();
-    if (address === null || typeof address === "string")
-      throw new Error("Expected a TCP listener address");
+    const address = await listenOnLoopback(server);
     onTestFinished(async () => {
       for (const socket of sockets) socket.destroy();
       await new Promise<void>((resolve) => server.close(() => resolve()));

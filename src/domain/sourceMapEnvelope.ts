@@ -4,6 +4,8 @@ import type { TruncatedExtent } from "./targetFailure.js";
 
 type SourceMapRecord = Readonly<Record<string, unknown>>;
 
+export const SOURCE_MAP_FRAMING_PREFIX = ")]}'";
+
 export interface ExternalSourceMapSection {
   readonly section_path: readonly number[];
   readonly url: string;
@@ -37,7 +39,7 @@ export const readSourceMapEnvelope = (
   text: string,
 ): Result<string, TruncatedExtent> => {
   const withoutBom = text.replace(/^\uFEFF/u, "");
-  if (!withoutBom.startsWith(")]}'")) return ok(withoutBom);
+  if (!withoutBom.startsWith(SOURCE_MAP_FRAMING_PREFIX)) return ok(withoutBom);
   const newline = withoutBom.search(/[\r\n]/u);
   if (newline !== -1) return ok(withoutBom.slice(newline));
   const availableBytes = Buffer.byteLength(text, "utf8");

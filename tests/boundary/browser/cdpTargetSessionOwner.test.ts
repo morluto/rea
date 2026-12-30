@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../../support/listenOnLoopback.js";
 import { createServer } from "node:http";
 import type { Duplex } from "node:stream";
 
@@ -62,10 +63,7 @@ it("joins a late owned handshake and waits for its active operation", async () =
         ),
       );
   });
-  await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
-  const address = http.address();
-  if (address === null || typeof address === "string")
-    throw new Error("Fixture did not bind a TCP port");
+  const address = await listenOnLoopback(http);
   port = address.port;
   const owner = new CdpTargetSessionOwner();
   let connecting: Promise<CdpConnection> | undefined;
@@ -106,6 +104,67 @@ it("joins a late owned handshake and waits for its active operation", async () =
   await closing;
   await waitFor(() => expect(webSockets.clients.size).toBe(0));
 });
+
+it.each(["success", "failure"] as const)(
+  "joins concurrent finishes through child cleanup %s",
+  async (outcome) => {
+    const browser = await startFakeCdpBrowser();
+    const owner = new CdpTargetSessionOwner();
+    const child = phaseGate();
+    onTestFinished(async () => {
+      child.release();
+      await owner.close();
+      await browser.close();
+    });
+    const connection = await owner.connect(
+      browser.browserWebSocketUrl,
+      "inspect_web_page",
+      {},
+      "finishing-session",
+    );
+    const cleanup = vi.fn(async () => {
+      await child.hold();
+      if (outcome === "failure") throw new Error("child cleanup failed");
+    });
+    const first = owner.finish(connection, cleanup);
+    await child.reached(first, "child cleanup");
+    const second = owner.finish(
+      connection.withOperation("inspect_web_page", 1_000),
+      cleanup,
+    );
+    const finished = Promise.allSettled([first, second]);
+    try {
+      const inventory = await connection.send("Target.getTargets");
+      expect(inventory.targetInfos).toContainEqual(
+        expect.objectContaining({ targetId: "allowed-page" }),
+      );
+    } finally {
+      child.release();
+    }
+    const [original, joined] = await finished;
+    expect(cleanup).toHaveBeenCalledTimes(1);
+    if (outcome === "failure") {
+      if (original.status !== "rejected" || joined.status !== "rejected")
+        throw new Error("Both finishes must report the child failure");
+      if (!(original.reason instanceof ProviderCleanupError))
+        throw new Error("Expected a typed cleanup failure");
+      expect(joined.reason).toBe(original.reason);
+      expect(original.reason).toMatchObject({
+        cleanupIncomplete: true,
+        cleanupResources: ["finishing-session"],
+      });
+      await owner.retryPending();
+      expect(original.reason.cleanupIncomplete).toBe(false);
+      expect(cleanup).toHaveBeenCalledTimes(1);
+    } else {
+      expect([original.status, joined.status]).toEqual([
+        "fulfilled",
+        "fulfilled",
+      ]);
+    }
+    await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+  },
+);
 
 it("retries only the failed transport and does not repeat successful child cleanup", async () => {
   const browser = await startFakeCdpBrowser();
@@ -241,9 +300,7 @@ it("clears returned inspection and shutdown cleanup status only after socket rel
   });
   const result = await provider.inspectPage(
     inspectWebPageInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 0,
     }),
   );
@@ -353,10 +410,7 @@ it.each(["upgrade rejection", "last waiter cancellation"] as const)(
       socket.on("error", () => undefined);
       upgrade.arrive(socket);
     });
-    await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
-    const address = http.address();
-    if (address === null || typeof address === "string")
-      throw new Error("Fixture did not bind a TCP port");
+    const address = await listenOnLoopback(http);
 
     const owner = new CdpTargetSessionOwner();
     const originalClose = CdpConnection.prototype.close;

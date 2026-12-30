@@ -41,9 +41,7 @@ it("attributes a source-map fetch failure separately from a capture exclusion", 
   try {
     const result = await provider.analyzeBundle(
       analyzeWebBundleInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 0,
         fetch_source_maps: true,
       }),

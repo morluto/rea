@@ -4,7 +4,9 @@ import {
 } from "../parameterBudget.js";
 import { z } from "zod";
 
+import { hasMachoMagic } from "../apple/machoContainer.js";
 import { BinaryReader } from "../binaryContainer.js";
+import { isJvmClassFile } from "../java/jvmClassFile.js";
 import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
@@ -167,8 +169,7 @@ export const vsixMemberMagicKind = (
   if (bytes.length >= 2 && bytes[0] === 0x23 && bytes[1] === 0x21)
     return "shell_script";
   if (bytes.length < 4) return undefined;
-  const prefix = Buffer.from(bytes.subarray(0, Math.min(bytes.length, 16)));
-  const reader = new BinaryReader(prefix, true, "vsix-member");
+  const reader = BinaryReader.fromView(bytes, true, "vsix-member");
   const b0 = reader.u8(0);
   const b1 = reader.u8(1);
   const b2 = reader.u8(2);
@@ -177,16 +178,7 @@ export const vsixMemberMagicKind = (
   if (b0 === 0x7f && b1 === 0x45 && b2 === 0x4c && b3 === 0x46)
     return "executable";
   if (b0 === 0x4d && b1 === 0x5a) return "executable";
-  const be = ((b0 << 24) | (b1 << 16) | (b2 << 8) | b3) >>> 0;
-  if (
-    be === 0xfeedface ||
-    be === 0xfeedfacf ||
-    be === 0xcefaedfe ||
-    be === 0xcffaedfe ||
-    be === 0xcafebabe ||
-    be === 0xbebafeca
-  )
-    return "executable";
+  if (hasMachoMagic(bytes) && !isJvmClassFile(bytes)) return "executable";
   if (b0 === 0x50 && b1 === 0x4b && (b2 === 0x03 || b2 === 0x05 || b2 === 0x07))
     return "nested_archive";
   if (b0 === 0x1f && b1 === 0x8b) return "nested_archive";

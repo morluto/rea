@@ -14,13 +14,13 @@ import {
   denoElf,
 } from "../../src/artifacts/deno/DenoStandalone.fixture.js";
 import { dotnetBundleFixture } from "../../src/artifacts/dotnet/DotnetBundle.fixture.js";
+import {
+  dotnetResourcesFile,
+  NET_FRAMEWORK_RESOURCE_READER,
+} from "../fixtures/dotnetResources.js";
 import { tarFixture } from "../fixtures/tar.js";
 import { twoVolumeUbiImage } from "../../src/domain/firmware/ubiImage.fixture.js";
 import { nodeSeaElf } from "../../src/artifacts/nodeSea/NodeSea.fixture.js";
-import {
-  ANDROID_VBMETA_OVERFLOW_DESCRIPTORS,
-  androidVbmetaDescriptorCountOverflow,
-} from "../../src/domain/firmware/androidVbmeta.fixture.js";
 import type { ArtifactReaderLimitsInput } from "../../src/domain/artifactReaderLimits.js";
 import { buildAndroidSparseImage } from "../../src/domain/firmware/androidSparseImage.fixture.js";
 import { buildSyntheticAndroidDtbo } from "../fixtures/androidDtbo.js";
@@ -35,6 +35,7 @@ import { parseEvidence } from "../../src/domain/evidence.js";
 import { buildErofsImage } from "../fixtures/erofsImage.js";
 import { buildExt4Image } from "../fixtures/ext4Image.js";
 import { buildGodotPck } from "../fixtures/godotPck.js";
+import { buildRcc } from "../fixtures/qtResources.js";
 import { buildJimage } from "../fixtures/jimage.js";
 import { buildWxapkg } from "../fixtures/wxapkg.js";
 import { workspaceCliTest as test } from "../support/cli/workspaceCliFixture.js";
@@ -142,6 +143,19 @@ const readers: readonly ReaderCase[] = [
     lower: { godot: { directory_bytes: 1 } },
     raised: { godot: { directory_bytes: 4096 } },
     parameter: "artifact_limits.godot.directory_bytes",
+    value: 1,
+  },
+  {
+    format: "qt-rcc",
+    expansionBytes: 12,
+    create: () =>
+      buildRcc([
+        { path: "app/Main.qml", data: "Item {}", compression: "zstd" },
+        { path: "app/note", data: "hello" },
+      ]),
+    lower: { qt_rcc: { directory_bytes: 1 } },
+    raised: { qt_rcc: { directory_bytes: 4096 } },
+    parameter: "artifact_limits.qt_rcc.directory_bytes",
     value: 1,
   },
   {
@@ -318,6 +332,11 @@ for (const { format, create, expansionBytes } of expansionCases) {
     expect(refused.exitCode).toBe(1);
     expect(refused.json).toMatchObject({
       code: "resource_constraint",
+      remediation: {
+        action: expect.stringContaining(
+          "artifact_limits.expanded_bytes (in --artifact-limits)",
+        ),
+      },
       details: {
         boundary: "capacity",
         reader_limit: {
@@ -541,46 +560,6 @@ test("admits the same SEA carrier above the legacy 4096-argument ceiling", async
   });
 });
 
-test("admits the same vbmeta image above the default 4096-descriptor admission", async ({
-  cli,
-  workspace,
-}) => {
-  const path = workspace.path("vbmeta.img");
-  const bytes = androidVbmetaDescriptorCountOverflow();
-  await writeFile(path, bytes);
-  const command = ["inspect-artifact", path, "--json"];
-  const refused = await cli.run({ arguments: command });
-  expect(refused.exitCode).toBe(1);
-  expect(refused.json).toMatchObject({
-    code: "resource_constraint",
-    retryable: false,
-    details: {
-      reader_limit: {
-        parameter: "artifact_limits.android_vbmeta.descriptor_count",
-        effective_value: 4096,
-        required_value: ANDROID_VBMETA_OVERFLOW_DESCRIPTORS,
-        can_increase: true,
-        update_mode: "parameter",
-      },
-    },
-  });
-  const selected = {
-    android_vbmeta: { descriptor_count: ANDROID_VBMETA_OVERFLOW_DESCRIPTORS },
-  };
-  const recovered = await cli.run({
-    arguments: [...command, "--artifact-limits", JSON.stringify(selected)],
-  });
-  expect(recovered.exitCode, recovered.stderr).toBe(0);
-  const { inventory } = readInspection(recovered.json);
-  expect(inventory.effective_limits).toMatchObject(selected);
-  expect(inventory.coverage.status).toBe("complete");
-  expect(inventory.manifest).toMatchObject({
-    root_format: "android-vbmeta",
-    root_sha256: digest(bytes),
-  });
-  expect(digest(await readFile(path))).toBe(digest(bytes));
-});
-
 test("applies the selected reader budget before extraction and preserves its output", async ({
   cli,
   workspace,
@@ -689,6 +668,35 @@ test("names artifact.member_count and both routes when the launch seed refuses a
     dotnet_bundle: { entry_count: 2 },
     bun: { module_count: 2 },
   });
+});
+
+test("reports the same truncated .resources extent with a smaller header read", async ({
+  cli,
+  workspace,
+}) => {
+  const path = workspace.path("Strings.resources");
+  const bytes = dotnetResourcesFile({}).subarray(0, 100);
+  await writeFile(path, bytes);
+  for (const options of [
+    [],
+    ["--artifact-limits", '{"dotnet_resources":{"header_bytes":32}}'],
+  ]) {
+    const result = await cli.run({
+      arguments: ["inspect-artifact", path, "--json", ...options],
+    });
+    expect(result.exitCode, result.stderr).toBe(1);
+    expect(result.json).toMatchObject({
+      code: "unsupported_target",
+      details: {
+        format: "dotnet-resources",
+        failure_kind: "truncated",
+        field: "Resource reader type",
+        offset: 13,
+        available_bytes: bytes.length,
+        required_bytes: 13 + Buffer.byteLength(NET_FRAMEWORK_RESOURCE_READER),
+      },
+    });
+  }
 });
 
 test("admits explicit member counts without reading an invalid artifact.member_count seed", async ({

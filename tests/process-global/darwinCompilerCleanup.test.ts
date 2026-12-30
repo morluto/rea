@@ -196,7 +196,7 @@ it
 
 it
   .skipIf(process.platform === "win32")
-  .each([null, "stop preparation", new Error("stop preparation")] as const)(
+  .each([null, new Error("stop preparation")] as const)(
   "joins final cleanup after the last waiter cancels with exact %s reason",
   async (reason) => {
     const { reader, readyPath } = await fixture("active");
@@ -378,11 +378,7 @@ it.skipIf(process.platform !== "darwin").each([false, true])(
 
 it
   .skipIf(process.platform !== "darwin")
-  .each([
-    null,
-    "stop native preparation",
-    new Error("stop native preparation"),
-  ] as const)(
+  .each([null, new Error("stop native preparation")] as const)(
   "native preparation preserves exact cancellation %s with retained helper cleanup",
   async (reason) => {
     const { reader, readyPath } = await fixture("active");

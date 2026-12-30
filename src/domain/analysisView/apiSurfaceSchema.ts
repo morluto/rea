@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ROUTE_RULES } from "./webNetworkRouteTemplates.js";
+import { webNetworkProjectionBytesSchema } from "./webNetworkProjectionBudget.js";
 
 export const apiSurfaceViewSchema = z.strictObject({
   kind: z.literal("api-surface"),
@@ -17,6 +18,7 @@ export const apiSurfaceViewSchema = z.strictObject({
     .describe(
       "Include the request, cookie and set-cookie header names recorded for each group, with the records that presented them. No header, cookie or set-cookie value is copied, and no name establishes authentication, session semantics or a complete header schema.",
     ),
+  max_projection_bytes: webNetworkProjectionBytesSchema,
 });
 const ruleSchema = z.enum(ROUTE_RULES);
 const nameOrdinalsSchema = z.array(

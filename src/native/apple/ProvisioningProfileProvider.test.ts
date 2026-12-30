@@ -2,6 +2,8 @@ import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
+
 import {
   tlv,
   zipWith,
@@ -23,7 +25,10 @@ import {
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { universalMacho } from "../../../tests/fixtures/universalMacho.js";
 import { createProvisioningProfileService } from "../../composition/binaryDiagnostics/provisioningProfile.js";
-import { provisioningProfileReportSchema } from "../../domain/apple/provisioningProfile.js";
+import {
+  PROVISIONING_PROFILE_BUDGETS,
+  provisioningProfileReportSchema,
+} from "../../domain/apple/provisioningProfile.js";
 
 const inspect = async (input: Readonly<Record<string, unknown>>) => {
   const service = createProvisioningProfileService();
@@ -250,6 +255,48 @@ describe("profile files", () => {
       fixedAllowance: { limit: 64 * 1024 * 1024 },
     });
   });
+
+  it("allows a retry at the maximum profile size", async () => {
+    const { maximum } = PROVISIONING_PROFILE_BUDGETS.max_profile_bytes;
+    const path = await profileFile(new Uint8Array(maximum));
+    expect(await failureOf({ path })).toMatchObject({
+      limit: { parameter: "max_profile_bytes", required_value: maximum },
+    });
+  });
+
+  it.each(["standalone", "IPA"])(
+    "reports a fixed ceiling for an oversized %s profile",
+    async (kind) => {
+      const { maximum } = PROVISIONING_PROFILE_BUDGETS.max_profile_bytes;
+      const data = new Uint8Array(maximum + 1);
+      const path =
+        kind === "standalone"
+          ? await profileFile(data)
+          : join(
+              await files({
+                "large.ipa": await zipWith([
+                  { name: "Payload/Fixture.app/Info.plist", data: INFO_PLIST },
+                  {
+                    name: "Payload/Fixture.app/embedded.mobileprovision",
+                    data,
+                  },
+                ]),
+              }),
+              "large.ipa",
+            );
+      const failure = await failureOf({ path });
+      expect(failure).toMatchObject({
+        _tag: "AnalysisResourceConstraintError",
+        retryable: false,
+        reportedLimits: {
+          boundary: "max_profile_bytes",
+          required: maximum + 1,
+        },
+        fixedAllowance: { limit: maximum, unit: "bytes" },
+      });
+      expect(failure.limit).toBeUndefined();
+    },
+  );
 
   it("reports the budget a larger profile needs", async () => {
     const bytes = cmsMessage(profilePlist());
@@ -615,16 +662,12 @@ describe("IPAs", () => {
 });
 
 it("returns a cancellation instead of a partial report", async () => {
-  const service = createProvisioningProfileService();
-  try {
-    const result = await service.inspect(
-      { path: await macApp(signedMacho({ xml: APP_ENTITLEMENTS })) },
-      { signal: AbortSignal.abort() },
-    );
-    expect(result.ok ? undefined : result.error._tag).toBe(
-      "AnalysisCancelledError",
-    );
-  } finally {
-    await service.close();
-  }
+  const service = closedAfterTest(createProvisioningProfileService());
+  const result = await service.inspect(
+    { path: await macApp(signedMacho({ xml: APP_ENTITLEMENTS })) },
+    { signal: AbortSignal.abort() },
+  );
+  expect(result.ok ? undefined : result.error._tag).toBe(
+    "AnalysisCancelledError",
+  );
 });

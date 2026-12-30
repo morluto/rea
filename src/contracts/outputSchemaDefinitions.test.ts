@@ -1,5 +1,4 @@
-import { Ajv } from "ajv";
-import { Ajv2020 } from "ajv/dist/2020.js";
+import { validatorFor } from "./advertisedSchemaValidator.fixture.js";
 import { describe, expect, it } from "vitest";
 
 import { schemaSubschemas } from "./jsonSchemaKeywords.js";
@@ -78,31 +77,26 @@ const samples = [
 
 describe("shareOutputDefinitions", () => {
   it.each([
-    ["$defs", () => new Ajv2020({ strict: false })],
-    ["definitions", () => new Ajv({ strict: false })],
+    ["$defs", "draft-2020-12"],
+    ["definitions", "draft-07"],
   ] as const)(
     "moves large alternatives into %s without changing validation",
-    (definitions, ajv) => {
+    (definitions, dialect) => {
       const original = unionSchema(definitions);
       const shared = shareOutputDefinitions(structuredClone(original));
-      const alternatives = (
-        (shared.properties as Record<string, Record<string, unknown>>).result!
-          .anyOf as unknown[]
-      ).map((alternative) => JSON.stringify(alternative));
-      expect(alternatives).toEqual([
-        `{"$ref":"#/${definitions}/__branch0"}`,
-        `{"$ref":"#/${definitions}/__branch1"}`,
-        '{"type":"null"}',
+      expect(shared).toHaveProperty("properties.result.anyOf", [
+        { $ref: expect.any(String) },
+        { $ref: expect.any(String) },
+        { type: "null" },
       ]);
       expect(Math.max(...inlineAlternatives(shared))).toBeLessThanOrEqual(
         INLINE_ALTERNATIVE_BYTES,
       );
-      const before = ajv().compile(original);
-      const after = ajv().compile(shared);
-      expect(samples.map((sample) => after(sample))).toEqual(
-        samples.map((sample) => before(sample)),
-      );
-      expect(samples.map((sample) => before(sample))).toEqual([
+      const ajv = validatorFor(dialect);
+      const before = ajv.compile(original);
+      const after = ajv.compile(shared);
+      const expected = samples.map((sample) => before(sample));
+      expect(expected).toEqual([
         true,
         true,
         true,
@@ -112,38 +106,49 @@ describe("shareOutputDefinitions", () => {
         false,
         false,
       ]);
+      expect(samples.map((sample) => after(sample))).toEqual(expected);
     },
   );
 
-  it("merges identical definitions, including those identical only after a merge", () => {
-    const shared = shareOutputDefinitions({
-      type: "object",
-      properties: {
-        a: { $ref: "#/$defs/outerA" },
-        b: { $ref: "#/$defs/outerB" },
-      },
-      $defs: {
-        innerA: { type: "integer", minimum: 1 },
-        innerB: { type: "integer", minimum: 1 },
-        outerA: { type: "array", items: { $ref: "#/$defs/innerA" } },
-        outerB: { type: "array", items: { $ref: "#/$defs/innerB" } },
-        other: { type: "integer", minimum: 2 },
-      },
-    });
-    expect(shared).toEqual({
-      type: "object",
-      properties: {
-        a: { $ref: "#/$defs/outerA" },
-        b: { $ref: "#/$defs/outerA" },
-      },
-      $defs: {
-        innerA: { type: "integer", minimum: 1 },
-        outerA: { type: "array", items: { $ref: "#/$defs/innerA" } },
-        other: { type: "integer", minimum: 2 },
-      },
-    });
-  });
-
+  it.each([
+    ["innerA", "innerB"],
+    ["innerB", "innerA"],
+  ])(
+    "keeps the earlier outer definition when it originally targets %s",
+    (first, second) => {
+      const leaf = { type: "integer", minimum: 1 };
+      const outer = (name: string) => ({
+        type: "array",
+        items: { $ref: "#/$defs/" + name },
+      });
+      const shared = shareOutputDefinitions({
+        type: "object",
+        properties: {
+          a: { $ref: "#/$defs/outerA" },
+          b: { $ref: "#/$defs/outerB" },
+        },
+        $defs: {
+          innerA: leaf,
+          outerA: outer(first),
+          outerB: outer(second),
+          innerB: { ...leaf },
+          other: { type: "integer", minimum: 2 },
+        },
+      });
+      expect(shared).toEqual({
+        type: "object",
+        properties: {
+          a: { $ref: "#/$defs/outerA" },
+          b: { $ref: "#/$defs/outerA" },
+        },
+        $defs: {
+          innerA: { type: "integer", minimum: 1 },
+          outerA: outer("innerA"),
+          other: { type: "integer", minimum: 2 },
+        },
+      });
+    },
+  );
   it("keeps instance values and unknown keywords as data", () => {
     const literal = { $ref: "#/$defs/second" };
     const shared = shareOutputDefinitions({
@@ -221,33 +226,6 @@ it("advertises the analysis view output without large inline alternatives", () =
 });
 
 describe("shareOutputDefinitions incremental merge & length bounds", () => {
-  it("preserves earliest definition order when an earlier dirty entry matches a later entry", () => {
-    const shared = shareOutputDefinitions({
-      type: "object",
-      properties: {
-        first: { $ref: "#/$defs/outerEarly" },
-        second: { $ref: "#/$defs/outerLate" },
-      },
-      $defs: {
-        leafA: { type: "integer", minimum: 1 },
-        outerEarly: { type: "array", items: { $ref: "#/$defs/leafB" } },
-        outerLate: { type: "array", items: { $ref: "#/$defs/leafA" } },
-        leafB: { type: "integer", minimum: 1 },
-      },
-    });
-    expect(shared).toEqual({
-      type: "object",
-      properties: {
-        first: { $ref: "#/$defs/outerEarly" },
-        second: { $ref: "#/$defs/outerEarly" },
-      },
-      $defs: {
-        leafA: { type: "integer", minimum: 1 },
-        outerEarly: { type: "array", items: { $ref: "#/$defs/leafA" } },
-      },
-    });
-  });
-
   it("hoists alternatives strictly past INLINE_ALTERNATIVE_BYTES including escapes", () => {
     const alternative = (description: string) => ({
       type: "object",
@@ -266,13 +244,12 @@ describe("shareOutputDefinitions incremental merge & length bounds", () => {
       },
       $defs: { unused: { type: "boolean" } },
     });
-    const branches = (
-      (shared.properties as Record<string, Record<string, unknown>>).u!
-        .anyOf as unknown[]
-    ).map((b) => JSON.stringify(b));
-    expect(branches).toEqual([
-      JSON.stringify(exactFit),
-      '{"$ref":"#/$defs/__branch0"}',
+    const definitions = shared.$defs as Record<string, unknown>;
+    const [name] = Object.keys(definitions).filter((key) => key !== "unused");
+    expect(shared).toHaveProperty("properties.u.anyOf", [
+      exactFit,
+      { $ref: `#/$defs/${name}` },
     ]);
+    expect(definitions[name!]).toEqual(oneOver);
   });
 });

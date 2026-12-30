@@ -2,8 +2,9 @@ import type { auditdLogMetadataSchema } from "../formatMetadata/androidAndSystem
 import type { ReadonlySchemaOutput } from "../formatMetadata/primitives.js";
 import {
   AuditLogLines,
-  auditLogFileSizeLimit,
   malformedAuditLog,
+  type AuditLogDecodeFailure,
+  type AuditLogDecoder,
 } from "./auditLogLines.js";
 import { createHash } from "node:crypto";
 
@@ -11,13 +12,8 @@ import { matchesMagic } from "../binaryContainer.js";
 import { boundedList } from "../boundedList.js";
 import { err, ok, type Result } from "../result.js";
 import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
-import type {
-  RegionDecodeFailure,
-  RegionDecoder,
-} from "../firmware/regionDecoder.js";
 
 const MAX_RECORD_LINE_BYTES = 64 * 1024;
-export const AUDITD_LOG_MAX_FILE_BYTES = 1024 * 1024 * 1024 * 4;
 export const AUDITD_INLINE_EVENT_LIMIT = 32;
 export const AUDITD_INLINE_DIAGNOSTIC_LIMIT = 16;
 export const AUDITD_INLINE_EVENT_TYPE_LIMIT = 16;
@@ -159,10 +155,10 @@ class AuditdLogScanner extends AuditLogLines {
     super(MAX_RECORD_LINE_BYTES);
   }
 
-  finish(): Result<AuditdLogInventory, RegionDecodeFailure> {
+  finish(): Result<AuditdLogInventory, AuditLogDecodeFailure> {
     this.finishPendingLine();
     if (this.#recordCount === 0 && this.#truncatedHeader)
-      return err<RegionDecodeFailure>({
+      return err<AuditLogDecodeFailure>({
         kind: "truncated",
         message: TRUNCATED_HEADER_MESSAGE,
       });
@@ -479,8 +475,5 @@ export const hasAuditdLogRecord = (
   );
 };
 
-export const createAuditdLogDecoder = (
-  fileBytes: number,
-): Result<RegionDecoder<AuditdLogInventory>, RegionDecodeFailure> =>
-  auditLogFileSizeLimit(fileBytes, AUDITD_LOG_MAX_FILE_BYTES) ??
-  ok(new AuditdLogScanner());
+export const createAuditdLogDecoder = (): AuditLogDecoder<AuditdLogInventory> =>
+  new AuditdLogScanner();

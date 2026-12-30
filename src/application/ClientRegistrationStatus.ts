@@ -25,8 +25,6 @@ import {
   type ClientRegistrationScope,
   type EffectiveClientRegistrationConfiguration,
 } from "./ClientConfigurationFiles.js";
-
-export type { ClientRegistrationScope };
 import {
   effectiveClientServer,
   clientConfigurationHasRequiredVersion,
@@ -45,6 +43,7 @@ import {
   type ClientDeadlinePlan,
 } from "./ClientDeadlines.js";
 import {
+  cliInvocation,
   inspectClientRegistrationCommand,
   managedClientLauncher,
   matchesNixProfile,
@@ -203,7 +202,7 @@ export const readClientRegistrationInspections = async (
     environment,
     options.platform,
   );
-  const setupCommand = `${doctorShellArgument(nixProfile ?? PRODUCT_IDENTITY.cliBinary, options.platform)} setup`;
+  const setupCommand = `${nixProfile === undefined ? cliInvocation(environment, options.platform) : doctorShellArgument(nixProfile, options.platform)} setup`;
   const preferManaged =
     nixProfile !== undefined ||
     managedClientLauncher(currentCommandPath, environment, options.platform) !==

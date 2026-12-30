@@ -227,3 +227,19 @@ it("reports bytes after data when the relocation table is empty", async () => {
     "5 unmapped byte(s) at offset 0x58 in the file are not exposed as entries.",
   );
 });
+
+it("reports unknown coverage when header revision or flag bits are unknown", async () => {
+  for (const overrides of [
+    { revision: 5, flags: 0x01 },
+    { revision: 4, flags: 0x8000 },
+  ]) {
+    const snapshot = await scanCanonicalArtifactInventory(
+      await createTestTempFile(
+        "rea-bflt-unknown-header-",
+        "app.flt",
+        bfltFile({ text: TEXT, data: DATA, ...overrides }),
+      ),
+    );
+    expect(snapshot.coverage.status).toBe("unknown");
+  }
+});

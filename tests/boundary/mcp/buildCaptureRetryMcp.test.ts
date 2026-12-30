@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 import type { Client } from "@modelcontextprotocol/client";
@@ -500,13 +500,16 @@ it("passes an AppImage request's download to the export in a file, whose bundle 
 });
 
 it("brings back a bundle whose file list outgrows a command's 1 MiB of output", async () => {
-  const fakeSet = await fakes();
-  const { outputs, client } = fakeSet;
-  const long = (letter: string) => letter.repeat(200);
-  const extra = join(outputs.bundle, "seed", long("a"), long("b"));
+  const { outputs, client, rea } = await fakes();
+  const segment = "λ".repeat(100);
+  const nested = join("seed", segment, segment);
+  const extra = join(outputs.bundle, nested);
+  const names = Array.from(
+    { length: 600 },
+    (_, index) => `${segment}-${String(index)}`,
+  );
   await mkdir(extra, { recursive: true });
-  for (let index = 0; index < 1500; index += 1)
-    await writeFile(join(extra, `${long("c")}-${String(index)}`), "x");
+  for (const name of names) await writeFile(join(extra, name), "x");
   const id = await startBuildComputer(client, BUILD_REQUEST);
   await captureSeedAndEnd(client, id);
   await callOk(client, "stop_build_capture", { computer_id: id });
@@ -520,8 +523,8 @@ it("brings back a bundle whose file list outgrows a command's 1 MiB of output", 
       })
     ).structuredContent,
   );
-  expect(exported.files).toBeGreaterThan(1500);
-  expect(
-    await readdir(join(directory, "seed", long("a"), long("b"))),
-  ).toHaveLength(1500);
+  const listing = join(rea.home, ".rea-build/captures/1/bundle-1.listing.json");
+  expect((await stat(listing)).size).toBeGreaterThan(1024 * 1024);
+  expect(exported.files).toBeGreaterThan(names.length);
+  expect((await readdir(join(directory, nested))).sort()).toEqual(names.sort());
 });

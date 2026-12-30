@@ -144,13 +144,20 @@ describe("ELF debug-link stable filesystem boundary", () => {
       gnuBuildIdNote(FIXTURE_BUILD_ID_HEX, true),
       gnuBuildIdNote("bb".repeat(20), true),
     ]);
-    await writeFile(path, elfDebugLinkFixture({ notes }));
+    const bytes = elfDebugLinkFixture({ notes });
+    await writeFile(path, bytes);
     const service = closedAfterTest(createElfDebugLinkService());
     const tooSmall = await service.inspect({ path, max_file_bytes: 64 });
     if (tooSmall.ok) throw new Error("Expected resource budget failure");
     expect(tooSmall.error._tag).toBe("AnalysisResourceConstraintError");
     expect(projectAnalysisError(tooSmall.error).details).toMatchObject({
+      reported_limits: {
+        boundary: "max_file_bytes",
+        maximum: 64,
+        required: String(bytes.length),
+      },
       limit: {
+        required_value: bytes.length,
         control_kind: "parameter",
         parameter: "max_file_bytes",
         effective_value: 64,

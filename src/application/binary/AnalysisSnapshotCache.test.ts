@@ -696,10 +696,16 @@ describe("analysis snapshot cache capacity", () => {
       ),
     };
     cache.record(directInput);
-    cache.record({
+    const extra = {
       ...directInput,
       parameters: { address: "0x2000", document: "fixture" },
-    });
+    };
+    expect(cache.recordingRefusal(directInput)).toBeUndefined();
+    expect(cache.recordingRefusal(extra)).toContain("10000-entry maximum");
+    cache.record(extra);
+    expect(
+      cache.lookup(target, profile, extra.operation, extra.parameters),
+    ).toBeUndefined();
     cache.recordWorkflow(workflowInput);
     expect(cache.entries()).toHaveLength(1);
     expect(cache.workflowEntries()).toHaveLength(9_999);
@@ -717,11 +723,6 @@ describe("analysis snapshot cache capacity", () => {
       cache.lookup(target, profile, "address_name", directInput.parameters)
         ?.result,
     ).toBe("updated");
-    expect(
-      cache.workflowEntries().find(({ parameters }) => parameters.query === "0")
-        ?.execution.result,
-    ).toBe("updated");
-
     const incoming = createAnalysisSnapshotWorkflowEntry({
       ...workflowInput,
       target: snapshotTarget(target),
@@ -749,7 +750,12 @@ describe("analysis snapshot cache capacity", () => {
       ),
       "a capacity-refused workflow binding is not counted",
     ).toBe(0);
-    expect(cache.workflowEntries()).toHaveLength(9_999);
+    const retained = cache.workflowEntries();
+    expect(retained).toHaveLength(9_999);
+    expect(
+      retained.find(({ parameters }) => parameters.query === "0")?.execution
+        .result,
+    ).toBe("updated");
 
     cache.recordWorkflow({
       ...workflowInput,
@@ -1838,52 +1844,15 @@ it("replays source-bearing entries only when their complete retained closure exi
   ).toEqual([source.evidence_id, parent.evidence_id]);
 });
 
-describe("executions that report truncated references", () => {
-  const record = (referencesTruncated: boolean | undefined) => {
-    const cache = new AnalysisSnapshotCache();
-    const parameters = { address: "0x1000", document: "fixture" };
-    cache.record({
-      target: ANALYSIS_SNAPSHOT_TARGET,
-      profile: ANALYSIS_SNAPSHOT_PROFILE,
-      operation: "xrefs",
-      parameters,
-      execution: createAnalysisExecution(
-        ["0x2000"],
-        ANALYSIS_SNAPSHOT_PROVIDER,
-        {
-          subject: ANALYSIS_SNAPSHOT_TARGET,
-          analysisProfile: ANALYSIS_SNAPSHOT_PROFILE,
-          ...(referencesTruncated === undefined ? {} : { referencesTruncated }),
-        },
-      ),
-    });
-    return cache.lookup(
-      ANALYSIS_SNAPSHOT_TARGET,
-      ANALYSIS_SNAPSHOT_PROFILE,
-      "xrefs",
-      parameters,
-    );
-  };
-
-  it("are not replayed, because a replay would lose the truncation", () => {
-    expect(record(true)).toBeUndefined();
-  });
-
-  it("do not stop an execution that is complete or silent from being replayed", () => {
-    expect(record(false)?.result).toEqual(["0x2000"]);
-    expect(record(undefined)?.result).toEqual(["0x2000"]);
-  });
-});
-
-it("does not replay references when the snapshot would lose their classifications", () => {
-  const cache = new AnalysisSnapshotCache();
-  const parameters = { address: "0x1000", document: "fixture" };
-  cache.record({
-    target: ANALYSIS_SNAPSHOT_TARGET,
-    profile: ANALYSIS_SNAPSHOT_PROFILE,
-    operation: "xrefs",
-    parameters,
-    execution: createAnalysisExecution(["0x2000"], ANALYSIS_SNAPSHOT_PROVIDER, {
+it.each([
+  {
+    label: "truncated",
+    metadata: { referencesTruncated: true },
+    replay: false,
+  },
+  {
+    label: "classified",
+    metadata: {
       referenceClassifications: [
         {
           sourceAddress: "0x2000",
@@ -1893,17 +1862,66 @@ it("does not replay references when the snapshot would lose their classification
           width: 8,
         },
       ],
-    }),
-  });
-  expect(
-    cache.lookup(
-      ANALYSIS_SNAPSHOT_TARGET,
-      ANALYSIS_SNAPSHOT_PROFILE,
-      "xrefs",
+    },
+    replay: false,
+  },
+  {
+    label: "incomplete",
+    metadata: {
+      referenceCoverageGaps: [
+        {
+          code: "missing_section",
+          scope: "image",
+          description: "Section unavailable",
+        },
+      ],
+    },
+    replay: false,
+  },
+  {
+    label: "untruncated",
+    metadata: { referencesTruncated: false },
+    replay: true,
+  },
+  { label: "unspecified", metadata: {}, replay: true },
+] as const)(
+  "reports and enforces snapshot admission for $label references",
+  ({ label, metadata, replay }) => {
+    const cache = new AnalysisSnapshotCache();
+    const target = ANALYSIS_SNAPSHOT_TARGET;
+    const profile = ANALYSIS_SNAPSHOT_PROFILE;
+    const parameters = { address: "0x1000", document: "fixture" };
+    const input = {
+      target,
+      profile,
+      operation: "xrefs" as const,
       parameters,
-    ),
-  ).toBeUndefined();
-});
+      execution: createAnalysisExecution(
+        ["0x2000"],
+        ANALYSIS_SNAPSHOT_PROVIDER,
+        {
+          subject: target,
+          analysisProfile: profile,
+          ...metadata,
+        },
+      ),
+    };
+    const refusal = cache.recordingRefusal(input);
+    cache.record(input);
+    const result = cache.lookup(target, profile, "xrefs", parameters);
+    if (replay) {
+      expect(refusal).toBeUndefined();
+      expect(result?.result).toEqual(["0x2000"]);
+      expect(cache.entries()).toHaveLength(1);
+    } else {
+      if (label === "truncated")
+        expect(refusal).toContain("reference truncation");
+      else expect(refusal).toBeDefined();
+      expect(result).toBeUndefined();
+      expect(cache.entries()).toEqual([]);
+    }
+  },
+);
 
 it("revises trace workflow profiles so earlier results are not replayed", () => {
   const profile = ANALYSIS_SNAPSHOT_PROFILE;
@@ -2003,44 +2021,4 @@ it("exports detached data and reuses sealed payloads for persistence", () => {
   );
   expect(sealedBundle.records[0]?.normalized_result).toEqual(result);
   expect(serializeAnalysisSnapshot(persisted.value)).toBe(encoded);
-});
-
-describe("snapshot recording refusals", () => {
-  const recording = (address: string, extra: object = {}) => ({
-    target: structuredClone(ANALYSIS_SNAPSHOT_TARGET),
-    profile: structuredClone(ANALYSIS_SNAPSHOT_PROFILE),
-    operation: "xrefs" as const,
-    parameters: { address, document: "fixture" },
-    execution: {
-      ...createAnalysisExecution([], ANALYSIS_SNAPSHOT_PROVIDER, {
-        subject: ANALYSIS_SNAPSHOT_TARGET,
-        analysisProfile: ANALYSIS_SNAPSHOT_PROFILE,
-      }),
-      ...extra,
-    },
-  });
-
-  it("names a reference truncation the record would drop", () => {
-    const cache = new AnalysisSnapshotCache();
-    const truncated = recording("0x1000", { referencesTruncated: true });
-    expect(cache.recordingRefusal(truncated)).toContain("reference truncation");
-    cache.record(truncated);
-    expect(cache.entries()).toEqual([]);
-    const plain = recording("0x1000");
-    expect(cache.recordingRefusal(plain)).toBeUndefined();
-    cache.record(plain);
-    expect(cache.entries()).toHaveLength(1);
-  });
-
-  it("names a full cache only for a query it does not already hold", () => {
-    const cache = new AnalysisSnapshotCache();
-    for (let index = 0; index < 10_000; index++)
-      cache.record(recording(`0x${(0x1000 + index).toString(16)}`));
-    expect(cache.entries()).toHaveLength(10_000);
-    expect(cache.recordingRefusal(recording("0x1000"))).toBeUndefined();
-    const extra = recording("0x900000");
-    expect(cache.recordingRefusal(extra)).toContain("10000-entry maximum");
-    cache.record(extra);
-    expect(cache.entries()).toHaveLength(10_000);
-  });
 });

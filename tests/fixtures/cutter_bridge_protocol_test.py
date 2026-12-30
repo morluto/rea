@@ -238,6 +238,7 @@ class ServeDispatcher:
 
 def run_serve_mode():
     server = bridge._BridgeServer(ServeDispatcher())
+    server.server.settimeout(0.01)
     server.start()
     try:
         deadline = time.monotonic() + 5
@@ -777,6 +778,7 @@ class ProtocolProducerTest(unittest.TestCase):
         os.environ["REA_CUTTER_BRIDGE_DIR"] = self.temp.name
         self.dispatcher = Dispatcher()
         self.server = bridge._BridgeServer(self.dispatcher)
+        self.server.server.settimeout(0.01)
         bridge.SOCKET_TIMEOUT_SECONDS = 0.1
         self.server.start()
         deadline = time.monotonic() + 2

@@ -14,9 +14,7 @@ it("captures a page without aborting on a duplicate frame event", async () => {
   });
   const result = await new CdpBrowserProvider().inspectPage(
     inspectWebPageInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 0,
     }),
   );
@@ -65,9 +63,7 @@ it("accepts child navigation when the frame-tree root has an identity", async ()
   const provider = closedAfterTest(new CdpBrowserProvider());
   const result = await provider.inspectPage(
     inspectWebPageInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 0,
     }),
   );
@@ -120,9 +116,7 @@ it.each([false, true])(
     const provider = closedAfterTest(new CdpBrowserProvider());
     const result = await provider.inspectPage(
       inspectWebPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 0,
       }),
     );
@@ -167,9 +161,7 @@ it("does not promote a child when the final frame-tree root loses its identity",
   const provider = closedAfterTest(new CdpBrowserProvider());
   const result = await provider.inspectPage(
     inspectWebPageInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 0,
     }),
   );

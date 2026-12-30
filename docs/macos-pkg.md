@@ -65,11 +65,11 @@ identify the expression a check references.
 `allowed_os_versions` collects the `os-version` children of a top-level
 `<allowed-os-versions>` element and of an `<allowed-os-versions>` element
 inside `<volume-check>`. Top-level entries come first, followed by the
-volume-check entries, and each entry keeps its declared `min` and `max`
-strings. For example, a Distribution with a top-level `min="12.0"` and a
-volume-check entry `min="14.0" max="15.0"` reports both entries in that
-order. A Distribution that declares the list only inside `<volume-check>`
-still reports its entries.
+volume-check entries. Each entry keeps its declared `min` and `max` strings.
+When an entry declares `before`, REA also reports that exclusive upper
+bound. For example, `<os-version min="13.0" before="14.2"/>` produces
+`{"min":"13.0","max":null,"before":"14.2"}`. This range excludes 14.2.
+Entries without `before` omit the field.
 
 `pkg-ref` rows, choices entries and both groups of `os-version` entries count
 together against the Distribution metadata-record allowance described under
@@ -154,7 +154,12 @@ magic byte (`1f`) is treated as a cut gzip stream: the refusal is
 The cpio trailer must declare a zero size. Zero padding after the trailer is
 accepted. If non-zero bytes follow it, the reader keeps the preceding members,
 reports `unknown` coverage, and names the first non-zero offset in the decoded
-cpio stream.
+cpio stream. Bytes after the gzip stream of a compressed `Scripts` or `Payload`
+are treated the same way: the refusal is `gzip-inflate`, and the
+offset in its message counts from the start of the stored member. If the cpio
+data is also damaged, both refusals are listed. Bytes that begin with the gzip
+magic are read as another part of the stream, so damage there refuses the whole
+archive.
 
 Extraction writes stored XAR files and expanded members from raw or
 gzip-compressed odc cpio into a new output directory. When you set

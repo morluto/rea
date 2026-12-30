@@ -23,6 +23,11 @@ that ARM, Xtensa, RISC-V, MIPS32, PowerPC, and ARM64 images access. Once a firmw
 extract privileged system-register, CSR, special-register, barrier, and x86 port
 I/O instructions from disassembled procedures.
 
+`inspect_artifact` points to `extract_firmware` for a file that no reader
+recognizes, and for a ZIP or TAR archive that holds a likely firmware image. A
+vendor's download is often an archive around an image around a compressed file
+system. Unblob opens those layers in one step from the original file.
+
 On Linux, Binwalk and Unblob run as REA-owned processes and require a
 procps-compatible system `ps`; see the shared
 [Linux process prerequisite](../../getting-started/installation.md#linux-owned-process-prerequisite).

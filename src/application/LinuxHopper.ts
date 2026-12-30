@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 
 import { execFileBoundedOutput } from "../process/ExecFileBoundedOutput.js";
+import { isTermuxHost } from "../process/LinuxCompatibleHost.js";
 import { execFileOutput } from "../process/ExecFileOutput.js";
 import { ArtifactReaderFailure } from "../resources/index.js";
 import {
@@ -172,6 +173,10 @@ export interface LinuxPackageInstallFailure {
   readonly stdout: string;
   readonly stderr: string;
   readonly outputTruncated: boolean;
+  readonly missingProgram?: {
+    readonly name: string;
+    readonly installCommand?: string;
+  };
 }
 
 type LinuxPackageCommandOutcome =
@@ -377,9 +382,27 @@ export const parseLinuxDistribution = (
     : { ...identity, packageFamily, hopperSetupSupported: false };
 };
 
+export const termuxDistribution = (
+  platform: NodeJS.Platform = HOST_PLATFORM.platform,
+  environment: Readonly<NodeJS.ProcessEnv> = process.env,
+): LinuxDistribution | undefined => {
+  const version = environment.TERMUX_VERSION;
+  if (!isTermuxHost(platform, environment)) return undefined;
+  return {
+    id: "termux",
+    ...(version === undefined || version === "" ? {} : { versionId: version }),
+    packageFamily: "deb",
+    hopperSetupSupported: false,
+  };
+};
+
 export const readLinuxDistribution = async (
   architecture: NodeJS.Architecture,
+  platform: NodeJS.Platform = HOST_PLATFORM.platform,
+  environment: Readonly<NodeJS.ProcessEnv> = process.env,
 ): Promise<LinuxDistribution | undefined> => {
+  const termux = termuxDistribution(platform, environment);
+  if (termux !== undefined) return termux;
   try {
     return parseLinuxDistribution(
       await readFile("/etc/os-release", "utf8"),
@@ -757,6 +780,28 @@ const debianPythonLibraryCommand = (
 ): PackageCommand =>
   withPackagePrivilege("apt-get", ["install", "-y", packageName], isRoot);
 
+const PKEXEC_INSTALL_COMMANDS: Readonly<Record<string, string>> = {
+  "apt-get": "sudo apt-get install pkexec",
+  dnf: "sudo dnf install polkit",
+  pacman: "sudo pacman -S polkit",
+};
+
+const missingProgram = ({
+  executable,
+  args,
+}: PackageCommand): NonNullable<
+  LinuxPackageInstallFailure["missingProgram"]
+> => {
+  const installCommand =
+    executable === "pkexec"
+      ? PKEXEC_INSTALL_COMMANDS[args[0] ?? ""]
+      : undefined;
+  return {
+    name: executable,
+    ...(installCommand === undefined ? {} : { installCommand }),
+  };
+};
+
 const runPackageManagerCommand = async (
   command: PackageCommand,
   environment: Readonly<NodeJS.ProcessEnv>,
@@ -775,6 +820,9 @@ const runPackageManagerCommand = async (
           stdout: output.stdout,
           stderr: output.stderr,
           outputTruncated: output.outputTruncated,
+          ...(output.exitCode === "ENOENT"
+            ? { missingProgram: missingProgram(command) }
+            : {}),
         },
       };
 };

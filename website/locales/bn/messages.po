@@ -6840,17 +6840,6 @@ msgstr ""
 "{ph0}-এর জায়গায় টার্গেটের ফাংশন তালিকা থেকে একটি ফাংশনের নাম বা ঠিকানা "
 "দিন। আগে Ghidra কনফিগার করা থাকতে হবে।"
 
-#: website/public/get-started/index.html:1623
-msgctxt "page:get-started/index.html"
-msgid ""
-"On macOS or Linux, prepare Node.js first. Review an installer from a release"
-" tag before running it. This example uses 6.10.1. The default-branch script "
-"tracks main and is not a pinned release."
-msgstr ""
-"macOS বা Linux-এ আগে Node.js প্রস্তুত করুন। চালানোর আগে রিলিজ ট্যাগ থেকে "
-"ইনস্টলারটি দেখে নিন। এই উদাহরণে 6.10.1 ব্যবহার করা হয়েছে। ডিফল্ট ব্রাঞ্চের "
-"স্ক্রিপ্ট main অনুসরণ করে, এটি কোনো নির্দিষ্ট রিলিজ নয়।"
-
 #. {ph0}: <code>rea setup</code>
 #: website/public/get-started/index.html:1646
 #, python-brace-format
@@ -16602,17 +16591,17 @@ msgctxt "runtime"
 msgid "For multiplication, 10 becomes 0.1. Press = to multiply."
 msgstr "গুণের ক্ষেত্রে 10 হয়ে যায় 0.1। গুণ করতে = চাপুন।"
 
-#: website/public/assets/main.js:319
+#: website/public/assets/main.js:331
 msgctxt "runtime"
 msgid "Copy section as Markdown"
 msgstr "বিভাগটি Markdown হিসেবে কপি করুন"
 
-#: website/public/assets/main.js:346
+#: website/public/assets/main.js:358
 msgctxt "runtime"
 msgid "Copy manually"
 msgstr "নিজে কপি করুন"
 
-#: website/public/assets/main.js:121 website/public/assets/main.js:331
+#: website/public/assets/main.js:121 website/public/assets/main.js:343
 msgctxt "runtime"
 msgid "Copied"
 msgstr "কপি হয়েছে"
@@ -18197,17 +18186,17 @@ msgctxt "runtime"
 msgid "Search guides"
 msgstr "গাইডে খুঁজুন"
 
-#: website/public/assets/guide-search.js:105
+#: website/public/assets/guide-search.js:110
 msgctxt "runtime"
 msgid "No matching guides"
 msgstr "কোনো গাইড পাওয়া যায়নি"
 
-#: website/public/assets/guide-search.js:112
+#: website/public/assets/guide-search.js:117
 msgctxt "runtime"
 msgid "Guide search unavailable"
 msgstr "গাইডে অনুসন্ধান করা যাচ্ছে না"
 
-#: website/public/assets/guide-search.js:100
+#: website/public/assets/guide-search.js:105
 #, python-brace-format
 msgctxt "runtime"
 msgid "Results ({count})"
@@ -18312,6 +18301,29 @@ msgstr ""
 msgctxt "page:guides/javascript/index.html"
 msgid "Trace the export channel"
 msgstr "এক্সপোর্ট চ্যানেলটি ট্রেস করুন"
+
+#. {ph0}: <code>latest</code>
+#: website/public/get-started/index.html:1623
+#, python-brace-format
+msgctxt "page:get-started/index.html"
+msgid ""
+"On macOS or Linux, prepare Node.js first. Review an installer from a release"
+" tag before running it. This example uses {ph0}. The default-branch script "
+"tracks main and is not a pinned release."
+msgstr ""
+"macOS বা Linux-এ আগে Node.js প্রস্তুত করুন। চালানোর আগে রিলিজ ট্যাগ থেকে "
+"ইনস্টলারটি দেখে নিন। এই উদাহরণে {ph0} ব্যবহার করা হয়েছে। ডিফল্ট ব্রাঞ্চের "
+"স্ক্রিপ্ট main অনুসরণ করে, এটি কোনো নির্দিষ্ট রিলিজ নয়।"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "On macOS or Linux, prepare Node.js first. Review an installer from a release"
+#~ " tag before running it. This example uses 6.10.1. The default-branch script "
+#~ "tracks main and is not a pinned release."
+#~ msgstr ""
+#~ "macOS বা Linux-এ আগে Node.js প্রস্তুত করুন। চালানোর আগে রিলিজ ট্যাগ থেকে "
+#~ "ইনস্টলারটি দেখে নিন। এই উদাহরণে 6.10.1 ব্যবহার করা হয়েছে। ডিফল্ট ব্রাঞ্চের "
+#~ "স্ক্রিপ্ট main অনুসরণ করে, এটি কোনো নির্দিষ্ট রিলিজ নয়।"
 
 #, python-brace-format
 #~ msgctxt "page:get-started/index.html"

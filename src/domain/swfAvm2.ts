@@ -11,7 +11,11 @@ import {
   operationCall,
 } from "./swfAvm2Values.js";
 import type { SwfScriptSource } from "./formatMetadata/swfMetadata.js";
-import { guardedBlock, type Region } from "./swfAvm2Catch.js";
+import {
+  guardedBlock,
+  type Region,
+  type SegmentResult,
+} from "./swfAvm2Catch.js";
 import type { Budget } from "./budget.js";
 import type { AbcPools } from "./swfAbc.js";
 import { Avm2Branches } from "./swfAvm2Branches.js";
@@ -22,7 +26,7 @@ import { classDeclaration, type ClassExport } from "./swfAbcDeclarations.js";
 import { AbcCursor } from "./swfAbcCursor.js";
 import { capturedFunction, type Captures } from "./swfAvm2Captures.js";
 import {
-  inferScript,
+  readScript,
   ScriptExpressions,
   ScriptStop,
   scriptIdentifier,
@@ -102,7 +106,6 @@ interface MethodLimits extends LocalLimits {
   handler?: Region;
   setsDxns?: boolean;
   captures?: Captures;
-  onFallthrough?: () => void;
   scopeAccess?: () => void;
   catchClosure?: (method: number, offset: number) => void;
   maxStack: number;
@@ -117,11 +120,25 @@ export const inferAvm2 = (
   pools: AbcPools,
   budget: Budget,
   limits: MethodLimits,
-): SwfScriptSource =>
-  inferScript(body, budget, (reader) => {
+): SwfScriptSource => {
+  const result = translateAvm2(body, pools, budget, limits);
+  return "status" in result
+    ? result
+    : { status: "inferred", source: result.source };
+};
+
+const terminated = (source: string) => ({ source, fallsThrough: false });
+
+const translateAvm2 = (
+  body: Buffer,
+  pools: AbcPools,
+  budget: Budget,
+  limits: MethodLimits & { allowFallthrough?: boolean },
+): SegmentResult =>
+  readScript(body, budget, (reader) => {
     const input = new AbcCursor(reader);
     const handler = limits.handler;
-    const conditional =
+    let pendingCatch =
       handler &&
       guardedBlock(
         input,
@@ -129,8 +146,8 @@ export const inferAvm2 = (
         handler,
         limits,
         pools.strings,
-        (code, initialized, { caught, onFallthrough, outer, binding }) =>
-          inferAvm2(code, pools, budget, {
+        (code, { initialized, caught, end, outer, binding }) =>
+          translateAvm2(code, pools, budget, {
             maxStack: limits.maxStack,
             locals: limits.locals,
             scopeLimit: 0,
@@ -149,7 +166,7 @@ export const inferAvm2 = (
               ...(binding ? { binding } : {}),
             },
             setsDxns: !!limits.setsDxns,
-            ...(onFallthrough ? { onFallthrough } : {}),
+            allowFallthrough: end === "may-continue",
             initialized,
             ...(caught !== undefined
               ? { caught: { index: caught, typed: handler.type !== undefined } }
@@ -161,19 +178,21 @@ export const inferAvm2 = (
             },
           }),
       );
-    if (typeof conditional === "string") return conditional;
+    if (typeof pendingCatch === "string") return terminated(pendingCatch);
     const source = new ScriptExpressions(budget);
-    const branches = new Avm2Branches(source, pools, !!limits.onFallthrough);
-    let scopes = conditional ? 2 : 0;
+    const branches = new Avm2Branches(source, pools, !!limits.allowFallthrough);
+    let scopes = handler ? 2 : 0;
     let filter: Avm2FilterScope | undefined;
     const fail = (status: "malformed" | "unsupported"): never => {
       throw new ScriptStop(status, source.offset);
     };
-    const locals = new Avm2Locals(source, limits, conditional?.frame);
+    const locals = new Avm2Locals(source, limits, pendingCatch?.frame);
     const lexical = (text: string) => locals.lexical(text);
     if (limits.captures) {
       limits.scopeAccess?.();
-      return capturedFunction(input, locals, limits.captures, limits, pools);
+      return terminated(
+        capturedFunction(input, locals, limits.captures, limits, pools),
+      );
     }
     const declaration =
       limits.classExport &&
@@ -360,7 +379,11 @@ export const inferAvm2 = (
       branches.beforeInstruction();
       const op = input.byte();
       locals.beginInstruction(op);
-      if (conditional?.consume(op, branches, locals)) continue;
+      if (pendingCatch) {
+        const step = pendingCatch.consume(op, branches, locals);
+        if (step === "resume") pendingCatch = undefined;
+        if (step !== "translate") continue;
+      }
       if (
         declaration &&
         (op === 0x03 ||
@@ -454,7 +477,7 @@ export const inferAvm2 = (
               locals.duplicateReceiver();
               break;
             }
-            if (!declaration && !conditional && !limits.guarded)
+            if (!declaration && !handler && !limits.guarded)
               filter = Avm2FilterScope.open(
                 input,
                 locals,
@@ -492,7 +515,7 @@ export const inferAvm2 = (
             break;
           }
           case 0x30:
-            if (branches.active || limits.guarded || conditional)
+            if (branches.active || limits.guarded || handler)
               return fail("unsupported");
             if (++scopes > limits.scopeLimit) return fail("malformed");
             if (source.pop().text !== "this") return fail("unsupported");
@@ -513,7 +536,7 @@ export const inferAvm2 = (
               return fail("unsupported");
             limits.scopeAccess?.();
             if (
-              conditional ||
+              handler ||
               limits.guarded?.outer ||
               limits.caught !== undefined ||
               limits.initialized?.size
@@ -552,9 +575,10 @@ export const inferAvm2 = (
             if (op === 0x03) source.emit(`throw ${source.pop().text};`);
             else if (op === 0x48) source.emit(`return ${source.pop().text};`);
             else if (branches.active) source.emit("return;");
-            else if (limits.onFallthrough) return fail("unsupported");
+            else if (limits.allowFallthrough) return fail("unsupported");
             if (branches.active) {
-              if (branches.afterReturn(input)) return source.finish();
+              if (branches.afterReturn(input))
+                return terminated(source.finish());
               break;
             }
             if (
@@ -562,9 +586,9 @@ export const inferAvm2 = (
               input.offset + 1 === body.length &&
               body[input.offset] === 0x47
             )
-              return source.finish();
+              return terminated(source.finish());
             if (input.offset !== body.length) return fail("unsupported");
-            return source.finish();
+            return terminated(source.finish());
           case 0x49: {
             const values = args();
             if (source.pop().text !== "this") return fail("unsupported");
@@ -740,13 +764,11 @@ export const inferAvm2 = (
         }
       if (locals.stackDepth > limits.maxStack) return fail("malformed");
     }
-    if (limits.onFallthrough) {
+    if (limits.allowFallthrough) {
       source.offset = input.offset;
       branches.beforeInstruction();
       if (branches.active) return fail("unsupported");
-      const statements = source.finish();
-      limits.onFallthrough();
-      return statements;
+      return { source: source.finish(), fallsThrough: true };
     }
     throw new ScriptStop("malformed", input.offset);
   });

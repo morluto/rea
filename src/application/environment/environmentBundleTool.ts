@@ -71,6 +71,7 @@ export const exportEnvironmentBundleTool = async (
     directory: input.output_directory,
     name: input.name,
     packageTarball: input.package_tarball,
+    maxProjectionBytes: input.max_projection_bytes,
     dryRun: input.dry_run,
     signal: options.signal,
     exclusiveDestination: true,

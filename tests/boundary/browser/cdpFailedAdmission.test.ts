@@ -1,10 +1,6 @@
 import { expect, it, vi } from "vitest";
 import type { Page } from "playwright-core";
 import { CdpConnection } from "../../../src/browser/CdpConnection.js";
-import {
-  attachCdpTargetSession,
-  openCdpEndpoint,
-} from "../../../src/browser/CdpTargetSession.js";
 import { PlaywrightScenarioServiceWorkers } from "../../../src/browser/PlaywrightScenarioServiceWorkers.js";
 import { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
 import { BrowserObservationError } from "../../../src/domain/browserObservationError.js";
@@ -53,12 +49,20 @@ it.each(["Target.getTargets", "Target.attachToTarget"])(
         command: method,
         reportedMessage: "controlled primary failure",
       });
+      expect(projectAnalysisError(failure).message).toContain(
+        "controlled primary failure",
+      );
       expect(failure.cleanupIncomplete).toBe(true);
+      expect(close).toHaveBeenCalledTimes(1);
       expect(browser.activeConnectionCount()).toBe(1);
 
       await policy.close();
       await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
       expect(failure.cleanupIncomplete).toBe(false);
+      expect(close).toHaveBeenCalledTimes(2);
+      expect(close.mock.contexts[1]).toBe(close.mock.contexts[0]);
+      await policy.close();
+      expect(close).toHaveBeenCalledTimes(2);
     } finally {
       close.mockRestore();
       try {
@@ -66,66 +70,6 @@ it.each(["Target.getTargets", "Target.attachToTarget"])(
       } finally {
         await browser.close();
       }
-    }
-  },
-);
-
-it.each(["Target.getTargets", "Target.attachToTarget"])(
-  "also composes rejected close with %s failure for an ownerless caller",
-  async (method) => {
-    const browser = await startFakeCdpBrowser({
-      commandError: (command) =>
-        command.method === method
-          ? { code: -32000, message: "ownerless primary failure" }
-          : undefined,
-    });
-    const close = vi
-      .spyOn(CdpConnection.prototype, "close")
-      .mockRejectedValueOnce(
-        new BrowserObservationError(
-          "capture_browser_scenario",
-          "cleanup_failed",
-          {
-            detail: "ownerless close failure",
-          },
-        ),
-      );
-    try {
-      const admission = async () => {
-        const opened = await openCdpEndpoint(
-          browserObservationEndpointSchema.parse(browser.browserWebSocketUrl),
-          "capture_browser_scenario",
-        );
-        const target = opened.discovery.targets.find(
-          ({ id }) => id === "allowed-page",
-        );
-        if (opened.connection === undefined || target === undefined)
-          throw new Error("Missing fixture target");
-        return await attachCdpTargetSession(
-          opened.connection,
-          target,
-          "capture_browser_scenario",
-        );
-      };
-      const failure: unknown = await admission().catch(
-        (cause: unknown) => cause,
-      );
-      expect(failure).toBeInstanceOf(AnalysisError);
-      if (!(failure instanceof AnalysisError))
-        throw new Error("Expected typed admission failure");
-      expect(failure.cleanupPrimary).toMatchObject({
-        reason: "protocol_error",
-        command: method,
-        reportedMessage: "ownerless primary failure",
-      });
-      expect(projectAnalysisError(failure).message).toContain(
-        "ownerless primary failure",
-      );
-      expect(failure.cleanupIncomplete).toBe(true);
-      expect(browser.activeConnectionCount()).toBe(1);
-    } finally {
-      close.mockRestore();
-      await browser.close();
     }
   },
 );

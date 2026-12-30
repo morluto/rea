@@ -6,6 +6,8 @@ import { projectAnalysisError } from "../../../domain/analysisErrorProjection.js
 import { createHash } from "node:crypto";
 import { readFile, writeFile, open } from "node:fs/promises";
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../../../tests/support/closedAfterTest.js";
 import { ArtifactResourceScope } from "../../../resources/ArtifactResourceScope.js";
 import { PlaywrightTraceDecoder } from "./PlaywrightTraceDecoder.js";
 import { playwrightTraceFixture } from "../../../../tests/fixtures/playwrightTrace.js";
@@ -96,6 +98,26 @@ it("reads a trace ZIP after a preamble and hashes the complete file", async () =
     );
   });
 });
+
+it.each(["plain notes, not a trace archive\n", ""])(
+  "refuses %j as something other than a trace archive",
+  async (text) => {
+    const root = await createTestTempDirectory("rea-playwright-non-zip-");
+    const path = join(root, "trace.zip");
+    await writeFile(path, text);
+    await withTraceResources(async (resources) => {
+      const result = await new PlaywrightTraceDecoder(resources).inspect(
+        path,
+        playwrightTraceLimits(),
+      );
+      if (result.ok) throw new Error("Expected a refusal");
+      expect(result.error).toMatchObject({
+        _tag: "AnalysisTargetFailureError",
+        failure: { kind: "unrecognized", format: "playwright-trace" },
+      });
+    });
+  },
+);
 
 const header =
   JSON.stringify({ type: "context-options", version: 10, origin: "library" }) +
@@ -281,23 +303,19 @@ it("refuses other declared trace versions with verified archive identity", async
 });
 
 it("preserves opaque pre-cancellation without reading or claiming a source snapshot", async () => {
-  const resources = new ArtifactResourceScope();
+  const resources = closedAfterTest(new ArtifactResourceScope());
   const controller = new AbortController();
   const reason = { reason: "owned caller" };
   controller.abort(reason);
-  try {
-    const result = await new PlaywrightTraceDecoder(resources).inspect(
-      "/unused.zip",
-      playwrightTraceLimits(),
-      controller.signal,
-    );
-    if (result.ok) throw new Error("Expected cancellation");
-    expect(result.error._tag).toBe("AnalysisCancelledError");
-    expect(result.error.cause).toBe(reason);
-    expect(result.error.partialObservation).toBeUndefined();
-  } finally {
-    await resources.close();
-  }
+  const result = await new PlaywrightTraceDecoder(resources).inspect(
+    "/unused.zip",
+    playwrightTraceLimits(),
+    controller.signal,
+  );
+  if (result.ok) throw new Error("Expected cancellation");
+  expect(result.error._tag).toBe("AnalysisCancelledError");
+  expect(result.error.cause).toBe(reason);
+  expect(result.error.partialObservation).toBeUndefined();
 });
 
 it("keeps unsafe numeric literals exact instead of rounding recorded times", async () => {

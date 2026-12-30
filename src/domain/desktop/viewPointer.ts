@@ -23,7 +23,7 @@ export type Located = ArraySteps &
   );
 
 export const xmlParentPointer = (pointer: string): string | undefined =>
-  /^(?<parent>.+)\/children\/[^/]+$/u.exec(pointer)?.groups?.parent;
+  /^(?<parent>.+)\/children\/[^/]+$/su.exec(pointer)?.groups?.parent;
 
 export const lastSelectorOf = (pointer: string): readonly Condition[] =>
   selectorOf(

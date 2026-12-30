@@ -11,6 +11,7 @@ import { releaseOwnedCleanup } from "../../tests/support/cleanupRelease.js";
 const CLOSE_RETRY = { operation: "close_binary" } as const;
 const RETRY_ACTION = cleanupRetryRemediation(CLOSE_RETRY);
 it("preserves the binary cleanup default and an explicitly owned nonbinary operation", () => {
+  expect(RETRY_ACTION).toContain(CLOSE_RETRY.operation);
   expect(new ProviderCleanupError("ghidra", ["database"], {}).operation).toBe(
     "close_binary",
   );

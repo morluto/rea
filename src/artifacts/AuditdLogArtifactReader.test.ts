@@ -684,3 +684,31 @@ it("reports no members to open", async () => {
   ).rejects.toBeInstanceOf(ArtifactReaderFailure);
   await reader.close();
 });
+
+it("refuses a log above the selected file size and reads it at the measured size", async () => {
+  const text = `${record("CWD", 1700000000, 123, 1000, 'cwd="/root"')}\n`;
+  const path = await writeLog("audit.log", text);
+  const size = Buffer.byteLength(text);
+  const inspect = async (file_bytes: number) => {
+    const reader = new AuditdLogArtifactReader(path, undefined, { file_bytes });
+    try {
+      await collectEntriesWithCoverage(reader);
+      return reader.formatMetadata();
+    } finally {
+      await reader.close();
+    }
+  };
+  await expect(inspect(size - 1)).rejects.toMatchObject({
+    reason: "limit",
+    boundary: "file-size",
+    readerLimit: {
+      parameter: "artifact_limits.auditd_log.file_bytes",
+      effective_value: size - 1,
+      required_value: size,
+      maximum: Number.MAX_SAFE_INTEGER,
+      applies_at: "next_operation",
+      can_increase: true,
+    },
+  });
+  expect(await inspect(size)).toMatchObject({ line_count: 1 });
+});

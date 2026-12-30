@@ -91,7 +91,8 @@ const validReport = (
   return entries.every(
     (entry) =>
       entry.index < coverage.total_entries &&
-      (entry.kind === "chained") === (entry.parent !== null) &&
+      (entry.kind === "chained" && entry.arm64 === undefined) ===
+        (entry.parent !== null) &&
       (entry.kind !== "primary" || entry.primary_index === entry.index) &&
       (entry.parent?.index ?? 0) < coverage.total_entries,
   );

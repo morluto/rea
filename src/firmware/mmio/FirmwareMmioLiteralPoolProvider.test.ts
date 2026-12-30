@@ -1,12 +1,14 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import {
   XML_ELEMENT_DEPTH_ALLOWANCE,
   XML_ELEMENT_DEPTH_LIMIT,
 } from "../../domain/xmlDocument.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
+import * as regions from "../../domain/firmware/firmwareLiteralPoolRegions.js";
 import * as scannerModule from "../../domain/firmware/firmwareLiteralPoolScanner.js";
 import { FIRMWARE_MMIO_BUDGETS } from "../../domain/firmware/firmwareMmio.js";
 import { FirmwareMmioProvider } from "./FirmwareMmioProvider.js";
@@ -24,6 +26,25 @@ const DEFAULTS = {
     FIRMWARE_MMIO_BUDGETS.max_svd_expanded_chars.default_value,
   max_file_bytes: FIRMWARE_MMIO_BUDGETS.max_file_bytes.default_value,
 } as const;
+
+const THUMB_INPUT = {
+  ...DEFAULTS,
+  architecture: "arm-thumb",
+  base_address: "0x08000000",
+} as const;
+const THUMB_IMAGE_BYTES = 192 * 1024;
+
+const thumbImage = async (): Promise<string> => {
+  const dir = await createTestTempDirectory("rea-literal-pools-provider-");
+  const path = join(dir, "large_thumb.bin");
+  const image = Buffer.alloc(THUMB_IMAGE_BYTES);
+  for (let offset = 0; offset < image.length - 8; offset += 2)
+    image.writeUInt16LE(0xbf00, offset);
+  image.writeUInt16LE(0x4800, 0);
+  image.writeUInt32LE(0xe000_ed08, 4);
+  await writeFile(path, image);
+  return path;
+};
 
 const thumb2LiteralLoads = (loadCount: number): Buffer => {
   const poolOff = loadCount * 4;
@@ -46,106 +67,86 @@ const thumb2LiteralLoads = (loadCount: number): Buffer => {
   return image;
 };
 
+const repeatedSvdLoads = async () => {
+  const dir = await createTestTempDirectory("rea-literal-pools-svd-");
+  const path = join(dir, "many_svd_loads.bin");
+  await writeFile(path, thumb2LiteralLoads(16_384));
+  const megaName = "S".repeat(1024 * 1024);
+  const svdXml = `<device><peripherals><peripheral><name>${megaName}</name><baseAddress>0x40000000</baseAddress><addressBlock><offset>0x0</offset><size>0x100</size><usage>registers</usage></addressBlock></peripheral></peripherals></device>`;
+  return {
+    ...DEFAULTS,
+    path,
+    architecture: "arm-thumb" as const,
+    base_address: "0x08000000",
+    svd_xml: svdXml,
+  };
+};
+
 describe("FirmwareMmioProvider literal-pool architectures", () => {
-  it("honors cancellation during literal-pool scanning and returns typed failures", async () => {
-    const dir = await createTestTempDirectory("rea-literal-pools-provider-");
-    const fwPath = join(dir, "large_thumb.bin");
-    const image = Buffer.alloc(192 * 1024, 0x00);
-    for (let p = 0; p < image.length - 8; p += 2) {
-      image.writeUInt16LE(0xbf00, p);
-    }
-    image.writeUInt16LE(0x4800, 0x00);
-    image.writeUInt32LE(0xe000_ed08, 0x04);
-    await writeFile(fwPath, image);
+  it("honors cancellation before and during literal-pool scanning", async () => {
+    const path = await thumbImage();
+    const provider = closedAfterTest(new FirmwareMmioProvider());
+    const input = { ...THUMB_INPUT, path };
 
-    const provider = new FirmwareMmioProvider();
+    const before = new AbortController();
+    const beforeReason = new Error("caller-cancelled-before-scan");
+    before.abort(beforeReason);
+    const beforeResult = await provider.inspect(input, {
+      signal: before.signal,
+    });
+    if (beforeResult.ok) throw new Error("Expected cancellation");
+    expect(beforeResult.error._tag).toBe("AnalysisCancelledError");
+    expect(beforeResult.error.cause).toBe(beforeReason);
 
-    const preAbort = new AbortController();
-    const preReason = new Error("caller-cancelled-before-scan");
-    preAbort.abort(preReason);
-    const cancelledBefore = await provider.inspect(
-      {
-        ...DEFAULTS,
-        path: fwPath,
-        architecture: "arm-thumb",
-        base_address: "0x08000000",
-      },
-      { signal: preAbort.signal },
-    );
-    expect(cancelledBefore.ok).toBe(false);
-    if (cancelledBefore.ok) throw new Error("expected pre-scan cancellation");
-    expect(cancelledBefore.error._tag).toBe("AnalysisCancelledError");
-    expect(cancelledBefore.error.cause).toBe(preReason);
-
-    const midAbort = new AbortController();
-    const midReason = new Error("caller-cancelled-mid-scan");
+    const during = new AbortController();
+    const duringReason = new Error("caller-cancelled-mid-scan");
     const realSteps = scannerModule.scanFirmwareLiteralPoolsSteps;
-    const scanSpy = vi
+    const scan = vi
       .spyOn(scannerModule, "scanFirmwareLiteralPoolsSteps")
-      .mockImplementationOnce(function* (opts) {
-        const inner = realSteps(opts);
-        let next = inner.next();
-        expect(next.done).toBe(false);
-        if (!next.done) {
-          midAbort.abort(midReason);
-          yield next.value;
-          next = inner.next();
-        }
-        while (!next.done) {
-          yield next.value;
-          next = inner.next();
-        }
-        return next.value;
+      .mockImplementationOnce(function* (options) {
+        const steps = realSteps(options);
+        const first = steps.next();
+        if (first.done) throw new Error("Expected the scan to yield");
+        during.abort(duringReason);
+        yield first.value;
+        return yield* steps;
       });
-    const cancelledMid = await provider.inspect(
-      {
-        ...DEFAULTS,
-        path: fwPath,
-        architecture: "arm-thumb",
-        base_address: "0x08000000",
-      },
-      { signal: midAbort.signal },
-    );
-    scanSpy.mockRestore();
-    expect(cancelledMid.ok).toBe(false);
-    if (cancelledMid.ok) throw new Error("expected mid-scan cancellation");
-    expect(cancelledMid.error._tag).toBe("AnalysisCancelledError");
-    expect(cancelledMid.error.cause).toBe(midReason);
-
-    const badAlign = await provider.inspect({
-      ...DEFAULTS,
-      path: fwPath,
-      architecture: "arm-thumb",
-      base_address: "0x08000001",
+    onTestFinished(() => scan.mockRestore());
+    const duringResult = await provider.inspect(input, {
+      signal: during.signal,
     });
-    expect(badAlign.ok).toBe(false);
-    if (badAlign.ok) throw new Error("expected alignment error");
-    expect(badAlign.error._tag).toBe("AnalysisInputError");
+    if (duringResult.ok) throw new Error("Expected cancellation");
+    expect(duringResult.error._tag).toBe("AnalysisCancelledError");
+    expect(duringResult.error.cause).toBe(duringReason);
+  });
 
-    const badSvd = await provider.inspect({
-      ...DEFAULTS,
-      path: fwPath,
-      architecture: "arm-thumb",
-      base_address: "0x08000000",
-      svd_xml: "<notDevice/>",
-    });
-    expect(badSvd.ok).toBe(false);
-    if (badSvd.ok) throw new Error("expected SVD format error");
-    expect(badSvd.error._tag).toBe("AnalysisInputError");
+  it.each([
+    ["an unaligned base address", { base_address: "0x08000001" }],
+    ["an SVD without a device", { svd_xml: "<notDevice/>" }],
+  ])("refuses %s as invalid input", async (_name, options) => {
+    const provider = closedAfterTest(new FirmwareMmioProvider());
+    expect(
+      await provider.inspect({
+        ...THUMB_INPUT,
+        path: await thumbImage(),
+        ...options,
+      }),
+    ).toMatchObject({ ok: false, error: { _tag: "AnalysisInputError" } });
+  });
 
-    const openDepth = "<cluster>".repeat(XML_ELEMENT_DEPTH_LIMIT);
-    const closeDepth = "</cluster>".repeat(XML_ELEMENT_DEPTH_LIMIT);
-    const deepXmlRes = await provider.inspect({
-      ...DEFAULTS,
-      path: fwPath,
-      architecture: "arm-thumb",
-      base_address: "0x08000000",
-      svd_xml: `<device>${openDepth}x${closeDepth}</device>`,
+  it("refuses SVD elements nested past the fixed XML depth", async () => {
+    const provider = closedAfterTest(new FirmwareMmioProvider());
+    const open = "<cluster>".repeat(XML_ELEMENT_DEPTH_LIMIT);
+    const close = "</cluster>".repeat(XML_ELEMENT_DEPTH_LIMIT);
+    const result = await provider.inspect({
+      ...THUMB_INPUT,
+      path: await thumbImage(),
+      svd_xml: `<device>${open}x${close}</device>`,
     });
-    expect(deepXmlRes.ok).toBe(false);
-    if (deepXmlRes.ok) throw new Error("expected XML depth constraint");
-    expect(deepXmlRes.error._tag).toBe("AnalysisResourceConstraintError");
-    expect(projectAnalysisError(deepXmlRes.error)).toMatchObject({
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("expected XML depth constraint");
+    expect(result.error._tag).toBe("AnalysisResourceConstraintError");
+    expect(projectAnalysisError(result.error)).toMatchObject({
       code: "resource_constraint",
       retryable: false,
       details: {
@@ -166,137 +167,117 @@ describe("FirmwareMmioProvider literal-pool architectures", () => {
         action: expect.stringContaining("no runtime override"),
       },
     });
+  });
 
-    const baseBlocks = Array.from(
+  const derivedSvd = () => {
+    const blocks = Array.from(
       { length: 20 },
-      (_, idx) =>
-        `<addressBlock><offset>0x${(idx * 16).toString(16)}</offset><size>0x4</size><usage>registers</usage></addressBlock>`,
+      (_, index) =>
+        `<addressBlock><offset>0x${(index * 16).toString(16)}</offset><size>0x4</size><usage>registers</usage></addressBlock>`,
     ).join("");
-    const derivedClones = Array.from(
+    const clones = Array.from(
       { length: 20 },
-      (_, idx) =>
-        `<peripheral derivedFrom="BASE_P"><name>P${String(idx)}</name><baseAddress>0x${(0x4000_0000 + (idx + 1) * 0x1000).toString(16)}</baseAddress></peripheral>`,
+      (_, index) =>
+        `<peripheral derivedFrom="BASE_P"><name>P${String(index)}</name><baseAddress>0x${(0x4000_0000 + (index + 1) * 0x1000).toString(16)}</baseAddress></peripheral>`,
     ).join("");
-    const svdLimitRes = await provider.inspect({
-      ...DEFAULTS,
-      path: fwPath,
-      architecture: "arm-thumb",
-      base_address: "0x08000000",
-      svd_xml: `<device><peripherals><peripheral><name>BASE_P</name><baseAddress>0x40000000</baseAddress>${baseBlocks}</peripheral>${derivedClones}</peripherals></device>`,
-      max_svd_xml_nodes: 300,
-    });
-    expect(svdLimitRes.ok).toBe(false);
-    if (svdLimitRes.ok) throw new Error("expected SVD expansion limit");
-    expect(svdLimitRes.error._tag).toBe("AnalysisResourceConstraintError");
-    expect(svdLimitRes.error.limit).toMatchObject({
-      control_kind: "parameter",
-      parameter: "max_svd_xml_nodes",
-      effective_value: 300,
-      required_value: 21 * 20,
-    });
+    return `<device><peripherals><peripheral><name>BASE_P</name><baseAddress>0x40000000</baseAddress>${blocks}</peripheral>${clones}</peripherals></device>`;
+  };
+  const clusterSvd = `<device><peripherals>${Array.from(
+    { length: 4 },
+    (_, index) =>
+      `<peripheral><name>CL_${String(index)}</name><baseAddress>0x${(0x4000_0000 + index * 0x10000).toString(16)}</baseAddress><registers><cluster><name>C%s</name><addressOffset>0x0</addressOffset><dim>200</dim><dimIncrement>0x8</dimIncrement><register><name>R0</name><addressOffset>0x0</addressOffset><size>32</size></register></cluster></registers></peripheral>`,
+  ).join("")}</peripherals></device>`;
 
-    const fourClustersXml = `<device><peripherals>${Array.from(
-      { length: 4 },
-      (_, i) =>
-        `<peripheral><name>CL_${String(i)}</name><baseAddress>0x${(0x4000_0000 + i * 0x10000).toString(16)}</baseAddress><registers><cluster><name>C%s</name><addressOffset>0x0</addressOffset><dim>200</dim><dimIncrement>0x8</dimIncrement><register><name>R0</name><addressOffset>0x0</addressOffset><size>32</size></register></cluster></registers></peripheral>`,
-    ).join("")}</peripherals></device>`;
-    const clusterBudgetRes = await provider.inspect({
-      ...DEFAULTS,
-      path: fwPath,
-      architecture: "arm-thumb",
-      base_address: "0x08000000",
-      svd_xml: fourClustersXml,
-      max_svd_xml_nodes: 500,
+  it.each([
+    {
+      name: "derived peripherals",
+      options: { svd_xml: derivedSvd(), max_svd_xml_nodes: 300 },
+      limit: {
+        parameter: "max_svd_xml_nodes",
+        effective_value: 300,
+        required_value: 21 * 20,
+      },
+    },
+    {
+      name: "expanded clusters",
+      options: { svd_xml: clusterSvd, max_svd_xml_nodes: 500 },
+      limit: {
+        parameter: "max_svd_xml_nodes",
+        effective_value: 500,
+        required_value: 1600,
+      },
+    },
+    {
+      name: "the image",
+      options: { max_file_bytes: 64 },
+      limit: {
+        parameter: "max_file_bytes",
+        effective_value: 64,
+        required_value: THUMB_IMAGE_BYTES,
+      },
+    },
+  ])("states the budget $name need", async ({ options, limit }) => {
+    const provider = closedAfterTest(new FirmwareMmioProvider());
+    const input = { ...THUMB_INPUT, path: await thumbImage(), ...options };
+    expect(await provider.inspect(input)).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisResourceConstraintError",
+        limit: { control_kind: "parameter", ...limit },
+      },
     });
-    expect(clusterBudgetRes.ok).toBe(false);
-    if (clusterBudgetRes.ok) throw new Error("expected cluster budget refusal");
-    expect(clusterBudgetRes.error.limit).toMatchObject({
-      control_kind: "parameter",
-      parameter: "max_svd_xml_nodes",
-      effective_value: 500,
-      required_value: 1600,
-    });
-    const clusterRetryRes = await provider.inspect({
-      ...DEFAULTS,
-      path: fwPath,
-      architecture: "arm-thumb",
-      base_address: "0x08000000",
-      svd_xml: fourClustersXml,
-      max_svd_xml_nodes: 1600,
-    });
-    expect(clusterRetryRes.ok).toBe(true);
+    expect(
+      await provider.inspect({
+        ...input,
+        [limit.parameter]: limit.required_value,
+      }),
+    ).toMatchObject({ ok: true });
+  });
 
-    const earlyXmlStopRes = await provider.inspect({
-      ...DEFAULTS,
-      path: fwPath,
-      architecture: "arm-thumb",
-      base_address: "0x08000000",
+  it("stops at the XML node budget without claiming a required value", async () => {
+    const provider = closedAfterTest(new FirmwareMmioProvider());
+    const result = await provider.inspect({
+      ...THUMB_INPUT,
+      path: await thumbImage(),
       svd_xml: `<device><peripherals>${"<peripheral/>".repeat(30)}</peripherals></device>`,
       max_svd_xml_nodes: 16,
     });
-    expect(earlyXmlStopRes.ok).toBe(false);
-    if (earlyXmlStopRes.ok) throw new Error("expected early XML node limit");
-    expect(earlyXmlStopRes.error.limit).toMatchObject({
+    if (result.ok) throw new Error("Expected an XML node limit");
+    expect(result.error.limit).toMatchObject({
       control_kind: "parameter",
       parameter: "max_svd_xml_nodes",
       effective_value: 16,
     });
-    expect(earlyXmlStopRes.error.limit).not.toHaveProperty("required_value");
+    expect(result.error.limit).not.toHaveProperty("required_value");
+  });
 
-    const fileLimitRes = await provider.inspect({
-      ...DEFAULTS,
-      path: fwPath,
-      architecture: "arm-thumb",
-      base_address: "0x08000000",
-      max_file_bytes: 64,
-    });
-    expect(fileLimitRes.ok).toBe(false);
-    if (fileLimitRes.ok) throw new Error("expected file size limit");
-    expect(fileLimitRes.error._tag).toBe("AnalysisResourceConstraintError");
-    expect(fileLimitRes.error.limit).toMatchObject({
-      control_kind: "parameter",
-      parameter: "max_file_bytes",
-      effective_value: 64,
-      required_value: image.length,
-    });
-
-    const longName = "P".repeat(2048);
-    const repLoads = Buffer.alloc(32, 0x00);
-    repLoads.writeUInt16LE(0x4803, 0x00);
-    repLoads.writeUInt16LE(0x4903, 0x02);
-    repLoads.writeUInt16LE(0x4a02, 0x04);
-    repLoads.writeUInt16LE(0x4b02, 0x06);
-    repLoads.writeUInt32LE(0x4000_0000, 0x10);
-    const repLoadsPath = join(dir, "rep_loads.bin");
-    await writeFile(repLoadsPath, repLoads);
-    const repLimitRes = await provider.inspect({
-      ...DEFAULTS,
-      path: repLoadsPath,
-      architecture: "arm-thumb",
-      base_address: "0x08000000",
-      svd_xml: `<device><peripherals><peripheral><name>${longName}</name><baseAddress>0x40000000</baseAddress><addressBlock><offset>0x0</offset><size>0x10</size><usage>registers</usage></addressBlock></peripheral></peripherals></device>`,
+  it("counts a peripheral name once per access against the result budget", async () => {
+    const provider = closedAfterTest(new FirmwareMmioProvider());
+    const dir = await createTestTempDirectory("rea-literal-pools-names-");
+    const path = join(dir, "repeated-loads.bin");
+    const loads = Buffer.alloc(32);
+    for (const [index, opcode] of [0x4803, 0x4903, 0x4a02, 0x4b02].entries())
+      loads.writeUInt16LE(opcode, index * 2);
+    loads.writeUInt32LE(0x4000_0000, 0x10);
+    await writeFile(path, loads);
+    const result = await provider.inspect({
+      ...THUMB_INPUT,
+      path,
+      svd_xml: `<device><peripherals><peripheral><name>${"P".repeat(2048)}</name><baseAddress>0x40000000</baseAddress><addressBlock><offset>0x0</offset><size>0x10</size><usage>registers</usage></addressBlock></peripheral></peripherals></device>`,
       max_representation_bytes: 4096,
     });
-    expect(repLimitRes.ok).toBe(false);
-    if (repLimitRes.ok) throw new Error("expected representation byte limit");
-    expect(repLimitRes.error._tag).toBe("AnalysisResourceConstraintError");
-    expect(repLimitRes.error.limit).toMatchObject({
-      control_kind: "parameter",
-      parameter: "max_representation_bytes",
-      effective_value: 4096,
-      required_value: expect.any(Number),
+    if (result.ok) throw new Error("Expected a result byte limit");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisResourceConstraintError",
+      limit: {
+        control_kind: "parameter",
+        parameter: "max_representation_bytes",
+        effective_value: 4096,
+        required_value: expect.any(Number),
+      },
     });
-    const repLimit = repLimitRes.error.limit;
-    if (
-      repLimit === undefined ||
-      !("required_value" in repLimit) ||
-      typeof repLimit.required_value !== "number"
-    ) {
-      throw new Error("expected parameter limit with numeric required_value");
-    }
-    expect(repLimit.required_value).toBeGreaterThan(4 * 2048);
-
-    await provider.close();
+    const { required_value } = result.error.limit as { required_value: number };
+    expect(required_value).toBeGreaterThan(4 * 2048);
   });
 
   it("completes a default call past 16384 loads, which an ESP32 IROM segment exceeds", async () => {
@@ -320,56 +301,48 @@ describe("FirmwareMmioProvider literal-pool architectures", () => {
     await provider.close();
   });
 
-  it("cancels promptly on 16384 repeated 1 MiB SVD peripheral attributions without string-hash stalls", async () => {
-    const dir = await createTestTempDirectory("rea-literal-pools-svd-cancel-");
-    const provider = new FirmwareMmioProvider();
-    const image = thumb2LiteralLoads(16_384);
-    const binPath = join(dir, "many_svd_loads.bin");
-    await writeFile(binPath, image);
-
-    const megaName = "S".repeat(1024 * 1024);
-    const svdXml = `<device><peripherals><peripheral><name>${megaName}</name><baseAddress>0x40000000</baseAddress><addressBlock><offset>0x0</offset><size>0x100</size><usage>registers</usage></addressBlock></peripheral></peripherals></device>`;
-
+  it("honors caller cancellation while attributing repeated loads to the same SVD peripheral", async () => {
+    const input = await repeatedSvdLoads();
+    const provider = closedAfterTest(new FirmwareMmioProvider());
     const controller = new AbortController();
-    const abortReason = { reason: "cancel-during-repeated-svd" };
-    const timer = setTimeout(() => controller.abort(abortReason), 10);
-    const started = performance.now();
-    const res = await provider.inspect(
-      {
-        ...DEFAULTS,
-        path: binPath,
-        architecture: "arm-thumb",
-        base_address: "0x08000000",
-        svd_xml: svdXml,
-      },
-      { signal: controller.signal },
-    );
-    clearTimeout(timer);
-    const elapsedMs = performance.now() - started;
-
-    expect(res.ok).toBe(false);
-    expect(elapsedMs).toBeLessThan(1500);
-    await provider.close();
+    const reason = new Error("cancel during repeated SVD attribution");
+    const createClassifier = regions.createConstantClassifier;
+    let matches = 0;
+    let abort: NodeJS.Immediate | undefined;
+    const classifier = vi
+      .spyOn(regions, "createConstantClassifier")
+      .mockImplementationOnce((context) => {
+        const classify = createClassifier(context);
+        return (value) => {
+          const match = classify(value);
+          if (match.svdPeripheral !== null) {
+            matches += 1;
+            if (matches === 2)
+              abort = setImmediate(() => controller.abort(reason));
+          }
+          return match;
+        };
+      });
+    try {
+      const result = await provider.inspect(input, {
+        signal: controller.signal,
+      });
+      if (result.ok) throw new Error("expected cancellation");
+      expect(result.error._tag).toBe("AnalysisCancelledError");
+      expect(result.error.cause).toBe(reason);
+      expect(matches).toBe(2);
+    } finally {
+      clearImmediate(abort);
+      classifier.mockRestore();
+    }
   });
 
   it("refuses 16384 loads of one 1 MiB SVD peripheral name without rescanning the name per access", async () => {
-    const dir = await createTestTempDirectory("rea-literal-pools-svd-refuse-");
-    const provider = new FirmwareMmioProvider();
-    const binPath = join(dir, "many_svd_loads.bin");
-    await writeFile(binPath, thumb2LiteralLoads(16_384));
-    const megaName = "S".repeat(1024 * 1024);
-    const svdXml = `<device><peripherals><peripheral><name>${megaName}</name><baseAddress>0x40000000</baseAddress><addressBlock><offset>0x0</offset><size>0x100</size><usage>registers</usage></addressBlock></peripheral></peripherals></device>`;
-
+    const input = await repeatedSvdLoads();
+    const provider = closedAfterTest(new FirmwareMmioProvider());
     const started = performance.now();
-    const res = await provider.inspect({
-      ...DEFAULTS,
-      path: binPath,
-      architecture: "arm-thumb",
-      base_address: "0x08000000",
-      svd_xml: svdXml,
-    });
+    const res = await provider.inspect(input);
     const elapsedMs = performance.now() - started;
-    await provider.close();
 
     if (res.ok) throw new Error("expected representation refusal");
     expect(res.error.limit).toMatchObject({

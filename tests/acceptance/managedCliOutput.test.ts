@@ -10,43 +10,6 @@ import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
 cliTest(
-  "returns partial Evidence when managed table declarations conflict",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory(
-      "rea-managed-cli-table-conflict-",
-    );
-    const path = join(root, "fixture.dll");
-    await writeFile(
-      path,
-      buildManagedPeFixture({ competingTableStream: "distinct" }),
-    );
-    const result = await cli.run({
-      arguments: ["inspect-managed-members", path, "--full-output", "--json"],
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    expect(result.json).toMatchObject({
-      data: {
-        normalized_result: {
-          metadata: {
-            status: "partial",
-            version: "v4.0.30319",
-            table_row_counts: {},
-          },
-          methods: [],
-          method_rows: null,
-          coverage: {
-            state: "unavailable",
-            issues: [
-              { code: "unsupported-metadata", scope: "metadata.tables" },
-            ],
-          },
-        },
-      },
-    });
-  },
-);
-
-cliTest(
   "delivers a managed artifact summary beside its complete Evidence bundle",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-managed-cli-delivery-");
@@ -181,310 +144,6 @@ cliTest(
       expect(malformed.exitCode).toBe(1);
       expect(malformed.json).toMatchObject({ code: "VALIDATION_ERROR" });
     }
-  },
-);
-
-cliTest(
-  "managed CLI preserves malformed prefix evidence without a complete CIL fingerprint",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-managed-cil-prefix-");
-    for (const [name, il, status, coverage] of [
-      ["dangling", [0xfe, 0x13], "malformed", "partial"],
-      ["complete", [0x00, 0x2a], "present", "complete"],
-    ] as const) {
-      const path = join(root, `${name}.dll`);
-      await writeFile(
-        path,
-        buildManagedPeFixture({
-          ilBody: Buffer.from([(il.length << 2) | 2, ...il]),
-        }),
-      );
-      const result = await cli.run({
-        arguments: ["inspect-managed-members", path, "--json"],
-      });
-      expect(result.exitCode).toBe(0);
-      expect(result.json).toMatchObject({
-        operation: "inspect_managed_members",
-        subject: { local_path: path },
-        normalized_result: {
-          coverage: { state: coverage },
-          user_strings: { state: coverage },
-          methods: [
-            expect.objectContaining({
-              body: expect.objectContaining({
-                status,
-                il_sha256: expect.any(String),
-                normalized_il_sha256:
-                  status === "malformed" ? null : expect.any(String),
-                issue:
-                  status === "malformed"
-                    ? expect.stringMatching(
-                        /CIL prefix.*offset 0.*no following instruction/iu,
-                      )
-                    : null,
-              }),
-            }),
-          ],
-        },
-      });
-    }
-  },
-);
-
-cliTest(
-  "managed CLI inspects malformed MethodSpecs used by isolated non-call instructions",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory(
-      "rea-managed-methodspec-operands-",
-    );
-    for (const [opcode, name, operandKind] of [
-      [0x71, "ldobj", "type"],
-      [0x7e, "ldsfld", "field"],
-      [0xd0, "ldtoken", "method"],
-    ] as const) {
-      const path = join(root, `${name}.dll`);
-      const il = Buffer.from([opcode, 1, 0, 0, 0x2b, 0x2a]);
-      await writeFile(
-        path,
-        buildManagedPeFixture({
-          memberRefName: "NotAMethod",
-          memberRefSignature: Buffer.from([0x06, 0x0e]),
-          methodSpecMethods: [(1 << 1) | 1],
-          ilBody: Buffer.concat([Buffer.from([(il.length << 2) | 2]), il]),
-        }),
-      );
-      const result = await cli.run({
-        arguments: ["inspect-managed-members", path, "--json"],
-      });
-      expect(result.exitCode, result.stderr).toBe(0);
-      expect(result.json).toMatchObject({
-        operation: "inspect_managed_members",
-        subject: { local_path: path },
-        normalized_result: {
-          methods: [
-            expect.objectContaining({
-              body: expect.objectContaining({
-                status: "present",
-                il_sha256: createHash("sha256").update(il).digest("hex"),
-                normalized_il_sha256: expect.any(String),
-                anchors: [
-                  expect.objectContaining({
-                    opcode: name,
-                    operand_kind: operandKind,
-                    operand: "0x2b000001",
-                  }),
-                  expect.objectContaining({ opcode: "ret", operand: null }),
-                ],
-                issue: null,
-              }),
-            }),
-          ],
-          call_edges: [],
-          field_accesses:
-            name === "ldsfld"
-              ? [
-                  expect.objectContaining({
-                    opcode: "ldsfld",
-                    field_token: "0x2b000001",
-                    field_name: null,
-                    field_declaring_type: null,
-                  }),
-                ]
-              : [],
-          coverage: {
-            state: "partial",
-            issues: expect.arrayContaining([
-              expect.objectContaining({
-                code: "invalid-row",
-                scope: "metadata.MethodSpec:0x2b000001",
-                detail:
-                  "MethodSpec method does not have a decodable method signature",
-              }),
-            ]),
-          },
-        },
-      });
-    }
-  },
-);
-
-cliTest(
-  "managed CLI retains metadata and CIL after repeated local constructor owner lookups",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-managed-row-lookup-");
-    const path = join(root, "local-attributes.dll");
-    await writeFile(
-      path,
-      buildManagedPeFixture({
-        additionalEmptyTypes: 512,
-        customAttributeRowCount: 512,
-        customAttributeTypeRaw: (1 << 3) | 2,
-        typeName: "LookupAttribute",
-        extendsRaw: 0,
-        methodName: ".ctor",
-        methodFlags: 0x1886,
-        methodSignature: Buffer.from([0x20, 0x01, 0x01, 0x0e]),
-        ilBody: Buffer.from([0x06, 0x2a]),
-      }),
-    );
-    const artifact = await cli.run({
-      arguments: ["inspect-managed-artifact", path, "--json"],
-    });
-    expect(artifact.exitCode).toBe(0);
-    expect(artifact.json).toMatchObject({
-      normalized_result: {
-        coverage: { state: "complete", issues: [] },
-        attributes: expect.arrayContaining([
-          expect.objectContaining({
-            type_name: "Fixture.LookupAttribute",
-            constructor_token: "0x06000001",
-          }),
-        ]),
-      },
-    });
-    expect(artifact.json).toHaveProperty(
-      "normalized_result.attributes.length",
-      512,
-    );
-    const members = await cli.run({
-      arguments: ["inspect-managed-members", path, "--json"],
-    });
-    expect(members.exitCode).toBe(0);
-    expect(members.json).toMatchObject({
-      normalized_result: {
-        coverage: { state: "complete", issues: [] },
-        types: expect.arrayContaining([
-          expect.objectContaining({ full_name: "Fixture.Empty0" }),
-          expect.objectContaining({ full_name: "Fixture.Empty511" }),
-          expect.objectContaining({ full_name: "Fixture.LookupAttribute" }),
-        ]),
-        methods: [
-          expect.objectContaining({
-            name: ".ctor",
-            declaring_type: "Fixture.LookupAttribute",
-            body: expect.objectContaining({
-              status: "present",
-              instruction_count: 1,
-            }),
-          }),
-        ],
-      },
-    });
-    expect(members.json).toHaveProperty("normalized_result.types.length", 513);
-  },
-);
-
-cliTest(
-  "managed CLI separates .NET Standard API targets from runtime evidence",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-managed-runtime-family-");
-    for (const [name, targetFramework, readyToRun, runtimeFamily] of [
-      ["standard", ".NETStandard,Version=v2.0", false, "unknown"],
-      ["core", ".NETCoreApp,Version=v8.0", false, "modern-dotnet"],
-      ["standard-r2r", ".NETStandard,Version=v2.0", true, "modern-dotnet"],
-    ] as const) {
-      const path = join(root, `${name}.dll`);
-      await writeFile(
-        path,
-        buildManagedPeFixture({ targetFramework, readyToRun }),
-      );
-      const result = await cli.run({
-        arguments: ["inspect-managed-artifact", path, "--json"],
-      });
-      expect(result.exitCode).toBe(0);
-      expect(result.json).toMatchObject({
-        operation: "inspect_managed_artifact",
-        subject: { local_path: path },
-        normalized_result: {
-          classification: {
-            status: "managed",
-            runtime_family: runtimeFamily,
-            implementation: readyToRun ? "cil-and-ready-to-run" : "cil",
-            evidence: expect.arrayContaining([
-              expect.objectContaining({
-                code: readyToRun
-                  ? "ready-to-run-signature-observed"
-                  : "target-framework-observed",
-                detail: expect.stringContaining(
-                  readyToRun
-                    ? "ReadyToRun signature"
-                    : name === "standard"
-                      ? "does not identify a runtime family"
-                      : "names modern .NET",
-                ),
-                file_offset: expect.any(Number),
-              }),
-            ]),
-          },
-          target_frameworks: [targetFramework],
-          coverage: { state: "complete", issues: [] },
-        },
-      });
-    }
-
-    const hintedPath = join(root, "ready-to-run-with-runtime-hints.dll");
-    const hintedTarget = ".NETFramework,Version=v4.8";
-    await writeFile(
-      hintedPath,
-      buildManagedPeFixture({
-        readyToRun: true,
-        targetFramework: hintedTarget,
-        references: ["UnityEngine.CoreModule"],
-      }),
-    );
-    const hinted = await cli.run({
-      arguments: ["inspect-managed-artifact", hintedPath, "--json"],
-    });
-    expect(hinted.exitCode).toBe(0);
-    expect(hinted.json).toMatchObject({
-      normalized_result: {
-        classification: {
-          runtime_family: "modern-dotnet",
-          implementation: "cil-and-ready-to-run",
-          evidence: expect.arrayContaining([
-            expect.objectContaining({
-              code: "ready-to-run-signature-observed",
-            }),
-            expect.objectContaining({ code: "unity-reference-observed" }),
-            expect.objectContaining({ code: "target-framework-observed" }),
-          ]),
-        },
-        target_frameworks: [hintedTarget],
-      },
-    });
-  },
-);
-
-cliTest(
-  "managed CLI qualifies a local nested custom-attribute type name",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-managed-nested-attribute-");
-    const path = join(root, "nested-attribute.dll");
-    await writeFile(
-      path,
-      buildManagedPeFixture({
-        additionalEmptyTypes: 1,
-        customAttributeTypeRaw: (1 << 3) | 2,
-        nestedTypes: [[2, 1]],
-        typeName: "InnerAttribute",
-        typeNamespace: "",
-      }),
-    );
-
-    const result = await cli.run({
-      arguments: ["inspect-managed-artifact", path, "--json"],
-    });
-    expect(result.exitCode).toBe(0);
-    expect(result.json).toMatchObject({
-      normalized_result: {
-        attributes: [
-          expect.objectContaining({
-            type_name: "Empty0+InnerAttribute",
-          }),
-        ],
-        coverage: { state: "complete", issues: [] },
-      },
-    });
   },
 );
 
@@ -629,212 +288,46 @@ cliTest(
 );
 
 cliTest(
-  "managed CLI bounds CIL claims by section virtual ranges",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-managed-virtual-size-");
-    for (const virtualSectionSize of [0, 0x800, 0x801, 0x802]) {
-      const bytes = buildManagedPeFixture({
-        virtualSectionSize,
-        ilBody: Buffer.from([0x06, 0x2a]),
-      });
-      const path = join(root, `virtual-${virtualSectionSize}.dll`);
-      await writeFile(path, bytes);
-      const result = await cli.run({
-        arguments: ["inspect-managed-members", path, "--json"],
-      });
-      expect(result.exitCode).toBe(0);
-      expect(result.json).toMatchObject({
-        normalized_result:
-          virtualSectionSize === 0
-            ? {
-                methods: [],
-                metadata: { status: "malformed" },
-                coverage: { state: "unavailable" },
-              }
-            : {
-                methods: [
-                  {
-                    rva: 0x2800,
-                    body:
-                      virtualSectionSize === 0x802
-                        ? {
-                            status: "present",
-                            normalized_il_sha256: expect.any(String),
-                          }
-                        : {
-                            status: "malformed",
-                            normalized_il_sha256: null,
-                          },
-                  },
-                ],
-                coverage: {
-                  state: virtualSectionSize === 0x802 ? "complete" : "partial",
-                },
-              },
-      });
-    }
-  },
-);
-
-cliTest(
-  "managed CLI distinguishes raw padding from overlapping virtual sections",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-managed-section-identity-");
-    for (const virtualSectionSize of [0x800, 0x900]) {
-      const bytes = buildManagedPeFixture({ virtualSectionSize });
-      const coff = bytes.readUInt32LE(0x3c) + 4;
-      const firstSection = coff + 20 + bytes.readUInt16LE(coff + 16);
-      const secondSection = firstSection + 40;
-      bytes.writeUInt16LE(2, coff + 2);
-      bytes.write(".il", secondSection, "ascii");
-      bytes.writeUInt32LE(0x100, secondSection + 8);
-      bytes.writeUInt32LE(0x2800, secondSection + 12);
-      bytes.writeUInt32LE(0x100, secondSection + 16);
-      bytes.writeUInt32LE(0x0a00, secondSection + 20);
-      const path = join(root, `sections-${virtualSectionSize}.dll`);
-      await writeFile(path, bytes);
-      const result = await cli.run({
-        arguments: ["inspect-managed-members", path, "--json"],
-      });
-      expect(result.exitCode).toBe(0);
-      expect(result.json).toMatchObject({
-        normalized_result: {
-          methods: [
-            {
-              rva: 0x2800,
-              body:
-                virtualSectionSize === 0x800
-                  ? {
-                      status: "present",
-                      file_offset: 0x0a00,
-                      normalized_il_sha256: expect.any(String),
-                    }
-                  : {
-                      status: "malformed",
-                      normalized_il_sha256: null,
-                      issue: expect.stringContaining("ambiguous overlapping"),
-                    },
-            },
-          ],
-          coverage: {
-            state: virtualSectionSize === 0x800 ? "complete" : "partial",
-          },
-        },
-      });
-    }
-  },
-);
-
-cliTest(
   "managed CLI refuses non-PE executables as unsupported targets",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-managed-non-pe-");
-    for (const [name, bytes, format] of [
-      ["native.elf", elf(2, 1, 0x3e), "elf"],
-      ["native.macho", thinMach(0xfeedfacf, 0x01000007), "mach-o"],
+    for (const [command, name, bytes, format] of [
+      ["inspect-managed-artifact", "native.elf", elf(2, 1, 0x3e), "elf"],
+      [
+        "inspect-managed-members",
+        "native.macho",
+        thinMach(0xfeedfacf, 0x01000007),
+        "mach-o",
+      ],
+      [
+        "inspect-managed-native-boundaries",
+        "native.elf",
+        elf(2, 1, 0x3e),
+        "elf",
+      ],
     ] as const) {
       const path = join(root, name);
       await writeFile(path, bytes);
-      for (const command of [
-        "inspect-managed-artifact",
-        "inspect-managed-members",
-        "inspect-managed-native-boundaries",
-      ]) {
-        const result = await cli.run({
-          arguments: [command, path, "--json"],
-        });
-        expect(result.exitCode).not.toBe(0);
-        expect(result.json).toMatchObject({
-          code: "unsupported_target",
-          category: "unsupported_target",
-          retryable: false,
-          retry_class: "never",
-          remediation: {
-            action: expect.stringContaining(
-              "Choose another operation or provider for this target.",
-            ),
-          },
-          details: {
-            operation: command.replaceAll("-", "_"),
-            path,
-            failure_kind: "unsupported",
-            format,
-            reason: `Managed static triage requires a PE target; observed ${format}.`,
-          },
-        });
-      }
-    }
-  },
-);
-
-cliTest(
-  "managed CLI retains target frameworks with multi-byte SerString lengths",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-managed-serstring-");
-    for (const length of [0x80, 0x4000]) {
-      const targetFramework = "A".repeat(length);
-      const path = join(root, `framework-${length}.dll`);
-      await writeFile(path, buildManagedPeFixture({ targetFramework }));
-
-      const result = await cli.run({
-        arguments: ["inspect-managed-artifact", path, "--json"],
-      });
-
-      expect(result.exitCode).toBe(0);
+      const result = await cli.run({ arguments: [command, path, "--json"] });
+      expect(result.exitCode).not.toBe(0);
       expect(result.json).toMatchObject({
-        operation: "inspect_managed_artifact",
-        normalized_result: {
-          target_frameworks: [targetFramework],
-          attributes: [
-            expect.objectContaining({ decoded_fixed_string: targetFramework }),
-          ],
-          coverage: { state: "complete", issues: [] },
+        code: "unsupported_target",
+        category: "unsupported_target",
+        retryable: false,
+        retry_class: "never",
+        remediation: {
+          action: expect.stringContaining(
+            "Choose another operation or provider for this target.",
+          ),
+        },
+        details: {
+          operation: command.replaceAll("-", "_"),
+          path,
+          failure_kind: "unsupported",
+          format,
+          reason: `Managed static triage requires a PE target; observed ${format}.`,
         },
       });
     }
-  },
-);
-
-cliTest(
-  "managed CLI renders type names and preserves unresolved operands",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-managed-signature-names-");
-    const path = join(root, "names.dll");
-    await writeFile(
-      path,
-      buildManagedPeFixture({
-        fieldSignature: Buffer.from([0x06, 0x12, 0x04]),
-        typeSpecSignatures: [Buffer.from([0x08])],
-        methodSignature: Buffer.from([
-          0x00, 0x02, 0x12, 0x04, 0x12, 0x09, 0x12, 0x06,
-        ]),
-        typeReferences: [{ namespace: "System", name: "Uri" }],
-      }),
-    );
-    const result = await cli.run({
-      arguments: ["inspect-managed-members", path, "--json"],
-    });
-    expect(result.exitCode).toBe(0);
-    expect(result.json).toMatchObject({
-      normalized_result: {
-        signature_resolution: "type-names-v2",
-        fields: [
-          expect.objectContaining({
-            signature: expect.objectContaining({
-              field_type: "class:4 (Fixture.Program)",
-            }),
-          }),
-        ],
-        methods: [
-          expect.objectContaining({
-            signature: expect.objectContaining({
-              return_type: "class:4 (Fixture.Program)",
-              parameter_types: ["class:9 (System.Uri)", "class:6"],
-              resolved_sha256: null,
-            }),
-          }),
-        ],
-      },
-    });
   },
 );

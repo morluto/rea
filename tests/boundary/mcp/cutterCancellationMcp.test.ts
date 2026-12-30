@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../../support/listenOnLoopback.js";
 import { emptyCutterDiscovery } from "../../fixtures/cutterDiscovery.js";
 import { expect, it } from "vitest";
 import { phaseArrival, phaseGate } from "../../support/lifecycleHarness.js";
@@ -161,10 +162,7 @@ it("cancels active discovery sockets, stops queued probes and recovers on the sa
     socket.resume();
     if (connections === 8) probesConnected.arrive();
   });
-  await new Promise<void>((resolve) => peer.listen(0, "127.0.0.1", resolve));
-  const address = peer.address();
-  if (address === null || typeof address === "string")
-    throw new Error("Missing fixture port");
+  const address = await listenOnLoopback(peer);
   const paths: string[] = [];
   for (let index = 1; index <= 9; index++) {
     const session_id = `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
@@ -297,10 +295,7 @@ it.skipIf(process.platform === "win32")(
       },
       true,
     );
-    await new Promise<void>((resolve) => peer.listen(0, "127.0.0.1", resolve));
-    const address = peer.address();
-    if (address === null || typeof address === "string")
-      throw new Error("Missing listener");
+    const address = await listenOnLoopback(peer);
     await writeDescriptor(directory, sessionId, address.port, token);
     const service = new CutterBridgeService(
       new CutterBridgeClient({ REA_CUTTER_BRIDGE_DIR: directory }),

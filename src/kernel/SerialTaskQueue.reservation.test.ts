@@ -1,25 +1,17 @@
+import { setImmediate } from "node:timers/promises";
 import { expect, it } from "vitest";
 import { SerialTaskQueue } from "./SerialTaskQueue.js";
 
 it("keeps early releases behind an active queue owner", async () => {
   const queue = new SerialTaskQueue();
   const active = queue.reserveTurn();
-  const cancelled = queue.reserveTurn();
-  cancelled.releaseTurn();
-  let started = false;
-  let drained = false;
-  const drain = queue.drain().then(() => {
-    drained = true;
-  });
-  const later = queue.run(() => {
-    started = true;
-  });
-  await Promise.resolve();
-  expect(started).toBe(false);
-  expect(drained).toBe(false);
+  queue.reserveTurn().releaseTurn();
+  const events: string[] = [];
+  const drain = queue.drain().then(() => events.push("drained"));
+  const later = queue.run(() => events.push("started"));
+  await setImmediate();
+  expect(events).toEqual([]);
   active.releaseTurn();
-  await drain;
-  await later;
-  expect(started).toBe(true);
-  await queue.drain();
+  await Promise.all([drain, later]);
+  expect(events).toEqual(["drained", "started"]);
 });

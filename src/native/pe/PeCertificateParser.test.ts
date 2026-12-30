@@ -1,3 +1,4 @@
+import { repeatedCertificateSignedData } from "../../../tests/fixtures/peCertificateAllowance.js";
 import { parsePeCertificateFixture } from "../../../tests/fixtures/binaryDiagnostics/peCertificates.js";
 import { recordedByteSource } from "../../../tests/fixtures/recordedByteSource.js";
 import { createHash } from "node:crypto";
@@ -386,6 +387,40 @@ it("retains certificate and signer facts for ASCII TeletexString names", async (
   expect(report.limitations).toContainEqual(
     expect.stringMatching(/TeletexString.*ISO.8859.1.*not a full T.61/iu),
   );
+});
+
+it("reads TeletexString accents as ISO 8859-1 compatibility text", async () => {
+  const payload = pkcs7SignedDataFixture("é");
+  const nameAt = payload.indexOf(Buffer.from([0x0c, 0x02, 0xc3, 0xa9]));
+  expect(nameAt).toBeGreaterThanOrEqual(0);
+  Buffer.from([0x14, 0x02, 0xc2, 0x65]).copy(payload, nameAt);
+  const report = await parse(peCertificateFixture(false, payload));
+  expect(report.entries[0]?.pkcs7?.certificates[0]?.issuer.text).toBe(
+    "commonName=Âe, organizationName=REA Tests",
+  );
+  expect(report.limitations).toContainEqual(
+    expect.stringMatching(/TeletexString.*ISO.8859.1.*not a full T.61/iu),
+  );
+});
+
+it("rejects a non-minimal PKCS#7 content OID", async () => {
+  const payload = pkcs7SignedDataIndefiniteEnvelopeFixture();
+  expect([...payload.subarray(0, 5)]).toEqual([0x30, 0x80, 0x06, 0x09, 0x2a]);
+  const malformed = Buffer.concat([
+    payload.subarray(0, 3),
+    Buffer.from([0x0a, 0x80]),
+    payload.subarray(4),
+  ]);
+  await expect(parse(peCertificateFixture(false, malformed))).rejects.toThrow(
+    tableFailure("malformed", /Non-minimal OBJECT IDENTIFIER/u),
+  );
+});
+
+it("inventories repeated certificates within both decoder allowances", async () => {
+  const report = await parse(
+    peCertificateFixture(false, repeatedCertificateSignedData(200)),
+  );
+  expect(report.entries[0]?.pkcs7?.certificates).toHaveLength(200);
 });
 
 it.each([

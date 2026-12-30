@@ -139,7 +139,7 @@ export const SESSION_TOOL_CONTRACTS = [
   session(
     "import_evidence_bundle",
     toolEffects({ mutatesSession: true }),
-    "Read the JSON bundle at the supplied local path, validate every Evidence ID and canonical manifest, then atomically merge it. Imported content is data only and is never executed. Import restores registry entries present in the bundle; questions embedded in Evidence do not automatically become Unknown registry entries.",
+    "Validate the supplied Evidence bundle and atomically merge it. With snapshot: true, validate the entire analysis snapshot and merge its historical Evidence and Unknown revisions. Use snapshot imports for historical inspection in a target-free session. Import restores registry entries present in the bundle; questions embedded in Evidence do not automatically become Unknown registry entries.",
     importEvidenceBundleInputSchema,
   ),
   session(
@@ -164,13 +164,13 @@ export const SESSION_TOOL_CONTRACTS = [
   session(
     "compare_artifacts",
     artifactInspectionEffects,
-    'Compare complete artifact inventories by occurrence path, content identity, metadata and graph relations; root . identifies the outer container separately. Accepts complete inline Evidence, {kind:"retained-evidence",evidence_id} for inspect_artifact/nested inventory/retained summary, {kind:"evidence-file",path:"/absolute/bundle.json"} with optional evidence_id, or {kind:"path",path:"/absolute/dir"} to inventory a file or directory in place. Summaries resolve to their complete parent in that session/source bundle; summary facts alone are insufficient. Omitted detail or complete returns every recorded delta with both source identities. detail summary returns counts, status, manifest IDs and a parent_evidence_id for the complete comparison. To page changes, use inspect_analysis_view with kind artifact-comparison, offset, and limit. Coverage gaps remain truncated or unknown, never equivalence. Includes FIT and legacy uImage components.',
+    'Compare inventories by occurrence path, content, metadata and graph relations, including FIT and legacy uImage. Root . is the outer container. Use complete inline Evidence, {kind:"retained-evidence",evidence_id} for inspect_artifact or nested inventories, {kind:"evidence-file",path} with optional evidence_id, or {kind:"path",path} for a file or directory. Paths must be absolute. Pass summaries whose complete parent is in this session or bundle. Page changes via inspect_analysis_view with kind artifact-comparison, offset and limit. Gaps stay truncated or unknown, never equivalent.',
     artifactComparisonInputSchema,
   ),
   session(
     "cluster_artifacts",
     evidenceEffects,
-    'Cluster labelled artifact inventories by exact root bytes and shared content. Supply at least two inventory or inspection Evidence items inline or as {kind:"retained-evidence",evidence_id}. Summaries resolve to their complete parent. Incomplete, conflicting or incompatible inventories stay unplaced. Singletons need proven absence elsewhere. Retains Evidence and sources. max_members, max_index_nodes and max_working_bytes bound work. offset/limit page families only.',
+    'Group at least two labelled inventory or inspection Evidence records by exact root bytes and shared content. Supply inline or {kind:"retained-evidence",evidence_id}. Pass summaries whose parent is complete. Incomplete, conflicting or incompatible inventories stay unplaced. Singletons require proven absence elsewhere. Retains Evidence and sources. max_members, max_index_nodes and max_working_bytes bound work. offset/limit page families only.',
     artifactFamilyClusteringInputSchema,
   ),
   session(

@@ -32,12 +32,18 @@ function packIncompleteRange(range) {
     : range;
 }
 
+function hasTwoKeys(value) {
+  let count = 0;
+  let lastKey;
+  for (const key in value) {
+    if (++count > 2) return Object.keys(value).length === 2;
+    lastKey = key;
+  }
+  return count === 2 && Object.hasOwn(value, lastKey);
+}
+
 function plainRange(range) {
-  return (
-    Object.keys(range).length === 2 &&
-    Object.keys(range.start).length === 2 &&
-    Object.keys(range.end).length === 2
-  );
+  return hasTwoKeys(range) && hasTwoKeys(range.start) && hasTwoKeys(range.end);
 }
 
 function pack(range, lines) {
@@ -122,12 +128,15 @@ const branchKeys = ["loc", "type", "locations", "line"];
 
 function canOmitLine(row, expectedKeys) {
   if (row.line !== row.loc.start.line) return false;
-  const keys = Object.keys(row);
-  if (keys.length !== expectedKeys.length) return false;
-  for (let i = 0; i < keys.length; i++) {
-    if (keys[i] !== expectedKeys[i]) return false;
+  let count = 0;
+  for (const key in row) {
+    if (count === expectedKeys.length) return Object.keys(row).length === count;
+    if (key !== expectedKeys[count]) return false;
+    count++;
   }
-  return true;
+  return (
+    count === expectedKeys.length && Object.hasOwn(row, expectedKeys[count - 1])
+  );
 }
 
 function validRow(row) {

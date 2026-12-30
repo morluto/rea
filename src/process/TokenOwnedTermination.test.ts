@@ -77,32 +77,35 @@ const row = (
 });
 
 describe("terminateTokenOwnedProcesses", () => {
-  it("preserves the already-delivered group signal and exact owner when exit polling fails", async () => {
-    const file = await failedInspectionDescriptor();
-    const { host, signalGroup, signalProcess } = fakeHost(
-      [row(100, 100, "run")],
-      new Set([100]),
-    );
-    const identities = host.ownership.processIdentities!;
-    host.ownership.processIdentities = async (...args) => {
-      if (signalGroup.mock.calls.length > 0) throw file.failure;
-      return identities(...args);
-    };
-    const result = await terminateTokenOwnedProcesses(
-      { runId: "run", processGroupId: 100 },
-      1_000,
-      host,
-    );
-    expect(result).toMatchObject({
-      ok: false,
-      error: { launchGroupSignalled: true },
-    });
-    if (result.ok) throw new Error("Polling failure must remain explicit");
-    expect(result.error.cause).toBe(file.failure);
-    expect(signalGroup.mock.calls).toEqual([[100, "SIGTERM"]]);
-    expect(signalProcess).not.toHaveBeenCalled();
-    expect(file.handle.fd).toBeGreaterThanOrEqual(0);
-  });
+  it.each(["before signal", "during exit polling"] as const)(
+    "preserves the failed descriptor and signal outcome %s",
+    async (stage) => {
+      const file = await failedInspectionDescriptor();
+      const { host, signalGroup, signalProcess } = fakeHost(
+        [row(100, 100, "run")],
+        new Set([100]),
+      );
+      const polling = stage === "during exit polling";
+      const listing = vi.spyOn(host.ownership, "listProcesses");
+      const identities = host.ownership.processIdentities!;
+      host.ownership.processIdentities = async (...args) => {
+        if (!polling || signalGroup.mock.calls.length > 0) throw file.failure;
+        return identities(...args);
+      };
+      const result = await terminateTokenOwnedProcesses(
+        { runId: "run", processGroupId: 100 },
+        polling ? 1_000 : 0,
+        host,
+      );
+      if (result.ok) throw new Error("Inspection failure must remain explicit");
+      expect(result.error.launchGroupSignalled).toBe(polling);
+      expect(result.error.cause).toBe(file.failure);
+      expect(listing).toHaveBeenCalledOnce();
+      expect(signalGroup.mock.calls).toEqual(polling ? [[100, "SIGTERM"]] : []);
+      expect(signalProcess).not.toHaveBeenCalled();
+      expect(file.handle.fd).toBeGreaterThanOrEqual(0);
+    },
+  );
   it("sends SIGTERM to the launch group and to token carriers that left it, never to others", async () => {
     const { host, signalGroup, signalProcess } = fakeHost([
       row(100, 100, "run"),
@@ -136,7 +139,7 @@ describe("terminateTokenOwnedProcesses", () => {
     expect(
       await terminateTokenOwnedProcesses(
         { runId: "run", processGroupId: 100 },
-        1_000,
+        0,
         host,
       ),
     ).toEqual({ ok: true, value: { launchGroupSignalled: false } });
@@ -155,7 +158,7 @@ describe("terminateTokenOwnedProcesses", () => {
     expect(
       await terminateTokenOwnedProcesses(
         { runId: "run", processGroupId: 100 },
-        1_000,
+        0,
         host,
       ),
     ).toEqual({ ok: true, value: { launchGroupSignalled: false } });
@@ -176,7 +179,7 @@ describe("terminateTokenOwnedProcesses", () => {
     expect(
       await terminateTokenOwnedProcesses(
         { runId: "run", processGroupId: 100 },
-        1_000,
+        0,
         host,
       ),
     ).toEqual({ ok: true, value: { launchGroupSignalled: false } });

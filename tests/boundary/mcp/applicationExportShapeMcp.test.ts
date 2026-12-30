@@ -88,8 +88,8 @@ it("traces example semantic modules with their parsed artifact digests", async (
   const { client, close } = await createApplicationMcpHarness();
   onTestFinished(close);
   for (const application of [
-    JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE.left,
-    JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE.right,
+    JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE.input.left,
+    JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE.input.right,
   ]) {
     const analysis = javascriptApplicationAnalysisResultSchema.parse(
       application.normalized_result,

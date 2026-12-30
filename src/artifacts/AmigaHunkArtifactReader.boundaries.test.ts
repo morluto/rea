@@ -5,7 +5,7 @@ import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { amigaLoadFile } from "../domain/amigaHunk.fixture.js";
 import {
-  hasAmigaHunkMagic,
+  amigaHunkPrefixDecision,
   type AmigaHunkLimits,
 } from "../domain/amigaHunk.js";
 import type {
@@ -28,9 +28,9 @@ it("acquires the largest resident-library header in fewer than 40 reads", () => 
     probe.write(file.subarray(probe.length, probe.limit));
     reads++;
   }
-  expect(hasAmigaHunkMagic(probe.finish(file.length).prefix, file.length)).toBe(
-    true,
-  );
+  expect(
+    amigaHunkPrefixDecision(probe.finish(file.length).prefix, file.length),
+  ).toEqual({ state: "recognized" });
   expect(reads).toBeLessThan(40);
 });
 

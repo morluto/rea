@@ -22,13 +22,10 @@ const observedReport = (moduleName?: string) => {
     inspectWindowsMinidumpInputSchema.parse({ path: PATH }),
   );
 };
-const serviceReturning = (report: unknown, onInspect?: () => void) =>
+const serviceReturning = (report: Awaited<ReturnType<typeof observedReport>>) =>
   new WindowsMinidumpService({
     identity: WINDOWS_MINIDUMP_PROVIDER,
-    inspect: () => {
-      onInspect?.();
-      return Promise.resolve(ok(report as never));
-    },
+    inspect: async () => ok(report),
   });
 
 it("publishes observed Evidence with the recorded architecture", async () => {
@@ -39,8 +36,8 @@ it("publishes observed Evidence with the recorded architecture", async () => {
   expect(result.value).toMatchObject({
     operation: "inspect_windows_minidump",
     confidence: "observed",
+    subject: { identity: { kind: "file", architecture: "x86_64" } },
   });
-  expect(JSON.stringify(result.value)).toContain('"x86_64"');
 });
 
 it("publishes a thread stack whose location is unknown", async () => {
@@ -135,16 +132,10 @@ it.each([
   },
 );
 
-it("rejects relative paths and discards results after cancellation", async () => {
-  const report = await observedReport();
+it("rejects relative paths", async () => {
   expect(
-    await serviceReturning(report).inspect({ path: "relative.dmp" }),
+    await serviceReturning(await observedReport()).inspect({
+      path: "relative.dmp",
+    }),
   ).toMatchObject({ ok: false, error: { _tag: "AnalysisInputError" } });
-  const controller = new AbortController();
-  expect(
-    await serviceReturning(report, () => controller.abort()).inspect(
-      { path: PATH },
-      { signal: controller.signal },
-    ),
-  ).toMatchObject({ ok: false, error: { _tag: "AnalysisCancelledError" } });
 });

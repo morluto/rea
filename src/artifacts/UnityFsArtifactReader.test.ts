@@ -2,6 +2,7 @@ import {
   collectEntries,
   collectEntriesWithCoverage,
 } from "../../tests/fixtures/artifactEntries.js";
+import { lz4DistanceFixture } from "../../tests/fixtures/lz4Distance.js";
 import { buffer, text } from "node:stream/consumers";
 import { Worker } from "node:worker_threads";
 
@@ -169,6 +170,25 @@ describe("UnityFS payloads and malformed declarations", () => {
         if (entry === undefined) throw new Error("expected one entry");
         const stream = await reader.open(entry);
         expect((await buffer(stream)).equals(big)).toBe(true);
+      },
+    );
+  });
+
+  it("reads a liblz4 block with a 513-byte match distance", async () => {
+    const { source, encoded } = await lz4DistanceFixture();
+    await withReader(
+      buildUnityFs([{ path: "payload.bin", data: source }], {
+        blockCompression: 2,
+        blocksInfoCompression: 0,
+        encodeBlock: (input) => {
+          expect(input.equals(source)).toBe(true);
+          return encoded;
+        },
+      }),
+      async (reader) => {
+        const [entry] = await collectEntries(reader);
+        const bytes = await buffer(await reader.open(entry!));
+        expect(bytes.equals(source)).toBe(true);
       },
     );
   });
