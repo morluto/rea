@@ -193,12 +193,42 @@ it.each([
     missing: ["version", "authors", "description"],
   },
   {
+    fields: `<id>Lib</id><version>1.2.3</version><description>Demo</description>
+      <packageTypes><packageType name="SymbolsPackage" /></packageTypes>`,
+    expected: {
+      id: "Lib",
+      version: "1.2.3",
+      authors: null,
+      description: "Demo",
+    },
+    missing: [],
+  },
+  {
+    fields: `<packageTypes xmlns="urn:types">
+      <packageType name="Dependency" />
+      <packageType name=" symbolspackage " version="0.0" />
+    </packageTypes>`,
+    expected: { id: null, version: null, authors: null, description: null },
+    missing: ["id", "version", "description"],
+  },
+  {
+    fields: `<id>Lib</id><version>1.2.3</version><description>Demo</description>
+      <packageTypes><packageType name="SymbolsPackage" version="1.0" /></packageTypes>`,
+    expected: {
+      id: "Lib",
+      version: "1.2.3",
+      authors: null,
+      description: "Demo",
+    },
+    missing: ["authors"],
+  },
+  {
     fields: "",
     expected: { id: null, version: null, authors: null, description: null },
     missing: ["id", "version", "authors", "description"],
   },
 ])(
-  "reports missing fields $missing and preserves dependencies and ZIP members",
+  "reports missing fields $missing for $expected.id and preserves dependencies and ZIP members",
   async ({ fields, expected, missing }) => {
     const report = await parseFixtureReport(
       await nugetNupkgFixture({

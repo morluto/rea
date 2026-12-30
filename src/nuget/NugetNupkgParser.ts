@@ -332,6 +332,24 @@ const emptyNuspecMetadata = (): NuspecMetadata => ({
   dependency_groups: [],
 });
 
+const hasSymbolsPackageType = (metadata: Element): boolean => {
+  for (const types of iterateXmlChildElements(metadata, "packageTypes")) {
+    for (const type of iterateXmlChildElements(types, "packageType")) {
+      if (xmlTrimmedAttribute(type, "name")?.toLowerCase() !== "symbolspackage")
+        continue;
+      const version = type.getAttributeNS(null, "version");
+      if (version === null) return true;
+      const parts = version.split(".", 3);
+      if (
+        parts.length === 2 &&
+        parts.every((part) => /^[ \t\r\n]*[+-]?0+[ \t\r\n]*$/u.test(part))
+      )
+        return true;
+    }
+  }
+  return false;
+};
+
 const parseNuspecDocument = async (
   bytes: Uint8Array,
   limitations: string[],
@@ -373,7 +391,11 @@ const parseNuspecDocument = async (
     ),
   };
   const required = ["id", "version", "authors", "description"] as const;
-  const missing = required.filter((field) => identity[field] === null);
+  const missing = required.filter(
+    (field) =>
+      identity[field] === null &&
+      (field !== "authors" || !hasSymbolsPackageType(metadata)),
+  );
   if (missing.length > 0)
     limitations.push(NUPKG_LIMITATIONS.missingRequiredFields(missing));
   return {
