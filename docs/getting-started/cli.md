@@ -1522,6 +1522,22 @@ manifests before token counting or slicing. For example,
 `rea config --schema --json --filter-output options.type` prints
 `{"options":{"type":"object"}}`. The Markdown command index stays intact.
 
+`rea <command> --schema --format json` (or `--schema --json`) returns the
+input and global schemas (`args`, `options`, `globals`). When a command owns
+a result contract, the JSON document also includes `outputSchemas`. For a
+single contract, look up the CLI command name. For commands with several
+contracts, such as `analyze`, `search` and `guidance`, look up the canonical
+REA operation name. Other formats keep the input and global schemas only.
+
+For example, `validate-browser-scenario` accepts the same scenario as
+`capture-browser-scenario` and returns only `valid`, `actions` and `secrets`.
+Only the capture command advertises a result schema.
+
+Each JSON Schema uses Draft 2020-12 and describes the canonical result before
+`--full-output` adds the `{ok, data, meta}` envelope. With `--detail summary`
+and `--evidence_output`, CLI delivery uses `{summary, evidence_bundle}`. The
+canonical schema describes the MCP summary envelope `{summary, delivery}`.
+
 Check key presence separately from the command's exit status. For example:
 
 ```sh

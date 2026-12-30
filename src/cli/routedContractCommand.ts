@@ -83,11 +83,13 @@ export const contractInputBranch = <
   Name extends string,
   Branches extends readonly z.ZodObject[],
   Field extends string,
+  OutputSchema extends z.ZodType | undefined = undefined,
 >(
   contract: {
     readonly name: Name;
     readonly cli?: true;
     readonly inputSchema: z.ZodUnion<Branches>;
+    readonly outputSchema?: OutputSchema;
   },
   field: Field,
 ): {
@@ -97,6 +99,7 @@ export const contractInputBranch = <
     Branches[number],
     { readonly shape: { readonly [Key in Field]: z.ZodType } }
   >;
+  readonly outputSchema?: OutputSchema;
 } => {
   const branches = contract.inputSchema.options.filter((branch) =>
     Object.hasOwn(branch.shape, field),
@@ -110,6 +113,9 @@ export const contractInputBranch = <
       Branches[number],
       { readonly shape: { readonly [Key in Field]: z.ZodType } }
     >,
+    ...(contract.outputSchema === undefined
+      ? {}
+      : { outputSchema: contract.outputSchema }),
   };
 };
 
