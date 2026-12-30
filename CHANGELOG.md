@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Let cancelled ELF note, dependency, unwind, build-config and kernel-module inspections return while a previous file close finishes.
+
 - Report the path field and its byte offset in the containing file when a Godot pack member name is malformed. [#26868](https://github.com/morluto/rea/pull/26868) Thanks @2SinceJuly.
 
 - Let a cancelled file read return while REA finishes closing an earlier file.
