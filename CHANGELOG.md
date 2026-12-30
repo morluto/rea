@@ -14,6 +14,8 @@
 
 - Let a cancelled binary hardening inspection return while a previous file close finishes. [#26825](https://github.com/morluto/rea/pull/26825) Thanks @XiaoBinGan.
 
+- Let cancelled reference imports, directory reads and Git metadata reads return while earlier cleanup is retried. [#26900](https://github.com/morluto/rea/pull/26900) Thanks @XiaoBinGan.
+
 - Let a cancelled source map request return while REA retries an earlier file close. [#26843](https://github.com/morluto/rea/pull/26843) Thanks @XiaoBinGan.
 
 - Reject trailing text and noncanonical encodings on guidance cursors, section locators and MCP tool list cursors. [#26891](https://github.com/morluto/rea/pull/26891) Thanks @2SinceJuly.
