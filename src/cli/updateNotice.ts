@@ -55,17 +55,19 @@ const DEFAULT_REGISTRY = "https://registry.npmjs.org/";
 const npmUpdateSettings = ({ variables }: UpdateEnvironment) => {
   let registry = DEFAULT_REGISTRY;
   let notify = true;
+  let offline = false;
   for (const [key, value] of Object.entries(variables)) {
     if (!value) continue;
     const name = key.toLowerCase();
     if (name === "npm_config_registry") registry = value;
+    else if (name === "npm_config_offline") offline = value.trim() === "true";
     else if (
       name === "npm_config_update_notifier" ||
       name === "npm_config_update-notifier"
     )
       notify = value.trim() !== "false";
   }
-  return { registry, notify };
+  return { registry, notify, offline };
 };
 
 const updateRegistry = (registry: string) => {
@@ -274,7 +276,7 @@ export const availableUpdate = (
   const ci = variable(environment, "CI");
   if (variable(environment, "NO_UPDATE_NOTIFIER") || (ci && ci !== "false"))
     return undefined;
-  const { registry, notify } = npmUpdateSettings(environment);
+  const { registry, notify, offline } = npmUpdateSettings(environment);
   if (!notify) return undefined;
   const target = updatePackage(cli, version);
   if (target === undefined) return undefined;
@@ -284,9 +286,10 @@ export const availableUpdate = (
   const cached = readCache(file, registryKey);
   const checkedAt = Date.now();
   if (
-    cached === undefined ||
-    checkedAt < cached.checkedAt ||
-    checkedAt - cached.checkedAt >= REFRESH_INTERVAL_MS
+    !offline &&
+    (cached === undefined ||
+      checkedAt < cached.checkedAt ||
+      checkedAt - cached.checkedAt >= REFRESH_INTERVAL_MS)
   )
     scheduleRefresh(
       file,
@@ -333,13 +336,13 @@ export const refreshUpdateCache = async (
   environment: UpdateEnvironment,
 ): Promise<void> => {
   try {
+    const { registry, offline } = npmUpdateSettings(environment);
+    if (offline) return;
     const target = updatePackage(cli, version);
     if (target === undefined) return;
     const file = cacheFile(environment, target.name);
     if (file === undefined) return;
-    const { base, registryKey } = updateRegistry(
-      npmUpdateSettings(environment).registry,
-    );
+    const { base, registryKey } = updateRegistry(registry);
     const response = await fetch(
       new URL(encodeURIComponent(target.name), base),
       {
