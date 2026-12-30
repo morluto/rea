@@ -36,5 +36,13 @@ export const artifactNameForClassification = (
     ? selectedPath
     : canonicalPath;
 
+export const selectsAsarArchive = (
+  selectedPath: string,
+  canonicalPath: string,
+): boolean =>
+  namedArtifactFormat(
+    artifactNameForClassification(selectedPath, canonicalPath),
+  ) === "asar";
+
 export const asarUnpackedPath = (archive: string): string =>
   `${archive}.unpacked`;
