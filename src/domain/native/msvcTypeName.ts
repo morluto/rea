@@ -54,11 +54,11 @@ const POINTERS: Readonly<Record<string, readonly [string, string]>> = {
   $$Q: ["&&", ""],
 };
 
-const QUALIFIERS: Readonly<Record<string, string>> = {
-  A: "",
-  B: " const",
-  C: " volatile",
-  D: " const volatile",
+const QUALIFIERS: Readonly<Record<string, readonly string[]>> = {
+  A: [],
+  B: ["const"],
+  C: ["volatile"],
+  D: ["const", "volatile"],
 };
 
 interface TypeText {
@@ -74,6 +74,9 @@ interface References {
 class UnreadableName extends Error {}
 
 const references = (): References => ({ names: new Map(), parameters: [] });
+
+const spaced = (text: string): string =>
+  /[*&]$/u.test(text) ? text : `${text} `;
 
 const joined = ({ before, after }: TypeText): string => before + after;
 
@@ -231,23 +234,21 @@ class MsvcTypeNameReader {
   #qualified(): TypeText {
     const qualifier = this.#oneOf(QUALIFIERS) ?? this.#fail();
     const { before, after } = this.#type();
-    return { before: before + qualifier, after };
+    const held = /(?:\b(?:const|volatile) ?)*$/u.exec(before)?.[0] ?? "";
+    const added = qualifier.filter((word) => !held.includes(word)).join(" ");
+    return { before: added === "" ? before : spaced(before) + added, after };
   }
 
   #pointer(symbol: string, qualifier: string): TypeText {
     if (this.#take("6")) return this.#functionType(symbol + qualifier);
     this.#take("E");
     const { before, after } = this.#qualified();
-    const spaced = /[*&]$/u.test(before) ? before : `${before} `;
-    return after === ""
-      ? { before: this.#bounded(spaced + symbol + qualifier), after }
+    const declarator = symbol + qualifier;
+    return after === "" || after.startsWith(")")
+      ? { before: this.#bounded(spaced(before) + declarator), after }
       : {
-          before: this.#bounded(
-            /\($|\([^)]*[*&]$/u.test(before)
-              ? before + symbol + qualifier
-              : `${spaced}(${symbol}${qualifier}`,
-          ),
-          after: after.startsWith(")") ? after : `)${after}`,
+          before: this.#bounded(`${spaced(before)}(${declarator}`),
+          after: `)${after}`,
         };
   }
 
@@ -255,8 +256,10 @@ class MsvcTypeNameReader {
     const dimensions = Number(this.#integer());
     if (!(dimensions > 0 && dimensions <= MAXIMUM_NESTING)) this.#fail();
     let sizes = "";
-    for (let index = 0; index < dimensions; index++)
-      sizes += `[${this.#integer()}]`;
+    for (let index = 0; index < dimensions; index++) {
+      const size = this.#integer();
+      sizes += size === "0" ? "[]" : `[${size}]`;
+    }
     const { before, after } = this.#type();
     return { before, after: this.#bounded(sizes + after) };
   }
@@ -265,15 +268,17 @@ class MsvcTypeNameReader {
     const convention = this.#oneOf(CALLING_CONVENTIONS) ?? this.#fail();
     const result = this.#type();
     const parameters = this.#parameters();
-    if (!this.#take("Z") && !this.#take("_E")) this.#fail();
+    const noexcept = this.#take("_E") ? " noexcept" : "";
+    if (noexcept === "" && !this.#take("Z")) this.#fail();
+    const after = `(${parameters})${noexcept}${result.after}`;
     return pointer === ""
       ? {
           before: `${result.before} ${convention}`,
-          after: this.#bounded(`(${parameters})${result.after}`),
+          after: this.#bounded(after),
         }
       : {
           before: `${result.before} (${convention} ${pointer}`,
-          after: this.#bounded(`)(${parameters})${result.after}`),
+          after: this.#bounded(`)${after}`),
         };
   }
 
