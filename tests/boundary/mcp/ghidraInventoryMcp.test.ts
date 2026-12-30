@@ -29,6 +29,16 @@ import { createServer } from "../../../src/server/createServer.js";
 import { GhidraSessionError } from "../../../src/ghidra/GhidraSessionError.js";
 import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
+const expectCursorGuidance = async (
+  { mcp }: Awaited<ReturnType<typeof connectGhidraMcp>>,
+  tool: "search_bytes" | "search_instructions",
+) => {
+  const { tools } = await mcp.listTools();
+  expect(tools.find(({ name }) => name === tool)?.description).toContain(
+    "normalized_result.next_cursor as cursor",
+  );
+};
+
 it("delivers a complete Ghidra inventory within the existing MCP response budget", async () => {
   const items = Array.from({ length: 30_000 }, (_, index) => ({
     address: `0x${(0x1000 + index).toString(16)}`,
@@ -101,10 +111,7 @@ it("retains byte-search coverage and rejects malformed pages before creating Evi
     sessionEvidence(harness.session, first.structuredContent).normalized_result,
   );
   expect(firstPage).toEqual(page);
-  const { tools } = await harness.mcp.listTools();
-  expect(
-    tools.find(({ name }) => name === "search_bytes")?.description,
-  ).toMatch(/normalized_result\.next_cursor\b[^.]*\bcursor\b/u);
+  await expectCursorGuidance(harness, "search_bytes");
   output = jsonValueSchema.parse({
     ...page,
     matches: [],
@@ -885,10 +892,7 @@ it("pages instruction-search matches, retains budget truncation and refuses malf
   const firstPage = instructionSearchResultSchema.parse(
     evidence.normalized_result,
   );
-  const { tools } = await harness.mcp.listTools();
-  expect(
-    tools.find(({ name }) => name === "search_instructions")?.description,
-  ).toMatch(/normalized_result\.next_cursor\b[^.]*\bcursor\b/u);
+  await expectCursorGuidance(harness, "search_instructions");
   output = jsonValueSchema.parse(page([match("0x401020")], null));
   const last = await harness.mcp.callTool({
     name: "search_instructions",
