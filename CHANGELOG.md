@@ -37,6 +37,8 @@
 
 - Show the seven `semantic_precision` settings and their defaults in CLI and MCP help for JavaScript applications and web bundles. [#26812](https://github.com/morluto/rea/pull/26812) Thanks @2SinceJuly.
 
+- Require complete ZIP, 7z and gzip signatures before reporting archive contents as observed in VSIX members. Keep filename hints marked as inferred. [#26887](https://github.com/morluto/rea/pull/26887) Thanks @2SinceJuly.
+
 - List every supported `artifact_limits` key in CLI and MCP help for inspecting and extracting artifacts. [#26784](https://github.com/morluto/rea/pull/26784)
 
 - Keep continuation cursors off CSV and TSV tables that repeat across search pages. Matches and page-specific blocks retain their cursors. [#26848](https://github.com/morluto/rea/pull/26848) Thanks @2SinceJuly.
