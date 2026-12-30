@@ -22,7 +22,11 @@ import {
   nativeCallTargetFailure,
   verifyNativeCallTarget,
 } from "./NativeCallTarget.js";
-import type { ArtifactResourceScope } from "../resources/index.js";
+import {
+  ArtifactReaderFailure,
+  artifactFileCancellationError,
+  type ArtifactResourceScope,
+} from "../resources/index.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
   nativeCallPartialObservationSchema,
@@ -101,8 +105,10 @@ export const observeNativeCalls = async (
           }),
         );
       }
-    });
+    }, signal);
   } catch (cause: unknown) {
+    if (cause instanceof ArtifactReaderFailure && cause.reason === "cancelled")
+      return err(artifactFileCancellationError(OPERATION, cause));
     return err(nativeCallTargetFailure(cause, target.path));
   }
 };

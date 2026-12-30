@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi, onTestFinished } from "vitest";
 import { phaseGate } from "../../../support/lifecycleHarness.js";
+import { expectCancellationDuringRetry } from "../../../fixtures/descriptorCloseFailure.js";
 import { NativeMacOSProvider } from "../../../../src/native/NativeMacOSProvider.js";
 import {
   NativeFixtureRunner,
@@ -87,6 +88,51 @@ it("retains preflight read failure and exact descriptor across failed client cle
   expect(resolvedAnalysisError(result.error).cause).toBe(readFailure);
   if (!first.ok) expect(first.error.cleanupIncomplete).toBe(false);
   expect(trace).not.toHaveBeenCalled();
+});
+
+it("cancels call observation waiting for a retained target descriptor", async () => {
+  const { path, target } = await fixture();
+  let refusesClose = true;
+  const retry = phaseGate();
+  interceptFileHandles(
+    "read",
+    async ({ handle, args, run }) => {
+      interceptHandleClose(handle, async (_attempt, close) => {
+        if (refusesClose) throw new Error("controlled close failure");
+        await retry.hold();
+        await close();
+      });
+      return run(...args);
+    },
+    { once: true },
+  );
+  const trace = vi.fn(async () =>
+    err(new AnalysisOutputError("observe_native_calls", "must not trace")),
+  );
+  const client = new NativeMacOSProvider(
+    {},
+    new NativeFixtureRunner(),
+    "darwin",
+    () => ({ trace, close: async () => ok(null) }),
+  ).createClient(target);
+  onTestFinished(async () => {
+    retry.release();
+    await client.close();
+  });
+  const first = await client.execute("observe_native_calls", parameters);
+  if (first.ok) throw new Error("Expected retained descriptor cleanup");
+  expect(first.error.cleanupIncomplete).toBe(true);
+  expect(first.error.cleanupResources).toEqual([path]);
+  refusesClose = false;
+  await expectCancellationDuringRetry(
+    retry,
+    (signal) => client.execute("observe_native_calls", parameters, { signal }),
+    (held) => {
+      expect(held).toBeUndefined();
+    },
+  );
+  expect(trace).not.toHaveBeenCalled();
+  expect((await client.close()).ok).toBe(true);
 });
 
 it("joins admitted preflight before closing the tracer", async () => {
