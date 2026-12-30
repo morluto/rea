@@ -84,6 +84,9 @@ default leaves the field `unknown` with a side-specific
 `field-constant-unavailable` limitation unless a separately observed flag or
 signature change already establishes `changed`. These statuses compare encoded
 metadata declarations and do not establish runtime field values.
+For example, C# stores a `const decimal` value in a `DecimalConstantAttribute`
+on a `static readonly` field, so changing only that value can leave the
+Constant-table comparison `unchanged`.
 
 The encoding follows [ECMA-335, Partition II, sections 22.9 and 23.1.16](https://ecma-international.org/publications-and-standards/standards/ecma-335/).
 
