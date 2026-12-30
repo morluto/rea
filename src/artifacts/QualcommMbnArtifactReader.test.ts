@@ -210,6 +210,65 @@ it("reports an ELF MBN's hash segment header and hash count", async () => {
   expect(reader.formatMetadata()?.elf?.segment_hashes).toHaveLength(4);
 });
 
+it("inventories a Qualcomm-signed v6 hash segment without metadata in its image size", async () => {
+  const data = mbnLegacyImage({
+    version: 6,
+    imageId: 0,
+    code: Buffer.alloc(144, 0x11),
+    metadata1: Buffer.alloc(120, 0x0e),
+    signature: Buffer.alloc(256, 0x5a),
+    certificateChain: Buffer.alloc(6144, 0xc3),
+  });
+  data.writeUInt32LE(0x1990, 16);
+  const image = mbnElfImage([
+    { type: 0, flags: 0x0700_0000, data: Buffer.alloc(0) },
+    {
+      type: 0,
+      flags: 0x0220_0000,
+      data,
+    },
+    { type: 1, flags: 5, data: Buffer.alloc(64, 1) },
+  ]);
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeMbn("a650_zap.mbn", image),
+  );
+  expect(snapshot.manifest.root_format).toBe("qualcomm-mbn");
+  expect(snapshot.coverage).toMatchObject({ status: "complete" });
+  expect(
+    snapshot.occurrences.find((row) => row.logical_path === "."),
+  ).toMatchObject({
+    format_metadata: {
+      layout: "elf",
+      header: {
+        version: 6,
+        image_size: 0x1990,
+        metadata0_size: 0,
+        metadata1_size: 120,
+      },
+      elf: { hash_segment_program_header: 1, hash_size: 48, hash_count: 3 },
+    },
+  });
+  const regions = Object.fromEntries(
+    snapshot.occurrences
+      .filter((row) => row.logical_path !== ".")
+      .map((row) => [row.logical_path, row.source_location]),
+  );
+  expect(Object.keys(regions).sort()).toEqual([
+    "certificate-chain.bin",
+    "hash-table.bin",
+    "header.bin",
+    "metadata1.bin",
+    "signature.bin",
+  ]);
+  expect(regions).toMatchObject({
+    "header.bin": { offset: 160, length: 48 },
+    "metadata1.bin": { offset: 208, length: 120 },
+    "hash-table.bin": { offset: 328, length: 144 },
+    "signature.bin": { offset: 472, length: 256 },
+    "certificate-chain.bin": { offset: 728, length: 6144 },
+  });
+});
+
 it("keeps header.bin and decoded header metadata when an ELF hash table runs past EOF", async () => {
   const image = mbnElfWithHashSegment({ loads: 1 });
   const truncated = image.subarray(0, 200);

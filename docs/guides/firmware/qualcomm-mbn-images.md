@@ -4,9 +4,10 @@
 boot image (`sbl1.mbn`, `aboot.mbn`, `tz.mbn` and similar) by its header
 contents, independent of the file name. The header has no magic number, so
 REA claims it only when the version word is 3, 5 or 6, the image size
-equals the sum of the payload region sizes, and the whole code region lies
-inside the file. Version 3 also checks the signature and certificate-chain
-pointers against the derived layout. Every signature-based format is tried first.
+equals the sum of the payload region sizes, with or without the version 6
+metadata, and the whole code region lies inside the file. Version 3 also
+checks the signature and certificate-chain pointers against the derived
+layout. Every signature-based format is tried first.
 
 REA reads the header offline. It locates the signature and certificate
 chain and reports their sizes; it does not verify signatures, check
@@ -34,8 +35,11 @@ offset 8, and `image_source_name` is `null` when not independently established
 (REA does not map `image_src` to a boot-device enum). In version 6, QTI and OEM
 metadata follow the header and precede the code. In versions 5 and 6, the QTI
 signature and certificate chain follow the code and precede the OEM signature
-and certificate chain. The image size counts all payload regions and excludes
-the header. Fields absent from a version are reported as null.
+and certificate chain. The image size excludes the header. REA accepts two
+version 6 conventions. The declared size may count all payload regions
+or leave out the metadata. In either case the metadata still precedes
+the code and contributes to the occupied file range. Fields absent from
+a version are reported as null.
 
 `header.ranges` gives the file offset and length REA derived for each
 region. The regions are listed as occurrences:
@@ -95,8 +99,11 @@ regions are present, they shift the OEM signature further. Use
 ### Account for bytes after a legacy image
 
 If every region fits but inventory coverage is `unknown`, compare the file
-length with `header.header_bytes + header.image_size`. This sum gives the
-first offset past the declared legacy image.
+length with the end of the last declared region. Add
+`header.ranges.certificate_chain.offset` and
+`header.ranges.certificate_chain.length`, even when the length is zero.
+In version 6, `header.image_size` can exclude both metadata regions.
+Adding only the header size to that value can put the end inside the image.
 
 For example, a version 3 header of 40 bytes followed by 16 bytes of code,
 32 bytes of signature and 16 bytes of certificate chain ends at offset 104.
@@ -155,6 +162,7 @@ a hash segment through inventory and extraction, a truncated hash-segment
 signature, a hash segment that is not an MBN header, program header count
 65535, a wrong entry size, a table past the file end, several hash segments,
 version 6 hash headers cut short, a version 5 segment with a reduced `p_filesz`,
-a hash count that does not match, ELF trailing bytes, hash-segment slack,
+a version 6 image size that excludes metadata, the header words from
+linux-firmware `qcom/sm8250/a650_zap.mbn`, a hash count that does not match, ELF trailing bytes, hash-segment slack,
 inactive rows, segment ranges past the file end, padded section headers,
 and tables at and past the file end. Tests use synthetic images.
