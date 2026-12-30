@@ -330,6 +330,18 @@ describe("CdpBrowserProvider: WebMCP registration stacks", () => {
   it.each<[string, JsonValue | undefined]>([
     ["an omitted", undefined],
     ["an empty", { callFrames: [] }],
+    [
+      "an unapproved",
+      {
+        callFrames: [
+          {
+            url: "https://outside.invalid/a.js",
+            lineNumber: 0,
+            columnNumber: 0,
+          },
+        ],
+      },
+    ],
   ])("reports %s registration stack as having no source", async (_l, stack) => {
     const { discovery } = await discover(() => stack);
 
