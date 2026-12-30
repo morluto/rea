@@ -24,6 +24,10 @@ import {
   DEFAULT_CDP_COMMAND_TIMEOUT_MS,
 } from "../domain/browserDeadline.js";
 import { browserScenarioSchema } from "../domain/browserScenario.js";
+import {
+  releaseLateScenarioCommand,
+  withScenarioCommandDeadline,
+} from "./ScenarioCommandDeadline.js";
 import { PLAYWRIGHT_CLEANUP_CONFIRMATION_TIMEOUT_MS } from "./PlaywrightExecutionBoundary.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
@@ -1437,6 +1441,43 @@ it("applies command_timeout_ms to primary target lookup when service workers are
     }
   }
 });
+
+it.each(["close", "detach"] as const)(
+  "shares a late %s failure and retries only until release succeeds",
+  async (method) => {
+    const command = phaseGate();
+    const refusal = new Error("release failed");
+    const release = vi.fn(async () => undefined).mockRejectedValueOnce(refusal);
+    vi.useFakeTimers();
+    try {
+      const operation = observeOutcome(
+        withScenarioCommandDeadline(
+          async () => {
+            await command.hold();
+            return { [method]: release };
+          },
+          40,
+          "command",
+        ),
+      );
+      await vi.advanceTimersByTimeAsync(40);
+      const result = await operation;
+      if (result.ok) throw new Error("Expected command timeout");
+      const retry = () => releaseLateScenarioCommand(result.cause);
+      const first = Promise.allSettled([retry(), retry()]);
+      command.release();
+      const refused = { status: "rejected", reason: refusal };
+      expect(await first).toEqual([refused, refused]);
+      expect(release).toHaveBeenCalledOnce();
+      await retry();
+      await retry();
+      expect(release).toHaveBeenCalledTimes(2);
+    } finally {
+      command.release();
+      vi.useRealTimers();
+    }
+  },
+);
 
 it.each(["resolved", "rejected"] as const)(
   "records a late launch (%s) and keeps its profile until cleanup",
