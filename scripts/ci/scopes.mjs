@@ -422,6 +422,8 @@ export const PATH_SCOPES = {
     "docs/guides/artifacts/renpy-archives.md",
     "src/artifacts/PsxExeArtifactReader*.ts",
     "src/domain/psxExe*.ts",
+    "src/artifacts/XbeArtifactReader*.ts",
+    "src/domain/xbe*.ts",
     "src/artifacts/RomfsArtifactReader*.ts",
     "src/domain/firmware/romfs*.ts",
     "docs/guides/firmware/romfs-images.md",
