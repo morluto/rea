@@ -4526,6 +4526,7 @@
 * **browser:** drop prose comments from Electron socket handling ([#23386](https://github.com/morluto/rea/issues/23386)) ([c0880df](https://github.com/morluto/rea/commit/c0880df2813dff04a106de6d4f6f89bb3f9b58c7))
 * **browser:** keep pending release on evicted sockets ([#26702](https://github.com/morluto/rea/issues/26702)) ([c871326](https://github.com/morluto/rea/commit/c8713264495ea3384eb963af688c3965953885bf))
 * **browser:** keep screenshot file digests and sizes together ([#26646](https://github.com/morluto/rea/issues/26646)) ([967abb2](https://github.com/morluto/rea/commit/967abb2411813aff8b0db72244af7fe7f9314241))
+* **browser:** let the current attachment own its queue slot ([#26732](https://github.com/morluto/rea/issues/26732)) ([5d6de32](https://github.com/morluto/rea/commit/5d6de32f2d52d30eb62ca391e727cb117dd03afe))
 * **browser:** make Link header parsing modes explicit ([#25311](https://github.com/morluto/rea/issues/25311)) ([3153327](https://github.com/morluto/rea/commit/3153327d428ee3c324ad132c379f8b5a1ac45a21))
 * **browser:** model protocol and disconnect failures separately ([#26698](https://github.com/morluto/rea/issues/26698)) ([64fb522](https://github.com/morluto/rea/commit/64fb522d5abe5b8c1407686fc03e6f6d585cdfb0))
 * **browser:** model screenshot navigation as one outcome ([#26642](https://github.com/morluto/rea/issues/26642)) ([ccecf01](https://github.com/morluto/rea/commit/ccecf01dcbe4ef0740d92f6d19f871938b9e1c2b))
