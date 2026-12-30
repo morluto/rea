@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 
 import { z } from "zod";
 
-import { selectsChildHome } from "./childHome.js";
+import { selectedHomeDirectory } from "../../../src/config/homeDirectory.js";
 import { withParsedStdout, type CliResult } from "./cliResult.js";
 import { waitForExit } from "../process/processFixture.js";
 import type { TestDelivery } from "../completeEvidenceByDefault.js";
@@ -311,7 +311,10 @@ class SharedCliProcess implements CliCommandSession {
           arguments: request.arguments,
           cwd: request.cwd,
           env: request.environment,
-          ...(selectsChildHome(request.environment)
+          ...(selectedHomeDirectory(
+            process.platform,
+            (name) => request.environment[name],
+          ) !== undefined
             ? { persistentUserConfig: true }
             : {}),
         }),
