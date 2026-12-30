@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
 
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
@@ -347,5 +348,46 @@ it("retries target and provider owners independently through the same MCP connec
     close.mockRestore();
     await harness.close();
     vi.restoreAllMocks();
+  }
+});
+
+it("cancels target resolution while an earlier file cleanup retries", async () => {
+  const directory = await createTestTempDirectory("rea-target-cleanup-wait-");
+  const path = join(directory, "target.hop");
+  await writeFile(path, "target source bytes");
+  const resources = new ArtifactResourceScope();
+  let resolveCleanup!: () => void;
+  const cleanup = new Promise<void>((resolve) => {
+    resolveCleanup = resolve;
+  });
+  resources.retain({
+    kind: "lease",
+    resource: path,
+    lease: { release: () => cleanup },
+  });
+  const waiting = new AbortController();
+  const reason = new Error("Cancelled during retained cleanup");
+  const resolving = parseBinaryTarget(path, {
+    resources,
+    signal: waiting.signal,
+  });
+  await nextTurn();
+  waiting.abort(reason);
+  try {
+    const outcome = await Promise.race([
+      resolving,
+      nextTurn("waiting for retained cleanup" as const),
+    ]);
+    if (typeof outcome === "string") throw new Error(outcome);
+    if (outcome.ok)
+      throw new Error("Expected cancellation during retained cleanup");
+    expect(outcome.error).toMatchObject({
+      _tag: "AnalysisCancelledError",
+      cause: reason,
+    });
+  } finally {
+    resolveCleanup();
+    await resolving;
+    await resources.close();
   }
 });

@@ -35,6 +35,7 @@ import {
   ArtifactReaderFailure,
 } from "../resources/index.js";
 import { jsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
+import { artifactFileCancellationError } from "../resources/StableArtifactFailure.js";
 import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
 import { childFailureDiagnostics } from "../domain/analysisErrorProjection.js";
 import { constants } from "node:fs";
@@ -238,7 +239,7 @@ export const parseBinaryTarget = async (
     try {
       const resolved = await (options.resources === undefined
         ? operation()
-        : options.resources.run(operation));
+        : options.resources.run(operation, signal));
       return finalizedTargetResolution(resolved, signal);
     } catch (cause: unknown) {
       if (cause instanceof RegularFileCleanupFailure) {
@@ -276,6 +277,14 @@ export const parseBinaryTarget = async (
         return finalizedTargetResolution(
           cause.outcome.value as TargetResolution,
           signal,
+        );
+      if (
+        cause instanceof ArtifactReaderFailure &&
+        cause.reason === "cancelled" &&
+        cause.cleanup === undefined
+      )
+        return err(
+          artifactFileCancellationError("resolve_binary_target", cause),
         );
       if (
         cause instanceof ArtifactReaderFailure &&
