@@ -54,6 +54,15 @@ it("recognizes JSON whitespace before the object token and finalizes file extent
   });
 });
 
+it("does not take padding after blank header JSON for the object token", () => {
+  const archive = asarHeaderBytes("  ", {
+    padding: Buffer.from('{"files":{}}'),
+  });
+  const probe = createAsarHeaderSignatureProbe();
+  probe.write(archive);
+  expect(probe.finish(archive.length)).toMatchObject({ state: "rejected" });
+});
+
 it("reports a matched signature with an incomplete header as truncated", () => {
   const archive = makeArchive();
   const bytes = archive.subarray(0, archive.length - 1);

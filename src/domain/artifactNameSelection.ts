@@ -35,3 +35,14 @@ export const artifactNameForClassification = (
   /\.(?:app|pkg|dmg)$/iu.test(selectedPath)
     ? selectedPath
     : canonicalPath;
+
+export const selectsAsarArchive = (
+  selectedPath: string,
+  canonicalPath: string,
+): boolean =>
+  namedArtifactFormat(
+    artifactNameForClassification(selectedPath, canonicalPath),
+  ) === "asar";
+
+export const asarUnpackedPath = (archive: string): string =>
+  `${archive}.unpacked`;

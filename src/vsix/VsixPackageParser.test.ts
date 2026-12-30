@@ -13,7 +13,7 @@ import { expect, it, onTestFinished, vi } from "vitest";
 
 import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { sha256 as digestOf } from "../../tests/support/sha256.js";
-import { fixtureArtifact } from "../../tests/fixtures/artifactEvidence.js";
+import { fixtureArtifact } from "../../tests/fixtures/artifactMetadata.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
@@ -1191,54 +1191,39 @@ it("lists an oversize interesting member without a digest", async () => {
   );
 });
 
-it("keeps an oversize mode-executable member in the executable inventory", async () => {
-  const helper = new Uint8Array(2048);
-  const report = await inspect(
-    {
-      extraBinaryMembers: { "extension/bin/server": helper },
-      binaryMemberModes: { "extension/bin/server": 0o100755 },
-    },
-    { max_member_bytes: 16 },
-  );
-  expect(report.interesting_members).toContainEqual({
-    path: "extension/bin/server",
-    kind: "executable",
-    bytes: helper.length,
-    sha256: null,
-    classification: "inferred",
-  });
-  expect(
-    report.contents.find((member) => member.path === "extension/bin/server")
-      ?.kind,
-  ).toBe("executable");
-  expect(report.member_kind_counts.executable).toBe(1);
-  expect(report.limitations).toContain(
-    VSIX_LIMITATIONS.memberOversize("extension/bin/server", 16),
-  );
-});
-
-it("keeps a read mode-executable member with no known magic in the executable inventory", async () => {
-  const helper = new Uint8Array(2048);
-  const report = await inspect(
-    {
-      extraBinaryMembers: { "extension/bin/server": helper },
-      binaryMemberModes: { "extension/bin/server": 0o100755 },
-    },
-    { max_member_bytes: 4096 },
-  );
-  expect(report.interesting_members).toContainEqual({
-    path: "extension/bin/server",
-    kind: "executable",
-    bytes: helper.length,
-    sha256: digestOf(helper),
-    classification: "inferred",
-  });
-  expect(
-    report.contents.find((member) => member.path === "extension/bin/server")
-      ?.kind,
-  ).toBe("executable");
-  expect(report.member_kind_counts.executable).toBe(1);
-});
+it.each([
+  ["an oversize", 16],
+  ["a read", 4096],
+])(
+  "keeps %s mode-executable member with no known magic in the executable inventory",
+  async (_name, limit) => {
+    const helper = new Uint8Array(2048);
+    const report = await inspect(
+      {
+        extraBinaryMembers: { "extension/bin/server": helper },
+        binaryMemberModes: { "extension/bin/server": 0o100755 },
+      },
+      { max_member_bytes: limit },
+    );
+    expect(report.interesting_members).toContainEqual({
+      path: "extension/bin/server",
+      kind: "executable",
+      bytes: helper.length,
+      sha256: limit < helper.length ? null : digestOf(helper),
+      classification: "inferred",
+    });
+    expect(
+      report.contents.find((member) => member.path === "extension/bin/server")
+        ?.kind,
+    ).toBe("executable");
+    expect(report.member_kind_counts.executable).toBe(1);
+    expect(
+      report.limitations.includes(
+        VSIX_LIMITATIONS.memberOversize("extension/bin/server", limit),
+      ),
+    ).toBe(limit < helper.length);
+  },
+);
 
 it("does not infer an executable from an unread symlink's mode", async () => {
   const target = new Uint8Array(2048);

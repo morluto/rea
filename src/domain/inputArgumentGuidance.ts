@@ -101,6 +101,11 @@ export const knownArgumentMistakeGuidance = (
     )
       return SEMANTIC_QUERY;
   }
+  if (
+    argumentName === "procedure" &&
+    argumentType(fields.symbol) instanceof z.ZodString
+  )
+    return undefined;
   const correction = textCorrection(argumentName);
   return correction !== undefined &&
     argumentType(fields[correction.expected]) instanceof z.ZodString

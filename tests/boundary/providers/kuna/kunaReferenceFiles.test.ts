@@ -137,12 +137,6 @@ it.each([
     },
   ],
   [
-    "missing order",
-    (value: ReturnType<typeof graph>) => {
-      value.edges[1]!.calleeOrder = 2;
-    },
-  ],
-  [
     "overflow",
     (value: ReturnType<typeof graph>) => {
       value.functions[0]!.address = "@18446744073709551616";
@@ -578,6 +572,14 @@ it("accepts out-of-order calleeOrder sequences and rejects gaps or fast-path row
       _tag: "AnalysisOutputError",
       reason: "graph callee orders are incomplete",
     },
+  });
+  gapped.functions.push(node("2", "second"));
+  gapped.binary.functionCount = 4;
+  gapped.binary.edgeCount = 3;
+  gapped.edges.push({ ...gapped.edges[0]!, calleeAddress: "@2" });
+  expect(await parseKunaCallGraph(wire(gapped), input)).toMatchObject({
+    ok: false,
+    error: { reason: "repeated_callee_order" },
   });
   const badEdge = graph();
   badEdge.edges[0]!.kind = "invalid";

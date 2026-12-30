@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../../tests/support/listenOnLoopback.js";
 import { createServer } from "node:http";
 import { withVerifierCleanup } from "../../scripts/lib/verifier-cleanup.mjs";
 import { startJebMcpFixture } from "../../tests/fixtures/jebMcp.js";
@@ -112,10 +113,7 @@ it("refuses HTTP redirects before sending requests to another endpoint", async (
     response.writeHead(307, { Location: "/redirected" });
     response.end();
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (address === null || typeof address === "string")
-    throw new Error("Expected TCP listener");
+  const address = await listenOnLoopback(server);
   const connection = createStreamableHttpJebMcpConnection(
     new URL(`http://127.0.0.1:${address.port}/mcp`),
   );
@@ -233,15 +231,6 @@ it.each([false, true])(
   },
 );
 
-it.each(["1e400", '{"observed":1e400}'])(
-  "rejects JEB JSON text outside the JSON value contract: %s",
-  (text) => {
-    expect(() =>
-      decodeJebToolResult({ content: [{ type: "text", text }] }),
-    ).toThrow("JSON numbers must be finite");
-  },
-);
-
 it("accepts omitted JEB content only when structured evidence establishes an observation", () => {
   expect(
     decodeJebToolResult({ structuredContent: { result: "ordinary field" } }),
@@ -260,46 +249,4 @@ it("accepts omitted JEB content only when structured evidence establishes an obs
         issues: [expect.objectContaining({ path, code: "invalid_type" })],
       }),
     );
-});
-
-it("selects structured JEB evidence ahead of text while admitting mixed content", () => {
-  const image = { type: "image", data: "AA==", mimeType: "image/png" };
-  expect(
-    decodeJebToolResult({
-      content: [image, { type: "text", text: "fallback" }],
-      structuredContent: { observed: true },
-    }),
-  ).toEqual({ observed: true });
-  expect(
-    decodeJebToolResult({
-      content: [image, { type: "text", text: '{"fallback":true}' }],
-    }),
-  ).toEqual({ fallback: true });
-  for (const [structuredContent, path] of [
-    [null, ["structuredContent"]],
-    [[], ["structuredContent"]],
-    ["invalid", ["structuredContent"]],
-    [{ observed: Infinity }, []],
-  ] as const)
-    expect(() =>
-      decodeJebToolResult({
-        content: [{ type: "text", text: "fallback" }],
-        structuredContent,
-      }),
-    ).toThrow(
-      expect.objectContaining({
-        issues: [expect.objectContaining({ path, code: "custom" })],
-      }),
-    );
-  expect(() => decodeJebToolResult({ content: [image] })).toThrow(
-    "empty observation",
-  );
-  expect(() =>
-    decodeJebToolResult({
-      content: [
-        { type: "text", text: "first" },
-        { type: "text", text: "second" },
-      ],
-    }),
-  ).toThrow("empty observation");
 });

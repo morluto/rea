@@ -201,8 +201,9 @@ export class ProvisioningProfileProvider implements ProvisioningProfilePort {
       });
     try {
       return ok(
-        await this.#resources.run(() =>
-          bundle === undefined ? inspectFile() : inspectBundle(bundle),
+        await this.#resources.run(
+          () => (bundle === undefined ? inspectFile() : inspectBundle(bundle)),
+          options?.signal,
         ),
       );
     } catch (cause: unknown) {

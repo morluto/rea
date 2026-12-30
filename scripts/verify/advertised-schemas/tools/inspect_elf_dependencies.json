@@ -1,10 +1,10 @@
 {
   "schemas": {
-    "input compact": "1ea84754a8f7c9cc",
+    "input compact": "46849d7b5ab3201d",
     "output compact": "e345f0377ecbe795"
   },
   "patterns": {
-    "input": ["^(?:[\\x2f\\\\]|[A-Za-z]:[\\x2f\\\\])[^\\x00]*$"],
+    "input": ["^(?:[A-Za-z]:)?[\\x2f\\\\][^\\x00]*$"],
     "output": ["^[^\\x00]*$", "^ev_[0-9a-f]{64}$"]
   }
 }

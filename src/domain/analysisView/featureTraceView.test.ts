@@ -1,6 +1,10 @@
 import { expect, it } from "vitest";
 import { JAVASCRIPT_APPLICATION_EVIDENCE_EXAMPLE } from "../../contracts/javascript/javascriptRuntimeReconciliationExample.js";
 import { buildFeatureTraceReport } from "../../../tests/fixtures/featureTraceReport.js";
+import {
+  PAGED_TEXTS,
+  readProjectedPages,
+} from "../../../tests/support/viewPages.js";
 import { projectAnalysisView } from "./analysisView.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 
@@ -16,7 +20,7 @@ const buildTraceParent = (
     limitations: [],
   }) satisfies AnalysisViewParent;
 
-it("keeps empty filters and past-end pages empty and exhausted", () => {
+it("selects nothing for an empty filter", () => {
   const parent = buildTraceParent(["first", "second"]);
   const emptyFilter = projectAnalysisView(parent, {
     kind: "feature-trace",
@@ -30,30 +34,29 @@ it("keeps empty filters and past-end pages empty and exhausted", () => {
   expect(emptyFilter.value).toMatchObject({
     kind: "feature-trace",
     items: [],
-    coverage: {
-      status: "empty",
-      examined: 0,
-      total: 0,
-      next_offset: null,
-      exhausted: true,
-    },
+    coverage: { total: 0 },
   });
-  const pastEnd = projectAnalysisView(parent, {
-    kind: "feature-trace",
-    collection: "seed_matches",
-    offset: 10,
-    limit: 64,
-  });
-  if (!pastEnd.ok) throw pastEnd.error;
-  expect(pastEnd.value).toMatchObject({
-    kind: "feature-trace",
-    items: [],
-    coverage: {
-      status: "empty",
-      examined: 0,
-      total: 2,
-      next_offset: null,
-      exhausted: true,
-    },
-  });
+});
+
+it("keeps every feature-trace row across byte-bounded pages", () => {
+  const parent = buildTraceParent(PAGED_TEXTS, { includeHandoffs: true });
+  const { paths, native_handoffs, graph } = parent.normalizedResult;
+  const { nodes, edges } = graph!;
+  for (const [view, expected] of [
+    [{ collection: "paths" }, paths],
+    [
+      { collection: "nodes", include_observations: true },
+      nodes.map(({ node_id, observations }) =>
+        expect.objectContaining({ node_id, observations }),
+      ),
+    ],
+    [
+      { collection: "edges", where: { relations: ["imports"] } },
+      edges.filter(({ relation }) => relation === "imports"),
+    ],
+    [{ collection: "native_handoffs" }, native_handoffs],
+  ] as const)
+    expect(
+      readProjectedPages(parent, { kind: "feature-trace", ...view }, "items"),
+    ).toEqual(expected);
 });

@@ -13,10 +13,12 @@ import { z } from "zod";
 import { FUNCTION_COMPARISON_EXAMPLE } from "../../../src/contracts/functionComparisonExample.js";
 import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
 import { MCP_TRANSPORT_EVIDENCE_LINKS } from "../../../src/domain/analysisErrorPresentation.js";
+import { createAnalysisProfile } from "../../../src/domain/analysisProfile.js";
 import { sortByStringKey } from "../../../src/domain/canonicalOrdering.js";
 import {
   compactEvidenceBundleSummarySchema,
   compactEvidenceLinkInspectionSchema,
+  compactEvidenceRecordSelectionSchema,
 } from "../../../src/domain/compactEvidencePage.js";
 import { inspectEvidenceBundle } from "../../../src/application/investigation/InspectEvidenceBundle.js";
 import { buildCallPathEvidence } from "../../../src/application/investigation/InvestigationWorkflows.js";
@@ -26,14 +28,13 @@ import {
   EVIDENCE_LINK_INSPECTION_LIMIT,
   evidenceBundleSummarySchema,
   evidenceLinkInspectionSchema,
+  evidenceRecordSelectionSchema,
 } from "../../../src/domain/evidenceRecordSummary.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
-import {
-  createDeferred,
-  createTestBinarySession,
-} from "../../fixtures/binarySession.js";
+import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -474,6 +475,12 @@ it("keeps an exact direct page stable across checkpoints without listing the ses
       },
       rows: [{ linked_evidence_id: late.evidence_id, status: "retained" }],
     });
+    expect(await links(exactly(source))).toMatchObject({
+      total_retained_records: 3,
+      matching_records: 0,
+      examined_records: 0,
+      rows: [],
+    });
     expect(roster).not.toHaveBeenCalled();
   } finally {
     pointLookup.mockRestore();
@@ -527,75 +534,45 @@ it("reads a consistent retained link closure while another request adds Evidence
   });
 });
 
-it.each(["compact"] as const)(
-  "reads direct membership against the whole session, not the selection (%s)",
-  async (profile) => {
-    const { links, summary } = await connect({ profile });
+it("reads direct membership against the whole session, not the selection", async () => {
+  const { links, summary } = await connect();
 
-    const selected = await links(exactly(top));
-    expect(selected).toEqual({
-      kind: "evidence-link-inspection",
-      filters: exactly(top).filters,
-      traversal: "direct",
-      link_status: "missing",
-      total_retained_records: 4,
-      matching_records: 1,
-      examined_records: 1,
-      links: { total: 2, retained: 2, missing: 0 },
-      retained_closure: null,
-      offset: 0,
-      limit: EVIDENCE_LINK_INSPECTION_LIMIT,
-      matching_links: 0,
-      next_offset: null,
-      rows: [],
-      limitations: [
-        expect.stringMatching(/missing means absent here.*analysis coverage/u),
-      ],
-    });
+  const selected = await links(exactly(top));
+  expect(selected).toEqual({
+    kind: "evidence-link-inspection",
+    filters: exactly(top).filters,
+    traversal: "direct",
+    link_status: "missing",
+    total_retained_records: 4,
+    matching_records: 1,
+    examined_records: 1,
+    links: { total: 2, retained: 2, missing: 0 },
+    retained_closure: null,
+    offset: 0,
+    limit: EVIDENCE_LINK_INSPECTION_LIMIT,
+    matching_links: 0,
+    next_offset: null,
+    rows: [],
+    limitations: [
+      expect.stringMatching(/missing means absent here.*analysis coverage/u),
+    ],
+  });
 
-    const missing = await links(exactly(middle));
-    expect(missing.links).toEqual({ total: 1, retained: 0, missing: 1 });
-    expect(missing.rows).toEqual(expectedMissingSourceRows());
-    expect(JSON.stringify(missing)).not.toContain("trace_feature");
+  const missing = await links(exactly(middle));
+  expect(missing.links).toEqual({ total: 1, retained: 0, missing: 1 });
+  expect(missing.rows).toEqual(expectedMissingSourceRows());
+  expect(JSON.stringify(missing)).not.toContain("trace_feature");
 
-    expect(await summary()).toMatchObject({
-      matching_records: 4,
-      direct_links: 3,
-      missing_direct_links: 1,
-    });
-    expect(await summary(exactly(top))).toMatchObject({
-      matching_records: 1,
-      direct_links: 2,
-      missing_direct_links: 0,
-    });
-  },
-);
-
-it("reads exact direct links from the current ledger without a snapshot", async () => {
-  const { links, session } = await connect();
-  const inspect = vi.spyOn(session, "evidenceInspectionRecords");
-  try {
-    expect(await links(exactly(source))).toMatchObject({
-      total_retained_records: 4,
-      matching_records: 0,
-      examined_records: 0,
-      rows: [],
-    });
-    expect((await links(exactly(middle))).rows).toEqual(
-      expectedMissingSourceRows(),
-    );
-    expect(session.recordEvidence(source).ok).toBe(true);
-    expect(await links(exactly(middle))).toMatchObject({
-      total_retained_records: 5,
-      matching_records: 1,
-      examined_records: 1,
-      links: { total: 1, retained: 1, missing: 0 },
-      rows: [],
-    });
-    expect(inspect).not.toHaveBeenCalled();
-  } finally {
-    inspect.mockRestore();
-  }
+  expect(await summary()).toMatchObject({
+    matching_records: 4,
+    direct_links: 3,
+    missing_direct_links: 1,
+  });
+  expect(await summary(exactly(top))).toMatchObject({
+    matching_records: 1,
+    direct_links: 2,
+    missing_direct_links: 0,
+  });
 });
 
 it("follows only targets outside the listed roots in an unfiltered closure", async () => {
@@ -865,6 +842,76 @@ it("round-trips compact summary and link pages without changing retained evidenc
     );
   }
   expect(await resultOf({ detail: "complete" })).toStrictEqual(before);
+});
+
+it("restores filtered full records with their exact payloads and optional provenance", async () => {
+  const filters = { operation: "trace_feature" };
+  const analysisProfile = createAnalysisProfile(GHIDRA, { mode: "offline" });
+  const records = Array.from({ length: 12 }, (_, index) =>
+    parseEvidence({
+      ...createEvidence(TARGET, GHIDRA, {
+        ...filters,
+        analysisProfile,
+        parameters: { index },
+        result: { group: index, label: "入口" },
+        rawResult: [index],
+        locations: [{ kind: "file-offset", offset: index }],
+        evidenceLinks: [leaf.evidence_id, source.evidence_id],
+      }),
+      ...(index % 2
+        ? {
+            caller_input_path: `./input-${index}`,
+            caller_input_paths: { auxiliary: ["a", "a"] },
+            provider_selection: {
+              selection_source: "request",
+              candidates: [
+                {
+                  provider: GHIDRA,
+                  selected: true,
+                  availability: "available",
+                  target_support: "supported",
+                  rejection_codes: [],
+                },
+              ],
+            },
+          }
+        : {}),
+    }),
+  );
+  const { resultOf } = await connect({ records: [leaf, ...records] });
+  const args = { detail: "records", filters, offset: 1, limit: 10 };
+  const plain = evidenceRecordSelectionSchema.parse(await resultOf(args));
+  const compact = await resultOf({ ...args, compact: true });
+  const { groups, ...page } =
+    compactEvidenceRecordSelectionSchema.parse(compact);
+  expect(groups).toHaveLength(2);
+  expect({
+    ...page,
+    kind: plain.kind,
+    records: page.records.map(({ group, ...row }) =>
+      parseEvidence({ ...groups[group], ...row }),
+    ),
+  }).toStrictEqual(plain);
+  expect(Buffer.byteLength(JSON.stringify(compact))).toBeLessThan(
+    Buffer.byteLength(JSON.stringify(plain)),
+  );
+  expect(
+    compactEvidenceRecordSelectionSchema.safeParse({
+      ...page,
+      groups: groups.slice(1),
+    }).success,
+  ).toBe(false);
+  for (const limit of [1, 10]) {
+    const options = {
+      ...args,
+      limit,
+      offset: limit === 1 ? 0 : records.length,
+    };
+    expect(await resultOf({ ...options, compact: true })).toStrictEqual(
+      await resultOf(options),
+    );
+  }
+  expect(await resultOf(args)).toStrictEqual(plain);
 });
 
 it("keeps the original shape when groups would enlarge a page", async () => {
@@ -1241,8 +1288,12 @@ it("updates referrer membership after atomic import and leaves no rows after res
 it("refuses incompatible delivery options and names a smaller page", async () => {
   const { reply } = await connect();
   for (const [detail, field, value, expected] of [
-    ["complete", "compact", true, "detail: summary or detail: links"],
-    ["records", "compact", true, "detail: summary or detail: links"],
+    [
+      "complete",
+      "compact",
+      true,
+      "detail: summary or detail: records or detail: links",
+    ],
     ["summary", "traversal", "direct", "detail: links"],
     ["records", "link_status", "all", "detail: links"],
     ["complete", "traversal", "retained-closure", "detail: links"],

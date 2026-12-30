@@ -1,4 +1,4 @@
-import { expect, it, onTestFinished, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import type { SourceToBundleComparisonResult } from "../../../src/domain/javascript/sourceToBundleComparisonSchemas.js";
 import * as viewRows from "../../../src/domain/analysisView/selectViewRows.js";
 import { readSourceToBundleReport } from "../../../src/domain/analysisView/sourceToBundleReport.js";
@@ -7,8 +7,7 @@ import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import { freezeOwnedJsonTreeSnapshot } from "../../../src/domain/immutableJson.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
-import { phaseArrival } from "../../support/lifecycleHarness.js";
-import { observeToolCall } from "../../support/mcpToolCallObserver.js";
+import { cancelledViewScan } from "../../support/mcp/cancelledViewScan.js";
 
 const digest = (index: number) => index.toString(16).padStart(64, "0");
 
@@ -189,68 +188,31 @@ it.each(["mappings", "candidates"] as const)(
       arguments: { source, view },
     });
     expect(warm.isError, JSON.stringify(warm)).not.toBe(true);
-    const recordIds = () =>
-      session.recordsForAnalysis().map(({ evidence_id }) => evidence_id);
-    const originalIds = recordIds();
     const original = session.evidenceForAnalysis(parent.evidence_id);
     expect(original).toBeDefined();
-
-    const controller = new AbortController();
-    const reason = new Error("cancel retained comparison scan");
-    const queued = phaseArrival();
-    const dispatched = phaseArrival();
-    const observed = observeToolCall(request.name, { kind: "none" });
-    const matchFields = viewRows.matchingViewFields;
-    let visited = 0;
-    const matching = vi
-      .spyOn(viewRows, "matchingViewFields")
-      .mockImplementationOnce((filters) => {
-        const matches = matchFields(filters);
-        if (matches === undefined) throw new Error("Expected a filtered page");
-        return (row) => {
-          visited++;
-          if (visited === 1) {
-            setImmediate(() => {
-              controller.abort(reason);
-              dispatched.arrive();
-            });
-            queued.arrive();
-          }
-          return matches(row);
-        };
-      });
-    onTestFinished(() => {
-      controller.abort();
-      matching.mockRestore();
-      observed.restore();
+    await cancelledViewScan({
+      client,
+      session,
+      parent,
+      total: count,
+      view: request.arguments.view,
+      watch: (visit) => {
+        const matchFields = viewRows.matchingViewFields;
+        const matching = vi
+          .spyOn(viewRows, "matchingViewFields")
+          .mockImplementationOnce((filters) => {
+            const matches = matchFields(filters);
+            if (matches === undefined)
+              throw new Error("Expected a filtered page");
+            return (row) => {
+              visit();
+              return matches(row);
+            };
+          });
+        return [() => matching.mockRestore()];
+      },
     });
-    const pending = client
-      .callTool(request, { signal: controller.signal })
-      .then(
-        () => "fulfilled",
-        (error: unknown) => error,
-      );
-    await queued.reached(pending, "queue retained comparison cancellation");
-    const waiting = new Promise<never>(() => undefined);
-    await dispatched.reached(
-      waiting,
-      "dispatch retained comparison cancellation",
-    );
-    const outcome = await pending;
-    await observed.settled(waiting, "cancelled retained comparison scan");
-    expect.soft(visited).toBeGreaterThan(0);
-    expect.soft(visited).toBeLessThan(count);
-    expect.soft(outcome).toMatchObject({
-      code: "REQUEST_TIMEOUT",
-      message: expect.stringContaining(reason.message),
-    });
-    expect.soft(observed.replies).toEqual([]);
-    expect.soft(recordIds()).toEqual(originalIds);
     expect(session.evidenceForAnalysis(parent.evidence_id)).toBe(original);
-    matching.mockRestore();
-    observed.restore();
-
-    await expect(client.ping()).resolves.toEqual({});
     for (const offset of [0, 1]) {
       const reply = await client.callTool({
         name: request.name,

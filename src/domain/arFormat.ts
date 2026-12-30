@@ -28,6 +28,10 @@ const numberField = (
 export type ArName =
   | { readonly kind: "short"; readonly value: string }
   | { readonly kind: "symbol-table"; readonly value: string }
+  | {
+      readonly kind: "coff-index";
+      readonly value: typeof COFF_EC_INDEX | typeof COFF_XFG_INDEX;
+    }
   | { readonly kind: "gnu-table" }
   | {
       readonly kind: "gnu-reference";
@@ -59,32 +63,22 @@ export const AR_SYMBOL_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 export const COFF_EC_INDEX = "/<ECSYMBOLS>/";
+const COFF_XFG_INDEX = "/<XFGHASHMAP>/";
 
-export const readArHeader = (
-  bytes: Uint8Array,
-  archiveKind: "regular" | "thin" = "regular",
-  allowCoffEcIndex = false,
-): Result<ArHeader, "header" | "size" | "name"> => {
-  const header = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (
-    header.length !== AR_HEADER_BYTES ||
-    header[58] !== 0x60 ||
-    header[59] !== 0x0a
-  )
-    return err("header");
-  const field = (start: number, end: number): string =>
-    header.toString("latin1", start, end).replace(/^ +| +$/gu, "");
-  const size = numberField(field(48, 58), 10);
-  if (size === null) return err("size");
-  const rawName = header.toString("latin1", 0, 16).replace(/ +$/u, "");
+const readArName = (
+  rawName: string,
+  archiveKind: "regular" | "thin",
+  allowCoffIndex: boolean,
+): Result<ArName, "name"> => {
   let name: ArName;
   if (rawName === "//") name = { kind: "gnu-table" };
-  else if (
-    AR_SYMBOL_NAMES.has(rawName) ||
-    (allowCoffEcIndex && rawName === COFF_EC_INDEX)
-  )
+  else if (AR_SYMBOL_NAMES.has(rawName))
     name = { kind: "symbol-table", value: rawName };
-  else if (rawName === COFF_EC_INDEX) name = { kind: "short", value: rawName };
+  else if (rawName === COFF_EC_INDEX || rawName === COFF_XFG_INDEX)
+    name =
+      archiveKind === "regular" && allowCoffIndex
+        ? { kind: "coff-index", value: rawName }
+        : { kind: "short", value: rawName };
   else if (rawName.startsWith("#1/")) {
     const length = numberField(rawName.slice(3), 10);
     if (length === null) return err("name");
@@ -108,8 +102,30 @@ export const readArHeader = (
       kind: "short",
       value: rawName.replace(/\/$/u, ""),
     };
+  return ok(name);
+};
+
+export const readArHeader = (
+  bytes: Uint8Array,
+  archiveKind: "regular" | "thin" = "regular",
+  allowCoffIndex = false,
+): Result<ArHeader, "header" | "size" | "name"> => {
+  const header = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (
+    header.length !== AR_HEADER_BYTES ||
+    header[58] !== 0x60 ||
+    header[59] !== 0x0a
+  )
+    return err("header");
+  const field = (start: number, end: number): string =>
+    header.toString("latin1", start, end).replace(/^ +| +$/gu, "");
+  const size = numberField(field(48, 58), 10);
+  if (size === null) return err("size");
+  const rawName = header.toString("latin1", 0, 16).replace(/ +$/u, "");
+  const name = readArName(rawName, archiveKind, allowCoffIndex);
+  if (!name.ok) return name;
   return ok({
-    name,
+    name: name.value,
     size,
     mtime: numberField(field(16, 28), 10, true),
     uid: numberField(field(28, 34), 10),
@@ -221,7 +237,7 @@ export const readArMember = async (
   offset: number,
   options: {
     readonly archiveKind: "regular" | "thin";
-    readonly allowCoffEcIndex?: boolean;
+    readonly allowCoffIndex?: boolean;
     readonly nameTable: ArNameTable | undefined;
     readonly maxNameBytes: number;
   },
@@ -234,7 +250,7 @@ export const readArMember = async (
   const parsed = readArHeader(
     await read(offset, AR_HEADER_BYTES),
     options.archiveKind,
-    options.allowCoffEcIndex,
+    options.allowCoffIndex,
   );
   if (!parsed.ok) return err({ kind: "header", reason: parsed.error });
   const header = parsed.value;
@@ -337,6 +353,12 @@ export const arMetadataSchema = z.strictObject({
   kind: z.literal("ar"),
   archive_kind: z.enum(["regular", "thin"]),
   symbol_tables: z.int().nonnegative(),
+  coff_xfg_hash_map: z
+    .strictObject({
+      header_offset: z.int().nonnegative(),
+      member_bytes: z.int().nonnegative(),
+    })
+    .exactOptional(),
 });
 
 export const arEntryMetadataSchema = z.strictObject({

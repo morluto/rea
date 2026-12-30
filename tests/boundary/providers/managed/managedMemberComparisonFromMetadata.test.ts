@@ -1703,57 +1703,6 @@ describe("managed member comparison uncertainty", () => {
       right_status: "partial",
     });
   });
-
-  it("does not guess ambiguous field signature matches", () => {
-    const left = inspect(buildManagedPeFixture(), "/tmp/left.dll");
-    const leftField = left.result.fields[0];
-    expect(leftField).toBeDefined();
-    if (leftField === undefined) return;
-    const duplicatedLeft = {
-      ...left.result,
-      fields: [
-        leftField,
-        {
-          ...leftField,
-          token: "0x04000002",
-          name: "other",
-        },
-      ],
-    };
-    const right = inspect(buildManagedPeFixture(), "/tmp/right.dll");
-    const rightField = right.result.fields[0];
-    expect(rightField).toBeDefined();
-    if (rightField === undefined) return;
-    const duplicatedRight = {
-      ...right.result,
-      fields: [
-        { ...rightField, name: "moved" },
-        {
-          ...rightField,
-          token: "0x04000002",
-          name: "renamed",
-        },
-      ],
-    };
-    const result = compareManagedMembers(
-      { evidenceId: left.evidenceId, result: duplicatedLeft },
-      { evidenceId: right.evidenceId, result: duplicatedRight },
-    );
-
-    expect(result.matching.ambiguous).toBe(1);
-    expect(result.fields).toEqual([
-      expect.objectContaining({
-        status: "unknown",
-        match: expect.objectContaining({
-          status: "ambiguous",
-          basis: "field-signature",
-          candidate_left_tokens: ["0x04000001", "0x04000002"],
-          candidate_right_tokens: ["0x04000001", "0x04000002"],
-        }),
-        limitations: [expect.objectContaining({ code: "ambiguous-signature" })],
-      }),
-    ]);
-  });
 });
 
 describe("managed member comparison beside user strings", () => {
@@ -1963,65 +1912,6 @@ describe("managed member comparison of undecoded signatures", () => {
           ),
         ],
       });
-  });
-});
-
-describe("managed member comparison of ambiguous undecoded signatures", () => {
-  it("keeps a decoded member unknown beside an ambiguous same-named undecoded group", () => {
-    const undecoded = { methodSignature: Buffer.from([0x00, 0x00, 0x7f]) };
-    const decoded = inspect(buildManagedPeFixture(), "/tmp/decoded.dll");
-    const left = inspect(buildManagedPeFixture(undecoded), "/tmp/left.dll");
-    const right = inspect(buildManagedPeFixture(undecoded), "/tmp/right.dll");
-    const [undecodedMethod] = left.result.methods;
-    const [decodedMethod] = decoded.result.methods;
-    if (undecodedMethod === undefined || decodedMethod === undefined)
-      throw new Error("Expected fixture methods");
-    expect(decodedMethod.name).toBe(undecodedMethod.name);
-    const result = compareManagedMembers(
-      {
-        ...left,
-        result: {
-          ...left.result,
-          methods: [undecodedMethod, { ...decodedMethod, token: "0x06000002" }],
-        },
-      },
-      {
-        ...right,
-        result: {
-          ...right.result,
-          methods: [
-            undecodedMethod,
-            { ...undecodedMethod, token: "0x06000002" },
-          ],
-        },
-      },
-    );
-
-    expect(result.methods).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          status: "unknown",
-          match: expect.objectContaining({
-            status: "ambiguous",
-            basis: "exact-il-signature",
-          }),
-          limitations: [
-            expect.objectContaining({ code: "ambiguous-il-signature" }),
-          ],
-        }),
-        expect.objectContaining({
-          status: "unknown",
-          left: expect.objectContaining({ token: "0x06000002" }),
-          limitations: [
-            expect.objectContaining({
-              code: "counterpart-signature-not-decoded",
-              side: "right",
-            }),
-          ],
-        }),
-      ]),
-    );
-    expect(result.summary).toMatchObject({ removed: 0, added: 0 });
   });
 });
 
@@ -2286,718 +2176,352 @@ describe("managed member comparison remaps around kept identities", () => {
       result.methods.filter(({ match }) => match.status === "ambiguous"),
     ).toEqual([]);
   });
-
-  it("names the shared structural shape of an ambiguous remap group", () => {
-    const base = inspect(buildManagedPeFixture(), "/tmp/shape-group.dll");
-    const twins = withTwin(base, base, 2);
-    const right = {
-      ...twins,
-      result: {
-        ...twins.result,
-        methods: twins.result.methods.slice(1).map((method) => ({
-          ...method,
-          body: { ...method.body, normalized_il_sha256: "0".repeat(64) },
-        })),
-        fields: [],
-      },
-    };
-    const left = { ...base, result: { ...base.result, fields: [] } };
-    const result = compareManagedMembers(left, right);
-
-    expect(result.methods).toEqual([
-      expect.objectContaining({
-        match: expect.objectContaining({
-          status: "ambiguous",
-          basis: "structural-method-shape",
-        }),
-        limitations: [
-          expect.objectContaining({ code: "ambiguous-method-shape" }),
-        ],
-      }),
-    ]);
-  });
 });
 
-describe("managed member comparison of unresolved and held identities", () => {
-  it("does not remap past an unresolved member that may be the counterpart", () => {
-    const base = inspect(buildManagedPeFixture(), "/tmp/orphan-copy.dll");
-    const [method] = base.result.methods;
-    if (method === undefined) throw new Error("Expected a fixture method");
-    const left = { ...base, result: { ...base.result, fields: [] } };
-    const right = {
-      ...base,
-      result: {
-        ...base.result,
-        types: [
-          ...base.result.types,
-          namedTypeFact("Twin", "Other", "0x02000003"),
-        ],
-        methods: [
-          { ...method, declaring_type: null, declaring_type_token: null },
-          {
-            ...method,
-            declaring_type: "Other.Twin",
-            declaring_type_token: "0x02000003",
-            name: "Copy",
-            token: "0x06000002",
-          },
-        ],
-        fields: [],
-      },
-    };
+interface MemberRow {
+  readonly token: number;
+  readonly owner?: "Twin" | "Other" | null;
+  readonly name?: string;
+  readonly signature?: string;
+  readonly raw?: string;
+  readonly undecoded?: true;
+  readonly il?: string;
+  readonly stack?: number;
+}
 
-    for (const result of [
-      compareManagedMembers(left, right),
-      compareManagedMembers(right, left),
-    ]) {
-      expect(
-        result.methods.filter(({ match }) => match.status === "matched"),
-      ).toEqual([]);
-      expect(result.summary).toMatchObject({ added: 0, removed: 0 });
-    }
-  });
-});
-
-describe("managed member comparison of raw-signature contention", () => {
-  it("contests same-signature methods even when their bodies differ", () => {
-    const base = inspect(
-      buildManagedPeFixture(),
-      "/tmp/ownerless-signatures.dll",
-    );
-    const [method] = base.result.methods;
-    if (method === undefined) throw new Error("Expected a fixture method");
-    const changedBody = (hash: string, stack: number) => ({
-      ...method.body,
-      normalized_il_sha256: hash.repeat(64),
-      max_stack: stack,
-    });
-    const withOwnerless = {
-      ...base,
-      result: {
-        ...base.result,
-        fields: [],
-        methods: [
-          { ...method, body: changedBody("a", 1) },
-          {
-            ...method,
-            token: "0x06000002",
-            declaring_type: null,
-            declaring_type_token: null,
-            body: changedBody("b", 2),
-          },
-        ],
-      },
-    };
-    const resolvedOnly = {
-      ...base,
-      result: {
-        ...base.result,
-        fields: [],
-        methods: [{ ...method, body: changedBody("c", 3) }],
-      },
-    };
-    for (const result of [
-      compareManagedMembers(withOwnerless, resolvedOnly),
-      compareManagedMembers(resolvedOnly, withOwnerless),
-    ]) {
-      expect(result.methods).toHaveLength(1);
-      const [item] = result.methods;
-      if (item === undefined)
-        throw new Error("Expected uncertain signature group");
-      expect(item).toMatchObject({
-        status: "unknown",
-        match: { status: "ambiguous", basis: "exact-signature" },
-      });
-      expect(result.summary).toMatchObject({
-        added: 0,
-        removed: 0,
-        unknown: 1,
-      });
-      expect(
-        item.match.candidate_left_tokens.length +
-          item.match.candidate_right_tokens.length,
-      ).toBe(3);
-    }
-  });
-
-  it("contests ownerless undecoded fields by raw signature", () => {
-    const base = inspect(
-      buildManagedPeFixture({ fieldSignature: Buffer.from([0x06, 0x7f]) }),
-      "/tmp/ownerless-field-signatures.dll",
-    );
-    const [field] = base.result.fields;
-    if (field === undefined) throw new Error("Expected a fixture field");
-    expect(field.signature.parse_status).toBe("unsupported");
-    const withOwnerless = {
-      ...base,
-      result: {
-        ...base.result,
-        methods: [],
-        fields: [
-          field,
-          {
-            ...field,
-            token: "0x04000002",
-            declaring_type: null,
-            declaring_type_token: null,
-          },
-        ],
-      },
-    };
-    const resolvedOnly = {
-      ...base,
-      result: { ...base.result, methods: [], fields: [field] },
-    };
-    for (const [result, leftTokens, rightTokens] of [
-      [
-        compareManagedMembers(withOwnerless, resolvedOnly),
-        [field.token, "0x04000002"],
-        [field.token],
-      ],
-      [
-        compareManagedMembers(resolvedOnly, withOwnerless),
-        [field.token],
-        [field.token, "0x04000002"],
-      ],
-    ] as const) {
-      expect(
-        result.fields.filter(({ match }) => match.status === "matched"),
-      ).toEqual([]);
-      expect(result.fields.length).toBeGreaterThan(0);
-      expect(comparedTokens(result, "fields", "left")).toEqual(
-        [...leftTokens].sort(),
-      );
-      expect(comparedTokens(result, "fields", "right")).toEqual(
-        [...rightTokens].sort(),
-      );
-      expect(result.fields.every((item) => item.status === "unknown")).toBe(
-        true,
-      );
-    }
-  });
-});
-
-describe("managed member comparison of consumed ownerless ambiguity", () => {
-  it("keeps a consumed ownerless ambiguity from authorizing a later remap", () => {
-    const base = inspect(
-      buildManagedPeFixture(),
-      "/tmp/consumed-ownerless.dll",
-    );
-    const [method] = base.result.methods;
-    if (method === undefined) throw new Error("Expected a fixture method");
-    const ownerTypes = new Map(
-      ["T", "D", "U"].map((name, index) => [
-        name,
-        namedTypeFact(name, "", `0x0200000${String(index + 3)}`),
-      ]),
-    );
-    const candidate = (
-      raw: string,
-      token: string,
-      owner: string | null,
-      name: string,
-      stack: number,
-    ) => ({
-      ...method,
-      token,
-      declaring_type: owner,
-      declaring_type_token:
-        owner === null ? null : ownerTypes.get(owner)!.token,
-      name,
-      signature: {
-        ...method.signature,
-        raw_sha256: raw.repeat(64),
-        resolved_sha256: raw.repeat(64),
-      },
-      body: {
-        ...method.body,
-        normalized_il_sha256: raw.repeat(64),
-        max_stack: stack,
-      },
-    });
-    const left = {
-      ...base,
-      result: {
-        ...base.result,
-        types: [...base.result.types, ...ownerTypes.values()],
-        fields: [],
-        methods: [
-          candidate("a", "0x06000001", "T", "M", 1),
-          candidate("b", "0x06000002", null, "M", 1),
-          candidate("b", "0x06000003", "D", "D", 2),
-        ],
-      },
-    };
-    const right = {
-      ...base,
-      result: {
-        ...base.result,
-        types: [...base.result.types, ...ownerTypes.values()],
-        fields: [],
-        methods: [
-          candidate("c", "0x06000001", "U", "N", 1),
-          candidate("b", "0x06000002", null, "M", 1),
-          candidate("d", "0x06000003", "T", "M", 3),
-        ],
-      },
-    };
-    for (const result of [
-      compareManagedMembers(left, right),
-      compareManagedMembers(right, left),
-    ]) {
-      expect(result.matching.ambiguous).toBeGreaterThan(0);
-      expect(
-        result.methods.filter(({ match }) => match.status === "matched"),
-      ).toEqual([]);
-    }
-  });
-});
-
-describe("managed member comparison of retained ownership contention", () => {
-  it("keeps changed counterparts unknown after an ownerless candidate is held", () => {
-    const base = inspect(buildManagedPeFixture(), "/tmp/held-ownerless.dll");
-    const [method] = base.result.methods;
-    if (method === undefined) throw new Error("Expected a fixture method");
-    const body = (hash: string, stack: number) => ({
-      ...method.body,
-      il_sha256: hash.repeat(64),
-      normalized_il_sha256: hash.repeat(64),
-      max_stack: stack,
-    });
-    const ownerless = {
-      ...method,
-      token: "0x06000002",
-      declaring_type: null,
-      declaring_type_token: null,
-      body: body("b", 2),
-    };
-    const left = {
-      ...base,
-      result: {
-        ...base.result,
-        fields: [],
-        methods: [{ ...method, body: body("a", 1) }, ownerless],
-      },
-    };
-    const right = {
-      ...base,
-      result: {
-        ...base.result,
-        types: [
-          ...base.result.types,
-          namedTypeFact("Twin", "Other", "0x02000003"),
-        ],
-        fields: [],
-        methods: [
-          { ...method, body: body("c", 3) },
-          {
-            ...method,
-            token: "0x06000002",
-            declaring_type: "Other.Twin",
-            declaring_type_token: "0x02000003",
-            name: "Copy",
-            body: ownerless.body,
-          },
-        ],
-      },
-    };
-    for (const result of [
-      compareManagedMembers(left, right),
-      compareManagedMembers(right, left),
-    ]) {
-      expect(result.summary).toEqual({
-        unchanged: 0,
-        changed: 0,
-        added: 0,
-        removed: 0,
-        unknown: 2,
-      });
-      expect(result.methods).toEqual([
-        expect.objectContaining({
-          status: "unknown",
-          match: {
-            status: "ambiguous",
-            basis: "exact-il-signature",
-            confidence: "unknown",
-            candidate_left_tokens: ["0x06000002"],
-            candidate_right_tokens: ["0x06000002"],
-          },
-        }),
-        expect.objectContaining({
-          status: "unknown",
-          match: {
-            status: "ambiguous",
-            basis: "exact-signature",
-            confidence: "unknown",
-            candidate_left_tokens: ["0x06000001"],
-            candidate_right_tokens: ["0x06000001"],
-          },
-        }),
-      ]);
-    }
-  });
-});
-
-describe("managed member comparison of ownerless structural competitors", () => {
-  it("keeps structural competitors of an ownerless method ambiguous in both directions", () => {
-    const left = inspect(
-      switchedMethod([0, 2]),
-      "/tmp/ownerless-shape-left.dll",
-    );
-    const right = inspect(
-      switchedMethod([2, 0]),
-      "/tmp/ownerless-shape-right.dll",
-    );
-    const [method] = left.result.methods;
-    if (method === undefined) throw new Error("Expected a fixture method");
-    const withOwnerless = {
-      ...left,
-      result: {
-        ...left.result,
-        methods: [
-          method,
-          {
-            ...method,
-            token: "0x06000002",
-            declaring_type: null,
-            declaring_type_token: null,
-          },
-        ],
-        fields: [],
-      },
-    };
-    const resolvedOnly = { ...right, result: { ...right.result, fields: [] } };
-    for (const [a, b, leftTokens, rightTokens] of [
-      [
-        withOwnerless,
-        resolvedOnly,
-        ["0x06000001", "0x06000002"],
-        ["0x06000001"],
-      ],
-      [
-        resolvedOnly,
-        withOwnerless,
-        ["0x06000001"],
-        ["0x06000001", "0x06000002"],
-      ],
-    ] as const) {
-      const result = compareManagedMembers(a, b);
-      expect(result.methods).toMatchObject([
-        {
-          status: "unknown",
-          match: {
-            status: "ambiguous",
-            basis: "structural-method-shape",
-            candidate_left_tokens: leftTokens,
-            candidate_right_tokens: rightTokens,
-          },
-        },
-      ]);
-    }
-  });
-});
-
-it("keeps a lone ownerless member unknown despite an identical payload", () => {
-  const base = inspect(buildManagedPeFixture(), "/tmp/ownerless-lone.dll");
+const contestedSide = (
+  kind: "methods" | "fields",
+  rows: readonly MemberRow[],
+) => {
+  const base = inspect(buildManagedPeFixture(), "/fixture/contested.dll");
   const [method] = base.result.methods;
-  if (method === undefined) throw new Error("Expected a fixture method");
-  const ownerless = {
-    ...method,
-    declaring_type: null,
-    declaring_type_token: null,
+  const [field] = base.result.fields;
+  if (method === undefined || field === undefined)
+    throw new Error("Expected a fixture method and field");
+  const owners = {
+    Twin: namedTypeFact("Twin", "Other", "0x02000003"),
+    Other: namedTypeFact("Other", "Other", "0x02000004"),
   };
-  const side = {
+  const declared = ({ token, owner, name, ...row }: MemberRow) => ({
+    token: `0x0${kind === "methods" ? "6" : "4"}00000${String(token)}`,
+    ...(owner === undefined
+      ? {}
+      : {
+          declaring_type: owner === null ? null : owners[owner].full_name,
+          declaring_type_token: owner === null ? null : owners[owner].token,
+        }),
+    ...(name === undefined ? {} : { name }),
+    signature: {
+      ...(kind === "methods" ? method : field).signature,
+      raw_sha256: (row.raw ?? row.signature ?? "a").repeat(64),
+      resolved_sha256: (row.signature ?? "a").repeat(64),
+      ...(row.undecoded
+        ? {
+            parse_status: "unsupported" as const,
+            kind: "unknown" as const,
+            resolved_sha256: null,
+          }
+        : {}),
+    },
+  });
+  return {
     ...base,
-    result: { ...base.result, methods: [ownerless], fields: [] },
+    result: {
+      ...base.result,
+      types: [...base.result.types, owners.Twin, owners.Other],
+      methods:
+        kind === "methods"
+          ? rows.map((row) => ({
+              ...method,
+              ...declared(row),
+              body: {
+                ...method.body,
+                normalized_il_sha256: (row.il ?? "a").repeat(64),
+                max_stack: row.stack ?? 1,
+              },
+            }))
+          : [],
+      fields:
+        kind === "fields"
+          ? rows.map((row) => ({ ...field, ...declared(row) }))
+          : [],
+    },
   };
+};
 
-  const result = compareManagedMembers(side, side);
-
-  expect(result.matching.ambiguous).toBe(1);
-  expect(
-    result.methods.filter(({ match }) => match.status === "matched"),
-  ).toHaveLength(0);
-  expect(result.methods[0]).toMatchObject({
-    status: "unknown",
-    match: {
-      status: "ambiguous",
-      candidate_left_tokens: [ownerless.token],
-      candidate_right_tokens: [ownerless.token],
-    },
-    limitations: [
-      expect.objectContaining({ code: "declaring-type-name-not-resolved" }),
+it.each<{
+  name: string;
+  kind?: "methods" | "fields";
+  left: readonly MemberRow[];
+  right: readonly MemberRow[];
+  expected: readonly string[];
+}>([
+  {
+    name: "renamed fields that share a signature",
+    kind: "fields",
+    left: [{ token: 1 }, { token: 2, name: "other" }],
+    right: [
+      { token: 1, name: "moved" },
+      { token: 2, name: "renamed" },
     ],
-  });
-  expect(result.summary).toMatchObject({
-    unchanged: 0,
-    added: 0,
-    removed: 0,
-    unknown: 1,
-  });
-});
-
-describe("managed member comparison of ownerless members", () => {
-  it("keeps an ownerless member ambiguous beside a resolved copy, as main does", () => {
-    const base = inspect(buildManagedPeFixture(), "/tmp/ownerless-copy.dll");
-    const [method] = base.result.methods;
-    if (method === undefined) throw new Error("Expected a fixture method");
-    const ownerless = {
-      ...method,
-      declaring_type: null,
-      declaring_type_token: null,
-    };
-    const left = {
-      ...base,
-      result: { ...base.result, methods: [ownerless], fields: [] },
-    };
-    const right = {
-      ...base,
-      result: {
-        ...base.result,
-        methods: [ownerless, { ...method, token: "0x06000002" }],
-        fields: [],
+    expected: ["ambiguous field-signature 1,2:1,2 ambiguous-signature"],
+  },
+  {
+    name: "a decoded method beside an ambiguous undecoded group",
+    left: [{ token: 1, signature: "b", undecoded: true }, { token: 2 }],
+    right: [
+      { token: 1, signature: "b", undecoded: true },
+      { token: 2, signature: "b", undecoded: true },
+    ],
+    expected: [
+      "ambiguous exact-il-signature 1:1,2 ambiguous-il-signature",
+      "unmatched none 2:- counterpart-signature-not-decoded",
+    ],
+  },
+  {
+    name: "a moved copy of a method whose own identity is in an ambiguous group",
+    left: [{ token: 2, signature: "b", undecoded: true }, { token: 1 }],
+    right: [
+      { token: 1, signature: "b", undecoded: true },
+      { token: 2, signature: "b", undecoded: true },
+      { token: 3, owner: "Twin" },
+    ],
+    expected: [
+      "added none -:3",
+      "ambiguous exact-il-signature 2:1,2 ambiguous-il-signature",
+      "unmatched none 1:- counterpart-signature-not-decoded",
+    ],
+  },
+  {
+    name: "two moved methods of the same shape",
+    left: [{ token: 1 }],
+    right: [
+      { token: 2, owner: "Twin", il: "b" },
+      { token: 3, owner: "Other", il: "b" },
+    ],
+    expected: [
+      "ambiguous structural-method-shape 1:2,3 ambiguous-method-shape",
+    ],
+  },
+  {
+    name: "a renamed copy beside an ownerless candidate",
+    left: [{ token: 1 }],
+    right: [
+      { token: 1, owner: null },
+      { token: 2, owner: "Twin", name: "Copy" },
+    ],
+    expected: [
+      "ambiguous exact-il-signature 1:1,2 declaring-type-name-not-resolved",
+    ],
+  },
+  {
+    name: "changed methods beside an ownerless one with the same signature",
+    left: [
+      { token: 1, il: "a", stack: 1 },
+      { token: 2, owner: null, il: "b", stack: 2 },
+    ],
+    right: [{ token: 1, il: "c", stack: 3 }],
+    expected: [
+      "ambiguous exact-signature 1,2:1 declaring-type-name-not-resolved",
+    ],
+  },
+  {
+    name: "an ownerless method whose raw signature bytes differ across builds",
+    left: [
+      { token: 1, signature: "e", raw: "a", il: "a", stack: 1 },
+      { token: 2, owner: null, signature: "e", raw: "a", il: "b", stack: 2 },
+    ],
+    right: [{ token: 1, signature: "e", raw: "f", il: "c", stack: 3 }],
+    expected: [
+      "ambiguous exact-signature 1,2:1 declaring-type-name-not-resolved",
+    ],
+  },
+  {
+    name: "undecoded fields beside an ownerless one with the same signature",
+    kind: "fields",
+    left: [
+      { token: 1, undecoded: true },
+      { token: 2, owner: null, undecoded: true },
+    ],
+    right: [{ token: 1, undecoded: true }],
+    expected: [
+      "ambiguous exact-signature 1,2:1 declaring-type-name-not-resolved",
+    ],
+  },
+  {
+    name: "a remap that depends on an ownerless pair already held",
+    left: [
+      { token: 1, owner: "Twin", name: "M" },
+      { token: 2, owner: null, name: "M", signature: "b", il: "b" },
+      {
+        token: 3,
+        owner: "Other",
+        name: "D",
+        signature: "b",
+        il: "b",
+        stack: 2,
       },
-    };
-
-    for (const result of [
-      compareManagedMembers(left, right),
-      compareManagedMembers(right, left),
-    ]) {
-      expect(result.matching.ambiguous).toBe(1);
-      expect(
-        result.methods.filter(({ match }) => match.status === "matched"),
-      ).toEqual([]);
-      expect(result.summary).toMatchObject({ added: 0, removed: 0 });
-    }
-  });
-
-  it.each(["left", "right"] as const)(
-    "keeps a resolved copy out of the declared round when an ownerless competitor is on the %s",
-    (side) => {
-      const base = inspect(
-        buildManagedPeFixture(),
-        `/tmp/ownerless-${side}.dll`,
+    ],
+    right: [
+      { token: 1, name: "N", signature: "c", il: "c" },
+      { token: 2, owner: null, name: "M", signature: "b", il: "b" },
+      { token: 3, owner: "Twin", name: "M", signature: "d", il: "d", stack: 3 },
+    ],
+    expected: [
+      "added none -:1",
+      "ambiguous exact-il-signature 2,3:2 declaring-type-name-not-resolved",
+      "unmatched none -:3 counterpart-declaring-type-name-not-resolved",
+      "unmatched none 1:- counterpart-declaring-type-name-not-resolved",
+    ],
+  },
+  {
+    name: "changed counterparts after an ownerless candidate is held",
+    left: [
+      { token: 1, il: "a", stack: 1 },
+      { token: 2, owner: null, il: "b", stack: 2 },
+    ],
+    right: [
+      { token: 1, il: "c", stack: 3 },
+      { token: 2, owner: "Twin", name: "Copy", il: "b", stack: 2 },
+    ],
+    expected: [
+      "ambiguous exact-il-signature 2:2 declaring-type-name-not-resolved",
+      "ambiguous exact-signature 1:1 ambiguous-signature",
+    ],
+  },
+  {
+    name: "a method beside an ownerless one of the same shape",
+    left: [{ token: 1 }, { token: 2, owner: null }],
+    right: [{ token: 1, il: "b" }],
+    expected: [
+      "ambiguous structural-method-shape 1,2:1 declaring-type-name-not-resolved",
+    ],
+  },
+  {
+    name: "a lone ownerless method with an identical payload",
+    left: [{ token: 1, owner: null }],
+    right: [{ token: 1, owner: null }],
+    expected: [
+      "ambiguous exact-il-signature 1:1 declaring-type-name-not-resolved",
+    ],
+  },
+  {
+    name: "an ownerless method beside a resolved copy",
+    left: [{ token: 1, owner: null }],
+    right: [{ token: 1, owner: null }, { token: 2 }],
+    expected: [
+      "ambiguous exact-il-signature 1:1,2 declaring-type-name-not-resolved",
+    ],
+  },
+  {
+    name: "a resolved copy beside an ownerless competitor",
+    left: [{ token: 1 }, { token: 2, owner: null }],
+    right: [{ token: 1 }],
+    expected: [
+      "ambiguous exact-il-signature 1,2:1 declaring-type-name-not-resolved",
+    ],
+  },
+  {
+    name: "an ownerless method beside a renamed method of the same shape",
+    left: [{ token: 1, owner: null }],
+    right: [
+      { token: 1, owner: null, il: "b" },
+      { token: 2, name: "Bar", il: "b" },
+    ],
+    expected: [
+      "ambiguous structural-method-shape 1:1,2 declaring-type-name-not-resolved",
+    ],
+  },
+  {
+    name: "ownerless methods under different names",
+    left: [{ token: 1, owner: null }],
+    right: [{ token: 1, owner: null, name: "Renamed" }],
+    expected: [
+      "ambiguous exact-il-signature 1:1 declaring-type-name-not-resolved",
+    ],
+  },
+  {
+    name: "ownerless methods that share a body",
+    left: [
+      { token: 1, owner: null, name: "p" },
+      { token: 2, owner: null, name: "q" },
+    ],
+    right: [
+      { token: 1, owner: null, name: "p" },
+      { token: 2, owner: null, name: "q" },
+    ],
+    expected: [
+      "ambiguous exact-il-signature 1,2:1,2 declaring-type-name-not-resolved",
+    ],
+  },
+  {
+    name: "ownerless fields that share a signature",
+    kind: "fields",
+    left: [
+      { token: 1, owner: null, name: "a" },
+      { token: 2, owner: null, name: "b" },
+    ],
+    right: [
+      { token: 1, owner: null, name: "a" },
+      { token: 2, owner: null, name: "b" },
+    ],
+    expected: [
+      "ambiguous field-signature 1,2:1,2 declaring-type-name-not-resolved",
+    ],
+  },
+  {
+    name: "an ownerless method and its only resolved candidate",
+    left: [{ token: 1, owner: null }],
+    right: [{ token: 2, owner: "Twin" }],
+    expected: [
+      "ambiguous exact-il-signature 1:2 declaring-type-name-not-resolved",
+    ],
+  },
+])(
+  "does not pair $name in either direction",
+  ({ kind = "methods", left, right, expected }) => {
+    const sides = [
+      contestedSide(kind, left),
+      contestedSide(kind, right),
+    ] as const;
+    for (const reversed of [false, true]) {
+      const result = reversed
+        ? compareManagedMembers(sides[1], sides[0])
+        : compareManagedMembers(sides[0], sides[1]);
+      const rows = result[kind].map(
+        ({ status, match, limitations, ...item }) => {
+          const tokens = (side: "left" | "right") =>
+            (match.status === "ambiguous"
+              ? match[`candidate_${side}_tokens`]
+              : [item[side]?.token ?? "-"]
+            )
+              .map((token) => token.at(-1))
+              .join();
+          const [before, after] = [tokens("left"), tokens("right")];
+          const outcome = status === "unknown" ? match.status : status;
+          return [
+            reversed && outcome === "removed" ? "added" : outcome,
+            match.basis,
+            reversed ? `${after}:${before}` : `${before}:${after}`,
+            ...limitations.map(({ code }) => code),
+          ].join(" ");
+        },
       );
-      const [method] = base.result.methods;
-      if (method === undefined) throw new Error("Expected a fixture method");
-      const ownerless = {
-        ...method,
-        declaring_type: null,
-        declaring_type_token: null,
-      };
-      const withOwnerless = {
-        ...base,
-        result: { ...base.result, methods: [method, ownerless], fields: [] },
-      };
-      const resolvedOnly = {
-        ...base,
-        result: { ...base.result, methods: [method], fields: [] },
-      };
-
-      const result =
-        side === "left"
-          ? compareManagedMembers(withOwnerless, resolvedOnly)
-          : compareManagedMembers(resolvedOnly, withOwnerless);
-
-      expect(result.matching.ambiguous).toBe(1);
-      expect(
-        result.methods.filter(({ match }) => match.status === "matched"),
-      ).toEqual([]);
-      expect(result.summary).toMatchObject({ added: 0, removed: 0 });
-    },
-  );
-
-  it("keeps an ownerless method ambiguous beside a resolved method of the same shape", () => {
-    const left = inspect(switchedMethod([0, 2]), "/tmp/ownerless-single.dll");
-    const right = inspect(
-      switchedMethod([2, 0]),
-      "/tmp/ownerless-plus-resolved.dll",
-    );
-    const [before] = left.result.methods;
-    const [after] = right.result.methods;
-    if (before === undefined || after === undefined)
-      throw new Error("Expected two fixture methods");
-    const ownerless = { declaring_type: null, declaring_type_token: null };
-    const result = compareManagedMembers(
-      {
-        ...left,
-        result: {
-          ...left.result,
-          methods: [{ ...before, ...ownerless }],
-          fields: [],
-        },
-      },
-      {
-        ...right,
-        result: {
-          ...right.result,
-          methods: [
-            { ...after, ...ownerless },
-            { ...after, name: "Bar", token: "0x06000002" },
-          ],
-          fields: [],
-        },
-      },
-    );
-    expect(result.methods).toMatchObject([
-      {
-        status: "unknown",
-        match: {
-          status: "ambiguous",
-          basis: "structural-method-shape",
-          candidate_left_tokens: ["0x06000001"],
-          candidate_right_tokens: ["0x06000001", "0x06000002"],
-        },
-      },
-    ]);
-  });
-});
-
-describe("managed member comparison of unresolved owners", () => {
-  it("does not pair members of unresolved types under different names", () => {
-    const base = inspect(buildManagedPeFixture(), "/tmp/orphan-names.dll");
-    const [method] = base.result.methods;
-    if (method === undefined) throw new Error("Expected a fixture method");
-    const orphan = { declaring_type: null, declaring_type_token: null };
-    const side = (name: string) => ({
-      ...base,
-      result: {
-        ...base.result,
-        methods: [{ ...method, ...orphan, name }],
-        fields: [],
-      },
-    });
-    const result = compareManagedMembers(side("Main"), side("Renamed"));
-    expect(result.methods.length).toBeGreaterThan(0);
-    expect(comparedTokens(result, "methods", "left")).toEqual([method.token]);
-    expect(comparedTokens(result, "methods", "right")).toEqual([method.token]);
-
-    for (const item of result.methods)
-      expect(item.match.status).not.toBe("matched");
-  });
-
-  it("keeps ownerless members that share a body ambiguous, as main does", () => {
-    const base = inspect(buildManagedPeFixture(), "/tmp/orphan-self.dll");
-    const [method] = base.result.methods;
-    const [field] = base.result.fields;
-    if (method === undefined || field === undefined)
-      throw new Error("Expected a fixture method and field");
-    const orphan = { declaring_type: null, declaring_type_token: null };
-    const inspected = {
-      ...base,
-      result: {
-        ...base.result,
-        methods: [
-          { ...method, ...orphan, name: "p" },
-          { ...method, ...orphan, name: "q", token: "0x06000002" },
-        ],
-        fields: [
-          { ...field, ...orphan, name: "a" },
-          { ...field, ...orphan, name: "b", token: "0x04000002" },
-        ],
-      },
-    };
-    const result = compareManagedMembers(inspected, inspected);
-
-    expect(result.matching.ambiguous).toBe(2);
-    expect(
-      [...result.methods, ...result.fields].filter(
-        ({ match }) => match.status === "matched",
-      ),
-    ).toEqual([]);
-  });
-
-  it("does not remap a member whose own identity is in an ambiguous group", () => {
-    const undecoded = { methodSignature: Buffer.from([0x00, 0x00, 0x7f]) };
-    const decoded = inspect(buildManagedPeFixture(), "/tmp/held-decoded.dll");
-    const held = inspect(buildManagedPeFixture(undecoded), "/tmp/held.dll");
-    const [undecodedMethod] = held.result.methods;
-    const [decodedMethod] = decoded.result.methods;
-    if (undecodedMethod === undefined || decodedMethod === undefined)
-      throw new Error("Expected fixture methods");
-    const left = {
-      ...held,
-      result: {
-        ...held.result,
-        methods: [{ ...undecodedMethod, token: "0x06000002" }, decodedMethod],
-      },
-    };
-    const right = {
-      ...held,
-      result: {
-        ...held.result,
-        types: [
-          ...held.result.types,
-          namedTypeFact("Twin", "Other", "0x02000003"),
-        ],
-        methods: [
-          undecodedMethod,
-          { ...undecodedMethod, token: "0x06000002" },
-          {
-            ...decodedMethod,
-            declaring_type: "Other.Twin",
-            declaring_type_token: "0x02000003",
-            token: "0x06000003",
-          },
-        ],
-      },
-    };
-
-    for (const result of [
-      compareManagedMembers(left, right),
-      compareManagedMembers(right, left),
-    ])
-      expect(
-        result.methods.filter(({ match }) => match.status === "matched"),
-      ).toEqual([]);
-  });
-
-  it("does not remap a member whose declaring type is unresolved", () => {
-    const base = inspect(buildManagedPeFixture(), "/tmp/orphan.dll");
-    const [method] = base.result.methods;
-    if (method === undefined) throw new Error("Expected a fixture method");
-    const left = {
-      ...base,
-      result: {
-        ...base.result,
-        methods: [
-          { ...method, declaring_type: null, declaring_type_token: null },
-        ],
-        fields: [],
-      },
-    };
-    const right = {
-      ...base,
-      result: {
-        ...base.result,
-        types: [
-          ...base.result.types,
-          namedTypeFact("Twin", "Other", "0x02000003"),
-        ],
-        methods: [
-          {
-            ...method,
-            declaring_type: "Other.Twin",
-            declaring_type_token: "0x02000003",
-            token: "0x06000002",
-          },
-        ],
-        fields: [],
-      },
-    };
-
-    for (const [result, leftToken, rightToken] of [
-      [compareManagedMembers(left, right), method.token, "0x06000002"],
-      [compareManagedMembers(right, left), "0x06000002", method.token],
-    ] as const) {
-      expect(result.methods.length).toBeGreaterThan(0);
-      expect(comparedTokens(result, "methods", "left")).toEqual([leftToken]);
-      expect(comparedTokens(result, "methods", "right")).toEqual([rightToken]);
-      for (const item of result.methods)
-        expect(item.match.status).not.toBe("matched");
+      expect(rows.sort()).toEqual(expected);
+      const added = rows.filter((row) => row.startsWith("added")).length;
+      expect(result.matching.ambiguous).toBe(
+        rows.filter((row) => row.startsWith("ambiguous")).length,
+      );
+      expect(result.summary).toEqual({
+        added: reversed ? 0 : added,
+        removed: reversed ? added : 0,
+        changed: 0,
+        unchanged: 0,
+        unknown: rows.length - added,
+      });
     }
-  });
-});
+  },
+);
 
 const LIST_REFERENCE = {
   namespace: "System.Collections.Generic",
@@ -3423,62 +2947,6 @@ describe("managed member comparison of unresolved signatures", () => {
   });
 });
 
-describe("managed member comparison of resolved-signature contention", () => {
-  it("contests an ownerless method across builds whose raw signature bytes differ", () => {
-    const base = inspect(buildManagedPeFixture(), "/tmp/ownerless-builds.dll");
-    const [method] = base.result.methods;
-    if (method === undefined) throw new Error("Expected a fixture method");
-    const member = (raw: string, body: string, stack: number) => ({
-      ...method,
-      signature: {
-        ...method.signature,
-        raw_sha256: raw.repeat(64),
-        resolved_sha256: "e".repeat(64),
-      },
-      body: {
-        ...method.body,
-        normalized_il_sha256: body.repeat(64),
-        max_stack: stack,
-      },
-    });
-    const withOwnerless = {
-      ...base,
-      result: {
-        ...base.result,
-        fields: [],
-        methods: [
-          member("a", "a", 1),
-          {
-            ...member("a", "b", 2),
-            token: "0x06000002",
-            declaring_type: null,
-            declaring_type_token: null,
-          },
-        ],
-      },
-    };
-    const resolvedOnly = {
-      ...base,
-      result: { ...base.result, fields: [], methods: [member("f", "c", 3)] },
-    };
-    for (const result of [
-      compareManagedMembers(withOwnerless, resolvedOnly),
-      compareManagedMembers(resolvedOnly, withOwnerless),
-    ]) {
-      expect(result.methods).toEqual([
-        expect.objectContaining({
-          status: "unknown",
-          match: expect.objectContaining({
-            status: "ambiguous",
-            basis: "exact-signature",
-          }),
-        }),
-      ]);
-      expect(result.summary).toMatchObject({ added: 0, removed: 0 });
-    }
-  });
-});
-
 const namedTypeFact = (
   typeName: string,
   typeNamespace: string,
@@ -3567,24 +3035,6 @@ const withTwin = (
     },
   };
 };
-
-const comparedTokens = (
-  result: ReturnType<typeof compareManagedMembers>,
-  kind: "methods" | "fields",
-  side: "left" | "right",
-) =>
-  [
-    ...new Set(
-      result[kind]
-        .flatMap((item) => [
-          item[side]?.token,
-          ...(side === "left"
-            ? item.match.candidate_left_tokens
-            : item.match.candidate_right_tokens),
-        ])
-        .filter((token) => token !== undefined),
-    ),
-  ].sort();
 
 describe("historical managed definition names", () => {
   const archived = (

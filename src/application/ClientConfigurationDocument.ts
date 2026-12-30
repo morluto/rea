@@ -223,6 +223,30 @@ export const clientConfigurationSyntaxName = (
     : "JSONC";
 };
 
+const linePosition = (text: string, offset: number): string => {
+  const lines = text.slice(0, offset).split(/\r\n|\n|\r/u);
+  return `line ${lines.length} column ${lines.at(-1)!.length + 1}`;
+};
+
+const JSONC_PROBLEMS: Readonly<Record<string, string>> = {
+  InvalidSymbol: "unexpected text",
+  InvalidNumberFormat: "a number is not written correctly",
+  PropertyNameExpected: "expected a name in double quotes",
+  ValueExpected: "a value is missing",
+  ColonExpected: "a colon (:) is missing",
+  CommaExpected: "a comma (,) is missing",
+  CloseBraceExpected: "a closing brace (}) is missing",
+  CloseBracketExpected: "a closing bracket (]) is missing",
+  EndOfFileExpected: "there is extra text after the end of the settings",
+  UnexpectedEndOfComment: "a comment is not closed",
+  UnexpectedEndOfString: "a closing quote is missing",
+};
+
+const jsoncProblem = (error: ParseError["error"]): string => {
+  const code = printParseErrorCode(error);
+  return JSONC_PROBLEMS[code] ?? code;
+};
+
 const parseDocument = (
   text: string,
   format: Exclude<ClientConfigurationFormat, "unsupported">,
@@ -254,7 +278,7 @@ const parseDocument = (
   const firstError = errors[0];
   if (firstError !== undefined)
     throw new SyntaxError(
-      `Invalid JSON/JSONC at offset ${firstError.offset}: ${printParseErrorCode(firstError.error)}`,
+      `Invalid JSON/JSONC at ${linePosition(jsonText, firstError.offset)}: ${jsoncProblem(firstError.error)}`,
     );
   return {
     document: requireObject(

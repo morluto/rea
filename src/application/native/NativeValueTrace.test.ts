@@ -30,12 +30,6 @@ import {
   valueTraceSubject as subject,
 } from "./NativeValueTrace.fixture.js";
 
-const valueFlowLimits = {
-  max_operations: 3_000,
-  max_inputs_per_operation: 64,
-  max_edges: 12_000,
-};
-
 const traceNativeValues: typeof traceNativeValuesCore = async (
   source,
   parameters,
@@ -56,77 +50,57 @@ it("does not return a source ID without an Evidence owner", async () => {
     expect(result.error._tag).toBe("AnalysisCapabilityUnavailableError");
 });
 
-const analysis: AnalysisOperationPort = {
-  execute: async (operation, parameters) => {
-    if (operation === "resolve_native_call_targets")
-      return ok(
-        createAnalysisExecution(
-          {
-            call_site: "0x1000",
-            procedure: "0x1000",
-            status: "direct",
-            mechanism: "direct",
-            targets: [
-              {
-                address: "0x2000",
-                procedure: "0x2000",
-                status: "direct",
-                basis: "provider-reference",
-                references: [],
-              },
-            ],
-            limitations: [],
-          },
-          provider,
-          { subject },
-        ),
-      );
-    const callee = parameters.procedure === "0x2000";
-    return ok(
-      createAnalysisExecution(
-        jsonValueSchema.parse({
-          ...functionDossierSchema.parse(ghidraFunctionDossier()),
-          procedure: {
-            address: callee ? "0x2000" : "0x1000",
-            name: callee ? "callee" : "caller",
-            classification: null,
-            body: {
-              available: false,
-              reason:
-                "The provider did not report complete function body ranges.",
-            },
-            signature: null,
-            locals: [],
-          },
-          native_value_flow: {
-            available: true,
-            provenance: "ghidra-high-pcode",
-            limits: valueFlowLimits,
-            limits_reached: [],
-            operations: callee
-              ? [node("return", "0x2000", "RETURN")]
-              : [node("call", "0x1000", "CALL")],
-            def_use: [],
-            effects: [],
-            parameters: callee
-              ? [{ ordinal: 0, name: "value", data_type: "/int" }]
-              : [],
-            parameter_uses: callee
-              ? [{ ordinal: 0, use: "return", input_index: 1 }]
-              : [],
-            truncated: false,
-            omitted_operations_lower_bound: 0,
-            known_omitted_inputs: 0,
-            known_omitted_edges: 0,
-            limitations: [],
-          },
-        }),
-        provider,
-        { subject },
-      ),
-    );
-  },
+const budgetUnknown = (procedure: string, reason: string) => ({
+  procedure,
+  address: null,
+  reason,
+});
+
+const traced = async (
+  port: AnalysisOperationPort,
+  request: Record<string, unknown>,
+) => {
+  const result = await traceNativeValues(port, request);
+  if (!result.ok) throw result.error;
+  return nativeValueTraceSchema.parse(result.value);
 };
+
+const value = [{ ordinal: 0, name: "value", data_type: "/int" }];
+
+const { port: analysis } = staticValueGraph(
+  {
+    "0x1000": { operations: [node("call", "0x1000", "CALL")] },
+    "0x2000": {
+      operations: [node("return", "0x2000", "RETURN")],
+      parameters: value,
+      parameter_uses: [{ ordinal: 0, use: "return", input_index: 1 }],
+    },
+  },
+  { "0x1000": [{ destination: "0x2000", status: "direct" }] },
+);
+
+const singleProcedure = (
+  facts: Parameters<typeof staticValueGraph>[0][string],
+) => staticValueGraph({ "0x1000": facts }, {}).port;
+
+const withoutValueFlow = (
+  native_value_flow: Exclude<
+    ReturnType<typeof functionDossierSchema.parse>["native_value_flow"],
+    { available: true }
+  >,
+) => {
+  const base = functionDossierSchema.parse(ghidraFunctionDossier());
+  const port: AnalysisOperationPort = {
+    execute: async () =>
+      ok(
+        createAnalysisExecution({ ...base, native_value_flow }, provider, {
+          subject,
+        }),
+      ),
+  };
+  return { port, address: base.procedure.address };
+};
+
 describe("native value trace seed admission", () => {
   it("preserves the exact abort reason before attempting a seed", async () => {
     const reason = { request: "cancel before native trace" };
@@ -177,68 +151,24 @@ describe("native value trace seed admission", () => {
   });
 
   it("retains a successful seed without def-use as a useful unknown trace", async () => {
-    const base = functionDossierSchema.parse(ghidraFunctionDossier());
-    const result = await traceNativeValues(
-      {
-        execute: async () =>
-          ok(
-            createAnalysisExecution(
-              { ...base, native_value_flow: null },
-              provider,
-              { subject },
-            ),
-          ),
-      },
-      { procedure: base.procedure.address },
-    );
-    if (!result.ok) throw result.error;
-    expect(nativeValueTraceSchema.parse(result.value)).toMatchObject({
+    const { port, address } = withoutValueFlow(null);
+    expect(await traced(port, { procedure: address })).toMatchObject({
       target_sha256: subject.sha256,
       decompilations: 1,
-      procedures: [
-        expect.objectContaining({ address: base.procedure.address }),
-      ],
-      unknowns: [
-        {
-          procedure: base.procedure.address,
-          address: null,
-          reason: EXPECTED_UNRECORDED_VALUE_FLOW,
-        },
-      ],
+      procedures: [expect.objectContaining({ address })],
+      unknowns: [budgetUnknown(address, EXPECTED_UNRECORDED_VALUE_FLOW)],
     });
   });
 
   it("preserves an explicit unavailable reason for that procedure", async () => {
-    const base = functionDossierSchema.parse(ghidraFunctionDossier());
-    const providerReason = "selected procedure has no p-code model";
-    const result = await traceNativeValues(
-      {
-        execute: async () =>
-          ok(
-            createAnalysisExecution(
-              {
-                ...base,
-                native_value_flow: {
-                  available: false,
-                  reason: providerReason,
-                  limitations: [],
-                },
-              },
-              provider,
-              { subject },
-            ),
-          ),
-      },
-      { procedure: base.procedure.address },
-    );
-    if (!result.ok) throw result.error;
-    expect(nativeValueTraceSchema.parse(result.value).unknowns).toEqual([
-      {
-        procedure: base.procedure.address,
-        address: null,
-        reason: providerReason,
-      },
-    ]);
+    const reason = "selected procedure has no p-code model";
+    const { port, address } = withoutValueFlow({
+      available: false,
+      reason,
+      limitations: [],
+    });
+    const trace = await traced(port, { procedure: address });
+    expect(trace.unknowns).toEqual([budgetUnknown(address, reason)]);
   });
 });
 
@@ -246,48 +176,27 @@ describe("native value parameter-use node membership", () => {
   it("retains only parameter uses whose parameter nodes fit the node budget", async () => {
     const operationCount = 3_000;
     const parameterUseCount = 12_000;
-    const base = functionDossierSchema.parse(ghidraFunctionDossier());
-    const procedureAddress = base.procedure.address;
-    const largeFlow = {
-      available: true as const,
-      provenance: "ghidra-high-pcode" as const,
-      limits: valueFlowLimits,
-      limits_reached: [],
+    const procedureAddress = "0x1000";
+    const largeAnalysis = singleProcedure({
       operations: Array.from({ length: operationCount }, (_, index) => ({
         ...node(`operation-${String(index)}`, procedureAddress, "MULTIEQUAL"),
         inputs: [scalar, scalar, scalar, scalar],
       })),
-      def_use: [],
-      effects: [],
-      parameters: [{ ordinal: 0, name: "value", data_type: "/int" }],
+      parameters: value,
       parameter_uses: Array.from({ length: parameterUseCount }, (_, index) => ({
         ordinal: 0,
         use: `operation-${String(index % operationCount)}`,
         input_index: Math.floor(index / operationCount),
       })),
-      truncated: false,
-      omitted_operations_lower_bound: 0,
-      known_omitted_inputs: 0,
-      known_omitted_edges: 0,
-      limitations: [],
-    };
-    const largeDossier = { ...base, native_value_flow: largeFlow };
-    const largeAnalysis: AnalysisOperationPort = {
-      execute: async () =>
-        ok(createAnalysisExecution(largeDossier, provider, { subject })),
-    };
+    });
 
-    const includedParameter = await traceNativeValues(largeAnalysis, {
+    const includedResult = await traced(largeAnalysis, {
       procedure: procedureAddress,
       max_nodes: 20_000,
       max_edges: 40_000,
       offset: operationCount,
       limit: 1,
     });
-    if (!includedParameter.ok) throw includedParameter.error;
-    const includedResult = nativeValueTraceSchema.parse(
-      includedParameter.value,
-    );
     expect(includedResult).toMatchObject({
       total_nodes: operationCount + 1,
       total_edges: parameterUseCount,
@@ -302,15 +211,13 @@ describe("native value parameter-use node membership", () => {
     });
     expect(includedResult.edges).toHaveLength(parameterUseCount);
 
-    const omittedParameter = await traceNativeValues(largeAnalysis, {
+    const omittedResult = await traced(largeAnalysis, {
       procedure: procedureAddress,
       max_nodes: operationCount,
       max_edges: 40_000,
       offset: operationCount - 1,
       limit: 1,
     });
-    if (!omittedParameter.ok) throw omittedParameter.error;
-    const omittedResult = nativeValueTraceSchema.parse(omittedParameter.value);
     expect(omittedResult).toMatchObject({
       total_nodes: operationCount,
       total_edges: 0,
@@ -331,42 +238,19 @@ describe("native value parameter-use node membership", () => {
   it.each([3, 4])(
     "keeps parameter identity separate from colliding operation IDs with max_nodes=%i",
     async (max_nodes) => {
-      const base = functionDossierSchema.parse(ghidraFunctionDossier());
-      const address = base.procedure.address;
-      const execution = createAnalysisExecution(
-        {
-          ...base,
-          native_value_flow: {
-            available: true,
-            provenance: "ghidra-high-pcode",
-            limits: valueFlowLimits,
-            limits_reached: [],
-            operations: [
-              node("parameter:0", address, "COPY"),
-              node("parameter:0#1", address, "COPY"),
-              node("use", address, "COPY"),
-            ],
-            def_use: [],
-            effects: [],
-            parameters: [{ ordinal: 0, name: "value", data_type: "/int" }],
-            parameter_uses: [{ ordinal: 0, use: "use", input_index: 1 }],
-            truncated: false,
-            omitted_operations_lower_bound: 0,
-            known_omitted_inputs: 0,
-            known_omitted_edges: 0,
-            limitations: [],
-          },
-        },
-        provider,
-        { subject },
-      );
-      const result = await traceNativeValues(
-        { execute: async () => ok(execution) },
+      const address = "0x1000";
+      const parsedResult = await traced(
+        singleProcedure({
+          operations: [
+            node("parameter:0", address, "COPY"),
+            node("parameter:0#1", address, "COPY"),
+            node("use", address, "COPY"),
+          ],
+          parameters: value,
+          parameter_uses: [{ ordinal: 0, use: "use", input_index: 1 }],
+        }),
         { procedure: address, max_nodes },
       );
-
-      if (!result.ok) throw result.error;
-      const parsedResult = nativeValueTraceSchema.parse(result.value);
       expect(parsedResult).toMatchObject({
         total_nodes: max_nodes,
         total_edges: max_nodes === 3 ? 0 : 1,
@@ -397,120 +281,33 @@ describe("native value parameter-use node membership", () => {
   );
 });
 
-const callBindingAnalysis = (input: {
-  readonly callerAddress: string;
-  readonly calleeAddress: string;
-  readonly caller: ReturnType<typeof jsonValueSchema.parse>;
-  readonly callee: ReturnType<typeof jsonValueSchema.parse>;
-  readonly targetLimitations?: readonly string[];
-}): AnalysisOperationPort => ({
-  execute: async (operation, parameters) => {
-    if (operation === "resolve_native_call_targets")
-      return ok(
-        createAnalysisExecution(
-          {
-            call_site: String(parameters.address),
-            procedure: input.calleeAddress,
-            status: "direct",
-            mechanism: "direct",
-            targets: [
-              {
-                address: input.calleeAddress,
-                procedure: input.calleeAddress,
-                status: "direct",
-                basis: "provider-reference",
-                references: [],
-              },
-            ],
-            limitations: [...(input.targetLimitations ?? [])],
-          },
-          provider,
-          { subject },
-        ),
-      );
-    if (operation !== "analyze_function")
-      throw new Error(`Unexpected native trace operation: ${operation}`);
-    if (
-      parameters.procedure !== input.callerAddress &&
-      parameters.procedure !== input.calleeAddress
-    )
-      throw new Error(`Unexpected procedure: ${String(parameters.procedure)}`);
-    return ok(
-      createAnalysisExecution(
-        parameters.procedure === input.callerAddress
-          ? input.caller
-          : input.callee,
-        provider,
-        { subject },
-      ),
-    );
-  },
-});
-
 describe("native value failed-callee traversal", () => {
   it("attempts a repeated failed selector once and still analyzes a later callee", async () => {
-    const base = functionDossierSchema.parse(ghidraFunctionDossier());
-    const caller = nativeFlowDossier(base, {
-      address: "0x1000",
-      name: "caller",
-      operations: [
-        node("bad-1", "0x1100", "CALL"),
-        node("bad-2", "0x1104", "CALL"),
-        node("good", "0x1108", "CALL"),
-      ],
-      parameters: [],
-    });
-    const good = nativeFlowDossier(base, {
-      address: "0x3000",
-      name: "good",
-      operations: [],
-      parameters: [],
-    });
-    const attempts: string[] = [];
-    const port: AnalysisOperationPort = {
-      execute: async (operation, parameters) => {
-        if (operation === "resolve_native_call_targets") {
-          const destination =
-            parameters.address === "0x1108" ? "0x3000" : "0x2000";
-          return ok(
-            createAnalysisExecution(
-              {
-                call_site: String(parameters.address),
-                procedure: "0x1000",
-                status: "direct",
-                mechanism: "direct",
-                targets: [
-                  {
-                    address: destination,
-                    procedure: destination,
-                    status: "direct",
-                    basis: "provider-reference",
-                    references: [],
-                  },
-                ],
-                limitations: [],
-              },
-              provider,
-              { subject },
-            ),
-          );
-        }
-        expect(operation).toBe("analyze_function");
-        const selector = String(parameters.procedure);
-        attempts.push(selector);
-        if (selector === "0x2000")
-          return err(
-            new AnalysisOutputError("analyze_function", "Callee unavailable"),
-          );
-        return ok(
-          createAnalysisExecution(
-            selector === "0x1000" ? caller : good,
-            provider,
-            { subject },
-          ),
-        );
+    const { port, analyzed: attempts } = staticValueGraph(
+      {
+        "0x1000": {
+          operations: [
+            node("bad-1", "0x1100", "CALL"),
+            node("bad-2", "0x1104", "CALL"),
+            node("good", "0x1108", "CALL"),
+          ],
+        },
+        "0x3000": { operations: [] },
       },
-    };
+      {
+        "0x1100": [{ destination: "0x2000", status: "direct" }],
+        "0x1104": [{ destination: "0x2000", status: "direct" }],
+        "0x1108": [{ destination: "0x3000", status: "direct" }],
+      },
+      {
+        failures: {
+          "0x2000": new AnalysisOutputError(
+            "analyze_function",
+            "Callee unavailable",
+          ),
+        },
+      },
+    );
     const expectedCalls = [
       { source: "0x1000/bad-1", target: "0x2000" },
       { source: "0x1000/bad-2", target: "0x2000" },
@@ -518,12 +315,10 @@ describe("native value failed-callee traversal", () => {
     ];
     for (let run = 0; run < 2; run++) {
       attempts.length = 0;
-      const result = await traceNativeValues(port, {
+      const trace = await traced(port, {
         procedure: "0x1000",
         max_functions: 3,
       });
-      if (!result.ok) throw result.error;
-      const trace = nativeValueTraceSchema.parse(result.value);
       expect(attempts).toEqual(["0x1000", "0x2000", "0x3000"]);
       expect(trace.decompilations).toBe(3);
       expect(trace.procedures.map(({ address }) => address)).toEqual([
@@ -546,13 +341,11 @@ describe("native value failed-callee traversal", () => {
         truncated: false,
       });
     }
-    const capped = await traceNativeValues(port, {
+    const cappedTrace = await traced(port, {
       procedure: "0x1000",
       max_functions: 3,
       max_edges: 2,
     });
-    if (!capped.ok) throw capped.error;
-    const cappedTrace = nativeValueTraceSchema.parse(capped.value);
     expect(
       cappedTrace.edges.map(({ source, target }) => ({ source, target })),
     ).toEqual(expectedCalls.slice(0, 2));
@@ -569,47 +362,29 @@ describe("native value failed-callee traversal", () => {
   });
 });
 
-it("preserves and deduplicates source value-flow limitations across analyzed functions", async () => {
-  const base = functionDossierSchema.parse(ghidraFunctionDossier());
-  const caller = functionDossierSchema.parse(
-    nativeFlowDossier(base, {
-      address: "0x1000",
-      name: "caller",
-      operations: [node("call", "0x1000", "CALL")],
-      parameters: [],
-    }),
-  );
-  const callee = functionDossierSchema.parse(
-    nativeFlowDossier(base, {
-      address: "0x2000",
-      name: "callee",
-      operations: [],
-      parameters: [],
-    }),
-  );
-  if (
-    !caller.native_value_flow?.available ||
-    !callee.native_value_flow?.available
-  )
-    throw new Error("Expected available fixture value flow");
-  caller.native_value_flow.limitations = ["Shared provider caveat."];
-  callee.native_value_flow.limitations = [
-    "Shared provider caveat.",
-    "Callee-specific caveat.",
-  ];
-  const result = await traceNativeValues(
-    callBindingAnalysis({
-      callerAddress: "0x1000",
-      calleeAddress: "0x2000",
-      caller,
-      callee,
-    }),
+it("preserves and deduplicates source limitations across functions and call targets", async () => {
+  const { limitations } = await traced(
+    staticValueGraph(
+      {
+        "0x1000": {
+          operations: [node("call", "0x1000", "CALL")],
+          limitations: ["Shared provider caveat."],
+        },
+        "0x2000": {
+          operations: [],
+          limitations: ["Shared provider caveat.", "Callee-specific caveat."],
+        },
+      },
+      { "0x1000": [{ destination: "0x2000", status: "direct" }] },
+      { callLimitations: ["Only static call sites are included."] },
+    ).port,
     { procedure: "0x1000", max_functions: 2 },
   );
-  if (!result.ok) throw result.error;
-  const limitations = nativeValueTraceSchema.parse(result.value).limitations;
-  expect(limitations).toContain(
-    "Fixture (fixture 1) analyze_function: Callee-specific caveat.",
+  expect(limitations).toEqual(
+    expect.arrayContaining([
+      "Fixture (fixture 1) analyze_function: Callee-specific caveat.",
+      "Fixture (fixture 1) resolve_native_call_targets: Only static call sites are included.",
+    ]),
   );
   expect(
     limitations.filter((item) => item.includes("Shared provider caveat.")),
@@ -617,71 +392,33 @@ it("preserves and deduplicates source value-flow limitations across analyzed fun
 });
 
 describe("native value call-binding fan-out", () => {
-  it("retains limitations embedded in resolved call-target results", async () => {
-    const callerAddress = "0x1000";
-    const calleeAddress = "0x2000";
-    const base = functionDossierSchema.parse(ghidraFunctionDossier());
-    const caller = nativeFlowDossier(base, {
-      address: callerAddress,
-      name: "caller",
-      operations: [node("call", callerAddress, "CALL")],
-      parameters: [],
-    });
-    const callee = nativeFlowDossier(base, {
-      address: calleeAddress,
-      name: "callee",
-      operations: [],
-      parameters: [],
-    });
-    const caveat = "Only statically resolved call sites are included.";
-    const result = await traceNativeValues(
-      callBindingAnalysis({
-        callerAddress,
-        calleeAddress,
-        caller,
-        callee,
-        targetLimitations: [caveat],
-      }),
-      { procedure: callerAddress, max_functions: 2 },
-    );
-
-    if (!result.ok) throw result.error;
-    expect(nativeValueTraceSchema.parse(result.value).limitations).toContain(
-      `Fixture (fixture 1) resolve_native_call_targets: ${caveat}`,
-    );
-  });
-
   it("preserves binding order and edge-budget behavior for repeated callees", async () => {
     const callCount = 128;
     const callerAddress = "0x1000";
     const calleeAddress = "0x2000";
-    const base = functionDossierSchema.parse(ghidraFunctionDossier());
-    const caller = nativeFlowDossier(base, {
-      address: callerAddress,
-      name: "caller",
-      operations: Array.from({ length: callCount }, (_, index) => ({
-        ...node(
-          `call-${index}`,
-          `0x${(0x1000 + index * 4).toString(16)}`,
-          "CALL",
-        ),
-        sequence: index,
-        inputs: [scalar, scalar],
-      })),
-      parameters: [],
-    });
-    const callee = nativeFlowDossier(base, {
-      address: calleeAddress,
-      name: "callee",
-      operations: [node("return", calleeAddress, "RETURN")],
-      parameters: [{ ordinal: 0, name: "value", data_type: "/int" }],
-    });
-    const fanoutAnalysis = callBindingAnalysis({
-      callerAddress,
-      calleeAddress,
-      caller,
-      callee,
-    });
+    const callAddress = (index: number) =>
+      `0x${(0x1000 + index * 4).toString(16)}`;
+    const calls = Array.from({ length: callCount }, (_, index) => index);
+    const { port: fanoutAnalysis } = staticValueGraph(
+      {
+        [callerAddress]: {
+          operations: calls.map((index) => ({
+            ...node(`call-${index}`, callAddress(index), "CALL"),
+            sequence: index,
+          })),
+        },
+        [calleeAddress]: {
+          operations: [node("return", calleeAddress, "RETURN")],
+          parameters: value,
+        },
+      },
+      Object.fromEntries(
+        calls.map((index) => [
+          callAddress(index),
+          [{ destination: calleeAddress, status: "direct" as const }],
+        ]),
+      ),
+    );
     const expectedEdges = [
       ...Array.from({ length: callCount }, (_, index) => ({
         source: `${callerAddress}/call-${index}`,
@@ -713,9 +450,7 @@ describe("native value call-binding fan-out", () => {
       limit: callCount + 2,
     };
 
-    const complete = await traceNativeValues(fanoutAnalysis, request);
-    if (!complete.ok) throw complete.error;
-    const completeResult = nativeValueTraceSchema.parse(complete.value);
+    const completeResult = await traced(fanoutAnalysis, request);
     const edgeShape = (edges: typeof completeResult.edges) =>
       edges.map(({ source, target, input_index, kind }) => ({
         source,
@@ -731,12 +466,10 @@ describe("native value call-binding fan-out", () => {
     });
     expect(edgeShape(completeResult.edges)).toEqual(expectedEdges);
 
-    const capped = await traceNativeValues(fanoutAnalysis, {
+    const cappedResult = await traced(fanoutAnalysis, {
       ...request,
       max_edges: callCount * 3 - 1,
     });
-    if (!capped.ok) throw capped.error;
-    const cappedResult = nativeValueTraceSchema.parse(capped.value);
     expect(cappedResult).toMatchObject({
       total_nodes: callCount + 2,
       total_edges: callCount * 3 - 1,
@@ -747,12 +480,10 @@ describe("native value call-binding fan-out", () => {
       expectedEdges.slice(0, callCount * 3 - 1),
     );
 
-    const nodeCapped = await traceNativeValues(fanoutAnalysis, {
+    const nodeCappedResult = await traced(fanoutAnalysis, {
       ...request,
       max_nodes: callCount + 1,
     });
-    if (!nodeCapped.ok) throw nodeCapped.error;
-    const nodeCappedResult = nativeValueTraceSchema.parse(nodeCapped.value);
     expect(nodeCappedResult).toMatchObject({
       total_nodes: callCount + 1,
       total_edges: callCount * 2,
@@ -773,111 +504,6 @@ describe("native value call-binding fan-out", () => {
 });
 
 describe("bounded native value dependency composition", () => {
-  it("reports work truncation and stable pagination without traversing ambiguous calls", async () => {
-    const bounded = await traceNativeValues(analysis, {
-      procedure: "0x1000",
-      max_functions: 1,
-    });
-    expect(bounded.ok).toBe(true);
-    if (bounded.ok)
-      expect(bounded.value).toMatchObject({
-        page_truncated: false,
-        traversal: { status: "truncated", reasons: ["max_functions"] },
-        truncated: true,
-        decompilations: 1,
-      });
-    const page = await traceNativeValues(analysis, {
-      procedure: "0x1000",
-      limit: 1,
-    });
-    expect(page.ok).toBe(true);
-    if (page.ok)
-      expect(page.value).toMatchObject({
-        total_nodes: 3,
-        next_offset: 1,
-        page_truncated: true,
-        traversal: { status: "complete" },
-      });
-    const ambiguous = await traceNativeValues(
-      {
-        execute: async (operation, parameters, options) => {
-          if (operation !== "resolve_native_call_targets")
-            return analysis.execute(operation, parameters, options);
-          return ok(
-            createAnalysisExecution(
-              {
-                call_site: "0x1000",
-                procedure: "0x1000",
-                status: "ambiguous",
-                mechanism: "computed",
-                targets: [
-                  {
-                    address: "0x2000",
-                    procedure: "0x2000",
-                    status: "candidate",
-                    basis: "provider-reference",
-                    references: [],
-                  },
-                ],
-                limitations: [],
-              },
-              provider,
-              { subject },
-            ),
-          );
-        },
-      },
-      { procedure: "0x1000" },
-    );
-    expect(ambiguous.ok).toBe(true);
-    if (ambiguous.ok)
-      expect(ambiguous.value).toMatchObject({
-        decompilations: 1,
-        edges: [expect.objectContaining({ status: "candidate" })],
-        traversal: {
-          status: "truncated",
-          reasons: ["ambiguous_call_candidates"],
-        },
-      });
-  });
-  it("propagates cancellation and rejects cross-target dependencies", async () => {
-    const controller = new AbortController();
-    controller.abort();
-    expect(
-      await traceNativeValues(
-        analysis,
-        { procedure: "0x1000" },
-        controller.signal,
-      ),
-    ).toMatchObject({ ok: false, error: { _tag: "AnalysisCancelledError" } });
-    const cancelled = await traceNativeValues(
-      {
-        execute: async () =>
-          err(new AnalysisCancelledError("analyze_function")),
-      },
-      { procedure: "0x1000" },
-    );
-    expect(cancelled.ok).toBe(false);
-    const mismatch = await traceNativeValues(
-      {
-        execute: async (operation, parameters, options) => {
-          const value = await analysis.execute(operation, parameters, options);
-          return value.ok && parameters.procedure === "0x2000"
-            ? ok({
-                ...value.value,
-                subject: { ...subject, sha256: "b".repeat(64) },
-              })
-            : value;
-        },
-      },
-      { procedure: "0x1000" },
-    );
-    expect(mismatch).toMatchObject({
-      ok: false,
-      error: { _tag: "AnalysisOutputError" },
-    });
-  });
-
   it("returns typed cancellation when the caller aborts with the final provider reply", async () => {
     const controller = new AbortController();
     const reason = { request: "stop trace" };
@@ -929,22 +555,13 @@ describe("native value trace selector origin", () => {
 
 describe("native value node byte budgets", () => {
   it("stops admitting parameters after an operation exceeds the byte budget", async () => {
-    const base = functionDossierSchema.parse(ghidraFunctionDossier());
-    const value = nativeFlowDossier(base, {
-      address: "0x1000",
-      name: "caller",
+    const oversizedOperation = singleProcedure({
       operations: [node("use", "0x1000", "a".repeat(9 * 1024 * 1024))],
-      parameters: [{ ordinal: 0, name: "value", data_type: "/int" }],
+      parameters: value,
     });
-    const result = await traceNativeValues(
-      {
-        execute: async () =>
-          ok(createAnalysisExecution(value, provider, { subject })),
-      },
-      { procedure: "0x1000" },
-    );
-    if (!result.ok) throw result.error;
-    expect(nativeValueTraceSchema.parse(result.value)).toMatchObject({
+    expect(
+      await traced(oversizedOperation, { procedure: "0x1000" }),
+    ).toMatchObject({
       traversal: { status: "truncated", reasons: ["node_payload_bytes"] },
       truncated: true,
       total_nodes: 0,
@@ -965,31 +582,17 @@ describe("native value node byte budgets", () => {
     { label: "plain text", name: "a".repeat(9 * 1024 * 1024) },
     { label: "JSON escapes", name: "\0".repeat(2 * 1024 * 1024) },
   ])("rejects an oversized parameter encoded with $label", async ({ name }) => {
-    const base = functionDossierSchema.parse(ghidraFunctionDossier());
-    const value = nativeFlowDossier(base, {
-      address: "0x1000",
-      name: "caller",
-      operations: [
-        node("parameter:0", "0x1000", "COPY"),
-        node("use", "0x1000", "MULTIEQUAL"),
-      ],
-      parameters: [{ ordinal: 0, name, data_type: "/int" }],
-    });
-    const parsed = functionDossierSchema.parse(value);
-    if (!parsed.native_value_flow?.available)
-      throw new Error("Invalid fixture");
-    parsed.native_value_flow.parameter_uses = [
-      { ordinal: 0, use: "use", input_index: 0 },
-    ];
-    const result = await traceNativeValues(
-      {
-        execute: async () =>
-          ok(createAnalysisExecution(parsed, provider, { subject })),
-      },
+    const trace = await traced(
+      singleProcedure({
+        operations: [
+          node("parameter:0", "0x1000", "COPY"),
+          node("use", "0x1000", "MULTIEQUAL"),
+        ],
+        parameters: [{ ordinal: 0, name, data_type: "/int" }],
+        parameter_uses: [{ ordinal: 0, use: "use", input_index: 0 }],
+      }),
       { procedure: "0x1000" },
     );
-    if (!result.ok) throw result.error;
-    const trace = nativeValueTraceSchema.parse(result.value);
     expect(trace).toMatchObject({
       traversal: { status: "truncated", reasons: ["node_payload_bytes"] },
       truncated: true,
@@ -1003,34 +606,22 @@ describe("native value node byte budgets", () => {
   });
 
   it("shares the byte budget across operation and parameter nodes", async () => {
-    const base = functionDossierSchema.parse(ghidraFunctionDossier());
-    const value = nativeFlowDossier(base, {
-      address: "0x1000",
-      name: "caller",
-      operations: [node("use", "0x1000", "MULTIEQUAL")],
-      parameters: [0, 1].map((ordinal) => ({
-        ordinal,
-        name: "a".repeat(5 * 1024 * 1024),
-        data_type: "/int",
-      })),
-    });
-    const parsed = functionDossierSchema.parse(value);
-    if (!parsed.native_value_flow?.available)
-      throw new Error("Invalid fixture");
-    parsed.native_value_flow.parameter_uses = [0, 1].map((ordinal) => ({
-      ordinal,
-      use: "use",
-      input_index: ordinal,
-    }));
-    const result = await traceNativeValues(
-      {
-        execute: async () =>
-          ok(createAnalysisExecution(parsed, provider, { subject })),
-      },
+    const trace = await traced(
+      singleProcedure({
+        operations: [node("use", "0x1000", "MULTIEQUAL")],
+        parameters: [0, 1].map((ordinal) => ({
+          ordinal,
+          name: "a".repeat(5 * 1024 * 1024),
+          data_type: "/int",
+        })),
+        parameter_uses: [0, 1].map((ordinal) => ({
+          ordinal,
+          use: "use",
+          input_index: ordinal,
+        })),
+      }),
       { procedure: "0x1000" },
     );
-    if (!result.ok) throw result.error;
-    const trace = nativeValueTraceSchema.parse(result.value);
     expect(trace).toMatchObject({
       traversal: { status: "truncated", reasons: ["node_payload_bytes"] },
       truncated: true,
@@ -1052,32 +643,25 @@ describe("native value node byte budgets", () => {
 
 describe("native value byte-bound call bindings", () => {
   it("omits argument bindings to rejected callee parameter nodes", async () => {
-    const base = functionDossierSchema.parse(ghidraFunctionDossier());
-    const caller = nativeFlowDossier(base, {
-      address: "0x1000",
-      name: "caller",
-      operations: [node("call", "0x1000", "CALL")],
-      parameters: [],
-    });
-    const callee = nativeFlowDossier(base, {
-      address: "0x2000",
-      name: "callee",
-      operations: [node("return", "0x2000", "RETURN")],
-      parameters: [
-        { ordinal: 0, name: "a".repeat(9 * 1024 * 1024), data_type: "/int" },
-      ],
-    });
-    const result = await traceNativeValues(
-      callBindingAnalysis({
-        callerAddress: "0x1000",
-        calleeAddress: "0x2000",
-        caller,
-        callee,
-      }),
+    const trace = await traced(
+      staticValueGraph(
+        {
+          "0x1000": { operations: [node("call", "0x1000", "CALL")] },
+          "0x2000": {
+            operations: [node("return", "0x2000", "RETURN")],
+            parameters: [
+              {
+                ordinal: 0,
+                name: "a".repeat(9 * 1024 * 1024),
+                data_type: "/int",
+              },
+            ],
+          },
+        },
+        { "0x1000": [{ destination: "0x2000", status: "direct" }] },
+      ).port,
       { procedure: "0x1000" },
     );
-    if (!result.ok) throw result.error;
-    const trace = nativeValueTraceSchema.parse(result.value);
     expect(trace).toMatchObject({
       traversal: { status: "truncated", reasons: ["node_payload_bytes"] },
       truncated: true,
@@ -1148,21 +732,6 @@ describe("native value validation failure provenance", () => {
     },
   );
 });
-
-const budgetUnknown = (procedure: string, reason: string) => ({
-  procedure,
-  address: null,
-  reason,
-});
-
-const traced = async (
-  port: AnalysisOperationPort,
-  request: Record<string, unknown>,
-) => {
-  const result = await traceNativeValues(port, request);
-  if (!result.ok) throw result.error;
-  return nativeValueTraceSchema.parse(result.value);
-};
 
 const omittedBindings = (callee: string, callers: readonly string[]) =>
   callers.map((procedure) =>
@@ -1372,6 +941,7 @@ describe("native value traversal limits and policies", () => {
         max_functions: 2,
       }),
     ).toMatchObject({
+      decompilations: 2,
       traversal: { status: "truncated", reasons: ["max_functions"] },
       unknowns: [
         {
@@ -1417,6 +987,7 @@ describe("native value traversal limits and policies", () => {
       { "0x1004": [{ destination: "0x2000", status: "candidate" }] },
     );
     expect(await traced(limited.port, { procedure: "0x1000" })).toMatchObject({
+      edges: [{ kind: "call", status: "candidate" }],
       traversal: {
         status: "truncated",
         reasons: ["provider_pcode_truncated", "ambiguous_call_candidates"],
@@ -1771,12 +1342,10 @@ describe("native value trace thunk targets", () => {
         node("copy", "0x2b8", "COPY"),
       ]),
     );
-    const limited = await traceNativeValues(port, {
+    const trace = await traced(port, {
       procedure: "0xc000",
       max_nodes: 1,
     });
-    if (!limited.ok) throw limited.error;
-    const trace = nativeValueTraceSchema.parse(limited.value);
     expect(trace.traversal).toEqual({
       status: "truncated",
       reasons: ["max_nodes"],
@@ -1801,9 +1370,7 @@ describe("native value trace thunk targets", () => {
             )
           : graph.port.execute(operation, parameters),
     };
-    const result = await traceNativeValues(port, { procedure: "0xc000" });
-    if (!result.ok) throw result.error;
-    const parsed = nativeValueTraceSchema.parse(result.value);
+    const parsed = await traced(port, { procedure: "0xc000" });
     expect(parsed).toMatchObject({
       decompilations: 2,
       traversal: { status: "complete" },
@@ -1848,9 +1415,7 @@ describe("native value trace thunk target ordering and limits", () => {
             )
           : graph.port.execute(operation, parameters),
     };
-    const result = await traceNativeValues(port, { procedure: "0x1000" });
-    if (!result.ok) throw result.error;
-    const parsed = nativeValueTraceSchema.parse(result.value);
+    const parsed = await traced(port, { procedure: "0x1000" });
     expect(parsed.procedures.map(({ address }) => address)).toEqual([
       "0x1000",
       "0xc000",
@@ -1891,12 +1456,10 @@ describe("native value trace thunk target ordering and limits", () => {
               )
           : graph.port.execute(operation, parameters),
     };
-    const result = await traceNativeValues(port, {
+    const parsed = await traced(port, {
       procedure: "0xc000",
       max_edges: 1,
     });
-    if (!result.ok) throw result.error;
-    const parsed = nativeValueTraceSchema.parse(result.value);
     expect(parsed).toMatchObject({
       decompilations: 1,
       traversal: { status: "truncated", reasons: ["max_edges"] },

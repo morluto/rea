@@ -6,9 +6,11 @@ import {
   analysisSettingDefinition,
   analysisSettingIds,
 } from "../domain/analysisSettingDefinitions.js";
+import { artifactReaderLimitsInputSchema } from "../domain/artifactReaderLimits.js";
 import { ADVERTISED_INPUT_SCHEMA_MAX_BYTES } from "./advertisedDialect.js";
 import { ANALYSIS_SETTINGS_TOOL_CONTRACTS } from "./analysisSettingsContracts.js";
 import { APPLICATION_TOOL_CONTRACTS } from "./applicationToolContracts.js";
+import { ARTIFACT_TOOL_CONTRACTS } from "./artifactToolContracts.js";
 import { BROWSER_TOOL_CONTRACTS } from "./browserToolContracts.js";
 import { compactAdvertisedInputSchema } from "./compactInputSchema.js";
 import { ENHANCED_TOOL_CONTRACTS } from "./enhancedToolContracts.js";
@@ -22,6 +24,25 @@ import {
   toolInputSchemaWithMetadata,
   toolOutputSchemaWithMetadata,
 } from "./toolSchemaMetadata.js";
+
+it.each(["inspect_artifact", "extract_artifact"])(
+  "names the accepted artifact limit keys in the compact %s input",
+  (name) => {
+    const tool = ARTIFACT_TOOL_CONTRACTS.find(
+      (contract) => contract.name === name,
+    );
+    if (tool === undefined) throw new Error(`Missing ${name} contract`);
+    const { schema } = compactAdvertisedInputSchema(
+      advertisedInputJsonSchema(tool),
+      ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
+    );
+    for (const key of Object.keys(artifactReaderLimitsInputSchema.shape))
+      expect(schema).toHaveProperty(
+        "properties.artifact_limits.description",
+        expect.stringMatching(new RegExp(`\\b${key}\\b`, "u")),
+      );
+  },
+);
 
 it("keeps target selection guidance on the schemas that accept those selectors", () => {
   const page = BROWSER_TOOL_CONTRACTS.find(

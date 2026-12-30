@@ -65,6 +65,7 @@ export interface CliResultOutputMetadata {
   readonly duration: string;
   readonly cta?: CallToAction | undefined;
   readonly renderOutput?: boolean;
+  readonly terminalText?: string | undefined;
   readonly failure?: boolean;
   readonly cliControls?: CliResultControls | undefined;
   readonly collectCliControls?: () => CliResultControls | undefined;
@@ -497,8 +498,14 @@ export const createCliResultOutput = (
       format !== "jsonl" &&
       !options.fullOutput &&
       !options.tokenCount
-    )
+    ) {
+      const { terminalText } = metadata;
+      if (terminalText !== undefined)
+        await writeOwnedOutput(() =>
+          writeOutputText(destination, terminalText),
+        );
       return false;
+    }
     if (format === "csv" || format === "tsv") {
       const meta = resultMeta(metadata);
       if (failureReported) {
@@ -734,11 +741,12 @@ export const createCliResultOutput = (
 
       if (format === "toon" && hasUnpairedSurrogate(window.text))
         return refuseUnrepresentableText();
+      const data = window.truncated ? window.text : filtered;
       const outputDocument = options.fullOutput
         ? formatCliOutput(
             {
               ok: true,
-              data: window.truncated ? window.text : filtered,
+              ...(data === undefined && ownsFilteredOutput ? {} : { data }),
               meta: window.truncated
                 ? tokenWindowMeta(resultMeta(metadata), window.nextOffset)
                 : meta,
@@ -869,7 +877,7 @@ const countedPageRows = new Map([
   ["inspect_nettrace", "events"],
   ["inspect_elf_unwind_ranges", "ranges"],
   ["inspect_pe_unwind_ranges", "entries"],
-  ["inspect_mfc_classes", "classes"],
+  ["inspect_cpp_classes", "classes"],
   ["inspect_dwarf_units", "units"],
 ]);
 
@@ -907,7 +915,7 @@ const delimitedPage = ({
     return {
       ...bounds,
       ...(operation === "inspect_pe_unwind_ranges" ||
-      operation === "inspect_mfc_classes"
+      operation === "inspect_cpp_classes"
         ? { kind: page.kind }
         : {}),
       returned: units ? selected.length : page.returned,
@@ -935,6 +943,26 @@ const delimitedPage = ({
   return undefined;
 };
 
+const unpagedTableMetadata = ({ ancestors, path }: DelimitedRowsSelection) => {
+  if (path.length !== 2 || path[0] !== "normalized_result") return undefined;
+  const operation = ancestors[0]?.operation;
+  const table = path[1];
+  if (
+    operation === "inspect_asset_catalog" &&
+    (table === "catalogs" || table === "resource_key_matches")
+  )
+    return {};
+  if (
+    operation !== "trace_native_values" ||
+    (table !== "procedures" && table !== "unknowns")
+  )
+    return undefined;
+  const trace = ancestors[1];
+  const traversal = trace?.traversal;
+  if (isRecord(traversal) && traversal.status === "complete") return {};
+  return trace?.truncated === true ? { truncated: true } : {};
+};
+
 const delimitedMetadata = (
   selection: DelimitedRowsSelection,
   format: "csv" | "tsv",
@@ -960,12 +988,7 @@ const delimitedMetadata = (
         return value === undefined ? [] : [[key, value]];
       }),
     );
-  const unpagedCatalogTable =
-    ancestors[0]?.operation === "inspect_asset_catalog" &&
-    path.length === 2 &&
-    path[0] === "normalized_result" &&
-    (path[1] === "catalogs" || path[1] === "resource_key_matches");
-  const pagination = {
+  const pagination = unpagedTableMetadata(selection) ?? {
     ...projectOwnFields([
       "offset",
       "limit",
@@ -998,7 +1021,7 @@ const delimitedMetadata = (
       "parent_digest",
       "inventory_evidence_ids",
     ]),
-    pagination: unpagedCatalogTable ? {} : pagination,
+    pagination,
   };
 };
 

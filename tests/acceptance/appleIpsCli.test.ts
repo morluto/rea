@@ -1,3 +1,5 @@
+import { advertisedMcpToolSchemas } from "../fixtures/advertisedMcpTool.js";
+import { cancelledToolCall } from "../support/mcp/cancelledToolCall.js";
 import { writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
@@ -13,12 +15,10 @@ import {
 } from "../fixtures/binaryDiagnostics/appleIps.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { isRecord } from "../../src/kernel/isRecord.js";
-import { Ajv2020 } from "ajv/dist/2020.js";
 import { appleIpsSchema } from "../../src/domain/native/appleIps.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { createAppleIpsService } from "../../src/composition/binaryDiagnostics/appleIps.js";
 import { analysisErrorRemediationAction } from "../../src/domain/analysisErrorPresentation.js";
-import { canonicalOutputSchema } from "../fixtures/canonicalOutputSchema.js";
 import { expectCliMcpEvidenceParity } from "../fixtures/cliMcpEvidenceParity.js";
 import { lazyLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import {
@@ -28,9 +28,7 @@ import {
 import { cliTest } from "../support/cli/cliFixture.js";
 import { createTestBinarySession } from "../fixtures/binarySession.js";
 import { closedAfterTest } from "../support/closedAfterTest.js";
-import { phaseArrival, settledCause } from "../support/lifecycleHarness.js";
 import { callStructured, mcpTest } from "../support/mcp/mcpFixture.js";
-import { observeToolCall } from "../support/mcpToolCallObserver.js";
 
 const ipsMcp = lazyLocalToolsMcp();
 
@@ -80,10 +78,7 @@ mcpTest(
       session.recordsForAnalysis().map(({ evidence_id }) => evidence_id);
     const before = recordIds();
     const request = { name: "inspect_apple_ips", arguments: { path } };
-    const controller = new AbortController();
-    const reason = new Error("cancel Apple IPS frame projection");
-    const queued = phaseArrival();
-    const observed = observeToolCall(request.name, { kind: "none" });
+    const cancelled = cancelledToolCall(client, request);
     const delivery = vi.spyOn(
       ToolResultDelivery.prototype,
       "toPartialErrorToolResult",
@@ -97,34 +92,21 @@ mcpTest(
           /^body\.threads\[0\]\.frames\[\d+\]$/u.test(pointer) &&
           visited++ === 0
         ) {
-          setImmediate(() => controller.abort(reason));
-          queued.arrive();
+          cancelled.cancelNextTurn();
         }
         return row.call(this, value, pointer);
       });
     const restore = () => {
       read.mockRestore();
       delivery.mockRestore();
-      observed.restore();
     };
-    onTestFinished(() => {
-      controller.abort();
-      restore();
-    });
+    onTestFinished(restore);
 
-    const pending = settledCause(
-      client.callTool(request, { signal: controller.signal }),
-    );
-    await queued.reached(pending, reason.message);
-    expect.soft(await pending).toMatchObject({
-      code: "REQUEST_TIMEOUT",
-      message: expect.stringContaining(reason.message),
-    });
-    await observed.settled(new Promise<never>(() => undefined), request.name);
+    await cancelled.run();
     const [prepared] = delivery.mock.results;
     restore();
     expect.soft(visited).toBeLessThan(count);
-    expect(observed.replies).toHaveLength(0);
+    expect(cancelled.replies).toHaveLength(0);
     expect(recordIds()).toEqual(before);
     if (prepared?.type !== "return")
       throw new Error("Expected cancellation delivery");
@@ -229,16 +211,8 @@ cliTest(
       "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA",
     );
     const { client, call } = await ipsMcp();
-    const advertised = (await client.listTools()).tools.find(
-      (tool) => tool.name === "inspect_apple_ips",
-    );
-    if (advertised === undefined)
-      throw new Error("Missing advertised IPS output schema");
-    const inputSchema: Record<string, unknown> = advertised.inputSchema;
-    const outputSchema: Record<string, unknown> = canonicalOutputSchema(
-      advertised.name,
-    );
-    const ajv = new Ajv2020({ strict: false, validateFormats: false });
+    const { inputSchema, outputSchema, ajv, advertised } =
+      await advertisedMcpToolSchemas(client, "inspect_apple_ips");
     expect(advertised?.annotations).toMatchObject({
       readOnlyHint: false,
       idempotentHint: true,

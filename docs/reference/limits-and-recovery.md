@@ -234,7 +234,7 @@ their per-call budgets (`max_file_bytes`, entry, depth and decoded-byte budgets,
 `compare_wasm_interfaces` (`max_interface_bytes`),
 `trace_web_source_location` (`source_map_limits.*`),
 `inspect_v8_code_cache` (`max_file_bytes`, `max_strings`) and
-`inspect_erlang_beam` and `inspect_model_artifact` (`max_pickle_opcodes`,
+`inspect_erlang_beam` and `inspect_model_artifact` (`max_report_bytes`, `max_pickle_opcodes`,
 `max_pickle_memo_entries`; see [model files](../model-artifacts.md#bounds-and-unsupported-inputs))
 report it too. For `inspect_elf_unwind_ranges`, `max_text_bytes` (default 16 MiB, at most 256 MiB) bounds the symbol-name text decoded for one returned page; refusals report `details.limit` without `required_value` (decoding stops at the first excess), and callers can pass a higher `max_text_bytes`, request a smaller page `limit`, or page with `offset`. `inspect_erlang_beam` accepts `max_table_rows` (export,
 import and lambda rows combined; default 65,536, at most 1,048,576).
@@ -314,7 +314,7 @@ whose declared count exceeds `max_entries` reports that count as
 ### Static reader read allowance
 
 `inspect_pe_imports`, `inspect_pe_resources`, `inspect_pe_load_config`,
-`inspect_pe_certificates`, `inspect_pe_unwind_ranges`, `inspect_mfc_classes`, `inspect_macho_function_starts`,
+`inspect_pe_certificates`, `inspect_pe_unwind_ranges`, `inspect_cpp_classes`, `inspect_macho_function_starts`,
 `inspect_binary_hardening` and
 `inspect_native_exports` bound the bytes they read, not the file size.
 `max_file_bytes` (CLI `--max-file-bytes`) counts each positional read of
@@ -344,7 +344,7 @@ Those readers also report `details.limit` for their per-call inventory budgets:
 names, default 16 MiB, at most 256 MiB); `inspect_pe_load_config`
 `max_callbacks`; `inspect_pe_unwind_ranges` `max_entries` (default 2,097,152, at
 most 16,777,216; the declared count is its `required_value`);
-[`inspect_mfc_classes`](../guides/native/mfc-classes.md) `max_records` (default
+[`inspect_cpp_classes`](../guides/native/cpp-classes.md) `max_records` (default
 262,144, at most 4,194,304);
 [`inspect_macho_function_starts`](../guides/native/macho-function-starts.md)
 `max_entries` (default 2,097,152, at most 16,777,216). Its refusal can report
@@ -386,6 +386,7 @@ rejected.
 | `decode_android_resources`                                   | `output_bytes` 4 MiB of retained `apktool d` stdout and stderr, at most the JavaScript string limit                                                                                           |
 | `decompile_jvm_artifact`                                     | `diagnostic_bytes` 4 MiB of retained Vineflower stdout and stderr, at most 64 MiB                                                                                                             |
 | `inspect_asset_catalog`                                      | `output_bytes` 64 MiB for each assetutil stream and the JSON retained across all catalogs, at most 128 MiB (the in-process decode bound)                                                      |
+| `sample_windows_process`                                     | `output_bytes` 64 MiB of cumulative weighted sample output, at most 256 MiB (does not raise the fixed 64 MiB per-reply worker limit)                                                          |
 
 #### Session default for producer output
 
@@ -792,7 +793,11 @@ text when one read can deliver it. A failure is delivered complete when
 the caller chose `detail: "complete"` (CLI `--detail complete` or
 `--filter-output`), when the run was cancelled, or when it cannot be
 retained or paged (CLI retention off or failed): the budget never withholds
-a failure. Input refusals the MCP SDK builds are budgeted the same way.
+a failure. Input refusals the MCP SDK builds are budgeted the same way. CLI
+analysis commands without `--detail`, such as `rea inspect-pcap-capture`,
+budget their failures too; their successful results stay complete. A
+refusal of any command's input is budgeted the same way. Add `--no-retain` to
+print such a failure whole.
 
 Recovery: pass `detail: "complete"` (CLI `--detail complete`) for everything
 inline on one call, or raise the setting for the runtime with
@@ -1177,9 +1182,11 @@ including repeated readable logical occurrences. For CWS (zlib) and ZWS
 eight-byte SWF header. Stored FWS movies have no expansion charge. All
 three formats also obey `artifact_limits.swf.movie_bytes`. Amiga Hunk does not use
 `artifact_limits.expanded_bytes`; its entries are stored ranges of the admitted
-file. Omission retains each archive's encoded-size-derived default. The
-.NET bundle group's own `expanded_bytes` controls its independently enforced
-bundle expansion.
+file. Omission retains each archive's encoded-size-derived default.
+The `artifact_limits.dotnet_bundle.expanded_bytes` setting controls .NET
+bundle expansion independently. If reading stops before the last manifest
+entry, `details.reader_limit.lower_bound` includes the entry that exceeded
+the budget. A refusal on the last entry reports `required_value` instead.
 
 When a reader admits a declared total of stored member bytes, a refusal
 reports `boundary: capacity`. This includes each Android DTBO payload and
