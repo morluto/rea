@@ -177,6 +177,7 @@ const TARGETS: TargetFixtures = {
   "windows-minidump": { ...artifact, format: "windows-minidump" },
   sqlite: { ...artifact, format: "sqlite" },
   "windows-shortcut": { ...artifact, format: "windows-shortcut" },
+  "perf-data": { ...artifact, format: "perf-data" },
   "python-pyc": { ...artifact, format: "python-pyc" },
   "delphi-map": { ...artifact, format: "delphi-map" },
   "maven-pom": { ...artifact, format: "maven-pom" },

@@ -88,6 +88,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   "windows-minidump": "artifact",
   sqlite: "artifact",
   "windows-shortcut": "artifact",
+  "perf-data": "artifact",
   "python-pyc": "artifact",
   "delphi-map": "artifact",
   "maven-pom": "artifact",

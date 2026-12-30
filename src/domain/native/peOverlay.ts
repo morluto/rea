@@ -114,6 +114,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "windows-minidump",
   "sqlite",
   "windows-shortcut",
+  "perf-data",
   "python-pyc",
   "delphi-map",
   "maven-pom",

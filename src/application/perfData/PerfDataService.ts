@@ -1,0 +1,153 @@
+import { isAbsolute } from "node:path";
+import {
+  type ArtifactResourceScope,
+  artifactFilePrimaryFacts,
+  projectStableArtifactFailure,
+  readStableArtifact,
+} from "../../resources/index.js";
+import type { AnalysisError } from "../../domain/analysisErrorBase.js";
+import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
+import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
+import {
+  artifactFileSizeConstraintFor,
+  offlineArtifactFailureDialect,
+} from "../../providers/offlineArtifactFailure.js";
+import { createEvidence, type Evidence } from "../../domain/evidence.js";
+import {
+  PERF_DATA_MAX_FILE_BYTES,
+  PERF_DATA_OPERATION as operation,
+  PERF_DATA_PROVIDER,
+  type PerfData,
+  type PerfDataArtifact,
+} from "../../domain/perfData/perfData.js";
+import {
+  inspectPerfDataInputSchema,
+  type InspectPerfDataInput,
+} from "../../domain/perfData/perfDataQuery.js";
+import { parsePerfData } from "../../domain/perfData/parsePerfData.js";
+import { err, ok, type Result } from "../../domain/result.js";
+import {
+  callerAnalysisParameters,
+  parseAnalysisInput,
+} from "../AnalysisInput.js";
+import { completeProviderEvidence } from "../ProviderOperationExecution.js";
+
+const inputFailure = (message: string) =>
+  new AnalysisInputError(operation, {}, [
+    { path: ["path"], reason: "invalid_format", message },
+  ]);
+
+const readFailure = (failure: unknown, input: InspectPerfDataInput) => {
+  const facts = artifactFilePrimaryFacts(failure);
+  return classifyProviderFailure(
+    facts.cause,
+    offlineArtifactFailureDialect(facts, {
+      providerId: PERF_DATA_PROVIDER.id,
+      operation,
+      path: input.path,
+      description: "perf recording",
+      fallbackMessage: "perf recording read failed.",
+      fileSize: artifactFileSizeConstraintFor(operation, "perf-data", () => ({
+        control_kind: "parameter",
+        parameter: "max_file_bytes",
+        effective_value: input.max_file_bytes,
+        unit: "bytes",
+        minimum: 1,
+        maximum: PERF_DATA_MAX_FILE_BYTES,
+        default_value: PERF_DATA_MAX_FILE_BYTES,
+        applies_at: "next_call",
+      })),
+    }),
+  );
+};
+
+const readRecording = async (
+  input: InspectPerfDataInput,
+  resources: ArtifactResourceScope,
+  signal?: AbortSignal,
+): Promise<Result<{ bytes: Buffer; sha256: string }, AnalysisError>> => {
+  try {
+    const source = await resources.run(
+      () =>
+        readStableArtifact(
+          input.path,
+          input.max_file_bytes,
+          signal,
+          undefined,
+          resources,
+        ),
+      signal,
+    );
+    return ok(source);
+  } catch (failure: unknown) {
+    return err(
+      projectStableArtifactFailure(
+        failure,
+        readFailure(failure, input),
+        input.path,
+        PERF_DATA_PROVIDER.id,
+        operation,
+      ),
+    );
+  }
+};
+
+export interface PerfDataInspection {
+  readonly evidence: Evidence;
+  readonly observation: PerfData["artifact"];
+}
+
+export const inspectPerfDataEvidence = async (
+  rawInput: unknown,
+  resources: ArtifactResourceScope,
+  options: { readonly signal?: AbortSignal } = {},
+): Promise<Result<PerfDataInspection, AnalysisError>> => {
+  const admitted = parseAnalysisInput(
+    operation,
+    rawInput,
+    inspectPerfDataInputSchema,
+    options.signal,
+  );
+  if (!admitted.ok) return admitted;
+  const input = admitted.value;
+  if (!isAbsolute(input.path))
+    return err(
+      inputFailure("Expected an absolute filesystem path on this host."),
+    );
+  const source = await readRecording(input, resources, options.signal);
+  if (!source.ok) return source;
+  const { bytes, sha256 } = source.value;
+  const artifact: PerfDataArtifact = {
+    path: input.path,
+    sha256,
+    bytes: bytes.length,
+  };
+  const result = parsePerfData(bytes, artifact, {
+    maxEvents: input.max_events,
+    maxIdentifiers: input.max_identifiers,
+  });
+  if (!result.ok) return result;
+  const recording = result.value;
+  const evidence = createEvidence(
+    { path: input.path, format: "file", sha256 },
+    PERF_DATA_PROVIDER,
+    {
+      operation,
+      predicateType: "rea.perf-data-inventory",
+      parameters: callerAnalysisParameters(rawInput)({
+        path: input.path,
+        max_file_bytes: input.max_file_bytes,
+        max_events: input.max_events,
+        max_identifiers: input.max_identifiers,
+      }),
+      result: recording,
+      confidence: "observed",
+      limitations: recording.limitations,
+      locations: [{ kind: "artifact-path", path: input.path }],
+    },
+  );
+  const completed = completeProviderEvidence(evidence, options.signal);
+  return completed.ok
+    ? ok({ evidence: completed.value, observation: artifact })
+    : completed;
+};
