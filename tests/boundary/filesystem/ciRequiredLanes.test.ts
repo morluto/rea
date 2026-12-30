@@ -142,6 +142,7 @@ it("keeps each provider's focused tests and their build inputs in the checkout",
       "compiler-artifact-portability",
       [
         "scripts/verify-evm-interface.mjs",
+        "scripts/verify-evm-instructions.mjs",
         "scripts/verify-solc-artifacts.mjs",
         "scripts/verify-solidity-abi.mjs",
         "scripts/verify-solidity-metadata.mjs",

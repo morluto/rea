@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { disassembleEvmBytecode } from "./evmInstructions.js";
-import type { EvmFork } from "./evmOpcodes.js";
+import { EVM_FORKS, type EvmFork } from "./evmOpcodes.js";
 
 const decode = (hex: string, fork: EvmFork | "unknown" = "cancun") =>
   disassembleEvmBytecode(Buffer.from(hex, "hex"), fork);
@@ -53,8 +53,9 @@ describe("EVM disassembly", () => {
     ["5e", "MCOPY", "cancun"],
     ["49", "BLOBHASH", "cancun"],
     ["4a", "BLOBBASEFEE", "cancun"],
+    ["1e", "CLZ", "osaka"],
   ] as const)("admits 0x%s (%s) from %s", (hex, mnemonic, introduced_in) => {
-    const before = introduced_in === "cancun" ? "shanghai" : "paris";
+    const before = EVM_FORKS[EVM_FORKS.indexOf(introduced_in) - 1]!;
     expect(decode(`${hex}00`, before)).toMatchObject({
       instructions: [
         { mnemonic, status: "undefined", introduced_in },
@@ -86,18 +87,25 @@ describe("EVM disassembly", () => {
       expect(decode(`${byte}00`, "prague")).toEqual(
         decode(`${byte}00`, "cancun"),
       );
-    expect(decode("1e00", "prague").instructions).toMatchObject([
-      { mnemonic: null, status: "undefined" },
-      { mnemonic: "STOP" },
+  });
+
+  it("continues the block after CLZ when the fork is unknown", () => {
+    const code = "5b5f1e9056";
+    expect(decode(code, "unknown").blocks).toMatchObject([
+      { start_pc: 0, end_pc: 5, instruction_count: 5, exit: "jump" },
+    ]);
+    expect(decode(code, "prague").blocks).toMatchObject([
+      { end_pc: 3, exit: "undefined_opcode" },
+      { start_pc: 3, exit: "jump" },
     ]);
   });
 
   it("does not call an unassigned opcode settled when the fork is unknown", () => {
-    expect(decode("1e00", "unknown")).toMatchObject({
+    expect(decode("0c00", "unknown")).toMatchObject({
       instructions: [{ mnemonic: null, status: "undefined" }, {}],
       graph_coverage: "partial",
     });
-    expect(decode("1e00", "cancun").graph_coverage).toBe("complete");
+    expect(decode("0c00", "osaka").graph_coverage).toBe("complete");
   });
 });
 

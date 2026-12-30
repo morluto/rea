@@ -85,12 +85,10 @@ describe("inspect_evm_instructions", () => {
     });
   });
 
-  it("names every opcode through Prague as EVMole does", () => {
-    const CLZ_FROM_OSAKA = 0x1e;
+  it("names every opcode through Osaka as EVMole does", () => {
     for (let byte = 0; byte < 256; byte++) {
-      if (byte === CLZ_FROM_OSAKA) continue;
       const code = Buffer.concat([Buffer.from([byte]), Buffer.alloc(32)]);
-      const [row] = disassembleEvmBytecode(code, "prague").instructions;
+      const [row] = disassembleEvmBytecode(code, "osaka").instructions;
       const [reference] =
         contractInfo(code.toString("hex"), { disassemble: true })
           .disassembled ?? [];

@@ -209,13 +209,14 @@ rea inspect-evm-instructions ./runtime.hex hex cancun --json
 ```
 
 `fork` is required, because opcodes differ between forks. Choose `paris`,
-`shanghai`, `cancun` or `prague`, or `unknown` when the fork is not established.
-Prague has the same opcodes as Cancun.
+`shanghai`, `cancun`, `prague` or `osaka`, or `unknown` when the fork is not
+established. Prague has the same opcodes as Cancun.
 
 - An opcode the selected fork does not have is `undefined` and ends its block.
   When a later supported fork adds it, `introduced_in` names that fork: `PUSH0`
   from Shanghai; `TLOAD`, `TSTORE`, `MCOPY`, `BLOBHASH` and `BLOBBASEFEE` from
-  Cancun. With `unknown`, those opcodes are `fork_dependent` instead.
+  Cancun; `CLZ` from Osaka. With `unknown`, those opcodes are `fork_dependent`
+  instead.
 - `immediate` gives the byte span of PUSH data, which is never decoded as code.
   `missing_bytes` counts PUSH data cut off by the end of the bytecode.
 - A block's `jump` is `direct` when a PUSH directly before it holds a valid
@@ -228,9 +229,8 @@ Prague has the same opcodes as Cancun.
 The sweep is linear, so trailing data such as compiler metadata is listed as
 instructions too. Neither a listed block nor a known edge shows that code is
 reachable. EOF (`EF00`) containers return `unsupported_target`. L2 opcode sets
-and forks after Prague are not covered, so Osaka's `CLZ` (`0x1e`) is listed as
-`undefined`. An EIP-7702 delegation (`EF0100` and an address) is not code, but it
-is decoded as if it were.
+and forks after Osaka are not covered. An EIP-7702 delegation (`EF0100` and an
+address) is not code, but it is decoded as if it were.
 
 `max_file_bytes` defaults to 256 KiB, because decoded output is far larger than
 the bytecode. Results over the
@@ -335,9 +335,11 @@ timings. No contract is executed. This lane does not establish the complete
 Linux EVM provider's CLI/MCP, resource-limit or cleanup behavior.
 
 `npm run verify:evm:instructions` uses the same solc module for the instruction
-decoder. It compiles owned contracts for Paris, Shanghai, Cancun and Prague with
-unoptimized, optimized and viaIR settings, then compares REA's instructions and
-block starts with the compiler's own opcode listing and function entry points.
+decoder. It compiles owned contracts for Paris, Shanghai, Cancun, Prague and
+Osaka with unoptimized, optimized and viaIR settings, then compares REA's
+instructions and block starts with the compiler's own opcode listing and function
+entry points. This compiler version cannot emit `CLZ`; a unit test compares its
+decoding with EVMole instead.
 
 Verify compiler-artifact selection through actual CLI and stdio MCP with an
 owned solc 0.8.30 fixture:

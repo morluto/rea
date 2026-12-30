@@ -63,6 +63,7 @@ jobs:
             !/scripts/verify-*.mjs
             /scripts/verify-windows-native-artifact.mjs
             /scripts/verify-evm-interface.mjs
+            /scripts/verify-evm-instructions.mjs
             /scripts/verify-solc-artifacts.mjs
             /scripts/verify-solidity-*.mjs
             /scripts/ci/portable-build-cache.mjs

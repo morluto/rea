@@ -1,4 +1,10 @@
-export const EVM_FORKS = ["paris", "shanghai", "cancun", "prague"] as const;
+export const EVM_FORKS = [
+  "paris",
+  "shanghai",
+  "cancun",
+  "prague",
+  "osaka",
+] as const;
 export type EvmFork = (typeof EVM_FORKS)[number];
 
 const numbered = (base: number, prefix: string, first: number, last: number) =>
@@ -15,7 +21,7 @@ const MNEMONICS: ReadonlyMap<number, string> = new Map([
     0x00,
     "STOP ADD MUL SUB DIV SDIV MOD SMOD ADDMOD MULMOD EXP SIGNEXTEND",
   ),
-  ...named(0x10, "LT GT SLT SGT EQ ISZERO AND OR XOR NOT BYTE SHL SHR SAR"),
+  ...named(0x10, "LT GT SLT SGT EQ ISZERO AND OR XOR NOT BYTE SHL SHR SAR CLZ"),
   ...named(0x20, "KECCAK256"),
   ...named(
     0x30,
@@ -42,6 +48,7 @@ const INTRODUCED_AFTER_PARIS: ReadonlyMap<
   number,
   Exclude<EvmFork, "paris">
 > = new Map([
+  [0x1e, "osaka"],
   [0x49, "cancun"],
   [0x4a, "cancun"],
   [0x5c, "cancun"],

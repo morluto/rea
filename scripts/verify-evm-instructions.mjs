@@ -23,6 +23,7 @@ const FORKS = [
   { fork: "shanghai", fixtures: [INTERFACE] },
   { fork: "cancun", fixtures: [INTERFACE, TRANSIENT] },
   { fork: "prague", fixtures: [INTERFACE, TRANSIENT] },
+  { fork: "osaka", fixtures: [INTERFACE, TRANSIENT] },
 ];
 const PIPELINES = [
   { pipeline: "unoptimized", optimizer: false, viaIR: false },
