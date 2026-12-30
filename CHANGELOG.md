@@ -3,7 +3,8 @@
 ## Unreleased
 
 - Let a cancelled binary hardening inspection return while a previous file close finishes. [#26825](https://github.com/morluto/rea/pull/26825) Thanks @XiaoBinGan.
-- Return a caller's cancellation from `map_solidity_source` while a previous compiler-output descriptor close is still being retried. Cleanup continues, and a later request can use the released file.
+
+- Let a cancelled source map request return while REA retries an earlier file close. [#26843](https://github.com/morluto/rea/pull/26843) Thanks @XiaoBinGan.
 
 - Stop suggesting flags such as `--json` where `--format` needs a format name. [#26798](https://github.com/morluto/rea/pull/26798) Thanks @XiaoBinGan.
 
