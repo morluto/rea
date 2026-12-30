@@ -6081,6 +6081,7 @@
 * **artifacts:** check container framing on the readers ([#25663](https://github.com/morluto/rea/issues/25663)) ([202922a](https://github.com/morluto/rea/commit/202922a453a47d06fa7c0ff95671d10b7ada66c0))
 * **artifacts:** check extraction coverage on the extractor ([#25767](https://github.com/morluto/rea/issues/25767)) ([3c6d91d](https://github.com/morluto/rea/commit/3c6d91d26b0e70e020004f64da72ded7e533210a))
 * **artifacts:** check files cut inside their magic from one format table ([#24073](https://github.com/morluto/rea/issues/24073)) ([72af6c7](https://github.com/morluto/rea/commit/72af6c710ec3cbf75f1efe6b80140812b52b56b2))
+* **artifacts:** check region formats on the provider ([#26614](https://github.com/morluto/rea/issues/26614)) ([dbd2519](https://github.com/morluto/rea/commit/dbd2519fde16d0dc331ceae603e144bd9e5e921c))
 * **artifacts:** check that model and Maven files stay unchanged ([#25373](https://github.com/morluto/rea/issues/25373)) ([87ce354](https://github.com/morluto/rea/commit/87ce354c93b567c1fda0fdda69f6710c2e940b4a))
 * **artifacts:** close readers when their test ends ([#24826](https://github.com/morluto/rea/issues/24826)) ([a2bce68](https://github.com/morluto/rea/commit/a2bce680e9d264f6f787eda1b431fc33beb1a015))
 * **artifacts:** compare Android DTBO Evidence across CLI and MCP ([#19436](https://github.com/morluto/rea/issues/19436)) ([1bde98e](https://github.com/morluto/rea/commit/1bde98e507d430aa6ad51c65eab398c65b1be708))
