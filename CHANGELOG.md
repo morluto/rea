@@ -79,6 +79,8 @@
 
 - List every supported `artifact_limits` key in CLI and MCP help for inspecting and extracting artifacts. [#26784](https://github.com/morluto/rea/pull/26784)
 
+- Keep journal byte offsets and MFT record indexes separate when exporting NTFS pages to CSV or TSV. [#26932](https://github.com/morluto/rea/pull/26932) Thanks @ShuaixinHuang.
+
 - Keep continuation cursors off CSV and TSV tables that repeat across search pages. Matches and page-specific blocks retain their cursors. [#26848](https://github.com/morluto/rea/pull/26848) Thanks @2SinceJuly.
 
 - Shorten the descriptions of 26 tools that repeated how results over the agent budget are delivered. The `detail` argument of each tool still explains it. [#13302](https://github.com/morluto/rea/issues/13302).

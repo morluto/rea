@@ -881,11 +881,36 @@ const countedPageRows = new Map([
   ["inspect_dwarf_units", "units"],
 ]);
 
-const delimitedPage = ({
-  ancestors,
-  path,
-  rows: selected,
-}: DelimitedRowsSelection) => {
+const ntfsJournalPage = ({ ancestors, path }: DelimitedRowsSelection) => {
+  if (path[0] !== "normalized_result") return undefined;
+  const owner = ancestors.at(-1);
+  const parameters = ancestors[0]?.parameters;
+  const input = isRecord(parameters) ? parameters : undefined;
+  if (path.length === 2 && path[1] === "rows")
+    return {
+      offset: input?.start_file_offset,
+      limit: input?.max_rows,
+      next_offset: owner?.nextFileOffset,
+    };
+  if (
+    path.length === 3 &&
+    path[1] === "mftMetadata" &&
+    path[2] === "record_headers"
+  )
+    return {
+      offset: owner?.record_header_start_index,
+      limit: input?.mft_record_limit,
+      next_offset: owner?.next_record_header_index,
+    };
+  return undefined;
+};
+
+const delimitedPage = (
+  selection: DelimitedRowsSelection,
+  operation: unknown,
+) => {
+  const { ancestors, path, rows: selected } = selection;
+  if (operation === "inspect_ntfs_journal") return ntfsJournalPage(selection);
   const owner = ancestors.at(-1);
   if (!owner || !isRecord(owner.page)) return undefined;
   const { page } = owner;
@@ -899,7 +924,6 @@ const delimitedPage = ({
   )
     return { ...cursor, matching_records: owner.matching_records };
   if (path.length !== 2 || path[0] !== "normalized_result") return undefined;
-  const operation = ancestors[0]?.operation;
   if (operation === "inspect_delphi_map" && rows === "rows")
     return {
       ...cursor,
@@ -959,9 +983,11 @@ const isScopeWideSearchTable = (
   );
 };
 
-const unpagedTableMetadata = ({ ancestors, path }: DelimitedRowsSelection) => {
+const unpagedTableMetadata = (
+  { ancestors, path }: DelimitedRowsSelection,
+  operation: unknown,
+) => {
   if (path[0] !== "normalized_result") return undefined;
-  const operation = ancestors[0]?.operation;
   const table = path[1];
   if (path.length !== 2)
     return isScopeWideSearchTable(operation, path) ? {} : undefined;
@@ -1006,7 +1032,8 @@ const delimitedMetadata = (
         return value === undefined ? [] : [[key, value]];
       }),
     );
-  const pagination = unpagedTableMetadata(selection) ?? {
+  const operation = ancestors[0]?.operation;
+  const pagination = unpagedTableMetadata(selection, operation) ?? {
     ...projectOwnFields([
       "offset",
       "limit",
@@ -1018,7 +1045,7 @@ const delimitedMetadata = (
       "truncated",
       "pagination",
     ]),
-    ...delimitedPage(selection),
+    ...delimitedPage(selection, operation),
   };
   const metadataValue = (key: string): unknown => field(key) ?? null;
   return {
