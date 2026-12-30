@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import {
   chmod,
   copyFile,
@@ -53,6 +54,7 @@ import { yaraImplementationOf } from "../../../src/yara/YaraProviderIdentity.js"
 import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
 import { waitForTestPidFile } from "../../support/process/pidFile.js";
 import { interceptFileCloses } from "../../support/interceptFileCloses.js";
+import { phaseGate } from "../../support/lifecycleHarness.js";
 
 const it = test.skipIf(process.platform === "win32");
 
@@ -883,6 +885,55 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     await expect(service.close()).resolves.toBeUndefined();
     expect(closeAttempts).toBe(2);
     expect(error.cleanupIncomplete).toBe(false);
+  });
+
+  it("cancels a scan waiting for retained snapshot cleanup", async () => {
+    const { command, sample, rule } = await fixture("match");
+    const retryGate = phaseGate();
+    let closeAttempts = 0;
+    const service = snapshotService(command, "match", {
+      createRuntime: async () => {
+        const real = await PrivateRuntimeRoot.create({ prefix: "rea-yara-" });
+        return {
+          path: real.path,
+          close: async () => {
+            closeAttempts += 1;
+            if (closeAttempts === 1)
+              throw new Error("injected snapshot root cleanup failure");
+            await retryGate.hold();
+            return real.close();
+          },
+        };
+      },
+    });
+    const error = await refusal(
+      service.inspect({ path: sample, rule_paths: [rule] }),
+    );
+    expect(error.cleanupIncomplete).toBe(true);
+    const controller = new AbortController();
+    const reason = new Error("cancelled waiting for retained Yara cleanup");
+    const waiting = service.inspect(
+      { path: sample, rule_paths: [rule] },
+      { signal: controller.signal },
+    );
+    try {
+      await retryGate.reached(waiting, "retained Yara snapshot cleanup");
+      controller.abort(reason);
+      const outcome = await Promise.race([
+        waiting,
+        nextTurn("waiting for retained Yara cleanup" as const),
+      ]);
+      if (typeof outcome === "string") throw new Error(outcome);
+      expect(outcome.ok).toBe(false);
+      if (outcome.ok) return;
+      expect(outcome.error._tag).toBe("AnalysisCancelledError");
+      expect(outcome.error.cause).toBe(reason);
+    } finally {
+      retryGate.release();
+      controller.abort();
+      await waiting;
+      await expect(service.close()).resolves.toBeUndefined();
+    }
   });
 
   it("retains completed Evidence when yara process cleanup fails and retries cleanup on close", async () => {
