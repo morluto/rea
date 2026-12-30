@@ -1,8 +1,9 @@
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.js";
-import type { PhaseGate } from "../support/lifecycleHarness.js";
-import type { FileHandle } from "node:fs/promises";
-import { expect } from "vitest";
+import { phaseGate, type PhaseGate } from "../support/lifecycleHarness.js";
+import type { FileHandle, open } from "node:fs/promises";
+import { expect, vi, type MockedFunction } from "vitest";
+import type { ExecutionOptions } from "../../src/ports/AnalysisProvider.js";
 import type { Result } from "../../src/domain/result.js";
 import type { AnalysisError } from "../../src/domain/analysisErrorBase.js";
 
@@ -104,5 +105,70 @@ export const expectCancellationDuringRetry = async <T>(
     waiting.abort();
     gate.release();
     await inspection;
+  }
+};
+
+export const expectDescriptorRetryCancellation = async <
+  Input extends { path: string },
+  Report,
+>({
+  openFile,
+  provider,
+  input,
+  operation,
+}: {
+  openFile: MockedFunction<typeof open>;
+  provider: {
+    inspect(
+      input: Input,
+      options?: ExecutionOptions,
+    ): Promise<Result<Report, AnalysisError>>;
+    close(): Promise<void>;
+  };
+  input: Input;
+  operation: string;
+}): Promise<Report> => {
+  const real =
+    await vi.importActual<typeof import("node:fs/promises")>(
+      "node:fs/promises",
+    );
+  const retry = phaseGate<FileHandle>();
+  const handles: FileHandle[] = [];
+  const cleanup = { path: input.path, denied: true, handles };
+  openFile.mockImplementation(withDescriptorCloseFailure(real, cleanup).open);
+  try {
+    const first = await provider.inspect(input);
+    expectRetainedDescriptor(first, cleanup, operation);
+    const retained = handles[0];
+    if (first.ok || retained === undefined)
+      throw new Error("Expected retained descriptor");
+    cleanup.denied = false;
+    const close = retained.close.bind(retained);
+    retained.close = async () => {
+      await retry.hold(retained);
+      await close();
+    };
+    await expectCancellationDuringRetry(
+      retry,
+      (signal) => provider.inspect(input, { signal }),
+      (held) => {
+        expect(held).toBe(retained);
+        expect(handles).toHaveLength(1);
+        expect(retained.fd).toBeGreaterThanOrEqual(0);
+      },
+    );
+    const recovered = await provider.inspect(input);
+    if (!recovered.ok) throw recovered.error;
+    expect(handles.map((handle) => handle.fd)).toEqual([-1, -1]);
+    expect(first.error.cleanupResources).toEqual([]);
+    return recovered.value;
+  } finally {
+    cleanup.denied = false;
+    retry.release();
+    try {
+      await provider.close();
+    } finally {
+      openFile.mockReset();
+    }
   }
 };
