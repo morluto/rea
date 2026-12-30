@@ -89,6 +89,23 @@ describe("ESP partition tables", () => {
     expect(table(partitionTable(TWO_OTA_PARTITIONS)).limitations).toEqual([]);
   });
 
+  it("skips mixed zero and erased label padding before reporting the first extra byte", () => {
+    const bytes = partitionTable(TWO_OTA_PARTITIONS, { md5: "absent" });
+    const tail = 32 + 12 + "otadata".length + 1;
+    const padding = [0xff, 0x00, 0xff];
+    bytes.set(padding, tail);
+    const padded = table(bytes);
+    expect(padded.partitions[1]?.label).toBe("otadata");
+    expect(padded.limitations).toEqual([]);
+
+    bytes.set([0x41, 0x42], tail + padding.length);
+    const extra = table(bytes);
+    expect(extra.partitions[1]?.label).toBe("otadata");
+    expect(extra.limitations).toEqual([
+      expect.stringContaining("table-relative offset 0x37"),
+    ]);
+  });
+
   it("accepts a table without an MD5 entry, as the bootloader does", () => {
     const decoded = table(
       partitionTable(TWO_OTA_PARTITIONS, { md5: "absent" }),
