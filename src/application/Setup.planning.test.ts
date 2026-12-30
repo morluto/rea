@@ -715,6 +715,33 @@ describe("setup without a selected agent", () => {
     command: ["rea", "mcp"],
   } as const;
 
+  it("lets a terminal user choose an agent without the bundled skill", async () => {
+    const host = detectedHost();
+    const result = await runSetup(
+      { ...options(false), structured: false, installSkill: false },
+      host,
+      async (actions, context) => {
+        if (context?.stage === "select") {
+          expect(actions).toEqual([]);
+          return {
+            approved: false,
+            selectedActionIds: ["configure_client:cursor"],
+          };
+        }
+        expect(actions.map(({ id }) => id)).toEqual([
+          "configure_client:cursor",
+        ]);
+        expect(host.configurations).toBe(0);
+        return true;
+      },
+    );
+
+    expect(result.appliedActions).toEqual(["configured_cursor"]);
+    expect(result.status).toBe("ready");
+    expect(host.configurations).toBe(1);
+    expect(host.skillInstalls).toBe(0);
+  });
+
   it.each([
     { mode: "no flags", flags: {}, status: "needs_confirmation" },
     {
