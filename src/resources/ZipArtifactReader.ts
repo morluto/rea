@@ -172,6 +172,35 @@ interface ZipWindowRead {
   readonly ahead: ZipReadAhead | undefined;
 }
 
+const readZipRange = async (
+  handle: FileHandle,
+  start: number,
+  required: number,
+  headroom: number,
+): Promise<Buffer> => {
+  if (headroom === 0) return readFileHandleRange(handle, start, required);
+
+  const bytes = Buffer.alloc(required + headroom);
+  let filled: number;
+  try {
+    const result = await handle.read(bytes, 0, bytes.length, start);
+    filled = result.bytesRead;
+  } catch {
+    return readFileHandleRange(handle, start, required);
+  }
+  if (filled > 0 && filled < required) {
+    const rest = await readFileHandleRange(
+      handle,
+      start + filled,
+      required - filled,
+      undefined,
+      bytes.subarray(filled, required),
+    );
+    filled += rest.length;
+  }
+  return bytes.subarray(0, filled);
+};
+
 class NodeFileReader extends Reader<string> {
   #readAhead: ZipReadAhead | undefined;
   #readAheadBytes = ZIP_READ_AHEAD_BYTES;
@@ -219,16 +248,23 @@ class NodeFileReader extends Reader<string> {
     return this.#source.read();
   }
 
+  readCoverageView(index: number, length: number): Promise<Uint8Array> {
+    const prefix = this.#bufferedPrefix(index, length);
+    return prefix?.length === length
+      ? Promise.resolve(prefix)
+      : this.readUint8Array(index, length);
+  }
+
   override async readUint8Array(
     index: number,
     length: number,
   ): Promise<Uint8Array> {
     const readBytes = Math.min(length, this.size - index);
-    const buffered = this.#bufferedRange(index, readBytes);
-    if (buffered !== undefined) return buffered;
+    const prefix = this.#bufferedPrefix(index, readBytes);
+    if (prefix?.length === readBytes) return Buffer.from(prefix);
     let read: ZipWindowRead;
     try {
-      read = await this.#readWindow(index, readBytes);
+      read = await this.#readWindow(index, readBytes, prefix);
     } finally {
       await this.verify();
     }
@@ -236,21 +272,19 @@ class NodeFileReader extends Reader<string> {
     return read.bytes;
   }
 
-  #bufferedRange(index: number, readBytes: number): Buffer | undefined {
+  #bufferedPrefix(index: number, readBytes: number): Buffer | undefined {
     const window = this.#readAhead;
     if (
       window === undefined ||
       readBytes <= 0 ||
       index < window.start ||
-      index + readBytes > window.start + window.bytes.length
+      index >= window.start + window.bytes.length ||
+      !Number.isSafeInteger(index) ||
+      !Number.isSafeInteger(readBytes)
     )
       return undefined;
-    return Buffer.from(
-      window.bytes.subarray(
-        index - window.start,
-        index - window.start + readBytes,
-      ),
-    );
+    const offset = index - window.start;
+    return window.bytes.subarray(offset, offset + readBytes);
   }
 
   #nextReadAheadBytes(index: number): number {
@@ -265,7 +299,11 @@ class NodeFileReader extends Reader<string> {
     return this.#readAheadBytes;
   }
 
-  async #readWindow(index: number, readBytes: number): Promise<ZipWindowRead> {
+  async #readWindow(
+    index: number,
+    readBytes: number,
+    prefix: Buffer | undefined,
+  ): Promise<ZipWindowRead> {
     const handle = this.#handle;
     if (handle === undefined)
       throw invariantViolation("ZIP reader is not initialized");
@@ -282,8 +320,6 @@ class NodeFileReader extends Reader<string> {
         "limit",
         `ZIP metadata read requires ${readBytes} bytes, exceeding the ${this.maximumReadBytes}-byte read budget`,
       );
-    const bytes = await readFileHandleRange(handle, index, readBytes);
-    assertArtifactReadLength(this.#sourceLabel, index, readBytes, bytes.length);
     const end = index + readBytes;
     const buffers =
       readBytes > 0 &&
@@ -298,17 +334,28 @@ class NodeFileReader extends Reader<string> {
           (this.maximumReadBytes ?? Infinity) - readBytes,
         )
       : 0;
-    const ahead =
-      headroom > 0
-        ? await readFileHandleRange(handle, end, headroom).catch(
-            () => undefined,
-          )
-        : undefined;
+    const cached = buffers ? prefix : undefined;
+    const reused = cached?.length ?? 0;
+    const missing = readBytes - reused;
+    const start = index + reused;
+    const range = await readZipRange(handle, start, missing, headroom);
+    const suffix = range.subarray(0, missing);
+    assertArtifactReadLength(
+      this.#sourceLabel,
+      index,
+      readBytes,
+      reused + suffix.length,
+    );
     return {
-      bytes,
+      bytes:
+        cached !== undefined
+          ? Buffer.concat([cached, suffix])
+          : range.buffer.byteLength === missing
+            ? range
+            : Buffer.from(suffix),
       ahead:
-        ahead !== undefined && ahead.length > 0
-          ? { start: end, bytes: ahead }
+        range.length > missing
+          ? { start: end, bytes: range.subarray(missing) }
           : undefined,
     };
   }
@@ -512,7 +559,7 @@ export class ZipArtifactReader implements ArtifactReader {
         this.#source.size,
         (at, length) => {
           this.#assertOpen(signal);
-          return this.#source.readUint8Array(at, length);
+          return this.#source.readCoverageView(at, length);
         },
       );
       this.#assertOpen(signal);
