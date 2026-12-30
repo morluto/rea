@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Let cancelled ELF note, dependency, unwind, build-config and kernel-module inspections return while a previous file close finishes. [#26897](https://github.com/morluto/rea/pull/26897) Thanks @XiaoBinGan.
+
 - Report the field and byte position in the containing file for malformed Godot pack member offsets and file bases. [#26899](https://github.com/morluto/rea/pull/26899) Thanks @XiaoBinGan.
 
 - Report the path field and its byte offset in the containing file when a Godot pack member name is malformed. [#26868](https://github.com/morluto/rea/pull/26868) Thanks @2SinceJuly.
@@ -22,9 +24,15 @@
 
 - Let cancelled Solidity ABI and metadata requests return while a previous file close finishes.
 
+- Check DX10 DDS payload sizes for packed AYUV, Y410 and Y416 and for single-level NV12, P010 and P016 textures and arrays. [#26198](https://github.com/morluto/rea/pull/26198) Thanks @ShuaixinHuang.
+
+- Keep DDS volume payloads visible without estimating their size when the DX10 array count is invalid. [#26872](https://github.com/morluto/rea/pull/26872) Thanks @2SinceJuly.
+
 - Report incomplete RAM and Joybus entry instructions when inspecting a Game Boy Advance multiboot ROM. [#26691](https://github.com/morluto/rea/pull/26691).
 
 - Omit absent fields from Markdown tables while keeping empty strings, nulls and later values. [#26829](https://github.com/morluto/rea/pull/26829) Thanks @2SinceJuly.
+
+- Check GLB image ranges against declared buffer lengths for external and inline data URIs. [#26880](https://github.com/morluto/rea/pull/26880) Thanks @2SinceJuly.
 
 - Count distinct limitations from both the parent Evidence and the report in native export summaries and pages, including limitations omitted from the inline list. [#26692](https://github.com/morluto/rea/pull/26692)
 
@@ -42,6 +50,8 @@
 
 - Shorten the refusal you get when no analysis engine is set up, from about 7 KB to about 4 KB. Each setup instruction now appears once, in `remediation.action`, and `details.omitted_fields` says when diagnostics of engines nobody has configured are left out. [#26516](https://github.com/morluto/rea/issues/26516).
 - Rank `uimage-header` firmware architecture candidates by CRC-verified header count, so an architecture with more verified headers outranks one that only appears first in the file. Equal counts keep the earlier file offset first, and `uimage_headers.items` stays in file order. [#25841](https://github.com/morluto/rea/issues/25841).
+
+- Reject conflicting autoresize flags in the selected UBI volume table while preserving copy recovery. [#26875](https://github.com/morluto/rea/pull/26875) Thanks @2SinceJuly.
 
 - Recognize tar archives whose first header spans gzip members with long comments or extra fields, even when the file has no archive extension. [#26694](https://github.com/morluto/rea/pull/26694)
 
@@ -156,6 +166,8 @@
 - CLI help shows the accepted choices for repeatable options such as `rea doctor --provider`. The same choices appear in shell completions.
 
 - Report the saved snapshot path when a batch is cancelled after publication.
+
+- Keep Cargo resolver strings visible and report unsupported versions or conflicting declarations. [#26879](https://github.com/morluto/rea/pull/26879) Thanks @Zarl-prog.
 
 - Report non-string Cargo resolver declarations at their source locations and keep any declared string. [#25692](https://github.com/morluto/rea/pull/25692) Thanks @2SinceJuly.
 
