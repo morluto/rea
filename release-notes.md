@@ -2209,6 +2209,7 @@
 * **ntfs-mft:** report a short record header as truncated ([#21065](https://github.com/morluto/rea/issues/21065)) ([0e74017](https://github.com/morluto/rea/commit/0e74017e51d34656996ecca7184841e503786c29))
 * **nuget:** cancel in-flight ZIP member reads when abort propagation stops ([#19737](https://github.com/morluto/rea/issues/19737)) ([9ebfe32](https://github.com/morluto/rea/commit/9ebfe32f37cddd6baf7c7372732be74ecfc4e83b))
 * **nuget:** check declared license files against the package inventory ([#25632](https://github.com/morluto/rea/issues/25632)) ([1f83f6c](https://github.com/morluto/rea/commit/1f83f6cf221e9b64772fb936922163db50bac17d))
+* **nuget:** give buildCrossTargeting members their own folder role ([#25924](https://github.com/morluto/rea/issues/25924)) ([ecf9411](https://github.com/morluto/rea/commit/ecf9411a867f8360f162fd909caee0c0b4104a00))
 * **nuget:** keep .rels members outside the OPC folders in their folder role ([#22035](https://github.com/morluto/rea/issues/22035)) ([e12f31d](https://github.com/morluto/rea/commit/e12f31d7eb9b5f61dd3a08ec7903945954d35950))
 * **nuget:** keep a nested .nuspec in its folder role ([#19157](https://github.com/morluto/rea/issues/19157)) ([e8d0ff2](https://github.com/morluto/rea/commit/e8d0ff27e14c2dd8f3ce687265c9addc279a04d5))
 * **nuget:** keep directory targets from selecting a manifest file ([#25659](https://github.com/morluto/rea/issues/25659)) ([232c986](https://github.com/morluto/rea/commit/232c9869fca2cc62ed55729958fc8c27ed6b21b7))
