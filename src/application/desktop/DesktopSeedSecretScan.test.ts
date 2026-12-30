@@ -2,7 +2,10 @@ import { gzipSync } from "node:zlib";
 
 import { expect, it } from "vitest";
 
-import { secretsIn } from "../../domain/desktop/buildSecrets.js";
+import {
+  MAX_GUNZIPPED_BYTES,
+  secretsIn,
+} from "../../domain/desktop/buildSecrets.js";
 import { zipArchive } from "../../domain/desktop/zipArchive.fixture.js";
 import {
   scanSeedFile,
@@ -235,6 +238,13 @@ it("refuses a gzip stream that cannot be read", async () => {
     SECRETS,
   );
   expect(closedReason(scan)).toContain("not a readable gzip stream");
+});
+
+it("refuses a gzip file that expands past what REA checks for known secrets", async () => {
+  const bytes = gzipSync(Buffer.alloc(MAX_GUNZIPPED_BYTES + 1), { level: 1 });
+  expect(
+    await scanSeedFile({ path: "seed/large.txt.gz", bytes }, SECRETS),
+  ).toEqual({ handles: [], unchecked: { kind: "gzip-too-large" } });
 });
 
 it("explains the gzip limit and closed containers separately", () => {

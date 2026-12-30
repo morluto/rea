@@ -98,6 +98,12 @@ export const WHEEL_LIMITATIONS = {
     "No nonempty Tag field was read from WHEEL. The file name's compatibility tags could not be checked.",
   distributionMismatch:
     "The distribution name in the wheel file name differs from the Name field in METADATA after normalization.",
+  versionMismatch:
+    "The version in the wheel file name differs from the Version field in METADATA.",
+  distInfoNameMismatch:
+    "The distribution in the .dist-info directory name differs from the Name field in METADATA after normalization.",
+  distInfoVersionMismatch:
+    "The version in the .dist-info directory name differs from the Version field in METADATA.",
   buildMismatch:
     "The build tag in the file name differs from the Build field in WHEEL.",
   tagMismatch:
@@ -162,8 +168,137 @@ const RECORD_STATE_COUNTS: Readonly<
 const normalizedDistribution = (name: string): string =>
   name.toLowerCase().replace(/[-_.]+/gu, "-");
 
-const normalizedBuild = (build: string): string =>
-  build.replace(/^0+(?=\d)/u, "");
+const normalizeLeadingDigits = (value: string): string =>
+  value.replace(/^0+(?=\d)/u, "");
+
+const wheelVersionPattern = new RegExp(
+  [
+    String.raw`^v?(?:(?<epoch>\d+)!)?(?<release>\d(?:[\d.]*\d)?)`,
+    String.raw`(?:[._-]?(?<pre>alpha|a|beta|b|preview|pre|c|rc)[._-]?(?<preNumber>\d*))?`,
+    String.raw`(?:-(?<implicitPost>\d+)|[._-]?(?:post|rev|r)[._-]?(?<post>\d*))?`,
+    String.raw`(?:[._-]?dev[._-]?(?<dev>\d*))?`,
+    String.raw`(?:\+(?<local>[a-z0-9][a-z0-9._-]*))?$`,
+  ].join(""),
+  "u",
+);
+
+const preReleaseLabel = (label: string | undefined) => {
+  if (label === undefined) return undefined;
+  if (label.startsWith("a")) return "a";
+  if (label.startsWith("b")) return "b";
+  return "rc";
+};
+
+const releaseNumber = (digits: string | undefined) =>
+  digits === undefined ? undefined : normalizeLeadingDigits(digits || "0");
+
+const versionParts = (version: string) => {
+  if (/[^a-zA-Z0-9.!+_-]/u.test(version)) return undefined;
+  const parts = wheelVersionPattern.exec(version.toLowerCase())?.groups;
+  if (!parts) return undefined;
+  const {
+    epoch,
+    release = "",
+    pre,
+    preNumber,
+    implicitPost,
+    post,
+    dev,
+    local = "",
+  } = parts;
+  if (release.includes("..") || /[._-](?:[._-]|$)/u.test(local))
+    return undefined;
+  return {
+    epoch: normalizeLeadingDigits(epoch ?? "0"),
+    release,
+    pre: preReleaseLabel(pre),
+    preNumber: releaseNumber(preNumber),
+    post: releaseNumber(implicitPost ?? post),
+    dev: releaseNumber(dev),
+    local,
+  };
+};
+
+const normalizedSegment = (value: string): string =>
+  /^\d+$/u.test(value) ? normalizeLeadingDigits(value) : value;
+
+const differentSegments = (
+  named: string,
+  declared: string,
+  part: "release" | "local",
+): boolean => {
+  if (named === declared) return false;
+  const padding = part === "release" ? "0" : "";
+  const left = named.matchAll(/[a-z0-9]+/gu);
+  const right = declared.matchAll(/[a-z0-9]+/gu);
+  for (;;) {
+    const a = left.next().value?.[0];
+    const b = right.next().value?.[0];
+    if (a === undefined && b === undefined) return false;
+    if (normalizedSegment(a ?? padding) !== normalizedSegment(b ?? padding))
+      return true;
+  }
+};
+
+const differentVersions = (named: string, declared: string): boolean => {
+  if (named === declared) return false;
+  const left = versionParts(named);
+  const right = versionParts(declared);
+  if (left === undefined || right === undefined) return false;
+  return (
+    left.epoch !== right.epoch ||
+    left.pre !== right.pre ||
+    left.preNumber !== right.preNumber ||
+    left.post !== right.post ||
+    left.dev !== right.dev ||
+    differentSegments(left.release, right.release, "release") ||
+    differentSegments(left.local, right.local, "local")
+  );
+};
+
+const distInfoIdentity = (directory: string | null) => {
+  if (directory === null) return null;
+  const [distribution, version, extra] = directory
+    .slice(0, -".dist-info".length)
+    .split("-", 3);
+  return distribution && version && extra === undefined
+    ? { distribution, version }
+    : null;
+};
+
+const identityLimitations = (
+  filename: PythonWheel["filename"],
+  distInfo: string | null,
+  metadata: NonNullable<PythonWheel["metadata"]>,
+) => {
+  const issues: string[] = [];
+  for (const [identity, nameMismatch, versionMismatch] of [
+    [
+      filename,
+      WHEEL_LIMITATIONS.distributionMismatch,
+      WHEEL_LIMITATIONS.versionMismatch,
+    ],
+    [
+      distInfoIdentity(distInfo),
+      WHEEL_LIMITATIONS.distInfoNameMismatch,
+      WHEEL_LIMITATIONS.distInfoVersionMismatch,
+    ],
+  ] as const) {
+    if (identity === null) continue;
+    if (
+      metadata.name !== null &&
+      normalizedDistribution(identity.distribution) !==
+        normalizedDistribution(metadata.name)
+    )
+      issues.push(nameMismatch);
+    if (
+      metadata.version !== null &&
+      differentVersions(identity.version, metadata.version)
+    )
+      issues.push(versionMismatch);
+  }
+  return issues;
+};
 
 const compatibilityTagSet = (tags: readonly string[]): Set<string> => {
   const identities = new Set<string>();
@@ -449,13 +584,7 @@ export const parsePythonWheel = async (
       };
       noteRepeated(metadataText.path, repeated);
       noteMissingRequired(metadataText.path, missing);
-      if (
-        filename !== null &&
-        metadata.name !== null &&
-        normalizedDistribution(filename.distribution) !==
-          normalizedDistribution(metadata.name)
-      )
-        limitations.push(WHEEL_LIMITATIONS.distributionMismatch);
+      limitations.push(...identityLimitations(filename, distInfo, metadata));
       if (
         distInfo !== null &&
         requiresLicenseFiles(metadata.metadata_version)
@@ -505,7 +634,8 @@ export const parsePythonWheel = async (
         filename !== null &&
         filename.build !== null &&
         wheel.build !== null &&
-        normalizedBuild(filename.build) !== normalizedBuild(wheel.build)
+        normalizeLeadingDigits(filename.build) !==
+          normalizeLeadingDigits(wheel.build)
       )
         limitations.push(WHEEL_LIMITATIONS.buildMismatch);
       if (wheel.tags.length === 0) limitations.push(WHEEL_LIMITATIONS.noTags);

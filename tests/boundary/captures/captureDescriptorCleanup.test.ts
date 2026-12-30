@@ -42,8 +42,11 @@ it.runIf(process.platform === "linux").each(DESCRIPTOR_CLEANUP_MEMBERS)(
         const service = new PacketCaptureService(provider);
         return {
           close: () => provider.close(),
-          runPrimary: () =>
-            service.inspect({ path: recordingPath, fields: ["frame.number"] }),
+          runPrimary: (options) =>
+            service.inspect(
+              { path: recordingPath, fields: ["frame.number"] },
+              options,
+            ),
           runDiscovery: () => service.inspectFields({ query: "usb" }),
         };
       },

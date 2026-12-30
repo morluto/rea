@@ -195,3 +195,57 @@ it.skipIf(process.platform === "win32")(
     });
   },
 );
+
+it("reports a CRLF Git LFS pointer instead of an unsupported binary format", async () => {
+  const root = await createTestTempDirectory("rea-artifact-lfs-crlf-");
+  const selected = join(root, "texture.ktx2");
+  const oid = `sha256:${"a".repeat(64)}`;
+  await writeFile(
+    selected,
+    `version https://git-lfs.github.com/spec/v1\r\noid ${oid}\r\nsize 261536\r\n`,
+  );
+  expect(await parseBinaryTarget(selected)).toMatchObject({
+    ok: false,
+    error: {
+      constraint: "file_format_rejected",
+      reason: expect.stringContaining(`${oid} (261536 bytes)`),
+      remediationAction: expect.stringContaining("materialized file"),
+    },
+  });
+});
+
+it("reports a Git LFS pointer with blank lines between fields", async () => {
+  const root = await createTestTempDirectory("rea-artifact-lfs-blank-line-");
+  const selected = join(root, "texture.ktx2");
+  const oid = `sha256:${"a".repeat(64)}`;
+  await writeFile(
+    selected,
+    `version https://git-lfs.github.com/spec/v1\n\noid ${oid}\nsize 261536\n`,
+  );
+  expect(await parseBinaryTarget(selected)).toMatchObject({
+    ok: false,
+    error: {
+      constraint: "file_format_rejected",
+      reason: expect.stringContaining(`${oid} (261536 bytes)`),
+      remediationAction: expect.stringContaining("materialized file"),
+    },
+  });
+});
+
+it("reports a Git LFS pointer whose extension name uses uppercase letters", async () => {
+  const root = await createTestTempDirectory("rea-artifact-lfs-extension-");
+  const selected = join(root, "texture.ktx2");
+  const oid = `sha256:${"a".repeat(64)}`;
+  await writeFile(
+    selected,
+    `version https://git-lfs.github.com/spec/v1\next-0-MyExt ${oid}\noid ${oid}\nsize 261536\n`,
+  );
+  expect(await parseBinaryTarget(selected)).toMatchObject({
+    ok: false,
+    error: {
+      constraint: "file_format_rejected",
+      reason: expect.stringContaining(`${oid} (261536 bytes)`),
+      remediationAction: expect.stringContaining("materialized file"),
+    },
+  });
+});

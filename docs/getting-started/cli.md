@@ -1480,6 +1480,14 @@ and `next_offset` refer to the selected table, either `normalized_result.starts`
 or `normalized_result.data_in_code_entries`. Check `kind` to see which tables
 the command requested. With a positive limit, pass the selected table's
 `next_offset` to `--offset` until it is `null`. A zero limit returns counts only.
+For `search-bytes` and `search-instructions`, follow `pagination.next_cursor`
+for matches and for the byte ranges examined on each page (`searched.blocks`).
+Export skipped blocks and instruction scope ranges once. These describe the
+whole search scope and have empty `pagination` metadata.
+For `trace-native-values`, use `pagination.next_offset` for `normalized_result.nodes`
+and the `edges` sourced by those nodes. Export `procedures` and `unknowns` once.
+They span all node pages and have no continuation offset. A truncated traversal
+still reports `pagination.truncated` on those tables.
 For `inspect-asset-catalog`, only `normalized_result.records` is paged.
 The `catalogs` and `resource_key_matches` tables span all record pages and
 have empty `pagination` metadata. Export each of those tables once.
@@ -1521,6 +1529,22 @@ Filtering applies to command schemas and structured `--llms` and `--llms-full`
 manifests before token counting or slicing. For example,
 `rea config --schema --json --filter-output options.type` prints
 `{"options":{"type":"object"}}`. The Markdown command index stays intact.
+
+`rea <command> --schema --format json` (or `--schema --json`) returns the
+input and global schemas (`args`, `options`, `globals`). When a command owns
+a result contract, the JSON document also includes `outputSchemas`. For a
+single contract, look up the CLI command name. For commands with several
+contracts, such as `analyze`, `search` and `guidance`, look up the canonical
+REA operation name. Other formats keep the input and global schemas only.
+
+For example, `validate-browser-scenario` accepts the same scenario as
+`capture-browser-scenario` and returns only `valid`, `actions` and `secrets`.
+Only the capture command advertises a result schema.
+
+Each JSON Schema uses Draft 2020-12 and describes the canonical result before
+`--full-output` adds the `{ok, data, meta}` envelope. With `--detail summary`
+and `--evidence_output`, CLI delivery uses `{summary, evidence_bundle}`. The
+canonical schema describes the MCP summary envelope `{summary, delivery}`.
 
 Check key presence separately from the command's exit status. For example:
 

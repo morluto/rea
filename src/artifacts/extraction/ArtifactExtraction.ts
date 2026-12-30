@@ -66,6 +66,8 @@ import {
   selectJarClassOccurrences,
   type JarClassSelection,
 } from "../../domain/java/jarClassSelection.js";
+import { currentAnalysisRefusalSpelling } from "../../domain/analysisRefusalSpelling.js";
+import { ellipsisExcerpt, quotedExcerpt } from "../../domain/excerpt.js";
 import type { BinaryTarget } from "../../domain/binaryTargetTypes.js";
 import type { ArtifactInventorySnapshot } from "../../domain/artifactInventorySnapshot.js";
 import { scanArtifactInventoryForExtractionInScope } from "../inventory/ArtifactInventory.js";
@@ -117,7 +119,7 @@ const extractArtifactInScope = async (
   if (input.expectedRootSha256 !== undefined)
     await assertArtifactSelectedSource(sourcePath, input.selectedPath);
   const probeFacts = await requireExtractableFormat(sourcePath, input, signal);
-  const { snapshot, transferredSource } =
+  const { snapshot, transferredSource, readFailures } =
     await scanArtifactInventoryForExtractionInScope(
       input.inputPath,
       {
@@ -146,7 +148,7 @@ const extractArtifactInScope = async (
       sourcePath,
       snapshot,
       signal,
-      activeSource,
+      { transferredSource: activeSource, readFailures },
     );
   } catch (cause: unknown) {
     if (activeSource !== undefined && cause instanceof ArtifactReaderFailure)
@@ -187,8 +189,12 @@ export const materializeArtifactInventoryInScope = async (
   sourcePath: string,
   snapshot: ArtifactInventorySnapshot,
   signal?: AbortSignal,
-  transferredSource?: ActiveArtifactInventorySource,
+  scan?: {
+    readonly transferredSource: ActiveArtifactInventorySource | undefined;
+    readonly readFailures: ReadonlyMap<ArtifactOccurrence, string>;
+  },
 ): Promise<ArtifactExtractionResult> => {
+  const transferredSource = scan?.transferredSource;
   abortIfNeeded(signal);
   // A directory source must never acquire its own output as a new member on
   // the verification traversal. Resolve the selected parent before any write.
@@ -291,18 +297,10 @@ export const materializeArtifactInventoryInScope = async (
       occurrence.artifact_id === null &&
       occurrence.hash_status === "unavailable"
     )
-      throw new ArtifactReaderFailure(
-        "unavailable",
-        `Inventoried source bytes are unavailable for ${occurrence.logical_path}`,
-        undefined,
-        occurrence.unpacked === true
-          ? {
-              logicalPath: occurrence.logical_path,
-              declaredSha256: null,
-              calculatedSha256: null,
-              unpacked: true,
-            }
-          : undefined,
+      throw unavailableFileFailure(
+        occurrence,
+        available,
+        scan?.readFailures.get(occurrence),
       );
     if (
       (occurrence.entry_kind !== "file" && occurrence.entry_kind !== "slice") ||
@@ -331,6 +329,50 @@ export const materializeArtifactInventoryInScope = async (
     signal,
     transferredSource,
   });
+};
+
+const unavailableFileFailure = (
+  { logical_path: path, limitations, unpacked }: ArtifactOccurrence,
+  available: readonly ArtifactOccurrence[],
+  failure: string | undefined,
+): ArtifactReaderFailure => {
+  const detail = `Inventoried source bytes are unavailable for ${path}`;
+  if (unpacked === true)
+    return new ArtifactReaderFailure("unavailable", detail, undefined, {
+      logicalPath: path,
+      declaredSha256: null,
+      calculatedSha256: null,
+      unpacked: true,
+    });
+  const spelling = currentAnalysisRefusalSpelling();
+  const selector = spelling.control("occurrence_ids", "extract_artifact");
+  const inspect =
+    spelling.operationLabel?.("inspect_artifact") ?? "inspect_artifact";
+  const detailControl = spelling.control("detail", "inspect_artifact");
+  const reasons: string[] = [];
+  let remaining = 512;
+  const notes =
+    failure === undefined
+      ? limitations
+      : [failure, ...limitations.filter((note) => note !== failure)];
+  for (const text of notes) {
+    if (remaining <= 0) break;
+    const reason = ellipsisExcerpt(text, remaining);
+    const sentence = /[.!?…]$/u.test(reason) ? reason : `${reason}.`;
+    reasons.push(sentence);
+    remaining -= sentence.length + 1;
+  }
+  const userMessage = [
+    `Nothing was extracted because ${quotedExcerpt(path, 128)} cannot be read.`,
+    ...reasons,
+    available.some(
+      ({ artifact_id, encrypted, hash_status }) =>
+        artifact_id !== null && !encrypted && hash_status !== "unavailable",
+    )
+      ? `To extract other files, run ${inspect} with ${detailControl} complete. Pass the occurrence IDs of the files you want as ${selector}. Leave out the root ".", encrypted files, entries with hash_status unavailable and files inside nested archives.`
+      : "No other file at this level is available for extraction.",
+  ].join(" ");
+  return new ArtifactReaderFailure("unavailable", detail, { userMessage });
 };
 
 interface SelectedOccurrence {

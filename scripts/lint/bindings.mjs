@@ -38,18 +38,34 @@ export const propertyName = (member) => {
   return undefined;
 };
 
-const vitestImport = (sourceCode, identifier) => {
+export const constInitializer = (variable) => {
+  if (variable?.defs.length !== 1) return null;
+  const definition = variable.defs[0];
+  if (
+    definition?.type !== "Variable" ||
+    definition.node?.type !== "VariableDeclarator" ||
+    definition.node.id.type !== "Identifier" ||
+    definition.parent?.kind !== "const" ||
+    variable.references.some(
+      (reference) => reference.isWrite() && !reference.init,
+    )
+  )
+    return null;
+  return definition.node.init;
+};
+
+const importSpecifier = (sourceCode, identifier, source) => {
   const definition = findBinding(sourceCode, identifier)?.defs[0];
   if (definition?.type !== "ImportBinding") return undefined;
   const declaration = definition.parent ?? definition.node.parent;
-  if (declaration?.source?.value !== "vitest") return undefined;
+  if (declaration?.source?.value !== source) return undefined;
   return definition.node;
 };
 
-export const isVitestExport = (sourceCode, node, name) => {
+export const isModuleExport = (sourceCode, node, source, name) => {
   const target = unwrap(node);
   if (target?.type === "Identifier") {
-    const specifier = vitestImport(sourceCode, target);
+    const specifier = importSpecifier(sourceCode, target, source);
     return (
       specifier?.type === "ImportSpecifier" &&
       (specifier.imported.name ?? specifier.imported.value) === name
@@ -59,6 +75,10 @@ export const isVitestExport = (sourceCode, node, name) => {
     target?.type === "MemberExpression" &&
     propertyName(target) === name &&
     target.object?.type === "Identifier" &&
-    vitestImport(sourceCode, target.object)?.type === "ImportNamespaceSpecifier"
+    importSpecifier(sourceCode, target.object, source)?.type ===
+      "ImportNamespaceSpecifier"
   );
 };
+
+export const isVitestExport = (sourceCode, node, name) =>
+  isModuleExport(sourceCode, node, "vitest", name);

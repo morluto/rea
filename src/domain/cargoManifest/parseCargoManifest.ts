@@ -112,13 +112,29 @@ const credentialFree = (value: string): string => {
 };
 
 const GIT_SELECTORS = ["rev", "tag", "branch"] as const;
-type GitSelector = (typeof GIT_SELECTORS)[number];
-const gitSelectors = (declaration: Record<string, unknown>) =>
-  GIT_SELECTORS.filter((key) => typeof declaration[key] === "string");
+interface SourceSelectors {
+  readonly git: readonly (typeof GIT_SELECTORS)[number][];
+  readonly inheritance: "direct" | "inherited" | "invalid";
+}
+const sourceSelectors = (
+  declaration: Record<string, unknown>,
+  declaredBy: DependencyTable["declaredBy"],
+): SourceSelectors => {
+  const marker = declaredBy === "package" ? declaration.workspace : undefined;
+  return {
+    git: GIT_SELECTORS.filter((key) => typeof declaration[key] === "string"),
+    inheritance:
+      marker === undefined
+        ? "direct"
+        : marker === true
+          ? "inherited"
+          : "invalid",
+  };
+};
 
 const classify = (
   declaration: Record<string, unknown>,
-  selectors: readonly GitSelector[],
+  { git: selectors, inheritance }: SourceSelectors,
 ):
   | {
       readonly source: CargoDependency["source"];
@@ -135,7 +151,7 @@ const classify = (
   ].find((value) => typeof value === "string");
   const registry =
     declaredRegistry === undefined ? null : credentialFree(declaredRegistry);
-  if (declaration.workspace === true)
+  if (inheritance === "inherited")
     return {
       source: "workspace",
       sourceDetail: null,
@@ -194,7 +210,7 @@ const declarationProblems = (
   declaration: Record<string, unknown>,
   table: DependencyTable,
   legacyStatus: "supported" | "unsupported" | "unknown",
-  selectors: readonly GitSelector[],
+  { git: selectors, inheritance }: SourceSelectors,
 ): string[] => {
   const problems: string[] = [];
   if (
@@ -232,8 +248,7 @@ const declarationProblems = (
     stringArray(declaration.features) === undefined
   )
     problems.push("features is not an array of strings");
-  if (declaration.workspace !== undefined && declaration.workspace !== true)
-    problems.push("workspace must be true");
+  if (inheritance === "invalid") problems.push("workspace must be true");
   for (const key of [
     "package",
     "version",
@@ -251,14 +266,14 @@ const declarationProblems = (
     typeof declaration.git === "string"
   )
     problems.push("path and git are both declared");
-  if (declaration.workspace !== true && selectors.length > 0) {
+  if (inheritance !== "inherited" && selectors.length > 0) {
     if (declaration.git === undefined)
       problems.push(`${selectors.join(", ")} without git`);
     else if (typeof declaration.git === "string" && selectors.length > 1)
       problems.push(`conflicting Git selectors (${selectors.join(", ")})`);
   }
   if (
-    declaration.workspace !== true &&
+    inheritance !== "inherited" &&
     typeof declaration.registry === "string" &&
     typeof declaration["registry-index"] === "string"
   )
@@ -372,7 +387,7 @@ class CargoInventory {
         `Dependency "${key}" is neither a version requirement string nor a table.`,
       );
     }
-    const selectors = gitSelectors(declaration);
+    const selectors = sourceSelectors(declaration, declaredBy);
     const classified = classify(declaration, selectors);
     const legacyStatus =
       declaredBy === "package" ? this.packageLegacyStatus : "supported";

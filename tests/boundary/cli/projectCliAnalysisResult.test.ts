@@ -38,6 +38,26 @@ const commandProjectionContext = (name: string) => {
   return { operations: entry.operations, commands: cliCommands(cli) };
 };
 
+it("spells controls using the command named by the recovery", () => {
+  const extract = cliRefusalSpelling(
+    commandProjectionContext("extract-artifact"),
+  );
+  expect(extract.control("detail", "inspect_artifact")).toBe("--detail");
+  expect(extract.control("evidence_output", "inspect_artifact")).toBe(
+    "--evidence_output",
+  );
+  expect(extract.control("detail", "unregistered_operation")).toBe("detail");
+  const inspect = cliRefusalSpelling(
+    commandProjectionContext("inspect-artifact"),
+  );
+  expect(inspect.control("occurrence_ids", "extract_artifact")).toBe(
+    "--occurrence-id",
+  );
+  expect(inspect.control("occurrence_ids", "inspect_artifact")).toBe(
+    "occurrence_ids",
+  );
+});
+
 const binding = {
   operation: "inspect_keyed_archive",
   fields: { path: "archive" },

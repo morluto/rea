@@ -201,6 +201,74 @@ helper = { version = "1", optional = true }
     },
   );
 
+  it("only inherits a dependency at the package level", () => {
+    const value = readDemo(`
+[workspace.dependencies]
+serde = { workspace = true, version = "1" }
+missing = { workspace = true }
+[dependencies]
+serde = { workspace = true }
+`);
+    const byPointer = keyedByPointer(value);
+    expect(byPointer.get("/workspace/dependencies/serde")).toMatchObject({
+      source: "registry",
+      requirement: "1",
+    });
+    expect(byPointer.get("/dependencies/serde")).toMatchObject({
+      source: "workspace",
+    });
+    expect(value.summary.inherited_dependencies).toBe(1);
+    expect(value.diagnostics).toMatchObject([
+      {
+        code: "invalid-dependency-declaration",
+        source_pointer: "/workspace/dependencies/missing",
+      },
+    ]);
+    expect(value.source_coverage.status).toBe("partial");
+  });
+
+  it.each(["true", "false", '"true"', "1"])(
+    "keeps workspace sources and their diagnostics independent of workspace = %s",
+    (marker) => {
+      const value = readDemo(`
+[workspace.dependencies]
+local = { workspace = ${marker}, path = "local" }
+remote = { workspace = ${marker}, git = "https://example.test/remote", branch = "stable" }
+broken = { workspace = ${marker}, version = "2", rev = "head" }
+[target.'cfg(unix)'.build-dependencies]
+remote.workspace = true
+`);
+      const byPointer = keyedByPointer(value);
+      expect(byPointer.get("/workspace/dependencies/local")).toMatchObject({
+        source: "path",
+        source_detail: "local",
+      });
+      expect(byPointer.get("/workspace/dependencies/remote")).toMatchObject({
+        source: "git",
+        source_detail: "https://example.test/remote branch=stable",
+      });
+      expect(
+        byPointer.get("/target/cfg(unix)/build-dependencies/remote"),
+      ).toMatchObject({
+        source: "workspace",
+        declared_by: "package",
+        target: "cfg(unix)",
+      });
+      expect(value.summary).toMatchObject({
+        workspace_dependencies: 3,
+        inherited_dependencies: 1,
+        path_dependencies: 1,
+        git_dependencies: 1,
+      });
+      expect(value.diagnostics).toMatchObject([
+        {
+          code: "invalid-dependency-declaration",
+          source_pointer: "/workspace/dependencies/broken",
+          message: expect.stringContaining("rev without git"),
+        },
+      ]);
+    },
+  );
   it("diagnoses an optional workspace dependency but lets a member opt in", () => {
     const value = readDemo(`
 [workspace.dependencies]

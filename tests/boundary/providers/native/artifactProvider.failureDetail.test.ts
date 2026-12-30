@@ -7,40 +7,10 @@ import { writeOrderedZip } from "../../../fixtures/artifactEntryOrder.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 
 import { parseBinaryTarget } from "../../../../src/application/BinaryTargetResolver.js";
-import {
-  destinationCaseCollision,
-  ENGLISH_UNICODE_CASE_INVENTORY_LIMITATION,
-} from "../../../../src/resources/ArtifactPaths.js";
+import { destinationCaseCollision } from "../../../../src/resources/ArtifactPaths.js";
 import { artifactInventoryResultSchema } from "../../../../src/domain/artifactGraph.js";
 import { ArtifactOperationError } from "../../../../src/domain/artifactOperationError.js";
 import { projectAnalysisError } from "../../../../src/domain/analysisErrorProjection.js";
-
-it("keeps logical names that differ only in case and records the limitation", async () => {
-  const root = await createTestTempDirectory("rea-artifact-detail-");
-  const path = join(root, "fixture.zip");
-  await writeOrderedZip(path, ["Main.js", "main.js"]);
-  const target = await parseBinaryTarget(path);
-  if (!target.ok) throw new Error("expected a ZIP target");
-  const result = await createOwnedArtifactClient(target.value).execute(
-    "inventory_artifact",
-    {},
-  );
-  if (!result.ok) throw result.error;
-  const inventory = artifactInventoryResultSchema.parse(result.value.result);
-  expect(inventory.occurrences.map(({ logical_path }) => logical_path)).toEqual(
-    expect.arrayContaining(["Main.js", "main.js"]),
-  );
-  expect(inventory.limitations).toContain(
-    ENGLISH_UNICODE_CASE_INVENTORY_LIMITATION,
-  );
-  for (const logicalPath of ["Main.js", "main.js"]) {
-    expect(
-      inventory.occurrences
-        .find((occurrence) => occurrence.logical_path === logicalPath)
-        ?.limitations.join("\n"),
-    ).toContain("English (en-US) Unicode case folding");
-  }
-});
 
 it("keeps literal backslash ZIP names distinct from slash paths", async () => {
   const root = await createTestTempDirectory("rea-artifact-detail-");

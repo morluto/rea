@@ -46,6 +46,37 @@ const evidence = [
     artifact_sha256: null,
   },
 ];
+type InputGraph = z.input<typeof nativeInvestigationGraphSchema>;
+type InputNode = InputGraph["nodes"][number];
+const node = (
+  id: string,
+  kind: InputNode["kind"],
+  name: string,
+  facts: Partial<Pick<InputNode, "attributes" | "location">> = {},
+): InputNode => ({
+  id,
+  kind,
+  name,
+  location: null,
+  attributes: {},
+  evidence,
+  ...facts,
+});
+const edge = (
+  id: string,
+  from: string,
+  to: string,
+  relation: InputGraph["edges"][number]["relation"],
+) => ({
+  id,
+  from,
+  to,
+  relation,
+  resolution: "observed" as const,
+  evidence,
+  limitations: [],
+});
+
 const graph = {
   target_sha256: target,
   provider: {
@@ -54,70 +85,24 @@ const graph = {
     tool_version: "fixture",
   },
   nodes: [
-    {
-      id: "button",
-      kind: "control" as const,
-      name: "Build",
-      location: null,
+    node("button", "control", "Build", {
       attributes: {
         class_name: "UIButton",
-        interface_builder_object_id: "button",
+        interface_builder_object_id: "ib-42",
       },
-      evidence,
-    },
-    {
-      id: "action",
-      kind: "action" as const,
-      name: "buildTapped:",
-      location: null,
+    }),
+    node("action", "action", "buildTapped:", {
       attributes: { selector: "buildTapped:" },
-      evidence,
-    },
-    {
-      id: "controller",
-      kind: "view_controller" as const,
-      name: "BuildViewController",
-      location: null,
+    }),
+    node("controller", "view_controller", "BuildViewController", {
       attributes: { class_name: "BuildViewController" },
-      evidence,
-    },
-    {
-      id: "selector",
-      kind: "objc_selector" as const,
-      name: "buildTapped:",
-      location: null,
-      attributes: {},
-      evidence,
-    },
+    }),
+    node("selector", "objc_selector", "buildTapped:"),
   ],
   edges: [
-    {
-      id: "button-action",
-      from: "button",
-      to: "action",
-      relation: "target_action" as const,
-      resolution: "observed" as const,
-      evidence,
-      limitations: [],
-    },
-    {
-      id: "action-selector",
-      from: "action",
-      to: "selector",
-      relation: "target_action" as const,
-      resolution: "observed" as const,
-      evidence,
-      limitations: [],
-    },
-    {
-      id: "action-controller",
-      from: "action",
-      to: "controller",
-      relation: "target_action" as const,
-      resolution: "observed" as const,
-      evidence,
-      limitations: [],
-    },
+    edge("button-action", "button", "action", "target_action"),
+    edge("action-selector", "action", "selector", "target_action"),
+    edge("action-controller", "action", "controller", "target_action"),
   ],
   coverage: [],
   truncated: false,
@@ -212,10 +197,26 @@ const testAnalysis = (
   },
 });
 
+const traceUi = (
+  overrides: Parameters<typeof testAnalysis>[0] = {},
+  parameters: Readonly<Record<string, unknown>> = { action: "buildTapped:" },
+  uiGraph: InputGraph = graph,
+) =>
+  new EnhancedTools(testAnalysis(overrides, uiGraph)).execute(
+    "trace_native_ui_action",
+    parameters,
+  );
+
+const parsedTrace = async (...args: Parameters<typeof traceUi>) => {
+  const result = await traceUi(...args);
+  if (!result.ok) throw result.error;
+  return nativeInvestigationTraceSchema.parse(result.value);
+};
+
 describe("native UI action trace", () => {
   it("retains Hopper targetless call evidence alongside fallback callee routes", async () => {
-    const result = await new EnhancedTools(
-      testAnalysis({
+    const trace = await parsedTrace(
+      {
         procedure_address: () => execution("procedure_address", "0x1000"),
         procedure_references: (parameters) =>
           ok(
@@ -231,10 +232,9 @@ describe("native UI action trace", () => {
               { id: "hopper", name: "Hopper", version: "fixture" },
             ),
           ),
-      }),
-    ).execute("trace_native_ui_action", { action: "0x1000" });
-    if (!result.ok) throw result.error;
-    const trace = nativeInvestigationTraceSchema.parse(result.value);
+      },
+      { action: "0x1000" },
+    );
     expect(trace.edges).toContainEqual(
       expect.objectContaining({
         relation: "provider_call",
@@ -259,8 +259,8 @@ describe("native UI action trace", () => {
   it("carries source-owned reference limitations into trace output without changing coverage", async () => {
     const limitation = "SEH handler targets may be outside the function body.";
     const run = async (limitations: readonly string[]) => {
-      const result = await new EnhancedTools(
-        testAnalysis({
+      const trace = await parsedTrace(
+        {
           procedure_address: () => execution("procedure_address", "0x1000"),
           procedure_references: () =>
             ok(
@@ -279,10 +279,10 @@ describe("native UI action trace", () => {
               "procedure_callees",
               parameters.procedure === "0x1000" ? ["0x2000"] : [],
             ),
-        }),
-      ).execute("trace_native_ui_action", { action: "0x1000" });
-      if (!result.ok) throw result.error;
-      return nativeInvestigationTraceSchema.parse(result.value);
+        },
+        { action: "0x1000" },
+      );
+      return trace;
     };
 
     const withSourceLimitation = await run([limitation]);
@@ -310,11 +310,12 @@ describe("native UI action trace", () => {
 
 describe("native UI action seed resolution", () => {
   it("accepts an explicit native seed without an authored UI connection", async () => {
-    const result = await new EnhancedTools(
-      testAnalysis({
+    const result = await traceUi(
+      {
         procedure_address: () => execution("procedure_address", "0x1000"),
-      }),
-    ).execute("trace_native_ui_action", { action: "0x1000" });
+      },
+      { action: "0x1000" },
+    );
     expect(result).toMatchObject({
       ok: true,
       value: {
@@ -329,15 +330,16 @@ describe("native UI action seed resolution", () => {
     "rejects a malformed provider canonical seed address: %j",
     async (address) => {
       let traversed = false;
-      const result = await new EnhancedTools(
-        testAnalysis({
+      const result = await traceUi(
+        {
           procedure_address: () => execution("procedure_address", address),
           procedure_callees: () => {
             traversed = true;
             return execution("procedure_callees", []);
           },
-        }),
-      ).execute("trace_native_ui_action", { action: "missing-selector" });
+        },
+        { action: "missing-selector" },
+      );
 
       expect(result).toMatchObject({
         ok: false,
@@ -396,20 +398,16 @@ describe("native dispatch candidate identity", () => {
         [left, right],
         [right, left],
       ]) {
-        const result = await new EnhancedTools(
-          testAnalysis({
-            list_names: () =>
-              execution(
-                "list_names",
-                addresses.map((address) => ({
-                  ...methodInventoryEntry,
-                  address,
-                })),
-              ),
-          }),
-        ).execute("trace_native_ui_action", { action: "buildTapped:" });
-        if (!result.ok) throw result.error;
-        const trace = nativeInvestigationTraceSchema.parse(result.value);
+        const trace = await parsedTrace({
+          list_names: () =>
+            execution(
+              "list_names",
+              addresses.map((address) => ({
+                ...methodInventoryEntry,
+                address,
+              })),
+            ),
+        });
         const dispatch = trace.unresolved.find(
           ({ relation }) => relation === "objc_dispatch",
         );
@@ -428,17 +426,13 @@ describe("native dispatch candidate identity", () => {
   it("uses one canonical function node for equivalent coordinate spellings", async () => {
     const addresses = ["0x1000", "0X001000"];
     for (const ordered of [addresses, [...addresses].reverse()]) {
-      const result = await new EnhancedTools(
-        testAnalysis({
-          list_names: () =>
-            execution(
-              "list_names",
-              ordered.map((address) => ({ ...methodInventoryEntry, address })),
-            ),
-        }),
-      ).execute("trace_native_ui_action", { action: "buildTapped:" });
-      if (!result.ok) throw result.error;
-      const trace = nativeInvestigationTraceSchema.parse(result.value);
+      const trace = await parsedTrace({
+        list_names: () =>
+          execution(
+            "list_names",
+            ordered.map((address) => ({ ...methodInventoryEntry, address })),
+          ),
+      });
       const dispatch = trace.edges.find(
         ({ relation }) => relation === "objc_dispatch",
       );
@@ -493,48 +487,19 @@ describe("bounded native UI tracing", () => {
       ...graph,
       nodes: [
         ...graph.nodes,
-        {
-          id: "view",
-          kind: "view" as const,
-          name: "Container",
-          location: null,
-          attributes: {},
-          evidence,
-        },
-        {
-          id: "nested-view",
-          kind: "view" as const,
-          name: "Nested container",
-          location: null,
-          attributes: {},
-          evidence,
-        },
+        node("view", "view", "Container"),
+        node("nested-view", "view", "Nested container"),
       ],
       edges: [
         ...graph.edges,
-        {
-          id: "controller-view",
-          from: "controller",
-          to: "view",
-          relation: "contains" as const,
-          resolution: "observed" as const,
-          evidence,
-          limitations: [],
-        },
-        {
-          id: "view-nested-view",
-          from: "view",
-          to: "nested-view",
-          relation: "contains" as const,
-          resolution: "observed" as const,
-          evidence,
-          limitations: [],
-        },
+        edge("controller-view", "controller", "view", "contains"),
+        edge("view-nested-view", "view", "nested-view", "contains"),
       ],
     };
-    const result = await new EnhancedTools(testAnalysis({}, deepGraph)).execute(
-      "trace_native_ui_action",
+    const result = await traceUi(
+      {},
       { action: "buildTapped:", max_depth: 3 },
+      deepGraph,
     );
 
     if (!result.ok) throw result.error;
@@ -689,7 +654,7 @@ describe("native UI query outcomes", () => {
   it("resolves a control object ID through its authored action edge", async () => {
     const tools = new EnhancedTools(testAnalysis());
     const result = await tools.execute("trace_native_ui_action", {
-      action: "button",
+      action: "ib-42",
     });
     if (!result.ok) throw result.error;
     expect(result.value).toMatchObject({ start: "action" });
@@ -759,9 +724,11 @@ describe("native UI query outcomes", () => {
       ],
       truncated: true,
     };
-    const result = await new EnhancedTools(
-      testAnalysis({}, boundedGraph),
-    ).execute("trace_native_ui_action", { action: "missing-selector" });
+    const result = await traceUi(
+      {},
+      { action: "missing-selector" },
+      boundedGraph,
+    );
 
     expect(result).toMatchObject({ ok: true, value: { truncated: true } });
     if (!result.ok) return;
@@ -778,8 +745,8 @@ describe("native UI query outcomes", () => {
   });
 
   it("returns native seed resolution failures instead of reporting not found", async () => {
-    const result = await new EnhancedTools(
-      testAnalysis({
+    const result = await traceUi(
+      {
         procedure_address: () =>
           err(
             new AnalysisOutputError(
@@ -787,8 +754,9 @@ describe("native UI query outcomes", () => {
               "invalid address response",
             ),
           ),
-      }),
-    ).execute("trace_native_ui_action", { action: "missing-selector" });
+      },
+      { action: "missing-selector" },
+    );
 
     expect(result).toMatchObject({
       ok: false,
@@ -797,12 +765,10 @@ describe("native UI query outcomes", () => {
   });
 
   it("returns cancellation instead of a successful trace during callee expansion", async () => {
-    const result = await new EnhancedTools(
-      testAnalysis({
-        procedure_callees: () =>
-          err(new AnalysisCancelledError("procedure_callees")),
-      }),
-    ).execute("trace_native_ui_action", { action: "buildTapped:" });
+    const result = await traceUi({
+      procedure_callees: () =>
+        err(new AnalysisCancelledError("procedure_callees")),
+    });
 
     expect(result).toMatchObject({
       ok: false,
@@ -811,8 +777,8 @@ describe("native UI query outcomes", () => {
   });
 
   it("reports only callees left unprocessed by the edge limit", async () => {
-    const result = await new EnhancedTools(
-      testAnalysis({
+    const trace = await parsedTrace(
+      {
         procedure_callees: (parameters) =>
           execution(
             "procedure_callees",
@@ -820,16 +786,15 @@ describe("native UI query outcomes", () => {
               ? ["0x2000", "0x2001", "0x2002"]
               : [],
           ),
-      }),
-    ).execute("trace_native_ui_action", {
-      action: "buildTapped:",
-      max_depth: 4,
-      max_edges: 5,
-    });
+      },
+      {
+        action: "buildTapped:",
+        max_depth: 4,
+        max_edges: 5,
+      },
+    );
 
-    expect(result).toMatchObject({ ok: true });
-    if (!result.ok) return;
-    expect(result.value).toMatchObject({
+    expect(trace).toMatchObject({
       coverage: expect.arrayContaining([
         expect.objectContaining({
           facet: "static_native_calls",
@@ -843,13 +808,11 @@ describe("native UI query outcomes", () => {
 
 describe("native UI trace boundaries", () => {
   it("retains unresolved dispatch evidence during callee expansion", async () => {
-    const result = await new EnhancedTools(
-      testAnalysis({ list_names: () => execution("list_names", []) }),
-    ).execute("trace_native_ui_action", { action: "buildTapped:" });
+    const trace = await parsedTrace({
+      list_names: () => execution("list_names", []),
+    });
 
-    expect(result).toMatchObject({ ok: true });
-    if (!result.ok) return;
-    expect(result.value).toMatchObject({
+    expect(trace).toMatchObject({
       unresolved: [
         expect.objectContaining({
           relation: "objc_dispatch",
@@ -860,12 +823,10 @@ describe("native UI trace boundaries", () => {
   });
 
   it("returns cancellation when archive decoding is cancelled", async () => {
-    const result = await new EnhancedTools(
-      testAnalysis({
-        decode_interface_builder: () =>
-          err(new AnalysisCancelledError("decode_interface_builder")),
-      }),
-    ).execute("trace_native_ui_action", { action: "buildTapped:" });
+    const result = await traceUi({
+      decode_interface_builder: () =>
+        err(new AnalysisCancelledError("decode_interface_builder")),
+    });
 
     expect(result).toMatchObject({
       ok: false,
@@ -885,13 +846,11 @@ describe("native UI trace boundaries", () => {
       address: "0x2000",
       value: "-[BuildViewController buildTapped:]",
     });
-    const result = await new EnhancedTools(
-      testAnalysis({ list_names: () => execution("list_names", names) }),
-    ).execute("trace_native_ui_action", { action: "buildTapped:" });
+    const trace = await parsedTrace({
+      list_names: () => execution("list_names", names),
+    });
 
-    expect(result).toMatchObject({ ok: true });
-    if (!result.ok) return;
-    expect(result.value).toMatchObject({
+    expect(trace).toMatchObject({
       nodes: expect.arrayContaining([
         expect.objectContaining({ id: "native:function:0x2000" }),
       ]),
@@ -899,14 +858,12 @@ describe("native UI trace boundaries", () => {
   });
 
   it("counts edges removed with nodes in bounded graph coverage", async () => {
-    const result = await new EnhancedTools(testAnalysis()).execute(
-      "trace_native_ui_action",
+    const trace = await parsedTrace(
+      {},
       { action: "missing-selector", max_nodes: 1 },
     );
 
-    expect(result).toMatchObject({ ok: true });
-    if (!result.ok) return;
-    expect(result.value).toMatchObject({
+    expect(trace).toMatchObject({
       coverage: expect.arrayContaining([
         expect.objectContaining({
           facet: "interface_builder_graph",
@@ -937,12 +894,13 @@ it("retains both initial cleanup owners until each lease releases", async () => 
   ]);
   uiLease.bindCleanupError(ui);
   metadataLease.bindCleanupError(metadata);
-  const result = await new EnhancedTools(
-    testAnalysis({
+  const result = await traceUi(
+    {
       decode_interface_builder: () => err(ui),
       inspect_native_dispatch_metadata: () => err(metadata),
-    }),
-  ).execute("trace_native_ui_action", { action: "0x1000" });
+    },
+    { action: "0x1000" },
+  );
   if (result.ok) throw new Error("Expected cleanup error");
   expect(result.error.cleanupPrimary).toBe(metadata);
   expect(result.error.cleanupResources).toEqual(
@@ -971,24 +929,21 @@ it.each([
       examined: 2,
       omitted: 1,
     };
-    const result = await new EnhancedTools(
-      testAnalysis(
-        {
-          list_names: () => execution("list_names", []),
-        },
-        { ...graph, truncated, coverage: [coverage] },
-      ),
-    ).execute("trace_native_ui_action", {
-      action: "buildTapped:",
-      max_depth,
-    });
-    if (!result.ok) throw result.error;
-    expect(result.value).toMatchObject({ truncated: true, reason });
-    expect(result.value).toHaveProperty(
+    const trace = await parsedTrace(
+      {
+        list_names: () => execution("list_names", []),
+      },
+      {
+        action: "buildTapped:",
+        max_depth,
+      },
+      { ...graph, truncated, coverage: [coverage] },
+    );
+    expect(trace).toMatchObject({ truncated: true, reason });
+    expect(trace).toHaveProperty(
       "coverage",
       expect.arrayContaining([coverage]),
     );
-    const trace = nativeInvestigationTraceSchema.parse(result.value);
     if (truncated)
       expect(trace.limitations).toContain(
         "The supplied graph was truncated; relationships omitted from that source remain unknown.",
@@ -1001,13 +956,12 @@ it.each([
 );
 
 it("retains measured UI output bounds without guessing a source truncation cause", async () => {
-  const result = await new EnhancedTools(
-    testAnalysis({
+  const trace = await parsedTrace(
+    {
       list_names: () => execution("list_names", []),
-    }),
-  ).execute("trace_native_ui_action", { action: "buildTapped:", max_edges: 1 });
-  if (!result.ok) throw result.error;
-  const trace = nativeInvestigationTraceSchema.parse(result.value);
+    },
+    { action: "buildTapped:", max_edges: 1 },
+  );
   expect(trace).toMatchObject({
     truncated: true,
     reason: "native_trace_output_bound_reached",
@@ -1056,27 +1010,25 @@ it.each([
           ],
         }
       : graph;
-    const result = await new EnhancedTools(
-      testAnalysis(
-        {
-          list_names: () => execution("list_names", [methodInventoryEntry]),
-        },
-        uiGraph,
-      ),
-    ).execute("trace_native_ui_action", {
-      action: "buildTapped:",
-      max_depth: 2,
-    });
-    if (!result.ok) throw result.error;
-    expect(result.value).toMatchObject({ truncated: true, reason });
-    expect(result.value).toHaveProperty(
+    const trace = await parsedTrace(
+      {
+        list_names: () => execution("list_names", [methodInventoryEntry]),
+      },
+      {
+        action: "buildTapped:",
+        max_depth: 2,
+      },
+      uiGraph,
+    );
+    expect(trace).toMatchObject({ truncated: true, reason });
+    expect(trace).toHaveProperty(
       "coverage",
       expect.arrayContaining([
         expect.objectContaining({ facet: "static_native_calls", omitted: 1 }),
       ]),
     );
     if (extraUiBranch)
-      expect(result.value).toHaveProperty(
+      expect(trace).toHaveProperty(
         "limitations",
         expect.arrayContaining([
           "Native call expansion stopped at a traversal bound.",
@@ -1086,14 +1038,11 @@ it.each([
 );
 
 it("keeps a complete UI graph trace untruncated when no bound is reached", async () => {
-  const result = await new EnhancedTools(
-    testAnalysis({
-      list_names: () => execution("list_names", []),
-    }),
-  ).execute("trace_native_ui_action", { action: "buildTapped:" });
-  if (!result.ok) throw result.error;
-  expect(result.value).toMatchObject({ truncated: false, reason: null });
-  expect(result.value).toHaveProperty(
+  const trace = await parsedTrace({
+    list_names: () => execution("list_names", []),
+  });
+  expect(trace).toMatchObject({ truncated: false, reason: null });
+  expect(trace).toHaveProperty(
     "limitations",
     expect.not.arrayContaining([
       "The supplied graph was truncated; relationships omitted from that source remain unknown.",
@@ -1106,13 +1055,14 @@ describe("native UI action archive coverage", () => {
     const trace = async (
       coverage: z.input<typeof nativeInvestigationGraphSchema>["coverage"],
     ) => {
-      const result = await new EnhancedTools(
-        testAnalysis({}, { ...graph, coverage }),
-      ).execute("trace_native_ui_action", { action: "missing-selector" });
-      if (!result.ok) throw result.error;
-      return nativeInvestigationTraceSchema
-        .parse(result.value)
-        .coverage.filter(({ facet }) => facet === "interface_builder_archives");
+      const trace = await parsedTrace(
+        {},
+        { action: "missing-selector" },
+        { ...graph, coverage },
+      );
+      return trace.coverage.filter(
+        ({ facet }) => facet === "interface_builder_archives",
+      );
     };
     expect(await trace([])).toEqual([
       {
@@ -1142,69 +1092,33 @@ describe("object-match action resolution and graph node depths", () => {
       ...graph,
       nodes: [
         ...graph.nodes,
-        {
-          id: "native:function:0x1000",
-          kind: "function" as const,
-          name: "BuildViewController buildTapped:",
-          location: { address: "0x1000", file_offset: null },
-          attributes: {},
-          evidence,
-        },
-        {
-          id: "helper-a",
-          kind: "function" as const,
-          name: "helperA",
+        node(
+          "native:function:0x1000",
+          "function",
+          "BuildViewController buildTapped:",
+          { location: { address: "0x1000", file_offset: null } },
+        ),
+        node("helper-a", "function", "helperA", {
           location: { address: "0x2000", file_offset: null },
-          attributes: {},
-          evidence,
-        },
-        {
-          id: "helper-b",
-          kind: "function" as const,
-          name: "helperB",
+        }),
+        node("helper-b", "function", "helperB", {
           location: { address: "0x3000", file_offset: null },
-          attributes: {},
-          evidence,
-        },
+        }),
       ],
       edges: [
         ...graph.edges,
         {
-          id: "dispatch-direct",
-          from: "selector",
-          to: "native:function:0x1000",
-          relation: "objc_dispatch" as const,
+          ...edge(
+            "dispatch-direct",
+            "selector",
+            "native:function:0x1000",
+            "objc_dispatch",
+          ),
           resolution: "resolved" as const,
-          evidence,
-          limitations: [],
         },
-        {
-          id: "fn-a",
-          from: "native:function:0x1000",
-          to: "helper-a",
-          relation: "direct_call" as const,
-          resolution: "observed" as const,
-          evidence,
-          limitations: [],
-        },
-        {
-          id: "a-b",
-          from: "helper-a",
-          to: "helper-b",
-          relation: "direct_call" as const,
-          resolution: "observed" as const,
-          evidence,
-          limitations: [],
-        },
-        {
-          id: "selector-a",
-          from: "selector",
-          to: "helper-a",
-          relation: "direct_call" as const,
-          resolution: "observed" as const,
-          evidence,
-          limitations: [],
-        },
+        edge("fn-a", "native:function:0x1000", "helper-a", "direct_call"),
+        edge("a-b", "helper-a", "helper-b", "direct_call"),
+        edge("selector-a", "selector", "helper-a", "direct_call"),
       ],
     };
     const diamondTools = () =>

@@ -3,7 +3,6 @@ import {
   access,
   chmod,
   mkdir,
-  open,
   readFile,
   readdir,
   readlink,
@@ -11,12 +10,15 @@ import {
   rm,
   symlink,
   writeFile,
+  type FileHandle,
 } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
+import { interceptFileHandles } from "../../support/interceptFileHandles.js";
+import { writeOutputText } from "../../support/writeOutputText.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 import { SafeOutputTree } from "../../../src/resources/SafeOutputTree.js";
@@ -24,6 +26,8 @@ import { SafeOutputTreeDestinationRefusal } from "../../../src/resources/SafeOut
 import { SafeOutputTreeCreationFailure } from "../../../src/resources/SafeOutputTreeCreationFailure.js";
 import { ArtifactReaderFailure } from "../../../src/resources/ArtifactReader.js";
 import { DestinationPathUnrepresentableFailure } from "../../../src/resources/ArtifactPaths.js";
+
+const REMOVED = { status: "complete", residualPaths: [] };
 
 describe("safe artifact output cleanup", () => {
   it("adopts an empty caller directory without taking authority to remove it", async () => {
@@ -33,10 +37,7 @@ describe("safe artifact output cleanup", () => {
     const tree = await SafeOutputTree.create(output, process.platform, {
       acceptExistingEmpty: true,
     });
-    await tree.write("file", Readable.from([Buffer.from("owned")]), {
-      bytes: 5,
-      sha256: createHash("sha256").update("owned").digest("hex"),
-    });
+    await writeOutputText(tree, "file", "owned");
     await tree.rollback();
     expect(await readdir(output)).toEqual([]);
     await tree.closeHandles();
@@ -64,26 +65,15 @@ describe("safe artifact output cleanup", () => {
     const parent = await createTestTempDirectory("rea-safe-output-pending-");
     const output = join(parent, "published");
     const destination = join(output, "payload.txt");
-    const prototypeHandle = await open(join(parent, "handle"), "w");
-    const handlePrototype = Object.getPrototypeOf(prototypeHandle) as Pick<
-      typeof prototypeHandle,
-      "stat"
-    >;
-    await prototypeHandle.close();
-    await rm(join(parent, "handle"));
     const tree = await SafeOutputTree.create(output);
-    let pendingHandle: { fd: number } | undefined;
-    const stat = vi.spyOn(handlePrototype, "stat");
-    stat.mockImplementation(function (this: { fd: number }) {
-      pendingHandle = this;
-      return Promise.reject(new Error("injected file identity failure"));
+    let pendingHandle: FileHandle | undefined;
+    const stat = interceptFileHandles("stat", async ({ handle }) => {
+      pendingHandle = handle;
+      throw new Error("injected file identity failure");
     });
     try {
       await expect(
-        tree.write("payload.txt", Readable.from(Buffer.from("owned")), {
-          sha256: createHash("sha256").update("owned").digest("hex"),
-          bytes: Buffer.byteLength("owned"),
-        }),
+        writeOutputText(tree, "payload.txt", "owned"),
       ).rejects.toThrow("injected file identity failure");
       expect(pendingHandle?.fd).toBeGreaterThanOrEqual(0);
       const failure = await tree.rollback().catch((cause: unknown) => cause);
@@ -98,10 +88,7 @@ describe("safe artifact output cleanup", () => {
         residualPaths: ["published"],
       });
       stat.mockRestore();
-      expect(await tree.rollback()).toEqual({
-        status: "complete",
-        residualPaths: [],
-      });
+      expect(await tree.rollback()).toEqual(REMOVED);
       expect(pendingHandle?.fd).toBe(-1);
       await expect(readFile(destination, "utf8")).rejects.toMatchObject({
         code: "ENOENT",
@@ -138,40 +125,27 @@ describe("safe artifact output file identity admission", () => {
       const output = join(parent, "published");
       const destination = join(output, "payload.txt");
       const displaced = join(parent, "owned-payload.txt");
-      const prototypeHandle = await open(join(parent, "handle"), "w");
-      const handlePrototype = Object.getPrototypeOf(prototypeHandle) as Pick<
-        typeof prototypeHandle,
-        "stat"
-      >;
-      await prototypeHandle.close();
-      await rm(join(parent, "handle"));
       const tree = await SafeOutputTree.create(output);
-      const originalStat = handlePrototype.stat;
-      let pendingHandle: { fd: number } | undefined;
-      const remember = (handle: { fd: number }): void => {
-        pendingHandle = handle;
-      };
-      const stat = vi.spyOn(handlePrototype, "stat");
-      stat.mockImplementationOnce(function (this: { fd: number }) {
-        remember(this);
-        return Promise.reject(new Error("injected file identity failure"));
-      });
+      let pendingHandle: FileHandle | undefined;
+      let identifications = 0;
+      const stat = interceptFileHandles(
+        "stat",
+        async ({ handle, args, run }) => {
+          pendingHandle = handle;
+          identifications += 1;
+          if (identifications === 1)
+            throw new Error("injected file identity failure");
+          const metadata = await run(...args);
+          if (identifications === 2) {
+            await rename(destination, displaced);
+            await writeFile(destination, "replacement");
+          }
+          return metadata;
+        },
+      );
       await expect(
-        tree.write("payload.txt", Readable.from(Buffer.from("owned")), {
-          sha256: createHash("sha256").update("owned").digest("hex"),
-          bytes: Buffer.byteLength("owned"),
-        }),
+        writeOutputText(tree, "payload.txt", "owned"),
       ).rejects.toThrow("injected file identity failure");
-      stat.mockImplementationOnce(async function (
-        this: typeof prototypeHandle,
-        ...args
-      ) {
-        remember(this);
-        const metadata = await originalStat.apply(this, args);
-        await rename(destination, displaced);
-        await writeFile(destination, "replacement");
-        return metadata;
-      });
       try {
         const failure = await tree.rollback().catch((cause: unknown) => cause);
         expect(failure).toBeInstanceOf(ArtifactReaderFailure);
@@ -184,10 +158,7 @@ describe("safe artifact output file identity admission", () => {
         expect(await readFile(displaced, "utf8")).toBe("");
         await rm(destination);
         await rename(displaced, destination);
-        expect(await tree.rollback()).toEqual({
-          status: "complete",
-          residualPaths: [],
-        });
+        expect(await tree.rollback()).toEqual(REMOVED);
         expect(await readdir(parent)).toEqual([]);
       } finally {
         stat.mockRestore();
@@ -204,30 +175,17 @@ describe("safe artifact output file identity admission", () => {
       const displaced = join(parent, "owned-payload.txt");
       const outside = join(parent, "outside.txt");
       await writeFile(outside, "outside bytes");
-      const prototypeHandle = await open(join(parent, "handle"), "w");
-      const handlePrototype = Object.getPrototypeOf(prototypeHandle) as Pick<
-        typeof prototypeHandle,
-        "stat"
-      >;
-      await prototypeHandle.close();
-      await rm(join(parent, "handle"));
       const tree = await SafeOutputTree.create(output);
-      const originalStat = handlePrototype.stat;
-      const stat = vi.spyOn(handlePrototype, "stat");
-      stat
-        .mockImplementationOnce(function (
-          this: typeof prototypeHandle,
-          ...args
-        ) {
-          return originalStat.apply(this, args);
-        })
-        .mockRejectedValueOnce(new Error("injected file identity failure"));
+      let identifications = 0;
+      const stat = interceptFileHandles("stat", async ({ args, run }) => {
+        identifications += 1;
+        if (identifications === 2)
+          throw new Error("injected file identity failure");
+        return run(...args);
+      });
 
       await expect(
-        tree.write("payload.txt", Readable.from(Buffer.from("owned")), {
-          sha256: createHash("sha256").update("owned").digest("hex"),
-          bytes: Buffer.byteLength("owned"),
-        }),
+        writeOutputText(tree, "payload.txt", "owned"),
       ).rejects.toThrow("injected file identity failure");
       stat.mockRestore();
       await rename(destination, displaced);
@@ -240,10 +198,7 @@ describe("safe artifact output file identity admission", () => {
 
       await rm(destination);
       await rename(displaced, destination);
-      expect(await tree.rollback()).toEqual({
-        status: "complete",
-        residualPaths: [],
-      });
+      expect(await tree.rollback()).toEqual(REMOVED);
       expect(await readdir(parent)).toEqual(["outside.txt"]);
     },
   );
@@ -256,19 +211,14 @@ describe("safe artifact output setup ownership", () => {
       const parent = await createTestTempDirectory("rea-safe-output-setup-");
       const output = join(parent, "published");
       const blocker = join(output, "unowned.txt");
-      const prototypeHandle = await open(join(parent, "handle"), "w");
-      const handlePrototype = Object.getPrototypeOf(prototypeHandle) as Pick<
-        typeof prototypeHandle,
-        "chmod"
-      >;
-      await prototypeHandle.close();
-      await rm(join(parent, "handle"));
-      const chmodSpy = vi
-        .spyOn(handlePrototype, "chmod")
-        .mockImplementationOnce(async function (this: typeof prototypeHandle) {
+      const chmodSpy = interceptFileHandles(
+        "chmod",
+        async () => {
           await writeFile(blocker, "leave until cleanup retry");
           throw new Error("injected setup failure");
-        });
+        },
+        { once: true },
+      );
 
       const failure = await SafeOutputTree.create(output).catch(
         (cause: unknown) => cause,
@@ -288,10 +238,7 @@ describe("safe artifact output setup ownership", () => {
       expect(cleanupFailure).toBeInstanceOf(ArtifactReaderFailure);
       expect(await readFile(blocker, "utf8")).toBe("leave until cleanup retry");
       await rm(blocker);
-      expect(await failure.tree.rollback()).toEqual({
-        status: "complete",
-        residualPaths: [],
-      });
+      expect(await failure.tree.rollback()).toEqual(REMOVED);
       expect(await readdir(parent)).toEqual([]);
     },
   );
@@ -310,12 +257,11 @@ describe("safe artifact output tree identity", () => {
       await rename(output, displaced);
       await symlink(outside, output, "dir");
 
-      const writeFailure = await tree
-        .write("escaped.txt", Readable.from(Buffer.from("outside")), {
-          sha256: createHash("sha256").update("outside").digest("hex"),
-          bytes: Buffer.byteLength("outside"),
-        })
-        .catch((cause: unknown) => cause);
+      const writeFailure = await writeOutputText(
+        tree,
+        "escaped.txt",
+        "outside",
+      ).catch((cause: unknown) => cause);
       expect(writeFailure).toBeInstanceOf(ArtifactReaderFailure);
       await expect(access(join(outside, "escaped.txt"))).rejects.toMatchObject({
         code: "ENOENT",
@@ -332,10 +278,7 @@ describe("safe artifact output tree identity", () => {
 
       await rm(output);
       await rename(displaced, output);
-      expect(await tree.rollback()).toEqual({
-        status: "complete",
-        residualPaths: [],
-      });
+      expect(await tree.rollback()).toEqual(REMOVED);
       expect(await readdir(parent)).toEqual(["outside"]);
     },
   );
@@ -351,20 +294,15 @@ describe("safe artifact output tree identity", () => {
       await mkdir(outside);
       await writeFile(join(outside, "sentinel.txt"), "keep");
       const tree = await SafeOutputTree.create(output);
-      const bytes = Buffer.from("owned");
-      await tree.write("nested/owned.txt", Readable.from(bytes), {
-        sha256: createHash("sha256").update(bytes).digest("hex"),
-        bytes: bytes.byteLength,
-      });
+      await writeOutputText(tree, "nested/owned.txt", "owned");
       await rename(nested, displaced);
       await symlink(outside, nested, "dir");
 
-      const writeFailure = await tree
-        .write("nested/escaped.txt", Readable.from(Buffer.from("outside")), {
-          sha256: createHash("sha256").update("outside").digest("hex"),
-          bytes: Buffer.byteLength("outside"),
-        })
-        .catch((cause: unknown) => cause);
+      const writeFailure = await writeOutputText(
+        tree,
+        "nested/escaped.txt",
+        "outside",
+      ).catch((cause: unknown) => cause);
       expect(writeFailure).toBeInstanceOf(ArtifactReaderFailure);
       await expect(access(join(outside, "escaped.txt"))).rejects.toMatchObject({
         code: "ENOENT",
@@ -383,10 +321,7 @@ describe("safe artifact output tree identity", () => {
 
       await rm(nested);
       await rename(displaced, nested);
-      expect(await tree.rollback()).toEqual({
-        status: "complete",
-        residualPaths: [],
-      });
+      expect(await tree.rollback()).toEqual(REMOVED);
       expect(await readdir(parent)).toEqual(["outside"]);
     },
   );
@@ -401,11 +336,7 @@ describe("safe artifact output tree identity", () => {
       const outside = join(parent, "outside.txt");
       await writeFile(outside, "outside bytes");
       const tree = await SafeOutputTree.create(output);
-      const bytes = Buffer.from("owned bytes");
-      await tree.write("nested/file.txt", Readable.from(bytes), {
-        sha256: createHash("sha256").update(bytes).digest("hex"),
-        bytes: bytes.byteLength,
-      });
+      await writeOutputText(tree, "nested/file.txt", "owned bytes");
       await rename(tracked, displaced);
       await symlink(outside, tracked, "file");
 
@@ -417,10 +348,7 @@ describe("safe artifact output tree identity", () => {
 
       await rm(tracked);
       await rename(displaced, tracked);
-      expect(await tree.rollback()).toEqual({
-        status: "complete",
-        residualPaths: [],
-      });
+      expect(await tree.rollback()).toEqual(REMOVED);
       expect(await readFile(outside, "utf8")).toBe("outside bytes");
     },
   );
@@ -431,11 +359,7 @@ it("retains an untracked regular entry and retries after it is removed", async (
   const output = join(parent, "published");
   const untracked = join(output, "untracked.txt");
   const tree = await SafeOutputTree.create(output);
-  const bytes = Buffer.from("owned bytes");
-  await tree.write("owned.txt", Readable.from(bytes), {
-    sha256: createHash("sha256").update(bytes).digest("hex"),
-    bytes: bytes.byteLength,
-  });
+  await writeOutputText(tree, "owned.txt", "owned bytes");
   await writeFile(untracked, "leave untouched");
 
   const failure = await tree.rollback().catch((cause: unknown) => cause);
@@ -445,10 +369,7 @@ it("retains an untracked regular entry and retries after it is removed", async (
   expect(await readFile(untracked, "utf8")).toBe("leave untouched");
 
   await rm(untracked);
-  expect(await tree.rollback()).toEqual({
-    status: "complete",
-    residualPaths: [],
-  });
+  expect(await tree.rollback()).toEqual(REMOVED);
   expect(await readdir(parent)).toEqual([]);
 });
 describe("safe artifact output tree", () => {
@@ -476,11 +397,11 @@ describe("safe artifact output tree", () => {
       const parent = await createTestTempDirectory("rea-safe-output-rollback-");
       const output = join(parent, "published");
       const tree = await SafeOutputTree.create(output);
-      const bytes = Buffer.from("retained until rollback can retry");
-      await tree.write("nested/file.txt", Readable.from(bytes), {
-        sha256: createHash("sha256").update(bytes).digest("hex"),
-        bytes: bytes.byteLength,
-      });
+      await writeOutputText(
+        tree,
+        "nested/file.txt",
+        "retained until rollback can retry",
+      );
       try {
         await chmod(output, 0o500);
         const failure = await tree.rollback().catch((cause: unknown) => cause);
@@ -505,11 +426,11 @@ describe("safe artifact output tree", () => {
       const blocked = join(output, "blocked");
       const tree = await SafeOutputTree.create(output);
       for (const directory of ["completed", "blocked"]) {
-        const bytes = Buffer.from(join(output, directory));
-        await tree.write(`${directory}/file.txt`, Readable.from(bytes), {
-          sha256: createHash("sha256").update(bytes).digest("hex"),
-          bytes: bytes.byteLength,
-        });
+        await writeOutputText(
+          tree,
+          `${directory}/file.txt`,
+          join(output, directory),
+        );
       }
 
       try {
@@ -526,10 +447,7 @@ describe("safe artifact output tree", () => {
         });
         expect(await readFile(join(blocked, "file.txt"), "utf8")).toBe(blocked);
         await expect(
-          tree.write("new/file.txt", Readable.from(Buffer.from("late")), {
-            sha256: createHash("sha256").update("late").digest("hex"),
-            bytes: Buffer.byteLength("late"),
-          }),
+          writeOutputText(tree, "new/file.txt", "late"),
         ).rejects.toBeInstanceOf(ArtifactReaderFailure);
         await expect(tree.commit()).rejects.toBeInstanceOf(
           ArtifactReaderFailure,
@@ -538,10 +456,7 @@ describe("safe artifact output tree", () => {
         await chmod(blocked, 0o700);
       }
 
-      expect(await tree.rollback()).toEqual({
-        status: "complete",
-        residualPaths: [],
-      });
+      expect(await tree.rollback()).toEqual(REMOVED);
       expect(await readdir(parent)).toEqual([]);
     },
   );
@@ -550,19 +465,15 @@ describe("safe artifact output tree", () => {
     const parent = await createTestTempDirectory("rea-safe-output-");
     const tree = await SafeOutputTree.create(join(parent, "published"));
     const cleanup = await tree.rollback();
-    if (cleanup.status !== "complete") throw new Error("expected cleanup");
-    (cleanup.residualPaths as unknown as string[]).push("/forged/path");
+    for (const report of [cleanup, tree.cleanup]) {
+      if (report.status !== "complete") throw new Error("expected cleanup");
+      (report.residualPaths as unknown as string[]).push("/forged/path");
+    }
 
-    expect(tree.cleanup).toEqual({ status: "complete", residualPaths: [] });
-    expect(await tree.rollback()).toEqual({
-      status: "complete",
-      residualPaths: [],
-    });
+    expect(tree.cleanup).toEqual(REMOVED);
+    expect(await tree.rollback()).toEqual(REMOVED);
     await expect(
-      tree.write("late.txt", Readable.from(Buffer.from("late")), {
-        sha256: createHash("sha256").update("late").digest("hex"),
-        bytes: Buffer.byteLength("late"),
-      }),
+      writeOutputText(tree, "late.txt", "late"),
     ).rejects.toBeInstanceOf(ArtifactReaderFailure);
     await expect(tree.commit()).rejects.toBeInstanceOf(ArtifactReaderFailure);
   });
@@ -622,10 +533,7 @@ it.each([
       expect(source.destroyed).toBe(true);
       expect(await readdir(output)).toEqual([]);
     } finally {
-      expect(await tree.rollback()).toEqual({
-        status: "complete",
-        residualPaths: [],
-      });
+      expect(await tree.rollback()).toEqual(REMOVED);
     }
     expect(await readdir(parent)).toEqual([]);
   },
@@ -644,19 +552,12 @@ it.each([
 ])("materializes the Windows-representable name %j", async (path) => {
   const parent = await createTestTempDirectory("rea-safe-output-portable-");
   const tree = await SafeOutputTree.create(join(parent, "published"), "win32");
-  const bytes = Buffer.from("regular file content");
   try {
     await expect(
-      tree.write(path, Readable.from(bytes), {
-        sha256: createHash("sha256").update(bytes).digest("hex"),
-        bytes: bytes.byteLength,
-      }),
+      writeOutputText(tree, path, "regular file content"),
     ).resolves.toMatchObject({ relativePath: path });
   } finally {
-    expect(await tree.rollback()).toEqual({
-      status: "complete",
-      residualPaths: [],
-    });
+    expect(await tree.rollback()).toEqual(REMOVED);
   }
   expect(await readdir(parent)).toEqual([]);
 });

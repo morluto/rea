@@ -2167,6 +2167,27 @@ describe("tar header edge cases", () => {
     },
   );
 
+  it.each([3072, 14_000])(
+    "inventories a gzip tar when a later member has a %i-byte comment",
+    async (length) => {
+      const archive = tarFixture([{ name: "note.txt", data: "hello" }]);
+      const carrier = Buffer.concat([
+        gzipSync(archive.subarray(0, 100)),
+        withGzipComment(gzipSync(archive.subarray(100)), "c".repeat(length)),
+      ]);
+      const graph = await inventoryArtifact(
+        await write("split.tar.gz", carrier),
+      );
+      expect(graph.manifest.root_format).toBe("tar");
+      expect(graph.coverage.status).toBe("complete");
+      expect(
+        graph.occurrences.find(
+          ({ logical_path }) => logical_path === "note.txt",
+        ),
+      ).toMatchObject({ hash_status: "verified" });
+    },
+  );
+
   it("reads the carrier once across many small gzip members", async () => {
     const archive = tarFixture([
       { name: "a.txt", data: "a".repeat(3000) },

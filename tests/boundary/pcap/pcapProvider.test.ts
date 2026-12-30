@@ -486,11 +486,27 @@ it.for([
 it("reports relative configuration and missing capinfos as capability gaps", async () => {
   const root = await createTestTempDirectory("rea-pcap-config-");
   const { tshark } = await writeStubTools(root);
-  for (const environment of [
-    { REA_TSHARK_COMMAND: "relative/tshark" },
+  for (const { environment, refused } of [
     {
-      REA_TSHARK_COMMAND: tshark,
-      REA_CAPINFOS_COMMAND: join(root, "missing-capinfos"),
+      environment: { REA_TSHARK_COMMAND: "relative/tshark" },
+      refused: { setting: "REA_TSHARK_COMMAND", configured: "relative/tshark" },
+    },
+    {
+      environment: {
+        REA_TSHARK_COMMAND: tshark,
+        REA_CAPINFOS_COMMAND: "relative/capinfos",
+      },
+      refused: {
+        setting: "REA_CAPINFOS_COMMAND",
+        configured: "relative/capinfos",
+      },
+    },
+    {
+      environment: {
+        REA_TSHARK_COMMAND: tshark,
+        REA_CAPINFOS_COMMAND: join(root, "missing-capinfos"),
+      },
+      refused: undefined,
     },
   ]) {
     const provider = new PcapProvider({ environment });
@@ -506,6 +522,16 @@ it("reports relative configuration and missing capinfos as capability gaps", asy
       code: "capability_unavailable",
       details: { provider_id: "pcap", operation: "inspect_pcap_client" },
     });
+    if (refused !== undefined)
+      expect(projected).toMatchObject({
+        retryable: false,
+        details: {
+          reason: expect.stringContaining(
+            `${refused.setting} must be an absolute path`,
+          ),
+          diagnostics: { configured: refused.configured },
+        },
+      });
     expect(projected.remediation.action).toBe(PCAP_TOOL_REMEDIATION);
   }
 });
@@ -999,6 +1025,42 @@ it("keeps the packet summary when only the DNS wire pass exits unsuccessfully", 
     coverage: "partial",
     packet_count: 3,
   });
+});
+
+it("names the output budget that stopped only the DNS pass and admits both passes once raised", async () => {
+  const padded = (json: string) =>
+    `[${" ".repeat(8 * 1024 * 1024 + 1024)}${json.slice(1)}`;
+  const dnsJson = padded(TSHARK_DNS_JSON);
+  const stopped = await providerWith({ dnsJson });
+  expect(await captureResult(stopped.provider, stopped.root)).toMatchObject({
+    coverage: "partial",
+    dns_identity_limit: {
+      control_kind: "parameter",
+      parameter: "producer_limits.output_bytes",
+      effective_value: 8 * 1024 * 1024,
+      default_value: 8 * 1024 * 1024,
+      unit: "bytes",
+      minimum: 1,
+      applies_at: "next_call",
+    },
+  });
+
+  const raised = await providerWith({
+    dnsJson,
+    tsharkJson: padded(TSHARK_JSON),
+  });
+  const result = await evidenceResult(raised.provider, {
+    operation: "inspect_pcap_capture",
+    input: {
+      path: await captureFixture(raised.root),
+      producer_limits: { output_bytes: 9 * 1024 * 1024 },
+    },
+  });
+  expect(result).toMatchObject({
+    coverage: "complete",
+    tls_sni_values: ["api.example.com"],
+  });
+  expect(result).not.toHaveProperty("dns_identity_limit");
 });
 
 it("reports partial DNS coverage when raw extraction fails without selected DNS facts", async () => {

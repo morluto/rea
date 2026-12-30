@@ -1,3 +1,4 @@
+import { phaseArrival } from "../../support/lifecycleHarness.js";
 import { waitFor } from "../../support/testWait.js";
 import { cdpOptionalCommandUnavailableLimitation } from "../../../src/browser/CdpOptionalCommand.js";
 import { jsonValueSchema } from "../../../src/domain/jsonValue.js";
@@ -579,37 +580,66 @@ it("treats a filtered worker source-map declaration as unknown in either directi
   ).toMatchObject({ status: "changed", total_changes: 1 });
 });
 
-it("keeps a worker command pending until the caller cancels under a longer deadline", async () => {
-  const waiting = (command: { method: string; sessionId?: string }) =>
-    command.method === "Runtime.enable" && command.sessionId === "worker-own";
-  const { provider, input, browser } = await fixture({
-    hangOnCommand: waiting,
-  });
-  const caller = new AbortController();
-  const formerDeadline = new AbortController();
-  const timeout = AbortSignal.timeout.bind(AbortSignal);
-  const deadlines = vi
-    .spyOn(AbortSignal, "timeout")
-    .mockImplementation((ms) =>
-      ms === 20_000 ? formerDeadline.signal : timeout(ms),
+it.each(["cancelled", "timed out"] as const)(
+  "honors the selected deadline when a pending worker command is %s",
+  async (outcome) => {
+    const waiting = phaseArrival();
+    const { provider, input } = await fixture({
+      hangOnCommand: ({ method, sessionId }) => {
+        if (method !== "Runtime.enable" || sessionId !== "worker-own")
+          return false;
+        waiting.arrive();
+        return true;
+      },
+    });
+    const caller = new AbortController();
+    const formerDeadline = new AbortController();
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    const deadlines = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockImplementation((ms) =>
+        ms === 20_000 ? formerDeadline.signal : timeout(ms),
+      );
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const capture = provider.inspectPage(
+      { ...input, command_timeout_ms: 60_000 },
+      { signal: caller.signal },
     );
-  onTestFinished(() => {
-    deadlines.mockRestore();
-    caller.abort();
-  });
-  const capture = provider.inspectPage(
-    { ...input, command_timeout_ms: 60_000 },
-    { signal: caller.signal },
-  );
-  await waitFor(() => expect(browser.commands.some(waiting)).toBe(true));
-  formerDeadline.abort();
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  caller.abort();
-  expect(await capture).toMatchObject({
-    ok: false,
-    error: { _tag: "AnalysisCancelledError" },
-  });
-});
+    try {
+      await waiting.reached(capture, "worker Runtime.enable");
+      formerDeadline.abort();
+      await vi.advanceTimersByTimeAsync(59_999);
+      if (outcome === "cancelled") {
+        const reason = new Error("caller stopped worker inspection");
+        caller.abort(reason);
+        const result = await capture;
+        if (result.ok) throw new Error("Expected caller cancellation");
+        expect(result.error).toMatchObject({
+          _tag: "AnalysisCancelledError",
+          operation: "inspect_web_page",
+        });
+        expect(result.error.cause).toBe(reason);
+      } else {
+        await vi.advanceTimersByTimeAsync(1);
+        expect(await capture).toMatchObject({
+          ok: false,
+          error: {
+            _tag: "BrowserObservationError",
+            operation: "inspect_web_page",
+            reason: "timeout",
+            userMessage: expect.stringContaining("60000 ms command_timeout_ms"),
+          },
+        });
+      }
+    } finally {
+      caller.abort();
+      deadlines.mockRestore();
+      vi.useRealTimers();
+      await capture;
+      await provider.close();
+    }
+  },
+);
 
 it.each(["length", "cdp_hash", "is_module", "language"] as const)(
   "compares worker metadata only when mutually known: %s",

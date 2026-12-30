@@ -47,6 +47,7 @@ export const registerBrowserScenarioCommands = (
     logger,
     contract,
     {
+      result: "contract",
       description:
         "Run one bounded Playwright browser scenario and return Evidence",
       document,
@@ -93,6 +94,7 @@ export const registerBrowserScenarioCommands = (
     logger,
     contract,
     {
+      result: "local",
       command: CLI_COMMANDS.validateBrowserScenario,
       description:
         "Validate one browser scenario without launching or attaching to a browser",

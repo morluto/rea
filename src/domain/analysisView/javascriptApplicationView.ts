@@ -32,7 +32,7 @@ import {
   javascriptFactsViewRequestSchema,
 } from "./javascriptFactsView.js";
 import {
-  boundedViewLimitations,
+  selectViewLimitations,
   boundedViewMessages,
   completeWithinViewCoverage as completeCoverage,
   pageViewCoverage as pageCoverage,
@@ -420,25 +420,24 @@ const parentFields = (
   analysis: JavaScriptApplicationAnalysisResult,
   sourceCoverage: JavaScriptApplicationSourceCoverage,
 ) => {
-  const limitations = [
-    ...analysis.limitations,
-    ...analysis.graph.limitations,
-    ...analysis.semantic_graph.limitations,
-  ];
+  const limitations = selectViewLimitations(parent, [
+    analysis.limitations,
+    analysis.graph.limitations,
+    analysis.semantic_graph.limitations,
+  ]);
   return {
-    limitations,
+    limitationCount: limitations.count,
     fields: {
       ...viewParentIdentity(parent, "analyze_javascript_application"),
       artifact: {
         path: analysis.input_path,
         sha256: analysis.root_artifact_sha256,
       },
-      limitations: boundedViewLimitations(parent, limitations),
+      limitations: limitations.messages,
       unknowns: boundedViewMessages(
-        limitations,
+        javascriptCoverageUnknowns(sourceCoverage),
         parent.evidenceId,
         "unknowns",
-        javascriptCoverageUnknowns(sourceCoverage),
       ),
     },
   };
@@ -594,7 +593,7 @@ export function* projectJavaScriptApplicationViewSteps(
     analysis,
     coverageCheckpoint,
   );
-  const { fields: shared, limitations } = parentFields(
+  const { fields: shared, limitationCount } = parentFields(
     parent,
     analysis,
     sourceCoverage,
@@ -703,7 +702,7 @@ export function* projectJavaScriptApplicationViewSteps(
           application_unknowns: sourceCoverage.application_unknown_count,
           semantic_unknowns: sourceCoverage.semantic_unknown_count,
         }),
-        limitation_count: new Set([...parent.limitations, ...limitations]).size,
+        limitation_count: limitationCount,
       },
       coverage: completeCoverage(moduleCount),
       ...shared,
