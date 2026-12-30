@@ -6052,6 +6052,7 @@
 * **apktool:** coordinate launcher and workspace lifecycle checks ([#24820](https://github.com/morluto/rea/issues/24820)) ([c9c50bc](https://github.com/morluto/rea/commit/c9c50bcf8e2efd46dbb83029f473cf3f6823ba74))
 * **apktool:** mark the CLI and MCP boundary suites as distinct adapters ([#20634](https://github.com/morluto/rea/issues/20634)) ([fa0d283](https://github.com/morluto/rea/commit/fa0d283d42e0026cad52c5bcb2062a9804da6d5b))
 * **apple:** check IPS key rules on the parser ([#25653](https://github.com/morluto/rea/issues/25653)) ([1696d6e](https://github.com/morluto/rea/commit/1696d6e87699639ad430a2f36a05a81b7a0a246a))
+* **apple:** check keyed archive values directly ([#26610](https://github.com/morluto/rea/issues/26610)) ([43c056b](https://github.com/morluto/rea/commit/43c056b17598910c9717037e61eb1c0c23b08804))
 * **apple:** check NIB identities on the decoder ([#25582](https://github.com/morluto/rea/issues/25582)) ([dab5156](https://github.com/morluto/rea/commit/dab5156f136628bd675e18d2bef4a903136d145c))
 * **apple:** compare IPS crash reports and integer limits across CLI and MCP ([#20482](https://github.com/morluto/rea/issues/20482)) ([dcbff18](https://github.com/morluto/rea/commit/dcbff18aa2e656d2a6ab9435ed7d43aa173713d8))
 * **apple:** compare keyed XML archive inspection across CLI and MCP ([#19914](https://github.com/morluto/rea/issues/19914)) ([4ecf25e](https://github.com/morluto/rea/commit/4ecf25ea164f1566e7faae0df5ed5e057d41b9e3))
