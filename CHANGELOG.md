@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Stop suggesting flags such as `--json` where `--format` needs a format name. [#26798](https://github.com/morluto/rea/pull/26798) Thanks @XiaoBinGan.
+
 - Report incomplete RAM and Joybus entry instructions when inspecting a Game Boy Advance multiboot ROM. [#26691](https://github.com/morluto/rea/pull/26691).
 
 - Count distinct limitations from both the parent Evidence and the report in native export summaries and pages, including limitations omitted from the inline list. [#26692](https://github.com/morluto/rea/pull/26692)

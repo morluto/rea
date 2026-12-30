@@ -254,6 +254,16 @@ it.each(["--help", "-h", "--timings", "--format=json", "--format", "--"])(
   },
 );
 
+it("only offers format names for a pending --format value", () => {
+  const formats = (value: string) =>
+    complete(["rea", "mcp", "doctor", "--format", value]);
+  expect(formats("--j")).toEqual([]);
+  expect(formats("-")).toEqual([]);
+  expect(formats("--format=j")).toEqual([]);
+  expect(formats("")).toEqual(["toon", "json", "yaml", "md", "jsonl"]);
+  expect(formats("j")).toEqual(["json", "jsonl"]);
+});
+
 it("does not offer output formats after --format was consumed as text", () => {
   expect(completeInstructions("--procedure", "--format", "j")).toEqual([]);
   expect(completeInstructions("--format", "j")).toEqual(["json", "jsonl"]);
