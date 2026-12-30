@@ -6,7 +6,7 @@ export const analysisDetailSchema = z
   .enum(["complete", "summary"])
   .optional()
   .describe(
-    "complete requests full inline Evidence within the transport limit. summary requests a retained summary. Page its parent via inspect_analysis_view using normalized_result.parent_evidence_id. Omit for complete. Above the agent budget, sessions that can page retained Evidence return a summary or details.reported_limits.agent_budget.next.",
+    "complete (default) requests inline Evidence up to transport limits. summary retains Evidence. Page normalized_result.parent_evidence_id via inspect_analysis_view. Over budget with paging, get a summary or details.reported_limits.agent_budget.next.",
   );
 
 export const analysisDetailCompleteDefaultSchema = analysisDetailSchema.meta({

@@ -1446,6 +1446,7 @@ const pathInput = z.strictObject({ path: z.string() });
 const stableArtifactProviders = [
   ...[
     fileProvider(PeResourcesProvider, inspectPeResourcesInputSchema),
+    fileProvider(VisualBasicProvider, inspectVisualBasicInputSchema),
     fileProvider(ElfNotesProvider, inspectElfNotesInputSchema),
     fileProvider(DwarfUnitsProvider, inspectDwarfUnitsInputSchema),
     fileProvider(NativeToolchainProvider, identifyNativeToolchainInputSchema),
@@ -1458,7 +1459,6 @@ const stableArtifactProviders = [
       inspectKernelBuildConfigInputSchema,
     ),
     fileProvider(PeCertificatesProvider, inspectPeCertificatesInputSchema),
-    fileProvider(VisualBasicProvider, inspectVisualBasicInputSchema),
     fileProvider(NugetNupkgProvider, inspectNugetNupkgInputSchema),
     fileProvider(PythonWheelProvider, inspectPythonWheelInputSchema),
     fileProvider(
