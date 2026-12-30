@@ -6221,6 +6221,7 @@
 * **artifact:** compare Deno standalone metadata across CLI and MCP ([#19963](https://github.com/morluto/rea/issues/19963)) ([28433b1](https://github.com/morluto/rea/commit/28433b194a60a87b9df36d44ab8cd77ad548caf5))
 * **artifact:** compare UnityFS coverage and metadata across adapters ([#20233](https://github.com/morluto/rea/issues/20233)) ([13605fc](https://github.com/morluto/rea/commit/13605fcc0980e5bd4685041fda60b6a3bcedc976))
 * **artifact:** drop reader limits repeated per format ([#26591](https://github.com/morluto/rea/issues/26591)) ([e2b9062](https://github.com/morluto/rea/commit/e2b906248ea7ba0633d1fcbd057f753539a2a9ef))
+* **artifact:** drop repeated directory identity cases ([#26826](https://github.com/morluto/rea/issues/26826)) ([bfda597](https://github.com/morluto/rea/commit/bfda597b5f958c9fa86c0817ad0d5a8e36358d44))
 * **artifacts/apple:** check authored class names on the graph ([#26663](https://github.com/morluto/rea/issues/26663)) ([a26b1f1](https://github.com/morluto/rea/commit/a26b1f10fc16d5ded77e96efb76c4f55c136966b))
 * **artifacts:** assert when readers must yield no entries ([#23426](https://github.com/morluto/rea/issues/23426)) ([95aa9df](https://github.com/morluto/rea/commit/95aa9df904e9bb65b169c4630fae454f0190f84c))
 * **artifacts:** bound sibling fixture writes and verify the read limit ([#26724](https://github.com/morluto/rea/issues/26724)) ([2d795ea](https://github.com/morluto/rea/commit/2d795eaedd99de77187939504a3972d1fa109e48))
