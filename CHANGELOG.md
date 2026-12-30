@@ -15,6 +15,8 @@
 
 - Leave out the `data` section when `--full-output --format md` is combined with a token window and `--filter-output` matches nothing. It used to print the text `undefined`.
 
+- Recognize Maven POMs without a byte order mark when their XML declaration specifies the matching UTF-16LE or UTF-16BE encoding. [#26739](https://github.com/morluto/rea/pull/26739)
+
 - Keep macOS process helper files out of the application directory when you run `analyze` or `analyze-javascript-application` with your cache inside it.
 
 - Shorten the `detail` guidance shared by MCP tools. The `files` and `native` packs use less space in `tools/list` and keep the same tools, defaults and recovery options.

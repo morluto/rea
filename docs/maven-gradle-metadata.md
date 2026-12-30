@@ -28,11 +28,13 @@ in another `http://maven.apache.org/POM/` model namespace is
 `unsupported_target`, and so is a project in a Maven POM namespace whose
 `modelVersion` names another model. A legacy unqualified project that declares
 another `modelVersion` is read with the 4.0.0 model rules. REA reads structural
-declarations in the project's namespace. A POM is read as UTF-8, as UTF-16
-with a byte order mark, or as ISO-8859-1 when its XML declaration says so; a
-POM that declares another encoding is `unsupported_target`. A Gradle metadata
-object starts with
-`formatVersion`.
+declarations in the project's namespace. REA reads POMs in UTF-8 and
+UTF-16 with a byte order mark. Without a byte order mark, UTF-16 requires
+an XML declaration of `UTF-16LE` or `UTF-16BE` that matches the bytes.
+REA also reads ISO-8859-1 when the XML declaration specifies it. Other
+declared encodings return `unsupported_target`.
+
+A Gradle metadata object starts with `formatVersion`.
 Version `1.1` can omit `component` and `variants`. For other revisions, REA
 also requires a `component` object or `variants` array as format evidence.
 [Gradle Module Metadata 1.1 specification](https://github.com/gradle/gradle/blob/v9.2.1/platforms/documentation/docs/src/docs/design/gradle-module-metadata-latest-specification.md#contents)
