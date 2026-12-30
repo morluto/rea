@@ -9,7 +9,10 @@ import { describe, expect, it, vi } from "vitest";
 
 import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 
-import { EspFlashImageArtifactReader } from "./EspFlashImageArtifactReader.js";
+import {
+  EspFlashImageArtifactReader,
+  capturedImageExtent,
+} from "./EspFlashImageArtifactReader.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import type {
   ArtifactEntry,
@@ -846,3 +849,63 @@ describe("ESP flash layout app images of overlapping partitions", () => {
     }
   });
 });
+
+it.each([
+  ["valid digest cut by one byte", true, -1, "unavailable"],
+  ["valid digest at the end of the capture", true, 0, "valid"],
+  ["no digest before a short capture", false, 8, "not-appended"],
+  ["valid digest in a complete partition", true, undefined, "valid"],
+] as const)(
+  "reports a partition tail missing after an app with a %s",
+  async (_label, hashAppended, extra, digest) => {
+    const slot = "partitions/factory.bin";
+    const app = espImage({ segments: ESP32C3_APP_SEGMENTS, hashAppended });
+    const held = extra === undefined ? 0x1_0000 : app.length + extra;
+    const dump = espFlashDump({
+      bootloader: {
+        at: 0,
+        bytes: espImage({ segments: ESP32C3_BOOTLOADER_SEGMENTS }),
+      },
+      parts: [{ at: 0x1_0000, bytes: app }],
+    });
+    const path = join(
+      await createTestTempDirectory("rea-esp-image-end-"),
+      "download.bin",
+    );
+    await writeFile(path, dump.subarray(0, 0x1_0000 + held));
+    const snapshot = await scanCanonicalArtifactInventory(path);
+    const row = (logicalPath: string) =>
+      snapshot.occurrences.find(
+        ({ logical_path }) => logical_path === logicalPath,
+      );
+    expect(row(".")?.format_metadata).toMatchObject({
+      kind: "esp-flash-image",
+      apps: expect.arrayContaining([
+        expect.objectContaining({
+          path: slot,
+          facts: expect.objectContaining({
+            image: expect.objectContaining({
+              image_end: held < app.length ? null : app.length,
+              appended_sha256: expect.objectContaining({ status: digest }),
+            }),
+          }),
+        }),
+      ]),
+    });
+    expect(row(slot)?.source_location).toMatchObject({
+      offset: 0x1_0000,
+      length: held,
+    });
+    const missing = 0x1_0000 - held;
+    expect(
+      snapshot.limitations.includes(
+        capturedImageExtent(
+          slot,
+          app.length,
+          missing,
+          hashAppended ? "checksum and appended SHA-256" : "checksum",
+        ),
+      ),
+    ).toBe(held >= app.length && missing > 0);
+  },
+);

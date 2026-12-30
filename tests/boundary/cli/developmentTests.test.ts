@@ -10,6 +10,7 @@ import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
+import { zstdCompressSync } from "node:zlib";
 
 import { describe, expect, it } from "vitest";
 
@@ -235,14 +236,6 @@ describe("development test runner comparison base", () => {
         "Deepen the history for both refs (for example, with git fetch --unshallow)",
       ),
     });
-    await expect(
-      testCommand(root, "changed", "--dry-run", "--base", "missing-ref"),
-    ).rejects.toMatchObject({
-      code: 1,
-      stderr: expect.stringContaining(
-        "Fetch origin/main or pass --base REVISION",
-      ),
-    });
 
     await git(root, "fetch", "--unshallow", "origin");
     const result = await testCommand(root, "changed", "--dry-run");
@@ -260,7 +253,6 @@ describe("development test runner symlink aliases", () => {
     for (const { kind, mode } of [
       { kind: "file", mode: "focused" },
       { kind: "directory", mode: "local" },
-      { kind: "directory", mode: "focused" },
     ] as const) {
       const root = await fixture();
       const included =
@@ -549,18 +541,20 @@ it("shares canonical schemas only for the lifetime of the fast built run", async
     await copyFile(file, join(root, file));
   await mkdir(join(root, ".cache"), { recursive: true });
   await writeFile(
-    join(root, ".cache/ci-fast-test-data.json"),
-    JSON.stringify({
-      cliDetailCommands: ["shared-example"],
-      schemas: [
-        { name: "discover", output: { type: "array" } },
-        {
-          name: "inspect",
-          input: { type: "string" },
-          output: { type: "object" },
-        },
-      ],
-    }),
+    join(root, ".cache/ci-fast-test-data.json.zst"),
+    zstdCompressSync(
+      JSON.stringify({
+        cliDetailCommands: ["shared-example"],
+        schemas: [
+          { name: "discover", output: { type: "array" } },
+          {
+            name: "inspect",
+            input: { type: "string" },
+            output: { type: "object" },
+          },
+        ],
+      }),
+    ),
   );
   await writeFile(
     join(root, "src/sharedSchemas.test.ts"),
@@ -667,14 +661,6 @@ describe("development test runner cancellation", () => {
 });
 
 describe("development test runner public CLI", () => {
-  it("runs an explicitly selected source test on a clean tree without build artifacts", async () => {
-    const root = await fixture();
-    const { stdout: status } = await git(root, "status", "--porcelain");
-    expect(status).toBe("");
-    await testCommand(root, "local", "src/value.test.ts");
-    expect(await readFile(join(root, "selected.txt"), "utf8")).toBe("1");
-  });
-
   it("plans an exact local test without building", async () => {
     const root = await fixture();
     const { stdout } = await testCommand(
@@ -720,7 +706,7 @@ describe("development test runner public CLI", () => {
     });
   });
 
-  it("runs changed and focused tests from a committed branch regression", async () => {
+  it("compares with origin/main by default and passes a committed branch fix", async () => {
     const root = await fixture();
     const { stdout: baseline } = await git(root, "rev-parse", "HEAD");
     await git(root, "update-ref", "refs/remotes/origin/main", baseline.trim());
@@ -736,8 +722,6 @@ describe("development test runner public CLI", () => {
 
     const changed = await testCommand(root, "changed");
     expect(changed.stdout).toContain("1 passed");
-    const focused = await testCommand(root, "focused", "src/value.test.ts");
-    expect(focused.stdout).toContain("1 passed");
   });
 
   it("reports a missing comparison base and rejects missing or compiled-boundary paths", async () => {

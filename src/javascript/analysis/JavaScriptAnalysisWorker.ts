@@ -37,7 +37,7 @@ import { randomUUID } from "node:crypto";
 import { readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { writeJavaScriptAnalysisSourceTransfer } from "./JavaScriptAnalysisSourceTransfer.js";
-import { fileURLToPath } from "node:url";
+import { javaScriptWorkerLaunch } from "../../process/JavaScriptWorkerLaunch.js";
 import { getHeapStatistics } from "node:v8";
 import { z } from "zod";
 import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
@@ -982,30 +982,14 @@ export class JavaScriptAnalysisWorker {
     if (this.#runtime.supervisor !== undefined && this.#ready) return;
     this.#phase = "startup";
     this.#heapLimitBytes = 0;
-    const environment: NodeJS.ProcessEnv = {
-      ...process.env,
-      UV_THREADPOOL_SIZE: "1",
-    };
-    delete environment.NODE_OPTIONS;
     await this.#runtime.start(
-      {
-        command: process.execPath,
-        arguments: [
-          `--max-old-space-size=${String(this.limits.heapMb)}`,
-          "--max-semi-space-size=8",
-          "--v8-pool-size=1",
-          "--expose-gc",
-          "--stack_size=2048",
-          fileURLToPath(import.meta.resolve("#javascript-analysis-worker")),
-        ],
+      javaScriptWorkerLaunch({
+        entry: import.meta.resolve("#javascript-analysis-worker"),
+        heapMb: this.limits.heapMb,
+        memoryLimitBytes: this.#processMemoryLimitBytes,
         runId: `${this.#runId}-${randomUUID()}`,
-        hostEnvironment: environment,
-        stdin: "pipe",
-        ...(this.#processMemoryLimitBytes === null
-          ? {}
-          : { memoryLimitBytes: this.#processMemoryLimitBytes }),
         signal: deadline.signal,
-      },
+      }),
       async () => {
         this.#runtime.onStdout(this.#onStdout);
         const ready = await this.#next(deadline, "worker startup");

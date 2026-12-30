@@ -4,12 +4,95 @@ import {
   parseAmStartOutput,
   parsePackageChangeOutput,
   parseDumpsysPackageOutput,
+  parseFeatureListOutput,
+  parseProcessListOutput,
   parseWmDensityOutput,
   parseWmSizeOutput,
   parseWindowFocusOutput,
 } from "./AdbShellOutput.js";
 
 const UNSAFE = "9007199254740993";
+
+it("keeps process rows whose parent or memory number is unsafe and reports the raw line", () => {
+  const overflow = "9".repeat(400);
+  const line = (name: string, pid: unknown, ppid: unknown, rss: unknown) =>
+    `shell ${String(pid)} ${String(ppid)} 1 ${String(rss)} wait 0 S ${name}  \t`;
+  const row = (
+    name: string,
+    pid: number,
+    ppid: number | null,
+    rss: number | null,
+  ) => ({
+    user: "shell",
+    pid,
+    ppid,
+    rss,
+    state: "S",
+    name: `${name}  \t`,
+  });
+  const boundary = Number.MAX_SAFE_INTEGER;
+  const unsafe = [
+    line("pid", UNSAFE, 0, 0),
+    line("overflow-pid", overflow, 0, 0),
+    line("ppid", 43, UNSAFE, 3),
+    line("rss", 44, 1, UNSAFE),
+    line("both", 45, overflow, overflow),
+    " \tunexpected process row  \t",
+  ];
+  expect(
+    parseProcessListOutput(
+      [
+        "USER PID PPID VSZ RSS WCHAN ADDR S NAME  \t",
+        line("zero", 0, 0, 0),
+        line("boundary", boundary, boundary, boundary),
+        ...unsafe,
+        line("adjacent", 46, 1, 3),
+        "",
+      ].join("\n"),
+    ),
+  ).toEqual({
+    columns: "USER PID PPID VSZ RSS WCHAN ADDR S NAME",
+    processes: [
+      row("zero", 0, 0, 0),
+      row("boundary", boundary, boundary, boundary),
+      row("ppid", 43, null, 3),
+      row("rss", 44, 1, null),
+      row("both", 45, null, null),
+      row("adjacent", 46, 1, 3),
+    ],
+    unparsedLines: { sample: unsafe, total: unsafe.length },
+  });
+});
+
+it("reads decimal and hexadecimal feature versions and reports the unsafe ones", () => {
+  const rows: readonly (readonly [string, number | null, "unsafe"?])[] = [
+    [" \tfeature:without-version  \t", null],
+    [` \tfeature:unsafe-decimal=${UNSAFE}  \t`, null, "unsafe"],
+    ["feature:decimal-zero=0", 0],
+    ["feature:hex-zero=0x0", 0],
+    ["feature:unsafe-hex=0x20000000000001  \t", null, "unsafe"],
+    ["feature:decimal-boundary=9007199254740991", Number.MAX_SAFE_INTEGER],
+    [`feature:overflow-decimal=${"9".repeat(400)}`, null, "unsafe"],
+    ["feature:hex-boundary=0x1fffffffffffff", Number.MAX_SAFE_INTEGER],
+    [`feature:overflow-hex=0x${"f".repeat(300)}`, null, "unsafe"],
+    ["feature:glEsVersion=0x30002", 196610],
+  ];
+  const unparsed = [
+    ...rows.flatMap(([line, , mark]) => (mark === undefined ? [] : [line])),
+    " \tunexpected feature row  \t",
+  ];
+  expect(
+    parseFeatureListOutput(
+      [...rows.map(([line]) => line), ...unparsed.slice(-1), ""].join("\n"),
+    ),
+  ).toEqual({
+    features: rows.map(([line, version]) => ({
+      name: /feature:([a-zA-Z-]+)/u.exec(line)?.[1],
+      version,
+    })),
+    unparsedLines: { sample: unparsed, total: unparsed.length },
+  });
+});
 
 const packageDump = (installerLine: string | undefined): string =>
   [
@@ -199,6 +282,19 @@ describe("parseWindowFocusOutput display contexts", () => {
       });
     },
   );
+
+  it("summarizes the focus of a single named display", () => {
+    expect(
+      parseWindowFocusOutput(
+        "  Display: mDisplayId=0 rootTasks=12\n  mCurrentFocus=Window{active}\n  mFocusedApp=ActivityRecord{active}\n",
+      ),
+    ).toMatchObject({
+      focus_summary: "single_context",
+      focused_window: "Window{active}",
+      focused_app: "ActivityRecord{active}",
+      focus_contexts: [{ scope: "display", display_id: "0" }],
+    });
+  });
 
   it("does not pair declarations from different displays", () => {
     expect(

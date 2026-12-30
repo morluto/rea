@@ -14,7 +14,7 @@ import { CURRENT_ENTRYPOINT_PATH } from "../process/CurrentEntrypointPath.js";
 import { discoverSetupState } from "./SetupPlan.js";
 import type { DoctorReport } from "./Doctor.js";
 import type { SetupConfirmation } from "./SetupTypes.js";
-import type { MsixPackageView } from "./MsixPackageStorage.js";
+import type { MsixPackageView } from "../filesystem/MsixPackageStorage.js";
 import {
   registrationWriteBlocker,
   supportedClients,

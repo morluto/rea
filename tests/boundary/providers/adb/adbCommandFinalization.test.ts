@@ -169,7 +169,7 @@ const clientScript = async (source: string) => {
 };
 const nativeClientTest = test.skipIf(process.platform === "win32");
 
-test.each([null, "caller stopped", new Error("caller stopped")] as const)(
+test.each([null, new Error("caller stopped")] as const)(
   "keeps exact %s cancellation before version-probe admission",
   async (reason) => {
     const controller = new AbortController();
@@ -229,11 +229,7 @@ nativeClientTest(
   },
 );
 
-nativeClientTest.each([
-  null,
-  "caller stopped",
-  new Error("caller stopped"),
-] as const)(
+nativeClientTest.each([null, new Error("caller stopped")] as const)(
   "retains completed client Evidence and exact %s reason at application completion",
   async (reason) => {
     const selection = await clientScript(

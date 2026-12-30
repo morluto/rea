@@ -88,7 +88,6 @@ class CdpTransportCore {
   #listenerFailed = false;
   #listenerFailure: unknown;
   #transportFailure: "disconnected" | "payload_limit" = "disconnected";
-  root!: CdpConnection;
 
   constructor(
     private readonly socket: WebSocket,
@@ -514,16 +513,26 @@ export class CdpConnection {
       }
     | undefined;
 
+  readonly #transportRoot: CdpConnection;
+  private readonly core: CdpTransportCore;
+
   private constructor(
-    private readonly core: CdpTransportCore,
+    transport: CdpTransportCore | CdpConnection,
     private readonly operation: BrowserObservationOperation,
     commandTimeoutMs: number,
   ) {
+    if (transport instanceof CdpConnection) {
+      this.#transportRoot = transport.transportRoot;
+      this.core = transport.core;
+    } else {
+      this.#transportRoot = this;
+      this.core = transport;
+    }
     this.#commandTimeoutMs = commandTimeoutMs;
   }
 
   get transportRoot(): CdpConnection {
-    return this.core.root;
+    return this.#transportRoot;
   }
 
   isReusable(): boolean {
@@ -534,7 +543,7 @@ export class CdpConnection {
     operation: BrowserObservationOperation,
     commandTimeoutMs: number,
   ): CdpConnection {
-    return new CdpConnection(this.core, operation, commandTimeoutMs);
+    return new CdpConnection(this, operation, commandTimeoutMs);
   }
 
   static async connect(
@@ -569,7 +578,6 @@ export class CdpConnection {
     });
     const core = new CdpTransportCore(socket, maxPayloadBytes);
     const connection = new CdpConnection(core, operation, commandTimeoutMs);
-    core.root = connection;
     try {
       onConnected?.(connection);
     } catch (cause: unknown) {

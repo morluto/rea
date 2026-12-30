@@ -81,7 +81,8 @@ export const debPackageBudgetLimit =
   parameterBudgetLimitFor(DEB_PACKAGE_BUDGETS);
 
 export const DEB_VERSION_OPERATORS = ["<<", "<=", "=", ">=", ">>"] as const;
-export type DebVersionOperator = (typeof DEB_VERSION_OPERATORS)[number];
+
+const OBSOLETE_DEB_VERSION_OPERATORS = ["<", ">"] as const;
 
 export const DEB_AR_MEMBER_ROLES = [
   "debian-binary",
@@ -208,7 +209,27 @@ export const parseDebianVersion = (
   return { version: { raw: trimmed, epoch, upstream, revision }, issue };
 };
 
-const OPERATOR_PATTERN = /^(<<|<=|=|>=|>>)/u;
+const parseVersionConstraint = (text: string) => {
+  const match = /^([<=>]+)\s*([^<=>\s].*)$/u.exec(text);
+  const token = match?.[1];
+  const version = match?.[2];
+  if (
+    token === undefined ||
+    version === undefined ||
+    parseDebianVersion(version).issue !== null
+  )
+    return null;
+  if (token === "<")
+    return { operator: "<=", obsolete_operator: token, version } as const;
+  if (token === ">")
+    return { operator: ">=", obsolete_operator: token, version } as const;
+  const operator = DEB_VERSION_OPERATORS.find((value) => value === token);
+  return operator === undefined ? null : ({ operator, version } as const);
+};
+
+type DependencyConstraint =
+  | { readonly operator: null; readonly version: null }
+  | NonNullable<ReturnType<typeof parseVersionConstraint>>;
 
 export const MAX_DEB_RELATIONSHIP_ALTERNATIVES = 65_536;
 
@@ -274,11 +295,9 @@ export const countDebianRelationshipItems = (
   return items;
 };
 
-type ParsedDebianDependency = {
+type ParsedDebianDependency = DependencyConstraint & {
   readonly name: string;
   readonly arch_qualifier: string | null;
-  readonly operator: DebVersionOperator | null;
-  readonly version: string | null;
   readonly arch_restriction: {
     readonly negated: boolean;
     readonly architectures: readonly string[];
@@ -297,17 +316,13 @@ export const parseDebianDependency = (
   const name = nameMatch[1];
   const arch_qualifier = nameMatch[2] ?? null;
   rest = rest.slice(nameMatch[0].length).trim();
-  let operator: DebVersionOperator | null = null;
-  let version: string | null = null;
+  let constraint: DependencyConstraint = { operator: null, version: null };
   if (rest.startsWith("(")) {
     const close = rest.indexOf(")");
     if (close === -1) return null;
-    const inner = rest.slice(1, close).trim();
-    const op = OPERATOR_PATTERN.exec(inner);
-    if (op?.[1] === undefined) return null;
-    operator = op[1] as DebVersionOperator;
-    version = inner.slice(op[0].length).trim();
-    if (parseDebianVersion(version).issue !== null) return null;
+    const parsed = parseVersionConstraint(rest.slice(1, close).trim());
+    if (parsed === null) return null;
+    constraint = parsed;
     rest = rest.slice(close + 1).trim();
   }
   let arch_restriction: ParsedDebianDependency["arch_restriction"] = null;
@@ -333,7 +348,12 @@ export const parseDebianDependency = (
     rest = rest.slice(close + 1).trim();
   }
   if (rest.length > 0) return null;
-  return { name, arch_qualifier, operator, version, arch_restriction };
+  return {
+    name,
+    arch_qualifier,
+    ...constraint,
+    arch_restriction,
+  };
 };
 
 export const parseDebianRelationshipField = (
@@ -408,6 +428,7 @@ const dependencySchema = z.strictObject({
   name: z.string().min(1),
   arch_qualifier: nullableText,
   operator: z.enum(DEB_VERSION_OPERATORS).nullable(),
+  obsolete_operator: z.enum(OBSOLETE_DEB_VERSION_OPERATORS).exactOptional(),
   version: nullableText,
   arch_restriction: archRestrictionSchema,
 });

@@ -647,6 +647,27 @@ test.each([
   },
 );
 
+test.each([
+  ["ghidra", []],
+  ["ida", ["REA_IDA_MCP_CONFIG"]],
+  ["binary-ninja", ["REA_BINARY_NINJA_MCP_CONFIG"]],
+  ["auto", ["REA_BINARY_NINJA_MCP_CONFIG", "REA_IDA_MCP_CONFIG"]],
+] as const)(
+  "depends only on the registrations %s selects for its request budget",
+  async (provider, settings) => {
+    const host = createSystemDoctorHost({});
+    try {
+      const needed = host.resolveProviderRequestBudget?.budgetSettings?.(
+        provider,
+        { REA_IDA_MCP_CONFIG: "/selected/ida.json" },
+      );
+      expect([...(needed ?? ["missing"])].sort()).toEqual(settings);
+    } finally {
+      await host.close?.();
+    }
+  },
+);
+
 test("carries a validated REA_BINARY_NINJA_MCP_CONFIG into the provider registration environment without connecting", async () => {
   expect(DOCTOR_PROVIDER_IDS).toContain("binary-ninja");
   const root = await createTestTempDirectory("rea-binary-ninja-registration-");

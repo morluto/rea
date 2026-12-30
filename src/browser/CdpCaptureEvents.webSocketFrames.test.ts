@@ -85,3 +85,33 @@ it("preserves observed WebSocket frames and tracks unknown opcode and payload fa
     ).success,
   ).toBe(true);
 });
+
+it("drops WebSocket connections to origins that were not approved", () => {
+  const events = new CdpCaptureEvents(
+    inspectWebPageInputSchema.parse({
+      cdp_endpoint: "http://127.0.0.1:9222",
+      allowed_origins: ["https://example.test"],
+      target_id: "page",
+    }),
+    new Set(["https://example.test"]),
+  );
+  for (const [requestId, url] of [
+    ["approved", "wss://example.test/live"],
+    ["other-host", "wss://outside.invalid/live"],
+    ["other-scheme", "ws://example.test/live"],
+  ])
+    events.ingest(
+      receiveCdpEvent({
+        method: "Network.webSocketCreated",
+        params: { requestId, url },
+      }),
+    );
+  expect([...events.webSocketConnectionsById.keys()]).toEqual(["approved"]);
+  expect(events.completeness.snapshot().excluded).toEqual([
+    {
+      section: "websocket_connections",
+      reason: "disallowed_origin",
+      count: 2,
+    },
+  ]);
+});

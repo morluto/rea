@@ -648,11 +648,8 @@ it("matches the budgeted delivery contract for over-budget omitted EVM detail", 
   const definition = (await harness.client.listTools()).tools.find(
     (tool) => tool.name === "inspect_evm_interface",
   );
-  expect(definition?.description).toContain(
-    "Omitted detail returns the complete inspection inline within the agent result budget",
-  );
-  expect(definition?.description).toContain(
-    "when the session retains Evidence and offers inspect_analysis_view",
+  expect(JSON.stringify(definition?.inputSchema.properties?.detail)).toContain(
+    "details.reported_limits.agent_budget.next",
   );
   const omitted = await harness.client.callTool({
     name: "inspect_evm_interface",

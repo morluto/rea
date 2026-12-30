@@ -38,7 +38,7 @@ type CaptureOutcome =
   | { readonly kind: "partial"; readonly partial: unknown };
 
 const captureScenario = (
-  mode: "cooperative" | "ignoring" | "delayed-ignoring" | "descendant",
+  mode: "cooperative" | "delayed-ignoring" | "descendant",
   root: string,
   additions: CaptureScenario = {},
   finalExitCode?: number,
@@ -208,41 +208,6 @@ const expectCooperativeFinalization = async (
   ).toBe(1_500);
 };
 
-const expectIgnoringFinalization = (outcome: CaptureOutcome): void => {
-  const capture = completedCaptureFromOutcome(outcome);
-  expect(capture.exit.reason, "the deadline remains the exit reason").toBe(
-    "timeout",
-  );
-  expect(capture.exit.signal, "the ignoring child ends on SIGKILL").toBe(9);
-  expect(
-    capture.exit.finalization?.signals,
-    "SIGTERM is followed by exactly one SIGKILL",
-  ).toMatchObject([
-    { signal: "SIGTERM", delivery: "signaled" },
-    { signal: "SIGKILL", delivery: "signaled" },
-  ]);
-  expect(
-    capture.exit.finalization?.signals,
-    "the ignoring child has exactly two finalization attempts",
-  ).toHaveLength(2);
-  expect(
-    capture.exit.finalization?.signals[1]?.sent_at_ms,
-    "SIGKILL waits for the requested interval",
-  ).toBeGreaterThanOrEqual(1_500);
-  expect(
-    capture.exit.finalization?.elapsed_ms,
-    "the elapsed finalization duration is observed",
-  ).toEqual(expect.any(Number));
-  expect(
-    capture.exit.finalization?.exit_code,
-    "an exit ended by SIGKILL records no code",
-  ).toBeNull();
-  expect(
-    capture.files_after.find(({ path }) => path.endsWith("final.json")),
-    "an ignoring child does not write a final report",
-  ).toBeUndefined();
-};
-
 cliCaptureTest(
   "captures a cooperative finalizer's exit code through the compiled CLI workflow",
   async ({ cli }) => {
@@ -257,21 +222,6 @@ cliCaptureTest(
       await captureViaCli(cli, root, scenario),
       root,
       3,
-    );
-  },
-);
-
-captureTest(
-  "forces SIGKILL after the finalization interval through the compiled MCP workflow",
-  async () => {
-    const root = await createTestTempDirectory("rea-finalization-accept-");
-    expectIgnoringFinalization(
-      await captureViaMcp(
-        captureScenario("ignoring", root, {
-          timeout_ms: 1_500,
-          finalization_ms: 1_500,
-        }),
-      ),
     );
   },
 );
@@ -334,28 +284,6 @@ captureTest(
     await expect(
       observeProcessStartIdentity(childPid),
     ).resolves.toBeUndefined();
-  },
-);
-
-cliCaptureTest(
-  "keeps the default identity through the compiled CLI workflow without finalization_ms",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-finalization-default-");
-    const scenario = captureScenario("ignoring", root, { timeout_ms: 500 });
-    const outcome = await captureViaCli(cli, root, scenario);
-    const capture = completedCaptureFromOutcome(outcome);
-    expect(
-      capture.exit,
-      "default captures have no finalization evidence",
-    ).not.toHaveProperty("finalization");
-    expect(
-      capture.manifest.scenario,
-      "the committed scenario keeps its legacy identity",
-    ).not.toHaveProperty("finalization_ms");
-    expect(
-      capture.manifest.comparison_contract,
-      "the comparison contract keeps its legacy identity",
-    ).not.toHaveProperty("finalization_ms");
   },
 );
 

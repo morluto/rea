@@ -30,12 +30,11 @@ import {
   TEST_OWNERS,
   TEST_REFERENCES,
 } from "./scopes.mjs";
+import { SELECTION_CAP, testShards } from "./test-plan.mjs";
 import {
-  SELECTION_CAP,
   isNixCheckInput,
   isTestHelperModule,
   planTestSelection,
-  testShards,
 } from "./test-selection.mjs";
 
 const GUARDED_WORKFLOWS = new Set([
@@ -67,6 +66,8 @@ const CI_ROUTING_SCRIPTS = new Set([
   TEST_REFERENCES,
   "scripts/ci/test-selection.mjs",
   "scripts/ci/test-selection.d.mts",
+  "scripts/ci/test-plan.mjs",
+  "scripts/ci/test-plan.d.mts",
   ...CHANGE_PLAN_INPUTS,
   ...PLATFORM_GATE_INPUTS,
   CACHE_RETENTION_SCRIPT,
@@ -196,14 +197,23 @@ const readChangedTests = (repository, head, files) => {
   );
 };
 
-const testSelectionSnapshot = (repository, list) => {
+const testSelectionSnapshot = (repository) => {
   const batches = [];
+  let checkout;
   let tracked;
+  const view = () =>
+    (checkout ??= {
+      files: repository.listFiles("HEAD", []),
+      read: (paths) => repository.readFiles("HEAD", paths),
+    });
   return {
-    list,
-    has: (file) => (tracked ??= new Set(list())).has(file),
+    list() {
+      checkout ??= repository.fileSnapshot?.("HEAD");
+      return view().files;
+    },
+    has: (file) => (tracked ??= new Set(view().files)).has(file),
     read(paths) {
-      const sources = repository.readFiles("HEAD", paths);
+      const sources = view().read(paths);
       batches.push(sources);
       return sources;
     },
@@ -379,10 +389,7 @@ export function planChanges(request, repository) {
           ? "full"
           : "fast";
   const fastPullRequest = event === "pull_request" && tier === "fast";
-  let checkedOutFiles;
-  const listCheckedOutFiles = () =>
-    (checkedOutFiles ??= repository.listFiles("HEAD", []));
-  const snapshot = testSelectionSnapshot(repository, listCheckedOutFiles);
+  const snapshot = testSelectionSnapshot(repository);
   const nixChecks = [];
   const classifyFile = (file, base, head, routingOnly) => {
     for (const [owner, { paths, earlyAll, earlyInputs = [] }] of Object.entries(

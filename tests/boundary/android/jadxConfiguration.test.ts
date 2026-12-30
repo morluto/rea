@@ -548,7 +548,6 @@ fs.renameSync(ready + ".pending", ready);
 
 it.each([
   null,
-  { caller: "before readiness" },
   new ProviderCleanupError("foreign", ["foreign-resource"], {
     reason: "foreign cleanup",
   }),

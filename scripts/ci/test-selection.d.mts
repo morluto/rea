@@ -1,3 +1,5 @@
+import type { TestSelectionPlan } from "./test-plan.d.mts";
+
 export function providerCoverageTests(
   selected?: readonly string[],
 ): Promise<string[]>;
@@ -19,23 +21,8 @@ export function testCheckout(
   rules: readonly string[],
   files?: readonly string[],
 ): string;
-export const SELECTION_CAP: number;
 export function isNixCheckInput(path: string): boolean;
 export function isTestHelperModule(path: string): boolean;
-export type TestSelectionPlan =
-  | {
-      readonly version: 3;
-      readonly mode: "full";
-      readonly shadowFiles?: readonly string[];
-      readonly reason: string;
-    }
-  | {
-      readonly version: 3;
-      readonly mode: "selected";
-      readonly reason: string;
-      readonly files: readonly string[];
-      readonly shards: number;
-    };
 export type TestSelectionSnapshot = {
   readonly list: () => readonly string[];
   readonly read: (paths: readonly string[]) => ReadonlyMap<string, string>;
@@ -63,14 +50,3 @@ export function planTestSelection(request: {
   readonly workflowStepsOnly?: boolean;
   readonly snapshot: TestSelectionSnapshot;
 }): TestSelectionPlan;
-export function parseTestSelection(value: unknown): TestSelectionPlan;
-export function testShards(tier: string, plan: TestSelectionPlan): string[];
-export function linuxX64TestShards(
-  tier: string,
-  plan: TestSelectionPlan,
-): string[];
-export function planFastBuiltShard(
-  shard: string,
-):
-  | { readonly architecture: "x64" }
-  | { readonly architecture: "arm64"; readonly shard: string };

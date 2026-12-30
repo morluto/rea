@@ -13,10 +13,12 @@ import { z } from "zod";
 import { FUNCTION_COMPARISON_EXAMPLE } from "../../../src/contracts/functionComparisonExample.js";
 import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
 import { MCP_TRANSPORT_EVIDENCE_LINKS } from "../../../src/domain/analysisErrorPresentation.js";
+import { createAnalysisProfile } from "../../../src/domain/analysisProfile.js";
 import { sortByStringKey } from "../../../src/domain/canonicalOrdering.js";
 import {
   compactEvidenceBundleSummarySchema,
   compactEvidenceLinkInspectionSchema,
+  compactEvidenceRecordSelectionSchema,
 } from "../../../src/domain/compactEvidencePage.js";
 import { inspectEvidenceBundle } from "../../../src/application/investigation/InspectEvidenceBundle.js";
 import { buildCallPathEvidence } from "../../../src/application/investigation/InvestigationWorkflows.js";
@@ -26,6 +28,7 @@ import {
   EVIDENCE_LINK_INSPECTION_LIMIT,
   evidenceBundleSummarySchema,
   evidenceLinkInspectionSchema,
+  evidenceRecordSelectionSchema,
 } from "../../../src/domain/evidenceRecordSummary.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
@@ -841,6 +844,76 @@ it("round-trips compact summary and link pages without changing retained evidenc
   expect(await resultOf({ detail: "complete" })).toStrictEqual(before);
 });
 
+it("restores filtered full records with their exact payloads and optional provenance", async () => {
+  const filters = { operation: "trace_feature" };
+  const analysisProfile = createAnalysisProfile(GHIDRA, { mode: "offline" });
+  const records = Array.from({ length: 12 }, (_, index) =>
+    parseEvidence({
+      ...createEvidence(TARGET, GHIDRA, {
+        ...filters,
+        analysisProfile,
+        parameters: { index },
+        result: { group: index, label: "入口" },
+        rawResult: [index],
+        locations: [{ kind: "file-offset", offset: index }],
+        evidenceLinks: [leaf.evidence_id, source.evidence_id],
+      }),
+      ...(index % 2
+        ? {
+            caller_input_path: `./input-${index}`,
+            caller_input_paths: { auxiliary: ["a", "a"] },
+            provider_selection: {
+              selection_source: "request",
+              candidates: [
+                {
+                  provider: GHIDRA,
+                  selected: true,
+                  availability: "available",
+                  target_support: "supported",
+                  rejection_codes: [],
+                },
+              ],
+            },
+          }
+        : {}),
+    }),
+  );
+  const { resultOf } = await connect({ records: [leaf, ...records] });
+  const args = { detail: "records", filters, offset: 1, limit: 10 };
+  const plain = evidenceRecordSelectionSchema.parse(await resultOf(args));
+  const compact = await resultOf({ ...args, compact: true });
+  const { groups, ...page } =
+    compactEvidenceRecordSelectionSchema.parse(compact);
+  expect(groups).toHaveLength(2);
+  expect({
+    ...page,
+    kind: plain.kind,
+    records: page.records.map(({ group, ...row }) =>
+      parseEvidence({ ...groups[group], ...row }),
+    ),
+  }).toStrictEqual(plain);
+  expect(Buffer.byteLength(JSON.stringify(compact))).toBeLessThan(
+    Buffer.byteLength(JSON.stringify(plain)),
+  );
+  expect(
+    compactEvidenceRecordSelectionSchema.safeParse({
+      ...page,
+      groups: groups.slice(1),
+    }).success,
+  ).toBe(false);
+  for (const limit of [1, 10]) {
+    const options = {
+      ...args,
+      limit,
+      offset: limit === 1 ? 0 : records.length,
+    };
+    expect(await resultOf({ ...options, compact: true })).toStrictEqual(
+      await resultOf(options),
+    );
+  }
+  expect(await resultOf(args)).toStrictEqual(plain);
+});
+
 it("keeps the original shape when groups would enlarge a page", async () => {
   const targets = Array.from({ length: 16 }, (_, n) => record(`target_${n}`));
   const { links, summary } = await connect({
@@ -1215,8 +1288,12 @@ it("updates referrer membership after atomic import and leaves no rows after res
 it("refuses incompatible delivery options and names a smaller page", async () => {
   const { reply } = await connect();
   for (const [detail, field, value, expected] of [
-    ["complete", "compact", true, "detail: summary or detail: links"],
-    ["records", "compact", true, "detail: summary or detail: links"],
+    [
+      "complete",
+      "compact",
+      true,
+      "detail: summary or detail: records or detail: links",
+    ],
     ["summary", "traversal", "direct", "detail: links"],
     ["records", "link_status", "all", "detail: links"],
     ["complete", "traversal", "retained-closure", "detail: links"],

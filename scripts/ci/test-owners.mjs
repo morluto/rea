@@ -21,16 +21,16 @@ export const MODULE_TEST_OWNERS = {
     "src/dotnet/ManagedMemberPointers.test.ts",
   ],
   "src/artifacts/ArArtifactReader.ts": [
-    "tests/acceptance/arArchiveExtraction.test.ts",
     "tests/boundary/filesystem/arArchiveExtraction.test.ts",
+    "tests/boundary/providers/native/artifactProvider.containerRegions.test.ts",
   ],
   "src/vsix/VsixPackageParser.ts": [
     "tests/acceptance/vsixPackageCli.test.ts",
     "tests/boundary/mcp/vsixPackageMcp.test.ts",
   ],
   "src/artifacts/tar/TarArtifactReader.ts": [
-    "tests/acceptance/tarArchiveCli.test.ts",
     "tests/boundary/mcp/tarArchiveMcp.test.ts",
+    "tests/boundary/providers/native/artifactProvider.containerRegions.test.ts",
   ],
   "src/domain/zipPackageFormat.ts": [
     "tests/boundary/filesystem/artifactZipIntegrity.test.ts",
