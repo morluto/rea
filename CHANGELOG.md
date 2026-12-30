@@ -1619,6 +1619,8 @@
 
 - Stop reading NuGet dependency declarations when a fresh MCP package inspection is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
 
+- List missing or blank required fields in decoded NuGet manifests while keeping the other metadata and ZIP inventory. [#25802](https://github.com/morluto/rea/pull/25802). Thanks @ShuaixinHuang.
+
 - Stop counting retained NuGet dependency groups when an MCP summary is cancelled. A retry returns the full counts for the same Evidence. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Check titled and reference-style Markdown links in installed skills and ignore link examples in code. [#22271](https://github.com/morluto/rea/pull/22271). Thanks @Plastic-time.
