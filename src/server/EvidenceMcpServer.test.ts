@@ -878,6 +878,41 @@ const registerCompletion = (
   );
 };
 
+it("isolates a reentrant completion from the outer tool request", async () => {
+  const server = evidenceServer({ records: new InvestigationRecords() });
+  const seen: ReturnType<typeof currentMcpToolRequest>[] = [];
+  registerCompletion(server, async (_signal, value) => {
+    seen.push(currentMcpToolRequest());
+    return [value];
+  });
+  server.registerTool(
+    "admitted_tool",
+    { inputSchema: z.strictObject({}) },
+    async () => {
+      const outer = currentMcpToolRequest();
+      expect(outer?.id).toBe(41);
+      await raw.complete(42, "test");
+      await expect
+        .poll(() => responseFor(raw.received, 42, "result"))
+        .toBeDefined();
+      expect(currentMcpToolRequest()).toBe(outer);
+      return { content: [{ type: "text", text: "ok" }] };
+    },
+  );
+  const raw = await connectRaw(server);
+  await raw.callTool(41);
+  await expect
+    .poll(() => responseFor(raw.received, 41, "result"))
+    .toBeDefined();
+  expect(responseFor(raw.received, 41, "result")).toMatchObject({
+    result: { content: [{ type: "text", text: "ok" }] },
+  });
+  expect(responseFor(raw.received, 42, "result")).toMatchObject({
+    result: { completion: { values: ["test"] } },
+  });
+  expect(seen).toEqual([undefined]);
+});
+
 it("isolates a reentrant tool call from the outer completion signal", async () => {
   const server = evidenceServer({ records: new InvestigationRecords() });
   const seen: (AbortSignal | undefined)[] = [];

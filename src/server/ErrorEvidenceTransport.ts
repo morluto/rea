@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from "node:async_hooks";
 import {
   ProtocolErrorCode,
   specTypeSchemas,
@@ -60,9 +59,11 @@ import type { WithAdmittedAnalysis } from "./analysisAdmission.js";
 import type { McpToolsListPageBudget } from "../config/mcpToolsListPageBudget.js";
 import { paginateToolsList } from "./toolListPagination.js";
 import {
+  currentMcpRequest,
   currentMcpToolRequest,
+  type InFlightMcpRequest,
   McpToolRequest,
-  runMcpToolRequest,
+  runMcpRequest,
 } from "./McpToolRequest.js";
 import { isRecord } from "../kernel/isRecord.js";
 
@@ -73,21 +74,8 @@ interface TransportConstraint {
   readonly limits: Readonly<Record<string, JsonValue>>;
 }
 
-interface InFlightMcpRequest {
-  readonly id: RequestId;
-  toolRequest?: McpToolRequest;
-  toolList?: {
-    readonly cursor: string | undefined;
-    readonly cancellation: AbortController;
-  };
-  completion?: AbortController;
-  replySettling: boolean;
-}
-
-const currentInFlight = new AsyncLocalStorage<InFlightMcpRequest>();
-
 export const currentMcpRequestSignal = (): AbortSignal | undefined =>
-  currentInFlight.getStore()?.completion?.signal;
+  currentMcpRequest()?.completion?.signal;
 
 const diagnosticPreview = (text: string, maximum: number) => {
   const prefix = text.slice(0, excerptEnd(text, maximum));
@@ -223,7 +211,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       return;
     }
     this.observeMethod(owner, message);
-    currentInFlight.run(owner, () => this.dispatch(owner, message, extra));
+    runMcpRequest(owner, () => this.onmessage?.(message, extra));
   }
 
   private rejectDuplicate(id: RequestId): void {
@@ -275,17 +263,6 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     }
     if (message.method === "completion/complete")
       owner.completion = new AbortController();
-  }
-
-  private dispatch(
-    owner: InFlightMcpRequest,
-    message: JSONRPCMessage,
-    extra: MessageExtraInfo | undefined,
-  ): void {
-    const deliver = (): void => this.onmessage?.(message, extra);
-    if (owner.toolRequest !== undefined)
-      runMcpToolRequest(owner.toolRequest, deliver);
-    else deliver();
   }
 
   private cancelOwnedRequest(message: JSONRPCNotification): void {
@@ -346,7 +323,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     const settlesRequest =
       id !== undefined &&
       (isJSONRPCResultResponse(message) || isJSONRPCErrorResponse(message));
-    const scopedOwner = currentInFlight.getStore();
+    const scopedOwner = currentMcpRequest();
     const owner = !settlesRequest
       ? undefined
       : scopedOwner?.id === id
