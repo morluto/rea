@@ -1917,6 +1917,8 @@
 
 - Audit external asset links in published CSS files. [#21397](https://github.com/morluto/rea/pull/21397). Thanks @2SinceJuly.
 
+- Report unknown coverage for undefined UF2 flags, name the first affected block and byte offset, and keep the readable payload. [#24053](https://github.com/morluto/rea/issues/24053), [#24056](https://github.com/morluto/rea/pull/24056), [#25782](https://github.com/morluto/rea/pull/25782). Thanks @Iyanuoluwa007, @vishvesprabakar and @fanomdev.
+
 - Report nonzero bytes after a UF2 block payload as unknown coverage. Thanks @Plastic-time.
 - Report nonzero UF2 padding between the two metadata locations without dropping the declared firmware payload. [#25599](https://github.com/morluto/rea/pull/25599). Thanks @2SinceJuly.
 

@@ -928,7 +928,7 @@ it("reports undefined UF2 flag bits as unknown coverage", () => {
   );
   expect(decoded.complete).toBe(false);
   expect(decoded.limitations).toEqual([
-    "1 UF2 block(s) set undefined UF2 flag bits (0x2); the first is block 1 with flags 0x2002. Those bits are not interpreted.",
+    "1 UF2 block(s) set undefined UF2 flag bits (0x2); the first is block 1 at byte offset 512 with flags 0x2002. Those bits are not interpreted.",
   ]);
 });
 
@@ -949,7 +949,7 @@ it("reports the union of undefined UF2 flag bits and the first block that sets t
   const decoded = image(uf2File(blocks));
   expect(decoded.complete).toBe(false);
   expect(decoded.limitations).toEqual([
-    "3 UF2 block(s) set undefined UF2 flag bits (0x80000104); the first is block 0 with flags 0x2004. Those bits are not interpreted.",
+    "3 UF2 block(s) set undefined UF2 flag bits (0x80000104); the first is block 0 at byte offset 0 with flags 0x2004. Those bits are not interpreted.",
   ]);
   expect(decoded.metadata).toMatchObject({
     block_count: 4,

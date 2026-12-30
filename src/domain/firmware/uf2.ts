@@ -529,7 +529,7 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
       );
     if (this.#firstUndefinedFlags !== undefined)
       unknown.push(
-        `${String(this.#undefinedFlagBlocks)} UF2 block(s) set undefined UF2 flag bits (0x${this.#undefinedFlags.toString(16)}); the first is block ${String(this.#firstUndefinedFlags.block)} with flags 0x${this.#firstUndefinedFlags.flags.toString(16)}. Those bits are not interpreted.`,
+        `${String(this.#undefinedFlagBlocks)} UF2 block(s) set undefined UF2 flag bits (0x${this.#undefinedFlags.toString(16)}); the first is block ${String(this.#firstUndefinedFlags.block)} at byte offset ${String(this.#firstUndefinedFlags.block * UF2_BLOCK_BYTES)} with flags 0x${this.#firstUndefinedFlags.flags.toString(16)}. Those bits are not interpreted.`,
       );
     if (this.#firstSlack !== undefined)
       unknown.push(

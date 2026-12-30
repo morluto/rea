@@ -166,7 +166,7 @@ it("reports undefined UF2 flag bits as unknown coverage", async () => {
 
   expect(snapshot.coverage.status).toBe("unknown");
   expect(snapshot.limitations).toContain(
-    "1 UF2 block(s) set undefined UF2 flag bits (0x2); the first is block 2 with flags 0x2002. Those bits are not interpreted.",
+    "1 UF2 block(s) set undefined UF2 flag bits (0x2); the first is block 2 at byte offset 1024 with flags 0x2002. Those bits are not interpreted.",
   );
   expect(regionOf(snapshot)).toMatchObject(REGION);
 });
