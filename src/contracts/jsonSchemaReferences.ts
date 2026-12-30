@@ -70,6 +70,42 @@ const DOC_SELF_BASE: RelativeBase = {
   url: RELATIVE_DOC_SELF,
 };
 
+const isSingleDotSegment = (segment: string): boolean => {
+  const lower = segment.toLowerCase();
+  return lower === "." || lower === "%2e";
+};
+
+const isDoubleDotSegment = (segment: string): boolean => {
+  const lower = segment.toLowerCase();
+  return (
+    lower === ".." || lower === ".%2e" || lower === "%2e." || lower === "%2e%2e"
+  );
+};
+
+const escapesDocumentDirectory = (
+  baseUrl: string,
+  reference: string,
+): boolean => {
+  const cleaned = reference.replace(/[\t\r\n]/gu, "").split("?", 1)[0]!;
+  if (cleaned.startsWith("\\")) return true;
+  if (cleaned === "") return false;
+  const relBase = new URL(baseUrl).pathname.slice("/__root__/".length);
+  const lastSlash = relBase.lastIndexOf("/");
+  let depth =
+    lastSlash === -1 ? 0 : relBase.slice(0, lastSlash).split("/").length;
+  const segments = cleaned.split(/[\\/]/u);
+  for (let i = 0; i < segments.length; i++) {
+    const segment = segments[i]!;
+    if (isDoubleDotSegment(segment)) {
+      depth -= 1;
+      if (depth < 0) return true;
+    } else if (!isSingleDotSegment(segment) && i < segments.length - 1) {
+      depth += 1;
+    }
+  }
+  return false;
+};
+
 const resolveRelativeBase = (
   base: RelativeBase,
   reference: string,
@@ -90,6 +126,7 @@ const resolveRelativeBase = (
         if (resolved.origin !== RELATIVE_ORIGIN) return undefined;
         return { kind: "doc-self", url: resolved.href };
       }
+      if (escapesDocumentDirectory(RELATIVE_DOC_DIR, path)) return undefined;
       const resolved = new URL(path, RELATIVE_DOC_DIR);
       resolved.hash = "";
       if (
@@ -99,6 +136,8 @@ const resolveRelativeBase = (
         return undefined;
       return { kind: "doc-dir", url: resolved.href };
     }
+    if (base.kind === "doc-dir" && escapesDocumentDirectory(base.url, path))
+      return undefined;
     const resolved = new URL(path, base.url);
     resolved.hash = "";
     if (resolved.origin !== RELATIVE_ORIGIN) return undefined;

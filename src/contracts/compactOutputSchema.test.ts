@@ -467,4 +467,37 @@ describe("compact object-union output schemas", () => {
     expect(validate({ x: 123, y: "ok", helper: "a" })).toBe(true);
     expect(validate({ x: 123, y: 123, helper: "a" })).toBe(false);
   });
+
+  it("leaves relative references that escape and re-enter the symbolic document directory unresolved", () => {
+    for (const ref of [
+      "../__root__/child.json",
+      "sub/../../__root__/child.json",
+      "%2e%2e/__root__/child.json",
+    ]) {
+      const canonical = {
+        type: "object",
+        $defs: {
+          Child: {
+            $id: "child.json",
+            type: "string",
+          },
+        },
+        properties: {
+          x: { $ref: ref },
+          helper: { $ref: "#/default/opaque" },
+        },
+        default: {
+          opaque: { type: "string" },
+        },
+      };
+      const { schema, presentation } = compactAdvertisedOutputSchema(
+        canonical,
+        4096,
+      );
+      expect(presentation).toBe("reduced");
+      expect(schema).toHaveProperty("properties.x", {});
+      const validate = ajv.compile(schema);
+      expect(validate({ x: 123, helper: "a" })).toBe(true);
+    }
+  });
 });
