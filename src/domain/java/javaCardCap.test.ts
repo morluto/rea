@@ -34,6 +34,7 @@ describe("Java Card CAP components", () => {
       status: "read",
       format_version: "2.2",
       flags: 4,
+      unknownFlags: 0,
       package: {
         aid: PACKAGE_AID,
         version: "1.5",
@@ -51,6 +52,28 @@ describe("Java Card CAP components", () => {
       status: "unsupported",
       format_version: "2.2",
       flags: 0x0c,
+      unknownFlags: 0,
+      package: null,
+    });
+  });
+
+  it("reports undefined header flag bits outside the documented mask", () => {
+    expect(parseJavaCardHeader(javaCardHeader({ flags: 0x14 }))).toMatchObject({
+      status: "read",
+      flags: 0x14,
+      unknownFlags: 0x10,
+      package: { aid: PACKAGE_AID },
+    });
+    expect(parseJavaCardHeader(javaCardHeader({ flags: 0x80 }))).toMatchObject({
+      status: "read",
+      flags: 0x80,
+      unknownFlags: 0x80,
+    });
+    expect(parseJavaCardHeader(javaCardHeader({ flags: 0x18 }))).toEqual({
+      status: "unsupported",
+      format_version: "2.2",
+      flags: 0x18,
+      unknownFlags: 0x10,
       package: null,
     });
   });

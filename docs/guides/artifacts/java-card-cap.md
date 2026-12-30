@@ -41,6 +41,10 @@ in the same directory also reports `unsupported`. Extended entries include
 a method block index, so REA leaves `applets` empty. A missing Applet still
 reports `absent`.
 
+If the Header sets flag bits outside the four defined bits (`0x0f`), REA keeps
+reporting the readable package and applet facts, preserves raw `flags`, and
+marks inventory coverage `unknown` with a limitation naming the undefined bits.
+
 The ZIP inventory still lists these components. For a Header or Applet CRC32
 failure, `--integrity-policy record-and-continue` keeps intact siblings
 available and records the failed component as unreadable when the directory is
