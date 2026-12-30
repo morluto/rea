@@ -716,6 +716,7 @@
 * **cargo:** flag legacy dependency tables in edition 2024 ([#20516](https://github.com/morluto/rea/issues/20516)) ([4a76b53](https://github.com/morluto/rea/commit/4a76b534ffb101f71806de6bed6439d5efac7bc9))
 * **cargo:** flag malformed dependency sources in retained declarations ([#25312](https://github.com/morluto/rea/issues/25312)) ([7f8f415](https://github.com/morluto/rea/commit/7f8f4151741473ed6ecea821b09b2f86df57a51d))
 * **cargo:** flag optional dependencies at the workspace root ([#20513](https://github.com/morluto/rea/issues/20513)) ([2866a06](https://github.com/morluto/rea/commit/2866a061a83b470e1ab915b031fd0c557a683d48))
+* **cargo:** flag unsupported and conflicting resolver strings ([#26879](https://github.com/morluto/rea/issues/26879)) ([337410f](https://github.com/morluto/rea/commit/337410ff786335bd3a2ff8593ec8d500c4a2ce76))
 * **cargo:** keep workspace dependency sources distinct from inheritance ([#26861](https://github.com/morluto/rea/issues/26861)) ([b3a61c1](https://github.com/morluto/rea/commit/b3a61c18000d69855b077840e3636ecd31d9183b))
 * **cargo:** report conflicting Git selectors and pins without a Git source ([#25503](https://github.com/morluto/rea/issues/25503)) ([43cd977](https://github.com/morluto/rea/commit/43cd977032945f5d5350294845bbf8f7de4ac3f2))
 * **cargo:** report malformed resolver declarations in manifest coverage ([#25692](https://github.com/morluto/rea/issues/25692)) ([6a6f2d4](https://github.com/morluto/rea/commit/6a6f2d4aa1bca5ece1c9bebec15e6d9c9a11c950))
