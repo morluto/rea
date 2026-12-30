@@ -234,7 +234,7 @@ test("names the host and tool requirement of an unconfigured engine", async () =
     remediation: {
       action: toolSetupRemediation(
         "binwalk",
-        "Set REA_BINWALK_COMMAND to the absolute path of Binwalk 3.1.x (verified with 3.1.0).",
+        "Set REA_BINWALK_COMMAND to the absolute path of Binwalk 4.0.x (verified with 4.0.0).",
       ),
     },
   });
