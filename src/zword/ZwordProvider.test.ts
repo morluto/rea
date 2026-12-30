@@ -422,7 +422,7 @@ it("reports version timeouts with the original recovery and diagnostics in docto
   expect(check.remediation).toEqual(expect.stringContaining("Retry"));
 });
 
-it.each(["complete", "changed", "gap"])(
+it.each(["complete", "separator", "changed", "gap", "timeout", "cancelled"])(
   "resumes preparation and validates %s pseudocode pages",
   async (kind) => {
     mockEngine();
@@ -441,6 +441,7 @@ it.each(["complete", "changed", "gap"])(
           line_count: 2,
         },
       };
+      const controller = new AbortController();
       const run = vi.mocked(runner.runOwnedCommand);
       run
         .mockResolvedValueOnce(
@@ -448,11 +449,31 @@ it.each(["complete", "changed", "gap"])(
         )
         .mockResolvedValueOnce(
           ownedOutput(
-            JSON.stringify({ ...page, pseudocode: "a\n", next_offset: 1 }),
+            JSON.stringify({
+              ...page,
+              pseudocode: kind === "complete" ? "a\n" : "a",
+              next_offset: 1,
+            }),
           ),
         )
-        .mockResolvedValueOnce(
-          ownedOutput(
+        .mockImplementationOnce(async () => {
+          if (kind === "cancelled") {
+            controller.abort();
+            throw new runner.OwnedCommandFailure(
+              "cancelled",
+              "cancelled",
+              ownedOutput("unfinished"),
+              null,
+              { cancellation: { reason: controller.signal.reason } },
+            );
+          }
+          if (kind === "timeout")
+            throw new runner.OwnedCommandFailure(
+              "timeout",
+              "timeout",
+              ownedOutput("unfinished"),
+            );
+          return ownedOutput(
             JSON.stringify({
               ...page,
               offset: kind === "gap" ? 2 : 1,
@@ -462,13 +483,17 @@ it.each(["complete", "changed", "gap"])(
                 artifact_id: kind === "changed" ? binary_id : sweep_id,
               },
             }),
-          ),
-        );
-      const result = await client.execute("procedure_pseudo_code", {
-        procedure: "last",
-      });
+          );
+        });
+      const result = await client.execute(
+        "procedure_pseudo_code",
+        {
+          procedure: "last",
+        },
+        { signal: controller.signal },
+      );
       expect(result).toMatchObject(
-        kind === "complete"
+        kind === "complete" || kind === "separator"
           ? {
               ok: true,
               value: {
@@ -478,7 +503,25 @@ it.each(["complete", "changed", "gap"])(
                 ]),
               },
             }
-          : { ok: false, error: { _tag: "AnalysisOutputError" } },
+          : {
+              ok: false,
+              error: {
+                _tag:
+                  kind === "cancelled"
+                    ? "AnalysisCancelledError"
+                    : kind === "timeout"
+                      ? "AnalysisTimeoutError"
+                      : "AnalysisOutputError",
+                partialObservation: {
+                  binary_id,
+                  address: "0x11",
+                  artifact_id: sweep_id,
+                  pseudocode: "a\n",
+                  complete_text: false,
+                  coverage: { status: "partial", examined: 1, total: 2 },
+                },
+              },
+            },
       );
       expect(run.mock.calls.at(-1)?.[0].arguments).toContain("1");
     } finally {
@@ -580,3 +623,130 @@ it.each(["deadline", "caller"])(
     }
   },
 );
+
+it.each([1, 2, 100])(
+  "checks complete text against %i declared lines",
+  async (line_count) => {
+    mockEngine({
+      decompile: {
+        binary_id,
+        address: "0x11",
+        status: "complete",
+        analysis_status: "complete",
+        complete_text: true,
+        pseudocode: "// note\nreturn 3;\n",
+        decompilation: {
+          status: "complete",
+          artifact_id: sweep_id,
+          line_count,
+        },
+      },
+    });
+    const client = await open();
+    try {
+      const result = await client.execute("procedure_pseudo_code", {
+        procedure: "last",
+      });
+      expect(result).toMatchObject(
+        line_count === 2
+          ? { ok: true }
+          : {
+              ok: false,
+              error: {
+                _tag: "AnalysisOutputError",
+                capturedOutput: {
+                  stdout: expect.stringContaining("line_count"),
+                },
+              },
+            },
+      );
+    } finally {
+      await client.close();
+    }
+  },
+);
+
+it("preserves the selector and distinguishes missing and ambiguous procedures", async () => {
+  mockEngine({}, () =>
+    JSON.stringify({
+      binary_id,
+      sweep_id,
+      offset: 1,
+      entries: [{ candidate: { address: 17, name: "first" } }],
+      next_offset: null,
+    }),
+  );
+  const client = await open();
+  try {
+    for (const procedure of ["missing", "first"]) {
+      const result = await client.execute("procedure_address", { procedure });
+      expect(result).toMatchObject({
+        ok: false,
+        error: {
+          issues: [{ observed: { procedure } }],
+          userMessage: expect.stringContaining(
+            procedure === "missing" ? "No discovered" : "Multiple",
+          ),
+          ambiguousSelector:
+            procedure === "missing"
+              ? undefined
+              : { field: ["procedure"], candidates: ["0x10", "0x11"] },
+        },
+      });
+    }
+    expect(
+      await client.execute("procedure_address", { procedure: "0x11" }),
+    ).toMatchObject({ ok: true, value: { result: "0x11" } });
+  } finally {
+    await client.close();
+  }
+});
+
+it("counts inserted line separators in the byte limit and keeps only accepted pages", async () => {
+  mockEngine();
+  const client = await open();
+  try {
+    expect((await client.execute("list_procedures", {})).ok).toBe(true);
+    const page = {
+      binary_id,
+      address: "0x11",
+      status: "complete",
+      analysis_status: "complete",
+      complete_text: false,
+      decompilation: {
+        status: "complete",
+        artifact_id: sweep_id,
+        line_count: 3,
+      },
+    };
+    const block = "b".repeat(4 * 1024 * 1024 - 1);
+    const run = vi.mocked(runner.runOwnedCommand);
+    for (const [offset, pseudocode] of ["ab", block, block].entries()) {
+      run.mockResolvedValueOnce(
+        ownedOutput(
+          JSON.stringify({
+            ...page,
+            offset,
+            pseudocode,
+            next_offset: offset < 2 ? offset + 1 : null,
+          }),
+        ),
+      );
+    }
+    const result = await client.execute("procedure_pseudo_code", {
+      procedure: "last",
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisResourceConstraintError",
+        partialObservation: {
+          coverage: { status: "partial", examined: 2, total: 3 },
+          pseudocode: "ab\n" + block + "\n",
+        },
+      },
+    });
+  } finally {
+    await client.close();
+  }
+});

@@ -217,6 +217,23 @@ const decompiled = z.object({
     artifact_id: z.string().regex(/^[a-f0-9]{64}$/u),
   }),
 });
+const binaryReply = z.object({ binary_id: z.string() });
+const executablePath = z.string();
+const preparedSweep = z.object({
+  sweep_id: z.string().regex(/^[a-f0-9]{64}$/u),
+  discovery_status: knownCoverageStatusSchema,
+  candidate_count: z.number().int().min(0).max(65536),
+});
+const sweepPage = z.object({
+  sweep_id: z.string(),
+  offset: z.number().int().nonnegative(),
+  entries: z.array(entry).min(1).max(128),
+  next_offset: z.number().int().nullable(),
+});
+const decompileReply = z.union([
+  z.object({ status: z.literal("preparing") }),
+  decompiled,
+]);
 type Procedure = { address: string; value: string };
 
 function checkSize(operation: AnalysisOperation, bytes: number) {
@@ -279,7 +296,7 @@ export class ZwordClient implements AnalysisClient {
   async #read<T>(
     operation: AnalysisOperation,
     signal: AbortSignal,
-    schema: z.ZodType<T>,
+    parse: (raw: unknown) => T,
     ...args: string[]
   ) {
     const store = (this.#store ??= await mkdtemp(join(tmpdir(), "rea-zword-")));
@@ -301,14 +318,15 @@ export class ZwordClient implements AnalysisClient {
             return BigInt(source);
           },
         );
-        z.object({ binary_id: z.literal(this.target.sha256) }).parse(raw);
-        return schema.parse(raw);
+        if (binaryReply.parse(raw).binary_id !== this.target.sha256)
+          throw new Error("Unexpected Zword binary");
+        return parse(raw);
       },
       {
         scope: this.#resources.forCloseOwners(),
         operation,
         signal,
-        executable: z.string().parse(this.profile.parameters.executable),
+        executable: executablePath.parse(this.profile.parameters.executable),
       },
     );
   }
@@ -319,7 +337,7 @@ export class ZwordClient implements AnalysisClient {
       await this.#read(
         operation,
         signal,
-        z.object({}),
+        binaryReply.parse,
         "import",
         this.target.path,
       );
@@ -329,11 +347,7 @@ export class ZwordClient implements AnalysisClient {
       const prepared = await this.#read(
         operation,
         signal,
-        z.object({
-          sweep_id: z.string().regex(/^[a-f0-9]{64}$/u),
-          discovery_status: knownCoverageStatusSchema,
-          candidate_count: z.number().int().min(0).max(65536),
-        }),
+        preparedSweep.parse,
         "sweep-prepare",
         id,
         "--max-candidates",
@@ -346,24 +360,21 @@ export class ZwordClient implements AnalysisClient {
     try {
       while (rows.length < sweep.candidate_count) {
         const offset = rows.length;
-        const schema = z
-          .object({
-            sweep_id: z.literal(sweep.sweep_id),
-            offset: z.literal(offset),
-            entries: z.array(entry).min(1).max(128),
-            next_offset: z.number().int().nullable(),
-          })
-          .refine((page) => {
-            const end = offset + page.entries.length;
-            return (
-              end <= sweep.candidate_count &&
-              page.next_offset === (end === sweep.candidate_count ? null : end)
-            );
-          });
         const page = await this.#read(
           operation,
           signal,
-          schema,
+          (raw) => {
+            const page = sweepPage.parse(raw);
+            const end = offset + page.entries.length;
+            if (
+              page.sweep_id !== sweep.sweep_id ||
+              page.offset !== offset ||
+              end > sweep.candidate_count ||
+              page.next_offset !== (end === sweep.candidate_count ? null : end)
+            )
+              throw new Error("Inconsistent sweep page");
+            return page;
+          },
           "sweep-page",
           id,
           sweep.sweep_id,
@@ -516,16 +527,36 @@ export class ZwordClient implements AnalysisClient {
       byAddress ? r.address === byAddress : r.value === selector,
     );
     const row = matches[0];
-    if (!row || matches.length !== 1)
+    if (!row || matches.length !== 1) {
+      const candidates = [...new Set(matches.map((match) => match.address))];
+      const message = !row
+        ? "No discovered Zword procedure matches the selector."
+        : "Multiple Zword procedures match the selector.";
       return err(
-        new AnalysisInputError(operation, {
-          userMessage:
-            "Select a unique Zword procedure name or start address from list_procedures.",
-          conformsToInputContract: true,
-          remediationAction:
-            "Select a unique Zword procedure name or start address from list_procedures.",
-        }),
+        new AnalysisInputError(
+          operation,
+          {
+            userMessage: message,
+            conformsToInputContract: true,
+            remediationAction:
+              candidates.length > 1
+                ? "Select one of the matching start addresses."
+                : "Select a unique procedure from list_procedures.",
+            ...(row
+              ? { ambiguousSelector: { field: ["procedure"], candidates } }
+              : {}),
+          },
+          [
+            {
+              path: ["procedure"],
+              reason: "invalid_value",
+              message,
+              observed: { procedure: selector ?? null },
+            },
+          ],
+        ),
       );
+    }
     const address = row.address;
     const locations = [{ kind: "address" as const, address }];
     if (operation === "procedure_address")
@@ -543,68 +574,88 @@ export class ZwordClient implements AnalysisClient {
     let total: number | undefined;
     let partial = false;
     let preparations = 0;
-    while (true) {
-      signal.throwIfAborted();
-      const result = await this.#read(
-        operation,
-        signal,
-        z.union([
-          z.object({ status: z.literal("preparing") }),
-          decompiled.refine((page) => {
+    try {
+      while (true) {
+        signal.throwIfAborted();
+        const result = await this.#read(
+          operation,
+          signal,
+          (raw) => {
+            const page = decompileReply.parse(raw);
+            if (page.status === "preparing") return page;
+            const count = page.decompilation.line_count;
+            let end = offset + 1;
+            for (let index = 0; index < page.pseudocode.length - 1; index++)
+              if (page.pseudocode[index] === "\n") end++;
             if (
               BigInt(page.address) !== BigInt(address) ||
               page.offset !== offset ||
               (artifact !== undefined &&
                 (artifact !== page.decompilation.artifact_id ||
-                  total !== page.decompilation.line_count))
+                  total !== count))
             )
-              return false;
-            const count = page.decompilation.line_count;
-            if (page.complete_text)
-              return (
-                offset === 0 &&
+              throw new Error("Inconsistent Zword artifact");
+            const valid = page.complete_text
+              ? offset === 0 &&
                 page.next_offset == null &&
-                page.pseudocode.trim().length > 0
-              );
-            if (count === undefined) return false;
-            const end =
-              offset + page.pseudocode.replace(/\n$/u, "").split("\n").length;
-            return (
-              end <= count &&
-              (end === count
-                ? offset > 0 && page.next_offset == null
-                : page.next_offset === end)
-            );
-          }),
-        ]),
-        "decompile",
-        this.target.sha256,
-        address,
-        "--no-annotations",
-        "--no-types",
-        "--no-classes",
-        "--no-debug-info",
-        "--no-pdb",
-        "--budget-ms",
-        "20000",
-        "--offset",
-        String(offset),
-      );
-      if (result.status === "preparing") {
-        if (++preparations >= 6)
-          throw new AnalysisTimeoutError(operation, preparations * 20000, {
-            remediationAction: "Retry to resume Zword index preparation.",
-          });
-        continue;
+                page.pseudocode.trim().length > 0 &&
+                (count === undefined || end === count)
+              : count !== undefined &&
+                end <= count &&
+                (end === count
+                  ? offset > 0 && page.next_offset == null
+                  : page.next_offset === end);
+            if (!valid) throw new Error("Inconsistent Zword line coverage");
+            return page;
+          },
+          "decompile",
+          this.target.sha256,
+          address,
+          "--no-annotations",
+          "--no-types",
+          "--no-classes",
+          "--no-debug-info",
+          "--no-pdb",
+          "--budget-ms",
+          "20000",
+          "--offset",
+          String(offset),
+        );
+        if (result.status === "preparing") {
+          if (++preparations >= 6)
+            throw new AnalysisTimeoutError(operation, preparations * 20000, {
+              remediationAction: "Retry to resume Zword index preparation.",
+            });
+          continue;
+        }
+        artifact = result.decompilation.artifact_id;
+        total = result.decompilation.line_count;
+        partial ||= result.analysis_status === "partial";
+        const chunk =
+          result.next_offset != null && !result.pseudocode.endsWith("\n")
+            ? result.pseudocode + "\n"
+            : result.pseudocode;
+        bytes += Buffer.byteLength(chunk);
+        checkSize(operation, bytes);
+        chunks.push(chunk);
+        if (result.next_offset == null) break;
+        offset = result.next_offset;
       }
-      artifact = result.decompilation.artifact_id;
-      total = result.decompilation.line_count;
-      partial ||= result.analysis_status === "partial";
-      bytes += Buffer.byteLength(result.pseudocode);
-      checkSize(operation, bytes);
-      chunks.push(result.pseudocode);
-      if (result.next_offset == null) break;
-      offset = result.next_offset;
+    } catch (cause) {
+      const failure = classifyProviderFailure(
+        cause,
+        zwordDialect(operation, signal),
+      );
+      if (chunks.length && artifact !== undefined && total !== undefined)
+        failure.retainPartialObservation({
+          binary_id: this.target.sha256,
+          address,
+          artifact_id: artifact,
+          pseudocode: chunks.join(""),
+          complete_text: false,
+          coverage: { status: "partial", examined: offset, total },
+        });
+      throw failure;
     }
     return ok(
       createAnalysisExecution(chunks.join(""), provider, {
