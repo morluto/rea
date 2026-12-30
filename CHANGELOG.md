@@ -3,13 +3,14 @@
 ## Unreleased
 
 - Let cancelled ELF note, dependency, unwind, build-config and kernel-module inspections return while a previous file close finishes. [#26897](https://github.com/morluto/rea/pull/26897) Thanks @XiaoBinGan.
-- Let a cancelled reference source read return while REA retries an earlier cleanup.
 
 - Report the path field and its byte offset in the containing file when a Godot pack member name is malformed. [#26868](https://github.com/morluto/rea/pull/26868) Thanks @2SinceJuly.
 
 - Let a cancelled file read return while REA finishes closing an earlier file.
 
 - Let a cancelled binary hardening inspection return while a previous file close finishes. [#26825](https://github.com/morluto/rea/pull/26825) Thanks @XiaoBinGan.
+
+- Let cancelled reference imports, directory reads and Git metadata reads return while earlier cleanup is retried. [#26900](https://github.com/morluto/rea/pull/26900) Thanks @XiaoBinGan.
 
 - Let a cancelled source map request return while REA retries an earlier file close. [#26843](https://github.com/morluto/rea/pull/26843) Thanks @XiaoBinGan.
 
