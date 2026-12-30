@@ -282,6 +282,7 @@ const REVIEWED_CLIENT_IDS = [
   "codex",
   "cursor",
   "factory-droid",
+  "flint",
   "fx",
   "gemini-cli",
   "goose",
