@@ -11,6 +11,7 @@ import { ownedJsonValueSchema } from "../domain/jsonValue.js";
 import { PLAYWRIGHT_BROWSER_SCENARIO_PROVIDER_IDENTITY } from "./providerIdentities.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
+import { err, ok, type Result } from "../domain/result.js";
 import {
   BrowserObservationError,
   browserCleanupObservation,
@@ -43,6 +44,11 @@ import {
 } from "./BrowserScenarioPartialObservation.js";
 
 const OPERATION = "capture_browser_scenario" as const;
+
+type OpeningCleanup = Result<
+  OpenedScenarioBrowser["cleanup"],
+  AnalysisError | undefined
+>;
 
 const throwCleanupFailures = (failures: readonly unknown[]): void => {
   if (failures.length === 1) throw failures[0];
@@ -209,13 +215,19 @@ export class PlaywrightScenarioSession implements BrowserScenarioSessionPort {
         options.retainCleanup?.(lease);
       },
     });
-    let openingSettled = false;
-    void opening.then(
-      () => {
-        openingSettled = true;
-      },
-      () => {
-        openingSettled = true;
+    let outcome: OpeningCleanup | undefined;
+    const settle = (cleanup: OpeningCleanup): OpeningCleanup => {
+      outcome = cleanup;
+      return cleanup;
+    };
+    const completion = opening.then(
+      ({ cleanup }) => settle(ok(cleanup)),
+      (cause: unknown) => {
+        const cancelled =
+          options.signal?.aborted === true && cause === options.signal.reason;
+        const failure =
+          cause instanceof AnalysisError && !cancelled ? cause : undefined;
+        return settle(err(failure));
       },
     );
     let opened: OpenedScenarioBrowser;
@@ -226,40 +238,25 @@ export class PlaywrightScenarioSession implements BrowserScenarioSessionPort {
         options.signal,
       );
     } catch (cause: unknown) {
-      let lateOpened: OpenedScenarioBrowser | undefined;
-      let openingFailure: AnalysisError | undefined;
       const cleanup = new AnalysisCleanupLease(
         async () => {
-          try {
-            lateOpened = await opening;
-          } catch (cause: unknown) {
-            openingFailure =
-              cause instanceof AnalysisError &&
-              !(
-                options.signal?.aborted === true &&
-                cause === options.signal.reason
-              )
-                ? cause
-                : undefined;
-            const results = await Promise.allSettled(
-              [...openingCleanup].map((lease) => lease.release()),
-            );
-            const failures = results.flatMap((result) =>
-              result.status === "rejected" ? [result.reason as unknown] : [],
-            );
-            throwCleanupFailures(failures);
-            if (openingFailure?.cleanupIncomplete === true)
-              throw openingFailure;
-            return;
-          }
-          await lateOpened.cleanup.release();
+          const result = await completion;
+          if (result.ok) return result.value.release();
+          const results = await Promise.allSettled(
+            [...openingCleanup].map((lease) => lease.release()),
+          );
+          throwCleanupFailures(
+            results.flatMap((release) =>
+              release.status === "rejected" ? [release.reason as unknown] : [],
+            ),
+          );
+          if (result.error?.cleanupIncomplete === true) throw result.error;
         },
         {
           get cleanupResources() {
-            return (
-              lateOpened?.cleanup.cleanupResources ??
-              openingFailure?.cleanupResources
-            );
+            return outcome?.ok
+              ? outcome.value.cleanupResources
+              : outcome?.error?.cleanupResources;
           },
         },
       );
@@ -268,7 +265,7 @@ export class PlaywrightScenarioSession implements BrowserScenarioSessionPort {
         () => cleanup.release(),
         1_000,
       ).catch(() => undefined);
-      if (openingSettled) await releasing;
+      if (outcome !== undefined) await releasing;
       throw cause;
     }
     const session = await this.initializeSession(
