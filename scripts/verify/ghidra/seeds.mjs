@@ -67,6 +67,7 @@ await withVerifierFixture(workspaceFixture, async () => {
   const disabled = await runHeadless(target, "analyzer-regression-valid", [
     "-preScript",
     "ReaGhidraAnalysisOptions.java",
+    "disable",
     validAnalyzersPath,
     "-postScript",
     "ReaAnalyzerOptionsRegressionProbe.java",
@@ -110,6 +111,33 @@ await withVerifierFixture(workspaceFixture, async () => {
     seededDisabled,
   );
 
+  const defaultOffAnalyzer = "Aggressive Instruction Finder";
+  const enabledAnalyzersPath = join(workspace, "enabled.txt");
+  await writeFile(enabledAnalyzersPath, `${defaultOffAnalyzer}\n`);
+  for (const [project, enabled] of [
+    ["default-off-analyzer", false],
+    ["default-off-analyzer-enabled", true],
+  ]) {
+    const output = await runHeadless(
+      target,
+      project,
+      [
+        ...launcherPreScripts({
+          seedPath: seeds,
+          ...(enabled ? { enabledAnalyzersPath } : {}),
+        }),
+        "-postScript",
+        "ReaAnalyzerRunProbe.java",
+        defaultOffAnalyzer,
+      ],
+      { analyze: true },
+    );
+    assert.ok(
+      output.includes(`REA_ANALYZER_RUN ${defaultOffAnalyzer}=${enabled}`),
+      output,
+    );
+  }
+
   const formatSpecificAnalyzer = "Objective-C Message Analyzer";
   const parenthesizedAnalyzer =
     "Windows x86 Thread Environment Block (TEB) Analyzer";
@@ -127,6 +155,7 @@ await withVerifierFixture(workspaceFixture, async () => {
     [
       "-preScript",
       "ReaGhidraAnalysisOptions.java",
+      "disable",
       notApplicableAnalyzersPath,
       "-postScript",
       "ReaAnalyzerOptionsRegressionProbe.java",
@@ -157,6 +186,7 @@ await withVerifierFixture(workspaceFixture, async () => {
   const rejected = await runHeadless(target, "analyzer-regression-unknown", [
     "-preScript",
     "ReaGhidraAnalysisOptions.java",
+    "disable",
     unknownAnalyzersPath,
     "-postScript",
     "ReaAnalyzerOptionsRegressionProbe.java",
@@ -195,6 +225,7 @@ await withVerifierFixture(workspaceFixture, async () => {
     const invalid = await runHeadless(target, `analyzer-regression-${label}`, [
       "-preScript",
       "ReaGhidraAnalysisOptions.java",
+      "disable",
       filePath,
       "-postScript",
       "ReaAnalyzerOptionsRegressionProbe.java",
@@ -309,7 +340,7 @@ await withVerifierFixture(workspaceFixture, async () => {
   assert.ok(refusalLine.includes("(2050 characters)"), refusalLine);
 });
 console.log(
-  "Real Ghidra pre-script regression passed: descending function order, out-of-range seed, BSS label, BSS code rejection, analyzer option readback, disabled analyzer kept off for seeded functions, not-applicable analyzer report, unknown-analyzer and invalid-list-file aborts before post-scripts, analyzer sub-option readback, unregistered sub-option abort, refused-file atomicity, bounded refusal lines, and owned-process cleanup.",
+  "Real Ghidra pre-script regression passed: descending function order, out-of-range seed, BSS label, BSS code rejection, analyzer option readback, disabled analyzer kept off for seeded functions, default-off analyzer run only when enabled, not-applicable analyzer report, unknown-analyzer and invalid-list-file aborts before post-scripts, analyzer sub-option readback, unregistered sub-option abort, refused-file atomicity, bounded refusal lines, and owned-process cleanup.",
 );
 
 function launcherPreScripts(options) {

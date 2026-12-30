@@ -543,6 +543,9 @@ export class GhidraProvider implements AnalysisProviderCandidate {
         ...(this.config.ghidraDisabledAnalyzers === undefined
           ? {}
           : { disabledAnalyzers: this.config.ghidraDisabledAnalyzers }),
+        ...(this.config.ghidraEnabledAnalyzers === undefined
+          ? {}
+          : { enabledAnalyzers: this.config.ghidraEnabledAnalyzers }),
         ...(this.config.ghidraAnalyzerOptions === undefined
           ? {}
           : { analyzerOptions: this.config.ghidraAnalyzerOptions }),
@@ -639,7 +642,8 @@ export class GhidraProvider implements AnalysisProviderCandidate {
         baseProfile.parameters.psp_extension !== undefined ||
         seeds.value !== undefined ||
         this.config.ghidraLanguageOverride !== undefined ||
-        this.config.ghidraDisabledAnalyzers !== undefined)
+        this.config.ghidraDisabledAnalyzers !== undefined ||
+        this.config.ghidraEnabledAnalyzers !== undefined)
     )
       return err(
         new ConfigurationError(

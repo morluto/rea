@@ -19,24 +19,27 @@ import ghidra.util.classfinder.ClassSearcher;
 
 public final class ReaGhidraAnalysisOptions extends HeadlessScript {
     static final String REPORT_OPTION = "REA disabled analyzers";
-    private static final String SETTING = "REA_GHIDRA_DISABLED_ANALYZERS";
+    static final String ENABLED_REPORT_OPTION = "REA enabled analyzers";
     private static final int MAX_LIST_BYTES = 8192;
 
     @Override
     public void run() throws Exception {
         String[] arguments = getScriptArgs();
-        if (arguments.length != 1 || arguments[0].isBlank()) {
+        if (arguments.length != 2 || arguments[1].isBlank()
+                || (!"disable".equals(arguments[0]) && !"enable".equals(arguments[0]))) {
             throw new IllegalArgumentException(
-                "ReaGhidraAnalysisOptions requires one " + SETTING + " file path argument");
+                "ReaGhidraAnalysisOptions requires a disable or enable mode and one analyzer file path argument");
         }
-        Path path = Path.of(arguments[0]);
+        boolean enable = "enable".equals(arguments[0]);
+        String setting = enable ? "REA_GHIDRA_ENABLED_ANALYZERS" : "REA_GHIDRA_DISABLED_ANALYZERS";
+        Path path = Path.of(arguments[1]);
         if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
             throw new IllegalArgumentException(
-                "ReaGhidraAnalysisOptions " + SETTING + " file is not a regular file");
+                "ReaGhidraAnalysisOptions " + setting + " file is not a regular file");
         }
         if (Files.size(path) > MAX_LIST_BYTES) {
             throw new IllegalArgumentException(
-                "ReaGhidraAnalysisOptions " + SETTING + " file exceeds " + MAX_LIST_BYTES + " bytes");
+                "ReaGhidraAnalysisOptions " + setting + " file exceeds " + MAX_LIST_BYTES + " bytes");
         }
         List<String> names = new ArrayList<>();
         for (String line : Files.readString(path, StandardCharsets.UTF_8).split("\\r?\\n")) {
@@ -45,7 +48,7 @@ public final class ReaGhidraAnalysisOptions extends HeadlessScript {
         }
         if (names.isEmpty()) {
             throw new IllegalArgumentException(
-                "ReaGhidraAnalysisOptions " + SETTING + " file must list at least one analyzer name");
+                "ReaGhidraAnalysisOptions " + setting + " file must list at least one analyzer name");
         }
         boolean[] registered = new boolean[names.size()];
         AutoAnalysisManager analysis = AutoAnalysisManager.getAnalysisManager(currentProgram);
@@ -56,7 +59,7 @@ public final class ReaGhidraAnalysisOptions extends HeadlessScript {
             String name = names.get(index);
             if (analysis.getAnalyzer(name) != null) {
                 if (!options.containsKey(name)) {
-                    throw new IllegalStateException(SETTING + " names " + name +
+                    throw new IllegalStateException(setting + " names " + name +
                         ", which Ghidra registered for this program without an enablement option");
                 }
                 registered[index] = true;
@@ -64,32 +67,33 @@ public final class ReaGhidraAnalysisOptions extends HeadlessScript {
             }
             if (installed == null) installed = installedAnalyzerNames();
             if (!installed.contains(name)) {
-                throw rejected(SETTING, "names " + name + ", which is not an analyzer in this Ghidra installation");
+                throw rejected(setting, "names " + name + ", which is not an analyzer in this Ghidra installation");
             }
         }
         for (int index = 0; index < names.size(); index++) {
             monitor.checkCancelled();
-            if (registered[index]) setAnalysisOption(currentProgram, names.get(index), "false");
+            if (registered[index]) setAnalysisOption(currentProgram, names.get(index), enable ? "true" : "false");
         }
         options = getCurrentAnalysisOptionsAndValues(currentProgram);
         JsonArray analyzers = new JsonArray();
         for (int index = 0; index < names.size(); index++) {
             monitor.checkCancelled();
             String name = names.get(index);
-            if (registered[index] && !"false".equals(options.get(name))) {
-                throw new IllegalStateException(SETTING + " names " + name +
-                    ", which remained enabled for this program");
+            if (registered[index] && !(enable ? "true" : "false").equals(options.get(name))) {
+                throw new IllegalStateException(setting + " names " + name +
+                    (enable ? ", which remained disabled for this program"
+                            : ", which remained enabled for this program"));
             }
             JsonObject analyzer = new JsonObject();
             analyzer.addProperty("name", name);
-            analyzer.addProperty("status", registered[index] ? "disabled" : "not_applicable");
+            analyzer.addProperty("status", registered[index] ? (enable ? "enabled" : "disabled") : "not_applicable");
             analyzers.add(analyzer);
         }
         JsonObject report = new JsonObject();
-        report.addProperty("format", "rea-ghidra-disabled-analyzers-v1");
+        report.addProperty("format", enable ? "rea-ghidra-enabled-analyzers-v1" : "rea-ghidra-disabled-analyzers-v1");
         report.add("analyzers", analyzers);
-        currentProgram.getOptions(Program.PROGRAM_INFO).setString(REPORT_OPTION, report.toString());
-        println("REA disabled analyzers: " + report);
+        currentProgram.getOptions(Program.PROGRAM_INFO).setString(enable ? ENABLED_REPORT_OPTION : REPORT_OPTION, report.toString());
+        println((enable ? "REA enabled analyzers: " : "REA disabled analyzers: ") + report);
     }
 
     static IllegalArgumentException rejected(String setting, String constraint) {
