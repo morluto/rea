@@ -120,6 +120,7 @@ it("keeps package, build and fixture inputs for runtime verifier checkouts", asy
       "scripts/ci/portable-build-cache.mjs",
       "scripts/prepare.mjs",
       "scripts/verify-browser-runtime.mjs",
+      "scripts/verify-real-browser.mjs",
       "scripts/verify/managed/conformance.mjs",
       entry,
     ]);

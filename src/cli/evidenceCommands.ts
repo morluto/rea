@@ -14,6 +14,7 @@ import { z } from "zod";
 import {
   compareEvidenceBundlesCommand,
   exportEvidenceBundleCommand,
+  evidenceHtmlCommand,
   importEvidenceBundleCommand,
 } from "../application/EvidenceBundleCommands.js";
 import { clusterArtifactEvidenceCommand } from "../application/artifacts/ArtifactFamilyClusteringCommand.js";
@@ -28,6 +29,15 @@ import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
 import { localPathStringSchema } from "../domain/localPath.js";
 
 export const registerEvidenceCommands = (
+  cli: CliInstance,
+  logger: Logger,
+): void => {
+  registerEvidenceFileCommands(cli, logger);
+  registerArtifactClustering(cli, logger);
+  registerBundleComparison(cli, logger);
+};
+
+const registerEvidenceFileCommands = (
   cli: CliInstance,
   logger: Logger,
 ): void => {
@@ -91,6 +101,26 @@ export const registerEvidenceCommands = (
       ],
     },
   );
+  registerCliCommand(cli, CLI_COMMANDS.evidenceHtml, {
+    description:
+      "Validate an Evidence bundle and write a self-contained interactive HTML report. Includes all data without redaction. Requires a new output file.",
+    reportFormats: CLI_SINGLE_REPORT_FORMATS,
+    args: z.object({
+      source: localPathStringSchema.describe(
+        "Existing Evidence bundle JSON path",
+      ),
+      output: localPathStringSchema.describe("New HTML report path"),
+    }),
+    run: ({ args }) =>
+      withCommandCancellation((signal) =>
+        logCliResult(logger, "evidence-html", "Analysis failed", () =>
+          evidenceHtmlCommand(args.source, args.output, signal),
+        ),
+      ),
+  });
+};
+
+const registerArtifactClustering = (cli: CliInstance, logger: Logger): void => {
   registerContractCommand(
     cli,
     logger,
@@ -151,6 +181,9 @@ export const registerEvidenceCommands = (
       });
     },
   );
+};
+
+const registerBundleComparison = (cli: CliInstance, logger: Logger): void => {
   registerCliCommand(
     cli,
     CLI_COMMANDS.compare,

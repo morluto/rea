@@ -8,9 +8,11 @@ import {
   mkdir,
   readFile,
   readdir,
+  realpath,
   writeFile,
 } from "node:fs/promises";
-import { join, sep } from "node:path";
+import { join, resolve, sep } from "node:path";
+import { pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
 
 import { expect } from "vitest";
@@ -29,51 +31,12 @@ import {
   ANALYSIS_SNAPSHOT_TARGET,
 } from "../../../src/domain/analysisSnapshot.fixture.js";
 import {
-  createResidualUnknown,
-  updateResidualUnknown,
-} from "../../../src/domain/residualUnknown.js";
+  revisionBundle,
+  hostileText,
+  htmlBundle,
+} from "../../../scripts/lib/browser-evidence-report-fixture.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
-
-const revisionBundle = () => {
-  const records = ["open", "investigate"].map((operation) =>
-    createEvidence(
-      unknownTarget("not-observed"),
-      { id: "fixture", name: "Fixture", version: "1" },
-      { operation, parameters: {}, result: { observed: operation } },
-    ),
-  );
-  const [opened, investigated] = records;
-  if (opened === undefined || investigated === undefined)
-    throw new Error("Missing mutation Evidence");
-  const details = {
-    severity: "high" as const,
-    supporting_evidence_ids: [],
-    contradicting_evidence_ids: [],
-    required_authority: null,
-    required_confidence: "observed" as const,
-    required_environment: null,
-    recommended_probes: [],
-    relationships: [],
-  };
-  const initial = createResidualUnknown(
-    { question: "How is this input handled?", domain: "protocol", ...details },
-    opened.evidence_id,
-    null,
-  );
-  const revised = updateResidualUnknown(
-    initial,
-    {
-      unknown_id: initial.unknown_id,
-      expected_revision: initial.revision,
-      status: "investigating",
-      ...details,
-      resolution: null,
-    },
-    investigated.evidence_id,
-  );
-  return createEvidenceBundle(records, [initial, revised]);
-};
 
 cliTest(
   "exports continuation and final offsets with ordinary and compact delimited Evidence summaries",
@@ -174,6 +137,133 @@ cliTest(
 );
 
 cliTest(
+  "publishes deterministic, inert HTML with an authenticated bundle and a byte receipt",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-html-");
+    const bundle = htmlBundle("🧭".repeat(40_000) + hostileText);
+    const source = join(root, "bundle.json");
+    await writeFile(source, JSON.stringify(bundle));
+    const render = async (name: string) => {
+      const output = join(root, name);
+      const result = await cli.run({
+        arguments: ["evidence-html", source, output, "--json"],
+      });
+      expect(result.exitCode, result.stderr).toBe(0);
+      const html = await readFile(output, "utf8");
+      expect(result.json).toMatchObject({
+        path: output,
+        bytes: Buffer.byteLength(html),
+        records: 3,
+        unknowns: 2,
+      });
+      return html;
+    };
+    const html = await render("one.html");
+    expect(await render("two.html")).toBe(html);
+    const payload =
+      /<script type="application\/json" id="bundle">([^<]*)<\/script>/u.exec(
+        html,
+      )?.[1];
+    expect(JSON.parse(payload ?? "")).toEqual(bundle);
+    expect(html).not.toContain(hostileText);
+    expect(html).toContain("default-src 'none'");
+    for (const tag of ["style", "script"]) {
+      const body = html.split("<" + tag + ">")[1]?.split("</" + tag + ">")[0];
+      if (!body) throw new Error("Missing " + tag);
+      const digest = createHash("sha256").update(body).digest("base64");
+      expect(html).toContain(tag + "-src 'sha256-" + digest + "'");
+    }
+  },
+);
+
+cliTest(
+  "refuses altered Evidence, incompatible output formats and existing report destinations",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-html-refused-");
+    const source = join(root, "bundle.json");
+    const output = join(root, "report.html");
+    const bundle = htmlBundle();
+    const render = (path: string, ...flags: string[]) =>
+      cli.run({ arguments: ["evidence-html", source, path, ...flags] });
+    await writeFile(
+      source,
+      JSON.stringify({
+        ...bundle,
+        records: bundle.records.map((record) => ({
+          ...record,
+          normalized_result: null,
+        })),
+      }),
+    );
+    const altered = await render(output, "--json");
+    expect(altered.exitCode).toBe(1);
+    expect(altered.json).toMatchObject({ code: "evidence_integrity_mismatch" });
+    await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
+    const encoded = JSON.stringify(bundle);
+    await writeFile(source, encoded);
+    expect((await render(output, "--format=jsonl")).exitCode).toBe(1);
+    await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
+    await writeFile(output, "previous");
+    for (const path of [source, output]) {
+      const collision = await render(path, "--json");
+      expect(collision.exitCode).toBe(1);
+      expect(collision.json).toMatchObject({
+        details: { reason: "exists", path },
+        message: expect.not.stringContaining("overwrite"),
+      });
+    }
+    expect(await readFile(source, "utf8")).toBe(encoded);
+    expect(await readFile(output, "utf8")).toBe("previous");
+    expect((await readdir(root)).sort()).toEqual([
+      "bundle.json",
+      "report.html",
+    ]);
+  },
+);
+
+cliTest.for(["staging", "publication", "cleanup"] as const)(
+  "reports only committed HTML on cancellation during %s",
+  async (phase, { cli }) => {
+    const root = await createTestTempDirectory("rea-html-interrupt-");
+    const source = join(root, "bundle.json");
+    const output = join(root, "report.html");
+    await writeFile(source, JSON.stringify(createEvidenceBundle([])));
+    const result = await cli.run({
+      arguments: ["evidence-html", source, output, "--json"],
+      environment: {
+        NODE_OPTIONS: `--import=${pathToFileURL(resolve("tests/fixtures/evidencePublicationPreload.mjs")).href}`,
+        REA_TEST_EVIDENCE_PUBLICATION: JSON.stringify({
+          prefix: join(await realpath(root), ".rea-write-"),
+          marker: join(root, "signal.json"),
+          phase,
+          signal: "SIGINT",
+          delivery: process.platform === "win32" ? "event" : "os",
+        }),
+      },
+    });
+    expect(result.exitCode).toBe(130);
+    expect(result.json).toMatchObject({
+      code: "cancelled",
+      details: { operation: "evidence_html", cleanup: "complete" },
+    });
+    const files = await readdir(root);
+    expect(files.filter((name) => name.startsWith(".rea-write-"))).toEqual([]);
+    if (phase === "staging") {
+      expect(files).not.toContain("report.html");
+      expect(result.json).not.toHaveProperty("details.diagnostics");
+    } else {
+      const bytes = await readFile(output);
+      expect(bytes.toString("utf8")).toContain("</html>");
+      expect(result.json).toMatchObject({
+        details: {
+          diagnostics: { html_report: { path: output, bytes: bytes.length } },
+        },
+      });
+    }
+  },
+);
+
+cliTest(
   "explains whole-bundle export and rejects JSON Lines before overwriting",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-export-report-");
@@ -214,6 +304,8 @@ cliTest(
     await writeFile(join(root, "bundle.json"), encoded);
     for (const [args, field] of [
       [["evidence-import", ""], "path"],
+      [["evidence-html", "", "refused.html"], "source"],
+      [["evidence-html", "bundle.json", ""], "output"],
       [["evidence-export", "", "refused.json"], "source"],
       [["evidence-export", "bundle.json", ""], "output"],
       [["compare", "", "bundle.json"], "left"],
@@ -317,6 +409,7 @@ cliTest(
     const ajv = new Ajv2020({ strict: false, validateFormats: false });
     for (const [command, valid] of [
       ["evidence-import", { path: " bundle.json" }],
+      ["evidence-html", { source: " bundle.json", output: " report.html" }],
       ["evidence-export", { source: " bundle.json", output: " exported.json" }],
       ["compare", { left: " bundle.json", right: " other.json" }],
     ] as const) {
