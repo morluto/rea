@@ -74,7 +74,7 @@ describe("successful CLI token windows", () => {
       meta: "## meta",
     },
   ])(
-    "preserves absent and present selections in fitting full-output $format windows",
+    "preserves absent and present selections in full-output $format windows",
     async ({ flags, data, meta }) => {
       const render = async (field: string, ...windowFlags: string[]) => {
         const { output, text } = captureResultOutput([
@@ -98,6 +98,7 @@ describe("successful CLI token windows", () => {
         if (field === "missing") {
           expect(whole).not.toContain(data);
           expect(whole).not.toContain("undefined");
+          expect(await render(field, "--token-offset", "2")).toBe(whole);
         } else expect(whole).toContain(data);
         for (const [flag, number] of [
           ["--token-limit", "1000"],
@@ -108,6 +109,13 @@ describe("successful CLI token windows", () => {
       }
     },
   );
+
+  it("distinguishes empty input from a page past the last token", async () => {
+    const empty = await renderWindow("", 2, 10, true);
+    expect(empty.text).toBe(expectedWindowText("", true));
+    const pastEnd = await renderWindow("one", 2, 10, true);
+    expect(pastEnd.text).toContain("showing tokens 1–1 of 1");
+  });
 
   it("preserves an existing final newline when the whole result fits", async () => {
     const page = await renderWindow("abcdefghij\n", 0, 1000);

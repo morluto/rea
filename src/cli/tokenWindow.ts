@@ -15,7 +15,7 @@ export const sliceTextByTokenWindow = (
 ): TokenWindow => {
   const total = estimateTokenCount(text);
   const end = limit === undefined ? total : offset + limit;
-  if (offset === 0 && end >= total)
+  if (text === "" || (offset === 0 && end >= total))
     return { text, total, start: 0, end: total, truncated: false };
 
   const actualEnd = Math.min(end, total);
