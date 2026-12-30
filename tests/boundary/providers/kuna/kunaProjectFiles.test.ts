@@ -373,6 +373,10 @@ describe("Kuna streaming line-scanner single-chunk fast-path refusals", () => {
           singleExpected,
         );
         expect(await scan(chunked(singleChunk, 7))).toEqual(singleExpected);
+        const unterminated = singleChunk.subarray(0, -1);
+        expect(await scan(chunked(unterminated, unterminated.length))).toEqual(
+          singleExpected,
+        );
         expect(
           await scan(
             (async function* () {
