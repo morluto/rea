@@ -86,6 +86,15 @@ const resourceUri = (reference: string, base?: string): string | undefined => {
   }
 };
 
+const rootBaseUri = (
+  id: unknown,
+  dialect: Dialect | undefined,
+): string | undefined => {
+  const document =
+    dialect === "draft-07" && typeof id === "string" ? id.split("#", 1)[0] : id;
+  return isValidResourceId(document) ? resourceUri(document) : undefined;
+};
+
 const pushObjectChildren = (
   items: readonly unknown[],
   scope: JsonSchemaScope,
@@ -143,14 +152,9 @@ export class JsonSchemaReferences {
   >();
 
   constructor(root: SchemaObject) {
-    const baseUri = isValidResourceId(root.$id)
-      ? resourceUri(root.$id)
-      : undefined;
-    this.rootScope = {
-      root,
-      baseUri,
-      dialect: dialectOf(root, "draft-2020-12"),
-    };
+    const dialect = dialectOf(root, "draft-2020-12");
+    const baseUri = rootBaseUri(root.$id, dialect);
+    this.rootScope = { root, baseUri, dialect };
     if (baseUri !== undefined) this.#identities.set(baseUri, this.rootScope);
     this.#collectReferenceSites(root);
   }

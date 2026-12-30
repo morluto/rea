@@ -357,7 +357,9 @@ export const rootUnionSchemaForReduction = (
           hasAdvertisedInputDialectViolation(
             {
               type: "object",
-              properties: { [name]: property },
+              properties: {
+                [name]: { type: property.type, items: property.items },
+              },
             },
             { skipRootBounds: true },
           )

@@ -887,6 +887,35 @@ it.each(["$dynamicRef", "$recursiveRef"])(
   },
 );
 
+it.each(["#root", "#root.v1", ""])(
+  "retains the document URI of a Draft 7 root with suffix %j",
+  (suffix) => {
+    const document = "https://example.test/schema/root.json";
+    const source = {
+      $schema: schemaUri("draft-07"),
+      $id: document + suffix,
+      type: "object",
+      definitions: { text: { type: "string" } },
+      properties: {
+        a: { $ref: document + "#/definitions/text" },
+        b: { $ref: "root.json#/definitions/text" },
+      },
+    };
+    checkExpansion("draft-07", source, [
+      {},
+      { a: "text", b: "label" },
+      { a: 1 },
+      { b: false },
+    ]);
+    const { schema } = compactAtAdvertisedBudget(source);
+    expect(hasAdvertisedInputDialectViolation(schema)).toBe(false);
+    expect(schema.properties).toMatchObject({
+      a: { type: "string" },
+      b: { type: "string" },
+    });
+  },
+);
+
 it.each(["", "#legacy", "https://example.test/root.json"])(
   "does not invent a pointer resource for an aliased or ambiguous nested ID %j",
   (id) => {

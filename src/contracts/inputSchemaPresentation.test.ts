@@ -2,6 +2,7 @@ import { expect, it, onTestFinished } from "vitest";
 import { z } from "zod";
 
 import {
+  ADVERTISED_DESCRIPTION_MAX_CHARACTERS,
   ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
   hasAdvertisedInputDialectViolation,
 } from "./advertisedDialect.js";
@@ -870,6 +871,57 @@ it.each(["oneOf", "anyOf"] as const)(
         expect(validate(projected, value)).toBe(valid);
         if (valid) expect(validate(compact, value)).toBe(true);
       }
+    }
+  },
+);
+
+it.each(["anyOf", "oneOf"] as const)(
+  "preserves typed array fields when shortening %s branch descriptions",
+  (keyword) => {
+    const validate = schemaValidator();
+    const prefix = "a".repeat(ADVERTISED_DESCRIPTION_MAX_CHARACTERS - 2);
+    const exact = prefix + "😀";
+    const items = { type: "number" };
+    for (const description of [exact, exact + "x", exact.repeat(8)]) {
+      const schema = {
+        [keyword]: [
+          {
+            type: "object",
+            properties: { values: { type: "array", items, description } },
+            required: ["values"],
+          },
+          {
+            type: "object",
+            properties: { name: { type: "string" } },
+            required: ["name"],
+            additionalProperties: false,
+          },
+        ],
+      };
+      const { schema: compact, guidance } = compactAdvertisedInputSchema(
+        schema,
+        5000,
+      );
+      expect(compact).toMatchObject({
+        properties: {
+          values: {
+            type: "array",
+            items,
+            description: description === exact ? exact : prefix + "…",
+          },
+        },
+      });
+      expect(hasAdvertisedInputDialectViolation(compact)).toBe(false);
+      expect(guidance).toContainEqual(
+        expect.stringContaining(
+          "Provide a complete input group: values; name.",
+        ),
+      );
+      for (const input of [{ values: [] }, { values: [1.5] }, { name: "x" }]) {
+        expect(validate(schema, input)).toBe(true);
+        expect(validate(compact, input)).toBe(true);
+      }
+      expect(validate(compact, { values: ["x"] })).toBe(false);
     }
   },
 );
