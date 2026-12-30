@@ -360,3 +360,118 @@ it.each(["anyOf", "oneOf"])(
     }
   },
 );
+
+it.each(["anyOf", "oneOf"] as const)(
+  "keeps a referenced %s branch's resource at exactly one location",
+  (keyword) => {
+    const field = { $id: "sub.json", type: "string", default: "blue" };
+    for (const property of [field, { type: "array", items: field }]) {
+      const canonical = {
+        $id: "https://example.test/input.json",
+        $defs: {
+          branch: {
+            type: "object",
+            properties: { a: property },
+            required: ["a"],
+            additionalProperties: false,
+          },
+        },
+        [keyword]: [
+          { $ref: "#/$defs/branch" },
+          {
+            type: "object",
+            properties: { b: { $ref: "sub.json" } },
+            required: ["b"],
+            additionalProperties: false,
+          },
+        ],
+      };
+      const schema = presentInputJsonSchema(canonical, () => undefined);
+      expect(schema).toHaveProperty(keyword);
+      const validate = schemaValidator();
+      const small = compactAdvertisedInputSchema(schema, 5000).schema;
+      expect(small).toMatchObject({ properties: { b: { type: "string" } } });
+      for (const value of [
+        { a: "ok" },
+        { a: ["ok"] },
+        { b: "ok" },
+        { b: 1 },
+        {},
+      ]) {
+        const allowed = validate(canonical, value);
+        expect(validate(schema, value)).toBe(allowed);
+        if (allowed) expect(validate(small, value)).toBe(true);
+      }
+    }
+  },
+);
+it("preserves intersecting root unions when one declares a resource the other references", () => {
+  const canonical = {
+    $id: "https://example.test/input.json",
+    anyOf: [
+      {
+        type: "object",
+        properties: { a: { type: "number" } },
+        required: ["a"],
+        additionalProperties: false,
+      },
+      {
+        type: "object",
+        properties: { b: { $ref: "sub.json" } },
+        required: ["b"],
+        additionalProperties: false,
+      },
+    ],
+    oneOf: [
+      {
+        type: "object",
+        properties: { owner: { $id: "sub.json", type: "string" } },
+        required: ["owner"],
+      },
+      {},
+    ],
+  };
+  const schema = presentInputJsonSchema(canonical, () => undefined);
+  expect(schema).toHaveProperty("oneOf");
+  expect(schema).toHaveProperty("anyOf");
+  const validate = schemaValidator();
+  for (const value of [
+    { a: 7 },
+    { b: "ok" },
+    { b: false },
+    { owner: "ok" },
+    {},
+  ])
+    expect(validate(schema, value)).toBe(validate(canonical, value));
+  expect(compactAdvertisedInputSchema(schema, 5000).schema).toMatchObject({
+    properties: { b: { type: "string" } },
+  });
+});
+it("keeps literal $id data from blocking presentation of a referenced branch", () => {
+  const canonical = {
+    $defs: {
+      branch: {
+        type: "object",
+        properties: {
+          a: { type: "object", default: { $id: "not-a-resource" } },
+        },
+        required: ["a"],
+        additionalProperties: false,
+      },
+    },
+    oneOf: [
+      { $ref: "#/$defs/branch" },
+      {
+        type: "object",
+        properties: { b: { type: "string" } },
+        required: ["b"],
+        additionalProperties: false,
+      },
+    ],
+  };
+  const schema = presentInputJsonSchema(canonical, () => undefined);
+  expect(schema).not.toHaveProperty("oneOf");
+  expect(schema).toMatchObject({
+    properties: { a: { type: "object" }, b: { type: "string" } },
+  });
+});
