@@ -42,6 +42,12 @@ const CURSOR_INSTEAD_OF_NEXT_CURSOR = argumentCorrection(
   " with the non-empty token returned by the previous page",
 );
 
+const OFFSET_INSTEAD_OF_NEXT_OFFSET = argumentCorrection(
+  "next_offset",
+  "offset",
+  " with the next_offset returned by the previous page",
+);
+
 const semanticQueryAction =
   "Supply a 'query' object with 'seed' and 'direction'.";
 
@@ -76,6 +82,28 @@ const textCorrection = (
   }
 };
 
+const pageCorrection = (
+  key: "next_cursor" | "next_offset",
+  fields: Readonly<Record<string, unknown>>,
+  value: unknown,
+): ArgumentMistakeGuidance | undefined => {
+  const hint =
+    key === "next_cursor"
+      ? CURSOR_INSTEAD_OF_NEXT_CURSOR
+      : OFFSET_INSTEAD_OF_NEXT_OFFSET;
+  const field = argumentType(fields[hint.expected]);
+  if (key === "next_cursor") {
+    if (
+      !(field instanceof z.ZodString) ||
+      typeof value !== "string" ||
+      value.length === 0
+    )
+      return undefined;
+  } else if (!(field instanceof z.ZodNumber) || typeof value !== "number")
+    return undefined;
+  return field.safeParse(value).success ? hint : undefined;
+};
+
 export const knownArgumentMistakeGuidance = (
   operation: string,
   argumentName: string,
@@ -85,16 +113,8 @@ export const knownArgumentMistakeGuidance = (
   if (!(schema instanceof z.ZodObject)) return undefined;
   const fields: Readonly<Record<string, unknown>> = schema.shape;
   if (Object.hasOwn(fields, argumentName)) return undefined;
-  if (argumentName === "next_cursor") {
-    const cursor = argumentType(fields.cursor);
-    const token = argumentAt(argumentName);
-    return cursor instanceof z.ZodString &&
-      typeof token === "string" &&
-      token.length > 0 &&
-      cursor.safeParse(token).success
-      ? CURSOR_INSTEAD_OF_NEXT_CURSOR
-      : undefined;
-  }
+  if (argumentName === "next_cursor" || argumentName === "next_offset")
+    return pageCorrection(argumentName, fields, argumentAt(argumentName));
   if (
     operation === "search_instructions" &&
     INSTRUCTION_QUERY_ALIASES.has(argumentName) &&

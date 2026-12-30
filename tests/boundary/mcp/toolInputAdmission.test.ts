@@ -183,6 +183,43 @@ mcpTest(
       ]);
       expect(refusal.remediation.action).not.toContain("Use 'cursor'");
     }
+    for (const next_offset of [0, 20]) {
+      const { error } = parseMcpToolError(
+        await client.callTool({
+          name: "list_unknowns",
+          arguments: { next_offset },
+        }),
+      );
+      expect(error.details).toMatchObject({
+        issues: [
+          {
+            path: ["next_offset"],
+            reason: "unknown_argument",
+            expected: "offset",
+          },
+        ],
+      });
+      expect(error.remediation.action).toContain("Use 'offset'");
+    }
+    for (const [name, args] of [
+      ["list_unknowns", { offset: 0, next_offset: 20 }],
+      ["list_unknowns", { next_offset: null }],
+      ["list_unknowns", { next_offset: "20" }],
+      ["list_unknowns", { next_offset: -1 }],
+      ["list_unknowns", { next_offset: 1.5 }],
+      ["list_unknowns", { next_offset: Number.MAX_SAFE_INTEGER + 1 }],
+      ["search_guidance", { query: "module", next_offset: 20 }],
+    ] as const) {
+      const { error } = parseMcpToolError(
+        await client.callTool({ name, arguments: args }),
+      );
+      expect(error.details, JSON.stringify(args)).toHaveProperty("issues", [
+        { path: ["next_offset"], reason: "unknown_argument" },
+      ]);
+      expect(error.remediation.action, JSON.stringify(args)).not.toContain(
+        "Use 'offset'",
+      );
+    }
     const structured = parseMcpToolError(
       await client.callTool({
         name: "trace_javascript_semantics",
@@ -208,6 +245,13 @@ mcpTest(
   async ({ mcp }) => {
     const server = createServer();
     const ok = async (): Promise<CallToolResult> => ({ content: [] });
+    server.registerTool(
+      "list_unknowns",
+      {
+        inputSchema: z.strictObject({ offset: z.int().positive().optional() }),
+      },
+      ok,
+    );
     server.registerTool(
       "list_labels",
       { inputSchema: z.strictObject({ address: z.string().optional() }) },
@@ -287,11 +331,21 @@ mcpTest(
     const inspect = async (name: string, args: Record<string, unknown>) =>
       parseMcpToolError(await client.callTool({ name, arguments: args })).error
         .details;
+    expect(await inspect("list_unknowns", { next_offset: 1 })).toMatchObject({
+      issues: [
+        {
+          path: ["next_offset"],
+          reason: "unknown_argument",
+          expected: "offset",
+        },
+      ],
+    });
     expect(await inspect("list_labels", { procedure: "name" })).toMatchObject({
       issues: [{ path: ["procedure"], expected: "address" }],
     });
     for (const [name, args, path] of [
       ["list_labels", { address: "here", procedure: "name" }, ["procedure"]],
+      ["list_unknowns", { next_offset: 0 }, ["next_offset"]],
       ["read_bytes", { procedure: "init" }, ["procedure"]],
       ["search_guidance", { pattern: "abc" }, ["pattern"]],
       ["search_strings", { input: { query: "abc" } }, ["input", "query"]],

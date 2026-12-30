@@ -1,3 +1,4 @@
+import { shellQuote } from "../../../src/domain/desktop/shellQuote.js";
 import { createFakeJdk } from "../../fixtures/android/jadxJavaHome.js";
 import {
   HOST_PLATFORM,
@@ -14,6 +15,7 @@ import {
   readFile,
   realpath,
   symlink,
+  unlink,
   writeFile,
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -305,27 +307,41 @@ it("distinguishes a runnable JRE from a missing Java executable", async () => {
   });
 });
 
-it("preserves exact Java probe output and marks max-buffer capture as truncated", async () => {
-  const root = await createTestTempDirectory("rea-jadx-output-");
+const moduleProbe = async (program: string) => {
+  const root = await createTestTempDirectory("rea-jadx-probe-");
   const jar = join(root, "jadx-headless-mcp.jar");
   const javaHome = join(root, "fake-jdk");
-  const bin = join(javaHome, "bin");
-  const java = join(bin, "java");
-  await mkdir(bin, { recursive: true });
+  const java = join(javaHome, "bin", "java");
+  await mkdir(dirname(java), { recursive: true });
   await writeJadxJarInventory(jar);
-  await writeFile(
+  await writeShellStub(
     java,
-    `#!/bin/sh\nexec ${process.execPath} -e 'process.stdout.write("x".repeat(2 * 1024 * 1024))'\n`,
+    `printf '%s' "$$" > "$0.pid"
+exec ${shellQuote(process.execPath)} -e ${shellQuote(program)}
+`,
   );
-  await chmod(java, 0o700);
+  return { java, environment: { REA_JADX_MCP_JAR: jar, JAVA_HOME: javaHome } };
+};
 
+const expectProbeStopped = async (java: string) => {
+  const pid = Number(await readFile(`${java}.pid`, "utf8"));
+  expect(Number.isSafeInteger(pid) && pid > 0).toBe(true);
+  expect(await processHasStopped(pid)).toBe(true);
+  await unlink(`${java}.pid`);
+};
+
+it("preserves exact Java probe output and marks max-buffer capture as truncated", async () => {
+  const { java, environment } = await moduleProbe(
+    'process.stdout.write("x".repeat(2 * 1024 * 1024))',
+  );
   const failure = await resolveConfiguration(
-    { REA_JADX_MCP_JAR: jar, JAVA_HOME: javaHome },
+    environment,
     "inspect_android_package",
   ).then(
     () => undefined,
     (cause: unknown) => cause,
   );
+  await expectProbeStopped(java);
   expect(failure).toBeInstanceOf(AnalysisCapabilityUnavailableError);
   if (!(failure instanceof AnalysisCapabilityUnavailableError)) return;
   expect(failure.reason).toContain("1048576-byte");
@@ -337,12 +353,7 @@ it("preserves exact Java probe output and marks max-buffer capture as truncated"
     truncated: true,
   });
   expect(failure.capturedOutput?.stdout.length).toBeLessThan(2 * 1024 * 1024);
-  await expect(
-    inspectJadxAvailability({
-      REA_JADX_MCP_JAR: jar,
-      JAVA_HOME: javaHome,
-    }),
-  ).resolves.toMatchObject({
+  await expect(inspectJadxAvailability(environment)).resolves.toMatchObject({
     status: "unavailable",
     code: "version_unresolved",
     diagnostics: {
@@ -351,6 +362,7 @@ it("preserves exact Java probe output and marks max-buffer capture as truncated"
       output_truncated: true,
     },
   });
+  await expectProbeStopped(java);
 });
 
 it("distinguishes an unreported Java version from an unsupported old version", async () => {
@@ -396,17 +408,13 @@ it("distinguishes an unreported Java version from an unsupported old version", a
 });
 
 it("reports a killed Java probe as unresolved instead of missing runtime", async () => {
-  const root = await createTestTempDirectory("rea-jadx-timeout-");
-  const jar = join(root, "jadx-headless-mcp.jar");
-  const java = join(root, "fake-jdk", "bin", "java");
-  await mkdir(dirname(java), { recursive: true });
-  await writeJadxJarInventory(jar);
-  await writeShellStub(java, "exec sleep 30\n");
-
-  const availability = await inspectJadxAvailability(
-    { REA_JADX_MCP_JAR: jar, JAVA_HOME: join(root, "fake-jdk") },
-    { timeoutMs: 300 },
+  const { java, environment } = await moduleProbe(
+    "setTimeout(() => process.exit(97), 30_000)",
   );
+  const availability = await inspectJadxAvailability(environment, {
+    timeoutMs: 300,
+  });
+  await expectProbeStopped(java);
   expect(availability).toMatchObject({
     status: "unavailable",
     code: "version_unresolved",

@@ -1489,6 +1489,10 @@ to `--mft-record-start` with `--mft-record-limit` between 1 and 32. The default
 limit of zero can leave the next index at zero. A `null` continuation means
 that table has no further page. Check the last journal coverage row for
 decoding errors before assuming the reader reached the end of the file.
+For `search-bytes` and `search-instructions`, follow `pagination.next_cursor`
+for matches and for the byte ranges examined on each page (`searched.blocks`).
+Export skipped blocks and instruction scope ranges once. These describe the
+whole search scope and have empty `pagination` metadata.
 For `trace-native-values`, use `pagination.next_offset` for `normalized_result.nodes`
 and the `edges` sourced by those nodes. Export `procedures` and `unknowns` once.
 They span all node pages and have no continuation offset. A truncated traversal

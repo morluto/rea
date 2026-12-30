@@ -19,13 +19,12 @@ export const expectRetainedDescriptor = (
   operation: string,
   additionalResources: readonly string[] = [],
 ): void => {
-  expect(result).toMatchObject({
-    ok: false,
-    error: {
-      cleanupIncomplete: true,
-      cleanupResources: [cleanup.path, ...additionalResources],
-      operation,
-    },
+  if (result.ok) throw new Error("Expected retained descriptor");
+  expect(projectAnalysisError(result.error).code).toBe("cleanup_incomplete");
+  expect(result.error).toMatchObject({
+    cleanupIncomplete: true,
+    cleanupResources: [cleanup.path, ...additionalResources],
+    operation,
   });
   expect(cleanup.handles).toHaveLength(1);
   expect(cleanup.handles[0]?.fd).toBeGreaterThanOrEqual(0);
@@ -101,10 +100,35 @@ export const expectCancellationDuringRetry = async <T>(
     });
     expect(outcome.error.cause).toBe(reason);
     stillHeld(retained);
+    return outcome.error;
   } finally {
     waiting.abort();
     gate.release();
     await inspection;
+  }
+};
+
+export const expectWaitingDescriptorCancellation = async (
+  cleanup: DescriptorCloseFailure,
+  inspect: (signal: AbortSignal) => Promise<Result<unknown, AnalysisError>>,
+) => {
+  const [retained] = cleanup.handles;
+  if (retained === undefined) throw new Error("Expected retained descriptor");
+  const retry = phaseGate<FileHandle>();
+  const close = retained.close.bind(retained);
+  retained.close = async () => {
+    await retry.hold(retained);
+    await close();
+  };
+  try {
+    return await expectCancellationDuringRetry(retry, inspect, (held) => {
+      expect(held).toBe(retained);
+      expect(cleanup.handles).toHaveLength(1);
+      expect(retained.fd).toBeGreaterThanOrEqual(0);
+    });
+  } finally {
+    retry.release();
+    retained.close = close;
   }
 };
 
@@ -132,30 +156,16 @@ export const expectDescriptorRetryCancellation = async <
     await vi.importActual<typeof import("node:fs/promises")>(
       "node:fs/promises",
     );
-  const retry = phaseGate<FileHandle>();
   const handles: FileHandle[] = [];
   const cleanup = { path: input.path, denied: true, handles };
   openFile.mockImplementation(withDescriptorCloseFailure(real, cleanup).open);
   try {
     const first = await provider.inspect(input);
     expectRetainedDescriptor(first, cleanup, operation);
-    const retained = handles[0];
-    if (first.ok || retained === undefined)
-      throw new Error("Expected retained descriptor");
+    if (first.ok) throw new Error("Expected retained descriptor");
     cleanup.denied = false;
-    const close = retained.close.bind(retained);
-    retained.close = async () => {
-      await retry.hold(retained);
-      await close();
-    };
-    await expectCancellationDuringRetry(
-      retry,
-      (signal) => provider.inspect(input, { signal }),
-      (held) => {
-        expect(held).toBe(retained);
-        expect(handles).toHaveLength(1);
-        expect(retained.fd).toBeGreaterThanOrEqual(0);
-      },
+    await expectWaitingDescriptorCancellation(cleanup, (signal) =>
+      provider.inspect(input, { signal }),
     );
     const recovered = await provider.inspect(input);
     if (!recovered.ok) throw recovered.error;
@@ -164,7 +174,6 @@ export const expectDescriptorRetryCancellation = async <
     return recovered.value;
   } finally {
     cleanup.denied = false;
-    retry.release();
     try {
       await provider.close();
     } finally {

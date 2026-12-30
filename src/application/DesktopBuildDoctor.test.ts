@@ -6,6 +6,16 @@ import { runDoctor, type DoctorHost } from "./Doctor.js";
 import type { DoctorCheck } from "../ports/DoctorProviderInspection.js";
 import type { DesktopBuildFacts } from "../ports/DesktopBuildHost.js";
 
+const registration = (
+  facts: Partial<DesktopBuildFacts["registrations"][number]> = {},
+) => ({
+  client: "claude_code" as const,
+  registered: true,
+  unrecorded: [],
+  unresolved: [],
+  ...facts,
+});
+
 const ready: DesktopBuildFacts = {
   ps: { found: true, detail: "/usr/bin/ps" },
   docker: { status: "found", path: "/usr/bin/docker", source: "path" },
@@ -22,9 +32,7 @@ const ready: DesktopBuildFacts = {
     source: "cache",
     status: "current",
   },
-  registrations: [
-    { client: "claude_code", registered: true, unrecorded: [], unresolved: [] },
-  ],
+  registrations: [registration()],
   environmentSettings: [],
   solveEndpoint: "LITELLM_BASE_URL and LITELLM_API_KEY",
   leftoverContainers: [],
@@ -241,20 +249,11 @@ describe("desktop build registration checks", () => {
     const report = await diagnose(
       buildHost({
         registrations: [
-          {
-            client: "claude_code",
-            registered: true,
-            unrecorded: [],
-            unresolved: [],
-            runner: { status: "current" },
-          },
-          {
+          registration({ runner: { status: "current" } }),
+          registration({
             client: "cursor",
-            registered: true,
-            unrecorded: [],
-            unresolved: [],
             runner: { status: "stale", version: "0.0.1" },
-          },
+          }),
         ],
       }),
     );
@@ -270,12 +269,7 @@ describe("desktop build registration checks", () => {
     const report = await diagnose(
       buildHost({
         registrations: [
-          {
-            client: "claude_code",
-            registered: true,
-            unrecorded: [],
-            unresolved: ["REA_AGENT_ENV_COMMAND"],
-          },
+          registration({ unresolved: ["REA_AGENT_ENV_COMMAND"] }),
         ],
       }),
     );
@@ -293,14 +287,10 @@ describe("desktop build registration checks", () => {
     const report = await diagnose(
       buildHost({
         registrations: [
-          {
-            client: "claude_code",
-            registered: true,
-            unrecorded: [],
-            unresolved: [],
+          registration({
             differing: ["REA_AGENT_ENV_COMMAND"],
             runner: { status: "current" },
-          },
+          }),
         ],
       }),
     );
@@ -323,15 +313,7 @@ describe("desktop build registration settings", () => {
     ]) {
       const check = await failed(
         buildHost({
-          registrations: [
-            {
-              client: "claude_code",
-              registered: true,
-              unrecorded: [],
-              unresolved: [],
-              ...fact,
-            },
-          ],
+          registrations: [registration({ ...fact })],
         }),
         "desktop_build-registration",
       );
@@ -344,15 +326,12 @@ describe("desktop build registration settings", () => {
     const check = await failed(
       buildHost({
         registrations: [
-          {
-            client: "claude_code",
-            registered: true,
+          registration({
             unrecorded: [
               "REA_DOCKER_COMMAND",
               "REA_BUILD_COMPUTER_REA_ARCHIVE",
             ],
-            unresolved: [],
-          },
+          }),
         ],
         environmentSettings: ["REA_DOCKER_COMMAND"],
       }),
@@ -378,12 +357,7 @@ describe("desktop build registration settings", () => {
     const report = await diagnose(
       buildHost({
         registrations: [
-          {
-            client: "claude_code",
-            registered: true,
-            unrecorded: ["REA_AGENT_ENV_COMMAND"],
-            unresolved: [],
-          },
+          registration({ unrecorded: ["REA_AGENT_ENV_COMMAND"] }),
         ],
         environmentSettings: ["REA_AGENT_ENV_COMMAND"],
       }),

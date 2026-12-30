@@ -126,6 +126,9 @@ import { inspectModelArtifactInputSchema } from "../../../src/domain/model/model
 import { ModelArtifactProvider } from "../../../src/model/ModelArtifactProvider.js";
 import { inspectProvisioningProfileInputSchema } from "../../../src/domain/apple/provisioningProfile.js";
 import { ProvisioningProfileProvider } from "../../../src/native/apple/ProvisioningProfileProvider.js";
+import { inspectBinaryHardeningInputSchema } from "../../../src/domain/native/binaryHardening.js";
+import { BinaryHardeningProvider } from "../../../src/native/hardening/BinaryHardeningProvider.js";
+import { elfHardeningFixture } from "../../../src/native/hardening/BinaryHardening.fixture.js";
 
 const bindInspection = <Input, Report>(
   provider: {
@@ -216,6 +219,16 @@ it.each([
         close: () => provider.close(),
       };
     },
+  },
+  {
+    name: "binary hardening",
+    filename: "program.elf",
+    bytes: () => elfHardeningFixture(),
+    create: (path: string) =>
+      bindInspection(
+        new BinaryHardeningProvider(),
+        inspectBinaryHardeningInputSchema.parse({ path }),
+      ),
   },
   {
     name: "PE import",
