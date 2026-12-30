@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Report the path field and its byte offset in the containing file when a Godot pack member name is malformed. [#26868](https://github.com/morluto/rea/pull/26868) Thanks @2SinceJuly.
+
 - Let a cancelled file read return while REA finishes closing an earlier file.
 
 - Let a cancelled binary hardening inspection return while a previous file close finishes. [#26825](https://github.com/morluto/rea/pull/26825) Thanks @XiaoBinGan.
@@ -9,6 +11,8 @@
 - Let a cancelled source map request return while REA retries an earlier file close. [#26843](https://github.com/morluto/rea/pull/26843) Thanks @XiaoBinGan.
 
 - Stop suggesting flags such as `--json` where `--format` needs a format name. [#26798](https://github.com/morluto/rea/pull/26798) Thanks @XiaoBinGan.
+
+- Report the declared source of a Cargo workspace dependency and count inheritance only at the package level. [#26861](https://github.com/morluto/rea/pull/26861) Thanks @2SinceJuly.
 
 - Report unknown coverage for undocumented Game Boy destinations and keep the original destination byte. [#26828](https://github.com/morluto/rea/pull/26828) Thanks @2SinceJuly.
 
