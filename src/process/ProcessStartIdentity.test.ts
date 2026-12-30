@@ -70,6 +70,28 @@ it("returns the live process start identity by PID", async () => {
   });
 });
 
+it("does not signal when the matching identity completes after cancellation", async () => {
+  const controller = new AbortController();
+  const reason = new Error("fixture cleanup deadline");
+  const processIdentities = vi.fn(async () => {
+    controller.abort(reason);
+    return new Map([[pid, readable()]]);
+  });
+  const sendSignal = vi.fn();
+  await expect(
+    signalProcessWithStartIdentity(pid, start, "SIGTERM", {
+      host: { ...host(readable), processIdentities },
+      inspectionSignal: controller.signal,
+      sendSignal,
+    }),
+  ).rejects.toMatchObject({
+    name: "ProcessOwnershipInspectionCancelled",
+    reason,
+  });
+  expect(processIdentities).toHaveBeenCalledWith([{ pid }], controller.signal);
+  expect(sendSignal).not.toHaveBeenCalled();
+});
+
 it.each([
   ["absence", absent, true, { exit: "exited", signal: "gone" }],
   [

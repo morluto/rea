@@ -1,36 +1,70 @@
-import { execFile, spawn } from "node:child_process";
-import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
+import { setTimeout as delay } from "node:timers/promises";
+import { z } from "zod";
 import { parseBinaryTarget } from "../dist/application/BinaryTargetResolver.js";
 import { observeNativeUi } from "../dist/native/NativeUiObservation.js";
 import { NATIVE_UI_HELPER_MAX_BUFFER } from "../dist/native/NativeUiOutputBudget.js";
 import { artifactMcpResult, withArtifactMcp } from "./lib/artifact-e2e.mjs";
-import { observeProcessStartIdentity } from "../dist/process/ProcessOwnershipObservation.js";
+import {
+  observeProcessStartIdentity,
+  observeProcessStartIdentityExit,
+  signalProcessWithStartIdentity,
+} from "../dist/process/ProcessOwnershipObservation.js";
+import {
+  isProcessOwnershipInspectionCancellation,
+  ProcessOwnershipInspectionCancelled,
+} from "../dist/process/ProcessInspectionCancellation.js";
+import { launcherFailureOf } from "../dist/process/launchFailure.js";
+import { createVerifierCommands } from "./lib/verify-commands.mjs";
+import {
+  assertVerifierCleanupComplete,
+  completeVerifierRun,
+  createVerifierRun,
+} from "./lib/verifier-run.mjs";
 import { HOST_PLATFORM } from "../dist/platform/HostPlatform.js";
-import { VerifierFixture } from "./lib/verifier-fixture.mjs";
+import {
+  VerifierFixture,
+  withVerifierFixture,
+} from "./lib/verifier-fixture.mjs";
 
 if (HOST_PLATFORM.platform !== "darwin")
   throw new Error(
     "Native UI verification requires macOS, an interactive desktop and Xcode command-line tools",
   );
+const run = createVerifierRun();
 const rootFixture = await VerifierFixture.open({
   prefix: "rea-ui-fixture-",
   private: false,
 });
 const root = rootFixture.path;
-let child;
-let childExit;
-let fixturePid;
-let fixtureIdentity;
-let report;
-let retainedRoot;
+const FIXTURE_READY_TIMEOUT_MS = 20_000;
 const FIXTURE_EXIT_GRACE_MS = 10_000;
-try {
+const startupRecord = z.strictObject({ pid: z.int().positive() });
+const readyRecord = startupRecord.extend({ window_id: z.int().positive() });
+
+const report = await withVerifierFixture(rootFixture, async () => {
+  const commands = await createVerifierCommands();
+  try {
+    return await verifyNativeUi(commands);
+  } finally {
+    rootFixture.releaseAfter(async () => {
+      await commands.close();
+      const completed = await completeVerifierRun(run);
+      assertVerifierCleanupComplete(completed.process_lineage);
+    });
+  }
+});
+process.stdout.write(`${JSON.stringify(report)}\n`);
+
+/** @typedef {import("./lib/verifier-command-owner.mjs").VerifierCommands} VerifierCommands */
+
+/** @param {VerifierCommands} commands */
+async function verifyChildSerialization(commands) {
   const childRetrievalTest = join(root, "child-retrieval-test");
-  await promisify(execFile)("/usr/bin/xcrun", [
+  await commands.exec("/usr/bin/xcrun", [
     "swiftc",
     fileURLToPath(
       new URL("../bridge/native/NativeUIChildren.swift", import.meta.url),
@@ -47,7 +81,7 @@ try {
     "-o",
     childRetrievalTest,
   ]);
-  const childRetrieval = await promisify(execFile)(childRetrievalTest, []);
+  const childRetrieval = await commands.exec(childRetrievalTest, []);
   const [slashRichProducerJson, numericProducerJson] = childRetrieval.stdout
     .trimEnd()
     .split("\n");
@@ -79,7 +113,10 @@ try {
   if (Buffer.byteLength(numericProducerJson) > NATIVE_UI_HELPER_MAX_BUFFER) {
     throw new Error("Foundation numeric fixture exceeds the raw helper budget");
   }
+}
 
+/** @param {VerifierCommands} commands */
+async function compileFixture(commands) {
   const contents = join(root, "Fixture.app", "Contents");
   await mkdir(join(contents, "MacOS"), { recursive: true });
   await writeFile(
@@ -87,7 +124,7 @@ try {
     `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>fixture</string><key>CFBundleIdentifier</key><string>io.rea.source-owned-ui-fixture</string><key>CFBundleName</key><string>REA UI Fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
   );
   const executable = join(contents, "MacOS", "fixture");
-  await promisify(execFile)("/usr/bin/xcrun", [
+  await commands.exec("/usr/bin/xcrun", [
     "swiftc",
     "-module-cache-path",
     join(root, "modules"),
@@ -97,34 +134,99 @@ try {
     "-o",
     executable,
   ]);
+  return executable;
+}
+
+/**
+ * @param {import("../dist/domain/native/nativeUiObservation.js").NativeUiObservationResult["steps"] | undefined} steps
+ * @param {number} count
+ */
+function completedIncrement(steps, count) {
+  return (
+    steps?.length === 2 &&
+    steps.every((step) => step.outcome === "completed") &&
+    steps
+      .at(-1)
+      ?.after?.nodes.some(
+        (node) => node.title === `REA fixture incremented ${count}`,
+      )
+  );
+}
+
+/**
+ * @param {VerifierCommands} commands
+ * @param {string} executable
+ * @param {z.infer<typeof readyRecord>} scope
+ * @param {number[]} path
+ */
+async function verifyAdapters(commands, executable, scope, path) {
+  const cli = await commands.exec(
+    process.execPath,
+    [
+      fileURLToPath(new URL("./rea.mjs", import.meta.url)),
+      "capture-native-ui-scenario",
+      executable,
+      "--pid",
+      String(scope.pid),
+      "--window-id",
+      String(scope.window_id),
+      "--steps",
+      JSON.stringify(incrementSteps(path)),
+      "--json",
+    ],
+    { maxBuffer: 32 * 1024 * 1024, timeout: 180000 },
+  );
+  const evidence = JSON.parse(cli.stdout);
+  if (!completedIncrement(evidence.normalized_result?.steps, 2))
+    throw new Error(
+      `Native UI CLI did not preserve the selected scenario: ${JSON.stringify(evidence.error ?? evidence.normalized_result?.steps?.map(({ outcome, reason }) => ({ outcome, reason })))}`,
+    );
+  await withArtifactMcp(executable, async (client) => {
+    const observed = await artifactMcpResult(client, "observe_native_ui", {
+      ...scope,
+      screenshot: false,
+    });
+    if (
+      !observed.initial.nodes.some(
+        (node) =>
+          node.role === "AXButton" &&
+          JSON.stringify(node.path) === JSON.stringify(path),
+      )
+    )
+      throw new Error("MCP omitted the selected fixture's actual AX button");
+    const captured = await artifactMcpResult(
+      client,
+      "capture_native_ui_scenario",
+      {
+        ...scope,
+        screenshot: false,
+        steps: incrementSteps(path),
+      },
+    );
+    if (!completedIncrement(captured.steps, 3))
+      throw new Error("MCP did not observe the selected fixture's AX action");
+  });
+}
+
+/** @param {number[]} path */
+function incrementSteps(path) {
+  return [
+    { kind: "click", path },
+    { kind: "wait", milliseconds: 200 },
+  ];
+}
+
+/** @param {VerifierCommands} commands */
+async function verifyNativeUi(commands) {
+  await verifyChildSerialization(commands);
+  const executable = await compileFixture(commands);
   const coordinates = join(root, "scope.json");
   await writeFile(coordinates, "");
-  child = spawn(
-    "/usr/bin/open",
-    ["-W", "-n", "-g", "--stdout", coordinates, join(root, "Fixture.app")],
-    { stdio: "ignore" },
-  );
-  childExit = new Promise((resolve) => child.once("exit", resolve));
-  let scope;
-  const deadline = Date.now() + 20000;
-  while (Date.now() < deadline) {
-    const output = await readFile(coordinates, "utf8");
-    if (output.includes("\n")) {
-      scope = JSON.parse(output.split("\n")[0]);
-      break;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  if (scope === undefined)
-    throw new Error(
-      "Source-owned UI fixture failed to expose one window within 20 seconds",
-    );
-  fixturePid = scope.pid;
-  fixtureIdentity = await observeProcessStartIdentity(fixturePid);
-  assert.equal(
-    fixtureIdentity?.state,
-    "readable",
-    "Fixture OS start identity is unavailable",
+  const scope = await waitForOwnedFixture(
+    join(root, "Fixture.app"),
+    coordinates,
+    rootFixture,
+    commands,
   );
   const target = await parseBinaryTarget(executable);
   if (!target.ok) throw target.error;
@@ -147,7 +249,6 @@ try {
     throw new Error(
       `Native UI E2E requires successful capture; permissions prevented coverage: ${observation.error.message}. Use --allow-permission-denial only for the separate permission diagnostic lane.`,
     );
-  let scenarioStatus = "not-run-permission-denied";
   if (observation.ok) {
     const button = observation.value.initial.nodes.find(
       (node) => node.title === "Increment REA fixture",
@@ -160,98 +261,16 @@ try {
       {
         ...scope,
         screenshot: false,
-        steps: [
-          { kind: "click", path: button.path },
-          { kind: "wait", milliseconds: 200 },
-        ],
+        steps: incrementSteps(button.path),
       },
       { environment: process.env },
     );
     if (!scenario.ok) throw scenario.error;
-    if (
-      scenario.value.steps.some((step) => step.outcome !== "completed") ||
-      !scenario.value.steps
-        .at(-1)
-        ?.after?.nodes.some(
-          (node) => node.title === "REA fixture incremented 1",
-        )
-    )
+    if (!completedIncrement(scenario.value.steps, 1))
       throw new Error(
         `Source-owned AX scenario failed: ${JSON.stringify(scenario.value.steps.map(({ outcome, reason }) => ({ outcome, reason })))}`,
       );
-    scenarioStatus = "selected-AX-button-action-observed";
-    const cli = await promisify(execFile)(
-      process.execPath,
-      [
-        fileURLToPath(new URL("./rea.mjs", import.meta.url)),
-        "capture-native-ui-scenario",
-        executable,
-        "--pid",
-        String(scope.pid),
-        "--window-id",
-        String(scope.window_id),
-        "--steps",
-        JSON.stringify([
-          { kind: "click", path: button.path },
-          { kind: "wait", milliseconds: 200 },
-        ]),
-        "--json",
-      ],
-      { maxBuffer: 32 * 1024 * 1024, timeout: 180000 },
-    );
-    const evidence = JSON.parse(cli.stdout);
-    if (
-      evidence.normalized_result?.steps?.some(
-        (step) => step.outcome !== "completed",
-      ) ||
-      evidence.normalized_result?.steps?.length !== 2 ||
-      !evidence.normalized_result?.steps
-        ?.at(-1)
-        ?.after?.nodes.some(
-          (node) => node.title === "REA fixture incremented 2",
-        )
-    )
-      throw new Error(
-        `Native UI CLI did not preserve the selected scenario: ${JSON.stringify(evidence.error ?? evidence.normalized_result?.steps?.map(({ outcome, reason }) => ({ outcome, reason })))}`,
-      );
-    scenarioStatus = "selected-AX-button-action-and-CLI-parity-observed";
-    await withArtifactMcp(executable, async (client) => {
-      const observed = await artifactMcpResult(client, "observe_native_ui", {
-        ...scope,
-        screenshot: false,
-      });
-      if (
-        !observed.initial.nodes.some(
-          (node) =>
-            node.role === "AXButton" &&
-            JSON.stringify(node.path) === JSON.stringify(button.path),
-        )
-      )
-        throw new Error("MCP omitted the selected fixture's actual AX button");
-      const captured = await artifactMcpResult(
-        client,
-        "capture_native_ui_scenario",
-        {
-          ...scope,
-          screenshot: false,
-          steps: [
-            { kind: "click", path: button.path },
-            { kind: "wait", milliseconds: 200 },
-          ],
-        },
-      );
-      if (
-        captured.steps.length !== 2 ||
-        captured.steps.some((step) => step.outcome !== "completed") ||
-        !captured.steps
-          .at(-1)
-          ?.after?.nodes.some(
-            (node) => node.title === "REA fixture incremented 3",
-          )
-      )
-        throw new Error("MCP did not observe the selected fixture's AX action");
-    });
-    scenarioStatus = "selected-AX-button-action-and-CLI-MCP-parity-observed";
+    await verifyAdapters(commands, executable, scope, button.path);
   }
   const mismatch = await observeNativeUi(
     { ...target.value, sha256: "0".repeat(64) },
@@ -266,65 +285,164 @@ try {
     )
   )
     throw new Error("Real helper did not reject changed target bytes");
-  report = {
+  return {
     ok: true,
     verification_status: observation.ok ? "passed" : "permission-boundary-only",
     positive_e2e: observation.ok,
     observation: observation.ok
       ? "captured-selected-fixture-window"
       : "os-permission-denial-verified",
-    scenario: scenarioStatus,
+    scenario: observation.ok
+      ? "selected-AX-button-action-and-CLI-MCP-parity-observed"
+      : "not-run-permission-denied",
     permission_failure: observation.ok ? null : observation.error.message,
     mismatch_rejected: true,
     target_owned: true,
   };
-} finally {
-  if (fixturePid !== undefined && fixtureIdentity?.state === "readable") {
-    const current = await observeProcessStartIdentity(fixturePid);
-    if (current !== undefined) {
-      assert.ok(
-        current.state === "readable" &&
-          current.identity === fixtureIdentity.identity,
-        "Fixture PID identity changed; refusing to signal another process",
-      );
-      try {
-        process.kill(fixturePid, "SIGTERM");
-      } catch (cause) {
-        if (cause.code !== "ESRCH") throw cause;
-      }
-    }
-  }
-  const fixtureExited =
-    child === undefined || (await openExitedWithFixture(child, childExit));
-  if (fixtureExited) await rootFixture.release();
-  else {
-    if (child.exitCode === null && child.signalCode === null) {
-      child.kill("SIGTERM");
-      await childExit;
-    }
-    retainedRoot = root;
-    process.stderr.write(
-      `Source-owned UI fixture exit was not observed; retained ${root}\n`,
-    );
+}
+
+/**
+ * @template T
+ * @param {number} milliseconds
+ * @param {(scope: { signal: AbortSignal, active: () => boolean }) => Promise<T>} observe
+ * @returns {Promise<T | undefined>}
+ */
+async function beforeFixtureDeadline(milliseconds, observe) {
+  const deadline = performance.now() + milliseconds;
+  const signal = AbortSignal.timeout(milliseconds);
+  const active = () => !signal.aborted && performance.now() < deadline;
+  try {
+    const result = await observe({ signal, active });
+    return active() ? result : undefined;
+  } catch (cause) {
+    if (
+      !isProcessOwnershipInspectionCancellation(cause) ||
+      cause.reason !== signal.reason
+    )
+      throw cause;
+    return undefined;
   }
 }
-if (retainedRoot !== undefined)
-  throw new Error(
-    `Source-owned UI fixture exit was not observed; retained ${retainedRoot}`,
-  );
-process.stdout.write(`${JSON.stringify(report)}\n`);
 
-async function openExitedWithFixture(launcher, exit) {
-  if (launcher.exitCode === null && launcher.signalCode === null) {
-    let timer;
-    const exited = await Promise.race([
-      exit.then(() => true),
-      new Promise((resolve) => {
-        timer = setTimeout(() => resolve(false), FIXTURE_EXIT_GRACE_MS);
-      }),
-    ]);
-    clearTimeout(timer);
-    if (!exited) return false;
-  }
-  return launcher.exitCode !== null && launcher.signalCode === null;
+/**
+ * @param {(scope: { signal: AbortSignal, active: () => boolean }) =>
+ *   Promise<{ pid: number, identity: string } | undefined>} identify
+ */
+async function stopOwnedFixture(identify) {
+  return beforeFixtureDeadline(FIXTURE_EXIT_GRACE_MS, async (scope) => {
+    const { signal, active } = scope;
+    let signaled = false;
+    while (active()) {
+      const owner = await identify(scope);
+      if (!active()) break;
+      if (owner !== undefined) {
+        const { pid, identity } = owner;
+        const exit = await observeProcessStartIdentityExit(
+          pid,
+          identity,
+          undefined,
+          signal,
+        );
+        if (!active()) break;
+        if (exit === "exited") return true;
+        if (!signaled) {
+          const outcome = await signalProcessWithStartIdentity(
+            pid,
+            identity,
+            "SIGTERM",
+            {
+              inspectionSignal: signal,
+              sendSignal: (checkedPid, action) => {
+                if (!active())
+                  throw new ProcessOwnershipInspectionCancelled(signal.reason);
+                process.kill(checkedPid, action);
+              },
+            },
+          );
+          if (!active()) break;
+          if (outcome === "gone" || outcome === "identity-changed") return true;
+          signaled = outcome === "signaled";
+        }
+      }
+      await delay(100);
+    }
+    return false;
+  });
+}
+
+/**
+ * @param {string} bundle
+ * @param {string} coordinates
+ * @param {VerifierFixture} fixture
+ * @param {VerifierCommands} commands
+ */
+async function waitForOwnedFixture(bundle, coordinates, fixture, commands) {
+  const token = randomUUID();
+  const launcher = "/usr/bin/open";
+  let launchRefused = false;
+  /** @type {{ pid: number, identity: string } | undefined} */
+  let owner;
+  const records = async () =>
+    (await readFile(coordinates, "utf8")).split("\n").slice(0, -1);
+  const identify = async (startup, { signal, active }) => {
+    if (startup === undefined || owner !== undefined || !active()) return;
+    const { pid } = startupRecord.parse(JSON.parse(startup));
+    const identity = await observeProcessStartIdentity(
+      pid,
+      undefined,
+      token,
+      signal,
+    );
+    if (identity?.state === "readable" && active())
+      owner = { pid, identity: identity.identity };
+  };
+
+  fixture.releaseAfter(async () => {
+    if (launchRefused) return;
+    const exited = await stopOwnedFixture(async (scope) => {
+      if (owner === undefined) await identify((await records())[0], scope);
+      return owner;
+    });
+    if (!exited)
+      throw new Error(
+        `Source-owned UI fixture exit was not observed; retained ${fixture.path}`,
+      );
+  });
+  const readyScope = await beforeFixtureDeadline(
+    FIXTURE_READY_TIMEOUT_MS,
+    async (scope) => {
+      try {
+        await commands.exec(
+          launcher,
+          [
+            "-n",
+            "-g",
+            "--stdout",
+            coordinates,
+            "--env",
+            `REA_PROCESS_RUN_ID=${token}`,
+            bundle,
+          ],
+          { signal: scope.signal },
+        );
+      } catch (cause) {
+        launchRefused = launcherFailureOf(cause)?.executable === launcher;
+        throw cause;
+      }
+      while (scope.active()) {
+        const [startup, ready] = await records();
+        await identify(startup, scope);
+        if (ready !== undefined && scope.active()) {
+          const observed = readyRecord.parse(JSON.parse(ready));
+          if (owner?.pid === observed.pid) return observed;
+        }
+        await delay(100);
+      }
+      return undefined;
+    },
+  );
+  if (readyScope !== undefined) return readyScope;
+  throw new Error(
+    "Source-owned UI fixture failed to expose one authenticated window within 20 seconds",
+  );
 }
