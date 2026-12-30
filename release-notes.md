@@ -651,6 +651,7 @@
 * **browser:** scope the target origin notice to HTTP(S) pages ([#20361](https://github.com/morluto/rea/issues/20361)) ([0384a2a](https://github.com/morluto/rea/commit/0384a2a7c29f0bd8b9bba8421f8ffc734e5a86b1))
 * **browser:** seed launch-mode popup storage before first script ([#19368](https://github.com/morluto/rea/issues/19368)) ([9f16e4f](https://github.com/morluto/rea/commit/9f16e4f3e9dff855464607dac48ae4dcb7020fda))
 * **browser:** separate source-map exclusion and fetch unknowns ([#23269](https://github.com/morluto/rea/issues/23269)) ([9eed55b](https://github.com/morluto/rea/commit/9eed55baf4583caf7f565c0df53757ad8961c0ae))
+* **browser:** share a socket across handshake completion ([#26660](https://github.com/morluto/rea/issues/26660)) ([3d83126](https://github.com/morluto/rea/commit/3d831267595f7d72d7c9e0a6e22ddde234c65acc))
 * **browser:** stop armed observation windows on suppressed caller abort ([#19755](https://github.com/morluto/rea/issues/19755)) ([3e2b5ac](https://github.com/morluto/rea/commit/3e2b5acb845800dfe0ca19807dbe139aa2be894f))
 * **build:** accept a UTF-8 BOM in npm dependency metadata ([#22261](https://github.com/morluto/rea/issues/22261)) ([bbd676d](https://github.com/morluto/rea/commit/bbd676d2b486a954af7c84baf782b27a601cb7f4))
 * **build:** check optional dependency declarations against the lockfile ([#22331](https://github.com/morluto/rea/issues/22331)) ([493069d](https://github.com/morluto/rea/commit/493069dc48a5b88ef184666b6631d61ce0662d4a))
