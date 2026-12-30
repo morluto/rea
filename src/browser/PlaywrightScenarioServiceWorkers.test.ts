@@ -319,3 +319,33 @@ it.each(["live", "detached"] as const)(
     }
   },
 );
+
+it("shares a late navigation stop and retries it without repeating policy cleanup", async () => {
+  const { browser, policy, frame } = await startPolicyFixture();
+  onTestFinished(() => browser.close());
+  try {
+    await policy.initialize();
+    await policy.close();
+    await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+    const commands = browser.commands.slice();
+    const refusal = new Error("main frame declined stop");
+    frame.evaluate.mockClear().mockRejectedValueOnce(refusal);
+    const results = await Promise.allSettled([
+      policy.close(true),
+      policy.close(),
+    ]);
+    expect(results).toEqual([
+      { status: "rejected", reason: refusal },
+      { status: "rejected", reason: refusal },
+    ]);
+    await Promise.all([policy.close(), policy.close()]);
+    await policy.close(true);
+    expect(frame.evaluate.mock.calls).toEqual([
+      ["globalThis.stop()"],
+      ["globalThis.stop()"],
+    ]);
+    expect(browser.commands).toEqual(commands);
+  } finally {
+    await policy.close();
+  }
+});
