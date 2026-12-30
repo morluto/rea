@@ -40,6 +40,7 @@ import { formatCliCallToAction, type CallToAction } from "./outputEnvelope.js";
 import { jsonLinesErrorRecord } from "./jsonLines.js";
 import {
   applyCliOutputFilter,
+  mapArrayRows,
   resolveOutputFilter,
   type OutputFilterPath,
 } from "./outputFilter.js";
@@ -559,11 +560,20 @@ export const createCliResultOutput = (
       }
       return true;
     }
-    const selection = failureReported
+    let selection = failureReported
       ? ok(operationFailure)
       : filterPaths === undefined
         ? ok(value)
         : applyCliOutputFilter(value, filterPaths);
+    if (
+      selection.ok &&
+      ownsFilteredOutput &&
+      (format === "json" || format === "jsonl") &&
+      Array.isArray(selection.value)
+    )
+      selection = mapArrayRows(selection.value, (item) =>
+        ok(isJsonOmittedValue(item) ? null : item),
+      );
     if (!selection.ok) {
       error = projectAnalysisError(
         retainCliPublicationOnError(
@@ -598,7 +608,7 @@ export const createCliResultOutput = (
       );
       return true;
     }
-    const selected = selection.value;
+    const filtered = selection.value;
     const refuseUnrepresentableText = async (): Promise<true> => {
       error = projectAnalysisError(
         retainCliPublicationOnError(
@@ -634,7 +644,7 @@ export const createCliResultOutput = (
         writeOutputText(destination, `${formatCliOutput(document, format)}\n`),
       );
     };
-    if (format === "md" && containsUnrepresentableMarkdown(selected))
+    if (format === "md" && containsUnrepresentableMarkdown(filtered))
       return refuseUnrepresentableText();
     const ownsSuccessfulTokenWindow =
       !failureReported &&
@@ -644,16 +654,10 @@ export const createCliResultOutput = (
       format !== "jsonl";
     if (format === "toon") {
       const usesRawString =
-        typeof selected === "string" && ownsSuccessfulTokenWindow;
-      if (!usesRawString && containsUnpairedSurrogate(selected))
+        typeof filtered === "string" && ownsSuccessfulTokenWindow;
+      if (!usesRawString && containsUnpairedSurrogate(filtered))
         return refuseUnrepresentableText();
     }
-    const filtered =
-      (format === "json" || format === "jsonl") &&
-      ownsFilteredOutput &&
-      Array.isArray(selected)
-        ? normalizeJsonArrayValues(selected)
-        : selected;
     if (format === "jsonl")
       return writeOwnedOutput(async () => {
         error = await writeCliJsonLines(
@@ -1023,21 +1027,4 @@ const delimitedMetadata = (
     ]),
     pagination,
   };
-};
-
-const normalizeJsonArrayValues = (source: unknown[]): unknown[] => {
-  let result: unknown[] | undefined;
-  for (let index = 0; index < source.length; index += 1) {
-    const value: unknown = source[index];
-    const normalized = isJsonOmittedValue(value)
-      ? null
-      : Array.isArray(value)
-        ? normalizeJsonArrayValues(value)
-        : value;
-    if (normalized !== value) {
-      result ??= source.slice();
-      result[index] = normalized;
-    }
-  }
-  return result ?? source;
 };
