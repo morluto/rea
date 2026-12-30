@@ -8,6 +8,8 @@
 
 - Stop suggesting flags such as `--json` where `--format` needs a format name. [#26798](https://github.com/morluto/rea/pull/26798) Thanks @XiaoBinGan.
 
+- Report the declared source of a Cargo workspace dependency and count inheritance only at the package level. [#26861](https://github.com/morluto/rea/pull/26861) Thanks @2SinceJuly.
+
 - Report unknown coverage for undocumented Game Boy destinations and keep the original destination byte. [#26828](https://github.com/morluto/rea/pull/26828) Thanks @2SinceJuly.
 
 - Let cancelled Solidity ABI and metadata requests return while a previous file close finishes.
