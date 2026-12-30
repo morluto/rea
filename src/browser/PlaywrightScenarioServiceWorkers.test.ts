@@ -5,6 +5,7 @@ import {
   startFakeCdpBrowser,
   type FakeOptions,
 } from "../../tests/fixtures/fakeCdpBrowser.js";
+import { waitFor } from "../../tests/support/testWait.js";
 import { CdpConnection } from "./CdpConnection.js";
 import { PlaywrightScenarioServiceWorkers } from "./PlaywrightScenarioServiceWorkers.js";
 
@@ -156,18 +157,23 @@ it.each(
       },
     });
     onTestFinished(() => browser.close());
+    const childCommands = () =>
+      browser.commands.filter(
+        ({ sessionId }) =>
+          sessionId === "retiring" || sessionId === replacement,
+      );
     try {
       await policy.initialize();
+      await waitFor(() =>
+        expect(
+          childCommands().filter(({ method }) => method === "Page.enable"),
+        ).toHaveLength(2),
+      );
       await policy.assertBlocked();
       await policy.close();
       const setup = frameSetup.slice(0, frameSetup.indexOf(phase) + 1);
       expect(
-        browser.commands
-          .filter(
-            ({ sessionId }) =>
-              sessionId === "retiring" || sessionId === replacement,
-          )
-          .map(({ sessionId, method }) => [sessionId, method]),
+        childCommands().map(({ sessionId, method }) => [sessionId, method]),
       ).toEqual([
         ...setup.map((method) => ["retiring", method]),
         ...frameSetup.map((method) => [replacement, method]),
