@@ -94,7 +94,10 @@ export class ErofsArtifactReader extends FilesystemImageArtifactReader<
       block_count: superblock.blockCount,
       inode_count: superblock.inodeCount,
       features: [...superblock.features],
-      compression: [...superblock.algorithms],
+      compression: [
+        ...superblock.algorithms.known,
+        ...superblock.algorithms.unknown,
+      ],
       ...counts,
     };
   }
@@ -104,7 +107,11 @@ export class ErofsArtifactReader extends FilesystemImageArtifactReader<
     fileSize: number,
   ): string[] {
     const limitations: string[] = [];
-    const { reservedBytes } = superblock;
+    const { algorithms, reservedBytes } = superblock;
+    if (algorithms.unknown.length > 0)
+      limitations.push(
+        `The EROFS superblock declares unrecognized compression algorithms (${algorithms.unknown.join(", ")}).`,
+      );
     if (reservedBytes !== null)
       limitations.push(
         `EROFS superblock reserved fields contain ${String(reservedBytes.count)} nonzero byte(s), the first at offset 0x${reservedBytes.firstOffset.toString(16)}. These bytes were not interpreted.`,

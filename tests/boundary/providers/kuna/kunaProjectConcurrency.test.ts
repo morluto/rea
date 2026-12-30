@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { afterEach, expect, it as test, onTestFinished, vi } from "vitest";
 
-import { createDeferred } from "../../../fixtures/binarySession.js";
+import { createDeferred } from "../../../fixtures/deferred.js";
 import { inspectKunaInstallationOwned as inspectKunaInstallation } from "./kunaResourceScope.js";
 import { KunaProjectCache } from "../../../../src/kuna/KunaProjectCache.js";
 import type { KunaExportStatus } from "../../../../src/kuna/KunaProjectExport.js";
@@ -100,12 +100,9 @@ it.each([true, false])(
       await vi.importActual<typeof import("node:fs/promises")>(
         "node:fs/promises",
       );
-    let releaseListing = () => {};
-    const gate = new Promise<void>((resolve) => {
-      releaseListing = resolve;
-    });
+    const gate = createDeferred<void>();
     listing.directory = join(cacheRoot, "projects");
-    listing.gate = gate;
+    listing.gate = gate.promise;
     const releases: (() => void)[] = [];
     const inputs = await Promise.all([request("first"), request("second")]);
     const builds = inputs.map(async (input) => {
@@ -115,7 +112,7 @@ it.each([true, false])(
       return result.value;
     });
     onTestFinished(async () => {
-      releaseListing();
+      gate.resolve();
       await Promise.allSettled(builds);
       for (const release of releases) release();
       const closed = await cache.close();
@@ -125,7 +122,7 @@ it.each([true, false])(
       .poll(() => actual.readdir(listing.directory).catch(() => []))
       .toHaveLength(2);
     listing.names = await actual.readdir(listing.directory);
-    releaseListing();
+    gate.resolve();
     const projects = await Promise.all(builds);
     if (!pin) {
       expect(await cache.close()).toEqual({ ok: true, value: null });

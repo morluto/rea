@@ -46,8 +46,8 @@ import {
 import { toolReturnsTargetContent } from "../contracts/toolEffects.js";
 import {
   carriesTargetContentMarker,
-  encodeToolResult,
-  measureMcpResultWithinBudget,
+  encodeToolResultCooperatively,
+  measureMcpResultWithinBudgetCooperatively,
   mcpResultStringAllowance,
   TARGET_CONTENT_RESULT_META,
 } from "./toolResultEncoding.js";
@@ -65,11 +65,6 @@ import {
   runMcpToolRequest,
 } from "./McpToolRequest.js";
 import { isRecord } from "../kernel/isRecord.js";
-
-const currentRequestSignal = new AsyncLocalStorage<AbortSignal>();
-
-export const currentMcpRequestSignal = (): AbortSignal | undefined =>
-  currentRequestSignal.getStore();
 
 interface TransportConstraint {
   readonly operation: string;
@@ -90,6 +85,9 @@ interface InFlightMcpRequest {
 }
 
 const currentInFlight = new AsyncLocalStorage<InFlightMcpRequest>();
+
+export const currentMcpRequestSignal = (): AbortSignal | undefined =>
+  currentInFlight.getStore()?.completion?.signal;
 
 const diagnosticPreview = (text: string, maximum: number) => {
   const prefix = text.slice(0, excerptEnd(text, maximum));
@@ -287,8 +285,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     const deliver = (): void => this.onmessage?.(message, extra);
     if (owner.toolRequest !== undefined)
       runMcpToolRequest(owner.toolRequest, deliver);
-    else if (owner.completion === undefined) deliver();
-    else currentRequestSignal.run(owner.completion.signal, deliver);
+    else deliver();
   }
 
   private cancelOwnedRequest(message: JSONRPCNotification): void {
@@ -367,6 +364,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
         : undefined;
     const tool = owner?.toolRequest?.tool;
     const request = this.toolRequestForReply(id, owner);
+    const signal = request?.cancellation.signal;
     const toolList = owner?.toolList;
     request?.beginPublication();
     try {
@@ -382,9 +380,15 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
                 ),
               }
             : message;
-        if (isAborted(request?.cancellation.signal)) return;
-        const recovered = await this.recoverError(reply, tool, request);
+        if (isAborted(signal)) return;
+        const recovered = await this.recoverError(reply, tool, request).catch(
+          (cause: unknown) => {
+            if (isAborted(signal) && cause === signal.reason) return undefined;
+            throw cause;
+          },
+        );
         if (
+          recovered === undefined ||
           (toolList?.cancellation ?? owner?.completion)?.signal.aborted === true
         )
           return;
@@ -479,14 +483,13 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       return;
     }
     if (paged.result.isError !== true) {
-      const known = request?.knownMetadata;
       const result =
-        known?.retainedId === undefined
+        request?.knownMetadata === undefined
           ? paged.result
           : await this.delivery.presentKnownMetadata(
               paged.result,
-              known.retainedId,
-              known.digest,
+              request.tool,
+              request.knownMetadata,
               signal,
             );
       if (result === undefined || isAborted(signal)) return;
@@ -512,7 +515,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     message: JSONRPCMessage,
     tool: string | undefined,
     request: McpToolRequest | undefined,
-  ): Promise<JSONRPCMessage> {
+  ): Promise<JSONRPCMessage | undefined> {
     if (
       !isJSONRPCResultResponse(message) ||
       !isCallToolResult(message.result) ||
@@ -520,6 +523,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     )
       return message;
     const budget = this.delivery.resultBudgetBytes;
+    const signal = request?.cancellation.signal;
     const targetContent =
       carriesTargetContentMarker(message.result) ||
       (tool !== undefined && toolReturnsTargetContent(tool));
@@ -570,12 +574,18 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     const diagnostic = !isStructured
       ? message.result.content.find((item) => item.type === "text")?.text
       : inputDiagnostic;
+    const measureUnencoded = (wire: CallToolResult, value?: JsonValue) =>
+      value === undefined
+        ? measureMcpResultWithinBudgetCooperatively(wire, budget, signal)
+        : encodeToolResultCooperatively(value, budget, {
+            representations: "error-text",
+            targetContent,
+            signal,
+          });
     let encoded =
-      preencodedOverflow !== undefined
-        ? preencodedOverflow.encoding
-        : structured !== undefined
-          ? encodeToolResult(structured, budget, "error-text", targetContent)
-          : measureMcpResultWithinBudget(sdkResultWithMarker, budget);
+      preencodedOverflow?.encoding ??
+      (await measureUnencoded(sdkResultWithMarker, structured));
+    if (encoded === undefined || isAborted(signal)) return undefined;
     const refusal =
       encoded.ok &&
       tool !== undefined &&
@@ -592,16 +602,14 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
         await this.transportConstraintResult(refusal, targetContent),
       );
       const { structuredContent, ...wireResult } = normalized;
-      if (isAborted(request?.cancellation.signal)) return message;
-      encoded =
+      if (isAborted(signal)) return undefined;
+      encoded = await measureUnencoded(
+        wireResult,
         normalized.content.length === 0
-          ? encodeToolResult(
-              ownedJsonObjectSchema.parse(structuredContent),
-              budget,
-              "error-text",
-              targetContent,
-            )
-          : measureMcpResultWithinBudget(wireResult, budget);
+          ? ownedJsonObjectSchema.parse(structuredContent)
+          : undefined,
+      );
+      if (encoded === undefined || isAborted(signal)) return undefined;
       if (encoded.ok) return { ...message, result: normalized };
     }
     if (encoded.ok) return message;

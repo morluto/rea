@@ -116,7 +116,7 @@ class Ext4ImageVolume implements FilesystemImageVolume<Ext4Inode> {
         for (let at = 0; at < length; at += blockSize) {
           const block = await this.#volume.read(
             offset + at,
-            blockSize,
+            Math.min(blockSize, length - at),
             "directory block",
           );
           yield* ext4DirectoryEntries(block, offset + at, features);

@@ -51,6 +51,7 @@ export interface ArtifactInventoryOptions {
     | {
         readonly maximumEntries: number;
         readonly maximumBytes: number;
+        readonly whenExceeded?: "record" | "fail";
       }
     | undefined;
   readonly readerLimits?: ArtifactReaderLimits | undefined;

@@ -11,12 +11,13 @@ import {
 } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
-import { adbDouble } from "../../../support/adb/adbProcessDouble.js";
+import {
+  adbDouble,
+  unstoppedAdbCommand,
+} from "../../../support/adb/adbProcessDouble.js";
 
 import { AdbProvider } from "../../../../src/adb/AdbProvider.js";
 import { projectAnalysisError } from "../../../../src/domain/analysisErrorProjection.js";
-import { OwnedCommandFailure } from "../../../../src/process/OwnedCommand.js";
-import type { ProviderProcessSupervisor } from "../../../../src/process/ProviderProcess.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 
 vi.mock("../../../../src/adb/AdbProcess.js", async (importOriginal) => ({
@@ -39,6 +40,9 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     rm: vi.fn(actual.rm),
   };
 });
+
+const actualFs =
+  await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -164,12 +168,8 @@ test("retains a completed archive after failed publication and later provider wo
 test("retains final and producer paths when digest verification is cancelled", async () => {
   const f = await fixture();
   const controller = new AbortController();
-  const actualCopy =
-    await vi.importActual<typeof import("node:fs/promises")>(
-      "node:fs/promises",
-    );
   vi.mocked(copyFile).mockImplementationOnce(async (...args) => {
-    await actualCopy.copyFile(...args);
+    await actualFs.copyFile(...args);
     controller.abort();
   });
   const result = await f.provider.execute(f.request, {
@@ -224,51 +224,8 @@ test("retains published evidence and retries failed staging cleanup", async () =
   expect(await readdir(f.root)).toEqual(["bugreport test.zip"]);
 });
 
-test("provider close resolves the exact bugreport digest cleanup error", async () => {
-  const f = await fixture();
-  let allowClose = false;
-  let closeAttempts = 0;
-  const actualFs =
-    await vi.importActual<typeof import("node:fs/promises")>(
-      "node:fs/promises",
-    );
-  vi.mocked(open).mockImplementation(async (path, ...args) => {
-    const handle = await actualFs.open(path, ...args);
-    if (String(path) !== join(f.root, "bugreport test.zip")) return handle;
-    const close = handle.close.bind(handle);
-    handle.close = async () => {
-      closeAttempts += 1;
-      if (!allowClose) throw new Error("controlled digest close fault");
-      await close();
-    };
-    return handle;
-  });
-
-  const result = await f.provider.execute(f.request);
-  if (result.ok) throw new Error("expected retained digest close failure");
-  expect(result.error.cleanupIncomplete).toBe(true);
-  expect(result.error.partialObservation).toMatchObject({
-    operation: f.request.operation,
-    result: {
-      local_path: join(f.root, "bugreport test.zip"),
-      bytes: 15,
-      sha256: createHash("sha256").update("bugreport-bytes").digest("hex"),
-    },
-  });
-  const originatingError = result.error;
-  expect(closeAttempts).toBe(1);
-  allowClose = true;
-  await f.provider.close();
-  expect(closeAttempts).toBe(2);
-  expect(originatingError.cleanupIncomplete).toBe(false);
-});
-
 test("keeps a bugreport error unresolved until digest and staging owners recover", async () => {
   const f = await fixture();
-  const actualFs =
-    await vi.importActual<typeof import("node:fs/promises")>(
-      "node:fs/promises",
-    );
   let allowDigestClose = false;
   let digestCloseAttempts = 0;
   let stagingRemovalAttempts = 0;
@@ -395,49 +352,14 @@ test("reports caller cancellation when staging removal fails after the archive i
 
 test("preserves a finished bugreport archive and retains its staging directory while command cleanup remains unconfirmed", async () => {
   const f = await fixture();
-  let allowCommandStop = false;
-  let stopAttempts = 0;
   let reportedPath = "";
-  const supervisor = {
-    stop: async () => {
-      stopAttempts += 1;
-      return allowCommandStop
-        ? { status: "stopped" as const }
-        : {
-            status: "incomplete" as const,
-            reason: "adb bugreport process group still running",
-          };
-    },
-  } as unknown as ProviderProcessSupervisor;
+  const command = unstoppedAdbCommand("bugreport");
 
   adbDouble.device.mockImplementationOnce(async (args) => {
     const staging = args[3]!;
     reportedPath = join(staging, "bugreport test.zip");
     await writeFile(reportedPath, "bugreport-bytes");
-    const stdoutText = `Bug report copied to ${reportedPath}\n`;
-    throw new OwnedCommandFailure(
-      "process",
-      "Command cleanup failed.",
-      {
-        exitCode: 0,
-        signal: null,
-        stdout: {
-          text: stdoutText,
-          bytes: Buffer.byteLength(stdoutText),
-          observedBytes: Buffer.byteLength(stdoutText),
-        },
-        stderr: {
-          text: "",
-          bytes: 0,
-          observedBytes: 0,
-        },
-        diagnosticTruncated: false,
-      },
-      "adb bugreport process group still running",
-      undefined,
-      ["rea-adb-bugreport", "pid:7171"],
-      supervisor,
-    );
+    throw command.finishedWith(`Bug report copied to ${reportedPath}\n`);
   });
 
   const result = await f.provider.execute(f.request);
@@ -446,7 +368,7 @@ test("preserves a finished bugreport archive and retains its staging directory w
   const publishedPath = join(f.root, "bugreport test.zip");
   expect(result.error.cleanupIncomplete).toBe(true);
   expect(result.error.cleanupResources).toEqual(
-    expect.arrayContaining([stagingDirectory, "rea-adb-bugreport", "pid:7171"]),
+    expect.arrayContaining([stagingDirectory, ...command.resources]),
   );
   expect(result.error.partialObservation).toMatchObject({
     provider_id: "adb",
@@ -461,18 +383,14 @@ test("preserves a finished bugreport archive and retains its staging directory w
   });
   expect(await readFile(publishedPath, "utf8")).toBe("bugreport-bytes");
   await expect(lstat(stagingDirectory)).resolves.toBeDefined();
-  expect(stopAttempts).toBe(0);
+  expect(command.stopAttempts()).toBe(0);
 
   const failedClose = await f.provider.close().catch((cause: unknown) => cause);
   expect(failedClose).toMatchObject({ cleanupIncomplete: true });
-  expect(stopAttempts).toBe(1);
+  expect(command.stopAttempts()).toBe(1);
   await expect(lstat(stagingDirectory)).resolves.toBeDefined();
 
-  const actualFs =
-    await vi.importActual<typeof import("node:fs/promises")>(
-      "node:fs/promises",
-    );
-  allowCommandStop = true;
+  command.allowStop();
   vi.mocked(rm).mockImplementationOnce(async (path, options) => {
     if (String(path) === stagingDirectory)
       throw new Error("controlled staging removal failure after command stop");
@@ -480,12 +398,12 @@ test("preserves a finished bugreport archive and retains its staging directory w
   });
   const secondClose = await f.provider.close().catch((cause: unknown) => cause);
   expect(secondClose).toMatchObject({ cleanupIncomplete: true });
-  expect(stopAttempts).toBe(2);
+  expect(command.stopAttempts()).toBe(2);
   expect(result.error.cleanupIncomplete).toBe(true);
   expect(result.error.cleanupResources).toEqual([stagingDirectory]);
 
   await f.provider.close();
-  expect(stopAttempts).toBe(2);
+  expect(command.stopAttempts()).toBe(2);
   expect(result.error.cleanupIncomplete).toBe(false);
   await expect(lstat(stagingDirectory)).rejects.toMatchObject({
     code: "ENOENT",
@@ -495,46 +413,14 @@ test("preserves a finished bugreport archive and retains its staging directory w
 
 test("preserves command cleanup failure when archive digest readback also fails", async () => {
   const f = await fixture();
-  let allowCommandStop = false;
   let reportedPath = "";
-  const supervisor = {
-    stop: async () =>
-      allowCommandStop
-        ? { status: "stopped" as const }
-        : {
-            status: "incomplete" as const,
-            reason: "adb bugreport process group still running",
-          },
-  } as unknown as ProviderProcessSupervisor;
+  const command = unstoppedAdbCommand("bugreport");
 
   adbDouble.device.mockImplementationOnce(async (args) => {
     const staging = args[3]!;
     reportedPath = join(staging, "bugreport test.zip");
     await writeFile(reportedPath, "bugreport-bytes");
-    const stdoutText = `Bug report copied to ${reportedPath}\n`;
-    throw new OwnedCommandFailure(
-      "process",
-      "Command cleanup failed.",
-      {
-        exitCode: 0,
-        signal: null,
-        stdout: {
-          text: stdoutText,
-          bytes: Buffer.byteLength(stdoutText),
-          observedBytes: Buffer.byteLength(stdoutText),
-        },
-        stderr: {
-          text: "",
-          bytes: 0,
-          observedBytes: 0,
-        },
-        diagnosticTruncated: false,
-      },
-      "adb bugreport process group still running",
-      undefined,
-      ["rea-adb-bugreport", "pid:7272"],
-      supervisor,
-    );
+    throw command.finishedWith(`Bug report copied to ${reportedPath}\n`);
   });
   vi.mocked(open).mockRejectedValueOnce(
     new Error("controlled digest readback failure"),
@@ -547,7 +433,7 @@ test("preserves command cleanup failure when archive digest readback also fails"
   const publishedPath = join(f.root, "bugreport test.zip");
   expect(result.error.cleanupIncomplete).toBe(true);
   expect(result.error.cleanupResources).toEqual(
-    expect.arrayContaining([stagingDirectory, "rea-adb-bugreport", "pid:7272"]),
+    expect.arrayContaining([stagingDirectory, ...command.resources]),
   );
   expect(result.error.partialObservation).toMatchObject({
     provider_id: "adb",
@@ -560,7 +446,7 @@ test("preserves command cleanup failure when archive digest readback also fails"
     },
   });
 
-  allowCommandStop = true;
+  command.allowStop();
   await f.provider.close();
   expect(result.error.cleanupIncomplete).toBe(false);
 });

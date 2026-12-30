@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { cancelledToolCall } from "../../support/mcp/cancelledToolCall.js";
 import type { Client } from "@modelcontextprotocol/client";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -117,7 +118,7 @@ it.each([
     const decoder =
       format === "openapi-json"
         ? vi.spyOn(json, "parseUtf8Json")
-        : vi.spyOn(yaml, "decodeOpenApiYaml");
+        : vi.spyOn(yaml, "decodeOpenApiYamlSteps");
     try {
       const error = await cancelAfterSnapshot(client, request, artifact);
       expect(error.details?.partial_observation).toEqual({
@@ -146,6 +147,83 @@ it.each([
     }
   },
 );
+
+it("stops validating a large OpenAPI YAML mapping on MCP cancellation", async () => {
+  const root = await createTestTempDirectory(
+    "rea-api-contract-yaml-cancellation-",
+  );
+  const path = join(root, "contract.yaml");
+  const keyCount = 4096;
+  const prefix = "validation-marker-";
+  const text = [
+    "openapi: 3.1.0",
+    "info: { title: Items, version: '1' }",
+    "paths: { /items: { get: { operationId: listItems } } }",
+    "x-fixture:",
+    ...Array.from(
+      { length: keyCount },
+      (_, index) => `  ${prefix}${index}: ordinary`,
+    ),
+  ].join("\n");
+  await writeFile(path, text);
+  const artifact = snapshotOf(path, text);
+  const { client, session } = await createApplicationMcpHarness();
+  const request = {
+    name: "inspect_api_contract",
+    arguments: { path, format: "openapi-yaml", detail: "complete" },
+  };
+  const cancelled = cancelledToolCall(client, request);
+  const delivery = vi.spyOn(
+    ToolResultDelivery.prototype,
+    "toPartialErrorToolResult",
+  );
+  const visited = new Set<string>();
+  const has = Set.prototype.has;
+  const scan = vi.spyOn(Set.prototype, "has").mockImplementation(function (
+    this: Set<unknown>,
+    value: unknown,
+  ) {
+    if (typeof value === "string" && value.startsWith(prefix)) {
+      if (visited.size === 0) {
+        cancelled.cancelNextTurn();
+      }
+      visited.add(value);
+    }
+    return has.call(this, value);
+  });
+  try {
+    await cancelled.run();
+    scan.mockRestore();
+    expect.soft(visited.size).toBeLessThan(keyCount);
+    expect(cancelled.replies).toEqual([]);
+    expect(session.immutableEvidenceBundle().records).toEqual([]);
+    const [prepared] = delivery.mock.results;
+    if (prepared?.type !== "return")
+      throw new Error("Expected cancellation delivery");
+    const error = parseCancelledMcpDelivery(await prepared.value);
+    expect(error.details?.partial_observation).toEqual({
+      kind: "file-snapshot-hash",
+      ...artifact,
+    });
+    await expect(client.ping()).resolves.toEqual({});
+
+    const retry = await client.callTool(request);
+    expect(retry.isError).not.toBe(true);
+    expect(
+      apiContractSchema.parse(
+        parseEvidence(retry.structuredContent).normalized_result,
+      ),
+    ).toMatchObject({
+      artifact,
+      format: "openapi-yaml",
+      operations: [{ path: "/items", method: "GET", declared_id: "listItems" }],
+    });
+    expect(await readFile(path, "utf8")).toBe(text);
+  } finally {
+    scan.mockRestore();
+    delivery.mockRestore();
+  }
+});
 
 it.each(["schema", "operations"] as const)(
   "cancels a verified GraphQL %s snapshot before decoding it",

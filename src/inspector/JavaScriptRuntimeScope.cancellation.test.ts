@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -233,15 +234,12 @@ it("drains pending Electron discovery before shutdown cleanup completes", async 
     electronFileUrl: pathToFileURL(path).href,
   });
   fixtures.push(fake);
-  let markStarted: () => void = () => undefined;
-  let releaseDiscovery: () => void = () => undefined;
-  const started = new Promise<void>((resolve) => {
-    markStarted = resolve;
-  });
-  const discoveryWait = new Promise<void>((resolve) => {
-    releaseDiscovery = resolve;
-  });
-  fileAccess.discoveryGate = { started: markStarted, wait: discoveryWait };
+  const started = createDeferred<void>();
+  const discoveryWait = createDeferred<void>();
+  fileAccess.discoveryGate = {
+    started: started.resolve,
+    wait: discoveryWait.promise,
+  };
 
   const provider = new CdpElectronProvider();
   const listing = provider.listTargets(
@@ -250,7 +248,7 @@ it("drains pending Electron discovery before shutdown cleanup completes", async 
   let closed = false;
   let closing: Promise<void> | undefined;
   await withVerifierCleanup(async () => {
-    await awaitAcknowledgement(started, listing, "Electron discovery");
+    await awaitAcknowledgement(started.promise, listing, "Electron discovery");
     closing = provider.close().then(() => {
       closed = true;
     });
@@ -260,7 +258,7 @@ it("drains pending Electron discovery before shutdown cleanup completes", async 
     ]);
     expect(closedBeforeDiscovery).toBe(false);
     expect(closed).toBe(false);
-    releaseDiscovery();
+    discoveryWait.resolve();
 
     const [listed] = await Promise.all([listing, closing]);
     expect(closed).toBe(true);
@@ -275,7 +273,7 @@ it("drains pending Electron discovery before shutdown cleanup completes", async 
     expect(rejected.error.cleanupIncomplete).toBe(false);
     expect(rejected.error.cleanupResources).toEqual([]);
   }, [
-    releaseDiscovery,
+    discoveryWait.resolve,
     async () => {
       await listing;
     },

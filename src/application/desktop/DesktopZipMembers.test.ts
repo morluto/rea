@@ -1,20 +1,36 @@
 import { expect, it } from "vitest";
 
-import { DESKTOP_VIEW_DEFAULTS } from "../../domain/desktop/desktopViewPolicy.js";
+import {
+  DESKTOP_VIEW_DEFAULTS,
+  type DesktopViewPolicy,
+} from "../../domain/desktop/desktopViewPolicy.js";
 import { zipArchive } from "../../domain/desktop/zipArchive.fixture.js";
 import { ArtifactReaderFailure } from "../../resources/ArtifactReader.js";
 import { scanZipDirectory } from "../../domain/desktop/zipDirectory.js";
 import { readZipMemberBytes, readZipView } from "./DesktopZipView.js";
 
-it("returns the inflated bytes of a deflate member", async () => {
-  const text = "kept-value";
-  const read = await readZipMemberBytes(
-    zipArchive([{ name: "profile.txt", data: text }]),
-  );
-  expect(read.ok).toBe(true);
-  if (!read.ok) return;
-  expect(read.value.map((member) => member.name)).toEqual(["profile.txt"]);
-  expect(Buffer.from(read.value[0]?.bytes ?? []).toString()).toBe(text);
+const member = (name: string, text: string) => ({
+  name,
+  bytes: new TextEncoder().encode(text),
+});
+const files = zipArchive([
+  { name: "a.txt", data: "one" },
+  { name: "b.txt", data: "two", external: 0x10 },
+]);
+const readFiles = (limits: Partial<DesktopViewPolicy>) =>
+  readZipMemberBytes(files, {
+    policy: { ...DESKTOP_VIEW_DEFAULTS, ...limits },
+  });
+
+it("inflates both files at the byte limit, including a file with the MS-DOS directory bit", async () => {
+  expect(await readFiles({ zip_bytes: 6 })).toEqual({
+    ok: true,
+    value: [member("a.txt", "one"), member("b.txt", "two")],
+  });
+  expect(await readFiles({ zip_bytes: 5 })).toEqual({
+    ok: false,
+    error: "b.txt: past the 5 bytes read from one archive",
+  });
 });
 
 const signature = Buffer.from([0x50, 0x4b, 0x05, 0x05, 2, 0, 0x11, 0x22]);
@@ -39,14 +55,10 @@ it("keeps the member bytes and excludes the directory signature from both counts
     count: 1,
     centralRecordCount: 2,
   });
-  const read = await readZipMemberBytes(signed);
-  expect(
-    read.ok &&
-      read.value.map(({ name, bytes }) => [
-        name,
-        Buffer.from(bytes).toString(),
-      ]),
-  ).toEqual([["folder/profile.txt", "hello"]]);
+  expect(await readZipMemberBytes(signed)).toEqual({
+    ok: true,
+    value: [member("folder/profile.txt", "hello")],
+  });
 });
 
 it.each([
@@ -64,25 +76,24 @@ it.each([
   });
 });
 
-it("returns a deflate member marked with the MS-DOS directory bit", async () => {
-  const text = "kept-value";
-  const read = await readZipMemberBytes(
-    zipArchive([{ name: "profile.txt", data: text, external: 0x10 }]),
-  );
-  expect(read.ok).toBe(true);
-  if (!read.ok) return;
-  expect(read.value.map((member) => member.name)).toEqual(["profile.txt"]);
-  expect(Buffer.from(read.value[0]?.bytes ?? []).toString()).toBe(text);
-});
-
 it("reads a member whose local header omits its CRC32", async () => {
   const archive = zipArchive([{ name: "profile.txt", data: "kept-value" }]);
   archive.writeUInt32LE(0, 14);
-  const read = await readZipMemberBytes(archive);
-  expect(read.ok && read.value.map(({ name }) => name)).toEqual([
-    "profile.txt",
-  ]);
-  expect(JSON.stringify(await readZipView(archive))).toContain("kept-value");
+  expect(await readZipMemberBytes(archive)).toEqual({
+    ok: true,
+    value: [member("profile.txt", "kept-value")],
+  });
+  const view = await readZipView(archive);
+  if (!view.ok) throw new Error(view.error);
+  expect(view.value).toMatchObject({
+    entries: [
+      {
+        name: "profile.txt",
+        view: { lines: ["kept-value"] },
+        view_error: null,
+      },
+    ],
+  });
 });
 
 it("refuses a local member the central directory does not list", async () => {
@@ -99,24 +110,14 @@ it("refuses a local member the central directory does not list", async () => {
 });
 
 it("refuses a listing past the file budget instead of skipping the rest", async () => {
-  const read = await readZipMemberBytes(
-    zipArchive([
-      { name: "a.txt", data: "one" },
-      { name: "b.txt", data: "two" },
-    ]),
-    { policy: { ...DESKTOP_VIEW_DEFAULTS, zip_entries: 1 } },
-  );
-  expect(read).toEqual({
+  expect(await readFiles({ zip_entries: 1 })).toEqual({
     ok: false,
     error: "lists 2 files, and the scan reads 1",
   });
 });
 
 it("bounds complete member accounting without collecting claims for an ordinary listing", async () => {
-  const archive = zipArchive([
-    { name: "folder/", method: 0 },
-    { name: "folder/a.txt", data: "value" },
-  ]);
+  const archive = zipArchive(members);
   const listing = scanZipDirectory(archive, 1);
   expect(listing).toMatchObject({ count: 1, centralRecordCount: 2 });
   expect(listing).not.toHaveProperty("memberCoverage");
@@ -131,7 +132,7 @@ it("bounds complete member accounting without collecting claims for an ordinary 
   });
   expect(complete).toMatchObject({
     ok: true,
-    value: [{ name: "folder/a.txt" }],
+    value: [{ name: "folder/profile.txt" }],
   });
 });
 

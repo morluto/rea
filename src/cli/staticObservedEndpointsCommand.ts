@@ -1,4 +1,3 @@
-import { cliOutcomeFromResult } from "../cliLogging.js";
 import type { Logger } from "pino";
 import type { Evidence } from "../domain/evidence.js";
 import type { CliInstance } from "./types.js";
@@ -19,6 +18,7 @@ export const registerStaticObservedEndpointsCommand = (
     logger,
     COMPARE_STATIC_AND_OBSERVED_ENDPOINTS_TOOL_CONTRACT,
     {
+      result: "contract",
       description:
         "Compare static JavaScript endpoints and HAR Evidence JSON offline; --detail summary with --evidence_output saves full facts for selected inspect-analysis-view pages",
       document:
@@ -27,13 +27,14 @@ export const registerStaticObservedEndpointsCommand = (
       viewDelivery: { invalidJson: "view must be valid JSON" },
       cliOptions: { evidenceBundle: evidenceBundleOption },
     },
-    async (document, { signal, operation, delivery, cliOptions, frame }) => {
+    async (document, context) => {
+      const { signal, operation, delivery } = context;
       if (delivery === undefined)
         throw new Error(`${operation} declares evidenceDelivery`);
       let sources: readonly Evidence[] = [];
-      const result = await runEvidenceInputCommand(
+      const outcome = await runEvidenceInputCommand(
         document,
-        { operation, signal, frame, cliOptions },
+        context,
         async (lookup) => {
           const { compareStaticAndObservedEndpointsEvidence } =
             await import("../application/javascript/StaticObservedEndpointComparisonService.js");
@@ -47,7 +48,7 @@ export const registerStaticObservedEndpointsCommand = (
           return { ok: true, value: compared.value.evidence };
         },
       );
-      return publishCliEvidenceOutcome(cliOutcomeFromResult(result), {
+      return publishCliEvidenceOutcome(outcome, {
         operation,
         signal,
         ...delivery,

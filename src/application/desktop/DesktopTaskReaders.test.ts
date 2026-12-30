@@ -9,6 +9,13 @@ import type { ProviderProcessSupervisor } from "../../process/ProviderProcess.js
 import { readerViewsOfBytes } from "./DesktopTaskReaders.js";
 import { desktopOperationFailure } from "./DesktopCaptureRefusals.js";
 
+const reader = (id: string) => ({
+  id,
+  file: `${id}.txt`,
+  argv: ["reader", "{file}"],
+  output: "json" as const,
+});
+
 it("retains a reader process and its files after cleanup fails and retries before another reader", async () => {
   const reason = new Error("caller cancelled");
   const stop = vi
@@ -26,20 +33,7 @@ it("retains a reader process and its files after cleanup fails and retries befor
     ["reader-run"],
     owner,
   );
-  const readers = [
-    {
-      id: "first",
-      file: "first.txt",
-      argv: ["reader", "{file}"],
-      output: "json" as const,
-    },
-    {
-      id: "second",
-      file: "second.txt",
-      argv: ["reader", "{file}"],
-      output: "json" as const,
-    },
-  ];
+  const readers = [reader("first"), reader("second")];
   let folder = "";
   const run = vi.fn(async (argv: readonly string[]) => {
     const args = JSON.parse(argv.slice(4).join("")) as {
@@ -64,9 +58,10 @@ it("retains a reader process and its files after cleanup fails and retries befor
       run,
     );
   const failure: unknown = await read().catch((cause: unknown) => cause);
-  expect(failure).toBeInstanceOf(ProviderCleanupError);
-  const error = failure as ProviderCleanupError;
   try {
+    if (!(failure instanceof ProviderCleanupError))
+      throw new Error("Expected cleanup failure");
+    const error = failure;
     expect(error.cleanupPrimary?.cause).toBe(reason);
     const cancelled = new AbortController();
     cancelled.abort(reason);
@@ -139,14 +134,7 @@ it.each([
     };
     const reason = new Error("late cancellation");
     const failure = await readerViewsOfBytes(
-      [
-        {
-          id: "item",
-          file: "item.txt",
-          argv: ["reader", "{file}"],
-          output: "json",
-        },
-      ],
+      [reader("item")],
       async () => ({ kind: "bytes", bytes: Buffer.from("input") }),
       async () => {
         throw new OwnedCommandFailure(
@@ -170,12 +158,7 @@ it.each([
 it("preserves completed views and source absences when a later source read fails", async () => {
   const sourceFailure = new Error("cannot read the third retained file");
   const failure = await readerViewsOfBytes(
-    ["first", "absent", "third"].map((id) => ({
-      id,
-      file: `${id}.txt`,
-      argv: ["reader", "{file}"],
-      output: "json" as const,
-    })),
+    ["first", "absent", "third"].map(reader),
     async ({ id }) => {
       if (id === "third") throw sourceFailure;
       return id === "absent"

@@ -19,6 +19,7 @@
     "scripts/package-portable-windows.mjs",
     "scripts/preview-swf.mjs",
     "scripts/lib/portable-node-bootstrap.mjs",
+    "scripts/verify-real-ghidra-batch.mjs",
     "scripts/verify-real-ghidra-decompiler-failure.mjs",
     "scripts/verify-real-ghidra-decompile-timeout.mjs",
     "scripts/verify-real-ghidra-function-bundle.mjs",

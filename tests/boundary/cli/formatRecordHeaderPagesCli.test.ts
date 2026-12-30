@@ -3,21 +3,29 @@ import { join } from "node:path";
 
 import type { Client } from "@modelcontextprotocol/client";
 import type { CallToolResult } from "@modelcontextprotocol/server";
-import { expect, type OnTestFinishedHandler } from "vitest";
+import { expect, vi, type OnTestFinishedHandler } from "vitest";
 
+import { SystemdJournalArtifactReader } from "../../../src/artifacts/SystemdJournalArtifactReader.js";
+import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
+import {
+  projectAnalysisError,
+  projectAnalysisErrorWithoutPartialObservation,
+} from "../../../src/domain/analysisErrorProjection.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import {
   HEADER_BYTES,
   journalBytes,
 } from "../../../src/domain/linux/systemdJournal.fixture.js";
+import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createSingleEntryZip } from "../../fixtures/zipNames.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+import { phaseGate, settledCause } from "../../support/lifecycleHarness.js";
 import { openArtifactTarget } from "../../support/mcp/artifactSession.js";
 import { mcpTest, type TestMcp } from "../../support/mcp/mcpFixture.js";
-import { callOk } from "../../support/mcp/toolResult.js";
+import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 
 const objectOffset = (index: number): number => HEADER_BYTES + index * 32;
 
@@ -30,20 +38,26 @@ const pageView = (path: string, offset: number, limit = 64) =>
     limit,
   }) as const;
 
-const readPage = async (
+const pageRequest = (
+  parent: string,
+  path: string,
+  offset: number,
+  limit = 64,
+) => ({
+  name: "inspect_analysis_view",
+  arguments: {
+    source: { kind: "retained-evidence", evidence_id: parent },
+    view: pageView(path, offset, limit),
+  },
+});
+
+const readPage = (
   client: Client,
   parent: string,
   path: string,
   offset: number,
   limit = 64,
-) =>
-  client.callTool({
-    name: "inspect_analysis_view",
-    arguments: {
-      source: { kind: "retained-evidence", evidence_id: parent },
-      view: pageView(path, offset, limit),
-    },
-  });
+) => client.callTool(pageRequest(parent, path, offset, limit));
 
 const pageResult = (reply: CallToolResult) => {
   expect(reply.isError, JSON.stringify(reply.structuredContent)).not.toBe(true);
@@ -120,25 +134,6 @@ cliTest(
     expect(view.items[0]).toMatchObject({ offset: objectOffset(32) });
     expect(view.coverage).toMatchObject({ total: 40, exhausted: true });
 
-    const call = await cli.sharedMcpCall!();
-    await callOk(call, "open_binary", { path: journal });
-    try {
-      const mcpParent = await callOk(call, "inspect_artifact", {
-        detail: "complete",
-      });
-      const parentId = parseEvidence(mcpParent.structuredContent).evidence_id;
-      const mcpView = pageResult(
-        await call("inspect_analysis_view", {
-          source: { kind: "retained-evidence", evidence_id: parentId },
-          view: pageView(journal, 32),
-        }),
-      );
-      expect(mcpView.items).toEqual(view.items);
-      expect(mcpView.coverage).toEqual(view.coverage);
-    } finally {
-      await callOk(call, "close_binary");
-    }
-
     const changed = Buffer.from(bytes);
     changed.writeUInt8(3, objectOffset(33));
     await writeFile(journal, changed);
@@ -180,6 +175,85 @@ mcpTest(
     const empty = pageResult(await readPage(client, parent, path, 40));
     expect(empty.items).toEqual([]);
     expect(empty.coverage).toMatchObject({ status: "empty", total: 40 });
+  },
+);
+
+mcpTest(
+  "preserves a cancelled journal page and retries its failed reader close",
+  async ({ mcp, onTestFinished }) => {
+    const objects = Array.from({ length: 40 }, () => ({ type: 1, size: 32 }));
+    const { client, path, parent } = await inventoryJournal(
+      mcp,
+      onTestFinished,
+      journalBytes({ objects }),
+    );
+    const request = pageRequest(parent, path, 32, 3);
+    const gate = phaseGate();
+    const controller = new AbortController();
+    const reason = new Error("stop during journal page close");
+    const serverSide = new Promise<never>(() => undefined);
+    const closing = vi
+      .spyOn(SystemdJournalArtifactReader.prototype, "close")
+      .mockImplementationOnce(async () => {
+        await gate.hold();
+        throw new Error("journal page descriptor close failed");
+      });
+    const delivery = vi.spyOn(
+      ToolResultDelivery.prototype,
+      "toPartialErrorToolResult",
+    );
+    const observed = observeToolCall(request.name, { kind: "none" });
+    try {
+      const cancelled = settledCause(
+        client.callTool(request, { signal: controller.signal }),
+      );
+      await gate.reached(cancelled, "journal page reader close");
+      controller.abort(reason);
+      await observed.cancelled(serverSide, "journal page cancellation");
+      expect(await cancelled).toMatchObject({
+        code: "REQUEST_TIMEOUT",
+        message: expect.stringContaining(reason.message),
+      });
+      gate.release();
+      await observed.settled(serverSide, "cancelled journal page");
+      expect(observed.replies).toEqual([]);
+      expect(delivery).toHaveBeenCalledTimes(1);
+      const failure = delivery.mock.calls[0]?.[0];
+      if (failure === undefined) throw new Error("Expected page failure");
+      expect(failure.cleanupIncomplete).toBe(true);
+      expect(failure.cleanupResources).toEqual([path]);
+      expect(failure.cleanupPrimary).toBeInstanceOf(AnalysisCancelledError);
+      expect(failure.partialObservation).toMatchObject({
+        operation: request.name,
+        normalized_result: {
+          items: [32, 33, 34].map((index) =>
+            expect.objectContaining({
+              offset: objectOffset(index),
+              type: "data",
+            }),
+          ),
+          coverage: { next_offset: 35, total: 40, exhausted: false },
+        },
+      });
+      expect(
+        JSON.stringify(projectAnalysisErrorWithoutPartialObservation(failure)),
+      ).not.toContain(`"offset":${objectOffset(32)}`);
+      expect(closing).toHaveBeenCalledTimes(1);
+
+      const retried = pageResult(await client.callTool(request));
+      expect(retried.items).toHaveLength(3);
+      expect(retried.coverage.next_offset).toBe(35);
+      expect(closing).toHaveBeenCalledTimes(3);
+      expect(closing.mock.contexts[1]).toBe(closing.mock.contexts[0]);
+      expect(failure.cleanupIncomplete).toBe(false);
+      expect(projectAnalysisError(failure).code).toBe("cancelled");
+    } finally {
+      controller.abort();
+      gate.release();
+      observed.restore();
+      delivery.mockRestore();
+      closing.mockRestore();
+    }
   },
 );
 

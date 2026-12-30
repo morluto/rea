@@ -10,7 +10,11 @@ const parent = (normalizedResult: unknown): AnalysisViewParent => ({
   operation: "procedure_pseudo_code",
   predicateType: ANALYSIS_EVIDENCE_PREDICATE,
   normalizedResult,
-  parameters: { procedure: "file-offset:0x1000", document: "" },
+  parameters: {
+    procedure: "file-offset:0x1000",
+    document: "",
+    analysis: "independent_fresh",
+  },
   artifact: { path: "", sha256: "b".repeat(64) },
   limitations: ["Recorded provider limitation"],
 });

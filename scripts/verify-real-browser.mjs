@@ -27,6 +27,7 @@ import {
   assertBundleAnalysis,
   assertObservation,
   assertSensitiveShapes,
+  assertStableCaptureScripts,
 } from "./lib/browser-verifier-assertions.mjs";
 import {
   assertScenarioCapture,
@@ -66,14 +67,17 @@ import {
 
 const SCENARIO_SECRET_VALUE = "rea-browser-verifier-secret";
 const SCENARIO_URL_SECRET_VALUE = "rea-browser-url-verifier-secret";
-process.env.REA_BROWSER_VERIFIER_SECRET = SCENARIO_SECRET_VALUE;
-process.env.REA_BROWSER_VERIFIER_URL = SCENARIO_URL_SECRET_VALUE;
 const verifierRun = createVerifierRun();
+const scenarioEnv = {
+  ...process.env,
+  REA_BROWSER_VERIFIER_SECRET: SCENARIO_SECRET_VALUE,
+  REA_BROWSER_VERIFIER_URL: SCENARIO_URL_SECRET_VALUE,
+};
 
 await requireOrdinaryWindowsVerifierCaller();
 const scenarioCommands = await createVerifierCommands();
-const runScenarioCli = (scenario) =>
-  runBrowserScenarioCli(scenario, scenarioCommands);
+const runScenarioCli = (scenario, env) =>
+  runBrowserScenarioCli(scenario, scenarioCommands, env);
 let site;
 let browser;
 let pageProxy;
@@ -171,9 +175,7 @@ await withVerifierCleanup(async () => {
   if (!captureDiff.ok) throw captureDiff.error;
   if (
     captureDiff.value.normalized_result.dimensions.dom_structure.status !==
-      "unchanged" ||
-    captureDiff.value.normalized_result.dimensions.scripts.status !==
-      "unchanged"
+    "unchanged"
   )
     throw new Error(
       `Real Chrome stable capture identities did not reconcile: ${JSON.stringify(
@@ -186,6 +188,11 @@ await withVerifierCleanup(async () => {
         },
       )}`,
     );
+  assertStableCaptureScripts(
+    observed.value,
+    withSource.value,
+    captureDiff.value.normalized_result.dimensions.scripts,
+  );
 
   const screenshot = await provider.captureScreenshot(
     captureWebScreenshotInputSchema.parse({
@@ -252,10 +259,11 @@ await withVerifierCleanup(async () => {
   try {
     attachedScenario = await runScenarioCli(
       browserScenarioInput(attachedBrowser, site.origin),
+      scenarioEnv,
     );
   } catch (cliError) {
     const direct = await createBrowserScenarioProvider(
-      process.env,
+      scenarioEnv,
     ).captureScenario(browserScenario(attachedBrowser, site.origin));
     if (!direct.ok) {
       const underlying = direct.error.cause;
@@ -295,6 +303,7 @@ await withVerifierCleanup(async () => {
       { ...attachedBrowser, cdp_endpoint: socketUrl },
       site.origin,
     ),
+    scenarioEnv,
   );
   if (
     socketScenario.normalized_result?.browser?.cleanup !==
@@ -341,7 +350,7 @@ await withVerifierCleanup(async () => {
     runScenarioCli,
   );
   const launchedScenario = await createBrowserScenarioProvider(
-    process.env,
+    scenarioEnv,
   ).captureScenario(
     browserScenario(
       {
@@ -421,6 +430,7 @@ await withVerifierCleanup(async () => {
     domNodes: observed.value.dom.nodes.length,
     accessibilityNodes: observed.value.accessibility.nodes.length,
     scripts: observed.value.scripts.items.length,
+    scriptComparison: captureDiff.value.normalized_result.dimensions.scripts,
     networkRequests: observed.value.network.requests.length,
     consoleEvents: observed.value.console.events.length,
     websocketConnections: observed.value.network.websocket_connections.length,

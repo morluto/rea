@@ -74,7 +74,9 @@ established; an access's basis follows from its `region_kind` and whether
   array (`<dim>` and `<dimIncrement>`) expands to one peripheral per instance,
   such as `UART[0]` and `UART[1]` for `UART[%s]`. `peripheral_name`,
   `peripheral_base` and `register_offset` are set; split-immediate
-  architectures also bind the exact `<register>` name. Evidence records
+  architectures also bind the exact `<register>` name, including each
+  instance of a register array, such as `CH0` and `CH1` for `CH%s`. Registers
+  inside a `<cluster>` stay unnamed. Evidence records
   `parameters.svd_xml_sha256` instead of the XML text. Competing declarations
   that cover the same address leave the name `null` and add an anomaly.
 - `observed_bounds`: the address points back into

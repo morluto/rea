@@ -24,7 +24,7 @@ import {
   decodeApiContractSnapshot,
   readApiContract,
 } from "./ApiContractRead.js";
-import { decodeOpenApiYaml } from "./OpenApiYamlDocument.js";
+import { decodeOpenApiYamlSteps } from "./OpenApiYamlDocument.js";
 import { completeApiContractSteps } from "./ApiContractTraversal.js";
 import { completeProviderEvidence } from "../ProviderOperationExecution.js";
 
@@ -66,13 +66,14 @@ function* documentSteps(
   document: unknown,
   artifact: ApiContractArtifact,
   format: ApiContract["format"],
+  maxFactBytes: number | undefined,
   aliasedCollections?: WeakSet<object>,
 ) {
   const issue = yield* jsonValueValidationSteps(document, {
     sharedContainers: aliasedCollections,
   });
   if (issue !== undefined) return err(apiContractFormatFailure(issue));
-  return yield* parseApiContractSteps(document, artifact, format);
+  return yield* parseApiContractSteps(document, artifact, format, maxFactBytes);
 }
 
 type OpenApiInput = Extract<
@@ -90,17 +91,26 @@ const importDocument = async (
     input.format === "openapi-yaml" ? new WeakSet<object>() : undefined;
   const document = await decodeApiContractSnapshot(signal, () =>
     input.format === "openapi-yaml"
-      ? decodeOpenApiYaml(
-          bytes,
-          input.path,
-          input.max_alias_expansions,
-          aliasedCollections,
+      ? completeApiContractSteps(
+          decodeOpenApiYamlSteps(
+            bytes,
+            input.path,
+            input.max_alias_expansions,
+            aliasedCollections,
+          ),
+          signal,
         )
       : decodeJsonDocument(bytes, input.path),
   );
   if (!document.ok) return document;
   const parsed = await completeApiContractSteps(
-    documentSteps(document.value, artifact, input.format, aliasedCollections),
+    documentSteps(
+      document.value,
+      artifact,
+      input.format,
+      input.max_fact_bytes,
+      aliasedCollections,
+    ),
     signal,
   );
   if (!parsed.ok) {

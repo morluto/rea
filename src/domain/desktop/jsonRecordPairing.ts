@@ -9,10 +9,11 @@ import {
 import { MAX_INSIDE_STEPS, spellCondition } from "./viewSelector.js";
 import { isRecord, ownField as own } from "../../kernel/isRecord.js";
 
-const ID_FIELD = /^(?:_?id|uid|uuid|guid|key)$|[_-]id$|[a-z]Id$/u;
-export const isRecordIdField = (field: string): boolean =>
-  ID_FIELD.test(field) && !/^[@>]|[=[\]]/u.test(field);
 const OWN_ID = ["uid", "uuid", "guid", "id", "_id", "key"];
+const ID_FIELD = /[_-]id$|[a-z]Id$/u;
+export const isRecordIdField = (field: string): boolean =>
+  OWN_ID.includes(field.toLowerCase()) ||
+  (ID_FIELD.test(field) && !/^[@>]|[=[\]]/u.test(field));
 
 export const KIND_FIELD = /^(?:type|kind|format|category)$/iu;
 
@@ -196,7 +197,10 @@ export const pairRecordsById = (
         const own = OWN_ID.indexOf(field.toLowerCase());
         return own < 0 ? OWN_ID.length : own;
       };
-      return rank(left) - rank(right);
+      return (
+        rank(left) - rank(right) ||
+        Number(OWN_ID.includes(right)) - Number(OWN_ID.includes(left))
+      );
     })[0];
   if (key === undefined) return undefined;
   const idOf = (member: JsonValue) =>

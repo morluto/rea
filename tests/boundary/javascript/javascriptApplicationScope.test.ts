@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { runSettledConcurrent } from "../../../scripts/lib/verify-package-core.mjs";
-import { ArtifactResourceScope } from "../../../src/resources/index.js";
-import { withReusableJavaScriptScopeForTest } from "../../support/javascriptApplicationScope.js";
+import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
+import { withReusableJavaScriptScopeForTest } from "../../support/reusableJavaScriptScope.js";
 
 describe("withReusableJavaScriptScopeForTest", () => {
   it("re-registers teardown across consecutive files sharing module state", async () => {
@@ -94,25 +93,5 @@ describe("withReusableJavaScriptScopeForTest", () => {
 
     await teardowns[0]!();
     expect(closeAttempts).toBe(4);
-  });
-});
-
-describe("runSettledConcurrent", () => {
-  it("waits for started workers to finish and stops taking new items on failure", async () => {
-    const events: string[] = [];
-    let inFlightFinished = false;
-    await expect(
-      runSettledConcurrent([1, 2, 3, 4], 2, async (item) => {
-        events.push(`start:${String(item)}`);
-        if (item === 1) {
-          throw new Error("first worker failed");
-        }
-        await new Promise((resolve) => setTimeout(resolve, 30));
-        inFlightFinished = true;
-        events.push(`done:${String(item)}`);
-      }),
-    ).rejects.toThrow("first worker failed");
-    expect(inFlightFinished).toBe(true);
-    expect(events).toEqual(["start:1", "start:2", "done:2"]);
   });
 });

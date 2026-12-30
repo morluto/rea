@@ -44,6 +44,13 @@ export const item = (
   detail: string,
 ): UninstallItem => ({ name, status, detail });
 
+export const uninstallItemActions = ({
+  name: _name,
+  actions,
+  ...action
+}: UninstallItem): readonly UninstallAction[] =>
+  actions !== undefined && actions.length > 0 ? actions : [action];
+
 export const aggregateUninstallStatus = (
   actions: readonly Pick<UninstallAction, "status">[],
 ): UninstallAction["status"] =>

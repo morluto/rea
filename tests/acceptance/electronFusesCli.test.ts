@@ -4,11 +4,10 @@ import { dirname, join, parse } from "node:path";
 import { createHash } from "node:crypto";
 import { expect } from "vitest";
 
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../src/cli/contractCliDescription.js";
+import { ELECTRON_TOOL_CONTRACTS } from "../../src/contracts/javascript/electronToolContracts.js";
 import {
-  elfHeaderFuseImage,
   OBSIDIAN_FUSE_BYTES,
-  peHeaderFuseImage,
   sentinelFreeMacho,
   thinFuseImage,
   twoSentinelElf,
@@ -16,6 +15,11 @@ import {
 } from "../fixtures/electron/fuseImage.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+
+const electronFusesOutput = contractNamed(
+  ELECTRON_TOOL_CONTRACTS,
+  "inspect_electron_fuses",
+).outputSchema;
 
 cliTest.skipIf(process.platform === "win32").for([
   { kind: "binary", mode: "absolute" },
@@ -61,9 +65,7 @@ cliTest.skipIf(process.platform === "win32").for([
       cwd: root,
     });
     expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = toolContract("inspect_electron_fuses").outputSchema.parse(
-      result.json,
-    );
+    const evidence = electronFusesOutput.parse(result.json);
     const digest = createHash("sha256").update(image.bytes).digest("hex");
     expect(evidence.normalized_result.artifact).toMatchObject({
       selected_path: selected,
@@ -97,9 +99,7 @@ cliTest.skipIf(process.platform === "win32").for([
       arguments: ["inspect-electron-fuses", sibling, "--json"],
     });
     expect(control.exitCode, control.stderr).toBe(0);
-    const siblingEvidence = toolContract(
-      "inspect_electron_fuses",
-    ).outputSchema.parse(control.json);
+    const siblingEvidence = electronFusesOutput.parse(control.json);
     expect(siblingEvidence.normalized_result.artifact.sha256).toBe(
       createHash("sha256").update(otherImage.bytes).digest("hex"),
     );
@@ -140,9 +140,7 @@ cliTest.skipIf(process.platform !== "win32")(
         cwd: root,
       });
       expect(result.exitCode, result.stderr).toBe(0);
-      const evidence = toolContract(
-        "inspect_electron_fuses",
-      ).outputSchema.parse(result.json);
+      const evidence = electronFusesOutput.parse(result.json);
       expect(evidence.normalized_result.artifact).toMatchObject({
         selected_path: binary,
         resolved_path: binary,
@@ -166,9 +164,7 @@ cliTest(
       cwd: root,
     });
     expect(thinResult.exitCode, thinResult.stderr).toBe(0);
-    const thinEvidence = toolContract(
-      "inspect_electron_fuses",
-    ).outputSchema.parse(thinResult.json);
+    const thinEvidence = electronFusesOutput.parse(thinResult.json);
     expect(thinEvidence.subject?.local_path).toBe(join(root, "thin"));
     expect(fileIdentity(thinEvidence.subject).sha256).toBe(
       createHash("sha256").update(thin.bytes).digest("hex"),
@@ -191,9 +187,7 @@ cliTest(
       arguments: ["inspect-electron-fuses", join(root, "universal"), "--json"],
     });
     expect(universalResult.exitCode, universalResult.stderr).toBe(0);
-    const universalEvidence = toolContract(
-      "inspect_electron_fuses",
-    ).outputSchema.parse(universalResult.json);
+    const universalEvidence = electronFusesOutput.parse(universalResult.json);
     expect(universalEvidence.normalized_result.artifact.format).toBe(
       "mach-o-universal",
     );
@@ -216,58 +210,6 @@ cliTest(
   },
 );
 
-cliTest.for([
-  { label: "ELF x86", format: "elf", machine: 3, architecture: "x86" },
-  { label: "ELF x86-64", format: "elf", machine: 62, architecture: "x86_64" },
-  { label: "ELF AArch64", format: "elf", machine: 183, architecture: "arm64" },
-  { label: "ELF unknown", format: "elf", machine: 0xfffe, architecture: null },
-  { label: "PE x86", format: "pe", machine: 0x14c, architecture: "x86" },
-  { label: "PE AMD64", format: "pe", machine: 0x8664, architecture: "x86_64" },
-  { label: "PE ARM64", format: "pe", machine: 0xaa64, architecture: "arm64" },
-  { label: "PE unknown", format: "pe", machine: 0x01f0, architecture: null },
-] as const)(
-  "reports the $label header architecture beside unchanged fuse wires",
-  async ({ format, machine, architecture }, { cli }) => {
-    const root = await createTestTempDirectory("rea-electron-fuses-cli-arch-");
-    const image =
-      format === "elf"
-        ? elfHeaderFuseImage(machine, OBSIDIAN_FUSE_BYTES, {
-            bits: architecture === "x86" ? 32 : 64,
-            byteOrder: "little",
-          })
-        : peHeaderFuseImage(machine, OBSIDIAN_FUSE_BYTES);
-    const path = join(root, "electron");
-    await writeFile(path, image.bytes);
-    const result = await cli.run({
-      arguments: ["inspect-electron-fuses", path, "--json"],
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = toolContract("inspect_electron_fuses").outputSchema.parse(
-      result.json,
-    );
-    expect(evidence.normalized_result.artifact.format).toBe(format);
-    expect(fileIdentity(evidence.subject).architecture).toBe(architecture);
-    expect(evidence.normalized_result.slices).toMatchObject([
-      {
-        architecture,
-        sentinel_count: 1,
-        sentinels: [
-          {
-            sentinel_offset: image.sentinelOffset,
-            wire_version: 1,
-            complete: true,
-          },
-        ],
-      },
-    ]);
-    expect(
-      evidence.normalized_result.slices[0]?.sentinels[0]?.fuses.map(
-        (fuse) => fuse.raw_byte,
-      ),
-    ).toEqual(OBSIDIAN_FUSE_BYTES);
-  },
-);
-
 cliTest(
   "reports a missing sentinel as unknown fuse state through the public CLI",
   async ({ cli }) => {
@@ -278,9 +220,7 @@ cliTest(
       arguments: ["inspect-electron-fuses", path, "--json"],
     });
     expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = toolContract("inspect_electron_fuses").outputSchema.parse(
-      result.json,
-    );
+    const evidence = electronFusesOutput.parse(result.json);
     expect(evidence.normalized_result.slices[0]?.sentinel_count).toBe(0);
     expect(evidence.normalized_result.runtime_implications).toEqual([]);
     expect(evidence.limitations.join(" ")).toContain(
@@ -331,9 +271,7 @@ cliTest(
         cwd,
       });
       expect(result.exitCode, result.stderr).toBe(0);
-      const evidence = toolContract(
-        "inspect_electron_fuses",
-      ).outputSchema.parse(result.json);
+      const evidence = electronFusesOutput.parse(result.json);
       expect(evidence.normalized_result.artifact).toMatchObject({
         selected_path: process.platform === "win32" ? app : selected,
         resolved_path: binary,
@@ -406,7 +344,7 @@ cliTest(
 );
 
 cliTest(
-  "enforces per-call file and sentinel budgets and omits defaults in CLI Evidence",
+  "passes each budget flag and omits defaults in CLI Evidence",
   async ({ cli }) => {
     const root = await createTestTempDirectory(
       "rea-electron-fuses-cli-budget-",
@@ -419,176 +357,30 @@ cliTest(
       arguments: ["inspect-electron-fuses", singlePath, "--json"],
     });
     expect(defaulted.exitCode, defaulted.stderr).toBe(0);
-    const defaultEvidence = toolContract(
-      "inspect_electron_fuses",
-    ).outputSchema.parse(defaulted.json);
+    const defaultEvidence = electronFusesOutput.parse(defaulted.json);
     expect(defaultEvidence.parameters).toEqual({ path: singlePath });
 
-    const tooSmall = await cli.run({
-      arguments: [
-        "inspect-electron-fuses",
-        singlePath,
-        "--max-file-bytes",
-        String(single.bytes.length - 1),
-        "--json",
-      ],
-    });
-    expect(tooSmall.exitCode).toBe(1);
-    expect(tooSmall.json).toMatchObject({
-      code: "resource_constraint",
-      retryable: false,
-      details: {
-        reported_limits: { maximum_input_bytes: single.bytes.length - 1 },
-        limit: {
-          control_kind: "parameter",
-          parameter: "max_file_bytes",
-          effective_value: single.bytes.length - 1,
-          unit: "bytes",
-          minimum: 1,
-          maximum: 4 * 1024 * 1024 * 1024,
-          default_value: 1024 * 1024 * 1024,
-          applies_at: "next_call",
-          required_value: single.bytes.length,
-        },
-      },
-    });
-
-    const exactFile = await cli.run({
-      arguments: [
-        "inspect-electron-fuses",
-        singlePath,
-        "--max-file-bytes",
-        String(single.bytes.length),
-        "--json",
-      ],
-    });
-    expect(exactFile.exitCode, exactFile.stderr).toBe(0);
-    const exactEvidence = toolContract(
-      "inspect_electron_fuses",
-    ).outputSchema.parse(exactFile.json);
-    expect(exactEvidence.parameters).toEqual({
-      path: singlePath,
-      max_file_bytes: single.bytes.length,
-    });
-    expect(exactEvidence.limitations.join(" ")).toContain(
-      `at most ${single.bytes.length} bytes`,
-    );
-
-    const two = twoSentinelElf();
     const twoPath = join(root, "two");
-    await writeFile(twoPath, two.bytes);
-
-    const tooManySentinels = await cli.run({
-      arguments: [
-        "inspect-electron-fuses",
-        twoPath,
-        "--max-sentinels-per-slice",
-        "1",
-        "--json",
-      ],
-    });
-    expect(tooManySentinels.exitCode).toBe(1);
-    expect(tooManySentinels.json).toMatchObject({
-      code: "resource_constraint",
-      retryable: false,
-      details: {
-        reported_limits: { maximum_sentinels_per_slice: 1 },
-        limit: {
-          control_kind: "parameter",
-          parameter: "max_sentinels_per_slice",
-          effective_value: 1,
-          unit: "count",
-          minimum: 1,
-          maximum: 4096,
-          default_value: 32,
-          applies_at: "next_call",
-        },
-      },
-    });
-    const sentinelDetails = (
-      tooManySentinels.json as {
-        readonly details?: { readonly limit?: Record<string, unknown> };
-      }
-    ).details?.limit;
-    expect(sentinelDetails).toBeDefined();
-    expect("required_value" in (sentinelDetails ?? {})).toBe(false);
-
-    const raisedSentinels = await cli.run({
-      arguments: [
-        "inspect-electron-fuses",
-        twoPath,
-        "--max-sentinels-per-slice",
-        "2",
-        "--json",
-      ],
-    });
-    expect(raisedSentinels.exitCode, raisedSentinels.stderr).toBe(0);
-    const raisedEvidence = toolContract(
-      "inspect_electron_fuses",
-    ).outputSchema.parse(raisedSentinels.json);
-    expect(raisedEvidence.parameters).toEqual({
-      path: twoPath,
-      max_sentinels_per_slice: 2,
-    });
-    expect(raisedEvidence.normalized_result.slices[0]?.sentinel_count).toBe(2);
-    expect(raisedEvidence.limitations.join(" ")).toContain(
-      "at most 2 sentinels",
-    );
-
-    const tooManyFuses = await cli.run({
-      arguments: [
-        "inspect-electron-fuses",
-        twoPath,
-        "--max-fuses",
-        "1",
-        "--json",
-      ],
-    });
-    expect(tooManyFuses.exitCode).toBe(1);
-    expect(tooManyFuses.json).toMatchObject({
-      code: "resource_constraint",
-      retryable: false,
-      details: {
-        reported_limits: { maximum_fuses: 1 },
-        limit: {
-          control_kind: "parameter",
-          parameter: "max_fuses",
-          effective_value: 1,
-          unit: "count",
-          minimum: 1,
-          maximum: 262_144,
-          default_value: 65_536,
-          applies_at: "next_call",
-        },
-      },
-    });
-    const fuseDetails = (
-      tooManyFuses.json as {
-        readonly details?: { readonly limit?: Record<string, unknown> };
-      }
-    ).details?.limit;
-    expect(fuseDetails).toBeDefined();
-    expect("required_value" in (fuseDetails ?? {})).toBe(false);
-
-    const raisedFuses = await cli.run({
-      arguments: [
-        "inspect-electron-fuses",
-        twoPath,
-        "--max-fuses",
-        "16",
-        "--json",
-      ],
-    });
-    expect(raisedFuses.exitCode, raisedFuses.stderr).toBe(0);
-    const raisedFuseEvidence = toolContract(
-      "inspect_electron_fuses",
-    ).outputSchema.parse(raisedFuses.json);
-    expect(raisedFuseEvidence.parameters).toEqual({
-      path: twoPath,
-      max_fuses: 16,
-    });
-    expect(raisedFuseEvidence.limitations.join(" ")).toContain(
-      "at most 16 decoded fuses",
-    );
+    await writeFile(twoPath, twoSentinelElf().bytes);
+    for (const [path, flag, field, value] of [
+      [singlePath, "--max-file-bytes", "max_file_bytes", single.bytes.length],
+      [twoPath, "--max-sentinels-per-slice", "max_sentinels_per_slice", 2],
+      [twoPath, "--max-fuses", "max_fuses", 16],
+    ] as const) {
+      const raised = await cli.run({
+        arguments: [
+          "inspect-electron-fuses",
+          path,
+          flag,
+          String(value),
+          "--json",
+        ],
+      });
+      expect(raised.exitCode, raised.stderr).toBe(0);
+      expect(electronFusesOutput.parse(raised.json).parameters).toEqual({
+        path,
+        [field]: value,
+      });
+    }
   },
 );

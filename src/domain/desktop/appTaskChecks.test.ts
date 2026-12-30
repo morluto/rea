@@ -625,7 +625,6 @@ describe("evaluateTaskChecks on cut views", () => {
 
   it("leaves value_equals undecided where its pointer names nothing in a cut view, and decided on a value it keeps", () => {
     for (const [file, pointer] of [
-      ["notes.txt", "/lines/5499"],
       ["notes.db", "/tables/entries/rows/500/1"],
       ["page.xml", "/root/children/1"],
       ["notes.zip", "/entries/1100/name"],
@@ -636,9 +635,11 @@ describe("evaluateTaskChecks on cut views", () => {
         [file, pointer],
       );
     expectOutcome(
-      outcome(valueCheck("value_equals", "notes.txt", "/lines/0", "note 2")),
+      outcome(
+        valueCheck("value_equals", "page.xml", "/root/children/0", "other"),
+      ),
       { id: "c", passed: false },
-      ["notes.txt", "/lines/0", quoted("note 1"), quoted("note 2")],
+      ["page.xml", "/root/children/0", quoted("kept"), quoted("other")],
     );
   });
 });

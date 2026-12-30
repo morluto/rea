@@ -1,6 +1,6 @@
 import * as commandOwner from "../process/OwnedCommand.js";
 import { failedInspectionDescriptor } from "../../tests/fixtures/processInspectionCleanup.js";
-import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
+import { phaseGate } from "../../tests/support/lifecycleHarness.js";
 import { spawnFailure } from "../../tests/support/process/spawnFailure.js";
 import {
   AnalysisError,
@@ -504,19 +504,8 @@ it.each(["EXE", ".CMD\\..\\outside.exe", ".CMD\0"])(
 
 it("cancels a pending filesystem lookup and owns its eventual rejection", async () => {
   const controller = new AbortController();
-  let started!: () => void;
-  let rejectLookup!: (cause: Error) => void;
-  const pendingStat = new Promise((_resolve, reject) => {
-    rejectLookup = reject;
-  });
-  void pendingStat.catch(() => undefined);
-  const observed = new Promise<void>((resolve) => {
-    started = resolve;
-  });
-  lookup.stat.mockImplementation(() => {
-    started();
-    return pendingStat;
-  });
+  const stat = phaseGate();
+  lookup.stat.mockImplementation(() => stat.hold());
   const pending = resolveApktoolCommand(
     {
       PATH: "C:\\Tools",
@@ -527,17 +516,17 @@ it("cancels a pending filesystem lookup and owns its eventual rejection", async 
     controller.signal,
   );
   try {
-    await awaitAcknowledgement(observed, pending, "apktool filesystem lookup");
+    await stat.reached(pending, "apktool filesystem lookup");
     controller.abort();
     await expect(pending).rejects.toMatchObject({
       _tag: "AnalysisCancelledError",
     });
-    rejectLookup(new Error("filesystem completed after cancellation"));
+    stat.reject(new Error("filesystem completed after cancellation"));
     await Promise.resolve();
     expect(lookup.stat).toHaveBeenCalledTimes(1);
   } finally {
     controller.abort();
-    rejectLookup(new Error("fixture cleanup"));
+    stat.reject(new Error("fixture cleanup"));
     await pending.catch(() => undefined);
   }
 });
@@ -546,21 +535,21 @@ it("bounds the entire pending PATH lookup by the selection deadline", async () =
   vi.useFakeTimers();
   try {
     lookup.stat.mockReturnValue(new Promise(() => {}));
-    const failure = expect(
-      resolveApktoolCommand(
-        {
-          PATH: "C:\\Tools",
-          PATHEXT: ".CMD",
-          NODEFAULTCURRENTDIRECTORYINEXEPATH: "1",
-        },
-        "win32",
-      ),
-    ).rejects.toMatchObject({
-      _tag: "AnalysisTimeoutError",
-      timeoutMs: 20_000,
-    });
-    await vi.advanceTimersByTimeAsync(20_000);
-    await failure;
+    const pending = resolveApktoolCommand(
+      {
+        PATH: "C:\\Tools",
+        PATHEXT: ".CMD",
+        NODEFAULTCURRENTDIRECTORYINEXEPATH: "1",
+      },
+      "win32",
+    );
+    await Promise.all([
+      expect(pending).rejects.toMatchObject({
+        _tag: "AnalysisTimeoutError",
+        timeoutMs: 20_000,
+      }),
+      vi.advanceTimersByTimeAsync(20_000),
+    ]);
     expect(lookup.stat).toHaveBeenCalledTimes(1);
   } finally {
     vi.useRealTimers();

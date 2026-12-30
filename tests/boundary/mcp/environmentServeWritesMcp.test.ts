@@ -1,20 +1,8 @@
-import {
-  Client,
-  StreamableHTTPClientTransport,
-} from "@modelcontextprotocol/client";
 import { describe, expect } from "vitest";
 
-import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { Ajv2020 } from "ajv/dist/2020.js";
 
-import {
-  timedCaptureEvidence,
-  type TimedCaptureRow,
-} from "../../fixtures/analysisView.js";
-import {
-  environmentStateServeFixture,
-  writeEnvironmentServeFiles,
-} from "../../fixtures/environmentServe.js";
+import type { TimedCaptureRow } from "../../fixtures/analysisView.js";
 import {
   BOOK_NOT_FOUND,
   BOTH_BOOKS_RENAMED_ROWS,
@@ -31,14 +19,12 @@ import {
   slugOnlySaveRows,
 } from "../../fixtures/environmentStateWriteViews.js";
 import { unsupportedInputLiteralSchemaError } from "../../fixtures/mcpClientSchemaConstraints.js";
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { startListeningProcess } from "../../support/mcp/streamableHttpProcess.js";
+import { serveCapturedEnvironment } from "../../support/mcp/environmentServer.js";
 import { processTest } from "../../support/process/processFixture.js";
 import {
   jsonObjectSchema,
   type JsonValue,
 } from "../../../src/domain/jsonValue.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 const BOUNDARY_BOOK = book(3, "Boundary Book", bookClock(13));
 
@@ -66,72 +52,32 @@ processTest(
       ["PATCH", "/api/books/1", renamed, 200, { name: "Renamed Book" }],
       ["GET", "/api/books/1", renamed],
     ];
-    const fixture = environmentStateServeFixture(timedCaptureEvidence(rows));
+    const { fixture, call, readState, loadState } =
+      await serveCapturedEnvironment(processes, rows);
     expect(fixture.state.normalized_result).toMatchObject({
       entities: expect.arrayContaining([
         expect.objectContaining({ id: "1", fields: { ...first } }),
       ]),
     });
-    const root = await createTestTempDirectory("rea-own-keys-state-mcp-");
-    const files = await writeEnvironmentServeFiles(root, fixture);
-    const started = await startListeningProcess(processes, [
-      "environment-serve",
-      files.manifestPath,
-      "--evidence",
-      files.capturePath,
-      "--port",
-      "0",
-    ]);
-    type StateDocument = {
-      rea_state: {
-        entities: Array<{ id: string; fields: Record<string, JsonValue> }>;
-        [key: string]: unknown;
-      };
-    };
-    const rpc = async (method: string, params?: unknown) =>
-      (
-        await fetch(new URL("/agentenv", started.url.origin), {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-        })
-      ).json() as Promise<{
-        result?: { parts?: Array<{ data: StateDocument }> };
-        error?: { code: number };
-      }>;
-    const document = (await rpc("data/get")).result?.parts?.[0]?.data;
-    if (document === undefined)
-      throw new Error("Missing served state document");
+    const document = await readState();
     const held = document.rea_state.entities.find(({ id }) => id === "1");
     if (held === undefined) throw new Error("Missing initial book");
     expect(Object.hasOwn(held.fields, "__proto__")).toBe(true);
     expect(held.fields.nested).toEqual(nested);
     expect(Object.hasOwn(held.fields, "constructor")).toBe(false);
-    await expect(
-      rpc("data/add", { parts: [{ kind: "data", data: document }] }),
-    ).resolves.toMatchObject({ result: {} });
-    const reloaded = (await rpc("data/get")).result?.parts?.[0]?.data;
-    expect(reloaded).toEqual(document);
+    await expect(loadState(document)).resolves.toMatchObject({ result: {} });
+    expect(await readState()).toEqual(document);
     const invalid = {
       rea_state: {
         ...document.rea_state,
         ["__proto__"]: "unexpected structural field",
       },
     };
-    await expect(
-      rpc("data/add", { parts: [{ kind: "data", data: invalid }] }),
-    ).resolves.toMatchObject({ error: { code: -32602 } });
+    await expect(loadState(invalid)).resolves.toMatchObject({
+      error: { code: -32602 },
+    });
     delete held.fields["__proto__"];
-    await expect(
-      rpc("data/add", { parts: [{ kind: "data", data: document }] }),
-    ).resolves.toMatchObject({ result: {} });
-    const client = closedAfterTest(
-      new Client(
-        { name: "own-keys-writes", version: "1" },
-        { jsonSchemaValidator: createMcpSchemaValidation() },
-      ),
-    );
-    await client.connect(new StreamableHTTPClientTransport(started.url));
+    await expect(loadState(document)).resolves.toMatchObject({ result: {} });
     for (const [tool, args, name, id] of [
       [
         "patch_books_by_id",
@@ -141,7 +87,7 @@ processTest(
       ],
       ["post_books", { body: { name: "Created Book" } }, "Created Book", "3"],
     ] as const) {
-      const written = await client.callTool({ name: tool, arguments: args });
+      const written = await call(tool, args);
       expect(written.isError).toBeFalsy();
       const expected = {
         name,
@@ -149,10 +95,7 @@ processTest(
         nested,
       };
       expect(written.structuredContent).toMatchObject({ body: expected });
-      const read = await client.callTool({
-        name: "get_books_by_id",
-        arguments: { id },
-      });
+      const read = await call("get_books_by_id", { id });
       expect(read.structuredContent).toMatchObject({ body: expected });
       const body = jsonObjectSchema.parse(
         jsonObjectSchema.parse(read.structuredContent).body,
@@ -167,34 +110,12 @@ processTest(
   "keeps create response clocks separate from enriched item reads through the SDK",
   async ({ processes }) => {
     const rows = READ_BACK_TAG_ROWS;
-    const root = await createTestTempDirectory("rea-write-views-sdk-");
-    const files = await writeEnvironmentServeFiles(
-      root,
-      environmentStateServeFixture(timedCaptureEvidence(rows)),
-    );
-    const started = await startListeningProcess(processes, [
-      "environment-serve",
-      files.manifestPath,
-      "--evidence",
-      files.capturePath,
-      "--port",
-      "0",
-    ]);
-    const client = closedAfterTest(
-      new Client(
-        { name: "write-views", version: "1" },
-        { jsonSchemaValidator: createMcpSchemaValidation() },
-      ),
-    );
-    await client.connect(new StreamableHTTPClientTransport(started.url));
+    const { client, call } = await serveCapturedEnvironment(processes, rows);
     const { tools } = await client.listTools();
     expect(tools.map(({ name }) => name)).toEqual(
       expect.arrayContaining(["post_tags", "get_tags_by_id"]),
     );
-    const created = await client.callTool({
-      name: "post_tags",
-      arguments: { body: { name: "Boundary Tag" } },
-    });
+    const created = await call("post_tags", { body: { name: "Boundary Tag" } });
     expect(created.isError).toBeFalsy();
     const clock = bookClock(rows.length + 1);
     expect(created.structuredContent).toMatchObject({
@@ -206,10 +127,7 @@ processTest(
       state: { source: "state" },
     });
     expect(created.structuredContent).not.toHaveProperty("body.document_count");
-    const read = await client.callTool({
-      name: "get_tags_by_id",
-      arguments: { id: "3" },
-    });
+    const read = await call("get_tags_by_id", { id: "3" });
     expect(read.structuredContent).toMatchObject({
       body: {
         id: 3,
@@ -251,29 +169,7 @@ processTest(
       ],
       ["GET", "/api/books/3", third],
     ];
-    const root = await createTestTempDirectory("rea-write-schema-defaults-");
-    const files = await writeEnvironmentServeFiles(
-      root,
-      environmentStateServeFixture(timedCaptureEvidence(rows)),
-    );
-    const started = await startListeningProcess(processes, [
-      "environment-serve",
-      files.manifestPath,
-      "--evidence",
-      files.capturePath,
-      "--port",
-      "0",
-    ]);
-    const client = closedAfterTest(
-      new Client(
-        {
-          name: "write-schema-defaults",
-          version: "1",
-        },
-        { jsonSchemaValidator: createMcpSchemaValidation() },
-      ),
-    );
-    await client.connect(new StreamableHTTPClientTransport(started.url));
+    const { client, call } = await serveCapturedEnvironment(processes, rows);
     const { tools } = await client.listTools();
     const ajv = new Ajv2020({ strict: false, validateFormats: false });
     for (const tool of tools) {
@@ -292,63 +188,50 @@ processTest(
     expect(create.inputSchema.properties?.["notify"]).toMatchObject({
       enum: ["quiet"],
     });
-    const omitted = await client.callTool(
-      {
-        name: update.name,
-        arguments: { id: "2", body: { name: "Omitted query" } },
-      },
-      { toolDefinition: update },
+    const omitted = await call(
+      update.name,
+      { id: "2", body: { name: "Omitted query" } },
+      update,
     );
     expect(omitted.isError).toBeFalsy();
     expect(omitted.structuredContent).toMatchObject({
       body: { id: 2, name: "Omitted query" },
       state: { source: "state" },
     });
-    const explicit = await client.callTool(
+    const explicit = await call(
+      update.name,
       {
-        name: update.name,
-        arguments: {
-          id: "2",
-          notify: "",
-          body: { name: "Explicit empty" },
-        },
+        id: "2",
+        notify: "",
+        body: { name: "Explicit empty" },
       },
-      { toolDefinition: update },
+      update,
     );
     expect(explicit.isError).toBeFalsy();
-    const refused = await client.callTool(
+    const refused = await call(
+      update.name,
       {
-        name: update.name,
-        arguments: {
-          id: "2",
-          notify: "yes",
-          body: { name: "Must not apply" },
-        },
+        id: "2",
+        notify: "yes",
+        body: { name: "Must not apply" },
       },
-      { toolDefinition: update },
+      update,
     );
     expect(refused.isError).toBe(true);
-    const read = await client.callTool({
-      name: "get_books_by_id",
-      arguments: { id: "2" },
-    });
+    const read = await call("get_books_by_id", { id: "2" });
     expect(read.structuredContent).toMatchObject({
       body: { id: 2, name: "Explicit empty" },
     });
-    const badCreate = await client.callTool(
-      {
-        name: create.name,
-        arguments: { body: { name: "Must not create", format: "other" } },
-      },
-      { toolDefinition: create },
+    const badCreate = await call(
+      create.name,
+      { body: { name: "Must not create", format: "other" } },
+      create,
     );
     expect(badCreate.isError).toBe(true);
-    const created = await client.callTool(
-      {
-        name: create.name,
-        arguments: { body: { name: "SDK created", format: "" } },
-      },
-      { toolDefinition: create },
+    const created = await call(
+      create.name,
+      { body: { name: "SDK created", format: "" } },
+      create,
     );
     expect(created.isError).toBeFalsy();
     expect(created.structuredContent).toMatchObject({
@@ -362,25 +245,10 @@ describe("rea environment-serve write tools", () => {
   processTest(
     "applies a served create to the state the next read answers from, until data/reset",
     async ({ processes }) => {
-      const root = await createTestTempDirectory("rea-environment-writes-mcp-");
-      const files = await writeEnvironmentServeFiles(
-        root,
-        environmentStateServeFixture(timedCaptureEvidence(BOOK_ROWS)),
+      const { client, call, rpc } = await serveCapturedEnvironment(
+        processes,
+        BOOK_ROWS,
       );
-      const serve = [files.manifestPath, "--evidence", files.capturePath];
-      const started = await startListeningProcess(processes, [
-        "environment-serve",
-        ...serve,
-        "--port",
-        "0",
-      ]);
-      const client = closedAfterTest(
-        new Client(
-          { name: "environment-writes", version: "1" },
-          { jsonSchemaValidator: createMcpSchemaValidation() },
-        ),
-      );
-      await client.connect(new StreamableHTTPClientTransport(started.url));
       const { tools } = await client.listTools();
       const names = tools.map(({ name }) => name);
       expect(names).toEqual(
@@ -392,9 +260,8 @@ describe("rea environment-serve write tools", () => {
       ).toMatchObject({
         readOnlyHint: false,
       });
-      const created = await client.callTool({
-        name: "post_books",
-        arguments: { body: { name: "Boundary Book" } },
+      const created = await call("post_books", {
+        body: { name: "Boundary Book" },
       });
       expect(created.isError).toBeFalsy();
       expect(created.structuredContent).toMatchObject({
@@ -402,23 +269,13 @@ describe("rea environment-serve write tools", () => {
         body: BOUNDARY_BOOK,
         state: { source: "state", view: "create", id: "3" },
       });
-      const read = () =>
-        client.callTool({ name: "get_books_by_id", arguments: { id: "3" } });
+      const read = () => call("get_books_by_id", { id: "3" });
       expect((await read()).structuredContent).toMatchObject({
         status: 200,
         body: BOUNDARY_BOOK,
         state: { source: "state", view: "item", id: "3" },
       });
-      const reset = await fetch(new URL("/agentenv", started.url.origin), {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: "reset",
-          method: "data/reset",
-        }),
-      });
-      await expect(reset.json()).resolves.toMatchObject({ result: {} });
+      await expect(rpc("data/reset")).resolves.toMatchObject({ result: {} });
       expect((await read()).structuredContent).toMatchObject({
         status: 404,
         body: BOOK_NOT_FOUND,
@@ -448,26 +305,7 @@ describe("rea environment-serve write tools", () => {
         ["POST", "/api/books", recorded, 201, { name: "Third Book" }],
         ["GET", "/api/books/3", recorded],
       ];
-      const root = await createTestTempDirectory("rea-raw-utf16-writes-mcp-");
-      const files = await writeEnvironmentServeFiles(
-        root,
-        environmentStateServeFixture(timedCaptureEvidence(rows)),
-      );
-      const started = await startListeningProcess(processes, [
-        "environment-serve",
-        files.manifestPath,
-        "--evidence",
-        files.capturePath,
-        "--port",
-        "0",
-      ]);
-      const client = closedAfterTest(
-        new Client(
-          { name: "raw-utf16-writes", version: "1" },
-          { jsonSchemaValidator: createMcpSchemaValidation() },
-        ),
-      );
-      await client.connect(new StreamableHTTPClientTransport(started.url));
+      const { call } = await serveCapturedEnvironment(processes, rows);
       for (const id of [3, 4]) {
         const name = `Created Book ${String(id)}`;
         const expected = {
@@ -479,20 +317,14 @@ describe("rea environment-serve write tools", () => {
           word: "𐐀3𐐁",
           emoji: `😀${String(id)}😀`,
         };
-        const created = await client.callTool({
-          name: "post_books",
-          arguments: { body: { name } },
-        });
+        const created = await call("post_books", { body: { name } });
         expect(created.isError).toBeFalsy();
         expect(created.structuredContent).toMatchObject({
           status: 201,
           body: expected,
           state: { source: "state", view: "create", id: String(id) },
         });
-        const read = await client.callTool({
-          name: "get_books_by_id",
-          arguments: { id: String(id) },
-        });
+        const read = await call("get_books_by_id", { id: String(id) });
         expect(read.isError).toBeFalsy();
         expect(read.structuredContent).toMatchObject({
           status: 200,
@@ -514,64 +346,33 @@ processTest(
       ["GET", "/api/books/2", BOOK_NOT_FOUND, 404],
       ["GET", "/api/books", []],
     ];
-    const root = await createTestTempDirectory("rea-write-bulk-sdk-");
-    const files = await writeEnvironmentServeFiles(
-      root,
-      environmentStateServeFixture(timedCaptureEvidence(rows)),
-    );
-    const started = await startListeningProcess(processes, [
-      "environment-serve",
-      files.manifestPath,
-      "--evidence",
-      files.capturePath,
-      "--port",
-      "0",
-    ]);
-    const client = closedAfterTest(
-      new Client(
-        {
-          name: "bulk-response-verification",
-          version: "1",
-        },
-        { jsonSchemaValidator: createMcpSchemaValidation() },
-      ),
-    );
-    await client.connect(new StreamableHTTPClientTransport(started.url));
+    const { client, call } = await serveCapturedEnvironment(processes, rows);
     const { tools } = await client.listTools();
     const update = tools.find((tool) => tool.name === "patch_books")!;
     const deletion = tools.find((tool) => tool.name === "delete_books")!;
-    const changed = await client.callTool(
-      {
-        name: update.name,
-        arguments: { body: { ids: [2], name: "Subset" } },
-      },
-      { toolDefinition: update },
+    const changed = await call(
+      update.name,
+      { body: { ids: [2], name: "Subset" } },
+      update,
     );
     expect(changed.isError).toBeFalsy();
     expect(changed.structuredContent).toMatchObject({
       body: [{ id: 2, name: "Subset", created_at: SECOND_BOOK.created_at }],
     });
-    const refused = await client.callTool(
-      {
-        name: update.name,
-        arguments: { body: { ids: [2, 999], name: "Refused" } },
-      },
-      { toolDefinition: update },
+    const refused = await call(
+      update.name,
+      { body: { ids: [2, 999], name: "Refused" } },
+      update,
     );
     expect(refused.isError).toBe(true);
-    const unchanged = await client.callTool({
-      name: "get_books_by_id",
-      arguments: { id: "2" },
-    });
+    const unchanged = await call("get_books_by_id", { id: "2" });
     expect(unchanged.structuredContent).toMatchObject({
       body: { id: 2, name: "Subset" },
     });
-    const both = await client.callTool(
-      {
-        name: update.name,
-        arguments: { body: { ids: [1, 2], name: "Both" } },
-      },
-      { toolDefinition: update },
+    const both = await call(
+      update.name,
+      { body: { ids: [1, 2], name: "Both" } },
+      update,
     );
     expect(both.isError).toBeFalsy();
     expect(both.structuredContent).toMatchObject({
@@ -580,18 +381,16 @@ processTest(
         { id: 2, name: "Both", created_at: SECOND_BOOK.created_at },
       ],
     });
-    const deleted = await client.callTool(
-      {
-        name: deletion.name,
-        arguments: { body: { ids: [2, 1] } },
-      },
-      { toolDefinition: deletion },
+    const deleted = await call(
+      deletion.name,
+      { body: { ids: [2, 1] } },
+      deletion,
     );
     expect(deleted.isError).toBeFalsy();
     expect(deleted.structuredContent).toMatchObject({
       body: [{ id: 2 }, { id: 1 }],
     });
-    const empty = await client.callTool({ name: "get_books", arguments: {} });
+    const empty = await call("get_books", {});
     expect(empty.structuredContent).toMatchObject({ body: [] });
   },
 );
@@ -616,29 +415,7 @@ processTest.for([
 ])(
   "withholds $label from public tools",
   async ({ rows, read, write }, { processes }) => {
-    const root = await createTestTempDirectory("rea-create-reference-mcp-");
-    const files = await writeEnvironmentServeFiles(
-      root,
-      environmentStateServeFixture(timedCaptureEvidence(rows)),
-    );
-    const started = await startListeningProcess(processes, [
-      "environment-serve",
-      files.manifestPath,
-      "--evidence",
-      files.capturePath,
-      "--port",
-      "0",
-    ]);
-    const client = closedAfterTest(
-      new Client(
-        {
-          name: "contradictory-reference",
-          version: "1",
-        },
-        { jsonSchemaValidator: createMcpSchemaValidation() },
-      ),
-    );
-    await client.connect(new StreamableHTTPClientTransport(started.url));
+    const { client } = await serveCapturedEnvironment(processes, rows);
     const { tools } = await client.listTools();
     expect(tools.map(({ name }) => name)).toContain(read);
     expect(tools.map(({ name }) => name)).not.toContain(write);
@@ -649,8 +426,8 @@ processTest(
   "keeps PostgREST filters state-backed after clearing or deleting the final row",
   async ({ processes }) => {
     const item = { id: 1, status: "open", enabled: true, price: 1 };
-    const fixture = environmentStateServeFixture(
-      timedCaptureEvidence([
+    const { client, call, readState, loadState } =
+      await serveCapturedEnvironment(processes, [
         ["GET", "/rest/v1/items?select=*", [item]],
         ["GET", "/rest/v1/items?select=*&status=eq.open", [item]],
         ["GET", "/rest/v1/items?select=*&enabled=is.true", [item]],
@@ -658,45 +435,8 @@ processTest(
         ["GET", "/rest/v1/items/1", item],
         ["DELETE", "/rest/v1/items/1", "", 204],
         ["GET", "/rest/v1/items/1", null],
-      ]),
-    );
-    const root = await createTestTempDirectory("rea-empty-postgrest-mcp-");
-    const files = await writeEnvironmentServeFiles(root, fixture);
-    const started = await startListeningProcess(processes, [
-      "environment-serve",
-      files.manifestPath,
-      "--evidence",
-      files.capturePath,
-      "--port",
-      "0",
-    ]);
-    type StateDocument = {
-      rea_state: {
-        entities: Array<{ id: string; fields: Record<string, JsonValue> }>;
-        [key: string]: unknown;
-      };
-    };
-    const rpc = async (method: string, params?: unknown) =>
-      (
-        await fetch(new URL("/agentenv", started.url.origin), {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-        })
-      ).json() as Promise<{
-        result?: { parts?: Array<{ data: StateDocument }> };
-        error?: { code: number };
-      }>;
-    const original = (await rpc("data/get")).result?.parts?.[0]?.data;
-    if (original === undefined)
-      throw new Error("Missing served state document");
-    const client = closedAfterTest(
-      new Client(
-        { name: "empty-postgrest-state", version: "1" },
-        { jsonSchemaValidator: createMcpSchemaValidation() },
-      ),
-    );
-    await client.connect(new StreamableHTTPClientTransport(started.url));
+      ]);
+    const original = await readState();
     const { tools } = await client.listTools();
     const read = tools.find((tool) =>
       Object.hasOwn(tool.inputSchema.properties ?? {}, "status"),
@@ -705,45 +445,24 @@ processTest(
     if (read === undefined || deletion === undefined)
       throw new Error("Missing fixture read or served delete");
     for (const action of ["clear", "delete"]) {
-      await expect(
-        rpc("data/add", {
-          parts: [{ kind: "data", data: original }],
-        }),
-      ).resolves.toMatchObject({ result: {} });
+      await expect(loadState(original)).resolves.toMatchObject({ result: {} });
       if (action === "clear") {
         const empty = structuredClone(original);
         empty.rea_state.entities = [];
-        await expect(
-          rpc("data/add", {
-            parts: [{ kind: "data", data: empty }],
-          }),
-        ).resolves.toMatchObject({ result: {} });
+        await expect(loadState(empty)).resolves.toMatchObject({ result: {} });
       } else {
-        const removed = await client.callTool(
-          {
-            name: deletion.name,
-            arguments: { id: "1" },
-          },
-          { toolDefinition: deletion },
-        );
+        const removed = await call(deletion.name, { id: "1" }, deletion);
         expect(removed.isError).toBeFalsy();
         expect(removed.structuredContent).toMatchObject({ status: 204 });
       }
-      const current = (await rpc("data/get")).result?.parts?.[0]?.data;
-      expect(current?.rea_state.entities).toEqual([]);
+      expect((await readState()).rea_state.entities).toEqual([]);
       for (const arguments_ of [
         { select: "*", status: "eq.open" },
         { select: "*", status: "eq.new" },
         { select: "*", enabled: "is.true" },
         { select: "*", price: "eq.2" },
       ]) {
-        const result = await client.callTool(
-          {
-            name: read.name,
-            arguments: arguments_,
-          },
-          { toolDefinition: read },
-        );
+        const result = await call(read.name, arguments_, read);
         expect(result.isError).toBeFalsy();
         expect(result.structuredContent).toMatchObject({
           status: 200,
@@ -756,13 +475,7 @@ processTest(
         { select: "*", price: "is.true" },
         { select: "*", enabled: "eq.bad" },
       ]) {
-        const result = await client.callTool(
-          {
-            name: read.name,
-            arguments: arguments_,
-          },
-          { toolDefinition: read },
-        );
+        const result = await call(read.name, arguments_, read);
         expect(result.structuredContent).not.toMatchObject({
           status: 200,
           state: { source: "state" },

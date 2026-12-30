@@ -1,5 +1,10 @@
 import { writeFile } from "node:fs/promises";
 import { expect } from "vitest";
+import { ArtifactProvider } from "../../src/artifacts/ArtifactProvider.js";
+import { createApplicationMcpHarness } from "../fixtures/applicationMcpHarness.js";
+import { createTestBinarySession } from "../fixtures/binarySession.js";
+import { parseMcpToolError } from "../fixtures/mcpToolError.js";
+import { callOk } from "../support/mcp/toolResult.js";
 import { parseBinaryTarget } from "../../src/application/BinaryTargetResolver.js";
 import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
@@ -15,6 +20,34 @@ const readInventory = (reply: unknown) => {
       ?.evidence.normalized_result,
   );
 };
+
+test("counts a Kubernetes audit event even when its ID exceeds the text budget", async ({
+  cli,
+  workspace,
+}) => {
+  const path = workspace.path("audit.jsonl");
+  const line = JSON.stringify({
+    auditID: "x".repeat(128 * 1024 + 1),
+    stage: "ResponseComplete",
+    verb: "get",
+  });
+  await writeFile(path, line + "\n");
+  const result = await cli.run({
+    arguments: ["inspect-artifact", path, "--json"],
+  });
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(
+    readInventory(result.json).occurrences[0]?.format_metadata,
+  ).toMatchObject({
+    kind: "kubernetes-audit-log",
+    event_count: 1,
+    unsampled_event_line_count: 1,
+    malformed_line_count: 0,
+    stage_counts: [{ label: "ResponseComplete", count: 1 }],
+    verb_counts: [{ label: "get", count: 1 }],
+    events: [],
+  });
+});
 
 test("reports skipped Kubernetes audit lines and reads them with a raised allowance", async ({
   cli,
@@ -70,6 +103,85 @@ test("reports skipped Kubernetes audit lines and reads them with a raised allowa
     oversized_line_count: 0,
   });
 });
+
+test.for([
+  [
+    "kubernetes_audit_log",
+    "audit.jsonl",
+    '{"apiVersion":"audit.k8s.io/v1","auditID":"example","stage":"ResponseComplete"}\n',
+  ],
+  [
+    "auditd_log",
+    "audit.log",
+    'type=CWD msg=audit(1700000000.123:1000): cwd="/root"\n',
+  ],
+] as const)(
+  "identifies the %s file budget through CLI and MCP and accepts the exact size",
+  async ([group, name, text], { cli, workspace }) => {
+    const path = workspace.path(name);
+    await writeFile(path, text);
+    const size = Buffer.byteLength(text);
+    const limits = (file_bytes: number) => ({ [group]: { file_bytes } });
+    const inspect = (file_bytes: number) =>
+      cli.run({
+        arguments: [
+          "inspect-artifact",
+          path,
+          "--json",
+          "--artifact-limits",
+          JSON.stringify(limits(file_bytes)),
+        ],
+      });
+
+    const parameter = `artifact_limits.${group}.file_bytes`;
+    const amounts = {
+      effective_value: size - 1,
+      required_value: size,
+      unit: "bytes",
+    };
+    const expected = {
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        reader_limit: { parameter, ...amounts, can_increase: true },
+        limit: {
+          control_kind: "parameter",
+          parameter,
+          ...amounts,
+          applies_at: "next_call",
+        },
+        refusal: {
+          kind: "adjustable_budget",
+          control: parameter,
+          ...amounts,
+          default_value: 4 * 1024 ** 3,
+        },
+      },
+    };
+    const refused = await inspect(size - 1);
+    expect(refused.exitCode, refused.stderr).toBe(1);
+    expect(refused.json).toMatchObject(expected);
+    const { client } = await createApplicationMcpHarness({
+      session: createTestBinarySession(new ArtifactProvider({})),
+      clientIdentity: { name: "audit-log-limits", version: "1" },
+    });
+    await callOk(client, "open_binary", { path });
+    const reply = await client.callTool({
+      name: "inspect_artifact",
+      arguments: { artifact_limits: limits(size - 1) },
+    });
+    expect(reply.isError).toBe(true);
+    expect
+      .soft(parseMcpToolError(reply).error)
+      .toMatchObject({ ...expected, retry_class: "change_first" });
+    const admitted = await inspect(size);
+    expect(admitted.exitCode, admitted.stderr).toBe(0);
+    expect(
+      readInventory(admitted.json).occurrences[0]?.format_metadata,
+    ).toMatchObject({ line_count: 1 });
+    await callOk(client, "inspect_artifact", { artifact_limits: limits(size) });
+  },
+);
 
 test("recognizes audit fields after a long first property in file and directory routes", async ({
   cli,

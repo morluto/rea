@@ -165,22 +165,20 @@ describe("Nintendo 64 ROM boundaries", () => {
         `game.${order}`,
         image.encoded,
       );
-      const reader = new N64RomArtifactReader(path, undefined, 16);
-      try {
-        await expect(async () => {
-          for await (const entry of reader.entries()) void entry;
-        }).rejects.toMatchObject({
-          reason: "limit",
-          boundary,
-          readerLimit: {
-            parameter: "artifact_limits.expanded_bytes",
-            effective_value: 16,
-            required_value: declared,
-          },
-        });
-      } finally {
-        await reader.close();
-      }
+      const reader = closedAfterTest(
+        new N64RomArtifactReader(path, undefined, 16),
+      );
+      await expect(async () => {
+        for await (const entry of reader.entries()) void entry;
+      }).rejects.toMatchObject({
+        reason: "limit",
+        boundary,
+        readerLimit: {
+          parameter: "artifact_limits.expanded_bytes",
+          effective_value: 16,
+          required_value: declared,
+        },
+      });
     },
   );
 
@@ -256,46 +254,44 @@ describe("Nintendo 64 ROM boundaries", () => {
     "cancels a decoded %s member before and during its read",
     async (order) => {
       const image = n64RomImage({ order });
-      const reader = new N64RomArtifactReader(
-        await createTestTempFile(
-          "rea-n64-cancel-",
-          `game.${order}`,
-          image.encoded,
+      const reader = closedAfterTest(
+        new N64RomArtifactReader(
+          await createTestTempFile(
+            "rea-n64-cancel-",
+            `game.${order}`,
+            image.encoded,
+          ),
         ),
       );
-      try {
-        const entries: ArtifactEntry[] = [];
-        for await (const entry of reader.entries()) entries.push(entry);
-        const program = entries.find((entry) => entry.path === "program.z64");
-        expect(program).toBeDefined();
+      const entries: ArtifactEntry[] = [];
+      for await (const entry of reader.entries()) entries.push(entry);
+      const program = entries.find((entry) => entry.path === "program.z64");
+      expect(program).toBeDefined();
 
-        const before = new AbortController();
-        const beforeReason = new Error("cancel before read");
-        const idle = await reader.open(program!, before.signal);
-        before.abort(beforeReason);
-        await setImmediate();
-        expect(idle.destroyed).toBe(true);
-        await expect(buffer(idle)).rejects.toMatchObject({
-          reason: "cancelled",
-          cause: beforeReason,
-        });
+      const before = new AbortController();
+      const beforeReason = new Error("cancel before read");
+      const idle = await reader.open(program!, before.signal);
+      before.abort(beforeReason);
+      await setImmediate();
+      expect(idle.destroyed).toBe(true);
+      await expect(buffer(idle)).rejects.toMatchObject({
+        reason: "cancelled",
+        cause: beforeReason,
+      });
 
-        const during = new AbortController();
-        const duringReason = new Error("cancel during read");
-        const stream = await reader.open(program!, during.signal);
-        const pending = stream[Symbol.asyncIterator]().next();
-        during.abort(duringReason);
-        await expect(pending).rejects.toMatchObject({
-          reason: "cancelled",
-          cause: duringReason,
-        });
+      const during = new AbortController();
+      const duringReason = new Error("cancel during read");
+      const stream = await reader.open(program!, during.signal);
+      const pending = stream[Symbol.asyncIterator]().next();
+      during.abort(duringReason);
+      await expect(pending).rejects.toMatchObject({
+        reason: "cancelled",
+        cause: duringReason,
+      });
 
-        expect(
-          (await buffer(await reader.open(program!))).equals(image.normalized),
-        ).toBe(true);
-      } finally {
-        await reader.close();
-      }
+      expect(
+        (await buffer(await reader.open(program!))).equals(image.normalized),
+      ).toBe(true);
     },
   );
 });

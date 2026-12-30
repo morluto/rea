@@ -1,4 +1,4 @@
-import { readGoFixture } from "../../../tests/fixtures/go/image.js";
+import { readGoFixture } from "../../../tests/fixtures/go/readImage.js";
 import { expect, it } from "vitest";
 import { createRustImageWithGoSection } from "../../../tests/fixtures/rust/image.js";
 import { openImageSteps } from "../../il2cpp/Il2cppBinaryImage.js";

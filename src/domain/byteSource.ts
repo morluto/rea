@@ -3,7 +3,11 @@ import { bufferView } from "./binaryContainer.js";
 export interface ByteSource {
   readonly size: number;
   readonly prefix?: Buffer;
-  readRange(offset: number, length: number): Promise<Buffer>;
+  readRange(
+    offset: number,
+    length: number,
+    destination?: Buffer,
+  ): Promise<Buffer>;
 }
 
 export const byteSourcePrefixRange = (
@@ -19,13 +23,14 @@ export const readByteSourceSlice = (
   source: ByteSource,
   offset: number,
   length: number,
+  destination?: Buffer,
 ): Promise<Buffer> => {
   if (length <= 0 || offset >= source.size)
     return Promise.resolve(Buffer.alloc(0));
   const clamped = Math.min(length, source.size - offset);
   const cached = byteSourcePrefixRange(source, offset, clamped);
   return cached === undefined
-    ? source.readRange(offset, clamped)
+    ? source.readRange(offset, clamped, destination)
     : Promise.resolve(cached);
 };
 

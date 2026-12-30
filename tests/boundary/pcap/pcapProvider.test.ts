@@ -68,6 +68,18 @@ const captureFixture = async (root: string): Promise<string> => {
   return path;
 };
 
+const inspectCapture = async (provider: PcapProvider, root: string) =>
+  provider.execute({
+    operation: "inspect_pcap_capture",
+    input: { path: await captureFixture(root) },
+  });
+
+const captureResult = async (provider: PcapProvider, root: string) =>
+  evidenceResult(provider, {
+    operation: "inspect_pcap_capture",
+    input: { path: await captureFixture(root) },
+  });
+
 it("inspects both tools without reading a capture", async () => {
   const { provider, root } = await providerWith();
   const result = await evidenceResult(provider, {
@@ -130,10 +142,7 @@ it("retains DNS answers and exposes declared truncation as partial coverage", as
   const { provider, root } = await providerWith({
     dnsJson: TSHARK_DNS_JSON.replace("00018180", "00018380"),
   });
-  const result = await provider.execute({
-    operation: "inspect_pcap_capture",
-    input: { path: await captureFixture(root) },
-  });
+  const result = await inspectCapture(provider, root);
   if (!result.ok) throw new Error(result.error.message);
   expect(result.value.result).toMatchObject({
     coverage: "partial",
@@ -157,11 +166,7 @@ it.each([0, 1])(
       dnsJson: "[]",
       capinfosText: `File type: pcap\nFile encapsulation: Ethernet\nNumber of packets: ${String(count)}\n`,
     });
-    const path = await captureFixture(root);
-    const result = await provider.execute({
-      operation: "inspect_pcap_capture",
-      input: { path },
-    });
+    const result = await inspectCapture(provider, root);
     if (count === 0) {
       if (!result.ok) throw result.error;
       expect(result.value.result).toMatchObject({
@@ -189,11 +194,7 @@ it("retains both observed digests when capinfos disagrees with the snapshot", as
   const { provider, root } = await providerWith({
     capinfosText: `File type: pcap\nFile encapsulation: Ethernet\nNumber of packets: 0\nSHA256: ${reported}\n`,
   });
-  const path = await captureFixture(root);
-  const result = await provider.execute({
-    operation: "inspect_pcap_capture",
-    input: { path },
-  });
+  const result = await inspectCapture(provider, root);
   if (result.ok) throw new Error("Expected contradictory snapshot digest");
   expect(projectAnalysisError(result.error)).toMatchObject({
     code: "unreadable_output",
@@ -226,11 +227,7 @@ it.each(["stdout", "stderr"] as const)(
     const { provider, root } = await providerWith({
       invalidTsharkStream: stream,
     });
-    const path = await captureFixture(root);
-    const result = await provider.execute({
-      operation: "inspect_pcap_capture",
-      input: { path },
-    });
+    const result = await inspectCapture(provider, root);
     if (result.ok) throw new Error("Expected malformed producer encoding");
     expect(projectAnalysisError(result.error)).toMatchObject({
       code: "unreadable_output",
@@ -243,21 +240,20 @@ it.each(["stdout", "stderr"] as const)(
 
 it("keeps a literal replacement character in valid TShark UTF-8", async () => {
   const { provider, root } = await providerWith({ literalReplacement: true });
-  const path = await captureFixture(root);
-  const result = await evidenceResult(provider, {
-    operation: "inspect_pcap_capture",
-    input: { path },
-  });
+  const result = await captureResult(provider, root);
   expect(result.http_request_uris).toEqual(["http://api.example.com/�"]);
   expect(result.coverage).toBe("complete");
 });
 
-posixIt.each(["stdout", "stderr"] as const)(
-  "refuses replacement-decoded TShark version %s before banner parsing",
-  async (stream) => {
-    const { provider } = await providerWith({
-      invalidTsharkVersionStream: stream,
-    });
+posixIt.each([
+  ["TShark", "stdout", { invalidTsharkVersionStream: "stdout" }],
+  ["TShark", "stderr", { invalidTsharkVersionStream: "stderr" }],
+  ["Capinfos", "stdout", { invalidCapinfosVersionStream: "stdout" }],
+  ["Capinfos", "stderr", { invalidCapinfosVersionStream: "stderr" }],
+] as const)(
+  "refuses replacement-decoded %s version %s before banner parsing",
+  async (tool, stream, options) => {
+    const { provider } = await providerWith(options);
     const result = await provider.execute({
       operation: "inspect_pcap_client",
       input: {},
@@ -267,7 +263,23 @@ posixIt.each(["stdout", "stderr"] as const)(
       code: "unreadable_output",
       details: {
         diagnostics: { stage: "version", invalid_utf8_streams: [stream] },
+        captured_output: { stdout: expect.stringContaining(tool) },
       },
+    });
+  },
+);
+
+posixIt(
+  "keeps a literal replacement character in a valid version",
+  async () => {
+    const { provider } = await providerWith({ literalTsharkVersion: true });
+    expect(
+      await evidenceResult(provider, {
+        operation: "inspect_pcap_client",
+        input: {},
+      }),
+    ).toMatchObject({
+      client: { tshark_version: "TShark (Wireshark) 4.6.6�-stub" },
     });
   },
 );
@@ -278,11 +290,7 @@ it.each(["stdout", "stderr"] as const)(
     const { provider, root } = await providerWith({
       invalidCapinfosStream: stream,
     });
-    const path = await captureFixture(root);
-    const result = await provider.execute({
-      operation: "inspect_pcap_capture",
-      input: { path },
-    });
+    const result = await inspectCapture(provider, root);
     if (result.ok) throw new Error("Expected malformed producer encoding");
     expect(projectAnalysisError(result.error)).toMatchObject({
       code: "unreadable_output",
@@ -478,11 +486,27 @@ it.for([
 it("reports relative configuration and missing capinfos as capability gaps", async () => {
   const root = await createTestTempDirectory("rea-pcap-config-");
   const { tshark } = await writeStubTools(root);
-  for (const environment of [
-    { REA_TSHARK_COMMAND: "relative/tshark" },
+  for (const { environment, refused } of [
     {
-      REA_TSHARK_COMMAND: tshark,
-      REA_CAPINFOS_COMMAND: join(root, "missing-capinfos"),
+      environment: { REA_TSHARK_COMMAND: "relative/tshark" },
+      refused: { setting: "REA_TSHARK_COMMAND", configured: "relative/tshark" },
+    },
+    {
+      environment: {
+        REA_TSHARK_COMMAND: tshark,
+        REA_CAPINFOS_COMMAND: "relative/capinfos",
+      },
+      refused: {
+        setting: "REA_CAPINFOS_COMMAND",
+        configured: "relative/capinfos",
+      },
+    },
+    {
+      environment: {
+        REA_TSHARK_COMMAND: tshark,
+        REA_CAPINFOS_COMMAND: join(root, "missing-capinfos"),
+      },
+      refused: undefined,
     },
   ]) {
     const provider = new PcapProvider({ environment });
@@ -498,6 +522,16 @@ it("reports relative configuration and missing capinfos as capability gaps", asy
       code: "capability_unavailable",
       details: { provider_id: "pcap", operation: "inspect_pcap_client" },
     });
+    if (refused !== undefined)
+      expect(projected).toMatchObject({
+        retryable: false,
+        details: {
+          reason: expect.stringContaining(
+            `${refused.setting} must be an absolute path`,
+          ),
+          diagnostics: { configured: refused.configured },
+        },
+      });
     expect(projected.remediation.action).toBe(PCAP_TOOL_REMEDIATION);
   }
 });
@@ -594,10 +628,7 @@ it("accepts real prlimit selected through differently named symlinks", async () 
       },
     });
     try {
-      const result = await provider.execute({
-        operation: "inspect_pcap_capture",
-        input: { path: await captureFixture(root) },
-      });
+      const result = await inspectCapture(provider, root);
       if (!result.ok) throw result.error;
       expect(result.value.result).toMatchObject({ coverage: "complete" });
     } finally {
@@ -980,11 +1011,7 @@ it.each([false, true])(
 
 it("requests HTTP/2 URI facts and projects them through capture inspection", async () => {
   const { provider, root } = await providerWith({ http2Uri: true });
-  const path = await captureFixture(root);
-  const result = await evidenceResult(provider, {
-    operation: "inspect_pcap_capture",
-    input: { path },
-  });
+  const result = await captureResult(provider, root);
   expect(result.http_request_uris).toEqual(["http://example.test/h2"]);
   expect(result.http_request_uri_count).toBe(1);
   expect(result.coverage).toBe("complete");
@@ -992,15 +1019,48 @@ it("requests HTTP/2 URI facts and projects them through capture inspection", asy
 
 it("keeps the packet summary when only the DNS wire pass exits unsuccessfully", async () => {
   const { provider, root } = await providerWith({ failDnsPass: true });
-  const result = await provider.execute({
-    operation: "inspect_pcap_capture",
-    input: { path: await captureFixture(root) },
-  });
+  const result = await inspectCapture(provider, root);
   if (!result.ok) throw result.error;
   expect(result.value.result).toMatchObject({
     coverage: "partial",
     packet_count: 3,
   });
+});
+
+it("names the output budget that stopped only the DNS pass and admits both passes once raised", async () => {
+  const padded = (json: string) =>
+    `[${" ".repeat(8 * 1024 * 1024 + 1024)}${json.slice(1)}`;
+  const dnsJson = padded(TSHARK_DNS_JSON);
+  const stopped = await providerWith({ dnsJson });
+  expect(await captureResult(stopped.provider, stopped.root)).toMatchObject({
+    coverage: "partial",
+    dns_identity_limit: {
+      control_kind: "parameter",
+      parameter: "producer_limits.output_bytes",
+      effective_value: 8 * 1024 * 1024,
+      default_value: 8 * 1024 * 1024,
+      unit: "bytes",
+      minimum: 1,
+      applies_at: "next_call",
+    },
+  });
+
+  const raised = await providerWith({
+    dnsJson,
+    tsharkJson: padded(TSHARK_JSON),
+  });
+  const result = await evidenceResult(raised.provider, {
+    operation: "inspect_pcap_capture",
+    input: {
+      path: await captureFixture(raised.root),
+      producer_limits: { output_bytes: 9 * 1024 * 1024 },
+    },
+  });
+  expect(result).toMatchObject({
+    coverage: "complete",
+    tls_sni_values: ["api.example.com"],
+  });
+  expect(result).not.toHaveProperty("dns_identity_limit");
 });
 
 it("reports partial DNS coverage when raw extraction fails without selected DNS facts", async () => {
@@ -1016,10 +1076,7 @@ it("reports partial DNS coverage when raw extraction fails without selected DNS 
     malformedDnsJson: true,
     tsharkJson: JSON.stringify(base),
   });
-  const result = await provider.execute({
-    operation: "inspect_pcap_capture",
-    input: { path: await captureFixture(root) },
-  });
+  const result = await inspectCapture(provider, root);
   if (!result.ok) throw result.error;
   expect(result.value.result).toMatchObject({
     coverage: "partial",
@@ -1045,10 +1102,7 @@ it("skips the second tshark DNS pass when base dissection observes no DNS, mDNS,
     malformedDnsJson: true,
     tsharkJson: JSON.stringify(base),
   });
-  const result = await provider.execute({
-    operation: "inspect_pcap_capture",
-    input: { path: await captureFixture(root) },
-  });
+  const result = await inspectCapture(provider, root);
   if (!result.ok) throw result.error;
   expect(result.value.result).toMatchObject({
     coverage: "complete",

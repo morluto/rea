@@ -145,9 +145,7 @@ it("retains completed source maps through MCP cancellation for later Evidence re
     {
       name: "analyze_web_bundle",
       arguments: {
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 0,
         fetch_source_maps: true,
       },

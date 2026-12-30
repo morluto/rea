@@ -36,14 +36,16 @@ export const inspectBufferedArtifact = async <
 ): Promise<Result<Report, AnalysisError>> => {
   let snapshot: StableArtifactSnapshot | undefined;
   try {
-    snapshot = await resources.run(() =>
-      readStableArtifact(
-        input.path,
-        allowance(input),
-        options?.signal,
-        undefined,
-        resources,
-      ),
+    snapshot = await resources.run(
+      () =>
+        readStableArtifact(
+          input.path,
+          allowance(input),
+          options?.signal,
+          undefined,
+          resources,
+        ),
+      options?.signal,
     );
     return ok(decode(snapshot.bytes, snapshotIdentity(input, snapshot), input));
   } catch (cause: unknown) {
@@ -76,7 +78,7 @@ export const inspectScopedBufferedArtifact = async <
         resources,
       );
       return decode(snapshot.bytes, snapshotIdentity(input, snapshot), input);
-    });
+    }, options?.signal);
     return ok(report);
   } catch (cause: unknown) {
     return err(failure(cause, input, snapshot));

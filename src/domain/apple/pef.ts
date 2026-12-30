@@ -548,7 +548,9 @@ const parseLoaderSection = (
     ),
   );
   if (availableRelocationHeaders < relocSectionCount)
-    notes.add("PEF relocation header table is truncated.");
+    notes.add(
+      `PEF relocation header table at file offset ${loaderFileOffset + relocationHeadersOffset} is truncated: ${Math.max(0, loaderBytes.length - relocationHeadersOffset)} byte(s) are available and ${relocSectionCount * PEF_RELOC_HEADER_BYTES} byte(s) are required.`,
+    );
   for (let index = 0; index < availableRelocationHeaders; index++) {
     const header = relocationHeadersOffset + index * PEF_RELOC_HEADER_BYTES;
     const blocks = loaderReader.u32(header + 4);
@@ -589,7 +591,9 @@ const parseLoaderSection = (
     ),
   );
   if (availableLibraries < importedLibraryCount)
-    notes.add("PEF loader imported library table is truncated.");
+    notes.add(
+      `PEF loader imported library table at file offset ${loaderFileOffset + PEF_LOADER_HEADER_BYTES} is truncated: ${Math.max(0, loaderBytes.length - PEF_LOADER_HEADER_BYTES)} byte(s) are available and ${importedLibraryCount * PEF_IMPORTED_LIBRARY_BYTES} byte(s) are required.`,
+    );
 
   const librariesToRead = Math.min(
     availableLibraries,
@@ -656,7 +660,9 @@ const parseLoaderSection = (
         )
       : 0;
   if (availableImportedSymbols < totalImportedSymbolCount)
-    notes.add("PEF loader imported symbol table is truncated.");
+    notes.add(
+      `PEF loader imported symbol table at file offset ${loaderFileOffset + importedSymbolsOffset} is truncated: ${Math.max(0, loaderBytes.length - importedSymbolsOffset)} byte(s) are available and ${totalImportedSymbolCount * PEF_IMPORTED_SYMBOL_BYTES} byte(s) are required.`,
+    );
 
   const importedSymbolsToRead = Math.min(
     availableImportedSymbols,
@@ -715,7 +721,13 @@ const parseLoaderSection = (
     exportKeyOffset > loaderBytes.length ||
     exportSymbolOffset > loaderBytes.length
   ) {
-    notes.add("PEF loader export table is truncated.");
+    const exportTableEnd =
+      exportSymbolOffset + exportedSymbolCount * PEF_EXPORTED_SYMBOL_BYTES;
+    notes.add(
+      exportHashOffset < PEF_LOADER_HEADER_BYTES
+        ? `PEF loader export table at loader offset ${exportHashOffset} overlaps the ${PEF_LOADER_HEADER_BYTES}-byte loader header (${loaderBytes.length} byte(s) available in loader section at file offset ${loaderFileOffset}).`
+        : `PEF loader export table at file offset ${loaderFileOffset + exportHashOffset} is truncated: ${Math.max(0, loaderBytes.length - exportHashOffset)} byte(s) are available and ${exportTableEnd - exportHashOffset} byte(s) are required.`,
+    );
   } else if (exportedSymbolCount > 0) {
     const availableExportedSymbols = Math.min(
       exportedSymbolCount,
@@ -724,7 +736,9 @@ const parseLoaderSection = (
       ),
     );
     if (availableExportedSymbols < exportedSymbolCount)
-      notes.add("PEF loader export table is truncated.");
+      notes.add(
+        `PEF loader export symbol table at file offset ${loaderFileOffset + exportSymbolOffset} is truncated: ${Math.max(0, loaderBytes.length - exportSymbolOffset)} byte(s) are available and ${exportedSymbolCount * PEF_EXPORTED_SYMBOL_BYTES} byte(s) are required.`,
+      );
 
     const exportedSymbolsToRead = Math.min(
       availableExportedSymbols,

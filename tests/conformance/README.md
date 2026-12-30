@@ -32,11 +32,12 @@ stripped variants by `npm run verify:ghidra`. It fixes local functions, external
 `puts` linkage, defined strings, and writable/executable memory needed to prove
 the read-only Ghidra inventory contracts without committing a binary.
 
-`scripts/create-ghidra-windows-fixture.mjs` separately emits a deterministic,
-ignored native x86-64 PE application for the controlled Windows Ghidra P0 lane.
-The generator and fixed SHA-256 are versioned; the `.exe` is never committed or
-executed. `npm run verify:ghidra:windows` uses it to verify the admitted read-only operation inventory,
-digest linkage, transport, and cleanup on the self-hosted real-Ghidra runner.
+`scripts/create-ghidra-windows-fixture.mjs` generates PE applications and DLLs
+for x86-64, x86, ARM, and ARM64. The x86-64 application is the default for
+`npm run verify:ghidra:windows`. The verifier reads the generated file without
+executing it and checks its SHA-256 against the Ghidra session and runtime
+records. It also checks the read-only operation inventory, transport, and
+cleanup on the self-hosted Windows runner.
 
 The C fixture fixes a known call chain and strings. The version pair fixes an
 added symbol, changed string, and changed call relationship. The generated

@@ -190,13 +190,17 @@ describe("RomfsArtifactReader boundaries", () => {
       }).bytes,
     );
 
-    await expect(readBoundary(path, 100)).rejects.toMatchObject({
+    const complete = await traverseBoundary(path, 100);
+    expect(complete.paths).toEqual(["a.bin"]);
+    expect(complete.failure).toMatchObject({
+      boundary: "capacity",
       readerLimit: {
         parameter: "artifact_limits.expanded_bytes",
         effective_value: 100,
         required_value: 192,
       },
     });
+    expect(complete.failure).not.toHaveProperty("readerLimit.lower_bound");
 
     const admitted = await readBoundary(path, 192);
     expect(admitted).toHaveLength(3);
@@ -301,6 +305,7 @@ describe("RomfsArtifactReader partial inventories", () => {
     expect(partial.paths).toEqual(["a.bin"]);
     expect(partial.failure).toMatchObject({
       reason: "limit",
+      boundary: "capacity",
       readerLimit: {
         parameter: "artifact_limits.expanded_bytes",
         effective_value: 100,

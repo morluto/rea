@@ -538,7 +538,7 @@ async function requiredRun(
 }
 
 it("writes a full receipt only after every canonical flag and workflow need pass", async () => {
-  const scopesPath = new URL("../../../scripts/ci/scopes.mjs", import.meta.url);
+  const scopesPath = new URL("../../../scripts/ci/lanes.mjs", import.meta.url);
   const { CI_FLAGS } = await import(scopesPath.href);
   const changes = Object.fromEntries(
     CI_FLAGS.map((flag: string) => [flag, "true"]),
@@ -570,7 +570,7 @@ it.each([
   "does not issue a receipt after %s",
   async (caseName, overrides) => {
     const scopesPath = new URL(
-      "../../../scripts/ci/scopes.mjs",
+      "../../../scripts/ci/lanes.mjs",
       import.meta.url,
     );
     const { CI_FLAGS } = await import(scopesPath.href);
@@ -589,7 +589,7 @@ it.each([
 );
 
 it("never writes a fresh receipt for a reused scheduled qualification", async () => {
-  const scopesPath = new URL("../../../scripts/ci/scopes.mjs", import.meta.url);
+  const scopesPath = new URL("../../../scripts/ci/lanes.mjs", import.meta.url);
   const { CI_FLAGS } = await import(scopesPath.href);
   const changes = Object.fromEntries(
     CI_FLAGS.map((flag: string) => [flag, "false"]),
@@ -618,7 +618,7 @@ it.each([
   "rejects qualification reuse with %s",
   async (_name, override, event) => {
     const { CI_FLAGS } = await import(
-      new URL("../../../scripts/ci/scopes.mjs", import.meta.url).href
+      new URL("../../../scripts/ci/lanes.mjs", import.meta.url).href
     );
     const changes: Record<string, string> = {
       ...Object.fromEntries(CI_FLAGS.map((flag: string) => [flag, "false"])),
@@ -637,7 +637,7 @@ it.each([
 
 it("allows warm main-push tier only on push with code-only cache warming and requires static and build", async () => {
   const { CI_FLAGS } = await import(
-    new URL("../../../scripts/ci/scopes.mjs", import.meta.url).href
+    new URL("../../../scripts/ci/lanes.mjs", import.meta.url).href
   );
   const warmChanges: Record<string, string> = {
     ...Object.fromEntries(CI_FLAGS.map((flag: string) => [flag, "false"])),
@@ -676,7 +676,7 @@ it("allows warm main-push tier only on push with code-only cache warming and req
 
 it("records a fast-sweep receipt on scheduled fast runs without letting it satisfy full qualification", async () => {
   const { CI_FLAGS } = await import(
-    new URL("../../../scripts/ci/scopes.mjs", import.meta.url).href
+    new URL("../../../scripts/ci/lanes.mjs", import.meta.url).href
   );
   const fastChanges: Record<string, string> = {
     ...Object.fromEntries(CI_FLAGS.map((flag: string) => [flag, "false"])),
@@ -716,7 +716,7 @@ it("plans scheduled fast sweeps with code always enabled and all lanes on missin
     new URL("../../../scripts/ci/change-plan.mjs", import.meta.url).href
   );
   const { CI_FLAGS } = await import(
-    new URL("../../../scripts/ci/scopes.mjs", import.meta.url).href
+    new URL("../../../scripts/ci/lanes.mjs", import.meta.url).href
   );
   const head = "b".repeat(40);
   const base = "a".repeat(40);
@@ -825,7 +825,7 @@ it.each(["", "007"])(
   "rejects reused receipts when the current workflow identity is ambiguous (%s)",
   async (runId) => {
     const { CI_FLAGS } = await import(
-      new URL("../../../scripts/ci/scopes.mjs", import.meta.url).href
+      new URL("../../../scripts/ci/lanes.mjs", import.meta.url).href
     );
     const outcome = await requiredRun(
       {

@@ -1,6 +1,7 @@
 import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
 
 const POINTER_LIMIT = 1024;
+const VERSION_PREFIX = Buffer.from("version ");
 const MAX_INT64 = "9223372036854775807";
 const VERSIONS = new Set([
   "version https://git-lfs.github.com/spec/v1",
@@ -19,15 +20,24 @@ interface GitLfsPointer {
   readonly sizeBytes: string;
 }
 
+export const couldBeGitLfsPointer = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean =>
+  fileSize < POINTER_LIMIT &&
+  fileSize >= VERSION_PREFIX.length &&
+  VERSION_PREFIX.every((byte, index) => prefix[index] === byte);
+
 export const parseGitLfsPointer = (
   prefix: Uint8Array,
   fileSize: number,
 ): GitLfsPointer | undefined => {
-  if (fileSize === 0 || fileSize >= POINTER_LIMIT || prefix.length < fileSize)
+  if (prefix.length < fileSize || !couldBeGitLfsPointer(prefix, fileSize))
     return undefined;
   const text = decodeUtf8PreservingBomOrNull(prefix.subarray(0, fileSize));
   if (text === null || !text.endsWith("\n")) return undefined;
-  const lines = text.slice(0, -1).split("\n");
+  const lines = text.split(/\r?\n/u);
+  lines.pop();
   const oid = OID.exec(lines.at(-2) ?? "")?.[1];
   const sizeBytes = SIZE.exec(lines.at(-1) ?? "")?.[1];
   if (

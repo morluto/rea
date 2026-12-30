@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../../support/listenOnLoopback.js";
 import type { Client } from "@modelcontextprotocol/client";
 import { chmod, writeFile } from "node:fs/promises";
 import { createServer as createNetServer } from "node:net";
@@ -13,7 +14,7 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { silentLogger } from "../../../src/logger.js";
-import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { fixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const assertUncertainEvidence = async (
   client: Client,
@@ -183,10 +184,7 @@ const createMcpBridge = async (
       connection.end(`${JSON.stringify({ response, proof: responseProof })}\n`);
     });
   });
-  await new Promise<void>((resolve) => bridge.listen(0, "127.0.0.1", resolve));
-  const address = bridge.address();
-  if (address === null || typeof address === "string")
-    throw new Error("Expected an ephemeral IPv4 Cutter test bridge.");
+  const address = await listenOnLoopback(bridge);
   await writeFile(
     join(directory, `cutter-${process.pid}-${sessionId}.json`),
     JSON.stringify({
@@ -222,15 +220,7 @@ it("preserves live Cutter command Evidence and parity through the MCP boundary",
       providerEnvironment: { ...process.env, REA_CUTTER_BRIDGE_DIR: directory },
     },
   );
-  const client = await linkFixtureClient(server, {
-    name: "cutter-mcp-boundary",
-    version: "1",
-  });
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-    await session.close();
-  });
+  const client = await fixtureClient(server, session);
 
   const discovery = await client.callTool({
     name: "list_cutter_sessions",

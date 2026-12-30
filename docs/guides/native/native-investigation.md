@@ -236,9 +236,12 @@ annotations. It does not make those edits eligible for an immutable snapshot.
 Snapshot closes drain earlier provider requests before saving and keep later
 requests waiting until the save and close finish. A concurrent successful edit
 therefore rejects the snapshot save and leaves the edited session open.
-After metadata edits, snapshot saves and imports remain unavailable in that
-session. Use `export_evidence_bundle` to retain the observations, close without
-`snapshot_path`, and reopen the target before importing or saving a snapshot.
+After metadata edits, call `export_evidence_bundle` with an absolute
+destination `path` to save the observations. To save or replay an analysis
+snapshot again, call `close_binary` without `snapshot_path` and reopen the
+target. To add historical Evidence from a snapshot to the current
+investigation, call `import_evidence_bundle` with the snapshot's absolute
+`path` and `snapshot: true`. The import keeps the edited database open.
 
 Hopper executable opens use an owned private image verified against the digest
 selected by `open_binary`. The ordinary ELF/PE path and configured loader overrides
@@ -321,11 +324,12 @@ Other terminal or trap flows retain the provider's classification, and this
 inspection does not change function extents or prove a calling convention.
 The analysis profile commits this decoder behavior. Snapshots from the earlier
 profile produce a profile mismatch rather than replaying the former generic
-terminal result. The old snapshot's `evidence_bundle` remains valid retained
-Evidence: copy that object to a separate JSON file and use `rea evidence-import`
-to validate it. Run analysis without the old snapshot and save a fresh one
-under the current profile. Other providers may omit the classification
-evidence field.
+terminal result. Call `import_evidence_bundle` with the old snapshot path and
+`snapshot: true` to validate the snapshot and import its historical Evidence.
+On the CLI, `rea evidence-import /absolute/path/to/analysis.json --snapshot`
+validates the snapshot and counts its records. Run analysis without the old
+snapshot and save a fresh one under the current profile. Other providers may
+omit the classification evidence field.
 
 Call resolution reports direct, resolved indirect, ambiguous, unresolved and
 non-call outcomes from static call references. A `direct` result describes

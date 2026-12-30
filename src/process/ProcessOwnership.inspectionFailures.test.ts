@@ -7,7 +7,7 @@ import {
   type ProcessOwnershipHost,
   type ProcessTableEntry,
 } from "./ProcessOwnership.js";
-import { createOwnership } from "./ProcessOwnership.fixture.js";
+import { createOwnership, processRow } from "./ProcessOwnership.fixture.js";
 
 const stages = [
   "initial table",
@@ -20,13 +20,7 @@ const stages = [
 ] as const;
 type Stage = (typeof stages)[number];
 
-const row: ProcessTableEntry = {
-  pid: 100,
-  parentPid: 1,
-  processGroupId: 100,
-  state: "S",
-  command: "fixture",
-};
+const row = processRow(100, 1, 100, "fixture");
 
 const replay = (stage: Stage, failure: unknown) => {
   const other: ProcessTableEntry = { ...row, pid: 200, processGroupId: 200 };
@@ -68,18 +62,21 @@ const replay = (stage: Stage, failure: unknown) => {
       );
     return { REA_PROCESS_RUN_ID: ownership.runId };
   };
-  const signalGroup = vi.fn((group: number, signal: NodeJS.Signals) => {
-    expect(stage).toBe("final verification");
-    expect(group).toBe(100);
-    expect(signal).toBe("SIGKILL");
-  });
+  const signalGroup = vi.fn<ProcessOwnershipHost["signalGroup"]>();
   const host: ProcessOwnershipHost = {
     platform: "linux",
     listProcesses,
     environment,
     signalGroup,
   };
-  return { host, ownership, signalGroup };
+  return {
+    run: () => cleanupOwnedProcessGroup(ownership, host),
+    checkSignals: () => {
+      if (stage === "final verification")
+        expect(signalGroup).toHaveBeenCalledExactlyOnceWith(100, "SIGKILL");
+      else expect(signalGroup).not.toHaveBeenCalled();
+    },
+  };
 };
 
 it.each(stages)(
@@ -88,14 +85,8 @@ it.each(stages)(
     const descriptor = await failedInspectionDescriptor();
     const recorded = replay(stage, descriptor.failure);
     try {
-      const observed = await cleanupOwnedProcessGroup(
-        recorded.ownership,
-        recorded.host,
-      ).catch((cause: unknown) => cause);
-      expect(observed).toBe(descriptor.failure);
-      expect(recorded.signalGroup).toHaveBeenCalledTimes(
-        stage === "final verification" ? 1 : 0,
-      );
+      await expect(recorded.run()).rejects.toBe(descriptor.failure);
+      recorded.checkSignals();
       expect(descriptor.handle.fd).toBeGreaterThanOrEqual(0);
       await expect(descriptor.failure.owner.close()).rejects.toBeDefined();
     } finally {
@@ -116,25 +107,15 @@ it.each(stages)(
       { code: "EIO" },
     );
     const recorded = replay(stage, failure);
-    try {
-      const outcome = await cleanupOwnedProcessGroup(
-        recorded.ownership,
-        recorded.host,
-      );
-      const recovered =
-        stage === "final verification" ||
-        stage === "unreadable token retry" ||
-        stage === "sweep final table";
-      expect(outcome.cleaned).toBe(recovered);
-      expect(recorded.signalGroup).toHaveBeenCalledTimes(
-        stage === "final verification" ? 1 : 0,
-      );
-      expect(descriptor.closes()).toBe(closes);
-      expect(descriptor.handle.fd).toBeGreaterThanOrEqual(0);
-    } finally {
-      descriptor.allow();
-      await descriptor.failure.owner.close();
-    }
+    const outcome = await recorded.run();
+    const recovered =
+      stage === "final verification" ||
+      stage === "unreadable token retry" ||
+      stage === "sweep final table";
+    expect(outcome.cleaned).toBe(recovered);
+    recorded.checkSignals();
+    expect(descriptor.closes()).toBe(closes);
+    expect(descriptor.handle.fd).toBeGreaterThanOrEqual(0);
   },
 );
 
