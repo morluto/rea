@@ -645,7 +645,7 @@ const runSetupWorkflow = async (
     hopperFailure?.remediation ??
       desktop.readinessRemediation(doctor.healthy) ??
       finalSetupRemediation(
-        host.platform,
+        host,
         appliedActions.includes("installed_hopper"),
         doctor.healthy,
         hopperPath === undefined &&
@@ -809,17 +809,18 @@ const combineRemediation = (
 };
 
 const finalSetupRemediation = (
-  platform: NodeJS.Platform,
+  { platform, cliInvocation }: Pick<SetupHost, "platform" | "cliInvocation">,
   installedHopper: boolean,
   healthy: boolean,
   offerHopperInstall: boolean,
 ): string | undefined => {
+  const doctor = `${cliInvocation} doctor`;
   if (platform === "darwin" && installedHopper)
-    return "Open Hopper, choose its demo mode or activate a license, then rerun rea doctor --json.";
+    return `Open Hopper and choose its demo mode or activate your license. Then run ${doctor}.`;
   if (healthy) return undefined;
   return offerHopperInstall
-    ? "Hopper is optional for non-Hopper providers. Rerun with --yes --install-hopper for deep native analysis."
-    : "Run rea doctor and apply each reported remediation.";
+    ? `Hopper is optional. To install it, repeat your ${cliInvocation} setup command with --yes --install-hopper.`
+    : `Run ${doctor} and follow the steps it shows. You can ask your agent to help.`;
 };
 
 const isSetupDecisionCancelled = (

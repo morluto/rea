@@ -407,7 +407,11 @@ export const registerContractCommand = <
           }),
         ),
       ]),
-      source: { kind: "contract", description },
+      source: {
+        kind: "contract",
+        description,
+        ...(chosen.size === 0 ? {} : { choices: [...chosen.values()] }),
+      },
     },
   );
 };

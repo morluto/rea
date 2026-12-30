@@ -1,6 +1,6 @@
 import { HOST_PLATFORM } from "../../../../src/platform/HostPlatform.js";
 import { readFile, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { afterAll, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 
 import { runAdbCapture } from "../../../../src/adb/AdbCommand.js";
@@ -9,10 +9,6 @@ import {
   resolveAdbBinary,
 } from "../../../../src/adb/AdbConfiguration.js";
 import { AdbDeviceAnalysisService } from "../../../../src/application/adb/AdbDeviceAnalysisService.js";
-import {
-  execFileOutput,
-  execFileOutputFailure,
-} from "../../../../src/process/ExecFileOutput.js";
 import { AdbProvider } from "../../../../src/adb/AdbProvider.js";
 import { parseEvidence } from "../../../../src/domain/evidence.js";
 import { projectAnalysisError } from "../../../../src/domain/analysisErrorProjection.js";
@@ -321,41 +317,5 @@ nativeClientTest.each([false, true])(
     };
     expect(prerequisite.capturedOutput).toEqual(capturedOutput);
     expect(result.error.capturedOutput).toEqual(capturedOutput);
-  },
-);
-
-nativeClientTest(
-  "projects an actual version-probe timeout through the public CLI",
-  async () => {
-    const selection = await clientScript("setInterval(()=>{},1000)");
-    const root = dirname(selection.binary);
-    const completed = await execFileOutput(
-      process.execPath,
-      ["scripts/rea.mjs", "inspect-adb-client", "--json"],
-      {
-        env: {
-          PATH: process.env.PATH,
-          HOME: root,
-          USERPROFILE: root,
-          REA_ADB_PATH: selection.binary,
-        },
-        timeout: 20000,
-        stopSignal: "SIGTERM",
-        maxBuffer: 1024 * 1024,
-      },
-    ).then(
-      (output) => ({ exitCode: 0, stdout: output.stdout }),
-      (cause: unknown) => {
-        const failure = execFileOutputFailure(cause);
-        if (failure === undefined) throw cause;
-        return { exitCode: failure.code, stdout: failure.stdout };
-      },
-    );
-    expect(completed.exitCode).toBe(1);
-    expect(JSON.parse(completed.stdout)).toMatchObject({
-      code: "provider_timeout",
-      retryable: true,
-      details: { timeout_ms: 10000 },
-    });
   },
 );

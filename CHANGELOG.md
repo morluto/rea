@@ -4,18 +4,36 @@
 
 - Report incomplete RAM and Joybus entry instructions when inspecting a Game Boy Advance multiboot ROM. [#26691](https://github.com/morluto/rea/pull/26691).
 
+- Count distinct limitations from both the parent Evidence and the report in native export summaries and pages, including limitations omitted from the inline list. [#26692](https://github.com/morluto/rea/pull/26692)
+
 - Keep the selected BEAM and V8 reader limits in file-size errors from the CLI and MCP. Only `max_file_bytes` controls whether the file fits.
 
 - Shorten the refusal you get when no analysis engine is set up, from about 7 KB to about 4 KB. Each setup instruction now appears once, in `remediation.action`, and `details.omitted_fields` says when diagnostics of engines nobody has configured are left out. [#26516](https://github.com/morluto/rea/issues/26516).
 - Rank `uimage-header` firmware architecture candidates by CRC-verified header count, so an architecture with more verified headers outranks one that only appears first in the file. Equal counts keep the earlier file offset first, and `uimage_headers.items` stays in file order. [#25841](https://github.com/morluto/rea/issues/25841).
 
+- Recognize tar archives whose first header spans gzip members with long comments or extra fields, even when the file has no archive extension. [#26694](https://github.com/morluto/rea/pull/26694)
+
 - Shorten the descriptions of 26 tools that repeated how results over the agent budget are delivered. The `detail` argument of each tool still explains it. [#13302](https://github.com/morluto/rea/issues/13302).
+
+- Accept either `0x` or `0X` for ESP flash and partition table offsets in `open_binary`. [#26719](https://github.com/morluto/rea/pull/26719)
 
 - Accept literal filenames and other positional arguments after `--` in registered CLI commands. [#25985](https://github.com/morluto/rea/issues/25985).
 
+- Leave out the `data` field when a full-output TOON token window fits and `--filter-output` finds no value. A matched `null` stays visible. [#26750](https://github.com/morluto/rea/pull/26750)
+
+- Leave out the `data` section when `--full-output --format md` is combined with a token window and `--filter-output` matches nothing. It used to print the text `undefined`.
+
+- Recognize Maven POMs without a byte order mark when their XML declaration specifies the matching UTF-16LE or UTF-16BE encoding. [#26739](https://github.com/morluto/rea/pull/26739)
+
 - Keep macOS process helper files out of the application directory when you run `analyze` or `analyze-javascript-application` with your cache inside it.
 
+- Shorten session tool descriptions so agents can load the same tools with less context. The arguments, defaults and available actions stay the same.
+
 - Shorten the `detail` guidance shared by MCP tools. The `files` and `native` packs use less space in `tools/list` and keep the same tools, defaults and recovery options.
+
+- Keep the setup command you used, including `npx` or `bunx`, when suggesting how to retry a failed Hopper installation. [#26753](https://github.com/morluto/rea/pull/26753)
+
+- Have `rea doctor` explain when this computer cannot run REA and show how to repeat the requested checks on another computer. [#26704](https://github.com/morluto/rea/pull/26704)
 
 - Preserve cancellation and completed systemd journal header pages when the reader fails to close. Keep cleanup available for retry. [#1065](https://github.com/morluto/rea/issues/1065).
 
@@ -24,11 +42,17 @@
 - Start the largest upcoming functions early in Ghidra `decompile-all` and `batch_decompile` runs, so one slow function no longer leaves the other decompiler processes idle. Results and their order are unchanged. [#25282](https://github.com/morluto/rea/issues/25282).
 - List the C++ classes in a Windows, Linux or Android program or library without a disassembler. `inspect_cpp_classes` and `rea inspect-cpp-classes` read the RTTI in PE and ELF files and return class names, base classes, vftables and virtual function addresses, and can find the class that owns a function. [#3624](https://github.com/morluto/rea/issues/3624).
 
+- Recognize Git LFS pointers with Windows line endings and show how to get the actual file when selecting a binary or inspecting a model. [#26716](https://github.com/morluto/rea/pull/26716)
+
 - Keep listing object files after the XFG hash map in Windows SDK libraries. A leading COFF map records its offset and size separately from the symbol tables. [#26272](https://github.com/morluto/rea/pull/26272). Thanks @mvanhorn.
 
 - `rea analyze` now reads an ASAR selected through a link ending in `.asar` even when the file it points to has no extension.
 
+- Use the same command you started setup with when suggesting how to run doctor or install Hopper, including `npx` and `bunx`. [#26709](https://github.com/morluto/rea/pull/26709)
+
 - Read Unity 2018 `global-metadata.dat` files with the older version 24 layouts (272-byte header). `inspect_il2cpp_metadata` names the layout in `version_layout`; linking a binary to these files is not supported yet. [#25537](https://github.com/morluto/rea/issues/25537).
+
+- Read SQLite tables and their rows when a view or trigger refers to the database by the name its application uses. REA checks the full schema on a read-only copy. [#26076](https://github.com/morluto/rea/pull/26076)
 
 - Stop validating a retained Protobuf descriptor report when MCP cancels a summary request. The original report remains available. [#1065](https://github.com/morluto/rea/issues/1065).
 
@@ -44,6 +68,8 @@
 - Report malformed PE export directories when a required address, name, or ordinal table has a zero RVA. The failure names the field and its file offset. [#25678](https://github.com/morluto/rea/pull/25678). Thanks @2SinceJuly.
 
 - Request `compact: true` to share repeated fields across full Evidence records. MCP clients can reuse an unchanged `binary_session` inventory and still receive current session counts.
+
+- Cancel a PE unwind inspection while a previous file is still closing. The earlier cleanup continues and the next inspection can retry. [#26718](https://github.com/morluto/rea/pull/26718)
 
 - Read the ARM64 PE exception directory in `inspect_pe_unwind_ranges`, with the packed or `.xdata` unwind fields of each entry. Packed entries have no unwind record, so `unwind_rva` can now be `null`, as can `end_rva` when an entry cannot be decoded. [#25011](https://github.com/morluto/rea/issues/25011).
 
@@ -61,21 +87,35 @@
 
 - Report partial Debian package coverage when the first control paragraph lacks a package name, version, or architecture. [#25665](https://github.com/morluto/rea/pull/25665). Thanks @ShuaixinHuang.
 
+- Look up result schemas with `rea <command> --schema --json`. The `outputSchemas` field identifies the command or its routed operations. Plain text, Markdown and help stay unchanged. [#26416](https://github.com/morluto/rea/pull/26416). Thanks @Lunarfang08.
+
 - Avoid reporting a possible continuation in `inspect-file-strings` when the visible byte of a split UTF-16 code unit rules out a printable character.
+
+- Report unknown bFLT coverage for an entry outside the text segment or a backwards BSS range. Keep reporting gaps around the relocation table. [#26717](https://github.com/morluto/rea/pull/26717)
 
 - Read positive zero-padded PAX record lengths in TAR and Debian packages, including archives written by OCaml tar. [#25657](https://github.com/morluto/rea/pull/25657). Thanks @2SinceJuly.
 
 - Recognize sparse TAR members marked by `SCHILY.realsize` or `SUN.holesdata` so archive and Debian package inspection avoid reporting their stored bytes as complete files. [#25613](https://github.com/morluto/rea/pull/25613). Thanks @ShuaixinHuang.
 
+- Cancel an APK signature inspection while a previous file is still closing. The earlier cleanup continues and the next inspection can retry. [#26720](https://github.com/morluto/rea/pull/26720)
+
 - Honor cancellation while Go binary and PE resource inspections wait for an earlier file handle to close. The existing cleanup continues.
 
+- Reject browser scenario results that arrive at or after the command deadline even when the timeout callback has not run yet. Release any late session.
+
 - Stop setting up service-worker rules for a detached browser frame when a command reply arrives late. Keep the replacement frame under the selected policy.
+
+- Close the startup proxy and Chromium process only once when a storage-seeded launch finishes after its deadline.
 
 - Avoid closing a late browser context again when retrying profile removal. Callers waiting for the same release now observe the same result.
 
 - Share a single browser WebSocket when a second observation starts as the first connection opens. This avoids an extra connection to the same browser endpoint.
 
+- Report each unavailable optional browser method once in `inspect_web_page`, even if a section requests it more than once. [#26723](https://github.com/morluto/rea/pull/26723)
+
 - Keep both errors when a browser WebSocket fails to close and forced termination also throws, even if the first exception was `undefined`.
+
+- Keep both cleanup failures when a browser scenario cannot detach its page session and the subsequent browser disconnect also fails.
 
 - Report browser target cleanup failures even when the callback rejects without a reason. If the socket also fails to close, retain both failures in order.
 
@@ -87,7 +127,11 @@
 
 - Preserve pre-1970 modification times in Qt resource inventories for standalone and embedded resources. [#25675](https://github.com/morluto/rea/pull/25675). Thanks @2SinceJuly.
 
+- Keep the browser profile until Chromium shutdown succeeds, even when a cleanup step rejects without a reason. Retry only the failed steps.
+
 - Wait for browser startup proxy shutdown to finish before reporting success to another caller. A failed shutdown can be retried.
+
+- Discard queued popup commands when the browser startup proxy shuts down, even if closing a connection needs a retry.
 
 - When a local page changes during screenshot hashing or is not a regular file, `capture_web_screenshot` now reports that reason even if closing the file also fails.
 

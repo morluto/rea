@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Logger } from "pino";
 
+import type { OutputSchemaContract } from "../contracts/toolSchemaMetadata.js";
 import {
   cliOutcomeFromResult,
   logCliOutcome,
@@ -35,6 +36,15 @@ import {
   registerCliCommand,
 } from "./commandRegistry.js";
 import type { CliInstance } from "./types.js";
+
+type DocumentCommandRegistration<
+  Contract extends DocumentContract,
+  CliOptions extends CliOptionShape,
+> = CliDocumentProjection<ContractField<Contract>, CliOptions> & {
+  readonly result: [Contract] extends [OutputSchemaContract]
+    ? "contract" | "local"
+    : "local";
+};
 
 export interface ContractDocumentContext<
   CliOptions extends Readonly<Record<string, unknown>> = Readonly<
@@ -79,7 +89,7 @@ export const registerContractDocumentCommand = <
   cli: CliInstance,
   logger: Logger,
   contract: Contract,
-  projection: CliDocumentProjection<ContractField<Contract>, CliOptions>,
+  projection: DocumentCommandRegistration<Contract, CliOptions>,
   run: (
     document: unknown,
     context: ContractDocumentContext<
@@ -220,7 +230,7 @@ export const registerContractDocumentCommand = <
     } as never,
     {
       operations: contractDescriptionOperations(description),
-      source: { kind: "document", description },
+      source: { kind: "document", description, result: projection.result },
     },
   );
 };

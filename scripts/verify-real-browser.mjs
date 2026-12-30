@@ -67,14 +67,17 @@ import {
 
 const SCENARIO_SECRET_VALUE = "rea-browser-verifier-secret";
 const SCENARIO_URL_SECRET_VALUE = "rea-browser-url-verifier-secret";
-process.env.REA_BROWSER_VERIFIER_SECRET = SCENARIO_SECRET_VALUE;
-process.env.REA_BROWSER_VERIFIER_URL = SCENARIO_URL_SECRET_VALUE;
 const verifierRun = createVerifierRun();
+const scenarioEnv = {
+  ...process.env,
+  REA_BROWSER_VERIFIER_SECRET: SCENARIO_SECRET_VALUE,
+  REA_BROWSER_VERIFIER_URL: SCENARIO_URL_SECRET_VALUE,
+};
 
 await requireOrdinaryWindowsVerifierCaller();
 const scenarioCommands = await createVerifierCommands();
-const runScenarioCli = (scenario) =>
-  runBrowserScenarioCli(scenario, scenarioCommands);
+const runScenarioCli = (scenario, env) =>
+  runBrowserScenarioCli(scenario, scenarioCommands, env);
 let site;
 let browser;
 let pageProxy;
@@ -256,10 +259,11 @@ await withVerifierCleanup(async () => {
   try {
     attachedScenario = await runScenarioCli(
       browserScenarioInput(attachedBrowser, site.origin),
+      scenarioEnv,
     );
   } catch (cliError) {
     const direct = await createBrowserScenarioProvider(
-      process.env,
+      scenarioEnv,
     ).captureScenario(browserScenario(attachedBrowser, site.origin));
     if (!direct.ok) {
       const underlying = direct.error.cause;
@@ -299,6 +303,7 @@ await withVerifierCleanup(async () => {
       { ...attachedBrowser, cdp_endpoint: socketUrl },
       site.origin,
     ),
+    scenarioEnv,
   );
   if (
     socketScenario.normalized_result?.browser?.cleanup !==
@@ -345,7 +350,7 @@ await withVerifierCleanup(async () => {
     runScenarioCli,
   );
   const launchedScenario = await createBrowserScenarioProvider(
-    process.env,
+    scenarioEnv,
   ).captureScenario(
     browserScenario(
       {

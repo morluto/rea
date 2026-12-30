@@ -29,10 +29,8 @@ export class VerifierFixture {
   #root;
   /** @type {VerifierCleanupTask[]} */
   #pending = [];
-  #released = false;
-  /** @type {Promise<void> | undefined} */
-  #releasing;
-  #registrationClosed = false;
+  /** @type {"open" | "retained" | "released" | { readonly action: "release" | "keep"; readonly completion: Promise<void> }} */
+  #state = "open";
 
   /**
    * Take ownership of a root that is already allocated: `{ path, close() }`.
@@ -105,7 +103,7 @@ export class VerifierFixture {
   }
 
   get released() {
-    return this.#released;
+    return this.#state === "released";
   }
 
   /**
@@ -115,7 +113,7 @@ export class VerifierFixture {
    * @returns {T}
    */
   releaseAfter(cleanup) {
-    if (this.#registrationClosed)
+    if (this.#state !== "open")
       throw new Error(
         `Verifier fixture ${this.path} is already being released; register its cleanups before release.`,
       );
@@ -169,7 +167,7 @@ export class VerifierFixture {
   }
 
   release() {
-    return this.#settle(true);
+    return this.#settle("release");
   }
 
   /**
@@ -180,25 +178,47 @@ export class VerifierFixture {
    * @param {string} reason
    */
   async keep(reason) {
-    await this.#settle(false);
+    await this.#settle("keep");
     process.stderr.write(`Keeping verifier fixture ${this.path}: ${reason}\n`);
   }
 
   /**
-   * @param {boolean} removeRoot
+   * @param {"release" | "keep"} action
    * @returns {Promise<void>}
    */
-  #settle(removeRoot) {
-    if (this.#released) return Promise.resolve();
-    this.#registrationClosed = true;
-    this.#releasing ??= this.#attemptRelease(removeRoot).finally(() => {
-      this.#releasing = undefined;
-    });
-    return this.#releasing;
+  #settle(action) {
+    const state = this.#state;
+    if (state === "released")
+      return action === "release"
+        ? Promise.resolve()
+        : Promise.reject(
+            new Error(`Cannot keep released verifier fixture ${this.path}`),
+          );
+    if (typeof state !== "string")
+      return state.action === action
+        ? state.completion
+        : Promise.reject(
+            new Error(
+              `Cannot ${action} verifier fixture ${this.path} during ${state.action}`,
+            ),
+          );
+    const completion = Promise.resolve()
+      .then(() => this.#attemptRelease(action))
+      .then(
+        () => {
+          this.#state = action === "release" ? "released" : "retained";
+        },
+        (cause) => {
+          this.#state = "retained";
+          throw cause;
+        },
+      );
+    this.#state = { action, completion };
+    return completion;
   }
 
-  /** @param {boolean} removeRoot */
-  async #attemptRelease(removeRoot) {
+  /** @param {"release" | "keep"} action */
+  async #attemptRelease(action) {
     /** @type {unknown[]} */
     const failures = [];
     /** @type {VerifierCleanupTask[]} */
@@ -219,7 +239,7 @@ export class VerifierFixture {
           `Retained verifier fixture ${this.path} because a cleanup that may still use it did not confirm.`,
         ),
       ]);
-    if (!removeRoot) return;
+    if (action === "keep") return;
     try {
       await this.#root.close();
     } catch (cause) {
@@ -228,7 +248,6 @@ export class VerifierFixture {
         new Error(`Retained verifier fixture ${this.path}.`),
       ]);
     }
-    this.#released = true;
   }
 
   /** @param {readonly unknown[]} errors */

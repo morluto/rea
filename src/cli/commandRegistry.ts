@@ -1,4 +1,5 @@
 import type { CliRecordOutput } from "./cliResultOutput.js";
+import type { OutputSchemaContract } from "../contracts/toolSchemaMetadata.js";
 import type { CliOutcome } from "../cliLogging.js";
 import type { z } from "zod";
 
@@ -49,16 +50,24 @@ export interface CliCommandDefinition<
 }
 
 export type CliCommandSource =
-  | { readonly kind: "contract"; readonly description: ContractCliDescription }
+  | {
+      readonly kind: "contract";
+      readonly description: ContractCliDescription;
+      readonly choices?: readonly ContractCliDescription[] | undefined;
+    }
   | {
       readonly kind: "routed";
       readonly descriptions: readonly ContractCliDescription[];
     }
   | {
       readonly kind: "document";
+      readonly result: "contract" | "local";
       readonly description: ContractCliDocumentDescription;
     }
-  | { readonly kind: "host" };
+  | {
+      readonly kind: "host";
+      readonly outputContracts?: readonly OutputSchemaContract[] | undefined;
+    };
 
 export interface CliCommandEntry {
   readonly name: string;

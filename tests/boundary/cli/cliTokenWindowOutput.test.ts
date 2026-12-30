@@ -59,6 +59,56 @@ describe("successful CLI token windows", () => {
     },
   );
 
+  it.each([
+    { format: "default output", flags: [], data: "data:", meta: "meta:" },
+    {
+      format: "TOON",
+      flags: ["--format", "toon"],
+      data: "data:",
+      meta: "meta:",
+    },
+    {
+      format: "Markdown",
+      flags: ["--format", "md"],
+      data: "## data",
+      meta: "## meta",
+    },
+  ])(
+    "preserves absent and present selections in fitting full-output $format windows",
+    async ({ flags, data, meta }) => {
+      const render = async (field: string, ...windowFlags: string[]) => {
+        const { output, text } = captureResultOutput([
+          "fixture",
+          ...flags,
+          "--full-output",
+          "--filter-output",
+          field,
+          ...windowFlags,
+        ]);
+        if (output === undefined) throw new Error("Missing output owner");
+        await output.write(
+          { value: 1, empty: null },
+          { command: "fixture", duration: "0ms" },
+        );
+        return text();
+      };
+      for (const field of ["missing", "empty", "value"]) {
+        const whole = await render(field);
+        expect(whole).toContain(meta);
+        if (field === "missing") {
+          expect(whole).not.toContain(data);
+          expect(whole).not.toContain("undefined");
+        } else expect(whole).toContain(data);
+        for (const [flag, number] of [
+          ["--token-limit", "1000"],
+          ["--token-offset", "0"],
+        ] as const) {
+          expect(await render(field, flag, number)).toBe(whole);
+        }
+      }
+    },
+  );
+
   it("preserves an existing final newline when the whole result fits", async () => {
     const page = await renderWindow("abcdefghij\n", 0, 1000);
     expect(page.handled).toBe(true);

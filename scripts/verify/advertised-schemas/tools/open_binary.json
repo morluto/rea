@@ -1,13 +1,13 @@
 {
   "schemas": {
-    "input compact": "f443f97521776837",
+    "input compact": "8e8d6b15f856832f",
     "output compact": "9cda19dfa1310afa"
   },
   "patterns": {
     "input": [
       "^(?:[A-Za-z]:)?[\\x2f\\\\][^\\x00]*$",
+      "^0[Xx][0-9A-Fa-f]{1,8}$",
       "^0x[0-9A-Fa-f]{1,16}$",
-      "^0x[0-9A-Fa-f]{1,8}$",
       "^[a-z][\\-0-9a-z]*$"
     ]
   }

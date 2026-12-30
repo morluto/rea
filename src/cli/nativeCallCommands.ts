@@ -21,6 +21,7 @@ export const registerNativeCallCommands = (
     logger,
     contract,
     {
+      result: "contract",
       description:
         "Launch a Mach-O under LLDB and record entries into selected functions or Objective-C methods",
       sessionTarget: { description: "Mach-O or app path" },

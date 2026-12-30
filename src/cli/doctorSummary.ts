@@ -50,7 +50,6 @@ const failingChecks = (report: DoctorReport): readonly DoctorCheck[] => {
       (check) =>
         !check.ok &&
         !reported.has(check.name) &&
-        check.name !== "host" &&
         check.name !== SKILL_CHECK &&
         !check.name.startsWith(REGISTRATION_CHECK) &&
         !isDesktopBuildCheck(check.name) &&
@@ -84,9 +83,23 @@ const registrationProblem = (
   };
 };
 
-const problemFor = (check: DoctorCheck, report: DoctorReport): Problem => {
+const problemFor = (
+  check: DoctorCheck,
+  report: DoctorReport,
+  doctorCommand: string,
+): Problem => {
   if (check.name.startsWith(REGISTRATION_CHECK))
     return registrationProblem(check, report);
+  if (check.name === "host")
+    return check.classification === "unsupported_host"
+      ? {
+          text: `This computer isn't supported. On a supported computer, run \`${doctorCommand}\`.`,
+          repair: "steps",
+        }
+      : {
+          text: "REA couldn't check whether this computer is supported.",
+          repair: "agent",
+        };
   if (check.name === SKILL_CHECK)
     return {
       text: `REA's guide for AI agents needs attention. ${check.remediation ?? check.detail ?? ""}`,
@@ -102,7 +115,10 @@ const problemFor = (check: DoctorCheck, report: DoctorReport): Problem => {
   };
 };
 
-const reportedProblems = (report: DoctorReport): readonly Problem[] => {
+const reportedProblems = (
+  report: DoctorReport,
+  doctorCommand: string,
+): readonly Problem[] => {
   const providers = new Set<string>();
   return failingChecks(report).flatMap((check) => {
     const provider = checkProvider(check, report);
@@ -110,14 +126,31 @@ const reportedProblems = (report: DoctorReport): readonly Problem[] => {
       if (providers.has(provider)) return [];
       providers.add(provider);
     }
-    return [problemFor(check, report)];
+    return [problemFor(check, report, doctorCommand)];
   });
+};
+
+type AgentAccess =
+  | { readonly state: "connected"; readonly clients: readonly string[] }
+  | { readonly state: "missing" | "unchecked" };
+
+const agentAccess = ({ identity, scope }: DoctorReport): AgentAccess => {
+  if (identity === undefined) return { state: "unchecked" };
+  const clients = new Set<string>();
+  for (const { client, state } of identity.registrations) {
+    if (
+      state === "aligned" &&
+      (scope.clients.length === 0 || scope.clients.includes(client))
+    )
+      clients.add(client);
+  }
+  if (clients.size > 0) return { state: "connected", clients: [...clients] };
+  return { state: scope.mode === "audit-wide" ? "missing" : "unchecked" };
 };
 
 const nextStep = (
   problems: readonly Problem[],
-  connected: boolean,
-  needsAgent: boolean,
+  agents: AgentAccess,
   invocation: string,
   detailsCommand: string,
 ): string => {
@@ -126,9 +159,9 @@ const nextStep = (
     return "Next: follow the steps above. You can ask your agent to help.";
   if (repairs.has("agent"))
     return `Next: ask your agent to fix this with the details from \`${detailsCommand}\`.`;
-  if (needsAgent)
+  if (agents.state === "missing")
     return `Next: run \`${invocation} setup\` to connect your AI agent to REA.`;
-  return connected
+  return agents.state === "connected"
     ? `Next: ask your agent something like "${SETUP_EXAMPLE_REQUEST}"`
     : "Everything you asked about is ready.";
 };
@@ -139,39 +172,30 @@ export const doctorSummary = (
 ): string => {
   const { scope, availableProviders, identity } = report;
   const auditWide = scope.mode === "audit-wide";
-  const detailsCommand = [
+  const doctorCommand = [
     `${invocation} doctor`,
     ...doctorScopeArguments(scope).map((argument) =>
       doctorShellArgument(argument, tools.platform),
     ),
-    "--json",
   ].join(" ");
-  const connected =
-    identity === undefined
-      ? undefined
-      : [
-          ...new Set(
-            identity.registrations
-              .filter(
-                ({ client, state }) =>
-                  state === "aligned" &&
-                  (scope.clients.length === 0 ||
-                    scope.clients.includes(client)),
-              )
-              .map(({ client }) => client),
-          ),
-        ];
-  const hasAgent = connected !== undefined && connected.length > 0;
-  const needsAgent = auditWide && connected?.length === 0;
-  const problems = reportedProblems(report);
+  const detailsCommand = `${doctorCommand} --json`;
+  const agents = agentAccess(report);
+  const problems = reportedProblems(report, doctorCommand);
+  const hostFailed = report.checks.some(
+    ({ name, ok }) => name === "host" && !ok,
+  );
   const lines = ["REA check", ""];
-  if (report.checks.some(({ name, ok }) => name === "node" && ok))
+  if (
+    report.checks.some(({ name, ok }) => name === "node" && ok) &&
+    !hostFailed
+  )
     lines.push("✓  REA runs on this computer.");
-  if (hasAgent)
+  if (!hostFailed && agents.state === "connected")
     lines.push(
-      `✓  Agents that can use REA: ${humanList(connected.map(clientDisplayName))}.`,
+      `✓  Agents that can use REA: ${humanList(agents.clients.map(clientDisplayName))}.`,
     );
-  else if (needsAgent) lines.push("!  No AI agent can use REA yet.");
+  else if (!hostFailed && agents.state === "missing")
+    lines.push("!  No AI agent can use REA yet.");
   if (scope.skill && identity?.skill.state === "aligned")
     lines.push("✓  REA's guide for AI agents is up to date.");
   if (
@@ -187,6 +211,7 @@ export const doctorSummary = (
     lines.push(`!  ${text.trim().replaceAll("\n", "\n   ")}`);
   if (
     auditWide &&
+    !hostFailed &&
     availableProviders.length === 0 &&
     (report.configured_scope === undefined ||
       report.configured_scope.providers.length === 0)
@@ -194,7 +219,7 @@ export const doctorSummary = (
     lines.push(`-  Optional: ${addAnalysisToolMessage(tools)}`);
   lines.push(
     "",
-    nextStep(problems, hasAgent, needsAgent, invocation, detailsCommand),
+    nextStep(problems, agents, invocation, detailsCommand),
     `All details: \`${detailsCommand}\``,
   );
   return `${lines.join("\n")}\n`;

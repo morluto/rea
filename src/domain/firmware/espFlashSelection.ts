@@ -3,9 +3,11 @@ import { z } from "zod";
 import type { TargetFormatHint } from "../targetFormats.js";
 import { ESP_PARTITION_TABLE_SECTOR_BYTES } from "./espPartitionTable.js";
 
-export const espFlashAddressSchema = z.string().regex(/^0x[0-9a-fA-F]{1,8}$/u, {
-  message: "must be a hexadecimal flash address of the form 0x…",
-});
+export const espFlashAddressSchema = z
+  .string()
+  .regex(/^0[xX][0-9a-fA-F]{1,8}$/u, {
+    message: "must be a hexadecimal flash address with a 0x or 0X prefix",
+  });
 
 export const parseEspFlashAddress = (text: string): number =>
   Number.parseInt(text.slice(2), 16);

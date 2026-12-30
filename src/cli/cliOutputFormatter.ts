@@ -502,6 +502,7 @@ const formatMarkdown = (value: unknown): string => {
       continue;
     }
     const [key, child] = next.value;
+    if (child === undefined) continue;
     path.length = frames.length - 1;
     path.push(markdownHeadingKey(key));
     visit(child);

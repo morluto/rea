@@ -1110,9 +1110,18 @@ it("classifies stored and gzip-compressed tar archives as tar whatever their nam
   const stored = join(directory, "release.tar");
   const gzip = join(directory, "package.unitypackage");
   const extra = join(directory, "package-with-extra");
+  const split = join(directory, "split-package");
+  const archive = tarFixture(RELEASE_TAR_MEMBERS);
   const plainGzip = join(directory, "notes.gz");
   await Promise.all([
-    writeFile(stored, tarFixture(RELEASE_TAR_MEMBERS)),
+    writeFile(stored, archive),
+    writeFile(
+      split,
+      Buffer.concat([
+        gzipSync(archive.subarray(0, 511)),
+        withGzipExtraField(gzipSync(archive.subarray(511)), 65_531),
+      ]),
+    ),
     writeFile(gzip, gzipTarFixture(RELEASE_TAR_MEMBERS)),
     writeFile(
       extra,
@@ -1123,7 +1132,7 @@ it("classifies stored and gzip-compressed tar archives as tar whatever their nam
       withGzipExtraField(gzipSync(Buffer.alloc(4096, 0x41)), 9000),
     ),
   ]);
-  for (const path of [stored, gzip, extra])
+  for (const path of [stored, gzip, extra, split])
     expect(await parseBinaryTarget(path)).toMatchObject({
       ok: true,
       value: { kind: "archive", format: "tar" },
