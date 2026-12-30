@@ -66,3 +66,29 @@ it.each(["interrupted", "frame", "closed"] as const)(
     );
   },
 );
+
+it.each(["closed", "interrupted", "failure"] as const)(
+  "delivers the last buffered frame even when %s wins the exit wait",
+  async (winner) => {
+    const frames = new WorkerFrameSignal();
+    const owner = new AbortController();
+    const queue: string[] = [];
+    const close = new ProcessEventWaiters();
+    const supervisor = {
+      waitForOutputClose: (timeout?: number, signal?: AbortSignal) =>
+        close.wait(false, timeout, signal),
+    };
+    const result = frames.readAfterExit(supervisor, owner.signal, () =>
+      queue.shift(),
+    );
+    expect(close.size).toBe(1);
+    if (winner === "closed") close.notify();
+    else if (winner === "interrupted") owner.abort();
+    else frames.wake("failure");
+    queue.push("last");
+    expect(await result).toEqual({ kind: "frame", frame: "last" });
+    expect(queue).toHaveLength(0);
+    expect(close.size).toBe(0);
+    expect(getEventListeners(owner.signal, "abort")).toHaveLength(0);
+  },
+);

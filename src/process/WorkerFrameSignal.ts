@@ -29,6 +29,22 @@ export class WorkerFrameSignal {
     });
   }
 
+  async readAfterExit<Frame>(
+    supervisor: Pick<ProviderProcessSupervisor, "waitForOutputClose">,
+    signal: AbortSignal,
+    takeFrame: () => Frame | undefined,
+  ): Promise<
+    | { readonly kind: "frame"; readonly frame: Frame }
+    | { readonly kind: "retry" | "failure" | "closed" | "interrupted" }
+  > {
+    const buffered = takeFrame();
+    if (buffered !== undefined) return { kind: "frame", frame: buffered };
+    const outcome = await this.waitForOutputClose(supervisor, signal);
+    const frame = takeFrame();
+    if (frame !== undefined) return { kind: "frame", frame };
+    return { kind: outcome === "frame" ? "retry" : outcome };
+  }
+
   async waitForOutputClose(
     supervisor: Pick<ProviderProcessSupervisor, "waitForOutputClose">,
     signal: AbortSignal,
