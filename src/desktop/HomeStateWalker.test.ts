@@ -96,6 +96,40 @@ describe("walkHomeState", () => {
     expect(walk.uncheckedPaths).toBe(0);
   });
 
+  it("treats a state root below a regular file as absent", async () => {
+    const home = await createTestTempDirectory("desktop-walk-enotdir-");
+    const blockingFile = join(home, "app");
+    await writeFile(blockingFile, "state");
+    const belowFile = join(blockingFile, "state");
+    const belowMissing = join(home, "missing", "state");
+
+    const walk = await walkHomeState([belowFile, belowMissing], [], 100);
+
+    expect(walk.entries.size).toBe(0);
+    expect(walk.uncheckedPaths).toBe(0);
+    expect(walk.unreadableDirectories).toBe(0);
+    expect(walk.roots).toEqual(new Set([belowFile, belowMissing]));
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "treats a state root below a symlink to a regular file as absent",
+    async () => {
+      const home = await createTestTempDirectory("desktop-walk-link-enotdir-");
+      const targetFile = join(home, "app-file");
+      const linkPath = join(home, "app-link");
+      await writeFile(targetFile, "state");
+      await symlink(targetFile, linkPath);
+      const belowLink = join(linkPath, "state");
+
+      const walk = await walkHomeState([belowLink], [], 100);
+
+      expect(walk.entries.size).toBe(0);
+      expect(walk.uncheckedPaths).toBe(0);
+      expect(walk.unreadableDirectories).toBe(0);
+      expect(walk.roots).toEqual(new Set([belowLink]));
+    },
+  );
+
   it.skipIf(process.getuid?.() === 0)(
     "counts entries and roots whose state it could not read as unchecked",
     async () => {
@@ -113,6 +147,7 @@ describe("walkHomeState", () => {
 
         expect(walk.entries.has(join(sealed, "books.db-wal"))).toBe(false);
         expect(walk.uncheckedPaths).toBe(2);
+        expect(walk.roots).toEqual(new Set([home]));
       } finally {
         await chmod(sealed, 0o700);
       }

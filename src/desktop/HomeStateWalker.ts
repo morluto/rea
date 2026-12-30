@@ -5,6 +5,7 @@ import { lstat, readdir } from "node:fs/promises";
 import type { DesktopPathState } from "../domain/desktop/desktopStateDiff.js";
 import { isWithinAny } from "../domain/desktop/desktopStateDiff.js";
 import { appendCallerPath } from "../filesystem/callerPath.js";
+import { isMissingPathError } from "../filesystem/isMissingPathError.js";
 import type { HomeStateWalk } from "../ports/DesktopApplicationSession.js";
 
 const LSTAT_CONCURRENCY = 64;
@@ -34,9 +35,7 @@ const statPath = async (
   try {
     return await lstat(path, { bigint: true });
   } catch (cause: unknown) {
-    return (cause as NodeJS.ErrnoException).code === "ENOENT"
-      ? null
-      : undefined;
+    return isMissingPathError(cause) ? null : undefined;
   }
 };
 
