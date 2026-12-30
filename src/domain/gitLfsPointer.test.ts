@@ -9,12 +9,25 @@ const parse = (text: string) => {
   return parseGitLfsPointer(bytes, bytes.length);
 };
 
-it("preserves the exact object ID and a size beyond JSON safe integers", () => {
-  expect(parse(pointer)).toEqual({ oid, sizeBytes: "9223372036854775807" });
-});
+it.each(["\n", "\r\n"])(
+  "preserves the exact object ID and a size beyond JSON safe integers with %j line endings",
+  (ending) => {
+    expect(parse(pointer.replaceAll("\n", ending))).toEqual({
+      oid,
+      sizeBytes: "9223372036854775807",
+    });
+  },
+);
 
-it("preserves the exact object ID and size in a CRLF pointer", () => {
-  expect(parse(pointer.replaceAll("\n", "\r\n"))).toEqual({
+it("counts the original bytes when checking the pointer limit", () => {
+  const extended = (name: string) =>
+    pointer.replace(version, `${version}ext-0-${name} ${oid}\n`);
+  const nearLimit = extended(
+    "a".repeat(1023 - Buffer.byteLength(extended(""))),
+  );
+  expect(parse(nearLimit)).toEqual({ oid, sizeBytes: "9223372036854775807" });
+  expect(parse(nearLimit.replace("\n", "\r\n"))).toBeUndefined();
+  expect(parse(extended("name").replace("\n", "\r\n"))).toEqual({
     oid,
     sizeBytes: "9223372036854775807",
   });
@@ -34,6 +47,8 @@ it.each([
   pointer.replace(oid, oid.toUpperCase()),
   pointer.slice(0, -1),
   pointer.replaceAll("\n", "\r"),
+  pointer.replace("\n", "\r\r\n"),
+  pointer.replaceAll("\n", "\r\n").slice(0, -1),
   pointer + "unrelated text\n",
   pointer.replace(version, `${version}ext-0-a ${oid}\next-0-b ${oid}\n`),
   pointer.replace(version, `${version}ext-0-${"x".repeat(1024)} ${oid}\n`),
