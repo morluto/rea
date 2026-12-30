@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { describe, expect } from "vitest";
+import { describe, expect, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
@@ -146,6 +146,46 @@ describe("DevToolsActivePort", () => {
 });
 
 describe("browser startup outcomes", () => {
+  it.each(
+    (["running", "paused"] as const).flatMap((timers) =>
+      [49, 50, 51].map((elapsed) => ({ timers, elapsed })),
+    ),
+  )(
+    "settles a valid port read at $elapsed ms with timers $timers",
+    async ({ elapsed, timers }) => {
+      const activePortPath = join(await temporaryRoot(), "DevToolsActivePort");
+      await writeFile(activePortPath, "43117\n/devtools/browser/fixture");
+      const child = new ChildProcess();
+      const timeoutMs = 50;
+      vi.useFakeTimers({
+        toFake: ["performance", "setTimeout", "clearTimeout"],
+      });
+      const clock = vi.spyOn(performance, "now");
+      try {
+        const pending = waitForBrowserDevtoolsPort({
+          child,
+          executable: process.execPath,
+          activePortPath,
+          stderr: () => "pending read",
+          timeoutMs,
+        });
+        if (timers === "running") vi.advanceTimersByTime(elapsed);
+        else clock.mockReturnValue(elapsed);
+        if (elapsed < timeoutMs) await expect(pending).resolves.toBe(43117);
+        else
+          await expect(pending).rejects.toMatchObject({
+            failure: "timeout",
+            startupTimeoutMs: timeoutMs,
+            stderr: "pending read",
+          });
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        clock.mockRestore();
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("reports bounded timeout diagnostics", async () => {
     await expect(
       waitForBrowserDevtoolsPort({
