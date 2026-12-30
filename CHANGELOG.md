@@ -121,6 +121,8 @@
 
 - Warn MCP clients at startup when their scope prevents listing Unknowns and exporting Evidence bundles. Restarting to add `session` loses unsaved history. [#8682](https://github.com/morluto/rea/issues/8682).
 
+- Keep the agent picker open when you run `rea setup --skill=false`. You can connect an agent without installing the bundled skill. [#26620](https://github.com/morluto/rea/pull/26620) Thanks @Alok-mad98.
+
 - Let setup and `rea mcp add` register REA in supported JSONC client files that contain only comments. Keep the notes, line endings and original backup. [#25570](https://github.com/morluto/rea/pull/25570). Thanks @ShuaixinHuang.
 
 - Require a value immediately after each spaced `rea mcp add` option. If a global output or timing flag separates the two, report the missing value before writing client settings. [#25517](https://github.com/morluto/rea/pull/25517). Thanks @ShuaixinHuang.
