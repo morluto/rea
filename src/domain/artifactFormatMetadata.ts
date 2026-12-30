@@ -65,6 +65,14 @@ import {
   n64RomMetadataSchema,
 } from "./formatMetadata/packageAndGameMetadata.js";
 import {
+  dxbcMetadataSchema,
+  dxbcPartMetadataSchema,
+} from "./formatMetadata/dxbcMetadata.js";
+import {
+  spirvMetadataSchema,
+  spirvInstructionsMetadataSchema,
+} from "./formatMetadata/spirvMetadata.js";
+import {
   bfltMetadataSchema,
   bfltSegmentMetadataSchema,
   dfuSeElementMetadataSchema,
@@ -231,6 +239,10 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   kubernetesAuditLogMetadataSchema,
   dfuSeMetadataSchema,
   dfuSeElementMetadataSchema,
+  dxbcMetadataSchema,
+  dxbcPartMetadataSchema,
+  spirvMetadataSchema,
+  spirvInstructionsMetadataSchema,
   bfltMetadataSchema,
   bfltSegmentMetadataSchema,
   espFlashImageMetadataSchema,
@@ -508,6 +520,12 @@ const declarationsByKind: {
   dfuse:
     "Its fields come from the file's own prefix, target headers and suffix, which content comparison covers.",
   "dfuse-element": declaredFields("alternate_setting", "target_name"),
+  dxbc: "The file bytes cover the header, directory and part declarations.",
+  "dxbc-part":
+    "The path identifies the FourCC and content comparison covers the payload.",
+  spirv: "The file bytes cover the module header and reflected instructions.",
+  "spirv-instructions":
+    "Content comparison covers the stored instruction stream.",
   bflt: "Its fields come from the file's own 64-byte header and relocation table, which content comparison covers.",
   "bflt-segment":
     "Its segment name is in its path and its offset and length are layout; content comparison covers its bytes.",

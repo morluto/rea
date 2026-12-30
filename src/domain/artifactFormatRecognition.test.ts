@@ -196,6 +196,20 @@ it("recognizes a Lua precompiled chunk from its signature", () => {
   );
 });
 
+it.each([
+  ["dxbc", Buffer.from("DXBC")],
+  ["spirv", Buffer.of(3, 2, 35, 7)],
+  ["spirv", Buffer.of(7, 35, 2, 3)],
+] as const)(
+  "claims %s by a complete magic even before its header",
+  (format, bytes) => {
+    expect(recognize(bytes)).toMatchObject(recognizedFormat(format));
+    expect(recognize(bytes.subarray(0, 3))).not.toMatchObject(
+      recognizedFormat(format),
+    );
+  },
+);
+
 it("recognizes a Nintendo 64 ROM in every byte order", () => {
   for (const order of ["z64", "v64", "n64"] as const) {
     const encoded = n64RomImage({ order }).encoded;

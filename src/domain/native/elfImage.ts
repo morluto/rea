@@ -10,6 +10,7 @@ import {
   type ImageSection,
   type LoadRegion,
 } from "../binaryContainer.js";
+import { isElfReadOnlyData } from "../elfSectionHeader.js";
 import { elfArchitecture } from "../elfFixedHeader.js";
 import type { ZstandardFramePause } from "../compression/zstandardExactFrame.js";
 import type { CooperativeElfSectionNameDecoder } from "./elfSectionNameTable.js";
@@ -113,13 +114,7 @@ export const readElfImageFromDirectorySize = (
   for (const section of directory.sections) {
     const range = declaredFileRange(fileSize, section.offset, section.size);
     const { file_backed, compressed } = section;
-    const read_only =
-      section.type === 1 &&
-      file_backed &&
-      !compressed &&
-      (section.flags & 1n) === 0n &&
-      (section.flags & 4n) === 0n &&
-      (section.flags & 2n) !== 0n;
+    const read_only = file_backed && !compressed && isElfReadOnlyData(section);
     if ((section.name === null || section.name === "") && !read_only) continue;
     sections.push({
       format: "elf",

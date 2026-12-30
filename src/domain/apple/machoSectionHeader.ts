@@ -88,6 +88,7 @@ export const machoSectionBacking = (
     section.address - segment.address,
   );
   return {
+    zeroFill,
     onDisk: !zeroFill && inSegmentFile,
     issue: zeroFill
       ? "is zero-fill"

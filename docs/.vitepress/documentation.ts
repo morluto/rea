@@ -167,6 +167,11 @@ export const documentationSections = [
         "guides/native/",
       ),
       guideAtRoute("C++ and MFC classes", "/cpp-classes", "guides/native/"),
+      guideAtRoute(
+        "DXBC and SPIR-V shader bytecode",
+        "/shader-bytecode",
+        "guides/native/",
+      ),
       guideAtRoute("PE overlay", "/pe-overlay", "guides/native/"),
       guideAtRoute("Qt resources", "/qt-resources", "guides/native/"),
       guideAtRoute(

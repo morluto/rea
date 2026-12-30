@@ -15,6 +15,7 @@ import {
   BinaryReader,
   createFileMappingIndex,
   imageFileMappings,
+  isFileBackedReadOnlySection,
   type BinaryContainer,
   type FileMappingIndex,
   type LoadRegion,
@@ -461,7 +462,7 @@ const selectTargetSpans = (
   if (container.sections.length > 0) {
     for (const section of container.sections) {
       if ((++steps & 0x3ff) === 0) checkActive?.();
-      if (!section.read_only) continue;
+      if (!isFileBackedReadOnlySection(section)) continue;
       if (
         section.format === "pe" &&
         (section.characteristics & PE_MEM_DISCARDABLE) !== 0

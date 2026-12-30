@@ -296,10 +296,14 @@ export type ImageSection = {
       };
       readonly segment_mapping: FileMapping | null;
       readonly segment_unmapped: boolean;
+      readonly read_only_declared: boolean;
       readonly on_disk: boolean;
       readonly relocations: { readonly offset: number; readonly count: number };
     }
 );
+
+export const isFileBackedReadOnlySection = (section: ImageSection): boolean =>
+  section.file_backed && section.read_only;
 
 export const imageSectionHoldsInstructions = (
   section: ImageSection,

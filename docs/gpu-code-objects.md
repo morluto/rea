@@ -7,6 +7,13 @@ CCOB v1/v2/v3. It neither executes the
 artifact nor invokes CUDA/ROCm tools. GPU execution, SASS disassembly and host
 launch correlation remain outside coverage.
 
+The `objects` collection also reports [DXBC and SPIR-V header candidates](guides/native/shader-bytecode.md)
+in read-only PE, ELF and thin Mach-O data sections. Candidate rows carry
+section and byte locations and are excluded from target aggregates.
+The scan counts section bytes against `max_work_bytes` and header probes
+against `max_parser_visits` across the inspection. Check discovery coverage
+for an incomplete scan.
+
 ## Inventory targets
 
 Start with a target inventory. MCP defaults to `detail: "summary"`, which

@@ -685,6 +685,20 @@
       "reason": "Bounds aggregate bytes of the generated prototype paths (8 MiB) before they are retained."
     }
   },
+  "src/artifacts/readShader.ts": {
+    "\"The shader file allowance\"": {
+      "class": "representation",
+      "reason": "Bounds the temporary DXBC or SPIR-V buffer at 16 MiB before reading the file."
+    },
+    "\"The shader reflection record allowance\"": {
+      "class": "representation",
+      "reason": "Bounds DXBC part rows and SPIR-V reflected declarations at 4096 before building metadata and inventory entries."
+    },
+    "\"The shader reflection text allowance\"": {
+      "class": "representation",
+      "reason": "Bounds retained debug, extension and entry point strings to 1 MiB of UTF-8 before decoding."
+    }
+  },
   "src/artifacts/AmigaHunkArtifactReader.ts": {
     "\"The Amiga Hunk file allowance\"": {
       "class": "representation",

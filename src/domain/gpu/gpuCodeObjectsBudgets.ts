@@ -72,7 +72,7 @@ const GPU_CODE_OBJECTS_BUDGETS = {
   max_parser_visits: gpuBudget(
     DEFAULT_GPU_PARSER_VISITS,
     "count",
-    "Maximum aggregate CUDA ELF metadata record/symbol visits or AMDGPU MessagePack values per code object",
+    "Maximum shader header probes per inspection, or CUDA ELF metadata record/symbol visits or AMDGPU MessagePack values per code object",
   ),
   max_token_bytes: gpuBudget(
     DEFAULT_GPU_TOKEN_BYTES,

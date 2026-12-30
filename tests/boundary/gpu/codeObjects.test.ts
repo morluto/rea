@@ -16,6 +16,7 @@ import {
   MAXIMUM_ZSTD_MAX_FRAMES,
   MINIMUM_ZSTD_MAX_FRAMES,
 } from "../../../src/domain/analysisResourceLimits.js";
+import { spirvFixture } from "../../../src/domain/spirv.fixture.js";
 import { pe } from "../../../src/domain/binaryTarget.fixture.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import {
@@ -79,6 +80,43 @@ it("refuses a missing GPU file as the shared selected-file input refusal", async
       action: "Select an existing, readable regular file as path, then retry.",
     },
   });
+});
+
+it("keeps shader header candidates on the object page without deriving kernel targets", async () => {
+  const { value } = await inspectSuccessfully(
+    elfFixture(62, [{ name: ".rodata", flags: 2n, bytes: spirvFixture() }]),
+  );
+  expect(value.coverage).toMatchObject({
+    discovery: "complete",
+    payloads: "partial",
+  });
+  const page = (collection: "objects" | "targets") =>
+    projectGpuCodeObjectsView(
+      {
+        predicateType: "rea.analysis",
+        evidenceId: `ev_${"b".repeat(64)}`,
+        operation: "inspect_gpu_code_objects",
+        normalizedResult: value,
+        sealedResult: true,
+        limitations: [],
+      },
+      gpuCodeObjectsViewRequestSchema.parse({
+        kind: "gpu-code-objects",
+        collection,
+      }),
+    );
+  expect(page("objects")).toMatchObject({
+    ok: true,
+    value: {
+      items: [
+        {
+          kind: "spirv-candidate",
+          location: { section_name: ".rodata", size: 20 },
+        },
+      ],
+    },
+  });
+  expect(page("targets")).toMatchObject({ ok: true, value: { items: [] } });
 });
 
 const retainedPtxPage = async (source: string) => {
