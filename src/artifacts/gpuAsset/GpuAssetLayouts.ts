@@ -240,13 +240,17 @@ export const ddsLayout = (
     limitations.push(
       `DDS 3D textures require arraySize 1. The DX10 header declares ${String(dx10.array_size)}; the payload size was not derived.`,
     );
-  else if (expected === null && (!ambiguousFourCc || mips === undefined))
+  if (mips === undefined)
     limitations.push(
-      mips === undefined
-        ? `The DDS header declares ${String(declaredMips)} mip levels, more than ${String(MAX_LEVELS)}; the payload size was not derived.`
-        : !rowsUnpadded
-          ? "The DDS rows are padded to a declared pitch; the payload size was not derived."
-          : "The DDS payload size was not derived for this pixel format; payload bytes are listed but not checked against the declared dimensions.",
+      `The DDS header declares ${String(declaredMips)} mip levels, more than ${String(MAX_LEVELS)}; the payload size was not derived.`,
+    );
+  else if (!rowsUnpadded)
+    limitations.push(
+      "The DDS rows are padded to a declared pitch; the payload size was not derived.",
+    );
+  else if (expected === null && !invalidVolumeArray && !ambiguousFourCc)
+    limitations.push(
+      "The DDS payload size was not derived for this pixel format; payload bytes are listed but not checked against the declared dimensions.",
     );
   return {
     metadata: {

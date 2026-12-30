@@ -9,13 +9,35 @@ const readGlb = (bytes: Buffer) =>
   );
 
 describe("DDS DX10 volume array size", () => {
-  it.each([0, 1, 2])("checks a 3D texture with arraySize %i", (layers) => {
-    const bytes = ddsDx10Fixture(98, 32, { width: 4, height: 4, layers });
+  const volume = (layers: number, mips = 1) => {
+    const bytes = ddsDx10Fixture(98, 32, { width: 4, height: 4, layers, mips });
     bytes.writeUInt32LE(bytes.readUInt32LE(8) | 0x800000, 8);
     bytes.writeUInt32LE(2, 24);
     bytes.writeUInt32LE(0x200000, 112);
     bytes.writeUInt32LE(4, 132);
-    const layout = ddsLayout(bytes, bytes.length);
+    return ddsLayout(bytes, bytes.length);
+  };
+  it.each([0, 2, 0xffff_ffff])(
+    "keeps the mip limit visible when the array size is %i",
+    (layers) => {
+      const layout = volume(layers, 33);
+      expect(layout.regionsExamined).toBe("unknown");
+      expect(layout.metadata).toMatchObject({
+        mip_map_count: 33,
+        dx10: { array_size: layers },
+        expected_payload_bytes: null,
+      });
+      expect(layout.limitations).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining("arraySize"),
+          expect.stringContaining("33 mip levels"),
+        ]),
+      );
+    },
+  );
+
+  it.each([0, 1, 2])("checks a 3D texture with arraySize %i", (layers) => {
+    const layout = volume(layers);
     expect(layout.metadata).toMatchObject({
       dx10: { array_size: layers },
       expected_payload_bytes: layers === 1 ? 32 : null,

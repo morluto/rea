@@ -12,6 +12,8 @@
 
 - Let cancelled Solidity ABI and metadata requests return while a previous file close finishes.
 
+- Keep DDS volume payloads visible without estimating their size when the DX10 array count is invalid. [#26872](https://github.com/morluto/rea/pull/26872) Thanks @2SinceJuly.
+
 - Report incomplete RAM and Joybus entry instructions when inspecting a Game Boy Advance multiboot ROM. [#26691](https://github.com/morluto/rea/pull/26691).
 
 - Omit absent fields from Markdown tables while keeping empty strings, nulls and later values. [#26829](https://github.com/morluto/rea/pull/26829) Thanks @2SinceJuly.
