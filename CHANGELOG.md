@@ -1107,6 +1107,8 @@
 
 - Look up public symbols and source lines recorded in a local Delphi MAP using `rea inspect-delphi-map` or the matching MCP tool. The result preserves aliases, original segment coordinates, and the MAP file digest. Artifact inspection recognizes MAP table headers and suggests the lookup tool. Symbol names keep their spaces, and malformed public rows are counted. [#2373](https://github.com/morluto/rea/issues/2373).
 
+- Stop suggesting `address` for an unrecognized `procedure` argument in `inspect_delphi_map`. Use `symbol` for public names or `address` for a segment coordinate. [#25859](https://github.com/morluto/rea/pull/25859). Thanks @2SinceJuly.
+
 - Print Markdown and structured `rea --llms` indexes faster using command details recorded during the build.
 
 - Stop OCI image inspection when `oci-layout` declares an unsupported version. Keep the file size and hash so callers can identify the rejected layout. [#24927](https://github.com/morluto/rea/pull/24927) Thanks @XiaoBinGan.
