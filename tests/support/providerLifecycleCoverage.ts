@@ -144,6 +144,10 @@ const REVERSE_EDGE_CASES =
   "tests/composition/reverseEngineeringEdgeCases.test.ts";
 const SOURCE_MAP_DECODER_BOUNDARY =
   "tests/boundary/javascript/sourceMapDecoder.test.ts";
+const GHIDRA_ENDPOINT_CLEANUP = test(
+  "src/ghidra/GhidraTransport.test.ts",
+  "cancels endpoint observation while retained cleanup waits",
+);
 const CDP_BROWSER_SOCKET =
   "tests/boundary/browser/cdpBrowserProvider.browserSocket.test.ts";
 const CDP_CLEANUP_CANCELLATION =
@@ -588,6 +592,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
           "tests/boundary/mcp/ghidraReopen.test.ts",
           "keeps reopen lazy after a caller cancels the first query during Ghidra startup",
         ),
+        GHIDRA_ENDPOINT_CLEANUP,
       ),
       cleanup: covered(
         GHIDRA_LANGUAGE_CLEANUP,
@@ -595,6 +600,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
           "tests/boundary/mcp/ghidraReopen.test.ts",
           "retains failed cleanup and refuses replacement until cleanup can be retried",
         ),
+        GHIDRA_ENDPOINT_CLEANUP,
       ),
       retry: covered(
         GHIDRA_LANGUAGE_CLEANUP,
@@ -610,6 +616,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
           "tests/boundary/mcp/ghidraReopen.test.ts",
           "restores the current checkpoint on reopen after another session superseded the selected one",
         ),
+        GHIDRA_ENDPOINT_CLEANUP,
       ),
     },
   },
