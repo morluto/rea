@@ -38,6 +38,8 @@
 
 - Report partial Debian package coverage when the first control paragraph lacks a package name, version, or architecture. [#25665](https://github.com/morluto/rea/pull/25665). Thanks @ShuaixinHuang.
 
+- Look up result schemas with `rea <command> --schema --json`. The `outputSchemas` field identifies the command or its routed operations. Plain text, Markdown and help stay unchanged. [#26416](https://github.com/morluto/rea/pull/26416). Thanks @Lunarfang08.
+
 - Avoid reporting a possible continuation in `inspect-file-strings` when the visible byte of a split UTF-16 code unit rules out a printable character.
 
 - Read positive zero-padded PAX record lengths in TAR and Debian packages, including archives written by OCaml tar. [#25657](https://github.com/morluto/rea/pull/25657). Thanks @2SinceJuly.

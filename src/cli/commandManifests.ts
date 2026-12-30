@@ -23,14 +23,14 @@
  */
 import { z } from "zod";
 
-import { advertisedOutputJsonSchema } from "../contracts/toolSchemaMetadata.js";
+import {
+  advertisedOutputJsonSchema,
+  type OutputSchemaContract,
+} from "../contracts/toolSchemaMetadata.js";
 import type { RecordedCliRootCommand } from "../recordedCliCommandRegistrations.js";
-import type { ParsedCliOutputArguments } from "./cliOutput.js";
+import type { CliOutputFormat, ParsedCliOutputArguments } from "./cliOutput.js";
 import { encodeMarkdownTableCell } from "./cliOutputFormatter.js";
-import type {
-  CliCommandEntry,
-  OwnedOutputContract,
-} from "./commandRegistry.js";
+import type { CliCommandEntry } from "./commandRegistry.js";
 import { optionFlagName } from "./optionFields.js";
 
 const MANIFEST_VERSION = "incur.v1";
@@ -229,11 +229,11 @@ export const llmsContent = (
 const hasOutputSchema = (contract: {
   readonly name: string;
   readonly outputSchema?: z.ZodType | undefined;
-}): contract is OwnedOutputContract => contract.outputSchema !== undefined;
+}): contract is OutputSchemaContract => contract.outputSchema !== undefined;
 
 const commandOutputContracts = ({
   source,
-}: CliCommandEntry): readonly OwnedOutputContract[] => {
+}: CliCommandEntry): readonly OutputSchemaContract[] => {
   const candidates =
     source.kind === "contract"
       ? [
@@ -245,14 +245,12 @@ const commandOutputContracts = ({
         : source.kind === "document"
           ? [source.description.contract]
           : (source.outputContracts ?? []);
-  const seen = new Set<string>();
-  const contracts: OwnedOutputContract[] = [];
+  const contracts = new Map<string, OutputSchemaContract>();
   for (const contract of candidates) {
-    if (!hasOutputSchema(contract) || seen.has(contract.name)) continue;
-    seen.add(contract.name);
-    contracts.push(contract);
+    if (hasOutputSchema(contract) && !contracts.has(contract.name))
+      contracts.set(contract.name, contract);
   }
-  return contracts;
+  return [...contracts.values()];
 };
 
 const commandOutputSchemas = (
@@ -260,11 +258,9 @@ const commandOutputSchemas = (
 ): Readonly<Record<string, Record<string, unknown>>> | undefined => {
   const contracts = commandOutputContracts(entry);
   if (contracts.length === 0) return undefined;
-  if (contracts.length === 1)
-    return { [entry.name]: advertisedOutputJsonSchema(contracts[0]!) };
   return Object.fromEntries(
     contracts.map((contract) => [
-      contract.name,
+      contracts.length === 1 ? entry.name : contract.name,
       advertisedOutputJsonSchema(contract),
     ]),
   );
@@ -273,8 +269,10 @@ const commandOutputSchemas = (
 export const commandSchemaDocument = (
   entry: CliCommandEntry,
   globals: z.ZodObject,
+  format: CliOutputFormat,
 ) => {
-  const outputSchemas = commandOutputSchemas(entry);
+  const outputSchemas =
+    format === "json" ? commandOutputSchemas(entry) : undefined;
   return {
     ...commandInputSchemas(entry.definition),
     globals: commandInputJsonSchema(globals),

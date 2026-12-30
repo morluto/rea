@@ -1,4 +1,5 @@
 import type { CliRecordOutput } from "./cliResultOutput.js";
+import type { OutputSchemaContract } from "../contracts/toolSchemaMetadata.js";
 import type { CliOutcome } from "../cliLogging.js";
 import type { z } from "zod";
 
@@ -47,11 +48,6 @@ export interface CliCommandDefinition<
   ) => CliOutcome | Promise<CliOutcome>;
 }
 
-export interface OwnedOutputContract {
-  readonly name: string;
-  readonly outputSchema: z.ZodType;
-}
-
 export type CliCommandSource =
   | {
       readonly kind: "contract";
@@ -68,7 +64,7 @@ export type CliCommandSource =
     }
   | {
       readonly kind: "host";
-      readonly outputContracts?: readonly OwnedOutputContract[] | undefined;
+      readonly outputContracts?: readonly OutputSchemaContract[] | undefined;
     };
 
 export interface CliCommandEntry {

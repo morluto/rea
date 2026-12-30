@@ -58,10 +58,33 @@ it("exposes the canonical output schema under the CLI command name for a single-
   );
   expect(outputSchemas["inspect-byte-entropy"]?.$schema).toBe(DRAFT_2020_12);
 
+  const alias = await serveInProcessCli(cli, [
+    "inspect-byte-entropy",
+    "--schema",
+    "--json",
+  ]);
+  expect(alias.exitCode).toBe(0);
+  expect(JSON.parse(alias.stdout)).toEqual(document);
+
   const help = await serveInProcessCli(cli, ["inspect-byte-entropy", "--help"]);
   expect(help.exitCode).toBe(0);
   expect(help.stdout).not.toContain("outputSchemas");
 });
+
+it.for(["default", "toon", "md", "yaml", "jsonl"])(
+  "keeps the input-only schema for %s",
+  async (format) => {
+    const flags = format === "default" ? [] : ["--format", format];
+    const result = await serveInProcessCli(cli, [
+      "inspect-byte-entropy",
+      "--schema",
+      ...flags,
+    ]);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("globals");
+    expect(result.stdout).not.toContain("outputSchemas");
+  },
+);
 
 it("maps routed multi-operation commands by canonical operation name", async () => {
   const analyze = await schemaJson("analyze");
@@ -184,7 +207,7 @@ it.for([
 
 it("validates every emitted CLI output schema against draft 2020-12 and portable patterns", async () => {
   const ajv = new Ajv2020({ strict: false, validateFormats: false });
-  const compiled = new Set<string>();
+  const compiled = new Map<string, Record<string, unknown>>();
   let checked = 0;
   for (const entry of cliCommands(cli)) {
     const document = await schemaJson(entry.name);
@@ -198,12 +221,15 @@ it("validates every emitted CLI output schema against draft 2020-12 and portable
     for (const [key, schema] of Object.entries(outputSchemas)) {
       expect(schema.$schema, `${entry.name}.${key}`).toBe(DRAFT_2020_12);
       const id = typeof schema.$id === "string" ? schema.$id : undefined;
-      if (id === undefined || !compiled.has(id)) {
+      const existing = id === undefined ? undefined : compiled.get(id);
+      if (existing !== undefined) {
+        expect(schema, `${entry.name}.${key}`).toEqual(existing);
+      } else {
         expect(
           () => ajv.compile(schema as AnySchema),
           `${entry.name}.${key}`,
         ).not.toThrow();
-        if (id !== undefined) compiled.add(id);
+        if (id !== undefined) compiled.set(id, schema);
       }
       expect(
         advertisedOutputPatternViolations({

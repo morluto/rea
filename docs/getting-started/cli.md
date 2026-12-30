@@ -1517,18 +1517,17 @@ manifests before token counting or slicing. For example,
 `rea config --schema --json --filter-output options.type` prints
 `{"options":{"type":"object"}}`. The Markdown command index stays intact.
 
-`rea <command> --schema --format json` returns the command's input and global
-schemas (`args`, `options`, `globals`). When a command owns one or more
-canonical REA result contracts, it also includes an additive `outputSchemas`
-object mapping the CLI command name (or each canonical REA operation name when
-a command routes across several operations, such as `analyze`, `search`, or
-`guidance`) to its JSON Schema Draft 2020-12 canonical result schema. Each
-schema describes the unwrapped canonical operation result before `--full-output`
-adds the `{ok, data, meta}` envelope. For commands that support
-`--detail summary --evidence_output`, CLI summary delivery returns
-`{summary, evidence_bundle}` rather than the MCP `{summary, delivery}` envelope
-advertised in the canonical schema. Commands without an owned result contract
-omit `outputSchemas`.
+`rea <command> --schema --format json` (or `--schema --json`) returns the
+input and global schemas (`args`, `options`, `globals`). When a command owns
+a result contract, the JSON document also includes `outputSchemas`. For a
+single contract, look up the CLI command name. For commands with several
+contracts, such as `analyze`, `search` and `guidance`, look up the canonical
+REA operation name. Other formats keep the input and global schemas only.
+
+Each JSON Schema uses Draft 2020-12 and describes the canonical result before
+`--full-output` adds the `{ok, data, meta}` envelope. With `--detail summary`
+and `--evidence_output`, CLI delivery uses `{summary, evidence_bundle}`. The
+canonical schema describes the MCP summary envelope `{summary, delivery}`.
 
 Check key presence separately from the command's exit status. For example:
 

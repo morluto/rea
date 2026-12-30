@@ -31,7 +31,7 @@ import { isAgentBudgetOperation } from "../domain/analysisView/retainedViewOpera
 
 type JsonSchemaProjection = z.ZodType["~standard"]["jsonSchema"]["input"];
 
-type OutputSchemaContract<OutputSchema extends z.ZodType = z.ZodType> = {
+export type OutputSchemaContract<OutputSchema extends z.ZodType = z.ZodType> = {
   readonly name: string;
   readonly outputSchema: OutputSchema;
 };
