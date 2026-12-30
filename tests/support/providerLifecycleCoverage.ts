@@ -689,7 +689,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       cancel: covered(
         test(
           "tests/boundary/providers/hopper/hopperClient.progress.test.ts",
-          "cancels and ignores late responses without corrupting the session",
+          "retains cancelled bridge activity until the reply releases the queue",
         ),
       ),
       cleanup: covered(
