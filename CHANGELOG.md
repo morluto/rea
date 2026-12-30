@@ -76,6 +76,8 @@
 
 - List code in `trace_feature` and `rea trace` that uses the end of a longer string, with Ghidra. The trace excludes terminators and offsets inside encoded characters. [#8569](https://github.com/morluto/rea/issues/8569).
 
+- Omit `nextOffset` when `--token-limit 0` returns an empty CLI page. A positive limit lets you continue from the same token. [#25408](https://github.com/morluto/rea/pull/25408). Thanks @zw-g.
+
 - Find a known function in another build. `derive_byte_signature` (`rea derive-byte-signature`) builds a unique byte pattern with address bytes left open, ready for `search_bytes`. Ghidra only. [#4395](https://github.com/morluto/rea/issues/4395).
 
 - Stop JavaScript application analysis during HTML parsing and script discovery when the client cancels, and retain observations from completed files.
