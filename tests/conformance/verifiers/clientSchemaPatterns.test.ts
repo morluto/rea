@@ -150,3 +150,18 @@ it("keeps local fragment references working when an embedded resource has an unr
     ).toThrow(SyntaxError);
   }
 });
+
+it("resolves relative embedded resources when root declares an empty $id", () => {
+  expect(() =>
+    assertClientSchemaPatterns({
+      $id: "",
+      $defs: {
+        Child: {
+          $id: "child.json",
+          default: { pattern: "[" },
+        },
+      },
+      $ref: "child.json#/default",
+    }),
+  ).toThrow(SyntaxError);
+});

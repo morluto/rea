@@ -433,4 +433,38 @@ describe("compact object-union output schemas", () => {
     const validate = ajv.compile(schema);
     expect(validate({ x: 123, helper: "a" })).toBe(true);
   });
+
+  it("keeps query-only references distinct from directory-relative query resources when root has no $id", () => {
+    const canonical = {
+      type: "object",
+      $defs: {
+        Child: {
+          $id: "./?version=1",
+          type: "string",
+        },
+        SameDocQuery: {
+          $id: "?version=2",
+          type: "string",
+        },
+      },
+      properties: {
+        x: { $ref: "?version=1" },
+        y: { $ref: "?version=2" },
+        helper: { $ref: "#/default/opaque" },
+      },
+      default: {
+        opaque: { type: "string" },
+      },
+    };
+    const { schema, presentation } = compactAdvertisedOutputSchema(
+      canonical,
+      4096,
+    );
+    expect(presentation).toBe("reduced");
+    expect(schema).toHaveProperty("properties.x", {});
+    expect(schema).toHaveProperty("properties.y", { type: "string" });
+    const validate = ajv.compile(schema);
+    expect(validate({ x: 123, y: "ok", helper: "a" })).toBe(true);
+    expect(validate({ x: 123, y: 123, helper: "a" })).toBe(false);
+  });
 });

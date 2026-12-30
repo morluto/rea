@@ -155,3 +155,22 @@ it("checks local fragment references inside embedded resources whose external re
     });
   }
 });
+
+it("checks constraints reached through relative embedded resources when root declares an empty $id", () => {
+  expect(
+    geminiUnsupportedLiteral({
+      $id: "",
+      $defs: {
+        Child: {
+          $id: "child.json",
+          default: { enum: ["named", ""] },
+        },
+      },
+      $ref: "child.json#/default",
+    }),
+  ).toEqual({
+    path: "$.$defs.Child.default.enum",
+    keyword: "enum",
+    reason: "empty-string",
+  });
+});

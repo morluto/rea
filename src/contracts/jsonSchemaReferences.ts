@@ -58,19 +58,23 @@ const isValidResourceId = (id: unknown): id is string =>
   (!id.includes("#") || (id !== "#" && id.indexOf("#") === id.length - 1));
 
 type RelativeBase = {
-  readonly kind: "doc" | "root";
+  readonly kind: "doc-self" | "doc-dir" | "root";
   readonly url: string;
 };
 
 const RELATIVE_ORIGIN = "https://relative.invalid";
-const RELATIVE_ROOT_URL = `${RELATIVE_ORIGIN}/__root__/`;
-const DOC_ROOT_BASE: RelativeBase = { kind: "doc", url: RELATIVE_ROOT_URL };
+const RELATIVE_DOC_DIR = `${RELATIVE_ORIGIN}/__root__/`;
+const RELATIVE_DOC_SELF = `${RELATIVE_ORIGIN}/__self__`;
+const DOC_SELF_BASE: RelativeBase = {
+  kind: "doc-self",
+  url: RELATIVE_DOC_SELF,
+};
 
 const resolveRelativeBase = (
   base: RelativeBase,
   reference: string,
 ): RelativeBase | undefined => {
-  const path = reference.split("#", 1)[0]!;
+  const path = reference.split("#", 1)[0]!.trimStart();
   if (path === "" || path.startsWith("//")) return undefined;
   try {
     if (path.startsWith("/")) {
@@ -79,10 +83,26 @@ const resolveRelativeBase = (
       if (resolved.origin !== RELATIVE_ORIGIN) return undefined;
       return { kind: "root", url: resolved.href };
     }
+    if (base.kind === "doc-self") {
+      if (path.startsWith("?")) {
+        const resolved = new URL(path, RELATIVE_DOC_SELF);
+        resolved.hash = "";
+        if (resolved.origin !== RELATIVE_ORIGIN) return undefined;
+        return { kind: "doc-self", url: resolved.href };
+      }
+      const resolved = new URL(path, RELATIVE_DOC_DIR);
+      resolved.hash = "";
+      if (
+        resolved.origin !== RELATIVE_ORIGIN ||
+        !resolved.href.startsWith(RELATIVE_DOC_DIR)
+      )
+        return undefined;
+      return { kind: "doc-dir", url: resolved.href };
+    }
     const resolved = new URL(path, base.url);
     resolved.hash = "";
     if (resolved.origin !== RELATIVE_ORIGIN) return undefined;
-    if (base.kind === "doc" && !resolved.href.startsWith(RELATIVE_ROOT_URL))
+    if (base.kind === "doc-dir" && !resolved.href.startsWith(RELATIVE_DOC_DIR))
       return undefined;
     return { kind: base.kind, url: resolved.href };
   } catch {
@@ -197,10 +217,10 @@ export class JsonSchemaReferences {
       dialect: dialectOf(root, "draft-2020-12"),
     };
     if (baseUri !== undefined) this.#identities.set(baseUri, this.rootScope);
-    else if (root.$id === undefined) {
-      this.#relativeBases.set(this.rootScope, DOC_ROOT_BASE);
+    else if (root.$id === undefined || root.$id === "") {
+      this.#relativeBases.set(this.rootScope, DOC_SELF_BASE);
     } else if (isValidResourceId(root.$id)) {
-      const rootRelative = resolveRelativeBase(DOC_ROOT_BASE, root.$id);
+      const rootRelative = resolveRelativeBase(DOC_SELF_BASE, root.$id);
       if (rootRelative !== undefined) {
         this.#relativeBases.set(this.rootScope, rootRelative);
         this.#relativeIdentities.set(
