@@ -1,4 +1,8 @@
 import { copyPlistUidIdentity, plistUidValue } from "./plistUid.js";
+import {
+  markPlistWrappedScalar,
+  type PlistWrappedScalars,
+} from "./plistSourceKind.js";
 import type { JsonValue } from "../jsonValue.js";
 
 export interface PlistNumberLiterals {
@@ -86,6 +90,7 @@ export const resolvePlistNumberSource = (
 export const createPlistNumberProjection = (
   literals: PlistNumberLiterals,
   exactIntegers?: ReadonlyMap<unknown, JsonValue>,
+  wrappedScalars?: PlistWrappedScalars,
 ) => {
   let exactIntegerCount = 0;
   let ambiguousNumberCount = 0;
@@ -97,7 +102,13 @@ export const createPlistNumberProjection = (
       return item;
     }
     exactIntegerCount += 1;
-    return { $plist_type: "integer", decimal: source.decimal };
+    const wrapper: JsonValue = {
+      $plist_type: "integer",
+      decimal: source.decimal,
+    };
+    if (wrappedScalars === undefined) return wrapper;
+    if (typeof wrapper !== "object" || wrapper === null) return wrapper;
+    return markPlistWrappedScalar(wrappedScalars, wrapper);
   };
   const map = (item: JsonValue): JsonValue => {
     if (typeof item === "number") return mapNumber(item);
@@ -107,6 +118,7 @@ export const createPlistNumberProjection = (
         exactIntegerCount += 1;
         return item;
       }
+      if (wrappedScalars?.has(item) === true) return item;
       const marker = plistUidValue(item);
       const reference = marker !== undefined;
       if (reference) {

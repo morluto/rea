@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { buildBinary, type PlistValue } from "plist";
-import { MAX_JSON_DEPTH, jsonValueSchema } from "../../domain/jsonValue.js";
+import { jsonValueSchema } from "../../domain/jsonValue.js";
 import {
   XML_ELEMENT_DEPTH_ALLOWANCE,
   XML_ELEMENT_DEPTH_LIMIT,
@@ -9,7 +9,10 @@ import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { plistUidValue } from "../../domain/apple/plistUid.js";
 import { createPlistNumberProjection } from "../../domain/apple/plistNumbers.js";
-import { projectPlistValue } from "../../domain/apple/plistValue.js";
+import {
+  MAX_NATIVE_PLIST_NESTING_DEPTH,
+  projectPlistValue,
+} from "../../domain/apple/plistValue.js";
 import { parseXmlPropertyList } from "../../domain/propertyListKeys.js";
 import {
   decodeBinaryPlistScalars,
@@ -65,7 +68,7 @@ it.each([
 ] as const)(
   "bounds ordinary %s by the projected JSON capacity, including scalar wrappers",
   (encoding) => {
-    const maximum = MAX_JSON_DEPTH - 3;
+    const maximum = MAX_NATIVE_PLIST_NESTING_DEPTH;
     for (const depth of [maximum, maximum + 1]) {
       let binary: PlistValue = Buffer.from([0, 1]);
       if (encoding === "binary data")
@@ -1074,6 +1077,23 @@ it("projects a declared CarPlay scene from XML and binary plists", () => {
     dataOptions.value.carplay
       .instrument_cluster_navigation_scene_options_declared,
   ).toBeNull();
+});
+
+it("tracks remapped XML integer wrappers in the finished CarPlay projection", () => {
+  const parsed = parsePlistXml(
+    "<plist><dict><key>UIApplicationSceneManifest</key>" +
+      "<integer>9007199254740992</integer></dict></plist>",
+  );
+  if (!parsed.ok) throw parsed.error;
+  const manifest = (
+    parsed.value.value as { UIApplicationSceneManifest: object }
+  ).UIApplicationSceneManifest;
+  expect(manifest).toEqual({
+    $plist_type: "integer",
+    decimal: "9007199254740992",
+  });
+  expect(parsed.value.wrappedScalars.has(manifest)).toBe(true);
+  expect(parsed.value.carplay.declared).toBeNull();
 });
 
 it.each([
