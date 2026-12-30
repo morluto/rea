@@ -266,8 +266,10 @@ cache and origin storage. Later REA runs currently do not reclaim these paths.
 REA supplies an artifacts directory inside the owned launch profile. When no
 artifacts directory is supplied, Playwright 1.65.2 can leave its default
 directory after a launch preparation failure, such as a missing executable.
-POSIX wrappers can request awaited cancellation with `SIGINT` or `SIGTERM`;
-Windows process termination is not an equivalent graceful-cancellation channel.
+POSIX wrappers can request awaited cancellation with `SIGINT` or `SIGTERM`.
+On Windows, a console wrapper can request it by sending `CTRL_BREAK_EVENT` to
+REA's process group. Node delivers this as `SIGBREAK`, and the CLI exits with
+status 149 after cleanup. Forced Windows process termination skips cleanup.
 Do not identify owned artifacts by directory prefix or creation time alone.
 See [#4659](https://github.com/morluto/rea/issues/4659) for the remaining recovery
 and wrapper-cancellation work.
