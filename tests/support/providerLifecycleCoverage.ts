@@ -1840,7 +1840,13 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "reads x64 exception-directory ranges identically over CLI and MCP",
       ),
     ),
-    SHARED_INSPECTION_CANCEL,
+    covered(
+      SHARED_INSPECTION_CANCEL_TEST,
+      test(
+        "tests/boundary/filesystem/peUnwindRangesCancellation.test.ts",
+        "cancels PE unwind inspection while a retained descriptor closes",
+      ),
+    ),
   ),
   "rea-macho-function-starts": inProcess(
     covered(
