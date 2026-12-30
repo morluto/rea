@@ -3,7 +3,9 @@ import * as t from "@babel/types";
 import type {
   JavaScriptSemanticCallable,
   JavaScriptSemanticObjectOperation,
+  JavaScriptSemanticInstanceReceiver,
 } from "./javascriptSemanticIr.js";
+import { createSemanticInstanceReceiver } from "./javascriptSemanticInstanceReceivers.js";
 import { createSemanticCallableIdStack } from "./javascriptSemanticCallableStack.js";
 import { createSemanticExpressionShapeResolver } from "./javascriptSemanticExpressionShapes.js";
 import { semanticBindingMayRejectAssignmentAt } from "./javascriptSemanticMutationInitializers.js";
@@ -49,6 +51,7 @@ export const collectJavaScriptSemanticObjects = (
     readPresence: createSemanticReadPresenceQuery(state),
     isNullish: createSemanticExpressionShapeResolver(state).isNullish,
     skippedBindings: new Set(),
+    instanceReceiver: createSemanticInstanceReceiver(state),
   };
   traverseJavaScriptValueAst(program, state.erasedSyntaxNodes, {
     enter: (node, parent) => {
@@ -65,17 +68,16 @@ export const collectJavaScriptSemanticObjects = (
         parent !== null &&
         t.isObjectExpression(parent)
       ) {
-        const identity = expressionObjectIdentity(node.argument, state);
+        const identity = expressionObjectIdentity(node.argument, context);
         addObjectOperation(
           {
             node,
             kind: "spread",
             ownerCallableId,
-            objectBindingId: identity.bindingId,
+            identity,
             targetBindingId: null,
             propertyPath: identity.path,
           },
-          state,
           output,
         );
       } else if (
@@ -102,6 +104,7 @@ interface ObjectCollectionContext {
   readonly readPresence: ReturnType<typeof createSemanticReadPresenceQuery>;
   readonly isNullish: (node: t.Node) => boolean;
   readonly skippedBindings: Set<t.Identifier>;
+  readonly instanceReceiver: ReturnType<typeof createSemanticInstanceReceiver>;
 }
 
 const discardSkippedInitializers = (
@@ -140,13 +143,13 @@ const collectMember = (
   ownerCallableId: string | null,
   context: ObjectCollectionContext,
 ): void => {
-  const { state, output } = context;
+  const { output } = context;
   if (
     (t.isMemberExpression(parent) || t.isOptionalMemberExpression(parent)) &&
     parent.object === node
   )
     return;
-  const identity = expressionObjectIdentity(node, state);
+  const identity = expressionObjectIdentity(node, context);
   const writeSite = context.writeTargets.get(node);
   context.writeTargets.delete(node);
   const write = writeSite !== undefined;
@@ -158,11 +161,10 @@ const collectMember = (
         node,
         kind: "read",
         ownerCallableId,
-        objectBindingId: identity.bindingId,
+        identity,
         targetBindingId: null,
         propertyPath: identity.path,
       },
-      state,
       output,
     );
   addObjectOperation(
@@ -175,11 +177,10 @@ const collectMember = (
         context.readPresence(identity.bindingId, node)?.read(identity.path) !==
           undefined,
       ownerCallableId,
-      objectBindingId: identity.bindingId,
+      identity,
       targetBindingId: null,
       propertyPath: identity.path,
     },
-    state,
     output,
   );
 };
@@ -201,15 +202,10 @@ const collectDestructuring = (
   root: t.Node,
   initializer: t.Node | null | undefined,
   ownerCallableId: string | null,
-  {
-    state,
-    output,
-    readPresence,
-    isNullish,
-    skippedBindings,
-  }: ObjectCollectionContext,
+  context: ObjectCollectionContext,
 ): void => {
-  const source = expressionObjectIdentity(initializer, state);
+  const { state, output, readPresence, isNullish, skippedBindings } = context;
+  const source = expressionObjectIdentity(initializer, context);
   const rootArray = t.isArrayPattern(root);
   const owner = state.parentsByNode.get(root);
   const assignment = t.isAssignmentExpression(owner);
@@ -398,7 +394,7 @@ const collectDestructuring = (
         node: occurrence,
         kind: "destructure",
         ownerCallableId,
-        objectBindingId: source.bindingId,
+        identity: source,
         targetBindingId: targetBinding?.bindingId ?? null,
         propertyPath,
         partial: abrupt || assignmentBlocked,
@@ -411,7 +407,6 @@ const collectDestructuring = (
               propertyPath !== null &&
               sourcePresence?.read(propertyPath, occurrence) !== undefined)),
       },
-      state,
       output,
     );
   }
@@ -421,7 +416,7 @@ interface AddObjectOperationInput {
   readonly node: t.Node;
   readonly kind: JavaScriptSemanticObjectOperation["kind"];
   readonly ownerCallableId: string | null;
-  readonly objectBindingId: string | null;
+  readonly identity: ObjectIdentity;
   readonly targetBindingId: string | null;
   readonly propertyPath: readonly string[] | null;
   readonly provenOwnSlot?: boolean;
@@ -430,9 +425,19 @@ interface AddObjectOperationInput {
 
 const addObjectOperation = (
   input: AddObjectOperationInput,
-  state: JavaScriptSemanticAnalysisState,
   output: JavaScriptSemanticObjectOperation[],
 ): void => {
+  let thisReceiver = input.identity.thisReceiver;
+  if (
+    thisReceiver?.kind === "instance" &&
+    (input.propertyPath?.length !== 1 ||
+      (input.kind !== "read" && input.kind !== "write"))
+  )
+    thisReceiver = {
+      kind: "unresolved",
+      reason:
+        "only direct static instance property reads and writes have slots",
+    };
   output.push({
     // These high-volume IDs must not retain intermediate concatenations.
     objectOperationId: [
@@ -447,12 +452,15 @@ const addObjectOperation = (
       : {}),
     location: range(input.node),
     ownerCallableId: input.ownerCallableId,
-    objectBindingId: input.objectBindingId,
+    objectBindingId: input.identity.bindingId,
+    ...(thisReceiver === undefined ? {} : { thisReceiver }),
     targetBindingId: input.targetBindingId,
     propertyPath: input.propertyPath,
     resolution:
       input.partial === true ||
-      input.objectBindingId === null ||
+      (input.identity.bindingId === null &&
+        (thisReceiver?.kind !== "instance" ||
+          thisReceiver.reason !== undefined)) ||
       input.propertyPath === null ||
       (input.kind === "destructure" && input.targetBindingId === null)
         ? "partial"
@@ -462,12 +470,13 @@ const addObjectOperation = (
 
 interface ObjectIdentity {
   readonly bindingId: string | null;
+  readonly thisReceiver?: JavaScriptSemanticInstanceReceiver;
   readonly path: readonly string[] | null;
 }
 
 const expressionObjectIdentity = (
   node: t.Node | null | undefined,
-  state: JavaScriptSemanticAnalysisState,
+  { state, instanceReceiver }: ObjectCollectionContext,
 ): ObjectIdentity => {
   const path: string[] = [];
   let current = node;
@@ -492,6 +501,9 @@ const expressionObjectIdentity = (
       ? (resolveSemanticBindingState(state, current, current.name)?.bindingId ??
         null)
       : null,
+    ...(t.isThisExpression(current)
+      ? { thisReceiver: instanceReceiver(current) }
+      : {}),
     path: staticPath ? path.reverse() : null,
   };
 };
