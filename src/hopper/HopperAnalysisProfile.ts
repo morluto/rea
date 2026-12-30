@@ -6,6 +6,8 @@ import {
 } from "../domain/analysisErrorCore.js";
 import {
   AnalysisCleanupLease,
+  artifactFileCancellationCause,
+  ArtifactReaderFailure,
   bindArtifactFileCleanup,
   ArtifactResourceRetryFailure,
 } from "../resources/index.js";
@@ -71,11 +73,24 @@ export const resolveHopperAnalysisProfile = async (
   options: HopperProfileOptions,
 ): Promise<Result<AnalysisProfileResolution, AnalysisError>> => {
   try {
-    return await options.resourceScope.run(() =>
-      resolveHopperAnalysisProfileInScope(target, options),
+    return await options.resourceScope.run(
+      () => resolveHopperAnalysisProfileInScope(target, options),
+      options.signal,
     );
   } catch (cause: unknown) {
     if (cause instanceof AnalysisError) return err(cause);
+    if (
+      cause instanceof ArtifactReaderFailure &&
+      cause.reason === "cancelled"
+    ) {
+      const cancelled = cancelledBy(
+        "resolve_analysis_profile",
+        carriedReason(artifactFileCancellationCause(cause)),
+        cause.cleanup === undefined ? {} : { cleanup: cause.cleanup },
+      );
+      bindArtifactFileCleanup(cause, cancelled);
+      return err(cancelled);
+    }
     const failure = new ProviderAdapterError(
       "hopper",
       "resolve_analysis_profile",

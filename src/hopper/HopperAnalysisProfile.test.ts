@@ -5,6 +5,7 @@ import { open, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import { join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -14,6 +15,8 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 });
 
 import { createInspectionResources } from "../../tests/fixtures/inspectionResources.js";
+import { phaseGate } from "../../tests/support/lifecycleHarness.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import {
   hopperLoaderArgsForTarget,
@@ -618,3 +621,57 @@ it.each([
     ).toBe(false);
   },
 );
+
+it("cancels profile resolution while a retained Hopper owner finishes cleanup", async () => {
+  const directory = await createTestTempDirectory(
+    "rea-hopper-profile-retained-cleanup-cancel-",
+  );
+  const launcherPath = join(directory, "hopper");
+  await writeFile(launcherPath, "launcher");
+  const cleanup = phaseGate();
+  let retained = 0;
+  inspectionResources.owner.retain(
+    {
+      close: async () => {
+        retained += 1;
+        await cleanup.hold();
+      },
+    },
+    launcherPath,
+  );
+  const controller = new AbortController();
+  const reason = new Error("cancelled while waiting for retained cleanup");
+  const resolving = resolveHopperAnalysisProfile(
+    {
+      path: launcherPath,
+      sha256: "a".repeat(64),
+      kind: "executable",
+      format: "elf",
+      architecture: "x86_64",
+      availableArchitectures: ["x86_64"],
+    },
+    {
+      launcherPath,
+      loaderArgsOverride: ["-l", "Mach-O"],
+      provider: { id: "hopper", name: "Hopper", version: null },
+      resourceScope: inspectionResources.owner,
+      signal: controller.signal,
+    },
+  );
+  try {
+    await cleanup.reached(resolving, "retained cleanup");
+    controller.abort(reason);
+    const outcome = await Promise.race([
+      resolving,
+      nextTurn("waiting for retained cleanup" as const),
+    ]);
+    if (typeof outcome === "string") throw new Error(outcome);
+    if (outcome.ok) throw new Error("Cancelled resolution was accepted");
+    expect(projectAnalysisError(outcome.error).code).toBe("cancelled");
+    expect(outcome.error.cause).toBe(reason);
+    expect(retained).toBe(1);
+  } finally {
+    cleanup.release();
+    await resolving;
+  }
+});
