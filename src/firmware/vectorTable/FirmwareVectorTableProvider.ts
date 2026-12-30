@@ -281,7 +281,7 @@ export class FirmwareVectorTableProvider implements FirmwareVectorTablePort {
           },
         );
         return ok(report);
-      });
+      }, options?.signal);
     } catch (cause) {
       return err(vectorTableFailure(cause, input, observed, completed));
     }
