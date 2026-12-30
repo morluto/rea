@@ -135,6 +135,18 @@ const completedRegistrationRejection = (
     : undefined;
 };
 
+const runRegistration = <Value>(
+  options: {
+    readonly signal?: AbortSignal;
+    readonly resourceScope: RetainedResourceScope;
+  },
+  operationName: string,
+  operation: () => Promise<Result<Value, ConfigurationError>>,
+): Promise<Result<Value, ConfigurationError>> =>
+  options.resourceScope.run(operation, options.signal, (reason) => {
+    throw cancelledBy(operationName, carriedReason(reason));
+  });
+
 export const readProviderRegistration = <Value>(
   path: string,
   options: {
@@ -148,7 +160,7 @@ export const readProviderRegistration = <Value>(
     readonly parse: (input: unknown) => Result<Value, ConfigurationError>;
   },
 ): Promise<Result<Value, ConfigurationError>> =>
-  options.resourceScope.run(async () => {
+  runRegistration(options, format.operation, async () => {
     const configurationError = (
       constraint: string,
       cause?: unknown,

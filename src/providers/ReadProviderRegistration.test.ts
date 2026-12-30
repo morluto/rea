@@ -1,8 +1,14 @@
 import * as fs from "node:fs/promises";
 import { appendFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { phaseGate } from "../../tests/support/lifecycleHarness.js";
+import {
+  ArtifactResourceScope,
+  type ArtifactResourceOwner,
+} from "../resources/ArtifactResourceScope.js";
 import { readBinaryNinjaConfiguration } from "../binaryNinja/BinaryNinjaConfiguration.js";
 import { ok } from "../domain/result.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
@@ -268,4 +274,58 @@ describe("registration descriptor ownership", () => {
       }
     },
   );
+
+  it("cancels a registration read waiting for retained cleanup", async () => {
+    const path = await registrationFile(REGISTRATION);
+    const resources = new ArtifactResourceScope();
+    onTestFinished(() => resources.close());
+    const gate = phaseGate();
+    let releases = 0;
+    const owner: ArtifactResourceOwner = {
+      kind: "lease",
+      resource: path,
+      lease: {
+        release: async () => {
+          releases += 1;
+          if (releases === 1)
+            throw new Error("injected registration cleanup failure");
+          await gate.hold();
+        },
+      },
+    };
+    resources.retain(owner);
+    expect((await resources.release(owner)).kind).toBe("failed");
+
+    const controller = new AbortController();
+    const reason = new Error("stop registration read");
+    const reading = read(path, {
+      resourceScope: resources.forCloseOwners(),
+      signal: controller.signal,
+    });
+    try {
+      await gate.reached(reading, "retained registration cleanup");
+      controller.abort(reason);
+      const settled = reading.then(
+        () => ({ kind: "resolved" as const }),
+        (cause: unknown) => ({ kind: "rejected" as const, cause }),
+      );
+      const outcome = await Promise.race([
+        settled,
+        nextTurn("waiting for retained cleanup" as const),
+      ]);
+      if (typeof outcome === "string") throw new Error(outcome);
+      if (outcome.kind !== "rejected") throw new Error("Expected cancellation");
+      expect(outcome.cause).toMatchObject({
+        _tag: "AnalysisCancelledError",
+        cause: reason,
+      });
+    } finally {
+      controller.abort();
+      gate.release();
+      await reading.catch(() => undefined);
+    }
+    await nextTurn();
+    expect(releases).toBe(2);
+    expect(resources.hasPending).toBe(false);
+  });
 });
