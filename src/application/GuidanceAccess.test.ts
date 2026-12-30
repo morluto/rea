@@ -159,6 +159,35 @@ it("walks the exact ordered guidance results with finite continuation", async ()
   }
 });
 
+it.each(["!", "=copied"])(
+  "rejects extra text on a guidance cursor and locator (%s)",
+  async (suffix) => {
+    const resources = new ArtifactResourceScope();
+    const query = "module";
+    try {
+      const page = await valueOf(
+        searchFixtureGuides({ query, limit: 1 }, resources),
+      );
+      if (page.status !== "matches" || !page.next_cursor || !page.matches[0])
+        throw new Error("Expected a section and continuation token");
+      const cursor = page.next_cursor + suffix;
+      const locator = page.matches[0].locator + suffix;
+      const next = await searchFixtureGuides({ query, cursor }, resources);
+      const section = await readGuidanceSectionWithReader(
+        { locator },
+        guideFixture,
+        resources,
+      );
+      for (const result of [next, section])
+        expect
+          .soft(result)
+          .toMatchObject({ ok: false, error: { _tag: "AnalysisInputError" } });
+    } finally {
+      await resources.close();
+    }
+  },
+);
+
 it("rejects malformed locators and reports changed or missing installed guides", async () => {
   const resources = new ArtifactResourceScope();
   const first = await valueOf(

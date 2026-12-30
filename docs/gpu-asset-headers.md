@@ -28,11 +28,17 @@ Detection reads the bytes, so the file name does not matter:
   their legacy FourCCs `RGBG` and `GRGB`), and packed 4:2:2 YUV formats,
   `expected_payload_bytes` is derived from the dimensions, mips, cube faces,
   array layers and volume depth. Each mip row rounds up to a whole
-  byte for `R1_UNORM` or a whole pixel pair for packed RGB and YUV. Packed RGB,
+  byte for `R1_UNORM` or a whole pixel pair for packed RGB and 4:2:2 YUV.
+  For 4:4:4 YUV, DXGI `AYUV` and `Y410` use four bytes per pixel and `Y416`
+  uses eight. Packed RGB,
   legacy `UYVY` and `YUY2`, and DXGI `YUY2` use four bytes per pair.
-  DXGI `Y210` and `Y216` use eight. The size stays null for formats without
-  a derived layout, including planar video, and for rows with a declared
-  padded pitch. Legacy signed FourCCs `BC4S` and `BC5S` use 8 and 16 bytes per
+  DXGI `Y210` and `Y216` use eight.
+  For planar 4:2:0 video, REA checks single-level 2D textures and arrays
+  with positive even dimensions. Each layer has one Y row per image row
+  and half as many UV rows at the same pitch. A tight row uses one byte
+  per pixel of width for `NV12` and two for `P010` and `P016`.
+  The size stays null for unsupported layouts and declared padded rows.
+  Legacy signed FourCCs `BC4S` and `BC5S` use 8 and 16 bytes per
   4×4 block, respectively. Files written for Direct3D 9 can store a D3DFORMAT
   number in the FourCC field instead of four letters, so an HDR texture in
   `D3DFMT_A16B16G16R16F` has the FourCC value 113, and `four_cc` reports it as
