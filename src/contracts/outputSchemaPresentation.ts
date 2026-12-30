@@ -1,5 +1,9 @@
 import { appendAll } from "../domain/appendAll.js";
 import {
+  jsonPointerSyntaxProblem,
+  jsonPointerTokens,
+} from "../domain/jsonPointer.js";
+import {
   JsonSchemaReferences,
   type JsonSchemaScope,
 } from "./jsonSchemaReferences.js";
@@ -392,31 +396,41 @@ export const presentOutputJsonSchema = (
     if (projection.kind !== "exact") widened = true;
     else if (projection.pattern !== pattern) rewritten = true;
   }
-  if (hasLiteralReference(root) || widened)
+  if (hasNonSubschemaReference(root) || widened)
     return normalizeAdvertisedSchema(root).schema as Record<string, unknown>;
   return rewritten
     ? (replaceExactPatterns(root) as Record<string, unknown>)
     : root;
 };
 
-const hasLiteralReference = (root: Record<string, unknown>): boolean => {
+const pointsOutsideSubschemas = (reference: string): boolean => {
+  const hash = reference.indexOf("#");
+  if (hash === -1) return false;
+  let fragment: string;
+  try {
+    fragment = decodeURIComponent(reference.slice(hash + 1));
+  } catch {
+    return false;
+  }
+  if (!fragment.startsWith("/") || jsonPointerSyntaxProblem(fragment) !== null)
+    return false;
+  const last = schemaPointerSteps(jsonPointerTokens(fragment)).at(-1);
+  return (
+    last !== undefined &&
+    (last.kind === "value" ||
+      (last.kind === "keyword" && !schemaChildren.has(last.keyword)))
+  );
+};
+
+const hasNonSubschemaReference = (root: Record<string, unknown>): boolean => {
   const pending: unknown[] = [root];
   const visited = new WeakSet<object>();
   while (pending.length > 0) {
     const value = pending.pop();
     if (!isObject(value) || visited.has(value)) continue;
     visited.add(value);
-    if (typeof value.$ref === "string") {
-      try {
-        const reference = decodeURIComponent(value.$ref);
-        if (
-          /(?:^#\/|\/)(?:default|const|enum|examples)(?:\/|$)/u.test(reference)
-        )
-          return true;
-      } catch {
-        // An invalid fragment cannot name one of these locations.
-      }
-    }
+    if (typeof value.$ref === "string" && pointsOutsideSubschemas(value.$ref))
+      return true;
     appendAll(pending, schemaSubschemas(value, { includeDefinitions: true }));
   }
   return false;

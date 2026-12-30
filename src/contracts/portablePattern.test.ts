@@ -4,9 +4,11 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 
 import {
   ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
+  advertisedSchemaPatterns,
   portablePatternViolations,
 } from "./advertisedDialect.js";
 import { advertiseToolInput } from "./advertisedTool.js";
+import { compactAdvertisedOutputSchema } from "./compactOutputSchema.js";
 import { presentInputJsonSchema } from "./inputSchemaPresentation.js";
 import { presentOutputJsonSchema } from "./outputSchemaPresentation.js";
 import { projectPortablePattern } from "./portablePattern.js";
@@ -551,5 +553,63 @@ describe("advertised pattern presentation through collapsing unions", () => {
     });
     expect(schema.default).toEqual(literal);
     expect(schema).not.toHaveProperty("$ref");
+  });
+});
+
+describe("output pattern normalization for non-subschema reference containers", () => {
+  it("normalizes non-portable patterns referenced in custom containers before compaction", () => {
+    const canonical = {
+      type: "object",
+      components: {
+        schemas: {
+          Name: { type: "string", pattern: lookAround },
+          Clean: { type: "string", pattern: "^[a-z]+$" },
+        },
+      },
+      "x-defs": {
+        Digits: { type: "string", pattern: "^\\d+$" },
+      },
+      properties: {
+        name: { $ref: "#/components/schemas/Name" },
+        digits: { $ref: "#/x-defs/Digits" },
+        clean: { $ref: "#/components/schemas/Clean" },
+      },
+      required: ["name", "digits", "clean"],
+    };
+    const presented = presentOutputJsonSchema(canonical);
+    expect(presented).not.toHaveProperty(["properties", "name", "$ref"]);
+    expect(presented).not.toHaveProperty(["properties", "digits", "$ref"]);
+    expect(presented).toHaveProperty(["properties", "clean"], {
+      $ref: "#/components/schemas/Clean",
+    });
+    expect(presented.components).toEqual(canonical.components);
+    expect(presented["x-defs"]).toEqual(canonical["x-defs"]);
+
+    const compacted = compactAdvertisedOutputSchema(presented, 4096);
+    const violations = advertisedSchemaPatterns(compacted.schema).flatMap(
+      ({ pattern }) => portablePatternViolations(pattern),
+    );
+    expect(violations).toEqual([]);
+    const validate = draft2020.compile(compacted.schema);
+    expect(validate({ name: "con", digits: "123", clean: "abc" })).toBe(true);
+    expect(validate({ name: "abc", digits: "123", clean: "123" })).toBe(false);
+  });
+
+  it("preserves the identity fast path for standard subschema references named like literal keywords", () => {
+    const canonical = {
+      type: "object",
+      $defs: {
+        default: { type: "string", pattern: "^[a-z]+$" },
+      },
+      definitions: {
+        examples: { type: "integer" },
+      },
+      properties: {
+        const: { $ref: "#/$defs/default" },
+        enum: { $ref: "#/definitions/examples" },
+        alias: { $ref: "#/properties/const" },
+      },
+    };
+    expect(presentOutputJsonSchema(canonical)).toBe(canonical);
   });
 });
