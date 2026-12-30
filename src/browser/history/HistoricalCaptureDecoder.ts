@@ -63,7 +63,7 @@ import { snapshotEnvironment } from "../../process/snapshotEnvironment.js";
 import type { AnalysisSettingsReader } from "../../domain/analysisSettings.js";
 import type { ArtifactMemberCount } from "../../domain/artifactReaderLimits.js";
 import {
-  operationZipMemberCount,
+  runtimeArtifactMemberCount,
   zipMemberCountRefusal,
 } from "../../config/artifactMemberCount.js";
 import {
@@ -211,7 +211,7 @@ export class HistoricalCaptureDecoder {
           phase = "decoder";
           const memberCount =
             input.format === "saz"
-              ? operationZipMemberCount(this.environment, this.settings)
+              ? runtimeArtifactMemberCount(this.environment, this.settings)
               : undefined;
           runtime = await this.createRuntime();
           const snapshotPath = join(runtime.path, "capture.snapshot");
