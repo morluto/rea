@@ -134,7 +134,6 @@ export class CdpDocumentTracker {
 export interface CdpOpenedEndpoint {
   readonly discovery: CdpEndpointDiscovery;
   readonly connection: CdpConnection | undefined;
-  readonly reusableBrowserSocket?: boolean;
 }
 
 interface CdpEndpointOptions {
@@ -212,7 +211,6 @@ export const openCdpEndpoint = async (
               operation,
               selectedTimeout,
             ),
-            reusableBrowserSocket: true,
           };
         }
         acquired.connection.selectCommandTimeout(selectedTimeout);
@@ -310,12 +308,14 @@ export const attachCdpTargetSession = async (
   }
 };
 
+export type CdpTransportDisposition = "finish" | "release" | "evict";
+
 export const failCdpOpenAfterCleanup = async (
   connection: CdpConnection,
   primary: unknown,
   operation: BrowserObservationOperation,
   owner: CdpTargetSessionOwner,
-  ownerDisposition: "finish" | "evict" | "release" = "finish",
+  ownerDisposition: CdpTransportDisposition = "finish",
 ): Promise<never> => {
   try {
     if (ownerDisposition === "release")
@@ -349,16 +349,15 @@ export const closeCdpTargetSession = async (
   targetSession: CdpTargetSession,
   signal: AbortSignal | undefined,
   owner: CdpTargetSessionOwner,
-  reuseBrowserSocket = false,
-  childCleanupConfirmed = true,
+  disposition: CdpTransportDisposition = "finish",
 ): Promise<void> => {
-  if (reuseBrowserSocket) {
+  if (disposition !== "finish") {
     await owner.releaseBrowserSocket(targetSession.connection, async () => {
       const pageDetached = await cleanupCdpTargetCommands(
         targetSession,
         signal,
       );
-      return pageDetached && childCleanupConfirmed;
+      return pageDetached && disposition === "release";
     });
     return;
   }
