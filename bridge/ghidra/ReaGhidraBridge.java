@@ -44,6 +44,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -99,12 +100,19 @@ import ghidra.program.model.block.CodeBlockIterator;
 import ghidra.program.model.block.CodeBlockReference;
 import ghidra.program.model.block.CodeBlockReferenceIterator;
 import ghidra.program.model.data.StringDataInstance;
+import ghidra.program.model.data.AbstractComplexDataType;
+import ghidra.program.model.data.AbstractFloatDataType;
+import ghidra.program.model.data.Array;
 import ghidra.program.model.data.CategoryPath;
+import ghidra.program.model.data.Composite;
 import ghidra.program.model.data.DataType;
+import ghidra.program.model.data.DataTypeComponent;
 import ghidra.program.model.data.DataTypeConflictHandler;
 import ghidra.program.model.data.DataTypeManager;
 import ghidra.program.model.data.FunctionDefinitionDataType;
 import ghidra.program.model.data.ParameterDefinition;
+import ghidra.program.model.data.TypeDef;
+import ghidra.program.model.data.Union;
 import ghidra.program.model.data.MutabilitySettingsDefinition;
 import ghidra.program.model.data.Undefined;
 import ghidra.program.model.lang.OperandType;
@@ -122,6 +130,9 @@ import ghidra.program.model.listing.FunctionSignature;
 import ghidra.program.model.listing.Instruction;
 import ghidra.program.model.listing.InstructionIterator;
 import ghidra.program.model.listing.Listing;
+import ghidra.program.model.listing.Parameter;
+import ghidra.program.model.listing.ParameterImpl;
+import ghidra.program.model.listing.ReturnParameterImpl;
 import ghidra.program.model.listing.Variable;
 import ghidra.program.model.listing.VariableStorage;
 import ghidra.program.model.mem.ByteMemBufferImpl;
@@ -3408,6 +3419,110 @@ public final class ReaGhidraBridge extends HeadlessScript {
         if (!matches)
             throw new RequestFailure(code, "Ghidra applied a different prototype at " + entry + " than requested: " +
                 applied.getPrototypeString(false) + "; requested " + prototype.getPrototypeString(false));
+        placeAppleArguments(function);
+    }
+
+    private void placeAppleArguments(Function function) throws Exception {
+        if (!currentProgram.getLanguageID().getIdAsString().equals("AARCH64:LE:64:AppleSilicon") ||
+            !currentProgram.getCompilerSpec().getDefaultCallingConvention().getName().equals(
+                function.getCallingConventionName()) || function.hasVarArgs()) return;
+        if (function.getReturn().getVariableStorage().isForcedIndirect()) return;
+        Parameter[] parameters = function.getParameters();
+        VariableStorage[] storage = new VariableStorage[parameters.length];
+        Map<DataType, Optional<FloatMembers>> floatMembers = new HashMap<>();
+        int general = 0;
+        int vector = 0;
+        long next = 0;
+        boolean moved = false;
+        for (int index = 0; index < parameters.length; index++) {
+            VariableStorage assigned = parameters[index].getVariableStorage();
+            if (!assigned.isValid() || assigned.isAutoStorage() || assigned.isForcedIndirect()) return;
+            DataType type = parameters[index].getDataType();
+            int size = parameters[index].getLength();
+            FloatMembers members = floatMembers(type, floatMembers);
+            int words = Math.ceilDiv(size, 8);
+            if (members != null && vector + members.count() <= 8) {
+                storage[index] = argumentRegisters("q", vector, members.count(), members.size(), size);
+                vector += members.count();
+            } else if (members == null && general + words <= 8) {
+                storage[index] = argumentRegisters("x", general, words, 8, size);
+                general += words;
+            } else {
+                if (members == null) general = 8;
+                else vector = 8;
+                boolean slots = isAggregate(type) && members == null;
+                long alignment = slots ? Math.max(8, type.getAlignment()) :
+                    Math.max(1, members == null ? untypedef(type).getLength() : members.size());
+                long offset = Math.ceilDiv(next, alignment) * alignment;
+                next = offset + (slots ? words * 8L : size);
+                storage[index] = new VariableStorage(currentProgram, Math.toIntExact(offset), size);
+            }
+            moved |= !storage[index].equals(assigned);
+        }
+        if (!moved) return;
+        List<Variable> placed = new ArrayList<>();
+        for (int index = 0; index < parameters.length; index++)
+            placed.add(new ParameterImpl(parameters[index].getName(), parameters[index].getDataType(),
+                storage[index], currentProgram, SourceType.USER_DEFINED));
+        function.updateFunction(function.getCallingConventionName(),
+            new ReturnParameterImpl(function.getReturnType(), function.getReturn().getVariableStorage(), currentProgram),
+            placed, Function.FunctionUpdateType.CUSTOM_STORAGE, true, SourceType.USER_DEFINED);
+        Parameter[] observed = function.getParameters();
+        for (int index = 0; index < storage.length; index++)
+            if (observed.length != storage.length || !observed[index].getVariableStorage().equals(storage[index]))
+                throw new RequestFailure("invalid_function_signature", "Ghidra did not keep the argument storage at " +
+                    canonicalAddress(function.getEntryPoint()));
+    }
+
+    private VariableStorage argumentRegisters(String bank, int first, int count, int width, int size) throws Exception {
+        Varnode[] pieces = new Varnode[count];
+        for (int index = 0; index < count; index++)
+            pieces[count - 1 - index] = new Varnode(currentProgram.getRegister(bank + (first + index)).getAddress(),
+                Math.min(width, size - index * width));
+        return new VariableStorage(currentProgram, pieces);
+    }
+
+    private static DataType untypedef(DataType type) {
+        return type instanceof TypeDef definition ? definition.getBaseDataType() : type;
+    }
+
+    private static boolean isAggregate(DataType type) {
+        DataType base = untypedef(type);
+        return base instanceof Composite || base instanceof Array;
+    }
+
+    private record FloatMembers(int size, int count) {}
+
+    private static FloatMembers floatMembers(DataType type, Map<DataType, Optional<FloatMembers>> known) {
+        DataType base = untypedef(type);
+        Optional<FloatMembers> found = known.get(base);
+        if (found == null) {
+            found = Optional.ofNullable(findFloatMembers(base, known))
+                .filter(members -> members.count() >= 1 && members.count() <= 4 &&
+                    members.count() * members.size() == base.getLength());
+            known.put(base, found);
+        }
+        return found.orElse(null);
+    }
+
+    private static FloatMembers findFloatMembers(DataType base, Map<DataType, Optional<FloatMembers>> known) {
+        if (base instanceof AbstractFloatDataType) return new FloatMembers(base.getLength(), 1);
+        if (base instanceof AbstractComplexDataType) return new FloatMembers(base.getLength() / 2, 2);
+        if (base instanceof Array array) {
+            FloatMembers members = floatMembers(array.getDataType(), known);
+            return members == null || array.getNumElements() > 4 ? null :
+                new FloatMembers(members.size(), members.count() * array.getNumElements());
+        }
+        if (!(base instanceof Composite composite)) return null;
+        int size = 0;
+        int count = 0;
+        for (DataTypeComponent component : composite.getDefinedComponents()) {
+            FloatMembers members = floatMembers(component.getDataType(), known);
+            if (members == null || size != 0 && size != members.size()) return null;
+            size = members.size();
+            count = base instanceof Union ? Math.max(count, members.count()) : count + members.count();
+        }
+        return size == 0 ? null : new FloatMembers(size, count);
     }
 
     private static Map<String, DataType> mergeCallerTypeMaps(
