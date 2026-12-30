@@ -294,6 +294,36 @@ it.each([80, 200])(
   },
 );
 
+it.each([
+  { path: "empty", pathByte: 0x00, declared: 25, failed: 0 },
+  { path: "unterminated", pathByte: 0x78, declared: 25, failed: 1 },
+  { path: "empty", pathByte: 0x00, declared: 26, failed: 1 },
+])(
+  "counts 25 stored bytes of a $declared-byte RSDS record with an $path path as failed=$failed",
+  async ({ pathByte, declared, failed }) => {
+    const root = await createTestTempDirectory(
+      "rea-release-exposure-empty-pdb-path-",
+    );
+    const path = join(root, "app.exe");
+    const bytes = pe(0x8664, 64, 0x0002, false, { pdbPath: "" });
+    const record = bytes.indexOf("RSDS");
+    bytes[record + 24] = pathByte;
+    bytes.writeUInt32LE(declared, record - 28 + 16);
+    await writeFile(path, bytes.subarray(0, record + 25));
+    const scanned = await inspect(path);
+    expect(scanned.pdb).toEqual({
+      examined: 1,
+      paths: [],
+      image_paths: [],
+      path_bytes: [],
+      failed,
+    });
+    expect(scanned.limitations.some((line) => line.includes("CodeView"))).toBe(
+      failed === 1,
+    );
+  },
+);
+
 describe("ReleaseExposureReader inline base64 map URLs", () => {
   const encoded = embeddedSourceMap().toString("base64").replace(/=+$/u, "");
 
