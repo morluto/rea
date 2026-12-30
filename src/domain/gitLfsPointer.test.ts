@@ -33,6 +33,24 @@ it("counts the original bytes when checking the pointer limit", () => {
   });
 });
 
+it.each(["Test", "my_ext", "a-b", "a.b"])(
+  "accepts the extension name %s that Git LFS reads",
+  (name) => {
+    expect(
+      parse(pointer.replace(version, `${version}ext-0-${name} ${oid}\n`)),
+    ).toEqual({ oid, sizeBytes: "9223372036854775807" });
+  },
+);
+
+it.each([".name", "-name"])(
+  "leaves the extension name %s starting without a word character unclassified",
+  (name) => {
+    expect(
+      parse(pointer.replace(version, `${version}ext-0-${name} ${oid}\n`)),
+    ).toBeUndefined();
+  },
+);
+
 it.each(["https://hawser.github.com/spec/v1", "http://git-media.io/v/2"])(
   "accepts legacy version %s with a well-formed extension",
   (legacy) => {
