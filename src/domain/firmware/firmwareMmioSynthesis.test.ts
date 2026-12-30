@@ -865,4 +865,123 @@ describe("CMSIS-SVD peripherals", () => {
       "Synthesized address 0x30000000 matches 4000 CMSIS-SVD peripherals (S0, S1, S10, S100, S1000, S1001, S1002, S1003, and 3992 more); peripheral_name and register_name remain null.",
     );
   });
+
+  const registersMap = (
+    registers: string,
+    options?: Parameters<typeof parseSvdPeripheralMap>[1],
+  ) =>
+    parseSvdPeripheralMap(
+      `<device><peripherals><peripheral><name>PWM0</name><baseAddress>0x4001c000</baseAddress><registers>${registers}</registers></peripheral></peripherals></device>`,
+      options,
+    );
+  const register = (name: string, offset: string) =>
+    `<register><name>${name}</name><addressOffset>${offset}</addressOffset></register>`;
+
+  it("names registers inside nested clusters and cluster arrays", () => {
+    const parsed = expectResultValue(
+      registersMap(`${register("ENABLE", "0x500")}
+        <cluster><dim>2</dim><dimIncrement>0x20</dimIncrement><name>SEQ[%s]</name><addressOffset>0x520</addressOffset>
+          ${register("PTR", "0x0")}${register("CNT", "0x4")}
+          <cluster><name>EVENTS</name><addressOffset>0x10</addressOffset>${register("END", "0x8")}</cluster>
+        </cluster>`),
+    );
+    expect(parsed.skipped).toEqual([]);
+    expect(
+      [0x500n, 0x520n, 0x524n, 0x538n, 0x540n, 0x544n, 0x558n, 0x560n].map(
+        (offset) =>
+          matchSvdAddress(parsed.peripherals, 0x4001_c000n + offset)
+            ?.registerName,
+      ),
+    ).toEqual([
+      "ENABLE",
+      "SEQ[0].PTR",
+      "SEQ[0].CNT",
+      "SEQ[0].EVENTS.END",
+      "SEQ[1].PTR",
+      "SEQ[1].CNT",
+      "SEQ[1].EVENTS.END",
+      null,
+    ]);
+  });
+
+  it("names each instance of a register array inside a cluster array", () => {
+    const parsed = expectResultValue(
+      registersMap(`<cluster><dim>2</dim><dimIncrement>0x20</dimIncrement><name>CH[%s]</name><addressOffset>0x100</addressOffset>
+        <register><dim>2</dim><dimIncrement>4</dimIncrement><name>CC%s</name><addressOffset>8</addressOffset></register>
+      </cluster>`),
+    );
+    expect(parsed.skipped).toEqual([]);
+    expect(
+      [0x108n, 0x10cn, 0x128n, 0x12cn].map(
+        (offset) =>
+          matchSvdAddress(parsed.peripherals, 0x4001_c000n + offset)
+            ?.registerName,
+      ),
+    ).toEqual(["CH[0].CC0", "CH[0].CC1", "CH[1].CC0", "CH[1].CC1"]);
+  });
+
+  it("leaves an address unnamed when two clusters describe it differently", () => {
+    const parsed = expectResultValue(
+      registersMap(
+        ["SPI", "USART"]
+          .map(
+            (mode) =>
+              `<cluster><name>${mode}</name><addressOffset>0</addressOffset>${register("CTRLA", "0")}</cluster>`,
+          )
+          .join(""),
+      ),
+    );
+    expect(matchSvdAddress(parsed.peripherals, 0x4001_c000n)).toMatchObject({
+      peripheralName: "PWM0",
+      registerName: null,
+    });
+  });
+
+  it("reports clusters it cannot expand and keeps their siblings", () => {
+    const parsed = expectResultValue(
+      registersMap(`<cluster><name>NOOFFSET</name>${register("A", "0")}</cluster>
+        <cluster><dim>2</dim><name>NOINC[%s]</name><addressOffset>0</addressOffset>${register("A", "0")}</cluster>
+        <cluster derivedFrom="BASE"><name>COPY</name><addressOffset>0x40</addressOffset></cluster>
+        <cluster><name>BASE</name><addressOffset>0x80</addressOffset>${register("A", "4")}</cluster>`),
+    );
+    expect(parsed.skipped).toEqual([
+      "Skipped <cluster> NOOFFSET in PWM0 without a <name> and valid <addressOffset>.",
+      "Skipped <cluster> NOINC[%s] in PWM0 without a valid positive <dim> and <dimIncrement>.",
+      "Registers that <cluster> COPY in PWM0 inherits with derivedFrom are not named.",
+    ]);
+    expect(matchSvdAddress(parsed.peripherals, 0x4001_c084n)).toMatchObject({
+      registerName: "BASE.A",
+    });
+  });
+
+  it("reads the children of a cluster array once for all its instances", () => {
+    const parsed = expectResultValue(
+      registersMap(`<cluster><dim>3</dim><dimIncrement>0x20</dimIncrement><name>CH[%s]</name><addressOffset>0</addressOffset>
+        <cluster/><register/>${register("A", "4")}</cluster>`),
+    );
+    expect(parsed.skipped).toEqual([
+      "Skipped <cluster> CH[0].unnamed in PWM0 without a <name> and valid <addressOffset>.",
+      "Skipped <register> (unnamed) in PWM0 without a valid <addressOffset>.",
+    ]);
+  });
+
+  it("charges cluster registers that fall outside the address space", () => {
+    expect(
+      registersMap(
+        `<cluster><dim>4096</dim><dimIncrement>0x20</dimIncrement><name>CH[%s]</name><addressOffset>0x100</addressOffset>
+          ${register("FAR", "0xffffffffffffff00").repeat(64)}</cluster>`,
+        { maxExpandedChars: 500_000 },
+      ),
+    ).toMatchObject(LIMIT);
+  });
+
+  it("charges nested empty cluster arrays to max_svd_expanded_chars", () => {
+    const array = (name: string, inner: string) =>
+      `<cluster><dim>65536</dim><dimIncrement>4</dimIncrement><name>${name}%s</name><addressOffset>0</addressOffset>${inner}</cluster>`;
+    expect(
+      registersMap(array("A", array("B", array("C", ""))), {
+        maxExpandedChars: 4096,
+      }),
+    ).toMatchObject(LIMIT);
+  });
 });
