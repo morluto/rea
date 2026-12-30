@@ -352,7 +352,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_delphi_binary", evidenceEffects),
     kind: "native-provider",
     description:
-      "Identify a Delphi or C++Builder PE EXE or DLL offline and read its classes and forms. Returns PACKAGEINFO (module type, producer, required packages, units), DVCLAL, VMT classes (RVA, file offset, instance size, parent, unit, published methods and fields) and TPF0 forms (components, typed properties, event handlers with method RVAs). TPF0 alone is unknown: Free Pascal and Lazarus write it too. Unpack UPX or MPRESS files first. Page inspect_analysis_view kind evidence-json.",
+      "Identify a Delphi or C++Builder EXE or DLL offline. Reads PACKAGEINFO (producer, packages, units), VMT classes (RVA, parent, published methods and fields) and TPF0 forms (components, properties, event handler RVAs). Forms alone stay unknown: Lazarus writes them too. Page inspect_analysis_view kind evidence-json.",
     inputSchema: inspectDelphiBinaryInputSchema.extend({
       detail: analysisDetailSchema,
     }),
