@@ -44,7 +44,7 @@ import type {
 
 export const MANAGED_MEMBER_SCOPE_GUIDANCE = {
   selectedNominalRows:
-    "Named type rows, exported types, fields, methods, call edges, field accesses and user strings follow the declaring-type selection; member references cover only rows referenced by selected method bodies.",
+    "Named type rows, exported types, interface declarations, fields, methods, call edges, field accesses and user strings follow the declaring-type selection; member references cover only rows referenced by selected method bodies.",
   unresolvedTypeRows:
     "Unresolved TypeDef coordinates cover the assembly-wide name scan.",
   unresolvedMethodRows:
@@ -123,6 +123,21 @@ function* collectionPageSteps(
         identity: ["token", "row_offset"],
         name: "name",
         namespace: "namespace",
+      });
+    case "interface_implementations":
+      return yield* select({
+        collection,
+        rows: report.interface_implementations?.rows,
+        identity: [
+          "token",
+          "row_offset",
+          "class_row",
+          "class_token",
+          "interface_coded_index",
+          "interface_token",
+        ],
+        name: "interface_name",
+        declaringType: "declaring_type",
       });
     case "fields":
     case "methods":
@@ -331,6 +346,7 @@ const summarizeMembers = (
   const {
     types,
     exported_types,
+    interface_implementations,
     fields,
     methods,
     member_refs,
@@ -342,6 +358,17 @@ const summarizeMembers = (
   } = report;
   return {
     ...identity,
+    ...(interface_implementations === undefined
+      ? {}
+      : {
+          interface_implementations:
+            interface_implementations === null
+              ? null
+              : {
+                  state: interface_implementations.state,
+                  issues: interface_implementations.issues,
+                },
+        }),
     ...(unresolved_definitions === undefined
       ? {}
       : {
@@ -355,6 +382,12 @@ const summarizeMembers = (
     reported_counts: {
       types: types.length,
       exported_types: exported_types?.length ?? null,
+      ...(interface_implementations === undefined
+        ? {}
+        : {
+            interface_implementations:
+              interface_implementations?.rows.length ?? null,
+          }),
       fields: fields.length,
       methods: methods.length,
       member_refs: member_refs.length,
@@ -492,7 +525,13 @@ function* projectManagedMemberViewSteps(
             state: report.user_strings.state,
             issues: report.user_strings.issues,
           }
-        : report.coverage,
+        : view.collection === "interface_implementations" &&
+            report.interface_implementations != null
+          ? {
+              state: report.interface_implementations.state,
+              issues: report.interface_implementations.issues,
+            }
+          : report.coverage,
   };
   type PageRow = (typeof page.rows)[number];
   const bounded = selectByteBoundedViewRowsWithSingleRowFallback<
