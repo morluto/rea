@@ -1444,9 +1444,12 @@ it("summarizes a saved report that lists the triggers file as a maintainer scrip
 });
 
 it.each([
-  ["branch-1", "Upstream version must start with an ASCII digit."],
+  ["branch-1", "Upstream version does not start with an ASCII digit."],
   ["1.2_vendor-1", "Upstream version contains an invalid character."],
   ["1.2-1_vendor", "Debian revision contains an invalid character."],
+  ["1:2.3-1:beta", "Debian revision contains an invalid character."],
+  ["1:2.3é-1", "Upstream version contains an invalid character."],
+  ["1:２.3-1", "Upstream version does not start with an ASCII digit."],
 ] as const)(
   "does not report complete coverage for Version %s",
   async (version, detail) => {
@@ -1470,7 +1473,7 @@ it("omits malformed dependency versions without losing valid alternatives", asyn
         "Package: hello",
         "Version: 1:2.3:4~rc1-1+deb13u1",
         "Architecture: all",
-        "Depends: old (>= branch) | good (>= 1.2-1+deb13u1), bad (= 1.2-1_vendor)",
+        "Depends: old (>= branch) | good (>= 1.2-1+deb13u1) | vendor (>= 1.2-vendor-1+deb13u1), bad (= 1.2-1_vendor)",
       ].join("\n"),
     }),
   );
@@ -1482,7 +1485,10 @@ it("omits malformed dependency versions without losing valid alternatives", asyn
     revision: "1+deb13u1",
   });
   expect(report.control?.relationships.depends).toMatchObject([
-    [{ name: "good", operator: ">=", version: "1.2-1+deb13u1" }],
+    [
+      { name: "good", operator: ">=", version: "1.2-1+deb13u1" },
+      { name: "vendor", operator: ">=", version: "1.2-vendor-1+deb13u1" },
+    ],
   ]);
   expect(report.issues).toContainEqual(
     expect.objectContaining({
