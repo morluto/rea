@@ -509,6 +509,24 @@ it("keeps the raw name and encoding caveat of a CP437-named bundle member", asyn
   ]);
 });
 
+it("reports the exact file size a larger max_file_bytes must cover", async () => {
+  const pkg = await squirrelFullPackage();
+  const result = await inspectFile("DemoApp-1.2.3-full.nupkg", pkg, {
+    max_file_bytes: 64,
+  });
+  if (result.ok) throw new Error("Expected a file-size refusal");
+  expect(result.error).toMatchObject({
+    _tag: "AnalysisResourceConstraintError",
+    resource: "file-size",
+    limit: { parameter: "max_file_bytes", required_value: pkg.length },
+    reportedLimits: {
+      boundary: "max_file_bytes",
+      maximum: 64,
+      required: String(pkg.length),
+    },
+  });
+});
+
 it("charges every package check to one shared max_file_bytes allowance", async () => {
   const root = await createTestTempDirectory("rea-squirrel-shared-allowance-");
   const first = new Uint8Array(600).fill(1);

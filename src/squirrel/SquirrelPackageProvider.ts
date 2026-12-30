@@ -14,7 +14,6 @@ import {
   artifactFilePrimaryFacts,
   closeArtifactScope,
   projectStableArtifactFailure,
-  selectedFileRequirement,
   streamStableArtifact,
   translateArtifactFailure,
   withStableArtifactHandle,
@@ -23,7 +22,6 @@ import {
   isParseLimit,
   parseLimitConstraint,
 } from "../domain/parseFailureAnalysisError.js";
-import { decodeLimit } from "../domain/parseFailure.js";
 import { fixedCeilingConstraint } from "../domain/analysisErrorCore.js";
 import { ArtifactOperationError } from "../domain/artifactOperationError.js";
 import { NUGET_NUPKG_FORMAT } from "../domain/nuget/nupkg.js";
@@ -39,7 +37,10 @@ import { err, ok, type Result } from "../domain/result.js";
 import { Budget } from "../domain/budget.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../providers/offlineArtifactFailure.js";
+import {
+  artifactFileSizeConstraintFor,
+  offlineArtifactFailureDialect,
+} from "../providers/offlineArtifactFailure.js";
 import { xmlElementDepthConstraint } from "../domain/xmlDocument.js";
 
 const OPERATION = "inspect_squirrel_package";
@@ -136,27 +137,12 @@ const squirrelFailure = (
         }
         return undefined;
       },
-      fileSize: (failure) =>
-        parseLimitConstraint(
-          OPERATION,
-          "file-size",
-          decodeLimit(
-            SQUIRREL_PACKAGE_FORMAT,
-            failure.message,
-            { name: "max_file_bytes", maximum: input.max_file_bytes },
-            { cause: failure },
-          ),
-          {
-            retryable: false,
-            limit: {
-              ...squirrelPackageBudgetLimit(
-                "max_file_bytes",
-                input.max_file_bytes,
-              ),
-              ...selectedFileRequirement(failure),
-            },
-          },
-        ),
+      fileSize: artifactFileSizeConstraintFor(
+        OPERATION,
+        SQUIRREL_PACKAGE_FORMAT,
+        () =>
+          squirrelPackageBudgetLimit("max_file_bytes", input.max_file_bytes),
+      ),
       unclassified: (failure) =>
         new ArtifactOperationError(
           OPERATION,
@@ -200,42 +186,44 @@ export class SquirrelPackageProvider {
     let completed: SquirrelPackage | undefined;
     const readBytes = new Budget(input.max_file_bytes);
     try {
-      return await this.#resources.run(async () =>
-        withStableArtifactHandle<Result<SquirrelPackage, never>>(
-          input.path,
-          input.max_file_bytes,
-          {
-            retainBytes: (size) => Math.min(size, PREFIX_BYTES),
-            signal: options?.signal,
-            resourceScope: this.#resources,
-            onIdentity: (verified) => {
-              identity = verified;
-              readBytes.chargeOverCommitting(verified.bytes);
+      return await this.#resources.run(
+        async () =>
+          withStableArtifactHandle<Result<SquirrelPackage, never>>(
+            input.path,
+            input.max_file_bytes,
+            {
+              retainBytes: (size) => Math.min(size, PREFIX_BYTES),
+              signal: options?.signal,
+              resourceScope: this.#resources,
+              onIdentity: (verified) => {
+                identity = verified;
+                readBytes.chargeOverCommitting(verified.bytes);
+              },
+              onVerifiedResult: (verified) => {
+                if (verified.ok) completed = verified.value;
+              },
             },
-            onVerifiedResult: (verified) => {
-              if (verified.ok) completed = verified.value;
-            },
-          },
-          async ({ prefix, size, sha256, readRange }) =>
-            ok(
-              await parseSquirrelPackage(
-                { prefix, size, readRange },
-                {
-                  artifact: { path: input.path, sha256, bytes: size },
-                  input,
-                  ...(options?.signal === undefined
-                    ? {}
-                    : { signal: options.signal }),
-                  observeSibling: (filename) =>
-                    this.#observeSibling(
-                      join(dirname(input.path), filename),
-                      readBytes,
-                      options?.signal,
-                    ),
-                },
+            async ({ prefix, size, sha256, readRange }) =>
+              ok(
+                await parseSquirrelPackage(
+                  { prefix, size, readRange },
+                  {
+                    artifact: { path: input.path, sha256, bytes: size },
+                    input,
+                    ...(options?.signal === undefined
+                      ? {}
+                      : { signal: options.signal }),
+                    observeSibling: (filename) =>
+                      this.#observeSibling(
+                        join(dirname(input.path), filename),
+                        readBytes,
+                        options?.signal,
+                      ),
+                  },
+                ),
               ),
-            ),
-        ),
+          ),
+        options?.signal,
       );
     } catch (cause) {
       return err(squirrelFailure(cause, input, identity, completed));
