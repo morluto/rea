@@ -1,4 +1,4 @@
-import type { FileHandle } from "node:fs/promises";
+import type { ByteSource } from "../domain/byteSource.js";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { setImmediate } from "node:timers/promises";
@@ -27,7 +27,10 @@ import {
   type ArtifactTraversalOptions,
 } from "../resources/index.js";
 import { StoredArtifactExpansion } from "./artifactExpansionAdmission.js";
-import { readArtifactFileBytes } from "./ArtifactFileRange.js";
+import {
+  artifactFileByteSource,
+  readExactArtifactSource,
+} from "./ArtifactFileRange.js";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
 import { readerCoverageFromLimitations } from "./ArtifactTraversalObservation.js";
 import {
@@ -141,21 +144,26 @@ export class JimageArtifactReader implements ArtifactReader {
         "jimage entry does not match its owning inventory",
       );
       const { resource } = owned;
-      const { handle } = await this.#source.read(signal);
+      const { handle, initial } = await this.#source.read(signal);
       const encodedBytes = resource.compressed
-        ? await this.#admitCompressedMember(handle, resource, signal)
+        ? await this.#admitCompressedMember(
+            artifactFileByteSource(handle, initial.size, signal),
+            resource,
+            signal,
+          )
         : undefined;
       this.#assertOpen(signal);
-      return this.#streams.open(signal, (active) =>
-        encodedBytes === undefined
+      return this.#streams.open(signal, (active) => {
+        const source = artifactFileByteSource(handle, initial.size, active);
+        return encodedBytes === undefined
           ? this.#storedChunks(
-              handle,
+              source,
               resource.offset,
               resource.storedSize,
               active,
             )
-          : this.#inflatedChunks(handle, resource, encodedBytes, active),
-      );
+          : this.#inflatedChunks(source, resource, encodedBytes, active);
+      });
     });
   }
 
@@ -180,8 +188,9 @@ export class JimageArtifactReader implements ArtifactReader {
 
   async #prepare(signal?: AbortSignal): Promise<void> {
     const { handle, initial } = await this.#source.read(signal);
-    const header = await readJimageHeader(handle, initial.size, signal);
-    const index = await readJimageIndex(handle, initial.size, header, {
+    const source = artifactFileByteSource(handle, initial.size, signal);
+    const header = await readJimageHeader(source, signal);
+    const index = await readJimageIndex(source, header, {
       limits: this.limits,
       signal,
     });
@@ -189,9 +198,8 @@ export class JimageArtifactReader implements ArtifactReader {
     for (const { size } of index.resources) expansion.add(size);
     expansion.admit(initial.size, this.expandedBytes);
     const limitations = await this.#coverageOf(
-      handle,
+      source,
       { header, index },
-      initial.size,
       signal,
     );
     await this.#source.read(signal);
@@ -221,9 +229,8 @@ export class JimageArtifactReader implements ArtifactReader {
   }
 
   async #coverageOf(
-    handle: FileHandle,
+    source: ByteSource,
     { header, index }: LoadedJimage,
-    fileSize: number,
     signal?: AbortSignal,
   ): Promise<readonly string[]> {
     const limitations: string[] = [];
@@ -237,14 +244,13 @@ export class JimageArtifactReader implements ArtifactReader {
         `${String(index.unknownAttributes)} resource(s) carry location attributes this jimage reader does not know; jimage ${String(header.majorVersion)}.${String(header.minorVersion)} may give them a meaning that is not reported.`,
       );
     const treeRootBytes = await this.#treeRootBytes(
-      handle,
+      source,
       { header, index },
-      fileSize,
       signal,
     );
     const unaccounted = unaccountedBytes(
       header.indexBytes,
-      fileSize - treeRootBytes,
+      source.size - treeRootBytes,
       index.extents,
     );
     if (unaccounted.firstOffset !== null)
@@ -255,24 +261,23 @@ export class JimageArtifactReader implements ArtifactReader {
   }
 
   async #treeRootBytes(
-    handle: FileHandle,
+    source: ByteSource,
     { header, index }: LoadedJimage,
-    fileSize: number,
     signal?: AbortSignal,
   ): Promise<number> {
     const length = JIMAGE_TREE_ROOT_NAMES.length * 4;
     if (
       index.treeRoot.length !== JIMAGE_TREE_ROOT_NAMES.length ||
-      length > fileSize - header.indexBytes
+      length > source.size - header.indexBytes
     )
       return 0;
     const tail = new BinaryReader(
-      await readArtifactFileBytes(
+      await readExactArtifactSource(
         FORMAT,
-        handle,
-        fileSize - length,
+        source,
+        source.size - length,
         length,
-        fileSize,
+        source.size,
         signal,
       ),
       header.byteOrder === "little",
@@ -286,7 +291,7 @@ export class JimageArtifactReader implements ArtifactReader {
   }
 
   async #admitCompressedMember(
-    handle: FileHandle,
+    source: ByteSource,
     resource: JimageResource,
     signal?: AbortSignal,
   ): Promise<number> {
@@ -296,9 +301,9 @@ export class JimageArtifactReader implements ArtifactReader {
         `compressed resource ${resource.path} is too short for its header`,
       );
     const reader = new BinaryReader(
-      await readArtifactFileBytes(
+      await readExactArtifactSource(
         FORMAT,
-        handle,
+        source,
         resource.offset,
         COMPRESSED_HEADER_BYTES,
         resource.offset + resource.storedSize,
@@ -333,7 +338,7 @@ export class JimageArtifactReader implements ArtifactReader {
   }
 
   async *#storedChunks(
-    handle: FileHandle,
+    source: ByteSource,
     offset: number,
     length: number,
     signal: AbortSignal,
@@ -341,9 +346,9 @@ export class JimageArtifactReader implements ArtifactReader {
     const end = offset + length;
     for (let position = offset; position < end;) {
       this.#assertOpen(signal);
-      const chunk = await readArtifactFileBytes(
+      const chunk = await readExactArtifactSource(
         FORMAT,
-        handle,
+        source,
         position,
         Math.min(CHUNK_BYTES, end - position),
         end,
@@ -356,7 +361,7 @@ export class JimageArtifactReader implements ArtifactReader {
   }
 
   async *#inflatedChunks(
-    handle: FileHandle,
+    source: ByteSource,
     resource: JimageResource,
     encodedBytes: number,
     signal: AbortSignal,
@@ -369,7 +374,7 @@ export class JimageArtifactReader implements ArtifactReader {
     const inflater = createInflate();
     let readFailure: { readonly cause: unknown } | undefined;
     const encoded = this.#storedChunks(
-      handle,
+      source,
       resource.offset + COMPRESSED_HEADER_BYTES,
       encodedBytes,
       signal,

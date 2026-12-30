@@ -1,4 +1,4 @@
-import type { FileHandle } from "node:fs/promises";
+import type { ByteSource } from "../domain/byteSource.js";
 import { setImmediate } from "node:timers/promises";
 
 import type { JimageReaderLimits } from "../domain/artifactReaderLimits.js";
@@ -21,7 +21,7 @@ import {
   truncatedArtifactFor,
   unsupportedArtifact,
 } from "../resources/index.js";
-import { readArtifactFileBytes } from "./ArtifactFileRange.js";
+import { readExactArtifactSource } from "./ArtifactFileRange.js";
 
 const FORMAT = "jimage";
 const KNOWN_ATTRIBUTES = Math.max(...Object.values(JIMAGE_LOCATION_ATTRIBUTES));
@@ -65,16 +65,15 @@ export interface JimageIndex {
 }
 
 export const readJimageHeader = async (
-  handle: FileHandle,
-  fileSize: number,
+  source: ByteSource,
   signal?: AbortSignal,
 ): Promise<JimageHeader> => {
-  const prefix = await readArtifactFileBytes(
+  const prefix = await readExactArtifactSource(
     FORMAT,
-    handle,
+    source,
     0,
-    Math.min(fileSize, JIMAGE_HEADER_BYTES),
-    fileSize,
+    Math.min(source.size, JIMAGE_HEADER_BYTES),
+    source.size,
     signal,
   );
   const byteOrder = jimageByteOrder(prefix);
@@ -100,11 +99,11 @@ export const readJimageHeader = async (
   const stringsBytes = reader.u32(24);
   const indexBytes =
     JIMAGE_HEADER_BYTES + tableLength * 8 + locationsBytes + stringsBytes;
-  if (indexBytes > fileSize)
+  if (indexBytes > source.size)
     throw jimageTruncatedFailure("the declared index exceeds the file", {
       offset: 0,
       field: "index",
-      availableBytes: fileSize,
+      availableBytes: source.size,
       requiredBytes: indexBytes,
     });
   return {
@@ -215,8 +214,7 @@ const resourcePath = ({ module, name }: JimageRecord): string => {
 };
 
 export const readJimageIndex = async (
-  handle: FileHandle,
-  fileSize: number,
+  source: ByteSource,
   header: JimageHeader,
   {
     limits,
@@ -242,12 +240,12 @@ export const readJimageIndex = async (
     );
   const charge = (bytes: number): void => budget.charge(bytes, exhausted);
   charge(header.indexBytes);
-  const index = await readArtifactFileBytes(
+  const index = await readExactArtifactSource(
     FORMAT,
-    handle,
+    source,
     0,
     header.indexBytes,
-    fileSize,
+    source.size,
     signal,
   );
   const reader = new BinaryReader(index, header.byteOrder === "little", FORMAT);
@@ -272,13 +270,13 @@ export const readJimageIndex = async (
     const { module, name, offset, storedSize } = record;
     charge(512 + (module.length + name.length) * 24);
     if (attributes.length > KNOWN_ATTRIBUTES + 1) unknownAttributes++;
-    if (offset + storedSize > fileSize)
+    if (offset + storedSize > source.size)
       throw jimageTruncatedFailure(
         `the content of ${JSON.stringify(name)} exceeds the file`,
         {
           offset,
           field: "resource",
-          availableBytes: Math.max(0, fileSize - offset),
+          availableBytes: Math.max(0, source.size - offset),
           requiredBytes: storedSize,
         },
       );
