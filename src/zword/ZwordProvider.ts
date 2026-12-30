@@ -1,3 +1,4 @@
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import type { DoctorProviderInspection } from "../ports/DoctorProviderInspection.js";
 import { ArtifactResourceScope } from "../resources/index.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
@@ -18,7 +19,12 @@ import {
 } from "../domain/analysisProfile.js";
 import { ok, err } from "../domain/result.js";
 import { ZWORD, ZWORD_OPERATIONS } from "./ZwordProviderMetadata.js";
-import { ZwordClient, runZword, zwordDialect } from "./ZwordClient.js";
+import {
+  ZwordClient,
+  runZword,
+  zwordDialect,
+  executableIdentity,
+} from "./ZwordClient.js";
 
 export class ZwordProvider implements AnalysisProviderCandidate {
   readonly #resources = new ArtifactResourceScope();
@@ -178,6 +184,12 @@ export class ZwordProvider implements AnalysisProviderCandidate {
       };
     } catch (cause) {
       if (options.signal?.aborted) throw cause;
+      const failure = projectAnalysisError(
+        classifyProviderFailure(
+          cause,
+          zwordDialect("resolve_analysis_profile", options.signal),
+        ),
+      );
       return {
         ...base,
         available: false,
@@ -186,16 +198,17 @@ export class ZwordProvider implements AnalysisProviderCandidate {
             name: "version",
             ok: false,
             classification: "runtime_failure",
-            detail: "Could not verify Zword 0.2.4.",
-            code: "version_unresolved",
-            remediation:
-              "Set REA_ZWORD_COMMAND to the absolute path of Zword 0.2.4.",
+            detail: failure.message,
+            code: failure.code,
+            remediation: failure.remediation.action,
+            details: { probe_failure: failure },
           },
         ],
       };
     }
   }
-  #version(options?: AnalysisProfileResolutionOptions) {
+  async #version(options?: AnalysisProfileResolutionOptions) {
+    const executable = await executableIdentity(this.command);
     return runZword(
       this.command,
       ["--version"],
@@ -203,9 +216,10 @@ export class ZwordProvider implements AnalysisProviderCandidate {
         const build = text.trim();
         if (!/^zword (0\.2\.4)(?: |$)/u.test(build))
           throw new Error("Expected zword 0.2.4");
-        return build;
+        return { build, executable };
       },
       {
+        executable,
         scope: options?.resourceScope ?? this.#resources.forCloseOwners(),
         operation: "resolve_analysis_profile",
         signal: options?.signal,
@@ -217,11 +231,11 @@ export class ZwordProvider implements AnalysisProviderCandidate {
     options?: AnalysisProfileResolutionOptions,
   ) {
     try {
-      const build = await this.#version(options);
+      const verified = await this.#version(options);
       return ok({
         profile: createAnalysisProfile(
           { ...ZWORD, version: "0.2.4" },
-          { command: this.command, build },
+          { command: this.command, ...verified },
         ),
       });
     } catch (cause) {

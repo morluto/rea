@@ -119,7 +119,7 @@ export abstract class BinarySessionRecords {
         resource,
         lease: { release: () => owner.close() },
       }),
-    run: (operation) => this.fileResources.run(operation),
+    run: (operation, signal) => this.fileResources.run(operation, signal),
   };
 
   protected get hasPendingFileResources(): boolean {

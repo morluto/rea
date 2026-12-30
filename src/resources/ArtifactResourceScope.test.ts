@@ -1000,3 +1000,27 @@ it.each(["before", "during"] as const)(
     }
   },
 );
+
+it("cancels a close-owner admission while retained cleanup continues", async () => {
+  const scope = new ArtifactResourceScope();
+  const owners = scope.forCloseOwners();
+  const gate = phaseGate();
+  const controller = new AbortController();
+  owners.retain(
+    {
+      close: async () => {
+        await gate.hold();
+      },
+    },
+    "probe",
+  );
+  const pending = owners.run(async () => "unexpected", controller.signal);
+  try {
+    await gate.reached(pending, "close-owner cleanup");
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ reason: "cancelled" });
+  } finally {
+    gate.release();
+    await scope.close();
+  }
+});

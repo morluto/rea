@@ -1596,7 +1596,10 @@ console.log("zword ${version}");
     );
     try {
       const inspections = await host.providerInspections?.([]);
-      expect(inspections?.find(({ id }) => id === "zword")).toMatchObject({
+      const inspection = inspections?.find(({ id }) => id === "zword");
+      if (version === "0.1.0")
+        expect(inspection?.checks[0]?.remediation).toContain("Zword 0.2.4");
+      expect(inspection).toMatchObject({
         configured: !!version,
         available: version === "0.2.4",
         providerVersion: version === "0.2.4" ? version : null,
@@ -1607,5 +1610,44 @@ console.log("zword ${version}");
     } finally {
       await host.close?.();
     }
+  }
+});
+
+it("preserves a failing Zword version process in doctor", async () => {
+  const root = await createTestTempDirectory("rea-zword-failure-");
+  const command = join(root, "zword");
+  await writeFile(
+    command,
+    `#!${process.execPath}
+console.error("version probe failed");
+process.exitCode=7;
+`,
+    { mode: 0o700 },
+  );
+  const host = createSystemDoctorHost({ REA_ZWORD_COMMAND: command });
+  try {
+    const inspections = await host.providerInspections?.([]);
+    const inspection = inspections?.find(({ id }) => id === "zword");
+    expect(inspection).toMatchObject({
+      available: false,
+      registrationEnvironment: {},
+      checks: [
+        {
+          code: "execution_failure",
+          details: {
+            probe_failure: {
+              details: {
+                captured_output: {
+                  exit_code: 7,
+                  stderr: "version probe failed\n",
+                },
+              },
+            },
+          },
+        },
+      ],
+    });
+  } finally {
+    await host.close?.();
   }
 });

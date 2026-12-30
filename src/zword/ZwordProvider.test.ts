@@ -1,3 +1,6 @@
+import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { join } from "node:path";
+import { writeFile } from "node:fs/promises";
 import { failedInspectionDescriptor } from "../../tests/fixtures/processInspectionCleanup.js";
 import { ownedOutput } from "../../tests/support/reverseEngineeringCompositionFixtures.js";
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
@@ -326,7 +329,7 @@ it.each(["malformed", "identity", "cursor", "overflow", "deadline"])(
       entries: [{ candidate: { address: 17, name: "last" } }],
       next_offset: null,
     };
-    mockEngine({}, () => {
+    const mock = mockEngine({}, () => {
       if (retry) return JSON.stringify(page);
       if (kind === "malformed") return "{";
       if (kind === "identity")
@@ -375,8 +378,158 @@ it.each(["malformed", "identity", "cursor", "overflow", "deadline"])(
       expect(
         await client.execute("procedure_address", { procedure: "last" }),
       ).toMatchObject({ ok: true, value: { result: "0x11" } });
+      expect(mock.calls).toEqual([
+        "--version",
+        "import",
+        "sweep-prepare",
+        "sweep-page",
+        "sweep-page",
+        "sweep-page",
+      ]);
     } finally {
       await client.close();
     }
   },
 );
+
+it("reports version timeouts with the original recovery and diagnostics in doctor", async () => {
+  mockEngine();
+  vi.mocked(runner.runOwnedCommand).mockRejectedValueOnce(
+    new runner.OwnedCommandFailure(
+      "timeout",
+      "timeout",
+      ownedOutput("", "busy"),
+    ),
+  );
+  const inspection = await provider.inspectDoctor({});
+  expect(inspection).toMatchObject({
+    available: false,
+    registrationEnvironment: {},
+    checks: [
+      {
+        code: "provider_timeout",
+        details: {
+          probe_failure: {
+            details: { captured_output: { stderr: "busy" } },
+            recovery: { timeout_ms: 30000 },
+          },
+        },
+      },
+    ],
+  });
+  const check = inspection.checks[0]!;
+  expect(check.remediation).toEqual(expect.stringContaining("Retry"));
+});
+
+it.each(["complete", "changed", "gap"])(
+  "resumes preparation and validates %s pseudocode pages",
+  async (kind) => {
+    mockEngine();
+    const client = await open();
+    try {
+      expect((await client.execute("list_procedures", {})).ok).toBe(true);
+      const page = {
+        binary_id,
+        address: "0x11",
+        status: "complete",
+        analysis_status: "partial",
+        complete_text: false,
+        decompilation: {
+          status: "complete",
+          artifact_id: sweep_id,
+          line_count: 2,
+        },
+      };
+      const run = vi.mocked(runner.runOwnedCommand);
+      run
+        .mockResolvedValueOnce(
+          ownedOutput(JSON.stringify({ binary_id, status: "preparing" })),
+        )
+        .mockResolvedValueOnce(
+          ownedOutput(
+            JSON.stringify({ ...page, pseudocode: "a\n", next_offset: 1 }),
+          ),
+        )
+        .mockResolvedValueOnce(
+          ownedOutput(
+            JSON.stringify({
+              ...page,
+              offset: kind === "gap" ? 2 : 1,
+              pseudocode: " b\n",
+              decompilation: {
+                ...page.decompilation,
+                artifact_id: kind === "changed" ? binary_id : sweep_id,
+              },
+            }),
+          ),
+        );
+      const result = await client.execute("procedure_pseudo_code", {
+        procedure: "last",
+      });
+      expect(result).toMatchObject(
+        kind === "complete"
+          ? {
+              ok: true,
+              value: {
+                result: "a\n b\n",
+                limitations: expect.arrayContaining([
+                  expect.stringContaining("partial analysis"),
+                ]),
+              },
+            }
+          : { ok: false, error: { _tag: "AnalysisOutputError" } },
+      );
+      expect(run.mock.calls.at(-1)?.[0].arguments).toContain("1");
+    } finally {
+      await client.close();
+    }
+  },
+);
+
+it("bounds cumulative inventory bytes across individually valid pages", async () => {
+  const name = "x".repeat(4 * 1024 * 1024);
+  const page = (offset: number) => ({
+    binary_id,
+    sweep_id,
+    offset,
+    entries: [{ candidate: { address: 16 + offset, name } }],
+    next_offset: offset === 0 ? 1 : null,
+  });
+  mockEngine({ "sweep-page": page(0) }, () => JSON.stringify(page(1)));
+  const client = await open();
+  try {
+    expect(await client.execute("list_procedures", {})).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisResourceConstraintError",
+        partialObservation: { coverage: { examined: 1 } },
+      },
+    });
+  } finally {
+    await client.close();
+  }
+});
+
+it("rejects a replaced executable before using the previous profile", async () => {
+  const root = await createTestTempDirectory("rea-zword-replaced-");
+  const command = join(root, "zword");
+  await writeFile(command, "original", { mode: 0o700 });
+  const mock = mockEngine();
+  const local = new ZwordProvider(command);
+  const resolution = await local.resolveAnalysisProfile(target);
+  if (!resolution.ok) throw resolution.error;
+  const client = local.createClient(target, resolution.value.profile);
+  try {
+    await writeFile(command, "replacement");
+    expect(await client.execute("list_procedures", {})).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisOutputError",
+        reason: "Zword executable changed.",
+      },
+    });
+    expect(mock.calls).toEqual(["--version"]);
+  } finally {
+    await client.close();
+  }
+});
