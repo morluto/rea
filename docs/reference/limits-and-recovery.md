@@ -1181,9 +1181,11 @@ including repeated readable logical occurrences. For CWS (zlib) and ZWS
 eight-byte SWF header. Stored FWS movies have no expansion charge. All
 three formats also obey `artifact_limits.swf.movie_bytes`. Amiga Hunk does not use
 `artifact_limits.expanded_bytes`; its entries are stored ranges of the admitted
-file. Omission retains each archive's encoded-size-derived default. The
-.NET bundle group's own `expanded_bytes` controls its independently enforced
-bundle expansion.
+file. Omission retains each archive's encoded-size-derived default.
+The `artifact_limits.dotnet_bundle.expanded_bytes` setting controls .NET
+bundle expansion independently. If reading stops before the last manifest
+entry, `details.reader_limit.lower_bound` includes the entry that exceeded
+the budget. A refusal on the last entry reports `required_value` instead.
 
 When a reader admits a declared total of stored member bytes, a refusal
 reports `boundary: capacity`. This includes each Android DTBO payload and
