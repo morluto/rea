@@ -658,6 +658,55 @@ it.each(["csv", "tsv"] as const)(
   },
 );
 
+it.each(["csv", "tsv"] as const)(
+  "keeps NTFS journal byte offsets separate from MFT record indices in %s",
+  async (format) => {
+    for (const [start, index, limit, nextByte, nextSlot] of [
+      [0, 0, 1, 8, 3],
+      [8, 0, 0, null, 0],
+      [0, 3, 1, 8, null],
+    ] as const) {
+      const report = {
+        operation: "inspect_ntfs_journal",
+        parameters: {
+          start_file_offset: start,
+          max_rows: 1,
+          mft_record_start: index,
+          mft_record_limit: limit,
+        },
+        normalized_result: {
+          rows: [{ kind: start === 0 ? "coverage" : "event" }],
+          nextFileOffset: nextByte,
+          mftMetadata: {
+            record_headers: limit === 0 ? [] : [{ index }],
+            record_header_start_index: index,
+            next_record_header_index: nextSlot,
+          },
+        },
+      };
+      for (const [table, column, pagination] of [
+        ["rows", "kind", { offset: start, limit: 1, next_offset: nextByte }],
+        [
+          "mftMetadata.record_headers",
+          "index",
+          { offset: index, limit, next_offset: nextSlot },
+        ],
+      ] as const) {
+        const output = await runFilteredCli(
+          report,
+          format,
+          `normalized_result.${table}`,
+          [column],
+        );
+        const [line] = output.split(/\r?\n/u);
+        expect(
+          JSON.parse(line!.slice("# rea-delimited-v1 ".length)).pagination,
+        ).toEqual(pagination);
+      }
+    }
+  },
+);
+
 it("does not substitute an outer field for a selected metadata collection", async () => {
   const output = await runFilteredCli(
     {

@@ -943,6 +943,33 @@ const delimitedPage = ({
   return undefined;
 };
 
+const ntfsJournalPage = ({ ancestors, path }: DelimitedRowsSelection) => {
+  const report = ancestors[0];
+  if (
+    report?.operation !== "inspect_ntfs_journal" ||
+    path[0] !== "normalized_result"
+  )
+    return undefined;
+  const input = isRecord(report.parameters) ? report.parameters : undefined;
+  if (path.length === 2 && path[1] === "rows")
+    return {
+      offset: input?.start_file_offset,
+      limit: input?.max_rows,
+      next_offset: ancestors[1]?.nextFileOffset,
+    };
+  if (
+    path.length === 3 &&
+    path[1] === "mftMetadata" &&
+    path[2] === "record_headers"
+  )
+    return {
+      offset: ancestors[2]?.record_header_start_index,
+      limit: input?.mft_record_limit,
+      next_offset: ancestors[2]?.next_record_header_index,
+    };
+  return undefined;
+};
+
 const unpagedTableMetadata = ({ ancestors, path }: DelimitedRowsSelection) => {
   if (path.length !== 2 || path[0] !== "normalized_result") return undefined;
   const operation = ancestors[0]?.operation;
@@ -1000,7 +1027,7 @@ const delimitedMetadata = (
       "truncated",
       "pagination",
     ]),
-    ...delimitedPage(selection),
+    ...(ntfsJournalPage(selection) ?? delimitedPage(selection)),
   };
   const metadataValue = (key: string): unknown => field(key) ?? null;
   return {
