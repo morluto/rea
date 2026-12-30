@@ -1,3 +1,4 @@
+import { directAnalysisDependencies } from "../../fixtures/directAnalysisDependencies.js";
 import { access } from "node:fs/promises";
 
 import { expect, it } from "vitest";
@@ -6,7 +7,6 @@ import { z } from "zod";
 import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
 import { composeBinarySession } from "../../../src/application/binary/BinarySessionComposition.js";
 import { runDirectAnalysis } from "../../../src/application/DirectAnalysis.js";
-import type { DirectAnalysisDependencies } from "../../../src/application/DirectAnalysisDependencies.js";
 import { projectCliAnalysisResult } from "../../../src/cli/projectCliAnalysisResult.js";
 import { parseConfig } from "../../../src/config/parseConfig.js";
 import { analysisCliErrorEnvelopeSchema } from "../../../src/contracts/errorSchemas.js";
@@ -87,14 +87,9 @@ const runId = z.object({
 it("tells a finished CLI invocation to rerun with the launch setting, not to reuse its released session", async () => {
   const launcher = new GhidraFixtureLauncher("decompile_timed_out");
   const create = () => ghidraSession(launcher);
-  const dependencies: DirectAnalysisDependencies = {
+  const dependencies = directAnalysisDependencies(create, {
     readConfiguration: () => parseConfig(environment),
-    createBinarySession: create,
-    createNativeDispatchBinarySession: create,
-    createArtifactBinarySession: create,
-    createNativeBinarySession: create,
-    createManagedBinarySession: create,
-  };
+  });
   const projected = analysisCliErrorEnvelopeSchema.parse(
     projectCliAnalysisResult(
       await runDirectAnalysis(

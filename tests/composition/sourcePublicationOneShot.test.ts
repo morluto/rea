@@ -1,3 +1,4 @@
+import { directAnalysisDependencies } from "../fixtures/directAnalysisDependencies.js";
 import { projectCliAnalysisResult } from "../../src/cli/projectCliAnalysisResult.js";
 import { unknownTarget } from "../../src/domain/targetIdentity.js";
 import { expect, it, vi } from "vitest";
@@ -14,11 +15,9 @@ import {
   runDirectAnalysis,
   runProviderAnalysis,
 } from "../../src/application/DirectAnalysis.js";
-import type { DirectAnalysisDependencies } from "../../src/application/DirectAnalysisDependencies.js";
 import { createAnalysisExecution } from "../../src/ports/AnalysisProvider.js";
 import { createAnalysisExecutionEvidence } from "../../src/domain/analysisObservation.js";
 import { createEvidence } from "../../src/domain/evidence.js";
-import { parseConfig } from "../../src/config/parseConfig.js";
 import { err, ok } from "../../src/domain/result.js";
 import { ProviderCleanupError } from "../../src/domain/providerCleanupError.js";
 import { primaryAnalysisError } from "../../src/domain/analysisErrorBase.js";
@@ -54,14 +53,7 @@ it.each(["inspect_macho", "inspect_managed_members"] as const)(
         new InvestigationRecords({ maximumRepresentationBytes }),
       );
       const create = () => session;
-      const dependencies: DirectAnalysisDependencies = {
-        readConfiguration: () => parseConfig({}),
-        createBinarySession: create,
-        createNativeDispatchBinarySession: create,
-        createArtifactBinarySession: create,
-        createNativeBinarySession: create,
-        createManagedBinarySession: create,
-      };
+      const dependencies = directAnalysisDependencies(create);
       return runProviderAnalysis(dependencies, path, tool, {});
     };
     const success = await run(500000);
@@ -110,14 +102,7 @@ it("keeps caller spelling on a raw observation when a source ID is malformed", a
   }));
   const session = new BinarySession(router);
   const create = () => session;
-  const dependencies: DirectAnalysisDependencies = {
-    readConfiguration: () => parseConfig({}),
-    createBinarySession: create,
-    createNativeDispatchBinarySession: create,
-    createArtifactBinarySession: create,
-    createNativeBinarySession: create,
-    createManagedBinarySession: create,
-  };
+  const dependencies = directAnalysisDependencies(create);
   const result = await runDirectAnalysis(
     dependencies,
     path,
@@ -194,14 +179,7 @@ it.each([
   );
   expect(session.recordEvidence(primary).ok).toBe(true);
   const create = () => session;
-  const dependencies: DirectAnalysisDependencies = {
-    readConfiguration: () => parseConfig({}),
-    createBinarySession: create,
-    createNativeDispatchBinarySession: create,
-    createArtifactBinarySession: create,
-    createNativeBinarySession: create,
-    createManagedBinarySession: create,
-  };
+  const dependencies = directAnalysisDependencies(create);
   const controller = new AbortController();
   const reason = { during: "final close" };
   const recordEvidence = vi.spyOn(session, "recordEvidence");
@@ -309,14 +287,7 @@ it.each([false, true])(
       records,
     );
     const create = () => session;
-    const dependencies: DirectAnalysisDependencies = {
-      readConfiguration: () => parseConfig({}),
-      createBinarySession: create,
-      createNativeDispatchBinarySession: create,
-      createArtifactBinarySession: create,
-      createNativeBinarySession: create,
-      createManagedBinarySession: create,
-    };
+    const dependencies = directAnalysisDependencies(create);
     const controller = new AbortController();
     const originalClose = session.close.bind(session);
     const failure = new ProviderCleanupError("fixture", ["fixture-owner"], {});
