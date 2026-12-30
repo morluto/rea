@@ -23,7 +23,7 @@ import type {
   ArtifactOccurrence,
 } from "./artifactGraph.js";
 import { createEvidence, type Evidence } from "./evidence.js";
-import { jsonValueSchema } from "./jsonValue.js";
+import { jsonValueSchema, type JsonValue } from "./jsonValue.js";
 
 interface FixtureOptions {
   readonly rootSha: string;
@@ -175,24 +175,56 @@ const inventory = (options: FixtureOptions) => {
   });
 };
 
-const member = (label: string, options: FixtureOptions) => ({
-  label,
-  evidence: createEvidence(
-    {
-      path: label,
-      sha256: options.rootSha,
-      format: options.manifestRootFormat ?? "file",
-    },
+const recorded = (
+  path: string,
+  rootSha: string,
+  result: JsonValue,
+  {
+    operation = "inventory_artifact",
+    parameters = {},
+    format = "file",
+    immutable = false,
+  }: {
+    readonly operation?: "inventory_artifact" | "inspect_artifact";
+    readonly parameters?: Record<string, number>;
+    readonly format?: "file" | "directory";
+    readonly immutable?: boolean;
+  } = {},
+) =>
+  createEvidence(
+    { path, sha256: rootSha, format },
     provider,
     {
-      operation: "inventory_artifact",
-      parameters: {},
-      result: inventory(options),
+      operation,
+      parameters,
+      result,
       confidence: "observed",
       authority: "shipped-artifact",
     },
-  ),
+    { immutable },
+  );
+
+const member = (label: string, options: FixtureOptions) => ({
+  label,
+  evidence: recorded(label, options.rootSha, inventory(options), {
+    format: options.manifestRootFormat ?? "file",
+  }),
 });
+
+const manyChildren = (length: number) =>
+  Array.from({ length }, (_, i) => ({
+    path: "child-" + i,
+    sha: (i + 100).toString(16).padStart(64, "0"),
+  }));
+
+const labelsOf = (rows: readonly { readonly label: string }[] | undefined) =>
+  rows?.map(({ label }) => label);
+
+const groupLabels = (
+  groups: readonly {
+    readonly observations: readonly { readonly label: string }[];
+  }[],
+) => groups.map(({ observations }) => labelsOf(observations));
 
 const sha = (character: string) => character.repeat(64);
 const cluster = (
@@ -225,10 +257,7 @@ describe("clusterArtifactFamilies", () => {
     expect(result.status).toBe("partitioned");
     expect(result.families).toHaveLength(1);
     expect(result.families[0]?.tier).toBe("root-sha256");
-    expect(result.families[0]?.members.map(({ label }) => label)).toEqual([
-      "alpha",
-      "beta",
-    ]);
+    expect(labelsOf(result.families[0]?.members)).toEqual(["alpha", "beta"]);
     expect(result.summary.families).toBe(1);
     expect(result.summary.members_without_family).toBe(0);
     expect(result.summary.members_with_unknown_inventory).toBe(0);
@@ -249,64 +278,37 @@ describe("clusterArtifactFamilies", () => {
     ]);
   });
 
-  it("reports a shared member for identical content and a unique member otherwise", () => {
-    const shared = cluster(
-      [
-        member("alpha", { rootSha: sha("a") }),
-        member("beta", { rootSha: sha("a") }),
-        member("gamma", { rootSha: sha("b") }),
-      ],
-      { sharedMemberMinimum: 2 },
-    );
+  it.each([
+    [2, "shared"],
+    [3, "partially shared"],
+    [undefined, "partially shared"],
+  ] as const)(
+    "with a minimum of %s, calls content in two of three members %s",
+    (minimum, status) => {
+      const result = cluster(
+        [
+          member("alpha", { rootSha: sha("a") }),
+          member("beta", { rootSha: sha("a") }),
+          member("gamma", { rootSha: sha("b") }),
+        ],
+        minimum === undefined ? {} : { sharedMemberMinimum: minimum },
+      );
+      const pair = [["alpha", "beta"]];
 
-    expect(shared.families.map(({ family_id }) => family_id)).toEqual([
-      `root-${sha("a")}`,
-    ]);
-    expect(shared.shared_members).toHaveLength(1);
-    expect(shared.shared_members[0]?.member_count).toBe(2);
-    expect(
-      shared.shared_members[0]?.observations.map(({ label }) => label),
-    ).toEqual(["alpha", "beta"]);
-    expect(
-      shared.unique_members.map(({ observations }) =>
-        observations.map(({ label }) => label),
-      ),
-    ).toEqual([["gamma"]]);
-    expect(shared.status).toBe("partitioned");
-  });
-
-  it("keeps an overlap below the requested minimum visible as partially shared", () => {
-    const result = cluster([
-      member("alpha", { rootSha: sha("a") }),
-      member("beta", { rootSha: sha("a") }),
-      member("gamma", { rootSha: sha("b") }),
-    ]);
-
-    expect(result.shared_members).toHaveLength(0);
-    expect(result.partially_shared_members).toHaveLength(1);
-    expect(
-      result.partially_shared_members[0]?.observations.map(
-        ({ label }) => label,
-      ),
-    ).toEqual(["alpha", "beta"]);
-    expect(result.unique_members).toHaveLength(1);
-  });
-
-  it("withholds shared status below the requested minimum", () => {
-    const two = cluster(
-      [
-        member("alpha", { rootSha: sha("a") }),
-        member("beta", { rootSha: sha("a") }),
-        member("gamma", { rootSha: sha("b") }),
-      ],
-      { sharedMemberMinimum: 3 },
-    );
-
-    expect(two.shared_members).toHaveLength(0);
-    expect(two.partially_shared_members).toHaveLength(1);
-    expect(two.unique_members).toHaveLength(1);
-    expect(two.coverage.shared_member_minimum).toBe(3);
-  });
+      expect(groupLabels(result.shared_members)).toEqual(
+        status === "shared" ? pair : [],
+      );
+      expect(groupLabels(result.partially_shared_members)).toEqual(
+        status === "shared" ? [] : pair,
+      );
+      expect(groupLabels(result.unique_members)).toEqual([["gamma"]]);
+      expect(result.families.map(({ family_id }) => family_id)).toEqual([
+        `root-${sha("a")}`,
+      ]);
+      expect(result.status).toBe("partitioned");
+      expect(result.coverage.shared_member_minimum).toBe(minimum ?? 3);
+    },
+  );
 
   it("keeps a truncated inventory unplaced instead of treating it as absent", () => {
     const result = cluster([
@@ -322,16 +324,10 @@ describe("clusterArtifactFamilies", () => {
     ]);
     expect(result.families.flatMap(({ members }) => members)).toHaveLength(0);
     expect(result.summary.members_without_family).toBe(1);
-    expect(
-      result.unique_members.map(({ observations }) =>
-        observations.map(({ label }) => label),
-      ),
-    ).toEqual([]);
-    expect(
-      result.shared_members.map(({ observations }) =>
-        observations.map(({ label }) => label),
-      ),
-    ).toEqual([["alpha", "beta", "gamma"]]);
+    expect(groupLabels(result.unique_members)).toEqual([]);
+    expect(groupLabels(result.shared_members)).toEqual([
+      ["alpha", "beta", "gamma"],
+    ]);
     expect(result.summary.shared_member_groups).toBe(1);
     expect(result.status).toBe("partial");
     expect(result.summary.members_with_unknown_inventory).toBe(2);
@@ -345,11 +341,10 @@ describe("clusterArtifactFamilies", () => {
     ]);
     expect(result.unique_members).toEqual([]);
     expect(result.summary.unique_members).toBeNull();
-    expect(
-      result.unresolved_members.map(({ observations }) =>
-        observations.map(({ label }) => label),
-      ),
-    ).toEqual([["alpha"], ["beta"]]);
+    expect(groupLabels(result.unresolved_members)).toEqual([
+      ["alpha"],
+      ["beta"],
+    ]);
     expect(result.summary.unresolved_member_groups).toBe(2);
     expect(result.coverage.nodes_examined).toBe(2);
   });
@@ -404,10 +399,13 @@ describe("clusterArtifactFamilies member index and root identity", () => {
     ]);
   });
 
-  it("never places a graph-derived root digest in a byte-identity family", () => {
+  it.each([
+    { rootFormat: "directory" },
+    { manifestRootFormat: "directory" },
+  ] as const)("places no family by the digest of a root with %j", (root) => {
     const result = cluster([
-      member("alpha", { rootSha: sha("a"), rootFormat: "directory" }),
-      member("beta", { rootSha: sha("a"), rootFormat: "directory" }),
+      member("alpha", { rootSha: sha("a"), ...root }),
+      member("beta", { rootSha: sha("a"), ...root }),
     ]);
 
     expect(result.families).toHaveLength(0);
@@ -427,25 +425,6 @@ describe("clusterArtifactFamilies member index and root identity", () => {
         item.includes("excluded from the member index"),
       ),
     ).toBe(true);
-  });
-
-  it("refuses byte identity when the manifest declares a directory root", () => {
-    const result = cluster([
-      member("alpha", {
-        rootSha: sha("a"),
-        manifestRootFormat: "directory",
-      }),
-      member("beta", {
-        rootSha: sha("a"),
-        manifestRootFormat: "directory",
-      }),
-    ]);
-
-    expect(result.families).toHaveLength(0);
-    expect(result.status).toBe("partitioned");
-    expect(result.summary.members_without_byte_root_digest).toBe(2);
-    expect(result.shared_members).toHaveLength(0);
-    expect(result.coverage.nodes_without_byte_identity).toBe(2);
   });
 
   it("keeps every producer format reported for one artifact id", () => {
@@ -483,10 +462,7 @@ describe("clusterArtifactFamilies member index and root identity", () => {
     const reversed = cluster([...members].reverse());
 
     expect(JSON.stringify(forward)).toBe(JSON.stringify(reversed));
-    expect(forward.families[0]?.members.map(({ label }) => label)).toEqual([
-      "dup",
-      "dup",
-    ]);
+    expect(labelsOf(forward.families[0]?.members)).toEqual(["dup", "dup"]);
     expect(
       new Set(
         forward.families[0]?.members.map(({ evidence_id }) => evidence_id),
@@ -503,22 +479,7 @@ describe("clusterArtifactFamilies member index and root identity", () => {
     const reversed = cluster([...members].reverse());
 
     expect(JSON.stringify(forward)).toBe(JSON.stringify(reversed));
-    expect(forward.unplaced_members.map(({ label }) => label)).toEqual([
-      "dup",
-      "dup",
-    ]);
-  });
-
-  it("reports member admission and permits a larger selected budget", () => {
-    const members = ["alpha", "beta", "gamma"].map((label) =>
-      member(label, { rootSha: sha("a") }),
-    );
-    expect(() => cluster(members, { budgets: { max_members: 2 } })).toThrow(
-      AnalysisResourceConstraintError,
-    );
-    const result = cluster(members, { budgets: { max_members: 3 } });
-    expect(result.summary.members_examined).toBe(3);
-    expect(result.shared_members[0]?.member_count).toBe(3);
+    expect(labelsOf(forward.unplaced_members)).toEqual(["dup", "dup"]);
   });
 
   it("refuses insufficient index memory instead of dropping computed facts", () => {
@@ -600,10 +561,7 @@ describe("clusterArtifactFamilies coverage and paging", () => {
     ]);
 
     expect(result.coverage.member_scope).toBe("root");
-    expect(result.families[0]?.members.map(({ label }) => label)).toEqual([
-      "alpha",
-      "beta",
-    ]);
+    expect(labelsOf(result.families[0]?.members)).toEqual(["alpha", "beta"]);
     const unplaced = result.unplaced_members;
     expect(unplaced[0]?.label).toBe("gamma");
     expect(result.status).toBe("partial");
@@ -680,11 +638,7 @@ describe("clusterArtifactFamilies coverage and paging", () => {
     expect(result.summary.families).toBe(0);
     expect(result.summary.members_without_family).toBe(2);
     expect(result.summary.unique_members).toBe(2);
-    expect(
-      result.unique_members.map(({ observations }) =>
-        observations.map(({ label }) => label),
-      ),
-    ).toEqual([["alpha"], ["beta"]]);
+    expect(groupLabels(result.unique_members)).toEqual([["alpha"], ["beta"]]);
   });
 });
 
@@ -696,22 +650,12 @@ it("does not infer a graph-derived root from an omitted partial-page node", () =
   const page = artifactInventoryResultSchema.parse(
     inventory({ ...options, coverageStatus: "unknown" }),
   );
-  const partial = createEvidence(
-    { path: "partial", sha256: options.rootSha, format: "file" },
-    provider,
-    {
-      operation: "inventory_artifact",
-      parameters: {},
-      result: {
-        ...page,
-        nodes: page.nodes.filter(
-          (node) => node.artifact_id !== page.manifest.root_artifact_id,
-        ),
-      },
-      confidence: "observed",
-      authority: "shipped-artifact",
-    },
-  );
+  const partial = recorded("partial", options.rootSha, {
+    ...page,
+    nodes: page.nodes.filter(
+      (node) => node.artifact_id !== page.manifest.root_artifact_id,
+    ),
+  });
   const result = cluster([
     member("complete", options),
     { label: "partial", evidence: partial },
@@ -756,20 +700,10 @@ it("attributes invalid graph facts to the selected roster member", () => {
   const graph = artifactInventoryResultSchema.parse(
     sample.evidence.normalized_result,
   );
-  const bad = createEvidence(
-    { path: "bad", sha256: sha("a"), format: "file" },
-    provider,
-    {
-      operation: "inventory_artifact",
-      parameters: {},
-      result: {
-        ...graph,
-        nodes: graph.nodes.map((node) => ({ ...node, sha256: sha("b") })),
-      },
-      confidence: "observed",
-      authority: "shipped-artifact",
-    },
-  );
+  const bad = recorded("bad", sha("a"), {
+    ...graph,
+    nodes: graph.nodes.map((node) => ({ ...node, sha256: sha("b") })),
+  });
   try {
     cluster([
       member("valid", { rootSha: sha("a") }),
@@ -788,41 +722,20 @@ it.each(["inventory", "inspection"])(
   (kind) => {
     const sample = member("physical", {
       rootSha: sha("a"),
-      children: Array.from({ length: 128 }, (_, i) => ({
-        path: "child-" + i,
-        sha: (i + 100).toString(16).padStart(64, "0"),
-      })),
+      children: manyChildren(128),
     });
     const graph = artifactInventoryResultSchema.parse(
       sample.evidence.normalized_result,
     );
-    const bad = createEvidence(
-      { path: "physical", sha256: sha("a"), format: "file" },
-      provider,
-      {
-        operation: "inventory_artifact",
-        parameters: {},
-        result: {
-          ...graph,
-          nodes: graph.nodes.map((node) => ({ ...node, sha256: sha("b") })),
-        },
-        confidence: "observed",
-        authority: "shipped-artifact",
-      },
-    );
+    const bad = recorded("physical", sha("a"), {
+      ...graph,
+      nodes: graph.nodes.map((node) => ({ ...node, sha256: sha("b") })),
+    });
     const selected =
       kind === "inspection"
-        ? createEvidence(
-            { path: "physical", sha256: sha("a"), format: "file" },
-            provider,
-            {
-              operation: "inspect_artifact",
-              parameters: {},
-              result: createArtifactInspection(bad),
-              confidence: "observed",
-              authority: "shipped-artifact",
-            },
-          )
+        ? recorded("physical", sha("a"), createArtifactInspection(bad), {
+            operation: "inspect_artifact",
+          })
         : bad;
     const unsealed = structuredClone(selected);
     unsealed.evidence_id = "ev_" + "0".repeat(64);
@@ -866,28 +779,13 @@ it.each(["inventory", "inspection"])(
 it("reserves one assembly for repeated authenticated records and keeps both member observations", () => {
   const sample = member("physical", {
     rootSha: sha("a"),
-    children: Array.from({ length: 128 }, (_, i) => ({
-      path: "child-" + i,
-      sha: (i + 100).toString(16).padStart(64, "0"),
-    })),
+    children: manyChildren(128),
   });
-  const graph = artifactInventoryResultSchema.parse(
+  const result = artifactInventoryResultSchema.parse(
     sample.evidence.normalized_result,
   );
-  const result = graph;
   const record = (parameters: Record<string, number>) =>
-    createEvidence(
-      { path: "physical", sha256: sha("a"), format: "file" },
-      provider,
-      {
-        operation: "inventory_artifact",
-        parameters,
-        result,
-        confidence: "observed",
-        authority: "shipped-artifact",
-      },
-      { immutable: true },
-    );
+    recorded("physical", sha("a"), result, { parameters, immutable: true });
   const first = record({});
   const repeated = cluster(
     [
@@ -926,10 +824,7 @@ it.each([
     const inputs = [
       member("first", {
         rootSha: sha("a"),
-        children: Array.from({ length: 32 }, (_, i) => ({
-          path: "child-" + i,
-          sha: (i + 100).toString(16).padStart(64, "0"),
-        })),
+        children: manyChildren(32),
       }),
       member("second", { rootSha: sha("b") }),
     ];
@@ -961,7 +856,7 @@ it("reports the complete selected-member count as its exact retry requirement", 
       required_value: 3,
     });
   }
-  expect(
-    cluster(inputs, { budgets: { max_members: 3 } }).summary.members_examined,
-  ).toBe(3);
+  const admitted = cluster(inputs, { budgets: { max_members: 3 } });
+  expect(admitted.summary.members_examined).toBe(3);
+  expect(admitted.shared_members[0]?.member_count).toBe(3);
 });
