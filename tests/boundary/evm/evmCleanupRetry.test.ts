@@ -56,7 +56,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
           throw closeState.readFailure;
         };
       handle.close = async () => {
-        closeState.onClosing?.();
+        await closeState.onClosing?.();
         if (closeState.failures > 0) {
           closeState.failures--;
           throw new Error("injected EVM artifact descriptor close failure");
@@ -358,6 +358,60 @@ it.each([
     );
   },
 );
+
+it("cancels EVM inspection while a retained descriptor cleanup is running", async () => {
+  const input = await selectedHex();
+  closeState.path = input;
+  closeState.failures = 1;
+  let closeAttempts = 0;
+  let retryStarted: (() => void) | undefined;
+  const started = new Promise<void>((resolve) => {
+    retryStarted = resolve;
+  });
+  let releaseRetry: (() => void) | undefined;
+  const retryGate = new Promise<void>((resolve) => {
+    releaseRetry = resolve;
+  });
+  closeState.onClosing = () => {
+    closeAttempts++;
+    if (closeAttempts !== 2) return;
+    retryStarted?.();
+    return retryGate;
+  };
+  const provider = evmProvider({});
+  const first = await provider.inspect({ path: input, encoding: "hex" });
+  if (first.ok) throw new Error("Expected an artifact descriptor failure");
+  expect(first.error.cleanupIncomplete).toBe(true);
+  expect(first.error.cleanupResources).toEqual([input]);
+  expect(closeAttempts).toBe(1);
+  const controller = new AbortController();
+  const reason = new Error("caller cancelled while descriptor cleanup retries");
+  const inspection = provider.inspect(
+    { path: input, encoding: "hex" },
+    { signal: controller.signal },
+  );
+  await started;
+  controller.abort(reason);
+  const outcome = await Promise.race([
+    inspection,
+    new Promise<"waiting">((resolve) =>
+      setTimeout(() => resolve("waiting"), 100),
+    ),
+  ]);
+  try {
+    if (outcome === "waiting")
+      throw new Error(
+        "Inspection waited for retained cleanup after cancellation",
+      );
+    if (outcome.ok) throw new Error("Expected cancellation");
+    expect(outcome.error).toBeInstanceOf(AnalysisCancelledError);
+    expect(outcome.error.cause).toBe(reason);
+  } finally {
+    releaseRetry?.();
+    await inspection;
+    await provider.close();
+  }
+});
 
 it("keeps descriptor cleanup in close aggregates until the exact file lease releases", async () => {
   const input = await selectedHex();
