@@ -232,7 +232,7 @@ export const createCliResultOutput = (
       ? {
           ok: false,
           error: failure,
-          meta: { command: metadata.command, duration: metadata.duration },
+          meta: resultMeta({ ...metadata, cta: undefined }),
         }
       : failure;
   const recoverFormattingFailure = async (cause: unknown): Promise<boolean> => {
