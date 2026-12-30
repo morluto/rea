@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { ArtifactResourceScope } from "../dist/resources/ArtifactResourceScope.js";
@@ -10,12 +9,17 @@ import { startBrowserVerifierSite } from "./fixtures/browser-verifier-site.mjs";
 import { verifyBrowserDomDestinations } from "./lib/browser-dom-destinations-e2e.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 import { requireOrdinaryWindowsVerifierCaller } from "./lib/windows-ordinary-user-verifier.mjs";
+import { importVerifierSource } from "./lib/verifier-source-loader.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 
 const executable = process.env.REA_BROWSER_EXECUTABLE;
 if (!executable)
   throw new Error("verify:browser:dom requires REA_BROWSER_EXECUTABLE");
 await requireOrdinaryWindowsVerifierCaller();
+const { waitForBrowserDevtoolsPort } = await importVerifierSource(
+  new URL("./lib/browser-process-startup.mts", import.meta.url).href,
+  import.meta.url,
+);
 let profileFixture;
 let profile;
 let site;
@@ -65,9 +69,13 @@ await withVerifierCleanup(async () => {
   );
   const { targetInfo } = await session.send("Target.getTargetInfo");
   await session.detach();
-  const [port] = (
-    await readFile(join(profile, "DevToolsActivePort"), "utf8")
-  ).split("\n");
+  const browser = context.browser();
+  assert.ok(browser);
+  const port = await waitForBrowserDevtoolsPort({
+    executable,
+    browser,
+    activePortPath: join(profile, "DevToolsActivePort"),
+  });
   const result = await verifyBrowserDomDestinations(
     {
       cdp_endpoint: `http://127.0.0.1:${port}`,
@@ -78,7 +86,7 @@ await withVerifierCleanup(async () => {
   );
   report = {
     ...result,
-    browser: context.browser().version(),
+    browser: browser.version(),
     native_oracle: true,
     verified: true,
   };

@@ -4,7 +4,7 @@ import { ProviderStartupDeadline } from "../../src/process/ProviderDeadline.js";
 
 type TerminalState =
   | { readonly failure: "spawn-error"; readonly cause: unknown }
-  | { readonly failure: "exited" | "signalled" | "timeout" };
+  | { readonly failure: "disconnected" | "exited" | "signalled" | "timeout" };
 
 export type BrowserStartupFailure = TerminalState["failure"];
 
@@ -43,14 +43,29 @@ export class BrowserStartupError extends Error {
 
 export const BROWSER_DEVTOOLS_STARTUP_TIMEOUT_MS = 60_000;
 
-export interface BrowserStartupOptions {
-  readonly child: ChildProcess;
+interface BrowserConnection {
+  isConnected(): boolean;
+  once(event: "disconnected", listener: () => void): void;
+  off(event: "disconnected", listener: () => void): void;
+}
+
+export type BrowserStartupOptions = {
   readonly executable: string;
   readonly activePortPath: string;
-  readonly stderr: () => string;
   readonly timeoutMs?: number;
   readonly pollIntervalMs?: number;
-}
+} & (
+  | {
+      readonly child: ChildProcess;
+      readonly stderr: () => string;
+      readonly browser?: never;
+    }
+  | {
+      readonly browser: BrowserConnection;
+      readonly child?: never;
+      readonly stderr?: never;
+    }
+);
 
 export const waitForBrowserDevtoolsPort = async (
   options: BrowserStartupOptions,
@@ -89,6 +104,13 @@ const watchBrowser = (
   options: BrowserStartupOptions,
   stop: (state: TerminalState) => void,
 ): (() => void) => {
+  if (options.browser !== undefined) {
+    const { browser } = options;
+    const onDisconnect = () => stop({ failure: "disconnected" });
+    browser.once("disconnected", onDisconnect);
+    if (!browser.isConnected()) onDisconnect();
+    return () => browser.off("disconnected", onDisconnect);
+  }
   const { child } = options;
   const onError = (cause: unknown) => stop({ failure: "spawn-error", cause });
   const onExit = () =>
@@ -114,9 +136,9 @@ const startupError = (
       executable: options.executable,
       elapsedMs: Math.max(0, Math.round(performance.now() - startedAt)),
       startupTimeoutMs,
-      exitCode: options.child.exitCode,
-      signalCode: options.child.signalCode,
-      stderr: options.stderr(),
+      exitCode: options.child?.exitCode ?? null,
+      signalCode: options.child?.signalCode ?? null,
+      stderr: options.stderr?.() ?? "",
     },
     state.failure === "spawn-error" ? { cause: state.cause } : undefined,
   );
