@@ -193,12 +193,20 @@ export const runCliCommand = async (
             cliName: cli.name,
             recordedCommands: RECORDED_CLI_COMMAND_REGISTRATIONS,
           };
+          let terminalText: string | undefined;
           const rawValue = await runWithAnalysisRefusalSpelling(
             cliRefusalSpelling(projection, entry.name),
             () =>
               entry.definition.run({
                 ...parsed.value,
                 ...(recordStream ? { records: output.beginRecords() } : {}),
+                ...(human && !controls.tokenWindow
+                  ? {
+                      presentInTerminal: (text: string) => {
+                        terminalText = text;
+                      },
+                    }
+                  : {}),
                 structuredOutput,
                 stdoutIsTerminal,
               }),
@@ -213,7 +221,10 @@ export const runCliCommand = async (
               command: entry.name,
               duration: timing.duration(),
               renderOutput:
-                !human || entry.definition.outputPolicy !== "agent-only",
+                !human ||
+                (terminalText === undefined &&
+                  entry.definition.outputPolicy !== "agent-only"),
+              terminalText,
               collectCliControls: cliResultControls,
               cta,
             });

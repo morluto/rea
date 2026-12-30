@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Shorten the refusal you get when no analysis engine is set up, from about 7 KB to about 4 KB. Each setup instruction now appears once, in `remediation.action`, and `details.omitted_fields` says when diagnostics of engines nobody has configured are left out. [#26516](https://github.com/morluto/rea/issues/26516).
+
+- Shorten the descriptions of 26 tools that repeated how results over the agent budget are delivered. The `detail` argument of each tool still explains it. [#13302](https://github.com/morluto/rea/issues/13302).
+
+- Accept literal filenames and other positional arguments after `--` in registered CLI commands. [#25985](https://github.com/morluto/rea/issues/25985).
+
 - Preserve cancellation and completed systemd journal header pages when the reader fails to close. Keep cleanup available for retry. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Honor cancellation while `inspect_keyed_archive` closes its bundle reader. Keep the decoded archive in the cancellation details and preserve pending cleanup if the close fails. [#1065](https://github.com/morluto/rea/issues/1065).
@@ -2015,6 +2021,8 @@
 
 - Audit external asset links in published CSS files. [#21397](https://github.com/morluto/rea/pull/21397). Thanks @2SinceJuly.
 
+- Report unknown coverage for undefined UF2 flags, name the first affected block and byte offset, and keep the readable payload. [#24053](https://github.com/morluto/rea/issues/24053), [#24056](https://github.com/morluto/rea/pull/24056), [#25782](https://github.com/morluto/rea/pull/25782). Thanks @Iyanuoluwa007, @vishvesprabakar and @fanomdev.
+
 - Report nonzero bytes after a UF2 block payload as unknown coverage. Thanks @Plastic-time.
 - Report nonzero UF2 padding between the two metadata locations without dropping the declared firmware payload. [#25599](https://github.com/morluto/rea/pull/25599). Thanks @2SinceJuly.
 
@@ -2194,6 +2202,8 @@
 ### Features
 
 - Export artifact comparison changes as JSON Lines with a final Evidence metadata record. [#24482](https://github.com/morluto/rea/issues/24482).
+
+- Read a byte range from a local file with `read_file_bytes`. The result includes hex, ASCII and the SHA-256 of the whole file. If the range extends past the end, the error gives the file size and bytes remaining. [#21122](https://github.com/morluto/rea/pull/21122). Thanks @imawais004.
 
 - Show which tools passed the checks for native programs in `rea doctor --json`. A working Android setup can be healthy even when no tool is available for a Windows executable. [#4815](https://github.com/morluto/rea/issues/4815).
 

@@ -470,6 +470,17 @@ it.each([
   },
 );
 
+it("refuses a PT_NOTE that starts inside compressed note storage", async () => {
+  const bytes = compressedElfNoteSectionFixture(64, true, "both");
+  bytes.writeBigUInt64LE(bytes.readBigUInt64LE(64 + 8) + 4n, 64 + 8);
+  await expect(parse(bytes)).rejects.toThrow(
+    expect.objectContaining({
+      kind: "unsupported",
+      message: expect.stringMatching(/compressed.*note/iu),
+    }),
+  );
+});
+
 it("still checks an independent PT_NOTE beside an exact compressed-note alias", async () => {
   const original = compressedElfNoteSectionFixture(64, true, "both");
   const alias = original.subarray(64, 120);

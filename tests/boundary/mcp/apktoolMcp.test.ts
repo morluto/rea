@@ -1,15 +1,13 @@
+import { providerlessMcp } from "../../support/mcp/providerlessMcp.js";
 import { availableFixtureProvider } from "../../fixtures/analysisExecution.js";
 import type { RequestAnalysisPort } from "../../../src/ports/AnalysisProvider.js";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it } from "vitest";
 
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import type { ApktoolRequest } from "../../../src/domain/apktool/apktoolResourceAnalysis.js";
 import { ok } from "../../../src/domain/result.js";
-import { createServer } from "../../../src/server/createServer.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { assertAdvertisedMcpContracts } from "./mcpContractHarness.js";
-import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const identity = { id: "apktool", name: "Apktool", version: "2.7.0-dirty" };
 
@@ -78,22 +76,10 @@ it("advertises exact valid Apktool schemas and records inline evidence through M
       return ok(createAnalysisExecution(results[request.operation], identity));
     },
   };
-  const session = createTestBinarySession(() => {
-    throw new Error("deep provider must not start");
+  const { client } = await providerlessMcp({
+    apktoolAnalysis: provider,
+    environment: { ...process.env },
   });
-  const server = createServer(
-    { kind: "session", session },
-    {
-      apktoolAnalysis: provider,
-      environment: { ...process.env },
-    },
-  );
-  onTestFinished(() => server.close());
-  const client = await linkFixtureClient(server, {
-    name: "apktool-boundary",
-    version: "0.0.0",
-  });
-  onTestFinished(() => client.close());
 
   const { tools } = await client.listTools();
   const names = tools.map((tool) => tool.name);

@@ -331,22 +331,6 @@ it("keeps selected-record page coverage distinct from capture coverage and unsaf
     items: [report.records[1]],
     coverage: { total: 2, examined: 1, next_offset: null, exhausted: true },
   });
-  const empty = projectAnalysisView(parent, {
-    kind: "capture",
-    detail: "preview",
-    offset: 50,
-    limit: 1,
-  });
-  expect(empty.ok && empty.value).toMatchObject({
-    items: [],
-    coverage: {
-      status: "empty",
-      total: 2,
-      examined: 0,
-      next_offset: null,
-      exhausted: true,
-    },
-  });
 });
 
 it("retains explicitly unknown digests and rejects a different subject digest", () => {

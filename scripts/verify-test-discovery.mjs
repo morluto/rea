@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
-import { readFile, stat } from "node:fs/promises";
+import { statSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 
@@ -49,7 +50,7 @@ await withVerifierFixture(temporaryFixture, async () => {
     .split("\0")
     .filter((path) => /\.(?:test|spec)\.[cm]?[jt]sx?$/u.test(path))) {
     try {
-      if ((await stat(join(root, path))).isFile()) expected.push(path);
+      if (statSync(join(root, path)).isFile()) expected.push(path);
     } catch (cause) {
       if (cause.code !== "ENOENT") throw cause;
     }

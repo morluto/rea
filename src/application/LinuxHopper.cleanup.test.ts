@@ -13,6 +13,7 @@ import {
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import * as nativeCommands from "../process/ExecFileOutput.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { interceptFileCloses } from "../../tests/support/interceptFileCloses.js";
 
 for (const boundary of ["inspection", "installation-host"] as const)
   it(`retries every retained publisher after the ${boundary} publisher close fails`, async () => {
@@ -33,18 +34,15 @@ for (const boundary of ["inspection", "installation-host"] as const)
         stdoutBytes: 30,
         stderrBytes: 0,
       });
-    const originalClose = OwnedFileHandle.prototype.close;
     const attempts = new Map<OwnedFileHandle, number>();
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        const count = (attempts.get(this) ?? 0) + 1;
-        attempts.set(this, count);
-        const isEarlier = this === attempts.keys().next().value;
-        if (count <= (isEarlier ? 3 : 4))
-          throw new Error("Fixture descriptor close remains unavailable");
-        return originalClose.call(this);
-      });
+    const close = interceptFileCloses(async ({ owner, close }) => {
+      const count = (attempts.get(owner) ?? 0) + 1;
+      attempts.set(owner, count);
+      const isEarlier = owner === attempts.keys().next().value;
+      if (count <= (isEarlier ? 3 : 4))
+        throw new Error("Fixture descriptor close remains unavailable");
+      return close();
+    });
     try {
       await expect(earlier.hashLauncher(earlierPath)).rejects.toMatchObject({
         reason: "cleanup_failed",

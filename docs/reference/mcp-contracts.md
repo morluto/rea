@@ -1804,8 +1804,12 @@ When no format route recognizes a file's content, `open_binary` and
 `inspect_artifact` report `target_unavailable` with `details.constraint`
 `file_format_rejected`, `details.file_bytes`, and `details.leading_bytes`, the
 first 16 bytes or fewer in hex. The remediation names `inspect_byte_entropy`,
-`inspect_file_strings` and `inspect_yara_matches`, which accept any file, and
-the explicit `raw-binary` load for headerless machine code.
+`inspect_file_strings`, `read_file_bytes` and `inspect_yara_matches`, which
+accept any file. Check `tools/list` before calling them. For example, the
+native pack includes `read_file_bytes`. With the files pack, run
+`rea read-file-bytes PATH --offset N --length N` from the CLI to inspect
+the same range. Use the explicit `raw-binary` load only for headerless
+machine code with a known architecture and entry point.
 
 When the caller opens a directory, `inspect_macho` and `inspect_signature`
 include `normalized_result.bundle_provenance`. It records the canonical bundle
@@ -3143,8 +3147,13 @@ package readers such as `inspect_python_wheel`. To also page through
 results with `inspect_analysis_view`, use
 `--tool-families artifact,session,views`.
 The `native` pack covers program file details such as Windows resources,
-Mach-O headers and ELF dependencies. For archives and program files in
-one session, use `--tool-families native,artifact,session`.
+Mach-O headers and ELF dependencies. It also has the objdump, Rizin and GDB
+command tools, which need those programs installed; Rizin and GDB commands
+can execute code and change files. It omits the `direct` and `enhanced`
+families, so deep-analysis tools such as `procedure_pseudo_code`, `xrefs` and
+`list_procedures` are not included. For archives and program files in one
+session, use
+`--tool-families native,artifact,session`.
 The `all` preset records the current IDs. Rerun it after an update to add new
 families, or remove `REA_MCP_TOOL_FAMILIES` to follow the default automatically.
 The pack names are setup shortcuts only. See the

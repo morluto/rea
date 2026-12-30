@@ -112,10 +112,16 @@ const cases: readonly {
   },
 ];
 
-it.each(cases)(
+it.concurrent.for(cases)(
   "matches Node package resolution for $name",
-  async ({ metadata, index, specifier = "fixture", extraFiles = {} }) => {
-    const root = await createTestTempDirectory("rea-package-precedence-");
+  async (
+    { metadata, index, specifier = "fixture", extraFiles = {} },
+    { onTestFinished },
+  ) => {
+    const root = await createTestTempDirectory(
+      "rea-package-precedence-",
+      onTestFinished,
+    );
     const files = {
       ...extraFiles,
       "package.json": JSON.stringify({

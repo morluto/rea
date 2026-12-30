@@ -472,6 +472,17 @@ it("refuses damaged gzip data and compressed files that hold no module", async (
   );
 });
 
+it("refuses a chunk whose required alignment bytes are missing", async () => {
+  const bytes = erlangBeamChunksFixture([["Test", Buffer.of(0)]]).subarray(
+    0,
+    -2,
+  );
+  bytes.writeUInt32BE(bytes.length - 8, 4);
+  await expect(parse(bytes)).rejects.toMatchObject({
+    failure: { kind: "malformed", format: "beam" },
+  });
+});
+
 it("reports nonzero alignment padding as unknown coverage", async () => {
   const clean = await parse(
     erlangBeamChunksFixture([["Test", Buffer.of(0x62)]]),

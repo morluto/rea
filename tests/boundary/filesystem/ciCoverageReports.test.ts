@@ -1,3 +1,4 @@
+import { hash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
 
@@ -81,6 +82,31 @@ it("preserves Istanbul's fallback for non-numeric scalar counts on either side",
   const statement = { s: { 0: null }, f: { 0: 6 }, b: { 0: [2, 0] } };
   const fn = { s: { 0: 4 }, f: { 0: null }, b: { 0: [2, 0] } };
   expect(results).toEqual([statement, statement, fn, fn]);
+});
+
+it("drops unmatched trailing locations when both indexed shards have short hit tables", async () => {
+  const { provider } = await packedCoverage();
+  const encode = (value: unknown) =>
+    zstdCompressSync(JSON.stringify(value)).toString("base64");
+  const paths = ["empty.ts", "partial.ts"];
+  const empty = [[], []];
+  const locations = encode([paths, [[101], [101, 101]], empty, empty]);
+  const counters = encode([
+    hash("sha256", JSON.stringify(paths)),
+    [0, 1],
+    [
+      [[], [], []],
+      [[3], [], []],
+    ],
+  ]);
+  const report = `v20:${locations}:${counters}`;
+  provider.generateReports = async (map) => {
+    expect(map.fileCoverageFor("empty.ts").statementMap).toEqual({});
+    const partial = map.fileCoverageFor("partial.ts");
+    expect(Object.keys(partial.statementMap)).toEqual(["0"]);
+    expect(partial.getLineCoverage()).toEqual({ 1: 6 });
+  };
+  await provider.mergeReports([report, report]);
 });
 
 it("shares merged line hits and threshold summaries only during read-only reporting", async () => {

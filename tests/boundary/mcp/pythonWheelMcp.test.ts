@@ -1,3 +1,4 @@
+import { cancelledToolCall } from "../../support/mcp/cancelledToolCall.js";
 import { expectInspectionHints } from "../../support/mcp/fileInspection.js";
 import { pythonWheelSchema } from "../../../src/domain/python/wheel.js";
 import { budgetedSummaryOf } from "../../fixtures/mcpClientProjection.js";
@@ -28,10 +29,11 @@ import {
   type TestMcp,
 } from "../../support/mcp/mcpFixture.js";
 import { testDeliveryEnvironment } from "../../support/completeEvidenceByDefault.js";
-import { parseEvidence } from "../../../src/domain/evidence.js";
 import { isRecord } from "../../../src/kernel/isRecord.js";
-import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";
-import { observeToolCall } from "../../support/mcpToolCallObserver.js";
+import {
+  cancelledViewScan,
+  watchRows,
+} from "../../support/mcp/cancelledViewScan.js";
 
 const wheelContract = contractNamed(
   PYTHON_WHEEL_TOOL_CONTRACTS,
@@ -217,10 +219,7 @@ mcpTest(
       name: "inspect_python_wheel",
       arguments: { path, detail: "complete", max_verified_bytes: 0 },
     };
-    const controller = new AbortController();
-    const reason = new Error("cancel wheel RECORD reconciliation");
-    const queued = phaseArrival();
-    const observed = observeToolCall(request.name, { kind: "none" });
+    const cancelled = cancelledToolCall(client, request);
     const delivery = vi.spyOn(
       ToolResultDelivery.prototype,
       "toPartialErrorToolResult",
@@ -233,8 +232,7 @@ mcpTest(
     ) {
       if (typeof value === "string" && candidates.has(value)) {
         if (visited.size === 0) {
-          setImmediate(() => controller.abort(reason));
-          queued.arrive();
+          cancelled.cancelNextTurn();
         }
         add.call(visited, value);
       }
@@ -243,26 +241,14 @@ mcpTest(
     const restore = () => {
       scan.mockRestore();
       delivery.mockRestore();
-      observed.restore();
     };
-    onTestFinished(() => {
-      controller.abort();
-      restore();
-    });
+    onTestFinished(restore);
 
-    const pending = settledCause(
-      client.callTool(request, { signal: controller.signal }),
-    );
-    await queued.reached(pending, reason.message);
-    expect.soft(await pending).toMatchObject({
-      code: "REQUEST_TIMEOUT",
-      message: expect.stringContaining(reason.message),
-    });
-    await observed.settled(new Promise<never>(() => undefined), request.name);
+    await cancelled.run();
     const [prepared] = delivery.mock.results;
     restore();
     expect.soft(visited.size).toBeLessThan(count);
-    expect(observed.replies).toHaveLength(0);
+    expect(cancelled.replies).toHaveLength(0);
     expect(recordIds()).toEqual(before);
     if (prepared?.type !== "return")
       throw new Error("Expected cancellation delivery");
@@ -315,94 +301,22 @@ mcpTest(
     );
     const contents = parent.normalized_result.contents;
     expect(contents).toHaveLength(527);
-    const recordIds = () =>
-      owner.recordsForAnalysis().map(({ evidence_id }) => evidence_id);
-    const before = recordIds();
-    expect(before).toContain(parent.evidence_id);
-    const request = {
-      name: "inspect_analysis_view",
-      arguments: {
-        source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
-        view: { kind: "summary" },
-      },
-    };
-    const controller = new AbortController();
-    const reason = new Error("cancel retained wheel summary");
-    const queued = phaseArrival();
-    const observed = observeToolCall(request.name, { kind: "none" });
-    const sampleIndexes = [
-      0,
-      Math.floor(contents.length / 2),
-      contents.length - 1,
-    ];
-    const isContents = (rows: readonly unknown[]) =>
-      rows.length === contents.length &&
-      sampleIndexes.every((index) => {
-        const row = rows[index];
-        return isRecord(row) && row.path === contents[index]?.path;
-      });
-    let visited = 0;
-    const visit = () => {
-      if (++visited !== 1) return;
-      setImmediate(() => controller.abort(reason));
-      queued.arrive();
-    };
-    const filterRows = Array.prototype.filter;
-    const filter = vi
-      .spyOn(Array.prototype, "filter")
-      .mockImplementation(function (this: unknown[], predicate, receiver) {
-        if (!isContents(this))
-          return filterRows.call(this, predicate, receiver);
-        return filterRows.call(this, (row, index, rows) => {
-          visit();
-          return predicate.call(receiver, row, index, rows);
-        });
-      });
-    const enumerateRows = Array.prototype.values;
-    const values = vi
-      .spyOn(Array.prototype, "values")
-      .mockImplementation(function (this: unknown[]) {
-        const iterator = enumerateRows.call(this);
-        if (!isContents(this)) return iterator;
-        const next = iterator.next.bind(iterator);
-        iterator.next = () => {
-          const step = next();
-          if (!step.done) visit();
-          return step;
-        };
-        return iterator;
-      });
-    onTestFinished(() => {
-      controller.abort();
-      filter.mockRestore();
-      values.mockRestore();
-      observed.restore();
+    const retry = await cancelledViewScan({
+      client,
+      session: owner,
+      parent,
+      total: contents.length,
+      watch: (visit) =>
+        (["filter", "values"] as const).map((method) =>
+          watchRows(
+            contents,
+            method,
+            (row) => (isRecord(row) ? row.path : undefined),
+            visit,
+          ),
+        ),
     });
-    const pending = settledCause(
-      client.callTool(request, { signal: controller.signal }),
-    );
-    await queued.reached(pending, "cancel during wheel contents scan");
-    expect(await pending).toMatchObject({
-      code: "REQUEST_TIMEOUT",
-      message: expect.stringContaining(reason.message),
-    });
-    await observed.settled(
-      new Promise<never>(() => undefined),
-      "wheel summary cancellation",
-    );
-    observed.restore();
-    values.mockRestore();
-    filter.mockRestore();
-    expect.soft(visited).toBeLessThan(contents.length);
-    expect.soft(observed.replies).toEqual([]);
-    expect(recordIds()).toEqual(before);
-    await expect(client.ping()).resolves.toEqual({});
-
-    const retry = await client.callTool(request);
-    expect(retry.isError).not.toBe(true);
-    expect(
-      parseEvidence(retry.structuredContent).normalized_result,
-    ).toMatchObject({
+    expect(retry.normalized_result).toMatchObject({
       parent_evidence_id: parent.evidence_id,
       summary: {
         native_extension_count: 2,

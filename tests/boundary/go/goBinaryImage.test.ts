@@ -8,8 +8,8 @@ import {
 import { readGoBinaryImageFromHandle } from "../../../src/go/GoBinaryImage.js";
 import { BinaryResourceFailure } from "../../../src/domain/binaryContainer.js";
 import { readMachoImage } from "../../../src/domain/apple/machoImage.js";
+import { readGoFixture } from "../../fixtures/go/readImage.js";
 import {
-  readGoFixture,
   createGoBinaryFixture,
   createGoCrossLoadPointerFixture,
   createGoPeHeaderPointerFixture,

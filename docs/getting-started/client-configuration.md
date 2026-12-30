@@ -166,16 +166,17 @@ npx rea-agents@latest setup --client cursor --tool-pack web
 ```
 
 Replace `cursor` with your app's setup ID. For a Windows, Mac or Linux
-program file, use `--tool-pack native`. If the program is still inside an
-archive or installer, use `--tool-pack files` to inspect its contents first.
+program file, use `--tool-pack native`. It reads file details and text strings
+and can run objdump, Rizin or GDB if you have them; Rizin and GDB commands can
+run code and change files. It leaves out deep analysis with tools such as
+Ghidra, so keep all tools if you want pseudocode or cross-references. To look
+inside an archive or installer, use `--tool-pack files`.
 To reopen a saved Evidence bundle and read selected pages of results,
 use `--tool-pack evidence`. You can also choose `android`, `web`, `dotnet`
 or `firmware`.
 
+Setup does not ask about this on its own. A new setup starts with all tools.
 Use `--tool-pack choose` for a guided choice in a terminal.
-Interactive setup offers this choice automatically
-when you select only Cline clients and have no explicit family or catalog
-setting. Press Enter to keep your settings. A new setup starts with all tools.
 
 Review the change, save any work you need from your session and restart your
 app. To switch back, rerun the command with `--tool-pack all`. Each choice
@@ -1013,7 +1014,9 @@ registration policy.
 Ownership depends on launcher evidence, including for a hand-written `rea`
 entry. A launcher of another installed `rea-agents` package or runtime remains
 owned with a stale state, so setup can migrate it to the selected installation;
-setup backs the settings file up before replacing the entry. Foreign or
+setup backs the settings file up before replacing the entry. When the other
+package is a complete copy of the same build and uses the same runtime, doctor
+reports the entry as aligned, because it starts the same server. Foreign or
 unresolved launchers remain unchanged. For a missing launcher, follow the
 recovery guidance under [Launchers and PATH](#launchers-and-path). For a
 foreign entry, verify the launcher, then rename or remove the entry and rerun
@@ -1612,11 +1615,11 @@ computer. It does not import `mcp.json` from the data directory, and it does
 not attach a stdio server running on this machine. Setup does not call the
 account connector API, does not write a registration file, and does not report
 the data directory as aligned. Ask the Grok Bot chat to add a custom MCP
-server named `rea` that runs on the Bot's computer. Replace `VERSION` with the
-REA package version you want that server to run.
+server named `rea` that runs on the Bot's computer. To keep that server on one
+release, replace `latest` with its version.
 
 ```bash
-npx -y rea-agents@VERSION mcp
+npx -y rea-agents@latest mcp
 ```
 
 Do not put credentials in that command or its arguments. `rea doctor --client grok_bot`
