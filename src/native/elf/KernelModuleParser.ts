@@ -271,6 +271,7 @@ const versionsRecordLayout = (bits: 32 | 64) =>
 
 const RELATIVE_VERSION_HEADER_BYTES = 8;
 const RELATIVE_VERSIONS_END_BYTES = RELATIVE_VERSION_HEADER_BYTES + 1;
+const RELATIVE_VERSION_ALIGNMENT = 4;
 
 const relativeVersionSpans = async (
   stored: Buffer,
@@ -281,8 +282,10 @@ const relativeVersionSpans = async (
 ): Promise<
   readonly { readonly start: number; readonly bytes: number }[] | null
 > => {
-  const end = stored.length - RELATIVE_VERSIONS_END_BYTES;
-  if (end < 0 || stored.subarray(end).some((byte) => byte !== 0)) return null;
+  const latestEnd = stored.length - RELATIVE_VERSIONS_END_BYTES;
+  const end = latestEnd - (latestEnd % RELATIVE_VERSION_ALIGNMENT);
+  if (latestEnd < 0 || stored.subarray(end).some((byte) => byte !== 0))
+    return null;
   const spans: { start: number; bytes: number }[] = [];
   let start = 0;
   let checkpoint = STRING_SCAN_CHECKPOINT_BYTES;
@@ -294,7 +297,8 @@ const relativeVersionSpans = async (
     const bytes = reader.u32(start);
     const name = start + RELATIVE_VERSION_HEADER_BYTES;
     const next = start + bytes;
-    if (bytes % 4 !== 0 || next <= name || next > end) return null;
+    if (bytes % RELATIVE_VERSION_ALIGNMENT !== 0 || next <= name || next > end)
+      return null;
     if (!stored.subarray(name, next).includes(0)) return null;
     exceeds(scanned + spans.length + 1, maxEntries);
     spans.push({ start, bytes });

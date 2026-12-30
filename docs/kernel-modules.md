@@ -81,7 +81,8 @@ as `.modinfo` keys and values.
 
 Ubuntu 6.8 kernels patch `struct modversion_info` to allow longer names. Each
 record holds a `u32` offset to the next record, a `u32` CRC and a NUL-padded
-name, and nine zero bytes end the table. These tables have the layout
+name. Nine zero bytes end the table, plus up to three more for alignment, as in
+s390x modules. These tables have the layout
 `u32_next_u32_crc_name`, `entry_bytes: null` and 8-character CRCs; each entry's
 `location.bytes` is its own size. The layout is used only when the section size
 is not a multiple of 64 and the records reach the end exactly.

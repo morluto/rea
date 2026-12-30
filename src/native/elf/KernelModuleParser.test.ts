@@ -285,6 +285,42 @@ it.each([
   },
 );
 
+const UBUNTU_S390X_MODULE_LAYOUT_VERSIONS =
+  "00000018565f04126d6f64756c655f6c61796f757400000000000000000000000000";
+
+it("reads the two-byte aligned __versions table of an Ubuntu 6.8 s390x module", async () => {
+  const report = await parse(
+    kernelModuleFixture({
+      little: false,
+      versions: Buffer.from(
+        `${UBUNTU_S390X_MODULE_LAYOUT_VERSIONS}0000`,
+        "hex",
+      ),
+    }),
+  );
+  expect(report.coverage.status).toBe("complete");
+  expect(report.versions).toMatchObject({
+    status: "present",
+    layout: "u32_next_u32_crc_name",
+    entries: [{ crc_hex: "565f0412", name: "module_layout" }],
+  });
+});
+
+it.each([
+  [3, "present"],
+  [4, "malformed"],
+] as const)(
+  "reports variable-length __versions with %i alignment bytes as %s",
+  async (padding, status) => {
+    const versions = Buffer.concat([
+      relativeModversions([{ crc: 1, name: "printk" }], true),
+      Buffer.alloc(padding),
+    ]);
+    const report = await parse(kernelModuleFixture({ versions }));
+    expect(report.versions?.status).toBe(status);
+  },
+);
+
 it("counts variable-length version records against the entry budget", async () => {
   const versions = relativeModversions(
     ["a", "b", "c"].map((name) => ({ crc: 1, name })),
