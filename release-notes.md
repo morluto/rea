@@ -4276,6 +4276,7 @@
 * **tests:** keep environment projection out of browser capture fixtures ([#26540](https://github.com/morluto/rea/issues/26540)) ([7046bb9](https://github.com/morluto/rea/commit/7046bb95c8f4ae7a6f7b47c7fed6ebe5fd976382))
 * **tests:** keep full CLI registration out of worker startup ([#23469](https://github.com/morluto/rea/issues/23469)) ([71f22ac](https://github.com/morluto/rea/commit/71f22acddd4d28227eb747953c4c306a4925e3c3))
 * **tests:** load MCP contracts during local server startup ([#26160](https://github.com/morluto/rea/issues/26160)) ([f7c2820](https://github.com/morluto/rea/commit/f7c2820693c126026549a4d81d565de0297ed76c))
+* **tests:** load the Go image reader only in tests that use it ([#26611](https://github.com/morluto/rea/issues/26611)) ([5f8debc](https://github.com/morluto/rea/commit/5f8debc3ee2ca865eabef2c5122b9b04d4516274))
 * **tests:** load the worker cleanup host only on macOS ([#23931](https://github.com/morluto/rea/issues/23931)) ([3a5e7b3](https://github.com/morluto/rea/commit/3a5e7b3d309f7409cb122132278a2785761b85cb))
 * **tests:** prepare CLI startup import markers once per process ([#23373](https://github.com/morluto/rea/issues/23373)) ([fbd86db](https://github.com/morluto/rea/commit/fbd86dbe22219e5be3cf16ff52237b4398f73c18))
 * **tests:** project MCP fixture output schemas on first use ([#23318](https://github.com/morluto/rea/issues/23318)) ([c086d76](https://github.com/morluto/rea/commit/c086d7659c155e2d0c0cfaeb5d124119721ff622))
