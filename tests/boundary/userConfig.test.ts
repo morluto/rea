@@ -770,3 +770,9 @@ function tempHome(): string {
   roots.push(path);
   return path;
 }
+
+it("requires an absolute Zword command in persistent settings", () => {
+  const settings = { REA_ZWORD_COMMAND: process.execPath };
+  expect(parseUserConfig(settings)).toEqual({ ok: true, value: settings });
+  expect(parseUserConfig({ REA_ZWORD_COMMAND: "bin/zword" }).ok).toBe(false);
+});

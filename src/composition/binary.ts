@@ -10,6 +10,7 @@ import { GhidraProvider } from "../ghidra/GhidraProvider.js";
 import { BinaryNinjaProvider } from "../binaryNinja/BinaryNinjaProvider.js";
 import { createIdaMcpConnection } from "../ida/IdaMcpConnection.js";
 import { IdaProvider } from "../ida/IdaProvider.js";
+import { ZwordProvider } from "../zword/ZwordProvider.js";
 import { KunaProvider } from "../kuna/KunaProvider.js";
 import type { Logger } from "pino";
 import { auxiliaryAnalysisProviderDeclarations } from "./auxiliaryAnalysisProviders.js";
@@ -88,7 +89,16 @@ const composeDeepBinarySession = (
     );
   return composeBinarySession(
     new AnalysisProviderRegistry(
-      [hopper, ghidra, ida, kuna, binaryNinja],
+      [
+        hopper,
+        ghidra,
+        ida,
+        kuna,
+        binaryNinja,
+        ...(environment.REA_ZWORD_COMMAND || config.analysisProvider === "zword"
+          ? [new ZwordProvider(environment.REA_ZWORD_COMMAND ?? "")]
+          : []),
+      ],
       config.analysisProvider,
       nativeInspectionAvailable ? isAppleDispatchMetadataTarget : undefined,
     ),

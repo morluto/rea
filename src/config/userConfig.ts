@@ -17,6 +17,7 @@ export const PERSISTED_SETTINGS = [
   "HOPPER_LAUNCHER_PATH",
   "REA_WABT_BIN_DIRECTORY",
   "REA_KUNA_COMMAND",
+  "REA_ZWORD_COMMAND",
 ] as const;
 
 export type PersistedSetting = (typeof PERSISTED_SETTINGS)[number];
@@ -25,6 +26,7 @@ const PROVIDER_OWNED_ABSOLUTE_SETTINGS = [
   "REA_JADX_MCP_JAR",
   "REA_WABT_BIN_DIRECTORY",
   "REA_KUNA_COMMAND",
+  "REA_ZWORD_COMMAND",
 ] as const satisfies readonly PersistedSetting[];
 export type UserSettings = Partial<Record<PersistedSetting, string>>;
 

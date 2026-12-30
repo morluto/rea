@@ -1625,3 +1625,76 @@ it("composes the macOS Hopper Python probe outside the shared doctor host", asyn
   await composed.close?.();
   await shared.close?.();
 });
+
+it("reports Zword configuration and registers only a verified command", async () => {
+  const root = await createTestTempDirectory("rea-doctor-zword-");
+  const command = join(root, "zword");
+  for (const version of [undefined, "0.1.0", "0.2.4"]) {
+    if (version)
+      await writeFile(
+        command,
+        `#!${process.execPath}
+console.log("zword ${version}");
+`,
+        { mode: 0o700 },
+      );
+    const host = createSystemDoctorHost(
+      version ? { REA_ZWORD_COMMAND: command } : {},
+    );
+    try {
+      const inspections = await host.providerInspections?.([]);
+      const inspection = inspections?.find(({ id }) => id === "zword");
+      if (version === "0.1.0")
+        expect(inspection?.checks[0]?.remediation).toContain("Zword 0.2.4");
+      expect(inspection).toMatchObject({
+        configured: !!version,
+        available: version === "0.2.4",
+        providerVersion: version === "0.2.4" ? version : null,
+      });
+      expect(
+        providerRegistrationEnvironment(inspections ?? []).REA_ZWORD_COMMAND,
+      ).toBe(version === "0.2.4" ? command : undefined);
+    } finally {
+      await host.close?.();
+    }
+  }
+});
+
+it("preserves a failing Zword version process in doctor", async () => {
+  const root = await createTestTempDirectory("rea-zword-failure-");
+  const command = join(root, "zword");
+  await writeFile(
+    command,
+    `#!${process.execPath}
+console.error("version probe failed");
+process.exitCode=7;
+`,
+    { mode: 0o700 },
+  );
+  const host = createSystemDoctorHost({ REA_ZWORD_COMMAND: command });
+  try {
+    const inspections = await host.providerInspections?.([]);
+    const inspection = inspections?.find(({ id }) => id === "zword");
+    expect(inspection).toMatchObject({
+      available: false,
+      registrationEnvironment: {},
+      checks: [
+        {
+          code: "execution_failure",
+          details: {
+            probe_failure: {
+              details: {
+                captured_output: {
+                  exit_code: 7,
+                  stderr: "version probe failed\n",
+                },
+              },
+            },
+          },
+        },
+      ],
+    });
+  } finally {
+    await host.close?.();
+  }
+});

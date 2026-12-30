@@ -715,5 +715,12 @@
       "class": "representation",
       "reason": "JSON.parse needs the complete compiler output as one JavaScript string, bounded by node:buffer constants.MAX_STRING_LENGTH."
     }
+  },
+  "src/zword/ZwordClient.ts": {
+    "\"The Zword retained output allowance\"": {
+      "class": "pending",
+      "issue": 14234,
+      "reason": "Bounds cumulative candidate inventory and pseudocode across Zword CLI pages until a caller control is available."
+    }
   }
 }
