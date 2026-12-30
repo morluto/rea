@@ -146,6 +146,114 @@ it("selects tests that mock a changed module with vi.doMock", () => {
   ]);
 });
 
+it("follows Vitest imports through local names in tests and helpers", () => {
+  const changed = "src/domain/Value.ts";
+  const direct = "src/domain/Value.test.ts";
+  const consumer = "tests/evaluation/Consumer.test.ts";
+  const alias = "tests/evaluation/Alias.test.ts";
+  const longName = "tests/evaluation/LongName.test.ts";
+  const load = 'tools.importActual<Value>("../../src/domain/Value.js")';
+  const result = plan([changed], {
+    [changed]: "export const value = 42;",
+    [direct]: 'import "./Value.js";',
+    [alias]: `import { expect, vi /* renamed */ as tools } from "vitest"; await ${load};`,
+    [longName]:
+      'import { vitest } from "vitest"; vitest.doMock("../../src/domain/Value.js");',
+    [consumer]: 'import "../support/readValue.js";',
+    "tests/support/readValue.ts": `import { vitest as tools } from 'vitest'; export const read = () => ${load};`,
+    "tests/evaluation/Foreign.test.ts": `import { vi as tools } from "other"; await ${load};`,
+    "tests/evaluation/Type.test.ts": `import type { vi as tools } from "vitest"; await ${load};`,
+    "tests/evaluation/Unrelated.test.ts": `import { type vi as tools, expect } from "vitest"; await ${load};`,
+    "tests/evaluation/Comment.test.ts": `/* import { vi as tools } from "vitest"; */ await ${load};`,
+  });
+  expect(selectedFiles(result)).toEqual([direct, alias, consumer, longName]);
+});
+
+it("keeps optional Vitest calls alongside a direct alias consumer", () => {
+  const changed = "src/domain/Value.ts";
+  const calls = [
+    "sandbox.importActual",
+    "sandbox?.importActual",
+    "sandbox.importActual?.",
+    "sandbox?.importActual?.<Value>",
+    "vi.importActual?.",
+  ];
+  const consumers = calls.map((_, i) => `tests/evaluation/Case${i}.test.ts`);
+  const result = plan([changed], {
+    [changed]: "export const value = 42;",
+    ...Object.fromEntries(
+      calls.map((call, i) => [
+        consumers[i],
+        `import { vi, vitest as sandbox } from "vitest"; await ${call}("../../src/domain/Value.js");`,
+      ]),
+    ),
+    "tests/evaluation/Other.test.ts": "export {};",
+  });
+  expect(selectedFiles(result)).toEqual(consumers);
+});
+
+it.each([
+  "service.vi?.mock",
+  'import { vi } from "other"; vi.mock?.',
+  'import { vi } from "vitest"; const stub = (vi) => vi.mock?.',
+])("does not trace an optional call through an unproven vi: %s", (call) => {
+  const changed = "tests/fixtures/card.json";
+  const result = plan([changed], {
+    [changed]: "{}",
+    "tests/evaluation/Use.test.ts": `${call}("../fixtures/card.json");`,
+    "tests/evaluation/Other.test.ts": "export {};",
+  });
+  expect(result.mode).toBe("full");
+});
+
+it.each(["vi", "vitest"])(
+  "selects a quoted %s export under its local name",
+  (name) => {
+    const changed = "src/domain/Value.ts";
+    const direct = "src/domain/Value.test.ts";
+    const alias = "tests/evaluation/Alias.test.ts";
+    expect(
+      selectedFiles(
+        plan([changed], {
+          [changed]: "export const value = 42;",
+          [direct]: 'import "./Value.js";',
+          [alias]: `import { "${name}" as sandbox } from "vitest"; await sandbox.importActual("../../src/domain/Value.js");`,
+        }),
+      ),
+    ).toEqual([direct, alias]);
+  },
+);
+
+it.each([
+  "service.tools",
+  "service?.tools",
+  "(tools: typeof service.tools) => tools",
+  "function run(tools) { return tools",
+])(
+  "keeps the full fallback with an unproven Vitest receiver: %s",
+  (receiver) => {
+    const changed = "tests/fixtures/card.json";
+    const end = receiver.startsWith("function") ? "}" : "";
+    const result = plan([changed], {
+      [changed]: "{}",
+      "tests/evaluation/Use.test.ts": `import { vi as tools } from "vitest"; tools.fn(); ${receiver}.mock("../fixtures/card.json"); ${end}`,
+      "tests/evaluation/Unrelated.test.ts": "export {};",
+    });
+    expect(result.mode).toBe("full");
+  },
+);
+
+it("does not narrow the run when an imported receiver can be shadowed", () => {
+  const changed = "src/domain/Value.ts";
+  const result = plan([changed], {
+    [changed]: "export const value = 42;",
+    "src/domain/Value.test.ts": 'import "./Value.js";',
+    "tests/evaluation/Use.test.ts":
+      'import { vi as tools } from "vitest"; const stub = (tools) => tools.mock("../../src/domain/Value.js");',
+  });
+  expect(result.mode).toBe("full");
+});
+
 it("traces static template literals in Vitest mock imports", () => {
   const changed = "src/domain/Value.ts";
   const direct = "src/domain/Value.test.ts";

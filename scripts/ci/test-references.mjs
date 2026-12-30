@@ -2,6 +2,7 @@ import { posix } from "node:path";
 
 import {
   callOpenAfterTypeArguments,
+  isMemberAccess,
   quotedSourceText,
   tokenize,
 } from "../verify/source-tokens.mjs";
@@ -103,17 +104,75 @@ const vitestImports = [
   "importActual",
   "importMock",
 ];
-const vitestSpecifiers = function* (source, tokens, literals) {
-  if (!vitestImports.some((method) => source.includes(method))) return;
+const vitestReceivers = (source, tokens) => {
+  const names = new Map();
+  if (!source.includes("vitest")) return names;
   for (let index = 0; index < tokens.length; index += 1) {
-    if (tokens[index].kind !== "id" || tokens[index].text !== "vi") continue;
-    if (tokens[index + 1]?.text !== ".") continue;
-    const method = tokens[index + 2]?.text;
-    if (!vitestImports.includes(method)) continue;
-    const open = callOpenAfterTypeArguments(tokens, index + 3);
+    if (tokens[index].text !== "import") continue;
+    let open = index + 1;
+    if (tokens[open]?.kind === "id" && tokens[open + 1]?.text === ",")
+      open += 2;
+    if (tokens[open]?.text !== "{") continue;
+    let end = open + 1;
+    while (end < tokens.length && tokens[end].text !== "}") end += 1;
+    if (
+      tokens[end + 1]?.text !== "from" ||
+      tokens[end + 2]?.kind !== "string" ||
+      quotedSourceText(source, tokens[end + 2]) !== "vitest"
+    )
+      continue;
+    for (let i = open + 1; i < end; i += 1) {
+      if (i !== open + 1 && tokens[i - 1].text !== ",") continue;
+      const imported =
+        tokens[i].kind === "string"
+          ? quotedSourceText(source, tokens[i])
+          : tokens[i].text;
+      if (imported !== "vi" && imported !== "vitest") continue;
+      const local = tokens[i + 1].text === "as" ? tokens[i + 2] : tokens[i];
+      if (local?.kind === "id") names.set(local.text, local);
+    }
+    index = end;
+  }
+  if (names.size) {
+    for (let index = 0; index < tokens.length; index += 1) {
+      const token = tokens[index];
+      if (token.kind !== "id" || !names.has(token.text)) continue;
+      if (
+        token === names.get(token.text) ||
+        isMemberAccess(tokens[index - 1]) ||
+        isMemberAccess(tokens[index + 1])
+      )
+        continue;
+      names.set(token.text, undefined);
+    }
+  }
+  return names;
+};
+
+const vitestSpecifiers = function* (source, tokens, literals, uncertain) {
+  if (!vitestImports.some((method) => source.includes(method))) return;
+  let receivers;
+  for (let index = 0; index < tokens.length; index += 1) {
+    const receiver = tokens[index];
+    if (receiver.kind !== "id" || !isMemberAccess(tokens[index + 1])) continue;
+    if (!vitestImports.includes(tokens[index + 2]?.text)) continue;
+    const call = tokens[index + 3]?.text === "?." ? index + 4 : index + 3;
+    const open = callOpenAfterTypeArguments(tokens, call);
     if (open === undefined || !endsArgument(tokens, open + 1)) continue;
     const specifier = literals.get(open + 1);
-    if (specifier !== undefined) yield moduleUrlPath(specifier);
+    if (specifier === undefined) continue;
+    const path = moduleUrlPath(specifier);
+    const directVi =
+      receiver.text === "vi" &&
+      tokens[index + 1].text === "." &&
+      call === index + 3;
+    if (!directVi) {
+      if (isMemberAccess(tokens[index - 1])) continue;
+      receivers ??= vitestReceivers(source, tokens);
+      if (!receivers.has(receiver.text)) continue;
+      if (!receivers.get(receiver.text)) uncertain.add(path);
+    }
+    yield path;
   }
 };
 
@@ -166,9 +225,11 @@ export const referencesOf = (path, source) => {
     )
       literals.set(index, value);
   });
+  const uncertain = new Set();
+  const ambiguousImports = [];
   const imports = [
     ...moduleSpecifiers(source, tokens, literals, path.endsWith(".cjs")),
-    ...vitestSpecifiers(source, tokens, literals),
+    ...vitestSpecifiers(source, tokens, literals, uncertain),
   ]
     .filter(
       (specifier) => specifier.startsWith("./") || specifier.startsWith("../"),
@@ -177,10 +238,13 @@ export const referencesOf = (path, source) => {
       const target = posix.normalize(
         posix.join(posix.dirname(path), specifier),
       );
-      return [target, target.replace(/\.(m?)js$/u, ".$1ts")];
+      const paths = [target, target.replace(/\.(m?)js$/u, ".$1ts")];
+      if (uncertain.has(specifier)) ambiguousImports.push(...paths);
+      return paths;
     });
   return {
     imports,
+    ambiguousImports,
     literalPaths: new Set(literals.values()),
     fixtureDirectories,
   };
