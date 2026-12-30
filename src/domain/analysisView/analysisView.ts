@@ -44,6 +44,7 @@ import {
 } from "./devicetreeView.js";
 import { projectEspNvsView } from "./espNvsView.js";
 import { projectFirmwareMmioView } from "./firmwareMmioView.js";
+import { projectFirmwareArchitectureCandidatesView } from "./firmwareArchitectureCandidatesView.js";
 import { projectFirmwareVectorTableView } from "./firmwareVectorTableView.js";
 import {
   prepareLabviewSectionProjector,
@@ -497,6 +498,8 @@ const retainedViewProjectors: {
   inspect_esp_nvs: projectEspNvsView,
   inspect_firmware_mmio: projectFirmwareMmioView,
   inspect_firmware_vector_table: projectFirmwareVectorTableView,
+  inspect_firmware_architecture_candidates:
+    projectFirmwareArchitectureCandidatesView,
   inspect_labview_artifact: projectLabviewArtifactView,
   inspect_uefi_firmware: projectUefiFirmwareView,
   extract_uefi_firmware: projectUefiExtractionView,

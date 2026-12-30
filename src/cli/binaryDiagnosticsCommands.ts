@@ -776,7 +776,7 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "Propose CPU architecture, endianness, and Cortex-M load-base candidates for a firmware blob without opening a disassembler",
-      ...singleCallerPath,
+      ...pathWithEvidence,
       fields: {
         path: {
           description:
@@ -798,7 +798,7 @@ export const registerBinaryDiagnosticsCommands = (
         },
       },
     },
-    inspectWithService(
+    deliverWithService(
       async () =>
         (
           await import("../composition/binaryDiagnostics/firmwareArchitectureCandidates.js")
