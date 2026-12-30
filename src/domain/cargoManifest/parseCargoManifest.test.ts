@@ -395,6 +395,73 @@ helper = { path = "../helper", version = "1.2" }
   });
 });
 
+describe("Cargo resolver value types", () => {
+  it.each([
+    [
+      "[workspace]\nresolver = 2",
+      "/workspace/resolver",
+      "invalid-manifest-form",
+    ],
+    [
+      '[package]\nname = "demo"\nresolver.workspace = true',
+      "/package/resolver",
+      "invalid-package-table",
+    ],
+    [
+      '[project]\nname = "demo"\nresolver = false',
+      "/project/resolver",
+      "invalid-package-table",
+    ],
+  ])(
+    "marks coverage partial for a malformed resolver in %s",
+    (toml, pointer, code) => {
+      const value = read(toml);
+      expect(value.workspace.resolver).toBeNull();
+      expect(value.diagnostics).toMatchObject([
+        { source_pointer: pointer, code },
+      ]);
+      expect(value.source_coverage.status).toBe("partial");
+    },
+  );
+
+  it("keeps a valid package resolver when the workspace resolver is malformed", () => {
+    const value = readDemo(`resolver = "2"
+[workspace]
+resolver = 3`);
+    expect(value.workspace.resolver).toBe("2");
+    expect(value.diagnostics).toMatchObject([
+      { source_pointer: "/workspace/resolver" },
+    ]);
+    expect(value.summary.diagnostics).toBe(1);
+  });
+
+  it.each(["package", "project"])(
+    "continues checking [%s] after a workspace resolver is selected",
+    (section) => {
+      const value = read(
+        `[workspace]\nresolver = "3"\n[${section}]\nname = "demo"\nresolver = 2`,
+      );
+      expect(value.workspace.resolver).toBe("3");
+      expect(value.source_coverage.status).toBe("partial");
+      expect(value.diagnostics).toMatchObject([
+        {
+          code: "invalid-package-table",
+          source_pointer: `/${section}/resolver`,
+        },
+      ]);
+    },
+  );
+  it("keeps both malformed resolver locations while retaining no string", () => {
+    const value = readDemo(`resolver = false\n[workspace]\nresolver = [2]`);
+    expect(value.workspace.resolver).toBeNull();
+    expect(value.source_coverage.status).toBe("partial");
+    expect(value.diagnostics).toMatchObject([
+      { source_pointer: "/workspace/resolver", code: "invalid-manifest-form" },
+      { source_pointer: "/package/resolver", code: "invalid-package-table" },
+    ]);
+  });
+});
+
 describe("parseCargoManifest field validation", () => {
   it("reads the singular workspace.exclude field", () => {
     const value = read(`

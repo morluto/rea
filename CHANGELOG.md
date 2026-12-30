@@ -155,6 +155,8 @@
 
 - Report the saved snapshot path when a batch is cancelled after publication.
 
+- Report non-string Cargo resolver declarations at their source locations and keep any declared string. [#25692](https://github.com/morluto/rea/pull/25692) Thanks @2SinceJuly.
+
 - Distinguish Go string literals omitted by an output limit from incomplete string discovery in retained Evidence views.
 
 - Report partial Debian package coverage when the first control paragraph lacks a package name, version, or architecture. [#25665](https://github.com/morluto/rea/pull/25665). Thanks @ShuaixinHuang.
