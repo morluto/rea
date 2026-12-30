@@ -1,6 +1,11 @@
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ArtifactReaderFailure } from "../resources/index.js";
+import { phaseGate } from "../../tests/support/lifecycleHarness.js";
+import {
+  ArtifactReaderFailure,
+  ArtifactResourceScope,
+} from "../resources/index.js";
 import * as privateRuntime from "../windows/WindowsPrivateRuntime.js";
 import {
   defaultGhidraTransport,
@@ -72,5 +77,53 @@ describe("Windows endpoint publication", () => {
       ok: false,
       error: { kind: "start", message: "Ghidra TCP endpoint is invalid" },
     });
+  });
+});
+
+describe("retained endpoint cleanup", () => {
+  it("cancels endpoint observation while retained cleanup waits", async () => {
+    const scope = new ArtifactResourceScope();
+    const cleanup = phaseGate();
+    let attempts = 0;
+    scope.retain({
+      kind: "private-runtime-root",
+      resource: "retained endpoint fixture",
+      root: {
+        path: "retained endpoint fixture",
+        close: async () => {
+          attempts++;
+          await cleanup.hold();
+        },
+      },
+    });
+    const controller = new AbortController();
+    const reason = new Error("Endpoint observation cancelled during cleanup");
+    const endpoint = { transport: "unix-socket" as const, path: "unused" };
+    const observing = observeGhidraEndpoint(endpoint, {
+      signal: controller.signal,
+      resourceScope: scope,
+      platform: "linux",
+    });
+    try {
+      await cleanup.reached(observing, "retained endpoint cleanup");
+      controller.abort(reason);
+      const outcome = await Promise.race([
+        observing,
+        nextTurn("waiting for retained endpoint cleanup" as const),
+      ]);
+      if (typeof outcome === "string") throw new Error(outcome);
+      expect(outcome).toMatchObject({
+        ok: false,
+        error: {
+          kind: "cancelled",
+          message: "Ghidra endpoint observation was cancelled",
+          cancellation: { reason },
+        },
+      });
+      expect(attempts).toBe(1);
+    } finally {
+      cleanup.release();
+      await scope.close();
+    }
   });
 });
