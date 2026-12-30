@@ -27,7 +27,10 @@ import {
   type StateEntity,
   type StateListView,
 } from "./environmentStateRules.js";
-import { counterAt, withCounter } from "./environmentStateCounters.js";
+import {
+  counterAt,
+  withCounter,
+} from "../environment/environmentStateCounters.js";
 
 export type QueryParameter =
   | {

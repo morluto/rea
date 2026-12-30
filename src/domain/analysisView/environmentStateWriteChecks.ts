@@ -5,7 +5,7 @@ import { compositeKey } from "../unicodeCodePointOrder.js";
 import {
   environmentCollectionKey,
   environmentEntityKey,
-} from "./environmentStateIdentity.js";
+} from "../environment/environmentStateIdentity.js";
 import {
   succeeded,
   ownMember,

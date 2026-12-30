@@ -1,4 +1,4 @@
-import { environmentEntityKey } from "../../domain/analysisView/environmentStateIdentity.js";
+import { environmentEntityKey } from "../../domain/environment/environmentStateIdentity.js";
 import { types } from "node:util";
 import { z } from "zod";
 

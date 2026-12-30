@@ -1,7 +1,7 @@
 import {
   environmentCollectionKey,
   environmentEntityKey,
-} from "../../domain/analysisView/environmentStateIdentity.js";
+} from "../../domain/environment/environmentStateIdentity.js";
 import {
   markedDeleted,
   type StateEntity,
