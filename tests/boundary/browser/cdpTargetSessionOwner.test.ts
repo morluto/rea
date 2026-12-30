@@ -384,39 +384,31 @@ it("accepts asynchronous terminate success only after the close event", async ()
     {},
     "forced-close",
   );
-  const originalTerminate = WebSocket.prototype.terminate;
-  let forcedSocket: WebSocket | undefined;
   const close = vi
     .spyOn(WebSocket.prototype, "close")
     .mockImplementation(() => undefined);
   const terminate = vi
     .spyOn(WebSocket.prototype, "terminate")
-    .mockImplementation(function (this: WebSocket) {
-      forcedSocket = this;
-    });
+    .mockImplementationOnce(() => undefined);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  let finished = false;
-  const finishing = owner.finish(connection).finally(() => {
-    finished = true;
-  });
+  const finished = vi.fn();
+  const finishing = owner.finish(connection).finally(finished);
   try {
     await vi.advanceTimersByTimeAsync(1_000);
-    const socket = forcedSocket;
-    if (socket === undefined)
-      throw new Error("Expected a forced close attempt");
-    expect(finished).toBe(false);
-    let observedClose = false;
-    socket.once("close", () => {
-      observedClose = true;
-    });
-    originalTerminate.call(socket);
+    expect(terminate).toHaveBeenCalledTimes(1);
+    const [socket] = terminate.mock.contexts;
+    if (!(socket instanceof WebSocket))
+      throw new Error("Missing forced socket");
+    expect(finished).not.toHaveBeenCalled();
+    const observedClose = vi.fn();
+    socket.once("close", observedClose);
+    socket.terminate();
     await finishing;
-    expect(observedClose).toBe(true);
+    expect(observedClose).toHaveBeenCalledBefore(finished);
   } finally {
     vi.useRealTimers();
     close.mockRestore();
     terminate.mockRestore();
-    if (forcedSocket !== undefined) originalTerminate.call(forcedSocket);
   }
   await owner.close();
   await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
@@ -425,15 +417,9 @@ it("accepts asynchronous terminate success only after the close event", async ()
 it("clears returned inspection and shutdown cleanup status only after socket release", async () => {
   const browser = await startFakeCdpBrowser();
   const provider = new CdpBrowserProvider();
-  const originalClose = CdpConnection.prototype.close;
-  let denied = true;
   const closing = vi
     .spyOn(CdpConnection.prototype, "close")
-    .mockImplementation(function (this: CdpConnection) {
-      return denied
-        ? Promise.reject(new Error("controlled transport close failure"))
-        : originalClose.call(this);
-    });
+    .mockRejectedValue(new Error("controlled transport close failure"));
   onTestFinished(async () => {
     closing.mockRestore();
     await provider.close();
@@ -455,7 +441,9 @@ it("clears returned inspection and shutdown cleanup status only after socket rel
     throw new Error("Missing retry failure");
   expect(retry.cleanupIncomplete).toBe(true);
   expect(browser.activeConnectionCount()).toBe(1);
-  denied = false;
+  expect(closing).toHaveBeenCalledTimes(2);
+  expect(closing.mock.contexts[1]).toBe(closing.mock.contexts[0]);
+  closing.mockRestore();
   await provider.close();
   await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
   expect(result.error.cleanupIncomplete).toBe(false);
@@ -490,17 +478,15 @@ it("keeps retry aggregates incomplete until every reported socket is released", 
     {},
     "active-peer",
   );
-  const originalClose = CdpConnection.prototype.close;
-  const denied = new Set([first, second]);
-  const closing = vi
-    .spyOn(CdpConnection.prototype, "close")
-    .mockImplementation(function (this: CdpConnection) {
-      return denied.has(this)
-        ? Promise.reject(new Error("controlled mixed close failure"))
-        : originalClose.call(this);
-    });
+  const firstClose = vi
+    .spyOn(first, "close")
+    .mockRejectedValue(new Error("first socket close failed"));
+  const secondClose = vi
+    .spyOn(second, "close")
+    .mockRejectedValue(new Error("second socket close failed"));
   onTestFinished(async () => {
-    closing.mockRestore();
+    firstClose.mockRestore();
+    secondClose.mockRestore();
     await owner.finish(active);
     await owner.close();
     await browser.close();
@@ -517,7 +503,9 @@ it("keeps retry aggregates incomplete until every reported socket is released", 
   )
     throw new Error("Missing typed cleanup errors");
   expect(aggregate.cleanupResources).toEqual(["first-socket", "second-socket"]);
-  denied.delete(first);
+  expect(firstClose).toHaveBeenCalledTimes(2);
+  expect(secondClose).toHaveBeenCalledTimes(2);
+  firstClose.mockRestore();
   const mixed = await owner.retryPending().catch((cause: unknown) => cause);
   if (!(mixed instanceof AnalysisError))
     throw new Error("Missing mixed retry error");
@@ -525,7 +513,8 @@ it("keeps retry aggregates incomplete until every reported socket is released", 
   expect(aggregate.cleanupIncomplete).toBe(true);
   expect(mixed.cleanupResources).toEqual(["second-socket"]);
   await waitFor(() => expect(browser.activeConnectionCount()).toBe(2));
-  denied.clear();
+  expect(secondClose).toHaveBeenCalledTimes(3);
+  secondClose.mockRestore();
   await owner.retryPending();
   expect(errors.map((error) => error.cleanupIncomplete)).toEqual([
     false,
@@ -534,6 +523,10 @@ it("keeps retry aggregates incomplete until every reported socket is released", 
   expect(aggregate.cleanupIncomplete).toBe(false);
   expect(mixed.cleanupIncomplete).toBe(false);
   await waitFor(() => expect(browser.activeConnectionCount()).toBe(1));
+  const { targetInfos } = await active.send("Target.getTargets");
+  expect(targetInfos).toContainEqual(
+    expect.objectContaining({ targetId: "allowed-page" }),
+  );
   await owner.finish(active);
 });
 
@@ -556,16 +549,9 @@ it.each(["upgrade rejection", "last waiter cancellation"] as const)(
     const address = await listenOnLoopback(http);
 
     const owner = new CdpTargetSessionOwner();
-    const originalClose = CdpConnection.prototype.close;
-    const closeError = new Error("controlled cold socket close failure");
-    let denyClose = true;
     const closeSpy = vi
       .spyOn(CdpConnection.prototype, "close")
-      .mockImplementation(function (this: CdpConnection) {
-        return denyClose
-          ? Promise.reject(closeError)
-          : originalClose.call(this);
-      });
+      .mockRejectedValue(new Error("controlled cold socket close failure"));
     const callers = [
       { controller: new AbortController(), operation: "list_browser_targets" },
       { controller: new AbortController(), operation: "inspect_web_page" },
@@ -587,10 +573,9 @@ it.each(["upgrade rejection", "last waiter cancellation"] as const)(
     );
 
     onTestFinished(async () => {
-      denyClose = false;
+      closeSpy.mockRestore();
       for (const { controller } of callers) controller.abort();
       await Promise.allSettled(pending);
-      closeSpy.mockRestore();
       try {
         await owner.close();
       } finally {
@@ -646,7 +631,9 @@ it.each(["upgrade rejection", "last waiter cancellation"] as const)(
     );
     expect(upgrades).toBe(1);
     await expect(owner.retryPending()).rejects.toBeInstanceOf(AnalysisError);
-    denyClose = false;
+    expect(closeSpy).toHaveBeenCalledTimes(2);
+    expect(closeSpy.mock.contexts[1]).toBe(closeSpy.mock.contexts[0]);
+    closeSpy.mockRestore();
     await owner.retryPending();
     for (const failure of failures)
       expect(failure.cleanupIncomplete).toBe(false);
