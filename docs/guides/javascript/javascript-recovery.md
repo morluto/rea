@@ -152,9 +152,12 @@ allowance names the fixed limit: this release has no runtime override, and
 raising `max_heap_mb` or `analysis_timeout_ms` does not raise it. Malformed
 reports stay distinct from that size refusal. Exceeding a limit is an explicit
 failure with rollback. Selected inputs beyond the total input allowance return a
-non-retryable `resource_constraint` with `resource: "file-size"` and
-`reported_limits.maximum_input_bytes`/`remaining_input_bytes`; input that is not
-valid UTF-8 is an `invalid_format` request issue. These limits apply per
+non-retryable `resource_constraint` with `resource: "file-size"`,
+`reported_limits.maximum_input_bytes`/`remaining_input_bytes`, and a structured
+`details.refusal` with `kind: "fixed_ceiling"`, `allowance_kind: "input"`,
+and the limit in bytes. Select inputs whose combined size is at most 64 MiB.
+This release has no runtime override for the input allowance. Input that is
+not valid UTF-8 is an `invalid_format` request issue. These limits apply per
 operation and do not claim aggregate host containment across concurrent callers.
 
 See [source recovery verification](../../testing-lanes.md#javascript-source-recovery) for the focused real
