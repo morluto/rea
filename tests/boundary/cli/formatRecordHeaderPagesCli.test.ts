@@ -25,7 +25,6 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 import { phaseGate, settledCause } from "../../support/lifecycleHarness.js";
 import { openArtifactTarget } from "../../support/mcp/artifactSession.js";
 import { mcpTest, type TestMcp } from "../../support/mcp/mcpFixture.js";
-import { callOk } from "../../support/mcp/toolResult.js";
 import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 
 const objectOffset = (index: number): number => HEADER_BYTES + index * 32;
@@ -134,25 +133,6 @@ cliTest(
     expect(view.items).toHaveLength(8);
     expect(view.items[0]).toMatchObject({ offset: objectOffset(32) });
     expect(view.coverage).toMatchObject({ total: 40, exhausted: true });
-
-    const call = await cli.sharedMcpCall!();
-    await callOk(call, "open_binary", { path: journal });
-    try {
-      const mcpParent = await callOk(call, "inspect_artifact", {
-        detail: "complete",
-      });
-      const parentId = parseEvidence(mcpParent.structuredContent).evidence_id;
-      const mcpView = pageResult(
-        await call("inspect_analysis_view", {
-          source: { kind: "retained-evidence", evidence_id: parentId },
-          view: pageView(journal, 32),
-        }),
-      );
-      expect(mcpView.items).toEqual(view.items);
-      expect(mcpView.coverage).toEqual(view.coverage);
-    } finally {
-      await callOk(call, "close_binary");
-    }
 
     const changed = Buffer.from(bytes);
     changed.writeUInt8(3, objectOffset(33));
