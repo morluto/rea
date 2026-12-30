@@ -436,6 +436,30 @@ const matchRecords = (
   );
 };
 
+const rejectedFromLocations = (
+  trace: MatchedTrace,
+  specification: ProcessTraceSpecification,
+  locations: readonly ProcessObservationLocation[],
+): readonly PredicateRejection[] => {
+  const sourceById = new Map(
+    specification.events.map(({ id, source }) => [id, source]),
+  );
+  const wanted = new Set(
+    locations.map(({ collection, index }) => `${collection}:${String(index)}`),
+  );
+  const rejected: PredicateRejection[] = [];
+  const seen = new Set<string>();
+  for (const { event_id, location } of trace.rawTrace) {
+    const key = `${location.collection}:${String(location.index)}`;
+    if (!wanted.has(key) || seen.has(key)) continue;
+    const source = sourceById.get(event_id);
+    if (source === undefined) continue;
+    seen.add(key);
+    rejected.push({ source, location });
+  }
+  return rejected;
+};
+
 const cardinalityFailure = (
   trace: MatchedTrace,
   specification: ProcessTraceSpecification,
@@ -465,6 +489,7 @@ type PartialOrderLanguage = Extract<
 
 const evaluateOrderingConstraints = (
   trace: MatchedTrace,
+  specification: ProcessTraceSpecification,
   language: PartialOrderLanguage,
 ): {
   readonly failure: EvaluatedSide | null;
@@ -559,20 +584,24 @@ const evaluateOrderingConstraints = (
   const unique = <T>(values: readonly T[], key: (value: T) => string): T[] => [
     ...new Map(values.map((value) => [key(value), value])).values(),
   ];
+  const locations = unique(
+    failures.flatMap(({ locations }) => locations),
+    ({ collection, index }) => `${collection}:${String(index)}`,
+  );
   return {
-    failure: failure({
-      kind: "edge",
-      message: failures.map(({ message }) => message).join(" "),
-      eventIds: unique(
-        failures.flatMap(({ eventIds }) => eventIds),
-        String,
-      ),
-      locations: unique(
-        failures.flatMap(({ locations }) => locations),
-        ({ collection, index }) => `${collection}:${String(index)}`,
-      ),
-      rawTrace: trace.rawTrace,
-    }),
+    failure: failure(
+      {
+        kind: "edge",
+        message: failures.map(({ message }) => message).join(" "),
+        eventIds: unique(
+          failures.flatMap(({ eventIds }) => eventIds),
+          String,
+        ),
+        locations,
+        rawTrace: trace.rawTrace,
+      },
+      rejectedFromLocations(trace, specification, locations),
+    ),
     uncertainty,
     satisfied,
   };
@@ -580,6 +609,7 @@ const evaluateOrderingConstraints = (
 
 const evaluateBoundary = (
   trace: MatchedTrace,
+  specification: ProcessTraceSpecification,
   kind: "prefix" | "suffix",
   expected: readonly string[],
   order: MixedTraceOrder | null,
@@ -607,13 +637,17 @@ const evaluateBoundary = (
       canonicalTraceJson(required)
     )
       continue;
-    return failure({
-      kind,
-      message: `Observed trace does not satisfy the declared ${kind}.`,
-      eventIds: expected,
-      locations: actual.map(({ location }) => location),
-      rawTrace: trace.rawTrace,
-    });
+    const locations = actual.map(({ location }) => location);
+    return failure(
+      {
+        kind,
+        message: `Observed trace does not satisfy the declared ${kind}.`,
+        eventIds: expected,
+        locations,
+        rawTrace: trace.rawTrace,
+      },
+      rejectedFromLocations(trace, specification, locations),
+    );
   }
   return order === null
     ? null
@@ -627,14 +661,27 @@ const evaluateBoundary = (
 
 const evaluatePartialOrder = (
   trace: MatchedTrace,
+  specification: ProcessTraceSpecification,
   language: PartialOrderLanguage,
   order: MixedTraceOrder | null,
 ): EvaluatedSide => {
-  const ordering = evaluateOrderingConstraints(trace, language);
+  const ordering = evaluateOrderingConstraints(trace, specification, language);
   if (ordering.failure !== null) return ordering.failure;
-  const prefix = evaluateBoundary(trace, "prefix", language.prefix, order);
+  const prefix = evaluateBoundary(
+    trace,
+    specification,
+    "prefix",
+    language.prefix,
+    order,
+  );
   if (prefix?.result.status === "fail") return prefix;
-  const suffix = evaluateBoundary(trace, "suffix", language.suffix, order);
+  const suffix = evaluateBoundary(
+    trace,
+    specification,
+    "suffix",
+    language.suffix,
+    order,
+  );
   if (suffix?.result.status === "fail") return suffix;
   const uncertain = ordering.uncertainty ?? prefix ?? suffix;
   if (uncertain !== null) return uncertain;
@@ -668,7 +715,12 @@ const evaluateMatchedTrace = (
   if (invalidCardinality !== null) return invalidCardinality;
   const order = mixedTraceOrder(trace, specification);
   if (specification.language.kind === "partial_order")
-    return evaluatePartialOrder(trace, specification.language, order);
+    return evaluatePartialOrder(
+      trace,
+      specification,
+      specification.language,
+      order,
+    );
   const ids = trace.rawTrace.map(({ event_id }) => event_id);
   let evaluation: FiniteTraceEvaluation;
   if (order === null)
@@ -684,30 +736,35 @@ const evaluateMatchedTrace = (
       });
     evaluation = mixed;
   }
-  return evaluation.status === "fail"
-    ? failure({
+  if (evaluation.status === "fail") {
+    const locations = evaluation.locationIndexes.flatMap((index) => {
+      const location = trace.rawTrace[index]?.location;
+      return location === undefined ? [] : [location];
+    });
+    return failure(
+      {
         kind: "trace",
         message:
           order === null
             ? "Observed events do not match any finite trace variant."
             : "No finite trace variant matches the event counts and order within the observed streams.",
         eventIds: evaluation.eventIds,
-        locations: evaluation.locationIndexes.flatMap((index) => {
-          const location = trace.rawTrace[index]?.location;
-          return location === undefined ? [] : [location];
-        }),
+        locations,
         rawTrace: trace.rawTrace,
-      })
-    : {
-        result: {
-          status: "pass",
-          matched_variant: evaluation.variant,
-          satisfied_constraints: [`variant:${evaluation.variant}`],
-          raw_trace: trace.rawTrace,
-        },
-        rejectedPredicates: [],
-        diagnostic: null,
-      };
+      },
+      rejectedFromLocations(trace, specification, locations),
+    );
+  }
+  return {
+    result: {
+      status: "pass",
+      matched_variant: evaluation.variant,
+      satisfied_constraints: [`variant:${evaluation.variant}`],
+      raw_trace: trace.rawTrace,
+    },
+    rejectedPredicates: [],
+    diagnostic: null,
+  };
 };
 
 export const evaluateProcessTraceSide = (
