@@ -1,3 +1,5 @@
+import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
+import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { existsSync } from "node:fs";
@@ -168,7 +170,7 @@ it("cancels queued work without releasing the active command", async () => {
   });
   const active = client.execute("list_procedures", {});
   try {
-    await started.promise;
+    await awaitAcknowledgement(started.promise, active, "Zword import");
     const controller = new AbortController();
     const waiting = client.execute(
       "list_procedures",
@@ -239,4 +241,20 @@ it("preserves version probe timeouts and diagnostics", async () => {
       capturedOutput: { stderr: "busy" },
     },
   });
+});
+
+it("preserves typed failures from the command boundary", async () => {
+  mockEngine();
+  const failure = new AnalysisInputError("list_procedures", {
+    userMessage: "Invalid document.",
+  });
+  const client = await open();
+  try {
+    vi.mocked(runner.execFileOutput).mockRejectedValueOnce(failure);
+    const result = await client.execute("list_procedures", {});
+    if (result.ok) throw new Error("Expected a failed import");
+    expect(result.error).toBe(failure);
+  } finally {
+    await client.close();
+  }
 });

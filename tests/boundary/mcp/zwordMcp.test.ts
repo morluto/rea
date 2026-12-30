@@ -1,3 +1,4 @@
+import { callOk, structured } from "../../support/mcp/toolResult.js";
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -54,27 +55,31 @@ console.log(op==="--version"?"zword 0.2.4":JSON.stringify(${JSON.stringify(repli
     const harness = await createApplicationMcpHarness({
       session: createTestBinarySession(new ZwordProvider(command)),
     });
-    const call = (name: string, args: Record<string, string> = {}) =>
-      harness.client.callTool({ name, arguments: args });
     try {
-      expect((await call("open_binary", { path })).isError).not.toBe(true);
-      expect(
-        (await call("procedure_address", { procedure: "main", document: path }))
-          .structuredContent,
-      ).toMatchObject({ normalized_result: "0x10", provider: { id: "zword" } });
+      await callOk(harness.client, "open_binary", { path });
       expect(
         (
-          await call("procedure_address", {
+          await callOk(harness.client, "procedure_address", {
             procedure: "main",
-            document: command,
+            document: path,
           })
-        ).isError,
-      ).toBe(true);
+        ).structuredContent,
+      ).toMatchObject({ normalized_result: "0x10", provider: { id: "zword" } });
+      const refused = await harness.client.callTool({
+        name: "procedure_address",
+        arguments: { procedure: "main", document: command },
+      });
+      expect(structured(refused)).toMatchObject({
+        error: { code: "invalid_request", category: "invalid_input" },
+      });
       expect(
-        (await call("procedure_pseudo_code", { procedure: "0x10" }))
-          .structuredContent,
+        (
+          await callOk(harness.client, "procedure_pseudo_code", {
+            procedure: "0x10",
+          })
+        ).structuredContent,
       ).toMatchObject({ normalized_result: "return 3;" });
-      expect((await call("close_binary")).isError).not.toBe(true);
+      await callOk(harness.client, "close_binary");
     } finally {
       await harness.close();
     }

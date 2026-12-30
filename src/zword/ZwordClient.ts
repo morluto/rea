@@ -3,6 +3,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
+import {
+  classifyProviderFailure,
+  type ProviderFailureDialect,
+} from "../providers/classifyProviderFailure.js";
 import { waitForCommandTurn } from "../process/AbortablePromise.js";
 import {
   execFileOutput,
@@ -37,52 +41,56 @@ const commandTimeout = 30000;
 const outputLimit = 8 * 1024 * 1024;
 const operationTimeout = 120000;
 
-export function zwordFailure(
+const commandOutput = (failure: ReturnType<typeof execFileOutputFailure>) =>
+  failure ? { capturedOutput: execFileFailureCapturedOutput(failure) } : {};
+
+export function zwordDialect(
   operation: string,
-  cause: unknown,
   signal?: AbortSignal,
-  deadline?: AbortSignal,
-) {
-  const failure = execFileOutputFailure(cause);
-  const details = failure
-    ? { capturedOutput: execFileFailureCapturedOutput(failure) }
-    : {};
-  if (
-    signal?.aborted &&
-    (!deadline?.aborted || signal.reason !== deadline.reason)
-  )
-    return cancelledBy(operation, signal, details);
-  if (signal?.aborted || failure?.code === "ETIMEDOUT")
-    return new AnalysisTimeoutError(
-      operation,
-      signal?.aborted ? operationTimeout : commandTimeout,
-      {
-        cause,
+): ProviderFailureDialect {
+  return {
+    providerId: "zword",
+    operation,
+    recognise(cause, { limit: _ignoredLimit, ...details }) {
+      const failure = execFileOutputFailure(cause);
+      const output = commandOutput(failure);
+      if (signal?.aborted) return cancelledBy(operation, signal, output);
+      if (failure?.code === "ETIMEDOUT")
+        return new AnalysisTimeoutError(operation, commandTimeout, {
+          ...details,
+          cause,
+          ...output,
+          remediationAction:
+            "Retry with a smaller input or choose another provider.",
+        });
+      if (failure?.outputTruncated)
+        return measuredResourceConstraint(
+          operation,
+          "transport",
+          "Zword exceeded the output limit per stream.",
+          { max_bytes: outputLimit },
+          {
+            ...details,
+            cause,
+            ...output,
+            remediationAction: "Select a smaller input or another provider.",
+          },
+        );
+      return undefined;
+    },
+    unclassified(cause, details) {
+      const failure = execFileOutputFailure(cause);
+      return new ProviderAdapterError("zword", operation, {
         ...details,
-        remediationAction:
-          "Retry with a smaller input or choose another provider.",
-      },
-    );
-  if (failure?.outputTruncated)
-    return measuredResourceConstraint(
-      operation,
-      "transport",
-      "Zword exceeded the output limit per stream.",
-      { max_bytes: outputLimit },
-      {
         cause,
-        ...details,
-        remediationAction: "Select a smaller input or another provider.",
-      },
-    );
-  return new ProviderAdapterError("zword", operation, {
-    cause,
-    ...details,
-    userMessage:
-      operation === "resolve_analysis_profile"
-        ? "Could not verify Zword 0.2.4. Check REA_ZWORD_COMMAND points to zword, not zword-mcp."
-        : "Zword could not verify a complete result for this input. Check the file and Zword version, or reopen with another provider.",
-  });
+        ...commandOutput(failure),
+        userMessage:
+          operation === "resolve_analysis_profile"
+            ? "Could not verify Zword 0.2.4. Check REA_ZWORD_COMMAND points to zword, not zword-mcp."
+            : "Zword could not verify a complete result for this input. Check the file and Zword version, or reopen with another provider.",
+      });
+    },
+  };
 }
 
 export async function runZword(
@@ -267,77 +275,99 @@ export class ZwordClient implements AnalysisClient {
         return ok(
           createAnalysisExecution([this.target.path], provider, context),
         );
-      const { rows, limitations } = await this.#procedures(signal);
-      if (operation === "list_procedures")
-        return ok(
-          createAnalysisExecution(rows, provider, {
-            ...context,
-            limitations,
-          }),
-        );
-      const selector = parameters.procedure;
-      const byAddress =
-        typeof selector === "string" && /^0x[0-9a-f]{1,16}$/iu.test(selector)
-          ? "0x" + BigInt(selector).toString(16)
-          : undefined;
-      const matches = rows.filter((r) =>
-        byAddress ? r.address === byAddress : r.value === selector,
-      );
-      const row = matches[0];
-      if (!row || matches.length !== 1)
-        return err(
-          new AnalysisInputError(operation, {
-            userMessage:
-              "Select a unique Zword procedure name or start address from list_procedures.",
-          }),
-        );
-      const address = row.address;
-      const locations = [{ kind: "address" as const, address }];
-      if (operation === "procedure_address")
-        return ok(
-          createAnalysisExecution(address, provider, {
-            ...context,
-            locations,
-            limitations,
-          }),
-        );
-      const result = decompiled.parse(
-        await this.#read(
-          signal,
-          "decompile",
-          this.target.sha256,
-          address,
-          "--no-annotations",
-          "--no-types",
-          "--no-classes",
-          "--no-debug-info",
-          "--no-pdb",
-          "--budget-ms",
-          "20000",
-        ),
-      );
-      if (BigInt(result.address) !== BigInt(address))
-        throw new Error("Wrong procedure address");
-      return ok(
-        createAnalysisExecution(result.pseudocode, provider, {
-          ...context,
-          locations,
-          sourceDescriptor: { kind: "single-function-decompile" },
-          rawResult: {
-            binary_id: this.target.sha256,
-            address,
-            artifact_id: result.decompilation.artifact_id,
-          },
-          limitations: [
-            ...limitations,
-            "Zword inferred this pseudocode from machine instructions.",
-          ],
-        }),
-      );
+      return await this.#lookup(operation, parameters, signal);
     } catch (cause) {
-      return err(zwordFailure(operation, cause, signal, deadline));
+      if (deadline.aborted && signal.reason === deadline.reason) {
+        const failure = execFileOutputFailure(cause);
+        return err(
+          new AnalysisTimeoutError(operation, operationTimeout, {
+            cause,
+            ...commandOutput(failure),
+            remediationAction:
+              "Wait for earlier requests to finish or use a smaller input.",
+          }),
+        );
+      }
+      return err(
+        classifyProviderFailure(cause, zwordDialect(operation, signal)),
+      );
     } finally {
       release();
     }
+  }
+  async #lookup(
+    operation: AnalysisOperation,
+    parameters: Readonly<Record<string, JsonValue>>,
+    signal: AbortSignal,
+  ) {
+    const context = { analysisProfile: this.profile };
+    const provider = this.profile.provider;
+    const { rows, limitations } = await this.#procedures(signal);
+    if (operation === "list_procedures")
+      return ok(
+        createAnalysisExecution(rows, provider, {
+          ...context,
+          limitations,
+        }),
+      );
+    const selector = parameters.procedure;
+    const byAddress =
+      typeof selector === "string" && /^0x[0-9a-f]{1,16}$/iu.test(selector)
+        ? "0x" + BigInt(selector).toString(16)
+        : undefined;
+    const matches = rows.filter((r) =>
+      byAddress ? r.address === byAddress : r.value === selector,
+    );
+    const row = matches[0];
+    if (!row || matches.length !== 1)
+      return err(
+        new AnalysisInputError(operation, {
+          userMessage:
+            "Select a unique Zword procedure name or start address from list_procedures.",
+        }),
+      );
+    const address = row.address;
+    const locations = [{ kind: "address" as const, address }];
+    if (operation === "procedure_address")
+      return ok(
+        createAnalysisExecution(address, provider, {
+          ...context,
+          locations,
+          limitations,
+        }),
+      );
+    const result = decompiled.parse(
+      await this.#read(
+        signal,
+        "decompile",
+        this.target.sha256,
+        address,
+        "--no-annotations",
+        "--no-types",
+        "--no-classes",
+        "--no-debug-info",
+        "--no-pdb",
+        "--budget-ms",
+        "20000",
+      ),
+    );
+    if (BigInt(result.address) !== BigInt(address))
+      throw new Error("Wrong procedure address");
+    return ok(
+      createAnalysisExecution(result.pseudocode, provider, {
+        ...context,
+        locations,
+        sourceDescriptor: { kind: "single-function-decompile" },
+        rawResult: {
+          binary_id: this.target.sha256,
+          address,
+          artifact_id: result.decompilation.artifact_id,
+        },
+        limitations: [
+          ...limitations,
+          "Zword inferred this pseudocode from machine instructions.",
+        ],
+      }),
+    );
   }
 }

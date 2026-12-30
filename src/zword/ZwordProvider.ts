@@ -1,3 +1,4 @@
+import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import { isAbsolute } from "node:path";
 import { accessSync, constants } from "node:fs";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
@@ -14,7 +15,7 @@ import {
 } from "../domain/analysisProfile.js";
 import { ok, err } from "../domain/result.js";
 import { ZWORD, ZWORD_OPERATIONS } from "./ZwordProviderMetadata.js";
-import { ZwordClient, runZword, zwordFailure } from "./ZwordClient.js";
+import { ZwordClient, runZword, zwordDialect } from "./ZwordClient.js";
 
 export class ZwordProvider implements AnalysisProviderCandidate {
   constructor(private readonly command: string) {}
@@ -126,7 +127,10 @@ export class ZwordProvider implements AnalysisProviderCandidate {
       });
     } catch (cause) {
       return err(
-        zwordFailure("resolve_analysis_profile", cause, options?.signal),
+        classifyProviderFailure(
+          cause,
+          zwordDialect("resolve_analysis_profile", options?.signal),
+        ),
       );
     }
   }
