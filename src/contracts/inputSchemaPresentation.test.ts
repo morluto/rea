@@ -111,3 +111,132 @@ it("still merges a union whose branches are all strict objects", () => {
     }),
   ).toBe(true);
 });
+
+it("follows chained descriptions inside an embedded resource scope", () => {
+  const canonical = {
+    $id: "https://example.test/root.json",
+    type: "object",
+    $defs: {
+      leaf: { type: "string", description: "Root description." },
+      sub: {
+        $id: "sub.json",
+        $defs: {
+          leaf: { type: "string", description: "Embedded description." },
+          alias: { $ref: "#/$defs/leaf" },
+        },
+      },
+    },
+    properties: {
+      field: { $ref: "sub.json#/$defs/alias" },
+    },
+  };
+  const presented = presentInputJsonSchema(canonical, () => undefined);
+  expect(presented).toHaveProperty(
+    ["properties", "field", "description"],
+    "Embedded description.",
+  );
+});
+
+it("does not flatten a root union branch defined inside an embedded resource", () => {
+  const canonical = {
+    $id: "https://example.test/root.json",
+    $defs: {
+      sub: {
+        $id: "sub.json",
+        $defs: {
+          leaf: { type: "string" },
+          branch: {
+            type: "object",
+            properties: { a: { $ref: "#/$defs/leaf" } },
+            required: ["a"],
+            additionalProperties: false,
+          },
+        },
+      },
+    },
+    anyOf: [
+      { $ref: "sub.json#/$defs/branch" },
+      {
+        type: "object",
+        properties: { b: { type: "number" } },
+        required: ["b"],
+        additionalProperties: false,
+      },
+    ],
+  };
+  const presented = presentInputJsonSchema(canonical, () => undefined);
+  expect(presented).toHaveProperty("anyOf");
+  const validate = schemaValidator();
+  expect(validate(presented, { a: "ok" })).toBe(true);
+  expect(validate(presented, { a: 123 })).toBe(false);
+  expect(validate(presented, { b: 7 })).toBe(true);
+});
+
+it("checks target resource scope when guarding root union flattening", () => {
+  const referencingEmbeddedRoot = {
+    $id: "https://example.test/root.json",
+    $defs: {
+      sub: {
+        $id: "sub.json",
+        type: "string",
+      },
+    },
+    anyOf: [
+      {
+        type: "object",
+        properties: { a: { $ref: "sub.json" } },
+        required: ["a"],
+        additionalProperties: false,
+      },
+      {
+        type: "object",
+        properties: { b: { type: "number" } },
+        required: ["b"],
+        additionalProperties: false,
+      },
+    ],
+  };
+  const flattened = presentInputJsonSchema(
+    referencingEmbeddedRoot,
+    () => undefined,
+  );
+  expect(flattened).not.toHaveProperty("anyOf");
+  const validate = schemaValidator();
+  expect(validate(flattened, { a: "ok" })).toBe(true);
+  expect(validate(flattened, { a: 1 })).toBe(false);
+
+  const embeddedReferencingRootUnion = {
+    $id: "https://example.test/root.json",
+    $defs: {
+      sub: {
+        $id: "sub.json",
+        type: "object",
+        properties: {
+          nested: { $ref: "https://example.test/root.json#/anyOf/1" },
+        },
+        required: ["nested"],
+      },
+    },
+    anyOf: [
+      {
+        type: "object",
+        properties: { wrapper: { $ref: "sub.json" } },
+        required: ["wrapper"],
+        additionalProperties: false,
+      },
+      {
+        type: "object",
+        properties: { b: { type: "number" } },
+        required: ["b"],
+        additionalProperties: false,
+      },
+    ],
+  };
+  const preserved = presentInputJsonSchema(
+    embeddedReferencingRootUnion,
+    () => undefined,
+  );
+  expect(preserved).toHaveProperty("anyOf");
+  expect(validate(preserved, { wrapper: { nested: { b: 7 } } })).toBe(true);
+  expect(validate(preserved, { wrapper: { nested: { b: "x" } } })).toBe(false);
+});

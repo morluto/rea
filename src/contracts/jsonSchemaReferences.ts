@@ -173,7 +173,7 @@ export class JsonSchemaReferences {
       if (keyword !== "$ref") continue;
       const target = this.resolve(scope, reference);
       if (target.kind === "target" && isRecord(target.value))
-        pending.push({ value: target.value, scope });
+        pending.push({ value: target.value, scope: target.scope ?? scope });
     }
   }
 

@@ -39,6 +39,7 @@ const referencedDescription = (
     const target = references.resolve(scope, value.$ref);
     if (target.kind !== "target") return undefined;
     value = target.value;
+    scope = target.scope ?? scope;
   }
   return undefined;
 };
@@ -92,14 +93,17 @@ const objectBranch = (
   branch: unknown,
 ): Readonly<Record<string, unknown>> | undefined => {
   let resolved = branch;
+  let targetScope = references.rootScope;
   if (isObject(branch) && typeof branch.$ref === "string") {
     if (Object.keys(branch).length !== 1) return undefined;
     const target = references.resolve(references.rootScope, branch.$ref);
     if (target.kind !== "target") return undefined;
     resolved = target.value;
+    targetScope = target.scope ?? references.rootScope;
   }
   return isObject(resolved) &&
-    references.enter(resolved, references.rootScope) === references.rootScope &&
+    targetScope === references.rootScope &&
+    references.enter(resolved, targetScope) === references.rootScope &&
     ![
       "$id",
       "$schema",
@@ -363,11 +367,12 @@ const flattenRootObjectUnion = (
   for (const { scope, target } of references.references())
     if (
       (target.kind === "unresolved" && target.reason === "dynamic") ||
-      (scope === references.rootScope &&
-        (target.kind !== "target" ||
-          target.path.length === 0 ||
-          target.path[0] === "anyOf" ||
-          target.path[0] === "oneOf"))
+      (target.kind !== "target"
+        ? scope === references.rootScope
+        : (target.scope ?? scope) === references.rootScope &&
+          (target.path.length === 0 ||
+            target.path[0] === "anyOf" ||
+            target.path[0] === "oneOf"))
     )
       return root;
   if (!branches.every(isClosedObjectBranch)) return root;

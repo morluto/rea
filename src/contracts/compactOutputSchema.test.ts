@@ -283,3 +283,55 @@ describe("compact object-union output schemas", () => {
     expect(schema.$id).toBeUndefined();
   });
 });
+
+it("preserves embedded resource scope when reducing a referenced object-union member", () => {
+  const padding = Object.fromEntries(
+    Array.from({ length: 40 }, (_, index) => [
+      `pad_${index}`,
+      { type: "string", description: "padding ".repeat(20) },
+    ]),
+  );
+  const canonical = {
+    $id: "https://example.test/root.json",
+    type: "object",
+    $defs: {
+      sub: {
+        $id: "sub.json",
+        $defs: {
+          status: { type: "string", enum: ["ok", "error"] },
+          branch: {
+            type: "object",
+            properties: {
+              status: { $ref: "#/$defs/status" },
+              details: { type: "object", properties: padding },
+            },
+            required: ["status"],
+          },
+        },
+      },
+    },
+    oneOf: [
+      { $ref: "sub.json#/$defs/branch" },
+      {
+        type: "object",
+        properties: {
+          status: { type: "string", const: "empty" },
+          details: { type: "object", properties: padding },
+        },
+        required: ["status"],
+      },
+    ],
+  };
+  const { schema, presentation } = compactAdvertisedOutputSchema(
+    canonical,
+    2048,
+  );
+  expect(presentation).toBe("reduced");
+  expect(schema).toHaveProperty(["anyOf", 0, "properties", "status"], {
+    type: "string",
+    enum: ["ok", "error"],
+  });
+  const validate = ajv.compile(schema);
+  expect(validate({ status: "ok" })).toBe(true);
+  expect(validate({ status: "unexpected" })).toBe(false);
+});

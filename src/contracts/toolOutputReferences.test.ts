@@ -325,3 +325,32 @@ it.each(["$dynamicRef", "$recursiveRef"])(
     expect(projected).not.toHaveProperty("$id");
   },
 );
+
+it("preserves embedded resource scope when inspecting references reached via absolute resource URIs", () => {
+  const relativeInEmbeddedDefault = projectedMetadata({
+    type: "object",
+    properties: {
+      holder: {
+        $id: "https://example.test/nested.json",
+        default: { $ref: "child.json" },
+      },
+      value: { $ref: "https://example.test/nested.json#/default" },
+    },
+  });
+  expect(relativeInEmbeddedDefault).not.toHaveProperty("$id");
+
+  const localInEmbeddedDefault = projectedMetadata({
+    type: "object",
+    properties: {
+      holder: {
+        $id: "https://example.test/nested.json",
+        $defs: { ok: { type: "string" } },
+        default: { $ref: "#/$defs/ok" },
+      },
+      value: { $ref: "https://example.test/nested.json#/default" },
+    },
+  });
+  expect(localInEmbeddedDefault.$id).toMatch(
+    /^urn:rea:tool-output:sha256:[a-f0-9]{64}$/u,
+  );
+});

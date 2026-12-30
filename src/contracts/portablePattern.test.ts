@@ -553,3 +553,67 @@ describe("advertised pattern presentation through collapsing unions", () => {
     expect(schema).not.toHaveProperty("$ref");
   });
 });
+
+describe("advertised output pattern presentation across embedded resources", () => {
+  it("preserves embedded resource scope across chained output references", () => {
+    const canonical = {
+      $id: "https://example.test/root",
+      $defs: {
+        leaf: { type: "string" },
+        sub: {
+          $id: "sub",
+          $defs: {
+            leaf: { type: "string", pattern: lookAround },
+            alias: { $ref: "#/$defs/leaf" },
+          },
+        },
+      },
+      type: "object",
+      properties: {
+        negated: { not: { $ref: "sub#/$defs/alias" } },
+        direct: { $ref: "sub#/$defs/leaf" },
+      },
+    };
+    const presented = presentOutputJsonSchema(canonical);
+    const validate = new Ajv2020({ strict: false }).compile(presented);
+    expect(validate({ negated: "con", direct: "abc" })).toBe(true);
+    expect(validate({ negated: "con", direct: 42 })).toBe(false);
+    expect(presented).toHaveProperty(["properties", "direct"], {
+      $ref: "sub#/$defs/leaf",
+    });
+  });
+
+  it("checks removable pointer locations against the target resource scope and dialect", () => {
+    const canonical = {
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      $id: "https://example.test/root",
+      $defs: {
+        sub: {
+          $id: "sub",
+          $schema: "http://json-schema.org/draft-07/schema#",
+          definitions: {
+            word: { $id: "#word", type: "object" },
+          },
+          type: "object",
+          properties: {
+            a: {
+              $ref: "#word",
+              properties: { kept: { type: "string" } },
+            },
+          },
+        },
+      },
+      type: "object",
+      properties: {
+        fromSub: { $ref: "sub#/properties/a/properties/kept" },
+        name: { type: "string", pattern: lookAround },
+      },
+    };
+    const presented = presentOutputJsonSchema(canonical);
+    expect(presented).not.toHaveProperty(["properties", "fromSub", "$ref"]);
+    expect(presented).toHaveProperty(
+      ["properties", "fromSub", "description"],
+      expect.stringContaining("reduced form"),
+    );
+  });
+});

@@ -44,11 +44,13 @@ const shallowCompositionMember = (
   references: JsonSchemaReferences,
 ): Record<string, unknown> | undefined => {
   let resolved = member;
+  let scope = references.enter(member, references.rootScope);
   if (typeof member.$ref === "string") {
-    const target = references.resolve(references.rootScope, member.$ref);
+    const target = references.resolve(scope, member.$ref);
     if (target.kind !== "target" || !isSchemaObject(target.value))
       return undefined;
     resolved = target.value;
+    scope = references.enter(resolved, target.scope ?? scope);
   }
   if (resolved.type !== "object" && !isSchemaObject(resolved.properties))
     return jsonValueSchema();
@@ -56,6 +58,9 @@ const shallowCompositionMember = (
     resolved,
     OUTPUT_REDUCED_ANNOTATION,
     references,
+    true,
+    () => true,
+    scope,
   );
   const own =
     typeof resolved.description === "string" ? resolved.description : undefined;

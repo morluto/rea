@@ -154,21 +154,25 @@ const normalizationContext = (root: Readonly<Record<string, unknown>>) => {
     if (!ignoresSiblings && patternChanged) markChanged(fact);
     if (typeof schema.$ref === "string") {
       const target = references.resolve(scope, schema.$ref);
+      const targetScope =
+        target.kind === "target" ? (target.scope ?? scope) : scope;
       if (
         target.kind === "target" &&
         !throughRemovableLocation(
-          scope?.root,
+          targetScope?.root,
           target.path,
-          scope?.dialect === "draft-07",
+          targetScope?.dialect === "draft-07",
         )
       ) {
-        const dependency = factAt(target.value, scope);
+        const dependency = factAt(target.value, targetScope);
         dependency?.dependents.add(fact);
         dependency?.evaluationDependents.add(fact);
         if (
           dependency !== undefined &&
           isObject(target.value) &&
-          !sites.get(references.enter(target.value, scope))?.has(target.value)
+          !sites
+            .get(references.enter(target.value, targetScope))
+            ?.has(target.value)
         )
           fact.opaqueReference = dependency;
       } else if (target.kind !== "unresolved") {
