@@ -88,7 +88,10 @@ import {
   inspectGhidraPspExtension,
   type GhidraPspExtension,
 } from "./GhidraPspExtension.js";
-import { GHIDRA_XTENSA_LOOPS } from "./GhidraXtensaProfile.js";
+import {
+  GHIDRA_XTENSA_LOOPS,
+  GHIDRA_XTENSA_RULES,
+} from "./GhidraXtensaProfile.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 export interface GhidraLaunchSession {
@@ -261,6 +264,7 @@ export interface GhidraRawBinaryImport {
 }
 
 export interface GhidraHeadlessLauncherOptions {
+  readonly xtensaRules?: true;
   readonly environment: Readonly<NodeJS.ProcessEnv>;
   readonly analyzeHeadlessPath: string;
   /** Release coordinate owned by installation inspection; null must not be guessed. */
@@ -476,6 +480,9 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
           ...(extensions.length === 0
             ? {}
             : { analysis_extensions: extensions }),
+          ...(this.options.xtensaRules === undefined
+            ? {}
+            : { xtensa_instruction_rules: GHIDRA_XTENSA_RULES }),
           ...(this.options.rawBinary?.entryContext === undefined
             ? {}
             : {
@@ -549,6 +556,9 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
         ...(this.options.xtensaLoops === undefined
           ? {}
           : { xtensaLoops: this.options.xtensaLoops }),
+        ...(this.options.xtensaRules === undefined
+          ? {}
+          : { xtensaRules: this.options.xtensaRules }),
         ...(this.options.riscvCallingConvention === undefined
           ? {}
           : {
@@ -952,6 +962,7 @@ const cleanupStartedProcess = (
       : cleanupOwnedProcessGroup(started.ownership);
 
 export interface GhidraHeadlessArgumentOptions {
+  readonly xtensaRules?: true;
   readonly platform?: NodeJS.Platform;
   readonly projectRoot: string;
   readonly targetPath: string;
@@ -1310,6 +1321,15 @@ export const ghidraHeadlessArguments = (
           ),
           options.analyzerOptionsPath,
         ]),
+    ...(options.xtensaRules === true &&
+    existing === undefined &&
+    options.packedProgramPath === undefined
+      ? [
+          "-preScript",
+          scriptPath.join(bridgeDirectory, GHIDRA_BRIDGE_SOURCES.xtensaRules),
+          GHIDRA_XTENSA_RULES,
+        ]
+      : []),
     ...(options.seedPath === undefined
       ? []
       : [

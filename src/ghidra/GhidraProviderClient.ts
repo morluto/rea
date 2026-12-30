@@ -134,6 +134,8 @@ import {
   GHIDRA_XTENSA_LOOPS,
   ghidraXtensaLoopFailure,
   ghidraXtensaLoopLimitations,
+  GHIDRA_XTENSA_RULES,
+  ghidraXtensaRuleFailure,
   isGhidraXtensaTarget,
   ghidraXtensaExistingProjectLimitations,
   isGhidraXtensaCall0Target,
@@ -573,6 +575,20 @@ export const createGhidraProviderClient = (input: {
         },
       }),
     );
+  const xtensaRules = isGhidraXtensaTarget(target);
+  if (
+    xtensaRules !==
+    (committedProfile.parameters.xtensa_instruction_rules ===
+      GHIDRA_XTENSA_RULES)
+  )
+    return err(
+      new ProviderAdapterError("ghidra", "open_binary", {
+        diagnostics: {
+          reason:
+            "Resolve the Xtensa instruction rules into the analysis profile before opening the session.",
+        },
+      }),
+    );
   if (
     call0 !==
     (committedProfile.parameters.xtensa_calling_convention ===
@@ -886,6 +902,7 @@ export const createGhidraProviderClient = (input: {
       ...(softFloat ? { mipsSoftFloat: true as const } : {}),
       ...(call0 ? { xtensaCall0: true as const } : {}),
       ...(xtensaLoops ? { xtensaLoops: true as const } : {}),
+      ...(xtensaRules ? { xtensaRules: true as const } : {}),
       ...(elfImageBase === undefined ? {} : { elfImageBase }),
       ...(riscvCallingConvention === undefined
         ? {}
@@ -1124,12 +1141,24 @@ export const createGhidraProviderClient = (input: {
         ...ghidraPePdbLimitations(target, info.pdb),
       );
     }
+    const policyFailure = (reason: string | undefined) =>
+      reason === undefined
+        ? undefined
+        : new ProviderAdapterError("ghidra", operation, {
+            userMessage: reason,
+            diagnostics: { reason },
+          });
+    const rulesReason = ghidraXtensaRuleFailure(
+      xtensaRules,
+      info.xtensa_instruction_rules,
+    );
     if (project !== undefined) {
-      extensionFailure = ghidraExtensionFailure(
-        extensions,
-        info.analysis_extensions ?? [],
-        operation,
-      );
+      extensionFailure =
+        ghidraExtensionFailure(
+          extensions,
+          info.analysis_extensions ?? [],
+          operation,
+        ) ?? policyFailure(rulesReason);
       if (extensionFailure === undefined)
         projectHistory ??= ghidraProjectHistoryEvidence(
           target,
@@ -1149,7 +1178,8 @@ export const createGhidraProviderClient = (input: {
           info.riscv_calling_convention,
         ) ??
         ghidraXtensaCall0Failure(call0, info.xtensa_calling_convention) ??
-        ghidraXtensaLoopFailure(xtensaLoops, info.xtensa_hardware_loops);
+        ghidraXtensaLoopFailure(xtensaLoops, info.xtensa_hardware_loops) ??
+        rulesReason;
       extensionFailure =
         ghidraExtensionFailure(
           extensions,
@@ -1167,12 +1197,7 @@ export const createGhidraProviderClient = (input: {
           info.analyzer_options,
           operation,
         ) ??
-        (policyReason === undefined
-          ? undefined
-          : new ProviderAdapterError("ghidra", operation, {
-              userMessage: policyReason,
-              diagnostics: { reason: policyReason },
-            }));
+        policyFailure(policyReason);
       if (extensionFailure === undefined && info.analysis_seeds !== undefined)
         seedLimitations.splice(
           0,

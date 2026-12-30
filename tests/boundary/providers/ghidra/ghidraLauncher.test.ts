@@ -737,6 +737,35 @@ describe("Ghidra Xtensa hardware loops", () => {
   });
 });
 
+describe("Ghidra Xtensa instruction rules", () => {
+  it("corrects the rules before seeds and analysis on a fresh import only", () => {
+    const rules = "/package/bridge/ReaGhidraXtensaRules.java";
+    const base = {
+      platform: "linux" as const,
+      ...importFiles,
+      targetPath: "/tmp/target",
+      xtensaRules: true as const,
+      seedPath: "/tmp/runtime/seeds/seeds.tsv",
+    };
+    const arguments_ = ghidraHeadlessArguments(base);
+    const at = arguments_.indexOf(rules);
+    expect(arguments_.slice(at - 1, at + 2)).toEqual([
+      "-preScript",
+      rules,
+      "convert-v1",
+    ]);
+    expect(at).toBeLessThan(
+      arguments_.indexOf("/package/bridge/ReaGhidraApplySeeds.java"),
+    );
+    expect(
+      ghidraHeadlessArguments({
+        ...base,
+        packedProgramPath: "/tmp/runtime/restored-program.gzf",
+      }),
+    ).not.toContain(rules);
+  });
+});
+
 describe("Ghidra configured import language and seeds", () => {
   const base = {
     platform: "darwin" as const,

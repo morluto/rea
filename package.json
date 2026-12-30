@@ -72,6 +72,7 @@
     "bridge/ghidra/ReaGhidraMipsSoftFloat.java",
     "bridge/ghidra/ReaGhidraXtensaCall0.java",
     "bridge/ghidra/ReaGhidraXtensaLoops.java",
+    "bridge/ghidra/ReaGhidraXtensaRules.java",
     "bridge/ghidra/ReaGhidraRiscvCallingConvention.java",
     "bridge/ghidra/ReaGhidraPrepareRaw.java",
     "bridge/ghidra/ReaGhidraPrepareDol.java",

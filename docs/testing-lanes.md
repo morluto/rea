@@ -100,6 +100,8 @@ changed `.xtensa.info` declarations: copies that declare absolute literals or
 unrecognized values, or have no section, are refused. `REA_XTENSA_CC` adds C
 fixtures built with Espressif's GCC, one of them with `-mabi=call0`, and
 `REA_XTENSA_LX106_CC` adds a call0 fixture built with an ESP8266 compiler.
+The float conversion fixtures open three times: after a first analysis, from a
+restored checkpoint, and from a project that Ghidra analyzed without REA.
 
 The optional Swift lane compiles a source-owned fixture and checks modern and
 provider-demangled procedure names through real stdio MCP, with and without the

@@ -279,6 +279,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
     private static final String UNSTRUCTURED_PTRSUB_DIAGNOSTIC = "PTRSUB off of non structured pointer type";
     private ValueFlowLimits valueFlowLimits = defaultValueFlowLimits();
     private List<String> entryContextRegisters = List.of();
+    private JsonObject xtensaRules;
     private static final Set<String> ENTRY_CONTEXT_REGISTERS = Set.of("TMode");
     private static final int MAX_DECOMPILE_TIMEOUT_SECONDS = Integer.MAX_VALUE / 1000;
     private final ReaGhidraExtensions analysisExtensions = new ReaGhidraExtensions();
@@ -346,6 +347,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
             return;
         }
         targetFileOffsetBase = descriptor.targetFileOffsetBase;
+        if (descriptor.xtensaRules())
+            xtensaRules = ReaGhidraXtensaRules.correctForSession(currentProgram, existingProject);
         end(true);
         try {
             if (!descriptor.transport.equals("unix-socket") && descriptor.analysisExtensions.size() > 0)
@@ -802,6 +805,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         String xtensaLoops = currentProgram.getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)
             .getString(ReaGhidraXtensaLoops.REPORT_KEY, null);
         if (xtensaLoops != null) result.add("xtensa_hardware_loops", JsonParser.parseString(xtensaLoops));
+        if (xtensaRules != null) result.add("xtensa_instruction_rules", xtensaRules);
         String riscvCallingConvention = currentProgram.getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)
             .getString("REA RISC-V calling convention", null);
         if (riscvCallingConvention != null) result.add("riscv_calling_convention", JsonParser.parseString(riscvCallingConvention));
@@ -6981,13 +6985,21 @@ public final class ReaGhidraBridge extends HeadlessScript {
             : null;
     }
 
+    private String instructionRuleLimitation(Instruction instruction, Set<String> observed) {
+        String mnemonic = instruction.getMnemonicString();
+        return xtensaRules != null && observed.add(mnemonic)
+            ? ReaGhidraXtensaRules.limitation(xtensaRules, mnemonic)
+            : null;
+    }
+
     private final class FunctionBoundaryLimitations {
         private final Function function;
         private final ExportMetadataBudget budget;
         private boolean budgetExhausted;
         private final boolean checkLoaderRelocations = !loaderInitializedRelocations.isEmpty();
         private final boolean checkBorlandSeh = isX86_32Program();
-        private final boolean checkHardwareLoops = isXtensaProgram();
+        private final boolean checkXtensa = isXtensaProgram();
+        private final Set<String> observedRules = new HashSet<>();
         private final List<String> limitations = new ArrayList<>();
         private boolean inferredNoReturnCall;
         private final Set<Address> observedLoaderRelocations = new HashSet<>();
@@ -7034,9 +7046,11 @@ public final class ReaGhidraBridge extends HeadlessScript {
                     if (!retain(loaderInitializedRelocationLimitation(relocation))) return;
                 }
             }
-            if (checkHardwareLoops) {
+            if (checkXtensa) {
                 String loop = hardwareLoopLimitation(instruction);
                 if (loop != null && !retain(loop)) return;
+                String rule = instructionRuleLimitation(instruction, observedRules);
+                if (rule != null && !retain(rule)) return;
             }
             if (checkBorlandSeh) {
                 if (beforePrevious != null && previous != null) {
@@ -8543,6 +8557,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
             keys.add("target_source_sha256");
         if (parsed.isJsonObject() && parsed.getAsJsonObject().has("entry_context_register"))
             keys.add("entry_context_register");
+        if (parsed.isJsonObject() && parsed.getAsJsonObject().has("xtensa_instruction_rules"))
+            keys.add("xtensa_instruction_rules");
         JsonObject object = requireObject(parsed, keys);
         List<String> entryContext = List.of();
         if (object.has("entry_context_register")) {
@@ -8551,6 +8567,10 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 throw new IllegalArgumentException("REA session descriptor is invalid");
             entryContext = List.of(register);
         }
+        boolean xtensaRules = object.has("xtensa_instruction_rules");
+        if (xtensaRules &&
+                !ReaGhidraXtensaRules.POLICY.equals(requireString(object, "xtensa_instruction_rules")))
+            throw new IllegalArgumentException("REA session descriptor is invalid");
         int decompileTimeout = 0;
         if (object.has("decompile_timeout_seconds")) {
             decompileTimeout = requireInteger(object, "decompile_timeout_seconds");
@@ -8581,7 +8601,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
             object.has("existing_project") && requireBoolean(object, "existing_project"),
             fileOffsetBase,
             requireString(object, object.has("target_source_sha256") ? "target_source_sha256" : "target_sha256"),
-            entryContext
+            entryContext,
+            xtensaRules
         );
     }
 
@@ -9140,7 +9161,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
         boolean existingProject,
         long targetFileOffsetBase,
         String targetSourceSha256,
-        List<String> entryContextRegisters
+        List<String> entryContextRegisters,
+        boolean xtensaRules
     ) {
         boolean readOnly() {
             return existingProject || !transport.equals("unix-socket");

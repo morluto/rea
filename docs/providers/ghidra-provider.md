@@ -78,6 +78,18 @@ the loop's own registers, or ends in an instruction that Ghidra would leave anot
 Assemblers write the second kind for bodies over 256 bytes. In existing-project mode REA
 changes nothing. A result for a function with such a loop names it.
 
+Ghidra 12.2's rules for six Xtensa instructions compute a wrong value: `trunc.s`, `utrunc.s`,
+`round.s`, `floor.s`, `ceil.s` and `nsa`. The first two turn a `float` into a whole number,
+and compilers use them often. `trunc.s` always gives 0, and `utrunc.s` treats 65,536 and
+above as too large. REA corrects these rules in the memory of its own Ghidra process, in
+every session, including existing projects. It doesn't change the program, the project or your
+Ghidra installation. It replaces a rule only when it matches the faulty one exactly. Pseudocode still
+leaves out what the chip does with NaN and with a number that does not fit: the result is
+the largest or smallest one. For `round.s` the chip sends an exact half to the even number,
+and Ghidra's `ROUND` sends it away from zero. A
+result for a function that uses one of these instructions says whether REA corrected it. The
+analysis profile records `xtensa_instruction_rules`.
+
 Retained process diagnostics can report termination by `SIGKILL`; the signal alone
 cannot establish an OOM kill. REA gives neutral recovery guidance and preserves the
 signal. Confirm resource causes from process output or host/container records;
