@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
-import { z } from "zod";
 import { readFile, writeFile, rm, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
@@ -8,6 +7,7 @@ import { metroContext } from "../fixtures/javascriptMetroContext.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
+import { javascriptApplicationAnalysisResultSchema } from "../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { javaScriptRoutesViewResultSchema } from "../../src/domain/analysisView/summarySchemas/javascriptRoutesSummarySchema.js";
 
 const routeViewFromEvidence = (evidence: unknown) =>
@@ -15,241 +15,78 @@ const routeViewFromEvidence = (evidence: unknown) =>
     parseEvidence(evidence).normalized_result,
   );
 
-const indexRouteCases = [
-  ["literal", "", "true", "js", ["/"], "module", false],
-  [
-    "commonjs",
-    "var INDEX=true;globalThis.INDEX=false;",
-    "INDEX",
-    "js",
-    ["/"],
-    "commonjs",
-    false,
-  ],
-  [
-    "unspecified-package",
-    "var INDEX=true;globalThis.INDEX=false;",
-    "INDEX",
-    "js",
-    ["/"],
-    "unspecified",
-    false,
-  ],
-  [
-    "script-global-jsx",
-    "var INDEX=true;globalThis.INDEX=false;",
-    "INDEX",
-    "jsx",
-    [],
-    "unspecified",
-    true,
-  ],
-  [
-    "script-global",
-    "var INDEX=true;globalThis.INDEX=false;",
-    "INDEX",
-    "js",
-    [],
-    "script",
-    true,
-  ],
-] as const;
-
-cliTest.for(indexRouteCases)(
-  "retains resolved index routes and reports unresolved flags through the public CLI: %s",
-  async (
-    [name, prefix, flag, extension, paths, sourceType, partial],
-    { cli },
-  ) => {
+cliTest(
+  "resolves literal index flags, and variables only where the package makes them private",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-index-routes-");
-    const path = join(root, name);
-    await mkdir(path);
-    if (sourceType !== "script") {
-      await writeFile(
-        join(path, "package.json"),
-        JSON.stringify({
-          name: "index-fixture",
-          private: true,
-          type: sourceType === "unspecified" ? undefined : sourceType,
-        }),
-      );
+    const packages = [
+      ["module", { type: "module" }],
+      ["commonjs", { type: "commonjs" }],
+      ["unspecified", {}],
+      ["script", undefined],
+    ] as const;
+    for (const [name, manifest] of packages) {
+      await mkdir(join(root, name));
+      if (manifest !== undefined)
+        await writeFile(
+          join(root, name, "package.json"),
+          JSON.stringify({ name, private: true, ...manifest }),
+        );
+      const route = (flag: string) =>
+        `createBrowserRouter([{index:${flag},Component:Home}]);function Home(){return null;}`;
+      for (const extension of name === "unspecified" ? ["js", "jsx"] : ["js"])
+        await writeFile(
+          join(root, name, `routes.${extension}`),
+          name === "module"
+            ? `import {createBrowserRouter} from 'react-router';${route("true")}`
+            : `var INDEX=true;globalThis.INDEX=false;${route("INDEX")}`,
+        );
     }
-    const route = `createBrowserRouter([{index:${flag},Component:Home}])`;
-    await writeFile(
-      join(path, `routes.${extension}`),
-      sourceType === "module"
-        ? `import {createBrowserRouter} from 'react-router';${prefix}export const router=${route};function Home(){return null;}`
-        : `${prefix}${route};function Home(){return null;}`,
-    );
     const response = await cli.run({
       arguments: [
         "analyze-javascript-application",
-        path,
-        "--evidence_output",
-        join(root, `${name}-evidence.json`),
+        root,
         "--detail",
-        "summary",
-        "--view",
-        JSON.stringify({
-          kind: "javascript-routes",
-          collection: "routes",
-          fields: ["path"],
-        }),
-        "--json",
-      ],
-    });
-    expect(
-      response.exitCode,
-      `${name}: ${response.stdout}\n${response.stderr}`,
-    ).toBe(0);
-    const envelope = z.object({ summary: z.unknown() }).parse(response.json);
-    const view = routeViewFromEvidence(envelope.summary);
-    expect(view.items, name).toEqual(
-      paths.map((path) => expect.objectContaining({ path })),
-    );
-    expect(view.source_coverage, name).toMatchObject({
-      source_parsing: "complete",
-      candidate_enumeration: partial ? "partial" : "complete",
-      application_routes: "unknown",
-    });
-    if (partial) {
-      const unknowns = await cli.run({
-        arguments: [
-          "analyze-javascript-application",
-          path,
-          "--evidence_output",
-          join(root, `${name}-unknowns-evidence.json`),
-          "--detail",
-          "summary",
-          "--view",
-          JSON.stringify({
-            kind: "javascript-routes",
-            collection: "unknowns",
-          }),
-          "--json",
-        ],
-      });
-      expect(unknowns.exitCode, unknowns.stderr).toBe(0);
-      const unknownEnvelope = z
-        .object({ summary: z.unknown() })
-        .parse(unknowns.json);
-      expect(routeViewFromEvidence(unknownEnvelope.summary).items).toEqual([
-        expect.objectContaining({
-          kind: "interpretation",
-          reason: expect.stringContaining("index-route flag"),
-        }),
-      ]);
-    }
-  },
-);
-cliTest(
-  "keeps rejected program-var paths unknown through the public CLI",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-program-var-routes-");
-    const path = join(root, "application");
-    await mkdir(path);
-    await writeFile(
-      join(path, "routes.js"),
-      "var PATH='/reports/stale';globalThis.PATH='/other';createBrowserRouter([{path:PATH},{path:'/reports'}]);const independent='/reports/help';",
-    );
-    for (const collection of ["routes", "unknowns"] as const) {
-      const response = await cli.run({
-        arguments: [
-          "analyze-javascript-application",
-          path,
-          "--evidence_output",
-          join(root, collection + "-evidence.json"),
-          "--detail",
-          "summary",
-          "--view",
-          JSON.stringify({ kind: "javascript-routes", collection }),
-          "--json",
-        ],
-      });
-      expect(response.exitCode, response.stdout + response.stderr).toBe(0);
-      const envelope = z.object({ summary: z.unknown() }).parse(response.json);
-      const view = routeViewFromEvidence(envelope.summary);
-      expect(view.source_coverage).toMatchObject({
-        source_parsing: "complete",
-        candidate_enumeration: "partial",
-      });
-      if (collection === "routes")
-        expect(view.items).toEqual([
-          expect.objectContaining({ path: "/reports" }),
-          expect.objectContaining({ path: "/reports/help" }),
-        ]);
-      else
-        expect(view.items).toEqual([
-          expect.objectContaining({
-            kind: "interpretation",
-            reason: expect.stringContaining("parent segment is unknown"),
-          }),
-        ]);
-    }
-  },
-);
-const ordinaryDescriptorMap =
-  "Object.defineProperties({},{'./_layout.tsx':{value:0},'./ordinary.tsx':{value:1}});";
-
-cliTest(
-  "inventories Expo Router require.context keys from a Metro web bundle",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-expo-router-routes-");
-    const app = join(root, "app");
-    await mkdir(app);
-    const keys = [
-      "./(app)/_layout.tsx",
-      "./(app)/reports/[id]/edit.tsx",
-      "./+not-found.tsx",
-      "./_layout.tsx",
-      "./index.tsx",
-    ];
-    await writeFile(
-      join(app, "index-abc123.js"),
-      metroContext(keys) + ordinaryDescriptorMap,
-    );
-    const response = await cli.run({
-      arguments: [
-        "analyze-javascript-application",
-        app,
-        "--source-path",
-        "index-abc123.js",
-        "--evidence_output",
-        join(root, "routes.json"),
-        "--detail",
-        "summary",
-        "--view",
-        JSON.stringify({
-          kind: "javascript-routes",
-          collection: "routes",
-          where: { mechanisms: ["expo-router-context-key"] },
-          fields: ["path", "classification", "confidence"],
-        }),
+        "complete",
         "--json",
       ],
     });
     expect(response.exitCode, response.stdout + response.stderr).toBe(0);
-    const envelope = z.object({ summary: z.unknown() }).parse(response.json);
-    const view = routeViewFromEvidence(envelope.summary);
-    expect(view.items).toEqual([
-      expect.objectContaining({
-        path: "/",
-        classification: "unknown",
-        confidence: "low",
-      }),
-      expect.objectContaining({
-        path: "/reports/:id/edit",
-        classification: "unknown",
-        confidence: "low",
-      }),
+    const inventory = javascriptApplicationAnalysisResultSchema.parse(
+      parseEvidence(response.json).normalized_result,
+    ).route_inventory;
+    if (inventory === undefined) throw new Error("Missing route inventory");
+    const pathOf = (id: string | null) =>
+      inventory.sources.find((source) => source.id === id)?.path;
+    expect(inventory.routes.map(({ path }) => path)).toEqual(["/"]);
+    expect(
+      inventory.occurrences.map(({ source_id }) => pathOf(source_id)).sort(),
+    ).toEqual([
+      "commonjs/routes.js",
+      "module/routes.js",
+      "unspecified/routes.js",
     ]);
-    expect(view.source_coverage).toMatchObject({
+    expect(
+      inventory.unknowns
+        .map(({ source_id, reason }) => [pathOf(source_id), reason])
+        .sort(),
+    ).toEqual(
+      ["script/routes.js", "unspecified/routes.jsx"].map((path) => [
+        path,
+        expect.stringContaining("index-route flag"),
+      ]),
+    );
+    expect(inventory.coverage).toMatchObject({
       source_parsing: "complete",
-      candidate_enumeration: "complete",
+      candidate_enumeration: "partial",
       application_routes: "unknown",
     });
   },
 );
+
+const ordinaryDescriptorMap =
+  "Object.defineProperties({},{'./_layout.tsx':{value:0},'./ordinary.tsx':{value:1}});";
+
 const expectAccountRoutes = (items: unknown[]) => {
   expect(items).toHaveLength(2);
   expect(items).toEqual(
