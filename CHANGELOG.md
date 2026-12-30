@@ -24,6 +24,8 @@
 
 - Keep empty CLI selections free of truncation markers at every token offset. [#26836](https://github.com/morluto/rea/pull/26836) Thanks @2SinceJuly.
 
+- Let a cancelled EVM interface inspection return while a previous file close is retried. [#26859](https://github.com/morluto/rea/pull/26859) Thanks @XiaoBinGan.
+
 - Shorten the refusal you get when no analysis engine is set up, from about 7 KB to about 4 KB. Each setup instruction now appears once, in `remediation.action`, and `details.omitted_fields` says when diagnostics of engines nobody has configured are left out. [#26516](https://github.com/morluto/rea/issues/26516).
 - Rank `uimage-header` firmware architecture candidates by CRC-verified header count, so an architecture with more verified headers outranks one that only appears first in the file. Equal counts keep the earlier file offset first, and `uimage_headers.items` stays in file order. [#25841](https://github.com/morluto/rea/issues/25841).
 
