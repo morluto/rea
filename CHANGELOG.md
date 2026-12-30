@@ -101,6 +101,8 @@
 
 - Wait for browser startup proxy shutdown to finish before reporting success to another caller. A failed shutdown can be retried.
 
+- Discard queued popup commands when the browser startup proxy shuts down, even if closing a connection needs a retry.
+
 - When a local page changes during screenshot hashing or is not a regular file, `capture_web_screenshot` now reports that reason even if closing the file also fails.
 
 - Compare non-interlaced 8-bit grayscale PNGs with RGB screenshots while preserving alpha and grayscale transparency keys. [#25607](https://github.com/morluto/rea/pull/25607). Thanks @ShuaixinHuang.

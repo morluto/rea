@@ -392,6 +392,70 @@ describe("createPlaywrightScenarioStartupProxy", () => {
     },
   );
 
+  it.each([true, false])(
+    "releases live target sessions in hold order (selective release: %s)",
+    async (selective) => {
+      const { proxy, client, upstream } = await openBridge();
+      proxy.coordinator.enable();
+      const a = upstream.send(attachment("a", "popup", "page", true));
+      const b = upstream.send(attachment("b", "other", "page", true));
+      const c = upstream.send(attachment("c", "popup", "page", true));
+      const d = upstream.send(attachment("d", "popup", "page", true));
+      await client.expectReceived(a, b, c, d);
+
+      const first = client.send(resume(1, "d"));
+      const other = client.send(resume(2, "b"));
+      client.send(resume(3, "c"));
+      const last = client.send(resume(4, "a"));
+      const before = client.send({ id: 5, method: "Browser.getVersion" });
+      await upstream.expectReceived(before);
+
+      const detached = upstream.send({
+        method: "Target.detachedFromTarget",
+        params: { sessionId: "c" },
+      });
+      await client.expectReceived(a, b, c, d, detached);
+      if (selective) {
+        proxy.coordinator.releaseTarget("popup");
+        await upstream.expectReceived(before, first, last);
+      }
+      proxy.coordinator.releaseAll();
+      const after = client.send({ id: 6, method: "Browser.getVersion" });
+      await upstream.expectReceived(before, first, last, other, after);
+    },
+  );
+
+  it("discards held commands when shutdown needs a retry", async () => {
+    const { proxy, client, upstream } = await openBridge();
+    proxy.coordinator.enable();
+    await client.expectReceived(
+      upstream.send(attachment("held", "popup", "page", true)),
+    );
+    client.send(resume(1, "held"));
+    client.send({ id: 2, sessionId: "held", method: "Page.enable" });
+    const version = client.send({ id: 3, method: "Browser.getVersion" });
+    await upstream.expectReceived(version);
+
+    const refusal = new Error("termination failed");
+    const terminate = vi
+      .spyOn(WebSocket.prototype, "terminate")
+      .mockImplementationOnce(() => {
+        throw refusal;
+      });
+    const send = vi.spyOn(WebSocket.prototype, "send");
+    try {
+      await expect(proxy.close()).rejects.toBe(refusal);
+      proxy.coordinator.releaseAll();
+      proxy.coordinator.releaseTarget("popup");
+      const closed = once(client.socket, "close");
+      await Promise.all([proxy.close(), closed]);
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      send.mockRestore();
+      terminate.mockRestore();
+    }
+  });
+
   it("flushes held commands cleanly on releaseAll", async () => {
     const { proxy, client, upstream } = await openBridge();
     proxy.coordinator.enable();
