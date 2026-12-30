@@ -24,6 +24,9 @@ export const ghidraProjectHistoryEvidence = (
     ...(info.xtensa_hardware_loops === undefined
       ? {}
       : { xtensa_hardware_loops: info.xtensa_hardware_loops }),
+    ...(info.arm_calling_convention === undefined
+      ? {}
+      : { arm_calling_convention: info.arm_calling_convention }),
     ...(info.xtensa_calling_convention === undefined
       ? {}
       : { xtensa_calling_convention: info.xtensa_calling_convention }),

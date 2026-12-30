@@ -654,6 +654,35 @@ describe("Ghidra RISC-V load preparation arguments", () => {
       }),
     ).toThrow(expect.objectContaining({ code: "gamecube_dol_combined" }));
   });
+  it("assigns the ARM base float prototype after the no-return fix and before the bridge", () => {
+    const base = {
+      platform: "linux" as const,
+      projectRoot: "/tmp/project",
+      targetPath: "/tmp/target",
+      bridgeScriptPath: "/package/bridge/ReaGhidraBridge.java",
+      descriptorPath: "/tmp/session.json",
+      ghidraLogPath: "/tmp/ghidra.log",
+      scriptLogPath: "/tmp/script.log",
+    };
+    const script = "/package/bridge/ReaGhidraArmBaseFloat.java";
+    expect(ghidraHeadlessArguments(base)).not.toContain(script);
+    const arguments_ = ghidraHeadlessArguments({ ...base, armBaseFloat: true });
+    expect(arguments_[arguments_.indexOf(script) - 1]).toBe("-postScript");
+    expect(
+      arguments_.indexOf("/package/bridge/ReaGhidraNoReturnFix.java"),
+    ).toBeLessThan(arguments_.indexOf(script));
+    expect(arguments_.indexOf(script)).toBeLessThan(
+      arguments_.indexOf("/package/bridge/ReaGhidraBridge.java"),
+    );
+    expect(
+      ghidraHeadlessArguments({
+        ...base,
+        armBaseFloat: true,
+        packedProgramPath: "/tmp/runtime/restored-program.gzf",
+      }),
+    ).not.toContain(script);
+  });
+
   it("assigns the call0 prototype after the no-return fix and before the bridge", () => {
     const base = {
       platform: "linux" as const,

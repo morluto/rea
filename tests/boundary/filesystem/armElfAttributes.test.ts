@@ -61,6 +61,11 @@ const DIV_ATTRIBUTES = Buffer.from([
   0x00, 0x00, 0x00, 0x06, 0x0a, 0x07, 0x41, 0x08, 0x01, 0x09, 0x02, 0x0a, 0x04,
   0x22, 0x01, 0x2c, 0x02,
 ]);
+const VFP_ARGS_ATTRIBUTES = Buffer.from([
+  0x41, 0x1d, 0x00, 0x00, 0x00, 0x61, 0x65, 0x61, 0x62, 0x69, 0x00, 0x01, 0x13,
+  0x00, 0x00, 0x00, 0x06, 0x0a, 0x07, 0x41, 0x08, 0x01, 0x09, 0x02, 0x0a, 0x04,
+  0x22, 0x01, 0x1c, 0x01,
+]);
 const STRING_TAG_ATTRIBUTES = Buffer.concat([
   Buffer.from([
     0x41, 0x1f, 0x00, 0x00, 0x00, 0x61, 0x65, 0x61, 0x62, 0x69, 0x00, 0x01,
@@ -101,6 +106,7 @@ const ATTRIBUTES_OFFSET = 8192;
 const armFixture = (
   attributes: Buffer | null,
   options: {
+    flags?: number;
     headerSize?: number;
     truncatedTable?: boolean;
     stride?: number;
@@ -125,7 +131,7 @@ const armFixture = (
   bytes.writeUInt16LE(40, 18); // EM_ARM
   bytes.writeUInt32LE(1, 20);
   bytes.writeUInt32LE(SECTION_TABLE_OFFSET, 32);
-  bytes.writeUInt32LE(0x05000400, 36);
+  bytes.writeUInt32LE(options.flags ?? 0x05000400, 36);
   bytes.writeUInt16LE(options.headerSize ?? 52, 40);
   bytes.writeUInt16LE(stride, 46);
   bytes.writeUInt16LE(sectionCount, 48);
@@ -541,6 +547,18 @@ it("retains declared hardware-divide extensions with the v7 declaration", async 
       extensions: [{ tag: 44, value: 2 }],
     },
   });
+});
+
+it("retains a declared VFP argument convention only without a float-ABI flag", async () => {
+  const unspecified = await resolveArm(
+    armFixture(VFP_ARGS_ATTRIBUTES, { flags: 0x05000002 }),
+  );
+  expect(unspecified).toMatchObject({
+    arm: { cpuArch: 10, extensions: [{ tag: 28, value: 1 }] },
+  });
+  const hardFloat = await resolveArm(armFixture(VFP_ARGS_ATTRIBUTES));
+  if (hardFloat.format !== "elf") throw new Error("Expected an ELF target");
+  expect(hardFloat.arm).not.toHaveProperty("extensions");
 });
 
 it("refuses a section table inside the declared ELF header extent", async () => {

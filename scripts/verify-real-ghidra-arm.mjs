@@ -26,6 +26,7 @@ import { parseAnalysisSnapshot } from "../dist/domain/analysisSnapshot.js";
 import { functionDossierSchema } from "../dist/domain/native/functionDossier.js";
 import { BinaryReader } from "../dist/domain/binaryContainer.js";
 import { inspectVerifierGhidraInstallation } from "./lib/ghidra-installation-inspection.mjs";
+import { ghidraFixtureHome } from "./lib/ghidra-fixture-home.mjs";
 import {
   buildArmCompatibilityFixtures,
   buildArmFixture,
@@ -542,7 +543,11 @@ try {
       const pinned = variant.name === "armhf-divide-exec";
       assert.equal(
         evidence.analysis_profile?.parameters.arm_support_lane,
-        pinned ? "elf32-exec-le-eabi5-v7-pinned" : "elf32-le-header-selected",
+        variant.baseFloat === true
+          ? "elf32-le-eabi5-v7-base-float"
+          : pinned
+            ? "elf32-exec-le-eabi5-v7-pinned"
+            : "elf32-le-header-selected",
       );
       assert.equal(
         evidence.analysis_profile?.parameters.language_id,
@@ -557,6 +562,17 @@ try {
       const dossier = functionDossierSchema.parse(evidence.normalized_result);
       assert.match(dossier.pseudocode, /\* 3\b/u);
       assert.match(dossier.pseudocode, /\+ 7\b/u);
+      if (variant.baseFloat === true) {
+        assert.equal(
+          evidence.analysis_profile?.parameters.arm_calling_convention,
+          "softfp-prototype-v1",
+        );
+        assert.doesNotMatch(
+          dossier.pseudocode,
+          /\b(?:in|extraout)_/u,
+          "The float parameter was not read from r0",
+        );
+      }
       if (variant.hardwareDivide)
         for (const [procedure, pattern] of [
           ["rea_arm_divide", /\bvalue \/ divisor\b/u],
@@ -579,6 +595,170 @@ try {
       );
       compatibility.push({ ...variant, sha256: resolved.value.sha256 });
     }
+    const baseFloatTarget = (name) => {
+      const target = compatibility.find((variant) => variant.name === name);
+      assert.ok(target);
+      return target.path;
+    };
+    const conventionFixtures = fileURLToPath(
+      new URL("../tests/conformance/ghidra/", import.meta.url),
+    );
+    const bridgeSources = fileURLToPath(
+      new URL("../bridge/ghidra/", import.meta.url),
+    );
+    assert.ok(installation.analyzeHeadlessPath);
+    const conventionEnvironment = {
+      ...env,
+      ...(await ghidraFixtureHome(join(workspace, "arm-convention-home"), env)),
+    };
+    const probeConventions = async (name, probe) => {
+      const conventionProject = join(workspace, `${name}-convention-proof`);
+      await mkdir(conventionProject);
+      const { stdout } = await execute(
+        installation.analyzeHeadlessPath,
+        [
+          conventionProject,
+          "ArmConventionProof",
+          "-import",
+          baseFloatTarget(name),
+          "-readOnly",
+          "-deleteProject",
+          "-scriptPath",
+          `${conventionFixtures};${bridgeSources}`,
+          "-postScript",
+          join(conventionFixtures, probe),
+        ],
+        {
+          env: conventionEnvironment,
+          timeout: 240000,
+          maxBuffer: 16 * 1024 * 1024,
+        },
+      );
+      return stdout;
+    };
+    assert.match(
+      await probeConventions(
+        "armv7-base-float-shared",
+        "ReaGhidraArmBaseFloatProbe.java",
+      ),
+      /REA ARM convention preservation passed/u,
+    );
+    const softfp = "__stdcall_softfp";
+    const importStates = async (name) => {
+      const states = { imported: {}, assigned: {} };
+      for (const [, row] of (
+        await probeConventions(name, "ReaGhidraArmFreshImportProbe.java")
+      ).matchAll(/REA ARM storage: (\[.*\])/gu)) {
+        const [phase, procedure, ...state] = JSON.parse(row);
+        states[phase][procedure] = state;
+      }
+      return states;
+    };
+    const optimized = await importStates("armv7-base-float-optimized-object");
+    assert.deepEqual(optimized.assigned, {
+      ...optimized.imported,
+      rea_arm_compatibility: [softfp, "r0:4", ["r0:4"]],
+      rea_arm_base_scale: [softfp, "r1:4,r0:4", ["r1:4,r0:4"]],
+      rea_arm_base_load: [softfp, "r1:4,r0:4", ["r0:4"]],
+      rea_arm_base_absolute: [softfp, "r0:4", ["r0:4"]],
+      rea_arm_base_split: [softfp, "r1:4,r0:4", []],
+      rea_arm_base_stack_load: [softfp, "r0:4", []],
+    });
+    for (const [procedure, ...parameters] of [
+      ["rea_arm_vfp_scale", "d0:8"],
+      ["rea_arm_vfp_load", "r0:4"],
+      ["rea_arm_vfp_unchanged", "d0:8", "r0:4", "r1:4"],
+      ["rea_arm_vfp_running_sum", "r0:4", "r1:4"],
+      ["rea_arm_vfp_pop"],
+      ["rea_arm_vfp_zero_test"],
+    ]) {
+      const [convention, ...storage] = optimized.assigned[procedure];
+      assert.notEqual(convention, softfp, procedure);
+      assert.deepEqual(storage, ["d0:8", parameters], procedure);
+    }
+    const untyped = await importStates("armv7-base-float-stripped-object");
+    assert.equal(untyped.imported.rea_arm_vfp_scale[0], "unknown");
+    assert.deepEqual(untyped.assigned, untyped.imported);
+    const callbackTransport = new VerifierStdioTransport({
+      command: process.execPath,
+      args: [entrypoint, "mcp"],
+      env,
+      stderr: "pipe",
+    });
+    const callbackClient = completeEvidenceClient(
+      new Client({ name: "rea-real-arm-callback", version: "1" }),
+    );
+    const callCallback = async (name, args = {}) =>
+      requireMcpOperationResult(
+        await callbackClient.callTool(
+          { name, arguments: args },
+          { timeout: 180000, signal: commandInterruption.signal },
+        ),
+        name,
+      );
+    let callbackConnection;
+    try {
+      callbackConnection = await commandInterruption.untilInterrupted(
+        connections.open(callbackClient, callbackTransport),
+      );
+      await callCallback("open_binary", {
+        path: baseFloatTarget("armv7-base-float-shared"),
+        provider_id: "ghidra",
+      });
+      const { types } = await callCallback("define_native_data_types", {
+        declarations:
+          "typedef float (*rea_arm_callback)(float value); typedef float __stdcall (*rea_arm_explicit_callback)(float value);",
+      });
+      for (const [name, convention] of [
+        ["rea_arm_callback", "__stdcall_softfp"],
+        ["rea_arm_explicit_callback", "__stdcall"],
+      ]) {
+        const alias = await callCallback("inspect_native_data_type", {
+          type: types.find((type) => type.name === name)?.id,
+        });
+        const pointer = await callCallback("inspect_native_data_type", {
+          type: alias.referenced_type,
+        });
+        const callback =
+          pointer.kind === "function"
+            ? pointer
+            : await callCallback("inspect_native_data_type", {
+                type: pointer.referenced_type,
+              });
+        assert.equal(
+          callback.function_definition?.calling_convention,
+          convention,
+        );
+      }
+      await callCallback("close_binary");
+      await callCallback("open_binary", {
+        path: baseFloatTarget("armv7-base-float-stripped-object"),
+        provider_id: "ghidra",
+      });
+      for (const [procedure, convention] of [
+        ["rea_arm_base_scale", softfp],
+        ["rea_arm_vfp_scale", "__stdcall"],
+      ]) {
+        assert.match(
+          await callCallback("procedure_pseudo_code", { procedure }),
+          /\* 3\b[\s\S]*\+ 7\b/u,
+          `${procedure} lost its arithmetic without debug information`,
+        );
+        const { annotations, dossier } = await callCallback(
+          "annotate_native_function",
+          { procedure, signature: `double ${procedure}(double value)` },
+        );
+        assert.equal(annotations.calling_convention, convention);
+        assert.match(
+          dossier.pseudocode,
+          /return [^;]*\bvalue\b[^;]*\* 3\.0 \+\s+7\.0;/u,
+        );
+      }
+      await callCallback("close_binary");
+    } finally {
+      if (callbackConnection !== undefined)
+        await connections.closeConnection(callbackConnection);
+    }
     reports.push({
       ...fixture,
       independent_reader: independent,
@@ -591,6 +771,11 @@ try {
         "typed refusals for EABI3, BE8, v8-A, Realtime profile, and absent attributes",
         "header-selected analysis of the hard-float PIE, soft-float ARMv5TE, ARMv5TEJ and ARMv7-A, shared library, and EABI4 fixtures",
         "hardware divide and HVC/SMC decoding in the header-selected and pinned languages",
+        "base float convention in the unlabeled ARMv7-A object, executable, and shared library",
+        "explicit VFP conventions preserved in imported functions and definitions",
+        "fresh import of base and VFP functions in one object: labels, parameter and result storage, with nothing seeded",
+        "base and VFP conventions for signatures supplied during the session",
+        "base float convention in callback types defined during the session, with explicit conventions kept",
         stripReceipt,
         "snapshot round-trip and CLI parity",
       ],
