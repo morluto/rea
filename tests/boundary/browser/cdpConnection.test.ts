@@ -22,6 +22,7 @@ import {
   startFakeCdpBrowser,
   type FakeCdpBrowser,
 } from "../../fixtures/fakeCdpBrowser.js";
+import { settledCause } from "../../support/lifecycleHarness.js";
 import { waitFor } from "../../support/testWait.js";
 
 expectTypeOf<"Accessibility.getPartialAXTree">().not.toExtend<
@@ -505,6 +506,13 @@ describe("CDP connection payload budgets", () => {
       await expect(connection.send("Debugger.enable")).rejects.toMatchObject({
         reason: "payload_limit",
       });
+      await connection.close();
+      const afterClose = vi.fn();
+      connection.onDisconnect(afterClose);
+      expect(afterClose).toHaveBeenCalledWith(
+        expect.objectContaining({ reason: "payload_limit" }),
+      );
+      expect(disconnected).toHaveBeenCalledTimes(1);
       expect(browser.commands).toHaveLength(2);
     } finally {
       await connection?.close();
@@ -639,10 +647,7 @@ describe("CDP event subscriber failures", () => {
       connection.onEvent(later);
       const protocolFailures: unknown[] = [];
       connection.onProtocolFailure((error) => protocolFailures.push(error));
-      const pending = connection.send("Storage.getStorageKey", {}).then(
-        () => undefined,
-        (cause: unknown) => cause,
-      );
+      const pending = settledCause(connection.send("Storage.getStorageKey"));
       await waitFor(() => expect(browser.commands).toHaveLength(1));
       browser.emitEvent({ method: "Target.targetCreated", params: {} });
 
@@ -666,6 +671,20 @@ describe("CDP event subscriber failures", () => {
       expect(connection.isReusable()).toBe(false);
       connection.beginCleanupGrace(1_000);
       await expect(connection.send("Page.enable")).resolves.toEqual({});
+
+      const cleanup = settledCause(connection.send("Storage.getStorageKey"));
+      await waitFor(() => expect(browser.commands).toHaveLength(3));
+      browser.emitRawMessage('{"id":0}');
+      expect(await cleanup).toMatchObject({
+        reason: "protocol_error",
+        cause: listenerFailure,
+      });
+      await expect(connection.send("Page.disable")).rejects.toMatchObject({
+        reason: "protocol_error",
+        cause: listenerFailure,
+      });
+      expect(protocolFailures).toHaveLength(1);
+      expect(browser.commands).toHaveLength(3);
     } finally {
       await connection.close();
     }
