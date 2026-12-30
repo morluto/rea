@@ -150,6 +150,8 @@ export const compactAdvertisedInputSchema = (
     [true, () => true],
     [true, isAuthoredDescription],
     [false, () => true],
+    [true, () => false],
+    [false, () => false],
   ] as const) {
     const reduced = projectToAdvertisedDialect(
       reduceToShallowProperties(

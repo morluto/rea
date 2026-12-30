@@ -925,3 +925,67 @@ it.each(["anyOf", "oneOf"] as const)(
     }
   },
 );
+
+it.each(["anyOf", "oneOf"] as const)(
+  "keeps %s fields and group guidance when their descriptions exceed the whole budget",
+  (keyword) => {
+    const validate = schemaValidator();
+    const fields = Array.from({ length: 5 }, (_, i) => "values" + String(i));
+    const items = { type: "number" };
+    for (const text of ["a", "😀"]) {
+      const description = text.repeat(2000);
+      const alternatives = [
+        {
+          type: "object",
+          properties: {
+            x: { type: "string" },
+            ...Object.fromEntries(
+              fields.map((name) => [
+                name,
+                { type: "array", items, description },
+              ]),
+            ),
+          },
+          required: ["x"],
+        },
+        {
+          type: "object",
+          properties: { name: { type: "string" } },
+          required: ["name"],
+          additionalProperties: false,
+        },
+      ];
+      const schema = { [keyword]: alternatives };
+      const { schema: compact, guidance } = compactAdvertisedInputSchema(
+        schema,
+        ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
+      );
+      expect(compact).toMatchObject({
+        properties: {
+          x: { type: "string" },
+          ...Object.fromEntries(
+            fields.map((name) => [name, { type: "array", items }]),
+          ),
+        },
+      });
+      expect(compact.properties).not.toHaveProperty("name");
+      expect(guidance).toContainEqual(
+        expect.stringContaining(
+          "Provide a complete input group: x + [values0] + [values1] + [values2] + [values3] + [values4]; name.",
+        ),
+      );
+      expect(
+        Buffer.byteLength(JSON.stringify(compact), "utf8"),
+      ).toBeLessThanOrEqual(ADVERTISED_INPUT_SCHEMA_MAX_BYTES);
+      expect(hasAdvertisedInputDialectViolation(compact)).toBe(false);
+      for (const valid of [
+        { x: "x", values0: [1.5], name: 7 },
+        { name: "other" },
+      ]) {
+        expect(validate(schema, valid)).toBe(true);
+        expect(validate(compact, valid)).toBe(true);
+      }
+      expect(validate(compact, { x: "x", values4: ["bad"] })).toBe(false);
+    }
+  },
+);
