@@ -493,6 +493,9 @@ const projectPrimarySessionError = (
   )
     return new ProviderAdapterError("ghidra", operation, {
       ...context,
+      providerWide:
+        failure.concurrentCancellation !== undefined ||
+        failure.cleanupIncomplete,
       related: { operations: ["analyze_function"] },
       ...ghidraRequestOutcome(
         failure,

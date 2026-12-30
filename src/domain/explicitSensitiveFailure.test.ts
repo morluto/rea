@@ -449,3 +449,15 @@ it("preserves completed publication and live cleanup while excluding marked file
   releaseOwnedCleanup(original);
   expect(redacted.cleanupIncomplete).toBe(false);
 });
+
+it("preserves request-scoped provider adapter failures while redacting", () => {
+  const original = new ProviderAdapterError("ghidra", "procedure_pseudo_code", {
+    ...context,
+    providerWide: false,
+  });
+  expect(original.providerWide).toBe(false);
+  const redacted = redactExplicitFailure(original, ["explicit-secret"]);
+  if (!(redacted instanceof ProviderAdapterError))
+    throw new Error("Provider adapter error required");
+  expect(redacted.providerWide).toBe(false);
+});

@@ -3261,7 +3261,10 @@ describe("Ghidra decompiler failure projection", () => {
       procedure: "main",
     });
     if (result.ok) throw new Error("Expected a decompiler failure");
-    expect(result.error._tag).toBe("ProviderAdapterError");
+    expect(result.error).toMatchObject({
+      _tag: "ProviderAdapterError",
+      providerWide: false,
+    });
     const projected = projectAnalysisError(result.error);
     expect(projected).toMatchObject({
       code: "execution_failure",
@@ -3550,6 +3553,8 @@ describe("Ghidra failures during cancellation cleanup", () => {
               procedure: "main",
             });
       if (result.ok) throw new Error("Expected the observed remote failure");
+      if (remoteCode === "decompile_failed")
+        expect(result.error.providerWide).toBe(cancelled);
       const projected = projectAnalysisError(result.error);
       expect(projected.code).toBe(
         cleanupFailed ? "cleanup_incomplete" : projectedCode,

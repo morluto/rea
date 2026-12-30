@@ -423,6 +423,7 @@ const redactFailure = (
   if (error instanceof ProviderAdapterError)
     return new ProviderAdapterError(error.providerId, error.operation, {
       ...context,
+      providerWide: error.providerWide,
       ...(error.userMessage === undefined
         ? {}
         : { userMessage: text(error.userMessage) }),
