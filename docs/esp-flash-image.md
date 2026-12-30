@@ -165,9 +165,10 @@ table's own name for the partition. Its `format_metadata`
 UTF-8), `label_hex` (the label's bytes when it is not UTF-8, else null),
 `type`, `subtype`, ESP-IDF's `type_name` and `subtype_name`,
 `flash_address`, `size`, the `encrypted` and `readonly` flags and any
-`unknown_flags`. The `encrypted` flag says how a device with flash
-encryption stores the partition; it does not establish that the dump's
-bytes are ciphertext.
+`unknown_flags`. A partition that sets bits outside the defined flags adds a
+limitation naming those bits; they are not interpreted and make coverage
+unknown. The `encrypted` flag says how a device with flash encryption stores
+the partition; it does not establish that the dump's bytes are ciphertext.
 
 Each partition entry also records where the bytes the dump holds are
 written, relative to the partition's start: `written_offset`, the first

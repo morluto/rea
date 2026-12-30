@@ -107,7 +107,12 @@ export const decodeEspPartitionTable = (
     const magic = u16(entry, 0);
     if (magic === PARTITION_MAGIC) {
       if (md5.entryOffset !== null) partitionsAfterMd5 += 1;
-      partitions.push(partition(entry, partitions.length, at));
+      const decoded = partition(entry, partitions.length, at);
+      partitions.push(decoded);
+      if (decoded.unknownFlags !== 0)
+        limitations.push(
+          `Partition entry #${String(decoded.index)} sets undefined flag bits ${offsetText(decoded.unknownFlags)}; they are reported in unknown_flags and were not interpreted.`,
+        );
       continue;
     }
     if (magic === MD5_MAGIC) {
