@@ -2098,6 +2098,15 @@ describe("GhidraClient operation-scoped failure output", () => {
 });
 
 describe("GhidraClient shutdown diagnostics", () => {
+  it("lets a bridge exit normally after acknowledging a slow shutdown", async () => {
+    const launcher = new FixtureLauncher("delayed_shutdown_exit");
+    const client = clientFor(launcher);
+    await expect(client.start()).resolves.toMatchObject({ ok: true });
+    await expect(client.close()).resolves.toEqual({ ok: true, value: null });
+    expect(launcher.processes[0]?.exitCode).toBe(0);
+    await expectRemoved(launcher.runtimeRoots[0]);
+  });
+
   it("logs an unexpected shutdown rejection and still removes its process and runtime", async () => {
     const launcher = new FixtureLauncher();
     const logs: string[] = [];
