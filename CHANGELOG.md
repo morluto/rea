@@ -16,6 +16,8 @@
 
 - Omit absent fields from Markdown tables while keeping empty strings, nulls and later values. [#26829](https://github.com/morluto/rea/pull/26829) Thanks @2SinceJuly.
 
+- Check GLB image ranges against declared buffer lengths for external and inline data URIs. [#26880](https://github.com/morluto/rea/pull/26880) Thanks @2SinceJuly.
+
 - Count distinct limitations from both the parent Evidence and the report in native export summaries and pages, including limitations omitted from the inline list. [#26692](https://github.com/morluto/rea/pull/26692)
 
 - Let cancelled inspections return while a previous file closes. Keep the close attached to its original operation.

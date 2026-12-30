@@ -313,6 +313,55 @@ describe("GLB image bufferView and buffer resolution", () => {
     },
   );
 
+  it.each(["atlas.bin", "data:application/octet-stream;base64,AQIDBA=="])(
+    "applies the same nonempty range rule to BIN and %s",
+    async (uri) => {
+      for (const [byteOffset, byteLength, valid] of [
+        [undefined, 4, true],
+        [3, 1, true],
+        [4, 1, false],
+        [1, 3, true],
+        [0, 0, false],
+        [1, undefined, false],
+        [-1, 1, false],
+        [0, 1.5, false],
+        [Number.MAX_SAFE_INTEGER, 2, false],
+      ] as const) {
+        const images = [
+          { bufferView: 0, mimeType: "image/png" },
+          { bufferView: 1, mimeType: "image/png" },
+        ];
+        const buffers = [{ byteLength: 4 }, { byteLength: 4, uri }];
+        for (const buffer of [0, 1]) {
+          const bufferViews = [
+            { buffer, byteOffset, byteLength },
+            { buffer: 0, byteLength: 4 },
+          ];
+          const layout = await readGlb(
+            glbWithJson(
+              JSON.stringify({
+                asset: { version: "2.0" },
+                images,
+                buffers,
+                bufferViews,
+              }),
+              Buffer.from([1, 2, 3, 4]),
+            ),
+          );
+          expect(layout.regionsExamined).toBe(valid ? "complete" : "unknown");
+          expect(layout.metadata.external_images).toBe(
+            buffer === 1 && uri === "atlas.bin" ? 1 : 0,
+          );
+          expect(
+            layout.regions
+              .filter((q) => q.role === "image")
+              .map((q) => q.index),
+          ).toEqual(buffer === 0 && valid ? [0, 1] : [1]);
+        }
+      }
+    },
+  );
+
   it("does not count data URI images or data URI buffers as external", async () => {
     const layout = await readGlb(
       glbWithJson(

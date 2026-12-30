@@ -304,6 +304,24 @@ const indexOf = (value: unknown): number | undefined =>
 const isDataUri = (value: unknown): boolean =>
   typeof value === "string" && /^data:/iu.test(value);
 
+const imageViewRange = (
+  view: Readonly<Record<string, unknown>>,
+  limit: number | undefined,
+) => {
+  const start =
+    view["byteOffset"] === undefined ? 0 : indexOf(view["byteOffset"]);
+  const length = indexOf(view["byteLength"]);
+  if (
+    limit === undefined ||
+    start === undefined ||
+    length === undefined ||
+    length === 0 ||
+    length > limit - start
+  )
+    return undefined;
+  return { start, length };
+};
+
 const readGlbJsonChunk = async (
   read: AssetRead,
   offset: number,
@@ -490,34 +508,19 @@ export const glbLayout = async (
     const bufferIndex = indexOf(view["buffer"]);
     const buffer =
       bufferIndex === undefined ? undefined : asRecord(buffers[bufferIndex]);
-    const start =
-      view["byteOffset"] === undefined ? 0 : indexOf(view["byteOffset"]);
-    const length = indexOf(view["byteLength"]);
     if (buffer !== undefined && typeof buffer["uri"] === "string") {
       if (!isDataUri(buffer["uri"])) externalImages++;
-      const declared = indexOf(buffer["byteLength"]);
-      if (
-        declared === undefined ||
-        start === undefined ||
-        length === undefined ||
-        length === 0 ||
-        length > declared - start
-      )
+      if (imageViewRange(view, indexOf(buffer["byteLength"])) === undefined)
         invalidUriViews++;
       return;
     }
-    if (
-      bin === undefined ||
-      bufferIndex !== 0 ||
-      embeddedByteLimit === undefined ||
-      start === undefined ||
-      length === undefined ||
-      length === 0 ||
-      length > embeddedByteLimit - start
-    ) {
+    const range =
+      bufferIndex === 0 ? imageViewRange(view, embeddedByteLimit) : undefined;
+    if (bin === undefined || range === undefined) {
       unresolvedImages++;
       return;
     }
+    const { start, length } = range;
     const mime = imageRecord["mimeType"];
     const extension =
       typeof mime === "string"
