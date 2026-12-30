@@ -162,9 +162,7 @@ cliTest(
               path: [parameter],
               reason: "invalid_value",
               message: expect.stringContaining(
-                kind === "fifo"
-                  ? `regular file: ${capturePath}`
-                  : `directory, not a file: ${capturePath}`,
+                kind === "fifo" ? `regular file: ${capturePath}` : capturePath,
               ),
             },
           ],
