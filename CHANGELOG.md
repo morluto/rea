@@ -2,8 +2,6 @@
 
 ## Unreleased
 
-- Apply `--token-count`, `--token-limit` and `--token-offset` to completion and schema discovery failures, instead of printing the full error.
-
 - Report incomplete RAM and Joybus entry instructions when inspecting a Game Boy Advance multiboot ROM. [#26691](https://github.com/morluto/rea/pull/26691).
 
 - Count distinct limitations from both the parent Evidence and the report in native export summaries and pages, including limitations omitted from the inline list. [#26692](https://github.com/morluto/rea/pull/26692)
@@ -80,6 +78,8 @@
 - Distinguish Go string literals omitted by an output limit from incomplete string discovery in retained Evidence views.
 
 - Report partial Debian package coverage when the first control paragraph lacks a package name, version, or architecture. [#25665](https://github.com/morluto/rea/pull/25665). Thanks @ShuaixinHuang.
+
+- Honor token counts, limits and offsets on completion, schema and misplaced `--update` errors. [#26775](https://github.com/morluto/rea/pull/26775)
 
 - Look up result schemas with `rea <command> --schema --json`. The `outputSchemas` field identifies the command or its routed operations. Plain text, Markdown and help stay unchanged. [#26416](https://github.com/morluto/rea/pull/26416). Thanks @Lunarfang08.
 
