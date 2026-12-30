@@ -482,7 +482,9 @@ The lane also compiles executable/library pairs with empty embedded directory,
 versioned-path, and suffix settings. It checks present and removed dependencies
 through CLI and MCP, and compares actual `DYLD_PRINT_SEARCHING` diagnostics for
 root-level candidates. These cases distinguish an empty search directory from
-an empty versioned scan or a suffix that only repeats the original path.
+an empty versioned scan or a suffix that only repeats the original path. An
+entirely empty directory value searches the root only through macOS 26; an
+empty entry in a nonempty list searches it on every release.
 
 It runs in macOS CI.
 
