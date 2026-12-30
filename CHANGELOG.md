@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Let a cancelled Android JNI library scan return while a previous library close finishes.
+
 - Let a cancelled binary hardening inspection return while a previous file close finishes. [#26825](https://github.com/morluto/rea/pull/26825) Thanks @XiaoBinGan.
 
 - Stop suggesting flags such as `--json` where `--format` needs a format name. [#26798](https://github.com/morluto/rea/pull/26798) Thanks @XiaoBinGan.

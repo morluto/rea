@@ -26,6 +26,7 @@ import {
 } from "../../../src/domain/android/androidJniBindings.js";
 import { androidPartialObservationSchema } from "../../../src/domain/android/androidPartialObservation.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { phaseGate } from "../../support/lifecycleHarness.js";
 import { ZIP_ZSTANDARD_WINDOW_CEILING } from "../../../src/resources/ZipArtifactReader.js";
 import {
   zstandardWindowFrameFixture,
@@ -35,6 +36,7 @@ import { jniElfFixture } from "../../fixtures/android/jniElf.js";
 import { runWithAnalysisOperationSnapshot } from "../../../src/domain/analysisOperationSnapshot.js";
 import { elfFrameAllowanceFixture } from "../../fixtures/binaryDiagnostics/elfFrameAllowance.js";
 import {
+  AnalysisCleanupLease,
   ArtifactReaderFailure,
   ZipArtifactReader,
 } from "../../../src/resources/index.js";
@@ -748,3 +750,38 @@ it.each(["member open", "section names"] as const)(
     }
   },
 );
+
+it("reports caller cancellation while a retained library close is still pending", async () => {
+  const source = await fixture();
+  const close = phaseGate();
+  const lease = new AnalysisCleanupLease(() => close.hold(), [source.snapshot]);
+  source.resources.retain({
+    kind: "lease",
+    resource: source.snapshot,
+    lease,
+  });
+  const controller = new AbortController();
+  const reason = { caller: "stop while cleanup is retained" };
+  const waiting = read(source, {}, controller.signal).then(
+    () => {
+      throw new Error("Expected cancellation");
+    },
+    (cause: unknown) => cause,
+  );
+  try {
+    await close.reached(waiting, "retained library close");
+    controller.abort(reason);
+    const outcome = await Promise.race([
+      waiting,
+      scheduler.yield().then(() => "still waiting" as const),
+    ]);
+    if (outcome === "still waiting")
+      throw new Error("JNI scan waited for retained library cleanup");
+    expect(outcome).toBeInstanceOf(ArtifactReaderFailure);
+    expect(outcome).toMatchObject({ reason: "cancelled", cause: reason });
+  } finally {
+    close.release();
+  }
+  const recovered = await read(source);
+  expect(recovered.inventory).toMatchObject({ status: "complete" });
+});
