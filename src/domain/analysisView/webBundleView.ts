@@ -1,3 +1,4 @@
+import { WEB_BUNDLE_OPERATION } from "./retainedViewOperations.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { boundedList } from "../boundedList.js";
@@ -139,7 +140,7 @@ export const projectWebBundleView = (
   >(admitted, "summary", "web-bundle");
   if (selected === undefined)
     return invalidAnalysisView("Select a web-bundle or summary view.", "kind");
-  if (parent.operation !== "analyze_web_bundle")
+  if (parent.operation !== WEB_BUNDLE_OPERATION)
     return invalidAnalysisViewOperation(
       "Web-bundle views require analyze_web_bundle Evidence.",
     );
@@ -150,7 +151,7 @@ export const projectWebBundleView = (
 
   const limitations = selectViewLimitations(parent, [report.limitations]);
   const shared = {
-    ...viewParentIdentity(parent, "analyze_web_bundle"),
+    ...viewParentIdentity(parent, WEB_BUNDLE_OPERATION),
     artifact: parent.artifact ?? null,
     target_url: report.capture.target_url,
     target_origin: report.capture.target_origin,

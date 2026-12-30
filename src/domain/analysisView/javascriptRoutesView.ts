@@ -1,3 +1,7 @@
+import {
+  JAVASCRIPT_APPLICATION_OPERATION,
+  WEB_BUNDLE_OPERATION,
+} from "./retainedViewOperations.js";
 import { javascriptSourceRangeSchema } from "../javascript/javascriptSourceCoordinates.js";
 import { z } from "zod";
 import { webBundleViewRequestSchema } from "./webBundleView.js";
@@ -304,8 +308,8 @@ export const projectJavaScriptRoutesView = (
   );
   const operation = parent.operation;
   if (
-    operation !== "analyze_javascript_application" &&
-    operation !== "analyze_web_bundle"
+    operation !== JAVASCRIPT_APPLICATION_OPERATION &&
+    operation !== WEB_BUNDLE_OPERATION
   )
     return err(
       inputError(
@@ -314,7 +318,7 @@ export const projectJavaScriptRoutesView = (
     );
   let artifact = parent.artifact ?? null,
     capture_url: string | null = null;
-  if (operation === "analyze_javascript_application") {
+  if (operation === JAVASCRIPT_APPLICATION_OPERATION) {
     const identity = appIdentity.safeParse(parent.normalizedResult);
     if (!identity.success)
       return err(
