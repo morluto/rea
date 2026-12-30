@@ -88,6 +88,79 @@ describe("godotPckByteAccountLimitations", () => {
     ]);
   });
 
+  it.each([
+    { member: 128, end: 160, fill: 0, unaccounted: null },
+    { member: 128, end: 160, fill: 0xaa, unaccounted: 51 },
+    { member: 144, end: 160, fill: 0, unaccounted: 43 },
+    { member: 160, end: 192, fill: 0, unaccounted: 59 },
+    { member: 128, end: 144, fill: 0, unaccounted: 27 },
+    { member: 128, end: 168, fill: 0, unaccounted: 59 },
+  ])(
+    "checks the 32-byte alignment of a PCKPacker member at $member, pack end $end and fill $fill",
+    async ({ member, end, fill, unaccounted }) => {
+      const limitations = await godotPckByteAccountLimitations(
+        makeHeader({ pack_end: end }),
+        101,
+        [{ byteOffset: member, declaredSize: 8, encrypted: false }],
+        sliceReader(Buffer.alloc(end, fill)),
+      );
+      expect(limitations).toEqual(
+        unaccounted === null
+          ? []
+          : [
+              expect.stringContaining(
+                `does not account for ${String(unaccounted)} byte(s)`,
+              ),
+            ],
+      );
+    },
+  );
+
+  it.each([
+    { directoryStart: 192, unaccounted: null },
+    { directoryStart: 176, unaccounted: 24 },
+  ])(
+    "takes the alignment of a format 3 pack from a directory at $directoryStart",
+    async ({ directoryStart, unaccounted }) => {
+      const limitations = await godotPckByteAccountLimitations(
+        makeHeader({
+          format_version: 3,
+          directory_start: directoryStart,
+          pack_end: directoryStart + 45,
+        }),
+        directoryStart + 45,
+        [{ byteOffset: 128, declaredSize: 40, encrypted: false }],
+        sliceReader(Buffer.alloc(directoryStart + 45, 0)),
+      );
+      expect(limitations).toEqual(
+        unaccounted === null
+          ? []
+          : [
+              expect.stringContaining(
+                `does not account for ${String(unaccounted)} byte(s)`,
+              ),
+            ],
+      );
+    },
+  );
+
+  it("keeps the 16-byte limit when any member is not on a 32-byte boundary", async () => {
+    const limitations = await godotPckByteAccountLimitations(
+      makeHeader({ pack_end: 176 }),
+      101,
+      [
+        { byteOffset: 112, declaredSize: 24, encrypted: false },
+        { byteOffset: 160, declaredSize: 16, encrypted: false },
+      ],
+      sliceReader(Buffer.alloc(176, 0)),
+    );
+    expect(limitations).toEqual([
+      expect.stringContaining(
+        "does not account for 24 byte(s) in 1 range(s) inside the pack, first at offset 136",
+      ),
+    ]);
+  });
+
   it("reports padding beyond a short read and retains the verified prefix", async () => {
     const limitations = await godotPckByteAccountLimitations(
       makeHeader(),
