@@ -285,6 +285,26 @@ describe("Nintendo DS ROM reader", () => {
     expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
   });
 
+  it("keeps the reached files when an FNT directory declares itself as its parent", async () => {
+    const rom = ndsRomFixture();
+    rom.writeUInt16LE(0xf001, NDS_FIXTURE.fnt + 8 + 6);
+    const result = await read(rom);
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "DS FNT directory 61441 declares parent 61441 but was reached from directory 61440.",
+        ],
+      },
+    ]);
+    expect(result.contents.get("data/data/a.bin")).toEqual(
+      NDS_FIXTURE_FILES.asset,
+    );
+    expect(result.contents.get("data/readme.txt")).toEqual(
+      NDS_FIXTURE_FILES.readme,
+    );
+  });
+
   it("reports incomplete name coverage when a declared directory is unreachable", async () => {
     const rom = ndsRomFixture();
     const root = NDS_FIXTURE.fnt + rom.readUInt32LE(NDS_FIXTURE.fnt);

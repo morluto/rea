@@ -629,16 +629,19 @@ export const parseNdsLayout = (
         NDS_MAX_DIRECTORIES,
       );
       const visited = new Set<number>();
-      const pending: { id: number; path: string; depth: number }[] = [
-        { id: FIRST_DIRECTORY_ID, path: "", depth: 0 },
-      ];
+      const pending: {
+        id: number;
+        parent?: number;
+        path: string;
+        depth: number;
+      }[] = [{ id: FIRST_DIRECTORY_ID, path: "", depth: 0 }];
       const subtableEnds = fntSubtableEnds(
         fnt,
         mainTableBytes,
         walkableDirectories,
       );
       while (pending.length > 0) {
-        const { id, path, depth } = pending.pop()!;
+        const { id, parent, path, depth } = pending.pop()!;
         const index = id - FIRST_DIRECTORY_ID;
         if (visited.has(id)) {
           note(
@@ -657,6 +660,14 @@ export const parseNdsLayout = (
         }
         directoryCount += 1;
         const main = index * FNT_MAIN_ENTRY_BYTES;
+        if (parent !== undefined) {
+          const declaredParent = readUint16At(fnt, main + 6, true);
+          if (declaredParent !== parent)
+            note(
+              "FNT directory",
+              `DS FNT directory ${String(id)} declares parent ${String(declaredParent)} but was reached from directory ${String(parent)}.`,
+            );
+        }
         let at = readUint32At(fnt, main, true);
         const subtableEnd = subtableEnds.get(at);
         if (subtableEnd === undefined) {
@@ -733,6 +744,7 @@ export const parseNdsLayout = (
                 throw pathLimitFailure(5 + childBytes);
               pending.push({
                 id: childId,
+                parent: id,
                 path: path === "" ? name : `${path}/${name}`,
                 depth: childDepth,
               });

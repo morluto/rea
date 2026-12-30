@@ -138,7 +138,9 @@ make coverage `unknown`. The reader names each problem in a limitation.
   and leaves coverage unknown. The walk uses only complete rows. A root
   subtable that starts inside the declared main table is also reported.
 - An FNT directory reached twice (a loop or shared subdirectory) is walked
-  once. Directory rows that share a subtable start cannot establish name
+  once. If a directory row names a different parent from the one that
+  led to it, the reader reports both IDs and keeps the path it followed.
+  Directory rows that share a subtable start cannot establish name
   ownership, so their names are omitted. Each usable subtable ends at the
   next declared start or the end of the FNT. An entry crossing that bound,
   or a subtable reaching it without a terminator, leaves coverage unknown.
