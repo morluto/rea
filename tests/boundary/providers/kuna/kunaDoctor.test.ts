@@ -27,6 +27,12 @@ import {
   OwnerCancellation,
 } from "../../../../src/domain/analysisErrorCore.js";
 
+vi.mock(
+  import("../../../../src/contracts/catalog/defaultCatalogIdentity.js"),
+  () =>
+    import("../../../../src/contracts/catalog/defaultCatalogIdentity.fixture.js"),
+);
+
 const it = test.skipIf(process.platform === "win32");
 
 const VERSION_PROBE_DEADLINE_MS = 10_000;

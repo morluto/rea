@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   createDoctorHostFixture,
@@ -13,6 +13,11 @@ import type { ClientRegistrationStatus } from "../application/ClientRegistration
 import type { DoctorProviderInspection } from "../ports/DoctorProviderInspection.js";
 import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { doctorSummary } from "./doctorSummary.js";
+
+vi.mock(
+  import("../contracts/catalog/defaultCatalogIdentity.js"),
+  () => import("../contracts/catalog/defaultCatalogIdentity.fixture.js"),
+);
 
 const codex: ClientRegistrationStatus = {
   client: "codex",

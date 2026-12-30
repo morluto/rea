@@ -12,7 +12,7 @@ import {
 } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import {
   runDoctor,
@@ -27,6 +27,12 @@ import { buildIso9660Image } from "../../../src/domain/iso9660/iso9660.fixture.j
 import { WABT_RELEASE_LINE } from "../../../src/domain/wasm/wasmArtifact.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { rawLoadAtEntry } from "../../../src/domain/rawBinary.fixture.js";
+
+vi.mock(
+  import("../../../src/contracts/catalog/defaultCatalogIdentity.js"),
+  () =>
+    import("../../../src/contracts/catalog/defaultCatalogIdentity.fixture.js"),
+);
 
 const rawX86At = (entryPoint: string) =>
   ({ format: "raw-binary", architecture: "x86", entryPoint }) as const;
