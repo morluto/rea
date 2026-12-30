@@ -1,3 +1,5 @@
+import { safeParseBase64UrlJson } from "../domain/safeJson.js";
+import { isRecord } from "../kernel/isRecord.js";
 import {
   fileStatStamp,
   sameFileStatStamp,
@@ -812,16 +814,10 @@ const encodeGuidanceCursor = (cursor: GuidanceCursor): string =>
 
 const decodeGuidanceToken = (token: string, prefix: string) => {
   if (!token.startsWith(prefix)) return undefined;
-  try {
-    const value: unknown = JSON.parse(
-      Buffer.from(token.slice(prefix.length), "base64url").toString("utf8"),
-    );
-    if (typeof value !== "object" || value === null) return undefined;
-    const item = value as Partial<GuidanceCursor & LocatorIdentity>;
-    return item.v === 1 && isDigest(item.bundle) ? item : undefined;
-  } catch {
-    return undefined;
-  }
+  const parsed = safeParseBase64UrlJson(token.slice(prefix.length));
+  if (!parsed.ok || !isRecord(parsed.value)) return undefined;
+  const item = parsed.value as Partial<GuidanceCursor & LocatorIdentity>;
+  return item.v === 1 && isDigest(item.bundle) ? item : undefined;
 };
 
 const decodeGuidanceCursor = (cursor: string): GuidanceCursor | undefined => {
