@@ -137,9 +137,8 @@ const overLimit = (maximum: number) => ({
   error: { failure: { kind: "limit", limit: { maximum } } },
 });
 
-const malformedBy = (rule: string) => ({
-  kind: "malformed",
-  message: expect.stringContaining(rule),
+const malformedAt = (field: string) => ({
+  failure: { kind: "malformed", field },
 });
 
 it("does not count unchecked gap bytes when the blob is truncated", () => {
@@ -469,7 +468,7 @@ it("refuses a v1 header as an unsupported version", () => {
 it("refuses a bad magic, truncated header, and a truncated manifest", () => {
   expect(parse(Buffer.from("XXXX"))).toMatchObject({
     ok: false,
-    error: malformedBy("magic mismatch: expected CrAU"),
+    error: malformedAt("magic"),
   });
   expect(parse(header({ length: 12 }))).toMatchObject({
     ok: false,
@@ -631,7 +630,7 @@ it("refuses operation data that overruns the payload blob", () => {
   });
   expect(parse(bytes)).toMatchObject({
     ok: false,
-    error: malformedBy("operation data extent 50+10 overruns the"),
+    error: malformedAt("data_length"),
   });
 });
 
@@ -642,7 +641,7 @@ it("refuses an explicit zero manifest block_size as malformed", () => {
   });
   expect(parse(bytes)).toMatchObject({
     ok: false,
-    error: malformedBy("manifest block_size is zero"),
+    error: malformedAt("block_size"),
   });
 });
 
@@ -656,7 +655,7 @@ it("refuses a truncated protobuf field in the manifest", () => {
   ]);
   expect(parse(bytes)).toMatchObject({
     ok: false,
-    error: malformedBy("protobuf is truncated or malformed"),
+    error: malformedAt("manifest"),
   });
 });
 
@@ -819,14 +818,14 @@ it("charges repeated operations on one blob against the reconstruction budget", 
 });
 
 it.each([
-  { start: 1, blocks: 1, bytes: 4096, rule: "overruns the partition image" },
-  { start: 0, blocks: 2, bytes: 8192, rule: "overruns the partition image" },
-  { start: 0, blocks: 1, bytes: 4, rule: "shorter than its destination" },
-  { start: 0, blocks: 1, bytes: 4097, rule: "longer than its destination" },
-  { start: 0, blocks: 1, bytes: 4096, rule: null },
+  { start: 1, blocks: 1, bytes: 4096, field: "dst_extents" },
+  { start: 0, blocks: 2, bytes: 8192, field: "dst_extents" },
+  { start: 0, blocks: 1, bytes: 4, field: "data_length" },
+  { start: 0, blocks: 1, bytes: 4097, field: "data_length" },
+  { start: 0, blocks: 1, bytes: 4096, field: null },
 ])(
   "checks $bytes operation bytes against $blocks block(s) at block $start",
-  async ({ start, blocks, bytes, rule }) => {
+  async ({ start, blocks, bytes, field }) => {
     const { reconstruct } = opened(
       buildAndroidOtaPayload({
         blockSize: 4096,
@@ -846,7 +845,7 @@ it.each([
       }),
     );
     expect(await reconstruct({ verifyDeclaredHash: false })).toMatchObject(
-      rule === null ? { ok: true } : { ok: false, error: malformedBy(rule) },
+      field === null ? { ok: true } : { ok: false, error: malformedAt(field) },
     );
   },
 );
@@ -901,9 +900,7 @@ it("refuses reconstruction when destination extents leave blocks unwritten", asy
   const { reconstruct } = opened(bytes);
   expect(await reconstruct({ verifyDeclaredHash: false })).toMatchObject({
     ok: false,
-    error: malformedBy(
-      "destination extents do not cover the full 8192-byte image",
-    ),
+    error: malformedAt("dst_extents"),
   });
 });
 
