@@ -8,6 +8,7 @@ import { projectAndroidJniBindings } from "../../../src/domain/android/androidJn
 import { jniElfFixture } from "../../fixtures/android/jniElf.js";
 import { elfAliasedVersionImage } from "../../fixtures/binaryDiagnostics/nativeExports.js";
 import * as nativeExportNames from "../../../src/domain/native/nativeExports.js";
+import * as nativeExportParser from "../../../src/domain/native/nativeExportParser.js";
 
 const projectSingleMethod = (
   facts: AndroidJniLibraryFacts,
@@ -619,4 +620,33 @@ it("lists a requested JNA export and leaves other names out", async () => {
     "JNI_OnLoad",
     "uniffi_fixture_fn_exported",
   ]);
+});
+
+it("keeps exports_status unknown when unsupported export inventory also skips a non-function symbol", async () => {
+  const original = nativeExportParser.parseElfExportsFromDirectorySteps;
+  const spy = vi
+    .spyOn(nativeExportParser, "parseElfExportsFromDirectorySteps")
+    .mockImplementation(function* (...args) {
+      const result = yield* original(...args);
+      return {
+        ...result,
+        exports: result.exports.map((entry) =>
+          entry.name === "JNI_OnLoad"
+            ? { ...entry, type: "object" as const }
+            : entry,
+        ),
+        coverage: {
+          ...result.coverage,
+          status: "unsupported" as const,
+          reason: "Unsupported dynamic symbol table",
+        },
+      };
+    });
+  try {
+    const parsed = await inspectAndroidJniLibrary(jniElfFixture().bytes);
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    expect(parsed.value.coverage.exports_status).toBe("unknown");
+  } finally {
+    spy.mockRestore();
+  }
 });

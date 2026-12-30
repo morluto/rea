@@ -5,6 +5,7 @@ import com.android.tools.smali.dexlib2.dexbacked.DexBackedDexFile;
 import com.android.tools.smali.dexlib2.dexbacked.DexBackedClassDef;
 import com.android.tools.smali.dexlib2.dexbacked.DexBackedMethod;
 import com.android.tools.smali.dexlib2.dexbacked.instruction.DexBackedInstruction;
+import com.android.tools.smali.dexlib2.dexbacked.raw.ClassDefItem;
 import com.android.tools.smali.dexlib2.iface.MethodImplementation;
 import com.android.tools.smali.dexlib2.iface.instruction.*;
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference;
@@ -219,6 +220,7 @@ class ReaJadxBridge {
   private static final int NATIVE_SPLIT_TYPE_CHARS = 256;
   private static final long NATIVE_TOTAL_DEX_BYTES = 256L * 1024 * 1024;
   private static final long NATIVE_JSON_BYTES = 4L * 1024 * 1024;
+  private static final long JNA_INDEX_BYTES = 32L * 1024 * 1024;
 
   private static final class NativeDex extends DexBackedDexFile {
     private OptionalIndexedSection<String> boundedStrings;
@@ -332,6 +334,7 @@ class ReaJadxBridge {
   private static final class JnaTrace {
     final TreeSet<String> values = new TreeSet<>();
     final TreeSet<String> unknowns = new TreeSet<>();
+    boolean customOptions;
   }
 
   private static final class JnaScan {
@@ -409,6 +412,7 @@ class ReaJadxBridge {
         } else if (type.equals("Ljava/util/Map;")) options = true;
         slot++;
       }
+      options |= names.customOptions;
       if (!named) names.unknowns.add("The call names no library, so JNA searches the running process");
       if (!selected) classes.values.add(caller.getDefiningClass());
       Map<String, Object> row = new LinkedHashMap<>();
@@ -484,6 +488,8 @@ class ReaJadxBridge {
       if (target.getDefiningClass().equals(JNA + "NativeLibrary;") && target.getName().equals("getInstance")
           && !target.getParameterTypes().isEmpty()
           && target.getParameterTypes().get(0).toString().equals("Ljava/lang/String;")) {
+        for (CharSequence parameter : target.getParameterTypes())
+          if (parameter.toString().equals("Ljava/util/Map;")) result.customOptions = true;
         trace(code, index, argument(code.instructions().get(index), 0), result, depth);
         return;
       }
@@ -517,8 +523,44 @@ class ReaJadxBridge {
     }
   }
 
+  private record NativeOrigin(String path, int entryIndex, int classIndex, String className) {}
+
+  private record NativeMethod(NativeOrigin origin, int index, int order, String name,
+      String descriptor, long bytes) {
+    static NativeMethod read(NativeOrigin origin, DexBackedMethod method, int order) {
+      String name = method.getName();
+      String returnType = method.getReturnType();
+      long characters = 2L + returnType.length();
+      List<? extends CharSequence> parameters = method.getParameterTypes();
+      for (CharSequence parameter : parameters) {
+        characters += parameter.length();
+        if (characters * 6L > NATIVE_JSON_BYTES) return null;
+      }
+      long bytes = 512L + 6L * (origin.className().length() + name.length()
+          + origin.path().length() + characters);
+      if (bytes > NATIVE_JSON_BYTES) return null;
+      StringBuilder descriptor = new StringBuilder((int) characters).append('(');
+      for (CharSequence parameter : parameters) descriptor.append(parameter);
+      descriptor.append(')').append(returnType);
+      return new NativeMethod(origin, method.getMethodIndex(), order, name, descriptor.toString(), bytes);
+    }
+  }
+
+  private record NativeDeclaration(NativeMethod method, boolean jnaInterface) {
+    Map<String, Object> row(int sourceIndex) {
+      NativeOrigin origin = method.origin();
+      Map<String, Object> row = new LinkedHashMap<>(Map.of("source_index", sourceIndex,
+          "class_name", origin.className(), "method_name", method.name(),
+          "descriptor", method.descriptor(), "dex_entry", origin.path(),
+          "dex_entry_index", origin.entryIndex(), "class_index", origin.classIndex(),
+          "method_index", method.index()));
+      if (jnaInterface) row.put("declared_as", "jna-interface");
+      return row;
+    }
+  }
+
   private static final class NativeInventory {
-    final List<Map<String, Object>> methods = new ArrayList<>();
+    final List<NativeDeclaration> methods = new ArrayList<>();
     final List<Map<String, Object>> jnaRegistrations = new ArrayList<>();
     int jnaSteps;
     final List<String> unknowns = new ArrayList<>();
@@ -544,13 +586,13 @@ class ReaJadxBridge {
       }
     }
 
-    boolean retain(Map<String, Object> method, long bytes) {
-      if (retainedBytes + bytes > NATIVE_JSON_BYTES - 4096) {
+    boolean retain(NativeMethod method, boolean jnaInterface) {
+      if (method == null || retainedBytes + method.bytes() > NATIVE_JSON_BYTES - 4096) {
         unknown("Native declarations exceed the 4 MiB retained JSON allowance; remaining declarations are unknown.");
         return false;
       }
-      retainedBytes += bytes;
-      methods.add(method);
+      retainedBytes += method.bytes();
+      methods.add(new NativeDeclaration(method, jnaInterface));
       return true;
     }
 
@@ -565,13 +607,137 @@ class ReaJadxBridge {
       return true;
     }
 
-    Map<String, Object> result() {
-      return Map.of("scope", "apk-root-dex-declarations", "methods", List.copyOf(methods),
+    Map<String, Object> result(JnaAncestry ancestry) {
+      ancestry.retainMethods(this);
+      methods.sort(Comparator.comparingInt(row -> row.method().order()));
+      List<Map<String, Object>> rows = new ArrayList<>(methods.size());
+      for (NativeDeclaration method : methods) rows.add(method.row(rows.size()));
+      return Map.of("scope", "apk-root-dex-declarations", "methods", List.copyOf(rows),
           "jna_registrations", List.copyOf(jnaRegistrations),
           "coverage", Map.of("status", partial ? "partial" : "complete",
               "dex_entries", dexEntries, "examined_dex_entries", examinedDexEntries,
               "examined_classes", examinedClasses, "examined_methods", examinedMethods),
           "unknowns", List.copyOf(unknowns), "manifest_splits", manifestSplits);
+    }
+  }
+
+  private enum JnaAncestryStatus { UNRELATED, BINDING, UNRESOLVED }
+
+  private static final class JnaType {
+    int definitions;
+    final List<JnaParents> referringLists = new ArrayList<>();
+  }
+
+  private static final class JnaParents {
+    final List<JnaType> definingTypes = new ArrayList<>();
+    JnaAncestryStatus status = JnaAncestryStatus.UNRELATED;
+  }
+
+  private record JnaCandidate(JnaParents parents, NativeMethod method) {}
+
+  private static final class JnaAncestry {
+    final Map<String, JnaType> types = new HashMap<>();
+    final List<JnaCandidate> candidates = new ArrayList<>();
+    long availableBytes = JNA_INDEX_BYTES;
+    boolean exhausted;
+
+    private boolean reserve(long bytes) {
+      if (exhausted) return false;
+      if (bytes > availableBytes) {
+        exhausted = true;
+        return false;
+      }
+      availableBytes -= bytes;
+      return true;
+    }
+
+    private JnaType type(String descriptor) {
+      JnaType known = types.get(descriptor);
+      if (known != null) return known;
+      if (!reserve(192L + 2L * descriptor.length())) return null;
+      JnaType created = new JnaType();
+      types.put(descriptor, created);
+      return created;
+    }
+
+    JnaParents define(String descriptor, DexBackedClassDef cls, int classOffset,
+        Map<Integer, JnaParents> lists) {
+      if (exhausted) return null;
+      JnaType definingType = type(descriptor);
+      if (definingType == null) return null;
+      definingType.definitions++;
+      if ((cls.getAccessFlags() & 0x200) == 0) return null;
+      int interfaceOffset = cls.dexFile.getBuffer().readSmallUint(classOffset + ClassDefItem.INTERFACES_OFFSET);
+      if (interfaceOffset == 0) return null;
+      JnaParents parents = lists.get(interfaceOffset);
+      if (parents == null) {
+        if (!reserve(192)) return null;
+        parents = new JnaParents();
+        for (String parent : cls.getInterfaces()) {
+          checkNativeInterrupted();
+          JnaType referenced = type(parent);
+          if (referenced == null || !reserve(24)) return null;
+          referenced.referringLists.add(parents);
+        }
+        lists.put(interfaceOffset, parents);
+      }
+      if (!reserve(24)) return null;
+      parents.definingTypes.add(definingType);
+      return parents;
+    }
+
+    void stage(JnaParents parents, NativeMethod method) {
+      if (reserve(method == null ? 96 : method.bytes())) candidates.add(new JnaCandidate(parents, method));
+    }
+
+    private static void enqueue(ArrayDeque<JnaParents> pending, JnaType type, JnaAncestryStatus status) {
+      for (JnaParents parents : type.referringLists) {
+        checkNativeInterrupted();
+        if (parents.status == JnaAncestryStatus.UNRELATED) {
+          parents.status = status;
+          pending.add(parents);
+        }
+      }
+    }
+
+    private static void propagate(
+        ArrayDeque<JnaParents> pending, JnaAncestryStatus status, boolean definitionsComplete) {
+      if (!definitionsComplete) return;
+      while (!pending.isEmpty()) {
+        checkNativeInterrupted();
+        for (JnaType type : pending.remove().definingTypes) {
+          if (type.definitions == 1) enqueue(pending, type, status);
+        }
+      }
+    }
+
+    void retainMethods(NativeInventory inventory) {
+      if (exhausted)
+        inventory.unknown("JNA interface ancestry exceeds the 32 MiB index allowance.");
+      boolean definitionsComplete = !exhausted && inventory.examinedDexEntries == inventory.dexEntries;
+      ArrayDeque<JnaParents> pending = new ArrayDeque<>();
+      for (String anchor : JNA_INTERFACES) {
+        JnaType type = types.get(anchor);
+        if (type != null) enqueue(pending, type, JnaAncestryStatus.BINDING);
+      }
+      propagate(pending, JnaAncestryStatus.BINDING, definitionsComplete);
+      pending.clear();
+      for (var entry : types.entrySet()) {
+        checkNativeInterrupted();
+        if ((!definitionsComplete || entry.getValue().definitions != 1) && !JNA_INTERFACES.contains(entry.getKey()))
+          enqueue(pending, entry.getValue(), JnaAncestryStatus.UNRESOLVED);
+      }
+      propagate(pending, JnaAncestryStatus.UNRESOLVED, definitionsComplete);
+      boolean unresolved = false;
+      boolean retained = true;
+      for (JnaCandidate candidate : candidates) {
+        checkNativeInterrupted();
+        if (candidate.parents().status == JnaAncestryStatus.UNRESOLVED) unresolved = true;
+        if (retained && candidate.parents().status == JnaAncestryStatus.BINDING)
+          retained = inventory.retain(candidate.method(), true);
+      }
+      if (unresolved)
+        inventory.unknown("JNA interface ancestry could not be resolved from unique, fully examined root DEX definitions.");
     }
   }
 
@@ -657,6 +823,7 @@ class ReaJadxBridge {
   static Map<String, Object> nativeDeclarations(Path apk) {
     record DexZipEntry(ZipEntry entry, int entryIndex) {}
     NativeInventory inventory = new NativeInventory();
+    JnaAncestry ancestry = new JnaAncestry();
     try (ZipFile archive = new ZipFile(apk.toFile())) {
       Map<String, Integer> names = new HashMap<>();
       List<DexZipEntry> dexEntries = new ArrayList<>();
@@ -698,6 +865,7 @@ class ReaJadxBridge {
         try {
           DexBackedDexFile dex = new NativeDex(readNativeDex(archive, entry));
           var classes = dex.getClassSection();
+          Map<Integer, JnaParents> interfaceLists = new HashMap<>();
           JnaScan jna = new JnaScan(dex, inventory, path);
           for (int classIndex = 0; classIndex < classes.size(); classIndex++) {
             checkNativeInterrupted();
@@ -705,42 +873,28 @@ class ReaJadxBridge {
             String type = cls.getType();
             if (!type.startsWith("L") || !type.endsWith(";"))
               throw new IllegalArgumentException("Class definition has no reference type");
-            String className = null;
-            boolean jnaInterface = (cls.getAccessFlags() & 0x200) != 0
-                && !type.startsWith(JNA) && cls.getInterfaces().stream().anyMatch(JNA_INTERFACES::contains);
+            NativeOrigin origin = null;
+            JnaParents parents = ancestry.define(type, cls, classes.getOffset(classIndex), interfaceLists);
             for (int pass = 0; pass < 2; pass++) {
               Iterable<? extends DexBackedMethod> group =
                   pass == 0 ? cls.getDirectMethods(false) : cls.getVirtualMethods(false);
               for (DexBackedMethod method : group) {
                 checkNativeInterrupted();
                 inventory.examinedMethods++;
-                if (!jna.scan(method)) return inventory.result();
-                boolean interfaceMethod = jnaInterface && (method.getAccessFlags() & 0x400) != 0;
-                if ((method.getAccessFlags() & 0x100) == 0 && !interfaceMethod) continue;
-                if (className == null)
-                  className = type.substring(1, type.length() - 1).replace('/', '.');
-                String methodName = method.getName();
-                String returnType = method.getReturnType();
-                long characters = 2L + returnType.length();
-                for (CharSequence parameter : method.getParameterTypes()) {
-                  characters += parameter.length();
-                  if (characters * 6L > NATIVE_JSON_BYTES) break;
+                if (!jna.scan(method)) return inventory.result(ancestry);
+                boolean nativeMethod = (method.getAccessFlags() & 0x100) != 0;
+                boolean interfaceMethod = parents != null && !ancestry.exhausted && !type.startsWith(JNA)
+                    && (method.getAccessFlags() & 0x400) != 0;
+                if (!nativeMethod && !interfaceMethod) continue;
+                if (origin == null)
+                  origin = new NativeOrigin(path, entryIndex, classIndex,
+                      type.substring(1, type.length() - 1).replace('/', '.'));
+                NativeMethod declaration = NativeMethod.read(origin, method, inventory.examinedMethods);
+                if (nativeMethod) {
+                  if (!inventory.retain(declaration, false)) return inventory.result(ancestry);
+                } else {
+                  ancestry.stage(parents, declaration);
                 }
-                long bytes = 512L + 6L * (className.length() + methodName.length()
-                    + path.length() + characters);
-                if (inventory.retainedBytes + bytes > NATIVE_JSON_BYTES - 4096) {
-                  inventory.unknown("Native declarations exceed the 4 MiB retained JSON allowance; remaining declarations are unknown.");
-                  return inventory.result();
-                }
-                StringBuilder descriptor = new StringBuilder((int) characters).append('(');
-                for (CharSequence parameter : method.getParameterTypes()) descriptor.append(parameter);
-                descriptor.append(')').append(returnType);
-                Map<String, Object> row = new LinkedHashMap<>(Map.of("source_index", inventory.methods.size(),
-                    "class_name", className, "method_name", methodName, "descriptor", descriptor.toString(),
-                    "dex_entry", path, "dex_entry_index", entryIndex, "class_index", classIndex,
-                    "method_index", method.getMethodIndex()));
-                if (interfaceMethod) row.put("declared_as", "jna-interface");
-                if (!inventory.retain(row, bytes)) return inventory.result();
               }
             }
             inventory.examinedClasses++;
@@ -756,7 +910,7 @@ class ReaJadxBridge {
     } catch (IOException failure) {
       throw new IllegalArgumentException("APK ZIP native declaration inventory could not finish its reader", failure);
     }
-    return inventory.result();
+    return inventory.result(ancestry);
   }
 
   private ManifestSnapshot manifest(JadxSession current) {

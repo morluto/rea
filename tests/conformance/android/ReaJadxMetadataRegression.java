@@ -423,7 +423,7 @@ public class ReaJadxMetadataRegression {
     options.jobs = 1;
     options.outputDexFile = output.resolve("jna-bindings.dex").toString();
     List<String> inputs = new ArrayList<>();
-    for (String name : List.of("DirectLibrary", "Names", "MappedLibrary", "Loader", "Instance"))
+    for (String name : List.of("DirectLibrary", "Names", "MappedLibrary", "SubMappedLibrary", "Loader", "Instance"))
       inputs.add(sources.resolve(name + ".smali").toString());
     require(Smali.assemble(options, inputs), "JNA fixture assembly failed");
     Path apk = output.resolve("jna-bindings.apk");
@@ -437,20 +437,14 @@ public class ReaJadxMetadataRegression {
         "JNA inventory was incomplete: " + result);
     require(new HashSet<>(nativeIdentities(result)).equals(Set.of(
         "fixture.DirectLibrary.direct_call(J)I", "fixture.Instance.instance_call()V",
-        "fixture.MappedLibrary.mapped_call(I)I")), "JNA declarations changed: " + result);
+        "fixture.MappedLibrary.mapped_call(I)I", "fixture.SubMappedLibrary.sub_call()V")),
+        "JNA declarations changed: " + result);
     for (JsonElement value : result.getAsJsonArray("methods")) {
       JsonObject method = value.getAsJsonObject();
+      String cls = method.get("class_name").getAsString();
       require(method.has("declared_as")
-          == method.get("class_name").getAsString().equals("fixture.MappedLibrary"),
+          == (cls.equals("fixture.MappedLibrary") || cls.equals("fixture.SubMappedLibrary")),
           "JNA interface methods were not separated from native methods");
-    }
-    Map<String, String> found = new TreeMap<>();
-    for (JsonElement value : result.getAsJsonArray("jna_registrations")) {
-      JsonObject row = value.getAsJsonObject();
-      JsonObject site = row.getAsJsonObject("call_site");
-      found.put(site.get("class_name").getAsString() + "." + site.get("method_name").getAsString(),
-          row.get("mapping").getAsString() + row.get("class_names") + row.get("library_names")
-              + row.get("other_name_sources") + row.get("other_class_sources") + row.get("custom_options"));
     }
     Map<String, String> expected = new TreeMap<>(Map.of(
         "fixture.DirectLibrary.<clinit>", "direct[\"fixture.DirectLibrary\"][\"helper_name\"]"
@@ -459,9 +453,94 @@ public class ReaJadxMetadataRegression {
         "interface[\"fixture.MappedLibrary\"][\"first\",\"second\",\"third\"][][]false",
         "fixture.Loader.withOptions",
         "interface[][][\"A parameter of the method\"][\"A parameter of the method\"]true",
-        "fixture.Instance.bind", "direct[\"fixture.Instance\"][\"opened\"][][]false"));
+        "fixture.Instance.bind", "direct[\"fixture.Instance\"][\"opened\"][][]false",
+        "fixture.Instance.bindWithOptions", "direct[\"fixture.Instance\"][\"opened_opts\"][][]true"));
+    Map<String, String> found = jnaRegistrations(result);
     require(found.equals(expected), "JNA registrations changed: " + found);
-    System.out.println("JNA_REGISTRATION_REGRESSION_PASS branches=true helper=true parameters=true native_library=true");
+    verifyJnaDexOrders(sources, output, Map.of(
+        "fixture.Instance.bind", expected.get("fixture.Instance.bind"),
+        "fixture.Instance.bindWithOptions", expected.get("fixture.Instance.bindWithOptions")));
+    System.out.println("JNA_REGISTRATION_REGRESSION_PASS branches=true helper=true parameters=true native_library=true multidex=true");
+  }
+
+  private static Map<String, String> jnaRegistrations(JsonObject result) {
+    Map<String, String> found = new TreeMap<>();
+    for (JsonElement value : result.getAsJsonArray("jna_registrations")) {
+      JsonObject row = value.getAsJsonObject();
+      JsonObject site = row.getAsJsonObject("call_site");
+      found.put(site.get("class_name").getAsString() + "." + site.get("method_name").getAsString(),
+          row.get("mapping").getAsString() + row.get("class_names") + row.get("library_names")
+              + row.get("other_name_sources") + row.get("other_class_sources") + row.get("custom_options"));
+    }
+    return found;
+  }
+
+  private static void verifyJnaDexOrders(Path sources, Path output, Map<String, String> expectedRegistrations)
+      throws Exception {
+    record Member(String entry, List<String> fixtures) {}
+    Member child = new Member("classes.dex", List.of("Instance", "SubMappedLibrary"));
+    Member parent = new Member("classes2.dex", List.of("MappedLibrary"));
+    Member duplicate = new Member("classes3.dex", List.of("PlainMappedLibrary"));
+    Member unread = new Member("classes4.dex", List.of());
+    Map<Member, Path> dex = new HashMap<>();
+    for (Member member : List.of(child, parent, duplicate)) {
+      SmaliOptions options = new SmaliOptions();
+      options.apiLevel = 28;
+      options.jobs = 1;
+      Path path = output.resolve("jna-" + member.entry());
+      options.outputDexFile = path.toString();
+      require(Smali.assemble(options, member.fixtures().stream()
+          .map(name -> sources.resolve(name + ".smali").toString()).toList()),
+          "JNA multidex fixture assembly failed: " + member);
+      dex.put(member, path);
+    }
+    record TestCase(List<Member> order, boolean complete) {}
+    List<TestCase> cases = List.of(new TestCase(List.of(child, parent), true),
+        new TestCase(List.of(parent, child), true), new TestCase(List.of(parent, child, duplicate), false),
+        new TestCase(List.of(duplicate, child, parent), false),
+        new TestCase(List.of(child, parent, unread), false), new TestCase(List.of(child), false));
+    for (int test = 0; test < cases.size(); test++) {
+      TestCase fixture = cases.get(test);
+      List<Member> order = fixture.order();
+      Path apk = output.resolve("jna-order-" + test + ".apk");
+      try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(apk))) {
+        for (Member member : order) {
+          zip.putNextEntry(new ZipEntry(member.entry()));
+          if (member.equals(unread)) zip.write(new byte[] { 1, 2, 3 });
+          else Files.copy(dex.get(member), zip);
+          zip.closeEntry();
+        }
+      }
+      JsonObject result = new Gson().toJsonTree(ReaJadxBridge.nativeDeclarations(apk)).getAsJsonObject();
+      boolean complete = fixture.complete();
+      require(result.getAsJsonObject("coverage").get("status").getAsString()
+          .equals(complete ? "complete" : "partial"), "Wrong JNA coverage for " + order + ": " + result);
+      List<String> childMethods = complete
+          ? List.of("fixture.Instance.instance_call()V", "fixture.SubMappedLibrary.sub_call()V")
+          : List.of("fixture.Instance.instance_call()V");
+      String parentMethod = "fixture.MappedLibrary.mapped_call(I)I";
+      List<String> expected = new ArrayList<>();
+      for (Member member : order) {
+        if (member.equals(child)) expected.addAll(childMethods);
+        if (member.equals(parent)) expected.add(parentMethod);
+      }
+      require(nativeIdentities(result).equals(expected), "Wrong declarations for " + order + ": " + result);
+      int sourceIndex = 0;
+      for (JsonElement value : result.getAsJsonArray("methods")) {
+        JsonObject method = value.getAsJsonObject();
+        String cls = method.get("class_name").getAsString();
+        Member member = cls.equals("fixture.MappedLibrary") ? parent : child;
+        require(method.get("source_index").getAsInt() == sourceIndex++
+            && method.get("dex_entry").getAsString().equals(member.entry())
+            && method.get("dex_entry_index").getAsInt() == order.indexOf(member)
+            && method.has("declared_as") == !cls.equals("fixture.Instance"),
+            "Wrong JNA method origin or declaration kind: " + method);
+      }
+      require(jnaRegistrations(result).equals(expectedRegistrations), "Independent JNA registrations changed");
+      if (!complete)
+        require(result.getAsJsonArray("unknowns").toString().contains("JNA interface ancestry"),
+            "Missing JNA ancestry limitation: " + result);
+    }
   }
 
   private static void verifyDirectInvokes(SessionHolder holder, SessionConfig config,
