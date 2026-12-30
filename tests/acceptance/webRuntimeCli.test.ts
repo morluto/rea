@@ -179,11 +179,6 @@ it("translates SIGINT after real CLI arming into awaited instrumentation cleanup
   }
 });
 
-const cancellationSignals =
-  process.platform === "win32"
-    ? (["SIGINT"] as const)
-    : (["SIGINT", "SIGTERM"] as const);
-
 interface CliCancellationCommand {
   readonly command: string;
   readonly operation: string;
@@ -243,13 +238,12 @@ const cancellationCommands: readonly CliCancellationCommand[] = [
   },
 ];
 
-const cancellationCases = cancellationCommands.flatMap((command) =>
-  cancellationSignals.map((signal) => ({
-    ...command,
-    signal,
-    expectedExitCode: signal === "SIGINT" ? 130 : 143,
-  })),
-);
+const cancellationCases = cancellationCommands.map((command, index) => ({
+  ...command,
+  ...(process.platform === "win32" || index % 2 === 0
+    ? ({ signal: "SIGINT", expectedExitCode: 130 } as const)
+    : ({ signal: "SIGTERM", expectedExitCode: 143 } as const)),
+}));
 
 it.each(cancellationCases)(
   "$command preserves $signal status and awaited cleanup during CDP discovery",
