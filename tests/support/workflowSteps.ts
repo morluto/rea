@@ -38,6 +38,13 @@ export function* packageScriptNames(command: string) {
     if (name) yield name;
 }
 
+export function workflowTestPaths(steps: z.infer<typeof stepsSchema>) {
+  const paths = steps.flatMap(
+    (step) => step.run?.match(/\b(?:src|tests)\/[\w./-]+\.test\.ts\b/gu) ?? [],
+  );
+  return [...new Set(paths)];
+}
+
 export function conditionValue(
   condition: string | undefined,
   context: Record<string, unknown>,
@@ -59,6 +66,19 @@ export function conditionValue(
     { timeout: 1_000 },
   );
 }
+
+export const workflowCheckoutRules = (
+  rules: string,
+  context: Record<string, unknown>,
+) =>
+  rules
+    .trim()
+    .split("\n")
+    .map((line) =>
+      line.startsWith("${{") ? conditionValue(line, context) : line,
+    )
+    .filter(Boolean)
+    .join("\n");
 
 export function stepConditionValue(
   condition: string | undefined,

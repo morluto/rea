@@ -14,7 +14,7 @@ import { expect, it, onTestFinished } from "vitest";
 import { z } from "zod";
 
 import { toolContract } from "../../../src/contracts/toolContracts.js";
-import { createDeferred } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 import {
   buildComputerFakes as fakes,
   bundleFolder,

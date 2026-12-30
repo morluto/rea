@@ -1,3 +1,8 @@
+import { expectCancellationDuringRetry } from "../../tests/fixtures/descriptorCloseFailure.js";
+import {
+  phaseGate,
+  type PhaseGate,
+} from "../../tests/support/lifecycleHarness.js";
 import { spawnFailure } from "../../tests/support/process/spawnFailure.js";
 import { createHash } from "node:crypto";
 import {
@@ -66,6 +71,7 @@ const fileCloseFailure = vi.hoisted(() => ({
   selectedPath: "",
   attempts: 0,
   failFirst: false,
+  retryGate: undefined as PhaseGate | undefined,
   toolCloseFailures: new Set<string>(),
   failRead: undefined as (() => Error) | undefined,
   abortSnapshotWrite: undefined as AbortController | undefined,
@@ -118,6 +124,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
           fileCloseFailure.failFirst = false;
           throw new Error("injected WABT input close failure");
         }
+        await fileCloseFailure.retryGate?.hold();
         return close();
       };
       return handle;
@@ -133,6 +140,7 @@ afterEach(() => {
     active: false,
     selectedPath: "",
     failFirst: false,
+    retryGate: undefined,
     failRead: undefined,
     abortSnapshotWrite: undefined,
   });
@@ -294,6 +302,25 @@ const replyWith = (
   input: LaunchInput,
   { stdout = "", stderr = "", exitCode = 0 }: ToolReply,
 ) => {
+  if (
+    process.platform !== "win32" &&
+    typeof stdout === "string" &&
+    typeof stderr === "string" &&
+    !stdout.includes("\0") &&
+    !stderr.includes("\0")
+  )
+    return spawnOwnedProviderProcess({
+      ...input,
+      command: "/bin/sh",
+      arguments: [
+        "-c",
+        'printf "%s" "$1"; printf "%s" "$2" >&2; exit "$3"',
+        "wabt-fixture",
+        stdout,
+        stderr,
+        String(exitCode),
+      ],
+    });
   const bytes = (value: string | Buffer) =>
     `Buffer.from("${Buffer.from(value).toString("base64")}", "base64")`;
   return runScript(
@@ -1077,6 +1104,16 @@ it("retries a retained input descriptor before admitting the next WABT operation
   });
   expect(fileCloseFailure.attempts).toBe(1);
 
+  const retry = phaseGate();
+  fileCloseFailure.retryGate = retry;
+  await expectCancellationDuringRetry(
+    retry,
+    (signal) => provider.inspect(onlyModule(path), { signal }),
+    () => {
+      expect(fileCloseFailure.attempts).toBe(2);
+    },
+  );
+  fileCloseFailure.retryGate = undefined;
   const retried = await provider.inspect(onlyModule(path));
   expect(retried.ok).toBe(true);
   expect(fileCloseFailure.attempts).toBeGreaterThan(1);

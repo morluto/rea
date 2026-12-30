@@ -1,5 +1,5 @@
 import { u16, u32, u64 } from "../../tests/fixtures/apkSignature/integers.js";
-import { createHash } from "node:crypto";
+import { createHash, X509Certificate } from "node:crypto";
 import { deflateRawSync } from "node:zlib";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -13,13 +13,21 @@ import {
   APK_SIGNATURE_V3_ID,
   LEAF_CERTIFICATE,
   LEAF_SHA256,
+  OID_ECDSA_SHA256,
+  OID_SHA256,
   OPENSSL_BLOCK_ISSUER_SERIAL,
   ROOT_CERTIFICATE,
   ROOT_SHA256,
+  oid,
+  organizationalUnits,
   signedDataBlock,
   signerInfo,
+  tlv,
   v2SchemeValue,
+  zipEntryOffsets,
+  v3SchemeValue,
   withSigningBlock,
+  withSubject,
   zipWith,
 } from "../../tests/fixtures/apkSignature/v1SignatureBlock.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
@@ -30,6 +38,15 @@ import { APK_SIGNATURE_BUDGETS } from "../domain/apkSignature/apkSignatureQuery.
 import { decodeV1SignerFromReader } from "./apkV1Signers.js";
 import { apkSignatureFailure } from "./apkSignatureFailures.js";
 import { apkSchemeValue } from "../../tests/fixtures/apkSignature/signingScheme.js";
+
+const LEAF_KEY_IDENTIFIED_SIGNER = tlv(
+  0x30,
+  tlv(0x02, Uint8Array.of(3)),
+  tlv(0x80, Buffer.from("eeee4ca425e9750d7ab95429abcc7c66a10869f8", "hex")),
+  tlv(0x30, oid(OID_SHA256)),
+  tlv(0x30, oid(OID_ECDSA_SHA256)),
+  tlv(0x04, Uint8Array.of(1, 2, 3)),
+);
 
 const zipOf = async (names: readonly string[]): Promise<Uint8Array> => {
   const writer = new ZipWriter(new Uint8ArrayWriter());
@@ -344,6 +361,80 @@ describe("ApkSignatureProvider v1 signers", () => {
     expect(r.posture.v1_signers_match_block_signers).toBeNull();
   });
 
+  it.each(["issuer-and-serial", "subject-key-identifier"] as const)(
+    "keeps the certificate unknown when distinct ones match one %s",
+    async (identifiedBy) => {
+      const alternate = withSubject(
+        LEAF_CERTIFICATE,
+        organizationalUnits(1, "Another certificate"),
+      );
+      const original = new X509Certificate(LEAF_CERTIFICATE);
+      const changed = new X509Certificate(alternate);
+      expect([changed.issuer, changed.serialNumber]).toEqual([
+        original.issuer,
+        original.serialNumber,
+      ]);
+      const bySerial = identifiedBy === "issuer-and-serial";
+      const signer = bySerial
+        ? signerInfo({ names: LEAF_CERTIFICATE })
+        : LEAF_KEY_IDENTIFIED_SIGNER;
+      for (const [certificates, expected] of [
+        [[LEAF_CERTIFICATE, alternate], null],
+        [[alternate, LEAF_CERTIFICATE], null],
+        [[LEAF_CERTIFICATE, LEAF_CERTIFICATE, alternate], null],
+        [[LEAF_CERTIFICATE, LEAF_CERTIFICATE], LEAF_SHA256],
+        [[ROOT_CERTIFICATE, LEAF_CERTIFICATE], LEAF_SHA256],
+      ] as const) {
+        const zip = await zipWith([
+          { name: "META-INF/CERT.SF", data: "Signature-Version: 1.0" },
+          {
+            name: "META-INF/CERT.EC",
+            data: signedDataBlock({ certificates, signerInfos: [signer] }),
+          },
+        ]);
+        const result = await provider.inspect({
+          path: await write(
+            "v1-identity.apk",
+            withSigningBlock(zip, [
+              {
+                id: APK_SIGNATURE_V2_ID,
+                value: v2SchemeValue(LEAF_CERTIFICATE),
+              },
+            ]),
+          ),
+        });
+        if (!result.ok) throw result.error;
+        const { schemes, posture } = apkSignatureResultSchema.parse(
+          result.value.result,
+        );
+        const [found] = schemes.v1.signers;
+        expect(found?.decode_error).toBeNull();
+        expect(
+          found?.certificates.map(
+            ({ sha256_fingerprint }) => sha256_fingerprint,
+          ),
+        ).toEqual(
+          certificates.map((bytes) =>
+            createHash("sha256").update(bytes).digest("hex"),
+          ),
+        );
+        expect({
+          certificate: found?.certificate?.sha256_fingerprint ?? null,
+          identified: found?.signer_infos[0]?.certificate_sha256,
+          agreement: posture.v1_signers_match_block_signers,
+          noted: result.value.limitations.some((note) =>
+            note.includes("multiple distinct certificates match"),
+          ),
+        }).toEqual({
+          certificate: expected,
+          identified: expected,
+          agreement: bySerial && expected !== null ? true : null,
+          noted: expected === null,
+        });
+      }
+    },
+  );
+
   it("bounds inflation by the per-block limit, not by the declared size", async () => {
     const zip = Buffer.from(
       await zipWith([
@@ -408,6 +499,143 @@ describe("ApkSignatureProvider v1 signers", () => {
       });
   });
 });
+
+const pairArchive = async (overrun = false): Promise<Uint8Array> => {
+  const bytes = Buffer.from(
+    withSigningBlock(
+      await zipOf(["AndroidManifest.xml"]),
+      Array.from({ length: 4097 }, () => ({
+        id: 0xffffffff,
+        value: new Uint8Array(),
+      })),
+    ),
+  );
+  if (overrun)
+    bytes.writeBigUInt64LE(5n, bytes.readUInt32LE(bytes.length - 6) - 36);
+  return bytes;
+};
+
+const v1EntryArchive = async (overrun = false): Promise<Uint8Array> => {
+  const bytes = Buffer.from(
+    await zipOf(
+      Array.from(
+        { length: 4097 },
+        (_, index) => `META-INF/F${String(index)}.SF`,
+      ),
+    ),
+  );
+  if (overrun)
+    bytes.writeUInt16LE(
+      0xffff,
+      zipEntryOffsets(bytes, "META-INF/F4096.SF").central + 28,
+    );
+  return bytes;
+};
+
+const crowdedV2 = (): Uint8Array => {
+  const signer = v2SchemeValue(LEAF_CERTIFICATE).subarray(4);
+  return Buffer.concat([
+    Buffer.from(u32(signer.length * 33)),
+    ...Array.from({ length: 33 }, () => signer),
+  ]);
+};
+
+const schemeArchive = async (
+  id: number,
+  value: Uint8Array,
+): Promise<Uint8Array> =>
+  withSigningBlock(await zipOf(["AndroidManifest.xml"]), [{ id, value }]);
+
+it.each([
+  {
+    parameter: "max_signing_block_pairs",
+    maximum: 65_536,
+    selected: 4096,
+    archive: () => pairArchive(),
+  },
+  {
+    parameter: "max_v1_signature_entries",
+    maximum: 65_536,
+    selected: 4096,
+    archive: () => v1EntryArchive(),
+  },
+  {
+    parameter: "max_signers",
+    maximum: 512,
+    selected: 32,
+    archive: () => schemeArchive(APK_SIGNATURE_V2_ID, crowdedV2()),
+  },
+  {
+    parameter: "max_lineage_nodes",
+    maximum: 512,
+    selected: 32,
+    archive: () =>
+      schemeArchive(
+        APK_SIGNATURE_V3_ID,
+        v3SchemeValue(
+          null,
+          Array.from({ length: 33 }, () => LEAF_CERTIFICATE),
+        ),
+      ),
+  },
+])(
+  "refuses one item past $parameter and accepts it when raised",
+  async ({ parameter, maximum, selected, archive }) => {
+    const path = await write(`${parameter}.apk`, await archive());
+    const refused = await provider.inspect({ path });
+    if (refused.ok) throw new Error(`Expected a ${parameter} refusal`);
+    const error = projectAnalysisError(refused.error);
+    expect(error).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        resource: "capacity",
+        limit: {
+          control_kind: "parameter",
+          parameter,
+          effective_value: selected,
+          unit: "count",
+          minimum: 1,
+          maximum,
+          default_value: selected,
+          applies_at: "next_call",
+        },
+      },
+    });
+    expect(error.details?.reported_limits).toEqual({ [parameter]: selected });
+    expect(error.details?.limit).not.toHaveProperty("required_value");
+    expect(error.remediation.action).toContain(parameter);
+    const raised = await provider.inspect({ path, [parameter]: selected + 1 });
+    if (!raised.ok) throw raised.error;
+  },
+);
+
+it.each([
+  {
+    name: "signing block pair",
+    archive: () => pairArchive(true),
+    reason: "pair length out of range",
+  },
+  {
+    name: "directory entry name",
+    archive: () => v1EntryArchive(true),
+    reason: "central-directory file name runs past the directory",
+  },
+])(
+  "reports an overrun $name as damage before the count limit",
+  async ({ archive, reason }) => {
+    const path = await write("overrun.apk", await archive());
+    const refused = await provider.inspect({ path });
+    if (refused.ok) throw new Error("Expected a malformed archive refusal");
+    expect(projectAnalysisError(refused.error)).toMatchObject({
+      code: "unsupported_target",
+      details: {
+        failure_kind: "malformed",
+        reason: expect.stringContaining(reason),
+      },
+    });
+  },
+);
 
 const registerSignatureInputAdmissionCases = () => {
   it("keeps only a non-regular path as input; reader I/O and defects are adapter errors", () => {

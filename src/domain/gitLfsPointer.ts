@@ -10,7 +10,7 @@ const VERSIONS = new Set([
 ]);
 const OID = /^oid (sha256:[0-9a-f]{64})$/u;
 const SIZE = /^size (0|[1-9][0-9]{0,18})$/u;
-const EXTENSION = /^ext-(0|[1-9][0-9]{0,18})-[a-z0-9.-]+ sha256:[0-9a-f]{64}$/u;
+const EXTENSION = /^ext-([0-9])-\w[^ \r\n]* sha256:[0-9a-f]{64}$/u;
 
 const fitsInt64 = (value: string): boolean =>
   value.length < MAX_INT64.length || value <= MAX_INT64;
@@ -26,7 +26,9 @@ export const couldBeGitLfsPointer = (
 ): boolean =>
   fileSize < POINTER_LIMIT &&
   fileSize >= VERSION_PREFIX.length &&
-  VERSION_PREFIX.every((byte, index) => prefix[index] === byte);
+  (VERSION_PREFIX.every((byte, index) => prefix[index] === byte) ||
+    prefix[0] === 0x0a ||
+    (prefix[0] === 0x0d && prefix[1] === 0x0a));
 
 export const parseGitLfsPointer = (
   prefix: Uint8Array,
@@ -36,7 +38,7 @@ export const parseGitLfsPointer = (
     return undefined;
   const text = decodeUtf8PreservingBomOrNull(prefix.subarray(0, fileSize));
   if (text === null || !text.endsWith("\n")) return undefined;
-  const lines = text.slice(0, -1).split("\n");
+  const lines = text.split(/\r?\n/u).filter((line) => line.length > 0);
   const oid = OID.exec(lines.at(-2) ?? "")?.[1];
   const sizeBytes = SIZE.exec(lines.at(-1) ?? "")?.[1];
   if (
@@ -51,12 +53,7 @@ export const parseGitLfsPointer = (
   const priorities = new Set<string>();
   for (const line of lines.slice(1, -2)) {
     const priority = EXTENSION.exec(line)?.[1];
-    if (
-      priority === undefined ||
-      !fitsInt64(priority) ||
-      priorities.has(priority)
-    )
-      return undefined;
+    if (priority === undefined || priorities.has(priority)) return undefined;
     priorities.add(priority);
   }
   return { oid, sizeBytes };

@@ -1488,3 +1488,204 @@ it("omits index terms by default and returns ordered pragma_index_xinfo terms wh
     expect(Array.isArray(index.terms)).toBe(true);
   }
 });
+
+const createAttachedSchemaDatabase = async (sql: string): Promise<string> => {
+  const workspace = await createTestWorkspace("rea-sqlite-attached-");
+  onTestFinished(() => removeTestWorkspace(workspace.root));
+  const path = workspace.path("attached.db");
+  const application = new DatabaseSync(":memory:");
+  try {
+    application.prepare("ATTACH ? AS app").run(path);
+    application.exec(`
+      CREATE TABLE app.messages(id INTEGER PRIMARY KEY, body TEXT);
+      CREATE INDEX app.messages_body ON messages(body);
+      INSERT INTO app.messages VALUES (1, 'kept');
+      ${sql}
+      CREATE TABLE app.later(value TEXT UNIQUE);
+    `);
+  } finally {
+    application.close();
+  }
+  return path;
+};
+
+it.each([
+  {
+    kind: "view",
+    sql: "CREATE VIEW app.recent AS SELECT body FROM app.messages;",
+    stored: {
+      views: [
+        {
+          name: "recent",
+          sql: "CREATE VIEW recent AS SELECT body FROM app.messages",
+        },
+      ],
+      triggers: [],
+    },
+  },
+  {
+    kind: "trigger",
+    sql: "CREATE TRIGGER app.recent AFTER INSERT ON messages BEGIN SELECT body FROM app.messages; END;",
+    stored: {
+      views: [],
+      triggers: [
+        {
+          name: "recent",
+          table: "messages",
+          sql: "CREATE TRIGGER recent AFTER INSERT ON messages BEGIN SELECT body FROM app.messages; END",
+        },
+      ],
+    },
+  },
+])(
+  "reads tables and rows when a $kind names the schema its application attaches",
+  async ({ kind, sql, stored }) => {
+    const path = await createAttachedSchemaDatabase(sql);
+    const result = inspectFixture(path, {
+      schema_scope: "database",
+      table: "messages",
+    });
+    expect(result.schema).toMatchObject({
+      tables: [{ name: "messages" }, { name: "later" }],
+      indexes: [{ name: "messages_body" }, { table: "later" }],
+      ...stored,
+    });
+    expect(result.rows?.values.map(rowValues)).toEqual([["1", "kept"]]);
+    expect(result.limitations).toContainEqual(
+      expect.stringContaining(
+        `${kind} recent cannot reference objects in database app`,
+      ),
+    );
+  },
+);
+
+it.each([
+  {
+    title: "an incomplete table",
+    edit: "UPDATE sqlite_schema SET sql = 'CREATE TABLE later(' WHERE name = 'later'",
+    refused: "later",
+  },
+  {
+    title: "an index on an absent column",
+    edit: `UPDATE sqlite_schema SET sql = 'CREATE INDEX messages_body ON messages(absent)' WHERE name = 'messages_body'`,
+    refused: "messages_body",
+  },
+  {
+    title: "an index row that creates a table",
+    edit: "UPDATE sqlite_schema SET sql = 'CREATE TABLE messages_body(value TEXT PRIMARY KEY) WITHOUT ROWID' WHERE name = 'messages_body'",
+    refused: "messages_body",
+  },
+  {
+    title: "a second table row with a loaded table's name",
+    edit: "INSERT INTO sqlite_schema VALUES ('table', 'messages', 'messages', 0, 'CREATE TABLE messages(')",
+    refused: "messages",
+  },
+  {
+    title: "a second index row with a loaded index's name",
+    edit: "INSERT INTO sqlite_schema VALUES ('index', 'messages_body', 'messages', 0, 'CREATE INDEX messages_body ON messages(absent)')",
+    refused: "messages_body",
+  },
+  {
+    title: "a view row that creates the table a malformed row names",
+    edit: `UPDATE sqlite_schema SET sql = 'CREATE TABLE later(' WHERE name = 'later';
+      DELETE FROM sqlite_schema WHERE tbl_name = 'later' AND type = 'index';
+      INSERT INTO sqlite_schema SELECT 'view', 'mask', 'mask', rootpage, 'CREATE TABLE later(other)' FROM sqlite_schema WHERE name = 'later'`,
+    refused: "later",
+  },
+  {
+    title: "two tables with swapped definitions",
+    edit: `DELETE FROM sqlite_schema WHERE type = 'index';
+      UPDATE sqlite_schema SET sql = 'CREATE TABLE later(value TEXT)' WHERE name = 'messages';
+      UPDATE sqlite_schema SET sql = 'CREATE TABLE messages(id INTEGER PRIMARY KEY, body TEXT)' WHERE name = 'later'`,
+    refused: "messages",
+  },
+  {
+    title: "a second view that names another schema",
+    edit: "INSERT INTO sqlite_schema VALUES ('view', 'elsewhere', 'elsewhere', 0, 'CREATE VIEW elsewhere AS SELECT 1 FROM other.messages')",
+    refused: "elsewhere",
+  },
+  {
+    title: "a view whose schema name SQLite reserves",
+    edit: "UPDATE sqlite_schema SET sql = 'CREATE VIEW recent AS SELECT 1 FROM temp.messages' WHERE name = 'recent'",
+    refused: "recent",
+  },
+])(
+  "refuses $title behind a view naming an attached schema",
+  async ({ edit, refused }) => {
+    const path = await createAttachedSchemaDatabase(
+      "CREATE VIEW app.recent AS SELECT body FROM app.messages;",
+    );
+    const editor = new DatabaseSync(path, { defensive: false });
+    try {
+      editor.exec(`PRAGMA writable_schema = ON;
+        UPDATE sqlite_schema SET rowid = -1 WHERE name = 'recent'`);
+      editor.exec(edit);
+    } finally {
+      editor.close();
+    }
+    expect(() => inspectFixture(path)).toThrowError(
+      expect.objectContaining({
+        errcode: 11,
+        message: expect.stringContaining(
+          `malformed database schema (${refused})`,
+        ),
+      }),
+    );
+  },
+);
+
+it.each(["UTF-8", "UTF-16le", "UTF-16be"])(
+  "reads a %s database whose view names a quoted attached schema",
+  async (encoding) => {
+    const workspace = await createTestWorkspace("rea-sqlite-attached-name-");
+    onTestFinished(() => removeTestWorkspace(workspace.root));
+    const path = workspace.path("attached.db");
+    const application = new DatabaseSync(":memory:");
+    try {
+      application.exec(`PRAGMA encoding = '${encoding}'`);
+      application.prepare("ATTACH ? AS ?").run(path, 'urn:ä#"q"');
+      application.exec(`
+        CREATE TABLE "urn:ä#""q""".messages(body TEXT);
+        INSERT INTO "urn:ä#""q""".messages VALUES ('kept');
+        CREATE VIEW "urn:ä#""q""".recent AS SELECT body FROM "urn:ä#""q""".messages;
+        CREATE TABLE "urn:ä#""q""".labels(name TEXT, value INTEGER, PRIMARY KEY(name COLLATE NOCASE DESC)) WITHOUT ROWID;
+        CREATE INDEX "urn:ä#""q""".by_value ON labels(value DESC);
+        INSERT INTO "urn:ä#""q""".labels VALUES ('z', 1), ('A', 2), ('m', 3);
+      `);
+    } finally {
+      application.close();
+    }
+    const original = await readFile(path);
+    const exec = vi.spyOn(DatabaseSync.prototype, "exec");
+    try {
+      const result = inspectFixture(path, { table: "messages" });
+      expect(result.database_encoding).toBe(encoding);
+      expect(result.rows?.values.map(rowValues)).toEqual([["kept"]]);
+      const page = inspectFixture(path, {
+        table: "labels",
+        columns: ["value"],
+        include_index_terms: true,
+        row_limit: 1,
+        row_offset: 1,
+      });
+      expect(page.rows).toMatchObject({
+        order: "primary_key",
+        truncated: true,
+        next_row_offset: 2,
+      });
+      expect(page.rows?.values.map(rowValues)).toEqual([["3"]]);
+      expect(
+        page.schema.indexes.find((index) => index.name === "by_value")
+          ?.terms?.[0],
+      ).toMatchObject({ name: "value", desc: true, key: true });
+      expect(
+        exec.mock.calls.some(([statement]) =>
+          /writable_schema/iu.test(statement),
+        ),
+      ).toBe(false);
+    } finally {
+      exec.mockRestore();
+    }
+    expect((await readFile(path)).equals(original)).toBe(true);
+  },
+);

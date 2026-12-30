@@ -1,3 +1,5 @@
+import { createDeferred } from "../../fixtures/deferred.js";
+import { listenOnLoopback } from "../../support/listenOnLoopback.js";
 import { createServer } from "node:http";
 import { Client } from "@modelcontextprotocol/client";
 import { expect, it, vi } from "vitest";
@@ -165,10 +167,7 @@ const startEndpoint = async (
       }
     });
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (address === null || typeof address === "string")
-    throw new Error("Expected TCP listener");
+  const address = await listenOnLoopback(server);
   const url = new URL(`http://127.0.0.1:${address.port}/mcp`);
   const connection = createStreamableHttpJebMcpConnection(url, timeouts);
   return {
@@ -530,31 +529,25 @@ it.each([false, true])(
 it("shares a pending invalidation with a new request until owned cleanup completes", async () => {
   const endpoint = await startEndpoint();
   const nativeClose = Client.prototype.close;
-  let entered!: () => void;
-  let release!: () => void;
-  const closing = new Promise<void>((resolve) => {
-    entered = resolve;
-  });
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const closing = createDeferred<void>();
+  const gate = createDeferred<void>();
   const close = vi.spyOn(Client.prototype, "close");
   try {
     await endpoint.connection.call("get_client_information", {});
     close.mockImplementationOnce(async function (this: Client) {
-      entered();
-      await gate;
+      closing.resolve();
+      await gate.promise;
       await nativeClose.call(this);
     });
     endpoint.restart();
     const failed = endpoint.connection
       .call("open_project", {})
       .catch((cause: unknown) => cause);
-    await closing;
+    await closing.promise;
     const overlapping = endpoint.connection
       .call("list_units", {})
       .catch((cause: unknown) => cause);
-    release();
+    gate.resolve();
     const failure = await failed;
     expect(failure).toMatchObject({
       cause: expect.objectContaining({
@@ -569,7 +562,7 @@ it("shares a pending invalidation with a new request until owned cleanup complet
     ).resolves.toMatchObject({ success: true, generation: 2 });
     expect(endpoint.handshakes()).toBe(2);
   } finally {
-    release();
+    gate.resolve();
     close.mockRestore();
     await endpoint.close();
   }

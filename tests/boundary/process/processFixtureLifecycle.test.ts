@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../../support/listenOnLoopback.js";
 import { EventEmitter, once } from "node:events";
 import { createServer, type Socket } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
@@ -184,11 +185,7 @@ const releaseDescendant = async (peer: Socket | undefined): Promise<void> => {
 
 it("times out when a real descendant holds the exited leader's output open", async () => {
   const server = createServer();
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const address = server.address();
-  if (address === null || typeof address === "string")
-    throw new Error("Expected TCP listener");
+  const address = await listenOnLoopback(server);
   let peer: Socket | undefined;
   let descendantPid: number | undefined;
   const connected = new Promise<void>((resolve) => {

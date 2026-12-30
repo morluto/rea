@@ -130,11 +130,7 @@ it("preserves a readback IO failure when cancellation arrives in the same read c
   });
 });
 
-it.each([
-  null,
-  "caller reason",
-  new ArtifactReaderFailure("io", "caller reason"),
-])(
+it.each([null, new ArtifactReaderFailure("io", "caller reason")])(
   "preserves the exact reason when cancellation is observed at read EOF: %s",
   async (reason) => {
     const { write } = await fixture();

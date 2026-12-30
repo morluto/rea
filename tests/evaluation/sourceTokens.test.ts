@@ -143,6 +143,35 @@ it("keeps punctuation separate from decimals and compound operators", () => {
     expect(source.slice(start, start + text.length)).toBe(text);
 });
 
+it("distinguishes numeric starts from digits inside identifiers", () => {
+  const { tokens } = tokenize("this.#x9?.π0 ?? .5e+2 + 0xFFn");
+  expect(tokens.map(({ kind, text }) => [kind, text])).toEqual([
+    ["id", "this"],
+    ["punct", "."],
+    ["id", "#x9"],
+    ["punct", "?."],
+    ["id", "π0"],
+    ["punct", "??"],
+    ["number", ".5e+2"],
+    ["punct", "+"],
+    ["number", "0xFFn"],
+  ]);
+});
+
+it("keeps token offsets across control and Unicode whitespace", () => {
+  const source = "\uFEFFπ\v!\f~\u00A0名\u2028=>\r\nx \t  y\u3000";
+  const { tokens } = tokenize(source);
+  expect(tokens.map(({ text, start }) => [text, start])).toEqual([
+    ["π", 1],
+    ["!", 3],
+    ["~", 5],
+    ["名", 7],
+    ["=>", 9],
+    ["x", 13],
+    ["y", 18],
+  ]);
+});
+
 it("keeps division after an await expression", () => {
   const { tokens } = tokenize("const q = await (load()) / 2;");
   expect(

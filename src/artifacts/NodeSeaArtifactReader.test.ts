@@ -4,13 +4,7 @@ import { once } from "node:events";
 import { writeFileSync } from "node:fs";
 import { buffer } from "node:stream/consumers";
 import { createReader } from "./inventory/reader.js";
-import {
-  open,
-  readFile,
-  stat,
-  writeFile,
-  type FileHandle,
-} from "node:fs/promises";
+import { open, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setImmediate } from "node:timers";
 
@@ -58,6 +52,7 @@ import {
   DEFAULT_NODE_SEA_READER_LIMITS,
   resolveArtifactReaderLimits,
 } from "../domain/artifactReaderLimits.js";
+import { interceptFileHandles } from "../../tests/support/interceptFileHandles.js";
 
 const writeCarrier = (name: string, bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-node-sea-", name, bytes);
@@ -1531,16 +1526,10 @@ it("allows an uncancelled inventory sharing a SEA preparation cancelled during t
   const reader = new NodeSeaArtifactReader(path);
   const controller = new AbortController();
   const reason = { stop: "first inventory" };
-  const observed = await open(path, "r");
-  const prototype = Object.getPrototypeOf(observed) as FileHandle;
-  const original = prototype.read;
   let stopped = false;
   let other: Promise<IteratorResult<unknown>> | undefined;
-  const spy = vi.spyOn(prototype, "read").mockImplementation(async function (
-    this: FileHandle,
-    ...args: Parameters<typeof original>
-  ) {
-    const result = await original.apply(this, args);
+  const spy = interceptFileHandles("read", async ({ args, run }) => {
+    const result = await run(...args);
     const [destination] = args;
     if (
       !stopped &&
@@ -1568,7 +1557,6 @@ it("allows an uncancelled inventory sharing a SEA preparation cancelled during t
     await expect(other).resolves.toMatchObject({ done: false });
   } finally {
     spy.mockRestore();
-    await observed.close();
     await reader.close();
   }
 });

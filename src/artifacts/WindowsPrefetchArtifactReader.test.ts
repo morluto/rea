@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { expect, it, vi } from "vitest";
 
 import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
@@ -559,21 +560,15 @@ it("clears published metadata when closed", async () => {
 it("retries a shared preparation cancelled by another traversal", async () => {
   const reader = await readerFor(prefetchFixture({ version: "23" }));
   const controller = new AbortController();
-  let entered: () => void = () => {};
-  const started = new Promise<void>((resolve) => {
-    entered = resolve;
-  });
-  let releaseRead: () => void = () => {};
-  const held = new Promise<void>((resolve) => {
-    releaseRead = resolve;
-  });
+  const started = createDeferred<void>();
+  const held = createDeferred<void>();
   const read = ArtifactFileSource.prototype.read;
   const spy = vi
     .spyOn(ArtifactFileSource.prototype, "read")
     .mockImplementationOnce(async function (this: ArtifactFileSource, signal) {
       assertArtifactReadActive(signal);
-      entered();
-      await held;
+      started.resolve();
+      await held.promise;
       assertArtifactReadActive(signal);
       return read.call(this, signal);
     });
@@ -584,13 +579,13 @@ it("retries a shared preparation cancelled by another traversal", async () => {
   let other: typeof cancelled | undefined;
   try {
     await awaitAcknowledgement(
-      started,
+      started.promise,
       cancelled,
       "Prefetch preparation source read",
     );
     other = reader.entries()[Symbol.asyncIterator]().next();
     controller.abort("cancelled first traversal");
-    releaseRead();
+    held.resolve();
     await Promise.all([
       expect(cancelled).rejects.toMatchObject({ reason: "cancelled" }),
       expect(other).resolves.toMatchObject({ done: true }),
@@ -600,7 +595,7 @@ it("retries a shared preparation cancelled by another traversal", async () => {
     });
   } finally {
     controller.abort();
-    releaseRead();
+    held.resolve();
     await Promise.allSettled([cancelled, other]);
     spy.mockRestore();
     await reader.close();

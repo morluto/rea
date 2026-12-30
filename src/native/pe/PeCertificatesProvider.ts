@@ -48,35 +48,37 @@ export class PeCertificatesProvider implements PeCertificatesPort {
       | { readonly sha256: string; readonly bytes: number }
       | undefined;
     try {
-      return await this.#resources.run(async () =>
-        withStableArtifactHandle(
-          input.path,
-          PE_FILE_CEILING_BYTES,
-          {
-            readBudget: maxFileBytesReadBudget(
-              input.max_file_bytes,
-              MAX_INSPECT_PE_CERTIFICATE_FILE_BYTES,
-            ),
-            retainBytes: (size) => Math.min(size, PE_HEADER_PREFIX_BYTES),
-            signal: options?.signal,
-            resourceScope: this.#resources,
-            onIdentity: (identity) => {
-              observed = identity;
-            },
-          },
-          async (handle) =>
-            ok(
-              await parsePeCertificatesFromHandle(
-                handle,
-                {
-                  path: input.path,
-                  sha256: handle.sha256,
-                  bytes: handle.size,
-                },
-                input,
+      return await this.#resources.run(
+        async () =>
+          withStableArtifactHandle(
+            input.path,
+            PE_FILE_CEILING_BYTES,
+            {
+              readBudget: maxFileBytesReadBudget(
+                input.max_file_bytes,
+                MAX_INSPECT_PE_CERTIFICATE_FILE_BYTES,
               ),
-            ),
-        ),
+              retainBytes: (size) => Math.min(size, PE_HEADER_PREFIX_BYTES),
+              signal: options?.signal,
+              resourceScope: this.#resources,
+              onIdentity: (identity) => {
+                observed = identity;
+              },
+            },
+            async (handle) =>
+              ok(
+                await parsePeCertificatesFromHandle(
+                  handle,
+                  {
+                    path: input.path,
+                    sha256: handle.sha256,
+                    bytes: handle.size,
+                  },
+                  input,
+                ),
+              ),
+          ),
+        options?.signal,
       );
     } catch (cause) {
       return err(peCertificatesFailure(cause, input, observed));

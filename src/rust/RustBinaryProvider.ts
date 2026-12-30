@@ -177,7 +177,7 @@ export class RustBinaryProvider implements RustBinaryPort {
           },
         );
         return ok(parsedData);
-      });
+      }, options?.signal);
     } catch (cause: unknown) {
       return err(failureFor(cause, input.path, limits, snapshot, completed));
     }

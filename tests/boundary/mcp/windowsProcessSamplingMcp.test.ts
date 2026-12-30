@@ -8,10 +8,12 @@ import { windowsProcessSamplingResultSchema } from "../../../src/domain/native/w
 import { NativeWindowsProvider } from "../../../src/native/NativeWindowsProvider.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { isRecord } from "../../../src/kernel/isRecord.js";
+import { createTestMcp } from "../../support/mcp/mcpFixture.js";
 
-it("serves sample_windows_process over MCP with validated PE Evidence and clean close", async () => {
+const createSamplingClient = async () => {
   const dir = await createTestTempDirectory("rea-win-proc-sample-mcp-");
   const exePath = join(dir, "sample-target.exe");
   await writeFile(exePath, pe(0x8664));
@@ -74,22 +76,24 @@ it("serves sample_windows_process over MCP with validated PE Evidence and clean 
 
   const session = createTestBinarySession(provider);
   const server = createServer({ kind: "session", session });
-  const client = await linkFixtureClient(server, {
-    name: "windows-process-sampling-mcp",
-    version: "1",
-  });
+  const mcp = createTestMcp();
   onTestFinished(async () => {
     try {
-      await client.close();
+      await mcp.close();
     } finally {
-      try {
-        await server.close();
-      } finally {
-        await session.close();
-      }
+      await session.close();
     }
   });
-
+  const client = await mcp.connect(
+    server,
+    { name: "windows-process-sampling-mcp", version: "1" },
+    undefined,
+    "budgeted",
+  );
+  return { client, exePath };
+};
+it("serves sample_windows_process over MCP with validated PE Evidence and clean close", async () => {
+  const { client, exePath } = await createSamplingClient();
   const opened = await client.callTool({
     name: "open_binary",
     arguments: { path: exePath },
@@ -109,6 +113,105 @@ it("serves sample_windows_process over MCP with validated PE Evidence and clean 
   expect(parsed.memory_summary.final_private_bytes).toBe(12_000_000);
   expect(parsed.modules.third_party_count).toBe(0);
   expect(parsed.coverage).toBe("complete");
+  expect(evidence.parameters).not.toHaveProperty("producer_limits");
+  expect(parsed.limitations.at(-1)).toContain(
+    "producer_limits.output_bytes (67108864 weighted bytes, default)",
+  );
+
+  const closed = await client.callTool({
+    name: "close_binary",
+    arguments: {},
+  });
+  expect(closed.isError).not.toBe(true);
+});
+
+it("applies producer_limits.output_bytes to sample_windows_process refusals, Evidence, and limits over MCP", async () => {
+  const { client, exePath } = await createSamplingClient();
+  const listed = await client.listTools();
+  const tool = listed.tools.find(
+    ({ name }) => name === "sample_windows_process",
+  );
+  expect(tool?.inputSchema).toMatchObject({
+    properties: {
+      producer_limits: {
+        properties: { output_bytes: { maximum: 268_435_456 } },
+      },
+    },
+  });
+  const opened = await client.callTool({
+    name: "open_binary",
+    arguments: { path: exePath },
+  });
+  expect(opened.isError).not.toBe(true);
+
+  const refused = await client.callTool({
+    name: "sample_windows_process",
+    arguments: {
+      pid: 5555,
+      duration_ms: 100,
+      interval_ms: 50,
+      max_samples: 2,
+      producer_limits: { output_bytes: 1_000 },
+    },
+  });
+  expect(refused.isError).toBe(true);
+  const { error } = parseMcpToolError(refused);
+  expect(error.details?.refusal).toEqual({
+    kind: "adjustable_budget",
+    operation: "sample_windows_process",
+    control: "producer_limits.output_bytes",
+    effective_value: 1_000,
+    unit: "bytes",
+    range: { minimum: 1, maximum: 268_435_456 },
+    default_value: 67_108_864,
+  });
+  const reported = error.details?.reported_limits;
+  if (!isRecord(reported))
+    throw new Error("Expected a sampling limit observation");
+  expect(reported.lower_bound).toBeGreaterThan(1_000);
+  expect(reported).not.toHaveProperty("required");
+  expect(error.details?.limit).toMatchObject({
+    control_kind: "parameter",
+    parameter: "producer_limits.output_bytes",
+    effective_value: 1_000,
+    maximum: 268_435_456,
+  });
+  expect(error.details?.limit).not.toHaveProperty("required_value");
+  expect(error.remediation.action).toContain("producer_limits.output_bytes");
+
+  const admitted = await client.callTool({
+    name: "sample_windows_process",
+    arguments: {
+      pid: 5555,
+      duration_ms: 100,
+      interval_ms: 50,
+      max_samples: 2,
+      producer_limits: { output_bytes: 80_000_000 },
+    },
+  });
+  expect(admitted.isError, JSON.stringify(admitted.content)).not.toBe(true);
+  const admittedEvidence = parseEvidence(admitted.structuredContent);
+  expect(admittedEvidence.parameters.producer_limits).toEqual({
+    output_bytes: 80_000_000,
+  });
+  const admittedResult = windowsProcessSamplingResultSchema.parse(
+    admittedEvidence.normalized_result,
+  );
+  expect(admittedResult.sampling.sample_count).toBe(2);
+  expect(admittedResult.limitations.at(-1)).toContain("80000000");
+  expect(admittedResult.limitations.at(-1)).toContain(
+    "producer_limits.output_bytes",
+  );
+
+  const outOfRange = await client.callTool({
+    name: "sample_windows_process",
+    arguments: {
+      pid: 5555,
+      duration_ms: 0,
+      producer_limits: { output_bytes: 268_435_457 },
+    },
+  });
+  expect(outOfRange.isError).toBe(true);
 
   const closed = await client.callTool({
     name: "close_binary",

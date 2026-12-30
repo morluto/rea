@@ -1,3 +1,4 @@
+import { semanticPrecisionDefaultsText } from "../domain/javascript/javascriptSemanticPrecision.js";
 import { deliverCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
 
 import type { CliInstance } from "./types.js";
@@ -182,11 +183,11 @@ const registerBundleAnalysis = (
           description: "Observation duration in milliseconds",
         },
         semantic_precision: {
-          description:
-            "Inline JSON or JSON file of semantic_precision evaluator budgets for each inert script.",
+          description: `Inline JSON or JSON file of semantic_precision evaluator budgets for each inert script. Defaults: ${semanticPrecisionDefaultsText}.`,
         },
         fetch_source_maps: {
-          description: "Fetch source maps referenced by captured scripts",
+          description:
+            "Fetch source maps referenced by captured scripts. Required when setting source map byte or decoder limits.",
         },
         view: {
           description:
