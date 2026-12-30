@@ -69,6 +69,8 @@
 
 - Recognize tar archives whose first header spans gzip members with long comments or extra fields, even when the file has no archive extension. [#26694](https://github.com/morluto/rea/pull/26694)
 
+- Ignore omitted keys when checking and counting Markdown output. Keep rejecting invalid keys that would be printed. [#26909](https://github.com/morluto/rea/pull/26909) Thanks @2SinceJuly.
+
 - Suggest `offset` for a misplaced `next_offset` whenever the active tool accepts the number, including zero. [#26832](https://github.com/morluto/rea/pull/26832) Thanks @XiaoBinGan.
 
 - Honor token limits and offsets when a terminal command is missing a required argument. [#26855](https://github.com/morluto/rea/pull/26855) Thanks @2SinceJuly.
