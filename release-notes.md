@@ -1333,6 +1333,7 @@
 * **doctor:** explain Claude Desktop launcher restrictions for Hopper ([#11685](https://github.com/morluto/rea/issues/11685)) ([98e4990](https://github.com/morluto/rea/commit/98e4990c2471dec921b80c4b3fb2499aa7620bb5))
 * **doctor:** inspect qualified targets without reading the working directory ([#24986](https://github.com/morluto/rea/issues/24986)) ([46e37a9](https://github.com/morluto/rea/commit/46e37a9eb96ed37784287a523e1a07383ec0d35e))
 * **doctor:** judge a REA copy by the files the package publishes ([871d409](https://github.com/morluto/rea/commit/871d409478251329acf85fa8a5e1a6e6775eda42))
+* **doctor:** keep an explicit skill exclusion in the follow-up command ([#26803](https://github.com/morluto/rea/issues/26803)) ([756e2eb](https://github.com/morluto/rea/commit/756e2eb82ad1add7360868dde8a9fb28bfa112b5))
 * **doctor:** keep pending peer cleanup visible across inspection failures ([#19852](https://github.com/morluto/rea/issues/19852)) ([ce2151e](https://github.com/morluto/rea/commit/ce2151e6afa2306d414febe2711df1af90b62e08))
 * **doctor:** keep the requested checks in the details command ([abe2d0a](https://github.com/morluto/rea/commit/abe2d0a0cd2c8ff860d5c568308e7928c4d81be2))
 * **doctor:** name a setup command npx users can run ([567928d](https://github.com/morluto/rea/commit/567928dd757b7ca10e96c367e99fe90f30fd19ce))
