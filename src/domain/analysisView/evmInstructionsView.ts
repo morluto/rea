@@ -1,12 +1,19 @@
 import { z } from "zod";
 
+import { partitionPoint } from "../../kernel/partitionPoint.js";
 import { evmInstructionsSchema } from "../evm/evmInstructions.js";
 import { ok } from "../result.js";
 import { completeSummaryView } from "./analysisViewBase.js";
-import { artifactReportContext } from "./analysisViewCoverage.js";
+import {
+  artifactReportContext,
+  selectedViewPage,
+} from "./analysisViewCoverage.js";
 import { createReportProjector } from "./analysisViewParent.js";
 import type { SummaryAnalysisView } from "./analysisViewShape.js";
-import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
+import {
+  itemsPageOwner,
+  selectByteBoundedViewRowsWithSingleRowFallback,
+} from "./byteBoundedViewRows.js";
 
 export const evmInstructionsViewRequestSchema = z.strictObject({
   kind: z.literal("evm-instructions"),
@@ -60,20 +67,29 @@ export const projectEvmInstructionsView = createReportProjector(
       return completeSummaryView(shared, view, facts, instructions.length);
 
     const envelope = { ...shared, kind: view.kind, view, evm: facts };
-    const page = <Row>(rows: readonly Row[], pcOf: (row: Row) => number) =>
-      ok({
-        ...envelope,
-        ...selectViewPageWithSingleRowFallback(
-          rows,
-          view,
-          {
-            matches: (row: Row) => pcOf(row) >= view.start_pc,
-            project: (row: Row) => row,
-          },
-          envelope,
+    const page = <Row>(rows: readonly Row[], pcOf: (row: Row) => number) => {
+      const start = partitionPoint(
+        rows.length,
+        (index) => pcOf(rows[index]!) < view.start_pc,
+      );
+      const selected = selectByteBoundedViewRowsWithSingleRowFallback(
+        rows,
+        { offset: start + view.offset, limit: view.limit },
+        { matches: undefined, project: (row: Row) => row },
+        itemsPageOwner(
+          envelope.parent_evidence_id,
           `EVM ${view.collection}`,
+          envelope,
         ),
+      );
+      return ok({
+        ...envelope,
+        ...selectedViewPage(view.offset, {
+          rows: selected.rows,
+          total: rows.length - start,
+        }),
       });
+    };
     return view.collection === "instructions"
       ? page(instructions, ({ pc }) => pc)
       : page(blocks, ({ start_pc }) => start_pc);

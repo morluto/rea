@@ -134,4 +134,25 @@ it("summarizes over-budget bytecode and pages it from a byte position", async ()
       coverage: { next_offset: 2 },
     },
   });
+  expect(
+    await read({
+      collection: "instructions",
+      start_pc: 1590,
+      offset: 5,
+      limit: 5,
+    }),
+  ).toMatchObject({
+    normalized_result: {
+      items: [{ pc: 1597 }, { pc: 1599 }],
+      coverage: { total: 7, next_offset: null },
+    },
+  });
+  expect(
+    await read({ collection: "instructions", start_pc: 1600 }),
+  ).toMatchObject({
+    normalized_result: {
+      items: [],
+      coverage: { total: 0, next_offset: null },
+    },
+  });
 });

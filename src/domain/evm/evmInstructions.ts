@@ -237,18 +237,18 @@ export const disassembleEvmBytecode = (
 > => {
   const instructions = decodeInstructions(code, fork);
   const blocks = buildBlocks(instructions, code.length);
-  const opcodes = (status: EvmInstruction["status"]) =>
-    instructions.filter((row) => row.status === status).length;
-  const jumps = (status: NonNullable<EvmBlock["jump"]>["status"]) =>
-    blocks.filter(({ jump }) => jump?.status === status).length;
+  const opcodes = { defined: 0, undefined: 0, fork_dependent: 0 };
+  for (const { status } of instructions) opcodes[status] += 1;
+  const jumps = { direct: 0, invalid_target: 0, unresolved: 0 };
+  for (const { jump } of blocks) if (jump !== null) jumps[jump.status] += 1;
   const counts = {
     instructions: instructions.length,
     blocks: blocks.length,
-    undefined_opcodes: opcodes("undefined"),
-    fork_dependent_opcodes: opcodes("fork_dependent"),
-    direct_jumps: jumps("direct"),
-    invalid_target_jumps: jumps("invalid_target"),
-    unresolved_jumps: jumps("unresolved"),
+    undefined_opcodes: opcodes.undefined,
+    fork_dependent_opcodes: opcodes.fork_dependent,
+    direct_jumps: jumps.direct,
+    invalid_target_jumps: jumps.invalid_target,
+    unresolved_jumps: jumps.unresolved,
   };
   const forkUncertain =
     fork === "unknown" &&
