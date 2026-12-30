@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { nativeAotPeFixture } from "../../fixtures/nativeaotPe.js";
 import { jsonValueSchema } from "../../../src/domain/jsonValue.js";
+import { byteSearchResultSchema } from "../../../src/domain/native/bytePattern.js";
+import { instructionSearchResultSchema } from "../../../src/domain/native/nativeInstructionSearch.js";
 import { err, ok } from "../../../src/domain/result.js";
 import { ghidraFunctionIdentity } from "../../../src/domain/ghidraValues.fixture.js";
 import {
@@ -95,9 +97,14 @@ it("retains byte-search coverage and rejects malformed pages before creating Evi
     arguments: { pattern: "48 ??", limit: 1 },
   });
   expect(first.isError).not.toBe(true);
-  expect(
+  const firstPage = byteSearchResultSchema.parse(
     sessionEvidence(harness.session, first.structuredContent).normalized_result,
-  ).toEqual(page);
+  );
+  expect(firstPage).toEqual(page);
+  const { tools } = await harness.mcp.listTools();
+  expect(
+    tools.find(({ name }) => name === "search_bytes")?.description,
+  ).toMatch(/normalized_result\.next_cursor\b[^.]*\bcursor\b/u);
   output = jsonValueSchema.parse({
     ...page,
     matches: [],
@@ -106,7 +113,7 @@ it("retains byte-search coverage and rejects malformed pages before creating Evi
   });
   const last = await harness.mcp.callTool({
     name: "search_bytes",
-    arguments: { pattern: "48 ??", cursor: "continuation" },
+    arguments: { pattern: "48 ??", cursor: firstPage.next_cursor },
   });
   expect(last.isError).not.toBe(true);
   expect(
@@ -875,10 +882,17 @@ it("pages instruction-search matches, retains budget truncation and refuses malf
     truncated: true,
     budget: { setting: "ghidra.instruction_search_max_instructions" },
   });
+  const firstPage = instructionSearchResultSchema.parse(
+    evidence.normalized_result,
+  );
+  const { tools } = await harness.mcp.listTools();
+  expect(
+    tools.find(({ name }) => name === "search_instructions")?.description,
+  ).toMatch(/normalized_result\.next_cursor\b[^.]*\bcursor\b/u);
   output = jsonValueSchema.parse(page([match("0x401020")], null));
   const last = await harness.mcp.callTool({
     name: "search_instructions",
-    arguments: { scalar: "0x5a827999", cursor: "binding:0x401014" },
+    arguments: { scalar: "0x5a827999", cursor: firstPage.next_cursor },
   });
   expect(last.isError).not.toBe(true);
   expect(inputs).toEqual([
