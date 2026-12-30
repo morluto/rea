@@ -26,9 +26,43 @@ import { dfuseFile } from "../../../../src/domain/firmware/dfuse.fixture.js";
 import {
   RP2040_FAMILY,
   patternBytes,
+  uf2Block,
   uf2File,
   uf2Image,
 } from "../../../../src/domain/firmware/uf2.fixture.js";
+import { arMember } from "../../../../src/artifacts/ar.fixture.js";
+import {
+  FIT_EMBEDDED,
+  FIT_KERNEL,
+  fitFixture,
+} from "../../../../src/artifacts/fit/FitImage.fixture.js";
+import { AR_MAGIC } from "../../../../src/domain/arFormat.js";
+import { arArchive } from "../../../../src/domain/arFormat.fixture.js";
+import { elf } from "../../../../src/domain/binaryTarget.fixture.js";
+import {
+  MIXED_ANDROID_SPARSE_EXPANDED,
+  mixedAndroidSparseImage,
+  oneBlockFillAndroidSparseImage,
+} from "../../../../src/domain/firmware/androidSparseImage.fixture.js";
+import {
+  devicetreeFixture,
+  dtString,
+} from "../../../../src/domain/firmware/devicetree.fixture.js";
+import {
+  ubiImage,
+  ubiLayoutPebs,
+  ubiLebData,
+} from "../../../../src/domain/firmware/ubiImage.fixture.js";
+import { buildIso9660Image } from "../../../../src/domain/iso9660/iso9660.fixture.js";
+import { sampleAndroidDtboV0 } from "../../../fixtures/androidDtbo.js";
+import { androidSuperFixture } from "../../../fixtures/androidSuperImage.js";
+import { buildJimage } from "../../../fixtures/jimage.js";
+import {
+  buildQtTables,
+  buildRcc,
+  embedQtTables,
+} from "../../../fixtures/qtResources.js";
+import { tarFixture } from "../../../fixtures/tar.js";
 import type { JsonValue } from "../../../../src/domain/jsonValue.js";
 import {
   appendAvbFooter,
@@ -65,7 +99,9 @@ interface RegionFormat {
   readonly regionFacts: object;
   readonly contents?: Uint8Array;
   readonly coverage?: "unknown";
-  readonly probes?: readonly string[];
+  readonly paths?: readonly string[];
+  readonly selected?: true;
+  readonly probes?: readonly string[] | "program";
 }
 
 const slice = (
@@ -79,6 +115,41 @@ const slice = (
 const REGION_PROBE = ["extract_artifact"];
 const FLASH = Uint8Array.from([1, 2, 3, 4]);
 const APP = patternBytes(300, 9);
+const ISO_README = Buffer.concat([
+  Buffer.alloc(128 * 1024, 0x41),
+  Buffer.from("installer readme\n"),
+]);
+const QT_FILES = [
+  {
+    path: "app/Main.qml",
+    data: "Item {}\n",
+    compression: "zstd" as const,
+    modifiedMs: -1n,
+  },
+  { path: "app/qmldir", data: "module App\n" },
+];
+const arWithTarMarker = (size: number): Buffer => {
+  const bytes = arArchive([{ name: "data.bin", data: Buffer.alloc(size) }]);
+  bytes.write("ustar\0", 257, "ascii");
+  return bytes;
+};
+const UNDECODABLE_JIMAGE = buildJimage(
+  [
+    {
+      module: "app",
+      path: "Big.class",
+      data: "class body ".repeat(20_000),
+      decompressor: "zip",
+    },
+    {
+      module: "java.base",
+      path: "Shared.class",
+      data: "shared",
+      decompressor: "compact-cp",
+    },
+  ],
+  { tree: true },
+);
 
 it.each<RegionFormat>([
   {
@@ -237,6 +308,185 @@ it.each<RegionFormat>([
     region: "dfd.bin",
     regionFacts: { kind: "gpu-asset-region", role: "data-format-descriptor" },
   },
+  {
+    format: "uf2",
+    name: "a UF2 image whose blocks declare different counts",
+    bytes: uf2File([
+      uf2Block({
+        address: 0x0800_0003,
+        payload: [4],
+        blockNo: 1,
+        numBlocks: 2,
+      }),
+      uf2Block({
+        address: 0x0800_0000,
+        payload: [1, 2],
+        blockNo: 0,
+        numBlocks: 1,
+      }),
+      uf2Block({
+        address: 0x0800_0002,
+        payload: [3],
+        blockNo: 0,
+        numBlocks: 2,
+      }),
+    ]),
+    root: { numbering_group_count: 2, repeated_block_count: 0 },
+    region: "no-family/0x08000000-0x08000003.bin",
+    regionFacts: { kind: "uf2-region" },
+    contents: FLASH,
+    probes: REGION_PROBE,
+  },
+  {
+    format: "fit",
+    name: "an embedded-data FIT image",
+    bytes: FIT_EMBEDDED,
+    root: { kind: "fit", default_configuration: "conf-1" },
+    region: "images/kernel.bin",
+    regionFacts: { kind: "fit-image", type: "kernel", arch: "arm64" },
+    contents: FIT_KERNEL,
+    paths: ["images/fdt-1.bin", "images/kernel.bin"],
+    probes: ["inspect_devicetree", "open_binary"],
+  },
+  {
+    format: "fit",
+    name: "a FIT image with memory reservations",
+    bytes: fitFixture({
+      images: [{ name: "kernel", data: FIT_KERNEL }],
+      memoryReservations: [
+        { address: 0x8000_0000n, size: 0x1000n },
+        { address: 0xa000_0000n, size: 0x2000n },
+      ],
+    }),
+    root: { kind: "fit" },
+    region: "images/kernel.bin",
+    regionFacts: { kind: "fit-image" },
+    contents: FIT_KERNEL,
+    coverage: "unknown",
+    paths: ["images/kernel.bin"],
+  },
+  {
+    format: "fit",
+    name: "a FIT image found after a large root property",
+    bytes: devicetreeFixture({
+      name: "",
+      properties: { description: dtString("a".repeat(5000)) },
+      children: [
+        {
+          name: "images",
+          children: [{ name: "kernel", properties: { data: FIT_KERNEL } }],
+        },
+      ],
+    }),
+    root: { kind: "fit" },
+    region: "images/kernel.bin",
+    regionFacts: { kind: "fit-image" },
+    contents: FIT_KERNEL,
+    paths: ["images/kernel.bin"],
+    coverage: "unknown",
+  },
+  {
+    format: "android-sparse-image",
+    name: "an Android sparse image followed by another",
+    bytes: Buffer.concat([
+      mixedAndroidSparseImage(),
+      oneBlockFillAndroidSparseImage(1),
+    ]),
+    root: {
+      kind: "android-sparse-image",
+      trailing_bytes: oneBlockFillAndroidSparseImage(1).length,
+    },
+    region: "image.raw",
+    regionFacts: {},
+    contents: MIXED_ANDROID_SPARSE_EXPANDED,
+    coverage: "unknown",
+  },
+  {
+    format: "android-dtbo",
+    name: "an Android DTBO image",
+    bytes: sampleAndroidDtboV0().image,
+    root: { kind: "android-dtbo" },
+    region: "dtbo-0.dtbo",
+    regionFacts: {},
+    probes: ["extract_artifact", "inspect_devicetree"],
+  },
+  {
+    format: "ar",
+    name: "a Unix ar archive with stored tables",
+    bytes: Buffer.concat([
+      AR_MAGIC,
+      arMember("/", "symbol table"),
+      arMember("//", "very-long-object-name.o/\n"),
+      arMember("/0", "stored bytes"),
+    ]),
+    root: {},
+    region: "very-long-object-name.o",
+    regionFacts: {},
+    contents: Buffer.from("stored bytes"),
+    paths: ["very-long-object-name.o"],
+  },
+  {
+    format: "jimage",
+    name: "a Java runtime image with a resource it cannot decode",
+    bytes: UNDECODABLE_JIMAGE,
+    root: { kind: "jimage" },
+    region: "app/Big.class",
+    regionFacts: {},
+    contents: Buffer.from("class body ".repeat(20_000)),
+    coverage: "unknown",
+    selected: true,
+  },
+  {
+    format: "qt-rcc",
+    name: "a Qt resource file",
+    bytes: buildRcc(QT_FILES),
+    root: { kind: "qt-rcc" },
+    region: "app/Main.qml",
+    regionFacts: { kind: "qt-rcc-entry", modified_ms: -1 },
+    contents: Buffer.from("Item {}\n"),
+    paths: ["app/Main.qml", "app/qmldir"],
+  },
+  {
+    format: "qt-rcc",
+    name: "a program with embedded Qt resources",
+    bytes: embedQtTables(elf(2, 1, 62), buildQtTables(QT_FILES), {
+      order: "tree-first",
+      alignment: 32,
+    }),
+    root: { kind: "qt-rcc" },
+    region: "app/qmldir",
+    regionFacts: { kind: "qt-rcc-entry" },
+    contents: Buffer.from("module App\n"),
+    paths: ["app/Main.qml", "app/qmldir"],
+    probes: "program",
+  },
+  {
+    format: "iso9660",
+    name: "a Joliet ISO 9660 image with a fragmented file",
+    bytes: buildIso9660Image({
+      joliet: true,
+      elTorito: true,
+      volumeIdentifier: "INSTALLER",
+      files: [
+        {
+          path: "README.TXT",
+          bytes: ISO_README,
+          extents: [128 * 1024, 17],
+          fragmented: true,
+        },
+      ],
+    }).bytes,
+    root: {
+      kind: "iso9660",
+      volume_identifier: "INSTALLER",
+      name_source: "joliet",
+      el_torito_boot_record: true,
+    },
+    region: "README.TXT",
+    regionFacts: { extent_layout: "fragmented", extent_count: 2 },
+    contents: ISO_README,
+    coverage: "unknown",
+  },
 ])(
   "inspects, summarizes and extracts $name",
   async ({
@@ -249,6 +499,8 @@ it.each<RegionFormat>([
     contents,
     coverage = "complete",
     probes = [],
+    paths,
+    selected,
   }) => {
     const directory = await createTestTempDirectory("rea-container-regions-");
     const path = join(directory, "input.bin");
@@ -266,9 +518,9 @@ it.each<RegionFormat>([
     expect(graph.limitations).toEqual(
       expect.arrayContaining(limitation === undefined ? [] : [limitation]),
     );
-    expect(inspection.next_probes.map(({ operation }) => operation)).toEqual(
-      probes,
-    );
+    const operations = inspection.next_probes.map(({ operation }) => operation);
+    if (probes === "program") expect(operations).toContain("open_binary");
+    else expect(operations).toEqual(probes);
     const row = (logicalPath: string) => {
       const found = graph.occurrences.find(
         ({ logical_path }) => logical_path === logicalPath,
@@ -276,7 +528,11 @@ it.each<RegionFormat>([
       if (found === undefined) throw new Error(`Missing ${logicalPath}`);
       return found;
     };
-    expect(row(".").format_metadata).toMatchObject(root);
+    if (paths !== undefined)
+      expect(
+        graph.occurrences.map(({ logical_path }) => logical_path).sort(),
+      ).toEqual([".", ...paths]);
+    expect(row(".").format_metadata ?? {}).toMatchObject(root);
     expect(row(region).format_metadata ?? {}).toMatchObject(regionFacts);
 
     const parent = analysisViewParentOf(evidence);
@@ -295,14 +551,25 @@ it.each<RegionFormat>([
       }),
     ).toMatchObject({
       items: [
-        { logical_path: region, format_metadata: row(region).format_metadata },
+        {
+          logical_path: region,
+          ...(row(region).format_metadata == null
+            ? {}
+            : { format_metadata: row(region).format_metadata }),
+        },
       ],
     });
 
     const outputRoot = join(directory, "out");
     const extracted = artifactExtractionResultSchema.parse(
-      (await analyzed(path, "extract_artifact", { output_root: outputRoot }))
-        .normalized_result,
+      (
+        await analyzed(path, "extract_artifact", {
+          output_root: outputRoot,
+          ...(selected === undefined
+            ? {}
+            : { occurrence_ids: [row(region).occurrence_id] }),
+        })
+      ).normalized_result,
     );
     expect(extracted.containment_verified).toBe(true);
     expect(
@@ -310,6 +577,98 @@ it.each<RegionFormat>([
         contents ?? slice(bytes, row(region).source_location),
       ),
     ).toBe(true);
+  },
+);
+
+it.each([
+  {
+    name: "a UBI volume with a missing LEB",
+    bytes: ubiImage([
+      ...ubiLayoutPebs([
+        { id: 0, name: "rootfs", type: "dynamic", reservedPebs: 4 },
+      ]),
+      { kind: "leb", volId: 0, lnum: 1, data: ubiLebData(0x31), sqnum: 2n },
+    ]),
+    region: "volumes/rootfs",
+    code: "artifact_operation_failed",
+    details: {
+      reason: "unavailable",
+      detail: expect.stringContaining("volumes/rootfs"),
+    },
+  },
+  {
+    name: "an ISO 9660 image with an interleaved file",
+    bytes: buildIso9660Image({
+      files: [
+        { path: "units.bin", bytes: Buffer.from("units"), interleaved: true },
+      ],
+    }).bytes,
+    region: "units.bin",
+    code: "artifact_operation_failed",
+    details: { reason: "unavailable" },
+  },
+  {
+    name: "a Java runtime image with an undecodable resource",
+    bytes: UNDECODABLE_JIMAGE,
+    region: "java.base/Shared.class",
+    code: "artifact_operation_failed",
+    details: { reason: "unavailable" },
+  },
+  {
+    name: "a raw Android super image",
+    bytes: androidSuperFixture("raw"),
+    region: "slot-0/system_a",
+    code: "unsupported_target",
+    details: {},
+  },
+])(
+  "inventories $name but refuses to extract it",
+  async ({ bytes, region, code, details }) => {
+    const directory = await createTestTempDirectory("rea-container-refused-");
+    const path = join(directory, "input.bin");
+    await writeFile(path, bytes);
+    const inspection = artifactInspectionResultSchema.parse(
+      (await analyzed(path, "inspect_artifact")).normalized_result,
+    );
+    expect(
+      inspection.substeps[0]?.evidence.normalized_result.occurrences,
+    ).toContainEqual(
+      expect.objectContaining({ logical_path: region, artifact_id: null }),
+    );
+    const refused = await runProviderAnalysis(path, "extract_artifact", {
+      output_root: join(directory, "out"),
+    });
+    expect(projectAnalysisError(expectResultError(refused))).toMatchObject({
+      code,
+      details: { operation: "extract_artifact", ...details },
+    });
+    expect(await readdir(directory)).toEqual(["input.bin"]);
+  },
+);
+
+it.each([
+  ["tar", "PS-X EXE", tarFixture([{ name: "PS-X EXE", data: "report" }])],
+  [
+    "tar",
+    "PK\u0003\u0004notes",
+    tarFixture([{ name: "PK\u0003\u0004notes", data: "report" }]),
+  ],
+  ["tar", "NES\u001a", tarFixture([{ name: "NES\u001a", data: "report" }])],
+  ["ar", "data.bin", arWithTarMarker(256)],
+  ["ar", "data.bin", arWithTarMarker(512)],
+] as const)(
+  "reads %s member %j whose bytes look like another format",
+  async (format, member, bytes) => {
+    const path = await createTestTempFile("rea-claims-", "package.bin", bytes);
+    const inspection = artifactInspectionResultSchema.parse(
+      (await analyzed(path, "inspect_artifact")).normalized_result,
+    );
+    const graph = inspection.substeps[0]?.evidence.normalized_result;
+    expect(graph?.manifest.root_format).toBe(format);
+    expect(graph?.coverage.status).toBe("complete");
+    expect(graph?.occurrences).toContainEqual(
+      expect.objectContaining({ logical_path: member }),
+    );
   },
 );
 
