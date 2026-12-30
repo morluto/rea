@@ -155,10 +155,48 @@ describe("doctor summary for a person", () => {
     });
 
     expect(text).not.toContain("REA runs on this computer.");
-    expect(text).toContain(
-      "This computer isn't supported: freebsd x64. REA supports macOS 12+",
-    );
+    expect(text).toContain("This computer isn't supported.");
+    expect(text).toContain("run `npx rea-agents doctor`.");
+    expect(text).not.toContain("package family");
+    expect(text).not.toContain("P0");
+    expect(text).not.toContain("Agents that can use REA");
+    expect(text).not.toContain("Optional:");
+    expect(text).not.toContain("ask your agent something");
     expect(text).toContain("Next: follow the steps above.");
+    expect(text).toContain("You can ask your agent to help.");
+  });
+
+  it("preserves the requested provider in the check on another computer", async () => {
+    const text = await summary(
+      { platform: "freebsd" },
+      { providers: ["hopper"] },
+    );
+    expect(text).toContain("This computer isn't supported.");
+    expect(text).not.toContain("REA runs on this computer.");
+    expect(text).toContain("run `npx rea-agents doctor --provider hopper`.");
+    expect(text).toContain("`npx rea-agents doctor --provider hopper --json`");
+  });
+
+  it("distinguishes an unknown system version from an unsupported computer", async () => {
+    const text = await summary({
+      platform: "darwin",
+      macosVersion: async () => undefined,
+      clientRegistrations: async () => [codex],
+    });
+    expect(text).toContain(
+      "REA couldn't check whether this computer is supported.",
+    );
+    expect(text).not.toContain("This computer isn't supported.");
+    expect(text).not.toContain("REA runs on this computer.");
+    expect(text).not.toContain("sw_vers");
+    expect(text).toContain("Next: ask your agent to fix this");
+  });
+
+  it("keeps host failures outside a guide-only check", async () => {
+    const text = await summary({ platform: "freebsd" }, { skill: true });
+    expect(text).not.toContain("This computer isn't supported.");
+    expect(text).not.toContain("REA runs on this computer.");
+    expect(text).toContain("Everything you asked about is ready.");
   });
 
   it("keeps the requested checks in the command for the details", async () => {
