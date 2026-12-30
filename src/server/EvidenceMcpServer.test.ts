@@ -903,6 +903,14 @@ it("isolates a reentrant tool call from the outer completion signal", async () =
     .poll(() => responseFor(raw.received, 41, "result"))
     .toBeDefined();
   expect(seen).toEqual([undefined]);
+  const tool = responseFor(raw.received, 42, "result");
+  expect(tool).toMatchObject({
+    result: { content: [{ type: "text", text: "ok" }] },
+  });
+  expect(tool).not.toMatchObject({ result: { isError: true } });
+  expect(responseFor(raw.received, 41, "result")).toMatchObject({
+    result: { completion: { values: ["test"] } },
+  });
 });
 
 describe("duplicate in-flight request IDs", () => {
