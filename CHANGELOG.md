@@ -21,6 +21,8 @@
 
 - List every supported `artifact_limits` key in CLI and MCP help for inspecting and extracting artifacts. [#26784](https://github.com/morluto/rea/pull/26784)
 
+- Keep continuation cursors off CSV and TSV tables that repeat across search pages. Matches and page-specific blocks retain their cursors. [#26848](https://github.com/morluto/rea/pull/26848) Thanks @2SinceJuly.
+
 - Shorten the descriptions of 26 tools that repeated how results over the agent budget are delivered. The `detail` argument of each tool still explains it. [#13302](https://github.com/morluto/rea/issues/13302).
 
 - Accept either `0x` or `0X` for ESP flash and partition table offsets in `open_binary`. [#26719](https://github.com/morluto/rea/pull/26719)
