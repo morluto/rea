@@ -91,6 +91,28 @@ it.each(['  {"a":9007199254740993}  ', "[1e400]"])(
   },
 );
 
+it("omits absent Markdown fields without losing empty strings or later cells", () => {
+  const present = { empty: "", explicit: null, literal: "undefined" };
+  const partial = { absent: undefined, ...present };
+  const later = { ...present, optional: 0 };
+  const table = formatCliOutput(partial, "md");
+  expect(table).toBe(formatCliOutput(present, "md"));
+  expect(table).toContain("empty");
+  expect(table).toContain("null");
+  expect(table).toContain("undefined");
+  expect(
+    formatCliOutput([{ ...partial, optional: undefined }, later], "md"),
+  ).toBe(formatCliOutput([present, later], "md"));
+});
+
+it("counts only populated fields when selecting the sparse Markdown layout", () => {
+  const records = Array.from({ length: 5 }, (_, i) => ({
+    [`value_${i}`]: i,
+    unused: undefined,
+  }));
+  expect(formatCliOutput(records, "md")).toContain("| Record");
+});
+
 it("keeps large integers in sparse Markdown records", () => {
   const records = Array.from({ length: 8 }, (_, index) => ({
     [`count_${index}`]: 9007199254740993n + BigInt(index),

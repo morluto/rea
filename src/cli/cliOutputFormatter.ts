@@ -431,7 +431,9 @@ const markdownCell = (value: unknown): string =>
 const formatKeyValueTable = (value: Record<string, unknown>): string =>
   renderTable(
     ["Key", "Value"],
-    Object.entries(value).map(([key, child]) => [key, markdownCell(child)]),
+    Object.entries(value)
+      .filter(([, child]) => child !== undefined)
+      .map(([key, child]) => [key, markdownCell(child)]),
   );
 
 const formatObjectTable = (
@@ -440,9 +442,11 @@ const formatObjectTable = (
   const keys = new Set<string>();
   let fields = 0;
   for (const item of items) {
-    const names = Object.keys(item);
-    fields += names.length;
-    for (const name of names) keys.add(name);
+    for (const name of Object.keys(item)) {
+      if (item[name] === undefined) continue;
+      fields++;
+      keys.add(name);
+    }
   }
   if (keys.size * items.length > MAX_TABLE_EXPANSION * fields)
     return renderTable(
