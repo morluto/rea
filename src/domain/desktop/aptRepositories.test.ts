@@ -194,6 +194,22 @@ describe("parseOneLineSources", () => {
     ]);
   });
 
+  it("keeps a hash after a quoted closing bracket inside an option value", () => {
+    expect(
+      parseOneLineSources(
+        'deb [signed-by="/etc/apt/keyrings/a]b#c.gpg"] https://vendor.invalid/archive stable main',
+        TYPORA_LIST,
+      ),
+    ).toMatchObject([
+      {
+        uris: [{ uri: "https://vendor.invalid/archive", credentials: false }],
+        suites: ["stable"],
+        components: ["main"],
+        signedBy: ["/etc/apt/keyrings/a]b#c.gpg"],
+      },
+    ]);
+  });
+
   it("decodes quoted or escaped option assignments and keeps option names case-sensitive", () => {
     expect(
       parseOneLineSources(

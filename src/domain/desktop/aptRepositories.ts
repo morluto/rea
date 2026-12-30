@@ -302,7 +302,11 @@ const withoutOneLineComment = (line: string): string => {
   let brackets = 0;
   for (let index = 0; index < line.length; index += 1) {
     const character = line[index];
-    if (character === "[") brackets += 1;
+    if (character === '"') {
+      const closing = line.indexOf('"', index + 1);
+      if (closing === -1) return line;
+      index = closing;
+    } else if (character === "[") brackets += 1;
     else if (character === "]") brackets -= 1;
     else if (character === "#" && brackets <= 0) return line.slice(0, index);
   }
