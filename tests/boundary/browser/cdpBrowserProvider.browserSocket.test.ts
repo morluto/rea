@@ -770,7 +770,7 @@ describe("CdpTargetSessionOwner: callback failures and idle protocol eviction", 
         {},
         1_000,
       );
-      owner.admitBrowserSocket(browser.browserWebSocketUrl, connection);
+      owner.admitBrowserSocket(connection);
       const transport = new Error("transport close failed");
       const close = vi.spyOn(connection.transportRoot, "close");
       if (refuseClose) close.mockRejectedValueOnce(transport);
