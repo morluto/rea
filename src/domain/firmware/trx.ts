@@ -66,6 +66,34 @@ export const hasTrxHeaderPrefix = (prefix: Uint8Array): boolean => {
 export const trxStoredCrc32 = (standardCrc32: number): number =>
   ~standardCrc32 >>> 0;
 
+export const TRX_V2_BIN_HEADER_BYTES = 32;
+const TRX_V2_BIN_HEADER_FLAGS_OFFSET = 22;
+const TRX_V2_BIN_HEADER_FLAGS_BYTES = 8;
+
+export interface TrxByteRange {
+  readonly start: number;
+  readonly end: number;
+}
+
+export const trxV2BinHeaderFlagBytes = (
+  layout: TrxLayout,
+  fileSize: number,
+): TrxByteRange | undefined => {
+  const binHeader = layout.offsets[3] ?? 0;
+  if (
+    layout.version !== 2 ||
+    binHeader === 0 ||
+    fileSize - binHeader < TRX_V2_BIN_HEADER_BYTES
+  )
+    return undefined;
+  const start = binHeader + TRX_V2_BIN_HEADER_FLAGS_OFFSET;
+  const end = Math.min(
+    start + TRX_V2_BIN_HEADER_FLAGS_BYTES,
+    layout.declaredLength,
+  );
+  return start < end ? { start, end } : undefined;
+};
+
 const headerSizeOf = (version: TrxVersion): TrxHeaderSize =>
   version === 1 ? TRX_V1_HEADER_BYTES : TRX_V2_HEADER_BYTES;
 

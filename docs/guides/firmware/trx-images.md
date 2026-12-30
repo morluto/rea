@@ -66,6 +66,17 @@ recorded as a `dfu-crc32` pair on the root occurrence. Under the default
 the root records the contradiction, and the partitions stay listed and
 extractable as observed bytes.
 
+For a version 2 image, OpenWrt's `trx -2` computes the CRC with 8 bytes of
+the fourth partition set to `0xFF`: bytes 22 to 29 from `offsets[3]`, the
+`stable` and `try1` to `try3` flags of the Linksys header there, which the
+boot loader changes on the device. It then writes the original bytes back.
+When `offsets[3]` is nonzero and the file holds at least 32 bytes from it, the
+size the tool requires, REA also accepts the CRC computed that way. Only those
+8 bytes, within `len`, are set; every other byte must still match. A version 1
+image, or a version 2 image without a fourth partition, is checked over its
+stored bytes only. On a mismatch, `observed_crc32` is the CRC of the stored
+bytes.
+
 Coverage is `complete` when the partitions account for every byte after the
 header. It is `unknown`, with a limitation naming the byte count, when bytes
 sit between the header and the first partition, when every offset is zero, or
@@ -79,9 +90,11 @@ header, reach `len`, or do not rise strictly.
 
 Source tests cover version 1 and version 2 headers, zero offset slots,
 padding and trailing bytes, a gap before the first partition, an image with no
-partition, the CRC against a transcription of OpenWrt's `crc32buf`, `fail`
-versus `record-and-continue` CRC mismatches, and truncated or malformed
-headers and offsets. Tests use synthetic images; no vendor firmware sample was
+partition, the CRC against a transcription of OpenWrt's `crc32buf`, version 2
+images laid out and checksummed the way `trx -2` writes them (including the
+Linksys flag bytes across a read chunk boundary and a fourth partition below
+32 bytes), `fail` versus `record-and-continue` CRC mismatches, and truncated
+or malformed headers and offsets. Tests use synthetic images; no vendor firmware sample was
 checked.
 
 Broadcom's own `trxhdr.h` declares five offsets for version 2, while OpenWrt,

@@ -9,6 +9,7 @@ import { extractArtifact } from "./extraction/ArtifactExtraction.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import { TRX_MAGIC } from "../domain/firmware/trx.js";
 import {
+  buildOpenWrtTrxV2Image,
   buildTrxImage,
   openWrtCrc32buf,
 } from "../domain/firmware/trx.fixture.js";
@@ -196,6 +197,141 @@ it("fails closed on a CRC mismatch and records it under record-and-continue", as
   expect(continued.integrity_contradictions).toEqual([
     expect.objectContaining({ logical_path: ".", algorithm: "dfu-crc32" }),
   ]);
+});
+
+const linksysBinHeader = Buffer.from(
+  "HDR0-bin-header-model-flags-0123456789",
+  "latin1",
+);
+
+const rootCrcOf = async (path: string) => {
+  const snapshot = await scanCanonicalArtifactInventory(path, {
+    integrity: "record-and-continue",
+  });
+  return {
+    snapshot,
+    metadata: snapshot.occurrences.find((row) => row.logical_path === ".")
+      ?.format_metadata,
+  };
+};
+
+it("verifies a version 2 image whose CRC trx -2 computed with the Linksys flag bytes set to 0xFF", async () => {
+  const image = buildOpenWrtTrxV2Image([
+    loader,
+    kernel,
+    rootfs,
+    linksysBinHeader,
+  ]);
+  const binHeader = image.readUInt32LE(28);
+  expect(image.readUInt32LE(8)).not.toBe(openWrtCrc32buf(image.subarray(12)));
+  const path = await writeTrx("openwrt-v2.trx", image);
+  const snapshot = await scanCanonicalArtifactInventory(path);
+  expect(snapshot.coverage.status).toBe("complete");
+  expect(
+    snapshot.occurrences.find((row) => row.logical_path === ".")
+      ?.format_metadata,
+  ).toMatchObject({ version: 2, crc_verified: true, partition_count: 4 });
+
+  const flagsChanged = Buffer.from(image);
+  flagsChanged.fill(0x00, binHeader + 22, binHeader + 30);
+  const changedPath = await writeTrx("openwrt-v2-flags.trx", flagsChanged);
+  expect((await rootCrcOf(changedPath)).metadata).toMatchObject({
+    crc_verified: true,
+  });
+});
+
+it.each([
+  ["a byte in the kernel", (binHeader: number) => 32 + loader.length + 3],
+  ["the byte before the flag bytes", (binHeader: number) => binHeader + 21],
+  ["the byte after the flag bytes", (binHeader: number) => binHeader + 30],
+])(
+  "refuses a version 2 trx -2 image with %s changed",
+  async (_case, changedAt) => {
+    const image = buildOpenWrtTrxV2Image([
+      loader,
+      kernel,
+      rootfs,
+      linksysBinHeader,
+    ]);
+    const changed = Buffer.from(image);
+    const at = changedAt(image.readUInt32LE(28));
+    changed[at] = changed[at]! ^ 0x01;
+    const path = await writeTrx("openwrt-v2-changed.trx", changed);
+    await expect(scanCanonicalArtifactInventory(path)).rejects.toMatchObject({
+      reason: "integrity",
+      details: { logicalPath: ".", algorithm: "dfu-crc32" },
+    });
+    const { snapshot, metadata } = await rootCrcOf(path);
+    expect(metadata).toMatchObject({ crc_verified: false });
+    expect(snapshot.integrity_contradictions).toEqual([
+      expect.objectContaining({
+        observed_crc32: openWrtCrc32buf(changed.subarray(12))
+          .toString(16)
+          .padStart(8, "0"),
+      }),
+    ]);
+  },
+);
+
+it("checks a version 1 image over its stored bytes only", async () => {
+  const image = buildTrxImage({
+    partitions: [loader, kernel, linksysBinHeader],
+  });
+  const masked = Buffer.from(image);
+  const third = image.readUInt32LE(24);
+  masked.fill(0xff, third + 22, third + 30);
+  image.writeUInt32LE(openWrtCrc32buf(masked.subarray(12)), 8);
+  const path = await writeTrx("router-v1-masked.trx", image);
+  await expect(scanCanonicalArtifactInventory(path)).rejects.toMatchObject({
+    reason: "integrity",
+  });
+});
+
+it.each([
+  [28, false],
+  [32, true],
+])(
+  "uses the Linksys flag bytes only when the fourth partition holds 32 bytes (%i bytes)",
+  async (size, verified) => {
+    const image = buildOpenWrtTrxV2Image(
+      [loader, kernel, rootfs, linksysBinHeader.subarray(0, size)],
+      { pageAlign: false },
+    );
+    const path = await writeTrx("openwrt-v2-short.trx", image);
+    expect((await rootCrcOf(path)).metadata).toMatchObject({
+      crc_verified: verified,
+    });
+  },
+);
+
+it("sets the Linksys flag bytes to 0xFF across a read chunk boundary", async () => {
+  const binHeaderAt = 65_520;
+  const image = buildOpenWrtTrxV2Image([
+    Buffer.alloc(16, 0x5d),
+    Buffer.alloc(32_000, 0x11),
+    Buffer.alloc(binHeaderAt - 32 - 16 - 32_000, 0x22),
+    linksysBinHeader,
+  ]);
+  expect(image.readUInt32LE(28)).toBe(binHeaderAt);
+  const chunkBoundary = 12 + 64 * 1024;
+  expect(binHeaderAt + 22).toBeLessThan(chunkBoundary);
+  expect(binHeaderAt + 30).toBeGreaterThan(chunkBoundary);
+  const path = await writeTrx("openwrt-v2-boundary.trx", image);
+  expect(
+    (await scanCanonicalArtifactInventory(path)).occurrences.find(
+      (row) => row.logical_path === ".",
+    )?.format_metadata,
+  ).toMatchObject({ crc_verified: true });
+
+  const changed = Buffer.from(image);
+  changed[chunkBoundary + 4] = changed[chunkBoundary + 4]! ^ 0x01;
+  const changedPath = await writeTrx(
+    "openwrt-v2-boundary-changed.trx",
+    changed,
+  );
+  await expect(
+    scanCanonicalArtifactInventory(changedPath),
+  ).rejects.toMatchObject({ reason: "integrity" });
 });
 
 it("checks the CRC across read chunks and catches a byte changed after the first", async () => {

@@ -22,6 +22,8 @@ import {
   TRX_MAGIC,
   TRX_V2_HEADER_BYTES,
   trxStoredCrc32,
+  trxV2BinHeaderFlagBytes,
+  type TrxByteRange,
   type TrxLayout,
   type TrxPartition,
 } from "../domain/firmware/trx.js";
@@ -62,7 +64,9 @@ export class TrxArtifactReader extends PositionalArtifactReader<TrxMetadata> {
     const parsed = parseTrxLayout(prefix, initial.size);
     if (!parsed.ok) throw artifactParseFailure(parsed.error, signal);
     const layout = parsed.value;
+    const flagBytes = trxV2BinHeaderFlagBytes(layout, initial.size);
     let standardCrc32 = 0;
+    let flagsSetCrc32 = 0;
     let position = TRX_CRC_START;
     while (position < layout.declaredLength) {
       this.assertOpen(signal);
@@ -75,9 +79,20 @@ export class TrxArtifactReader extends PositionalArtifactReader<TrxMetadata> {
         signal,
       );
       standardCrc32 = crc32(chunk, standardCrc32);
+      if (flagBytes !== undefined)
+        flagsSetCrc32 = crc32(
+          withFlagBytesSet(chunk, position, flagBytes),
+          flagsSetCrc32,
+        );
       position += chunk.length;
     }
-    const observedCrc32 = trxStoredCrc32(standardCrc32);
+    const storedBytesCrc32 = trxStoredCrc32(standardCrc32);
+    const observedCrc32 =
+      flagBytes !== undefined &&
+      storedBytesCrc32 !== layout.headerCrc32 &&
+      trxStoredCrc32(flagsSetCrc32) === layout.headerCrc32
+        ? layout.headerCrc32
+        : storedBytesCrc32;
     return {
       entries: layout.partitions.map(entryFor),
       coverage: trxCoverage(layout, initial.size),
@@ -137,6 +152,19 @@ const entryFor = (partition: TrxPartition): TrxEntry => {
     formatMetadata: { kind: "trx-entry", slot: partition.slot },
     sourcePath: path,
   };
+};
+
+const withFlagBytesSet = (
+  chunk: Buffer,
+  position: number,
+  flagBytes: TrxByteRange,
+): Buffer => {
+  const start = Math.max(flagBytes.start, position);
+  const end = Math.min(flagBytes.end, position + chunk.length);
+  if (start >= end) return chunk;
+  const copy = Buffer.from(chunk);
+  copy.fill(0xff, start - position, end - position);
+  return copy;
 };
 
 const crcHex = (value: number): string =>

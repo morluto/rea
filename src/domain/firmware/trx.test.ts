@@ -8,8 +8,13 @@ import {
   TRX_CRC_START,
   TRX_MAGIC,
   trxStoredCrc32,
+  trxV2BinHeaderFlagBytes,
 } from "./trx.js";
-import { buildTrxImage, openWrtCrc32buf } from "./trx.fixture.js";
+import {
+  buildOpenWrtTrxV2Image,
+  buildTrxImage,
+  openWrtCrc32buf,
+} from "./trx.fixture.js";
 
 const layoutOf = (bytes: Uint8Array) => {
   const parsed = parseTrxLayout(bytes.subarray(0, 32), bytes.length);
@@ -148,4 +153,52 @@ it.each([
   const failure = failureOf(bytes);
   expect(failure.failure.kind).toBe(kind);
   expect(failure.failure).toMatchObject({ field });
+});
+
+it.each([
+  ["a version 1 image", buildTrxImage(), undefined],
+  [
+    "a version 2 image without a fourth partition",
+    buildOpenWrtTrxV2Image([Buffer.from("kernel"), Buffer.from("rootfs")]),
+    undefined,
+  ],
+  [
+    "a fourth partition of 28 bytes",
+    buildOpenWrtTrxV2Image([Buffer.from("kernel"), Buffer.alloc(28)], {
+      pageAlign: false,
+    }),
+    undefined,
+  ],
+  [
+    "a fourth partition of 32 bytes",
+    buildOpenWrtTrxV2Image(
+      [
+        Buffer.from("loader"),
+        Buffer.from("kernel"),
+        Buffer.from("rootfs"),
+        Buffer.alloc(32),
+      ],
+      { pageAlign: false },
+    ),
+    { start: 56 + 22, end: 56 + 30 },
+  ],
+])(
+  "selects the Linksys flag bytes that trx -2 sets to 0xFF for %s",
+  (_case, image, expected) => {
+    expect(trxV2BinHeaderFlagBytes(layoutOf(image), image.length)).toEqual(
+      expected,
+    );
+  },
+);
+
+it("keeps the Linksys flag bytes inside the declared length", () => {
+  const image = buildOpenWrtTrxV2Image(
+    [Buffer.alloc(8), Buffer.alloc(8), Buffer.alloc(8), Buffer.alloc(40)],
+    { pageAlign: false },
+  );
+  image.writeUInt32LE(56 + 26, 4);
+  expect(trxV2BinHeaderFlagBytes(layoutOf(image), image.length)).toEqual({
+    start: 56 + 22,
+    end: 56 + 26,
+  });
 });

@@ -69,3 +69,41 @@ export const openWrtCrc32buf = (bytes: Uint8Array): number => {
   }
   return register >>> 0;
 };
+
+export interface OpenWrtTrxV2Options {
+  readonly pageAlign?: boolean;
+}
+
+export const buildOpenWrtTrxV2Image = (
+  files: readonly Uint8Array[],
+  options: OpenWrtTrxV2Options = {},
+): Buffer => {
+  const parts: Buffer[] = [];
+  const offsets: number[] = [];
+  let length = TRX_V2_HEADER_BYTES;
+  for (const file of files) {
+    offsets.push(length);
+    const rounded = Buffer.alloc(Math.ceil(file.byteLength / 4) * 4);
+    rounded.set(file);
+    parts.push(rounded);
+    length += rounded.length;
+  }
+  const page = 0x1000;
+  const padding =
+    options.pageAlign === false ? 0 : (page - (length % page)) % page;
+  const image = Buffer.concat([
+    Buffer.alloc(TRX_V2_HEADER_BYTES),
+    ...parts,
+    Buffer.alloc(padding),
+  ]);
+  image.writeUInt32LE(TRX_MAGIC, 0);
+  image.writeUInt32LE(image.length, 4);
+  image.writeUInt32LE(2 << 16, 12);
+  for (let slot = 0; slot < 4; slot += 1)
+    image.writeUInt32LE(offsets[slot] ?? 0, 16 + slot * 4);
+  const binHeader = offsets[3] ?? 0;
+  const masked = Buffer.from(image);
+  masked.fill(0xff, binHeader + 22, Math.min(binHeader + 30, masked.length));
+  image.writeUInt32LE(openWrtCrc32buf(masked.subarray(TRX_CRC_START)), 8);
+  return image;
+};
