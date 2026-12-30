@@ -46,6 +46,8 @@
 
 - Check GLB image ranges against declared buffer lengths for external and inline data URIs. [#26880](https://github.com/morluto/rea/pull/26880) Thanks @2SinceJuly.
 
+- Let cancelled Jadx Java module probes return while an earlier retained resource cleanup finishes. [#26920](https://github.com/morluto/rea/pull/26920) Thanks @XiaoBinGan.
+
 - Count distinct limitations from both the parent Evidence and the report in native export summaries and pages, including limitations omitted from the inline list. [#26692](https://github.com/morluto/rea/pull/26692)
 
 - Let cancelled inspections return while a previous file closes. Keep the close attached to its original operation.

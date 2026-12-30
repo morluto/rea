@@ -104,7 +104,7 @@ export interface RetainedResourceScope {
     },
     resource: string,
   ): void;
-  run<T>(operation: () => Promise<T>): Promise<T>;
+  readonly run: ArtifactResourceScope["run"];
 }
 
 const waitForCleanupAdmission = async (
@@ -159,7 +159,7 @@ export class ArtifactResourceScope {
 
   forCloseOwners(): RetainedResourceScope {
     return {
-      run: (operation) => this.run(operation),
+      run: this.run.bind(this),
       retain: (owner, resource) =>
         this.retain({
           kind: "lease",
