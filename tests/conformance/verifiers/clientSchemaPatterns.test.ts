@@ -134,3 +134,19 @@ it("traverses references into newly discovered embedded resources using their re
   };
   expect(assertClientSchemaPatterns(schema)).toEqual(["^ok$"]);
 });
+
+it("keeps local fragment references working when an embedded resource has an unresolvable relative $id", () => {
+  for (const id of ["../child.json", "//example.test/child.json"]) {
+    expect(() =>
+      assertClientSchemaPatterns({
+        $defs: {
+          child: {
+            $id: id,
+            $ref: "#/default",
+            default: { pattern: "[" },
+          },
+        },
+      }),
+    ).toThrow(SyntaxError);
+  }
+});

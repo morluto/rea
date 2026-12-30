@@ -135,3 +135,23 @@ it("reports root-relative diagnostic paths when traversing references into newly
     reason: "boolean",
   });
 });
+
+it("checks local fragment references inside embedded resources whose external relative $id is unknown", () => {
+  for (const id of ["../child.json", "//example.test/child.json"]) {
+    expect(
+      geminiUnsupportedLiteral({
+        $defs: {
+          child: {
+            $id: id,
+            $ref: "#/default",
+            default: { enum: ["named", ""] },
+          },
+        },
+      }),
+    ).toEqual({
+      path: "$.$defs.child.default.enum",
+      keyword: "enum",
+      reason: "empty-string",
+    });
+  }
+});
