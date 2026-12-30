@@ -55,13 +55,13 @@ selecting by observed names; the separate `mapping` block reports each symbol
 as `mapped`, `ambiguous` or `unmapped` after checking DEX types and prototypes.
 REA does not verify that the mapping belongs to the APK build.
 
-The provider requires a separately supplied headless JADX MCP JAR 0.8.0 and
-Java 17 or newer. `REA_JADX_MCP_JAR` selects the absolute JAR path; `JAVA_HOME`
-can select Java. Use `rea doctor --provider jadx --json` to check the JADX
-configuration and obtain remediation for missing prerequisites. Java and the
-headless JADX MCP JAR remain caller-supplied; REA setup does not install or
-configure them. Configuration readiness does not establish successful analysis
-of a particular APK.
+The provider requires a separately supplied headless JADX MCP JAR 0.8.0 and a
+full JDK 17 or newer. `REA_JADX_MCP_JAR` selects the absolute JAR path;
+`JAVA_HOME` can select Java. Use `rea doctor --provider jadx --json` to check
+the JADX configuration and obtain remediation for missing prerequisites.
+Java and the headless JADX MCP JAR remain caller-supplied; REA setup does not
+install or configure them. Configuration readiness does not establish
+successful analysis of a particular APK.
 
 Linux and macOS use the POSIX owned-process boundary. Windows x64 requires the
 matching bundled native controls and uses an owned Job Object with bidirectional
