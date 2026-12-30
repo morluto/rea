@@ -11,7 +11,7 @@ import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { elfDependencyFixture } from "../../../src/native/elf/ElfDependencies.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
-import { inspectViewBundleArgs } from "../../support/cli/inspectEvidenceView.js";
+import { inspectViewBundleArgs } from "../../support/cli/inspectViewBundleArgs.js";
 
 const dependenciesContract = contractNamed(
   BINARY_DIAGNOSTICS_TOOL_CONTRACTS,

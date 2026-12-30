@@ -15,7 +15,7 @@ import { analysisViewResultSchema } from "../../../src/domain/analysisView/analy
 import { erlangBeamFixture } from "../../../src/erlang/Beam.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
-import { inspectViewBundleArgs } from "../../support/cli/inspectEvidenceView.js";
+import { inspectViewBundleArgs } from "../../support/cli/inspectViewBundleArgs.js";
 
 const contract = contractNamed(
   ERLANG_BEAM_TOOL_CONTRACTS,
