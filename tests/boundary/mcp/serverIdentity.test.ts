@@ -282,6 +282,7 @@ it("reports the connected client and compares caller expectations against the li
 
 describe("active-target availability over MCP", () => {
   it("changes availability with the target while keeping the advertised catalog stable", async () => {
+    const directory = await createTestTempDirectory("rea-target-availability-");
     const session = createTestBinarySession(
       availabilityProvider(["inspect_macho", "inspect_artifact"]),
     );
@@ -292,7 +293,6 @@ describe("active-target availability over MCP", () => {
       ),
       session,
     );
-    const directory = await createTestTempDirectory("rea-target-availability-");
     const executable = join(directory, "tool");
     const plist = join(directory, "Info.plist");
     await writeFile(executable, machoImage({}));
@@ -340,6 +340,7 @@ describe("active-target availability over MCP", () => {
 
 describe("active-target first contact over MCP", () => {
   it("advertises the open-target prerequisite and names open_binary when arguments fail with no target", async () => {
+    const directory = await createTestTempDirectory("rea-first-contact-");
     const session = createTestBinarySession(availabilityProvider());
     const client = await fixtureClient(
       createServer(
@@ -348,7 +349,6 @@ describe("active-target first contact over MCP", () => {
       ),
       session,
     );
-    const directory = await createTestTempDirectory("rea-first-contact-");
     const executable = join(directory, "tool");
     await writeFile(executable, machoImage({}));
 
