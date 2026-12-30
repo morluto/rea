@@ -206,77 +206,77 @@ it("keeps a completed page when its reader fails to close", async () => {
   }
 });
 
-it("retries a reader an earlier page failed to close before reading again", async () => {
-  const { path, sha256 } = await journal();
-  const close = vi
-    .spyOn(SystemdJournalArtifactReader.prototype, "close")
-    .mockRejectedValueOnce(new Error("descriptor close failed"));
-  const resources = new ArtifactResourceScope();
-  const request = {
-    path,
-    format: "systemd-journal",
-    sha256,
-    start: 32,
-    limit: 8,
-    resources,
-  };
-  try {
-    await expect(readFormatRecordHeaderPage(request)).rejects.toMatchObject({
-      cleanup: { resources: [path] },
-    });
-    expect(resources.hasPending).toBe(true);
-    await expect(readFormatRecordHeaderPage(request)).resolves.toHaveLength(8);
-    expect(resources.hasPending).toBe(false);
-    expect(close).toHaveBeenCalledTimes(3);
-  } finally {
-    close.mockRestore();
-  }
-});
+it.each(["ready", "cancelled"] as const)(
+  "retries a reader an earlier page failed to close before reading again (%s)",
+  async (state) => {
+    const { path, sha256 } = await journal();
 
-it("cancels a page waiting for a previous reader close to be retried", async () => {
-  const { path, sha256 } = await journal();
-  const close = vi
-    .spyOn(SystemdJournalArtifactReader.prototype, "close")
-    .mockRejectedValueOnce(new Error("descriptor close failed"));
-  const resources = new ArtifactResourceScope();
-  const request = {
-    path,
-    format: "systemd-journal",
-    sha256,
-    start: 32,
-    limit: 8,
-    resources,
-  };
-  const retry = phaseGate();
-  try {
-    await expect(readFormatRecordHeaderPage(request)).rejects.toMatchObject({
-      cleanup: { resources: [path] },
-    });
-    expect(resources.hasPending).toBe(true);
-    close.mockImplementationOnce(() => retry.hold());
-    const controller = new AbortController();
-    const reason = new Error("caller stopped waiting for cleanup");
-    const waiting = readFormatRecordHeaderPage({
-      ...request,
-      signal: controller.signal,
-    });
-    waiting.catch(() => undefined);
-    await retry.reached(waiting, "retained cleanup retry");
-    controller.abort(reason);
-    const outcome = await Promise.race([
-      waiting.then(
-        () => "resolved",
-        (cause: unknown) => cause,
-      ),
-      nextTurn("waiting for retained cleanup"),
-    ]);
-    expect(outcome).toMatchObject({ reason: "cancelled", cause: reason });
-  } finally {
-    retry.release();
-    close.mockRestore();
-    await resources.retryCleanup().catch(() => undefined);
-  }
-});
+    const sourceClose = vi.spyOn(ArtifactFileSource.prototype, "close");
+    const close = vi
+      .spyOn(SystemdJournalArtifactReader.prototype, "close")
+      .mockRejectedValueOnce(new Error("descriptor close failed"));
+    const resources = new ArtifactResourceScope();
+    const request = {
+      path,
+      format: "systemd-journal",
+      sha256,
+      start: 32,
+      limit: 8,
+      resources,
+    };
+    try {
+      await expect(readFormatRecordHeaderPage(request)).rejects.toMatchObject({
+        cleanup: { resources: [path] },
+      });
+      expect(resources.hasPending).toBe(true);
+      expect(sourceClose).not.toHaveBeenCalled();
+      if (state === "cancelled") {
+        const retained = close.mock.contexts[0];
+        if (!(retained instanceof SystemdJournalArtifactReader))
+          throw new Error("Expected the retained journal reader");
+        const retry = phaseGate();
+        const release = retained.close.bind(retained);
+        retained.close = async () => {
+          await retry.hold();
+          await release();
+        };
+        const controller = new AbortController();
+        const reason = new Error("caller stopped waiting for cleanup");
+        const waiting = readFormatRecordHeaderPage({
+          ...request,
+          signal: controller.signal,
+        });
+        try {
+          await retry.reached(waiting, "retained reader close");
+          controller.abort(reason);
+          await expect(
+            Promise.race([waiting, nextTurn("waiting for retained cleanup")]),
+          ).rejects.toMatchObject({ reason: "cancelled", cause: reason });
+          expect(resources.hasPending).toBe(true);
+          expect(sourceClose).not.toHaveBeenCalled();
+        } finally {
+          controller.abort();
+          retry.release();
+          await waiting.catch(() => undefined);
+          await resources.retryCleanup();
+        }
+        expect(close.mock.contexts[1]).toBe(retained);
+        expect(sourceClose).toHaveBeenCalledTimes(1);
+        expect(resources.hasPending).toBe(false);
+      }
+      await expect(readFormatRecordHeaderPage(request)).resolves.toHaveLength(
+        8,
+      );
+      expect(resources.hasPending).toBe(false);
+      expect(close).toHaveBeenCalledTimes(3);
+      expect(sourceClose).toHaveBeenCalledTimes(2);
+    } finally {
+      close.mockRestore();
+      sourceClose.mockRestore();
+      await resources.close();
+    }
+  },
+);
 
 it("refuses a format that declares no record window", async () => {
   const { path, sha256 } = await journal();
