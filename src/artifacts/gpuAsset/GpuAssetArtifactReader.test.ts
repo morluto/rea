@@ -997,6 +997,58 @@ describe("KTX headers", () => {
   });
 
   it.each([
+    ["BC1", 131, { scheme: 2, height: 0, levels: 1 }, "pixel height"],
+    ["BC7", 145, { scheme: 3, height: 4, levels: 0 }, "level count"],
+    ["ETC2", 147, { scheme: 2, height: 0, levels: 1 }, "pixel height"],
+    ["ASTC 12x12", 184, { scheme: 2, height: 4, levels: 0 }, "level count"],
+    ["PVRTC", 1000054007, { scheme: 2, height: 0, levels: 1 }, "pixel height"],
+    [
+      "ASTC SFLOAT",
+      1000066000,
+      { scheme: 2, height: 4, levels: 0 },
+      "level count",
+    ],
+    [
+      "ASTC 3x3x3",
+      1000288000,
+      { scheme: 2, height: 4, levels: 1 },
+      "pixel depth",
+    ],
+    ["BasisLZ", 0, { scheme: 1, height: 4, levels: 0 }, "level count"],
+  ] as const)(
+    "keeps readable KTX2 bytes when %s declares a zero dimension or level count",
+    async (_name, format, { scheme, height, levels }, reason) => {
+      const bytes = ktx2Fixture();
+      bytes.writeUInt32LE(format, 12);
+      bytes.writeUInt32LE(height, 24);
+      bytes.writeUInt32LE(levels, 40);
+      bytes.writeUInt32LE(scheme, 44);
+      if (scheme === 1) bytes.writeBigUInt64LE(0n, 96);
+      const result = await read("ktx2", bytes);
+      expect(result.coverage).toEqual([
+        { status: "unknown", limitations: [expect.stringContaining(reason)] },
+      ]);
+      expect(result.metadata).toMatchObject({
+        pixel_height: height,
+        pixel_depth: 0,
+        level_count: levels,
+        extent_check: "consistent",
+      });
+      expect(result.contents.get("levels/0.bin")).toEqual(bytes.subarray(148));
+    },
+  );
+
+  it("allows a 1D RGBA KTX2 to request mip generation under Zstandard", async () => {
+    const bytes = ktx2Fixture();
+    bytes.writeUInt32LE(0, 24);
+    bytes.writeUInt32LE(0, 40);
+    const result = await read("ktx2", bytes);
+    expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+    expect(result.metadata).toMatchObject({ level_count: 0 });
+    expect(result.contents.get("levels/0.bin")).toEqual(bytes.subarray(148));
+  });
+
+  it.each([
     [3, 2, 0, [24, 4, 4], "unknown"],
     [1, 4, 0, [16, 8, 4], "complete"],
     [1, 1, 4, [16, 8, 4], "complete"],
@@ -1202,6 +1254,7 @@ describe("KTX headers", () => {
   });
 
   it.each([
+    ["D32 SFLOAT S8 UINT", 130, 4],
     ["BC7", 145, 12],
     ["R64G64B64", 116, 20],
     ["ASTC 4x4 SFLOAT", 1000066000, 12],
@@ -1214,15 +1267,15 @@ describe("KTX headers", () => {
     ["B12X4G12X4R12X4G12X4 4:2:2", 1000156021, 4],
     ["G16B16G16R16 4:2:2", 1000156027, 4],
     ["B16G16R16G16 4:2:2", 1000156028, 4],
-    ["ASTC 3x3x3 UNORM", 1000288000, 12],
-    ["ASTC 6x6x6 SFLOAT", 1000288029, 12],
+    ["ASTC 3x3x3 UNORM", 1000288000, 12, 3],
+    ["ASTC 6x6x6 SFLOAT", 1000288029, 12, 6],
     ["R10X6G10X6B10X6A10X6 UINT", 1000609002, 4],
     ["R12X4G12X4B12X4A12X4 UINT", 1000609005, 4],
     ["R14X2G14X2B14X2A14X2 UINT", 1000609008, 4],
     ["R14X2G14X2B14X2A14X2 UNORM", 1000609011, 4],
   ] as const)(
     "accepts zero KTX2 mip padding for %s levels",
-    async (_name, vkFormat, padding) => {
+    async (_name, vkFormat, padding, depth: number = 0) => {
       const base = ktx2Fixture();
       const bytes = Buffer.concat([
         base.subarray(0, 148),
@@ -1230,6 +1283,7 @@ describe("KTX headers", () => {
         base.subarray(148),
       ]);
       bytes.writeUInt32LE(vkFormat, 12);
+      bytes.writeUInt32LE(depth, 28);
       bytes.writeUInt32LE(0, 44);
       bytes.writeBigUInt64LE(BigInt(148 + padding), 80);
       const result = await read("ktx2", bytes);

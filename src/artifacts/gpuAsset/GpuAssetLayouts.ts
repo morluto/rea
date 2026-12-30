@@ -725,30 +725,34 @@ const KTX2_LEVEL_ALIGNMENTS: readonly (readonly [number, number])[] = [
   [118, 24],
   [121, 32],
   [129, 4],
-  [134, 8],
-  [138, 16],
-  [140, 8],
-  [146, 16],
-  [150, 8],
-  [152, 16],
-  [154, 8],
-  [184, 16],
+  [130, 8],
 ];
+
+const KTX2_BLOCK_FORMATS = [
+  { first: 131, last: 134, alignment: 8, dimensions: 2 },
+  { first: 135, last: 138, alignment: 16, dimensions: 2 },
+  { first: 139, last: 140, alignment: 8, dimensions: 2 },
+  { first: 141, last: 146, alignment: 16, dimensions: 2 },
+  { first: 147, last: 150, alignment: 8, dimensions: 2 },
+  { first: 151, last: 152, alignment: 16, dimensions: 2 },
+  { first: 153, last: 154, alignment: 8, dimensions: 2 },
+  { first: 155, last: 184, alignment: 16, dimensions: 2 },
+  { first: 1000054000, last: 1000054007, alignment: 8, dimensions: 2 },
+  { first: 1000066000, last: 1000066013, alignment: 16, dimensions: 2 },
+  { first: 1000288000, last: 1000288029, alignment: 16, dimensions: 3 },
+] as const;
 
 const KTX2_EXTENSION_LEVEL_ALIGNMENTS: readonly (readonly [
   first: number,
   last: number,
   alignment: number,
 ])[] = [
-  [1000054000, 1000054007, 8],
-  [1000066000, 1000066013, 16],
   [1000156000, 1000156001, 4],
   [1000156007, 1000156008, 4],
   [1000156009, 1000156011, 8],
   [1000156017, 1000156018, 4],
   [1000156019, 1000156021, 8],
   [1000156027, 1000156028, 8],
-  [1000288000, 1000288029, 16],
   [1000340000, 1000340001, 4],
   [1000460000, 1000460003, 4],
   [1000464000, 1000464000, 4],
@@ -763,7 +767,7 @@ const KTX2_EXTENSION_LEVEL_ALIGNMENTS: readonly (readonly [
   [1000609011, 1000609011, 8],
 ];
 
-const ktx2LevelAlignment = async (
+const ktx2FallbackLevelAlignment = async (
   vkFormat: number,
   dfd: { readonly offset: number; readonly length: number },
   read: AssetRead,
@@ -951,7 +955,11 @@ export const ktx2Layout = async (
       .map((region) => region.offset + region.length),
   );
   const fit = fitRegions("KTX2", regions, fileSize, declaredEnd);
+  const vkFormat = fields.u32(12);
   const scheme = fields.u32(44);
+  const block = KTX2_BLOCK_FORMATS.find(
+    ({ first, last }) => vkFormat >= first && vkFormat <= last,
+  );
   const dimensions = {
     pixel_width: fields.u32(20),
     pixel_height: fields.u32(24),
@@ -962,12 +970,27 @@ export const ktx2Layout = async (
     ...ktxDimensionLimitations(faces, dimensions, levelCount),
     ...ktx2LevelLengthLimitations(scheme, levelRows),
   ];
+  if (block || scheme === 1) {
+    if (dimensions.pixel_height === 0)
+      headerLimitations.push(
+        "Block-compressed KTX2 requires a nonzero pixel height.",
+      );
+    if (block?.dimensions === 3 && dimensions.pixel_depth === 0)
+      headerLimitations.push(
+        "KTX2 with 3D blocks requires a nonzero pixel depth.",
+      );
+    if (levelCount === 0)
+      headerLimitations.push(
+        "Block-compressed KTX2 requires a nonzero level count.",
+      );
+  }
   const extentLimitations = await ktx2ExtentLimitations(
     headerEnd,
     fit.extent === "trailing-bytes" ? declaredEnd : fileSize,
     fileSize,
     scheme === 0
-      ? await ktx2LevelAlignment(fields.u32(12), dfd, read)
+      ? (block?.alignment ??
+          (await ktx2FallbackLevelAlignment(vkFormat, dfd, read)))
       : undefined,
     regions,
     read,
@@ -975,7 +998,7 @@ export const ktx2Layout = async (
   return {
     metadata: {
       kind: "ktx2",
-      vk_format: fields.u32(12),
+      vk_format: vkFormat,
       type_size: fields.u32(16),
       ...dimensions,
       layer_count: fields.u32(32),
