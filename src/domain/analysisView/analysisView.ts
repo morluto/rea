@@ -90,6 +90,7 @@ import {
   projectOciImageLayoutView,
   projectOciImageLayoutViewSteps,
 } from "./ociImageLayoutView.js";
+import { projectOtlpTraceView } from "./otlpTraceView.js";
 import { projectNativeExportsView } from "./nativeExportsView.js";
 import {
   projectPeImportsView,
@@ -516,6 +517,7 @@ const retainedViewProjectors: {
   recover_protobuf_descriptors: projectProtobufDescriptorsView,
   inventory_managed_features: projectManagedFeatureInventoryView,
   inspect_oci_image_layout: projectOciImageLayoutView,
+  inspect_otlp_trace: projectOtlpTraceView,
   frida_session_status: projectFridaSessionStatusView,
   gdb_console: projectCommandObservationView,
   inspect_with_objdump: projectCommandObservationView,

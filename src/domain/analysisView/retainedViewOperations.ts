@@ -84,6 +84,7 @@ const sharedResultParents = {
   inspect_il2cpp_metadata: CONTRACT_DETAIL,
   inspect_model_artifact: CONTRACT_DETAIL,
   inspect_gpu_code_objects: CONTRACT_DETAIL,
+  inspect_otlp_trace: CONTRACT_DETAIL,
   ...eachOf(NATIVE_INVENTORY_OPERATIONS, ANALYSIS_AGENT_BUDGET),
   ...eachOf(NATIVE_OBSERVATION_OPERATIONS, ANALYSIS_AGENT_BUDGET),
   trace_native_values: CONTRACT_DETAIL,
