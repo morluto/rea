@@ -82,6 +82,14 @@ import {
   nodeSeaPe,
 } from "../../../../src/artifacts/nodeSea/NodeSea.fixture.js";
 import { buildGodotPck } from "../../../fixtures/godotPck.js";
+import {
+  buildAndroidOtaPayload,
+  deltaAndroidOtaPayload,
+  fullAndroidOtaPayload,
+  v1AndroidOtaPayload,
+} from "../../../../src/domain/firmware/androidOtaPayload.fixture.js";
+import { ANDROID_OTA_PAYLOAD_LIMITATIONS } from "../../../../src/domain/firmware/androidOtaPayload.js";
+import { sha256Hex } from "../../../../src/kernel/sha256Hex.js";
 import { AR_MAGIC } from "../../../../src/domain/arFormat.js";
 import { arArchive } from "../../../../src/domain/arFormat.fixture.js";
 import { elf } from "../../../../src/domain/binaryTarget.fixture.js";
@@ -337,6 +345,33 @@ it.each<RegionFormat>([
     region: "vendor_ramdisk/recovery",
     regionFacts: {},
     contents: Buffer.from("recovery-bytes"),
+  },
+  {
+    format: "android-ota-payload",
+    name: "a full Android OTA payload",
+    bytes: fullAndroidOtaPayload(),
+    root: {
+      kind: "android-ota-payload",
+      payload_kind: "full",
+      signatures_verified: false,
+      security_patch_level: "2024-01-05",
+      partitions: [{ name: "boot" }, { name: "system" }],
+      dynamic_partition_groups: [
+        { name: "super", partition_names: ["system"] },
+      ],
+      apex_info: [{ package_name: "com.android.runtime" }],
+    },
+    summaryRoot: {
+      kind: "android-ota-payload-summary",
+      partition_count: 2,
+      extractable_partition_count: 2,
+      dynamic_partition_group_count: 1,
+      apex_info_count: 1,
+    },
+    region: "boot.img",
+    regionFacts: { name: "boot", extractable: true },
+    contents: Buffer.from("BOOTIMG"),
+    paths: ["boot.img", "system.img"],
   },
   {
     format: "dds",
@@ -879,6 +914,17 @@ it.each<RegionFormat>([
 
 it.each([
   {
+    name: "a delta Android OTA payload",
+    bytes: deltaAndroidOtaPayload(),
+    region: "vendor.img",
+    reason: ANDROID_OTA_PAYLOAD_LIMITATIONS.unsupportedOperations,
+    code: "artifact_operation_failed",
+    details: {
+      reason: "unavailable",
+      detail: expect.stringContaining("vendor.img"),
+    },
+  },
+  {
     name: "a UBI volume with a missing LEB",
     bytes: ubiImage([
       ...ubiLayoutPebs([
@@ -920,7 +966,7 @@ it.each([
   },
 ])(
   "inventories $name but refuses to extract it",
-  async ({ bytes, region, code, details }) => {
+  async ({ bytes, region, reason, code, details }) => {
     const directory = await createTestTempDirectory("rea-container-refused-");
     const path = join(directory, "input.bin");
     await writeFile(path, bytes);
@@ -930,7 +976,16 @@ it.each([
     expect(
       inspection.substeps[0]?.evidence.normalized_result.occurrences,
     ).toContainEqual(
-      expect.objectContaining({ logical_path: region, artifact_id: null }),
+      expect.objectContaining({
+        logical_path: region,
+        artifact_id: null,
+        ...(reason === undefined
+          ? {}
+          : {
+              hash_status: "unavailable",
+              limitations: expect.arrayContaining([reason]),
+            }),
+      }),
     );
     const refused = await runProviderAnalysis(path, "extract_artifact", {
       output_root: join(directory, "out"),
@@ -968,6 +1023,74 @@ it.each([
     );
   },
 );
+
+it("checks an OTA partition against a hash declared apart from its size", async () => {
+  const data = Buffer.from("BOOT");
+  const directory = await createTestTempDirectory("rea-ota-split-hash-");
+  const path = join(directory, "payload.bin");
+  await writeFile(
+    path,
+    buildAndroidOtaPayload({
+      partitions: [
+        {
+          name: "boot",
+          newInfoFragments: [
+            { hash: Buffer.alloc(32, 0xab) },
+            { size: data.length },
+          ],
+          operations: [{ type: 0, data }],
+        },
+      ],
+    }),
+  );
+  const outputRoot = join(directory, "out");
+  const declared = {
+    logical_path: "boot.img",
+    declared_sha256: "ab".repeat(32),
+  };
+  const refused = await runProviderAnalysis(path, "extract_artifact", {
+    output_root: outputRoot,
+  });
+  expect(projectAnalysisError(expectResultError(refused))).toMatchObject({
+    code: "artifact_integrity_mismatch",
+    details: { ...declared, calculated_sha256: sha256Hex(data) },
+  });
+  expect(await readdir(directory)).toEqual(["payload.bin"]);
+  const extracted = artifactExtractionResultSchema.parse(
+    (
+      await analyzed(path, "extract_artifact", {
+        output_root: outputRoot,
+        integrity_policy: "record-and-continue",
+      })
+    ).normalized_result,
+  );
+  expect(extracted.integrity_contradictions).toEqual([
+    expect.objectContaining({
+      ...declared,
+      observed_sha256: sha256Hex(data),
+      trust: "observed-untrusted",
+    }),
+  ]);
+  expect((await readFile(join(outputRoot, "boot.img"))).equals(data)).toBe(
+    true,
+  );
+});
+
+it("refuses a version 1 Android OTA payload when it is opened", async () => {
+  const path = await createTestTempFile(
+    "rea-ota-v1-",
+    "payload.bin",
+    v1AndroidOtaPayload(),
+  );
+  const refused = await runProviderAnalysis(path, "inspect_artifact", {});
+  expect(projectAnalysisError(expectResultError(refused))).toMatchObject({
+    code: "target_unavailable",
+    details: {
+      constraint: "file_format_rejected",
+      reason: expect.stringContaining("Android OTA payload major version 1"),
+    },
+  });
+});
 
 it("gives a lower bound for a package member larger than it declares, then reports the size", async () => {
   const bytes = Buffer.alloc(256 * 1024, 65);
