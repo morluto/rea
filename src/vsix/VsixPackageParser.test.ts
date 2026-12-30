@@ -341,6 +341,34 @@ it("reports unknown coverage for bytes appended after the EOCD", async () => {
   ).toBe(true);
 });
 
+it("reports signature files by the names in a VS Code signature archive", async () => {
+  const archive = await parseReport(
+    await vsixPackageFixture({
+      includeManifest: false,
+      packageJson: null,
+      extraMembers: {
+        ".signature.sig": "sig",
+        ".signature.manifest": '{"package":{}}',
+        ".signature.p7s": "",
+      },
+    }),
+  );
+  expect(archive.signatures).toEqual({ p7s: true, manifest: true });
+  expect(archive.member_kind_counts.signature).toBe(2);
+  const sideFile = await parseReport(
+    await vsixPackageFixture({
+      extraBinaryMembers: {
+        "extension.signature.p7s": Uint8Array.from([0x30, 0x80]),
+      },
+    }),
+  );
+  expect(sideFile.signatures).toEqual({ p7s: false, manifest: false });
+  expect(
+    sideFile.contents.find(({ path }) => path === "extension.signature.p7s")
+      ?.kind,
+  ).toBe("unknown");
+});
+
 it("records identity, engine and dependency disagreements", async () => {
   const report = await inspect({
     packageJson: defaultPackageJson

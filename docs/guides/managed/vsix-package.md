@@ -166,9 +166,9 @@ without a declaration by deducing it from fields such as `main` and `browser`.
 `assets` lists vsixmanifest Asset Type/Path pairs and whether each path is
 present in the ZIP.
 
-`signatures.p7s` and `signatures.manifest` are true when
-`extension.signature.p7s` or `.signature.manifest` is present. Presence is
-not verification.
+`signatures.p7s` and `signatures.manifest` are true when `.signature.p7s` or
+`.signature.manifest` is present, the member names VS Code reads from a
+signature archive. Presence is not verification.
 
 `contents` lists file ZIP members with the stored ZIP `name`, a logical
 `path` (backslashes as `/`, leading `./` removed), uncompressed and compressed
