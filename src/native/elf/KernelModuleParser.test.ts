@@ -298,6 +298,49 @@ it("counts variable-length version records against the entry budget", async () =
   ).rejects.toThrow(/budget/u);
 });
 
+it("stops at the entry budget before reading later variable-length records", async () => {
+  const versions = relativeModversions(
+    ["a", "b", "c", "d"].map((name) => ({ crc: 1, name })),
+    true,
+  );
+  versions.writeUInt32LE(13, 36);
+  const bytes = kernelModuleFixture({ modinfo: null, versions });
+  expect((await parse(bytes)).versions?.status).toBe("malformed");
+  await expect(parse(bytes, { max_entries: 2 })).rejects.toThrow(/budget/u);
+});
+
+it("yields while scanning variable-length version records", async () => {
+  const versions = relativeModversions(
+    Array.from({ length: 20_000 }, () => ({ crc: 1, name: "abc" })),
+    true,
+  );
+  const unscanned = Buffer.from(versions);
+  unscanned[unscanned.length - 1] = 1;
+  const countPauses = async (table: Buffer) => {
+    const bytes = kernelModuleFixture({ versions: table });
+    let pauses = 0;
+    await parseKernelModuleFromHandle(
+      {
+        size: bytes.length,
+        prefix: bytes.subarray(0, 4096),
+        readRange: async (offset, length) =>
+          bytes.subarray(offset, offset + length),
+      },
+      { path: artifactPath, sha256: "ab".repeat(32), bytes: bytes.length },
+      inspectKernelModuleInputSchema.parse({
+        path: artifactPath,
+        max_entries: 65_536,
+      }),
+      undefined,
+      async () => {
+        pauses += 1;
+      },
+    );
+    return pauses;
+  };
+  expect(await countPauses(versions)).toBe((await countPauses(unscanned)) + 3);
+});
+
 it.each([
   ["a next offset past the terminator", 0, 32],
   ["an unaligned next offset", 0, 13],

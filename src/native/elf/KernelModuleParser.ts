@@ -272,20 +272,31 @@ const versionsRecordLayout = (bits: 32 | 64) =>
 const RELATIVE_VERSION_HEADER_BYTES = 8;
 const RELATIVE_VERSIONS_END_BYTES = RELATIVE_VERSION_HEADER_BYTES + 1;
 
-const relativeVersionSpans = (
+const relativeVersionSpans = async (
   stored: Buffer,
   reader: BinaryReader,
-): readonly { readonly start: number; readonly bytes: number }[] | null => {
+  scanned: number,
+  maxEntries: number,
+  pause: () => Promise<void>,
+): Promise<
+  readonly { readonly start: number; readonly bytes: number }[] | null
+> => {
   const end = stored.length - RELATIVE_VERSIONS_END_BYTES;
   if (end < 0 || stored.subarray(end).some((byte) => byte !== 0)) return null;
   const spans: { start: number; bytes: number }[] = [];
   let start = 0;
+  let checkpoint = STRING_SCAN_CHECKPOINT_BYTES;
   while (start < end) {
+    if (start >= checkpoint) {
+      await pause();
+      checkpoint = start + STRING_SCAN_CHECKPOINT_BYTES;
+    }
     const bytes = reader.u32(start);
     const name = start + RELATIVE_VERSION_HEADER_BYTES;
     const next = start + bytes;
     if (bytes % 4 !== 0 || next <= name || next > end) return null;
     if (!stored.subarray(name, next).includes(0)) return null;
+    exceeds(scanned + spans.length + 1, maxEntries);
     spans.push({ start, bytes });
     start = next;
   }
@@ -321,10 +332,15 @@ const parseVersionsStored = async (
   if (compressed) return finish("unsupported", "versions_section_compressed");
   const reader = new BinaryReader(stored, little, "elf");
   if (stored.length % entryBytes !== 0) {
-    const spans = relativeVersionSpans(stored, reader);
+    const spans = await relativeVersionSpans(
+      stored,
+      reader,
+      examined.scanned,
+      maxEntries,
+      pause,
+    );
     if (spans === null)
       return finish("malformed", "versions_size_not_multiple");
-    exceeds(examined.scanned + spans.length, maxEntries);
     examined.scanned += spans.length;
     examined.returned += spans.length;
     return {
