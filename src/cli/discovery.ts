@@ -486,7 +486,11 @@ const discoveryFailureAnswer = (
   const controls = readCliOutputArguments(global);
   if (!controls.validation.ok)
     return renderedAnswer(renderCliOutputArgumentError(controls.validation), 1);
-  if (!structuredOutputRequested(controls))
+  if (
+    !structuredOutputRequested(controls) &&
+    !controls.tokenWindow &&
+    !controls.tokenCount
+  )
     return answer(`Error (${failure.code}): ${failure.message}`, 1);
   return failureAnswer(
     failure,
