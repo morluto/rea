@@ -5,10 +5,13 @@ import { expect, it, vi } from "vitest";
 
 import { inspectPeUnwindRangesInputSchema } from "../../../src/domain/native/peUnwindRanges.js";
 import { PeUnwindRangesProvider } from "../../../src/native/pe/PeUnwindRangesProvider.js";
-import { peUnwindImage } from "../../../src/native/pe/PeUnwindRanges.fixture.js";
+import {
+  peUnwindImage,
+  unwindInfo,
+} from "../../../src/native/pe/PeUnwindRanges.fixture.js";
 import {
   expectRetainedDescriptor,
-  withObservedOpens,
+  withDescriptorCloseFailure,
 } from "../../fixtures/descriptorCloseFailure.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { phaseGate } from "../../support/lifecycleHarness.js";
@@ -20,7 +23,13 @@ it("cancels PE unwind inspection while a retained descriptor closes", async () =
     await createTestTempDirectory("rea-pe-unwind-cancel-"),
     "image.exe",
   );
-  await writeFile(path, peUnwindImage({ entries: [] }));
+  await writeFile(
+    path,
+    peUnwindImage({
+      entries: [{ begin: 0x1000, end: 0x1100, unwind: 0x2000 }],
+      blobs: [{ rva: 0x2000, bytes: unwindInfo(0, 0) }],
+    }),
+  );
   const provider = new PeUnwindRangesProvider();
   const real =
     await vi.importActual<typeof import("node:fs/promises")>(
@@ -28,36 +37,26 @@ it("cancels PE unwind inspection while a retained descriptor closes", async () =
     );
   const retry = phaseGate<FileHandle>();
   const handles: FileHandle[] = [];
-  let denied = true;
+  const cleanup = { path, denied: true, handles };
   const openFile = vi.mocked(open);
-  openFile.mockImplementation(
-    withObservedOpens(real, {
-      opened: (selected, handle) => {
-        if (selected !== path) return;
-        handles.push(handle);
-        if (handles.length !== 1) return;
-        const closeHandle = handle.close.bind(handle);
-        handle.close = async () => {
-          if (denied) throw new Error("Descriptor close deliberately denied");
-          await retry.hold(handle);
-          await closeHandle();
-        };
-      },
-    }).open,
-  );
+  openFile.mockImplementation(withDescriptorCloseFailure(real, cleanup).open);
   const input = inspectPeUnwindRangesInputSchema.parse({ path });
   const controller = new AbortController();
   const reason = new Error("cancel while waiting for the PE unwind descriptor");
   try {
     const first = await provider.inspect(input);
-    expectRetainedDescriptor(
-      first,
-      { path, denied, handles },
-      "inspect_pe_unwind_ranges",
-    );
-    denied = false;
+    expectRetainedDescriptor(first, cleanup, "inspect_pe_unwind_ranges");
+    const retained = handles[0];
+    if (first.ok || retained === undefined)
+      throw new Error("Expected retained descriptor");
+    cleanup.denied = false;
+    const close = retained.close.bind(retained);
+    retained.close = async () => {
+      await retry.hold(retained);
+      await close();
+    };
     const pending = provider.inspect(input, { signal: controller.signal });
-    expect(await retry.reached(pending, reason.message)).toBe(handles[0]);
+    expect(await retry.reached(pending, reason.message)).toBe(retained);
     controller.abort(reason);
     const result = await Promise.race([pending, nextTurn()]);
     if (result === undefined)
@@ -65,8 +64,17 @@ it("cancels PE unwind inspection while a retained descriptor closes", async () =
     if (result.ok) throw new Error("Expected cancellation");
     expect(result.error._tag).toBe("AnalysisCancelledError");
     expect(result.error.cause).toBe(reason);
+    expect(handles).toHaveLength(1);
+    expect(retained.fd).toBeGreaterThanOrEqual(0);
+    retry.release();
+    const recovered = await provider.inspect(input);
+    if (!recovered.ok) throw recovered.error;
+    expect(recovered.value.entries).toHaveLength(1);
+    expect(handles).toHaveLength(2);
+    expect(retained.fd).toBe(-1);
+    expect(first.error.cleanupResources).toEqual([]);
   } finally {
-    denied = false;
+    cleanup.denied = false;
     controller.abort(reason);
     retry.release();
     try {

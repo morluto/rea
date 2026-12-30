@@ -2,8 +2,6 @@
 
 ## Unreleased
 
-- Return promptly when a PE unwind-range inspection is cancelled while waiting for an earlier file to finish cleanup. REA continues the earlier cleanup. [#1065](https://github.com/morluto/rea/issues/1065).
-
 - Report incomplete RAM and Joybus entry instructions when inspecting a Game Boy Advance multiboot ROM. [#26691](https://github.com/morluto/rea/pull/26691).
 
 - Keep the selected BEAM and V8 reader limits in file-size errors from the CLI and MCP. Only `max_file_bytes` controls whether the file fits.
@@ -46,6 +44,8 @@
 - Report malformed PE export directories when a required address, name, or ordinal table has a zero RVA. The failure names the field and its file offset. [#25678](https://github.com/morluto/rea/pull/25678). Thanks @2SinceJuly.
 
 - Request `compact: true` to share repeated fields across full Evidence records. MCP clients can reuse an unchanged `binary_session` inventory and still receive current session counts.
+
+- Cancel a PE unwind inspection while a previous file is still closing. The earlier cleanup continues and the next inspection can retry. [#26718](https://github.com/morluto/rea/pull/26718)
 
 - Read the ARM64 PE exception directory in `inspect_pe_unwind_ranges`, with the packed or `.xdata` unwind fields of each entry. Packed entries have no unwind record, so `unwind_rva` can now be `null`, as can `end_rva` when an entry cannot be decoded. [#25011](https://github.com/morluto/rea/issues/25011).
 
