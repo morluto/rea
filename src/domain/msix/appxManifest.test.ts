@@ -5,6 +5,7 @@ const SAMPLE_MSIX_MANIFEST = `<?xml version="1.0" encoding="utf-8"?>
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap4="http://schemas.microsoft.com/appx/manifest/uap/windows10/4"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
   xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5">
   <Identity
@@ -30,10 +31,15 @@ const SAMPLE_MSIX_MANIFEST = `<?xml version="1.0" encoding="utf-8"?>
       </Extensions>
     </Application>
   </Applications>
+  <Extensions>
+    <Extension Category="windows.activatableClass.inProcessServer" />
+    <uap4:Extension Category="windows.sharedFonts" />
+  </Extensions>
   <Capabilities>
     <Capability Name="internetClient" />
     <rescap:Capability Name="runFullTrust" />
     <DeviceCapability Name="microphone" />
+    <uap4:CustomCapability Name="microsoft.firmwareRead_cw5n1h2txyewy" />
   </Capabilities>
 </Package>`;
 
@@ -97,6 +103,23 @@ describe("parseAppxManifest", () => {
         ],
       },
     ]);
+    expect(result.value.extensions).toEqual([
+      {
+        category: "windows.activatableClass.inProcessServer",
+        executable: null,
+        entryPoint: null,
+        namespacePrefix: null,
+        namespaceUri:
+          "http://schemas.microsoft.com/appx/manifest/foundation/windows10",
+      },
+      {
+        category: "windows.sharedFonts",
+        executable: null,
+        entryPoint: null,
+        namespacePrefix: "uap4",
+        namespaceUri: "http://schemas.microsoft.com/appx/manifest/uap/windows10/4",
+      },
+    ]);
     expect(result.value.capabilities).toEqual([
       {
         kind: "capability",
@@ -119,6 +142,12 @@ describe("parseAppxManifest", () => {
         namespaceUri:
           "http://schemas.microsoft.com/appx/manifest/foundation/windows10",
       },
+      {
+        kind: "customCapability",
+        name: "microsoft.firmwareRead_cw5n1h2txyewy",
+        namespacePrefix: "uap4",
+        namespaceUri: "http://schemas.microsoft.com/appx/manifest/uap/windows10/4",
+      },
     ]);
   });
 
@@ -131,6 +160,7 @@ describe("parseAppxManifest", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.value.identity.processorArchitecture).toBeNull();
+    expect(result.value.extensions).toEqual([]);
     expect(result.value.applications).toEqual([]);
     expect(result.value.capabilities).toEqual([]);
   });
@@ -194,6 +224,22 @@ describe("parseAppxManifest", () => {
     expect(incompleteCap.ok).toBe(false);
     if (!incompleteCap.ok) {
       expect(incompleteCap.error.message).toMatch(/missing required Name attribute/i);
+    }
+
+    const incompleteCustomCap = parseAppxManifest(
+      `<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap4="http://schemas.microsoft.com/appx/manifest/uap/windows10/4"><Identity Name="A" Publisher="CN=A" Version="1.0.0.0"/><Capabilities><uap4:CustomCapability /></Capabilities></Package>`,
+    );
+    expect(incompleteCustomCap.ok).toBe(false);
+    if (!incompleteCustomCap.ok) {
+      expect(incompleteCustomCap.error.message).toMatch(/<CustomCapability> is missing required Name attribute/i);
+    }
+
+    const incompletePkgExt = parseAppxManifest(
+      `<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"><Identity Name="A" Publisher="CN=A" Version="1.0.0.0"/><Extensions><Extension /></Extensions></Package>`,
+    );
+    expect(incompletePkgExt.ok).toBe(false);
+    if (!incompletePkgExt.ok) {
+      expect(incompletePkgExt.error.message).toMatch(/<Extension> is missing required Category attribute/i);
     }
   });
 });

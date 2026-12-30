@@ -72,7 +72,7 @@ export interface AppxApplication {
 }
 
 export interface AppxCapability {
-  readonly kind: "capability" | "deviceCapability";
+  readonly kind: "capability" | "deviceCapability" | "customCapability";
   readonly name: string;
   readonly namespacePrefix: string | null;
   readonly namespaceUri: string | null;
@@ -83,6 +83,7 @@ export interface AppxManifest {
   readonly identity: AppxIdentity;
   readonly properties: AppxProperties;
   readonly dependencies: AppxDependencies;
+  readonly extensions: readonly AppxExtension[];
   readonly applications: readonly AppxApplication[];
   readonly capabilities: readonly AppxCapability[];
 }
@@ -96,7 +97,7 @@ const elementNamespace = (element: Element): string | null =>
 const parseIdentity = (
   root: Element,
   schemaNamespace: string,
-): Result<AppxIdentity, ParseFailureError> => {
+): Result<AppxIdentity, ParseFailureError<"malformed">> => {
   const el = xmlFirstChildNamed(root, "Identity", schemaNamespace);
   if (!el) {
     return err(
@@ -146,7 +147,7 @@ const parseProperties = (
 const parseDependencies = (
   root: Element,
   schemaNamespace: string,
-): Result<AppxDependencies, ParseFailureError> => {
+): Result<AppxDependencies, ParseFailureError<"malformed">> => {
   const el = xmlFirstChildNamed(root, "Dependencies", schemaNamespace);
   if (!el) {
     return ok({ targetDeviceFamilies: [], packageDependencies: [] });
@@ -196,10 +197,42 @@ const parseDependencies = (
   return ok({ targetDeviceFamilies, packageDependencies });
 };
 
+const parseExtensions = (
+  parent: Element,
+  schemaNamespace: string,
+): Result<AppxExtension[], ParseFailureError<"malformed">> => {
+  const extensions: AppxExtension[] = [];
+  const extContainer = xmlFirstChildNamed(
+    parent,
+    "Extensions",
+    schemaNamespace,
+  );
+  if (!extContainer) return ok(extensions);
+  for (const extEl of iterateXmlChildElements(extContainer, "Extension")) {
+    const category = xmlTrimmedAttribute(extEl, "Category");
+    if (!category) {
+      return err(
+        malformedInput(
+          APPX_MANIFEST_FORMAT,
+          "AppxManifest.xml <Extension> is missing required Category attribute.",
+        ),
+      );
+    }
+    extensions.push({
+      category,
+      executable: xmlTrimmedAttribute(extEl, "Executable"),
+      entryPoint: xmlTrimmedAttribute(extEl, "EntryPoint"),
+      namespacePrefix: elementPrefix(extEl),
+      namespaceUri: elementNamespace(extEl),
+    });
+  }
+  return ok(extensions);
+};
+
 const parseApplications = (
   root: Element,
   schemaNamespace: string,
-): Result<AppxApplication[], ParseFailureError> => {
+): Result<AppxApplication[], ParseFailureError<"malformed">> => {
   const container = xmlFirstChildNamed(root, "Applications", schemaNamespace);
   if (!container) return ok([]);
   const applications: AppxApplication[] = [];
@@ -217,52 +250,37 @@ const parseApplications = (
         ),
       );
     }
-    const extensions: AppxExtension[] = [];
-    const extContainer = xmlFirstChildNamed(
-      appEl,
-      "Extensions",
-      schemaNamespace,
-    );
-    if (extContainer) {
-      for (const extEl of iterateXmlChildElements(extContainer, "Extension")) {
-        const category = xmlTrimmedAttribute(extEl, "Category");
-        if (!category) {
-          return err(
-            malformedInput(
-              APPX_MANIFEST_FORMAT,
-              "AppxManifest.xml <Extension> is missing required Category attribute.",
-            ),
-          );
-        }
-        extensions.push({
-          category,
-          executable: xmlTrimmedAttribute(extEl, "Executable"),
-          entryPoint: xmlTrimmedAttribute(extEl, "EntryPoint"),
-          namespacePrefix: elementPrefix(extEl),
-          namespaceUri: elementNamespace(extEl),
-        });
-      }
-    }
+    const extensions = parseExtensions(appEl, schemaNamespace);
+    if (!extensions.ok) return extensions;
     applications.push({
       id,
       executable: xmlTrimmedAttribute(appEl, "Executable"),
       entryPoint: xmlTrimmedAttribute(appEl, "EntryPoint"),
-      extensions,
+      extensions: extensions.value,
     });
   }
   return ok(applications);
 };
 
+const CAPABILITY_ELEMENT_KINDS: Readonly<
+  Record<string, AppxCapability["kind"]>
+> = {
+  Capability: "capability",
+  DeviceCapability: "deviceCapability",
+  CustomCapability: "customCapability",
+};
+
 const parseCapabilities = (
   root: Element,
   schemaNamespace: string,
-): Result<AppxCapability[], ParseFailureError> => {
+): Result<AppxCapability[], ParseFailureError<"malformed">> => {
   const container = xmlFirstChildNamed(root, "Capabilities", schemaNamespace);
   if (!container) return ok([]);
   const capabilities: AppxCapability[] = [];
   for (const child of iterateXmlChildElements(container)) {
     const local = child.localName;
-    if (local !== "Capability" && local !== "DeviceCapability") continue;
+    const kind = local ? CAPABILITY_ELEMENT_KINDS[local] : undefined;
+    if (!kind) continue;
     const name = xmlTrimmedAttribute(child, "Name");
     if (!name) {
       return err(
@@ -273,7 +291,7 @@ const parseCapabilities = (
       );
     }
     capabilities.push({
-      kind: local === "Capability" ? "capability" : "deviceCapability",
+      kind,
       name,
       namespacePrefix: elementPrefix(child),
       namespaceUri: elementNamespace(child),
@@ -284,7 +302,10 @@ const parseCapabilities = (
 
 export const parseAppxManifest = (
   source: string,
-): Result<AppxManifest, ParseFailureError | XmlParseFailure> => {
+): Result<
+  AppxManifest,
+  ParseFailureError<"malformed" | "unrecognized"> | XmlParseFailure
+> => {
   const parsed = parseXmlDocument(source, {
     doctype: "reject",
     lineEndings: "normalize",
@@ -317,6 +338,9 @@ export const parseAppxManifest = (
   const dependencies = parseDependencies(root, schemaNamespace);
   if (!dependencies.ok) return dependencies;
 
+  const extensions = parseExtensions(root, schemaNamespace);
+  if (!extensions.ok) return extensions;
+
   const applications = parseApplications(root, schemaNamespace);
   if (!applications.ok) return applications;
 
@@ -328,6 +352,7 @@ export const parseAppxManifest = (
     identity: identity.value,
     properties: parseProperties(root, schemaNamespace),
     dependencies: dependencies.value,
+    extensions: extensions.value,
     applications: applications.value,
     capabilities: capabilities.value,
   });
