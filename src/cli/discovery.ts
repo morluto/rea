@@ -367,9 +367,10 @@ const schemaAnswer = (
   }
   if (!validation.ok)
     return renderedAnswer(renderCliOutputArgumentError(validation), 1);
+  const selectedFormat = formatExplicit ? format : "toon";
   return discoveryDocument(
-    commandSchemaDocument(entry, CLI_CUSTOM_GLOBAL_OPTIONS),
-    formatExplicit ? format : "toon",
+    commandSchemaDocument(entry, CLI_CUSTOM_GLOBAL_OPTIONS, selectedFormat),
+    selectedFormat,
     controls,
   );
 };

@@ -122,7 +122,7 @@ export const projectNativeExportsView = createReportProjector(
       ...identity,
       export_count: exports.length,
       issue_count: issues.length,
-      limitation_count: limitations.length,
+      limitation_count: new Set([...parent.limitations, ...limitations]).size,
     };
     const shared = {
       ...artifactReportContext(parent, "inspect_native_exports", report),

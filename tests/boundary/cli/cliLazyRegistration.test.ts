@@ -429,7 +429,18 @@ const LAZY_DISCOVERY_CASES: readonly LazyDiscoveryCase[] = [
         options: { type: "object" },
         globals: { properties: { timings: { type: "boolean" } } },
       });
-      expect(Object.keys(schema).sort()).toEqual(["globals", "options"]);
+      expect(Object.keys(schema).sort()).toEqual([
+        "globals",
+        "options",
+        "outputSchemas",
+      ]);
+      expect(schema.outputSchemas).toEqual({
+        "list-cutter-sessions": expect.objectContaining({
+          $schema: "https://json-schema.org/draft/2020-12/schema",
+          type: "object",
+          properties: expect.objectContaining({ sessions: expect.any(Object) }),
+        }),
+      });
     },
   },
   {

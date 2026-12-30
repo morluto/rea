@@ -65,10 +65,20 @@ export interface CdpTransportEvent extends CdpReceivedEvent {
   readonly wireBytes: number;
 }
 
-interface PendingCommand {
-  readonly method: string;
+interface CommandRoute {
+  readonly method: CdpCommand;
+  readonly sessionId: string | undefined;
+}
+
+interface CommandContext {
   readonly operation: BrowserObservationOperation;
-  readonly sessionId?: string;
+  readonly commandTimeoutMs: () => number;
+  readonly deadlineKind: () => "command" | "cleanup";
+  readonly scopedIds: Set<number>;
+}
+
+interface PendingCommand extends CommandRoute {
+  readonly operation: BrowserObservationOperation;
   readonly resolve: (value: unknown) => void;
   readonly reject: (error: AnalysisError) => void;
   readonly dispose: () => void;
@@ -154,16 +164,10 @@ class CdpTransportCore {
   }
 
   async send(
-    method: string,
+    route: CommandRoute,
     params: Readonly<Record<string, unknown>>,
-    sessionId: string | undefined,
     signal: AbortSignal | undefined,
-    context: {
-      readonly operation: BrowserObservationOperation;
-      readonly commandTimeoutMs: () => number;
-      readonly deadlineKind: () => "command" | "cleanup";
-      readonly scopedIds: Set<number>;
-    },
+    context: CommandContext,
   ): Promise<unknown> {
     const { operation } = context;
     if (
@@ -183,12 +187,7 @@ class CdpTransportCore {
     if (signal?.aborted === true) throw cancelledBy(operation, signal);
     const id = this.#nextId;
     this.#nextId += 1;
-    const message = JSON.stringify({
-      id,
-      method,
-      params,
-      ...(sessionId === undefined ? {} : { sessionId }),
-    });
+    const message = JSON.stringify({ id, ...route, params });
     return await new Promise((resolve, reject) => {
       const onAbort = (): void => {
         const pending = this.#pending.get(id);
@@ -214,7 +213,7 @@ class CdpTransportCore {
         const recovery = cdpCommandDeadlineRecovery(
           timeoutMs,
           "command",
-          method,
+          route.method,
           cdpCommandTimeoutIsSelectable(operation),
         );
         reject(
@@ -234,9 +233,8 @@ class CdpTransportCore {
         signal === undefined ? undefined : addAbortListener(signal, onAbort);
       context.scopedIds.add(id);
       this.#pending.set(id, {
-        method,
+        ...route,
         operation,
-        ...(sessionId === undefined ? {} : { sessionId }),
         resolve,
         reject,
         reschedule: (timeoutMs: number): void => {
@@ -271,61 +269,45 @@ class CdpTransportCore {
     this.#disconnect("disconnected");
     if (socketIsClosed(this.socket)) return;
     await new Promise<void>((resolve, reject) => {
-      let settled = false;
-      let fallbackStarted = false;
-      let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
-      const finish = (cause?: unknown): void => {
-        if (settled) return;
-        settled = true;
+      const onClose = (): void => {
         clearTimeout(timer);
-        if (fallbackTimer !== undefined) clearTimeout(fallbackTimer);
         this.socket.off("close", onClose);
-        if (cause === undefined) resolve();
-        else reject(cause);
+        resolve();
       };
-      const onClose = (): void => finish();
-      const forceClose = (gracefulFailure?: unknown): void => {
-        if (settled || fallbackStarted) return;
-        fallbackStarted = true;
+      const forceClose = (graceful?: { readonly cause: unknown }): void => {
         clearTimeout(timer);
-        if (socketIsClosed(this.socket)) {
-          finish();
-          return;
-        }
+        if (socketIsClosed(this.socket)) return onClose();
+        let failure = graceful?.cause;
         try {
           this.socket.terminate();
         } catch (cause: unknown) {
-          gracefulFailure =
-            gracefulFailure === undefined
+          failure =
+            graceful === undefined
               ? cause
               : new AggregateError(
-                  [gracefulFailure, cause],
+                  [graceful.cause, cause],
                   "Graceful and forced CDP WebSocket close both failed.",
-                  { cause: gracefulFailure },
+                  { cause: graceful.cause },
                 );
         }
-        if (socketIsClosed(this.socket)) finish();
-        else {
-          fallbackTimer = setTimeout(() => {
-            if (socketIsClosed(this.socket)) {
-              finish();
-              return;
-            }
-            finish(
-              gracefulFailure ??
-                new BrowserObservationError(operation, "cleanup_failed", {
-                  detail: "REA could not confirm release of its CDP WebSocket.",
-                }),
-            );
-          }, 1_000);
-        }
+        if (socketIsClosed(this.socket)) return onClose();
+        timer = setTimeout(() => {
+          if (socketIsClosed(this.socket)) return onClose();
+          this.socket.off("close", onClose);
+          reject(
+            failure ??
+              new BrowserObservationError(operation, "cleanup_failed", {
+                detail: "REA could not confirm release of its CDP WebSocket.",
+              }),
+          );
+        }, 1_000);
       };
-      const timer = setTimeout(() => forceClose(), 1_000);
+      let timer = setTimeout(() => forceClose(), 1_000);
       this.socket.once("close", onClose);
       try {
         this.socket.close();
-      } catch (closeCause: unknown) {
-        forceClose(closeCause);
+      } catch (cause: unknown) {
+        forceClose({ cause });
       }
     });
   }
@@ -654,9 +636,8 @@ export class CdpConnection {
       if (disable !== undefined) targetDomains.disable.add(disable);
     }
     const reply = await this.core.send(
-      method,
+      { method, sessionId },
       params ?? {},
-      sessionId,
       signal,
       {
         operation: this.operation,

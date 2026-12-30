@@ -334,10 +334,11 @@ it.each([false, true])(
           bytes.subarray(2, 7).toString("hex"),
         );
         if (throws) throw failed;
+        return bytes;
       },
     );
     if (throws) await expect(operation).rejects.toBe(failed);
-    else await operation;
+    else await expect(operation).resolves.toBe(bytes);
     expect(scope.root?.handle.fd).toBe(-1);
     expect(scope.closeCalls).toBe(1);
     expect(scope.hasPending).toBe(false);
