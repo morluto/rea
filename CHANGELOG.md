@@ -73,6 +73,8 @@
 
 - Stop setting up service-worker rules for a detached browser frame when a command reply arrives late. Keep the replacement frame under the selected policy.
 
+- Close the startup proxy and Chromium process only once when a storage-seeded launch finishes after its deadline.
+
 - Avoid closing a late browser context again when retrying profile removal. Callers waiting for the same release now observe the same result.
 
 - Share a single browser WebSocket when a second observation starts as the first connection opens. This avoids an extra connection to the same browser endpoint.

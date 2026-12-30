@@ -2192,7 +2192,7 @@ it.each(["context", "browser"] as const)(
   },
 );
 
-it("closes late-settling coordinated Chromium instances before removing their profile", async () => {
+const checkLateCoordinatedLaunch = async (registered: boolean) => {
   const order: string[] = [];
   const lateGate = phaseGate<string, CoordinatedChromiumInstance>();
   const closeGate = phaseGate();
@@ -2218,20 +2218,7 @@ it("closes late-settling coordinated Chromium instances before removing their pr
       await closeGate.hold();
     }),
   };
-  const timedOutScenario = browserScenarioSchema.parse({
-    ...launchScenario,
-    command_timeout_ms: 40,
-    storage: {
-      local_storage: [
-        {
-          origin: "https://example.test",
-          entries: [
-            { name: "probe", value: { source: "literal", value: "v" } },
-          ],
-        },
-      ],
-    },
-  });
+  const timedOutScenario = { ...seededScenario, command_timeout_ms: 40 };
   vi.useFakeTimers();
   const opening = openPlaywrightScenarioBrowser(
     timedOutScenario,
@@ -2245,7 +2232,10 @@ it("closes late-settling coordinated Chromium instances before removing their pr
           throw new Error("Unexpected connectOverCDP");
         },
       },
-      launchCoordinatedBrowser: ({ profilePath }) => lateGate.hold(profilePath),
+      launchCoordinatedBrowser: ({ profilePath, onStartupCleanup }) => {
+        if (registered) onStartupCleanup?.(() => lateStub.close());
+        return lateGate.hold(profilePath);
+      },
       removeDirectory: async (path) => {
         order.push(`removeDirectory:${path}`);
         await rm(path, { recursive: true, force: true });
@@ -2288,20 +2278,29 @@ it("closes late-settling coordinated Chromium instances before removing their pr
       vi.useRealTimers();
     }
   }
-});
+};
+
+it.each([false, true])(
+  "closes late coordinated Chromium once before removing its profile (cleanup registered: %s)",
+  checkLateCoordinatedLaunch,
+);
 
 it("retains retryable coordinated process cleanup ownership when startup fails", async () => {
   const leases: AnalysisCleanupLease[] = [];
-  let failProcessCleanup = true;
   let capturedProfilePath: string | undefined;
-  const startupCleanup = vi.fn(async () => {
-    if (failProcessCleanup) throw new Error("process sweep unavailable");
-  });
+  const startupCleanup = vi
+    .fn(async () => undefined)
+    .mockRejectedValueOnce(new Error("process sweep unavailable"));
+  const profileFailure = new Error("profile busy");
+  const removeDirectory = vi
+    .fn((path: string) => rm(path, { recursive: true, force: true }))
+    .mockRejectedValueOnce(profileFailure);
 
   const failure = await openPlaywrightScenarioBrowser(
     seededScenario,
     {},
     {
+      removeDirectory,
       retainCleanup: (lease) => leases.push(lease),
       launcher: {
         launchPersistentContext: async () => {
@@ -2340,17 +2339,25 @@ it("retains retryable coordinated process cleanup ownership when startup fails",
   });
   expect(startupCleanup).toHaveBeenCalledOnce();
   expect(leases).toHaveLength(1);
-  expect(leases[0]).toMatchObject({
+  expect(removeDirectory).not.toHaveBeenCalled();
+  const [lease] = leases;
+  if (lease === undefined || capturedProfilePath === undefined)
+    throw new Error("Missing failed launch cleanup");
+  expect(lease).toMatchObject({
     released: false,
     cleanupResources: ["browser_process", "browser_profile"],
   });
-  await expect(access(capturedProfilePath!)).resolves.toBeUndefined();
-
-  failProcessCleanup = false;
-  await leases[0]!.release();
+  await expect(access(capturedProfilePath)).resolves.toBeUndefined();
+  await expect(lease.release()).rejects.toBe(profileFailure);
+  expect(lease.cleanupResources).toEqual(["browser_profile"]);
   expect(startupCleanup).toHaveBeenCalledTimes(2);
-  expect(leases[0]?.released).toBe(true);
-  await expect(access(capturedProfilePath!)).rejects.toMatchObject({
+  await expect(access(capturedProfilePath)).resolves.toBeUndefined();
+
+  await lease.release();
+  expect(startupCleanup).toHaveBeenCalledTimes(2);
+  expect(removeDirectory).toHaveBeenCalledTimes(2);
+  expect(lease.released).toBe(true);
+  await expect(access(capturedProfilePath)).rejects.toMatchObject({
     code: "ENOENT",
   });
 });
