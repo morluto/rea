@@ -545,6 +545,55 @@ it.each(["", "Tag:  \t\n"])(
   },
 );
 
+it.each([
+  ["other-1.2.3.dist-info", true, false],
+  ["demo_pkg-1.2.3rc1.dist-info", false, true],
+  ["other-1.2.3+cpu.dist-info", true, true],
+  ["Demo.Pkg-1.02.3.0.dist-info", false, false],
+  ["demo_pkg-1..3.dist-info", false, false],
+  ["demo-pkg-1.2.4.dist-info", false, false],
+] as const)(
+  "checks the identity of %s against METADATA independently of RECORD",
+  async (distInfo, nameMismatch, versionMismatch) => {
+    const report = await parse(await pythonWheelFixture({ distInfo }));
+    expect(report.dist_info).toBe(distInfo);
+    expect(report.metadata).toMatchObject({
+      name: "demo-pkg",
+      version: "1.2.3",
+    });
+    expect(report.record_states).toMatchObject({
+      verified: 6,
+      hash_mismatch: 0,
+    });
+    expect(report.coverage.status).toBe("complete");
+    expect(
+      report.limitations.includes(WHEEL_LIMITATIONS.distInfoNameMismatch),
+    ).toBe(nameMismatch);
+    expect(
+      report.limitations.includes(WHEEL_LIMITATIONS.distInfoVersionMismatch),
+    ).toBe(versionMismatch);
+    expect(report.limitations).not.toContain(
+      WHEEL_LIMITATIONS.distributionMismatch,
+    );
+    expect(report.limitations).not.toContain(WHEEL_LIMITATIONS.versionMismatch);
+  },
+);
+
+it("does not choose between conflicting Version fields for a directory comparison", async () => {
+  const report = await parse(
+    await pythonWheelFixture({
+      members: {
+        [`${DIST_INFO}/METADATA`]:
+          "Metadata-Version: 2.1\nName: demo-pkg\nVersion: 1\nVersion: 2\n",
+      },
+    }),
+  );
+  expect(report.metadata?.version).toBeNull();
+  expect(report.limitations).not.toContain(
+    WHEEL_LIMITATIONS.distInfoVersionMismatch,
+  );
+});
+
 it("flags a renamed distribution even when the tags and RECORD still match", async () => {
   const bytes = await pythonWheelFixture();
   const report = await parse(bytes, {
@@ -557,6 +606,64 @@ it("flags a renamed distribution even when the tags and RECORD still match", asy
   expect(report.coverage.status).toBe("complete");
   expect(report.record_states.hash_mismatch).toBe(0);
 });
+
+it.each([
+  ["1.2.4", "1.2.3", true],
+  ["1.2", "1.2.0.1", true],
+  ["9007199254740992", "9007199254740993", true],
+  ["01.002.0.0", "1.2", false],
+  ["0", "00.0", false],
+  ["1.2", "1.2rc1", true],
+  ["1.2a2", "1.2b2", true],
+  ["1.2rc1", "1.2rc2", true],
+  ["1.2", "1.2.post0", true],
+  ["1.2", "1.2.dev0", true],
+  ["1.2", "1!1.2", true],
+  ["1.2rc1.post2.dev3+cpu", "1.2rc1.post2.dev4+cpu", true],
+  ["1.2rc9007199254740992", "1.2rc9007199254740993", true],
+  ["1.2rc1", "v0!1.2.0-Preview_01", false],
+  ["1.2.post1", "1.2-01", false],
+  ["1.2a0.post0.dev0", "1.2alpha.rev.dev", false],
+  ["1!1.2b2+cpu.1", "01!1.2Beta02+CPU_01", false],
+  ["1.2", "1..2rc1", false],
+  ["1.2", "1.2rc1junk", false],
+  ["1.2", "1.2.dev1.post1", false],
+  ["1.2", "1.2rc1+cpu..1", false],
+  ["1.3+local", "1.2", true],
+  ["1.2+cpu", "1.2", true],
+  ["1.2", "1.2+cpu", true],
+  ["1.2+cpu", "1.2+cu124", true],
+  ["1.2+cpu", "1.2+cpu.0", true],
+  ["1.2+01a", "1.2+1a", true],
+  ["1.2+9007199254740992", "1.2+9007199254740993", true],
+  ["1.2.0+CPU.01.x", "1.02+cpu-1_X", false],
+  ["1.2+cpu", "1.3+cpu..1", false],
+  ["1.2+cpu", "1.3+", false],
+  ["1.2+cpu", "1.3rc1+cpu", true],
+  ["1.3", "1..2", false],
+] as const)(
+  "compares wheel version %s with METADATA Version %s",
+  async (named, declared, mismatch) => {
+    const bytes = await pythonWheelFixture({
+      members: {
+        [`${DIST_INFO}/METADATA`]: `Metadata-Version: 2.1\nName: demo-pkg\nVersion: ${declared}\n`,
+      },
+    });
+    const report = await parse(bytes, {
+      path: `/artifacts/${PYTHON_WHEEL_FIXTURE_NAME.replace("1.2.3", named)}`,
+    });
+    expect(report.filename?.version).toBe(named);
+    expect(report.metadata?.version).toBe(declared);
+    expect(report.limitations.includes(WHEEL_LIMITATIONS.versionMismatch)).toBe(
+      mismatch,
+    );
+    expect(report.coverage.status).toBe("complete");
+    expect(report.record_states).toMatchObject({
+      verified: 6,
+      hash_mismatch: 0,
+    });
+  },
+);
 
 it("compares distribution names after folding case and runs of separators", async () => {
   const bytes = await pythonWheelFixture({

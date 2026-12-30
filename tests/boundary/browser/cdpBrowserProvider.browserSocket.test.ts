@@ -754,6 +754,58 @@ describe("CdpBrowserProvider: shared browser socket lifecycle regressions", () =
 });
 
 describe("CdpTargetSessionOwner: callback failures and idle protocol eviction", () => {
+  it.each(
+    [undefined, new Error("child cleanup failed")].flatMap((child) =>
+      [false, true].map((refuseClose) => ({ child, refuseClose })),
+    ),
+  )(
+    "retains child rejection $child when transport refusal is $refuseClose",
+    async ({ child, refuseClose }) => {
+      const browser = await startFakeCdpBrowser();
+      trackBrowser(browser);
+      const owner = new CdpTargetSessionOwner();
+      const connection = await owner.acquireBrowserSocket(
+        browser.browserWebSocketUrl,
+        "inspect_web_page",
+        {},
+        1_000,
+      );
+      owner.admitBrowserSocket(connection);
+      const transport = new Error("transport close failed");
+      const close = vi.spyOn(connection.transportRoot, "close");
+      if (refuseClose) close.mockRejectedValueOnce(transport);
+      const cleanup = vi
+        .fn<() => Promise<boolean>>()
+        .mockRejectedValueOnce(child);
+      try {
+        const failure = await owner
+          .releaseBrowserSocket(connection, cleanup)
+          .catch((cause: unknown) => cause);
+        if (!(failure instanceof ProviderCleanupError))
+          throw new Error("Expected the child cleanup failure");
+        expect(failure.cleanupIncomplete).toBe(refuseClose);
+        if (refuseClose) {
+          if (!(failure.cause instanceof AggregateError))
+            throw new Error("Expected both cleanup failures");
+          expect(failure.cause.errors).toHaveLength(2);
+          expect(failure.cause.errors[0]).toBe(child);
+          expect(failure.cause.errors[1]).toBe(transport);
+          expect(failure.cleanupResources).toEqual(["browser-endpoint"]);
+        } else {
+          expect(failure.cause).toBe(child);
+        }
+        await owner.retryPending();
+        expect(failure.cleanupIncomplete).toBe(false);
+        expect(close).toHaveBeenCalledTimes(refuseClose ? 2 : 1);
+        expect(cleanup).toHaveBeenCalledTimes(1);
+        await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+      } finally {
+        close.mockRestore();
+        await owner.close();
+      }
+    },
+  );
+
   it("records cleanup lease ownership when finish() callback rejects and resolves on retryPending", async () => {
     const browser = await startFakeCdpBrowser();
     trackBrowser(browser);

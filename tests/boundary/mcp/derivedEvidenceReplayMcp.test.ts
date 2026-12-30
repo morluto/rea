@@ -1,22 +1,29 @@
-import { unknownTarget } from "../../src/domain/targetIdentity.js";
+import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { z } from "zod";
 
-import { FUNCTION_COMPARISON_EXAMPLE } from "../../src/contracts/functionComparisonExample.js";
-import { createEvidence, parseEvidence } from "../../src/domain/evidence.js";
-import { parseEvidenceBundle } from "../../src/domain/evidenceBundle.js";
-import { EMPTY_PROCESS_CAPTURE_EXAMPLE } from "../../src/domain/process/processCaptureExample.js";
-import { PROCESS_PROVIDER } from "../../src/domain/process/processEvidenceProvider.js";
+import { FUNCTION_COMPARISON_EXAMPLE } from "../../../src/contracts/functionComparisonExample.js";
+import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
+import { parseEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
+import { EMPTY_PROCESS_CAPTURE_EXAMPLE } from "../../../src/domain/process/processCaptureExample.js";
+import { PROCESS_PROVIDER } from "../../../src/domain/process/processEvidenceProvider.js";
 import {
   residualUnknownSchema,
   type ResidualUnknown,
   type UpdateUnknownInput,
-} from "../../src/domain/residualUnknown.js";
-import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
-import { parseMcpToolError } from "../fixtures/mcpToolError.js";
-import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+} from "../../../src/domain/residualUnknown.js";
+import { connectRetainedFacts } from "../../fixtures/applicationMcpHarness.js";
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+
+const connect = async () => {
+  const { client } = await connectRetainedFacts();
+  const call = (name: string, args: Record<string, unknown>) =>
+    client.callTool({ name, arguments: args });
+  return { call };
+};
 
 const resultEnvelope = z.object({ result: z.unknown() });
 
@@ -79,7 +86,7 @@ it.each([
 ])(
   "replays $operation without reverting analyst revisions, including after handoff",
   async ({ operation, left, right }) => {
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await connect();
     const args = { left, right };
     const compared = await call(operation, args);
     expect(compared.isError, JSON.stringify(compared)).not.toBe(true);
@@ -134,7 +141,7 @@ it.each([
     const root = await createTestTempDirectory("rea-derived-replay-");
     const path = join(root, "handoff.json");
     await writeFile(path, JSON.stringify(retained));
-    const restored = await connectLocalToolsMcp();
+    const restored = await connect();
     const imported = await restored.call("import_evidence_bundle", { path });
     expect(imported.isError, JSON.stringify(imported)).not.toBe(true);
     const replayed = await restored.call(operation, args);

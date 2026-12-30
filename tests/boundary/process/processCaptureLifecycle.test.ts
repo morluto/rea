@@ -1433,6 +1433,11 @@ itWithCaptureCapability(
     expect(capture.frames.map(({ data }) => data).join("")).toContain(
       "tree-ready",
     );
+    if (process.platform !== "linux")
+      expect(capture.process_tree).toMatchObject({
+        coverage: { state: "unavailable", reason: "unsupported_host" },
+        events: [],
+      });
     const commands = capture.process_samples.map(({ command }) => command);
     expect(commands.some((command) => command.includes("tree-child"))).toBe(
       true,
