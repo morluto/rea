@@ -325,6 +325,32 @@ describe("createFileStringScanner", () => {
     },
   );
 
+  it("backs up through touching encodings without stalling at the window origin", () => {
+    const bytes = ascii("\x01word\0\x01ABCD\0E\0F\0G\0H\0I\0J\0");
+    const options = {
+      encodings: ["utf-8", "utf-16le", "utf-16be"] as FileStringEncoding[],
+      chunk: 1,
+    };
+    const inspect = (offset: number, maxStrings: number, end = bytes.length) =>
+      scan(bytes, {
+        ...options,
+        maxStrings,
+        window: { offset, length: end - offset },
+      });
+    expect(inspect(1, 3)).toEqual({ overflow: { completeBefore: 7 } });
+    expect(strings(inspect(7, 3)).map((row) => row.value)).toEqual([
+      "ABCD",
+      "DEFGHIJ",
+      "EFGHIJ",
+    ]);
+    const retry = inspect(7, 2);
+    if (!("overflow" in retry)) throw new Error("expected overflow");
+    expect(retry.overflow.completeBefore).toBeGreaterThan(7);
+    expect(strings(inspect(7, 2, retry.overflow.completeBefore))).toHaveLength(
+      2,
+    );
+  });
+
   it("names a fitting window that a mixed-encoding retry admits", () => {
     let seed = 7;
     const next = () => {
