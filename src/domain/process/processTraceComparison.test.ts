@@ -950,6 +950,96 @@ describe("finite trace dimension attribution", () => {
     });
   });
 
+  it("keeps a prefix-rejected raw timestamp when the required prefix event is absent", () => {
+    const early = { sequence: 0, at_ms: 10, data: "same" };
+    const late = { ...early, at_ms: 20 };
+    const observed = (frame: typeof early) =>
+      capture({
+        frames: [frame],
+        process_samples: [],
+        event_journal: [{ collection: "frames", index: 0 }],
+      });
+    const specification: ProcessTraceSpecification = {
+      events: [
+        {
+          id: "early",
+          source: "terminal_raw",
+          exact: early,
+          cardinality: { kind: "optional" },
+        },
+        {
+          id: "late",
+          source: "terminal_raw",
+          exact: late,
+          cardinality: { kind: "optional" },
+        },
+      ],
+      language: partialOrder({
+        unordered_groups: [{ events: ["early", "late"] }],
+        prefix: ["early"],
+      }),
+    };
+
+    expect(
+      compareProcessCaptures(observed(early), observed(late), {
+        traceSpecification: specification,
+      }),
+    ).toMatchObject({
+      trace: { verdict: "different" },
+      first_divergence: {
+        status: "found",
+        dimension: "terminal",
+        left_at_ms: 10,
+        right_at_ms: 20,
+      },
+    });
+  });
+
+  it("keeps a suffix-rejected raw timestamp when the required suffix event is absent", () => {
+    const early = { sequence: 0, at_ms: 10, data: "same" };
+    const late = { ...early, at_ms: 20 };
+    const observed = (frame: typeof early) =>
+      capture({
+        frames: [frame],
+        process_samples: [],
+        event_journal: [{ collection: "frames", index: 0 }],
+      });
+    const specification: ProcessTraceSpecification = {
+      events: [
+        {
+          id: "early",
+          source: "terminal_raw",
+          exact: early,
+          cardinality: { kind: "optional" },
+        },
+        {
+          id: "late",
+          source: "terminal_raw",
+          exact: late,
+          cardinality: { kind: "optional" },
+        },
+      ],
+      language: partialOrder({
+        unordered_groups: [{ events: ["early", "late"] }],
+        suffix: ["late"],
+      }),
+    };
+
+    expect(
+      compareProcessCaptures(observed(late), observed(early), {
+        traceSpecification: specification,
+      }),
+    ).toMatchObject({
+      trace: { verdict: "different" },
+      first_divergence: {
+        status: "found",
+        dimension: "terminal",
+        left_at_ms: 20,
+        right_at_ms: 10,
+      },
+    });
+  });
+
   it("reports a rendered change after raw timing accepted by the trace", () => {
     const raw = { sequence: 0, at_ms: 10, data: "same" };
     const laterRaw = { ...raw, at_ms: 20 };

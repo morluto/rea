@@ -685,7 +685,23 @@ const evaluateBoundary = (
       continue;
     const locations = actual.map(({ location }) => location);
     const presentIds = new Set(trace.rawTrace.map(({ event_id }) => event_id));
-    const missingRequired = required.some((id) => !presentIds.has(id));
+    const sourceById = new Map(
+      specification.events.map(({ id, source }) => [id, source]),
+    );
+    const rejectedLocations = actual.flatMap(
+      ({ event_id, location }, index) => {
+        const requiredId = required[index];
+        if (event_id === requiredId) return [];
+        if (requiredId !== undefined && presentIds.has(requiredId))
+          return [location];
+        const requiredSource =
+          requiredId === undefined ? undefined : sourceById.get(requiredId);
+        const observedSource = sourceById.get(event_id);
+        return requiredSource !== undefined && requiredSource === observedSource
+          ? [location]
+          : [];
+      },
+    );
     return failure(
       {
         kind,
@@ -694,9 +710,7 @@ const evaluateBoundary = (
         locations,
         rawTrace: trace.rawTrace,
       },
-      missingRequired
-        ? []
-        : rejectedFromLocations(trace, specification, locations),
+      rejectedFromLocations(trace, specification, rejectedLocations),
     );
   }
   return order === null
