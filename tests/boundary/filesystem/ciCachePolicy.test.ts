@@ -24,6 +24,7 @@ import {
   trackedWorkflowFiles,
 } from "../../support/workflowGit.js";
 import {
+  conditionValue,
   packageScriptNames,
   packageVerificationCommand,
   stepConditionValue,
@@ -1584,7 +1585,11 @@ it("publishes each hosted npm download cache from one writer", () => {
   if (!jobs) throw new Error("Missing CI jobs");
   expect(jobs.static?.["runs-on"]).toBe("ubuntu-24.04-arm");
   const savesCache = (job: string, context: Record<string, unknown>) => {
-    const value = stepConditionValue(writers.get(job), context);
+    const input = writers.get(job);
+    const value =
+      input?.startsWith("${{") && input.endsWith("}}")
+        ? conditionValue(input, context)
+        : input;
     return z.enum(["true", "false"]).parse(String(value)) === "true";
   };
   expect(savesCache("static", {})).toBe(true);
