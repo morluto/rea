@@ -119,6 +119,25 @@ const historicalCapture = (
 const UEFI_PROVIDER = "src/uefi/UefiAnalysisProvider.test.ts";
 const FIRMWARE_INTEGRATION =
   "tests/boundary/firmware/firmwareIntegration.test.ts";
+const FIRMWARE_LIFETIME = "tests/process-global/firmwareFileLifetime.test.ts";
+const FIRMWARE_FILE_RETRY = test(
+  "tests/boundary/firmware/firmwareFileCleanupCancellation.test.ts",
+  "honors cancellation while retrying a retained firmware close (%s)",
+);
+const FIRMWARE_ADMISSION_RETRIES = [
+  test(
+    FIRMWARE_LIFETIME,
+    "cancels a firmware request while retained descriptor cleanup retries",
+  ),
+  test(
+    FIRMWARE_LIFETIME,
+    "retains workspace ownership after cancellation during cleanup retry (retry refused: %s)",
+  ),
+] as const;
+const FIRMWARE_OUTPUT_RETRY = test(
+  FIRMWARE_INTEGRATION,
+  "retains a setup-failed publication tree for provider cleanup retry",
+);
 const REVERSE_LAUNCH_ERRORS =
   "tests/composition/reverseProviderLaunchErrors.test.ts";
 const REVERSE_EDGE_CASES =
@@ -309,11 +328,19 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
           FIRMWARE_INTEGRATION,
           "cancels an owned active process and permits the next queued operation",
         ),
+        FIRMWARE_FILE_RETRY,
+        ...FIRMWARE_ADMISSION_RETRIES,
       ),
       cleanup: covered(
         test(
           FIRMWARE_INTEGRATION,
           "retains an uncertain worker's workspace and blocks later launches",
+        ),
+        FIRMWARE_FILE_RETRY,
+        ...FIRMWARE_ADMISSION_RETRIES,
+        test(
+          FIRMWARE_LIFETIME,
+          "shares one workspace cleanup attempt across concurrent shutdown callers",
         ),
       ),
       retry: covered(
@@ -321,6 +348,8 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
           "tests/boundary/firmware/firmwareReportFiles.test.ts",
           "retains the analysis timeout and command output while report cleanup is pending and after retry",
         ),
+        FIRMWARE_FILE_RETRY,
+        ...FIRMWARE_ADMISSION_RETRIES,
       ),
     },
   },
@@ -2514,22 +2543,21 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
       cancel: covered(
         test(
-          "tests/process-global/firmwareFileLifetime.test.ts",
+          FIRMWARE_LIFETIME,
           "preserves primitive cancellation before publication commit and rolls back the output",
         ),
+        FIRMWARE_FILE_RETRY,
+        FIRMWARE_OUTPUT_RETRY,
       ),
       cleanup: covered(
         test(
           FIRMWARE_INTEGRATION,
           "retains the complete firmware result when published output cleanup stays uncertain",
         ),
+        FIRMWARE_FILE_RETRY,
+        FIRMWARE_OUTPUT_RETRY,
       ),
-      retry: covered(
-        test(
-          FIRMWARE_INTEGRATION,
-          "retains a setup-failed publication tree for provider cleanup retry",
-        ),
-      ),
+      retry: covered(FIRMWARE_OUTPUT_RETRY, FIRMWARE_FILE_RETRY),
     },
   },
   vineflower: {

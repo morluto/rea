@@ -1,6 +1,6 @@
 import { setImmediate as nextTurn } from "node:timers/promises";
 
-import { expect, it, onTestFinished } from "vitest";
+import { assert, expect, it, onTestFinished } from "vitest";
 
 import { FirmwareFileAccess } from "../../../src/firmware/FirmwareFiles.js";
 import type { ArtifactResourceOwner } from "../../../src/resources/ArtifactResourceScope.js";
@@ -48,11 +48,9 @@ it.each(["fileSizeCeiling", "hash", "report"] as const)(
         nextTurn("waiting for retained cleanup" as const),
       ]);
       if (typeof outcome === "string") throw new Error(outcome);
-      expect(outcome).toBeInstanceOf(ArtifactReaderFailure);
-      expect(outcome).toMatchObject({
-        reason: "cancelled",
-        cancellation: { reason },
-      });
+      assert.instanceOf(outcome, ArtifactReaderFailure);
+      expect(outcome.reason).toBe("cancelled");
+      expect(outcome.cancellation?.reason).toBe(reason);
       expect(releases).toBe(2);
       expect(files.resources.hasPending).toBe(true);
       gate.release();
