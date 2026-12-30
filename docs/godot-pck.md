@@ -55,6 +55,12 @@ is the only difference, `compare-artifacts` reports a content change
 on the root and counts `main.txt` as unchanged. Consult the member's
 limitations to see which pack supplied no integrity claim.
 
+Godot's exporter aligns members to 16 bytes, so a zero gap of up to 15 bytes
+that ends on such a boundary is padding. `PCKPacker` aligns them to 32 bytes by
+default. When every member and the end of the member data are on 32-byte
+boundaries, REA accepts zero gaps of up to 31 bytes. A pack written with a
+larger `alignment` argument still reports its longer gaps.
+
 When a pack reports unaccounted bytes, check the entire alignment gap.
 For example, suppose a format 2 directory ends just before offset 149
 and the only member starts at 160. If all 11 intervening bytes are zero,

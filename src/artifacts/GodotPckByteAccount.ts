@@ -38,6 +38,24 @@ const uniqueRegions = (
   return regions;
 };
 
+const EXPORTER_ALIGNMENT = 16;
+const PCK_PACKER_DEFAULT_ALIGNMENT = 32;
+
+const packAlignment = (
+  header: GodotPckMetadata,
+  entries: readonly PckExtent[],
+): number => {
+  const dataEnd =
+    header.format_version >= 3 ? header.directory_start : header.pack_end;
+  return dataEnd % PCK_PACKER_DEFAULT_ALIGNMENT === 0 &&
+    entries.every(
+      ({ byteOffset, declaredSize }) =>
+        declaredSize <= 0 || byteOffset % PCK_PACKER_DEFAULT_ALIGNMENT === 0,
+    )
+    ? PCK_PACKER_DEFAULT_ALIGNMENT
+    : EXPORTER_ALIGNMENT;
+};
+
 export const godotPckByteAccountLimitations = async (
   header: GodotPckMetadata,
   directoryEnd: number,
@@ -49,6 +67,7 @@ export const godotPckByteAccountLimitations = async (
       "Godot PCK byte coverage is unknown because encrypted member records do not declare their stored sizes.",
     ];
   const regions = uniqueRegions(header, directoryEnd, entries);
+  const alignment = packAlignment(header, entries);
   let unaccountedBytes = 0;
   let unaccountedRanges = 0;
   let firstUnaccountedOffset: number | undefined;
@@ -56,7 +75,7 @@ export const godotPckByteAccountLimitations = async (
   let scanCursor = godotPckHeaderEnd(header.pack_start, header.format_version);
   const pendingPadding: { from: number; to: number }[] = [];
   const canBeAlignmentPadding = (from: number, to: number): boolean =>
-    to % 16 === 0 && to - from <= 15;
+    to % alignment === 0 && to - from < alignment;
   const addGap = (from: number, to: number) => {
     unaccountedBytes += to - from;
     unaccountedRanges += 1;
