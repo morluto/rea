@@ -834,6 +834,11 @@ const TAG_REFUSALS: readonly RefusalCase[] = [
     expected: malformed,
   },
   {
+    name: "a SymbolClass with an empty symbol name",
+    bytes: swfMovie([swfTag(SYMBOL_CLASS, Buffer.from("\x01\0\x01\0\0"))]),
+    expected: malformed,
+  },
+  {
     name: "bytes after the declared SymbolClass symbols",
     bytes: swfMovie([swfTag(SYMBOL_CLASS, Buffer.from("\x01\0\x01\0A\0\0"))]),
     expected: malformed,
