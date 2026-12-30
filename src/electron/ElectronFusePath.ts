@@ -2,14 +2,20 @@ import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { assertArtifactReadActive } from "../resources/index.js";
 import type { BigIntStats } from "node:fs";
-import { lstat, readlink } from "node:fs/promises";
+import { lstat, readdir, readlink } from "node:fs/promises";
 import { basename, dirname, isAbsolute, sep } from "node:path";
 
 import { isPathWithinRoot } from "../domain/localPath.js";
 import { isMissingPathError } from "../filesystem/isMissingPathError.js";
 
-const FRAMEWORK_NAME = "Electron Framework.framework";
-const BINARY_NAME = "Electron Framework";
+const FRAMEWORK_EXTENSION = ".framework";
+const STANDARD_FRAMEWORK_NAME = `Electron Framework${FRAMEWORK_EXTENSION}`;
+const PRODUCT_FRAMEWORK_NAME = /^.+ Framework\.framework$/u;
+const APPLICATION_LAYOUTS = [
+  ["app.asar"],
+  ["default_app.asar"],
+  ["app", "package.json"],
+] as const;
 const MAX_SYMLINK_HOPS = 32;
 
 export interface ElectronFusePathNode {
@@ -80,11 +86,7 @@ const resolveFrameworkSymlink = async (
     );
   const nodes = await requireFrameworkRoot(root, selectedPath);
   const relativePath = relativeInside(root, selectedPath);
-  if (relativePath === null)
-    throw new ElectronFusePathFailure(
-      "invalid_value",
-      `Framework symlink escapes ${FRAMEWORK_NAME}: ${selectedPath}`,
-    );
+  if (relativePath === null) throw pathWalkFailure("escapes", selectedPath);
   return requireFile(
     await resolveInside(root, relativePath, signal),
     selectedPath,
@@ -99,20 +101,58 @@ const resolveBundleBinary = async (
   const directory = await resolveDirectorySuffix(selectedPath, signal);
   const name = basename(directory.path);
   let file: ResolvedElectronFuseFile;
-  if (name === FRAMEWORK_NAME)
+  if (PRODUCT_FRAMEWORK_NAME.test(name))
     file = await resolveKnownBinary(directory.path, selectedPath, signal);
   else if (name.endsWith(".app"))
     file = await resolveKnownBinary(
-      appendPath(directory.path, "Contents", "Frameworks", FRAMEWORK_NAME),
+      await applicationFramework(directory.path),
       selectedPath,
       signal,
     );
   else
     throw new ElectronFusePathFailure(
       "invalid_format",
-      `Expected an Electron .app bundle, ${FRAMEWORK_NAME} directory, or executable file: ${selectedPath}`,
+      `Expected an Electron .app bundle, ${STANDARD_FRAMEWORK_NAME} directory, or executable file: ${selectedPath}`,
     );
   return { ...file, nodes: [...directory.nodes, ...file.nodes] };
+};
+
+const applicationFramework = async (app: string): Promise<string> => {
+  const contents = appendPath(app, "Contents");
+  const frameworks = appendPath(contents, "Frameworks");
+  const standard = appendPath(frameworks, STANDARD_FRAMEWORK_NAME);
+  if ((await pathExists(standard)) || !(await holdsElectronLayout(contents)))
+    return standard;
+  const renamed = (await directoryNames(frameworks)).filter((name) =>
+    PRODUCT_FRAMEWORK_NAME.test(name),
+  );
+  return renamed.length === 1 ? appendPath(frameworks, renamed[0]!) : standard;
+};
+
+const holdsElectronLayout = async (contents: string): Promise<boolean> => {
+  for (const layout of APPLICATION_LAYOUTS)
+    if (await pathExists(appendPath(contents, "Resources", ...layout)))
+      return true;
+  return false;
+};
+
+const pathExists = async (path: string): Promise<boolean> => {
+  try {
+    await lstat(path);
+    return true;
+  } catch (cause: unknown) {
+    if (isMissingPathError(cause)) return false;
+    throw cause;
+  }
+};
+
+const directoryNames = async (path: string): Promise<readonly string[]> => {
+  try {
+    return await readdir(path);
+  } catch (cause: unknown) {
+    if (isMissingPathError(cause)) return [];
+    throw cause;
+  }
 };
 
 const resolveDirectorySuffix = async (
@@ -154,10 +194,11 @@ const resolveKnownBinary = async (
   signal: AbortSignal | undefined,
 ): Promise<ResolvedElectronFuseFile> => {
   const nodes = await requireFrameworkRoot(root, bundle);
+  const binary = basename(root, FRAMEWORK_EXTENSION);
   for (const candidate of [
-    BINARY_NAME,
-    `Versions/Current/${BINARY_NAME}`,
-    `Versions/A/${BINARY_NAME}`,
+    binary,
+    `Versions/Current/${binary}`,
+    `Versions/A/${binary}`,
   ]) {
     const selected = await resolveInside(root, candidate, signal);
     if (selected.kind === "file") return requireFile(selected, bundle, nodes);
@@ -256,7 +297,7 @@ const requireFrameworkRoot = async (
   )
     return requireRealDirectories(
       dirname(app),
-      [basename(app), "Contents", "Frameworks", FRAMEWORK_NAME],
+      [basename(app), "Contents", "Frameworks", basename(root)],
       selectedPath,
     );
   else
@@ -322,7 +363,7 @@ const pathWalkFailure = (
   new ElectronFusePathFailure(
     "invalid_value",
     kind === "escapes"
-      ? `Framework symlink escapes ${FRAMEWORK_NAME}: ${path}`
+      ? `Framework symlink escapes its framework: ${path}`
       : kind === "loop"
         ? `Framework symlink hop limit exceeded: ${path}`
         : `Electron Framework path is not a regular file: ${path}`,
@@ -330,7 +371,7 @@ const pathWalkFailure = (
 
 const frameworkRootOf = (path: string): string | null => {
   let current = dirname(path);
-  while (basename(current) !== FRAMEWORK_NAME) {
+  while (!PRODUCT_FRAMEWORK_NAME.test(basename(current))) {
     const parent = dirname(current);
     if (parent === current) return null;
     current = parent;
