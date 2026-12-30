@@ -239,11 +239,6 @@ describe("ELF embedded ASAR integrity applicability", () => {
       ),
     ).toMatchObject({ outcome: "enforced" });
     expect(
-      describeElectronFuseFindings(slices, "pe").runtime_implications.find(
-        (item) => item.subject === "embedded_asar_integrity_validation",
-      ),
-    ).toMatchObject({ outcome: "enforced" });
-    expect(
       describeElectronFuseFindings(
         slices,
         "mach-o-universal",
@@ -251,6 +246,69 @@ describe("ELF embedded ASAR integrity applicability", () => {
         (item) => item.subject === "embedded_asar_integrity_validation",
       ),
     ).toMatchObject({ outcome: "enforced" });
+  });
+});
+
+describe("PE embedded ASAR integrity applicability", () => {
+  const integrityWire = (length: number, byte: number) =>
+    Array.from({ length }, (_, index) =>
+      index === 4 ? byte : ELECTRON_FUSE_STATE_BYTES.disabled,
+    );
+  const integrity = (
+    length: number,
+    format: "pe" | "mach-o" | "mach-o-universal",
+    byte: number = ELECTRON_FUSE_STATE_BYTES.enabled,
+  ) => {
+    const slices = [slice([sentinel(4, integrityWire(length, byte))])];
+    const findings = describeElectronFuseFindings(slices, format);
+    return {
+      slices,
+      findings,
+      outcome: findings.runtime_implications.find(
+        (item) => item.subject === "embedded_asar_integrity_validation",
+      )?.outcome,
+    };
+  };
+
+  it("does not claim enforcement on PE for a wire from Electron 28 or earlier", () => {
+    for (const length of [5, 6, 7]) {
+      const pe = integrity(length, "pe");
+      expect(pe.slices[0]?.sentinels[0]?.fuses[4]).toMatchObject({
+        name: "EnableEmbeddedAsarIntegrityValidation",
+        state: "enabled",
+      });
+      expect(pe.outcome).toBe("unknown");
+      expect(pe.findings.limitations.join(" ")).toContain(
+        "on Windows only from Electron 30",
+      );
+      expect(
+        electronFuseReportSchema.safeParse({
+          artifact: { ...artifact, format: "pe" },
+          slices: pe.slices,
+          runtime_implications: pe.findings.runtime_implications.map((fact) =>
+            fact.subject === "embedded_asar_integrity_validation"
+              ? { ...fact, outcome: "enforced" }
+              : fact,
+          ),
+          limitations: pe.findings.limitations,
+        }).success,
+      ).toBe(false);
+      expect(
+        integrity(length, "pe", ELECTRON_FUSE_STATE_BYTES.disabled).outcome,
+      ).toBe("unknown");
+      expect(integrity(length, "mach-o").outcome).toBe("enforced");
+      expect(integrity(length, "mach-o-universal").outcome).toBe("enforced");
+    }
+  });
+
+  it("keeps the enforcement outcome on PE for an eight- or nine-fuse wire", () => {
+    for (const length of [8, 9]) {
+      const pe = integrity(length, "pe");
+      expect(pe.outcome).toBe("enforced");
+      expect(pe.findings.limitations.join(" ")).not.toContain(
+        "embedded ASAR integrity",
+      );
+    }
   });
 });
 

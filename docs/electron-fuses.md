@@ -76,8 +76,10 @@ byte is `unknown`. A removed fuse is not enabled: Inspector flags and
 to `app.asar`. On macOS and Windows, a removed or disabled
 `EnableEmbeddedAsarIntegrityValidation` byte means embedded ASAR integrity is
 not enforced, and an enabled byte means it is enforced. Electron compiles that
-validation only on macOS and Windows. On a Linux ELF executable the observed
-byte is preserved and the enforcement outcome is `unknown`.
+validation only on macOS and, from Electron 30, Windows. On a Linux ELF
+executable, and on a PE executable whose wire has fewer than eight fuses
+(Electron 28 or earlier), the observed byte is preserved and the enforcement
+outcome is `unknown`.
 
 ## Unknown and multiple sentinels
 
