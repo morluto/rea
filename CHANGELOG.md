@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Use the command that started setup in Hopper installation failure guidance, including `npx` and `bunx`.
+
 - Report incomplete RAM and Joybus entry instructions when inspecting a Game Boy Advance multiboot ROM. [#26691](https://github.com/morluto/rea/pull/26691).
 
 - Count distinct limitations from both the parent Evidence and the report in native export summaries and pages, including limitations omitted from the inline list. [#26692](https://github.com/morluto/rea/pull/26692)
