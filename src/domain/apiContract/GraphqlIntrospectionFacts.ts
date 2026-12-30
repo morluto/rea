@@ -350,6 +350,8 @@ export function* collectGraphqlIntrospectionFacts(
             inventory.fieldDeclarationsByKey.set(fact.field_key, {
               fieldId: fact.field_id,
               typeRef: fact.type_ref,
+              fieldKind: fact.kind,
+              ownerKind: kind,
             });
           reference(referenceType.named, fieldPointer);
           if (++examined % 128 === 0) yield;

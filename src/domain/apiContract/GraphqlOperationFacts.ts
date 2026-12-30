@@ -6,6 +6,8 @@ import {
   TypeMetaFieldDef,
   TypeNameMetaFieldDef,
   isExecutableDefinitionNode,
+  isInterfaceType,
+  isObjectType,
   type DocumentNode,
   type ExecutableDefinitionNode,
   type GraphQLSchema,
@@ -53,8 +55,19 @@ const reference = (
       : inventory.fieldDeclarationsByKey.get(fieldKey);
   const ambiguousField =
     !ambiguousScope && !syntheticMetaField && declaration === null;
+  const parentKind =
+    parent == null
+      ? undefined
+      : isObjectType(parent)
+        ? "object"
+        : isInterfaceType(parent)
+          ? "interface"
+          : undefined;
   const matchingDeclaration =
-    declaration != null && declaration.typeRef === String(field?.type)
+    declaration != null &&
+    declaration.fieldKind === "output" &&
+    declaration.ownerKind === parentKind &&
+    declaration.typeRef === String(field?.type)
       ? declaration
       : undefined;
   const position = field?.astNode?.loc?.start;

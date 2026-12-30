@@ -510,6 +510,44 @@ it("keeps substituted canonical introspection fields model-only when the retaine
   });
 });
 
+it("keeps canonical fields model-only when the retained declaration is an input field", () => {
+  const document = introspection();
+  const type = document.__schema.types.find((row) => row.name === "__Type")!;
+  type.kind = "INPUT_OBJECT";
+  type.fields = null;
+  type.inputFields = [
+    {
+      name: "name",
+      type: { kind: "SCALAR", name: "String", ofType: null },
+      defaultValue: null,
+    },
+  ];
+  const report = successful(
+    document,
+    'query Q { __type(name: "Query") { name } }',
+  );
+  expect(
+    report.fields.find((row) => row.field_key === "__Type.name"),
+  ).toMatchObject({ kind: "input", type_ref: "String" });
+  expect(
+    report.references.map((row) => [
+      row.field_name,
+      row.parent_type_name,
+      row.state,
+      row.reason,
+      row.schema_field_id,
+      row.result_type,
+    ]),
+  ).toEqual([
+    ["__type", "Root", "model-only", "no-schema-source", null, "__Type"],
+    ["name", "__Type", "model-only", "no-schema-source", null, "String"],
+  ]);
+  expect(report.summary).toMatchObject({
+    unknown_references: 0,
+    model_only_references: 2,
+  });
+});
+
 it("refuses JSON without a __schema object and retains partial provenance", () => {
   const result = parse({ data: { viewer: { name: "x" } } });
   if (result.ok) throw new Error("Expected an input refusal");

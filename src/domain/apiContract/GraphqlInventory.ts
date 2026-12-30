@@ -11,7 +11,9 @@ import {
   GRAPHQL_INTROSPECTION_PROFILE,
   type GraphqlContract,
   type GraphqlContractFormat,
+  type GraphqlField,
   type GraphqlSource,
+  type GraphqlType,
 } from "./graphqlContract.js";
 
 export const graphqlSource = (
@@ -42,7 +44,12 @@ export class GraphqlInventory {
   readonly fieldIdsByStart = new Map<number, string>();
   readonly fieldDeclarationsByKey = new Map<
     string,
-    { readonly fieldId: string; readonly typeRef: string } | null
+    {
+      readonly fieldId: string;
+      readonly typeRef: string;
+      readonly fieldKind: GraphqlField["kind"];
+      readonly ownerKind: GraphqlType["kind"];
+    } | null
   >();
   readonly ambiguousTypeNames = new Set<string>();
   schemaDeclarations: GraphqlContract["source_coverage"]["schema_declarations"] =
