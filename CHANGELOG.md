@@ -71,6 +71,8 @@
 
 - Honor cancellation while Go binary and PE resource inspections wait for an earlier file handle to close. The existing cleanup continues.
 
+- Reject browser scenario results that arrive at or after the command deadline even when the timeout callback has not run yet. Release any late session.
+
 - Stop setting up service-worker rules for a detached browser frame when a command reply arrives late. Keep the replacement frame under the selected policy.
 
 - Close the startup proxy and Chromium process only once when a storage-seeded launch finishes after its deadline.

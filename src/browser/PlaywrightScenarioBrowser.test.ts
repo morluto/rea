@@ -1442,6 +1442,54 @@ it("applies command_timeout_ms to primary target lookup when service workers are
   }
 });
 
+it.each(["resolved", "rejected"] as const)(
+  "checks the command deadline when a result is %s before the timer runs",
+  async (outcome) => {
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    const clock = vi.spyOn(performance, "now");
+    try {
+      for (const elapsed of [39, 40, 41]) {
+        const failure = new Error("command failed");
+        const detach = vi.fn(async () => undefined);
+        clock.mockReturnValue(100);
+        const result = await observeOutcome(
+          withScenarioCommandDeadline(
+            async () => {
+              clock.mockReturnValue(100 + elapsed);
+              if (outcome === "rejected") throw failure;
+              return { detach };
+            },
+            40,
+            "command",
+            "Target.getTargetInfo",
+          ),
+        );
+        expect(vi.getTimerCount()).toBe(0);
+        if (elapsed < 40) {
+          if (outcome === "resolved")
+            expect(result).toEqual({ ok: true, value: { detach } });
+          else expect(result).toEqual({ ok: false, cause: failure });
+          continue;
+        }
+        if (result.ok) throw new Error("Accepted an expired command");
+        expect(result.cause).toMatchObject({
+          reason: "timeout",
+          diagnostics: {
+            command_timeout_ms: 40,
+            operation_settled_elapsed_ms: elapsed,
+            operation_settled: outcome,
+          },
+        });
+        await releaseLateScenarioCommand(result.cause);
+        expect(detach).toHaveBeenCalledTimes(outcome === "resolved" ? 1 : 0);
+      }
+    } finally {
+      clock.mockRestore();
+      vi.useRealTimers();
+    }
+  },
+);
+
 it.each(["close", "detach"] as const)(
   "shares a late %s failure and retries only until release succeeds",
   async (method) => {
