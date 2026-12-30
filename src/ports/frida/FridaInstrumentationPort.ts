@@ -7,9 +7,12 @@ import type {
   AnalysisErrorOptions,
 } from "../../domain/analysisErrorBase.js";
 import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
+import type { FridaSystemParameters } from "../../domain/fridaDiscovery.js";
 import type { OptionalProviderLoadFailure } from "../OptionalObservationProviders.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import type { Result } from "../../domain/result.js";
+
+export type { FridaSystemParameters };
 
 export interface FridaRemoteConnection {
   readonly address: string;
@@ -28,6 +31,13 @@ export interface FridaDeviceObservation {
   readonly deviceId: string;
   readonly name: string;
   readonly type: string;
+  readonly systemParameters: FridaSystemParameters;
+}
+
+export interface FridaDeviceInventory {
+  readonly bindingVersion: string | null;
+  readonly devices: readonly FridaDeviceObservation[];
+  readonly cleanupError: string | null;
 }
 
 export interface FridaProcessObservation {
@@ -112,15 +122,9 @@ export interface FridaSessionCleanupObservation {
 
 export interface FridaInstrumentationPort {
   availabilityFailure?(): OptionalProviderLoadFailure | undefined;
-  listDevices(remote?: FridaRemoteConnection): Promise<
-    Result<
-      {
-        readonly devices: readonly FridaDeviceObservation[];
-        readonly cleanupError: string | null;
-      },
-      AnalysisError
-    >
-  >;
+  listDevices(
+    selector?: FridaDeviceSelector,
+  ): Promise<Result<FridaDeviceInventory, AnalysisError>>;
   listProcesses(selector: FridaDeviceSelector): Promise<
     Result<
       {

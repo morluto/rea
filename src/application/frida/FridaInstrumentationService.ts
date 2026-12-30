@@ -119,16 +119,20 @@ export class FridaInstrumentationService {
   }
 
   async listDevices(
-    remote?: FridaRemoteConnection,
+    selector?: FridaDeviceSelector,
   ): Promise<Result<FridaDeviceList, AnalysisError>> {
-    const result = await this.#provider.listDevices(remote);
+    const result = await this.#provider.listDevices(selector);
     return result.ok
       ? ok({
-          devices: result.value.devices.map(({ deviceId, name, type }) => ({
-            device_id: deviceId,
-            name,
-            type,
-          })),
+          binding_version: result.value.bindingVersion,
+          devices: result.value.devices.map(
+            ({ deviceId, name, type, systemParameters }) => ({
+              device_id: deviceId,
+              name,
+              type,
+              system_parameters: systemParameters,
+            }),
+          ),
           cleanup_error: result.value.cleanupError,
         })
       : result;

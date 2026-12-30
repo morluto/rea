@@ -1,7 +1,7 @@
 {
   "schemas": {
-    "input compact": "c0bf34c739c6cf30",
-    "output compact": "f1344e6ff37d2aa3"
+    "input compact": "01bfac454d182939",
+    "output compact": "4a3d9d528fd9d875"
   },
   "patterns": {
     "input": ["^[^\\x00-\\x20#\\x2f?@\\x7f]+$"]

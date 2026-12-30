@@ -54,16 +54,41 @@ it.each([
 );
 
 it.each([
-  { devices: [], cleanupError: null },
+  { bindingVersion: null, devices: [], cleanupError: null },
   {
+    bindingVersion: "17.31.1",
     devices: [
-      { deviceId: "local", name: "Local System", type: "local" },
-      { deviceId: "socket", name: "Local Socket", type: "remote" },
+      {
+        deviceId: "local",
+        name: "Local System",
+        type: "local",
+        systemParameters: {
+          status: "observed" as const,
+          os: { id: "linux", name: "Linux", version: null },
+          platform: "linux",
+          arch: "x64",
+          access: "full",
+        },
+      },
+      {
+        deviceId: "socket",
+        name: "Local Socket",
+        type: "remote",
+        systemParameters: { status: "not_queried" as const },
+      },
     ],
     cleanupError: null,
   },
   {
-    devices: [{ deviceId: "remote-device", name: "endpoint", type: "remote" }],
+    bindingVersion: "17.31.1",
+    devices: [
+      {
+        deviceId: "remote-device",
+        name: "endpoint",
+        type: "remote",
+        systemParameters: { status: "unavailable" as const, reason: "refused" },
+      },
+    ],
     cleanupError: "remote removal failed",
   },
 ])("returns canonical Frida device JSON for %j", async (observation) => {
@@ -83,11 +108,15 @@ it.each([
     (contract) => contract.name === "list_frida_devices",
   )!.outputSchema.parse(JSON.parse(stdout));
   expect(output).toEqual({
-    devices: observation.devices.map(({ deviceId, name, type }) => ({
-      device_id: deviceId,
-      name,
-      type,
-    })),
+    binding_version: observation.bindingVersion,
+    devices: observation.devices.map(
+      ({ deviceId, name, type, systemParameters }) => ({
+        device_id: deviceId,
+        name,
+        type,
+        system_parameters: systemParameters,
+      }),
+    ),
     cleanup_error: observation.cleanupError,
   });
 });
@@ -157,7 +186,10 @@ const createFridaRecorder = () => {
   const provider: FridaInstrumentationPort = {
     async listDevices() {
       calls.push({ operation: "devices" });
-      return { ok: true, value: { devices: [], cleanupError: null } };
+      return {
+        ok: true,
+        value: { bindingVersion: null, devices: [], cleanupError: null },
+      };
     },
     async listProcesses() {
       return {
@@ -546,11 +578,16 @@ it("awaits failed startup cleanup without clearing an unbound cleanup marker", a
 it("preserves observed devices when CLI provider cleanup fails", async () => {
   const provider: FridaInstrumentationPort = new FridaInstrumentationManager();
   const devices = [
-    { deviceId: "remote-device", name: "selected endpoint", type: "remote" },
+    {
+      deviceId: "remote-device",
+      name: "selected endpoint",
+      type: "remote",
+      systemParameters: { status: "not_queried" as const },
+    },
   ];
   provider.listDevices = async () => ({
     ok: true,
-    value: { devices, cleanupError: null },
+    value: { bindingVersion: null, devices, cleanupError: null },
   });
   provider.closeAll = async () => {
     throw new Error("remote removal failed");

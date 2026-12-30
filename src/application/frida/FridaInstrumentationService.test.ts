@@ -45,7 +45,10 @@ const createProvider = (
   overrides: Partial<FridaInstrumentationPort> = {},
 ): FridaInstrumentationPort => ({
   async listDevices() {
-    return { ok: true, value: { devices: [], cleanupError: null } };
+    return {
+      ok: true,
+      value: { bindingVersion: null, devices: [], cleanupError: null },
+    };
   },
   async listProcesses() {
     return {

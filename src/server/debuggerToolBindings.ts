@@ -2,7 +2,6 @@ import type { AnalysisViewRetention } from "../application/analysisView/Analysis
 import type { FridaInstrumentationService } from "../application/frida/FridaInstrumentationService.js";
 import {
   fridaDeviceSelection,
-  fridaRemoteConnection,
   instrumentWithFrida,
   loadFridaScript,
   startFridaSession,
@@ -207,9 +206,7 @@ export const bindFridaTools = (
   list_frida_devices: {
     admission: "sdk",
     value: async (input) =>
-      jsonValueResult(
-        await service.listDevices(fridaRemoteConnection(input.remote)),
-      ),
+      jsonValueResult(await service.listDevices(fridaDeviceSelection(input))),
   },
   list_frida_processes: {
     admission: "sdk",

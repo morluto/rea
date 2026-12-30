@@ -142,6 +142,9 @@ const nativeFixture = () => {
     id: "local",
     name: "Local fixture",
     type: "local",
+    async querySystemParameters() {
+      return unusedFridaPortMethod();
+    },
     async enumerateProcesses() {
       await controls.discover();
       return [{ pid: 512, name: "fixture" }];
