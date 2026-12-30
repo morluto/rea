@@ -46,23 +46,40 @@ it("states whether missing dependency metadata was absent or could not be determ
   expect(limitations).not.toContain("No .dep-v0 section was found");
 });
 
-it("reports the fallback used for an unknown cargo-auditable revision", async () => {
-  const report = await inspected(
-    createRustImage({
-      format: "elf",
-      payload: rustDependencyPayload({
-        format: 4,
-        packages: [
-          { name: "sample", version: "0.1.0", source: "local", root: true },
-        ],
+it.each([
+  [2, null],
+  [4, 2],
+])(
+  "reads cargo-auditable revision %i with fallback revision %s",
+  async (format, fallback) => {
+    const report = await inspected(
+      createRustImage({
+        format: "elf",
+        payload: rustDependencyPayload({
+          format,
+          packages: [
+            { name: "sample", version: "0.1.0", source: "local", root: true },
+          ],
+        }),
       }),
-    }),
-  );
-  expect(report.auditable_metadata?.format_version).toBe(4);
-  expect(report.limitations.join("\n")).toMatch(
-    /highest known preceding revision \(1\)[^]*this specific revision has not been independently verified/u,
-  );
-});
+    );
+    expect(report.auditable_metadata?.format_version).toBe(format);
+    expect(
+      report.limitations.filter((text) => text.includes("format revision")),
+    ).toEqual(
+      fallback === null
+        ? []
+        : [
+            expect.stringMatching(
+              new RegExp(
+                `highest known preceding revision \\(${String(fallback)}\\)[^]*this specific revision has not been independently verified`,
+                "u",
+              ),
+            ),
+          ],
+    );
+  },
+);
 
 it("separates stored and compressed sizes of a padded PE section without VirtualSize", async () => {
   const bytes = createRustImage({ format: "pe", includeRustc: false });
