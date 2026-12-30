@@ -249,6 +249,7 @@ export interface ArtifactReader {
     | "windows-minidump"
     | "sqlite"
     | "hermes-bytecode"
+    | "python-pyc"
     | "windows-shortcut"
     | "plist"
     | "dds"
