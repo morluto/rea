@@ -284,6 +284,35 @@ describe("GLB image bufferView and buffer resolution", () => {
     ]);
   });
 
+  it.each(["atlas.bin", "data:application/octet-stream;base64,AQIDBA=="])(
+    "checks image views against the declared buffer length for %s",
+    async (uri) => {
+      const layout = await readGlb(
+        glbWithJson(
+          JSON.stringify({
+            asset: { version: "2.0" },
+            buffers: [{ uri, byteLength: 4 }],
+            bufferViews: [
+              { buffer: 0, byteOffset: 1, byteLength: 4 },
+              { buffer: 0, byteLength: 4 },
+            ],
+            images: [
+              { bufferView: 0, mimeType: "image/png" },
+              { bufferView: 1, mimeType: "image/png" },
+            ],
+          }),
+          Buffer.alloc(0),
+        ),
+      );
+      expect(layout.regionsExamined).toBe("unknown");
+      expect(layout.limitations).toEqual([
+        expect.stringContaining("1 GLB image"),
+      ]);
+      expect(layout.metadata.external_images).toBe(uri === "atlas.bin" ? 2 : 0);
+      expect(layout.regions.map(({ path }) => path)).toEqual(["chunks/0.json"]);
+    },
+  );
+
   it("does not count data URI images or data URI buffers as external", async () => {
     const layout = await readGlb(
       glbWithJson(

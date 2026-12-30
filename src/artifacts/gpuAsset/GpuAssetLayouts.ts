@@ -430,6 +430,7 @@ export const glbLayout = async (
   }
   const images = boundedList(arrayOf(json["images"]), MAX_GLB_IMAGES);
   if (images.omitted > 0) regionsExamined = "unknown";
+  let invalidUriViews = 0;
   let conflictingImages = 0;
   let unresolvedImages = 0;
   let externalImages = 0;
@@ -489,13 +490,22 @@ export const glbLayout = async (
     const bufferIndex = indexOf(view["buffer"]);
     const buffer =
       bufferIndex === undefined ? undefined : asRecord(buffers[bufferIndex]);
-    if (buffer !== undefined && typeof buffer["uri"] === "string") {
-      if (!isDataUri(buffer["uri"])) externalImages++;
-      return;
-    }
     const start =
       view["byteOffset"] === undefined ? 0 : indexOf(view["byteOffset"]);
     const length = indexOf(view["byteLength"]);
+    if (buffer !== undefined && typeof buffer["uri"] === "string") {
+      if (!isDataUri(buffer["uri"])) externalImages++;
+      const declared = indexOf(buffer["byteLength"]);
+      if (
+        declared === undefined ||
+        start === undefined ||
+        length === undefined ||
+        length === 0 ||
+        length > declared - start
+      )
+        invalidUriViews++;
+      return;
+    }
     if (
       bin === undefined ||
       bufferIndex !== 0 ||
@@ -521,6 +531,12 @@ export const glbLayout = async (
       length,
     });
   });
+  if (invalidUriViews > 0) {
+    regionsExamined = "unknown";
+    limitations.push(
+      `${String(invalidUriViews)} GLB image(s) lack a valid nonempty range within their declared URI-backed buffer.`,
+    );
+  }
   if (conflictingImages > 0) {
     regionsExamined = "unknown";
     limitations.push(
