@@ -77,6 +77,46 @@ const throughRemovableLocation = (
   return false;
 };
 
+const throughRemovableTarget = (
+  sourceScope: JsonSchemaScope | undefined,
+  targetScope: JsonSchemaScope | undefined,
+  targetPath: readonly string[],
+): boolean => {
+  if (targetScope === undefined) return true;
+  if (
+    throughRemovableLocation(
+      targetScope.root,
+      targetPath,
+      targetScope.dialect === "draft-07",
+    )
+  )
+    return true;
+  const sourceAncestors = new Set<JsonSchemaScope>();
+  for (
+    let ancestor = sourceScope;
+    ancestor !== undefined;
+    ancestor = ancestor.parent
+  )
+    sourceAncestors.add(ancestor);
+  for (
+    let current: JsonSchemaScope | undefined = targetScope;
+    current !== undefined && !sourceAncestors.has(current);
+    current = current.parent
+  ) {
+    if (current.parent === undefined) break;
+    if (
+      current.parentPath === undefined ||
+      throughRemovableLocation(
+        current.parent.root,
+        current.parentPath,
+        current.parent.dialect === "draft-07",
+      )
+    )
+      return true;
+  }
+  return false;
+};
+
 const normalizationContext = (root: Readonly<Record<string, unknown>>) => {
   const references = new JsonSchemaReferences(root);
   type Fact = {
@@ -158,21 +198,21 @@ const normalizationContext = (root: Readonly<Record<string, unknown>>) => {
     if (!ignoresSiblings && patternChanged) markChanged(fact);
     if (typeof schema.$ref === "string") {
       const target = references.resolve(scope, schema.$ref);
+      const targetScope =
+        target.kind === "target" ? (target.scope ?? scope) : scope;
       if (
         target.kind === "target" &&
-        !throughRemovableLocation(
-          scope?.root,
-          target.path,
-          scope?.dialect === "draft-07",
-        )
+        !throughRemovableTarget(scope, targetScope, target.path)
       ) {
-        const dependency = factAt(target.value, scope);
+        const dependency = factAt(target.value, targetScope);
         dependency?.dependents.add(fact);
         dependency?.evaluationDependents.add(fact);
         if (
           dependency !== undefined &&
           isObject(target.value) &&
-          !sites.get(references.enter(target.value, scope))?.has(target.value)
+          !sites
+            .get(references.enter(target.value, targetScope))
+            ?.has(target.value)
         )
           fact.opaqueReference = dependency;
       } else if (target.kind !== "unresolved") {
@@ -403,35 +443,123 @@ export const presentOutputJsonSchema = (
     : root;
 };
 
-const pointsOutsideSubschemas = (reference: string): boolean => {
-  const hash = reference.indexOf("#");
-  if (hash === -1) return false;
+const ARRAY_INDEX = /^(?:0|[1-9]\d*)$/u;
+
+const stepArrayEntry = (
+  container: readonly unknown[],
+  path: readonly string[],
+  index: number,
+):
+  | { readonly kind: "next"; readonly value: unknown }
+  | { readonly kind: "outside" | "missing" } => {
+  if (index + 1 >= path.length) return { kind: "outside" };
+  const entry = path[index + 1]!;
+  if (!ARRAY_INDEX.test(entry) || !Object.hasOwn(container, entry))
+    return { kind: "missing" };
+  return { kind: "next", value: container[Number(entry)] };
+};
+
+const pointsOutsideSubschemasIn = (
+  root: unknown,
+  path: readonly string[],
+): boolean => {
+  let current: unknown = root;
+  let index = 0;
+  while (index < path.length) {
+    if (!isObject(current)) return false;
+    const keyword = path[index]!;
+    if (!Object.hasOwn(current, keyword)) return false;
+    const container = current[keyword];
+    if (schemaMaps.has(keyword)) {
+      if (!isObject(container) || index + 1 >= path.length) return true;
+      const entry = path[index + 1]!;
+      if (!Object.hasOwn(container, entry)) return false;
+      current = container[entry];
+      index += 2;
+      continue;
+    }
+    if (schemaArrays.has(keyword)) {
+      if (!Array.isArray(container)) return true;
+      const stepped = stepArrayEntry(container, path, index);
+      if (stepped.kind !== "next") return stepped.kind === "outside";
+      current = stepped.value;
+      index += 2;
+      continue;
+    }
+    if (schemaChildren.has(keyword)) {
+      if (!Array.isArray(container)) {
+        current = container;
+        index += 1;
+        continue;
+      }
+      const stepped = stepArrayEntry(container, path, index);
+      if (stepped.kind !== "next") return stepped.kind === "outside";
+      current = stepped.value;
+      index += 2;
+      continue;
+    }
+    return true;
+  }
+  return false;
+};
+
+const targetPointsOutsideSubschemas = (
+  scope: JsonSchemaScope,
+  path: readonly string[],
+): boolean => {
+  if (pointsOutsideSubschemasIn(scope.root, path)) return true;
+  for (
+    let current: JsonSchemaScope | undefined = scope;
+    current !== undefined;
+    current = current.parent
+  ) {
+    const parent = current.parent;
+    if (parent === undefined) break;
+    if (
+      current.parentPath === undefined ||
+      pointsOutsideSubschemasIn(parent.root, current.parentPath)
+    )
+      return true;
+  }
+  return false;
+};
+
+const pointsOutsideRootSubschemas = (
+  root: Record<string, unknown>,
+  reference: string,
+): boolean => {
+  if (!reference.startsWith("#/")) return false;
   let fragment: string;
   try {
-    fragment = decodeURIComponent(reference.slice(hash + 1));
+    fragment = decodeURIComponent(reference.slice(1));
   } catch {
     return false;
   }
-  if (!fragment.startsWith("/") || jsonPointerSyntaxProblem(fragment) !== null)
-    return false;
-  const last = schemaPointerSteps(jsonPointerTokens(fragment)).at(-1);
-  return (
-    last !== undefined &&
-    (last.kind === "value" ||
-      (last.kind === "keyword" && !schemaChildren.has(last.keyword)))
-  );
+  if (jsonPointerSyntaxProblem(fragment) !== null) return false;
+  return pointsOutsideSubschemasIn(root, jsonPointerTokens(fragment));
 };
 
 const hasNonSubschemaReference = (root: Record<string, unknown>): boolean => {
   const pending: unknown[] = [root];
   const visited = new WeakSet<object>();
+  const refs: string[] = [];
+  let hasId = false;
   while (pending.length > 0) {
     const value = pending.pop();
     if (!isObject(value) || visited.has(value)) continue;
     visited.add(value);
-    if (typeof value.$ref === "string" && pointsOutsideSubschemas(value.$ref))
-      return true;
+    if (typeof value.$id === "string") hasId = true;
+    if (typeof value.$ref === "string") refs.push(value.$ref);
     appendAll(pending, schemaSubschemas(value, { includeDefinitions: true }));
+  }
+  if (refs.length === 0) return false;
+  if (!hasId && refs.every((ref) => ref.startsWith("#/")))
+    return refs.some((ref) => pointsOutsideRootSubschemas(root, ref));
+  const references = new JsonSchemaReferences(root);
+  for (const { scope, target } of references.references()) {
+    if (target.kind !== "target") continue;
+    if (targetPointsOutsideSubschemas(target.scope ?? scope, target.path))
+      return true;
   }
   return false;
 };

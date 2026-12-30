@@ -19,6 +19,7 @@ export interface JsonSchemaScope {
   readonly baseUri: string | undefined;
   readonly dialect: Dialect | undefined;
   readonly parent?: JsonSchemaScope;
+  readonly parentPath?: readonly string[];
 }
 
 type LocalReference =
@@ -28,7 +29,7 @@ type LocalReference =
       readonly path: readonly string[];
       readonly scope?: JsonSchemaScope;
     }
-  | { readonly kind: "anchor" }
+  | { readonly kind: "anchor"; readonly scope?: JsonSchemaScope }
   | {
       readonly kind: "unresolved";
       readonly reason:
@@ -39,6 +40,22 @@ type LocalReference =
         | "resource-boundary"
         | "dynamic";
     };
+
+type PendingNode = {
+  readonly value: unknown;
+  readonly scope: JsonSchemaScope;
+  readonly path: readonly string[];
+};
+
+type DeferredExternalReference = {
+  readonly scope: JsonSchemaScope;
+  readonly reference: string;
+};
+
+const isValidResourceId = (id: unknown): id is string =>
+  typeof id === "string" &&
+  id !== "" &&
+  (!id.includes("#") || (id !== "#" && id.indexOf("#") === id.length - 1));
 
 const dialectOf = (
   schema: SchemaObject,
@@ -72,18 +89,21 @@ const sameResourceFragment = (
 const pushObjectChildren = (
   items: readonly unknown[],
   scope: JsonSchemaScope,
-  pending: { value: unknown; scope: JsonSchemaScope }[],
+  path: readonly string[],
+  pending: PendingNode[],
 ): void => {
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
-    if (isRecord(item)) pending.push({ value: item, scope });
+    if (isRecord(item))
+      pending.push({ value: item, scope, path: [...path, String(i)] });
   }
 };
 
 const enqueueSchemaChildren = (
   value: SchemaObject,
   scope: JsonSchemaScope,
-  pending: { value: unknown; scope: JsonSchemaScope }[],
+  path: readonly string[],
+  pending: PendingNode[],
 ): void => {
   for (const key in value) {
     if (!Object.hasOwn(value, key)) continue;
@@ -93,13 +113,17 @@ const enqueueSchemaChildren = (
       for (const name in child) {
         if (!Object.hasOwn(child, name)) continue;
         const item = child[name];
-        if (isRecord(item)) pending.push({ value: item, scope });
+        if (isRecord(item))
+          pending.push({ value: item, scope, path: [...path, key, name] });
       }
     } else if (schemaArrays.has(key)) {
-      if (Array.isArray(child)) pushObjectChildren(child, scope, pending);
+      if (Array.isArray(child))
+        pushObjectChildren(child, scope, [...path, key], pending);
     } else if (schemaChildren.has(key)) {
-      if (Array.isArray(child)) pushObjectChildren(child, scope, pending);
-      else if (isRecord(child)) pending.push({ value: child, scope });
+      if (Array.isArray(child))
+        pushObjectChildren(child, scope, [...path, key], pending);
+      else if (isRecord(child))
+        pending.push({ value: child, scope, path: [...path, key] });
     }
   }
 };
@@ -139,14 +163,19 @@ export class JsonSchemaReferences {
       dialect: dialectOf(root, "draft-2020-12"),
     };
     if (baseUri !== undefined) this.#identities.set(baseUri, this.rootScope);
-    const pending: { value: unknown; scope: JsonSchemaScope }[] = [
-      { value: root as unknown, scope: this.rootScope },
+    this.#registerEmbeddedScopes(root);
+    this.#collectReferenceSites(root);
+  }
+
+  #registerEmbeddedScopes(root: SchemaObject): void {
+    const pending: PendingNode[] = [
+      { value: root as unknown, scope: this.rootScope, path: [] },
     ];
     const visited = new WeakMap<JsonSchemaScope, WeakSet<object>>();
     while (pending.length > 0) {
-      const { value, scope: parent } = pending.pop()!;
+      const { value, scope: parent, path } = pending.pop()!;
       if (!isRecord(value)) continue;
-      const scope = this.#scope(value, parent);
+      const scope = this.#scope(value, parent, path);
       if (scope === undefined) continue;
       let seen = visited.get(scope);
       if (seen === undefined) {
@@ -155,15 +184,71 @@ export class JsonSchemaReferences {
       }
       if (seen.has(value)) continue;
       seen.add(value);
-      this.#recordReferenceSites(value, scope, pending);
-      enqueueSchemaChildren(value, scope, pending);
+      enqueueSchemaChildren(
+        value,
+        scope,
+        scope === parent ? path : [],
+        pending,
+      );
+    }
+  }
+
+  #collectReferenceSites(root: SchemaObject): void {
+    const pending: PendingNode[] = [
+      { value: root as unknown, scope: this.rootScope, path: [] },
+    ];
+    const visited = new WeakMap<JsonSchemaScope, WeakSet<object>>();
+    let deferredExternal: DeferredExternalReference[] = [];
+    while (pending.length > 0 || deferredExternal.length > 0) {
+      while (pending.length > 0) {
+        const { value, scope: parent, path } = pending.pop()!;
+        if (!isRecord(value)) continue;
+        const scope = this.#scope(value, parent, path);
+        if (scope === undefined) continue;
+        let seen = visited.get(scope);
+        if (seen === undefined) {
+          seen = new WeakSet();
+          visited.set(scope, seen);
+        }
+        if (seen.has(value)) continue;
+        seen.add(value);
+        this.#recordReferenceSites(value, scope, pending, deferredExternal);
+        enqueueSchemaChildren(
+          value,
+          scope,
+          scope === parent ? path : [],
+          pending,
+        );
+      }
+      if (deferredExternal.length === 0) break;
+      const remaining: DeferredExternalReference[] = [];
+      let progressed = false;
+      for (const entry of deferredExternal) {
+        const target = this.resolve(entry.scope, entry.reference);
+        if (target.kind === "target" && isRecord(target.value)) {
+          pending.push({
+            value: target.value,
+            scope: target.scope ?? entry.scope,
+            path: target.path,
+          });
+          progressed = true;
+        } else if (
+          target.kind === "unresolved" &&
+          target.reason === "external"
+        ) {
+          remaining.push(entry);
+        }
+      }
+      deferredExternal = remaining;
+      if (!progressed) break;
     }
   }
 
   #recordReferenceSites(
     value: SchemaObject,
     scope: JsonSchemaScope,
-    pending: { value: unknown; scope: JsonSchemaScope }[],
+    pending: PendingNode[],
+    deferredExternal: DeferredExternalReference[],
   ): void {
     for (const keyword of referenceKeywords) {
       if (!Object.hasOwn(value, keyword) || typeof value[keyword] !== "string")
@@ -173,7 +258,13 @@ export class JsonSchemaReferences {
       if (keyword !== "$ref") continue;
       const target = this.resolve(scope, reference);
       if (target.kind === "target" && isRecord(target.value))
-        pending.push({ value: target.value, scope });
+        pending.push({
+          value: target.value,
+          scope: target.scope ?? scope,
+          path: target.path,
+        });
+      else if (target.kind === "unresolved" && target.reason === "external")
+        deferredExternal.push({ scope, reference });
     }
   }
 
@@ -191,6 +282,7 @@ export class JsonSchemaReferences {
   #scope(
     schema: SchemaObject,
     parent: JsonSchemaScope,
+    parentPath?: readonly string[],
   ): JsonSchemaScope | undefined {
     if (schema === parent.root) return parent;
     if (schema.$id === undefined) return parent;
@@ -201,13 +293,7 @@ export class JsonSchemaReferences {
       this.#scopes.set(schema, cached);
     }
     let scope: JsonSchemaScope | undefined;
-    if (
-      typeof schema.$id === "string" &&
-      schema.$id !== "" &&
-      (!schema.$id.includes("#") ||
-        (schema.$id !== "#" &&
-          schema.$id.indexOf("#") === schema.$id.length - 1))
-    ) {
+    if (isValidResourceId(schema.$id)) {
       let baseUri: string | undefined;
       try {
         if (parent.baseUri !== undefined || URL.canParse(schema.$id)) {
@@ -220,6 +306,7 @@ export class JsonSchemaReferences {
           baseUri,
           dialect: dialectOf(schema, parent.dialect),
           parent,
+          ...(parentPath === undefined ? {} : { parentPath }),
         };
         let identities = this.#identities;
         if (baseUri === undefined) {
@@ -270,7 +357,12 @@ export class JsonSchemaReferences {
       const cached = cachedByRef.get(reference);
       if (
         cached !== undefined &&
-        !(cached.kind === "unresolved" && cached.reason === "external")
+        !(cached.kind === "unresolved" && cached.reason === "external") &&
+        !(
+          (cached.kind === "target" || cached.kind === "anchor") &&
+          cached.scope !== undefined &&
+          this.enter(cached.scope.root, cached.scope) === undefined
+        )
       )
         return cached;
     } else {
@@ -283,7 +375,8 @@ export class JsonSchemaReferences {
       if (resource !== undefined) {
         const fragment = reference.split("#", 2)[1] ?? "";
         const local = resolveLocalReference(resource, `#${fragment}`);
-        if (local.kind === "target") resolved = local;
+        if (local.kind === "target" || local.kind === "anchor")
+          resolved = local;
       }
     }
     cachedByRef.set(reference, resolved);
@@ -332,7 +425,7 @@ const resolveLocalReference = (
   }
   if (fragment === "")
     return { kind: "target", value: scope.root, path: [], scope };
-  if (!fragment.startsWith("/")) return { kind: "anchor" };
+  if (!fragment.startsWith("/")) return { kind: "anchor", scope };
   let value: unknown = scope.root;
   if (jsonPointerSyntaxProblem(fragment) !== null)
     return { kind: "unresolved", reason: "pointer" };

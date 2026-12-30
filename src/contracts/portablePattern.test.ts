@@ -604,12 +604,88 @@ describe("output pattern normalization for non-subschema reference containers", 
       definitions: {
         examples: { type: "integer" },
       },
+      anyOf: [{ type: "object" }],
+      items: [{ type: "string" }],
       properties: {
         const: { $ref: "#/$defs/default" },
         enum: { $ref: "#/definitions/examples" },
         alias: { $ref: "#/properties/const" },
+        branch: { $ref: "#/anyOf/0" },
+        tupleItem: { $ref: "#/items/0" },
       },
     };
     expect(presentOutputJsonSchema(canonical)).toBe(canonical);
   });
+
+  it("normalizes numeric object keys under non-array schema children", () => {
+    const canonical = {
+      type: "object",
+      $defs: {
+        default: {
+          additionalProperties: {
+            "0": { type: "string", pattern: lookAround },
+          },
+        },
+      },
+      properties: {
+        value: { $ref: "#/$defs/default/additionalProperties/0" },
+      },
+      required: ["value"],
+    };
+    const presented = presentOutputJsonSchema(canonical);
+    expect(presented).not.toHaveProperty(["properties", "value", "$ref"]);
+    expect(presented).toHaveProperty(
+      ["properties", "value", "description"],
+      expect.stringContaining("reduced form"),
+    );
+
+    const compacted = compactAdvertisedOutputSchema(presented, 4096);
+    const violations = advertisedSchemaPatterns(compacted.schema).flatMap(
+      ({ pattern }) => portablePatternViolations(pattern),
+    );
+    expect(violations).toEqual([]);
+    const validate = draft2020.compile(compacted.schema);
+    expect(validate({ value: "con" })).toBe(true);
+    expect(validate({ value: "abc" })).toBe(true);
+  });
+
+  it.each(["with-root-id", "relative-only"] as const)(
+    "reduces references to embedded resources removed with opaque conditionals (%s)",
+    (mode) => {
+      const canonical = {
+        ...(mode === "with-root-id"
+          ? { $id: "https://example.test/root.json" }
+          : {}),
+        type: "object",
+        components: {
+          schemas: {
+            NonPortable: { type: "string", pattern: lookAround },
+          },
+        },
+        if: {
+          properties: {
+            kind: { $ref: "#/components/schemas/NonPortable" },
+          },
+        },
+        then: {
+          $id: "branch.json",
+          type: "string",
+        },
+        properties: {
+          kind: { type: "string" },
+          outside: { $ref: "branch.json" },
+        },
+      };
+      const presented = presentOutputJsonSchema(canonical);
+      expect(presented).not.toHaveProperty("if");
+      expect(presented).not.toHaveProperty("then");
+      expect(presented).not.toHaveProperty(["properties", "outside", "$ref"]);
+      expect(presented).toHaveProperty(
+        ["properties", "outside", "description"],
+        expect.stringContaining("reduced form"),
+      );
+      const validate = new Ajv2020({ strict: false }).compile(presented);
+      expect(validate({ kind: "con", outside: "abc" })).toBe(true);
+    },
+  );
 });
