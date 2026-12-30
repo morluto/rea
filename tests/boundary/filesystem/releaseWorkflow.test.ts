@@ -20,7 +20,10 @@ import { z } from "zod";
 
 import { releaseProposalSearchDepth } from "../../../scripts/lib/release-proposal.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { scriptImportClosure } from "../../support/scriptImportClosure.js";
+import {
+  releaseVerifierSources,
+  scriptImportClosure,
+} from "../../support/scriptImportClosure.js";
 import {
   commitWorkflowInputs,
   filteredWorkflowCheckout,
@@ -319,12 +322,9 @@ it("keeps verifier sources in both read-only package checkouts", async () => {
     "sparse-checkout-cone-mode": false,
   });
   const rules = z.string().parse(checkout?.["sparse-checkout"]);
-  const closure = await scriptImportClosure([
-    "scripts/prepare.mjs",
+  const closure = await releaseVerifierSources([
     "scripts/ci/verified-package.mjs",
-    "scripts/verify-release-artifact.mjs",
     "scripts/ci/npm-release.mjs",
-    "scripts/verify-published-package.mjs",
   ]);
   expect(closure).toEqual(
     expect.arrayContaining([
@@ -373,6 +373,7 @@ it("keeps verifier sources in both read-only package checkouts", async () => {
     "tests/support/workflowGit.ts",
     "native/windows/src/addon.cc",
     "bridge/hopper_bridge.py",
+    "bridge/process/rea-process-token-reader",
     ".agents/skills/reverse-engineer-anything/SKILL.md",
     "docs/releases/notes.json",
     "website/worker.mjs",
