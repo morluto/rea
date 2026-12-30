@@ -173,3 +173,41 @@ describe("open_binary load input pairing", () => {
     ).toBeUndefined();
   });
 });
+
+describe("open_binary ESP flash address spelling", () => {
+  const parseFlash = (flash_offset: string, partition_table_offset?: string) =>
+    openBinaryInputSchema.safeParse({
+      path: "/tmp/dump.bin",
+      format: "esp-flash-image",
+      flash_offset,
+      ...(partition_table_offset === undefined
+        ? {}
+        : { partition_table_offset }),
+    });
+
+  it("accepts an uppercase 0X prefix as the same flash addresses", () => {
+    const lower = parseFlash("0x1000", "0x8000");
+    const upper = parseFlash("0X1000", "0X8000");
+    expect(upper.success).toBe(true);
+    if (!lower.success || !upper.success) return;
+    expect(openBinaryTargetSelection(upper.data)).toEqual(
+      openBinaryTargetSelection(lower.data),
+    );
+    expect(openBinaryTargetSelection(upper.data)).toMatchObject({
+      espFlash: { flashOffset: 0x1000, partitionTableOffset: 0x8000 },
+    });
+  });
+
+  it.each(["0x", "0X", "0x100000000", "0X100000000", "0x1G", "1000"])(
+    "refuses the malformed flash address %j",
+    (flash_offset) => {
+      const parsed = parseFlash(flash_offset);
+      expect(parsed.success).toBe(false);
+      if (parsed.success) return;
+      expect(parsed.error.issues[0]).toMatchObject({
+        path: ["flash_offset"],
+        message: expect.stringContaining("hexadecimal flash address"),
+      });
+    },
+  );
+});
