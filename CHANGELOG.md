@@ -3,7 +3,6 @@
 ## Unreleased
 
 - Let a cancelled JVM member page read return while a previous file close is retried. [#26916](https://github.com/morluto/rea/pull/26916) Thanks @XiaoBinGan.
-- Let cancelled UEFI firmware inspections return while a previous file close finishes. [#26922](https://github.com/morluto/rea/pull/26922) Thanks @XiaoBinGan.
 
 - Let cancelled ELF note, dependency, unwind, build-config and kernel-module inspections return while a previous file close finishes. [#26897](https://github.com/morluto/rea/pull/26897) Thanks @XiaoBinGan.
 
@@ -36,6 +35,8 @@
 - Let cancelled Solidity ABI and metadata requests return while a previous file close finishes.
 
 - Check DX10 DDS payload sizes for packed AYUV, Y410 and Y416 and for single-level NV12, P010 and P016 textures and arrays. [#26198](https://github.com/morluto/rea/pull/26198) Thanks @ShuaixinHuang.
+
+- Let cancelled UEFI firmware inspections return while a previous file close finishes. [#26922](https://github.com/morluto/rea/pull/26922) Thanks @XiaoBinGan. [#26922](https://github.com/morluto/rea/pull/26922) Thanks @XiaoBinGan.
 
 - Keep DDS volume payloads visible without estimating their size when the DX10 array count is invalid. [#26872](https://github.com/morluto/rea/pull/26872) Thanks @2SinceJuly.
 

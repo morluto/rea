@@ -2530,6 +2530,10 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
           UEFI_PROVIDER,
           "waits for committed output finalization during late cancellation and retries retained cleanup",
         ),
+        test(
+          "tests/boundary/uefi/retainedCleanupCancellation.test.ts",
+          "cancels UEFI inspection while a retained descriptor closes",
+        ),
       ),
       cleanup: covered(
         test(
