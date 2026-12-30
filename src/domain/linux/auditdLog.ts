@@ -49,12 +49,25 @@ export interface AuditdLogInventory {
   readonly limitations: readonly string[];
 }
 
-interface PendingEvent {
+interface AuditEventIdentity {
   readonly node: string | undefined;
-  readonly millisText: string;
   readonly seconds: number;
   readonly millis: number;
   readonly serial: number;
+}
+
+const precedes = (
+  candidate: AuditEventIdentity,
+  maximum: AuditEventIdentity,
+): boolean => {
+  if (candidate.seconds !== maximum.seconds)
+    return candidate.seconds < maximum.seconds;
+  if (candidate.millis !== maximum.millis)
+    return candidate.millis < maximum.millis;
+  return candidate.serial < maximum.serial;
+};
+
+interface PendingEvent extends AuditEventIdentity {
   recordCount: number;
   readonly typeCounts: Map<string, number>;
   readonly omittedTypeLabels: Set<string>;
@@ -67,8 +80,8 @@ interface PendingEvent {
   interleaved: boolean;
 }
 
-const eventId = (event: PendingEvent): string =>
-  `${event.node === undefined ? "" : `${identityNode(event.node)} `}${String(event.seconds)}.${event.millisText.padStart(3, "0")}:${String(event.serial)}`;
+const eventId = (event: AuditEventIdentity): string =>
+  `${event.node === undefined ? "" : `${identityNode(event.node)} `}${String(event.seconds)}.${String(event.millis).padStart(3, "0")}:${String(event.serial)}`;
 
 const sortedCounts = (counts: Map<string, number>): AuditEventTypeCount[] =>
   [...counts]
@@ -147,7 +160,7 @@ class AuditdLogScanner extends AuditLogLines {
   #tailOverCount = false;
   #tailIdentityOmitted = false;
   #skippedRecordCount = 0;
-  readonly #maxIdentityByNode = new Map<string, string>();
+  readonly #maxIdentityByNode = new Map<string, AuditEventIdentity>();
   #orderingNodeOmitted = false;
   #lastEventKey: string | null = null;
 
@@ -288,10 +301,8 @@ class AuditdLogScanner extends AuditLogLines {
       return;
     }
     const seconds = Number(match.groups["sec"]);
-    const millisText = match.groups["millis"]!;
-    const millis = Number(millisText);
+    const millis = Number(match.groups["millis"]);
     const serial = Number(match.groups["serial"]);
-    const node = match.groups["node"];
     const type = match.groups["type"]!;
     if (![seconds, millis, serial].every(Number.isSafeInteger)) {
       this.#diagnose(
@@ -312,18 +323,9 @@ class AuditdLogScanner extends AuditLogLines {
       this.#typeCounts.set(type, 1);
     else this.#omittedTypeCount += 1;
 
-    const key = occurrenceKey(node, seconds, millis, serial);
-    const identity = `${String(seconds).padStart(12, "0")}.${millisText.padStart(3, "0")}:${String(serial).padStart(12, "0")}`;
-    const nodeKey = node ?? "";
-    const maxIdentity = this.#maxIdentityByNode.get(nodeKey);
-    if (maxIdentity === undefined || identity >= maxIdentity) {
-      if (
-        maxIdentity !== undefined ||
-        this.#maxIdentityByNode.size < AUDITD_ORDERING_NODE_LIMIT
-      )
-        this.#maxIdentityByNode.set(nodeKey, identity);
-      else this.#orderingNodeOmitted = true;
-    } else this.#outOfOrderCount += 1;
+    const identity = { node: match.groups["node"], seconds, millis, serial };
+    const key = occurrenceKey(identity);
+    this.#trackOrder(identity);
 
     const existing = this.#events.get(key);
     if (
@@ -349,11 +351,7 @@ class AuditdLogScanner extends AuditLogLines {
     const event =
       existing ??
       ({
-        node,
-        millisText,
-        seconds,
-        millis,
-        serial,
+        ...identity,
         recordCount: 0,
         typeCounts: new Map(),
         typeOmissionCounted: false,
@@ -386,6 +384,23 @@ class AuditdLogScanner extends AuditLogLines {
     if (!duplicate) this.#tallyEventType(event, type);
     event.recordCount += 1;
     event.lastLine = this.lineNumber;
+  }
+
+  #trackOrder(identity: AuditEventIdentity): void {
+    const node = identity.node ?? "";
+    const maximum = this.#maxIdentityByNode.get(node);
+    if (maximum !== undefined && precedes(identity, maximum)) {
+      this.#outOfOrderCount += 1;
+      return;
+    }
+    if (
+      maximum === undefined &&
+      this.#maxIdentityByNode.size >= AUDITD_ORDERING_NODE_LIMIT
+    ) {
+      this.#orderingNodeOmitted = true;
+      return;
+    }
+    this.#maxIdentityByNode.set(node, identity);
   }
 
   #tallyEventType(event: PendingEvent, type: string): void {
@@ -450,12 +465,7 @@ class AuditdLogScanner extends AuditLogLines {
   }
 }
 
-const occurrenceKey = (
-  node: string | undefined,
-  seconds: number,
-  millis: number,
-  serial: number,
-) =>
+const occurrenceKey = ({ node, seconds, millis, serial }: AuditEventIdentity) =>
   `${node ?? ""}\u0000${String(seconds)}.${String(millis)}:${String(serial)}`;
 
 export const hasAuditdLogRecord = (
