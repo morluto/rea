@@ -268,13 +268,18 @@ export class EvidenceLedger {
   }
 
   import(input: unknown): ImportResult {
-    return finishLedgerSteps(this.#importSteps(input, false));
+    return finishLedgerSteps(this.#importSteps(input, false, "commit"));
+  }
+
+  checkImport(input: EvidenceBundle): Result<null, AnalysisError> {
+    const checked = finishLedgerSteps(this.#importSteps(input, false, "check"));
+    return checked.ok ? ok(null) : checked;
   }
 
   *importSteps(input: unknown): Generator<void, ImportResult> {
     for (;;) {
       const revision = this.#bundleRevision;
-      const attempt = this.#importSteps(input, true);
+      const attempt = this.#importSteps(input, true, "commit");
       try {
         while (revision === this.#bundleRevision) {
           const step = attempt.next();
@@ -290,6 +295,7 @@ export class EvidenceLedger {
   *#importSteps(
     input: unknown,
     cooperative: boolean,
+    mode: "check" | "commit",
   ): Generator<void, ImportResult> {
     if (!isImmutableEvidenceBundle(input)) {
       const headroom = admitInvestigationAuthentication(
@@ -353,9 +359,11 @@ export class EvidenceLedger {
         );
         if (!admitted.ok) return admitted;
         if (cooperative) yield;
-        for (const evidence of recordChanges.values())
-          this.#records.set(evidence.evidence_id, evidence);
-        this.#commitAccounting(admitted.value);
+        if (mode === "commit") {
+          for (const evidence of recordChanges.values())
+            this.#records.set(evidence.evidence_id, evidence);
+          this.#commitAccounting(admitted.value);
+        }
       }
       return ok({
         recordsAdded,
@@ -420,8 +428,10 @@ export class EvidenceLedger {
       );
     }
     if (cooperative) yield;
-    this.#commit(checked.value);
-    this.#commitAccounting(admitted.value, checked.value);
+    if (mode === "commit") {
+      this.#commit(checked.value);
+      this.#commitAccounting(admitted.value, checked.value);
+    }
     return ok({
       recordsAdded,
       unknownsAdded,

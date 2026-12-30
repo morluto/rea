@@ -417,6 +417,12 @@ export abstract class BinarySessionRecords {
     return ok({ target, profile });
   }
 
+  protected checkSnapshotEvidence(
+    snapshot: AnalysisSnapshot,
+  ): Result<null, AnalysisError> {
+    return this.#records.checkEvidenceMerge(snapshot.evidence_bundle);
+  }
+
   importAnalysisSnapshot(
     snapshot: AnalysisSnapshot,
   ): Result<number, AnalysisError> {

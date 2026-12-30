@@ -1046,6 +1046,160 @@ describe("replay of exact immutable calls", () => {
 });
 
 describe("snapshot switch rollback", () => {
+  it.each([
+    ["keeps live edits when history conflicts", "live"],
+    ["keeps live edits when a busy engine's history conflicts", "busy"],
+    [
+      "keeps live edits when an unreachable engine's history conflicts",
+      "unreachable",
+    ],
+    ["replaces an exited engine when history conflicts", "exited"],
+    [
+      "replaces an exited engine beside a helper without health",
+      "exited beside helper",
+    ],
+    ["switches when history is compatible", "compatible history"],
+    [
+      "restores the first target when cancelled during retirement",
+      "cancelled during retirement",
+    ],
+  ] as const)("%s", async (_name, scenario) => {
+    const [first] = await createBinarySessionTargets();
+    const second = join(dirname(first), "replacement.hop");
+    await copyFile(first, second);
+    const compatible =
+      scenario === "compatible history" ||
+      scenario === "cancelled during retirement";
+    const incoming = createTestBinarySession(createCacheProvider([]));
+    onTestFinished(() => incoming.close().then(() => undefined));
+    expect((await incoming.open(second)).ok).toBe(true);
+    recordNetworkReachabilityUnknown(incoming, compatible ? "medium" : "high");
+    const snapshot = incoming.exportAnalysisSnapshot();
+    if (!snapshot.ok) throw snapshot.error;
+    expect((await incoming.close()).ok).toBe(true);
+
+    const controller = new AbortController();
+    const running = new Set<number>();
+    let started = 0;
+    let exited = false;
+    const provider = createCacheProvider([]);
+    provider.createClient = () => {
+      const instance = ++started;
+      running.add(instance);
+      let name = "original name";
+      return {
+        execute: async (operation, args) => {
+          if (instance === 1 && exited) return err(new HopperStartError());
+          if (operation === "set_address_name") {
+            if (typeof args.name !== "string") throw new Error("Expected name");
+            name = args.name;
+            return ok(true);
+          }
+          return ok(operation === "address_name" ? name : null);
+        },
+        operationHealthSnapshot: () => {
+          const state = exited
+            ? "exited"
+            : scenario === "busy" || scenario === "unreachable"
+              ? scenario
+              : "idle";
+          return {
+            state: instance === 1 ? state : "idle",
+            stage: null,
+            retryAction: null,
+            exitCode: null,
+            requests: [],
+          };
+        },
+        close: async () => {
+          running.delete(instance);
+          if (instance === 1 && scenario === "cancelled during retirement")
+            controller.abort();
+          return resultOk(null);
+        },
+      };
+    };
+    const helperIdentity = {
+      ...createFixtureProviderIdentity(),
+      id: "helper",
+    };
+    const helper: AnalysisProvider = {
+      identity: () => helperIdentity,
+      capabilities: () => [
+        {
+          provider: helperIdentity,
+          operation: "procedure_info",
+          available: true,
+          reason: null,
+          cachePolicy: "live",
+          effects: noProviderEffects(),
+          limitations: [],
+        },
+      ],
+      createClient: () => ({
+        execute: async () => ok(null),
+        close: async () => resultOk(null),
+      }),
+    };
+    const withHelper = scenario === "exited beside helper";
+    const session = createTestBinarySession(provider, {
+      auxiliaryProviders: withHelper ? [helper] : [],
+    });
+    onTestFinished(() => session.close().then(() => undefined));
+    expect((await session.open(first)).ok).toBe(true);
+    if (withHelper)
+      expect((await session.execute("procedure_info", {})).ok).toBe(true);
+    recordNetworkReachabilityUnknown(session, "medium");
+    const query = { address: "0x1000", document: "fixture" };
+    const edit = "analyst name";
+    expect(
+      (await session.execute("set_address_name", { ...query, name: edit })).ok,
+    ).toBe(true);
+    const readName = async () => {
+      const read = await session.execute("address_name", query);
+      if (!read.ok) throw read.error;
+      return read.value.result;
+    };
+    expect(await readName()).toBe(edit);
+    const before = await session.status();
+    const ledger = session.exportEvidenceBundle();
+    if (scenario === "exited" || withHelper) {
+      exited = true;
+      running.delete(1);
+      expect((await session.execute("address_name", query)).ok).toBe(false);
+    }
+
+    const switched = await session.open(second, {
+      signal: controller.signal,
+      snapshot: snapshot.value,
+    });
+    if (scenario === "compatible history") {
+      expect(switched).toMatchObject({ ok: true, value: { path: second } });
+    } else {
+      if (switched.ok) throw new Error("Expected refused switch");
+      expect(switched.selection).toMatchObject({ kind: "binary", path: first });
+      expect(projectAnalysisError(switched.error)).toMatchObject(
+        compatible
+          ? { code: "cancelled" }
+          : {
+              code: "evidence_integrity_mismatch",
+              details: { reason: "Conflicting unknown revision" },
+            },
+      );
+      expect(session.exportEvidenceBundle()).toEqual(ledger);
+      if (exited || compatible) {
+        expect(await readName()).toBe("original name");
+        expect([...running]).toEqual([2]);
+      } else {
+        expect.soft(await session.status()).toEqual(before);
+        expect(await readName()).toBe(edit);
+        expect([...running]).toEqual([1]);
+      }
+    }
+    expect((await session.close()).ok).toBe(true);
+    expect(running.size).toBe(0);
+  });
+
   it("retains the previous cache when a target switch snapshot conflicts", async () => {
     const [first] = await createBinarySessionTargets();
     const directory = await createTestTempDirectory("rea-session-copy-");

@@ -136,6 +136,10 @@ export class InvestigationRecords
     return this.#evidence.snapshotBundle(operation, signal);
   }
 
+  checkEvidenceMerge(bundle: EvidenceBundle): Result<null, AnalysisError> {
+    return this.#evidence.checkImport(bundle);
+  }
+
   mergeEvidenceBundle(
     bundle: unknown,
   ): Result<EvidenceImportDelta, AnalysisError> {
