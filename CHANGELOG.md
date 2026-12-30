@@ -62,6 +62,8 @@
 
 - Keep a Copilot project server visible beside invalid entries. Update owned registrations in place and remove only REA-owned entries when a file uses both top-level and wrapped servers. [#25635](https://github.com/morluto/rea/pull/25635).
 
+- Keep the browser connection open until target cleanup finishes when two callers close the same session. Both callers now receive the same cleanup result.
+
 - Resolve local Electron renderer URLs with backslashes in the query or fragment while keeping the original URL in the report. [#829](https://github.com/morluto/rea/issues/829).
 
 - Preserve the exclusive upper OS version in macOS installer package reports when a Distribution declares `before`. [#25674](https://github.com/morluto/rea/pull/25674). Thanks @2SinceJuly.
