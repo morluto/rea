@@ -68,7 +68,7 @@ export const bashCompletionInput = (
       if (atCursor && joined.endsWith(fragment))
         replacementPrefix = joined.slice(0, joined.length - fragment.length);
     } else {
-      assembled.push(atCursor ? (words[position] ?? word) : word);
+      assembled.push(cursorBeforeWordBreak ? (words[position] ?? word) : word);
     }
     end = start + word.length;
   }

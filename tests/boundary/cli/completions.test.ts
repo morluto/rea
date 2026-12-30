@@ -337,6 +337,23 @@ it("signals native Nushell fallback after the end-of-options marker", () => {
   ).toEqual([{ value: "--format=json" }, { value: "--format=jsonl" }]);
 });
 
+it.each([
+  ["mcp d", "d", ["mcp", "dZZ"], "doctor"],
+  ["mcp doctor --hel", "--hel", ["mcp", "doctor", "--helZZ"], "--help"],
+  ["mcp doctor --format y", "y", ["mcp", "doctor", "--format", "yZZ"], "yaml"],
+  [
+    "mcp doctor --format=y",
+    "y",
+    ["mcp", "doctor", "--format", "=", "yZZ"],
+    "yaml",
+  ],
+])(
+  "completes only the Bash text through the cursor in %s",
+  (line, fragment, words, expected) => {
+    expect(completeBash(line, fragment, words)).toBe(expected);
+  },
+);
+
 it("preserves command scope and the replacement fragment in Bash inline words", () => {
   expect(
     completeBash("--filter-output=mcp instructions --target-format=r", "r", [

@@ -204,16 +204,19 @@ export const createCliCompletions = (
     }
     const previousIsValue = before.length > 0 && isValue(before.length - 1);
     const previous = before.at(-1);
-    const inlineOutputValue =
-      current.startsWith("--") &&
-      current.includes("=") &&
-      !previousIsValue &&
+    const pendingOutputValue =
       previous !== undefined &&
+      !previousIsValue &&
       VALUED_OUTPUT_FLAGS.has(previous);
+    const suppressOutputValueCandidates =
+      pendingOutputValue &&
+      (previous !== "--format" ||
+        (current.startsWith("--") && current.includes("=")));
     const input = [cli.name, ...before, current];
     const doctor = before[0] === "mcp" && before[1] === "doctor";
     const candidates =
-      inlineOutputValue || (previousIsValue && !current.startsWith("-"))
+      suppressOutputValueCandidates ||
+      (previousIsValue && !current.startsWith("-"))
         ? []
         : completeWords(
             completionCommands(cli, rootCompletions),
