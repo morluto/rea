@@ -13,6 +13,13 @@ it("preserves the exact object ID and a size beyond JSON safe integers", () => {
   expect(parse(pointer)).toEqual({ oid, sizeBytes: "9223372036854775807" });
 });
 
+it("preserves the exact object ID and size in a CRLF pointer", () => {
+  expect(parse(pointer.replaceAll("\n", "\r\n"))).toEqual({
+    oid,
+    sizeBytes: "9223372036854775807",
+  });
+});
+
 it.each(["https://hawser.github.com/spec/v1", "http://git-media.io/v/2"])(
   "accepts legacy version %s with a well-formed extension",
   (legacy) => {
@@ -26,6 +33,7 @@ it.each([
   pointer.replace("5807", "5808"),
   pointer.replace(oid, oid.toUpperCase()),
   pointer.slice(0, -1),
+  pointer.replaceAll("\n", "\r"),
   pointer + "unrelated text\n",
   pointer.replace(version, `${version}ext-0-a ${oid}\next-0-b ${oid}\n`),
   pointer.replace(version, `${version}ext-0-${"x".repeat(1024)} ${oid}\n`),

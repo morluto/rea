@@ -36,7 +36,8 @@ export const parseGitLfsPointer = (
     return undefined;
   const text = decodeUtf8PreservingBomOrNull(prefix.subarray(0, fileSize));
   if (text === null || !text.endsWith("\n")) return undefined;
-  const lines = text.slice(0, -1).split("\n");
+  const lines = text.split(/\r?\n/u);
+  lines.pop();
   const oid = OID.exec(lines.at(-2) ?? "")?.[1];
   const sizeBytes = SIZE.exec(lines.at(-1) ?? "")?.[1];
   if (

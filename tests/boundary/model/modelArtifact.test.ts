@@ -1755,6 +1755,22 @@ it.each([
 
 const currentPointer = lfsPointer("https://git-lfs.github.com/spec/v1");
 
+it("reports materialization recovery for a CRLF Git LFS pointer", async () => {
+  const result = await inspectFixtureHeader(
+    Buffer.from(currentPointer.replaceAll("\n", "\r\n")),
+  );
+  expect(result).toMatchObject({
+    ok: false,
+    error: {
+      failure: {
+        kind: "unsupported",
+        format: "model",
+        detail: expect.stringContaining(`${lfsId} (9007199254740993 bytes)`),
+      },
+    },
+  });
+});
+
 it.each([
   ["unknown version", lfsPointer("https://example.test/spec/v1")],
   ["incomplete object id", currentPointer.replace(lfsId, "sha256:abc")],
