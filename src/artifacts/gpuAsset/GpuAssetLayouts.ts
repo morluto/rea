@@ -190,6 +190,7 @@ export const ddsLayout = (
     dx10 === null
       ? (caps2 & DDSCAPS2_VOLUME) !== 0
       : dx10.resource_dimension === D3D10_RESOURCE_DIMENSION_TEXTURE3D;
+  const invalidVolumeArray = volume && dx10 !== null && dx10.array_size !== 1;
   const depth = volume ? Math.max(1, u32(24)) : 1;
   const declaredMips = Math.max(1, u32(28));
   const mips = declaredMips <= MAX_LEVELS ? declaredMips : undefined;
@@ -212,7 +213,7 @@ export const ddsLayout = (
     !pitchDeclared ||
     u32(20) === ddsRowBytes(width, unit);
   const expected =
-    mips === undefined || !rowsUnpadded
+    invalidVolumeArray || mips === undefined || !rowsUnpadded
       ? null
       : ddsExpectedBytes(width, height, depth, mips, layers, unit);
   const payloadOffset = hasDx10 ? 148 : 128;
@@ -235,7 +236,11 @@ export const ddsLayout = (
     limitations.push(
       `DDS numeric FourCC ${String(u32(84))} can name a D3DFORMAT or DXGI_FORMAT. The payload size was not derived.`,
     );
-  if (expected === null && (!ambiguousFourCc || mips === undefined))
+  if (invalidVolumeArray)
+    limitations.push(
+      `DDS 3D textures require arraySize 1. The DX10 header declares ${String(dx10.array_size)}; the payload size was not derived.`,
+    );
+  else if (expected === null && (!ambiguousFourCc || mips === undefined))
     limitations.push(
       mips === undefined
         ? `The DDS header declares ${String(declaredMips)} mip levels, more than ${String(MAX_LEVELS)}; the payload size was not derived.`
@@ -276,7 +281,8 @@ export const ddsLayout = (
             },
           ],
     limitations,
-    regionsExamined: ambiguousFourCc ? "unknown" : "complete",
+    regionsExamined:
+      invalidVolumeArray || ambiguousFourCc ? "unknown" : "complete",
   };
 };
 

@@ -1,12 +1,33 @@
 import { describe, expect, it } from "vitest";
 
-import { glbLayout } from "./GpuAssetLayouts.js";
-import { GLB_IMAGE, glbWithJson } from "./gpuAsset.fixture.js";
+import { ddsLayout, glbLayout } from "./GpuAssetLayouts.js";
+import { ddsDx10Fixture, GLB_IMAGE, glbWithJson } from "./gpuAsset.fixture.js";
 
 const readGlb = (bytes: Buffer) =>
   glbLayout(bytes.subarray(0, 4096), bytes.length, (offset, length) =>
     Promise.resolve(bytes.subarray(offset, offset + length)),
   );
+
+describe("DDS DX10 volume array size", () => {
+  it.each([0, 1, 2])("checks a 3D texture with arraySize %i", (layers) => {
+    const bytes = ddsDx10Fixture(98, 32, { width: 4, height: 4, layers });
+    bytes.writeUInt32LE(bytes.readUInt32LE(8) | 0x800000, 8);
+    bytes.writeUInt32LE(2, 24);
+    bytes.writeUInt32LE(0x200000, 112);
+    bytes.writeUInt32LE(4, 132);
+    const layout = ddsLayout(bytes, bytes.length);
+    expect(layout.metadata).toMatchObject({
+      dx10: { array_size: layers },
+      expected_payload_bytes: layers === 1 ? 32 : null,
+      extent_check: "consistent",
+    });
+    expect(layout.regionsExamined).toBe(layers === 1 ? "complete" : "unknown");
+    expect(layout.limitations).toEqual(
+      layers === 1 ? [] : [expect.stringContaining("arraySize")],
+    );
+    expect(layout.regions).toMatchObject([{ offset: 148, length: 32 }]);
+  });
+});
 
 describe("GLB JSON root and images member shape", () => {
   it.each([
