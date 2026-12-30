@@ -4,6 +4,8 @@ import { z } from "zod";
 import { expect, it } from "vitest";
 
 import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
+import * as setup from "../../../src/cli/setupCommands.js";
+import { CLI_COMMAND_REGISTRATIONS } from "../../../src/cli/cliCommandRegistrations.js";
 import { createCliShell } from "../../../src/cli/cliShell.js";
 import { createCliCompletions } from "../../../src/cli/completions.js";
 import type { CompletionShell } from "../../../src/cli/completionProtocol.js";
@@ -20,6 +22,8 @@ const registry = () => {
       procedure: z.string().optional(),
       provider: z.array(z.enum(["desktop_build", "other"])).default([]),
       labels: z.array(z.string()).optional(),
+      finite: z.union([z.enum(["a", "b"]), z.enum(["b", "c"])]).optional(),
+      open: z.union([z.enum(["a"]), z.string()]).optional(),
       fail_on: z.enum(["warning", "error"]).optional(),
       evidence_output: z.string().optional(),
       targetFormat: z.enum(["dos-com", "raw-binary"]).optional(),
@@ -202,6 +206,27 @@ it("completes one enum value per occurrence of a repeatable option", () => {
   ).toBe("desktop_build");
   expect(completeInstructions("--provider=desk=more")).toEqual([]);
   expect(completeInstructions("--labels=desk")).toEqual([]);
+});
+
+it.each([
+  { words: ["setup", "--client", "codex", "--client", "cur"], value: "cursor" },
+  { words: ["setup", "--skill-client", "sha"], value: "shared" },
+  { words: ["setup", "--skill-client=codex"], value: "--skill-client=codex" },
+  { words: ["doctor", "--client=gem"], value: "--client=gemini_cli" },
+])("completes canonical client names for $words", async ({ words, value }) => {
+  const registration = CLI_COMMAND_REGISTRATIONS.setup;
+  const cli = createCliShell({
+    selectedEnvironment: { COMPLETE: "bash" },
+    registrations: [{ registration, module: setup }],
+  });
+  const reply = await serveInProcessCli(cli, ["--", "rea", ...words]);
+  expect(reply.exitCode).toBe(0);
+  expect(reply.stdout).toBe(value);
+});
+
+it("deduplicates overlapping enum choices and leaves open unions unrestricted", () => {
+  expect(completeInstructions("--finite", "")).toEqual(["a", "b", "c"]);
+  expect(completeInstructions("--open", "")).toEqual([]);
 });
 
 it("distinguishes enum flags from values consumed by a previous option", () => {
