@@ -158,6 +158,29 @@ it("keeps every entry point and reports repeated names within a group", async ()
   ]);
 });
 
+it.each(["console_scripts", "gui_scripts"])(
+  "reports a shared launcher name when %s comes first",
+  async (first) => {
+    const second = first === "gui_scripts" ? "console_scripts" : "gui_scripts";
+    const path = `${DIST_INFO}/entry_points.txt`;
+    const report = await parse(
+      await pythonWheelFixture({
+        members: {
+          [path]: `[${first}]\nprobe = a:main\n[${second}]\nprobe = b:main\n`,
+        },
+      }),
+    );
+    expect(report.entry_points).toEqual([
+      { group: first, name: "probe", value: "a:main" },
+      { group: second, name: "probe", value: "b:main" },
+    ]);
+    expect(stateOf(report, path)).toBe("verified");
+    expect(report.limitations.filter((note) => note.includes(path))).toEqual([
+      expect.stringContaining("both console_scripts and gui_scripts"),
+    ]);
+  },
+);
+
 it("verifies deflated members against RECORD with each supported algorithm", async () => {
   const body = new TextEncoder().encode("x = 1\n".repeat(4096));
   const report = await parse(

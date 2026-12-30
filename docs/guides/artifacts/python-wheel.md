@@ -144,6 +144,11 @@ remain in `filename.build` and `wheel.build`.
 counts declarations after the first for each repeated name and points to the
 first repeat in `entry_points` (zero-based). Names are
 [case-sensitive](https://packaging.python.org/en/latest/specifications/entry-points/#file-format).
+REA separately counts distinct command names shared by `console_scripts`
+and `gui_scripts` and points to the first entry that completes a pair.
+Both groups use the [same scripts directory](https://packaging.python.org/en/latest/specifications/entry-points/#use-for-scripts),
+so two declarations can produce just one installed command. Reusing a
+command name in a plugin group does not trigger this warning.
 REA keeps every declared object reference without choosing a target or
 importing the package.
 

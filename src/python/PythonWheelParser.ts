@@ -92,6 +92,11 @@ export const WHEEL_LIMITATIONS = {
     { count, firstIndex }: PythonWheelEntryPointDuplicates,
   ): string =>
     `${String(count)} declaration(s) in ${JSON.stringify(path)} repeat an entry point name within the same group. The first repeat is at entry_points[${String(firstIndex)}]. REA keeps every parsed declaration without choosing a target.`,
+  sharedScriptNames: (
+    path: string,
+    { count, firstIndex }: PythonWheelEntryPointDuplicates,
+  ): string =>
+    `${String(count)} command name(s) in ${JSON.stringify(path)} appear in both console_scripts and gui_scripts. The first overlap is at entry_points[${String(firstIndex)}]. Both launchers can target the same installed path.`,
   malformedRecordRows: (count: number): string =>
     `${String(count)} RECORD row(s) do not have a path, an empty or algorithm=digest hash, and a size; they were omitted.`,
   duplicateRecordRows: (count: number): string =>
@@ -668,6 +673,13 @@ export const parsePythonWheel = async (
           WHEEL_LIMITATIONS.duplicateEntryPoints(
             entryPointsText.path,
             parsed.duplicates,
+          ),
+        );
+      if (parsed.sharedScripts !== undefined)
+        limitations.push(
+          WHEEL_LIMITATIONS.sharedScriptNames(
+            entryPointsText.path,
+            parsed.sharedScripts,
           ),
         );
       entryPoints = parsed.entries;

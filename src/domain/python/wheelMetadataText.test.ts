@@ -115,6 +115,7 @@ it("reads entry point groups as declared text", () => {
       { group: "demo.plugins", name: "empty", value: "" },
     ],
     duplicates: undefined,
+    sharedScripts: undefined,
     unparsedLines: 4,
   });
 });
@@ -125,6 +126,28 @@ it("indexes repeats among parsed entries and counts them across groups", () => {
   );
   expect(result.unparsedLines).toBe(1);
   expect(result.duplicates).toEqual({ count: 2, firstIndex: 3 });
+});
+
+it("counts distinct shared script names separately from repeats within a group", () => {
+  const result = parsePythonWheelEntryPoints(
+    [
+      "[console_scripts]",
+      "run = a:run",
+      "view = a:view",
+      "[demo.plugins]",
+      "run = plugin:run",
+      "[gui_scripts]",
+      "Run = b:run",
+      "view = b:view",
+      "view = c:view",
+      "[console_scripts]",
+      "view = d:view",
+      "[gui_scripts]",
+      "run = b:run",
+    ].join("\n"),
+  );
+  expect(result.duplicates).toEqual({ count: 2, firstIndex: 5 });
+  expect(result.sharedScripts).toEqual({ count: 2, firstIndex: 4 });
 });
 
 const readRecord = (text: string) => {
