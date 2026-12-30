@@ -19,23 +19,31 @@ export const boundedList = <T>(
   };
 };
 
+export const byteBoundedMappedList = <Input, Output>(
+  items: readonly Input[],
+  maximumBytes: number,
+  project: (item: Input) => Output,
+): { items: Output[]; omitted: number } => {
+  if (Number.isNaN(maximumBytes)) return { items: [], omitted: items.length };
+  let bytes = 2;
+  const kept: Output[] = [];
+  for (const input of items) {
+    const item = project(input);
+    const added =
+      jsonValueByteLength(item as JsonValue, maximumBytes - bytes) +
+      Number(kept.length > 0);
+    if (bytes + added > maximumBytes) break;
+    bytes += added;
+    kept.push(item);
+  }
+  return { items: kept, omitted: items.length - kept.length };
+};
+
 export const byteBoundedList = <T>(
   items: readonly T[],
   maximumBytes: number,
-): { items: T[]; omitted: number } => {
-  if (Number.isNaN(maximumBytes)) return { items: [], omitted: items.length };
-  let bytes = 2;
-  let kept = 0;
-  for (const item of items) {
-    const added =
-      jsonValueByteLength(item as JsonValue, maximumBytes - bytes) +
-      Number(kept > 0);
-    if (bytes + added > maximumBytes) break;
-    bytes += added;
-    kept += 1;
-  }
-  return { items: items.slice(0, kept), omitted: items.length - kept };
-};
+): { items: T[]; omitted: number } =>
+  byteBoundedMappedList(items, maximumBytes, (item) => item);
 
 export class BoundedListCollector<T> {
   readonly #items: T[] = [];

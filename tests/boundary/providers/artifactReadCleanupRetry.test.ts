@@ -65,6 +65,8 @@ import type { ExecutionOptions } from "../../../src/ports/AnalysisProvider.js";
 import { pythonPycFixture } from "../../../src/python/PythonPyc.fixture.js";
 import { PythonPycProvider } from "../../../src/python/PythonPycProvider.js";
 import { GoBinaryProvider } from "../../../src/go/GoBinaryProvider.js";
+import { inspectAutoitAutohotkeyInputSchema } from "../../../src/domain/native/autoitAutohotkey.js";
+import { AutoitAutohotkeyProvider } from "../../../src/native/compiledScript/AutoitAutohotkeyProvider.js";
 import { LabviewArtifactProvider } from "../../../src/labview/LabviewArtifactProvider.js";
 import { PeResourcesProvider } from "../../../src/native/pe/PeResourcesProvider.js";
 import { createGoBinaryFixture } from "../../fixtures/go/image.js";
@@ -113,6 +115,16 @@ it.each([
     }),
     create: (path: string) =>
       bindInspection(new LabviewArtifactProvider(), { path }),
+  },
+  {
+    name: "AutoIt and AutoHotkey",
+    filename: "script.exe",
+    bytes: () => peResourceFixture().bytes,
+    create: (path: string) =>
+      bindInspection(
+        new AutoitAutohotkeyProvider(),
+        inspectAutoitAutohotkeyInputSchema.parse({ path }),
+      ),
   },
   {
     name: "Delphi MAP",

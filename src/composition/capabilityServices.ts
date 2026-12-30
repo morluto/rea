@@ -106,6 +106,7 @@ import { createMachoFunctionStartsService } from "./binaryDiagnostics/machoFunct
 import { createPeOverlayService } from "./binaryDiagnostics/peOverlay.js";
 import { createBinaryHardeningService } from "./binaryDiagnostics/binaryHardening.js";
 import { createPeCertificatesService } from "./binaryDiagnostics/peCertificates.js";
+import { createAutoitAutohotkeyService } from "./binaryDiagnostics/autoitAutohotkey.js";
 import { createPeImportsService } from "./binaryDiagnostics/peImports.js";
 import { createNativeExportsService } from "./binaryDiagnostics/nativeExports.js";
 import { createPeResourcesService } from "./binaryDiagnostics/peResources.js";
@@ -474,6 +475,7 @@ const modules = {
   machoFunctionStarts: service(() => createMachoFunctionStartsService()),
   binaryHardening: service(() => createBinaryHardeningService()),
   peCertificates: service(() => createPeCertificatesService()),
+  autoitAutohotkey: service(() => createAutoitAutohotkeyService()),
   peImports: service(() => createPeImportsService()),
   windowsMinidump: service(() => createWindowsMinidumpService()),
   windowsShortcut: service(() => createWindowsShortcutService()),

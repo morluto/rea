@@ -105,6 +105,11 @@ import {
   peCertificatesSchema,
 } from "../../domain/native/peCertificates.js";
 import {
+  autoitAutohotkeySchema,
+  inspectAutoitAutohotkeyInputSchema,
+} from "../../domain/native/autoitAutohotkey.js";
+import { autoitAutohotkeySummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/autoitAutohotkeySummarySchema.js";
+import {
   inspectPeImportsInputSchema,
   peImportsSchema,
 } from "../../domain/native/peImports.js";
@@ -658,6 +663,28 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
       {
         title: "Inspect PE Authenticode certificate identities",
         input: { path: "/artifacts/application.exe" },
+      },
+    ],
+  },
+  {
+    name: "inspect_autoit_autohotkey",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_autoit_autohotkey", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Identify PE files compiled by AutoHotkey (Ahk2Exe) or AutoIt (Aut2Exe) and AutoIt .a3x files offline. Returns each AutoHotkey script with range, SHA-256, compiler version and UTF-8 text. AutoIt gives the AU3 container range and EA05/EA06 subtype, not the encrypted script. Both or neither is unknown. Unpack UPX or MPRESS files first. Summary omits text; page it with inspect_analysis_view kind evidence-json.",
+    inputSchema: inspectAutoitAutohotkeyInputSchema.extend({
+      detail: analysisDetailSchema,
+    }),
+    outputSchema: analysisDetailOutputSchemaOf(
+      autoitAutohotkeySchema,
+      autoitAutohotkeySummaryViewResultSchema,
+    ),
+    examples: [
+      {
+        title: "Read the script of a compiled AutoHotkey executable",
+        input: { path: "/artifacts/tool.exe" },
       },
     ],
   },

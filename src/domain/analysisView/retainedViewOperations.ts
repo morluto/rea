@@ -54,6 +54,7 @@ const sharedResultParents = {
   inspect_byte_entropy: AGENT_BUDGET,
   inspect_native_exports: AGENT_BUDGET,
   inspect_pe_imports: AGENT_BUDGET,
+  inspect_autoit_autohotkey: AGENT_BUDGET,
   inspect_pe_resources: AGENT_BUDGET,
   inspect_elf_dependencies: AGENT_BUDGET,
   inspect_binary_layout: AGENT_BUDGET,

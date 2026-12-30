@@ -548,6 +548,12 @@
       "reason": "Provisioning profile structural, text and inventory allowances are resource policies without a per-call control."
     }
   },
+  "src/native/compiledScript/AutoitAutohotkeyProvider.ts": {
+    "\"max_entries maximum\"": {
+      "class": "forwarding",
+      "reason": "Reports the maximum and unit from the existing PE resource entry parameter when the next directory cannot fit the accepted range."
+    }
+  },
   "src/native/dwarf/DwarfUnitsProvider.ts": {
     "\"The retained DWARF section bound\"": {
       "class": "derived",

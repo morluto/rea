@@ -259,6 +259,7 @@ const relativeInspectionPaths = [
   ["inspect_privacy_manifests", "App.ipa"],
   ["inspect_python_wheel", "pkg.whl"],
   ["inspect_pe_certificates", "signed.exe"],
+  ["inspect_autoit_autohotkey", "program"],
   ["inspect_pe_imports", "app.exe"],
   ["inspect_python_pyc", "sample.pyc"],
   ["inspect_rust_binary", "sample"],

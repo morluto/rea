@@ -95,6 +95,7 @@ import {
   projectPeImportsView,
   projectPeImportsViewSteps,
 } from "./peImportsView.js";
+import { projectAutoitAutohotkeyView } from "./autoitAutohotkeyView.js";
 import {
   projectPeResourcesView,
   projectPeResourcesViewSteps,
@@ -502,6 +503,7 @@ const retainedViewProjectors: {
   extract_uefi_firmware: projectUefiExtractionView,
   inspect_native_exports: projectNativeExportsView,
   inspect_pe_imports: projectPeImportsView,
+  inspect_autoit_autohotkey: projectAutoitAutohotkeyView,
   inspect_pe_resources: projectPeResourcesView,
   inspect_elf_dependencies: projectElfDependenciesView,
   inspect_native_load_image: projectNativeLoadImageView,

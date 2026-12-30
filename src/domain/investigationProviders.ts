@@ -34,6 +34,12 @@ export const PE_CERTIFICATES_PROVIDER = Object.freeze({
   version: "1",
 } as const);
 
+export const AUTOIT_AUTOHOTKEY_PROVIDER = Object.freeze({
+  id: "rea-autoit-autohotkey",
+  name: "REA AutoIt and AutoHotkey compiled-script reader",
+  version: "1",
+} as const);
+
 export const PE_IMPORTS_PROVIDER = Object.freeze({
   id: "rea-pe-imports",
   name: "REA PE import parser",

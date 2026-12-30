@@ -146,6 +146,7 @@ import { ElfDebugLinkProvider } from "../../src/native/elf/ElfDebugLinkProvider.
 import { ElfDependenciesProvider } from "../../src/native/elf/ElfDependenciesProvider.js";
 import { KernelBuildConfigProvider } from "../../src/native/elf/KernelBuildConfigProvider.js";
 import { PeCertificatesProvider } from "../../src/native/pe/PeCertificatesProvider.js";
+import { AutoitAutohotkeyProvider } from "../../src/native/compiledScript/AutoitAutohotkeyProvider.js";
 import { PeImportsProvider } from "../../src/native/pe/PeImportsProvider.js";
 import { WindowsShortcutProvider } from "../../src/native/windows/WindowsShortcutProvider.js";
 import { NativeExportsProvider } from "../../src/native/exports/NativeExportsProvider.js";
@@ -163,6 +164,7 @@ import { inspectElfDebugLinkInputSchema } from "../../src/domain/native/elfDebug
 import { inspectElfDependenciesInputSchema } from "../../src/domain/native/elfDependencies.js";
 import { inspectKernelBuildConfigInputSchema } from "../../src/domain/native/kernelBuildConfig.js";
 import { inspectPeCertificatesInputSchema } from "../../src/domain/native/peCertificates.js";
+import { inspectAutoitAutohotkeyInputSchema } from "../../src/domain/native/autoitAutohotkey.js";
 import { inspectPeImportsInputSchema } from "../../src/domain/native/peImports.js";
 import { inspectWindowsShortcutInputSchema } from "../../src/domain/native/windowsShortcut.js";
 import { inspectNativeExportsInputSchema } from "../../src/domain/native/nativeExports.js";
@@ -1455,6 +1457,7 @@ const stableArtifactProviders = [
       KernelBuildConfigProvider,
       inspectKernelBuildConfigInputSchema,
     ),
+    fileProvider(AutoitAutohotkeyProvider, inspectAutoitAutohotkeyInputSchema),
     fileProvider(PeCertificatesProvider, inspectPeCertificatesInputSchema),
     fileProvider(NugetNupkgProvider, inspectNugetNupkgInputSchema),
     fileProvider(PythonWheelProvider, inspectPythonWheelInputSchema),

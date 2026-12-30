@@ -156,6 +156,11 @@ export const documentationSections = [
       guideAtRoute("ELF dependency tables", "/elf-dependencies"),
       guideAtRoute("Linux kernel modules", "/kernel-modules"),
       guideAtRoute("PE Authenticode certificate tables", "/pe-certificates"),
+      guideAtRoute(
+        "AutoIt and AutoHotkey executables",
+        "/autoit-autohotkey",
+        "guides/native/",
+      ),
       guideAtRoute("PE import and delay-load tables", "/pe-imports"),
       guideAtRoute(
         "PE TLS callbacks and load configuration",
