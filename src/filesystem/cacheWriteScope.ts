@@ -1,19 +1,29 @@
-import { AsyncLocalStorage } from "node:async_hooks";
 import { isPathWithinRoot } from "../domain/localPath.js";
 import { canonicalCallerPath } from "./canonicalCallerPath.js";
 
-const inputs = new AsyncLocalStorage<readonly string[]>();
+const activeInputs = new Set<{ readonly directory: string }>();
 
-export const withCacheOutsideInput = <T>(
-  canonicalInput: string,
-  run: () => T,
-): T => inputs.run([...(inputs.getStore() ?? []), canonicalInput], run);
+export const withCacheOutsideInput = async <T>(
+  directory: string,
+  run: () => Promise<T>,
+): Promise<T> => {
+  const input = { directory };
+  activeInputs.add(input);
+  try {
+    return await run();
+  } finally {
+    activeInputs.delete(input);
+  }
+};
 
 export const permitsCacheDirectory = async (
   directory: string,
 ): Promise<boolean> => {
-  const roots = inputs.getStore();
-  if (roots === undefined) return true;
+  if (activeInputs.size === 0) return true;
   const resolved = await canonicalCallerPath(directory);
-  return !roots.some((root) => isPathWithinRoot(root, resolved));
+  for (const input of activeInputs) {
+    const root = await canonicalCallerPath(input.directory);
+    if (isPathWithinRoot(root, resolved)) return false;
+  }
+  return true;
 };

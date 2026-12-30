@@ -1,7 +1,10 @@
 import { javaScriptSemanticPrecisionControls } from "./JavaScriptSemanticPrecisionControls.js";
 import type { JavaScriptMemberMutationAllowance } from "../../domain/javascript/javascriptSemanticWorkAllowance.js";
 import { discoverJavaScriptPreloadPaths } from "./JavaScriptPreloadDiscovery.js";
-import { artifactNameForClassification } from "../../domain/artifactNameSelection.js";
+import {
+  artifactNameForClassification,
+  asarUnpackedPath,
+} from "../../domain/artifactNameSelection.js";
 import type { AnalysisSettingValues } from "../../domain/analysisSettings.js";
 import { currentAnalysisRefusalSpelling } from "../../domain/analysisRefusalSpelling.js";
 import { selectedAnalysisSetting } from "../../domain/analysisSettingDefinitions.js";
@@ -99,11 +102,10 @@ export const reconstructJavaScriptArtifact = async (
   overrides?: Readonly<Partial<AnalysisSettingValues>>,
   memberMutationAllowance?: JavaScriptMemberMutationAllowance,
 ): Promise<JavaScriptArtifactReconstructionResult> => {
-  const reconstruct = async ({
-    selectedPath,
-    path,
-    metadata,
-  }: SelectedInput): Promise<JavaScriptArtifactReconstructionResult> => {
+  const reconstruct = async (
+    { selectedPath, path }: SelectedInput,
+    format: "asar" | "directory",
+  ): Promise<JavaScriptArtifactReconstructionResult> => {
     const reportPhase = async (
       phase: string,
       message: string,
@@ -116,7 +118,6 @@ export const reconstructJavaScriptArtifact = async (
       });
       await checkpointJavaScriptAnalysis(signal);
     };
-    const format = resolveFormat(path, metadata, input, selectedPath);
     const snapshot = await scanCanonicalArtifactInventoryInScope(
       path,
       {
@@ -501,7 +502,19 @@ export const reconstructJavaScriptArtifact = async (
       absoluteCallerPath(input.input_path),
       signal,
     );
-    return withCacheOutsideInput(selected.path, () => reconstruct(selected));
+    const format = resolveFormat(
+      selected.path,
+      selected.metadata,
+      input,
+      selected.selectedPath,
+    );
+    const directory =
+      format === "asar"
+        ? asarUnpackedPath(selected.selectedPath)
+        : selected.path;
+    return withCacheOutsideInput(directory, () =>
+      reconstruct(selected, format),
+    );
   });
 };
 

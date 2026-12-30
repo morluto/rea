@@ -17,6 +17,7 @@ import { promisify } from "node:util";
 import { expect, it, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 import { writeFakeXcrun } from "../../fixtures/darwinHelperToolchain.js";
 import { withCacheOutsideInput } from "../../../src/filesystem/cacheWriteScope.js";
 import { waitFor } from "../../support/testWait.js";
@@ -62,7 +63,7 @@ const fixtureCache = async (
 };
 
 it.runIf(posix)(
-  "keeps helper lookup and publication outside linked input roots for this operation",
+  "keeps helper lookup and publication outside linked input roots until the last overlapping request settles",
   async () => {
     const fixture = await fixtureCache("rea-helper-cache-input-");
     const input = join(fixture.directory, "application");
@@ -75,14 +76,48 @@ it.runIf(posix)(
       expect(await readdir(input)).toEqual([]);
     });
     const key = await missKey(cache);
+    const outside = await realpath(fixture.xcrun.sdk);
+    const publish = createDeferred<void>();
+    const first = withCacheOutsideInput(outside, async () => {
+      await publish.promise;
+      return cache.publish(key, fixture.compiled);
+    });
     await withCacheOutsideInput(root, async () => {
-      expect(await cache.publish(key, fixture.compiled)).toBeUndefined();
+      const failure = new Error("aborted");
+      await expect(
+        withCacheOutsideInput(root, () => Promise.reject(failure)),
+      ).rejects.toBe(failure);
+      publish.resolve();
+      expect(await first).toBeUndefined();
       expect(await readdir(fixture.root)).toEqual([]);
     });
     const executable = await cache.publish(key, fixture.compiled);
     expect(executable).toBeDefined();
     expect(await cache.lookup()).toEqual({ kind: "hit", executable });
     await cache.close();
+  },
+);
+
+it.runIf(posix)(
+  "shares one cold compilation without caching inside a joining request's input",
+  async () => {
+    const fixture = await fixtureCache("rea-helper-cache-shared-");
+    const reader = createDarwinProcessRunTokenReader({
+      compiler: { kind: "xcrun", executable: fixture.xcrun.executable },
+      helperCacheDirectory: fixture.root,
+    });
+    const outside = await realpath(fixture.xcrun.sdk);
+    const inside = await realpath(fixture.directory);
+    try {
+      const first = withCacheOutsideInput(outside, () => reader.prepare());
+      const second = withCacheOutsideInput(inside, () => reader.prepare());
+      const [a, b] = await Promise.all([first, second]);
+      expect(a).toBe(b);
+      expect(await fixture.xcrun.compilations()).toBe(1);
+      expect(await exists(fixture.root)).toBe(false);
+    } finally {
+      await reader.close();
+    }
   },
 );
 
