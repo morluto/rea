@@ -36,67 +36,69 @@ export const stageGhidraDebugCompanion = async (
   const resources = options.resourceScope ?? new ArtifactResourceScope();
   const { signal } = options;
   try {
-    return await resources.run(() =>
-      withArtifactRegularFile(
-        companion.memberPath,
-        resources,
-        signal,
-        async ({ handle: source }) => {
-          const initial = await source.stat({ bigint: true });
-          assertArtifactReadActive(signal);
-          const expected = BigInt(companion.memberSizeBytes);
-          if (initial.size > expected)
-            throw new AnalysisArtifactChangedError(
-              "open_binary",
-              companion.memberPath,
-              `The dSYM DWARF member grew beyond its admitted size (${String(companion.memberSizeBytes)} bytes)`,
-            );
-          if (initial.size !== expected || expected === 0n)
-            throw new AnalysisArtifactChangedError(
-              "open_binary",
-              companion.memberPath,
-              "The dSYM DWARF member no longer has its admitted size",
-            );
-          return writeCompanionDwarf({
-            source,
-            destination: stagedMember,
-            resources,
-            signal,
-            read: { offset: 0, size: companion.memberSizeBytes },
-            stage: companion.memberSlice,
-            finish: async (sha256, coverage) => {
-              const after = await source.stat({ bigint: true });
-              if (after.size > expected)
-                throw new AnalysisArtifactChangedError(
-                  "open_binary",
-                  companion.memberPath,
-                  `The dSYM DWARF member grew beyond its admitted size (${String(companion.memberSizeBytes)} bytes)`,
-                );
-              if (
-                coverage.kind !== "complete" ||
-                coverage.bytes !== expected ||
-                sha256 !== companion.memberSha256 ||
-                !sameRegularFileState(initial, after)
-              )
-                throw new AnalysisArtifactChangedError(
-                  "open_binary",
-                  companion.memberPath,
-                  `dSYM member digest mismatch: expected ${companion.memberSha256}, observed ${sha256}`,
-                );
-              assertArtifactReadActive(signal);
-              return {
-                dsym: {
-                  source_path: companion.sourcePath,
-                  member_sha256: companion.memberSha256,
-                  uuid: companion.uuid,
-                  staged_member: stagedMember,
-                },
-              };
-            },
-          });
-        },
-        "follow",
-      ),
+    return await resources.run(
+      () =>
+        withArtifactRegularFile(
+          companion.memberPath,
+          resources,
+          signal,
+          async ({ handle: source }) => {
+            const initial = await source.stat({ bigint: true });
+            assertArtifactReadActive(signal);
+            const expected = BigInt(companion.memberSizeBytes);
+            if (initial.size > expected)
+              throw new AnalysisArtifactChangedError(
+                "open_binary",
+                companion.memberPath,
+                `The dSYM DWARF member grew beyond its admitted size (${String(companion.memberSizeBytes)} bytes)`,
+              );
+            if (initial.size !== expected || expected === 0n)
+              throw new AnalysisArtifactChangedError(
+                "open_binary",
+                companion.memberPath,
+                "The dSYM DWARF member no longer has its admitted size",
+              );
+            return writeCompanionDwarf({
+              source,
+              destination: stagedMember,
+              resources,
+              signal,
+              read: { offset: 0, size: companion.memberSizeBytes },
+              stage: companion.memberSlice,
+              finish: async (sha256, coverage) => {
+                const after = await source.stat({ bigint: true });
+                if (after.size > expected)
+                  throw new AnalysisArtifactChangedError(
+                    "open_binary",
+                    companion.memberPath,
+                    `The dSYM DWARF member grew beyond its admitted size (${String(companion.memberSizeBytes)} bytes)`,
+                  );
+                if (
+                  coverage.kind !== "complete" ||
+                  coverage.bytes !== expected ||
+                  sha256 !== companion.memberSha256 ||
+                  !sameRegularFileState(initial, after)
+                )
+                  throw new AnalysisArtifactChangedError(
+                    "open_binary",
+                    companion.memberPath,
+                    `dSYM member digest mismatch: expected ${companion.memberSha256}, observed ${sha256}`,
+                  );
+                assertArtifactReadActive(signal);
+                return {
+                  dsym: {
+                    source_path: companion.sourcePath,
+                    member_sha256: companion.memberSha256,
+                    uuid: companion.uuid,
+                    staged_member: stagedMember,
+                  },
+                };
+              },
+            });
+          },
+          "follow",
+        ),
+      signal,
     );
   } catch (cause: unknown) {
     throw mapArtifactFileFailure(

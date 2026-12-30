@@ -10,10 +10,12 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 
 import { closedAfterTest } from "../../support/closedAfterTest.js";
+import { phaseGate } from "../../support/lifecycleHarness.js";
 
 import { AnalysisArtifactChangedError } from "../../../src/domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
@@ -28,6 +30,10 @@ import { GhidraAdmissionError } from "../../../src/ghidra/GhidraAdmissionError.j
 import { GhidraClient } from "../../../src/ghidra/GhidraClient.js";
 import { stageGhidraDebugCompanion } from "../../../src/ghidra/GhidraDebugCompanion.js";
 import { silentLogger } from "../../../src/logger.js";
+import {
+  ArtifactResourceScope,
+  type ArtifactResourceOwner,
+} from "../../../src/resources/ArtifactResourceScope.js";
 import {
   createTestTempDirectory,
   writeTestFileWithMode,
@@ -147,6 +153,47 @@ it("does not create a staged bundle on pre-aborted cancellation and leaves the s
   expect(
     (await readFile(fixture.companion.memberPath)).equals(fixture.bytes),
   ).toBe(true);
+});
+
+it("cancels dSYM staging while retained file cleanup waits", async () => {
+  const fixture = await stagingFixture();
+  const resources = new ArtifactResourceScope();
+  onTestFinished(() => resources.close());
+  const cleanup = phaseGate();
+  const owner: ArtifactResourceOwner = {
+    kind: "lease",
+    resource: fixture.companion.memberPath,
+    lease: { release: () => cleanup.hold() },
+  };
+  resources.retain(owner);
+  const controller = new AbortController();
+  const reason = new Error("dSYM staging cancelled during retained cleanup");
+  const staging = stageGhidraDebugCompanion(
+    fixture.companion,
+    fixture.runtime,
+    fixture.snapshot,
+    { signal: controller.signal, resourceScope: resources },
+  );
+  try {
+    await cleanup.reached(staging, "retained dSYM staging cleanup");
+    controller.abort(reason);
+    const outcome = await Promise.race([
+      staging.catch((cause: unknown) => cause),
+      nextTurn("waiting for retained dSYM staging cleanup" as const),
+    ]);
+    if (typeof outcome === "string") throw new Error(outcome);
+    expect(outcome).toMatchObject({
+      name: "ArtifactReaderFailure",
+      reason: "cancelled",
+      cancellation: { reason },
+    });
+    expect(await readdir(fixture.runtime)).toEqual([]);
+    expect(resources.hasPending).toBe(true);
+  } finally {
+    cleanup.release();
+    await staging.catch(() => undefined);
+    await resources.close();
+  }
 });
 
 it("reads a UUID after a sparse command span above the former allocation ceiling", async () => {
