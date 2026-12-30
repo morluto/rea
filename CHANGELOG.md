@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Stop reporting AppKit controllers such as `NSArrayController` and `NSUserDefaultsController`, and button image sources, as UI controls in `decode_interface_builder`. Navigation, tab bar, search and page controllers are now view controllers.
+
 - Keep the selected BEAM and V8 reader limits in file-size errors from the CLI and MCP. Only `max_file_bytes` controls whether the file fits.
 
 - Shorten the refusal you get when no analysis engine is set up, from about 7 KB to about 4 KB. Each setup instruction now appears once, in `remediation.action`, and `details.omitted_fields` says when diagnostics of engines nobody has configured are left out. [#26516](https://github.com/morluto/rea/issues/26516).
