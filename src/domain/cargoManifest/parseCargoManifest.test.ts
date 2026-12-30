@@ -284,27 +284,7 @@ helper = { path = "../helper", version = "1.2" }
   });
 });
 
-describe("parseCargoManifest field validation", () => {
-  it("reads the singular workspace.exclude field", () => {
-    const value = read(`
-[workspace]
-members = ["crates/*"]
-exclude = ["vendor/legacy"]
-`);
-    expect(value.workspace).toMatchObject({
-      members: ["crates/*"],
-      excludes: ["vendor/legacy"],
-    });
-  });
-
-  it("accepts a workspace that omits members", () => {
-    const value = readDemo(`
-[workspace]
-`);
-    expect(value.workspace.members).toEqual([]);
-    expect(value.diagnostics).toEqual([]);
-  });
-
+describe("Cargo resolver value types", () => {
   it.each([
     [
       "[workspace]\nresolver = 2",
@@ -342,6 +322,54 @@ resolver = 3`);
       { source_pointer: "/workspace/resolver" },
     ]);
     expect(value.summary.diagnostics).toBe(1);
+  });
+
+  it.each(["package", "project"])(
+    "continues checking [%s] after a workspace resolver is selected",
+    (section) => {
+      const value = read(
+        `[workspace]\nresolver = "3"\n[${section}]\nname = "demo"\nresolver = 2`,
+      );
+      expect(value.workspace.resolver).toBe("3");
+      expect(value.source_coverage.status).toBe("partial");
+      expect(value.diagnostics).toMatchObject([
+        {
+          code: "invalid-package-table",
+          source_pointer: `/${section}/resolver`,
+        },
+      ]);
+    },
+  );
+  it("keeps both malformed resolver locations while retaining no string", () => {
+    const value = readDemo(`resolver = false\n[workspace]\nresolver = [2]`);
+    expect(value.workspace.resolver).toBeNull();
+    expect(value.source_coverage.status).toBe("partial");
+    expect(value.diagnostics).toMatchObject([
+      { source_pointer: "/workspace/resolver", code: "invalid-manifest-form" },
+      { source_pointer: "/package/resolver", code: "invalid-package-table" },
+    ]);
+  });
+});
+
+describe("parseCargoManifest field validation", () => {
+  it("reads the singular workspace.exclude field", () => {
+    const value = read(`
+[workspace]
+members = ["crates/*"]
+exclude = ["vendor/legacy"]
+`);
+    expect(value.workspace).toMatchObject({
+      members: ["crates/*"],
+      excludes: ["vendor/legacy"],
+    });
+  });
+
+  it("accepts a workspace that omits members", () => {
+    const value = readDemo(`
+[workspace]
+`);
+    expect(value.workspace.members).toEqual([]);
+    expect(value.diagnostics).toEqual([]);
   });
 
   it("reports a present but malformed dependency table", () => {
