@@ -533,7 +533,7 @@ const evaluateOrderingConstraints = (
   readonly satisfied: string[];
 } => {
   const satisfied: string[] = [];
-  const failures: FailureInput[] = [];
+  const failures: Array<FailureInput & { readonly missingEvent: boolean }> = [];
   let uncertainty: EvaluatedSide | null = null;
   const ordered = (
     left: ProcessObservationLocation,
@@ -568,6 +568,7 @@ const evaluateOrderingConstraints = (
         eventIds: [edge.before, edge.after],
         locations: [firstAfter],
         rawTrace: trace.rawTrace,
+        missingEvent: true,
       });
     else if (
       lastBefore !== undefined &&
@@ -580,6 +581,7 @@ const evaluateOrderingConstraints = (
         eventIds: [edge.before, edge.after],
         locations: [lastBefore, firstAfter],
         rawTrace: trace.rawTrace,
+        missingEvent: false,
       });
     else satisfied.push(`happens_before:${edge.before}:${edge.after}`);
   }
@@ -601,6 +603,7 @@ const evaluateOrderingConstraints = (
         eventIds: [constraint.event, constraint.anchor],
         locations: [firstEvent],
         rawTrace: trace.rawTrace,
+        missingEvent: true,
       });
     else if (
       firstEvent !== undefined &&
@@ -613,6 +616,7 @@ const evaluateOrderingConstraints = (
         eventIds: [constraint.event, constraint.anchor],
         locations: [firstEvent, firstAnchor],
         rawTrace: trace.rawTrace,
+        missingEvent: false,
       });
     else satisfied.push(`not_before:${constraint.event}:${constraint.anchor}`);
   }
@@ -622,6 +626,12 @@ const evaluateOrderingConstraints = (
   ];
   const locations = unique(
     failures.flatMap(({ locations }) => locations),
+    ({ collection, index }) => `${collection}:${String(index)}`,
+  );
+  const rejectedLocations = unique(
+    failures
+      .filter(({ missingEvent }) => !missingEvent)
+      .flatMap(({ locations }) => locations),
     ({ collection, index }) => `${collection}:${String(index)}`,
   );
   return {
@@ -636,7 +646,7 @@ const evaluateOrderingConstraints = (
         locations,
         rawTrace: trace.rawTrace,
       },
-      rejectedFromLocations(trace, specification, locations),
+      rejectedFromLocations(trace, specification, rejectedLocations),
     ),
     uncertainty,
     satisfied,
@@ -674,6 +684,8 @@ const evaluateBoundary = (
     )
       continue;
     const locations = actual.map(({ location }) => location);
+    const presentIds = new Set(trace.rawTrace.map(({ event_id }) => event_id));
+    const missingRequired = required.some((id) => !presentIds.has(id));
     return failure(
       {
         kind,
@@ -682,7 +694,9 @@ const evaluateBoundary = (
         locations,
         rawTrace: trace.rawTrace,
       },
-      rejectedFromLocations(trace, specification, locations),
+      missingRequired
+        ? []
+        : rejectedFromLocations(trace, specification, locations),
     );
   }
   return order === null

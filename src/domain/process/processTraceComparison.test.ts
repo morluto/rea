@@ -893,6 +893,63 @@ describe("finite trace dimension attribution", () => {
     });
   });
 
+  it("does not treat an accepted raw timestamp as rejected when a suffix process event is missing", () => {
+    const early = { sequence: 0, at_ms: 10, data: "same" };
+    const late = { ...early, at_ms: 20 };
+    const worker = { ...processStarted, at_ms: 50 };
+    const observed = (frame: typeof early, command: string) =>
+      capture({
+        frames: [frame],
+        process_samples: [{ ...worker, command }],
+        event_journal: [
+          { collection: "frames", index: 0 },
+          { collection: "process_samples", index: 0 },
+        ],
+      });
+    const specification: ProcessTraceSpecification = {
+      events: [
+        {
+          id: "early",
+          source: "terminal_raw",
+          exact: early,
+          cardinality: { kind: "optional" },
+        },
+        {
+          id: "late",
+          source: "terminal_raw",
+          exact: late,
+          cardinality: { kind: "optional" },
+        },
+        {
+          id: "worker",
+          source: "process",
+          exact: worker,
+          cardinality: { kind: "required" },
+        },
+      ],
+      language: partialOrder({
+        unordered_groups: [{ events: ["early", "late", "worker"] }],
+        suffix: ["worker"],
+      }),
+    };
+
+    expect(
+      compareProcessCaptures(
+        observed(early, "worker"),
+        observed(late, "different"),
+        { traceSpecification: specification },
+      ),
+    ).toMatchObject({
+      trace: { verdict: "different" },
+      first_divergence: {
+        status: "found",
+        dimension: "process",
+        left_at_ms: 50,
+        right_at_ms: 50,
+      },
+    });
+  });
+
   it("reports a rendered change after raw timing accepted by the trace", () => {
     const raw = { sequence: 0, at_ms: 10, data: "same" };
     const laterRaw = { ...raw, at_ms: 20 };
