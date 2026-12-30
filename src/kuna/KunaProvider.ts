@@ -67,7 +67,7 @@ const KUNA_ARCHITECTURE_LABELS = {
   arm64_32: null,
   mips: null,
   "6502": null,
-  riscv: null,
+  riscv: "RISC-V",
   powerpc: null,
   m68k: null,
   hexagon: null,
