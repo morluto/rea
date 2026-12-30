@@ -131,6 +131,7 @@ export class ArtifactProvider implements AnalysisProvider {
     parameters: Readonly<Record<string, JsonValue>>,
     options?: ExecutionOptions,
     retained?: RetainedResourceScope,
+    inventoryOnly = false,
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
     const resources = new ArtifactResourceScope();
     const policy = new ArtifactReaderPolicy(this.environment, this.settings);
@@ -182,6 +183,7 @@ export class ArtifactProvider implements AnalysisProvider {
           rootPath: { path },
         }),
         options,
+        inventoryOnly,
       );
     } catch (cause: unknown) {
       inspected = err(
@@ -798,6 +800,7 @@ const inspectInventory = async (
     readonly rootPath: ArtifactInspectionRootPath | undefined;
   },
   options: ExecutionOptions | undefined,
+  inventoryOnly = false,
 ): Promise<Result<AnalysisExecution, AnalysisError>> => {
   const inventoryParameters = {
     integrity_policy: parsed.integrity_policy,
@@ -818,6 +821,21 @@ const inspectInventory = async (
     inventoryParameters,
     inventoryResult,
   );
+  if (inventoryOnly) {
+    await options?.progress?.report({
+      phase: "inspect_artifact.inventory",
+      completed: 1,
+      total: 1,
+      message: "inventory substep completed",
+    });
+    return ok(
+      createAnalysisExecution(inventoryResult, ARTIFACT_GRAPH_PROVIDER, {
+        sourceEvidence: [inventoryEvidence],
+        subject: executionSubject(subject),
+        locations: [],
+      }),
+    );
+  }
   const result = freezeJsonSnapshot(
     createArtifactInspection(
       inventoryEvidence,
