@@ -36,7 +36,7 @@ import {
   ArtifactReaderFailure,
   artifactParseFailure,
   artifactReadCancelledBy,
-  artifactReaderLimitFailure,
+  chargeArtifactExpansion,
   createArtifactExpansionBudget,
   malformedArtifactFor,
   truncatedArtifactFor,
@@ -74,6 +74,9 @@ type SwitchEntry = PositionalArtifactEntry & {
 };
 
 type Refusal = () => ArtifactEntryContentUnavailable;
+
+const nsoExpansionBytes = (segment: NsoSegment): number =>
+  segment.fileSize + segment.size;
 
 const unavailable = (
   limitation: string,
@@ -227,7 +230,7 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
       required: header.segments.reduce(
         (total, segment) =>
           segment.compression === "lz4" && !segment.truncated
-            ? total + segment.fileSize + segment.size
+            ? total + nsoExpansionBytes(segment)
             : total,
         0,
       ),
@@ -374,17 +377,17 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
     }
     if (segment.compression === "lz4") {
       const { budget, required } = expansion;
-      if (!budget.tryCharge(segment.fileSize + segment.size)) {
+      const failure = chargeArtifactExpansion(
+        budget,
+        nsoExpansionBytes(segment),
+        "memory",
+        () => ({ bytes: required, precision: "exact" }),
+      );
+      if (failure !== undefined) {
         return {
           ok: false,
           detail: `${segment.name} segment needs ${String(segment.fileSize)} stored bytes and ${String(segment.size)} decoded bytes, over the remaining artifact_limits.expanded_bytes budget of ${String(budget.remaining)}. All available compressed segments together require ${String(required)} bytes.`,
-          failure: artifactReaderLimitFailure(
-            "artifact_limits.expanded_bytes",
-            budget.maximum,
-            "bytes",
-            required,
-            "memory",
-          ),
+          failure,
         };
       }
       const input = await read(segment.fileOffset, segment.fileSize);
