@@ -378,6 +378,10 @@ export const clientProjectConfigurationPaths = (
       platform,
       client.markerPath,
     );
+  if (client.name === "muse")
+    return gitProjectConfigurationPaths(projectDirectory, paths, "Muse Code", [
+      ".mcp.json",
+    ]);
   if (client.format !== "opencode") return ok([]);
   const directories: string[] = [];
   let current = projectDirectory;

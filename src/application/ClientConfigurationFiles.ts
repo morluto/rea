@@ -806,7 +806,8 @@ const supportsProjectConfigurationWalk = (
   client.name === "devin" ||
   client.name === "copilot_cli" ||
   client.name === "codex" ||
-  client.name === "kiro";
+  client.name === "kiro" ||
+  client.name === "muse";
 
 export const readEffectiveClientRegistrationConfiguration = async (
   client: SetupClient,
