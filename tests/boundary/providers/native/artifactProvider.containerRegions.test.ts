@@ -63,6 +63,7 @@ import {
   embedQtTables,
 } from "../../../fixtures/qtResources.js";
 import { tarFixture } from "../../../fixtures/tar.js";
+import { uf2SequenceWarning } from "../../../../src/domain/firmware/uf2.js";
 import type { JsonValue } from "../../../../src/domain/jsonValue.js";
 import {
   appendAvbFooter,
@@ -101,6 +102,7 @@ interface RegionFormat {
   readonly coverage?: "unknown";
   readonly paths?: readonly string[];
   readonly selected?: true;
+  readonly limitation?: string;
   readonly probes?: readonly string[] | "program";
 }
 
@@ -332,6 +334,12 @@ it.each<RegionFormat>([
       }),
     ]),
     root: { numbering_group_count: 2, repeated_block_count: 0 },
+    limitation: uf2SequenceWarning(
+      null,
+      { address: 0x0800_0003, declared: 2 },
+      1,
+      0x0800_0000,
+    ),
     region: "no-family/0x08000000-0x08000003.bin",
     regionFacts: { kind: "uf2-region" },
     contents: FLASH,
@@ -501,6 +509,7 @@ it.each<RegionFormat>([
     probes = [],
     paths,
     selected,
+    limitation = artifactFormatDescriptor(format)?.readerLimitation,
   }) => {
     const directory = await createTestTempDirectory("rea-container-regions-");
     const path = join(directory, "input.bin");
@@ -514,7 +523,6 @@ it.each<RegionFormat>([
     );
     expect(graph.manifest.root_format).toBe(format);
     expect(graph.coverage.status).toBe(coverage);
-    const limitation = artifactFormatDescriptor(format)?.readerLimitation;
     expect(graph.limitations).toEqual(
       expect.arrayContaining(limitation === undefined ? [] : [limitation]),
     );
@@ -572,6 +580,10 @@ it.each<RegionFormat>([
       ).normalized_result,
     );
     expect(extracted.containment_verified).toBe(true);
+    expect(extracted.coverage.status).toBe(coverage);
+    expect(extracted.limitations).toEqual(
+      expect.arrayContaining(graph.limitations),
+    );
     expect(
       (await readFile(join(outputRoot, region))).equals(
         contents ?? slice(bytes, row(region).source_location),
