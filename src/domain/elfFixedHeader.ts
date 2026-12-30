@@ -226,6 +226,8 @@ export const elfArchitecture = (
       return "arm64";
     case 243:
       return "riscv";
+    case 258:
+      return "loongarch";
   }
   return undefined;
 };
