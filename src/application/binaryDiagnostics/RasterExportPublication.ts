@@ -12,7 +12,7 @@ import {
 } from "../../resources/index.js";
 import {
   AnalysisOutputError,
-  AnalysisResourceConstraintError,
+  fixedCeilingConstraint,
   parameterBudgetConstraint,
   cancelledBy,
   isAborted,
@@ -41,14 +41,14 @@ export function rasterExportCapacity(
     unit: "items",
     narrowing: "Select fewer resources or smaller raster hypotheses.",
   };
-  return new AnalysisResourceConstraintError(
+  return fixedCeilingConstraint(
     RASTER_EXPORT_OPERATION,
     "capacity",
     reason,
-    null,
-    ceiling === "resource_outcomes"
+    (ceiling === "resource_outcomes"
       ? fixedAllowanceOptions("Raster export resource_outcomes", "input", facts)
-      : fixedAllowanceOptions("Raster export output_files", "input", facts),
+      : fixedAllowanceOptions("Raster export output_files", "input", facts)
+    ).fixedAllowance,
   );
 }
 export const throwIfRasterExportCancelled = (signal?: AbortSignal): void => {

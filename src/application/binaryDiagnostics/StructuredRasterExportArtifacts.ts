@@ -1,4 +1,4 @@
-import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
+import { fixedCeilingConstraint } from "../../domain/analysisErrorCore.js";
 import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import {
   rasterExportResolvedControlsSchema,
@@ -33,11 +33,10 @@ import { resolveRasterColorPolicy } from "./RasterRenderingSelection.js";
 function failLimit(
   failure: Extract<RasterRenderFailure, { status: "limit-exceeded" }>,
 ): never {
-  throw new AnalysisResourceConstraintError(
+  throw fixedCeilingConstraint(
     RASTER_EXPORT_OPERATION,
     "capacity",
     failure.reason,
-    null,
     fixedAllowanceOptions(
       failure.limit.name,
       failure.limit.unit === "bytes" ? "bytes" : "count",
@@ -46,7 +45,7 @@ function failLimit(
         unit: failure.limit.unit,
         narrowing: "Select fewer resources or a smaller raster hypothesis.",
       },
-    ),
+    ).fixedAllowance,
   );
 }
 function encoded(text: string, writer: RasterExportWriter): Buffer {

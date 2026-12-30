@@ -16,7 +16,7 @@ import {
   cancelledBy,
   carriedReason,
   AnalysisInputError,
-  AnalysisResourceConstraintError,
+  fixedCeilingConstraint,
   parameterBudgetConstraint,
 } from "../../domain/analysisErrorCore.js";
 import type { FileSnapshotPartialObservation } from "../../domain/fileSnapshotObservation.js";
@@ -226,11 +226,10 @@ export class SelectedRasterSnapshotReader {
               },
             );
           if (length > 16 * 1024 * 1024)
-            throw new AnalysisResourceConstraintError(
+            throw fixedCeilingConstraint(
               operation,
               "capacity",
               "Discovery accepts at most a 16 MiB selected range.",
-              null,
               fixedAllowanceOptions(
                 "Raster discovery selected range",
                 "bytes",
@@ -239,7 +238,7 @@ export class SelectedRasterSnapshotReader {
                   unit: "bytes",
                   narrowing: "Select a smaller complete byte range.",
                 },
-              ),
+              ).fixedAllowance,
             );
           if (length === 0)
             throw invalid("length", "Select at least one byte.");
