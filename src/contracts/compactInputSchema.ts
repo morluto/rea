@@ -144,7 +144,7 @@ export const compactAdvertisedInputSchema = (
   const reductionSource =
     expanded === undefined
       ? schema
-      : rootUnionSchemaForReduction(schema, references, budgetBytes);
+      : rootUnionSchemaForReduction(schema, references, budgetBytes, expanded);
   for (const [keepScalarRules, keepDescription] of [
     [true, () => true],
     [true, isAuthoredDescription],
@@ -155,8 +155,7 @@ export const compactAdvertisedInputSchema = (
         reductionSource,
         INPUT_REDUCED_ANNOTATION,
         references,
-        keepScalarRules,
-        keepDescription,
+        { keepScalarRules, keepDescription },
       ),
     );
     if (serializedBytes(reduced.schema) <= budgetBytes)

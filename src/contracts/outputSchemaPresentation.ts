@@ -75,10 +75,9 @@ const throughRemovableLocation = (
 
 const throughRemovableTarget = (
   sourceScope: JsonSchemaScope | undefined,
-  targetScope: JsonSchemaScope | undefined,
+  targetScope: JsonSchemaScope,
   targetPath: readonly string[],
 ): boolean => {
-  if (targetScope === undefined) return true;
   if (
     throughRemovableLocation(
       targetScope.root,
@@ -194,20 +193,18 @@ const normalizationContext = (root: Readonly<Record<string, unknown>>) => {
     if (!ignoresSiblings && patternChanged) markChanged(fact);
     if (typeof schema.$ref === "string") {
       const target = references.resolve(scope, schema.$ref);
-      const targetScope =
-        target.kind === "target" ? (target.scope ?? scope) : scope;
       if (
         target.kind === "target" &&
-        !throughRemovableTarget(scope, targetScope, target.path)
+        !throughRemovableTarget(scope, target.scope, target.path)
       ) {
-        const dependency = factAt(target.value, targetScope);
+        const dependency = factAt(target.value, target.scope);
         dependency?.dependents.add(fact);
         dependency?.evaluationDependents.add(fact);
         if (
           dependency !== undefined &&
           isObject(target.value) &&
           !sites
-            .get(references.enter(target.value, targetScope))
+            .get(references.enter(target.value, target.scope))
             ?.has(target.value)
         )
           fact.opaqueReference = dependency;

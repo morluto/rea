@@ -648,35 +648,38 @@ describe("advertised output pattern presentation across embedded resources", () 
     expect(validate({ outside: "con" })).toBe(true);
   });
 
-  it("reduces references into deeply nested embedded resources under removable ancestors", () => {
-    const canonical = {
-      $id: "https://example.test/root.json",
-      type: "object",
-      if: {
-        properties: {
-          flag: { type: "string", pattern: lookAround },
-        },
-      },
-      then: {
-        $id: "branch.json",
-        $defs: {
-          nested: {
-            $id: "nested.json",
-            type: "string",
+  it.each(["then", "else"])(
+    "reduces references into deeply nested embedded resources under %s",
+    (branch) => {
+      const canonical = {
+        $id: "https://example.test/root.json",
+        type: "object",
+        if: {
+          properties: {
+            flag: { type: "string", pattern: lookAround },
           },
         },
-      },
-      properties: {
-        flag: { type: "string" },
-        outside: { $ref: "nested.json" },
-      },
-    };
-    const presented = shareOutputDefinitions(
-      presentOutputJsonSchema(canonical),
-    );
-    expect(presented).not.toHaveProperty("then");
-    expect(presented).not.toHaveProperty(["properties", "outside", "$ref"]);
-    const validate = new Ajv2020({ strict: false }).compile(presented);
-    expect(validate({ flag: "con", outside: "abc" })).toBe(true);
-  });
+        [branch]: {
+          $id: "branch.json",
+          $defs: {
+            nested: {
+              $id: "nested.json",
+              type: "string",
+            },
+          },
+        },
+        properties: {
+          flag: { type: "string" },
+          outside: { $ref: "nested.json" },
+        },
+      };
+      const presented = shareOutputDefinitions(
+        presentOutputJsonSchema(canonical),
+      );
+      expect(presented).not.toHaveProperty(branch);
+      expect(presented).not.toHaveProperty(["properties", "outside", "$ref"]);
+      const validate = new Ajv2020({ strict: false }).compile(presented);
+      expect(validate({ flag: "con", outside: "abc" })).toBe(true);
+    },
+  );
 });

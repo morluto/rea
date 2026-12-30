@@ -50,17 +50,18 @@ const shallowCompositionMember = (
     if (target.kind !== "target" || !isSchemaObject(target.value))
       return undefined;
     resolved = target.value;
-    scope = references.enter(resolved, target.scope ?? scope);
+    scope = references.enter(resolved, target.scope);
   }
-  if (resolved.type !== "object" && !isSchemaObject(resolved.properties))
+  if (
+    scope === undefined ||
+    (resolved.type !== "object" && !isSchemaObject(resolved.properties))
+  )
     return jsonValueSchema();
   const reduced = reduceToShallowProperties(
     resolved,
     OUTPUT_REDUCED_ANNOTATION,
     references,
-    true,
-    () => true,
-    scope,
+    { scope },
   );
   const own =
     typeof resolved.description === "string" ? resolved.description : undefined;

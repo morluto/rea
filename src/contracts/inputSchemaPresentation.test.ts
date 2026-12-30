@@ -170,6 +170,15 @@ it("does not flatten a root union branch defined inside an embedded resource", (
   expect(validate(presented, { a: "ok" })).toBe(true);
   expect(validate(presented, { a: 123 })).toBe(false);
   expect(validate(presented, { b: 7 })).toBe(true);
+  const reduced = compactAdvertisedInputSchema(presented, 5000);
+  expect(reduced.schema).toMatchObject({
+    properties: { a: { type: "string" }, b: { type: "number" } },
+  });
+  expect(reduced.guidance).toContainEqual(
+    expect.stringContaining("Provide a complete input group: a; b."),
+  );
+  expect(validate(reduced.schema, { a: "ok" })).toBe(true);
+  expect(validate(reduced.schema, { b: 7 })).toBe(true);
 });
 
 it("checks target resource scope when guarding root union flattening", () => {
@@ -314,5 +323,40 @@ it.each(["with-root-id", "relative-only"] as const)(
     expect(validate(presented, { a: "ok" })).toBe(true);
     expect(validate(presented, { a: 123 })).toBe(false);
     expect(validate(presented, { b: 7 })).toBe(true);
+  },
+);
+
+it.each(["anyOf", "oneOf"])(
+  "preserves referenced root additionalProperties when flattening %s would replace it",
+  (keyword) => {
+    for (const [additionalProperties, ref] of [
+      [{ $id: "sub.json", type: "string" }, "sub.json"],
+      [{ type: "string" }, "#/additionalProperties"],
+      [true, "#/additionalProperties"],
+    ] as const) {
+      const canonical = {
+        $id: "https://example.test/root.json",
+        additionalProperties,
+        [keyword]: [
+          {
+            type: "object",
+            properties: { a: { $ref: ref } },
+            required: ["a"],
+            additionalProperties: false,
+          },
+          {
+            type: "object",
+            properties: { b: { type: "number" } },
+            required: ["b"],
+            additionalProperties: false,
+          },
+        ],
+      };
+      const presented = presentInputJsonSchema(canonical, () => undefined);
+      expect(presented).toHaveProperty(keyword);
+      const validate = schemaValidator();
+      for (const input of [{ a: "ok" }, { a: false }, { b: 7 }, { b: "x" }, {}])
+        expect(validate(presented, input)).toBe(validate(canonical, input));
+    }
   },
 );

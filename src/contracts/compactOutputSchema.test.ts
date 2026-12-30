@@ -335,3 +335,39 @@ it("preserves embedded resource scope when reducing a referenced object-union me
   expect(validate({ status: "ok" })).toBe(true);
   expect(validate({ status: "unexpected" })).toBe(false);
 });
+
+it.each(["target-first", "owner-first"] as const)(
+  "keeps the type of a reference discovered through an embedded default (%s)",
+  (order) => {
+    const target = { $ref: "dir/inner.json#/$defs/Alias" };
+    const owner = { $ref: "dir/child.json#/default/inner" };
+    const canonical = {
+      $id: "https://example.test/root.json",
+      type: "object",
+      $defs: {
+        Wanted: { type: "string" },
+        child: {
+          $id: "dir/child.json",
+          default: {
+            inner: {
+              $id: "inner.json",
+              $defs: {
+                Alias: { $ref: "#/$defs/Wanted" },
+                Wanted: { type: "number" },
+              },
+            },
+          },
+        },
+      },
+      properties:
+        order === "target-first"
+          ? { x: target, helper: owner }
+          : { helper: owner, x: target },
+    };
+    const { schema } = compactAdvertisedOutputSchema(canonical, 4096);
+    expect(schema).toHaveProperty(["properties", "x", "type"], "number");
+    const validate = ajv.compile(schema);
+    expect(validate({ x: 7 })).toBe(true);
+    expect(validate({ x: "root" })).toBe(false);
+  },
+);

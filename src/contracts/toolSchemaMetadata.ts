@@ -328,7 +328,7 @@ const hasRelativeSchemaReference = (
           if (target.kind === "target")
             pending.push({
               value: target.value,
-              scope: target.scope ?? scope,
+              scope: target.scope,
               position: "schema",
             });
         }
