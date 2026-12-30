@@ -118,7 +118,7 @@ export class BinaryHardeningProvider implements BinaryHardeningPort {
         );
         assertArtifactReadActive(options?.signal);
         return ok(report);
-      });
+      }, options?.signal);
     } catch (cause) {
       return err(binaryHardeningFailure(cause, input, snapshot));
     }
