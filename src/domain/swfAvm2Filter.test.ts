@@ -136,8 +136,23 @@ it("handles a literal filter and its optimized form", () => {
   expect(read(loop(jump(0x10, write.length)))).toEqual(listing("false"));
 });
 
+it("rejects a lookup after an unconditional jump but checks the skipped write's name", () => {
+  const lookup = [0x60, 0];
+  const skip = jump(0x10, write.length + lookup.length);
+  expect(read(loop([...skip, ...lookup]))).toEqual({
+    status: "unsupported",
+    offset: 32,
+  });
+  expect(read(loop(jump(0x10, write.length), write.with(-1, 0)))).toEqual({
+    status: "malformed",
+    offset: 37,
+  });
+});
+
 it.each(
   [
+    loop([], []),
+    loop(jump(0x10, 0), []),
     loop(check, write, save, []),
     loop(check, write, save, [0x02]),
     loop(check, write, save, [0x1d, 0x1d]),
@@ -162,7 +177,7 @@ it.each(
     loop().with(-2, 4),
   ].map((code) => ({ code })),
 )("rejects an unbalanced scope or a mismatched filter write %#", ({ code }) => {
-  expect(read(code)).not.toMatchObject({ status: "inferred" });
+  expect(read(code)).toMatchObject({ status: "unsupported" });
 });
 
 it.each([{ locals: 5 }, { maxStack: 2 }, { maxScope: 1 }])(

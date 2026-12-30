@@ -36,6 +36,25 @@ const failure = (
 };
 
 describe("parseCliArgv", () => {
+  it("preserves option values and treats only a bare -- as the terminator", () => {
+    expect(
+      bound([
+        "--column",
+        "--",
+        "--block-size",
+        "512",
+        "--",
+        "-y",
+        "--",
+        "--help",
+      ]),
+    ).toEqual({
+      args: { path: "-y", rest: ["--", "--help"] },
+      options: { blockSize: 512, global: true, column: ["--"] },
+    });
+    expect(bound(["file", "--"]).args).toEqual({ path: "file" });
+  });
+
   it("binds kebab-case spellings, values and negations", () => {
     expect(
       bound([
@@ -285,7 +304,6 @@ describe("parseCliArgv", () => {
     [["file", "--no-nope"], "Unknown flag: --no-nope"],
     [["file", "--no-blockSize=1"], "Unknown flag: --no-blockSize=1"],
     [["file", "-z"], "Unknown flag: -z"],
-    [["file", "--"], "Unknown flag: --"],
     [["file", "--block-size"], "Missing value for flag: --block-size"],
     [["file", "-m"], "Missing value for flag: -m"],
   ])("refuses %j with the message REA prints", (argv, message) => {

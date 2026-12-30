@@ -1431,6 +1431,11 @@ arrays and nested sources declared by the tool's input schema:
 | `project_android_application_graph`, `project_apple_application_graph`, `project_harmony_application_graph` | `inventory_evidence[]`                                                                                                |
 | `build_call_path`, `find_changed_behavior`, `correlate_static_and_runtime`                                  | `functions[]`, `comparisons[]`, or `static_comparisons[]`/`runtime_comparisons[]`, respectively                       |
 
+`project_apple_application_graph` also accepts `artifact_path`, the absolute path
+of the inventoried `.app` directory, IPA or ZIP. It then reads the property lists
+and helpers it needs, checks them against the inventoried SHA-256 values, and fills
+[`relationships`](../guides/apple/apple-application-analysis.md#background-jobs-services-and-helpers).
+
 For example:
 
 ```json
@@ -1799,8 +1804,12 @@ When no format route recognizes a file's content, `open_binary` and
 `inspect_artifact` report `target_unavailable` with `details.constraint`
 `file_format_rejected`, `details.file_bytes`, and `details.leading_bytes`, the
 first 16 bytes or fewer in hex. The remediation names `inspect_byte_entropy`,
-`inspect_file_strings` and `inspect_yara_matches`, which accept any file, and
-the explicit `raw-binary` load for headerless machine code.
+`inspect_file_strings`, `read_file_bytes` and `inspect_yara_matches`, which
+accept any file. Check `tools/list` before calling them. For example, the
+native pack includes `read_file_bytes`. With the files pack, run
+`rea read-file-bytes PATH --offset N --length N` from the CLI to inspect
+the same range. Use the explicit `raw-binary` load only for headerless
+machine code with a known architecture and entry point.
 
 When the caller opens a directory, `inspect_macho` and `inspect_signature`
 include `normalized_result.bundle_provenance`. It records the canonical bundle
@@ -2564,8 +2573,11 @@ A JAR manifest CRC32 failure stops inspection by default. With
 `hash_status=unavailable` and no artifact ID. The JAR reports
 `status=unreadable` and `multi_release=null` for a single manifest in a
 complete directory. Use the same policy and an intact entry's occurrence ID
-with `extract_artifact`. The damaged manifest cannot be extracted. CRC32
-failures on other ZIP entries still stop inspection.
+with `extract_artifact`. The damaged manifest cannot be extracted. Java Card
+CAP Header and Applet CRC32 failures follow the same policy. A damaged
+component has `hash_status=unavailable` and its CAP status is `unreadable` in a
+complete directory. Applet recovery requires a Header file listed in the same
+directory. Other ZIP CRC32 failures still stop inspection.
 
 `analyze_javascript_application` accepts the same policy in MCP and as
 `--integrity-policy` on both JavaScript CLI routes. Its result returns the
@@ -2682,7 +2694,7 @@ when both are omitted, storage is not compared.
 (`pyinstaller-entry`), Node SEA members (`node-sea-entry`),
 UBI volumes (`ubi-volume`), ESP image segments (`esp-image-segment`), DfuSe elements (`dfuse-element`),
 ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
-(`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), ext4 entries (`ext4-entry`), EROFS entries (`erofs-entry`), SWF binary data (`swf-binary-data`),
+(`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), ext4 entries (`ext4-entry`), EROFS entries (`erofs-entry`), Qt resources (`qt-rcc-entry`), SWF binary data (`swf-binary-data`),
 ActionScript blocks (`swf-script`), SWF event sounds (`swf-sound`),
 SWF audio blocks (`swf-sound-block`),
 SWF audio streams (`swf-sound-stream`),
@@ -3135,8 +3147,13 @@ package readers such as `inspect_python_wheel`. To also page through
 results with `inspect_analysis_view`, use
 `--tool-families artifact,session,views`.
 The `native` pack covers program file details such as Windows resources,
-Mach-O headers and ELF dependencies. For archives and program files in
-one session, use `--tool-families native,artifact,session`.
+Mach-O headers and ELF dependencies. It also has the objdump, Rizin and GDB
+command tools, which need those programs installed; Rizin and GDB commands
+can execute code and change files. It omits the `direct` and `enhanced`
+families, so deep-analysis tools such as `procedure_pseudo_code`, `xrefs` and
+`list_procedures` are not included. For archives and program files in one
+session, use
+`--tool-families native,artifact,session`.
 The `all` preset records the current IDs. Rerun it after an update to add new
 families, or remove `REA_MCP_TOOL_FAMILIES` to follow the default automatically.
 The pack names are setup shortcuts only. See the
@@ -3241,8 +3258,9 @@ unchanged. Set `include_normalized_views: true` to add separate normalized
 pseudocode and assembly views. These views preserve literals and comments,
 replace recognized address-derived identifiers and evidence-supported address
 operands, and retain exact function-relative offsets. Constants, ambiguous
-operands, and names that the dossier reports with a named symbol origin stay
-visible. Every replacement is delimited by U+0000, so literal provider text
+operands, assembly addresses and labels with explicit address-space qualifiers,
+and names that the dossier reports with a named symbol origin stay visible.
+Every replacement is delimited by U+0000, so literal provider text
 never matches a replacement; text that already contains U+0000 is not
 normalized, and its views are `unknown`. An `unchanged` result means the masked
 text matches, with the same masking counts on both sides; it does not establish

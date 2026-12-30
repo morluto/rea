@@ -6,7 +6,8 @@ import { join, resolve } from "node:path";
 import { expect, onTestFinished } from "vitest";
 
 import { expandToolAvailability } from "../../src/contracts/toolOutputSchemaPrimitives.js";
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../src/cli/contractCliDescription.js";
+import { SESSION_TOOL_CONTRACTS } from "../../src/contracts/sessionToolContracts.js";
 
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
@@ -62,9 +63,10 @@ cliTest(
     });
     expect(status.isError).not.toBe(true);
     const availability = expandToolAvailability(
-      toolContract("binary_session").outputSchema.parse(
-        status.structuredContent,
-      ).result.tool_availability,
+      contractNamed(
+        SESSION_TOOL_CONTRACTS,
+        "binary_session",
+      ).outputSchema.parse(status.structuredContent).result.tool_availability,
     );
     expect(
       availability.find((tool) => tool.name === "inspect_jvm_decompiler"),

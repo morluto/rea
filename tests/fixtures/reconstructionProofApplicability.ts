@@ -299,3 +299,12 @@ export const reconstructionProofApplicabilityCases = () =>
     }
     return { ...specification, input };
   });
+
+export const publicReconstructionProofCases = () =>
+  reconstructionProofApplicabilityCases().filter(({ name }) =>
+    [
+      "matching implementation and revision",
+      "changed implementation",
+      "legacy ID-only proof",
+    ].includes(name),
+  );

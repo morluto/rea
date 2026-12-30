@@ -85,141 +85,166 @@ export const devicetreeNodeSchema = z.strictObject({
   offset: uint,
   properties: z.array(devicetreePropertySchema),
 });
-export const devicetreeSchema = z
-  .strictObject({
-    artifact: z.strictObject({
-      path: z.string(),
-      sha256: digestSchema,
-      bytes: uint,
-    }),
-    header: z.strictObject({
-      magic: uint,
-      totalsize: uint,
-      off_dt_struct: uint,
-      off_dt_strings: uint,
-      off_mem_rsvmap: uint,
-      version: uint,
-      last_comp_version: uint,
-      boot_cpuid_phys: uint,
-      size_dt_strings: uint,
-      size_dt_struct: uint.nullable(),
-    }),
-    reservations: z.array(
-      z.strictObject({ offset: uint, address: z.string(), size: z.string() }),
-    ),
-    nodes: z.array(devicetreeNodeSchema),
-    references: z.array(
-      z.strictObject({
-        source: z.string(),
-        property: z.string(),
-        phandle: uint,
-        target: z.string().nullable(),
-        confidence: z.literal("derived"),
-      }),
-    ),
-    summary: z.strictObject({
+const devicetreeReportShape = z.strictObject({
+  artifact: z.strictObject({
+    path: z.string(),
+    sha256: digestSchema,
+    bytes: uint,
+  }),
+  header: z.strictObject({
+    magic: uint,
+    totalsize: uint,
+    off_dt_struct: uint,
+    off_dt_strings: uint,
+    off_mem_rsvmap: uint,
+    version: uint,
+    last_comp_version: uint,
+    boot_cpuid_phys: uint,
+    size_dt_strings: uint,
+    size_dt_struct: uint.nullable(),
+  }),
+  reservations: z.array(
+    z.strictObject({ offset: uint, address: z.string(), size: z.string() }),
+  ),
+  nodes: z.array(devicetreeNodeSchema),
+  references: z.array(
+    z.strictObject({
+      source: z.string(),
+      property: z.string(),
+      phandle: uint,
+      target: z.string().nullable(),
       confidence: z.literal("derived"),
-      compatible: z.array(z.string()).nullable(),
-      model: z.string().nullable(),
-      bootargs: z.string().nullable(),
-      stdout_path: z.string().nullable(),
-      aliases: z.array(
-        z.strictObject({ name: z.string(), path: z.string().nullable() }),
-      ),
     }),
-    coverage: z.strictObject({
-      status: knownCoverageStatusSchema,
-      examined_nodes: uint,
-      examined_properties: uint,
-      trailing_bytes: uint.optional(),
-    }),
-    limitations: z.array(z.string()),
-  })
-  .superRefine((report, context) => {
-    const invalid = (path: (string | number)[], message: string) =>
-      context.addIssue({ code: "custom", path, message });
-    const { totalsize } = report.header;
-    if (totalsize > report.artifact.bytes)
-      return invalid(
-        ["header", "totalsize"],
-        "The Devicetree extent exceeds the selected artifact.",
-      );
-    const declaredTrailing = report.coverage.trailing_bytes;
-    if (declaredTrailing !== undefined) {
-      if (report.coverage.status !== "partial")
-        return invalid(
-          ["coverage", "status"],
-          "Trailing bytes require partial coverage.",
-        );
-      if (declaredTrailing !== report.artifact.bytes - totalsize)
-        return invalid(
-          ["coverage", "trailing_bytes"],
-          "The trailing byte count disagrees with the artifact extent.",
-        );
-    }
-    if (report.coverage.examined_nodes !== report.nodes.length)
-      return invalid(
-        ["coverage", "examined_nodes"],
-        "Examined node count disagrees with the listed nodes.",
-      );
+  ),
+  summary: z.strictObject({
+    confidence: z.literal("derived"),
+    compatible: z.array(z.string()).nullable(),
+    model: z.string().nullable(),
+    bootargs: z.string().nullable(),
+    stdout_path: z.string().nullable(),
+    aliases: z.array(
+      z.strictObject({ name: z.string(), path: z.string().nullable() }),
+    ),
+  }),
+  coverage: z.strictObject({
+    status: knownCoverageStatusSchema,
+    examined_nodes: uint,
+    examined_properties: uint,
+    trailing_bytes: uint.optional(),
+  }),
+  limitations: z.array(z.string()),
+});
+export type Devicetree = z.infer<typeof devicetreeReportShape>;
+type DevicetreeConsistencyIssue = {
+  readonly code: "custom";
+  readonly path: (string | number)[];
+  readonly message: string;
+};
 
-    const paths = new Set<string>();
-    let properties = 0;
-    for (const [index, node] of report.nodes.entries()) {
-      if (paths.has(node.path))
-        return invalid(
-          ["nodes", index, "path"],
-          "Duplicate Devicetree node path.",
-        );
-      if (node.parent !== null && !paths.has(node.parent))
-        return invalid(
-          ["nodes", index, "parent"],
-          "The parent must precede its child in the recorded walk.",
-        );
-      if (node.offset >= totalsize)
-        return invalid(
-          ["nodes", index, "offset"],
-          "The node starts outside the declared Devicetree extent.",
-        );
-      paths.add(node.path);
-      properties += node.properties.length;
-      for (const [propertyIndex, property] of node.properties.entries()) {
-        if (property.offset > totalsize - property.bytes)
-          return invalid(
-            ["nodes", index, "properties", propertyIndex, "offset"],
-            "The property range exceeds the declared Devicetree extent.",
-          );
-        const previewBytes = Math.min(
-          property.bytes,
-          DEVICETREE_PROPERTY_PREVIEW_BYTES,
-        );
-        if (property.hex.length !== previewBytes * 2)
-          return invalid(
-            ["nodes", index, "properties", propertyIndex, "hex"],
-            "The property preview does not match its admitted byte count.",
-          );
-        if (property.truncated !== property.bytes > previewBytes)
-          return invalid(
-            ["nodes", index, "properties", propertyIndex, "truncated"],
-            "The truncation flag disagrees with the property preview extent.",
-          );
-      }
-    }
-    if (report.coverage.examined_properties !== properties)
-      return invalid(
-        ["coverage", "examined_properties"],
-        "Examined property count disagrees with the listed properties.",
-      );
-    const outside = report.reservations.findIndex(
-      ({ offset }) => offset > totalsize - 16,
+export function* devicetreeConsistencyIssueSteps(
+  report: Pick<
+    Devicetree,
+    "artifact" | "header" | "coverage" | "nodes" | "reservations"
+  >,
+  checkpoint?: () => boolean,
+): Generator<void, DevicetreeConsistencyIssue | undefined> {
+  const invalid = (
+    path: (string | number)[],
+    message: string,
+  ): DevicetreeConsistencyIssue => ({ code: "custom", path, message });
+  const { totalsize } = report.header;
+  if (totalsize > report.artifact.bytes)
+    return invalid(
+      ["header", "totalsize"],
+      "The Devicetree extent exceeds the selected artifact.",
     );
-    if (outside !== -1)
-      invalid(
-        ["reservations", outside, "offset"],
+  const declaredTrailing = report.coverage.trailing_bytes;
+  if (declaredTrailing !== undefined) {
+    if (report.coverage.status !== "partial")
+      return invalid(
+        ["coverage", "status"],
+        "Trailing bytes require partial coverage.",
+      );
+    if (declaredTrailing !== report.artifact.bytes - totalsize)
+      return invalid(
+        ["coverage", "trailing_bytes"],
+        "The trailing byte count disagrees with the artifact extent.",
+      );
+  }
+  if (report.coverage.examined_nodes !== report.nodes.length)
+    return invalid(
+      ["coverage", "examined_nodes"],
+      "Examined node count disagrees with the listed nodes.",
+    );
+
+  const paths = new Set<string>();
+  let properties = 0;
+  for (const [index, node] of report.nodes.entries()) {
+    if (checkpoint?.()) yield;
+    if (paths.has(node.path))
+      return invalid(
+        ["nodes", index, "path"],
+        "Duplicate Devicetree node path.",
+      );
+    if (node.parent !== null && !paths.has(node.parent))
+      return invalid(
+        ["nodes", index, "parent"],
+        "The parent must precede its child in the recorded walk.",
+      );
+    if (node.offset >= totalsize)
+      return invalid(
+        ["nodes", index, "offset"],
+        "The node starts outside the declared Devicetree extent.",
+      );
+    paths.add(node.path);
+    properties += node.properties.length;
+    for (const [propertyIndex, property] of node.properties.entries()) {
+      if (checkpoint?.()) yield;
+      if (property.offset > totalsize - property.bytes)
+        return invalid(
+          ["nodes", index, "properties", propertyIndex, "offset"],
+          "The property range exceeds the declared Devicetree extent.",
+        );
+      const previewBytes = Math.min(
+        property.bytes,
+        DEVICETREE_PROPERTY_PREVIEW_BYTES,
+      );
+      if (property.hex.length !== previewBytes * 2)
+        return invalid(
+          ["nodes", index, "properties", propertyIndex, "hex"],
+          "The property preview does not match its admitted byte count.",
+        );
+      if (property.truncated !== property.bytes > previewBytes)
+        return invalid(
+          ["nodes", index, "properties", propertyIndex, "truncated"],
+          "The truncation flag disagrees with the property preview extent.",
+        );
+    }
+  }
+  if (report.coverage.examined_properties !== properties)
+    return invalid(
+      ["coverage", "examined_properties"],
+      "Examined property count disagrees with the listed properties.",
+    );
+  for (const [index, { offset }] of report.reservations.entries()) {
+    if (checkpoint?.()) yield;
+    if (offset > totalsize - 16)
+      return invalid(
+        ["reservations", index, "offset"],
         "The reservation record exceeds the declared Devicetree extent.",
       );
-  });
-export type Devicetree = z.infer<typeof devicetreeSchema>;
+  }
+  return undefined;
+}
+
+export const devicetreeSchema = devicetreeReportShape.superRefine(
+  (report, context) => {
+    const steps = devicetreeConsistencyIssueSteps(report);
+    let step = steps.next();
+    while (!step.done) step = steps.next();
+    if (step.value !== undefined) context.addIssue(step.value);
+  },
+);
 export type InspectDevicetreeInput = z.infer<
   typeof inspectDevicetreeInputSchema
 >;

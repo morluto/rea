@@ -233,7 +233,7 @@ it("preserves unexpected combined candidate validation faults and leaves import 
     const before = session.exportEvidenceBundle();
     const failure = new TypeError("candidate bundle validation failed");
     const validate = vi
-      .spyOn(evidenceBundleDomain, "createImmutableEvidenceBundle")
+      .spyOn(evidenceBundleDomain, "createImmutableEvidenceBundleSteps")
       .mockImplementation(() => {
         throw failure;
       });
@@ -250,14 +250,24 @@ it("reuses the committed bundle on the first read after importing Unknown histor
   const incoming = source.immutableEvidenceBundle();
   const records = new InvestigationRecords();
   expect(records.recordEvidence(processEvidence()).ok).toBe(true);
-  const build = vi.spyOn(evidenceBundleDomain, "createImmutableEvidenceBundle");
+  const build = vi.spyOn(
+    evidenceBundleDomain,
+    "createImmutableEvidenceBundleSteps",
+  );
   onTestFinished(() => build.mockRestore());
 
   expect(records.mergeEvidenceBundle(incoming).ok).toBe(true);
   const afterImport = build.mock.calls.length;
   expect(afterImport).toBeGreaterThan(0);
+  const buildSynchronously = vi.spyOn(
+    evidenceBundleDomain,
+    "createImmutableEvidenceBundle",
+  );
+  onTestFinished(() => buildSynchronously.mockRestore());
+
   const exported = records.immutableEvidenceBundle();
   expect(exported.unknowns).toEqual([created.value]);
+  expect(buildSynchronously).not.toHaveBeenCalled();
   expect(build.mock.calls).toHaveLength(afterImport);
 });
 

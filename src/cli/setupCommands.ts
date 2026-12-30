@@ -43,6 +43,10 @@ import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
 import type { Logger } from "pino";
 import { CLI_REPORT_WITH_TABLES_FORMATS } from "./cliOutput.js";
 import { registerCliCommand } from "./commandRegistry.js";
+import { cliInvocation } from "../application/ClientRegistrationIdentity.js";
+import { doctorSummary } from "./doctorSummary.js";
+import { confirmUninstall, uninstallSummary } from "./interactiveUninstall.js";
+import { updateSummary } from "./updateSummary.js";
 import type { CliInstance } from "./types.js";
 import { skillClientSchema, supportedClientSchema } from "./clientNameInput.js";
 
@@ -189,7 +193,7 @@ const registerDoctorCommand = (
         .optional()
         .describe("Require the installed REA skill identity to be aligned"),
     }),
-    run: ({ options }) =>
+    run: ({ options, presentInTerminal }) =>
       withCommandCancellation((signal) =>
         logCliCommand(
           logger,
@@ -200,7 +204,7 @@ const registerDoctorCommand = (
                 import("../application/Doctor.js"),
                 import("../doctorRuntime.js"),
               ]);
-            return runDoctorOwned(
+            const report = await runDoctorOwned(
               options.target,
               createSystemDoctorHost(
                 environment,
@@ -210,6 +214,16 @@ const registerDoctorCommand = (
               ),
               doctorScope(options),
             );
+            presentInTerminal?.(
+              doctorSummary(report, {
+                invocation: cliInvocation(environment, HOST_PLATFORM.platform),
+                tools: {
+                  platform: HOST_PLATFORM.platform,
+                  offerHopper: HOST_PLATFORM.platform === "darwin",
+                },
+              }),
+            );
+            return report;
           },
           (report) => (report.healthy ? false : "completedReport"),
         ),
@@ -234,8 +248,13 @@ const registerMaintenanceCommands = (
         .boolean()
         .default(false)
         .describe("Also remove REA caches and state"),
+      yes: z
+        .boolean()
+        .default(false)
+        .describe("Remove without asking first in a terminal"),
     }),
-    run: ({ options }) =>
+    alias: { yes: "y" },
+    run: ({ options, stdoutIsTerminal, presentInTerminal }) =>
       logCliCommand(
         logger,
         "uninstall",
@@ -246,7 +265,7 @@ const registerMaintenanceCommands = (
             );
           const { runUninstall, systemUninstallHost } =
             await import("../application/Uninstall.js");
-          return runUninstall(
+          const result = await runUninstall(
             options.purgeData,
             systemUninstallHost(
               homeDirectoryFromEnvironment(environment, HOST_PLATFORM.platform),
@@ -256,7 +275,21 @@ const registerMaintenanceCommands = (
               undefined,
               options.project,
             ),
+            !options.yes &&
+              presentInTerminal !== undefined &&
+              hasInteractiveTerminal(stdoutIsTerminal)
+              ? confirmUninstall
+              : undefined,
           );
+          presentInTerminal?.(
+            uninstallSummary(result, {
+              globalCommand:
+                cliInvocation(environment, HOST_PLATFORM.platform) ===
+                PRODUCT_IDENTITY.cliBinary,
+              project: options.project,
+            }),
+          );
+          return result;
         },
         isUninstallFailure,
       ),
@@ -265,7 +298,7 @@ const registerMaintenanceCommands = (
     description:
       "Update this REA installation and verify the installed release",
     reportFormats: CLI_REPORT_WITH_TABLES_FORMATS,
-    run: ({ structuredOutput }) =>
+    run: ({ structuredOutput, presentInTerminal }) =>
       logCliCommand(
         logger,
         CLI_COMMANDS.update,
@@ -274,7 +307,7 @@ const registerMaintenanceCommands = (
             import("../application/Update.js"),
             import("../application/UpdateRuntime.js"),
           ]);
-          return runUpdate(
+          const result = await runUpdate(
             PRODUCT_IDENTITY.packageVersion,
             systemUpdateHost(
               undefined,
@@ -284,6 +317,13 @@ const registerMaintenanceCommands = (
             ),
             structuredOutput ? "structured" : "human",
           );
+          presentInTerminal?.(
+            updateSummary(result, {
+              invocation: cliInvocation(environment, HOST_PLATFORM.platform),
+              platform: HOST_PLATFORM.platform,
+            }),
+          );
+          return result;
         },
         isUpdateFailure,
       ),
@@ -364,17 +404,9 @@ const runSetupCommand = async (
   if (interactive) renderInteractiveSetupResult(result, environment, journey);
   else if (!input.structuredOutput && input.stdoutIsTerminal) {
     if (result.status === "planned")
-      renderSetupPlan(
-        result.plannedActions,
-        result.remediation,
-        "Dry run complete. No changes were made.",
-      );
+      renderSetupPlan(result, "Dry run complete. No changes were made.");
     else if (result.status === "needs_confirmation")
-      renderSetupPlan(
-        result.plannedActions,
-        result.remediation,
-        "No changes were made.",
-      );
+      renderSetupPlan(result, "No changes were made.");
     else renderInteractiveSetupResult(result, environment, journey);
   }
   return result;

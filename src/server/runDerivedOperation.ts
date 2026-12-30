@@ -3,6 +3,7 @@ import { setImmediate } from "node:timers/promises";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { cancelledBy, isAborted } from "../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
 import { mcpProgressReporter, type McpProgressContext } from "./mcpProgress.js";
 import type { EvidenceWorkflowExecution } from "../application/investigation/EvidenceWorkflowExecution.js";
 import {
@@ -64,6 +65,7 @@ export const runDerivedOperation = async <Value>(
     message: `Completed ${operation}`,
     terminal: true,
   });
+  await dispatchQueuedInterrupts();
   if (isAborted(context.mcpReq.signal)) return cancelledCompletion();
   return ok(value);
 };

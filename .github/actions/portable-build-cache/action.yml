@@ -7,6 +7,10 @@ inputs:
   build_cache_artifact:
     description: Reuse portable Turbo outputs uploaded by the current workflow run.
     default: ""
+outputs:
+  needs-snapshot:
+    description: Stage the current plan for a cross-run cache save after the build.
+    value: ${{ inputs.build_cache_artifact == '' && inputs.save == 'true' && steps.shared.outputs.cache-hit != 'true' }}
 runs:
   using: composite
   steps:
@@ -30,13 +34,23 @@ runs:
       if: inputs.build_cache_artifact == '' && inputs.save != 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: .turbo/cache/
+        path: .cache/ci-build-cache/
         key: ${{ steps.plan.outputs.key }}
         restore-keys: ${{ steps.plan.outputs.prefix }}
     - name: Restore and save portable build outputs
+      id: shared
       if: inputs.build_cache_artifact == '' && inputs.save == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: .turbo/cache/
+        path: .cache/ci-build-cache/
         key: ${{ steps.plan.outputs.key }}
         restore-keys: ${{ steps.plan.outputs.prefix }}
+    - name: Restore staged entries into the local Turbo cache
+      id: hydrate
+      if: inputs.build_cache_artifact == ''
+      shell: bash
+      run: |
+        if [[ -d .cache/ci-build-cache ]]; then
+          mkdir -p .turbo/cache
+          cp -R .cache/ci-build-cache/. .turbo/cache/
+        fi

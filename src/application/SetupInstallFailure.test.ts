@@ -100,6 +100,43 @@ describe("Linux package-manager setup failure projection", () => {
     expect(result.remediation).not.toContain("\n");
   });
 
+  it.each([
+    {
+      missingProgram: {
+        name: "pkexec",
+        installCommand: "sudo apt-get install pkexec",
+      },
+      advice: "Install it with `sudo apt-get install pkexec`, then run setup",
+    },
+    {
+      missingProgram: { name: "apt-get" },
+      advice: "was not found on PATH. Make it available, then run setup",
+    },
+  ])(
+    "names the missing program $missingProgram.name instead of an exit status",
+    ({ missingProgram, advice }) => {
+      const { code, remediation } = setupInstallFailure(
+        "authorization_or_package_manager",
+        {
+          packageFailure: {
+            command: "pkexec apt-get install -y xvfb",
+            exitCode: "ENOENT",
+            stdout: "",
+            stderr: "",
+            outputTruncated: false,
+            missingProgram,
+          },
+        },
+      );
+      expect(code).toBe("authorization_or_package_manager_failed");
+      expect(remediation).toContain(
+        `Hopper was not installed because \`${missingProgram.name}\``,
+      );
+      expect(remediation).toContain(advice);
+      expect(remediation).not.toContain("ENOENT");
+    },
+  );
+
   it("preserves the established remediation if no package output exists", () => {
     const result = setupInstallFailure("authorization_or_package_manager");
     expect(result).toMatchObject({

@@ -1,3 +1,6 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { cancelledToolCall } from "../../support/mcp/cancelledToolCall.js";
+import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { ARTIFACT_COMPARISON_EXAMPLE } from "../../../src/contracts/artifactComparisonExample.js";
 import {
@@ -9,6 +12,7 @@ import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { phaseArrival } from "../../support/lifecycleHarness.js";
 import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 
@@ -55,6 +59,77 @@ const parentEvidence = (result: ArtifactComparisonResult) =>
       result,
     },
   );
+
+it("interrupts validation of an explicit comparison summary", async () => {
+  const root = await createTestTempDirectory("rea-comparison-summary-");
+  const left = join(root, "left");
+  const right = join(root, "right");
+  const count = 260;
+  await mkdir(left);
+  await mkdir(right);
+  await Promise.all(
+    Array.from({ length: count }, (_, index) =>
+      writeFile(join(right, `item-${index}.txt`), "fixture"),
+    ),
+  );
+
+  const { client, session } = await createApplicationMcpHarness();
+  const request = {
+    name: "compare_artifacts",
+    arguments: {
+      left: { kind: "path", path: left },
+      right: { kind: "path", path: right },
+      detail: "summary",
+    },
+  };
+  const cancelled = cancelledToolCall(client, request);
+  const row = artifactComparisonResultSchema.shape.changes.element;
+  const parse = row.safeParse.bind(row);
+  const parseRow = vi
+    .spyOn(row, "safeParse")
+    .mockImplementationOnce((value) => {
+      cancelled.cancelNextTurn();
+      return parse(value);
+    });
+  onTestFinished(() => parseRow.mockRestore());
+
+  await cancelled.run();
+  const parsedBeforeCancellation = parseRow.mock.calls.length;
+  expect.soft(cancelled.replies).toEqual([]);
+
+  const recorded = session.recordsForAnalysis();
+  expect(recorded.map(({ operation }) => operation)).not.toContain(
+    "inspect_analysis_view",
+  );
+  const parent = recorded.find(
+    ({ operation }) => operation === "compare_artifacts",
+  );
+  if (parent === undefined) throw new Error("Missing retained comparison");
+  parseRow.mockRestore();
+  const report = artifactComparisonResultSchema.parse(parent.normalized_result);
+  expect(report.summary.added).toBe(count);
+  expect.soft(parsedBeforeCancellation).toBeLessThan(report.changes.length);
+
+  await expect(client.ping()).resolves.toEqual({});
+  const summary = await client.callTool({
+    name: "inspect_analysis_view",
+    arguments: {
+      source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
+      view: { kind: "summary" },
+    },
+  });
+  expect(summary.isError, JSON.stringify(summary)).not.toBe(true);
+  expect(
+    parseEvidence(summary.structuredContent).normalized_result,
+  ).toMatchObject({
+    parent_evidence_id: parent.evidence_id,
+    kind: "summary",
+    summary: {
+      retained_changes: report.changes.length,
+      counts: { added: count },
+    },
+  });
+});
 
 it.each([
   { kind: "summary" },

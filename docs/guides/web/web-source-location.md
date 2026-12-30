@@ -1,24 +1,59 @@
 # Captured website source locations
 
-`trace_web_source_location` maps one selected position in a script retained by
-`export_web_scripts` through one explicitly paired local source map. The shared
-CLI/MCP workflow verifies actual manifest, script and map byte identities and
-reports the matching segments. A mapped segment can supply an original
-position even when the map omits the source text. The trace acquires no
-browser, fetches no URL and executes no application code.
+Use `trace_web_source_location` to find the original source position for a line
+and column in a captured script. REA checks the saved manifest, script, and map
+bytes and reports the matching segments. The trace runs offline using local
+files. A map can identify an original position even when it omits source text.
+
+## Choose a retained script and local map
+
+1. [Export the captured scripts](website-script-export.md) with
+   `export_web_scripts`. Use the saved manifest and find the script's zero-based
+   index in its `scripts` array.
+2. Select the local source map for that script. The result records your
+   selected pair. Deployment authenticity and execution remain unverified.
+3. Supply the absolute map URL that REA should use to resolve source names.
+   You can also use an absolute virtual or file URL.
+
+To reproduce a successful browser map lookup from
+`analyze-web-bundle --fetch-source-maps`, find the map in the complete result's
+`normalized_result.observations.source_maps.items`. Save its `artifact.text`
+as the local map. Choose its URL context by how REA collected the map.
+
+- For a fetched map, use `effective_url`. REA can follow a redirect before it
+  receives the map. The earlier `declared_url` can resolve the same source name
+  to a different location.
+- For an inline map, `declared_url` is `"data:"` and `effective_url` is `null`.
+  Match the map's `script_key` to a manifest `page-script` entry's
+  `source.script_key`. Use that entry's `url` as the map URL. A missing script URL
+  leaves the base for relative sources unverified.
+
+For example, `/src/app.js.map` redirects to `/maps/v1/app.js.map?revision=2`
+on the same origin. With no `sourceRoot`, the effective URL resolves
+`../src/original.js` to `/maps/src/original.js`. The declared URL resolves it
+to `/src/original.js`. Compare the trace's `matches[].resolved_url` with
+`original_sources[].source` from the browser result.
+
+For an inline map in `https://example.test/js/app.js`, use that script URL.
+A map with no `sourceRoot` resolves `src/original.ts` to
+`https://example.test/js/src/original.ts`.
+
+## Trace one generated position
+
+Use a one-based generated line and a zero-based column measured in UTF-16 code
+units. This example selects the start of the first line of script `0`.
 
 ```bash
 rea trace-web-source-location \
   /analysis/scripts/manifest.json 0 \
   /analysis/app.js.map 'https://example.test/maps/app.js.map?v=7#context' \
-  1 25 --json
+  1 0 --json
 ```
 
-The six positional arguments select the manifest, zero-based script index,
-local map path, absolute map URL context, one-based generated line and
-zero-based UTF-16 column. The CLI resolves relative manifest and map paths
-against the current working directory. In MCP, supply absolute local paths
-for both `manifest_path` and `source_map.path`:
+Pass the manifest, script index, map path, map URL, line, and column in that
+order. The CLI resolves relative file paths from the current working directory.
+To trace the same point through MCP, call `trace_web_source_location` with
+absolute local paths in `manifest_path` and `source_map.path`.
 
 ```json
 {
@@ -28,41 +63,15 @@ for both `manifest_path` and `source_map.path`:
     "path": "/analysis/app.js.map",
     "url": "https://example.test/maps/app.js.map?v=7#context"
   },
-  "generated_position": { "line": 1, "column": 25 }
+  "generated_position": { "line": 1, "column": 0 }
 }
 ```
 
-The URL supplies the context for resolving `sources` and `sourceRoot` using the
-ECMA-426 URL parsing rule; it is not an instruction to fetch. Repeated path
-separators remain part of the resolved URL identity. A non-empty `sourceRoot`
-prefixes each source, adding `/` only when the root does not already end with
-one. An empty, null or omitted root adds no prefix. webpack 5 and tsc maps
-(`"sourceRoot": ""`) therefore resolve against the map URL, as Chrome, Firefox
-and the pinned codec do. Absolute virtual or file contexts can be selected as well. The map/script association is caller-selected: a declaration or local map
-does not prove deployment authenticity or execution. Use
-[import tracing](website-module-trace.md) to inspect outgoing native module edges.
-
-Check `matches[].reported_source_root` even when `reported_source` looks
-like an absolute URL. For a map at `https://example.test/maps/app.js.map`
-with `sourceRoot: "../src"`, a source named `https://static.test/util.ts`
-has `resolved_url: "https://example.test/src/https://static.test/util.ts"`.
-With an empty root the same source resolves to `https://static.test/util.ts`.
-Use the reported name to find the original map entry and the resolved URL
-to compare source identities.
-
-To reproduce a successful `analyze-web-bundle --fetch-source-maps` result
-locally, find the matching script's map in
-`normalized_result.observations.source_maps.items`. Pass its
-`effective_url` as the fourth positional argument to
-`trace-web-source-location`. After a redirect, `declared_url` can give
-a different source identity even with the same map bytes.
-
-For example, suppose `/src/app.js.map` redirects to
-`/maps/v1/app.js.map?revision=2` on the same origin. With no `sourceRoot`,
-`../src/original.js` resolves to `/maps/src/original.js`. Passing the
-original request URL instead gives `/src/original.js`. Both traces can
-succeed, so compare `matches[].resolved_url` with the browser result's
-`original_sources[].source`.
+Read `lookup.matched_generated_position` and `matches` in the result. To page
+matches or read a portion of the embedded text, follow
+[compact delivery and retained source text](#compact-point-delivery-and-retained-source-text).
+Use [import tracing](website-module-trace.md) to inspect outgoing native module
+edges.
 
 ## Meaning of the evidence
 
@@ -136,6 +145,24 @@ independently captured original file. Raw map text is retained in Evidence's
 `raw_result`, including unknown extensions; these extensions are not interpreted.
 Capture context and source Evidence links accompany independently verified
 selected file identities.
+
+### Compare reported and resolved source names
+
+REA resolves `sources` and `sourceRoot` with the ECMA-426 URL parsing rule.
+Repeated path separators remain part of the resolved URL. A non-empty
+`sourceRoot` prefixes each source. REA adds a slash if the root lacks a trailing
+slash. With an empty, null, or omitted root, REA resolves the source against
+the map URL. This covers webpack 5 and tsc maps with `"sourceRoot": ""`, as in
+Chrome, Firefox, and the pinned codec.
+
+Check `matches[].reported_source_root` even when `reported_source` looks like
+an absolute URL. For a map at `https://example.test/maps/app.js.map` with
+`sourceRoot: "../src"`, a source named `https://static.test/util.ts` has
+`resolved_url: "https://example.test/src/https://static.test/util.ts"`.
+With an empty root, the same source resolves to `https://static.test/util.ts`.
+Use the reported name to find the original map entry. Compare resolved URLs
+to check whether the reported locations match. Equal URLs can still represent
+separate declarations or different embedded text.
 
 ## Adapter and resource boundaries
 
@@ -305,12 +332,14 @@ budgets.
 | `codec_heap_mib`   | 192      | Local codec old-generation request; process-memory enforcement remains host dependent |
 | `fetch_bytes`      | 67108864 | Aggregate response bytes and, independently, resolved-identity bytes                  |
 
-The local map admission defaults to 8 MiB. Complete Evidence retains raw map
-text, so a larger admitted map can produce a large response. MCP retains complete
-Evidence before encoding; an oversized response
-returns its retained reference for `export_evidence_bundle`, or callers can use
-complete CLI JSON. Select opt-in compact delivery above to keep complete Evidence accessible while returning only point metadata or an explicitly selected text page.
-Browser collection keeps its separate conservative defaults.
+The local map admission defaults to 8 MiB. Complete Evidence retains the raw map
+text. When an automatic summary includes `structuredContent.delivery.next.arguments`,
+pass those arguments to `inspect_analysis_view`. Use `export_evidence_bundle`
+to export the retained record when available. You can also request complete JSON
+through CLI.
+To request only point metadata or a selected text page, use
+[compact point delivery](#compact-point-delivery-and-retained-source-text).
+Browser collection uses its own limits.
 
 Local tracing accepts all listed fields except `fetch_bytes`. Bundle fetching
 accepts all except `map_bytes` and `codec_heap_mib`: it uses its existing

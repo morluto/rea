@@ -119,10 +119,7 @@ export const serveMcpRegistration = (
     )
       return Promise.resolve();
     try {
-      const request = readRegistrationRequest(
-        global.command.slice(offset + 2),
-        environment,
-      );
+      const request = readRegistrationRequest(global, offset + 2, environment);
       if (!request.ok) {
         await presentation.validation(
           request.error.message,
@@ -243,10 +240,11 @@ const serveRegistrationDiscovery = async (
 };
 
 const readRegistrationRequest = (
-  arguments_: readonly string[],
+  global: CliGlobalArguments,
+  start: number,
   environment: Readonly<NodeJS.ProcessEnv>,
 ): Result<RegistrationRequest, RegistrationInputIssue> => {
-  const request = readMcpAddArguments(arguments_);
+  const request = readMcpAddArguments(global, start);
   if (!request.validation.ok) {
     const issue = request.validation.error;
     return err({

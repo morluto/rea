@@ -77,8 +77,7 @@ interface OwnedConnection {
   evicted: boolean;
   closingTransport: boolean;
   statusUnsubscribe: (() => void) | undefined;
-  cleanup: (() => Promise<void>) | undefined;
-  cleanupAttempted: boolean;
+  readonly finishAttempt: RetryableClose;
   failure: ProviderCleanupError | undefined;
 }
 
@@ -504,8 +503,7 @@ export class CdpTargetSessionOwner {
       evicted: false,
       closingTransport: false,
       statusUnsubscribe: undefined,
-      cleanup: undefined,
-      cleanupAttempted: false,
+      finishAttempt: new RetryableClose(),
       failure: undefined,
     });
   }
@@ -518,26 +516,24 @@ export class CdpTargetSessionOwner {
     const record = this.#connections.get(root);
     if (record === undefined) return;
     if (record.failure !== undefined) throw record.failure;
-    this.#evictRecord(record);
-    record.cleanup ??= cleanup;
-    record.activeLeases = 0;
-    try {
-      if (!record.cleanupAttempted && record.cleanup !== undefined) {
-        record.cleanupAttempted = true;
-        await record.cleanup();
+    return record.finishAttempt.run(async () => {
+      this.#evictRecord(record);
+      record.activeLeases = 0;
+      try {
+        if (cleanup !== undefined) await cleanup();
+        await this.#releaseTransportRecord(record);
+      } catch (cause: unknown) {
+        const failure =
+          cause instanceof CdpTransportCleanupFailure
+            ? cause
+            : cleanupError(record, cause);
+        record.failure = failure;
+        throw failure;
+      } finally {
+        record.active = false;
+        record.settle();
       }
-      await this.#releaseTransportRecord(record);
-    } catch (cause: unknown) {
-      const failure =
-        cause instanceof CdpTransportCleanupFailure
-          ? cause
-          : cleanupError(record, cause);
-      record.failure = failure;
-      throw failure;
-    } finally {
-      record.active = false;
-      record.settle();
-    }
+    });
   }
 
   async close(): Promise<void> {

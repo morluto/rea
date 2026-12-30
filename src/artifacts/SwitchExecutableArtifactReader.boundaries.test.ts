@@ -286,6 +286,24 @@ it.each([
   },
 );
 
+it.each([130, 212])(
+  "asks for the full total when only some segments fit a %i-byte budget",
+  async (limit) => {
+    const path = await fixture(
+      buildNso({
+        segments: [defaultText(), Buffer.alloc(64, 2), Buffer.alloc(8, 3)],
+        compress: [true, true, true],
+      }),
+    );
+    const reader = closedAfterTest(
+      new SwitchExecutableArtifactReader(path, "nso", undefined, limit),
+    );
+    const { coverage } = await collect(reader);
+    expect(coverage?.status).toBe("unknown");
+    expect(coverage?.limitations.join(" ")).toContain("213 bytes");
+  },
+);
+
 it("refuses a stored range larger than the expansion budget before reading it", async () => {
   const reader = closedAfterTest(
     new SwitchExecutableArtifactReader(

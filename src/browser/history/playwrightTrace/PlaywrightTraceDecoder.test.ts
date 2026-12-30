@@ -99,6 +99,26 @@ it("reads a trace ZIP after a preamble and hashes the complete file", async () =
   });
 });
 
+it.each(["plain notes, not a trace archive\n", ""])(
+  "refuses %j as something other than a trace archive",
+  async (text) => {
+    const root = await createTestTempDirectory("rea-playwright-non-zip-");
+    const path = join(root, "trace.zip");
+    await writeFile(path, text);
+    await withTraceResources(async (resources) => {
+      const result = await new PlaywrightTraceDecoder(resources).inspect(
+        path,
+        playwrightTraceLimits(),
+      );
+      if (result.ok) throw new Error("Expected a refusal");
+      expect(result.error).toMatchObject({
+        _tag: "AnalysisTargetFailureError",
+        failure: { kind: "unrecognized", format: "playwright-trace" },
+      });
+    });
+  },
+);
+
 const header =
   JSON.stringify({ type: "context-options", version: 10, origin: "library" }) +
   "\n";

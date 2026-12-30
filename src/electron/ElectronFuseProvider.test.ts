@@ -25,11 +25,16 @@ import {
   twoSentinelElf,
   universalFuseImage,
 } from "../../tests/fixtures/electron/fuseImage.js";
-import { ELECTRON_FUSE_STATE_BYTES } from "../domain/electron/electronFuses.js";
+import {
+  ELECTRON_FUSE_BUDGETS,
+  ELECTRON_FUSE_STATE_BYTES,
+} from "../domain/electron/electronFuses.js";
+import { electronFuseFailure } from "./ElectronFuseFailures.js";
 import { ElectronFuseProvider } from "./ElectronFuseProvider.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import {
   ELECTRON_FUSE_LIMITS,
+  ElectronFuseResourceFailure,
   readElectronFuseImage,
 } from "./ElectronFuseReader.js";
 
@@ -914,6 +919,52 @@ it("rejects a sparse artifact over 1 GiB before scanning", async () => {
   }
 });
 
+const projectedFileRefusal = (required: bigint) => {
+  const cause = new ElectronFuseResourceFailure(
+    { name: "maximum_input_bytes", maximum: 64, required },
+    "Selected artifact exceeds 64 bytes",
+  );
+  return projectAnalysisError(electronFuseFailure(cause, "fixture"));
+};
+
+it("keeps the exact Electron file ceiling reachable on the next call", () => {
+  const { maximum } = ELECTRON_FUSE_BUDGETS.max_file_bytes;
+  expect(projectedFileRefusal(BigInt(maximum))).toMatchObject({
+    details: {
+      reported_limits: {
+        maximum_input_bytes: 64,
+        observed_file_bytes: maximum,
+      },
+      limit: { parameter: "max_file_bytes", required_value: maximum },
+    },
+  });
+});
+
+it("does not suggest an Electron file budget above its schema maximum", () => {
+  const { maximum } = ELECTRON_FUSE_BUDGETS.max_file_bytes;
+  const refusal = projectedFileRefusal(BigInt(maximum + 1));
+  expect(refusal).toMatchObject({
+    code: "resource_constraint",
+    retryable: false,
+    details: {
+      reported_limits: {
+        maximum_input_bytes: 64,
+        observed_file_bytes: maximum + 1,
+      },
+      refusal: { kind: "fixed_ceiling", limit: maximum, unit: "bytes" },
+    },
+  });
+  expect(refusal.details).not.toHaveProperty("limit");
+});
+
+it("compares the original Electron file length before converting it to a number", () => {
+  const refusal = projectedFileRefusal(BigInt(Number.MAX_SAFE_INTEGER) + 2n);
+  expect(refusal.details).toMatchObject({ refusal: { kind: "fixed_ceiling" } });
+  expect(refusal.details).not.toHaveProperty(
+    "reported_limits.observed_file_bytes",
+  );
+});
+
 it("enforces per-call file and per-slice sentinel budgets with dynamic limitations", async () => {
   const root = await createTestTempDirectory("rea-electron-custom-budgets-");
   const filePath = join(root, "sixty-five");
@@ -928,12 +979,16 @@ it("enforces per-call file and per-slice sentinel budgets with dynamic limitatio
       code: "resource_constraint",
       retryable: false,
       details: {
-        reported_limits: { maximum_input_bytes: 64 },
+        reported_limits: { maximum_input_bytes: 64, observed_file_bytes: 65 },
         limit: {
           control_kind: "parameter",
           parameter: "max_file_bytes",
           effective_value: 64,
           required_value: 65,
+          unit: "bytes",
+          minimum: 1,
+          maximum: 4 * 1024 * 1024 * 1024,
+          default_value: 1024 * 1024 * 1024,
           applies_at: "next_call",
         },
       },

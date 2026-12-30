@@ -6,6 +6,7 @@ import type { HostPlatform } from "../platform/HostPlatform.js";
 import type { ArtifactResourceScope } from "../resources/index.js";
 import { javaScriptWorkerNeedsJobMemoryLimit } from "../process/JavaScriptWorkerMemoryLimit.js";
 import { windowsProcessControlFailure } from "../windows/WindowsOwnedProcess.js";
+import { isLinuxCompatiblePlatform } from "../process/LinuxCompatibleHost.js";
 import { inspectWindowsNativeReadiness } from "../process/WindowsAuthority.js";
 import { systemWindowsNativeAuthority } from "../windows/WindowsNativeLoader.js";
 import { windowsRuntimeWriteTransientFailure } from "../windows/WindowsPrivateRuntime.js";
@@ -217,7 +218,8 @@ export const inspectOwnedProcessPrerequisites = async (
       },
     };
   }
-  if (host.platform !== "darwin" && host.platform !== "linux") return undefined;
+  if (host.platform !== "darwin" && !isLinuxCompatiblePlatform(host.platform))
+    return undefined;
   return resources.track(async () => {
     try {
       await prepareProcessOwnershipInspection(signal, "discovery");

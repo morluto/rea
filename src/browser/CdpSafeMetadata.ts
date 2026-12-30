@@ -269,21 +269,17 @@ const splitLinkHeader = (
 ): string[] => {
   const entries: string[] = [];
   let start = 0;
-  let quoted = false;
-  let escaped = false;
-  let target = false;
+  let mode: "plain" | "target" | "quoted" = "plain";
   for (let index = 0; index < value.length; index += 1) {
     const character = value[index];
-    if (quoted) {
-      if (escaped) escaped = false;
-      else if (character === "\\") escaped = true;
-      else if (character === '"') quoted = false;
-      continue;
-    }
-    if (character === '"' && !target) quoted = true;
-    else if (delimiter === "," && character === "<") target = true;
-    else if (delimiter === "," && character === ">") target = false;
-    else if (character === delimiter && !target) {
+    if (mode === "quoted") {
+      if (character === "\\") index += 1;
+      else if (character === '"') mode = "plain";
+    } else if (mode === "target") {
+      if (character === ">") mode = "plain";
+    } else if (character === '"') mode = "quoted";
+    else if (delimiter === "," && character === "<") mode = "target";
+    else if (character === delimiter) {
       entries.push(value.slice(start, index));
       start = index + 1;
     }

@@ -111,6 +111,7 @@ const storageType = (name: string | null): ElementType | undefined => {
     : undefined;
 };
 
+const REBUILD_QTENSOR = "torch._utils._rebuild_qtensor";
 const REBUILD_TENSOR_V3 = "torch._utils._rebuild_tensor_v3";
 const TENSOR_REBUILDERS = new Set([
   REBUILD_TENSOR_V3,
@@ -122,7 +123,7 @@ const PARAMETER_REBUILDERS = new Set([
   "torch._utils._rebuild_parameter_with_state",
 ]);
 const UNREAD_REBUILDERS = new Set([
-  "torch._utils._rebuild_qtensor",
+  REBUILD_QTENSOR,
   "torch._utils._rebuild_sparse_tensor",
   "torch._utils._rebuild_nested_tensor",
   "torch._utils._rebuild_meta_tensor_no_storage",
@@ -335,39 +336,66 @@ interface TensorCall {
   readonly dtype: string | null;
 }
 
-type TensorReading = TensorCall | "uninterpretable" | undefined;
+interface TensorReading {
+  readonly tensor: TensorCall | null;
+  readonly quantizer?: {
+    readonly owner: PickleCall;
+    readonly child: PickleNode;
+  };
+}
+
+const UNINTERPRETABLE_TENSOR: TensorReading = { tensor: null };
+
+const readQuantizer = (
+  args: readonly PickleNode[] | undefined,
+  storage: StorageReference | undefined,
+): PickleNode | undefined => {
+  if (args?.length !== 7) return undefined;
+  const type = storageType(storage?.storageType ?? null)?.dtype;
+  if (type !== "qint8" && type !== "quint8" && type !== "qint32")
+    return undefined;
+  const quantizer = args[4];
+  const params = tupleItems(quantizer);
+  if (params?.[0] === undefined) return undefined;
+  const scheme = calleeName(params[0]);
+  if (scheme === "torch.per_tensor_affine")
+    return params.length === 3 ? quantizer : undefined;
+  if (
+    (scheme === "torch.per_channel_affine" ||
+      scheme === "torch.per_channel_affine_float_qparams") &&
+    params.length === 4
+  )
+    return quantizer;
+  return undefined;
+};
 
 const readTensor = (
   node: PickleNode,
-  memo: Map<PickleNode, TensorReading>,
-): TensorReading => {
+  memo: Map<PickleNode, TensorReading | undefined>,
+): TensorReading | undefined => {
   if (node.kind !== "call") return undefined;
   const wrappers: PickleCall[] = [];
   let current: PickleNode = node;
-  let reading: TensorReading;
+  let reading: TensorReading | undefined;
   for (;;) {
     if (memo.has(current)) {
       reading = memo.get(current);
       break;
     }
-    if (current.kind !== "call") {
-      reading = wrappers.length === 0 ? undefined : "uninterpretable";
-      break;
-    }
+    if (current.kind !== "call") break;
     const name = calleeName(current.callable);
     const args = tupleItems(current.args);
     if (name !== null && PARAMETER_REBUILDERS.has(name)) {
       const data = args?.[0];
       wrappers.push(current);
-      if (data === undefined) {
-        reading = "uninterpretable";
-        break;
-      }
+      if (data === undefined) break;
       current = data;
       continue;
     }
-    if (name === null || !TENSOR_REBUILDERS.has(name)) {
-      reading = wrappers.length === 0 ? undefined : "uninterpretable";
+    if (
+      name === null ||
+      (name !== REBUILD_QTENSOR && !TENSOR_REBUILDERS.has(name))
+    ) {
       memo.set(current, undefined);
       break;
     }
@@ -375,13 +403,11 @@ const readTensor = (
     memo.set(current, reading);
     break;
   }
-  if (reading === undefined && wrappers.length > 0) reading = "uninterpretable";
+  if (wrappers.length > 0) reading ??= UNINTERPRETABLE_TENSOR;
   for (let index = wrappers.length - 1; index >= 0; index--) {
     const wrapper = wrappers[index]!;
-    reading =
-      reading === undefined || reading === "uninterpretable"
-        ? "uninterpretable"
-        : { ...reading, call: wrapper };
+    if (reading?.tensor)
+      reading = { ...reading, tensor: { ...reading.tensor, call: wrapper } };
     memo.set(wrapper, reading);
   }
   return reading;
@@ -391,9 +417,13 @@ const rebuildCall = (
   call: PickleCall,
   args: PickleNode[] | undefined,
   rebuilder: string,
-): TensorReading => {
+): TensorReading | undefined => {
   const storage =
     args?.[0] === undefined ? undefined : storageReference(args[0]);
+  const quantizer =
+    rebuilder === REBUILD_QTENSOR ? readQuantizer(args, storage) : undefined;
+  if (rebuilder === REBUILD_QTENSOR && quantizer === undefined)
+    return undefined;
   const storageOffset = exactInt(args?.[1]);
   const shape = counts(args?.[2]);
   const stride = counts(args?.[3]);
@@ -403,7 +433,7 @@ const rebuildCall = (
       : args?.[6] === undefined
         ? undefined
         : (calleeName(args[6]) ?? undefined);
-  if (
+  const tensor =
     storage === undefined ||
     storageOffset === undefined ||
     storageOffset < 0n ||
@@ -411,9 +441,14 @@ const rebuildCall = (
     stride === undefined ||
     shape.length !== stride.length ||
     dtype === undefined
-  )
-    return "uninterpretable";
-  return { call, storage, storageOffset, shape, stride, dtype };
+      ? null
+      : { call, storage, storageOffset, shape, stride, dtype };
+  return {
+    tensor,
+    ...(quantizer === undefined
+      ? {}
+      : { quantizer: { owner: call, child: quantizer } }),
+  };
 };
 
 type Edge = { readonly parent: PickleNode; readonly label: string | null };
@@ -477,11 +512,12 @@ export const placeTensors = (
 } => {
   const indegree = new Map<PickleNode, number>();
   const parents = new Map<PickleNode, Edge>();
-  const readings = new Map<PickleNode, TensorReading>();
+  const readings = new Map<PickleNode, TensorReading | undefined>();
   const found: TensorCall[] = [];
   let uninterpretable = 0;
   const unread = new Map<string, number>();
   const expanded = new Set<PickleNode>();
+  const quantizerOwners = new Set<PickleCall>();
   const pending: PickleNode[] = [];
   const keyRoots = new Set<PickleNode>();
   const enqueue = (node: PickleNode): void => {
@@ -500,28 +536,37 @@ export const placeTensors = (
     )
       keyRoots.add(key);
   };
+  const visitChild = (
+    parent: PickleNode,
+    child: PickleNode,
+    label: string | null,
+    recordPlacement: boolean,
+  ): void => {
+    if (recordPlacement) {
+      indegree.set(child, (indegree.get(child) ?? 0) + 1);
+      if (!parents.has(child)) parents.set(child, { parent, label });
+    }
+    enqueue(child);
+  };
   const walk = (recordPlacement: boolean): void => {
     while (pending.length > 0) {
       const node = pending.pop()!;
       const reading = readTensor(node, readings);
-      if (reading === "uninterpretable") {
-        uninterpretable++;
-        continue;
-      }
       if (reading !== undefined) {
-        found.push(reading);
+        const { tensor, quantizer } = reading;
+        if (quantizer !== undefined && !quantizerOwners.has(quantizer.owner)) {
+          quantizerOwners.add(quantizer.owner);
+          visitChild(quantizer.owner, quantizer.child, null, recordPlacement);
+        }
+        if (tensor === null) uninterpretable++;
+        else found.push(tensor);
         continue;
       }
       const callee = node.kind === "call" ? calleeName(node.callable) : null;
       if (callee !== null && UNREAD_REBUILDERS.has(callee))
         unread.set(callee, (unread.get(callee) ?? 0) + 1);
-      for (const [child, label] of valueChildren(node, collectKey)) {
-        if (recordPlacement) {
-          indegree.set(child, (indegree.get(child) ?? 0) + 1);
-          if (!parents.has(child)) parents.set(child, { parent: node, label });
-        }
-        enqueue(child);
-      }
+      for (const [child, label] of valueChildren(node, collectKey))
+        visitChild(node, child, label, recordPlacement);
     }
   };
   enqueue(root);

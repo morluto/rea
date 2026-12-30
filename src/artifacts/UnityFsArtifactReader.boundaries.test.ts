@@ -69,33 +69,68 @@ describe("UnityFS declared container bounds", () => {
     },
   );
 
+  it.each([
+    ["fixed header", () => 16],
+    ["header padding", () => 63],
+    ["directory", (bytes: Buffer) => 64 + bytes.readUInt32BE(40) - 1],
+    ["payload", (bytes: Buffer) => bytes.length - 1],
+  ] as const)(
+    "rejects a declared bundle size that excludes its %s",
+    async (_, declaredSize) => {
+      const bytes = buildUnityFs([{ path: "data", data: "ORIGINAL" }], {
+        blockCompression: 0,
+        blocksInfoCompression: 0,
+      });
+      bytes.writeBigUInt64BE(BigInt(declaredSize(bytes)), 32);
+      const reader = closedAfterTest(
+        new UnityFsArtifactReader(await fixture(bytes)),
+      );
+      await expect(collectEntries(reader)).rejects.toMatchObject({
+        reason: "malformed",
+      });
+    },
+  );
+
   it.each([{ blocksInfoAtEnd: false }, { blocksInfoAtEnd: true }])(
     "keeps coverage unknown when bytes follow the declared bundle (footer: $blocksInfoAtEnd)",
     async (options) => {
       const bundle = buildUnityFs([{ path: "data", data: "abc" }], options);
+      const decoy = buildUnityFs([{ path: "outside", data: "abc" }], {
+        blocksInfoAtEnd: true,
+      });
+      const trailer = decoy.subarray(decoy.length - decoy.readUInt32BE(40));
       const inventory = async (bytes: Buffer) => {
         const reader = new UnityFsArtifactReader(await fixture(bytes));
         try {
           const { entries, coverage } =
             await collectEntriesWithCoverage(reader);
-          return { paths: entries.map((entry) => entry.path), coverage };
+          return {
+            members: await Promise.all(
+              entries.map(async (entry) => [
+                entry.path,
+                await text(await reader.open(entry)),
+              ]),
+            ),
+            declared: reader.formatMetadata()?.declared_size,
+            coverage,
+          };
         } finally {
           await reader.close();
         }
       };
       expect(await inventory(bundle)).toEqual({
-        paths: ["data"],
+        members: [["data", "abc"]],
+        declared: bundle.length,
         coverage: [{ status: "complete", limitations: [] }],
       });
-      expect(
-        await inventory(Buffer.concat([bundle, Buffer.alloc(32, 0xaa)])),
-      ).toEqual({
-        paths: ["data"],
+      expect(await inventory(Buffer.concat([bundle, trailer]))).toEqual({
+        members: [["data", "abc"]],
+        declared: bundle.length,
         coverage: [
           {
             status: "unknown",
             limitations: [
-              `32 byte(s) after the declared UnityFS bundle, starting at offset ${String(bundle.length)}, were not exposed as entries.`,
+              `${String(trailer.length)} byte(s) after the declared UnityFS bundle, starting at offset ${String(bundle.length)}, were not exposed as entries.`,
             ],
           },
         ],

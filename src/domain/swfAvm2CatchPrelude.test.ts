@@ -111,6 +111,13 @@ it.each([
   expect(read(options)).toMatchObject({ status: "unsupported" });
 });
 
+it("keeps the method scope restriction after the protected statements", () => {
+  expect(read({ tail: [0xd0, 0x30, 0x47] })).toEqual({
+    status: "unsupported",
+    offset: 36,
+  });
+});
+
 it("reports failures relative to the original method", () => {
   expect(read({ body: [0x02, 0xff] })).toEqual({
     status: "unsupported",

@@ -23,7 +23,7 @@ import { createEvidence, type Evidence } from "./evidence.js";
 import { unknownTarget } from "./targetIdentity.js";
 import { createEvidenceBundle } from "./evidenceBundle.js";
 import { findChangedBehavior } from "./changedBehavior.js";
-import { verifyReconstruction } from "./reconstructionVerification.js";
+import { verifyReconstruction } from "../../tests/support/verifyReconstruction.js";
 import { correlateStaticAndRuntime } from "./staticRuntimeCorrelation.js";
 import { functionDossierSchema } from "./native/functionDossier.js";
 import { enhancedInputSchemas } from "../contracts/enhancedInputs.js";
@@ -1032,6 +1032,42 @@ describe("normalized view address projection", () => {
       );
       expect(view(result, "assembly_normalized")).toMatchObject({
         status: "changed",
+      });
+    },
+  );
+
+  it.each([
+    ["", "unchanged", 1],
+    ["overlay:", "changed", 0],
+    ["overlay: ", "changed", 0],
+  ] as const)(
+    "reports relocated generated labels with qualifier %j as %s",
+    (qualifier, status, masked) => {
+      const make = (base: string, target: string, alternate: string) =>
+        syntheticDossier({
+          base,
+          assembly: [`${base}: JMP ${qualifier}${target}`],
+          pseudocode: `return condition ? ${target} : ${alternate};`,
+        });
+      const result = compareSynthetic(
+        make("0x1000", "LAB_00001010", "LAB_00001014"),
+        make("0x2000", "LAB_00002010", "LAB_00002014"),
+      );
+      const counts = {
+        address_derived_identifiers: masked,
+        unmasked_address_derived_identifiers: 1 - masked,
+        corroborated_addresses: 1,
+      };
+      expect(view(result, "assembly_normalized")).toMatchObject({
+        status,
+        masking: { left: counts, right: counts },
+      });
+      expect(view(result, "pseudocode_normalized")).toMatchObject({
+        status: "unchanged",
+        masking: {
+          left: { address_derived_identifiers: 2 },
+          right: { address_derived_identifiers: 2 },
+        },
       });
     },
   );

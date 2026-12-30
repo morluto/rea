@@ -340,7 +340,7 @@ it("retains note and fileset records without treating names as framing", async (
   image.writeBigUInt64LE(0x1000n, 80);
   image.writeBigUInt64LE(0x2000n, 88);
   image.writeUInt32LE(32, 96);
-  image.writeUInt32LE(7, 100);
+  image.writeUInt32LE(0, 100);
   image.write("id\nSection", 104);
   const read = readerOf(image);
   const result = await readMachoCommandNames(read, image.length, 32, 2);
@@ -356,7 +356,7 @@ it("retains note and fileset records without treating names as framing", async (
   expect(result.commands[1]?.fileset).toMatchObject({
     address: 0x1000n,
     fileOffset: 0x2000n,
-    reserved: 7,
+    reserved: 0,
   });
   expect(Buffer.from(result.commands[1]!.fileset!.entryId).toString()).toBe(
     "id\nSection",
@@ -801,3 +801,25 @@ it.each([LC.LOADFVMLIB, LC.IDFVMLIB, LC.PREBOUND_DYLIB, LC.FVMFILE, LC.RPATH])(
     });
   },
 );
+
+it("rejects a fileset entry with a nonzero reserved field", async () => {
+  const command = Buffer.alloc(48);
+  command.writeUInt32LE(LC.FILESET_ENTRY, 0);
+  command.writeUInt32LE(command.length, 4);
+  command.writeBigUInt64LE(0x1000n, 8);
+  command.writeBigUInt64LE(0x2000n, 16);
+  command.writeUInt32LE(32, 24);
+  command.writeUInt32LE(1, 28);
+  command.write("entryid\0", 32, "ascii");
+  const image = machoImage({ commands: [command] });
+  await expect(
+    readMachoCommandNames(readerOf(image), image.length, 64, 4),
+  ).rejects.toMatchObject({
+    failure: {
+      kind: "malformed",
+      format: "macho",
+      offset: 60,
+      field: "fileset entry reserved field",
+    },
+  });
+});
