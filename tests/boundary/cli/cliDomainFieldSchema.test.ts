@@ -60,6 +60,18 @@ it.each([
     invalid: [{ key: "key with space" }, { key: "k".repeat(257) }],
   },
   {
+    command: "list-adb-directory",
+    group: "args",
+    valid: { serial: "emulator-5554", "device-path": "/sdcard/notes" },
+    invalid: [{ "device-path": "sdcard/notes" }],
+  },
+  {
+    command: "pull-adb-file",
+    group: "args",
+    valid: { serial: "emulator-5554", "device-path": "/sdcard/notes" },
+    invalid: [{ "device-path": "sdcard/notes" }],
+  },
+  {
     command: "push-adb-file",
     group: "args",
     valid: {
