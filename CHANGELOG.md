@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Stop suggesting flags such as `--json` where `--format` needs a format name. [#26798](https://github.com/morluto/rea/pull/26798) Thanks @XiaoBinGan.
+- Redact transport credentials in same-origin URL aliases inside browser target titles, keeping the rest of the title.
 
 - Report incomplete RAM and Joybus entry instructions when inspecting a Game Boy Advance multiboot ROM. [#26691](https://github.com/morluto/rea/pull/26691).
 

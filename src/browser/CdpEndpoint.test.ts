@@ -10,10 +10,12 @@ import { WEB_RUNTIME_LIMITS } from "../domain/webRuntime.js";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  discoverCdpBrowserSocket,
   discoverCdpEndpoint,
   readCdpJson,
   withCdpDiscoveryDeadline,
 } from "./CdpEndpoint.js";
+import { fakeCdpSend } from "../../tests/fixtures/fakeCdpSend.js";
 
 const servers: Server[] = [];
 
@@ -330,3 +332,43 @@ it("honors a stopped caller abort during the HTTP discovery response", async () 
     readCdpJson(new URL(endpoint), "observe_web_session", caller.signal),
   ).rejects.toMatchObject({ cause: reason });
 });
+
+it.each([
+  [
+    "https://user:secret@allowed.test/private",
+    "Page - https://allowed.test/private",
+  ],
+  ["//user:secret@allowed.test/private", "Page - //allowed.test/private"],
+])(
+  "redacts credentials from same-origin URL aliases in browser-socket target titles (%s)",
+  async (alias, expected) => {
+    const discovery = await discoverCdpBrowserSocket(
+      {
+        send: fakeCdpSend((method) =>
+          method === "Browser.getVersion"
+            ? {
+                protocolVersion: "1.3",
+                product: "Chrome/fixture",
+                revision: "fixture",
+                userAgent: "fixture",
+                jsVersion: "fixture",
+              }
+            : {
+                targetInfos: [
+                  {
+                    targetId: "selected",
+                    type: "page",
+                    title: `Page - ${alias}`,
+                    url: "https://allowed.test/private",
+                  },
+                ],
+              },
+        ),
+      },
+      "ws://127.0.0.1:9222/devtools/browser/fixture",
+      "list_browser_targets",
+    );
+    expect(discovery.targets[0]?.title).toBe(expected);
+    expect(JSON.stringify(discovery)).not.toContain("secret");
+  },
+);

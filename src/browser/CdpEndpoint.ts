@@ -294,8 +294,9 @@ const sanitizeTargetUrlAlias = (value: string, targetUrl: string): string => {
   }
   const markers = [parsed.origin, `//${parsed.host}`, parsed.host];
   if (parsed.pathname !== "/") markers.push(parsed.pathname);
+  const credentials = `(?:[A-Za-z][A-Za-z0-9+.\\x2d]*:)?//[^\\s<>"'/?#]+@${escapeRegExp(parsed.host)}`;
   const candidatePattern = new RegExp(
-    `(?:${markers.map(escapeRegExp).join("|")})[^\\s<>"']*`,
+    `(?:${[credentials, ...markers.map(escapeRegExp)].join("|")})[^\\s<>"']*`,
     "gu",
   );
   return value.replace(candidatePattern, (candidate) =>
@@ -315,10 +316,15 @@ const sanitizeSameOriginTitleUrl = (candidate: string, target: URL): string => {
     void cause;
     return candidate;
   }
-  return parsed.origin === target.origin &&
-    (parsed.username !== "" || parsed.password !== "")
-    ? sanitizeBrowserUrl(candidate).url
-    : candidate;
+  if (
+    parsed.origin !== target.origin ||
+    (parsed.username === "" && parsed.password === "")
+  )
+    return candidate;
+  const sanitized = sanitizeBrowserUrl(parsed.href).url;
+  return candidate.startsWith("//") && sanitized.startsWith(target.protocol)
+    ? sanitized.slice(target.protocol.length)
+    : sanitized;
 };
 
 const escapeRegExp = (value: string): string =>
