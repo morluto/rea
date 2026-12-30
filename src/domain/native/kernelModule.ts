@@ -193,6 +193,12 @@ const versionEntrySchema = z.strictObject({
   name: z.string().nullable(),
   status: entryStatus,
   reason: z.enum(KERNEL_MODULE_VERSION_ENTRY_REASONS).nullable(),
+  omitted: z
+    .literal(true)
+    .exactOptional()
+    .describe(
+      "Present when a u32_next_u32_crc_name name was omitted because it exceeded the inline byte retention limit",
+    ),
 });
 
 const versionsSchema = z.strictObject({

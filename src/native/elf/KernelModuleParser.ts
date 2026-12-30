@@ -353,6 +353,8 @@ const parseVersionsStored = async (
         null,
         spans.map(({ start, bytes }, index) => {
           const name = start + RELATIVE_VERSION_HEADER_BYTES;
+          const nameEnd = stored.indexOf(0, name);
+          const omitted = nameEnd - name > MAX_KERNEL_MODULE_RAW_BYTES;
           return {
             index,
             location: { offset: location.offset + start, bytes },
@@ -360,9 +362,10 @@ const parseVersionsStored = async (
               .u32(start + 4)
               .toString(16)
               .padStart(8, "0"),
-            name: stored.toString("latin1", name, stored.indexOf(0, name)),
+            name: omitted ? null : stored.toString("latin1", name, nameEnd),
             status: "observed",
             reason: null,
+            ...(omitted ? { omitted } : {}),
           };
         }),
       ),
@@ -1445,6 +1448,13 @@ const finalizeKernelModule = (
     limitations.push("No .modinfo section was declared.");
   if (versions.status === "absent")
     limitations.push("No __versions section was declared.");
+  const omittedVersionNames = versions.entries.filter(
+    (entry) => entry.omitted === true,
+  ).length;
+  if (omittedVersionNames > 0)
+    limitations.push(
+      `${String(omittedVersionNames)} __versions name(s) exceed ${String(MAX_KERNEL_MODULE_RAW_BYTES)} bytes and were omitted while retaining CRC and source range; omission does not establish malformed syntax.`,
+    );
   limitations.push(signatureLimitation(signature));
   const initText = sized(
     fileLength,
@@ -1476,6 +1486,7 @@ const finalizeKernelModule = (
     sectionIncomplete(modinfo) ||
     modinfo.entries.some((entry) => entry.omitted_fields.length > 0) ||
     sectionIncomplete(versions) ||
+    omittedVersionNames > 0 ||
     sectionIncomplete(extendedVersions) ||
     extendedVersions.entries.some((entry) => entry.omitted) ||
     sectionIncomplete(ksymtabStrings) ||

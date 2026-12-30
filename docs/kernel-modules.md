@@ -192,7 +192,9 @@ A `__ksymtab*` section name longer than
 256 bytes keeps its range with `name: null` and `ksymtab_name_exceeds_limit`.
 Inline raw hex and inline `__ksymtab_strings` / `__version_ext_names` text stop
 at 4096 bytes while keeping the source range and SHA-256 (`omitted: true`,
-`coverage.status: "partial"` without marking valid syntax malformed).
+`coverage.status: "partial"` without marking valid syntax malformed). A longer
+name in a `u32_next_u32_crc_name` table is also `null` with `omitted: true`, and
+keeps its CRC and source range.
 
 A `.modinfo` span with no trailing NUL is `unterminated_modinfo_entry` and
 earlier entries are kept. A string with no `=` is `modinfo_missing_separator`.

@@ -345,6 +345,32 @@ it("stops at the entry budget before reading later variable-length records", asy
   await expect(parse(bytes, { max_entries: 2 })).rejects.toThrow(/budget/u);
 });
 
+it("omits variable-length version names over the inline text limit", async () => {
+  const fits = "a".repeat(4096);
+  const versions = relativeModversions(
+    [
+      { crc: 1, name: fits },
+      { crc: 2, name: `${fits}b` },
+    ],
+    true,
+  );
+  const report = await parse(kernelModuleFixture({ versions }));
+  expect(report.versions?.entries[0]).toMatchObject({ name: fits });
+  expect(report.versions?.entries[0]).not.toHaveProperty("omitted");
+  expect(report.versions?.entries[1]).toMatchObject({
+    crc_hex: "00000002",
+    name: null,
+    location: { bytes: 4108 },
+    status: "observed",
+    reason: null,
+    omitted: true,
+  });
+  expect(report.coverage.status).toBe("partial");
+  expect(report.limitations).toContainEqual(
+    expect.stringContaining("1 __versions name(s) exceed 4096 bytes"),
+  );
+});
+
 it("yields while scanning variable-length version records", async () => {
   const versions = relativeModversions(
     Array.from({ length: 20_000 }, () => ({ crc: 1, name: "abc" })),

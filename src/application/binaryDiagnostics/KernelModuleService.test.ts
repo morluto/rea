@@ -168,6 +168,36 @@ it("accepts variable-length version records only with their own layout", async (
   );
 });
 
+it("accepts an omitted version name only for an oversized variable-length record", async () => {
+  const withRecord = (bytes: number, name: string | null): KernelModule => ({
+    ...report,
+    versions: {
+      status: "present",
+      layout: "u32_next_u32_crc_name",
+      entry_bytes: null,
+      location: { offset: 64, bytes: bytes + 9 },
+      sha256: digest,
+      entries: [
+        {
+          index: 0,
+          location: { offset: 64, bytes },
+          crc_hex: "12345678",
+          name,
+          status: "observed",
+          reason: null,
+          omitted: true,
+        },
+      ],
+      reason: null,
+    },
+    coverage: { status: "partial", examined_entries: 1 },
+    artifact: { ...report.artifact, bytes: 8192 },
+  });
+  expect(await inspect(withRecord(4108, null))).toMatchObject({ ok: true });
+  await expectInvalid(withRecord(16, null), "short record");
+  await expectInvalid(withRecord(4108, "printk"), "omitted name with text");
+});
+
 it.each([
   ["__ksymtab", "ksymtab_name_exceeds_limit"],
   [null, null],

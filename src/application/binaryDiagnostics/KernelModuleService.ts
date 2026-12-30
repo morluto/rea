@@ -174,8 +174,20 @@ const versionsConsistent = (
     if (entry.index !== index || entry.crc_hex.length !== width) return false;
     if (!variable && entry.location.bytes !== KERNEL_MODULE_VERSION_ENTRY_BYTES)
       return false;
+    if (entry.omitted === true)
+      return (
+        variable &&
+        entry.status === "observed" &&
+        entry.reason === null &&
+        entry.name === null &&
+        entry.location.bytes > MAX_KERNEL_MODULE_RAW_BYTES
+      );
     if (entry.status === "observed")
-      return entry.reason === null && entry.name !== null;
+      return (
+        entry.reason === null &&
+        entry.name !== null &&
+        entry.name.length <= MAX_KERNEL_MODULE_RAW_BYTES
+      );
     return entry.reason !== null && entry.name === null;
   });
 };
