@@ -91,11 +91,13 @@ cliTest(
     );
     await writeFile(path, JSON.stringify(bundle));
 
-    for (const [format, compact, offset, next_offset] of [
-      ["csv", false, 0, 2],
-      ["tsv", false, 2, null],
-      ["tsv", true, 0, 2],
-      ["csv", true, 2, null],
+    for (const [format, compact, offset, next_offset, table] of [
+      ["csv", false, 0, 2, "records"],
+      ["tsv", false, 2, null, "records"],
+      ["tsv", true, 0, 2, "records"],
+      ["csv", true, 2, null, "records"],
+      ["csv", true, 0, 2, "groups"],
+      ["tsv", true, 2, null, "groups"],
     ] as const) {
       const args = [
         "inspect-evidence-bundle",
@@ -113,9 +115,9 @@ cliTest(
           "--format",
           format,
           "--filter-output",
-          "records",
+          table,
           "--columns",
-          "evidence_id",
+          table === "groups" ? "operation" : "evidence_id",
         ],
       });
       expect(result.exitCode).toBe(0);
@@ -123,12 +125,16 @@ cliTest(
       expect(
         JSON.parse(metadata!.slice("# rea-delimited-v1 ".length)).pagination,
       ).toEqual({ offset, limit: 2, next_offset, matching_records: 4 });
-      expect(rows).toEqual([
-        "evidence_id",
-        ...bundle.records
-          .slice(offset, offset + 2)
-          .map((row) => row.evidence_id),
-      ]);
+      expect(rows).toEqual(
+        table === "groups"
+          ? ["operation", "read"]
+          : [
+              "evidence_id",
+              ...bundle.records
+                .slice(offset, offset + 2)
+                .map((row) => row.evidence_id),
+            ],
+      );
     }
   },
 );

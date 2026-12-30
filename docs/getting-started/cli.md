@@ -1462,6 +1462,9 @@ establish complete coverage. When exporting
 For paged `inspect-evidence-bundle` summary `records`, repeat the same request
 with `offset` set to `pagination.next_offset` until that field is `null`.
 `pagination.matching_records` counts records matching the filters across all pages.
+If a compact summary includes `groups`, export it alongside `records` for each
+page. Group indexes restart at zero on each page. Both tables use the same
+record offsets and matching record count, even when several records share one group.
 When exporting `normalized_result.events` from `inspect-evtx-archive` or
 `inspect-nettrace`, `pagination.returned` counts events on this page and
 `pagination.total` counts events across all pages. Pass `pagination.next_offset`
