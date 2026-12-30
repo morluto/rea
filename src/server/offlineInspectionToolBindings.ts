@@ -241,10 +241,7 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
     },
   })) satisfies Bind<WindowsShortcutService>,
   firmwareArchitectureCandidates: ((service) => ({
-    inspect_firmware_architecture_candidates: {
-      admission: "application",
-      run: (input, options) => service.inspect(input, options),
-    },
+    inspect_firmware_architecture_candidates: applicationSummary(service),
   })) satisfies Bind<FirmwareArchitectureCandidatesService>,
   recordedCrash: ((service) => ({
     inspect_recorded_crash: {

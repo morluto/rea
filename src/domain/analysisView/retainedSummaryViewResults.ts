@@ -44,6 +44,7 @@ import { evtxArchiveSummaryViewResultSchema } from "./summarySchemas/evtxArchive
 import { netTraceSummaryViewResultSchema } from "./summarySchemas/netTraceSummarySchema.js";
 import { featureTraceSummaryViewResultSchema } from "./summarySchemas/featureTraceSummarySchemas.js";
 import { firmwareMmioSummaryViewResultSchema } from "./summarySchemas/firmwareMmioSummarySchema.js";
+import { firmwareArchitectureCandidatesSummaryViewResultSchema } from "./summarySchemas/firmwareArchitectureCandidatesSummarySchema.js";
 import { firmwareVectorTableSummaryViewResultSchema } from "./summarySchemas/firmwareVectorTableSummarySchema.js";
 import { fridaSessionStatusSummaryViewResultSchema } from "./summarySchemas/fridaSessionStatusSummarySchema.js";
 import { gdbCommandSummaryViewResultSchema } from "./summarySchemas/gdbCommandSummarySchema.js";
@@ -114,6 +115,8 @@ const retainedSummaryViewResultSchemas = {
   inspect_esp_nvs: espNvsSummaryViewResultSchema,
   inspect_firmware_mmio: firmwareMmioSummaryViewResultSchema,
   inspect_firmware_vector_table: firmwareVectorTableSummaryViewResultSchema,
+  inspect_firmware_architecture_candidates:
+    firmwareArchitectureCandidatesSummaryViewResultSchema,
   inspect_labview_artifact: labviewArtifactSummaryViewResultSchema,
   inspect_uefi_firmware: uefiFirmwareSummaryViewResultSchema,
   extract_uefi_firmware: uefiExtractionSummaryViewResultSchema,

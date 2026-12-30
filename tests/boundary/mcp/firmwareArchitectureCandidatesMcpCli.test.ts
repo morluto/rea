@@ -6,9 +6,11 @@ import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { buildUImage } from "../../fixtures/uimage.js";
+import { connectFirmwareInspectionClient } from "../../support/mcp/firmwareInspectionFixture.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
 import { createCli } from "../../../src/cli.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { DEFAULT_AGENT_RESULT_BUDGET_BYTES } from "../../../src/domain/analysisResourceLimits.js";
 import type { Evidence } from "../../../src/domain/evidence.js";
 import { firmwareArchitectureCandidatesSchema } from "../../../src/domain/firmware/firmwareArchitectureCandidates.js";
 import * as censusModule from "../../../src/domain/firmware/firmwareArchitectureInstructionCensus.js";
@@ -81,8 +83,11 @@ mcpTest(
       "inspect_firmware_architecture_candidates",
     ).outputSchema.parse(mcpResponse.structuredContent);
     expect(mcpEvidence.parameters).toEqual({ path: blobPath });
-    expect(mcpEvidence.normalized_result.status).toBe("candidates_found");
-    expect(mcpEvidence.normalized_result.candidates[0]).toMatchObject({
+    const mcpReport = firmwareArchitectureCandidatesSchema.parse(
+      mcpEvidence.normalized_result,
+    );
+    expect(mcpReport.status).toBe("candidates_found");
+    expect(mcpReport.candidates[0]).toMatchObject({
       cpu_family: "arm",
       detector: "uimage-header",
       confidence: "derived",
@@ -113,6 +118,116 @@ mcpTest(
     expect(JSON.stringify(refused)).toContain("max_file_bytes");
   },
 );
+
+const DYNAMIC_SYMBOLS = 600;
+
+const dynamicTableImage = (base: number): Buffer => {
+  const symbolBytes = 24;
+  const names = Array.from(
+    { length: DYNAMIC_SYMBOLS },
+    (_, index) => `firmware_symbol_${String(index)}`,
+  );
+  const strings = Buffer.from(`\0${names.join("\0")}\0`, "latin1");
+  const stringTable = (DYNAMIC_SYMBOLS + 1) * symbolBytes;
+  const dynamic = Math.ceil((stringTable + strings.length) / 16) * 16;
+  const bytes = Buffer.alloc(dynamic + 5 * 16);
+  let nameOffset = 1;
+  names.forEach((name, index) => {
+    const at = (index + 1) * symbolBytes;
+    bytes.writeUInt32LE(nameOffset, at);
+    bytes[at + 4] = 0x12;
+    bytes.writeUInt16LE(1, at + 6);
+    bytes.writeBigUInt64LE(BigInt(base + index), at + 8);
+    nameOffset += name.length + 1;
+  });
+  strings.copy(bytes, stringTable);
+  [
+    [6, base],
+    [11, symbolBytes],
+    [5, base + stringTable],
+    [10, strings.length],
+  ].forEach(([tag, value], index) => {
+    bytes.writeBigUInt64LE(BigInt(tag!), dynamic + index * 16);
+    bytes.writeBigUInt64LE(BigInt(value!), dynamic + index * 16 + 8);
+  });
+  return bytes;
+};
+
+it("summarizes a large dynamic symbol table and pages every symbol back", async () => {
+  const directory = await createTestTempDirectory("rea-fw-arch-summary-");
+  const path = join(directory, "pie.bin");
+  await writeFile(path, dynamicTableImage(0x40000));
+  const client = await connectFirmwareInspectionClient("fw-arch-summary");
+  const call = async (name: string, input: Record<string, unknown>) => {
+    const response = await client.callTool({ name, arguments: input });
+    expect(response.isError, JSON.stringify(response)).not.toBe(true);
+    return response.structuredContent as Record<string, unknown>;
+  };
+
+  const bounded = await call("inspect_firmware_architecture_candidates", {
+    path,
+  });
+  expect(Buffer.byteLength(JSON.stringify(bounded))).toBeLessThanOrEqual(
+    DEFAULT_AGENT_RESULT_BUDGET_BYTES,
+  );
+  expect(bounded).toMatchObject({
+    summary: {
+      normalized_result: {
+        kind: "summary",
+        parent_operation: "inspect_firmware_architecture_candidates",
+        summary: {
+          elf_dynamic_tables: {
+            total: 1,
+            items: [
+              {
+                entry_count: 4,
+                load_base_candidates: [
+                  {
+                    base_address: "0x40000",
+                    symbols: { total: DYNAMIC_SYMBOLS, omitted: 0 },
+                    relocations: { total: 0, omitted: 0, unread_tables: [] },
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    },
+  });
+
+  const { next } = bounded.delivery as {
+    readonly next: {
+      readonly operation: string;
+      readonly arguments: {
+        readonly view: Record<string, unknown>;
+      };
+    };
+  };
+  let text = "";
+  let offset: number | null = 0;
+  while (offset !== null) {
+    const page = await call(next.operation, {
+      ...next.arguments,
+      view: { ...next.arguments.view, offset },
+    });
+    const { text: part, coverage } = page.normalized_result as {
+      readonly text: string;
+      readonly coverage: { readonly next_offset: number | null };
+    };
+    text += part;
+    offset = coverage.next_offset;
+  }
+  const complete = await call("inspect_firmware_architecture_candidates", {
+    path,
+    detail: "complete",
+  });
+  expect(JSON.parse(text)).toEqual(complete);
+  expect(
+    firmwareArchitectureCandidatesSchema.parse(complete.normalized_result)
+      .elf_dynamic_tables.items[0]!.load_base_candidates[0]!.symbols.items,
+  ).toHaveLength(DYNAMIC_SYMBOLS);
+});
 
 it("applies --max-pointer-comparisons and says what finishes the check", async () => {
   const directory = await createTestTempDirectory("rea-fw-arch-budget-");

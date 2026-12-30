@@ -50,6 +50,7 @@ const sharedResultParents = {
   inspect_esp_nvs: AGENT_BUDGET,
   inspect_firmware_mmio: AGENT_BUDGET,
   inspect_firmware_vector_table: AGENT_BUDGET,
+  inspect_firmware_architecture_candidates: AGENT_BUDGET,
   inspect_labview_artifact: AGENT_BUDGET,
   inspect_byte_entropy: AGENT_BUDGET,
   inspect_native_exports: AGENT_BUDGET,

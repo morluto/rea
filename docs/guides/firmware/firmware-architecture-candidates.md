@@ -161,6 +161,19 @@ architectures, use the base to convert symbol and relocation addresses to file
 offsets. A file that keeps its ELF header is read better by the ELF tools,
 because its segments need not map file offset 0 at one base.
 
+## Large results
+
+With `detail` omitted, a result over the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget)
+(32,768 bytes by default) returns a summary and keeps the complete Evidence. An
+image with a dynamic table can name thousands of symbols and relocations, so it
+often exceeds the budget. The summary keeps the detectors, the ranked
+candidates, and every dynamic table with its load bases and checks. It gives
+counts for uImage headers, table entries, symbols and relocations. To read those
+rows, follow `delivery.next`, which pages the complete record with
+`inspect_analysis_view` kind `evidence-json`. `detail: "complete"` (CLI
+`--detail complete`) returns everything inline.
+
 ## Explicit unknowns and `open_binary` handoff
 
 When no detector qualifies, `status` is `"unknown"` (never `"none"`),
