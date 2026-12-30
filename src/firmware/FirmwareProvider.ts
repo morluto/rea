@@ -100,6 +100,7 @@ const bindWorkspaceFailure = (
 interface FirmwareCleanupAttempt {
   readonly failure: AnalysisError | undefined;
   readonly executionBlocked: boolean;
+  readonly cancelled?: AbortedWait;
 }
 
 const combineCleanupFailures = (
@@ -181,7 +182,9 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
         return err(
           cancelledBy(request.operation, OwnerCancellation.ownerClosed),
         );
-      const cleanup = await this.#retryCleanup();
+      const cleanup = await this.#retryCleanup(options?.signal);
+      if (cleanup.cancelled !== undefined)
+        return err(cancelledBy(request.operation, cleanup.cancelled));
       if (cleanup.executionBlocked && cleanup.failure !== undefined)
         return err(cleanup.failure);
       return await this.#execute(request, options);
@@ -219,10 +222,16 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
     if (failure !== undefined) throw failure;
   }
 
-  async #retryCleanup(): Promise<FirmwareCleanupAttempt> {
+  async #retryCleanup(signal?: AbortSignal): Promise<FirmwareCleanupAttempt> {
     let fileFailure: AnalysisError | undefined;
     try {
-      await this.#files.retryCleanup();
+      const waited = await waitForAbortable(this.#files.retryCleanup(), signal);
+      if (waited instanceof AbortedWait)
+        return {
+          failure: undefined,
+          executionBlocked: true,
+          cancelled: waited,
+        };
     } catch (cause: unknown) {
       fileFailure = classifyProviderFailure(
         cause,
@@ -232,7 +241,13 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
         }),
       );
     }
-    const workspace = await this.#retryWorkspaceCleanup();
+    const workspace = await this.#retryWorkspaceCleanup(signal);
+    if (workspace.cancelled !== undefined)
+      return {
+        failure: fileFailure,
+        executionBlocked: true,
+        cancelled: workspace.cancelled,
+      };
     return {
       failure: combineCleanupFailures([
         ...(fileFailure === undefined ? [] : [fileFailure]),
@@ -242,12 +257,23 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
     };
   }
 
-  async #retryWorkspaceCleanup(): Promise<FirmwareCleanupAttempt> {
+  async #retryWorkspaceCleanup(
+    signal?: AbortSignal,
+  ): Promise<FirmwareCleanupAttempt> {
     const failures: AnalysisError[] = [];
     let executionBlocked = false;
     for (const [path, pending] of this.#pendingCleanup) {
       try {
-        const stopped = await pending.supervisor?.stop();
+        const stopped = await waitForAbortable(
+          Promise.resolve(pending.supervisor?.stop()),
+          signal,
+        );
+        if (stopped instanceof AbortedWait)
+          return {
+            failure: combineCleanupFailures(failures),
+            executionBlocked: true,
+            cancelled: stopped,
+          };
         if (stopped?.status === "incomplete") {
           executionBlocked = true;
           failures.push(

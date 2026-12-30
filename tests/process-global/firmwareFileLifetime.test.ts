@@ -10,6 +10,7 @@ import {
   type FileHandle,
 } from "node:fs/promises";
 import { join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -437,6 +438,53 @@ it.each(["hash", "report"] as const)(
       expect(retry.cleanupIncomplete).toBe(false);
   },
 );
+
+it("cancels a firmware request while retained descriptor cleanup retries", async () => {
+  const root = await createTestTempDirectory("rea-firmware-cancel-retry-");
+  const path = join(root, "input.bin");
+  await writeFile(path, "firmware bytes");
+  fault.selected = path;
+  const provider = trackedProvider();
+  const gate = phaseGate();
+  try {
+    const first = await inspectRegions(provider, path);
+    if (first.ok) throw new Error("Expected retained descriptor cleanup");
+    expect(first.error.cleanupIncomplete).toBe(true);
+    expect(fault.handles).toHaveLength(1);
+    expect(fault.handles[0]?.fd).toBeGreaterThanOrEqual(0);
+    fault.onClose = async () => {
+      await gate.hold();
+    };
+    fault.blocked.clear();
+    const controller = new AbortController();
+    const pending = provider.execute(
+      { operation: "inspect_firmware_regions", input: { path } },
+      { signal: controller.signal },
+    );
+    await gate.reached(pending, "retained cleanup retry");
+    const reason = new Error("Cancelled during firmware cleanup retry");
+    controller.abort(reason);
+    const outcome = await Promise.race([
+      pending,
+      nextTurn("waiting for retained cleanup" as const),
+    ]);
+    if (typeof outcome === "string") throw new Error(outcome);
+    if (outcome.ok) throw new Error("Expected cancelled request");
+    expect(outcome.error).toBeInstanceOf(AnalysisCancelledError);
+    expect(outcome.error.cause).toBe(reason);
+    fault.blocked.clear();
+    fault.onClose = undefined;
+    gate.release();
+    fault.selected = "";
+    const recovered = await inspectRegions(provider, path);
+    if (!recovered.ok) throw recovered.error;
+  } finally {
+    fault.blocked.clear();
+    fault.onClose = undefined;
+    gate.release();
+    await provider.close();
+  }
+});
 
 it("preserves malformed-report failure when cancellation arrives during failed close", async () => {
   const root = await createTestTempDirectory("rea-firmware-primary-");
