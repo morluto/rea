@@ -267,6 +267,7 @@ export const selectGhidraJava = async (
     !(javaProbe.error instanceof AnalysisError) &&
     javaProbe.error.code !== "version_unresolved" &&
     javaProbe.error.timeoutMs === undefined &&
+    javaProbe.error.processObservationFailure === undefined &&
     javaProbe.error.cancellation === undefined &&
     !options.signal?.aborted
   ) {

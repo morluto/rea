@@ -13,7 +13,10 @@ import {
   ProcessOwnershipIdentityBatchFailure,
   waitForProcessOwnershipInspection,
 } from "./ProcessInspectionCancellation.js";
-import { ProcessAdmissionError } from "./ProcessAdmissionError.js";
+import {
+  ProcessAdmissionError,
+  type ProcessAdmissionCode,
+} from "./ProcessAdmissionError.js";
 import { readlink, stat as statPath } from "node:fs/promises";
 import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
@@ -1928,6 +1931,61 @@ export class LinuxOwnedProcessPrerequisiteError extends AnalysisCapabilityUnavai
 
 export const DARWIN_PROCESS_OWNERSHIP_REMEDIATION =
   "Check the selected Xcode or Command Line Tools and Swift compiler configuration, then restart REA and retry.";
+
+export interface ProcessOwnershipAdmissionFailureFacts {
+  readonly admissionCode: ProcessAdmissionCode;
+  readonly systemCode?: string;
+  readonly psCommand?: string;
+  readonly psSource?: string;
+}
+
+const PROCESS_OBSERVATION_ADMISSION_CODES: ReadonlySet<ProcessAdmissionCode> =
+  new Set([
+    "baseline_unavailable",
+    "identity_snapshot_unavailable",
+    "current_process_unreported",
+  ]);
+
+export const processOwnershipAdmissionFailure = (
+  cause: unknown,
+): ProcessOwnershipAdmissionFailureFacts | undefined => {
+  if (!(cause instanceof ProcessAdmissionError)) return undefined;
+  if (!PROCESS_OBSERVATION_ADMISSION_CODES.has(cause.code)) return undefined;
+  const rawSystemCode =
+    cause.detail?.system_code ??
+    (typeof cause.cause === "object" && cause.cause !== null
+      ? (execFileOutputFailure(cause.cause)?.code ??
+        Reflect.get(cause.cause, "code"))
+      : undefined);
+  const systemCode =
+    typeof rawSystemCode === "string" ? rawSystemCode : undefined;
+  const psCommand =
+    typeof cause.detail?.ps_command === "string"
+      ? cause.detail.ps_command
+      : undefined;
+  const psSource =
+    typeof cause.detail?.ps_source === "string"
+      ? cause.detail.ps_source
+      : undefined;
+  return {
+    admissionCode: cause.code,
+    ...(systemCode === undefined ? {} : { systemCode }),
+    ...(psCommand === undefined ? {} : { psCommand }),
+    ...(psSource === undefined ? {} : { psSource }),
+  };
+};
+
+export const processOwnershipAdmissionDiagnostics = (
+  failure: ProcessOwnershipAdmissionFailureFacts,
+) => ({
+  boundary: "process-ownership" as const,
+  admission_code: failure.admissionCode,
+  ...(failure.systemCode === undefined
+    ? {}
+    : { system_code: failure.systemCode }),
+  ...(failure.psCommand === undefined ? {} : { ps_command: failure.psCommand }),
+  ...(failure.psSource === undefined ? {} : { ps_source: failure.psSource }),
+});
 
 export const processOwnershipAdmissionRecovery = (
   code: string,

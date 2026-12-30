@@ -1,4 +1,5 @@
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import { processOwnershipAdmissionDiagnostics } from "../process/ProcessOwnershipObservation.js";
 import { analysisClientFailureForOperation } from "../providers/AnalysisClientFailure.js";
 import type { RetainedResourceScope } from "../ports/AnalysisProvider.js";
 import type {
@@ -280,19 +281,29 @@ const checkFacts = (
   name: check.name,
   detail: check.detail,
   ...(check.name === "java" &&
-  (javaFailure?.output !== undefined || javaCandidates.length > 0)
+  (javaFailure?.output !== undefined ||
+    javaFailure?.processObservationFailure !== undefined ||
+    javaCandidates.length > 0)
     ? {
         details: {
           ...(javaFailure?.output === undefined
             ? {}
             : {
                 output: { ...javaFailure.output },
-                ...(javaFailure.processErrorCode === undefined
-                  ? {}
-                  : { process_error_code: javaFailure.processErrorCode }),
                 ...(javaFailure.properties === undefined
                   ? {}
                   : { properties: { ...javaFailure.properties } }),
+              }),
+          ...(javaFailure?.processErrorCode === undefined
+            ? {}
+            : { process_error_code: javaFailure.processErrorCode }),
+          ...(javaFailure?.processObservationFailure === undefined
+            ? {}
+            : {
+                process_observation_failure:
+                  processOwnershipAdmissionDiagnostics(
+                    javaFailure.processObservationFailure,
+                  ),
               }),
           ...(javaCandidates.length === 0
             ? {}

@@ -1,5 +1,6 @@
 import { posix, win32 } from "node:path";
 import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
+import { processOwnershipAdmissionRecovery } from "../process/ProcessOwnershipObservation.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import type { ProviderRejectionCode } from "../domain/providerSelection.js";
 import type { Result } from "../domain/result.js";
@@ -363,11 +364,23 @@ const javaCheck = (
             : "version_unresolved",
     detail,
     remediation:
-      requirement.unresolved === null && failure?.timeoutMs !== undefined
-        ? javaTimeoutRemediation(command, failure.timeoutMs)
-        : javaRemediation(requirement, configuredHome, range, platform),
+      requirement.unresolved === null &&
+      failure?.processObservationFailure !== undefined
+        ? javaProcessObservationRemediation(
+            failure.processObservationFailure,
+            platform,
+          )
+        : requirement.unresolved === null && failure?.timeoutMs !== undefined
+          ? javaTimeoutRemediation(command, failure.timeoutMs)
+          : javaRemediation(requirement, configuredHome, range, platform),
   });
 };
+
+const javaProcessObservationRemediation = (
+  failure: NonNullable<GhidraJavaProbeFailure["processObservationFailure"]>,
+  platform: NodeJS.Platform,
+): string =>
+  `Host process ownership observation failed (${failure.admissionCode}${failure.systemCode === undefined ? "" : `, ${failure.systemCode}`}) before probing Java, so the selected JDK was not executed or verified. ${processOwnershipAdmissionRecovery(failure.admissionCode, platform, failure.systemCode)}`;
 
 const javaTimeoutRemediation = (command: string, timeoutMs: number): string =>
   `Java did not answer within ${String(timeoutMs / 1000)} seconds, so REA could not check its version. This usually means the computer is busy, not that Java is wrong. Try again when it is less busy. If it keeps happening, check that this Java starts when run with -version: ${command}`;

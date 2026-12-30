@@ -11,6 +11,7 @@ import { ok, type Result } from "../domain/result.js";
 import { appendCallerPath } from "../filesystem/callerPath.js";
 import { isExecutableFileSync } from "../filesystem/regularFileProbe.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
+import { processOwnershipAdmissionDiagnostics } from "../process/ProcessOwnershipObservation.js";
 import type { RetainedResourceScope } from "../ports/AnalysisProvider.js";
 import {
   readGhidraExecutableHeader,
@@ -389,6 +390,15 @@ export const ghidraInstallationDiagnostics = (
             : {
                 process_error_code:
                   inspection.javaProbeFailure.processErrorCode,
+              }),
+          ...(inspection.javaProbeFailure.processObservationFailure ===
+          undefined
+            ? {}
+            : {
+                process_observation_failure:
+                  processOwnershipAdmissionDiagnostics(
+                    inspection.javaProbeFailure.processObservationFailure,
+                  ),
               }),
           ...(inspection.javaProbeFailure.timeoutMs === undefined
             ? {}

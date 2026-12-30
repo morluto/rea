@@ -23,6 +23,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { elf, fat, thinMach } from "../domain/binaryTarget.fixture.js";
 import { projectGhidraDoctorInspection } from "./GhidraDoctor.js";
+import { discoverCompatibleGhidraJavaCandidates } from "./GhidraJavaCandidates.js";
 import { discoverGhidraInstallationOnPath } from "./GhidraInstallationPathDiscovery.js";
 import { ghidraJavaEnvironment } from "./GhidraJavaSelection.js";
 import {
@@ -1168,6 +1169,92 @@ describe("Ghidra JDK version admission", () => {
       code: "unsupported_version",
     });
   });
+
+  it.each([undefined, "/opt/homebrew/opt/openjdk@25"])(
+    "surfaces process-observation failure instead of blaming JAVA_HOME when baseline_unavailable occurs (JAVA_HOME %s)",
+    async (javaHome) => {
+      const probeJava = vi.fn(() =>
+        err<GhidraJavaProbeFailure>({
+          _tag: "GhidraJavaProbeFailure",
+          code: "runtime_unavailable",
+          detail:
+            "Host process ownership observation failed (baseline_unavailable) before probing /opt/homebrew/opt/openjdk@25/bin/java; Java was not executed.",
+          processErrorCode: "baseline_unavailable",
+          processObservationFailure: {
+            admissionCode: "baseline_unavailable",
+            psCommand: "/bin/ps",
+            psSource: "system",
+          },
+        }),
+      );
+      const inspection = await inspectGhidraInstallation(
+        {
+          ...installationOptions("darwin", "arm64"),
+          ...(javaHome === undefined ? {} : { javaHome }),
+        },
+        host({
+          directoryEntries: (directory) =>
+            directory === "/opt/homebrew/opt" ? ["openjdk@25"] : [],
+          probeJava,
+        }),
+      );
+      expect(probeJava).toHaveBeenCalledTimes(1);
+      const java = inspection.checks.find(({ name }) => name === "java");
+      expect(java).toMatchObject({
+        status: "failed",
+        code: "runtime_unavailable",
+        remediation: expect.stringMatching(
+          /Host process ownership observation failed \(baseline_unavailable\).*\/bin\/ps/u,
+        ),
+      });
+      expect(java).not.toMatchObject({
+        remediation: expect.stringMatching(/JAVA_HOME|full JDK/u),
+      });
+      expect(ghidraInstallationDiagnostics(inspection)).toMatchObject({
+        java_probe_failure: {
+          code: "runtime_unavailable",
+          process_error_code: "baseline_unavailable",
+          process_observation_failure: {
+            boundary: "process-ownership",
+            admission_code: "baseline_unavailable",
+            ps_command: "/bin/ps",
+            ps_source: "system",
+          },
+        },
+      });
+      const doctor = projectGhidraDoctorInspection(inspection);
+      const doctorJava = doctor.checks.find(({ name }) => name === "java");
+      expect(doctorJava).toMatchObject({
+        ok: false,
+        code: "runtime_unavailable",
+        classification: "runtime_failure",
+        details: {
+          process_error_code: "baseline_unavailable",
+          process_observation_failure: {
+            boundary: "process-ownership",
+            admission_code: "baseline_unavailable",
+            ps_command: "/bin/ps",
+            ps_source: "system",
+          },
+        },
+      });
+      expect(doctorJava?.remediation).not.toMatch(/JAVA_HOME|full JDK/u);
+      const candidateProbe = vi.fn();
+      expect(
+        await discoverCompatibleGhidraJavaCandidates(
+          inspection,
+          { environment: {}, resourceOwner: inspectionResources.owner },
+          {
+            directoryEntries: () => ["openjdk@25"],
+            executable: () => true,
+            realpath: (target) => target,
+            probeJava: candidateProbe,
+          },
+        ),
+      ).toEqual([]);
+      expect(candidateProbe).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([undefined, "/usr/lib/jvm/jdk-25"])(
     "asks for a retry rather than another JDK when the Java probe times out with JAVA_HOME %s",
