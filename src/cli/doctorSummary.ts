@@ -50,7 +50,6 @@ const failingChecks = (report: DoctorReport): readonly DoctorCheck[] => {
       (check) =>
         !check.ok &&
         !reported.has(check.name) &&
-        check.name !== "host" &&
         check.name !== SKILL_CHECK &&
         !check.name.startsWith(REGISTRATION_CHECK) &&
         !isDesktopBuildCheck(check.name) &&
@@ -87,6 +86,14 @@ const registrationProblem = (
 const problemFor = (check: DoctorCheck, report: DoctorReport): Problem => {
   if (check.name.startsWith(REGISTRATION_CHECK))
     return registrationProblem(check, report);
+  if (check.name === "host")
+    return {
+      text:
+        check.classification === "unsupported_host"
+          ? `This computer isn't supported: ${checkText(check)}`
+          : checkText(check),
+      repair: "steps",
+    };
   if (check.name === SKILL_CHECK)
     return {
       text: `REA's guide for AI agents needs attention. ${check.remediation ?? check.detail ?? ""}`,
@@ -165,7 +172,10 @@ export const doctorSummary = (
   const needsAgent = auditWide && connected?.length === 0;
   const problems = reportedProblems(report);
   const lines = ["REA check", ""];
-  if (report.checks.some(({ name, ok }) => name === "node" && ok))
+  if (
+    report.checks.some(({ name, ok }) => name === "node" && ok) &&
+    (!auditWide || report.checks.every(({ name, ok }) => name !== "host" || ok))
+  )
     lines.push("✓  REA runs on this computer.");
   if (hasAgent)
     lines.push(

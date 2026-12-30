@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { createDoctorHostFixture } from "../application/Doctor.fixture.js";
+import {
+  createDoctorHostFixture,
+  ubuntu2404Distribution,
+} from "../application/Doctor.fixture.js";
 import {
   runDoctor,
   type DoctorHost,
@@ -48,6 +51,7 @@ const summary = async (
       createDoctorHostFixture({
         platform: "linux",
         executable: async () => false,
+        linuxDistribution: ubuntu2404Distribution,
         ...overrides,
       }),
       scope,
@@ -141,6 +145,20 @@ describe("doctor summary for a person", () => {
     expect(text).not.toContain("Explain this to the person");
     expect(text).not.toContain("Optional:");
     expect(text).toContain("Next: ask your agent to fix this");
+  });
+
+  it("reports an unsupported host instead of calling this computer ready", async () => {
+    const text = await summary({
+      platform: "freebsd",
+      executable: async () => false,
+      clientRegistrations: async () => [codex],
+    });
+
+    expect(text).not.toContain("REA runs on this computer.");
+    expect(text).toContain(
+      "This computer isn't supported: freebsd x64. REA supports macOS 12+",
+    );
+    expect(text).toContain("Next: follow the steps above.");
   });
 
   it("keeps the requested checks in the command for the details", async () => {
