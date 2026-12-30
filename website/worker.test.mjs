@@ -815,3 +815,59 @@ await test("duplicate weights invalidate only the affected Accept range", async 
     assert.equal(await response.text(), body, accept);
   }
 });
+
+function untypedRange(accept, fallback = false) {
+  const env = assets();
+  const fetch = env.ASSETS.fetch;
+  env.ASSETS.fetch = async (request) => {
+    const sidecar = request.url.endsWith(".md");
+    if (!request.headers.has("Range")) {
+      if (!sidecar) return fetch(request);
+      assert.equal(request.method, "HEAD");
+      assert.equal(request.headers.has("If-Range"), false);
+      return new Response(null, {
+        headers: { "Content-Type": fallback ? "text/html" : "text/plain" },
+      });
+    }
+    assert.equal(request.headers.get("If-Range"), '"saved"');
+    const body = sidecar
+      ? fallback
+        ? "<p>Oops"
+        : "# Guide"
+      : "<h1>Guide</h1>";
+    return new Response(new TextEncoder().encode(body.slice(0, 4)), {
+      status: 206,
+      headers: { "Content-Range": `bytes 0-3/${body.length}`, Vary: "Origin" },
+    });
+  };
+  return worker.fetch(
+    new Request("https://rea.tools/guide/", {
+      headers: { Accept: accept, Range: "bytes=0-3", "If-Range": '"saved"' },
+    }),
+    env,
+  );
+}
+
+await test("a page range without a media type still varies by Accept", async () => {
+  const response = await untypedRange("text/html");
+  assert.equal(response.status, 206);
+  assert.equal(response.headers.get("Vary"), "Origin, Accept");
+  assert.equal(response.headers.get("Content-Type"), null);
+  assert.equal(await response.text(), "<h1>");
+});
+
+await test("a range without a media type needs an independent Markdown check", async () => {
+  for (const fallback of [true, false]) {
+    const response = await untypedRange("text/markdown", fallback);
+    assert.equal(response.status, 206);
+    assert.equal(await response.text(), fallback ? "<h1>" : "# Gu");
+    assert.equal(
+      response.headers.get("Content-Range"),
+      fallback ? "bytes 0-3/14" : "bytes 0-3/7",
+    );
+    assert.equal(
+      response.headers.get("Content-Type"),
+      fallback ? null : "text/markdown; charset=utf-8",
+    );
+  }
+});
