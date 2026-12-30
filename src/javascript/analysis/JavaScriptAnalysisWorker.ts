@@ -75,7 +75,6 @@ import { javaScriptWorkerMemoryLimitBytes } from "../../process/JavaScriptWorker
 import {
   spawnOwnedProviderProcess,
   type ProviderProcessDiagnostic,
-  type ProviderProcessSupervisor,
 } from "../../process/ProviderProcess.js";
 import {
   OwnedWorkerRuntime,
@@ -1036,23 +1035,15 @@ export class JavaScriptAnalysisWorker {
         snapshot !== undefined &&
         (snapshot.exitCode !== undefined || snapshot.signal !== undefined)
       ) {
-        const outcome = await this.#waitForFrameOrOutputClose(
+        const outcome = await this.#frameSignal.readAfterExit(
           supervisor,
-          deadline,
+          deadline.signal,
+          () => this.#frames.shift(),
         );
-        if (outcome === "interrupted") {
-          const completedFrame = this.#frames.shift();
-          if (completedFrame !== undefined) return completedFrame;
+        if (outcome.kind === "frame") return outcome.frame;
+        if (outcome.kind === "retry") continue;
+        if (outcome.kind === "interrupted")
           throw this.#interruptionFailure(path, deadline);
-        }
-        if (outcome === "failure") {
-          const bufferedFrame = this.#frames.shift();
-          if (bufferedFrame !== undefined) return bufferedFrame;
-          throw this.#selectedWorkerFailure(path);
-        }
-        const finalFrame = this.#frames.shift();
-        if (finalFrame !== undefined) return finalFrame;
-        if (outcome === "frame") continue;
         throw this.#selectedWorkerFailure(path);
       }
       await this.#frameSignal.wait(deadline.signal);
@@ -1459,13 +1450,7 @@ export class JavaScriptAnalysisWorker {
       this.#primaryFailure = { kind: "input", cause };
     this.#frameSignal.wake("failure");
   }
-  async #waitForFrameOrOutputClose(
-    supervisor: ProviderProcessSupervisor,
-    deadline: ProviderStartupDeadline,
-  ): Promise<"frame" | "failure" | "closed" | "interrupted"> {
-    if (this.#frames.length !== 0) return "frame";
-    return this.#frameSignal.waitForOutputClose(supervisor, deadline.signal);
-  }
+
   #selectedWorkerFailure(path: string): AnalysisError {
     if (this.#primaryFailure !== undefined)
       return this.#projectPrimaryFailure(path);

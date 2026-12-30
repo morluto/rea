@@ -764,25 +764,22 @@ export class WebBundleAnalysisWorker {
       const supervisor = this.#runtime.supervisor;
       const snapshot = supervisor?.snapshot();
       if (
+        supervisor !== undefined &&
         snapshot !== undefined &&
         (snapshot.exitCode !== undefined || snapshot.signal !== undefined)
       ) {
-        if (supervisor === undefined) continue;
-        const outcome = await this.#waitForFrameOrOutputClose(
+        const outcome = await this.#frameSignal.readAfterExit(
           supervisor,
-          deadline,
+          deadline.signal,
+          () => this.#frames.shift(),
         );
-        if (outcome === "interrupted") {
-          const completedFrame = this.#frames.shift();
-          if (completedFrame !== undefined) return completedFrame;
+        if (outcome.kind === "frame") return outcome.frame;
+        if (outcome.kind === "retry") continue;
+        if (outcome.kind === "interrupted")
           throw deadline.interruption === "timeout"
             ? scriptTimeout(deadline.timeoutMs)
             : cancelledBy(OPERATION, deadline.signal);
-        }
-        const completedFrame = this.#frames.shift();
-        if (completedFrame !== undefined) return completedFrame;
-        if (outcome === "failure") throw this.#projectObservedFailure();
-        if (outcome === "frame") continue;
+        if (outcome.kind === "failure") throw this.#projectObservedFailure();
         if (this.#observedFailure !== undefined)
           throw this.#projectObservedFailure();
         throw new AnalysisOutputError(
@@ -919,14 +916,6 @@ export class WebBundleAnalysisWorker {
       exit_code: snapshot?.exitCode ?? null,
       signal: snapshot?.signal ?? null,
     };
-  }
-
-  async #waitForFrameOrOutputClose(
-    supervisor: NonNullable<OwnedWorkerRuntime["supervisor"]>,
-    deadline: ProviderStartupDeadline,
-  ): Promise<"frame" | "failure" | "closed" | "interrupted"> {
-    if (this.#frames.length > 0) return "frame";
-    return this.#frameSignal.waitForOutputClose(supervisor, deadline.signal);
   }
 
   #validateCompletedResult(
