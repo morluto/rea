@@ -43,6 +43,8 @@
 
 - Accept literal filenames and other positional arguments after `--` in registered CLI commands. [#25985](https://github.com/morluto/rea/issues/25985).
 
+- Preserve control characters and Unicode line breaks in YAML messages for invalid CLI arguments. [#26845](https://github.com/morluto/rea/pull/26845) Thanks @2SinceJuly.
+
 - Leave out the `data` field when a full-output TOON token window fits and `--filter-output` finds no value. A matched `null` stays visible. [#26750](https://github.com/morluto/rea/pull/26750)
 
 - Leave out the `data` section when `--full-output --format md` is combined with a token window and `--filter-output` matches nothing. It used to print the text `undefined`.
