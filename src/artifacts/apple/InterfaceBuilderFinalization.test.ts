@@ -1,10 +1,12 @@
 import { mkdir, writeFile } from "node:fs/promises";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { join } from "node:path";
 import { buildBinary } from "plist";
 import { expect, it, vi } from "vitest";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { analyzeInterfaceBuilderBundle } from "./InterfaceBuilderAnalysis.js";
 import { ArtifactReaderFailure } from "../../resources/ArtifactReader.js";
+import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
 import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
 import {
   translateArtifactFailure,
@@ -156,3 +158,41 @@ it.each([false, true])(
     }
   },
 );
+
+it("cancels Interface Builder analysis while an earlier retained cleanup is pending", async () => {
+  const bundlePath = await bundle();
+  const resources = new ArtifactResourceScope();
+  const gate = phaseGate();
+  resources.retain({
+    kind: "lease",
+    resource: "retained-interface-builder-neighbour",
+    lease: { release: () => gate.hold() },
+  });
+  const controller = new AbortController();
+  const reason = new Error("cancelled while retained cleanup is pending");
+  const analysis = analyzeInterfaceBuilderBundle({
+    bundlePath,
+    targetSha256: "a".repeat(64),
+    resources,
+    signal: controller.signal,
+  });
+  try {
+    await gate.reached(analysis, "pending Interface Builder cleanup");
+    controller.abort(reason);
+    const outcome = await Promise.race([
+      analysis.then(
+        () => undefined,
+        (cause: unknown) => cause,
+      ),
+      nextTurn("waiting for retained cleanup" as const),
+    ]);
+    if (typeof outcome === "string") throw new Error(outcome);
+    expect(outcome).toBeInstanceOf(ArtifactReaderFailure);
+    expect(outcome).toMatchObject({ reason: "cancelled", cause: reason });
+  } finally {
+    controller.abort();
+    gate.release();
+    await analysis.catch(() => undefined);
+    await resources.close();
+  }
+});

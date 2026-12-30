@@ -109,7 +109,10 @@ export const analyzeInterfaceBuilderBundle = (
   input: InterfaceBuilderBundleInput,
 ) => {
   const resources = input.resources ?? new ArtifactResourceScope();
-  return resources.run(() => decodeInterfaceBuilderBundle(input, resources));
+  return resources.run(
+    () => decodeInterfaceBuilderBundle(input, resources),
+    input.signal,
+  );
 };
 
 const decodeInterfaceBuilderBundle = async (
