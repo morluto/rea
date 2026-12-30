@@ -25,7 +25,7 @@ import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
   ArtifactReaderFailure,
   artifactReaderLimitFailure,
-  createArtifactExpansionBudget,
+  ArtifactExpansionBudget,
   redundantSegmentsLimitation,
   malformedArtifact,
   normalizeArtifactPath,
@@ -153,9 +153,10 @@ export class CpioArtifactReader extends PositionalArtifactReader<
     const limitations: string[] = [];
     const variants = new Set<CpioVariant>();
     const retained = new Budget(this.limits.metadata_bytes);
-    const expanded = createArtifactExpansionBudget(
+    const expanded = ArtifactExpansionBudget.forArtifact(
       fileSize,
       this.expandedBytes,
+      "capacity",
     );
     let terminalFailure: ArtifactReaderFailure | undefined;
     let endState = "eof" as CpioMetadata["end_state"];
@@ -196,21 +197,11 @@ export class CpioArtifactReader extends PositionalArtifactReader<
       );
       limitations.push(terminalFailure.message);
     };
-    const expansionLimit = (
-      required: number,
-      at: number,
-      totalKnown: boolean,
-    ) => {
+    const expansionLimit = (refusal: ArtifactReaderFailure, at: number) => {
       endState = "limit";
       endOffset = at;
-      terminalFailure = artifactReaderLimitFailure(
-        "artifact_limits.expanded_bytes",
-        expanded.maximum,
-        "bytes",
-        totalKnown ? required : { lowerBound: required },
-        "capacity",
-      );
-      limitations.push(terminalFailure.message);
+      terminalFailure = refusal;
+      limitations.push(refusal.message);
     };
 
     const zeroFilled = async (from: number, to: number): Promise<boolean> => {
@@ -275,7 +266,12 @@ export class CpioArtifactReader extends PositionalArtifactReader<
         for (const index of aliases) {
           const entry = entries[index]!;
           if (body !== undefined && admitted) {
-            if (expanded.tryCharge(body.size)) {
+            const used = expanded.maximum - expanded.remaining;
+            const refusal = expanded.charge(body.size, () => ({
+              bytes: used + pending,
+              precision: totalKnown ? "exact" : "lower-bound",
+            }));
+            if (refusal === undefined) {
               pending -= body.size;
               const metadata = entry.formatMetadata as CpioEntryMetadata;
               entries[index] = {
@@ -287,8 +283,7 @@ export class CpioArtifactReader extends PositionalArtifactReader<
               continue;
             }
             admitted = false;
-            if (terminalFailure === undefined)
-              expansionLimit(expanded.used + pending, at, totalKnown);
+            if (terminalFailure === undefined) expansionLimit(refusal, at);
           }
           entries[index] = withoutContents(entry);
         }
@@ -490,12 +485,9 @@ export class CpioArtifactReader extends PositionalArtifactReader<
           formatMetadata: metadata,
         };
         if (fileType === "file") {
-          if (!expanded.tryCharge(header.filesize)) {
-            expansionLimit(
-              expanded.used + header.filesize,
-              headerOffset,
-              false,
-            );
+          const refusal = expanded.charge(header.filesize, "lower-bound");
+          if (refusal !== undefined) {
+            expansionLimit(refusal, headerOffset);
             break;
           }
           if (linkKey !== undefined && header.filesize === 0) {
