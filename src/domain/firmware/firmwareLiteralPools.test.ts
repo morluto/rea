@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { parseFirmwareMmioSynthesis } from "./firmwareMmioSynthesisParser.js";
 import { completeSteps } from "../../../tests/support/completeSteps.js";
 import { expectResultValue } from "../../../tests/support/expectResultValue.js";
 import {
@@ -286,6 +287,54 @@ describe("literal load decoding", () => {
         ),
       }),
     );
+  });
+
+  it("accounts for the complete serialized report even without accesses", () => {
+    const bytes = Buffer.alloc(8);
+    const artifact = {
+      path: "/" + ('"'.repeat(210) + "/").repeat(10) + "empty.bin",
+      sha256: "a".repeat(64),
+      bytes: bytes.length,
+    };
+    const limits = (maxRepresentationBytes: number) => ({
+      artifact,
+      maxRepresentationBytes,
+    });
+    const readers = [
+      (maximum: number) =>
+        tryScan("arm-thumb", "0x00000000", bytes, limits(maximum)),
+      (maximum: number) =>
+        parseFirmwareMmioSynthesis({
+          ...limits(maximum),
+          architecture: "riscv32",
+          baseAddressHex: "0x00000000",
+          scanOffset: 0,
+          maxScanBytes: bytes.length,
+          maxWindowInstructions: 16,
+          mmioOnly: true,
+          scanBytes: bytes,
+          svdSupplied: false,
+          svdPeripherals: [],
+          svdSkipped: [],
+        }),
+    ];
+    for (const read of readers) {
+      const baseline = read(65536);
+      if (!baseline.ok)
+        throw new Error("Expected an admitted report", {
+          cause: baseline.error,
+        });
+      const report = baseline.value;
+      expect(report.accesses).toEqual([]);
+      const required = Buffer.byteLength(JSON.stringify(report));
+      expect(required).toBeGreaterThan(4096);
+      for (const maximum of [4096, required - 1]) {
+        expect(read(maximum)).toMatchObject(
+          limitFailure({ name: "max_representation_bytes", maximum, required }),
+        );
+      }
+      expect(read(required)).toEqual(baseline);
+    }
   });
 
   it("charges JSON escaping of a long SVD peripheral name to max_representation_bytes", () => {

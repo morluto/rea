@@ -1,3 +1,4 @@
+import { jsonByteLength } from "../jsonSerialization.js";
 import { jsonStringByteLength } from "../jsonStringByteLength.js";
 import { boundedList } from "../boundedList.js";
 import { CoverageAccumulator } from "../coverageAccumulator.js";
@@ -394,7 +395,7 @@ export const parseFirmwareMmioSynthesis = (
       chargeRepresentation,
     );
 
-    return ok({
+    const report: FirmwareMmioReport = {
       artifact,
       architecture,
       base_address: formatHexAddress(baseAddress),
@@ -429,7 +430,11 @@ export const parseFirmwareMmioSynthesis = (
       peripheral_groups: peripheralGroups,
       anomalies,
       limitations,
-    });
+    };
+    const encodedBytes = jsonByteLength(report);
+    return encodedBytes > maxRepresentationBytes
+      ? err(representationLimit(encodedBytes, maxRepresentationBytes))
+      : ok(report);
   } catch (cause) {
     if (cause instanceof ParseFailureError && cause.failure.kind === "limit") {
       return err(cause as ParseFailureError<"limit">);

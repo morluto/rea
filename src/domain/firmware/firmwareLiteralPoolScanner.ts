@@ -1,3 +1,4 @@
+import { jsonValueByteLengthSteps } from "../jsonValueByteLength.js";
 import { jsonStringByteLength } from "../jsonStringByteLength.js";
 import { readUint32At } from "../binaryContainer.js";
 import type { AnalysisInputIssue } from "../analysisErrorCore.js";
@@ -29,6 +30,7 @@ import {
 import {
   buildMmioPeripheralGroups,
   maxUnnamedGroupBytes,
+  mmioGroupNameBytes,
   MmioGroupIndex,
   mmioGroupIdentity,
 } from "./firmwareMmioGroups.js";
@@ -257,7 +259,7 @@ function* measureRepresentationBytesSteps(
     svdProfile: context.svdProfile,
   });
   const nameBytes = new Map<string, number>();
-  const utf8Length = (text: string | null): number => {
+  const encodedNameBytes = (text: string | null): number => {
     if (text === null) return 0;
     let bytes = nameBytes.get(text);
     if (bytes === undefined) {
@@ -289,19 +291,17 @@ function* measureRepresentationBytesSteps(
     if (context.mmioOnly && !isMmio) continue;
     let rowBytes =
       BASE_ACCESS_JSON_BYTES +
-      utf8Length(classified.svdPeripheral) +
-      utf8Length(classified.architecturalBlock);
+      encodedNameBytes(classified.svdPeripheral) +
+      encodedNameBytes(classified.architecturalBlock);
     if (classified.svdAmbiguous && !ambiguous.has(loadedValue)) {
       ambiguous.add(loadedValue);
-      rowBytes += Buffer.byteLength(ambiguousSvdAnomaly(loadedValue)) + 8;
+      rowBytes += jsonStringByteLength(ambiguousSvdAnomaly(loadedValue)) + 6;
     }
     if (isMmio) {
       const identity = classificationGroup(loadedValue, classified);
       if (groups.get(identity) === undefined) {
         groups.set(identity, true);
-        rowBytes += maxUnnamedGroupBytes(
-          identity.kind === "page" ? 0 : utf8Length(identity.name),
-        );
+        rowBytes += maxUnnamedGroupBytes(mmioGroupNameBytes(identity));
       }
     }
     totalBytes += rowBytes;
@@ -492,7 +492,7 @@ export function* scanFirmwareLiteralPoolsSteps(
 
   const scanTruncated = scannedBytes < availableFromOffset;
   const totalSuppressed = suppressedCount + rawScan.suppressedForwardOverlaps;
-  return ok({
+  const report: FirmwareMmioReport = {
     artifact: options.artifact,
     architecture: options.architecture,
     base_address: formatHexAddress(baseAddress),
@@ -537,5 +537,14 @@ export function* scanFirmwareLiteralPoolsSteps(
       maxScanBytes: options.maxScanBytes,
       svdSupplied: options.svdSupplied,
     }),
-  });
+  };
+  const measure = jsonValueByteLengthSteps(report);
+  let step = measure.next();
+  while (!step.done) {
+    yield "step";
+    step = measure.next();
+  }
+  return step.value > maxRepresentationBytes
+    ? err(representationLimit(step.value, maxRepresentationBytes))
+    : ok(report);
 }
