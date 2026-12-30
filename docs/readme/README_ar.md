@@ -118,6 +118,16 @@ npx rea-agents setup
 [اقرأ دراسة الحالة](https://rea.tools/ar/showcase/th04/) ·
 [مستودع إعادة البناء](https://github.com/N0zoM1z0/th04)
 
+### ReaCut — تتبّع الإشارات إلى مسودات مشاريع CapCut
+
+اعثر على مواضع إشارة CapCut Desktop 9.8.0 إلى ملفات المسودات المحلية. وجد التحقيق
+الاسمين `draft_info.json` و`draft_content.json` في مكتبة المحرّر، ويسجّل ReaCut نتائج
+REA في مكتبة الوكيل داخل التطبيق. يعرض العرض التجريبي لـ ReaCut طريقة عمل الترجمة
+النصية.
+[اقرأ التحقيق](https://github.com/Xiangyu-CAS/ReaCut/blob/main/docs/research/CAPCUT_DESKTOP_9_8.md) ·
+[شاهد عرض الترجمة النصية](https://reacut.app/#agent) ·
+[مستودع ReaCut](https://github.com/Xiangyu-CAS/ReaCut)
+
 [اطّلع على جميع دراسات الحالة](https://rea.tools/ar/showcase/)
 
 هل استخدمت REA في شيء مثير للاهتمام؟ شاركه في

@@ -116,6 +116,16 @@ Find how the PC-98 game spaces a ring of bullets and aims it at the player.
 [Read the case study](https://rea.tools/showcase/th04/) ·
 [Reconstruction repository](https://github.com/N0zoM1z0/th04)
 
+### ReaCut: find references to CapCut project drafts
+
+Find where CapCut Desktop 9.8.0 refers to local draft files. The investigation
+found `draft_info.json` and `draft_content.json` in the editor library and
+records REA's findings in the app's agent library. ReaCut's demo shows its
+subtitle workflow.
+[Read the investigation](https://github.com/Xiangyu-CAS/ReaCut/blob/main/docs/research/CAPCUT_DESKTOP_9_8.md) ·
+[Watch the subtitle demo](https://reacut.app/#agent) ·
+[ReaCut repository](https://github.com/Xiangyu-CAS/ReaCut)
+
 [See all case studies](https://rea.tools/showcase/)
 
 Used REA on something interesting? Share it in an

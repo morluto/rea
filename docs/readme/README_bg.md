@@ -122,6 +122,16 @@ HTML, с кода на всяка стъпка. [Прочетете казуса
 играча. [Прочетете казуса](https://rea.tools/bg/showcase/th04/) ·
 [Хранилище с реконструкцията](https://github.com/N0zoM1z0/th04)
 
+### ReaCut — Откриване на препратки към черновите на проекти в CapCut
+
+Вижте къде CapCut Desktop 9.8.0 препраща към локални файлове с чернови. Проучването
+откри `draft_info.json` и `draft_content.json` в библиотеката на редактора, а ReaCut
+записва резултатите от REA в библиотеката на агента в приложението. Демонстрацията на
+ReaCut показва как се създават субтитри.
+[Прочетете проучването](https://github.com/Xiangyu-CAS/ReaCut/blob/main/docs/research/CAPCUT_DESKTOP_9_8.md) ·
+[Гледайте демонстрацията за субтитри](https://reacut.app/#agent) ·
+[Хранилище на ReaCut](https://github.com/Xiangyu-CAS/ReaCut)
+
 [Вижте всички казуси](https://rea.tools/bg/showcase/)
 
 Използвали сте REA за нещо интересно? Споделете го в

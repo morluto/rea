@@ -130,6 +130,16 @@ Hopper για σένα, αφού σε ρωτήσει. Μετά δοκίμασε
 [Διάβασε τη μελέτη περίπτωσης](https://rea.tools/el/showcase/th04/) ·
 [Αποθετήριο ανακατασκευής](https://github.com/N0zoM1z0/th04)
 
+### ReaCut — Εντοπισμός αναφορών στα πρόχειρα έργων του CapCut
+
+Εντοπίστε πού το CapCut Desktop 9.8.0 αναφέρεται σε τοπικά αρχεία προχείρων. Η έρευνα
+εντόπισε τα `draft_info.json` και `draft_content.json` στη βιβλιοθήκη του επεξεργαστή.
+Το ReaCut καταγράφει τα ευρήματα του REA στη βιβλιοθήκη πρακτόρων της εφαρμογής. Η
+επίδειξη του ReaCut δείχνει τη διαδικασία δημιουργίας υποτίτλων.
+[Διαβάστε την έρευνα](https://github.com/Xiangyu-CAS/ReaCut/blob/main/docs/research/CAPCUT_DESKTOP_9_8.md) ·
+[Δείτε την επίδειξη υποτίτλων](https://reacut.app/#agent) ·
+[Αποθετήριο του ReaCut](https://github.com/Xiangyu-CAS/ReaCut)
+
 [Δείτε όλες τις μελέτες περίπτωσης](https://rea.tools/el/showcase/)
 
 Χρησιμοποίησες το REA σε κάτι ενδιαφέρον; Μοιράσου το σε ένα

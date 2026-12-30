@@ -117,6 +117,16 @@ flag กับโปรแกรมต้นฉบับ [อ่านกรณ�
 [อ่านกรณีศึกษา](https://rea.tools/th/showcase/th04/) ·
 [รีโพซิทอรีการสร้างขึ้นใหม่](https://github.com/N0zoM1z0/th04)
 
+### ReaCut — ค้นหาการอ้างอิงแบบร่างโครงการ CapCut
+
+ตรวจดูว่า CapCut Desktop 9.8.0 อ้างถึงไฟล์แบบร่างในเครื่องตรงไหน การตรวจสอบพบ
+`draft_info.json` และ `draft_content.json` ในไลบรารีของตัวแก้ไข ส่วน ReaCut
+บันทึกผลการตรวจสอบของ REA ไว้ในไลบรารีเอเจนต์ของแอป การสาธิตของ ReaCut
+แสดงขั้นตอนการสร้างคำบรรยาย
+[อ่านผลการตรวจสอบ](https://github.com/Xiangyu-CAS/ReaCut/blob/main/docs/research/CAPCUT_DESKTOP_9_8.md) ·
+[ดูการสาธิตการสร้างคำบรรยาย](https://reacut.app/#agent) ·
+[คลังโค้ด ReaCut](https://github.com/Xiangyu-CAS/ReaCut)
+
 [ดูกรณีศึกษาทั้งหมด](https://rea.tools/th/showcase/)
 
 เคยใช้ REA กับอะไรที่น่าสนใจไหม? แบ่งปันผ่าน
