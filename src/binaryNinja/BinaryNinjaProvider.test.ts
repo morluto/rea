@@ -1,7 +1,9 @@
+import { waitFor } from "../../tests/support/testWait.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { Worker } from "node:worker_threads";
 import { AnalysisProviderRegistry } from "../application/binary/AnalysisProviderRegistry.js";
 import { BinarySession } from "../application/binary/BinarySession.js";
 import { completedOperationEvidence } from "../application/binary/SessionEvidenceReuse.js";
@@ -601,16 +603,27 @@ describe.each(["search_procedures", "search_strings"] as const)(
           },
         ];
         const controller = new AbortController();
-        const timer =
+        const pattern = "^(a+)+$";
+        const dispatch =
           stop === "cancellation"
-            ? setTimeout(() => controller.abort(), 150)
+            ? vi.spyOn(Worker.prototype, "postMessage")
             : undefined;
         try {
-          const result = await client.execute(
+          const pending = client.execute(
             operation,
-            { mode: "regex", pattern: "^(a+)+$" },
+            { mode: "regex", pattern },
             { signal: controller.signal },
           );
+          if (dispatch !== undefined) {
+            await waitFor(() =>
+              expect(dispatch).toHaveBeenCalledWith(
+                expect.objectContaining({ pattern }),
+                expect.any(Array),
+              ),
+            );
+            controller.abort();
+          }
+          const result = await pending;
           expect(result).toMatchObject({
             ok: false,
             error: {
@@ -634,7 +647,8 @@ describe.each(["search_procedures", "search_strings"] as const)(
             expect.arrayContaining([expect.objectContaining({ value: text })]),
           );
         } finally {
-          clearTimeout(timer);
+          controller.abort();
+          dispatch?.mockRestore();
           expect((await client.close()).ok).toBe(true);
           expect(producer.closes).toBe(1);
         }

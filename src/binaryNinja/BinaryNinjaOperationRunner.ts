@@ -415,13 +415,7 @@ export class BinaryNinjaOperationRunner {
   private async symbolsAt(address: string) {
     const tool = "bn_symbol_list_at";
     const document = await this.document(tool, { address });
-    const symbols = parseBinaryNinjaTable(document, tool);
-    for (const symbol of symbols)
-      if (binaryNinjaAddressSchema.parse(symbol.symbol) !== address)
-        throw new AnalysisProtocolError(
-          "Binary Ninja returned a symbol at a different address.",
-        );
-    return symbols;
+    return parseBinaryNinjaTable(document, tool);
   }
 
   private async names(selectedAddress?: string) {
@@ -431,6 +425,10 @@ export class BinaryNinjaOperationRunner {
         : await this.symbolsAt(selectedAddress);
     return rows.flatMap(({ symbol, name, fullName, type }) => {
       const address = binaryNinjaAddressSchema.parse(symbol);
+      if (selectedAddress !== undefined && address !== selectedAddress)
+        throw new AnalysisProtocolError(
+          "Binary Ninja returned a symbol at a different address.",
+        );
       const role =
         type === "ImportAddressSymbol"
           ? { import_role: "slot" as const }
