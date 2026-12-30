@@ -1634,7 +1634,7 @@ it.each([
   },
 );
 
-it.each(["UTF-16le", "UTF-16be"])(
+it.each(["UTF-8", "UTF-16le", "UTF-16be"])(
   "reads a %s database whose view names a quoted attached schema",
   async (encoding) => {
     const workspace = await createTestWorkspace("rea-sqlite-attached-name-");
@@ -1648,11 +1648,44 @@ it.each(["UTF-16le", "UTF-16be"])(
         CREATE TABLE "urn:ä#""q""".messages(body TEXT);
         INSERT INTO "urn:ä#""q""".messages VALUES ('kept');
         CREATE VIEW "urn:ä#""q""".recent AS SELECT body FROM "urn:ä#""q""".messages;
+        CREATE TABLE "urn:ä#""q""".labels(name TEXT, value INTEGER, PRIMARY KEY(name COLLATE NOCASE DESC)) WITHOUT ROWID;
+        CREATE INDEX "urn:ä#""q""".by_value ON labels(value DESC);
+        INSERT INTO "urn:ä#""q""".labels VALUES ('z', 1), ('A', 2), ('m', 3);
       `);
     } finally {
       application.close();
     }
-    const result = inspectFixture(path, { table: "messages" });
-    expect(result.rows?.values.map(rowValues)).toEqual([["kept"]]);
+    const original = await readFile(path);
+    const exec = vi.spyOn(DatabaseSync.prototype, "exec");
+    try {
+      const result = inspectFixture(path, { table: "messages" });
+      expect(result.database_encoding).toBe(encoding);
+      expect(result.rows?.values.map(rowValues)).toEqual([["kept"]]);
+      const page = inspectFixture(path, {
+        table: "labels",
+        columns: ["value"],
+        include_index_terms: true,
+        row_limit: 1,
+        row_offset: 1,
+      });
+      expect(page.rows).toMatchObject({
+        order: "primary_key",
+        truncated: true,
+        next_row_offset: 2,
+      });
+      expect(page.rows?.values.map(rowValues)).toEqual([["3"]]);
+      expect(
+        page.schema.indexes.find((index) => index.name === "by_value")
+          ?.terms?.[0],
+      ).toMatchObject({ name: "value", desc: true, key: true });
+      expect(
+        exec.mock.calls.some(([statement]) =>
+          /writable_schema/iu.test(statement),
+        ),
+      ).toBe(false);
+    } finally {
+      exec.mockRestore();
+    }
+    expect((await readFile(path)).equals(original)).toBe(true);
   },
 );
