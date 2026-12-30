@@ -4517,6 +4517,7 @@
 * **browser:** reuse captured script file identities ([#19194](https://github.com/morluto/rea/issues/19194)) ([6b642f6](https://github.com/morluto/rea/commit/6b642f69ef0e4205e5d302348e4b14544e943354))
 * **browser:** reuse observed worker classification ([#18595](https://github.com/morluto/rea/issues/18595)) ([5cc6e12](https://github.com/morluto/rea/commit/5cc6e12eb63f71b4eb968d6d9142baef87851017))
 * **browser:** reuse visited frame target order ([#18613](https://github.com/morluto/rea/issues/18613)) ([ea9ba44](https://github.com/morluto/rea/commit/ea9ba448122fcd9989532c5e0b8de92b0bc81d3e))
+* **browser:** share and retry requested navigation stops ([#26684](https://github.com/morluto/rea/issues/26684)) ([46bdeea](https://github.com/morluto/rea/commit/46bdeeae8f6a4fb198111485a06c11aadbd05c70))
 * **browser:** share opening failure cleanup retention ([6e48a42](https://github.com/morluto/rea/commit/6e48a42cb12727b59e3d6f3ad180a8ca508f77f3))
 * **browser:** share provider admission and close retries ([#25229](https://github.com/morluto/rea/issues/25229)) ([2d4110c](https://github.com/morluto/rea/commit/2d4110c2d555a9f2f43b697a285674cad48731ef))
 * **browser:** simplify accessibility completeness ([#18489](https://github.com/morluto/rea/issues/18489)) ([1caf2ea](https://github.com/morluto/rea/commit/1caf2ea605b62accc2e3e1ee67f231d40fbfb0db))
