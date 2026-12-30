@@ -16,6 +16,8 @@
 
 - Let a cancelled binary hardening inspection return while a previous file close finishes. [#26825](https://github.com/morluto/rea/pull/26825) Thanks @XiaoBinGan.
 
+- Quote a standalone equals sign in YAML keys and values so readers such as PyYAML can read the output. [#26905](https://github.com/morluto/rea/pull/26905) Thanks @2SinceJuly.
+
 - Let cancelled reference imports, directory reads and Git metadata reads return while earlier cleanup is retried. [#26900](https://github.com/morluto/rea/pull/26900) Thanks @XiaoBinGan.
 
 - Let a cancelled source map request return while REA retries an earlier file close. [#26843](https://github.com/morluto/rea/pull/26843) Thanks @XiaoBinGan.
