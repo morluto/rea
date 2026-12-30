@@ -344,6 +344,8 @@ RT_GROUP_ICON records expose original image descriptors and RT_ICON candidates.
 A reference resolves only when exactly one icon with the same numeric ID and
 language exists. Missing references, repeated or other-language candidates and
 declared-size mismatch remain explicit. Encoded dimensions are preserved (zero denotes 256 pixels).
+Zero bytes that align a group to 4 bytes after its last image are accepted and
+reported in `limitations`. Any other length mismatch is refused.
 This is static reference inspection; no image decoding, language fallback,
 resource loading or selected-file execution occurs.
 

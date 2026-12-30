@@ -1237,3 +1237,53 @@ it("preserves unsigned group-icon fields and rejects a partial entry", async () 
     kind: "malformed",
   });
 });
+
+describe("RT_GROUP_ICON alignment padding", () => {
+  const group = Buffer.alloc(64);
+  group.writeUInt16LE(1, 2);
+  group.writeUInt16LE(4, 4);
+  for (const id of [1, 2, 3, 4]) group.writeUInt16LE(id, 4 + id * 14);
+  const fixture = (payload: Buffer) =>
+    peResourceFixture(false, [
+      { type: 3, name: 4, language: 1033, payload: Buffer.from("ICON") },
+      { type: 14, name: 7, language: 1033, payload },
+    ]);
+
+  it("keeps every image and reports the zero bytes after the last one", async () => {
+    const { bytes, dataOffsets } = fixture(group);
+    const payloadOffset = bytes.readUInt32LE(dataOffsets[1]) - 0x1c00;
+    const padded = peResourcesSchema.parse(await parse(bytes));
+    const exact = await parse(fixture(group.subarray(0, 62)).bytes);
+    expect(padded.resources[1]?.payload.location).toEqual({
+      offset: payloadOffset,
+      bytes: 64,
+    });
+    expect(
+      padded.icon_groups[0]?.images.map(({ resource_id }) => resource_id),
+    ).toEqual([1, 2, 3, 4]);
+    expect(padded.icon_groups[0]?.images[3]).toMatchObject({
+      location: { offset: payloadOffset + 48, bytes: 14 },
+      same_language_resource_index: 0,
+    });
+    const notes = padded.limitations.filter(
+      (limitation) => !exact.limitations.includes(limitation),
+    );
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain(`file offset ${String(payloadOffset + 62)}`);
+  });
+
+  it.each([
+    ["a truncated last image", group.subarray(0, 61)],
+    ["incomplete alignment", group.subarray(0, 63)],
+    ["bytes past the alignment", Buffer.concat([group, Buffer.alloc(4)])],
+    [
+      "nonzero alignment bytes",
+      Buffer.concat([group.subarray(0, 63), Buffer.from([1])]),
+    ],
+  ])("rejects %s", async (_name, payload) => {
+    await expect(parse(fixture(payload).bytes)).rejects.toMatchObject({
+      kind: "malformed",
+      message: expect.stringContaining("RT_GROUP_ICON"),
+    });
+  });
+});
