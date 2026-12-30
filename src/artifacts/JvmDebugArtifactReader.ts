@@ -1,5 +1,5 @@
 import {
-  operationZipMemberCount,
+  runtimeArtifactMemberCount,
   zipMemberCountConstraint,
 } from "../config/artifactMemberCount.js";
 import { JVM_DEBUG_METADATA_OPERATION } from "../domain/java/jvmDebugMetadataReport.js";
@@ -138,7 +138,7 @@ const readJar = async (
   environment: Readonly<NodeJS.ProcessEnv>,
   signal?: AbortSignal,
 ): Promise<SelectedJvmArtifact> => {
-  const memberCount = operationZipMemberCount(environment);
+  const memberCount = runtimeArtifactMemberCount(environment);
   const path = await resolveArtifactSourcePath(selectedPath);
   const root = await openRootArtifact(path, resources, signal);
   const reader = new ZipArtifactReader(path, "jar", {

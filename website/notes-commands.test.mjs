@@ -16,7 +16,7 @@ function sample(id, page = guide) {
   return page.split(start)[1].split("</code>")[0].replaceAll("&gt;", ">");
 }
 
-test("the FAQ analysis command accepts paths with spaces in one paste", () => {
+await test("the FAQ analysis command accepts paths with spaces in one paste", () => {
   const faq = readFileSync(
     new URL("./public/faq/index.html", import.meta.url),
     "utf8",
@@ -26,13 +26,13 @@ test("the FAQ analysis command accepts paths with spaces in one paste", () => {
   assert.match(command, /analyze-javascript-application "[^"]+" --json$/);
 });
 
-test("Notes analysis is one command in PowerShell 7 and POSIX shells", () => {
+await test("Notes analysis is one command in PowerShell 7 and POSIX shells", () => {
   const command = sample("javascript-command");
   assert.doesNotMatch(command, /[\r\n]/);
   assert.match(command, /--detail complete --json > notes-evidence\.json$/);
 });
 
-test("the Notes PowerShell 5.1 examples keep redirection inside cmd", () => {
+await test("the Notes PowerShell 5.1 examples keep redirection inside cmd", () => {
   for (const id of ["javascript-analysis-win", "javascript-trace-win"]) {
     assert.match(
       sample(id),
@@ -41,7 +41,7 @@ test("the Notes PowerShell 5.1 examples keep redirection inside cmd", () => {
   }
 });
 
-test(
+await test(
   "Windows PowerShell passes the complete UTF-8 Notes evidence to the trace",
   {
     skip: process.platform !== "win32",
@@ -85,3 +85,23 @@ test(
     );
   },
 );
+
+await test("the native and Ghidra one-function commands paste as one line", () => {
+  const pages = [
+    ["native-command", "guides/native/index.html"],
+    ["ghidra-function", "guides/ghidra-ida-ai-agent/index.html"],
+  ];
+  for (const [id, path] of pages) {
+    const page = readFileSync(
+      new URL("./public/" + path, import.meta.url),
+      "utf8",
+    );
+    const command = sample(id, page);
+    assert.doesNotMatch(command, /[\r\n]/, id);
+    assert.match(
+      command,
+      /^npx -y rea-agents@latest function \/absolute\/path\/to\/program main --provider ghidra --json$/,
+      id,
+    );
+  }
+});

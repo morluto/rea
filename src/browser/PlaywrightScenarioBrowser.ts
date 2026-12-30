@@ -59,6 +59,7 @@ import { CdpMalformedReply } from "./protocol/CdpCommands.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 const OPERATION = "capture_browser_scenario" as const;
+export const SCENARIO_PROFILE_PREFIX = `rea-browser-scenario-${process.pid}-`;
 
 const defaultRemoveDirectory = (path: string): Promise<void> =>
   rm(path, { recursive: true, force: true, maxRetries: 3 });
@@ -1145,7 +1146,7 @@ export const openPlaywrightScenarioBrowser = async (
   const profilePath = await createScenarioTempDirectory(
     environment,
     platform,
-    "rea-browser-scenario-",
+    SCENARIO_PROFILE_PREFIX,
   );
   const artifactsDir = join(profilePath, "playwright-artifacts");
   const needsStorageCdp =

@@ -60,31 +60,52 @@ describe("successful CLI token windows", () => {
   );
 
   it.each([
-    ["--token-limit", "1000"],
-    ["--token-offset", "0"],
+    { format: "default output", flags: [], data: "data:", meta: "meta:" },
+    {
+      format: "TOON",
+      flags: ["--format", "toon"],
+      data: "data:",
+      meta: "meta:",
+    },
+    {
+      format: "Markdown",
+      flags: ["--format", "md"],
+      data: "## data",
+      meta: "## meta",
+    },
   ])(
-    "omits a missing selection from a fitting full-output Markdown window (%s %s)",
-    async (...windowFlags) => {
-      const render = async (...flags: string[]) => {
+    "preserves absent and present selections in fitting full-output $format windows",
+    async ({ flags, data, meta }) => {
+      const render = async (field: string, ...windowFlags: string[]) => {
         const { output, text } = captureResultOutput([
           "fixture",
-          "--format",
-          "md",
+          ...flags,
           "--full-output",
           "--filter-output",
-          "missing",
-          ...flags,
+          field,
+          ...windowFlags,
         ]);
-        await output?.write(
-          { value: 1 },
+        if (output === undefined) throw new Error("Missing output owner");
+        await output.write(
+          { value: 1, empty: null },
           { command: "fixture", duration: "0ms" },
         );
         return text();
       };
-      const page = await render(...windowFlags);
-      expect(page).not.toContain("undefined");
-      expect(page).toContain("## meta");
-      expect(page).toBe(await render());
+      for (const field of ["missing", "empty", "value"]) {
+        const whole = await render(field);
+        expect(whole).toContain(meta);
+        if (field === "missing") {
+          expect(whole).not.toContain(data);
+          expect(whole).not.toContain("undefined");
+        } else expect(whole).toContain(data);
+        for (const [flag, number] of [
+          ["--token-limit", "1000"],
+          ["--token-offset", "0"],
+        ] as const) {
+          expect(await render(field, flag, number)).toBe(whole);
+        }
+      }
     },
   );
 

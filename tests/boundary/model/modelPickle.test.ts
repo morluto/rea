@@ -1188,6 +1188,26 @@ it.each(["QUInt4x2Storage", "QUInt2x4Storage", "FloatStorage"])(
   },
 );
 
+const sparseTensor = () =>
+  pickle(
+    op.global("torch._utils", "_rebuild_sparse_tensor"),
+    op.global("torch.serialization", "_get_layout"),
+    op.unicode("torch.sparse_coo"),
+    op.tuple1,
+    op.reduce,
+    op.mark,
+    tensorRebuild({
+      name: "values",
+      storage: "1",
+      elements: 2,
+      shape: [2],
+      stride: [1],
+    }),
+    op.tuple,
+    op.tuple2,
+    op.reduce,
+  );
+
 it("reports tensors PyTorch rebuilds with functions REA does not read, keeping tensors stored inside them", async () => {
   const report = await inspected(
     pickle(
@@ -1197,22 +1217,7 @@ it("reports tensors PyTorch rebuilds with functions REA does not read, keeping t
       op.unicode("q"),
       quantizedRebuild("QUInt4x2Storage"),
       op.unicode("s"),
-      op.global("torch._utils", "_rebuild_sparse_tensor"),
-      op.global("torch.serialization", "_get_layout"),
-      op.unicode("torch.sparse_coo"),
-      op.tuple1,
-      op.reduce,
-      op.mark,
-      tensorRebuild({
-        name: "values",
-        storage: "1",
-        elements: 2,
-        shape: [2],
-        stride: [1],
-      }),
-      op.tuple,
-      op.tuple2,
-      op.reduce,
+      sparseTensor(),
       op.setitems,
       op.stop,
     ),
@@ -1231,6 +1236,129 @@ it("reports tensors PyTorch rebuilds with functions REA does not read, keeping t
     report.pickle?.callables.filter(({ allow_listed }) => !allow_listed),
   ).toEqual([]);
 });
+
+const fromTypeV2 = (
+  type: Buffer,
+  rebuilder: string,
+  args: Buffer,
+  state: Buffer,
+) =>
+  pickle(
+    op.global("torch._tensor", "_rebuild_from_type_v2"),
+    op.mark,
+    op.global("torch._utils", rebuilder),
+    type,
+    args,
+    state,
+    op.tuple,
+    op.reduce,
+  );
+
+const fromTypeV2StateDict = (type: Buffer, rebuilder: string) =>
+  pytorchZipFixture({
+    dataPickle: pickle(
+      op.proto(2),
+      op.global("collections", "OrderedDict"),
+      op.emptyTuple,
+      op.reduce,
+      op.mark,
+      ...SAMPLE_TENSORS.flatMap((tensor) => [
+        op.unicode(tensor.name),
+        fromTypeV2(
+          type,
+          rebuilder,
+          tensorRebuild(tensor, { rebuild: Buffer.alloc(0) }).subarray(0, -1),
+          pickle(
+            op.emptyDict,
+            op.unicode("_has_been_cloned"),
+            op.newTrue,
+            op.setitem,
+          ),
+        ),
+      ]),
+      op.setitems,
+      op.stop,
+    ),
+  });
+
+it("reads plain tensors torch.save writes with Python attributes through _rebuild_from_type_v2", async () => {
+  const report = await inspected(
+    fromTypeV2StateDict(op.global("torch", "Tensor"), "_rebuild_tensor_v2"),
+  );
+  expect(report.tensors).toMatchObject(SAMPLE_ROWS);
+  expect(report).toMatchObject({
+    totals: { parameter_count: "9", tensor_bytes: 30 },
+    coverage: { storage_sizes: "complete", tensor_ranges: "complete" },
+  });
+  expect(
+    report.limitations.filter((text) => text.includes("_rebuild_from_type_v2")),
+  ).toEqual([]);
+});
+
+it.each([
+  ["_rebuild_tensor_v2", "float32", tensorRebuild(SAMPLE_TENSORS[0]!)],
+  ["_rebuild_qtensor", "qint8", quantizedRebuild("QInt8Storage")],
+] as const)(
+  "keeps tensors stored in the attributes of a %s tensor",
+  async (rebuilder, type, rebuild) => {
+    const callable = op.global("torch._utils", rebuilder);
+    const report = await inspected(
+      quantizedPickle(
+        fromTypeV2(
+          op.global("torch", "Tensor"),
+          rebuilder,
+          rebuild.subarray(callable.length, -1),
+          pickle(
+            op.emptyDict,
+            op.mark,
+            op.unicode("extra"),
+            tensorRebuild({
+              name: "extra",
+              storage: "2",
+              elements: 3,
+              shape: [3],
+              stride: [1],
+            }),
+            op.unicode("mask"),
+            sparseTensor(),
+            op.setitems,
+          ),
+        ),
+      ),
+    );
+    expect(report.tensors).toMatchObject([
+      { json_pointer: null, type: "float32", shape: ["3"] },
+      { json_pointer: null, type: "float32", shape: ["2"] },
+      { json_pointer: "/weight", type, shape: ["2", "3"] },
+    ]);
+    expect(report.coverage.tensor_ranges).toBe("partial");
+    expect(
+      report.limitations.filter((text) => text.includes("PyTorch rebuilds")),
+    ).toEqual([expect.stringContaining("torch._utils._rebuild_sparse_tensor")]);
+  },
+);
+
+it.each([
+  ["a tensor subclass", op.global("__main__", "Masked"), "_rebuild_tensor_v2"],
+  [
+    "an unread inner rebuilder",
+    op.global("torch", "Tensor"),
+    "_rebuild_sparse_tensor",
+  ],
+] as const)(
+  "keeps _rebuild_from_type_v2 unread for %s",
+  async (_label, type, rebuilder) => {
+    const report = await inspected(fromTypeV2StateDict(type, rebuilder));
+    expect(report.tensors).toEqual([]);
+    expect(report.coverage).toMatchObject({
+      storage_sizes: "partial",
+      tensor_ranges: "partial",
+    });
+    expect(report.limitations).toContain(
+      "PyTorch rebuilds 2 tensor(s) with torch._tensor._rebuild_from_type_v2; REA does not read these tensors, so they have no tensor rows. Tensors stored inside them have their own rows.",
+    );
+  },
+);
 
 it("reports a non-allow-listed GLOBAL with its offset as an observation of what loading would call", async () => {
   const bytes = pickle(
@@ -2274,6 +2402,36 @@ it("refuses a referenced storage record the archive lacks, naming the record", a
     details: { failure_kind: "malformed", field: "archive/data/1" },
   });
 });
+
+it.each([
+  ["shorter", 20],
+  ["longer", 28],
+] as const)(
+  "refuses a storage record %s than the bytes its persistent ID declares",
+  async (_case, recordBytes) => {
+    const archive = (bytes: number) =>
+      storedZip([
+        ["archive/data.pkl", stateDictPickle(SAMPLE_TENSORS)],
+        ["archive/data/0", Buffer.alloc(bytes)],
+        ["archive/data/1", Buffer.alloc(8)],
+        ["archive/version", Buffer.from("3\n")],
+      ]);
+    const control = await inspected(archive(24));
+    expect(control.pytorch?.storages[0]).toMatchObject({
+      key: "0",
+      byte_length: 24,
+      record_bytes: 24,
+      validation: "consistent",
+    });
+    const error = await refusal(archive(recordBytes));
+    expect(error).toMatchObject({
+      details: { failure_kind: "malformed", field: "archive/data/0" },
+    });
+    expect(error.message).toContain(
+      `archive/data/0 has ${String(recordBytes)} bytes; its persistent ID declares 24 bytes`,
+    );
+  },
+);
 
 it("scans a long backslash run in UNICODE text once", async () => {
   const report = await inspected(

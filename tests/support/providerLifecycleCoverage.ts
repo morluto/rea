@@ -202,6 +202,10 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "tests/process-global/apkSignatureLifecycle.test.ts",
         "keeps the abort reason itself as the cancellation cause",
       ),
+      test(
+        "tests/boundary/filesystem/apkSignatureCancellation.test.ts",
+        "cancels APK signature inspection while a retained descriptor closes",
+      ),
     ),
   ),
   apktool: {
@@ -685,7 +689,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       cancel: covered(
         test(
           "tests/boundary/providers/hopper/hopperClient.progress.test.ts",
-          "cancels and ignores late responses without corrupting the session",
+          "retains cancelled bridge activity until the reply releases the queue",
         ),
       ),
       cleanup: covered(
@@ -1840,7 +1844,13 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "reads x64 exception-directory ranges identically over CLI and MCP",
       ),
     ),
-    SHARED_INSPECTION_CANCEL,
+    covered(
+      SHARED_INSPECTION_CANCEL_TEST,
+      test(
+        "tests/boundary/filesystem/peUnwindRangesCancellation.test.ts",
+        "cancels PE unwind inspection while a retained descriptor closes",
+      ),
+    ),
   ),
   "rea-macho-function-starts": inProcess(
     covered(

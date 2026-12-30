@@ -466,12 +466,14 @@ it("retries the owning CDP detach after a failed attempt", async () => {
   const { page, contextApi } = fixture(cdp);
   const owner = await createInitializedStorage(contextApi, page);
   cdp.failDetachCount = 1;
+  expect(owner?.loadingStopped).toBe(false);
 
   await expect(owner?.close(true)).rejects.toMatchObject({
     _tag: "BrowserObservationError",
     reason: "cleanup_failed",
   });
   expect(cdp.detachCalls).toBe(1);
+  expect(owner?.loadingStopped).toBe(true);
   expect(cdp.listenerCount("Debugger.paused")).toBe(1);
 
   await expect(owner?.close(true)).resolves.toEqual({
