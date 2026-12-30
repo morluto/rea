@@ -587,6 +587,26 @@ it.each([
   },
 );
 
+it("advertises the opt-in required by fetched source map limits", async () => {
+  const name = "analyze_web_bundle";
+  const tool = (await servedToolCatalog()).find((entry) => entry.name === name);
+  const schema = toolContract(name).inputSchema;
+  const input = {
+    cdp_endpoint: "http://127.0.0.1:9222",
+    target_id: "fixture",
+    source_map_limits: { fetch_bytes: 100 },
+  };
+  expect(schema.safeParse(input).success).toBe(false);
+  expect(schema.safeParse({ ...input, fetch_source_maps: true }).success).toBe(
+    true,
+  );
+  expect(tool?.inputSchema.properties?.source_map_limits).toMatchObject({
+    description: expect.stringMatching(
+      /requires fetch_source_maps.*true.*fetch_bytes/iu,
+    ),
+  });
+});
+
 it("serves every input schema within Codex's compaction threshold with setting IDs enumerated", async () => {
   const served = await servedToolCatalog();
   for (const tool of served)

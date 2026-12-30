@@ -186,7 +186,8 @@ const registerBundleAnalysis = (
             "Inline JSON or JSON file of semantic_precision evaluator budgets for each inert script.",
         },
         fetch_source_maps: {
-          description: "Fetch source maps referenced by captured scripts",
+          description:
+            "Fetch source maps referenced by captured scripts. Required when setting source map byte or decoder limits.",
         },
         view: {
           description:
