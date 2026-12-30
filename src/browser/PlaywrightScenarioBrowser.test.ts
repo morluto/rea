@@ -1160,24 +1160,18 @@ it("tracks only pending browser cleanup resources and resolves prior errors afte
   const profile = join(root, "profile");
   await mkdir(profile);
   await writeFile(join(profile, "authored-data"), "profile control");
-  let browserDenied = true;
-  let profileDenied = true;
-  let browserCloses = 0;
+  const disconnect = vi
+    .fn(async () => undefined)
+    .mockRejectedValueOnce(new Error("controlled transport close failure"));
+  const removeProfile = vi
+    .fn(async () => rm(profile, { recursive: true }))
+    .mockRejectedValueOnce(new Error("controlled profile removal failure"));
   const finishEvents = vi.fn(async () => undefined);
   const settlements: boolean[] = [];
   const owner = new PlaywrightScenarioBrowserCleanupOwner({
-    closeBrowser: async (disconnectAtBoundary) => {
-      browserCloses++;
-      await disconnectAtBoundary(async () => {
-        if (browserDenied)
-          throw new Error("controlled transport close failure");
-      });
-    },
+    closeBrowser: (atBoundary) => atBoundary(disconnect),
     onSettled: (closed) => settlements.push(closed),
-    removeProfile: async () => {
-      if (profileDenied) throw new Error("controlled profile removal failure");
-      await rm(profile, { recursive: true });
-    },
+    removeProfile,
   });
   try {
     const initial = await Promise.allSettled([
@@ -1196,7 +1190,8 @@ it("tracks only pending browser cleanup resources and resolves prior errors afte
       return failure;
     });
     expect(settlements).toEqual([false]);
-    browserDenied = false;
+    expect(removeProfile).not.toHaveBeenCalled();
+    await access(profile);
     const second: unknown = await owner
       .close()
       .catch((cause: unknown) => cause);
@@ -1207,7 +1202,7 @@ it("tracks only pending browser cleanup resources and resolves prior errors afte
         cleanupResources: ["browser_profile"],
       });
     await access(profile);
-    profileDenied = false;
+    expect(removeProfile).toHaveBeenCalledOnce();
     await owner.close();
     await expect(access(profile)).rejects.toMatchObject({ code: "ENOENT" });
     for (const error of [...firstFailures, second])
@@ -1216,12 +1211,13 @@ it("tracks only pending browser cleanup resources and resolves prior errors afte
         cleanupResources: [],
       });
     await owner.close(finishEvents);
-    expect(browserCloses).toBe(2);
+    expect(disconnect).toHaveBeenCalledTimes(2);
+    expect(removeProfile).toHaveBeenCalledTimes(2);
     expect(finishEvents).toHaveBeenCalledOnce();
     expect(settlements).toEqual([false, true, true]);
   } finally {
-    browserDenied = false;
-    profileDenied = false;
+    disconnect.mockReset();
+    removeProfile.mockReset();
     await owner.close();
   }
 });

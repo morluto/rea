@@ -94,34 +94,35 @@ interface PlaywrightScenarioCleanupResources {
 }
 
 export class PlaywrightScenarioBrowserCleanupOwner {
-  #browserClosed = false;
-  #profileRemoved: boolean;
-  #eventFinalizationPromise: Promise<void> | undefined;
-  #eventsFinalized = false;
+  #releasePhase: "connected" | "disconnected" | "released" = "connected";
+  #eventFinalization: Promise<void> | "finalized" | undefined;
   #releaseGate: PlaywrightScenarioBrowserReleaseGate | undefined;
   readonly cleanupLease: AnalysisCleanupLease;
 
   constructor(private readonly resources: PlaywrightScenarioCleanupResources) {
-    this.#profileRemoved = resources.removeProfile === undefined;
     this.cleanupLease = new AnalysisCleanupLease(
       () =>
         this.#closeResources().finally(() =>
-          this.resources.onSettled?.(this.#browserClosed),
+          this.resources.onSettled?.(this.browserClosed),
         ),
       this,
     );
   }
 
   get browserClosed(): boolean {
-    return this.#browserClosed;
+    return this.#releasePhase !== "connected";
   }
 
   get cleanupResources(): readonly string[] {
-    return [
-      ...(!this.#eventsFinalized ? ["browser_events"] : []),
-      ...(!this.#browserClosed ? ["browser_transport"] : []),
-      ...(!this.#profileRemoved ? ["browser_profile"] : []),
-    ];
+    const pending: string[] = [];
+    if (this.#eventFinalization !== "finalized") pending.push("browser_events");
+    if (!this.browserClosed) pending.push("browser_transport");
+    if (
+      this.#releasePhase !== "released" &&
+      this.resources.removeProfile !== undefined
+    )
+      pending.push("browser_profile");
+    return pending;
   }
 
   release(
@@ -141,9 +142,9 @@ export class PlaywrightScenarioBrowserCleanupOwner {
   }
 
   #prepareEvents(finishEvents?: () => Promise<void>): void {
-    this.#eventFinalizationPromise ??= Promise.resolve().then(async () => {
+    this.#eventFinalization ??= Promise.resolve().then(async () => {
       await finishEvents?.();
-      this.#eventsFinalized = true;
+      this.#eventFinalization = "finalized";
     });
   }
 
@@ -170,31 +171,24 @@ export class PlaywrightScenarioBrowserCleanupOwner {
     const failures: unknown[] = [];
     this.#prepareEvents();
     try {
-      await this.#eventFinalizationPromise;
+      await this.#eventFinalization;
     } catch (cause: unknown) {
       failures.push(cause);
     }
-    if (!this.#browserClosed) {
-      try {
+    try {
+      if (this.#releasePhase === "connected") {
         await this.resources.closeBrowser((disconnect) =>
           this.#runReleaseGate(disconnect),
         );
-        this.#browserClosed = true;
-      } catch (cause: unknown) {
-        failures.push(cause);
+        this.#releasePhase = "disconnected";
       }
-    }
-    if (
-      this.#browserClosed &&
-      !this.#profileRemoved &&
-      this.resources.removeProfile !== undefined
-    ) {
-      try {
-        await this.resources.removeProfile();
-        this.#profileRemoved = true;
-      } catch (cause: unknown) {
-        failures.push(cause);
+      if (this.#releasePhase === "disconnected") {
+        if (this.resources.removeProfile !== undefined)
+          await this.resources.removeProfile();
+        this.#releasePhase = "released";
       }
+    } catch (cause: unknown) {
+      failures.push(cause);
     }
     if (failures.length === 1) throw failures[0];
     if (failures.length > 1)
