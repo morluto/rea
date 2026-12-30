@@ -203,6 +203,7 @@ export class GzipArtifactReader implements ArtifactReader {
     (signal) => this.#assertOpen(signal),
   );
   readonly #expandedBytes: number | undefined;
+  readonly #selectedPath: string | undefined;
   #cachedEntry: ArtifactEntry | undefined;
   #observedTail: TrailingCarrierBytes | undefined;
   #closing = false;
@@ -211,9 +212,11 @@ export class GzipArtifactReader implements ArtifactReader {
     readonly path: string,
     admitted?: StableRegularFileDescriptor,
     expandedBytes?: number,
+    selectedPath?: string,
   ) {
     this.#source = new ArtifactFileSource(path, "gzip archive", admitted);
     this.#expandedBytes = expandedBytes;
+    this.#selectedPath = selectedPath;
   }
 
   provenance(): readonly ArtifactCommand[] {
@@ -299,7 +302,7 @@ export class GzipArtifactReader implements ArtifactReader {
     } = await resolveGzipOriginalFilename(
       handle,
       initial.size,
-      this.path,
+      this.#selectedPath ?? this.path,
       signal,
     );
     await this.#source.read(signal);

@@ -545,6 +545,7 @@ const NON_ZIP_FORMATS = {
         path,
         sourceOf(options),
         options.readerLimits?.expanded_bytes,
+        options.selectedPath,
       ),
   }),
   "7z": container("7z", {

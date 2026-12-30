@@ -10,6 +10,50 @@ import {
 
 const align8 = (value: number): number => Math.ceil(value / 8) * 8;
 
+const rol32 = (value: number, bits: number): number => {
+  const shift = bits & 31;
+  return shift === 0
+    ? value >>> 0
+    : ((value << shift) | (value >>> (32 - shift))) >>> 0;
+};
+
+const writeEncryptedRichHeader = (
+  buf: Buffer,
+  dansOffset: number,
+  entries: readonly {
+    readonly prodId: number;
+    readonly buildNumber: number;
+    readonly count: number;
+  }[],
+): number => {
+  let checksum = dansOffset >>> 0;
+  for (let i = 0; i < dansOffset; i += 1) {
+    if (i >= 0x3c && i < 0x40) continue;
+    checksum = (checksum + rol32(buf[i]!, i)) >>> 0;
+  }
+  for (const entry of entries) {
+    const compId =
+      (((entry.prodId & 0xffff) << 16) | (entry.buildNumber & 0xffff)) >>> 0;
+    checksum = (checksum + rol32(compId, entry.count)) >>> 0;
+  }
+  buf.writeUInt32LE((0x536e6144 ^ checksum) >>> 0, dansOffset);
+  buf.writeUInt32LE(checksum, dansOffset + 4);
+  buf.writeUInt32LE(checksum, dansOffset + 8);
+  buf.writeUInt32LE(checksum, dansOffset + 12);
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    const compId =
+      (((entry.prodId & 0xffff) << 16) | (entry.buildNumber & 0xffff)) >>> 0;
+    const at = dansOffset + 16 + i * 8;
+    buf.writeUInt32LE((compId ^ checksum) >>> 0, at);
+    buf.writeUInt32LE((entry.count ^ checksum) >>> 0, at + 4);
+  }
+  const richOffset = dansOffset + 16 + entries.length * 8;
+  buf.writeUInt32LE(0x68636952, richOffset);
+  buf.writeUInt32LE(checksum, richOffset + 4);
+  return checksum;
+};
+
 const createMockPeBinary = (): Buffer => {
   const pkcs7 = pkcs7SignedDataFixture();
   const certEntryLen = align8(8 + pkcs7.length);
@@ -33,7 +77,7 @@ const createMockPeBinary = (): Buffer => {
   buf.writeUInt32LE(0 ^ xorKey, dansOffset + 8);
   buf.writeUInt32LE(0 ^ xorKey, dansOffset + 12);
 
-  const dword1 = ((0x0103 << 16) | 29244) ^ xorKey;
+  const dword1 = ((0x0104 << 16) | 29244) ^ xorKey;
   const count = 5 ^ xorKey;
   buf.writeUInt32LE(dword1, dansOffset + 16);
   buf.writeUInt32LE(count, dansOffset + 20);
@@ -158,17 +202,132 @@ describe("PeFormatInspector", () => {
     expect(report?.limitations[0]).toMatch(/dwLength/i);
   });
 
-  it("parses Microsoft Rich Header and resolves VS compiler telemetry", () => {
+  it("parses Microsoft Rich Header and resolves VS compiler telemetry from prodId and build number", () => {
     const peBuf = createMockPeBinary();
     const rich = parsePeRichHeader(peBuf);
     expect(rich).not.toBeNull();
     expect(rich?.records.length).toBe(1);
 
     const record = rich?.records[0];
-    expect(record?.prodId).toBe(0x0103);
+    expect(record?.prodId).toBe(0x0104);
     expect(record?.vsVersion).toBe("VS 2019");
-    expect(record?.toolName).toBe("Utc1920_C");
+    expect(record?.toolName).toBe("Utc1900_C");
     expect(record?.count).toBe(5);
+
+    const multiGenBuf = Buffer.alloc(512, 0);
+    multiGenBuf.write("MZ", 0, "ascii");
+    const peOffset = 256;
+    multiGenBuf.writeUInt32LE(peOffset, 0x3c);
+    const records = [
+      { prodId: 0x0103, buildNumber: 24215, count: 2 },
+      { prodId: 0x0104, buildNumber: 24215, count: 7 },
+      { prodId: 0x0104, buildNumber: 26706, count: 3 },
+      { prodId: 0x0105, buildNumber: 33030, count: 4 },
+      { prodId: 0x0102, buildNumber: 36260, count: 1 },
+      { prodId: 0x0104, buildNumber: 24900, count: 1 },
+      { prodId: 0x00fe, buildNumber: 1, count: 1 },
+      { prodId: 0x0001, buildNumber: 0, count: 11 },
+      { prodId: 0x006d, buildNumber: 50727, count: 2 },
+      { prodId: 0x0083, buildNumber: 30729, count: 2 },
+      { prodId: 0x00aa, buildNumber: 40219, count: 2 },
+      { prodId: 0x00ce, buildNumber: 61030, count: 2 },
+      { prodId: 0x00e0, buildNumber: 31101, count: 2 },
+    ];
+    writeEncryptedRichHeader(multiGenBuf, 0x50, records);
+    const parsedMulti = parsePeRichHeader(multiGenBuf);
+    expect(parsedMulti?.records).toEqual([
+      {
+        prodId: 0x0103,
+        buildNumber: 24215,
+        count: 2,
+        toolName: "Masm1400",
+        vsVersion: "VS 2015",
+      },
+      {
+        prodId: 0x0104,
+        buildNumber: 24215,
+        count: 7,
+        toolName: "Utc1900_C",
+        vsVersion: "VS 2015",
+      },
+      {
+        prodId: 0x0104,
+        buildNumber: 26706,
+        count: 3,
+        toolName: "Utc1900_C",
+        vsVersion: "VS 2017",
+      },
+      {
+        prodId: 0x0105,
+        buildNumber: 33030,
+        count: 4,
+        toolName: "Utc1900_CPP",
+        vsVersion: "VS 2022",
+      },
+      {
+        prodId: 0x0102,
+        buildNumber: 36260,
+        count: 1,
+        toolName: "Linker1400",
+        vsVersion: "VS 2026",
+      },
+      {
+        prodId: 0x0104,
+        buildNumber: 24900,
+        count: 1,
+        toolName: "Utc1900_C",
+        vsVersion: undefined,
+      },
+      {
+        prodId: 0x00fe,
+        buildNumber: 1,
+        count: 1,
+        toolName: "Cvtpgd1900",
+        vsVersion: undefined,
+      },
+      {
+        prodId: 0x0001,
+        buildNumber: 0,
+        count: 11,
+        toolName: "Import0",
+        vsVersion: undefined,
+      },
+      {
+        prodId: 0x006d,
+        buildNumber: 50727,
+        count: 2,
+        toolName: "Utc1400_C",
+        vsVersion: "VS 2005",
+      },
+      {
+        prodId: 0x0083,
+        buildNumber: 30729,
+        count: 2,
+        toolName: "Utc1500_C",
+        vsVersion: "VS 2008",
+      },
+      {
+        prodId: 0x00aa,
+        buildNumber: 40219,
+        count: 2,
+        toolName: "Utc1600_C",
+        vsVersion: "VS 2010",
+      },
+      {
+        prodId: 0x00ce,
+        buildNumber: 61030,
+        count: 2,
+        toolName: "Utc1700_C",
+        vsVersion: "VS 2012",
+      },
+      {
+        prodId: 0x00e0,
+        buildNumber: 31101,
+        count: 2,
+        toolName: "Utc1800_C",
+        vsVersion: "VS 2013",
+      },
+    ]);
 
     const misaligned = createMockPeBinary();
     const xorKey = misaligned.readUInt32LE(0x6c);
@@ -176,6 +335,33 @@ describe("PeFormatInspector", () => {
     misaligned.writeUInt32LE(xorKey, 0x68);
     misaligned.writeUInt32LE(0, 0x6c);
     expect(parsePeRichHeader(misaligned)).toBeNull();
+
+    const badPadding = createMockPeBinary();
+    badPadding.writeUInt32LE(0xdeadbeef, 0x54);
+    expect(parsePeRichHeader(badPadding)).toBeNull();
+  });
+
+  it("skips unrelated aligned Rich markers in the DOS stub and recovers a validated Rich header", () => {
+    const peBuf = createMockPeBinary();
+    peBuf.write("Rich", 0x40, "ascii");
+    peBuf.writeUInt32LE(0x0badf00d, 0x44);
+    const expectedChecksum = writeEncryptedRichHeader(peBuf, 0x50, [
+      { prodId: 0x0104, buildNumber: 24215, count: 9 },
+    ]);
+
+    const report = inspectPeFormat(peBuf);
+    expect(report).not.toBeNull();
+    expect(report?.richHeader?.xorKey).toBe(expectedChecksum);
+    expect(report?.richHeader?.offset).toBe(0x50);
+    expect(report?.richHeader?.records).toEqual([
+      {
+        prodId: 0x0104,
+        buildNumber: 24215,
+        count: 9,
+        toolName: "Utc1900_C",
+        vsVersion: "VS 2015",
+      },
+    ]);
   });
 
   it("bounds Rich Header record retention and scan extent and reports omitted coverage", () => {
@@ -267,6 +453,14 @@ describe("PeFormatInspector", () => {
     const boundedReport = inspectPeFormat(beyondScanBuf);
     expect(boundedReport?.richHeader).toBeUndefined();
     expect(boundedReport?.limitations.join(" ")).toMatch(
+      /scan stopped after 65536 bytes/,
+    );
+
+    beyondScanBuf.write("Rich", 0x40, "ascii");
+    beyondScanBuf.writeUInt32LE(0x55aa55aa, 0x44);
+    const boundedWithDecoy = inspectPeRichHeader(beyondScanBuf);
+    expect(boundedWithDecoy.richHeader).toBeNull();
+    expect(boundedWithDecoy.limitations[0]).toMatch(
       /scan stopped after 65536 bytes/,
     );
   });

@@ -475,4 +475,50 @@ describe("GzipArtifactReader", () => {
       await owner.close();
     }
   });
+
+  it("derives fallback payload names from selectedPath while keeping canonical path for I/O and letting FNAME take precedence", async () => {
+    const tempDir = await createTestTempDirectory("rea-gzip-selected-path-");
+    const canonicalBlob = join(tempDir, "blob");
+    const selectedJsGz = join(tempDir, "app.js.gz");
+    const payload = Buffer.from("export const answer = 42;\n");
+    await writeFile(canonicalBlob, gzipSync(payload));
+
+    const reader = new GzipArtifactReader(
+      canonicalBlob,
+      undefined,
+      undefined,
+      selectedJsGz,
+    );
+    try {
+      const entries = [];
+      for await (const entry of reader.entries()) entries.push(entry);
+      expect(entries).toHaveLength(1);
+      expect(entries[0]!.path).toBe("app.js");
+      expect(entries[0]!.adapterKey).toBe(canonicalBlob);
+
+      const stream = await reader.open(entries[0]!);
+      const chunks: Buffer[] = [];
+      for await (const chunk of stream) chunks.push(Buffer.from(chunk));
+      expect(Buffer.concat(chunks).equals(payload)).toBe(true);
+    } finally {
+      await reader.close();
+    }
+
+    const withFnameBlob = join(tempDir, "blob_with_fname");
+    await writeFile(withFnameBlob, buildGzipWithFname(payload, "declared.mjs"));
+    const fnameReader = new GzipArtifactReader(
+      withFnameBlob,
+      undefined,
+      undefined,
+      selectedJsGz,
+    );
+    try {
+      const entries = [];
+      for await (const entry of fnameReader.entries()) entries.push(entry);
+      expect(entries).toHaveLength(1);
+      expect(entries[0]!.path).toBe("declared.mjs");
+    } finally {
+      await fnameReader.close();
+    }
+  });
 });
