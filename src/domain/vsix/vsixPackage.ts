@@ -168,6 +168,17 @@ export const vsixPackagePathKind = (name: string): VsixMemberKind => {
 
 const WASM_MAGIC = Uint8Array.of(0, 0x61, 0x73, 0x6d);
 const SEVEN_ZIP_MAGIC = Uint8Array.of(0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c);
+const RAR4_MAGIC = Uint8Array.of(0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x00);
+const RAR5_MAGIC = Uint8Array.of(
+  0x52,
+  0x61,
+  0x72,
+  0x21,
+  0x1a,
+  0x07,
+  0x01,
+  0x00,
+);
 
 export const vsixMemberMagicKind = (
   bytes: Uint8Array,
@@ -185,7 +196,9 @@ export const vsixMemberMagicKind = (
   if (
     hasZipSignature(bytes) ||
     hasGzipMagic(bytes) ||
-    matchesMagic(bytes, SEVEN_ZIP_MAGIC)
+    matchesMagic(bytes, SEVEN_ZIP_MAGIC) ||
+    matchesMagic(bytes, RAR4_MAGIC) ||
+    matchesMagic(bytes, RAR5_MAGIC)
   )
     return "nested_archive";
   return undefined;

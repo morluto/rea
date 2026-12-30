@@ -1940,3 +1940,56 @@ it("requires a complete archive signature to confirm a nested member", async () 
     "extension/full.7z": "observed",
   });
 });
+
+it("observes complete RAR signatures on nested archive members", async () => {
+  const rar4 = Uint8Array.of(0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x00);
+  const rar5 = Uint8Array.of(0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x01, 0x00);
+  const prefix = Uint8Array.of(0x52, 0x61, 0x72, 0x21, 0x1a, 0x07);
+  const truncated = Uint8Array.of(0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x01);
+  const other = Uint8Array.of(0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x02);
+  const report = await inspect({
+    extraBinaryMembers: {
+      "extension/vendor/payload.rar": rar4,
+      "extension/vendor/nested.rar": rar5,
+      "extension/vendor/prefix.rar": prefix,
+      "extension/vendor/truncated.rar": truncated,
+      "extension/vendor/other.rar": other,
+    },
+  });
+  expect(
+    Object.fromEntries(
+      report.interesting_members.map(
+        ({ path, kind, classification, sha256 }) => [
+          path,
+          { kind, classification, sha256 },
+        ],
+      ),
+    ),
+  ).toEqual({
+    "extension/vendor/payload.rar": {
+      kind: "nested_archive",
+      classification: "observed",
+      sha256: digestOf(rar4),
+    },
+    "extension/vendor/nested.rar": {
+      kind: "nested_archive",
+      classification: "observed",
+      sha256: digestOf(rar5),
+    },
+    "extension/vendor/prefix.rar": {
+      kind: "nested_archive",
+      classification: "inferred",
+      sha256: digestOf(prefix),
+    },
+    "extension/vendor/truncated.rar": {
+      kind: "nested_archive",
+      classification: "inferred",
+      sha256: digestOf(truncated),
+    },
+    "extension/vendor/other.rar": {
+      kind: "nested_archive",
+      classification: "inferred",
+      sha256: digestOf(other),
+    },
+  });
+});
