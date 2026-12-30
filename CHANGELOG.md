@@ -3,7 +3,6 @@
 ## Unreleased
 
 - Let a cancelled binary hardening inspection return while a previous file close finishes. [#26825](https://github.com/morluto/rea/pull/26825) Thanks @XiaoBinGan.
-- Suggest `offset` when rejecting a tool input that supplies a valid numeric offset as `next_offset`.
 
 - Stop suggesting flags such as `--json` where `--format` needs a format name. [#26798](https://github.com/morluto/rea/pull/26798) Thanks @XiaoBinGan.
 
@@ -17,6 +16,8 @@
 - Rank `uimage-header` firmware architecture candidates by CRC-verified header count, so an architecture with more verified headers outranks one that only appears first in the file. Equal counts keep the earlier file offset first, and `uimage_headers.items` stays in file order. [#25841](https://github.com/morluto/rea/issues/25841).
 
 - Recognize tar archives whose first header spans gzip members with long comments or extra fields, even when the file has no archive extension. [#26694](https://github.com/morluto/rea/pull/26694)
+
+- Suggest `offset` for a misplaced `next_offset` whenever the active tool accepts the number, including zero. [#26832](https://github.com/morluto/rea/pull/26832) Thanks @XiaoBinGan.
 
 - Show the seven `semantic_precision` settings and their defaults in CLI and MCP help for JavaScript applications and web bundles. [#26812](https://github.com/morluto/rea/pull/26812) Thanks @2SinceJuly.
 
