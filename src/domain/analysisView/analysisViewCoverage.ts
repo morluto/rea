@@ -126,13 +126,22 @@ function* collectMessages(
   return unique;
 }
 
-function* boundedViewMessagesSteps(
-  values: Iterable<string>,
-  parentEvidenceId: string,
-  field: "limitations" | "unknowns",
-  required: readonly string[],
+interface ViewMessageSelection {
+  readonly count: number;
+  readonly messages: string[];
+}
+
+interface ViewMessageSource {
+  readonly values: Iterable<string>;
+  readonly parentEvidenceId: string;
+  readonly field: "limitations" | "unknowns";
+  readonly required: readonly string[];
+}
+
+function* selectViewMessagesSteps(
+  { values, parentEvidenceId, field, required }: ViewMessageSource,
   checkpoint?: () => boolean,
-): Generator<void, string[]> {
+): Generator<void, ViewMessageSelection> {
   const unique = yield* collectMessages(values, checkpoint);
   const priority = yield* collectMessages(required, checkpoint);
   for (const value of priority) {
@@ -147,10 +156,17 @@ function* boundedViewMessagesSteps(
     if (totalBytes > ANALYSIS_VIEW_MESSAGE_BYTE_LIMIT) break;
     fitting.push(value);
   }
-  if (totalBytes <= ANALYSIS_VIEW_MESSAGE_BYTE_LIMIT)
-    return yield* sortRowsSteps(fitting, compareUnicodeCodePoints, checkpoint);
-
   const count = unique.size;
+  if (totalBytes <= ANALYSIS_VIEW_MESSAGE_BYTE_LIMIT)
+    return {
+      count,
+      messages: yield* sortRowsSteps(
+        fitting,
+        compareUnicodeCodePoints,
+        checkpoint,
+      ),
+    };
+
   const notice = (omitted: number): string =>
     `${String(omitted)} additional ${field} omitted from this view; consult source parent Evidence ${parentEvidenceId} for the complete list (the caller-supplied record, or its retaining session).`;
   let remaining =
@@ -190,58 +206,84 @@ function* boundedViewMessagesSteps(
       checkpoint,
     );
   retained.push(notice(count - retained.length));
-  return retained;
+  return { count, messages: retained };
 }
 
-export const boundedViewMessages = (
-  values: readonly string[],
-  parentEvidenceId: string,
-  field: "limitations" | "unknowns",
-  required: readonly string[] = [],
-): string[] => {
-  const steps = boundedViewMessagesSteps(
-    values,
-    parentEvidenceId,
-    field,
-    required,
-  );
+const selectViewMessages = (
+  source: ViewMessageSource,
+): ViewMessageSelection => {
+  const steps = selectViewMessagesSteps(source);
   let step = steps.next();
   while (!step.done) step = steps.next();
   return step.value;
 };
 
+export const boundedViewMessages = (
+  values: readonly string[],
+  parentEvidenceId: string,
+  field: ViewMessageSource["field"],
+  required: readonly string[] = [],
+): string[] =>
+  selectViewMessages({ values, parentEvidenceId, field, required }).messages;
+
+type LimitationParent = Pick<AnalysisViewParent, "evidenceId" | "limitations">;
+type LimitationGroups = readonly (readonly string[])[];
+
+const limitationSource = (
+  parent: LimitationParent,
+  groups: LimitationGroups,
+  required: readonly string[],
+): ViewMessageSource => {
+  function* values() {
+    yield* parent.limitations;
+    for (const group of groups) yield* group;
+  }
+  return {
+    values: values(),
+    parentEvidenceId: parent.evidenceId,
+    field: "limitations",
+    required,
+  };
+};
+
 export function* boundedViewLimitationsSteps(
-  parent: Pick<AnalysisViewParent, "evidenceId" | "limitations">,
+  parent: LimitationParent,
   reportLimitations: readonly string[],
   required: readonly string[] = [],
 ): Generator<void, string[]> {
-  function* limitations() {
-    yield* parent.limitations;
-    yield* reportLimitations;
-  }
   let operations = 0;
-  return yield* boundedViewMessagesSteps(
-    limitations(),
-    parent.evidenceId,
-    "limitations",
-    required,
+  const selection = yield* selectViewMessagesSteps(
+    limitationSource(parent, [reportLimitations], required),
     () => ++operations % 128 === 0,
   );
+  return selection.messages;
 }
 
+export const selectViewLimitations = (
+  parent: LimitationParent,
+  groups: LimitationGroups = [],
+  required: readonly string[] = [],
+): ViewMessageSelection =>
+  selectViewMessages(limitationSource(parent, groups, required));
+
 export const boundedViewLimitations = (
-  parent: Pick<AnalysisViewParent, "evidenceId" | "limitations">,
-  reportLimitations?: readonly string[],
+  parent: LimitationParent,
+  reportLimitations: readonly string[] = [],
   required?: readonly string[],
 ): string[] =>
-  boundedViewMessages(
-    reportLimitations === undefined
-      ? parent.limitations
-      : [...parent.limitations, ...reportLimitations],
-    parent.evidenceId,
-    "limitations",
-    required,
-  );
+  selectViewLimitations(parent, [reportLimitations], required).messages;
+
+export const artifactReportIdentity = <
+  Operation extends string,
+  Digest extends string | null,
+>(
+  parent: AnalysisViewParent,
+  operation: Operation,
+  { path, sha256 }: { readonly path: string; readonly sha256: Digest },
+) => ({
+  ...viewParentIdentity(parent, operation),
+  artifact: { path, sha256 },
+});
 
 export const artifactReportContext = <
   Operation extends string,
@@ -254,7 +296,6 @@ export const artifactReportContext = <
     readonly limitations: readonly string[];
   },
 ) => ({
-  ...viewParentIdentity(parent, operation),
-  artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
+  ...artifactReportIdentity(parent, operation, report.artifact),
   limitations: boundedViewLimitations(parent, report.limitations),
 });
