@@ -650,6 +650,7 @@ const runSetupWorkflow = async (
         doctor.healthy,
         hopperPath === undefined &&
           planDiscovery.hopperInstall.supported !== false,
+        host.cliInvocation,
       ),
     hopperWarning,
     manualRemediation,
@@ -813,13 +814,14 @@ const finalSetupRemediation = (
   installedHopper: boolean,
   healthy: boolean,
   offerHopperInstall: boolean,
+  invocation: string,
 ): string | undefined => {
   if (platform === "darwin" && installedHopper)
-    return "Open Hopper, choose its demo mode or activate a license, then rerun rea doctor --json.";
+    return `Open Hopper, choose its demo mode or activate a license, then rerun ${invocation} doctor --json.`;
   if (healthy) return undefined;
   return offerHopperInstall
     ? "Hopper is optional for non-Hopper providers. Rerun with --yes --install-hopper for deep native analysis."
-    : "Run rea doctor and apply each reported remediation.";
+    : `Run ${invocation} doctor and apply each reported remediation.`;
 };
 
 const isSetupDecisionCancelled = (
