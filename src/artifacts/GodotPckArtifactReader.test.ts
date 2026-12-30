@@ -906,22 +906,25 @@ describe("GodotPckArtifactReader", () => {
   });
 
   it.each([
-    ["invalid UTF-8", 0xff],
-    ["embedded NUL", 0],
-    ["empty resource path", 0x2f],
+    ["invalid UTF-8", Buffer.of(0xff)],
+    ["empty path", Buffer.alloc(0)],
+    ["embedded NUL", Buffer.from("x\0y")],
+    ["empty resource path", Buffer.from("res://./")],
   ] as const)(
     "locates a second member with %s in the carrier",
-    async (_, byte) => {
+    async (_, malformed) => {
+      const target = "res://xy";
       const carrier = embedGodotPck(
         buildGodotPck(4, [
           { path: "first.gd", data: "one" },
-          { path: "res://xy", data: "two" },
+          { path: target, data: "two" },
         ]),
       );
-      const offset = carrier.indexOf("res://xy");
+      const offset = carrier.indexOf(target);
       expect(offset).toBeGreaterThan(0);
-      carrier[offset + 6] = byte;
-      if (byte === 0x2f) carrier[offset + 7] = byte;
+      const path = carrier.subarray(offset, offset + Buffer.byteLength(target));
+      path.fill(0);
+      expect(malformed.copy(path)).toBe(malformed.length);
       await withReader(carrier, async (reader) => {
         await expect(list(reader)).rejects.toMatchObject({
           reason: "malformed",
