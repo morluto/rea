@@ -101,6 +101,8 @@
 
 - Look up result schemas with `rea <command> --schema --json`. The `outputSchemas` field identifies the command or its routed operations. Plain text, Markdown and help stay unchanged. [#26416](https://github.com/morluto/rea/pull/26416). Thanks @Lunarfang08.
 
+- Explain how to resume `search_guidance` with the same query and the returned `next_cursor`. [#26774](https://github.com/morluto/rea/pull/26774)
+
 - Avoid reporting a possible continuation in `inspect-file-strings` when the visible byte of a split UTF-16 code unit rules out a printable character.
 
 - Report unknown bFLT coverage for an entry outside the text segment or a backwards BSS range. Keep reporting gaps around the relocation table. [#26717](https://github.com/morluto/rea/pull/26717)
