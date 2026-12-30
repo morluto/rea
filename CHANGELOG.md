@@ -79,6 +79,8 @@
 
 - Avoid reporting a possible continuation in `inspect-file-strings` when the visible byte of a split UTF-16 code unit rules out a printable character.
 
+- Report unknown bFLT coverage for an entry outside the text segment or a backwards BSS range. Keep reporting gaps around the relocation table. [#26717](https://github.com/morluto/rea/pull/26717)
+
 - Read positive zero-padded PAX record lengths in TAR and Debian packages, including archives written by OCaml tar. [#25657](https://github.com/morluto/rea/pull/25657). Thanks @2SinceJuly.
 
 - Recognize sparse TAR members marked by `SCHILY.realsize` or `SUN.holesdata` so archive and Debian package inspection avoid reporting their stored bytes as complete files. [#25613](https://github.com/morluto/rea/pull/25613). Thanks @ShuaixinHuang.
