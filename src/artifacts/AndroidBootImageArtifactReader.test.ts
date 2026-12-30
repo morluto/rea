@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { buffer } from "node:stream/consumers";
 
@@ -800,3 +801,99 @@ it.each([
     ).toEqual(children);
   },
 );
+
+const computeBootDigest = (
+  version: 0 | 1 | 2,
+  parts: {
+    readonly kernel?: Buffer;
+    readonly ramdisk?: Buffer;
+    readonly second?: Buffer;
+    readonly recoveryDtbo?: Buffer;
+    readonly dtb?: Buffer;
+  },
+): Buffer => {
+  const hash = createHash("sha1");
+  const size = (buf: Buffer | undefined) => {
+    const out = Buffer.alloc(4);
+    out.writeUInt32LE(buf?.length ?? 0, 0);
+    return out;
+  };
+  const slots = [
+    parts.kernel,
+    parts.ramdisk,
+    parts.second,
+    ...(version >= 1 ? [parts.recoveryDtbo] : []),
+    ...(version >= 2 ? [parts.dtb] : []),
+  ];
+  for (const buf of slots) {
+    if (buf !== undefined && buf.length > 0) hash.update(buf);
+    hash.update(size(buf));
+  }
+  return Buffer.concat([hash.digest(), Buffer.alloc(12)]);
+};
+
+it("keeps coverage complete when a v0 or v2 header digest matches its components", async () => {
+  const v0Kernel = Buffer.alloc(5000, 0x41);
+  const v0Ramdisk = Buffer.alloc(3000, 0x42);
+  const v0Digest = computeBootDigest(0, {
+    kernel: v0Kernel,
+    ramdisk: v0Ramdisk,
+  });
+  const v0Path = await writeCarrier(
+    "v0-valid-digest.img",
+    buildBootImage({
+      version: 0,
+      kernel: v0Kernel,
+      ramdisk: v0Ramdisk,
+      headerDigest: v0Digest,
+    }),
+  );
+  const v0Snapshot = await scanCanonicalArtifactInventory(v0Path);
+  expect(v0Snapshot.coverage.status).toBe("complete");
+
+  const v2Parts = {
+    kernel: Buffer.from("v2-kernel"),
+    ramdisk: Buffer.from("v2-ramdisk"),
+    second: Buffer.from("v2-second"),
+    recoveryDtbo: Buffer.from("v2-dtbo"),
+    dtb: Buffer.from("v2-dtb"),
+  };
+  const v2Digest = computeBootDigest(2, v2Parts);
+  const v2Path = await writeCarrier(
+    "v2-valid-digest.img",
+    buildBootImage({
+      version: 2,
+      ...v2Parts,
+      headerDigest: v2Digest,
+    }),
+  );
+  const v2Snapshot = await scanCanonicalArtifactInventory(v2Path);
+  expect(v2Snapshot.coverage.status).toBe("complete");
+});
+
+it("marks coverage unknown with stored and computed digests when a legacy boot header digest mismatches", async () => {
+  const kernel = Buffer.alloc(5000, 0x41);
+  const ramdisk = Buffer.alloc(3000, 0x42);
+  const storedDigest = computeBootDigest(0, { kernel, ramdisk });
+  const damagedKernel = Buffer.from(kernel);
+  damagedKernel[100] = 0x58;
+  const expectedComputed = computeBootDigest(0, {
+    kernel: damagedKernel,
+    ramdisk,
+  });
+
+  const path = await writeCarrier(
+    "v0-damaged.img",
+    buildBootImage({
+      version: 0,
+      kernel: damagedKernel,
+      ramdisk,
+      headerDigest: storedDigest,
+    }),
+  );
+  const snapshot = await scanCanonicalArtifactInventory(path);
+  expect(snapshot.coverage.status).toBe("unknown");
+  const joined = snapshot.limitations.join(" ");
+  expect(joined).toContain(storedDigest.toString("hex"));
+  expect(joined).toContain(expectedComputed.toString("hex"));
+});
