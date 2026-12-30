@@ -1943,6 +1943,7 @@
 * **mcp:** drain requests buffered before startup EOF ([#22490](https://github.com/morluto/rea/issues/22490)) ([5fe48a2](https://github.com/morluto/rea/commit/5fe48a2ae9ebef861dc289166ea5d7c008869fb3))
 * **mcp:** explain excluded families in exact-name tool discovery ([#24387](https://github.com/morluto/rea/issues/24387)) ([e5665e0](https://github.com/morluto/rea/commit/e5665e05009059ae1d8d4b880ffb5e77c330e45c))
 * **mcp:** explain how to read a summary parent with session tools ([#24860](https://github.com/morluto/rea/issues/24860)) ([c24a60a](https://github.com/morluto/rea/commit/c24a60a80415b2c63f325f036b6be5b275896c49))
+* **mcp:** explain how to read summaries without the views family ([#26833](https://github.com/morluto/rea/issues/26833)) ([550c8cc](https://github.com/morluto/rea/commit/550c8ccbe9d22dcb183153100e74f2c26145db7e))
 * **mcp:** explain storage-free paging for unsupported views ([#22315](https://github.com/morluto/rea/issues/22315)) ([9cdfb86](https://github.com/morluto/rea/commit/9cdfb86ad2bf99b060e62bb743104a5889f3eeb0))
 * **mcp:** explain tool family scope during initialization ([#23228](https://github.com/morluto/rea/issues/23228)) ([ecc8b6b](https://github.com/morluto/rea/commit/ecc8b6b74e41ea09ef4324cea60da49e03340f50))
 * **mcp:** find tools by CLI spelling in catalog searches ([#23253](https://github.com/morluto/rea/issues/23253)) ([9115cbe](https://github.com/morluto/rea/commit/9115cbefe6baeae7050204c334caa3d6bb108044))
