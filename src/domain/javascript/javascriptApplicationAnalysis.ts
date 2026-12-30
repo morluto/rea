@@ -61,6 +61,12 @@ const electronBoundarySummarySchema = z.strictObject({
   protocol_registrations: countSchema,
   v8_cached_data_compilations: countSchema.exactOptional(),
   electron_semantics: z.enum(["recovered", "partial", "empty"]).exactOptional(),
+  native_bridge: z
+    .strictObject({
+      operations: countSchema,
+      dynamic_operations: countSchema,
+    })
+    .exactOptional(),
   unproven: z
     .strictObject({
       browser_windows: countSchema,

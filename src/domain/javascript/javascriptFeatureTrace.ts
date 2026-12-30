@@ -397,6 +397,7 @@ const isTerminal = (node: ApplicationNode): boolean =>
     "url-scheme",
     "native-addon",
     "native-export",
+    "native-bridge-operation",
     "unknown",
   ].includes(node.kind) ||
   (node.kind === "javascript-expression" &&

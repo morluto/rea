@@ -340,10 +340,17 @@ export const summarizeElectronBoundaries = (
   let nativeAddonBindings = 0;
   let resolvedNativeAddonBindings = 0;
   let v8CachedDataCompilations = 0;
+  let nativeBridgeOperations = 0;
+  let dynamicNativeBridgeOperations = 0;
 
   for (const { file, javascript: value } of analysis.files) {
     if (value === null) continue;
     const { electron } = value;
+    for (const call of value.native_bridge_calls ?? []) {
+      nativeBridgeOperations += 1;
+      if (call.service === null || call.action === null)
+        dynamicNativeBridgeOperations += 1;
+    }
     for (const window of electron.browser_windows) {
       if (!provenElectronFinding(window)) continue;
       browserWindows += 1;
@@ -438,6 +445,14 @@ export const summarizeElectronBoundaries = (
   return {
     ...(semantics === undefined ? {} : { electron_semantics: semantics }),
     ...(unproven === undefined ? {} : { unproven }),
+    ...(nativeBridgeOperations === 0
+      ? {}
+      : {
+          native_bridge: {
+            operations: nativeBridgeOperations,
+            dynamic_operations: dynamicNativeBridgeOperations,
+          },
+        }),
     browser_windows: browserWindows,
     explicit_web_preferences: explicitWebPreferences,
     preload_entrypoints: preloadEntrypoints,

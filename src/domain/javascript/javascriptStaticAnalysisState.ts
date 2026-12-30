@@ -15,6 +15,7 @@ import type { JavaScriptExpressionShapeResolver } from "./javascriptSemanticExpr
 
 import type {
   JavaScriptBundlerRegistration,
+  JavaScriptNativeBridgeCall,
   JavaScriptRolePath,
   JavaScriptStaticAnalysis,
   JavaScriptStaticEndpoint,
@@ -77,6 +78,8 @@ export interface JavaScriptAnalysisAccumulator {
   readonly pendingNetworkCalls: PendingNamedCall[];
   readonly pendingSqliteCalls: PendingNamedCall[];
   readonly storage: LocatedJavaScriptFinding<JavaScriptStaticStorage>[];
+  readonly nativeBridgeCalls: LocatedJavaScriptFinding<JavaScriptNativeBridgeCall>[];
+  readonly pendingNativeBridge: (t.CallExpression | t.OptionalCallExpression)[];
   readonly roles: LocatedJavaScriptFinding<JavaScriptRolePath>[];
   readonly sourceMaps: JavaScriptStaticAnalysis["source_map_urls"][number][];
   readonly registrations: JavaScriptBundlerRegistration[];
@@ -134,6 +137,7 @@ export interface JavaScriptFindingContext {
   readonly rpcScan: JavaScriptRpcScan;
   readonly clientSdkScan?: JavaScriptClientSdkScan;
   readonly expressionShapes: JavaScriptExpressionShapeResolver;
+  readonly nativeBridgeMayBeCalled?: boolean;
   readonly source: string;
   readonly accumulator: JavaScriptAnalysisAccumulator;
   readonly vitePreloadDependencyTable: {
@@ -199,6 +203,8 @@ export const createJavaScriptAnalysisAccumulator = (
   pendingNetworkCalls: [],
   storage: [],
   pendingSqliteCalls: [],
+  nativeBridgeCalls: [],
+  pendingNativeBridge: [],
   roles: [],
   sourceMaps: [],
   registrations: [],

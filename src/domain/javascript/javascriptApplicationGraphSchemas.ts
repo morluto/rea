@@ -35,6 +35,7 @@ export const JAVASCRIPT_APPLICATION_NODE_KINDS = [
   "ipc-channel",
   "ipc-handler",
   "url-scheme",
+  "native-bridge-operation",
   "worker",
   "service-worker",
   "worklet",

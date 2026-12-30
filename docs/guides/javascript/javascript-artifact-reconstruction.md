@@ -600,7 +600,8 @@ Selected bounded text is then parsed as inert data to recover:
 - sender, frame, URL, and origin validation candidates without claiming that a
   visible check enforces a complete policy;
 - utility-process entrypoints and native `.node` binding requests without
-  parsing or executing the add-on.
+  parsing or executing the add-on;
+- [Cordova bridge calls](#cordova-bridge-calls) from a hybrid app's web code.
 
 Two `storage` nodes can name the same SQLite database. For example,
 `new Database("shared")` with `import Database from "better-sqlite3"` yields
@@ -1087,6 +1088,42 @@ be resolved exactly, the endpoint's partial resolution retains the original
 source expression with its call-site provenance. This does not establish that
 the request executed. Artifact paths, digests, parse locations, and analysis
 metadata remain actionable because REA is local-only.
+
+### Cordova bridge calls
+
+Web code in a Cordova app calls native code with
+`cordova.exec(success, error, service, action, args)`. Each service and action
+that a file calls is a `native-bridge-operation` node with its call locations.
+The calling module points to it with an `invokes` edge. REA recognizes `exec` on
+the global `cordova` object, from the `cordova` or `cordova/exec` module, and
+through the `require` parameter of a `cordova.define` factory, which is how
+plugin files ship in `www/plugins`.
+
+`resolution` is `literal` when the service and the action are both known. When
+one is dynamic, its value is `null` and `service_expression` or
+`action_expression` keeps the source text. `value_basis: "static-value"` marks a
+value read from a constant. `interpretation: "candidate"` marks a call whose
+loader is unknown or whose bridge object the source may replace.
+
+When a call was found, `normalized_result.summary.native_bridge` counts
+`operations` and `dynamic_operations`. A feature trace ends a path at each
+operation that it reaches. To list the services and actions that the web layer
+calls, group them:
+
+```json
+{
+  "kind": "javascript-fact-groups",
+  "where": { "kinds": ["native-bridge-operation"] },
+  "group_by": ["bridge", "service", "action"]
+}
+```
+
+A missing operation does not prove that the app never makes it. A wrapper
+function that forwards its arguments is one dynamic operation, at the `exec` call
+inside it. REA does not follow `exec.call`, `exec.apply` or an `exec` that
+another module exports. It does not read the calls that `cordova.js` makes for
+itself or Capacitor plugin calls, and it does not identify the native class that
+handles an operation.
 
 ## Safety boundary
 
