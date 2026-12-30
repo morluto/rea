@@ -1,22 +1,21 @@
 import { spawnSync } from "node:child_process";
-import { chmod, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { AdbProvider } from "../../../src/adb/AdbProvider.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { writeShellStub } from "../../fixtures/shellStub.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const connect = async (root: string) => {
-  const adb = join(root, "adb");
   const calls = join(root, "calls");
-  await writeFile(
-    adb,
-    `#!/bin/sh\nprintf '%s\\n' "$*" >> '${calls}'\nif [ "$1" = version ]; then printf 'Android Debug Bridge version 1.0.41\\nVersion 34.0.5-fixture\\n'; exit 0; fi\nexit 97\n`,
+  const adb = await writeShellStub(
+    join(root, "adb"),
+    `printf '%s\\n' "$*" >> '${calls}'\nif [ "$1" = version ]; then printf 'Android Debug Bridge version 1.0.41\\nVersion 34.0.5-fixture\\n'; exit 0; fi\nexit 97\n`,
   );
-  await chmod(adb, 0o755);
   const server = createServer(
     {
       kind: "session",
