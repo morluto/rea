@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import {
   declaredOptionType,
+  optionEnumValues,
   isCountOption,
   optionFlagName,
   optionKeysByFlag,
@@ -203,14 +204,6 @@ export const completionScript = (
 const isFlagOption = (field: z.ZodType): boolean =>
   isCountOption(field) || declaredOptionType(field) instanceof z.ZodBoolean;
 
-const enumValues = (field: z.ZodType): readonly string[] | undefined => {
-  const option = declaredOptionType(field);
-  const type = option instanceof z.ZodArray ? option.element : option;
-  return type instanceof z.ZodEnum
-    ? type.options.map((value) => String(value))
-    : undefined;
-};
-
 const optionKey = (
   token: string,
   options: z.ZodObject,
@@ -250,7 +243,7 @@ const valueCandidates = (
   const key = optionKey(option, options, alias);
   if (key === undefined) return undefined;
   const field = (options.shape as Record<string, z.ZodType>)[key]!;
-  const values = enumValues(field);
+  const values = optionEnumValues(declaredOptionType(field));
   if (values !== undefined)
     return values
       .filter((value) => value.startsWith(current))

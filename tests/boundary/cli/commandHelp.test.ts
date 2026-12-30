@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { z } from "zod";
 
+import { completeWords } from "../../../src/cli/completionProtocol.js";
 import {
   formatCommandHelp,
   formatCommandListHelp,
@@ -94,6 +95,28 @@ it("names the accepted values of repeatable enum options", () => {
     "  --rules <left|right>  Rule; repeat to select several",
     "  --names <array>       Names (repeat the flag for each value)",
   ]);
+});
+
+it("uses the same choices for help and completion without treating enum text as an option type", () => {
+  for (const values of [["array"], ["boolean"], ["left", "right"]] as const) {
+    const choice = z.enum(values);
+    for (const [field, repeat] of [
+      [choice.optional(), false],
+      [z.array(choice).default([]), true],
+    ] as const) {
+      const options = z.object({ mode: field });
+      const help = formatCommandHelp("rea sample", { options });
+      const matches = completeWords(
+        new Map([["sample", { options }]]),
+        ["sample", "--mode", ""],
+        2,
+        { schema: z.object({}) },
+      ).map(({ value }) => value);
+      expect(matches).toEqual(values);
+      expect(help).toContain(`--mode <${matches.join("|")}>`);
+      expect(help.includes("repeat the flag")).toBe(repeat);
+    }
+  }
 });
 
 it("preserves blank description spacing by row type", () => {
