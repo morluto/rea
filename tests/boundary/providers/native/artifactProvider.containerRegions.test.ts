@@ -1,9 +1,8 @@
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import { expect, it } from "vitest";
+import { z } from "zod";
 
 import {
   ddsBc7Fixture,
@@ -67,6 +66,7 @@ import {
   signedEspImage,
 } from "../../../fixtures/espImage.js";
 import { nes2Fixture } from "../../../fixtures/ines.js";
+import { processTest } from "../../../support/process/processFixture.js";
 import { expectCarrierProbes } from "../../../fixtures/nativeCarrierProbes.js";
 import { CPU_ARM64, universalMacho } from "../../../fixtures/universalMacho.js";
 import { swfBinaryData, swfMovie, swfTag } from "../../../fixtures/swfMovie.js";
@@ -969,6 +969,57 @@ it.each([
   },
 );
 
+it("gives a lower bound for a package member larger than it declares, then reports the size", async () => {
+  const bytes = Buffer.alloc(256 * 1024, 65);
+  const path = await createTestTempFile(
+    "rea-pkg-inflate-",
+    "understated.pkg",
+    buildXar({
+      files: [
+        {
+          path: "contents.bin",
+          bytes,
+          encoding: "application/x-gzip",
+          extractedSize: 1,
+        },
+      ],
+    }),
+  );
+  const refusal = async (expanded_bytes: number) =>
+    projectAnalysisError(
+      expectResultError(
+        await runProviderAnalysis(path, "inspect_artifact", {
+          artifact_limits: { expanded_bytes },
+        }),
+      ),
+    );
+  const limited = await refusal(1024);
+  expect(limited).toMatchObject({
+    code: "resource_constraint",
+    details: {
+      boundary: "memory",
+      reader_limit: {
+        parameter: "artifact_limits.expanded_bytes",
+        effective_value: 1024,
+        can_increase: true,
+      },
+    },
+  });
+  expect(limited).not.toHaveProperty("details.reader_limit.required_value");
+  const { lower_bound: bound } = z
+    .object({ lower_bound: z.int().min(1025).lt(bytes.length) })
+    .parse(limited.details?.reader_limit);
+  expect(await refusal(bound)).toMatchObject({
+    code: "unsupported_target",
+    message: expect.stringContaining(`at least ${String(bound)} bytes`),
+    details: {
+      field: "extracted-size",
+      format: "macos-pkg",
+      failure_kind: "malformed",
+    },
+  });
+});
+
 it("checks a Godot member's MD5 unless the policy records it", async () => {
   const path = await createTestTempFile(
     "rea-pck-md5-",
@@ -1004,41 +1055,45 @@ it("checks a Godot member's MD5 unless the policy records it", async () => {
   expect(await readFile(join(outputRoot, "main.gd"), "utf8")).toBe("real");
 });
 
-it("reads a SEA blob that Node wrote with an absolute main and an empty asset key", async () => {
-  const directory = await createTestTempDirectory("rea-sea-producer-");
-  const main = join(directory, "main.cjs");
-  const asset = join(directory, "asset.txt");
-  const blob = join(directory, "preparation.blob");
-  const config = join(directory, "sea-config.json");
-  await writeFile(main, SCRIPT);
-  await writeFile(asset, "empty-key asset");
-  await writeFile(
-    config,
-    JSON.stringify({ main, output: blob, assets: { "": asset } }),
-  );
-  await promisify(execFile)(process.execPath, [
-    "--experimental-sea-config",
-    config,
-  ]);
-  const path = join(directory, "application");
-  await writeFile(path, nodeSeaElf({ blob: await readFile(blob) }));
-  const inspection = artifactInspectionResultSchema.parse(
-    (await analyzed(path, "inspect_artifact")).normalized_result,
-  );
-  const graph = inspection.substeps[0]?.evidence.normalized_result;
-  expect(graph?.coverage.status).toBe("complete");
-  expect(
-    graph?.occurrences.map(({ logical_path, source_path }) => [
-      logical_path,
-      source_path,
-    ]),
-  ).toEqual(
-    expect.arrayContaining([
-      ["__node_sea__/main.cjs", main],
-      ["__node_sea__/assets/0", ""],
-    ]),
-  );
-});
+processTest(
+  "reads a SEA blob that Node wrote with an absolute main and an empty asset key",
+  async ({ processes }) => {
+    const directory = await createTestTempDirectory("rea-sea-producer-");
+    const main = join(directory, "main.cjs");
+    const asset = join(directory, "asset.txt");
+    const blob = join(directory, "preparation.blob");
+    const config = join(directory, "sea-config.json");
+    await writeFile(main, SCRIPT);
+    await writeFile(asset, "empty-key asset");
+    await writeFile(
+      config,
+      JSON.stringify({ main, output: blob, assets: { "": asset } }),
+    );
+    const generated = await processes.run(process.execPath, [
+      "--experimental-sea-config",
+      config,
+    ]);
+    expect(generated.exitCode, generated.stderr).toBe(0);
+    const path = join(directory, "application");
+    await writeFile(path, nodeSeaElf({ blob: await readFile(blob) }));
+    const inspection = artifactInspectionResultSchema.parse(
+      (await analyzed(path, "inspect_artifact")).normalized_result,
+    );
+    const graph = inspection.substeps[0]?.evidence.normalized_result;
+    expect(graph?.coverage.status).toBe("complete");
+    expect(
+      graph?.occurrences.map(({ logical_path, source_path }) => [
+        logical_path,
+        source_path,
+      ]),
+    ).toEqual(
+      expect.arrayContaining([
+        ["__node_sea__/main.cjs", main],
+        ["__node_sea__/assets/0", ""],
+      ]),
+    );
+  },
+);
 
 it("separates a Bun graph over the selected limit from one cut short", async () => {
   const payload = bunModuleGraphPayload({ modules: [{ name: "main.js" }] });
