@@ -174,7 +174,7 @@ address range and data values are unchanged.
 | An address written twice with the same value                                                | Accepted and counted in `duplicate_bytes`                                                  |
 | An address written twice with different values                                              | Fails, naming the address and the line spans of both writes                                |
 | File ends inside a later record header or before all declared bytes, without a newline      | `truncated` with the line number                                                           |
-| The same short record ends with LF or CRLF                                                  | `malformed` with the line number                                                           |
+| The same short record ends with LF, CRLF, or CR                                             | `malformed` with the line number                                                           |
 | Checksum mismatch, extra hex digits or a non-hex character                                  | `malformed` with the line number and reason                                                |
 | Line longer than 521 (Intel) or 514 (S-record) characters, excluding the line ending        | Fails before the line is decoded                                                           |
 | Intel type `06` or higher, `S4`, wrong fixed length for Intel `01`–`05` or `S5`–`S9`        | Fails                                                                                      |
@@ -191,9 +191,8 @@ address range and data values are unchanged.
 | Other Intel data records whose 16-bit offset wraps past `0xFFFF`                            | Fails: producers disagree on whether the address wraps or continues linearly               |
 | I16HEX data above `0xFFFFF`, or data crossing the S1/S2/S3 address width                    | Fails                                                                                      |
 
-Lowercase hex, LF and CRLF line endings, and trailing spaces or tabs are
-accepted. Up to the termination record, a CR not followed by LF is an invalid character. Failures apply to
-the whole file and return no partial regions.
+Lowercase hex, LF, CRLF, and CR line endings, and trailing spaces or tabs are
+accepted. Failures apply to the whole file and return no partial regions.
 
 ### Content after the termination record
 
@@ -218,7 +217,7 @@ coverage. Appending a second line changes the result:
 - `:00000001FF` completes the image even without a final newline.
 - `:00000001F` at end of file is missing a checksum digit. Inspection fails
   with `details.failure_kind: "truncated"`.
-- The same short line followed by LF or CRLF fails as `malformed`.
+- The same short line followed by LF, CRLF, or CR fails as `malformed`.
 
 Both failures identify line 2 and return no regions. Obtain the complete
 export before retrying. Adding a newline cannot restore a missing digit.

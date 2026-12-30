@@ -41,6 +41,32 @@ const firstRegion = async (reader: HexRecordArtifactReader) => {
   throw new Error("Missing region");
 };
 
+it.each([
+  ["intel-hex", ":0100000041BE\r:00000001FF\r"],
+  ["srec", "S104000041BA\rS9030000FC\r"],
+] as const)(
+  "recognizes renamed CR-only %s and extracts its bytes",
+  async (format, text) => {
+    const path = await writeImage("export.bin", text);
+    const result = await scanCanonicalArtifactInventory(path);
+    expect(result.manifest.root_format).toBe(format);
+    expect(result.coverage.status).toBe("complete");
+
+    const resourceScope = closedAfterTest(new ArtifactResourceScope());
+    const extracted = await extractArtifact({
+      inputPath: path,
+      inputFormat: format,
+      outputRoot: join(dirname(path), "out"),
+      environment: process.env,
+      integrityPolicy: "fail",
+      resourceScope,
+    });
+    expect(
+      await readFile(join(extracted.output_root, "0x00000000-0x00000000.bin")),
+    ).toEqual(Buffer.of(0x41));
+  },
+);
+
 it("reports unknown coverage and termination facts as limitations", async () => {
   const truncated = await scanCanonicalArtifactInventory(
     await writeImage("truncated.s19", SREC_S19.replace("S9030000FC\n", "")),

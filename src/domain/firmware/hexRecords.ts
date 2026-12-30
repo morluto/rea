@@ -64,10 +64,9 @@ export const detectHexRecordEncoding = (
     prefix[0] === COLON ? "intel-hex" : prefix[0] === LETTER_S ? "srec" : null;
   if (encoding === null) return undefined;
   const max = maxLineChars(encoding);
-  const window = prefix.subarray(0, max + 2);
-  const lf = window.indexOf(LF);
-  let length = lf < 0 ? window.length : lf;
-  if (lf >= 0 && window[length - 1] === CR) length -= 1;
+  const window = prefix.subarray(0, max + 1);
+  const end = firstLineEnd(window.indexOf(CR), window.indexOf(LF));
+  const length = end < 0 ? window.length : end;
   if (length > max) return undefined;
   const line = window.subarray(0, trimTrailingBlanks(window, length));
   return parseRecord(encoding, line).ok ? encoding : undefined;
@@ -85,8 +84,10 @@ const formatFailure = (line: number, detail: string): RegionDecodeFailure => ({
   message: `line ${String(line)}: ${detail}`,
 });
 
-const isBlankByte = (byte: number): boolean =>
-  byte === 0x20 || byte === 0x09 || byte === CR;
+const isBlankByte = (byte: number): boolean => byte === 0x20 || byte === 0x09;
+
+const firstLineEnd = (cr: number, lf: number): number =>
+  cr < 0 ? lf : lf < 0 ? cr : Math.min(cr, lf);
 
 class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
   readonly #encoding: HexRecordEncoding;
@@ -96,6 +97,7 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
   #arena: Uint8Array;
   #arenaWriteOffset = 0;
   #lineLength = 0;
+  #skipLeadingLf = false;
   #lineNumber = 0;
   #recordCount = 0;
   #dataRecordCount = 0;
@@ -114,16 +116,20 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
   constructor(encoding: HexRecordEncoding, fileBytes: number) {
     this.#encoding = encoding;
     const maxChars = maxLineChars(encoding);
-    this.#line = new Uint8Array(maxChars + 1);
+    this.#line = new Uint8Array(maxChars);
     this.#scratch = new Uint8Array(Math.ceil(maxChars / 2));
     this.#arena = new Uint8Array(Math.floor(fileBytes / 2));
   }
 
   write(chunk: Uint8Array): Result<void, RegionDecodeFailure> {
-    let from = 0;
+    if (chunk.length === 0) return ok(undefined);
+    let from = this.#skipLeadingLf && chunk[0] === LF ? 1 : 0;
+    this.#skipLeadingLf = false;
+    let cr = chunk.indexOf(CR, from);
+    let lf = chunk.indexOf(LF, from);
     while (from < chunk.length) {
-      const lf = chunk.indexOf(LF, from);
-      const piece = chunk.subarray(from, lf < 0 ? chunk.length : lf);
+      const end = firstLineEnd(cr, lf);
+      const piece = chunk.subarray(from, end < 0 ? chunk.length : end);
       if (this.#termination !== undefined) {
         if (this.#trailingLine === undefined && !piece.every(isBlankByte))
           this.#trailingLine = this.#lineNumber + 1;
@@ -133,10 +139,18 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
         this.#line.set(piece, this.#lineLength);
       }
       this.#lineLength += piece.length;
-      if (lf < 0) break;
+      if (end < 0) break;
       const ended = this.#endLine(true);
       if (!ended.ok) return ended;
-      from = lf + 1;
+      from = end + 1;
+      if (end === cr) {
+        if (from === chunk.length) this.#skipLeadingLf = true;
+        else if (lf === from) {
+          from += 1;
+          lf = chunk.indexOf(LF, from);
+        }
+        cr = chunk.indexOf(CR, from);
+      } else lf = chunk.indexOf(LF, from);
     }
     return ok(undefined);
   }
@@ -174,21 +188,18 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
     );
   }
 
-  #endLine(lfTerminated: boolean): Result<void, RegionDecodeFailure> {
+  #endLine(delimited: boolean): Result<void, RegionDecodeFailure> {
     this.#lineNumber += 1;
-    let length = this.#lineLength;
+    const buffered = this.#lineLength;
     this.#lineLength = 0;
     if (this.#termination !== undefined) return ok(undefined);
-    if (lfTerminated && this.#line[length - 1] === CR) length -= 1;
-    if (length > maxLineChars(this.#encoding))
-      return err(this.#overlong(this.#lineNumber));
-    length = trimTrailingBlanks(this.#line, length);
+    const length = trimTrailingBlanks(this.#line, buffered);
     if (length === 0) return ok(undefined);
     const parsed = parseRecord(
       this.#encoding,
       this.#line.subarray(0, length),
       this.#scratch,
-      !lfTerminated,
+      !delimited,
     );
     if (!parsed.ok)
       return err({
