@@ -862,6 +862,10 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
       retry: covered(
         test(
+          "tests/boundary/mcp/zwordMcp.test.ts",
+          "reopens after the version probe process confirms cleanup",
+        ),
+        test(
           "src/zword/ZwordProvider.test.ts",
           "retries discovery after output overflow without caching a failed inventory",
         ),

@@ -70,6 +70,12 @@ export function zwordDialect(
       },
       dialect: (_exit, _details, unclassified) => unclassified(),
     }),
+    commandCleanup: (_failure, primary, outcome) =>
+      outcome.output === undefined
+        ? primary
+        : primary.retainCapturedOutput(
+            capturedProviderOutput(outcome.output.snapshot),
+          ),
     recognise: () =>
       signal?.aborted ? cancelledBy(operation, signal) : undefined,
     unclassified: (cause, details) =>
@@ -107,7 +113,10 @@ export async function runZword(
           expectedCommand: null,
           hostEnvironment: {},
         },
-        { timeoutMs: commandTimeout, diagnosticBytes: outputLimit },
+        {
+          timeoutMs: commandTimeout,
+          diagnosticBytes: { stdout: outputLimit, stderr: outputLimit },
+        },
         { signal },
       );
       if (output.stdout.invalidUtf8)

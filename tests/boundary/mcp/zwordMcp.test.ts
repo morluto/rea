@@ -1,8 +1,11 @@
+import * as runner from "../../../src/process/OwnedCommand.js";
+import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
+import { cleanupOwnedProcessGroup } from "../../../src/process/ProcessOwnership.js";
 import { callOk, structured } from "../../support/mcp/toolResult.js";
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { elfNoteFixture } from "../../../src/native/elf/ElfNotes.fixture.js";
 import { ZwordProvider } from "../../../src/zword/ZwordProvider.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
@@ -81,6 +84,64 @@ console.log(op==="--version"?"zword 0.2.4":JSON.stringify(${JSON.stringify(repli
       ).toMatchObject({ normalized_result: "return 3;" });
       await callOk(harness.client, "close_binary");
     } finally {
+      await harness.close();
+    }
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "reopens after the version probe process confirms cleanup",
+  async () => {
+    const dir = await createTestTempDirectory("rea-zword-retry-");
+    const path = join(dir, "sample");
+    const command = join(dir, "zword");
+    await writeFile(path, elfNoteFixture({ bits: 64, type: 2 }));
+    await writeFile(
+      command,
+      `#!${process.execPath}
+console.log("zword 0.2.4");
+`,
+      { mode: 0o700 },
+    );
+    const harness = await createApplicationMcpHarness({
+      session: createTestBinarySession(new ZwordProvider(command)),
+    });
+    let released = false;
+    const run = runner.runOwnedCommand;
+    const spy = vi
+      .spyOn(runner, "runOwnedCommand")
+      .mockImplementationOnce((spawn, limits, options) =>
+        run(spawn, limits, {
+          ...options,
+          launcher: async (launch) => {
+            const child = await spawnOwnedProviderProcess(launch);
+            return {
+              ...child,
+              cleanup: async () => {
+                const result = await cleanupOwnedProcessGroup(child.ownership);
+                return released
+                  ? result
+                  : { cleaned: false, reason: "unconfirmed probe cleanup" };
+              },
+            };
+          },
+        }),
+      );
+    try {
+      const failed = await harness.client.callTool({
+        name: "open_binary",
+        arguments: { path },
+      });
+      expect(structured(failed)).toMatchObject({
+        error: { code: "cleanup_incomplete" },
+      });
+      released = true;
+      await callOk(harness.client, "close_binary");
+      await callOk(harness.client, "open_binary", { path });
+      await callOk(harness.client, "close_binary");
+    } finally {
+      released = true;
+      spy.mockRestore();
       await harness.close();
     }
   },

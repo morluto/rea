@@ -110,6 +110,12 @@ it("reports partial discovery, reuses the pinned inventory and removes the priva
       "sweep-page",
       "decompile",
     ]);
+    for (const [, limits] of vi.mocked(runner.runOwnedCommand).mock.calls) {
+      expect(limits.diagnosticBytes).toEqual({
+        stdout: 8 * 1024 * 1024,
+        stderr: 8 * 1024 * 1024,
+      });
+    }
     expect(existsSync(mock.store())).toBe(true);
   } finally {
     await client.close();
