@@ -282,9 +282,12 @@ describe("literal load decoding", () => {
       limitFailure({
         name: "max_representation_bytes",
         maximum: 2048,
-        required: expect.toSatisfy(
-          (required: number) => required > 3 * name.length,
-        ),
+        required:
+          1024 +
+          420 +
+          320 +
+          (16 + 6) * 22 +
+          2 * Buffer.byteLength(JSON.stringify(name)),
       }),
     );
   });
@@ -335,6 +338,32 @@ describe("literal load decoding", () => {
       }
       expect(read(required)).toEqual(baseline);
     }
+  });
+
+  it("admits the two emitted copies of an escaped peripheral name at the exact JSON limit", () => {
+    const name = '"'.repeat(40_000);
+    const svdProfile = spans(device(blockPeripheral(name, 0x4001_1000, 0x10)));
+    const read = (maxRepresentationBytes: number) =>
+      tryScan("arm-thumb", "0x08000000", unalignedThumb, {
+        maxRepresentationBytes,
+        svdProfile,
+      });
+    const expected = expectResultValue(read(200_000));
+    expect(expected.accesses).toMatchObject([
+      { peripheral_name: name, architectural_block: null },
+    ]);
+    expect(expected.peripheral_groups).toMatchObject([
+      { peripheral_name: name, architectural_block: null },
+    ]);
+    const required = Buffer.byteLength(JSON.stringify(expected));
+    expect(read(required)).toEqual({ ok: true, value: expected });
+    expect(read(required - 1)).toMatchObject(
+      limitFailure({
+        name: "max_representation_bytes",
+        maximum: required - 1,
+        required,
+      }),
+    );
   });
 
   it("charges JSON escaping of a long SVD peripheral name to max_representation_bytes", () => {

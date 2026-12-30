@@ -239,7 +239,7 @@ export const parseFirmwareMmioSynthesis = (
   const maxRepresentationBytes =
     options.maxRepresentationBytes ?? DEFAULT_MMIO_REPRESENTATION_BYTES;
   // not-an-allowance: running UTF-8 byte estimate bounded by max_representation_bytes
-  let representationBytes = 1024 + jsonStringByteLength(artifact.path);
+  let representationBytes = jsonStringByteLength(artifact.path);
   const chargeRepresentation = (delta: number): void => {
     const next = representationBytes + delta;
     if (next > maxRepresentationBytes) {
@@ -251,13 +251,13 @@ export const parseFirmwareMmioSynthesis = (
   try {
     const anomalies: string[] = [];
     for (const skippedMsg of svdSkipped) {
-      chargeRepresentation(jsonStringByteLength(skippedMsg) + 8);
+      chargeRepresentation(jsonStringByteLength(skippedMsg));
       anomalies.push(skippedMsg);
     }
     const limitations: string[] = [];
     if ((baseAddress & BigInt(minAlign - 1)) !== 0n) {
       const alignMsg = `base_address ${formatHexAddress(baseAddress)} is not ${String(minAlign)}-byte instruction aligned for ${architecture}.`;
-      chargeRepresentation(jsonStringByteLength(alignMsg) + 8);
+      chargeRepresentation(jsonStringByteLength(alignMsg));
       anomalies.push(alignMsg);
     }
 
@@ -316,7 +316,7 @@ export const parseFirmwareMmioSynthesis = (
               synthHex,
               svdHit.candidatePeripherals,
             );
-            chargeRepresentation(jsonStringByteLength(message) + 8);
+            chargeRepresentation(jsonStringByteLength(message));
             anomalies.push(message);
           }
         } else if (resolved !== null) {
@@ -325,20 +325,11 @@ export const parseFirmwareMmioSynthesis = (
         }
         const peripheralName = resolved?.peripheralName ?? null;
         const registerName = resolved?.registerName ?? null;
-        chargeRepresentation(
-          420 +
-            cand.highMnemonic.length +
-            cand.lowMnemonic.length +
-            cand.pattern.length +
-            jsonStringByteLength(peripheralName ?? "") +
-            jsonStringByteLength(registerName ?? ""),
-        );
-
         if (cand.accessKind === "load") loadCount += 1;
         else if (cand.accessKind === "store") storeCount += 1;
         else matCount += 1;
 
-        accesses.push({
+        const access: FirmwareMmioAccess = {
           instruction_offset: cand.lowFileOffset,
           instruction_address: formatHexAddress(cand.lowAddress),
           mnemonic: cand.lowMnemonic,
@@ -365,7 +356,9 @@ export const parseFirmwareMmioSynthesis = (
             high_address: formatHexAddress(cand.highAddress),
             high_mnemonic: cand.highMnemonic,
           },
-        });
+        };
+        chargeRepresentation(jsonByteLength(access));
+        accesses.push(access);
       },
     });
 
