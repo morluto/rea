@@ -108,8 +108,21 @@ const normalizedHeaders = (
   return headers;
 };
 
+const cspKeywordSource = /^'[a-z0-9\x2d]+'$/u;
 const cspNonceSource = /^'nonce-[a-z0-9+/_-]+={0,2}'$/u;
 const cspHashSource = /^'sha(?:256|384|512)-[a-z0-9+/_-]+={0,2}'$/u;
+const nonSourceCspDirectives: ReadonlySet<string> = new Set([
+  "report-to",
+  "require-trusted-types-for",
+  "sandbox",
+  "trusted-types",
+]);
+
+const isCspNonceOrHashPrefix = (lower: string): boolean =>
+  lower.startsWith("'nonce-") ||
+  lower.startsWith("'sha256-") ||
+  lower.startsWith("'sha384-") ||
+  lower.startsWith("'sha512-");
 
 const parseCsp = (
   lines: readonly string[] | undefined,
@@ -131,16 +144,16 @@ const parseCsp = (
       const name = (rawName ?? "").toLowerCase();
       if (!/^[a-z][a-z0-9\x2d]*$/u.test(name) || names.has(name)) continue;
       names.add(name);
+      const nonSource = nonSourceCspDirectives.has(name);
       const sources: ResponseMetadata["csp"]["directives"][number]["sources"] =
         [];
       for (const token of tokens) {
         const lower = token.toLowerCase();
-        if (
-          lower.startsWith("'nonce-") ||
-          lower.startsWith("'sha256-") ||
-          lower.startsWith("'sha384-") ||
-          lower.startsWith("'sha512-")
-        ) {
+        if (nonSource) {
+          sources.push(nonSourceCspSource(lower));
+          continue;
+        }
+        if (isCspNonceOrHashPrefix(lower)) {
           if (cspNonceSource.test(lower)) nonceCount += 1;
           else if (cspHashSource.test(lower)) hashCount += 1;
           continue;
@@ -153,14 +166,20 @@ const parseCsp = (
   return { directives, nonce_count: nonceCount, hash_count: hashCount };
 };
 
+const nonSourceCspSource = (
+  lower: string,
+): ResponseMetadata["csp"]["directives"][number]["sources"][number] =>
+  !isCspNonceOrHashPrefix(lower) && cspKeywordSource.test(lower)
+    ? { kind: "keyword", value: lower }
+    : { kind: "other", value: null };
+
 const cspSource = (
   token: string,
   baseUrl: string,
   allowedOrigins: ReadonlySet<string>,
 ): ResponseMetadata["csp"]["directives"][number]["sources"][number] => {
   const lower = token.toLowerCase();
-  if (/^'[a-z0-9\x2d]+'$/u.test(lower))
-    return { kind: "keyword", value: lower };
+  if (cspKeywordSource.test(lower)) return { kind: "keyword", value: lower };
   if (/^[a-z][a-z0-9+.\x2d]*:$/u.test(lower))
     return { kind: "scheme", value: lower };
   const hostOrigin = cspHostSourceOrigin(token, baseUrl);

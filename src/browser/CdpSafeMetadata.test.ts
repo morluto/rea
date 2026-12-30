@@ -412,6 +412,112 @@ describe("safe CDP response metadata CSP sources", () => {
   });
 });
 
+describe("non-source CSP directive tokens", () => {
+  it("classifies unquoted non-source CSP directive tokens as other while keeping keywords", () => {
+    const { response } = safeResponseMetadata(
+      "request-csp-non-source",
+      `${origin}/api`,
+      {
+        headers: {
+          "Content-Security-Policy":
+            "sandbox allow-scripts allow-forms; " +
+            "report-to csp-endpoint; " +
+            "trusted-types default dompurify * 'allow-duplicates' 'none'; " +
+            "require-trusted-types-for 'script' script; " +
+            "script-src 'self' app.example.test private.example.test https:",
+        },
+      },
+      new Set([origin]),
+    );
+
+    expect(response.csp).toEqual({
+      directives: [
+        {
+          name: "sandbox",
+          sources: [
+            { kind: "other", value: null },
+            { kind: "other", value: null },
+          ],
+        },
+        {
+          name: "report-to",
+          sources: [{ kind: "other", value: null }],
+        },
+        {
+          name: "trusted-types",
+          sources: [
+            { kind: "other", value: null },
+            { kind: "other", value: null },
+            { kind: "other", value: null },
+            { kind: "keyword", value: "'allow-duplicates'" },
+            { kind: "keyword", value: "'none'" },
+          ],
+        },
+        {
+          name: "require-trusted-types-for",
+          sources: [
+            { kind: "keyword", value: "'script'" },
+            { kind: "other", value: null },
+          ],
+        },
+        {
+          name: "script-src",
+          sources: [
+            { kind: "keyword", value: "'self'" },
+            { kind: "approved_origin", value: origin },
+            { kind: "external_origin", value: null },
+            { kind: "scheme", value: "https:" },
+          ],
+        },
+      ],
+      nonce_count: 0,
+      hash_count: 0,
+    });
+  });
+
+  it("does not classify allowed hostnames, schemes, or nonces in non-source CSP directives as origins or counts", () => {
+    const captured = safeResponseMetadata(
+      "request-csp-non-source-boundaries",
+      `${origin}/api`,
+      {
+        headers: {
+          "Content-Security-Policy":
+            "SANDBOX; " +
+            "Report-To app.example.test https:; " +
+            "Trusted-Types 'ALLOW-DUPLICATES' 'nonce-secret' 'sha256-YQ=='",
+        },
+      },
+      new Set([origin]),
+    );
+
+    expect(captured.response.csp).toEqual({
+      directives: [
+        { name: "sandbox", sources: [] },
+        {
+          name: "report-to",
+          sources: [
+            { kind: "other", value: null },
+            { kind: "other", value: null },
+          ],
+        },
+        {
+          name: "trusted-types",
+          sources: [
+            { kind: "keyword", value: "'allow-duplicates'" },
+            { kind: "other", value: null },
+            { kind: "other", value: null },
+          ],
+        },
+      ],
+      nonce_count: 0,
+      hash_count: 0,
+    });
+    const serialized = JSON.stringify(captured);
+    expect(serialized).not.toContain("secret");
+    expect(serialized).not.toContain("YQ==");
+  });
+});
+
 const captureOwnedLinks = (link: string) =>
   safeResponseMetadata(
     "owned",
