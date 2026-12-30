@@ -4160,6 +4160,7 @@
 * **lint:** check the evidence argument before resolving imports ([#26578](https://github.com/morluto/rea/issues/26578)) ([396830a](https://github.com/morluto/rea/commit/396830a86a7f37bf7e17406e7ea2929b8ab95ef9))
 * **lint:** load comment parsers only for matching sources ([#23934](https://github.com/morluto/rea/issues/23934)) ([322824c](https://github.com/morluto/rea/commit/322824cfdf4614285091d56943686a63168a056d))
 * **lint:** read changed comment sources in one Git batch ([#22633](https://github.com/morluto/rea/issues/22633)) ([9f73707](https://github.com/morluto/rea/commit/9f73707760a49f5ca752ef77a187d516bf151ae6))
+* **lint:** skip Babel key visitors without a matching import ([#26627](https://github.com/morluto/rea/issues/26627)) ([ffa2d4b](https://github.com/morluto/rea/commit/ffa2d4b0bc4bf196b282967c896e08c45a21fdbf))
 * **lint:** skip call checks without relevant imports ([#26606](https://github.com/morluto/rea/issues/26606)) ([31729bf](https://github.com/morluto/rea/commit/31729bfb6d08cd9c6b8b3c566a4a3afbaab13446))
 * **lint:** skip fixture cleanup checks without a Vitest teardown import ([#26581](https://github.com/morluto/rea/issues/26581)) ([89b3248](https://github.com/morluto/rea/commit/89b324826974cd4e3e20d37785afa3aae7cfed2f))
 * **lint:** skip positional contract checks without a catalog import ([#26585](https://github.com/morluto/rea/issues/26585)) ([d487e6f](https://github.com/morluto/rea/commit/d487e6f47fec7df286e777fc362633dcc196a599))
