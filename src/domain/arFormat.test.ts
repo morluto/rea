@@ -63,17 +63,18 @@ it.each([
   });
 });
 
-it("keeps /<XFGHASHMAP>/ as a short member name and walks following members", async () => {
+it("classifies /<XFGHASHMAP>/ by position and walks following members", async () => {
   const xfgHeader = header("/<XFGHASHMAP>/");
-  for (const [kind, allowCoffEcIndex] of [
-    ["regular", false],
-    ["regular", true],
-    ["thin", false],
+  for (const [kind, allowCoffIndex, expectedKind] of [
+    ["regular", false, "short"],
+    ["regular", true, "coff-index"],
+    ["thin", false, "short"],
+    ["thin", true, "short"],
   ] as const) {
-    expect(readArHeader(xfgHeader, kind, allowCoffEcIndex)).toMatchObject({
+    expect(readArHeader(xfgHeader, kind, allowCoffIndex)).toMatchObject({
       ok: true,
       value: {
-        name: { kind: "short", value: "/<XFGHASHMAP>/" },
+        name: { kind: expectedKind, value: "/<XFGHASHMAP>/" },
         size: 4,
       },
     });
@@ -112,7 +113,7 @@ it("keeps /<XFGHASHMAP>/ as a short member name and walks following members", as
       offset,
       {
         archiveKind: "regular",
-        allowCoffEcIndex: index === 3,
+        allowCoffIndex: index === 3,
         nameTable,
         maxNameBytes: 256,
       },
@@ -138,7 +139,7 @@ it("keeps /<XFGHASHMAP>/ as a short member name and walks following members", as
     { kind: "symbol-table", name: "/", body: "first" },
     { kind: "symbol-table", name: "/", body: "second" },
     { kind: "gnu-table", name: "//", body: "long-object-name.obj\0" },
-    { kind: "short", name: "/<XFGHASHMAP>/", body: "xfg" },
+    { kind: "coff-index", name: "/<XFGHASHMAP>/", body: "xfg" },
     { kind: "gnu-reference", name: "long-object-name.obj", body: "one" },
     { kind: "short", name: "b.obj", body: "two" },
   ]);
