@@ -29,7 +29,12 @@ import {
   TEST_REFERENCES,
 } from "./scopes.mjs";
 import { MODULE_TEST_OWNERS } from "./test-owners.mjs";
-import { isFixturePath, mayImport, referencesOf } from "./test-references.mjs";
+import {
+  isFixturePath,
+  mayImport,
+  mayNameFixtureDirectory,
+  referencesOf,
+} from "./test-references.mjs";
 import { CI_WORKFLOW } from "./workflow-steps.mjs";
 
 export async function providerCoverageTests(selected) {
@@ -852,8 +857,7 @@ export function traceAffectedTests({ files, snapshot }) {
   const mentionsPath = (file, path) =>
     sourceOf(file).includes(path) ||
     (isFixturePath(path) &&
-      sourceOf(file).includes("URL") &&
-      sourceOf(file).includes("${") &&
+      mayNameFixtureDirectory(file, sourceOf(file)) &&
       referencesFor(file).fixtureDirectories.some((directory) =>
         path.startsWith(directory),
       ));

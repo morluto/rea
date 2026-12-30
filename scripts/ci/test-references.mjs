@@ -117,6 +117,14 @@ const vitestSpecifiers = function* (source, tokens, literals) {
   }
 };
 
+export const mayNameFixtureDirectory = (file, source) => {
+  const url = source.indexOf("URL");
+  if (url < 0) return false;
+  const marker = isFixturePath(file) ? "${" : "/${";
+  const start = source.indexOf(marker, url + 3);
+  return start >= 0 && source.includes("meta", start + marker.length);
+};
+
 const fixtureUrlDirectory = (path, source, tokens, index) => {
   if (
     !isUrlConstructorArgument(tokens, index) ||
@@ -178,6 +186,19 @@ export const referencesOf = (path, source) => {
   };
 };
 
+const mentionsDirectory = (file, target, mentions) => {
+  const stem = posix.basename(target) + "/";
+  if (!mentions(stem)) return false;
+  const parent = posix.dirname(target);
+  return (
+    parent === "." ||
+    file.startsWith(`${parent}/`) ||
+    mentions(`${posix.basename(parent)}/${stem}`) ||
+    mentions(`./${stem}`) ||
+    mentions(`//${stem}`)
+  );
+};
+
 export const mayImport = (file, source, targets, kind = "file") => {
   let decoded;
   const percent = source.indexOf("%");
@@ -202,10 +223,10 @@ export const mayImport = (file, source, targets, kind = "file") => {
       mentionsTest ??= mentions(".test.", posix.dirname(file));
       if (!mentionsTest) continue;
     }
-    const name = posix.basename(target);
-    const stem =
-      kind === "directory" ? name + "/" : name.replace(/\.m?ts$/u, ".");
-    if (mentions(stem)) return true;
+    if (kind === "directory") {
+      if (mentionsDirectory(file, target, mentions)) return true;
+    } else if (mentions(posix.basename(target).replace(/\.m?ts$/u, ".")))
+      return true;
   }
   return false;
 };
