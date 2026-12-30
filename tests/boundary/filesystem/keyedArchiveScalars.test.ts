@@ -1,6 +1,11 @@
 import { build, buildBinary } from "plist";
 import { expect, it } from "vitest";
 
+import type { JsonValue } from "../../../src/domain/jsonValue.js";
+import {
+  createPlistNumberCollector,
+  createPlistNumberProjection,
+} from "../../../src/domain/apple/plistNumbers.js";
 import { inspectKeyedArchiveBytes } from "../../fixtures/keyedArchiveInspection.js";
 
 it.each(["xml", "binary"] as const)(
@@ -182,6 +187,85 @@ const scalars = [
   },
 ];
 
+const exactInteger = { $plist_type: "integer", decimal: "9007199254740993" };
+const rounded = 9007199254740992;
+const integerElement = "<integer>9007199254740993</integer>";
+
+const numberNotes = (
+  integers: readonly bigint[],
+  reals: readonly number[],
+  decoded: JsonValue,
+) => {
+  const collector = createPlistNumberCollector();
+  for (const integer of integers) collector.integer(integer);
+  for (const real of reals) collector.real(real);
+  const projection = createPlistNumberProjection(collector.result());
+  projection.project(decoded);
+  return projection.limitations();
+};
+
+it.each([
+  {
+    name: "two integers that round to one number",
+    fields: `<key>first</key><integer>9007199254740992</integer><key>second</key>${integerElement}`,
+    value: { first: rounded, second: rounded },
+    notes: numberNotes(
+      [9007199254740992n, 9007199254740993n],
+      [],
+      [rounded, rounded],
+    ),
+  },
+  {
+    name: "an integer and a real that round to one number",
+    fields: `<key>first</key>${integerElement}<key>real</key><real>9007199254740992</real>`,
+    value: { first: rounded, real: rounded },
+    notes: numberNotes([9007199254740993n], [rounded], [rounded, rounded]),
+  },
+  {
+    name: "number markup inside text and comments",
+    fields: `<key>first</key>${integerElement}<key>real</key><real>9007199254740996</real><key>text</key><string>&lt;integer&gt;9007199254740992&lt;/integer&gt;</string><!-- ${integerElement}<real>9007199254740992</real> -->`,
+    value: {
+      first: exactInteger,
+      real: 9007199254740996,
+      text: "<integer>9007199254740992</integer>",
+    },
+    notes: numberNotes(
+      [9007199254740993n],
+      [9007199254740996],
+      [rounded, 9007199254740996],
+    ),
+  },
+])("reads $name in an XML keyed archive", async ({ fields, value, notes }) => {
+  const result = await inspectKeyedArchiveBytes(
+    Buffer.from(
+      build({
+        $archiver: "NSKeyedArchiver",
+        $version: 100000,
+        $objects: ["$null", "__FIELDS__"],
+        $top: { root: { CF$UID: 1 } },
+      }).replace("<string>__FIELDS__</string>", `<dict>${fields}</dict>`),
+    ),
+  );
+  expect(result.objects[1]?.value).toEqual(value);
+  expect(notes).toHaveLength(2);
+  expect(result.limitations).toEqual(expect.arrayContaining(notes));
+});
+
+it("keeps decoded values when the binary object table claims an extra entry", async () => {
+  const bytes = Buffer.from(
+    buildBinary({
+      $archiver: "NSKeyedArchiver",
+      $version: 100000,
+      $objects: ["$null", { real: rounded }],
+      $top: { root: { UID: 1 } },
+    }),
+  );
+  const objectCount = bytes.length - 24;
+  bytes.writeBigUInt64BE(bytes.readBigUInt64BE(objectCount) + 1n, objectCount);
+  const result = await inspectKeyedArchiveBytes(bytes);
+  expect(result.objects[1]?.value).toEqual({ real: rounded });
+});
+
 it("preserves XML scalar variants", async () => {
   const result = await inspectKeyedArchiveBytes(
     Buffer.from(
@@ -311,3 +395,96 @@ it("preserves segmented XML root and field identities with and without root sele
       expect(result.truncated).toBe(false);
     }
 });
+
+it("keeps malformed XML scalars as explicit unknowns beside valid ones", async () => {
+  const invalid = [
+    ["integer", " 42 "],
+    ["integer", "42abc"],
+    ["integer", "\u202f42"],
+    ["integer", "4.2"],
+    ["integer", "1e3"],
+    ["integer", "&#52;2"],
+    ["integer", "4<!-- </integer> -->2"],
+    ["integer", "<![CDATA[42]]>"],
+    ["real", " 1.5 "],
+    ["real", "1.5abc"],
+    ["real", "1,5"],
+    ["real", "\u202f1.5"],
+    ["real", "\u205f1.5"],
+    ["real", "0x1p3"],
+    ["real", '1<real note=">">2</real>.5'],
+    ["date", "2026-10-17T12:00:00+02:00"],
+    ["date", "2026-10-17T12:00:00.5Z"],
+    ["date", "2026-10-17T12:00:00"],
+    ["true", "x"],
+    ["false", " "],
+  ] as const;
+  const valid =
+    "<integer>+ 42</integer><date>2026-10-17T12:00:00Z</date><true/><false></false>";
+  const result = await inspectKeyedArchiveBytes(
+    Buffer.from(
+      build({
+        $archiver: "NSKeyedArchiver",
+        $version: 100000,
+        $objects: ["$null", "__SCALARS__"],
+        $top: { root: { CF$UID: 1 } },
+      }).replace(
+        "<string>__SCALARS__</string>",
+        () =>
+          invalid
+            .map(([tag, literal]) => `<${tag}>${literal}</${tag}>`)
+            .join("") + valid,
+      ),
+    ),
+  );
+  expect(result.objects.slice(1).map(({ value }) => value)).toEqual([
+    ...invalid.map(([element, literal]) => ({
+      $plist_type: "unknown",
+      element,
+      literal,
+      reason: literal.includes("<") ? "unsupported-markup" : "invalid-literal",
+    })),
+    42,
+    { $plist_type: "date", iso8601: "2026-10-17T12:00:00.000Z" },
+    true,
+    false,
+  ]);
+  expect(new Set(result.objects.slice(1).map(({ kind }) => kind))).toEqual(
+    new Set(["scalar"]),
+  );
+  expect(result.limitations).toContainEqual(
+    expect.stringContaining(`${String(invalid.length)} XML scalar value(s)`),
+  );
+});
+
+it.each([build, buildBinary])(
+  "tells serialized scalars from dictionaries that look like them",
+  async (encode) => {
+    const wrappers = [
+      { $plist_type: "data", base64: "3q2+7w==" },
+      { $plist_type: "date", iso8601: "2001-01-01T00:00:00.000Z" },
+    ];
+    const result = await inspectKeyedArchiveBytes(
+      Buffer.from(
+        encode({
+          $archiver: "NSKeyedArchiver",
+          $version: 100000,
+          $top: { root: encode === build ? { CF$UID: 1 } : { UID: 1 } },
+          $objects: [
+            "$null",
+            Buffer.from("deadbeef", "hex"),
+            new Date("2001-01-01T00:00:00.000Z"),
+            ...wrappers,
+          ],
+        }),
+      ),
+    );
+    expect(
+      result.objects.slice(1).map(({ kind, value }) => ({ kind, value })),
+    ).toEqual(
+      ["scalar", "dictionary"].flatMap((kind) =>
+        wrappers.map((value) => ({ kind, value })),
+      ),
+    );
+  },
+);

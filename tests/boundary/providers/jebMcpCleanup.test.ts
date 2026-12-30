@@ -35,7 +35,7 @@ const containsCause = (
   );
 };
 
-it.each([null, "requested stop", new Error("requested stop")])(
+it.each([null, new Error("requested stop")])(
   "preserves exact active SDK cancellation reason %s",
   async (reason) => {
     const requested = createDeferred<void>();

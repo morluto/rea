@@ -9,6 +9,7 @@ import { guidBytes } from "../../tests/fixtures/uefiImage.js";
 import { UEFI_FIRMWARE_LIMITS } from "../domain/uefi/uefiLimits.js";
 import {
   uefiRequestSchema,
+  uefiResultSchemas,
   type UefiNvramInspectResult,
 } from "../domain/uefi/uefiFirmwareAnalysis.js";
 import { scanEdk2VariableStores } from "./UefiEdk2Nvram.js";
@@ -637,14 +638,12 @@ it("scans large erased EDK2 store suffixes in blocks rather than per byte", () =
   expect(checkpoints).toBeLessThan(128);
 });
 
-it("exposes edk2_stores digests and suppresses AMI-absent wording through the provider", async () => {
-  const directory = await createTestTempDirectory("rea-uefi-edk2-nvram-");
-  const imagePath = join(directory, "vars.fd");
-  const image = buildSyntheticEdk2Vars();
+const inspectNvram = async (image: Buffer): Promise<UefiNvramInspectResult> => {
+  const directory = await createTestTempDirectory("rea-uefi-edk2-scope-");
+  const imagePath = join(directory, "image.fd");
   await writeFile(imagePath, image);
   const provider = new UefiAnalysisProvider();
   onTestFinished(() => provider.close());
-
   const executed = expectOk(
     await provider.execute(
       uefiRequestSchema.parse({
@@ -653,7 +652,12 @@ it("exposes edk2_stores digests and suppresses AMI-absent wording through the pr
       }),
     ),
   );
-  const result = executed.value.result as UefiNvramInspectResult;
+  return uefiResultSchemas.inspect_uefi_nvram.parse(executed.value.result);
+};
+
+it("exposes edk2_stores digests and suppresses AMI-absent wording through the provider", async () => {
+  const image = buildSyntheticEdk2Vars();
+  const result = await inspectNvram(image);
   expect(result.stores).toEqual([]);
   expect(result.coverage).toBe("complete");
   expect(result.limitations.join(" ")).not.toContain("No AMI NVRAM");
@@ -678,23 +682,6 @@ it("exposes edk2_stores digests and suppresses AMI-absent wording through the pr
     data_sha256: expectedDigest,
   });
 });
-
-const inspectNvram = async (image: Buffer): Promise<UefiNvramInspectResult> => {
-  const directory = await createTestTempDirectory("rea-uefi-edk2-scope-");
-  const imagePath = join(directory, "image.fd");
-  await writeFile(imagePath, image);
-  const provider = new UefiAnalysisProvider();
-  onTestFinished(() => provider.close());
-  const executed = expectOk(
-    await provider.execute(
-      uefiRequestSchema.parse({
-        operation: "inspect_uefi_nvram",
-        input: { path: imagePath, max_stores: 64, max_depth: 2 },
-      }),
-    ),
-  );
-  return executed.value.result as UefiNvramInspectResult;
-};
 
 it("does not claim EDK2 absence when a store signature has an unusable header", async () => {
   const image = Buffer.alloc(0x200, 0xff);

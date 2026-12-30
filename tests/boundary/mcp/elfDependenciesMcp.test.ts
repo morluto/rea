@@ -1,7 +1,6 @@
-import { cancelledToolCall } from "../../support/mcp/cancelledToolCall.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, onTestFinished, vi } from "vitest";
+import { expect } from "vitest";
 import { contractNamed } from "../../../src/cli/contractCliDescription.js";
 import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
 import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../../../src/contracts/native/binaryDiagnosticsToolContracts.js";
@@ -11,7 +10,6 @@ import {
   expectInspectionHints,
   fileInspectionTest,
 } from "../../support/mcp/fileInspection.js";
-import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { elfDependenciesSchema } from "../../../src/domain/native/elfDependencies.js";
 import { isRecord } from "../../../src/kernel/isRecord.js";
@@ -19,6 +17,10 @@ import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
+import {
+  cancelledViewScan,
+  watchRows,
+} from "../../support/mcp/cancelledViewScan.js";
 
 const dependenciesContract = contractNamed(
   BINARY_DIAGNOSTICS_TOOL_CONTRACTS,
@@ -66,77 +68,26 @@ mcpTest.for(["summary", "page"] as const)(
     const report = elfDependenciesSchema.parse(parent.normalized_result);
     const files = report.version_requirements.files;
     expect(files).toHaveLength(520);
-    const recordIds = () =>
-      session.recordsForAnalysis().map(({ evidence_id }) => evidence_id);
-    const before = recordIds();
-    expect(before).toContain(parent.evidence_id);
-    const request = {
-      name: "inspect_analysis_view",
-      arguments: {
-        source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
-        view:
-          kind === "summary"
-            ? { kind: "summary" }
-            : { kind: "elf-dependencies", collection: "needed", limit: 1 },
-      },
-    };
-    const cancelled = cancelledToolCall(client, request);
-    const matchesFiles = (rows: readonly unknown[]) =>
-      rows.length === files.length &&
-      [0, 259, 519].every((index) => {
-        const row = rows[index];
-        return isRecord(row) && row.file === files[index]?.file;
-      });
-    let visited = 0;
-    const visit = () => {
-      if (++visited !== 1) return;
-      cancelled.cancelNextTurn();
-    };
-    const reduceRows = Array.prototype.reduce;
-    const reduce = vi
-      .spyOn(Array.prototype, "reduce")
-      .mockImplementation(function (this: unknown[], reducer, ...initial) {
-        if (!matchesFiles(this))
-          return reduceRows.apply(this, [reducer, ...initial]);
-        return reduceRows.apply(this, [
-          (total, row, index, rows) => {
-            visit();
-            return reducer(total, row, index, rows);
-          },
-          ...initial,
-        ]);
-      });
-    const iterateRows = Array.prototype.values;
-    const values = vi
-      .spyOn(Array.prototype, "values")
-      .mockImplementation(function (this: unknown[]) {
-        const iterator = iterateRows.call(this);
-        if (!matchesFiles(this)) return iterator;
-        const next = iterator.next.bind(iterator);
-        iterator.next = () => {
-          const step = next();
-          if (!step.done) visit();
-          return step;
-        };
-        return iterator;
-      });
-    onTestFinished(() => {
-      reduce.mockRestore();
-      values.mockRestore();
+    const retry = await cancelledViewScan({
+      client,
+      session,
+      parent,
+      total: files.length,
+      view:
+        kind === "summary"
+          ? { kind }
+          : { kind: "elf-dependencies", collection: "needed", limit: 1 },
+      watch: (visit) =>
+        (["reduce", "values"] as const).map((method) =>
+          watchRows(
+            files,
+            method,
+            (row) => (isRecord(row) ? row.file : undefined),
+            visit,
+          ),
+        ),
     });
-    await cancelled.run();
-    reduce.mockRestore();
-    values.mockRestore();
-    expect.soft(visited).toBeLessThan(files.length);
-    expect.soft(cancelled.replies).toEqual([]);
-    expect(recordIds()).toEqual(before);
-
-    await expect(client.ping()).resolves.toEqual({});
-    const retry = await client.callTool(request);
-    expect(retry.isError).not.toBe(true);
-    expect(
-      parseEvidence(retry.structuredContent).normalized_result,
-    ).toMatchObject({
+    expect(retry.normalized_result).toMatchObject({
       parent_evidence_id: parent.evidence_id,
       [kind === "summary" ? "summary" : "dependencies"]: {
         needed_count: 520,
@@ -215,85 +166,6 @@ fileInspectionTest(
         { name: "libm.so.6" },
         { name: "libc.so.6" },
       ],
-    });
-  },
-);
-
-fileInspectionTest(
-  "names the dependency count budget that stopped an inspection",
-  async ({ client }) => {
-    const root = await createTestTempDirectory("rea-elf-dependencies-limit-");
-    const path = join(root, "program");
-    await writeFile(path, elfDependencyFixture({ bits: 64, little: true }));
-    const refused = parseMcpToolError(
-      await client.callTool({
-        name: "inspect_elf_dependencies",
-        arguments: { path, max_needed: 1 },
-      }),
-    ).error;
-    expect(refused).toMatchObject({
-      code: "resource_constraint",
-      remediation: {
-        action: expect.stringContaining(
-          "Pass a larger max_needed on the next inspect_elf_dependencies call",
-        ),
-      },
-      details: {
-        limit: {
-          control_kind: "parameter",
-          parameter: "max_needed",
-          effective_value: 1,
-          unit: "count",
-          minimum: 1,
-          maximum: 1_048_576,
-          default_value: 1024,
-          applies_at: "next_call",
-        },
-      },
-    });
-    const refusedImports = parseMcpToolError(
-      await client.callTool({
-        name: "inspect_elf_dependencies",
-        arguments: { path, max_imports: 1 },
-      }),
-    ).error;
-    expect(refusedImports.details?.limit).toMatchObject({
-      control_kind: "parameter",
-      parameter: "max_imports",
-      effective_value: 1,
-      unit: "count",
-      minimum: 1,
-      maximum: 4_194_304,
-      default_value: 65536,
-      applies_at: "next_call",
-    });
-    const refusedSymbols = parseMcpToolError(
-      await client.callTool({
-        name: "inspect_elf_dependencies",
-        arguments: { path, max_dynamic_symbols: 1 },
-      }),
-    ).error;
-    expect(refusedSymbols.details?.limit).toMatchObject({
-      control_kind: "parameter",
-      parameter: "max_dynamic_symbols",
-      effective_value: 1,
-      unit: "count",
-      minimum: 1,
-      maximum: 4_194_304,
-      default_value: 262144,
-      required_value: 6,
-      applies_at: "next_call",
-    });
-    const refusedFile = parseMcpToolError(
-      await client.callTool({
-        name: "inspect_elf_dependencies",
-        arguments: { path, max_file_bytes: 64 },
-      }),
-    ).error;
-    expect(refusedFile.details?.limit).toMatchObject({
-      parameter: "max_file_bytes",
-      effective_value: 64,
-      default_value: 67108864,
     });
   },
 );

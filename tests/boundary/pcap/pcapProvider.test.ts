@@ -245,12 +245,15 @@ it("keeps a literal replacement character in valid TShark UTF-8", async () => {
   expect(result.coverage).toBe("complete");
 });
 
-posixIt.each(["stdout", "stderr"] as const)(
-  "refuses replacement-decoded TShark version %s before banner parsing",
-  async (stream) => {
-    const { provider } = await providerWith({
-      invalidTsharkVersionStream: stream,
-    });
+posixIt.each([
+  ["TShark", "stdout", { invalidTsharkVersionStream: "stdout" }],
+  ["TShark", "stderr", { invalidTsharkVersionStream: "stderr" }],
+  ["Capinfos", "stdout", { invalidCapinfosVersionStream: "stdout" }],
+  ["Capinfos", "stderr", { invalidCapinfosVersionStream: "stderr" }],
+] as const)(
+  "refuses replacement-decoded %s version %s before banner parsing",
+  async (tool, stream, options) => {
+    const { provider } = await providerWith(options);
     const result = await provider.execute({
       operation: "inspect_pcap_client",
       input: {},
@@ -260,7 +263,23 @@ posixIt.each(["stdout", "stderr"] as const)(
       code: "unreadable_output",
       details: {
         diagnostics: { stage: "version", invalid_utf8_streams: [stream] },
+        captured_output: { stdout: expect.stringContaining(tool) },
       },
+    });
+  },
+);
+
+posixIt(
+  "keeps a literal replacement character in a valid version",
+  async () => {
+    const { provider } = await providerWith({ literalTsharkVersion: true });
+    expect(
+      await evidenceResult(provider, {
+        operation: "inspect_pcap_client",
+        input: {},
+      }),
+    ).toMatchObject({
+      client: { tshark_version: "TShark (Wireshark) 4.6.6�-stub" },
     });
   },
 );

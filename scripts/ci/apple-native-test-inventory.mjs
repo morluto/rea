@@ -3,9 +3,9 @@ import { fileURLToPath } from "node:url";
 
 import { darwinGatedTests } from "./darwin-gated-tests.mjs";
 import { gitRepository } from "./git-repository.mjs";
+import { parseTestSelection } from "./test-plan.mjs";
 import {
   isCheckoutTest,
-  parseTestSelection,
   testCheckout,
   testResourceRules,
 } from "./test-selection.mjs";

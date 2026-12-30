@@ -1075,7 +1075,7 @@ jobs:
             ${{ steps.runtime.outputs.path }}
             skills/
             .cache/ci-test-history/test-results.json
-            .cache/ci-fast-test-data.json
+            .cache/ci-fast-test-data.json.zst
             docs/public/product-catalog.json
             docs/verification/managed-conformance-*.json
           include-hidden-files: true
@@ -1638,6 +1638,12 @@ jobs:
         run: &apple-focused-tests |
           read -r -a tests <<< "${TEST_FILES:?}"
           node --run test:focused -- "${tests[@]}"
+      - name: Restore the build when the compiler tests run on the formats job
+        if: matrix.suite == 'tests' && matrix.suite != env.APPLE_COMPILER_SUITE
+        run: node --run build:cached
+      - name: Build the packaged process ownership helper for the artifact tests
+        if: matrix.suite == 'tests' || matrix.suite == 'formats'
+        run: node scripts/ci/prepare-apple-test-helper.mjs
       - name: Verify Apple artifact formats and metadata
         if: matrix.suite == 'formats'
         env:
@@ -1649,12 +1655,6 @@ jobs:
           node scripts/verify/apple/legacy-simulator.mjs
           node scripts/verify/apple/dispatch.mjs
           node scripts/verify/apple/interface-builder.mjs
-      - name: Restore the build when the compiler tests run on the formats job
-        if: matrix.suite == 'tests' && matrix.suite != env.APPLE_COMPILER_SUITE
-        run: node --run build:cached
-      - name: Build the packaged process ownership helper for the artifact tests
-        if: matrix.suite == 'tests'
-        run: node scripts/ci/prepare-apple-test-helper.mjs
       - name: Run macOS artifact tests with the packaged helper
         if: matrix.suite == 'tests'
         env:

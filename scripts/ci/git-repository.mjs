@@ -75,6 +75,40 @@ export const gitRepository = (
     }
     return contents;
   };
+  const indexFiles = (revision) => {
+    const files = [];
+    const objects = new Map();
+    for (const entry of git("ls-tree", "-rz", revision).split("\0")) {
+      if (!entry) continue;
+      const tab = entry.indexOf("\t");
+      const path = entry.slice(tab + 1);
+      files.push(path);
+      if (!path.includes("\uFFFD"))
+        objects.set(path, entry.slice(entry.lastIndexOf(" ", tab) + 1, tab));
+    }
+    return { files, objects };
+  };
+  const readFiles = (revision, paths, objects) => {
+    if (!paths.length) return new Map();
+    if (prefetch)
+      prefetchBlobs(
+        cwd,
+        paths,
+        "backfill",
+        "--no-sparse",
+        "--no-walk",
+        "--children",
+        revision,
+        "--stdin",
+      );
+    const smallSnapshot =
+      paths.length <= 32 && /^[0-9a-f]{40}$/iu.test(revision);
+    if (!objects && !smallSnapshot) objects = indexFiles(revision).objects;
+    const requests = paths.map(
+      (path) => objects?.get(path) ?? `${revision}:${path}`,
+    );
+    return readBlobs(revision, paths, requests);
+  };
   return {
     gitPath: (path) =>
       git("rev-parse", "--path-format=absolute", "--git-path", path),
@@ -146,39 +180,10 @@ export const gitRepository = (
       const ids = [...pathsById.keys()];
       return readBlobs("diff", ids, ids, staged ? maxBuffer * 2 : maxBuffer);
     },
-    readFiles: (revision, paths) => {
-      if (!paths.length) return new Map();
-      if (prefetch)
-        prefetchBlobs(
-          cwd,
-          paths,
-          "backfill",
-          "--no-sparse",
-          "--no-walk",
-          "--children",
-          revision,
-          "--stdin",
-        );
-      const objects = new Map();
-      const smallSnapshot =
-        paths.length <= 32 && /^[0-9a-f]{40}$/iu.test(revision);
-      if (!smallSnapshot) {
-        const tree = execFileSync("git", ["ls-tree", "-rz", revision], {
-          cwd,
-          encoding: "utf8",
-          maxBuffer,
-        });
-        for (const entry of tree.split("\0")) {
-          if (!entry || entry.includes("\uFFFD")) continue;
-          const tab = entry.indexOf("\t");
-          const [, , oid] = entry.slice(0, tab).split(" ");
-          objects.set(entry.slice(tab + 1), oid);
-        }
-      }
-      const requests = paths.map(
-        (path) => objects.get(path) ?? `${revision}:${path}`,
-      );
-      return readBlobs(revision, paths, requests);
+    readFiles: (revision, paths) => readFiles(revision, paths),
+    fileSnapshot: (revision) => {
+      const { files, objects } = indexFiles(revision);
+      return { files, read: (paths) => readFiles(revision, paths, objects) };
     },
   };
 };

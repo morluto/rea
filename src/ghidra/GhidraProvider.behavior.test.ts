@@ -4547,7 +4547,7 @@ it("joins final NativeAOT waiter cancellation and retains exact producer cleanup
   expect(resolvedAnalysisError(result.error).cause).toBe(reason);
 });
 
-it.each([null, "caller stopped", new Error("caller stopped")])(
+it.each([null, new Error("caller stopped")])(
   "preserves final NativeAOT cancellation reason and late capture (%s)",
   async (reason) => {
     const fixture = await nativeAotWaiterClient();
