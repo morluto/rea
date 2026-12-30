@@ -959,6 +959,12 @@ it("selects tests that start the built runtime beside a changed presentation own
       'import "./recovery.js"; resolve("dist/main.js");',
     "tests/boundary/mcp/encoded.test.ts":
       'import "../../../src/%73erver/recovery.js"; resolve("dist/main.js");',
+    "tests/boundary/mcp/dot.test.ts":
+      'import "../../../src/other/../server/recovery.js"; resolve("dist/main.js");',
+    "tests/boundary/mcp/slash.test.ts":
+      'import "../../../src//server/recovery.js"; resolve("dist/main.js");',
+    "tests/boundary/mcp/unrelatedServer.test.ts":
+      'import "../../support/server/recovery.js"; resolve("dist/main.js");',
     "tests/boundary/mcp/direct.test.ts":
       'import "../../../src/server/recovery.js"; resolve("dist/main.js");',
     "tests/boundary/mcp/helper.test.ts":
@@ -978,10 +984,12 @@ it("selects tests that start the built runtime beside a changed presentation own
     "src/relative.test.ts",
     "src/server/sibling.test.ts",
     "tests/boundary/mcp/direct.test.ts",
+    "tests/boundary/mcp/dot.test.ts",
     "tests/boundary/mcp/encoded.test.ts",
     "tests/boundary/mcp/helper.test.ts",
     "tests/boundary/mcp/joined.test.ts",
     "tests/boundary/mcp/named.test.ts",
+    "tests/boundary/mcp/slash.test.ts",
   ]);
   expect(plan(["src/domain/Value.ts"], sources)).toMatchObject({
     reason: "Affected tests: 1 imports",
