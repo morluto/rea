@@ -851,8 +851,40 @@ describe("Ghidra raw-binary profile", () => {
       resolved.value.profile.digest,
     );
     const windows = provider(installationHost("win32"));
-    expect(windows.inspectTargetSupport(target).status).toBe("unsupported");
+    expect(windows.inspectTargetSupport(target).status).toBe("supported");
+    const onWindows = await windows.resolveAnalysisProfile(target);
+    if (!onWindows.ok) throw onWindows.error;
+    expect(onWindows.value.profile?.parameters).toMatchObject({
+      architecture: "arm",
+      loader: "BinaryLoader",
+      language_id: "ARM:LE:32:v7",
+      entry_point: "0x8000000",
+    });
+    expect(
+      windows
+        .capabilities()
+        .some(({ available, effects }) => available && effects.mutatesArtifact),
+    ).toBe(false);
   });
+  it.each(["x86", "x86_64", "arm64", "m68k", "8051"] as const)(
+    "keeps raw %s outside Windows P0",
+    (architecture) => {
+      const support = provider(installationHost("win32")).inspectTargetSupport({
+        path: "/tmp/image.bin",
+        sha256: "a".repeat(64),
+        kind: "executable",
+        format: "raw-binary",
+        architecture,
+        availableArchitectures: [architecture],
+        rawLoad: rawLoadAtEntry("0x1000"),
+      });
+      expect(support).toMatchObject({
+        status: "unsupported",
+        code: "target_format_unsupported",
+      });
+      expect(support.reason).toContain("raw 6502 and ARM");
+    },
+  );
   it("binds raw m68k to the big-endian 68000 language outside Windows P0", async () => {
     const target: BinaryTarget = {
       path: "/tmp/m68k.bin",

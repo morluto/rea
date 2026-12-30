@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Open raw 32-bit ARM firmware images with Ghidra on Windows, without WSL. Every `architecture_variant` works, including the Cortex-M ones; other raw CPU families except 6502 still need a Linux or macOS host.
+
 - Shorten the refusal you get when no analysis engine is set up, from about 7 KB to about 4 KB. Each setup instruction now appears once, in `remediation.action`, and `details.omitted_fields` says when diagnostics of engines nobody has configured are left out. [#26516](https://github.com/morluto/rea/issues/26516).
 
 - Shorten the descriptions of 26 tools that repeated how results over the agent budget are delivered. The `detail` argument of each tool still explains it. [#13302](https://github.com/morluto/rea/issues/13302).
