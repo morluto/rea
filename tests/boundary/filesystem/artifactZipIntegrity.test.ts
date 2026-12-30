@@ -917,6 +917,52 @@ it("keeps the recovery advice when the unreadable ZIP member has a long multi-li
   expect(message.length).toBeLessThan(1_000);
 });
 
+cliTest(
+  "keeps the read failure ahead of a long legacy ZIP name note",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-zip-legacy-failure-");
+    const path = join(root, "legacy.zip");
+    const raw = Buffer.concat([
+      Buffer.of(0x82),
+      Buffer.from("x".repeat(235) + ".txt"),
+    ]);
+    const name = "x".repeat(raw.length);
+    const archive = zipArchive([{ name, data: "opaque bytes", method: 14 }]);
+    await writeFile(
+      path,
+      rewriteZipMemberName(archive, name, raw, { utf8Flag: false }),
+    );
+    const outputRoot = join(root, "out");
+    const refused = await cli.run({
+      arguments: [
+        "extract-artifact",
+        path,
+        "--output-root",
+        outputRoot,
+        "--json",
+      ],
+    });
+    expect(refused.exitCode, refused.stdout + refused.stderr).toBe(1);
+    const failure = unavailableExtractionSchema.parse(refused.json);
+    for (const text of [failure.message, failure.remediation.action]) {
+      expect(text).toContain("method 14");
+      expect(text).toContain("éxxx");
+      expect(text.length).toBeLessThan(1000);
+    }
+    await expect(readdir(outputRoot)).rejects.toMatchObject({ code: "ENOENT" });
+    const inventory = await inventoryArtifact(path);
+    expect(inventory.occurrences).toContainEqual(
+      expect.objectContaining({
+        hash_status: "unavailable",
+        limitations: [
+          expect.stringContaining("method 14"),
+          expect.stringContaining(raw.toString("hex")),
+        ],
+      }),
+    );
+  },
+);
+
 it("does not suggest selecting other files when a ZIP has no readable member", async () => {
   const root = await createTestTempDirectory("rea-zip-no-readable-member-");
   const path = join(root, "packed.zip");

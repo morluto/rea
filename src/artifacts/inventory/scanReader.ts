@@ -397,8 +397,10 @@ const visitArtifactEntries = async (
             : { status: "unknown" as const, limitations: [limitation] };
         if (traversal !== undefined) context.traversal.record(traversal);
         occurrence.hash_status = "unavailable";
-        if (!occurrence.limitations.includes(limitation))
-          occurrence.limitations.push(limitation);
+        occurrence.limitations = [
+          limitation,
+          ...occurrence.limitations.filter((note) => note !== limitation),
+        ];
       }
       if (digested === undefined) noteUnreadContainerSuffix(occurrence);
       else {

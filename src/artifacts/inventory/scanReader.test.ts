@@ -95,10 +95,13 @@ const entry: ArtifactEntry = {
   limitations: [],
   adapterKey: "member",
 };
-const readerFailingWith = (failure: ArtifactReaderFailure): ArtifactReader => ({
+const readerFailingWith = (
+  failure: ArtifactReaderFailure,
+  limitations: readonly string[] = entry.limitations,
+): ArtifactReader => ({
   format: "asar",
   async *entries(_signal, options) {
-    yield entry;
+    yield { ...entry, limitations };
     options?.onCoverage?.({ status: "complete", limitations: [] });
   },
   async open() {
@@ -126,9 +129,34 @@ it("retains only producer-declared unavailable content as an unknown inventory f
     limitations: [failure.limitation],
   });
   expect(result.occurrences).toMatchObject([
-    { logical_path: "member", artifact_id: null, hash_status: "unavailable" },
+    {
+      logical_path: "member",
+      artifact_id: null,
+      hash_status: "unavailable",
+      limitations: [failure.limitation],
+    },
   ]);
 });
+
+it.for([
+  ["name", "size"],
+  ["read", "name", "size"],
+  ["name", "read", "size"],
+  ["name", "size", "read"],
+])(
+  "records the read failure once before existing member notes in case %#",
+  async (notes) => {
+    const failure = new ArtifactEntryContentUnavailable(
+      "content unavailable",
+      "read",
+    );
+    const reader = readerFailingWith(failure, notes);
+    const result = await scanReader(reader, [reader]);
+    expect(result.occurrences.map(({ limitations }) => limitations)).toEqual([
+      ["read", "name", "size"],
+    ]);
+  },
+);
 
 it("keeps known member enumeration complete when only its content is unavailable", async () => {
   const reader = readerFailingWith(
