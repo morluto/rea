@@ -658,6 +658,61 @@ it.each(["csv", "tsv"] as const)(
   },
 );
 
+it.each(["csv", "tsv"] as const)(
+  "keeps native search cursors off scope-wide %s tables",
+  async (format) => {
+    for (const [operation, scopeTables] of [
+      [
+        "search_bytes",
+        ["skipped_uninitialized", "skipped_not_loaded", "skipped_overlays"],
+      ],
+      ["search_instructions", ["ranges", "skipped"]],
+    ] as const) {
+      const instruction = operation === "search_instructions";
+      const page = {
+        next_cursor: "resume",
+        ...(instruction ? { truncated: true } : {}),
+      };
+      const searched = {
+        ...Object.fromEntries(
+          scopeTables.map((key) => [key, [{ start: "0x10", segment: ".bss" }]]),
+        ),
+        ...(!instruction ? { blocks: [{ start: "0x20" }] } : {}),
+      };
+      const report = {
+        operation,
+        normalized_result: {
+          ...page,
+          searched,
+          matches: [{ address: "0x20" }],
+        },
+      };
+      const pagination = async (table: string, column: string) => {
+        const output = await runFilteredCli(
+          report,
+          format,
+          `normalized_result.${table}`,
+          [column],
+        );
+        const [line, header, row] = output.trimEnd().split(/\r?\n/u);
+        expect(header).toBe(column);
+        expect(row).toBeTruthy();
+        return JSON.parse(line!.slice("# rea-delimited-v1 ".length)).pagination;
+      };
+      expect(await pagination("matches", "address")).toEqual(page);
+      if (!instruction)
+        expect(await pagination("searched.blocks", "start")).toEqual(page);
+      for (const key of scopeTables)
+        expect(
+          await pagination(
+            `searched.${key}`,
+            key === "ranges" ? "start" : "segment",
+          ),
+        ).toEqual({});
+    }
+  },
+);
+
 it("does not substitute an outer field for a selected metadata collection", async () => {
   const output = await runFilteredCli(
     {

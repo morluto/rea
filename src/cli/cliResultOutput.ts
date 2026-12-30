@@ -944,9 +944,22 @@ const delimitedPage = ({
 };
 
 const unpagedTableMetadata = ({ ancestors, path }: DelimitedRowsSelection) => {
-  if (path.length !== 2 || path[0] !== "normalized_result") return undefined;
+  if (path[0] !== "normalized_result") return undefined;
   const operation = ancestors[0]?.operation;
   const table = path[1];
+  if (path.length === 3 && table === "searched") {
+    const key = path[2];
+    if (
+      (operation === "search_bytes" &&
+        (key === "skipped_uninitialized" ||
+          key === "skipped_not_loaded" ||
+          key === "skipped_overlays")) ||
+      (operation === "search_instructions" &&
+        (key === "ranges" || key === "skipped"))
+    )
+      return {};
+  }
+  if (path.length !== 2) return undefined;
   if (
     operation === "inspect_asset_catalog" &&
     (table === "catalogs" || table === "resource_key_matches")
