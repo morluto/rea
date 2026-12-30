@@ -85,3 +85,23 @@ await test(
     );
   },
 );
+
+await test("the native and Ghidra one-function commands paste as one line", () => {
+  const pages = [
+    ["native-command", "guides/native/index.html"],
+    ["ghidra-function", "guides/ghidra-ida-ai-agent/index.html"],
+  ];
+  for (const [id, path] of pages) {
+    const page = readFileSync(
+      new URL("./public/" + path, import.meta.url),
+      "utf8",
+    );
+    const command = sample(id, page);
+    assert.doesNotMatch(command, /[\r\n]/, id);
+    assert.match(
+      command,
+      /^npx -y rea-agents@latest function \/absolute\/path\/to\/program main --provider ghidra --json$/,
+      id,
+    );
+  }
+});
