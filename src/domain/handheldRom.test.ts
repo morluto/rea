@@ -330,24 +330,32 @@ describe("Game Boy Advance cartridge header", () => {
     ).toMatchObject({ boot_mode: null, slave_id: null });
   });
 
-  it("reports multiboot entry branches whose instruction bytes are not present", () => {
-    const ram = gbaRom({ ramEntryWord: 0xea00_03ce });
-    const ramImage = parseGbaRom(ram, ram.length);
-    expect(ramImage.metadata.multiboot?.ram_entry.target_offset).toBe(0x1000);
-    expect(ramImage.limitations).toEqual([
-      "The multiboot RAM entry branch targets offset 0x1000, but its 4-byte instruction is not fully present in the supplied ROM, which ends at offset 0x1000.",
-    ]);
-
-    const joybus = gbaRom({ ramEntryWord: 0xea00_0006 });
-    joybus.writeUInt32LE(0xea00_03c6, 0xe0);
-    const joybusImage = parseGbaRom(joybus, joybus.length);
-    expect(joybusImage.metadata.multiboot?.joybus_entry?.target_offset).toBe(
-      0x1000,
-    );
-    expect(joybusImage.limitations).toEqual([
-      "The multiboot Joybus entry branch targets offset 0x1000, but its 4-byte instruction is not fully present in the supplied ROM, which ends at offset 0x1000.",
-    ]);
-  });
+  it.each([
+    ["RAM", "ram_entry", 0xc0, 0xea00_03ce],
+    ["Joybus", "joybus_entry", 0xe0, 0xea00_03c6],
+  ] as const)(
+    "checks all four instruction bytes at the multiboot %s entry",
+    (label, field, wordOffset, word) => {
+      for (const available of [0, 1, 2, 3, 4]) {
+        const rom = gbaRom({ length: 0x1000 + available });
+        rom.writeUInt32LE(word, wordOffset);
+        const image = parseGbaRom(rom, rom.length);
+        expect(image.metadata.multiboot?.[field]).toEqual({
+          instruction: word,
+          target_offset: 0x1000,
+        });
+        expect(image.limitations).toEqual(
+          available === 4
+            ? []
+            : [
+                expect.stringContaining(
+                  `multiboot ${label} entry branch targets offset 0x1000`,
+                ),
+              ],
+        );
+      }
+    },
+  );
 
   it("distinguishes a branch before the image from one targeting offset zero", () => {
     const before = gbaRom({ entryWord: 0xeaff_fffd });
