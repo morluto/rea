@@ -202,6 +202,10 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "tests/process-global/apkSignatureLifecycle.test.ts",
         "keeps the abort reason itself as the cancellation cause",
       ),
+      test(
+        "tests/boundary/filesystem/apkSignatureCancellation.test.ts",
+        "cancels APK signature inspection while a retained descriptor closes",
+      ),
     ),
   ),
   apktool: {
