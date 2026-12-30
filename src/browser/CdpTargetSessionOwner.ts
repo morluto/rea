@@ -297,7 +297,7 @@ export class CdpTargetSessionOwner {
   }
 
   admitBrowserSocket(url: string, connection: CdpConnection): void {
-    const root = transportRoot(connection);
+    const root = connection.transportRoot;
     const record = this.#connections.get(root);
     if (record === undefined) return;
     record.reusableUrl = url;
@@ -348,7 +348,7 @@ export class CdpTargetSessionOwner {
     connection: CdpConnection,
     cleanup?: () => Promise<boolean>,
   ): Promise<void> {
-    const record = this.#connections.get(transportRoot(connection));
+    const record = this.#connections.get(connection.transportRoot);
     if (record === undefined) return;
     let outcome: Result<boolean, unknown> = ok(!record.cleanupLease.released);
     if (cleanup !== undefined && !record.cleanupLease.released) {
@@ -426,7 +426,7 @@ export class CdpTargetSessionOwner {
         limits,
         (opened) => {
           connection = opened;
-          this.register(opened, operation, resource);
+          this.#register(opened, operation, resource);
         },
       );
     } catch (cause: unknown) {
@@ -464,12 +464,11 @@ export class CdpTargetSessionOwner {
     }
   }
 
-  register(
-    connection: CdpConnection,
+  #register(
+    root: CdpConnection,
     operation: BrowserObservationOperation,
     resource: string,
   ): void {
-    const root = transportRoot(connection);
     this.#connections.set(root, {
       connection: root,
       operation,
@@ -490,8 +489,7 @@ export class CdpTargetSessionOwner {
     connection: CdpConnection,
     cleanup?: () => Promise<void>,
   ): Promise<void> {
-    const root = transportRoot(connection);
-    const record = this.#connections.get(root);
+    const record = this.#connections.get(connection.transportRoot);
     if (record === undefined) return;
     if (record.failure !== undefined) throw record.failure;
     return record.finishAttempt.run(async () => {
@@ -616,10 +614,6 @@ export class CdpTargetSessionOwner {
     if (failures.length > 1) throw aggregateCleanupFailures(failures);
   }
 }
-
-const transportRoot = (connection: CdpConnection): CdpConnection =>
-  (connection as Partial<Pick<CdpConnection, "transportRoot">>).transportRoot ??
-  connection;
 
 const rebindPendingConnectFailure = (
   cause: unknown,

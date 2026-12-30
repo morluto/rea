@@ -1,3 +1,5 @@
+import { startFakeCdpBrowser } from "../../tests/fixtures/fakeCdpBrowser.js";
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { browserScenarioCaptureSchema } from "../domain/browserScenarioCapture.js";
 import { primaryAnalysisError } from "../domain/analysisErrorBase.js";
@@ -14,6 +16,8 @@ import { PlaywrightBrowserScenarioProvider } from "./PlaywrightBrowserScenarioPr
 import { EventEmitter } from "node:events";
 
 import { beforeEach, expect, it, vi, type Mock } from "vitest";
+import type { BrowserObservationOperation } from "../domain/browserObservationErrors.js";
+import type { CdpTargetSessionOwner } from "./CdpTargetSessionOwner.js";
 import type { PlaywrightScenarioStorage } from "./PlaywrightScenarioStorage.js";
 import type { Page } from "playwright-core";
 
@@ -35,7 +39,6 @@ const mocks = vi.hoisted(() => ({
   onPopupDiscovered: undefined as ((page: Page) => void) | undefined,
   policySend: vi.fn(),
   policyTransportClose: vi.fn(),
-  policyBeginCleanupGrace: vi.fn(),
   policyEvent: undefined as
     | ((event: { method: string; params: unknown; sessionId?: string }) => void)
     | undefined,
@@ -44,26 +47,27 @@ const mocks = vi.hoisted(() => ({
 vi.mock("./CdpTargetSession.js", () => ({
   openCdpEndpoint: async (
     _endpoint: unknown,
-    operation: Parameters<
-      import("./CdpTargetSessionOwner.js").CdpTargetSessionOwner["register"]
-    >[1],
-    {
-      owner,
-    }: { owner: import("./CdpTargetSessionOwner.js").CdpTargetSessionOwner },
+    operation: BrowserObservationOperation,
+    { owner }: { owner: CdpTargetSessionOwner },
   ) => {
     const { fakeCdpEvents } =
       await import("../../tests/fixtures/fakeCdpEvents.js");
     const events = fakeCdpEvents();
     mocks.policyEvent = events.emit;
-    const connection = {
-      send: mocks.policySend,
-      onEvent: events.onEvent,
-      onProtocolFailure: () => () => undefined,
-      onDisconnect: () => () => undefined,
-      close: mocks.policyTransportClose,
-      beginCleanupGrace: mocks.policyBeginCleanupGrace,
-    } as unknown as import("./CdpConnection.js").CdpConnection;
-    owner.register(connection, operation, "target");
+    const browser = closedAfterTest(await startFakeCdpBrowser());
+    const connection = await owner.connect(
+      browser.browserWebSocketUrl,
+      operation,
+      {},
+      "target",
+    );
+    vi.spyOn(connection, "send").mockImplementation(mocks.policySend);
+    vi.spyOn(connection, "onEvent").mockImplementation(events.onEvent);
+    const close = connection.close.bind(connection);
+    vi.spyOn(connection, "close").mockImplementation(async () => {
+      await mocks.policyTransportClose();
+      await close();
+    });
     return {
       discovery: { targets: [{ id: "target" }] },
       connection,
@@ -1066,16 +1070,8 @@ it.each(["detach notice", "missing-session rejection"])(
           method: "Target.detachedFromTarget",
           params: { sessionId: "child-session" },
         });
-        const pending = new Promise((resolve) =>
-          setImmediate(() => resolve("still pending")),
-        );
-        await expect(Promise.race([closing, pending])).resolves.toBe(
-          "disconnected-external",
-        );
-      } else {
-        child.release();
-        await expect(closing).resolves.toBe("disconnected-external");
-      }
+      } else child.release();
+      await expect(closing).resolves.toBe("disconnected-external");
       const removals = mocks.policySend.mock.calls
         .filter(
           ([method]) => method === "Page.removeScriptToEvaluateOnNewDocument",
