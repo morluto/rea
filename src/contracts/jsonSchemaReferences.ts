@@ -24,6 +24,20 @@ export interface JsonSchemaScope {
   readonly parentPath?: readonly string[];
 }
 
+export const rootDocumentPath = (
+  scope: JsonSchemaScope,
+  rootScope: JsonSchemaScope,
+): readonly string[] | undefined => {
+  const segments: (readonly string[])[] = [];
+  let current: JsonSchemaScope | undefined = scope;
+  while (current !== undefined && current !== rootScope) {
+    if (current.parentPath === undefined) return undefined;
+    segments.push(current.parentPath);
+    current = current.parent;
+  }
+  return current === rootScope ? segments.reverse().flat() : undefined;
+};
+
 type LocalReference =
   | {
       readonly kind: "target";

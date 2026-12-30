@@ -1,11 +1,11 @@
 import {
   JsonSchemaReferences,
+  rootDocumentPath,
   type JsonSchemaScope,
 } from "./jsonSchemaReferences.js";
 import { isDeepStrictEqual } from "node:util";
 
-import { hasAdvertisedInputDialectViolation } from "./advertisedDialect.js";
-import { summarizeUnionProperty } from "./compactJsonSchema.js";
+import { summarizeUnionProperty, schemaChoices } from "./compactJsonSchema.js";
 import type { SchemaAnnotations } from "../domain/schemaAnnotations.js";
 import { isRecord as isObject } from "../kernel/isRecord.js";
 import { setJsonProperty } from "../kernel/setJsonProperty.js";
@@ -212,12 +212,8 @@ const literalValues = (
   branch: ObjectBranch,
   name: string,
 ): readonly unknown[] | undefined => {
-  const schema = branch.properties[name];
-  if (!isObject(schema)) return undefined;
-  if (Object.hasOwn(schema, "const")) return [schema.const];
-  return Array.isArray(schema.enum) ? schema.enum : undefined;
+  return schemaChoices(branch.properties[name]);
 };
-
 const inputGroups = (
   branches: readonly ObjectBranch[],
   required: readonly string[],
@@ -351,21 +347,7 @@ export const rootUnionSchemaForReduction = (
     properties: Object.fromEntries(
       [...names].flatMap((name) => {
         const property = shallowUnionProperty(name, branches);
-        if (property === undefined) return [];
-        if (
-          property.type === "array" &&
-          hasAdvertisedInputDialectViolation(
-            {
-              type: "object",
-              properties: {
-                [name]: { type: property.type, items: property.items },
-              },
-            },
-            { skipRootBounds: true },
-          )
-        )
-          return [];
-        return [[name, property]];
+        return property === undefined ? [] : [[name, property]];
       }),
     ),
   };
@@ -419,20 +401,6 @@ const referencedDefaultOwners = (
     if (isObject(owner)) owners.add(owner);
   }
   return owners;
-};
-
-const rootDocumentPath = (
-  scope: JsonSchemaScope,
-  rootScope: JsonSchemaScope,
-): readonly string[] | undefined => {
-  const segments: (readonly string[])[] = [];
-  let current: JsonSchemaScope | undefined = scope;
-  while (current !== undefined && current !== rootScope) {
-    if (current.parentPath === undefined) return undefined;
-    segments.push(current.parentPath);
-    current = current.parent;
-  }
-  return current === rootScope ? segments.reverse().flat() : undefined;
 };
 
 const survivesRootUnionFlattening = (

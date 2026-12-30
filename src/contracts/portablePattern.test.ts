@@ -5,11 +5,13 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import {
   ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
   portablePatternViolations,
+  hasAdvertisedInputDialectViolation,
 } from "./advertisedDialect.js";
 import { advertiseToolInput } from "./advertisedTool.js";
 import { presentInputJsonSchema } from "./inputSchemaPresentation.js";
 import { shareOutputDefinitions } from "./outputSchemaDefinitions.js";
 import { presentOutputJsonSchema } from "./outputSchemaPresentation.js";
+import { reduceToShallowProperties } from "./compactJsonSchema.js";
 import { projectPortablePattern } from "./portablePattern.js";
 
 const ALPHABET = [
@@ -303,7 +305,7 @@ describe("advertised pattern presentation", () => {
 
   it.each(PRESENTERS)(
     "does not narrow %s through a dynamic reference",
-    (_kind, present) => {
+    (kind, present) => {
       const schema = {
         $defs: {
           name: { $dynamicAnchor: "name", type: "string", pattern: lookAround },
@@ -313,9 +315,18 @@ describe("advertised pattern presentation", () => {
       };
       const presented = present(schema);
       expect(JSON.stringify(presented)).not.toContain(lookAround);
-      expect(
-        (presented.properties as Record<string, unknown>).name,
-      ).not.toHaveProperty("not");
+      if (kind === "input") {
+        expect(reduceToShallowProperties(schema, "").properties).toEqual({
+          name: {},
+        });
+        expect(hasAdvertisedInputDialectViolation(presented)).toBe(false);
+        expect(presented.properties).toEqual({});
+      } else {
+        expect(
+          (presented.properties as Record<string, unknown>).name,
+        ).not.toHaveProperty("not");
+      }
+      expect(draft2020.compile(presented)({ name: 1 })).toBe(true);
     },
   );
 });

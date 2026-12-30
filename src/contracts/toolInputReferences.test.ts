@@ -2,7 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import { applicationFeatureSeedSchema } from "../domain/javascript/javascriptFeatureTraceSchemas.js";
-import { ADVERTISED_INPUT_SCHEMA_MAX_BYTES } from "./advertisedDialect.js";
+import {
+  ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
+  hasAdvertisedInputDialectViolation,
+} from "./advertisedDialect.js";
+import { reduceToShallowProperties } from "./compactJsonSchema.js";
 import { advertiseToolInput } from "./advertisedTool.js";
 import { presentAdvertisedInput } from "./compactInputSchema.js";
 import { presentInputJsonSchema } from "./inputSchemaPresentation.js";
@@ -460,9 +464,12 @@ it("preserves canonical callers when Boolean literals and predicates widen", () 
     expect(original(input), JSON.stringify(change)).toBe(false);
     expect(presented(input), JSON.stringify(change)).toBe(true);
   }
-  expect(advertised.properties).toEqual({
-    enabled: { type: "boolean" },
-    flag: { type: "boolean" },
+  const typed = { enabled: { type: "boolean" }, flag: { type: "boolean" } };
+  expect(hasAdvertisedInputDialectViolation(advertised)).toBe(false);
+  expect(advertised.properties).toEqual(typed);
+  expect(reduceToShallowProperties(canonical, "").properties).toEqual({
+    enabled: { type: "boolean", const: false },
+    flag: typed.flag,
     choice: {},
     values: { type: "array", items: {} },
   });
@@ -532,7 +539,13 @@ describe("advertised Boolean schema composition", () => {
     expect(canonicalValidate({ flag: true })).toBe(true);
     expect(canonicalValidate({ flag: false })).toBe(false);
     expect(advertisedValidate({ flag: true })).toBe(true);
-    expect(advertised).toHaveProperty(["properties", "flag"], {});
+    expect(reduceToShallowProperties(canonical, "")).toHaveProperty(
+      ["properties", "flag"],
+      {},
+    );
+    expect(hasAdvertisedInputDialectViolation(advertised)).toBe(false);
+    expect(advertised.properties).toEqual({});
+    expect(advertisedValidate({ flag: "text" })).toBe(true);
   });
 
   it("retains nested branch guidance when widening oneOf to anyOf", () => {

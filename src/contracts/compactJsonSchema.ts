@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { appendAll } from "../domain/appendAll.js";
 import { Budget } from "../domain/budget.js";
 import { isRecord } from "../kernel/isRecord.js";
@@ -394,11 +395,42 @@ export const inlineWithinBudget = (
   return serializedBytes(schema) <= budgetBytes ? schema : undefined;
 };
 
+export const schemaChoices = (
+  schema: unknown,
+): readonly unknown[] | undefined => {
+  if (!isSchemaObject(schema)) return undefined;
+  if (Object.hasOwn(schema, "const")) return [schema.const];
+  return Array.isArray(schema.enum) ? schema.enum : undefined;
+};
+
+const intersectChoices = (
+  left: readonly unknown[] | undefined,
+  right: readonly unknown[] | undefined,
+): readonly unknown[] | undefined => {
+  if (left === undefined) return right;
+  if (right === undefined) return left;
+  const allowed = new Set(right);
+  return left.filter(
+    (value) =>
+      allowed.has(value) ||
+      (typeof value === "object" &&
+        value !== null &&
+        right.some((option) => isDeepStrictEqual(value, option))),
+  );
+};
+
 export const resolveScopedSchema = (
   value: unknown,
   references: JsonSchemaReferences,
   rootScope: JsonSchemaScope,
-): { readonly value: unknown; readonly scope: JsonSchemaScope } | undefined => {
+):
+  | {
+      readonly value: unknown;
+      readonly scope: JsonSchemaScope;
+      readonly siblingChoices: readonly unknown[] | undefined;
+    }
+  | undefined => {
+  let siblingChoices: readonly unknown[] | undefined;
   let resolved = value;
   let scope: JsonSchemaScope | undefined = rootScope;
   const active = new Set<object>();
@@ -407,13 +439,18 @@ export const resolveScopedSchema = (
     scope = references.enter(resolved, scope);
     if (scope === undefined) return undefined;
     if (typeof resolved.$ref !== "string") break;
+    if (scope.dialect === "draft-2020-12")
+      siblingChoices = intersectChoices(
+        siblingChoices,
+        schemaChoices(resolved),
+      );
     active.add(resolved);
     const target = references.resolve(scope, resolved.$ref);
     if (target.kind !== "target") return undefined;
     resolved = target.value;
     scope = target.scope;
   }
-  return { value: resolved, scope };
+  return { value: resolved, scope, siblingChoices };
 };
 
 const collectAlternatives = <Item>(
@@ -567,20 +604,28 @@ export const summarizeUnionProperty = (
   if (target === undefined) return undefined;
   const resolved = target.value;
   if (resolved === false) return false;
-  if (
-    (resolved === true ||
-      (isSchemaObject(resolved) && resolved.type === undefined)) &&
-    typeof value.type === "string" &&
-    references.enter(value, scope)?.dialect === "draft-2020-12"
-  )
-    return { type: value.type, description: value.description };
-  if (!isSchemaObject(resolved)) return undefined;
-  if (resolved.type === "array")
-    return {
-      ...reducedPropertyTypes(resolved, references, target.scope),
-      description: resolved.description,
-    };
-  return resolved;
+  const choices = intersectChoices(
+    target.siblingChoices,
+    schemaChoices(resolved),
+  );
+  const type =
+    isSchemaObject(resolved) && resolved.type !== undefined
+      ? resolved.type
+      : references.enter(value, scope)?.dialect === "draft-2020-12"
+        ? value.type
+        : undefined;
+  const description = isSchemaObject(resolved)
+    ? (resolved.description ?? value.description)
+    : value.description;
+  const shape =
+    isSchemaObject(resolved) && resolved.type === "array"
+      ? reducedPropertyTypes(resolved, references, target.scope)
+      : { type };
+  return {
+    ...shape,
+    description,
+    ...(choices?.length ? { enum: choices } : {}),
+  };
 };
 
 export const resolveRootProperty = (
@@ -627,9 +672,9 @@ const literalUnionValues = (
     const resolved = resolveScopedSchema(member, references, rootScope)?.value;
     if (!isSchemaObject(resolved)) return undefined;
     types.add(resolved.type);
-    if (Object.hasOwn(resolved, "const")) values.push(resolved.const);
-    else if (Array.isArray(resolved.enum)) appendAll(values, resolved.enum);
-    else return undefined;
+    const choices = schemaChoices(resolved);
+    if (choices === undefined) return undefined;
+    appendAll(values, choices);
   }
   const [type] = types;
   return types.size === 1 && typeof type === "string" && SCALAR_TYPES.has(type)

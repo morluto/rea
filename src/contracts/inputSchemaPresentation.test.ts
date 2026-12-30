@@ -7,6 +7,7 @@ import {
   hasAdvertisedInputDialectViolation,
 } from "./advertisedDialect.js";
 import { compactAdvertisedInputSchema } from "./compactInputSchema.js";
+import { reduceToShallowProperties } from "./compactJsonSchema.js";
 import { presentInputJsonSchema } from "./inputSchemaPresentation.js";
 import { createMcpSchemaValidation } from "../../tests/fixtures/mcpSchemaValidation.js";
 
@@ -698,12 +699,27 @@ it("keeps relative, parent and root paths distinct without an absolute document 
       ids.map((id, index) => [id, { $id: id, type: types[index] }]),
     ),
   };
-  const compact = compactAdvertisedInputSchema(canonical, 5000).schema;
-  expect(compact).toMatchObject({
+  expect(reduceToShallowProperties(canonical, "")).toMatchObject({
     properties: Object.fromEntries(
       ids.map((id, index) => [id, { type: types[index] }]),
     ),
   });
+  const { schema } = compactAdvertisedInputSchema(
+    {
+      ...canonical,
+      properties: {
+        ...canonical.properties,
+        ...Object.fromEntries(
+          ids.map((id, i) => ["field" + String(i), { $ref: id }]),
+        ),
+      },
+    },
+    5000,
+  );
+  expect(hasAdvertisedInputDialectViolation(schema)).toBe(false);
+  expect(schema.properties).toEqual(
+    Object.fromEntries(types.map((type, i) => ["field" + String(i), { type }])),
+  );
 });
 
 it.each(["oneOf", "anyOf"] as const)(
@@ -987,5 +1003,60 @@ it.each(["anyOf", "oneOf"] as const)(
       }
       expect(validate(compact, { x: "x", values4: ["bad"] })).toBe(false);
     }
+  },
+);
+
+it.each(["anyOf", "oneOf"] as const)(
+  "matches %s selectors to canonical argument groups through scoped references",
+  (keyword) => {
+    const validate = schemaValidator();
+    const modes = ["file", "url"];
+    const schema = {
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      $defs: {
+        modes: { type: "string", enum: modes },
+        local: { $ref: "#/$defs/modes", enum: ["file", "other"] },
+      },
+      [keyword]: [
+        {
+          type: "object",
+          properties: {
+            mode: { $ref: "#/$defs/local" },
+            path: { type: "string", description: "x".repeat(18_000) },
+          },
+          required: ["mode", "path"],
+        },
+        {
+          type: "object",
+          properties: {
+            mode: { $ref: "#/$defs/modes", const: "url" },
+            url: { type: "string" },
+          },
+          required: ["mode", "url"],
+        },
+      ],
+    };
+    const { schema: advertised, guidance } = compactAdvertisedInputSchema(
+      schema,
+      ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
+    );
+    expect(guidance).toContainEqual(
+      expect.stringContaining(
+        "Provide a complete input group: mode=file + path; mode=url + url.",
+      ),
+    );
+    const accepted = [];
+    for (const name of ["path", "url"]) {
+      for (const mode of [...modes, "other"]) {
+        const value = { mode, [name]: "value" };
+        if (!validate(schema, value)) continue;
+        accepted.push(value);
+        expect(validate(advertised, value)).toBe(true);
+      }
+    }
+    expect(accepted).toEqual([
+      { mode: "file", path: "value" },
+      { mode: "url", url: "value" },
+    ]);
   },
 );

@@ -5,6 +5,7 @@ import { setJsonProperty } from "../kernel/setJsonProperty.js";
 import {
   ADVERTISED_BOUND_LIMIT,
   ADVERTISED_DESCRIPTION_MAX_CHARACTERS,
+  hasAdvertisedInputDialectViolation,
 } from "./advertisedDialect.js";
 import { projectPortablePattern } from "./portablePattern.js";
 import { isStringList, mergeAllOf } from "./advertisedAllOf.js";
@@ -301,10 +302,21 @@ const typeListForm = (out: Schema): Schema => {
   };
 };
 
+type RootProperties = "all" | "portable";
+const portableField = (name: string, projected: unknown) =>
+  !hasAdvertisedInputDialectViolation(
+    { type: "object", properties: { [name]: projected } },
+    { skipRootBounds: true },
+  );
+
 class DialectProjection {
   readonly notes = new Set<string>();
 
-  project(value: unknown, path: string): unknown {
+  project(
+    value: unknown,
+    path: string,
+    fields: RootProperties = "all",
+  ): unknown {
     if (!isRecord(value)) return value;
     const source = mergeAllOf(value, (pattern) =>
       this.notes.add(`${label(path)} must also match the pattern ${pattern}.`),
@@ -314,7 +326,7 @@ class DialectProjection {
       out.type = source.type;
     if (typeof source.description === "string")
       out.description = truncatedDescription(source.description);
-    this.objectKeywords(source, out, path);
+    this.objectKeywords(source, out, path, fields);
     this.arrayKeywords(source, out, path);
     const note = (rule: string): void =>
       void this.notes.add(`${label(path)} ${rule}.`);
@@ -328,18 +340,29 @@ class DialectProjection {
     return typeListForm(out);
   }
 
-  private objectKeywords(source: Schema, out: Schema, path: string): void {
+  private objectKeywords(
+    source: Schema,
+    out: Schema,
+    path: string,
+    fields: RootProperties,
+  ): void {
     for (const sentence of dependencyGuidance(source))
       this.notes.add(path === "" ? sentence : `In ${label(path)}: ${sentence}`);
+    let closed = source.additionalProperties === false;
     if (isRecord(source.properties)) {
-      const properties: Schema = Object.fromEntries(
-        Object.entries(source.properties)
-          .filter(([, child]) => child !== false)
-          .map(([name, child]) => [
-            name,
-            this.project(child, path === "" ? name : `${path}.${name}`),
-          ]),
-      );
+      const properties: Schema = {};
+      for (const [name, child] of Object.entries(source.properties)) {
+        if (child === false) continue;
+        const projected = this.project(
+          child,
+          path === "" ? name : `${path}.${name}`,
+        );
+        if (fields === "portable" && !portableField(name, projected)) {
+          closed = false;
+          continue;
+        }
+        setJsonProperty(properties, name, projected);
+      }
       out.properties = properties;
       if (isStringList(source.required)) {
         const required = source.required.filter((name) =>
@@ -349,7 +372,7 @@ class DialectProjection {
       }
     }
     if (
-      source.additionalProperties === false &&
+      closed &&
       (!isRecord(source.patternProperties) ||
         Object.keys(source.patternProperties).length === 0)
     )
@@ -472,10 +495,11 @@ class DialectProjection {
 
 export const projectToAdvertisedDialect = (
   root: Readonly<Record<string, unknown>>,
+  fields: RootProperties = "all",
 ): AdvertisedDialectProjection => {
   const projection = new DialectProjection();
   const { description, ...rest } = root;
-  const projected = projection.project(rest, "");
+  const projected = projection.project(rest, "", fields);
   return {
     schema: { type: "object", ...(isRecord(projected) ? projected : {}) },
     guidance: [

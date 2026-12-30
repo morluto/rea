@@ -95,7 +95,7 @@ const canonicalDefaultGuidance = (
     resolveRootProperty(property, references),
   );
 
-const fitsInline = (
+const fitsInput = (
   schema: Record<string, unknown>,
   budgetBytes: number,
 ): boolean =>
@@ -121,7 +121,7 @@ export const compactAdvertisedInputSchema = (
           retainRootPropertyGuidance(schema, expanded),
         );
   const defaults = canonicalDefaultGuidance(schema, references);
-  if (inline !== undefined && fitsInline(inline.schema, budgetBytes))
+  if (inline !== undefined && fitsInput(inline.schema, budgetBytes))
     return {
       ...inline,
       guidance: [...inline.guidance, ...defaults],
@@ -129,7 +129,7 @@ export const compactAdvertisedInputSchema = (
     };
   if (inline !== undefined) {
     const pruned = pruneSchemaBeyondDepth(inline.schema);
-    if (pruned !== undefined && fitsInline(pruned, budgetBytes))
+    if (pruned !== undefined && fitsInput(pruned, budgetBytes))
       return {
         schema: pruned,
         guidance: [
@@ -160,8 +160,9 @@ export const compactAdvertisedInputSchema = (
         references,
         { keepScalarRules, keepDescription },
       ),
+      "portable",
     );
-    if (serializedBytes(reduced.schema) <= budgetBytes)
+    if (fitsInput(reduced.schema, budgetBytes))
       return {
         ...reduced,
         guidance: [

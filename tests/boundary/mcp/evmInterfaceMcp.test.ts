@@ -209,47 +209,69 @@ mcpTest(
   },
 );
 
-mcpTest(
-  "rejects incomplete compiler selections before provider access with compact advertisement",
-  async ({ mcp }) => {
-    const inspect = vi.fn(async () => {
-      throw new Error("Invalid input must not invoke the provider");
-    });
-    const service = new EvmInterfaceService({ inspect });
-    const server = new EvidenceMcpServer(
-      { name: "evm-compact", version: "1" },
-      {},
-      undefined,
-      createToolResultDelivery(undefined),
-      { budgetBytes: 1024 },
-    );
-    registerServiceTools(
-      server,
-      { evmInterface: service },
-      { logger: silentLogger },
-    );
-    const client = await mcp.connect(server, {
-      name: "evm-compact",
-      version: "1",
-    });
-    const { inputSchema } = await advertisedMcpToolSchemas(
-      client,
-      "inspect_evm_interface",
-    );
-    expect(inputSchema.properties).toEqual({});
-    const arguments_ = {
-      path: "/selected.json",
-      encoding: "solc-json",
-      compiler_selection: { contract_name: "C", bytecode_kind: "creation" },
-    };
-    const response = await client.callTool({
-      name: "inspect_evm_interface",
-      arguments: arguments_,
-    });
-    expect(parseMcpToolError(response).error.code).toBe("invalid_request");
-    expect(inspect).not.toHaveBeenCalled();
-  },
-);
+for (const budgetBytes of [256, 1024] as const)
+  mcpTest(
+    `rejects incomplete compiler selections before provider access with a ${budgetBytes}-byte compact advertisement`,
+    async ({ mcp }) => {
+      const inspect = vi.fn(async () => {
+        throw new Error("Invalid input must not invoke the provider");
+      });
+      const service = new EvmInterfaceService({ inspect });
+      const server = new EvidenceMcpServer(
+        { name: "evm-compact", version: "1" },
+        {},
+        undefined,
+        createToolResultDelivery(undefined),
+        { budgetBytes },
+      );
+      registerServiceTools(
+        server,
+        { evmInterface: service },
+        { logger: silentLogger },
+      );
+      const client = await mcp.connect(server, {
+        name: "evm-compact",
+        version: "1",
+      });
+      const { inputSchema, canonicalInputSchema, ajv } =
+        await advertisedMcpToolSchemas(client, "inspect_evm_interface");
+      expect(
+        Buffer.byteLength(JSON.stringify(inputSchema), "utf8"),
+      ).toBeLessThanOrEqual(budgetBytes);
+      if (budgetBytes === 256) expect(inputSchema.properties).toEqual({});
+      else
+        expect(inputSchema.properties).toEqual({
+          path: expect.objectContaining({ type: "string" }),
+          encoding: { type: "string", enum: ["raw", "hex", "solc-json"] },
+          compiler_selection: { type: "object" },
+          detail: { type: "string", enum: ["complete", "summary"] },
+          producer_limits: { type: "object" },
+          timeout_ms: expect.objectContaining({ type: "integer" }),
+        });
+      const arguments_ = {
+        path: "/selected.json",
+        encoding: "solc-json",
+        compiler_selection: { contract_name: "C", bytecode_kind: "creation" },
+      };
+      const complete = {
+        ...arguments_,
+        compiler_selection: {
+          ...arguments_.compiler_selection,
+          source_unit: "contracts/C.sol",
+        },
+      };
+      expect(ajv.validate(canonicalInputSchema, complete)).toBe(true);
+      expect(ajv.validate(inputSchema, complete)).toBe(true);
+      expect(ajv.validate(inputSchema, arguments_)).toBe(true);
+      expect(ajv.validate(canonicalInputSchema, arguments_)).toBe(false);
+      const response = await client.callTool({
+        name: "inspect_evm_interface",
+        arguments: arguments_,
+      });
+      expect(parseMcpToolError(response).error.code).toBe("invalid_request");
+      expect(inspect).not.toHaveBeenCalled();
+    },
+  );
 
 it("rejects an EVM provider response with a non-file subject before recording Evidence", async () => {
   const value = evmInterfaceFixture();
