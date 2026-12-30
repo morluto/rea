@@ -2,7 +2,7 @@ import { NATIVE_ANALYSIS_PROVIDER_IDS } from "../domain/providerSelection.js";
 import { uniqueSorted } from "../domain/canonicalOrdering.js";
 import type { DoctorDiagnostics } from "./DoctorDiagnostics.js";
 import { blocksProcessStart } from "../config/processStart.js";
-import { doctorShellArgument } from "./DoctorShellArgument.js";
+import { doctorShellCommand } from "./DoctorShellArgument.js";
 import type { ClientRegistrationStatus } from "./ClientRegistrationStatus.js";
 import { manualRegistrationRemediation } from "./SupportedClients.js";
 import { isDesktopBuildInformationalCheck } from "./DesktopBuildDoctor.js";
@@ -163,6 +163,21 @@ export const selectConfiguredDoctorScope = (
     : { clients: uniqueSorted(clients), providers: selectedProviders };
 };
 
+export const doctorScopeArguments = ({
+  clients,
+  providers,
+  skill,
+  target,
+}: Pick<
+  DoctorScopeReport,
+  "clients" | "providers" | "skill" | "target"
+>): readonly string[] => [
+  ...clients.flatMap((client) => ["--client", client]),
+  ...providers.flatMap((provider) => ["--provider", provider]),
+  ...(skill ? ["--skill"] : []),
+  ...(target === null ? [] : [`--target=${target}`]),
+];
+
 export const configuredDoctorScope = (
   input: Omit<DoctorScopeInput, "scope"> & {
     readonly selection: DoctorConfiguredSelection;
@@ -187,10 +202,12 @@ export const configuredDoctorScope = (
   const argv = [
     ...input.launcher,
     "doctor",
-    ...clients.flatMap((client) => ["--client", client]),
-    ...providers.flatMap((provider) => ["--provider", provider]),
-    ...(skill ? ["--skill"] : []),
-    ...(input.target === null ? [] : [`--target=${input.target}`]),
+    ...doctorScopeArguments({
+      clients,
+      providers,
+      skill,
+      target: input.target,
+    }),
   ];
   return {
     clients,
@@ -198,9 +215,7 @@ export const configuredDoctorScope = (
     skill,
     healthy: judged.healthy,
     argv,
-    command: argv
-      .map((argument) => doctorShellArgument(argument, input.platform))
-      .join(" "),
+    command: doctorShellCommand(argv, input.platform),
     failing_checks: judged.scopeChecks.filter(({ ok }) => !ok),
   };
 };

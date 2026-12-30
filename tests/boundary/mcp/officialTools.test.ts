@@ -33,7 +33,7 @@ interface Invocation {
 
 const resources: Array<{ close(): Promise<void> }> = [];
 
-it("returns typed Hopper byte-search unavailability without launching the provider", async () => {
+it("returns typed Hopper search unavailability without launching the provider", async () => {
   const [target] = await createBinarySessionTargets();
   const config = parseConfig({ HOPPER_LAUNCHER_PATH: process.execPath });
   if (!config.ok) throw config.error;
@@ -44,24 +44,26 @@ it("returns typed Hopper byte-search unavailability without launching the provid
   const { client } = await createApplicationMcpHarness({
     session,
     serverOptions: { logger: silentLogger },
-    clientIdentity: { name: "hopper-byte-search-unavailable", version: "1" },
+    clientIdentity: { name: "hopper-search-unavailable", version: "1" },
   });
   const opened = await client.callTool({
     name: "open_binary",
     arguments: { path: target },
   });
   expect(opened.isError).not.toBe(true);
-  const result = await client.callTool({
-    name: "search_bytes",
-    arguments: { pattern: "48 8b" },
-  });
-  expect(result.isError).toBe(true);
-  expect(parseMcpToolError(result)).toMatchObject({
-    error: {
-      code: "capability_unavailable",
-      details: { provider_id: "hopper", operation: "search_bytes" },
-    },
-  });
+  for (const [name, arguments_] of [
+    ["search_bytes", { pattern: "48 8b" }],
+    ["search_instructions", { mnemonic: "cpuid" }],
+  ] as const) {
+    const result = await client.callTool({ name, arguments: arguments_ });
+    expect(result.isError).toBe(true);
+    expect(parseMcpToolError(result)).toMatchObject({
+      error: {
+        code: "capability_unavailable",
+        details: { provider_id: "hopper", operation: name },
+      },
+    });
+  }
 });
 
 it("advertises strict masked-byte arguments and bounded pages", () => {
@@ -485,40 +487,6 @@ describe("official Hopper proxy tools", () => {
         ({ name }) => name === "search_strings",
       )?.inputSchema,
     ).not.toHaveProperty("properties.offset");
-  });
-});
-
-it("returns typed Hopper instruction-search unavailability without launching the provider", async () => {
-  const [target] = await createBinarySessionTargets();
-  const config = parseConfig({ HOPPER_LAUNCHER_PATH: process.execPath });
-  if (!config.ok) throw config.error;
-  const provider = new HopperProvider(config.value, silentLogger, {}, "linux");
-  const session = composeBinarySession(
-    new AnalysisProviderRegistry([provider]),
-  );
-  const { client } = await createApplicationMcpHarness({
-    session,
-    serverOptions: { logger: silentLogger },
-    clientIdentity: {
-      name: "hopper-instruction-search-unavailable",
-      version: "1",
-    },
-  });
-  const opened = await client.callTool({
-    name: "open_binary",
-    arguments: { path: target },
-  });
-  expect(opened.isError).not.toBe(true);
-  const result = await client.callTool({
-    name: "search_instructions",
-    arguments: { mnemonic: "cpuid" },
-  });
-  expect(result.isError).toBe(true);
-  expect(parseMcpToolError(result)).toMatchObject({
-    error: {
-      code: "capability_unavailable",
-      details: { provider_id: "hopper", operation: "search_instructions" },
-    },
   });
 });
 

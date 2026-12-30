@@ -18,11 +18,12 @@ export const pngFromIdat = (
   colorType: number,
   compressed: Buffer,
   transparency?: Buffer,
+  bitDepth = 8,
 ): Buffer => {
   const header = Buffer.alloc(13);
   header.writeUInt32BE(width, 0);
   header.writeUInt32BE(height, 4);
-  header[8] = 8;
+  header[8] = bitDepth;
   header[9] = colorType;
   return Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
@@ -32,6 +33,9 @@ export const pngFromIdat = (
     pngChunk("IEND", Buffer.alloc(0)),
   ]);
 };
+
+export const grayscale16Png = () =>
+  pngFromIdat(1, 1, 0, deflateSync(Buffer.from([0, 30, 15])), undefined, 16);
 
 export const animatedPngFixture = (animateDefaultImage: boolean) => {
   const black = [0, 0, 0, 255];

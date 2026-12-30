@@ -48,6 +48,7 @@ import {
 } from "./DenoStandalone.fixture.js";
 
 import { resolveArtifactReaderLimits } from "../../domain/artifactReaderLimits.js";
+import { interceptFileHandles } from "../../../tests/support/interceptFileHandles.js";
 
 const MAX_DENO_PATH_COMPONENT_BYTES = 255;
 
@@ -1473,51 +1474,42 @@ it("keeps a PE resource read failure when the caller aborts with that same error
   ).rejects.toBe(failure);
 });
 
-it("fails closed when a readable D3N0L4ND resource sits beside an unreadable RT_RCDATA branch", async () => {
-  const fixture = peResourceFixture(
-    true,
-    [
-      { type: 10, name: "D3N0L4ND", language: 1, payload: buildDenoSection() },
-      { type: 11, name: "OTHER", language: 1, payload: Buffer.from("x") },
-    ],
-    1024 * 1024,
-  );
-  await expect(
-    locateDenoStandalone(bytesHandle(fixture.bytes), fixture.bytes.length),
-  ).resolves.toMatchObject(presentLocation({ carrier: "pe" }));
-  const duplicate = 0x400 + 16 + 8;
-  fixture.bytes.writeUInt32LE(10, duplicate);
-  fixture.bytes.writeUInt32LE(0xffff_fff0, duplicate + 4);
-  await expect(
-    locateDenoStandalone(bytesHandle(fixture.bytes), fixture.bytes.length),
-  ).resolves.toMatchObject({
-    status: "present",
-    failure: { reason: "malformed" },
-  });
-});
-
-it("fails closed when a readable D3N0L4ND resource sits beside a non-directory RT_RCDATA branch", async () => {
-  const fixture = peResourceFixture(
-    true,
-    [
-      { type: 10, name: "D3N0L4ND", language: 1, payload: buildDenoSection() },
-      { type: 11, name: "OTHER", language: 1, payload: Buffer.from("x") },
-    ],
-    1024 * 1024,
-  );
-  const duplicate = 0x400 + 16 + 8;
-  fixture.bytes.writeUInt32LE(10, duplicate);
-  fixture.bytes.writeUInt32LE(
-    fixture.bytes.readUInt32LE(duplicate + 4) & 0x7fff_ffff,
-    duplicate + 4,
-  );
-  await expect(
-    locateDenoStandalone(bytesHandle(fixture.bytes), fixture.bytes.length),
-  ).resolves.toMatchObject({
-    status: "present",
-    failure: { reason: "malformed" },
-  });
-});
+it.each([
+  ["an unreadable", () => 0xffff_fff0],
+  ["a non-directory", (offset: number) => offset & 0x7fff_ffff],
+] as const)(
+  "fails closed when a readable D3N0L4ND resource sits beside %s RT_RCDATA branch",
+  async (_name, branch) => {
+    const fixture = peResourceFixture(
+      true,
+      [
+        {
+          type: 10,
+          name: "D3N0L4ND",
+          language: 1,
+          payload: buildDenoSection(),
+        },
+        { type: 11, name: "OTHER", language: 1, payload: Buffer.from("x") },
+      ],
+      1024 * 1024,
+    );
+    await expect(
+      locateDenoStandalone(bytesHandle(fixture.bytes), fixture.bytes.length),
+    ).resolves.toMatchObject(presentLocation({ carrier: "pe" }));
+    const duplicate = 0x400 + 16 + 8;
+    fixture.bytes.writeUInt32LE(10, duplicate);
+    fixture.bytes.writeUInt32LE(
+      branch(fixture.bytes.readUInt32LE(duplicate + 4)),
+      duplicate + 4,
+    );
+    await expect(
+      locateDenoStandalone(bytesHandle(fixture.bytes), fixture.bytes.length),
+    ).resolves.toMatchObject({
+      status: "present",
+      failure: { reason: "malformed" },
+    });
+  },
+);
 
 it("fails closed when a D3N0L4ND payload is not file-backed", async () => {
   const fixture = peResourceFixture(true, [
@@ -1854,16 +1846,10 @@ it.each(["retry", "independent caller", "physical failure"] as const)(
       new Error("Deno preparation read failed"),
       { code: "EIO" },
     );
-    const observed = await open(path, "r");
-    const prototype = Object.getPrototypeOf(observed) as FileHandle;
-    const read = prototype.read;
     const artifactRead = phaseGate();
     let firstRead = true;
-    const spy = vi.spyOn(prototype, "read").mockImplementation(async function (
-      this: FileHandle,
-      ...args: Parameters<typeof read>
-    ) {
-      const result = await read.apply(this, args);
+    const spy = interceptFileHandles("read", async ({ args, run }) => {
+      const result = await run(...args);
       if (firstRead) {
         firstRead = false;
         await artifactRead.hold();
@@ -1908,7 +1894,6 @@ it.each(["retry", "independent caller", "physical failure"] as const)(
       artifactRead.release();
       await Promise.allSettled(pending);
       spy.mockRestore();
-      await observed.close();
       await reader.close();
     }
   },

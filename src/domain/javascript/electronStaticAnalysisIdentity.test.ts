@@ -492,3 +492,129 @@ it.each([
     "separate",
   ]);
 });
+
+const electronRoles = (main: string, preload: string) => {
+  const analyze = (source: string) => {
+    const analysis = source.startsWith("import")
+      ? analyzeJavaScriptStaticSource(source)
+      : analyzeCommonJsStaticFixture(source);
+    expect(analysis.parse_error_count).toBe(0);
+    return analysis.electron;
+  };
+  const roles = [
+    analyze(`${main}
+      new Win({ webPreferences: { preload: "./preload.js" } });
+      ipc.handle("ch:ping", async () => "pong");
+      function shadow(Win, ipc) { new Win(); ipc.handle("ch:decoy", () => null); }`),
+    analyze(`${preload}
+      bridge.exposeInMainWorld("api", { ping: () => ipc.invoke("ch:ping") });
+      function shadow(bridge, ipc) { bridge.exposeInMainWorld("decoy", {}); ipc.invoke("ch:decoy"); }`),
+  ];
+  return {
+    windows: roles.flatMap(({ browser_windows }) =>
+      browser_windows.map(({ preload_path }) => preload_path),
+    ),
+    bridges: roles.flatMap(({ context_bridge_apis }) =>
+      context_bridge_apis.map(({ api_key, members }) => [api_key, members]),
+    ),
+    ipc: roles.flatMap(({ ipc }) =>
+      ipc.map(({ side, operation, channel }) => [side, operation, channel]),
+    ),
+  };
+};
+
+it.each([
+  [
+    "CommonJS binding chains",
+    'const { BrowserWindow, ipcMain } = require("electron"); const First = BrowserWindow; const Win = First; const ipc = ipcMain;',
+    'const { contextBridge, ipcRenderer } = require("electron"); const First = contextBridge; const bridge = First; const ipc = ipcRenderer;',
+  ],
+  [
+    "static namespace members",
+    'const electron = require("electron"); const copied = electron; copied.unrelated = {}; const Win = copied["BrowserWindow"]; const ipc = copied.ipcMain;',
+    'const electron = require("electron"); const copied = electron; const bridge = copied.contextBridge; const ipc = copied["ipcRenderer"];',
+  ],
+  [
+    "namespace destructuring",
+    'const electron = require("electron"); const { BrowserWindow: Win, ipcMain: ipc } = electron;',
+    'const electron = require("electron"); const { contextBridge: bridge, ipcRenderer: ipc } = electron;',
+  ],
+  [
+    "unwritten let and var bindings",
+    'const { BrowserWindow, ipcMain } = require("electron"); let Win = BrowserWindow; var ipc = ipcMain;',
+    'const { contextBridge, ipcRenderer } = require("electron"); var bridge = contextBridge; let ipc = ipcRenderer;',
+  ],
+  [
+    "ESM binding aliases",
+    'import { BrowserWindow, ipcMain } from "electron"; const Win = BrowserWindow; const ipc = ipcMain;',
+    'import { contextBridge, ipcRenderer } from "electron"; const bridge = contextBridge; const ipc = ipcRenderer;',
+  ],
+])("recovers Electron boundaries through %s", (_name, main, preload) => {
+  expect(electronRoles(main, preload)).toEqual({
+    windows: ["./preload.js"],
+    bridges: [["api", ["ping"]]],
+    ipc: [
+      ["main", "handle", "ch:ping"],
+      ["renderer", "invoke", "ch:ping"],
+    ],
+  });
+});
+
+it.each([
+  [
+    "reassigned aliases",
+    'const { BrowserWindow, ipcMain } = require("electron"); let Win = BrowserWindow; let ipc = ipcMain; Win = class {}; ipc = { handle() {} };',
+    'const { contextBridge, ipcRenderer } = require("electron"); let bridge = contextBridge; let ipc = ipcRenderer; bridge = { exposeInMainWorld() {} }; ipc = { invoke() {} };',
+  ],
+  [
+    "conditional initializers",
+    'const { BrowserWindow, ipcMain } = require("electron"); if (enabled) { var Win = BrowserWindow; var ipc = ipcMain; }',
+    'const { contextBridge, ipcRenderer } = require("electron"); if (enabled) { var bridge = contextBridge; var ipc = ipcRenderer; }',
+  ],
+  [
+    "dynamic property selections",
+    'const electron = require("electron"); const Win = electron[windowKey]; const ipc = electron[ipcKey];',
+    'const electron = require("electron"); const bridge = electron[bridgeKey]; const ipc = electron[ipcKey];',
+  ],
+  [
+    "overwritten namespace exports",
+    'const electron = require("electron"); const copied = electron; copied.BrowserWindow = class {}; electron.ipcMain = { handle() {} }; const Win = electron.BrowserWindow; const ipc = copied.ipcMain;',
+    'const electron = require("electron"); electron.contextBridge = { exposeInMainWorld() {} }; electron.ipcRenderer = { invoke() {} }; const bridge = electron.contextBridge; const ipc = electron.ipcRenderer;',
+  ],
+  [
+    "overwritten API methods",
+    'const electron = require("electron"); const ipc = electron.ipcMain; ipc.handle = () => null; const Win = electron[windowKey];',
+    'const electron = require("electron"); const bridge = electron.contextBridge; delete bridge.exposeInMainWorld; const ipc = electron.ipcRenderer; ipc.invoke++;',
+  ],
+  [
+    "direct require namespace writes",
+    'require("electron").BrowserWindow = class {}; require("electron").ipcMain = {handle() {}}; const {BrowserWindow: Win, ipcMain: ipc} = require("electron");',
+    'require("electron").contextBridge = {}; require("electron").ipcRenderer = {}; const {contextBridge: bridge, ipcRenderer: ipc} = require("electron");',
+  ],
+  [
+    "unknown namespace write keys",
+    'const electron = require("electron"); electron[unknownKey] = {}; const {BrowserWindow: Win, ipcMain: ipc} = electron;',
+    'const electron = require("electron"); electron[unknownKey] = {}; const {contextBridge: bridge, ipcRenderer: ipc} = electron;',
+  ],
+  [
+    "destructuring assignment targets",
+    'const electron = require("electron"); ({ BrowserWindow: electron.BrowserWindow, ipcMain: electron.ipcMain } = replacement); const {BrowserWindow: Win, ipcMain: ipc} = electron;',
+    'const electron = require("electron"); [electron.contextBridge, electron.ipcRenderer] = replacements; const {contextBridge: bridge, ipcRenderer: ipc} = electron;',
+  ],
+  [
+    "loop assignment targets",
+    'const electron = require("electron"); for ({ BrowserWindow: electron.BrowserWindow, ipcMain: electron.ipcMain } of replacements) {} const {BrowserWindow: Win, ipcMain: ipc} = electron;',
+    'const electron = require("electron"); for (electron.contextBridge in replacements) {} for (electron.ipcRenderer of replacements) {} const {contextBridge: bridge, ipcRenderer: ipc} = electron;',
+  ],
+  [
+    "literal keys containing dots",
+    'const electron = require("electron"); const Win = electron["fake.BrowserWindow"]; const ipc = electron["fake.ipcMain"]; electron["ipcMain.handle"]("ch:literal", () => null);',
+    'const electron = require("electron"); const bridge = electron["fake.contextBridge"]; const ipc = electron["fake.ipcRenderer"];',
+  ],
+])("keeps Electron identity unresolved for %s", (_name, main, preload) => {
+  expect(electronRoles(main, preload)).toEqual({
+    windows: [],
+    bridges: [],
+    ipc: [],
+  });
+});

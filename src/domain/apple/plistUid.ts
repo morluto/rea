@@ -4,6 +4,12 @@ export const markPlistDictionary = (value: object, uid?: number): void => {
   plistUidValues.set(value, uid);
 };
 
+export const isPlistDictionary = (value: unknown): boolean =>
+  typeof value === "object" &&
+  value !== null &&
+  plistUidValues.has(value) &&
+  plistUidValues.get(value) === undefined;
+
 export const copyPlistUidIdentity = (
   source: object,
   projected: object,

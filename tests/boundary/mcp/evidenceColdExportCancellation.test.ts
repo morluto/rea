@@ -78,6 +78,84 @@ const seedExport = (
   return { early, late, expected, historyIds };
 };
 
+it("cancels a cold Evidence checkpoint before resetting the investigation", async () => {
+  const root = await createTestTempDirectory(
+    "rea-mcp-reset-checkpoint-cancel-",
+  );
+  const path = join(root, "bundle.json");
+  const session = createTestBinarySession(() => {
+    throw new Error(
+      "Saving retained Evidence must not start a binary provider",
+    );
+  });
+  const { client } = await createApplicationMcpHarness({
+    session,
+    schemaValidator: createMcpSchemaValidation(),
+  });
+  const { early, late, expected } = seedExport(session, "manifest");
+  const controller = new AbortController();
+  const request = {
+    name: "reset_investigation",
+    arguments: { save_path: path },
+  };
+  const readTarget = evidenceModule.evidenceFileTarget;
+  const readLate = vi.fn();
+  let queued = false;
+  const manifest = vi
+    .spyOn(evidenceModule, "evidenceFileTarget")
+    .mockImplementation((evidence) => {
+      const id = "evidence_id" in evidence ? evidence.evidence_id : undefined;
+      if (!queued && id === early) {
+        queued = true;
+        setImmediate(() =>
+          controller.abort(new Error("cancel reset checkpoint")),
+        );
+      }
+      if (id === late) readLate();
+      return readTarget(evidence);
+    });
+  const delivery = vi.spyOn(
+    ToolResultDelivery.prototype,
+    "toPartialErrorToolResult",
+  );
+  try {
+    await expect(
+      client.callTool(request, { signal: controller.signal }),
+    ).rejects.toThrow("cancel reset checkpoint");
+    await expect
+      .poll(() =>
+        delivery.mock.calls.some(
+          ([error]) => error instanceof AnalysisCancelledError,
+        ),
+      )
+      .toBe(true);
+    expect(queued).toBe(true);
+    expect.soft(readLate).not.toHaveBeenCalled();
+    expect(await readdir(root)).toEqual([]);
+    expect(session.investigationStatistics().evidence_records).toBe(
+      expected.records.length,
+    );
+
+    readLate.mockClear();
+    const retried = await client.callTool(request);
+    expect(retried.isError, JSON.stringify(retried)).not.toBe(true);
+    expect(retried.structuredContent).toMatchObject({
+      result: { cleared_evidence_records: expected.records.length },
+    });
+    expect(readLate).toHaveBeenCalled();
+    expect(await readEvidenceBundle(path)).toEqual({
+      ok: true,
+      value: expected,
+    });
+    expect(session.investigationStatistics().evidence_records).toBe(0);
+  } finally {
+    controller.abort();
+    delivery.mockRestore();
+    manifest.mockRestore();
+    await client.close();
+  }
+});
+
 it.each(phases)(
   "cancels a cold SDK export during %s and rebuilds the snapshot on retry",
   async (phase) => {

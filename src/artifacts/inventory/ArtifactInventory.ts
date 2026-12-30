@@ -57,14 +57,6 @@ export const inventoryArtifact = async (
   );
 };
 
-export const inventoryArtifactInScope = async (
-  inputPath: string,
-  options: ArtifactInventoryOptions,
-): Promise<ArtifactInventoryResult> =>
-  artifactInventoryResultSchema.parse(
-    await scanArtifactInventoryInScope(inputPath, options),
-  );
-
 export const withArtifactInventoryMembersInScope = async <T>(
   inputPath: string,
   options: ArtifactInventoryOptions,

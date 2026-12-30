@@ -6,7 +6,7 @@ import { expect, it, vi } from "vitest";
 
 import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 
-import { fixtureArtifact } from "../../tests/fixtures/artifactEvidence.js";
+import { fixtureArtifact } from "../../tests/fixtures/artifactMetadata.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { expectZipPackageShortfall } from "../../tests/support/expectZipPackageShortfall.js";
 import { expectZipEnumerationEntryLimit } from "../../tests/support/expectZipEnumerationEntryLimit.js";
@@ -267,10 +267,17 @@ it("hashes nothing when max_verified_bytes is 0 and still reports directory size
 });
 
 it("inventories a wheel without RECORD and verifies nothing", async () => {
-  const report = await parse(await pythonWheelFixture({ record: null }));
+  const report = await parse(
+    await pythonWheelFixture({
+      record: null,
+      members: { ".//orphan/data.txt": "data" },
+    }),
+  );
   expect(report.record).toBeNull();
   expect(report.metadata?.name).toBe("demo-pkg");
-  expect(report.record_states).toMatchObject({ verified: 0, not_verified: 6 });
+  expect(report.top_level).toEqual(["demo_pkg"]);
+  expect(stateOf(report, "/orphan/data.txt")).toBe("not-verified");
+  expect(report.record_states).toMatchObject({ verified: 0, not_verified: 7 });
   expect(report.limitations).toEqual(
     expect.arrayContaining([
       WHEEL_LIMITATIONS.missingMember(`${DIST_INFO}/RECORD`),
@@ -301,6 +308,88 @@ it("inventories a ZIP with no .dist-info directory and leaves metadata unknown",
   expect(report.limitations).toContain(WHEEL_LIMITATIONS.noDistInfo);
 });
 
+it.each([
+  { version: "2.3", include: false, missing: false },
+  { version: "2.4", include: true, missing: false },
+  { version: "2.4", include: false, missing: true },
+  { version: "2.10", include: false, missing: true },
+])(
+  "checks declared wheel licenses for metadata $version with the nested file present: $include",
+  async ({ version, include, missing }) => {
+    const nested = `${DIST_INFO}/licenses/vendor/COPYING`;
+    const bytes = await pythonWheelFixture({
+      members: {
+        [`${DIST_INFO}/METADATA`]: `Metadata-Version: ${version}
+Name: demo-pkg
+Version: 1.2.3
+License-File: LICENSE
+license-file: vendor/COPYING
+License-File: vendor/COPYING
+
+License-File: body-only
+`,
+        [`${DIST_INFO}/licenses/LICENSE`]: "license",
+        [`${DIST_INFO}/vendor/COPYING`]: "wrong directory",
+        [nested]: include ? "required file" : null,
+      },
+    });
+    const report = await parse(bytes);
+    expect(report.record?.rows_without_member).toEqual([]);
+    expect(report.metadata?.name).toBe("demo-pkg");
+    expect(
+      report.limitations.filter((line) => line.includes("License-File")),
+    ).toEqual(
+      missing
+        ? [
+            WHEEL_LIMITATIONS.missingLicenses(`${DIST_INFO}/licenses/`, [
+              "vendor/COPYING",
+            ]),
+          ]
+        : [],
+    );
+  },
+);
+
+it("unfolds License-File paths without collapsing spaces in the ZIP name", async () => {
+  const root = `${DIST_INFO}/licenses/`;
+  const longPath = `vendor/${"a".repeat(62)}/COPYING`;
+  const bytes = await pythonWheelFixture({
+    members: {
+      [`${DIST_INFO}/METADATA`]: [
+        "Metadata-Version: 2.4",
+        "Name: demo-pkg",
+        "Version: 1.2.3",
+        "License-File: ",
+        ` ${longPath}`,
+        "License-File: vendor/Third",
+        " Party.txt",
+        "license-file: two",
+        "  spaces.txt",
+        "License-File: one",
+        "  space.txt",
+        "License-File: one  space.txt",
+        "License-File: vendor/PRESENT ",
+        "License-File: vendor/MISSING\u00a0",
+      ].join("\r\n"),
+      [`${root}${longPath}`]: "present",
+      [`${root}vendor/Third Party.txt`]: "present",
+      [`${root}two  spaces.txt`]: "present",
+      [`${root}one space.txt`]: "different path",
+      [`${root}vendor/PRESENT `]: "matching path",
+      [`${root}vendor/MISSING`]: "different path",
+    },
+  });
+  const report = await parse(bytes);
+  expect(
+    report.limitations.filter((line) => line.includes("License-File")),
+  ).toEqual([
+    WHEEL_LIMITATIONS.missingLicenses(root, [
+      "one  space.txt",
+      "vendor/MISSING\u00a0",
+    ]),
+  ]);
+});
+
 it("decodes no metadata when more than one .dist-info directory is present", async () => {
   const report = await parse(
     await pythonWheelFixture({
@@ -321,6 +410,77 @@ it("decodes no metadata when more than one .dist-info directory is present", asy
     }),
   );
   expect(vendored.dist_info).toBe(DIST_INFO);
+});
+
+it("reports absent and blank required headers even when METADATA matches RECORD", async () => {
+  const path = `${DIST_INFO}/METADATA`;
+  const report = await parse(
+    await pythonWheelFixture({
+      members: {
+        [path]:
+          "Name: \t\nRequires-Dist: demo-dep\n\nVersion: 1.2.3\nName: body\n",
+      },
+    }),
+  );
+  expect(stateOf(report, path)).toBe("verified");
+  expect(report.metadata).toMatchObject({
+    metadata_version: null,
+    name: null,
+    version: null,
+    requires_dist: ["demo-dep"],
+  });
+  expect(report.limitations).toContain(
+    WHEEL_LIMITATIONS.missingRequiredFields(path, [
+      "metadata-version",
+      "name",
+      "version",
+    ]),
+  );
+});
+
+it.each(["", "Wheel-Version: \t\n"])(
+  "reports missing Wheel-Version with %j despite matching tags and RECORD",
+  async (header) => {
+    const path = `${DIST_INFO}/WHEEL`;
+    const tag = "cp312-cp312-manylinux_2_17_x86_64";
+    const report = await parse(
+      await pythonWheelFixture({
+        members: {
+          [path]: `${header}Root-Is-Purelib: false\nTag: ${tag}\n\nWheel-Version: 1.0\n`,
+        },
+      }),
+    );
+    expect(stateOf(report, path)).toBe("verified");
+    expect(report.wheel).toMatchObject({ wheel_version: null, tags: [tag] });
+    expect(report.limitations).toContain(
+      WHEEL_LIMITATIONS.missingRequiredFields(path, ["wheel-version"]),
+    );
+  },
+);
+
+it("distinguishes repeated required headers from missing ones", async () => {
+  const path = `${DIST_INFO}/METADATA`;
+  const report = await parse(
+    await pythonWheelFixture({
+      members: {
+        [path]: "Metadata-Version: 2.1\nName: first\nnAME: second\n",
+        [`${DIST_INFO}/WHEEL`]: "Wheel-Version: 1.0\nwheel-version: 1.1\n",
+      },
+    }),
+  );
+  expect(report.limitations).toContain(
+    WHEEL_LIMITATIONS.repeatedFields(path, ["name"]),
+  );
+  expect(report.limitations).toContain(
+    WHEEL_LIMITATIONS.missingRequiredFields(path, ["version"]),
+  );
+  const wheel = `${DIST_INFO}/WHEEL`;
+  expect(report.limitations).toContain(
+    WHEEL_LIMITATIONS.repeatedFields(wheel, ["wheel-version"]),
+  );
+  expect(report.limitations).not.toContain(
+    WHEEL_LIMITATIONS.missingRequiredFields(wheel, ["wheel-version"]),
+  );
 });
 
 it("reports undecodable, repeated and unparsed metadata without guessing values", async () => {
@@ -384,6 +544,93 @@ it.each(["", "Tag:  \t\n"])(
     expect(report.limitations).not.toContain(WHEEL_LIMITATIONS.tagMismatch);
   },
 );
+
+it("flags a renamed distribution even when the tags and RECORD still match", async () => {
+  const bytes = await pythonWheelFixture();
+  const report = await parse(bytes, {
+    path: `/artifacts/${PYTHON_WHEEL_FIXTURE_NAME.replace("demo_pkg", "demopkg")}`,
+  });
+  expect(report.filename?.distribution).toBe("demopkg");
+  expect(report.metadata?.name).toBe("demo-pkg");
+  expect(report.limitations).toContain(WHEEL_LIMITATIONS.distributionMismatch);
+  expect(report.limitations).not.toContain(WHEEL_LIMITATIONS.tagMismatch);
+  expect(report.coverage.status).toBe("complete");
+  expect(report.record_states.hash_mismatch).toBe(0);
+});
+
+it("compares distribution names after folding case and runs of separators", async () => {
+  const bytes = await pythonWheelFixture({
+    members: {
+      [`${DIST_INFO}/METADATA`]:
+        "Metadata-Version: 2.1\nName: Demo.-_Pkg\nVersion: 1.2.3\n",
+    },
+  });
+  const report = await parse(bytes, {
+    path: `/artifacts/${PYTHON_WHEEL_FIXTURE_NAME.replace("demo_pkg", "DEMO.pkg")}`,
+  });
+  expect(report.filename?.distribution).toBe("DEMO.pkg");
+  expect(report.metadata?.name).toBe("Demo.-_Pkg");
+  expect(report.limitations).not.toContain(
+    WHEEL_LIMITATIONS.distributionMismatch,
+  );
+});
+
+it("does not guess a distribution when the Name header is ambiguous", async () => {
+  const bytes = await pythonWheelFixture({
+    members: {
+      [`${DIST_INFO}/METADATA`]:
+        "Metadata-Version: 2.1\nName: one\nName: two\nVersion: 1.2.3\n",
+    },
+  });
+  const report = await parse(bytes);
+  expect(report.metadata?.name).toBeNull();
+  expect(report.limitations).not.toContain(
+    WHEEL_LIMITATIONS.distributionMismatch,
+  );
+});
+
+it.each([
+  ["7", "8", true],
+  ["007a", "7a", false],
+  ["7a", "7A", true],
+  ["9007199254740992", "9007199254740993", true],
+] as const)(
+  "compares wheel build %s in the file name with Build %s without changing either spelling",
+  async (named, declared, mismatch) => {
+    const bytes = await pythonWheelFixture({
+      members: {
+        [`${DIST_INFO}/WHEEL`]: `Wheel-Version: 1.0\nRoot-Is-Purelib: false\nBuild: ${declared}\nTag: py3-none-any\n`,
+      },
+    });
+    const report = await parse(bytes, {
+      path: `/artifacts/demo_pkg-1.2.3-${named}-py3-none-any.whl`,
+    });
+    expect(report.filename?.build).toBe(named);
+    expect(report.wheel?.build).toBe(declared);
+    expect(report.limitations.includes(WHEEL_LIMITATIONS.buildMismatch)).toBe(
+      mismatch,
+    );
+    expect(report.limitations).not.toContain(WHEEL_LIMITATIONS.tagMismatch);
+    expect(report.coverage.status).toBe("complete");
+  },
+);
+
+it("does not choose a repeated Build field for comparison with the file name", async () => {
+  const bytes = await pythonWheelFixture({
+    members: {
+      [`${DIST_INFO}/WHEEL`]:
+        "Wheel-Version: 1.0\nRoot-Is-Purelib: false\nBuild: 8\nBuild: 9\nTag: py3-none-any\n",
+    },
+  });
+  const report = await parse(bytes, {
+    path: "/artifacts/demo_pkg-1.2.3-7-py3-none-any.whl",
+  });
+  expect(report.wheel?.build).toBeNull();
+  expect(report.limitations).toContain(
+    WHEEL_LIMITATIONS.repeatedFields(`${DIST_INFO}/WHEEL`, ["build"]),
+  );
+  expect(report.limitations).not.toContain(WHEEL_LIMITATIONS.buildMismatch);
+});
 
 it("compares expanded wheel tags without losing their original spelling", async () => {
   const tags = ["py2-NONE-Any", "Py3-none-ANY", "py3-none-any"];

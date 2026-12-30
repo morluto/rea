@@ -201,6 +201,16 @@
       "reason": "Duplicate-blob verification work is bounded by the carrier's own file size, so the bound grows with the admitted input."
     }
   },
+  "src/binaryNinja/BinaryNinjaOperationRunner.ts": {
+    "\"The Node.js buffer length limit\"": {
+      "class": "representation",
+      "reason": "A declared Binary Ninja string is read into one Node.js Buffer, which cannot represent more than buffer.constants.MAX_LENGTH bytes."
+    },
+    "\"The Node.js string length limit\"": {
+      "class": "representation",
+      "reason": "Each decoded string and each joined rendering must fit in one JavaScript string, whose length is bounded by the running Node.js buffer.constants.MAX_STRING_LENGTH."
+    }
+  },
   "src/browser/WebBundleAnalysisWorker.ts": {
     "\"The web-bundle worker transfer allowance\"": {
       "class": "pending",
@@ -315,13 +325,6 @@
       "reason": "`fixedNativeAllowance` relays the allowance its caller names."
     }
   },
-  "src/domain/pngVisualDiff.ts": {
-    "\"The screenshot comparison working-memory allowance\"": {
-      "class": "pending",
-      "issue": 14234,
-      "reason": "The 256 MiB PNG comparison memory estimate is an REA policy without a per-call control; this refusal previously had only prose recovery."
-    }
-  },
   "src/domain/xmlDocument.ts": {
     "XML_ELEMENT_DEPTH_ALLOWANCE.name": {
       "class": "representation",
@@ -380,6 +383,10 @@
     "\"The GPU parser syntax allowance\"": {
       "class": "representation",
       "reason": "Fallback fixed parser syntax ceiling (such as 128 tokens per PTX parameter declaration) so unmapped parser BinaryResourceFailure values stay inside the Result error contract."
+    },
+    "`${parameter} maximum`": {
+      "class": "forwarding",
+      "reason": "Reports the existing GPU parameter maximum and unit from gpuCodeObjectsBudgetLimit when a measured requirement exceeds the accepted range. The provider sets no new budget."
     }
   },
   "src/hopper/HopperCallerReconciliation.ts": {
@@ -488,18 +495,13 @@
     "allowance(maximum)": {
       "class": "pending",
       "issue": 14235,
-      "reason": "Model header, report, representation, exact-offset and nesting allowances are REA resource policies without a per-call control."
+      "reason": "Model header, exact-offset and nesting allowances are REA resource policies without a per-call control."
     }
   },
   "src/model/PytorchArtifactReader.ts": {
     "\"The PyTorch ZIP expansion allowance (derived from the archive size)\"": {
       "class": "derived",
       "reason": "The PyTorch reader derives the ZIP expansion allowance from the admitted archive size."
-    },
-    "\"The PyTorch ZIP metadata read allowance\"": {
-      "class": "pending",
-      "issue": 14235,
-      "reason": "PyTorch ZIP metadata reads share the model report byte allowance and have no independent control."
     }
   },
   "src/native/LldbCallTracer.ts": {
@@ -536,6 +538,10 @@
     }
   },
   "src/native/apple/ProvisioningProfileProvider.ts": {
+    "`${name} maximum`": {
+      "class": "forwarding",
+      "reason": "Reports the existing provisioningProfileBudgetLimit maximum and unit when the known profile size or IPA entry count exceeds the accepted parameter range."
+    },
     "`The ${name.replaceAll(\"-\", \" \")} allowance`": {
       "class": "pending",
       "issue": 14235,
@@ -589,6 +595,12 @@
       "reason": "PE structural and retained-text allowances are resource policies (the PE file-size admission is #14167)."
     }
   },
+  "src/native/pe/PeResourcesProvider.ts": {
+    "\"max_entries maximum\"": {
+      "class": "forwarding",
+      "reason": "Reports the maximum and unit from the existing PE resource entry parameter when the next directory cannot fit the accepted range."
+    }
+  },
   "src/pcap/PcapCommand.ts": {
     "\"The packet-tool output capture allowance\"": {
       "class": "protocol",
@@ -623,7 +635,7 @@
   "src/providers/Utf8McpResponse.ts": {
     "`The ${label} message allowance of ${String(limit)} bytes`": {
       "class": "protocol",
-      "reason": "REA bounds each MCP message an upstream HTTP server (IDA, JEB, agentenv driver) sends, the whole JSON body or one SSE event, at the consumer's fixed message size before the SDK buffers or parses it, matching the stdio frame bound; the transport, not the analysis, sets it."
+      "reason": "REA bounds each MCP message an upstream HTTP server (IDA, JEB, Binary Ninja, agentenv driver) sends, the whole JSON body or one SSE event, at the consumer's fixed message size before the SDK buffers or parses it, matching the stdio frame bound; the transport, not the analysis, sets it."
     }
   },
   "src/resources/artifactReadBudget.ts": {

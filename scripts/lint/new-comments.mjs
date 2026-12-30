@@ -441,7 +441,9 @@ async function prose(path, source) {
 }
 
 const args = process.argv.slice(2);
-const repo = gitRepository();
+const repo = gitRepository(process.cwd(), {
+  prefetch: process.env.CI_PREFETCH_SOURCES === "true",
+});
 if (args[0] === "--audit") {
   for (const path of repo.listFiles("HEAD", args.slice(1)).filter(isSource)) {
     if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) continue;
@@ -462,12 +464,12 @@ if (args[0] === "--audit") {
   const changes = [...repo.changedSources(base, staged)].filter(([path]) =>
     isSource(path),
   );
-  const ids = new Set();
-  for (const [, { oldPath, oldId, newId }] of changes) {
-    if (isSource(oldPath)) ids.add(oldId);
-    if (staged) ids.add(newId);
+  const pathsById = new Map();
+  for (const [path, { oldPath, oldId, newId }] of changes) {
+    if (isSource(oldPath)) pathsById.set(oldId, oldPath);
+    if (staged) pathsById.set(newId, path);
   }
-  const blobs = repo.readChangedBlobs([...ids], staged);
+  const blobs = repo.readChangedBlobs(base, staged, pathsById);
   for (const [path, { oldPath, oldId, newId }] of changes) {
     if (!staged && !lstatSync(path).isFile()) continue;
     const source = staged ? blobs.get(newId) : readFileSync(path, "utf8");

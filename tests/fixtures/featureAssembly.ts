@@ -24,6 +24,7 @@ export interface FeatureAssemblyOptions {
   readonly brokenUseSignature?: boolean;
   readonly wideCallees?: { readonly count: number; readonly params: number };
   readonly coreLibrary?: boolean;
+  readonly extraEnumCalls?: number;
 }
 
 export const featureAssembly = (
@@ -56,6 +57,11 @@ export const featureAssembly = (
     [0x2b, 0x01], // 29: br.s 32
     [0x1b], // 31: ldc.i4.5
     [0x28, ...use], // 32: call Use(Mode), a join: not attributed
+    ...Array.from({ length: options.extraEnumCalls ?? 0 }, (_, index) => [
+      index % 2 === 0 ? 0x16 : 0x1b,
+      0x28,
+      ...use,
+    ]),
     ...wideCalls,
     [0x2a], // 37: ret
   ].flat();

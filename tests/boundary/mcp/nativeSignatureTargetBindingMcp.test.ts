@@ -21,6 +21,7 @@ import { NativeFixtureRunner } from "../../fixtures/nativeCommands.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
 
 it("keeps admitted bundle facts in a completed signature report when cleanup must retry", async () => {
   const root = await createTestTempDirectory("rea-bundle-signature-retry-");
@@ -137,7 +138,6 @@ it("keeps a failed snapshot descriptor and root together through MCP close and r
   );
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
-  const original = OwnedFileHandle.prototype.close;
   let blocked: OwnedFileHandle | undefined;
   let allowClose = false;
   let close: ReturnType<typeof vi.spyOn> | undefined;
@@ -148,14 +148,12 @@ it("keeps a failed snapshot descriptor and root together through MCP close and r
       (await client.callTool({ name: "open_binary", arguments: { path } }))
         .isError,
     ).not.toBe(true);
-    close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(function (this: OwnedFileHandle) {
-        blocked ??= this;
-        if (this === blocked && !allowClose)
-          return Promise.reject(new Error("snapshot descriptor close denied"));
-        return original.call(this);
-      });
+    close = interceptFileCloses(({ owner, close }) => {
+      blocked ??= owner;
+      if (owner === blocked && !allowClose)
+        return Promise.reject(new Error("snapshot descriptor close denied"));
+      return close();
+    });
     for (const name of [
       "inspect_signature",
       "inspect_signature",

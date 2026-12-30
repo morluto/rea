@@ -3,11 +3,19 @@ import type { PeSectionBytes } from "./PeSectionBytes.js";
 const IMAGE_FILE_MACHINE_I386 = 0x14c;
 const IMAGE_FILE_MACHINE_AMD64 = 0x8664;
 const IMAGE_FILE_MACHINE_ARM64 = 0xaa64;
+const ARM64_RETURN = 0xd65f03c0;
+const ARM64_CLEAR_RESULT = 0xd2800000;
 const MAXIMUM_JUMPS = 8;
 
 export type PeCodeStub =
   | { readonly kind: "returns-address"; readonly rva: number }
   | { readonly kind: "indirect-jump"; readonly slotRva: number }
+  | {
+      readonly kind: "returns-loaded";
+      readonly rva: number;
+      readonly slotRva: number;
+    }
+  | { readonly kind: "returns-null"; readonly rva: number }
   | { readonly kind: "code"; readonly rva: number };
 
 type DecodedStub =
@@ -44,6 +52,8 @@ const decodeArm64 = (
       rva: rva + signExtend(first & 0x3ffffff, 26) * 4,
     };
   const second = sections.u32(rva + 4);
+  if (first === ARM64_CLEAR_RESULT && second === ARM64_RETURN)
+    return { kind: "returns-null", rva };
   const third = sections.u32(rva + 8);
   const target = arm64PageOffset(rva, first);
   if (second === null || third === null || target === null) return null;
@@ -54,15 +64,16 @@ const decodeArm64 = (
   if (
     (second & 0xffc00000) >>> 0 === 0x91000000 &&
     destination === 0 &&
-    third === 0xd65f03c0
+    third === ARM64_RETURN
   )
     return { kind: "returns-address", rva: target.page + immediate };
-  if (
-    (second & 0xffc00000) >>> 0 === 0xf9400000 &&
-    third === (0xd61f0000 | (destination << 5)) >>> 0
-  )
-    return { kind: "indirect-jump", slotRva: target.page + immediate * 8 };
-  return null;
+  if ((second & 0xffc00000) >>> 0 !== 0xf9400000) return null;
+  const slotRva = target.page + immediate * 8;
+  if (destination === 0 && third === ARM64_RETURN)
+    return { kind: "returns-loaded", rva, slotRva };
+  return third === (0xd61f0000 | (destination << 5)) >>> 0
+    ? { kind: "indirect-jump", slotRva }
+    : null;
 };
 
 const decodeX86 = (
@@ -83,10 +94,19 @@ const decodeX86 = (
       ? null
       : { kind: "jump", rva: rva + 2 + signExtend(displacement, 8) };
   }
+  if (
+    opcode === 0x33 &&
+    sections.u8(rva + 1) === 0xc0 &&
+    sections.u8(rva + 2) === 0xc3
+  )
+    return { kind: "returns-null", rva };
   if (machine === IMAGE_FILE_MACHINE_I386) {
-    if (opcode === 0xb8 && sections.u8(rva + 5) === 0xc3) {
+    if ((opcode === 0xb8 || opcode === 0xa1) && sections.u8(rva + 5) === 0xc3) {
       const target = sections.pointer(rva + 1);
-      return target === null ? null : { kind: "returns-address", rva: target };
+      if (target === null) return null;
+      return opcode === 0xb8
+        ? { kind: "returns-address", rva: target }
+        : { kind: "returns-loaded", rva, slotRva: target };
     }
     if (opcode === 0xff && sections.u8(rva + 1) === 0x25) {
       const target = sections.pointer(rva + 2);
@@ -97,16 +117,19 @@ const decodeX86 = (
     return null;
   }
   const rexPrefixed = opcode === 0x48;
+  const operation = sections.u8(rva + 1);
   if (
     rexPrefixed &&
-    sections.u8(rva + 1) === 0x8d &&
+    (operation === 0x8d || operation === 0x8b) &&
     sections.u8(rva + 2) === 0x05 &&
     sections.u8(rva + 7) === 0xc3
   ) {
     const displacement = sections.i32(rva + 3);
-    return displacement === null
-      ? null
-      : { kind: "returns-address", rva: rva + 7 + displacement };
+    if (displacement === null) return null;
+    const target = rva + 7 + displacement;
+    return operation === 0x8d
+      ? { kind: "returns-address", rva: target }
+      : { kind: "returns-loaded", rva, slotRva: target };
   }
   const start = rexPrefixed ? rva + 1 : rva;
   if (sections.u8(start) !== 0xff || sections.u8(start + 1) !== 0x25)
@@ -122,21 +145,99 @@ export const peCodeStubMachine = (machine: number): boolean =>
   machine === IMAGE_FILE_MACHINE_AMD64 ||
   machine === IMAGE_FILE_MACHINE_ARM64;
 
+const X86_THIS_ADJUSTMENTS = [
+  { prefix: [0x83, 0xe9], bytes: 3 },
+  { prefix: [0x81, 0xe9], bytes: 6 },
+  { prefix: [0x83, 0x6c, 0x24, 0x04], bytes: 5 },
+  { prefix: [0x81, 0x6c, 0x24, 0x04], bytes: 8 },
+];
+const X64_THIS_ADJUSTMENTS = [
+  { prefix: [0x48, 0x83, 0xe9], bytes: 4 },
+  { prefix: [0x48, 0x81, 0xe9], bytes: 7 },
+];
+
+const thisAdjustmentBytes = (
+  sections: PeSectionBytes,
+  machine: number,
+  rva: number,
+): number => {
+  if (machine === IMAGE_FILE_MACHINE_ARM64) {
+    const instruction = sections.u32(rva);
+    return instruction !== null &&
+      (instruction & 0xff8003ff) >>> 0 === 0xd1000000
+      ? 4
+      : 0;
+  }
+  const forms =
+    machine === IMAGE_FILE_MACHINE_I386
+      ? X86_THIS_ADJUSTMENTS
+      : X64_THIS_ADJUSTMENTS;
+  return (
+    forms.find(({ prefix }) =>
+      prefix.every((byte, index) => sections.u8(rva + index) === byte),
+    )?.bytes ?? 0
+  );
+};
+
+const decodeStub = (
+  sections: PeSectionBytes,
+  machine: number,
+  rva: number,
+): DecodedStub | null => {
+  const decode = (start: number): DecodedStub | null =>
+    machine === IMAGE_FILE_MACHINE_ARM64
+      ? decodeArm64(sections, start)
+      : decodeX86(sections, machine, start);
+  const adjustment = thisAdjustmentBytes(sections, machine, rva);
+  if (adjustment === 0) return decode(rva);
+  const adjusted = decode(rva + adjustment);
+  return adjusted?.kind === "jump" || adjusted?.kind === "indirect-jump"
+    ? adjusted
+    : null;
+};
+
+interface PeCodeEnd {
+  readonly rva: number;
+  readonly decoded: Exclude<DecodedStub, { kind: "jump" }> | null;
+}
+
+const followPeJumps = (
+  sections: PeSectionBytes,
+  machine: number,
+  start: number,
+): PeCodeEnd => {
+  let rva = start;
+  for (let jumps = 0; jumps < MAXIMUM_JUMPS; jumps++) {
+    const decoded = decodeStub(sections, machine, rva);
+    if (decoded?.kind !== "jump") return { rva, decoded };
+    if (!sections.executable(decoded.rva)) return { rva, decoded: null };
+    rva = decoded.rva;
+  }
+  return { rva: start, decoded: null };
+};
+
 export const resolvePeCodeStub = (
   sections: PeSectionBytes,
   machine: number,
   start: number,
 ): PeCodeStub => {
-  let rva = start;
-  for (let jumps = 0; jumps < MAXIMUM_JUMPS; jumps++) {
-    const decoded =
-      machine === IMAGE_FILE_MACHINE_ARM64
-        ? decodeArm64(sections, rva)
-        : decodeX86(sections, machine, rva);
-    if (decoded === null) return { kind: "code", rva };
-    if (decoded.kind !== "jump") return decoded;
-    if (!sections.executable(decoded.rva)) return { kind: "code", rva };
-    rva = decoded.rva;
-  }
-  return { kind: "code", rva: start };
+  const { rva, decoded } = followPeJumps(sections, machine, start);
+  return decoded ?? { kind: "code", rva };
+};
+
+export interface PeCodeTarget {
+  readonly rva: number;
+  readonly importSlotRva: number | null;
+}
+
+export const resolvePeCodeTarget = (
+  sections: PeSectionBytes,
+  machine: number,
+  start: number,
+): PeCodeTarget => {
+  const { rva, decoded } = followPeJumps(sections, machine, start);
+  return {
+    rva,
+    importSlotRva: decoded?.kind === "indirect-jump" ? decoded.slotRva : null,
+  };
 };

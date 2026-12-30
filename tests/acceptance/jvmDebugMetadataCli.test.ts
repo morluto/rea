@@ -1,3 +1,4 @@
+import { cancelledToolCall } from "../support/mcp/cancelledToolCall.js";
 import {
   TextReader,
   Uint8ArrayReader,
@@ -6,15 +7,24 @@ import {
 } from "@zip.js/zip.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { contractNamed } from "../../src/cli/contractCliDescription.js";
 import { JVM_DEBUG_METADATA_TOOL_CONTRACTS } from "../../src/contracts/java/jvmDebugMetadataToolContracts.js";
+import { isRecord } from "../../src/kernel/isRecord.js";
+import { createServer } from "../../src/server/createServer.js";
+import { ToolResultDelivery } from "../../src/server/ToolResultDelivery.js";
+import { createTestBinarySession } from "../fixtures/binarySession.js";
 import { sha256Hex } from "../../src/kernel/sha256Hex.js";
 import { jvmDebugClass } from "../fixtures/jvmDebugClass.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
-import { parseMcpToolError } from "../fixtures/mcpToolError.js";
+import {
+  parseCancelledMcpDelivery,
+  parseMcpToolError,
+} from "../fixtures/mcpToolError.js";
 import { createTestTempFile } from "../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../support/cli/cliFixture.js";
+import { closedAfterTest } from "../support/closedAfterTest.js";
+import { callStructured, mcpTest } from "../support/mcp/mcpFixture.js";
 
 const contract = contractNamed(
   JVM_DEBUG_METADATA_TOOL_CONTRACTS,
@@ -22,10 +32,109 @@ const contract = contractNamed(
 );
 const command = "inspect-jvm-debug-metadata";
 
+mcpTest(
+  "stops projecting JVM local-variable rows when the MCP caller cancels",
+  async ({ mcp }) => {
+    const session = createTestBinarySession(() => {
+      throw new Error("JVM debug metadata must not start a deep provider");
+    });
+    closedAfterTest(session);
+    const client = await mcp.connect(
+      createServer({ kind: "session", session }),
+    );
+    const count = 520;
+    const bytes = jvmDebugClass({
+      maxLocals: count + 2,
+      locals: Array.from({ length: count }, (_, i) => ({
+        slot: i + 2,
+        descriptor: "I",
+        startPc: i,
+        length: 1,
+      })),
+      code: [...Array.from({ length: count }, () => 0), 0xb1],
+    });
+    const path = await createTestTempFile(
+      "rea-jvm-debug-cancel-",
+      "Example.class",
+      bytes,
+    );
+    const request = {
+      name: "inspect_jvm_debug_metadata",
+      arguments: { path, row_limit: count },
+    };
+    const cancelled = cancelledToolCall(client, request);
+    const delivery = vi.spyOn(
+      ToolResultDelivery.prototype,
+      "toPartialErrorToolResult",
+    );
+    const push = Array.prototype.push;
+    const visited = new Set<number>();
+    const scan = vi.spyOn(Array.prototype, "push").mockImplementation(function (
+      this: unknown[],
+      ...values: unknown[]
+    ) {
+      const row = values.length === 1 ? values[0] : undefined;
+      if (
+        isRecord(row) &&
+        row.name === "x" &&
+        row.descriptor === "I" &&
+        typeof row.slot === "number" &&
+        row.slot >= 2 &&
+        row.slot < count + 2 &&
+        row.start_pc === row.slot - 2
+      ) {
+        if (visited.size === 0) {
+          cancelled.cancelNextTurn();
+        }
+        visited.add(row.slot);
+      }
+      return Reflect.apply(push, this, values) as number;
+    });
+    const restore = () => {
+      scan.mockRestore();
+      delivery.mockRestore();
+    };
+    onTestFinished(restore);
+
+    await cancelled.run();
+    const [prepared] = delivery.mock.results;
+    restore();
+    expect.soft(visited.size).toBeLessThan(count);
+    expect(cancelled.replies).toHaveLength(0);
+    if (prepared?.type !== "return")
+      throw new Error("Expected cancellation delivery");
+    const error = parseCancelledMcpDelivery(await prepared.value);
+    expect(error.details?.partial_observation).toEqual({
+      kind: "jvm-debug-artifact",
+      artifact: { path, sha256: sha256Hex(bytes), bytes: bytes.length },
+      selected_entry: null,
+    });
+    await expect(client.ping()).resolves.toEqual({});
+
+    const retry = contract.outputSchema.parse(
+      await callStructured(client, request.name, request.arguments),
+    );
+    expect(
+      retry.normalized_result.methods[0]?.local_variable_table.rows.map(
+        ({ slot }) => slot,
+      ),
+    ).toEqual(Array.from({ length: count }, (_, i) => i + 2));
+  },
+);
+
 const inspectBoth = async (
   cli: TestCli,
   path: string,
-  jarClass?: { readonly internal_name: string; readonly java_release: number },
+  {
+    jarClass,
+    rowLimit,
+  }: {
+    readonly jarClass?: {
+      readonly internal_name: string;
+      readonly java_release: number;
+    };
+    readonly rowLimit?: number;
+  } = {},
 ) => {
   const local = await cli.run({
     arguments: [
@@ -35,6 +144,7 @@ const inspectBoth = async (
       ...(jarClass === undefined
         ? []
         : ["--jar-class", JSON.stringify(jarClass)]),
+      ...(rowLimit === undefined ? [] : ["--row-limit", String(rowLimit)]),
     ],
   });
   expect(local.exitCode, local.stdout + local.stderr).toBe(0);
@@ -42,6 +152,7 @@ const inspectBoth = async (
   const reply = await call("inspect_jvm_debug_metadata", {
     path,
     ...(jarClass === undefined ? {} : { jar_class: jarClass }),
+    ...(rowLimit === undefined ? {} : { row_limit: rowLimit }),
   });
   expect(reply.isError, JSON.stringify(reply.content)).not.toBe(true);
   const evidence = contract.outputSchema.parse(local.json);
@@ -80,8 +191,7 @@ cliTest(
       [17, 11, "META-INF/versions/11/Example.class", effective],
     ] as const) {
       const report = await inspectBoth(cli, path, {
-        internal_name: "Example",
-        java_release,
+        jarClass: { internal_name: "Example", java_release },
       });
       expect(report.artifact).toEqual({
         path,
@@ -190,13 +300,13 @@ cliTest(
 cliTest(
   "reads compiler-emitted JVM debug metadata from loose classes through CLI and stdio MCP",
   async ({ cli }) => {
-    const bytes = jvmDebugClass();
+    const bytes = jvmDebugClass({ additionalLines: [2] });
     const path = await createTestTempFile(
       "rea-jvm-debug-class-",
       "Example.class",
       bytes,
     );
-    const report = await inspectBoth(cli, path);
+    const report = await inspectBoth(cli, path, { rowLimit: 1 });
     expect(report.artifact.sha256).toBe(sha256Hex(bytes));
     expect(report.selected_entry).toBeNull();
     expect(report.source_file).toEqual({
@@ -206,7 +316,8 @@ cliTest(
     expect(report.methods[0]).toMatchObject({
       name: "run",
       descriptor: "(J)V",
-      state: "present",
+      state: "partial",
+      line_number_table: { next_row_offset: 1, rows: [{ line_number: 1 }] },
     });
   },
 );
@@ -261,8 +372,7 @@ cliTest.skipIf(real_root === undefined)(
   async ({ cli }) => {
     if (real_root === undefined) throw new Error("Missing JDK fixture root");
     const jar = await inspectBoth(cli, join(real_root, "library.jar"), {
-      internal_name: "example/Version",
-      java_release: 17,
+      jarClass: { internal_name: "example/Version", java_release: 17 },
     });
     const effective = await readFile(join(real_root, "17.class"));
     expect(jar.selected_entry).toEqual({

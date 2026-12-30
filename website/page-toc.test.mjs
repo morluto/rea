@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { articlePage, openPage, origin } from "./page-fixture.mjs";
-import { chromium } from "playwright-core";
+import {
+  articlePage,
+  openPage,
+  origin,
+  closePagesAfter,
+  launchBrowser,
+} from "./page-fixture.mjs";
+
+const browser = await launchBrowser();
 
 const body = articlePage(
   ["first", "second", "third"]
@@ -13,14 +20,10 @@ const body = articlePage(
 );
 
 await test("copying a section link updates the current contents entry", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await browser.newPage({
     viewport: { width: 1440, height: 900 },
   });
-  t.after(() => page.close());
   await openPage(page, body);
   await page.locator(".toc a").first().waitFor();
   await page.evaluate(() => {
@@ -73,12 +76,8 @@ await test("copying a section link updates the current contents entry", async (t
 });
 
 await test("a late clipboard result does not replace the latest section link status", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await browser.newPage();
-  t.after(() => page.close());
   await openPage(page, body);
   await page.locator(".anchor-btn").first().waitFor();
   const writes = await page.evaluate(() => {
@@ -137,12 +136,8 @@ await test("a late clipboard result does not replace the latest section link sta
 });
 
 await test("contents and copy labels use visible heading text and image alternatives", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await browser.newPage();
-  t.after(() => page.close());
   const body = `<!doctype html><html lang="en"><head><script src="/assets/page.js" type="module"></script></head><body><main id="main"><article class="article">
 <section class="article-section" id="first"><h2>First<script type="application/json">{"id":1}</script><noscript>Fallback</noscript><svg aria-label=""><style>.mark{fill:red}</style></svg></h2><p>One.</p></section>
 <section class="article-section" id="keys"><h2>Press <img src="key.png" alt="Enter"><img hidden src="old.png" alt="Old"></h2><p>Two.</p></section>
@@ -218,12 +213,8 @@ await test("contents and copy labels use visible heading text and image alternat
 });
 
 await test("copy controls keep heading accessible names unchanged", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await browser.newPage();
-  t.after(() => page.close());
   const namedBody = body
     .replace("<h2>first</h2>", '<h2 aria-label="Opening title">first</h2>')
     .replace(
@@ -247,12 +238,8 @@ await test("copy controls keep heading accessible names unchanged", async (t) =>
 });
 
 await test("contents omit headings without a visible label", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await browser.newPage();
-  t.after(() => page.close());
   const sections = ["first", "second", "third"]
     .map(
       (id) =>
@@ -279,12 +266,8 @@ await test("contents omit headings without a visible label", async (t) => {
 });
 
 await test("contents omit headings in hidden sections", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await browser.newPage();
-  t.after(() => page.close());
   const sections =
     ["first", "second", "third"]
       .map(
@@ -317,10 +300,7 @@ await test("contents omit headings in hidden sections", async (t) => {
 });
 
 await test("reading progress adjusts when a disclosure adds content below the reader", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await browser.newPage({
     viewport: { width: 1000, height: 600 },
   });
@@ -353,12 +333,8 @@ await test("reading progress adjusts when a disclosure adds content below the re
 });
 
 await test("contents use each section's own visible heading", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await browser.newPage();
-  t.after(() => page.close());
   const sections =
     ["first", "second", "third"]
       .map(
@@ -407,12 +383,8 @@ await test("contents use each section's own visible heading", async (t) => {
 });
 
 await test("contents skip closed disclosure headings and keep summary headings", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await browser.newPage();
-  t.after(() => page.close());
   const sections =
     ["first", "second", "third"]
       .map(
@@ -441,10 +413,7 @@ await test("contents skip closed disclosure headings and keep summary headings",
 });
 
 await test("contents track sections displaced by a disclosure without scrolling", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await browser.newPage();
   await openPage(
     page,
@@ -471,3 +440,5 @@ await test("contents track sections displaced by a disclosure without scrolling"
   await page.locator("summary").click();
   await expectCurrent("second");
 });
+
+await browser.close();

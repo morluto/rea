@@ -20,13 +20,9 @@ import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
 
-it.each([
-  { profile: "compact", state: "supported" },
-  { profile: "compact", state: "unknown" },
-  { profile: "compact", state: "unavailable" },
-] as const)(
-  "reports $state value flow without a resolver in $profile MCP",
-  async ({ profile, state }) => {
+it.each(["supported", "unknown", "unavailable"] as const)(
+  "reports %s value flow without a resolver in MCP",
+  async (state) => {
     const target = join(
       await createTestTempDirectory("flow-capability-"),
       "fixture.com",
@@ -95,8 +91,7 @@ it.each([
       serverOptions: {
         environment: {
           ...process.env,
-          REA_MCP_INPUT_SCHEMA_PROFILE: profile,
-          REA_MCP_OUTPUT_SCHEMA_PROFILE: profile,
+          REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
         },
       },
     });

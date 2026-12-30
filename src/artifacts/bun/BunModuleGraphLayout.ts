@@ -15,7 +15,7 @@ import {
   peSectionTableExtent,
   readPeSectionHeader,
 } from "../../domain/peSectionHeader.js";
-import { readElfHeaderFacts } from "../../domain/elfFixedHeader.js";
+import { readElfFixedHeader } from "../../domain/elfFixedHeader.js";
 import { readElfRawTableDeclarations } from "../../domain/elfRawTableDeclarations.js";
 import {
   elfSectionHeaderWidth,
@@ -672,7 +672,7 @@ const machOClaims = async (
     abortIfNeeded(signal);
     const read = cursor.read(commands.subarray(cursor.nextOffset));
     if (!read.ok) {
-      framingFailure = read.error;
+      framingFailure = read.error.message;
       break;
     }
     const { command: cmd, offset, size } = read.value;
@@ -876,7 +876,7 @@ const elfClaims = async (
   const fileSize = input.size;
   const header = await tryRead(input, 0, 64, fileSize, signal);
   if (header === null) return [];
-  const format = readElfHeaderFacts(header, fileSize);
+  const format = readElfFixedHeader(header, fileSize);
   if (!format.ok) return [];
   const { elfClass, byteOrder } = format.value;
   const declarations = readElfRawTableDeclarations(header, format.value);

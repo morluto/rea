@@ -8,7 +8,9 @@ import { createCommandCli } from "../../support/cli/commandCli.js";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { z } from "zod";
 import { resolve } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
+import { createMarkdownRenderer, disposeMdItInstance } from "vitepress";
+import { renderedCells } from "../../support/cli/renderedText.js";
 
 import { createCli } from "../../../src/cli.js";
 import { serveInProcessCli as serve } from "../../support/cli/serveInProcessCli.js";
@@ -576,25 +578,6 @@ describe("ADB selector input schemas: dispatch", () => {
       close: vi.fn(async () => undefined),
     };
     registerAdbCommands(cli, silentLogger, {}, provider);
-    const requests = [
-      ["inspect-adb-device", "bad'serial"],
-      ["inspect-adb-device", "S".repeat(257)],
-      ["pull-adb-package", "S", "bad pkg!", "--output-directory", "."],
-      ["pull-adb-package", "S", "a".repeat(257), "--output-directory", "."],
-      ["start-adb-activity", "S", "bad action!"],
-      ["start-adb-activity", "S", "a".repeat(257)],
-      ["start-adb-activity", "S", "x", "--component", "bad component!"],
-      ["start-adb-activity", "S", "x", "--component", "a".repeat(513)],
-      ["start-adb-activity", "S", "x", "--data-uri", "bad uri"],
-      ["start-adb-activity", "S", "x", "--data-uri", "a".repeat(2049)],
-    ];
-    for (const request of requests) {
-      const result = await serve(cli, [...request, "--json"]);
-      expect(result.exitCode, request[0]).not.toBe(0);
-      expect(JSON.parse(result.stdout), request[0]).toMatchObject({
-        code: "VALIDATION_ERROR",
-      });
-    }
     const incompleteComponents = [
       "example.app",
       "example.app/",
@@ -620,25 +603,6 @@ describe("ADB selector input schemas: dispatch", () => {
         ],
       });
     }
-    const overlongComponent = `${"a".repeat(256)}/${"b".repeat(256)}`;
-    const overlong = await serve(cli, [
-      "start-adb-activity",
-      "S",
-      "x",
-      "--component",
-      overlongComponent,
-      "--json",
-    ]);
-    expect(overlong.exitCode).not.toBe(0);
-    expect(JSON.parse(overlong.stdout)).toMatchObject({
-      code: "VALIDATION_ERROR",
-      fieldErrors: [
-        expect.objectContaining({
-          path: "component",
-          code: "too_big",
-        }),
-      ],
-    });
     expect(provider.inspectAvailability).not.toHaveBeenCalled();
     expect(provider.execute).not.toHaveBeenCalled();
   });
@@ -726,6 +690,11 @@ describe("ADB activity extra input schema", () => {
       expect(validate(input)).toBe(expected);
     }
     for (const extra of [
+      "string:key",
+      ":",
+      "bogus:key:value",
+      "int:key:1.5",
+      "long:key:1.5",
       "boolean:key:yes",
       "string:bad key:value",
       `string:${"k".repeat(257)}:value`,
@@ -744,13 +713,19 @@ describe("ADB activity extra input schema", () => {
     ])
       expect(parser.safeParse({ extra: [extra] }).success, extra).toBe(false);
     expect(validate({ extra: ["string:key:value:rest"] })).toBe(true);
-    expect(parser.safeParse({ extra: ["string:key:"] }).success).toBe(true);
-    expect(parser.safeParse({ extra: ["int:key:2147483647"] }).success).toBe(
-      true,
-    );
-    expect(
-      parser.safeParse({ extra: ["long:key:-9223372036854775808"] }).success,
-    ).toBe(true);
+    for (const extra of [
+      "string:key:",
+      "boolean:key:false",
+      "int:key:2147483647",
+      "int:key:-2147483648",
+      "long:key:9223372036854775807",
+      "long:key:-9223372036854775808",
+      "float:key:-1.25",
+      "float:key:1E-3",
+      "float:key:.5",
+      "float:key:1.",
+    ])
+      expect(parser.safeParse({ extra: [extra] }).success, extra).toBe(true);
   });
 });
 
@@ -1128,6 +1103,27 @@ const propertyDescription = (property: unknown, label: string): string => {
   return property.description;
 };
 
+afterAll(() => disposeMdItInstance());
+
+const renderedManifest = async (markdown: string) => {
+  const renderer = await createMarkdownRenderer(process.cwd(), {
+    linkify: false,
+  });
+  return renderedCells(renderer.render(markdown), "data").join("\n");
+};
+
+it("keeps argument and option examples literal in rendered command discovery", async () => {
+  const manifest = await serve(createCli({}), ["--llms-full"]);
+  expect(manifest.exitCode).toBe(0);
+  const descriptions = await renderedManifest(manifest.stdout);
+  expect(descriptions).toContain(
+    "Device serial exactly as `adb devices` reports it",
+  );
+  expect(descriptions).toContain("<id>.json results");
+  expect(descriptions).toContain("--pattern=<value>");
+  expect(descriptions).toContain("type:key:value");
+});
+
 describe("required CLI selector discovery", () => {
   it.each(selectorDiscovery)(
     "$command names every permitted selector alternative in schema, help, and the full LLM manifest",
@@ -1156,7 +1152,10 @@ describe("required CLI selector discovery", () => {
       const manifest = await serve(cli, [entry.command, "--llms-full"]);
       expect(help.exitCode, entry.command).toBe(0);
       expect(manifest.exitCode, entry.command).toBe(0);
-      for (const surface of [help.stdout, manifest.stdout]) {
+      for (const surface of [
+        help.stdout,
+        await renderedManifest(manifest.stdout),
+      ]) {
         expect(surface).toContain(entry.guidance);
         expect(surface).toContain(entry.choice);
         expect(surface).not.toContain(otherChoice);

@@ -4,10 +4,7 @@ import { z } from "zod";
 
 import { uniqueSorted } from "../domain/canonicalOrdering.js";
 import type { Evidence } from "../domain/evidence.js";
-import {
-  cachedImmutableJsonIndex,
-  isImmutableJsonSnapshot,
-} from "../domain/immutableJson.js";
+import { isImmutableJsonSnapshot } from "../domain/immutableJson.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type {
   AnalysisOperationPort,
@@ -21,6 +18,7 @@ import type { BinarySessionPort } from "../application/binary/BinarySessionPort.
 import type { PromptCompletionKind } from "../contracts/promptContracts.js";
 import { listProceduresFact } from "../domain/native/nativeOperationFacts.js";
 import { SharedStartupAttempt } from "../process/SharedStartupAttempt.js";
+import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
 import { currentMcpRequestSignal } from "./ErrorEvidenceTransport.js";
 import { parseArtifactInventoryEvidenceSteps } from "../domain/artifactInventoryEvidence.js";
 import { EvidenceIntegrityError } from "../domain/evidenceErrors.js";
@@ -198,14 +196,16 @@ const providerCandidates = async (
   return ["auto", ...candidates];
 };
 
-const retainedCompletion = <Value>(read: (record: Evidence) => Value) => {
-  const cached = cachedImmutableJsonIndex(read);
-  return (record: Evidence) => cached(record) ?? read(record);
-};
+const completedCaptureValidity = new WeakMap<Evidence, boolean>();
 
-const isValidCapture = retainedCompletion(
-  (record) => parseProcessCaptureEvidence(record).ok,
-);
+const isValidCapture = (record: Evidence): boolean => {
+  const cached = completedCaptureValidity.get(record);
+  if (cached !== undefined) return cached;
+  const valid = parseProcessCaptureEvidence(record).ok;
+  if (isImmutableJsonSnapshot(record))
+    completedCaptureValidity.set(record, valid);
+  return valid;
+};
 
 const evidenceIdCandidates = async (
   kind: "evidence" | "capture",
@@ -222,12 +222,16 @@ const evidenceIdCandidates = async (
       await yieldToEventLoop();
       if (isAborted(signal)) return [];
     }
-    if (kind === "capture" && !matchesProcessCaptureWorkflow(record)) continue;
-    if (
-      record.evidence_id.startsWith(prefix) &&
-      (kind === "evidence" || isValidCapture(record))
-    )
-      matches.push(record.evidence_id);
+    if (!record.evidence_id.startsWith(prefix)) continue;
+    if (kind === "capture") {
+      if (!matchesProcessCaptureWorkflow(record)) continue;
+      if (signal !== undefined && !completedCaptureValidity.has(record)) {
+        await dispatchQueuedInterrupts();
+        if (isAborted(signal)) return [];
+      }
+      if (!isValidCapture(record)) continue;
+    }
+    matches.push(record.evidence_id);
   }
   return matches.sort();
 };

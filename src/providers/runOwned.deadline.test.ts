@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { setImmediate } from "node:timers/promises";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { phaseGate } from "../../tests/support/lifecycleHarness.js";
@@ -232,13 +233,10 @@ it("completes work that finishes within its budget and stops the budget timer", 
 });
 
 it("leaves cleanup incomplete with its leases retained when close outlasts the finalize budget", async () => {
-  let finishClose!: () => void;
-  const closing = new Promise<void>((resolve) => {
-    finishClose = resolve;
-  });
+  const closing = createDeferred<void>();
   let released = false;
   const lease = new AnalysisCleanupLease(async () => {
-    await closing;
+    await closing.promise;
     released = true;
   }, ["/owned/root"]);
   const finalized = await runOwned(async () => ok({ count: 3 }), {
@@ -256,7 +254,7 @@ it("leaves cleanup incomplete with its leases retained when close outlasts the f
   expect(finalized.error.cleanupIncomplete).toBe(true);
   expect(finalized.error.cleanupResources).toEqual(["/owned/root"]);
   expect(released).toBe(false);
-  finishClose();
+  closing.resolve();
   await lease.release();
   expect(released).toBe(true);
   expect(finalized.error.cleanupIncomplete).toBe(false);

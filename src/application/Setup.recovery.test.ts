@@ -163,7 +163,11 @@ describe("setup recovery and readiness guidance", () => {
     host.hopper = "/Applications/Hopper";
     host.doctorHealthy = false;
     const result = await runSetup(
-      { ...options(true), readinessScope: { providers: ["hopper"] } },
+      {
+        ...options(true),
+        installSkill: true,
+        readinessScope: { providers: ["hopper"] },
+      },
       host,
     );
     expect(result.remediation).toBe(
@@ -370,7 +374,7 @@ describe("setup next step", () => {
         scope,
       );
     const result = await runSetup(
-      { ...options(true), installSkill: false },
+      { ...options(true), installSkill: true },
       host,
     );
     expect(result.status).toBe("ready");
@@ -434,7 +438,10 @@ describe("setup next step", () => {
       }
       const host = new Host();
       host.hopper = "/Applications/Hopper";
-      const result = await runSetup(options(true), host);
+      const result = await runSetup(
+        { ...options(true), installSkill: true },
+        host,
+      );
       expect(result.status).toBe(status);
       expect(result.nextStep !== undefined).toBe(nextStep);
     },
@@ -567,7 +574,12 @@ describe("setup scoped readiness", () => {
 
     const macHost = new FakeSetupHost();
     macHost.version = "11.7";
-    expect((await runSetup(options(true), macHost)).status).toBe("ready");
+    macHost.scopedDoctorHealthy = true;
+    macHost.clients = [setupClientAt("codex", "/codex.toml")];
+    expect(
+      (await runSetup({ ...options(true), clientIds: ["codex"] }, macHost))
+        .status,
+    ).toBe("ready");
     expect((await runSetup(options(true, true), macHost)).remediation).toBe(
       "Upgrade to macOS 12 or newer.",
     );

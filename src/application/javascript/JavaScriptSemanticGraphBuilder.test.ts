@@ -1,4 +1,8 @@
-import { fitJavaScriptSemanticFileProjection } from "./JavaScriptSemanticGraphBuilder.js";
+import {
+  fitJavaScriptSemanticFileProjection,
+  createJavaScriptSemanticGraphProjection,
+  projectJavaScriptSemanticFileSteps,
+} from "./JavaScriptSemanticGraphBuilder.js";
 import { prepareFittedSemanticUnknowns } from "./JavaScriptSemanticGraphConstruction.js";
 import { completeSteps } from "../../../tests/support/completeSteps.js";
 import { JAVASCRIPT_ANALYSIS_RESOURCE_DEFAULTS } from "../../domain/javascript/javascriptAnalysisResourceControls.js";
@@ -15,10 +19,6 @@ import * as t from "@babel/types";
 import { describe, expect, it } from "vitest";
 import { aliasSelectionBudgetSource } from "../../../tests/fixtures/javascriptAliasSelectionBudget.js";
 
-import {
-  createJavaScriptSemanticGraphProjection,
-  projectJavaScriptSemanticFileSteps,
-} from "./JavaScriptSemanticGraphBuilder.js";
 import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
 import { queryJavaScriptSemanticGraph } from "../../domain/javascript/javascriptSemanticQuery.js";
 import {
@@ -2039,4 +2039,70 @@ describe("fitAndAdoptFileProjection", () => {
     }
     expect(decoupledGraph.coverage.omitted_unknown_occurrences).toBeUndefined();
   });
+});
+
+it("links direct logical defaults and actual argv elements only", () => {
+  const graph = graphFor(
+    [
+      `const chained = process.env.CHAINED ?? "fallback" ?? "unreachable";
+       const wrapped = ((process.env.WRAPPED)) ?? "wrapped";
+       const argument = process.argv[2];
+       const argumentLength = process.argv.length;
+       const namedArgument = process.argv["02"];
+       const negativeArgument = process.argv["-1"];
+       const method = process.argv.map;
+       const lastArrayIndex = process.argv[4294967294];
+       const outOfRangeArgument = process.argv[4294967295];
+       const dynamicArgument = process.argv[process.env.ARGV_INDEX];
+       function shadowed(process) { return process.argv[3]; }`,
+      ...Array.from(
+        { length: 400 },
+        (_, index) =>
+          `const value${index} = process.env.KEY_${index} ?? "fallback-${index}";`,
+      ),
+    ].join("\n"),
+  );
+  const sources = (kind: string) =>
+    graph.nodes.filter(
+      ({ kind: node, properties }) =>
+        node === "config-source" && properties.source_kind === kind,
+    );
+  expect(
+    sources("default").map(({ properties }) => [
+      properties.key,
+      properties.value,
+    ]),
+  ).toEqual(
+    expect.arrayContaining([
+      ["CHAINED", "fallback"],
+      ["WRAPPED", "wrapped"],
+      ...Array.from({ length: 400 }, (_, index) => [
+        `KEY_${index}`,
+        `fallback-${index}`,
+      ]),
+    ]),
+  );
+  expect(sources("default")).toHaveLength(402);
+  expect(
+    new Set(sources("argv").map(({ properties }) => properties.key)),
+  ).toEqual(new Set(["2", "4294967294", null]));
+  expect(sources("argv")).toHaveLength(3);
+  expect(
+    new Set(
+      graph.relations
+        .filter(({ relation }) => relation === "reads-argv")
+        .map(({ resolution }) => resolution),
+    ),
+  ).toEqual(new Set(["resolved", "candidate"]));
+  const keys = new Map(
+    graph.nodes.map(({ node_id, properties }) => [node_id, properties.key]),
+  );
+  expect(
+    graph.relations.filter(
+      ({ relation, source_node_id, target_node_id }) =>
+        relation === "overrides" &&
+        keys.get(source_node_id) === "CHAINED" &&
+        keys.get(target_node_id) === "CHAINED",
+    ),
+  ).toHaveLength(1);
 });

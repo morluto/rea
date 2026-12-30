@@ -99,6 +99,9 @@ export const anatomyTailMatches = (
   });
 };
 
+export const isPrivilegedHelperPath = (path: string): boolean =>
+  anatomyTailMatches(path, ["Contents", "Library", "LaunchServices", "*"]);
+
 interface AnatomySubject {
   readonly name: string;
   readonly format: string;

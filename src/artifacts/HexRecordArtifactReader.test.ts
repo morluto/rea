@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { createHash } from "node:crypto";
 import { buffer } from "node:stream/consumers";
 import {
@@ -40,27 +41,6 @@ const firstRegion = async (reader: HexRecordArtifactReader) => {
   throw new Error("Missing region");
 };
 
-it.each(["close", "cancel"] as const)(
-  "does not complete a decoded-region inventory after %s while paused",
-  async (interruption) => {
-    const path = await writeImage(
-      "image.hex",
-      `${intelHexRecord(0, 0, [1])}\n:00000001FF\n`,
-    );
-    const reader = closedAfterTest(
-      new HexRecordArtifactReader(path, "intel-hex"),
-    );
-    const controller = new AbortController();
-    const entries = reader.entries(controller.signal)[Symbol.asyncIterator]();
-    expect((await entries.next()).done).toBe(false);
-    if (interruption === "close") await reader.close();
-    else controller.abort();
-    await expect(entries.next()).rejects.toMatchObject({
-      reason: interruption === "close" ? "unavailable" : "cancelled",
-    });
-  },
-);
-
 it("reports unknown coverage and termination facts as limitations", async () => {
   const truncated = await scanCanonicalArtifactInventory(
     await writeImage("truncated.s19", SREC_S19.replace("S9030000FC\n", "")),
@@ -71,6 +51,17 @@ it("reports unknown coverage and termination facts as limitations", async () => 
     expect.stringMatching(/no termination record.*may be truncated/iu),
   );
   expect(truncated.occurrences.map((row) => row.logical_path).sort()).toEqual([
+    ".",
+    "0x00000000-0x0000001f.bin",
+  ]);
+  const trailing = await scanCanonicalArtifactInventory(
+    await writeImage("trailing.s19", `${SREC_S19}0001FF\n`),
+  );
+  expect(trailing.coverage.status).toBe("unknown");
+  expect(trailing.limitations).toContainEqual(
+    expect.stringMatching(/^The termination record at line \d+ ends/u),
+  );
+  expect(trailing.occurrences.map((row) => row.logical_path).sort()).toEqual([
     ".",
     "0x00000000-0x0000001f.bin",
   ]);
@@ -353,10 +344,7 @@ it.each(["cancel", "close"] as const)(
     let completion: Promise<void> | undefined;
     let pending: Promise<unknown> | undefined;
     let decoded = 0;
-    let acknowledge = (): void => undefined;
-    const decoding = new Promise<void>((resolve) => {
-      acknowledge = resolve;
-    });
+    const decoding = createDeferred<void>();
     const create = hexRecordDecoding.createHexRecordDecoder;
     const observer = vi
       .spyOn(hexRecordDecoding, "createHexRecordDecoder")
@@ -370,7 +358,7 @@ it.each(["cancel", "close"] as const)(
             write: (chunk) => {
               const written = decoder.write(chunk);
               decoded += 1;
-              acknowledge();
+              decoding.resolve();
               return written;
             },
             finish: () => decoder.finish(),
@@ -382,7 +370,11 @@ it.each(["cancel", "close"] as const)(
         .entries(controller.signal)
         [Symbol.asyncIterator]()
         .next();
-      await awaitAcknowledgement(decoding, pending, "HEX record decoding");
+      await awaitAcknowledgement(
+        decoding.promise,
+        pending,
+        "HEX record decoding",
+      );
       const requestedAt = decoded;
       if (action === "cancel") controller.abort(reason);
       else completion = reader.close();

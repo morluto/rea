@@ -690,6 +690,15 @@ const hasExecutablePack = async (
   return false;
 };
 
+const hasQtResources = async (
+  probes: ArtifactEmbeddedFormatProbes,
+): Promise<boolean> => {
+  const collections = await probes.qtResources();
+  const failure = probes.completedFacts().qtResourceRecognitionFailure;
+  if (failure !== undefined) throw failure;
+  return collections.length > 0;
+};
+
 const requireExtractableFormat = async (
   path: string,
   input: Pick<
@@ -723,6 +732,8 @@ const requireExtractableFormat = async (
           ((format === "elf" || format === "pe" || format === "mach-o") &&
             (await hasExecutablePack(probes))) ||
           (format === "pe" && (await hasEmbeddedManagedResources(probes))) ||
+          ((format === "elf" || format === "pe" || format === "mach-o") &&
+            (await hasQtResources(probes))) ||
           (format === "elf" &&
             (await locatesQualcommMbnHashSegment(
               (offset, length) =>

@@ -211,34 +211,25 @@ it("refuses an API document above the 32 MiB max_file_bytes ceiling without sugg
   const result = await inspectApiContractEvidence({ path }, resources);
   if (result.ok) throw new Error("Expected max_file_bytes ceiling refusal");
   const projected = projectAnalysisError(result.error);
+  expect(projected.details).not.toHaveProperty("limit");
   expect(projected).toMatchObject({
     code: "resource_constraint",
     retryable: false,
     details: {
-      limit: {
-        control_kind: "parameter",
-        parameter: "max_file_bytes",
-        effective_value: API_CONTRACT_MAX_FILE_BYTES,
-        unit: "bytes",
-        minimum: 1,
-        maximum: API_CONTRACT_MAX_FILE_BYTES,
-        default_value: API_CONTRACT_MAX_FILE_BYTES,
-        applies_at: "next_call",
-        required_value: oversize,
+      resource: "file-size",
+      operation: "inspect_api_contract",
+      reported_limits: {
+        max_file_bytes: API_CONTRACT_MAX_FILE_BYTES,
+        observed_file_bytes: oversize,
       },
       refusal: {
-        kind: "adjustable_budget",
-        operation: "inspect_api_contract",
-        control: "max_file_bytes",
-        effective_value: API_CONTRACT_MAX_FILE_BYTES,
+        kind: "fixed_ceiling",
+        limit: API_CONTRACT_MAX_FILE_BYTES,
         unit: "bytes",
-        range: { minimum: 1, maximum: API_CONTRACT_MAX_FILE_BYTES },
-        default_value: API_CONTRACT_MAX_FILE_BYTES,
-        required_value: oversize,
       },
     },
   });
-  expect(projected.remediation?.action).toContain("already at its maximum");
+  expect(projected.remediation?.action).toContain("max_file_bytes");
   expect(projected.remediation?.action).not.toContain(
     "Pass a larger max_file_bytes",
   );

@@ -166,16 +166,17 @@ npx rea-agents@latest setup --client cursor --tool-pack web
 ```
 
 Replace `cursor` with your app's setup ID. For a Windows, Mac or Linux
-program file, use `--tool-pack native`. If the program is still inside an
-archive or installer, use `--tool-pack files` to inspect its contents first.
+program file, use `--tool-pack native`. It reads file details and text strings
+and can run objdump, Rizin or GDB if you have them; Rizin and GDB commands can
+run code and change files. It leaves out deep analysis with tools such as
+Ghidra, so keep all tools if you want pseudocode or cross-references. To look
+inside an archive or installer, use `--tool-pack files`.
 To reopen a saved Evidence bundle and read selected pages of results,
 use `--tool-pack evidence`. You can also choose `android`, `web`, `dotnet`
 or `firmware`.
 
+Setup does not ask about this on its own. A new setup starts with all tools.
 Use `--tool-pack choose` for a guided choice in a terminal.
-Interactive setup offers this choice automatically
-when you select only Cline clients and have no explicit family or catalog
-setting. Press Enter to keep your settings. A new setup starts with all tools.
 
 Review the change, save any work you need from your session and restart your
 app. To switch back, rerun the command with `--tool-pack all`. Each choice
@@ -284,6 +285,16 @@ Git root down to the working directory, each directory contributes
 and a closer directory wins over the root. A project `rea` server replaces the
 user entry in `mcp-config.json`. Outside a Git repository, only the working
 directory is read.
+
+In a bare Copilot project map, a valid `rea` server stays visible alongside
+metadata or an invalid sibling. REA updates its own entry in place. When the file
+has an explicit `mcpServers` table, REA reads project servers from that table.
+If the file also has a top-level `rea` server, `mcp add` consolidates the two
+locations only when REA can verify ownership of the entries it would change.
+Otherwise, review the launchers and keep the one you want before retrying.
+An entry without a command or URL leaves valid lower-priority servers visible.
+Project uninstall removes only REA-owned registrations. It retains a
+declaration when ownership cannot be verified.
 
 For GitHub Copilot CLI 1.0.95, `gpt-4.1` model metadata blocked ordinary
 chat with REA's former full input-schema profile before sending a model request
@@ -1003,7 +1014,9 @@ registration policy.
 Ownership depends on launcher evidence, including for a hand-written `rea`
 entry. A launcher of another installed `rea-agents` package or runtime remains
 owned with a stale state, so setup can migrate it to the selected installation;
-setup backs the settings file up before replacing the entry. Foreign or
+setup backs the settings file up before replacing the entry. When the other
+package is a complete copy of the same build and uses the same runtime, doctor
+reports the entry as aligned, because it starts the same server. Foreign or
 unresolved launchers remain unchanged. For a missing launcher, follow the
 recovery guidance under [Launchers and PATH](#launchers-and-path). For a
 foreign entry, verify the launcher, then rename or remove the entry and rerun
@@ -1588,6 +1601,8 @@ Grok Build loads `[mcp_servers.rea]` from `$GROK_HOME/config.toml`, or from
 table, `[mcp_servers.rea.env]`, and a root `disabled_mcp_servers` entry that
 names `rea`. It raises `startup_timeout_sec` to 30 seconds when it is missing or
 shorter, keeps a longer one, and leaves every other name in that list.
+Running `rea mcp add --agent grok-build` refreshes the launcher and preserves
+the disabled list. To re-enable a paused server, run `rea setup --client grok_build`.
 [Grok supports longer startup timeouts](https://docs.x.ai/build/features/mcp-servers)
 for cold package-runner launches. The shared skill installed under `~/.agents/skills` is already
 on Grok Build's skill path.
@@ -1600,11 +1615,11 @@ computer. It does not import `mcp.json` from the data directory, and it does
 not attach a stdio server running on this machine. Setup does not call the
 account connector API, does not write a registration file, and does not report
 the data directory as aligned. Ask the Grok Bot chat to add a custom MCP
-server named `rea` that runs on the Bot's computer. Replace `VERSION` with the
-REA package version you want that server to run.
+server named `rea` that runs on the Bot's computer. To keep that server on one
+release, replace `latest` with its version.
 
 ```bash
-npx -y rea-agents@VERSION mcp
+npx -y rea-agents@latest mcp
 ```
 
 Do not put credentials in that command or its arguments. `rea doctor --client grok_bot`
@@ -1651,6 +1666,16 @@ Setting a value to its current value leaves the original bytes untouched
 and creates no backup. A change to an existing file preserves its original
 bytes, including any BOM, in `rea.json.rea.backup` and writes UTF-8 JSON
 without a BOM.
+
+You can repeat `--set` to save several settings in one command. If two
+assignments give the same setting different values, REA rejects the entire
+edit and leaves the file and its backup untouched. Keep one value per
+setting and retry. Repeating an identical assignment is allowed.
+
+If a manual merge leaves two declarations of the same setting, reads still
+use the last value. A `--set` or `--unset` that would rewrite the file stops
+before changing the file or its backup. Keep one declaration for each
+setting in `rea.json` and retry the edit.
 
 If doctor reports malformed or unreadable configuration,
 repair the named file or restore the verified backup. MCP startup reports the
