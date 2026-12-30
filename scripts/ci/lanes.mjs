@@ -119,8 +119,12 @@ export const CI_LANES = {
     earlyInputs: EARLY_INPUTS.recorded_crash,
   }),
   web_network: sameJobs(PATH_SCOPES.web_network, ["web_network"]),
-  web_runtime: sameJobs(PATH_SCOPES.web_runtime, ["web_runtime"]),
-  web_source_map: sameJobs(PATH_SCOPES.web_source_map, ["web_source_map"]),
+  web_runtime: sameJobs(PATH_SCOPES.web_runtime, ["web_runtime"], {
+    earlyInputs: EARLY_INPUTS.web_runtime,
+  }),
+  web_source_map: sameJobs(PATH_SCOPES.web_source_map, ["web_source_map"], {
+    earlyInputs: EARLY_INPUTS.web_source_map,
+  }),
   agentenv: sameJobs(PATH_SCOPES.agentenv, ["agentenv"], {
     earlyInputs: EARLY_INPUTS.agentenv,
   }),
