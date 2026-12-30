@@ -66,7 +66,7 @@ it.each(["entries", "declared bytes", "unknown bytes", "understated bytes"])(
         maximumEntries: scenario === "entries" ? 1 : 10,
         maximumBytes: 2,
       },
-      boundEntries,
+      { kind: "members", boundEntries },
     );
     expect(result.occurrences).toHaveLength(1);
     expect(boundEntries).toEqual(
@@ -95,10 +95,13 @@ const entry: ArtifactEntry = {
   limitations: [],
   adapterKey: "member",
 };
-const readerFailingWith = (failure: ArtifactReaderFailure): ArtifactReader => ({
+const readerFailingWith = (
+  failure: ArtifactReaderFailure,
+  limitations: readonly string[] = entry.limitations,
+): ArtifactReader => ({
   format: "asar",
   async *entries(_signal, options) {
-    yield entry;
+    yield { ...entry, limitations };
     options?.onCoverage?.({ status: "complete", limitations: [] });
   },
   async open() {
@@ -126,9 +129,44 @@ it("retains only producer-declared unavailable content as an unknown inventory f
     limitations: [failure.limitation],
   });
   expect(result.occurrences).toMatchObject([
-    { logical_path: "member", artifact_id: null, hash_status: "unavailable" },
+    {
+      logical_path: "member",
+      artifact_id: null,
+      hash_status: "unavailable",
+      limitations: [failure.limitation],
+    },
   ]);
 });
+
+it.for([
+  ["name", "size"],
+  ["read", "name", "size"],
+  ["name", "read", "size"],
+  ["name", "size", "read"],
+])(
+  "binds the read failure without reordering member notes in case %#",
+  async (notes) => {
+    const failure = new ArtifactEntryContentUnavailable(
+      "content unavailable",
+      "read",
+    );
+    const reader = readerFailingWith(failure, notes);
+    const readFailures = new Map<ArtifactOccurrence, string>();
+    const result = await scanReader(
+      reader,
+      [reader],
+      undefined,
+      "fail",
+      undefined,
+      undefined,
+      { kind: "extraction", readFailures },
+    );
+    expect(result.occurrences.map(({ limitations }) => limitations)).toEqual([
+      [...new Set([...notes, "read"])],
+    ]);
+    expect(readFailures).toEqual(new Map([[result.occurrences[0]!, "read"]]));
+  },
+);
 
 it("keeps known member enumeration complete when only its content is unavailable", async () => {
   const reader = readerFailingWith(

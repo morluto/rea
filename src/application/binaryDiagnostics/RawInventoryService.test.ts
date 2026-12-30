@@ -338,6 +338,12 @@ it("names the root checks behind an unrecognised verdict", async () => {
       requires_copy: false,
     }),
   );
+  expect(unknown.next_probes).toContainEqual(
+    expect.objectContaining({
+      operation: "read_file_bytes",
+      range: { offset: 0, length: 256 },
+    }),
+  );
   expect((await inspect(rawElfImage())).limitations).not.toContainEqual(
     expect.stringContaining("UEFI firmware volumes"),
   );

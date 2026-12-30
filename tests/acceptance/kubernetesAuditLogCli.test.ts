@@ -21,6 +21,34 @@ const readInventory = (reply: unknown) => {
   );
 };
 
+test("counts a Kubernetes audit event even when its ID exceeds the text budget", async ({
+  cli,
+  workspace,
+}) => {
+  const path = workspace.path("audit.jsonl");
+  const line = JSON.stringify({
+    auditID: "x".repeat(128 * 1024 + 1),
+    stage: "ResponseComplete",
+    verb: "get",
+  });
+  await writeFile(path, line + "\n");
+  const result = await cli.run({
+    arguments: ["inspect-artifact", path, "--json"],
+  });
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(
+    readInventory(result.json).occurrences[0]?.format_metadata,
+  ).toMatchObject({
+    kind: "kubernetes-audit-log",
+    event_count: 1,
+    unsampled_event_line_count: 1,
+    malformed_line_count: 0,
+    stage_counts: [{ label: "ResponseComplete", count: 1 }],
+    verb_counts: [{ label: "get", count: 1 }],
+    events: [],
+  });
+});
+
 test("reports skipped Kubernetes audit lines and reads them with a raised allowance", async ({
   cli,
   workspace,

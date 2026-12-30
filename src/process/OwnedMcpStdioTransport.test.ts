@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { settledCause } from "../../tests/support/lifecycleHarness.js";
 import { failedInspectionDescriptor } from "../../tests/fixtures/processInspectionCleanup.js";
@@ -12,10 +12,18 @@ import {
   type OwnedMcpLauncher,
 } from "./OwnedMcpStdioTransport.js";
 
-const transport = (launcher: OwnedMcpLauncher) =>
+const transport = (
+  launcher: OwnedMcpLauncher,
+  settings: Partial<OwnedMcpStdioTransport["settings"]> = {},
+) =>
   new OwnedMcpStdioTransport(
     { command: "/fixture/server", arguments: [] },
-    { provider: "fixture", label: "Fixture MCP", maxFrameBytes: 1024 },
+    {
+      provider: "fixture",
+      label: "Fixture MCP",
+      maxFrameBytes: 1024,
+      ...settings,
+    },
     launcher,
   );
 
@@ -171,14 +179,7 @@ it("keeps cleanup but rejects protocol access when the child lacks stdout", asyn
 it("stops delivery mid-chunk and notifies once across cleanup retries", async () => {
   const { child, exit, close, launch } = protocolChild();
   let cleanupFails = true;
-  const owned = new OwnedMcpStdioTransport(
-    { command: "/fixture/server", arguments: [] },
-    {
-      provider: "fixture",
-      label: "Fixture MCP",
-      maxFrameBytes: 4096,
-      gracefulInputCloseMs: 5,
-    },
+  const owned = transport(
     async (options) => ({
       ...(await launch(options)),
       cleanup: async () => {
@@ -189,6 +190,7 @@ it("stops delivery mid-chunk and notifies once across cleanup retries", async ()
         return { cleaned: true, signaled: false };
       },
     }),
+    { gracefulInputCloseMs: 5 },
   );
   await owned.start();
   expect(owned.pid).toBe(99999);
@@ -203,8 +205,15 @@ it("stops delivery mid-chunk and notifies once across cleanup retries", async ()
   };
   const frame1 = JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} });
   const frame2 = JSON.stringify({ jsonrpc: "2.0", id: 2, result: {} });
-  child.stdout.push(`${frame1}\n${frame2}\n`);
-  await expect(owned.close()).rejects.toBeInstanceOf(ProviderCleanupError);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    child.stdout.push(`${frame1}\n${frame2}\n`);
+    const failure = settledCause(owned.close());
+    await vi.runAllTimersAsync();
+    expect(await failure).toBeInstanceOf(ProviderCleanupError);
+  } finally {
+    vi.useRealTimers();
+  }
   expect(owned.pid).toBeNull();
   expect(seenIds).toEqual([1]);
   expect(closeNotifications).toBe(1);
@@ -221,15 +230,9 @@ it.each([
   "notifies onclose once when the server $notifiedBy happens before close",
   async ({ notifyOnExit }) => {
     const { exit, close, launch } = protocolChild();
-    const owned = new OwnedMcpStdioTransport(
-      { command: "/fixture/server", arguments: [] },
-      {
-        provider: "fixture",
-        label: "Fixture MCP",
-        maxFrameBytes: 4096,
-        ...(notifyOnExit === undefined ? {} : { notifyOnExit }),
-      },
+    const owned = transport(
       launch,
+      notifyOnExit === undefined ? {} : { notifyOnExit },
     );
     await owned.start();
     let closeNotifications = 0;
@@ -302,21 +305,15 @@ it("keeps the PID unavailable when launch completes after close begins", async (
 it("ends writes and retains the final stderr marker on close without exit", async () => {
   const marker = '{"status":"error"}\n';
   const { child, close, launch } = protocolChild();
-  const owned = new OwnedMcpStdioTransport(
-    { command: "/fixture/server", arguments: [] },
-    {
-      provider: "fixture",
-      label: "Fixture MCP",
-      maxFrameBytes: 4096,
-      maxDiagnosticBytes: { stdout: 0, stderr: Buffer.byteLength(marker) },
-      diagnosticRetention: "tail",
-    },
-    launch,
-  );
+  const owned = transport(launch, {
+    maxDiagnosticBytes: { stdout: 0, stderr: Buffer.byteLength(marker) },
+    diagnosticRetention: "tail",
+  });
   const output = "x".repeat(128) + "\n" + marker;
   await owned.start();
   child.stderr.push(output);
   await new Promise((resolve) => setImmediate(resolve));
+  expect(owned.diagnostics()?.stderr).toBe(marker);
   close();
   try {
     expect(owned.pid).toBeNull();
@@ -347,26 +344,4 @@ it("rejects sends when the owned child exited before transport adoption", async 
     close();
     await owned.close();
   }
-});
-
-it("keeps the last stderr bytes when verifier diagnostics exceed the allowance", async () => {
-  const { child, exit, close, launch } = protocolChild();
-  const owned = new OwnedMcpStdioTransport(
-    { command: "/fixture/server", arguments: [] },
-    {
-      provider: "fixture",
-      label: "Fixture MCP",
-      maxFrameBytes: 4096,
-      maxDiagnosticBytes: { stdout: 0, stderr: 8 },
-      diagnosticRetention: "tail",
-    },
-    launch,
-  );
-  await owned.start();
-  child.stderr.push("0123456789abcdef");
-  await new Promise((resolve) => setImmediate(resolve));
-  expect(owned.diagnostics()?.stderr).toBe("89abcdef");
-  exit();
-  close();
-  await owned.close();
 });

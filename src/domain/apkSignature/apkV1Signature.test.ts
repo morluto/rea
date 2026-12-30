@@ -52,7 +52,7 @@ it("rejects out-of-file extents instead of clamping the declared directory", () 
     centralDirectoryV1SignatureEntries(bytes, 0, bytes.length + 1, 1),
   ).toMatchObject({
     ok: false,
-    error: { kind: "malformed-central-directory" },
+    error: { kind: "malformed-central-directory", offset: 0 },
   });
 });
 

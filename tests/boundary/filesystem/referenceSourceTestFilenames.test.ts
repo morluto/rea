@@ -54,14 +54,14 @@ it("imports test-suffixed filenames with unchanged paths, hashes, and languages"
   ]);
 });
 
+const LOADER = 'throw new Error("must not execute"); import(moduleName);\n';
+const BROKEN = 'import "./dep.js";\nconst = ;\n';
+
 it("keeps parser failures and unknown dependencies visible for test filenames", async () => {
   const root = await createTestTempDirectory("rea-reference-test-parsing-");
   await Promise.all([
-    writeFile(
-      join(root, "loader_test.js"),
-      'throw new Error("must not execute"); import(moduleName);\n',
-    ),
-    writeFile(join(root, "broken_spec.ts"), "const = ;\n"),
+    writeFile(join(root, "loader_test.js"), LOADER),
+    writeFile(join(root, "broken_spec.ts"), BROKEN),
   ]);
 
   const result = await importReferenceSource({
@@ -87,13 +87,19 @@ it("keeps parser failures and unknown dependencies visible for test filenames", 
       reason: expect.any(String),
     },
   ]);
-  expect(
-    result.value.entries.map(({ path, classifications }) => ({
+  expect(result.value.entries).toEqual(
+    [
+      ["broken_spec.ts", BROKEN, "TypeScript"],
+      ["loader_test.js", LOADER, "JavaScript"],
+    ].map(([path, content = "", language]) => ({
       path,
-      classifications,
+      kind: "file",
+      sha256: createHash("sha256").update(content).digest("hex"),
+      size: Buffer.byteLength(content),
+      language,
+      classifications: ["source", "test"],
+      content_state: "hashed",
+      limitations: [],
     })),
-  ).toEqual([
-    { path: "broken_spec.ts", classifications: ["source", "test"] },
-    { path: "loader_test.js", classifications: ["source", "test"] },
-  ]);
+  );
 });

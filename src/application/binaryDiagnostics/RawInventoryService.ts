@@ -42,6 +42,7 @@ const OPERATION = "inspect_raw_inventory";
 const LEADING_BYTES = 16;
 const ENTROPY_READ_BYTES = 262_144;
 const HIGH_ENTROPY = 7.2;
+const HEADER_PROBE_BYTES = 256;
 const ENTROPY_PROBE_BYTES =
   MAX_BYTE_ENTROPY_BLOCKS * BYTE_ENTROPY_BLOCK_SIZE.default_value;
 
@@ -167,6 +168,15 @@ const nextProbes = ({
       rationale: high
         ? "The largest unexplained range has high entropy; one call at the default block size covers at most 128 MiB of it."
         : "The largest unexplained range may hold readable strings.",
+    });
+    probes.push({
+      operation: "read_file_bytes",
+      range: {
+        offset: largest.offset,
+        length: Math.min(largest.length, HEADER_PROBE_BYTES),
+      },
+      requires_copy: false,
+      rationale: "The start of that range may hold a header.",
     });
   }
   if (nextOffset !== null)

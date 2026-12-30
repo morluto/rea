@@ -156,7 +156,7 @@ problems become limitations beside the facts that still hold:
   unavailable;
 - a data segment past the image, which leaves coverage unknown. A complete
   code segment is still available as `text.bin`;
-- an entry point outside text, or `bss_end` before `data_end`;
+- an entry point outside text, or `bss_end` before `data_end`, each leaving coverage unknown;
 - a relocation table starting before the end of the data segment or ending past the
   image leaves coverage unknown. Complete text and data segments remain
   available;

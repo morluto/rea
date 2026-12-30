@@ -365,7 +365,10 @@ export class JadxProvider implements AndroidAnalysisPort {
         this.#pendingCleanup === undefined
           ? ok(undefined)
           : await this.#retire();
-      const cleanup = await this.#retryPrerequisiteCleanup(request.operation);
+      const cleanup = await this.#retryPrerequisiteCleanup(
+        request.operation,
+        signal,
+      );
       const outcome: Outcome =
         !retired.ok && !cleanup.ok
           ? err(
@@ -475,10 +478,15 @@ export class JadxProvider implements AndroidAnalysisPort {
 
   async #retryPrerequisiteCleanup(
     operation: string,
+    signal?: AbortSignal,
   ): Promise<Result<void, AnalysisError>> {
     if (!this.#prerequisites.hasPending) return ok(undefined);
     try {
-      await this.#prerequisites.retryCleanup();
+      await waitForCommandTurn(
+        this.#prerequisites.retryCleanup(),
+        signal,
+        operation,
+      );
       return ok(undefined);
     } catch (cause: unknown) {
       return err(analysisClientFailureForOperation(cause, "jadx", operation));

@@ -136,6 +136,7 @@ const registerManagedDocumentCommands = (
       logger,
       contractNamed(MANAGED_WORKFLOW_TOOL_CONTRACTS, name),
       {
+        result: "contract",
         description,
         document,
         cliOptions: { evidenceBundle: evidenceBundleOption },

@@ -6,8 +6,24 @@ import {
   javascriptFactGroupsViewRequestSchema,
   javascriptFactsViewRequestSchema,
   projectJavaScriptFactGroupSteps,
-  projectJavaScriptFacts,
+  projectJavaScriptFactSteps,
 } from "./javascriptFactsView.js";
+
+const restartIndexedPage = <Row>(
+  project: () => Generator<
+    void,
+    { readonly rows: Row[]; readonly total: number }
+  >,
+) => {
+  const interrupted = project();
+  expect(interrupted.next().done).toBe(false);
+  interrupted.return({ rows: [], total: 0 });
+  const cold = project();
+  expect(cold.next().done).toBe(false);
+  const page = completeSteps(cold);
+  expect(project().next()).toEqual({ done: true, value: page });
+  return page;
+};
 
 it("matches linear filtering and grouping across interleaved indexed buckets", () => {
   const graph = buildSyntheticJavaScriptApplicationGraph();
@@ -51,13 +67,20 @@ it("matches linear filtering and grouping across interleaved indexed buckets", (
     offset: 50,
     limit: 5,
   });
-  const indexed = projectJavaScriptFacts(nodes, facts, nodes);
+  const latePage = { ...facts, where: { paths }, offset: 235 };
+  const indexedPage = restartIndexedPage(() =>
+    projectJavaScriptFactSteps(nodes, latePage, nodes, undefined, true),
+  );
+  expect(indexedPage).toEqual(
+    completeSteps(projectJavaScriptFactSteps(nodes, latePage)),
+  );
+  const indexed = completeSteps(
+    projectJavaScriptFactSteps(nodes, facts, nodes),
+  );
   expect(indexed.total).toBe(130);
   expect(indexed.rows).toHaveLength(5);
-  expect(indexed).toEqual(projectJavaScriptFacts(nodes, facts));
-  const latePage = { ...facts, where: { paths }, offset: 235 };
-  expect(projectJavaScriptFacts(nodes, latePage, nodes)).toEqual(
-    projectJavaScriptFacts(nodes, latePage),
+  expect(indexed).toEqual(
+    completeSteps(projectJavaScriptFactSteps(nodes, facts)),
   );
   const groups = javascriptFactGroupsViewRequestSchema.parse({
     kind: "javascript-fact-groups",
@@ -83,24 +106,18 @@ it("matches linear filtering and grouping across interleaved indexed buckets", (
 
   const filteredGroups = { ...groups, where: { ...where, paths: [paths[0]!] } };
   const groupingOwner = freezeOwnedJsonTreeSnapshot({});
-  const buildAndGroup = () =>
+  const grouped = restartIndexedPage(() =>
     projectJavaScriptFactGroupSteps(
       nodes,
       filteredGroups,
       groupingOwner,
       undefined,
       true,
-    );
-  const interrupted = buildAndGroup();
-  expect(interrupted.next().done).toBe(false);
-  interrupted.return({ rows: [], total: 0 });
-  const cold = buildAndGroup();
-  expect(cold.next().done).toBe(false);
-  const grouped = completeSteps(cold);
+    ),
+  );
   expect(grouped).toEqual(
     completeSteps(projectJavaScriptFactGroupSteps(nodes, filteredGroups)),
   );
-  expect(buildAndGroup().next()).toEqual({ done: true, value: grouped });
 
   for (const selectedPaths of [paths, [paths[0]!], [], ["absent.js"]]) {
     for (const offset of [0, 50, 1000]) {
@@ -109,9 +126,9 @@ it("matches linear filtering and grouping across interleaved indexed buckets", (
         where: { ...where, paths: selectedPaths },
         offset,
       };
-      expect(projectJavaScriptFacts(nodes, selection, nodes)).toEqual(
-        projectJavaScriptFacts(nodes, selection),
-      );
+      expect(
+        completeSteps(projectJavaScriptFactSteps(nodes, selection, nodes)),
+      ).toEqual(completeSteps(projectJavaScriptFactSteps(nodes, selection)));
     }
   }
   const unmatchedKind = node.kind === "ipc-channel" ? "package" : "ipc-channel";
@@ -119,7 +136,9 @@ it("matches linear filtering and grouping across interleaved indexed buckets", (
     ...facts,
     where: { ...where, kinds: [unmatchedKind] },
   });
-  expect(projectJavaScriptFacts(nodes, noKind, nodes)).toEqual({
+  expect(
+    completeSteps(projectJavaScriptFactSteps(nodes, noKind, nodes)),
+  ).toEqual({
     rows: [],
     total: 0,
   });

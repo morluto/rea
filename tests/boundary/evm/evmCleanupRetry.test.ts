@@ -1,3 +1,6 @@
+import { phaseGate } from "../../support/lifecycleHarness.js";
+import { expectCancellationDuringRetry } from "../../fixtures/descriptorCloseFailure.js";
+import type { FileHandle } from "node:fs/promises";
 import { answeringLimiterProbes } from "../../support/evm/answeringLimiterProbes.js";
 import { EVMOLE_VERSION } from "../../../src/evm/EvmoleProviderIdentity.js";
 import { emptyEvmoleReplyJson } from "../../fixtures/evm/interface.js";
@@ -32,7 +35,9 @@ const closeState = vi.hoisted(() => ({
   kernelReport: "",
   failures: 0,
   onClosed: undefined as (() => void) | undefined,
-  onClosing: undefined as (() => void) | undefined,
+  onClosing: undefined as
+    | ((handle: FileHandle) => void | Promise<void>)
+    | undefined,
   readFailure: undefined as Error | undefined,
   onLimits: undefined as (() => void) | undefined,
 }));
@@ -56,7 +61,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
           throw closeState.readFailure;
         };
       handle.close = async () => {
-        closeState.onClosing?.();
+        await closeState.onClosing?.(handle);
         if (closeState.failures > 0) {
           closeState.failures--;
           throw new Error("injected EVM artifact descriptor close failure");
@@ -358,6 +363,38 @@ it.each([
     );
   },
 );
+
+it("cancels EVM inspection while a retained descriptor cleanup is running", async () => {
+  const input = await selectedHex();
+  closeState.path = input;
+  closeState.failures = 1;
+  const request = { path: input, encoding: "hex" } as const;
+  const provider = evmProvider();
+  const closing = vi.fn<(handle: FileHandle) => Promise<void> | void>();
+  closeState.onClosing = closing;
+  const first = await provider.inspect(request);
+  if (first.ok) throw new Error("Expected an artifact descriptor failure");
+  expect(first.error.cleanupIncomplete).toBe(true);
+  expect(first.error.cleanupResources).toEqual([input]);
+  expect(closing).toHaveBeenCalledTimes(1);
+  const owner = closing.mock.calls[0]![0];
+  const retry = phaseGate<FileHandle>();
+  closing.mockImplementationOnce((handle) => retry.hold(handle));
+  const cancelled = await expectCancellationDuringRetry(
+    retry,
+    (signal) => provider.inspect(request, { signal }),
+    (held) => {
+      expect(held).toBe(owner);
+      expect(held.fd).toBeGreaterThanOrEqual(0);
+      expect(first.error.cleanupIncomplete).toBe(true);
+      expect(closing).toHaveBeenCalledTimes(2);
+    },
+  );
+  expect(cancelled).toBeInstanceOf(AnalysisCancelledError);
+  await provider.close();
+  expect(first.error.cleanupIncomplete).toBe(false);
+  expect(owner.fd).toBe(-1);
+});
 
 it("keeps descriptor cleanup in close aggregates until the exact file lease releases", async () => {
   const input = await selectedHex();

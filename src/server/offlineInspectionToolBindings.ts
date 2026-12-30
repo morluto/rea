@@ -6,6 +6,7 @@ import type { PrivacyManifestService } from "../application/binaryDiagnostics/Pr
 import type { ProvisioningProfileService } from "../application/binaryDiagnostics/ProvisioningProfileService.js";
 import type { BinaryHardeningService } from "../application/binaryDiagnostics/BinaryHardeningService.js";
 import type { ByteEntropyService } from "../application/binaryDiagnostics/ByteEntropyService.js";
+import type { FileBytesService } from "../application/binaryDiagnostics/FileBytesService.js";
 import type { FileStringsService } from "../application/binaryDiagnostics/FileStringsService.js";
 import type { RawInventoryService } from "../application/binaryDiagnostics/RawInventoryService.js";
 import type { DevicetreeService } from "../application/binaryDiagnostics/DevicetreeService.js";
@@ -29,7 +30,7 @@ import type { PeCertificatesService } from "../application/binaryDiagnostics/PeC
 import type { PeImportsService } from "../application/binaryDiagnostics/PeImportsService.js";
 import type { PeLoadConfigService } from "../application/binaryDiagnostics/PeLoadConfigService.js";
 import type { MachoFunctionStartsService } from "../application/binaryDiagnostics/MachoFunctionStartsService.js";
-import type { MfcClassesService } from "../application/binaryDiagnostics/MfcClassesService.js";
+import type { CppClassesService } from "../application/binaryDiagnostics/CppClassesService.js";
 import type { PeUnwindRangesService } from "../application/binaryDiagnostics/PeUnwindRangesService.js";
 import type { PeOverlayService } from "../application/binaryDiagnostics/PeOverlayService.js";
 import type { PeResourcesService } from "../application/binaryDiagnostics/PeResourcesService.js";
@@ -105,6 +106,12 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
       summary: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<RawInventoryService>,
+  fileBytes: ((service) => ({
+    read_file_bytes: {
+      admission: "sdk",
+      run: (input, options) => service.inspect(input, options),
+    },
+  })) satisfies Bind<FileBytesService>,
   peResources: ((service) => ({
     inspect_pe_resources: applicationSummary(service),
   })) satisfies Bind<PeResourcesService>,
@@ -180,12 +187,12 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
       run: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<PeLoadConfigService>,
-  mfcClasses: ((service) => ({
-    inspect_mfc_classes: {
+  cppClasses: ((service) => ({
+    inspect_cpp_classes: {
       admission: "sdk",
       run: (input, options) => service.inspect(input, options),
     },
-  })) satisfies Bind<MfcClassesService>,
+  })) satisfies Bind<CppClassesService>,
   peUnwindRanges: ((service) => ({
     inspect_pe_unwind_ranges: {
       admission: "sdk",

@@ -7,7 +7,8 @@ import { err, ok } from "../domain/result.js";
 import { silentLogger } from "../logger.js";
 import type { PartialProcessCaptureObservation } from "../domain/process/processCapture.js";
 import { ProcessCaptureError } from "../process/capture/ProcessCaptureError.js";
-import { closeWithProcessResources } from "./sessionLifecycle.js";
+import { ArtifactResourceScope } from "../resources/index.js";
+import { closeWithSessionResources } from "./sessionLifecycle.js";
 
 const discarded = {
   checkpoint: {
@@ -36,8 +37,9 @@ const cleanupFailure = (
 it("reports a discard on the close that released the edits, not on a close sharing its cleanup failure", async () => {
   const cleanup = cleanupFailure();
   const started = phaseGate();
-  const close = closeWithProcessResources({
+  const close = closeWithSessionResources({
     logger: silentLogger,
+    artifactResources: new ArtifactResourceScope(),
     closeProcessResources: () => started.hold().then(() => err(cleanup)),
   });
   const releasing = close(async () => ok(discarded));
@@ -68,8 +70,9 @@ it("keeps a process capture's collected facts on the close that reports them", a
     scenario_id: "cap-kept",
   } as unknown as PartialProcessCaptureObservation;
   const cleanup = cleanupFailure(captured);
-  const close = closeWithProcessResources({
+  const close = closeWithSessionResources({
     logger: silentLogger,
+    artifactResources: new ArtifactResourceScope(),
     closeProcessResources: async () => err(cleanup),
   });
   const closed = await close(async () => ok(discarded));

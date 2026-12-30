@@ -78,6 +78,7 @@ export class OwnedMcpStdioTransport implements Transport {
       }[]
     | undefined;
   readonly #acquisition = new AbortController();
+  readonly #interruption = new AbortController();
   #failure: OwnedMcpTransportFailure | undefined;
 
   constructor(
@@ -196,6 +197,7 @@ export class OwnedMcpStdioTransport implements Transport {
 
   interrupt(reason: unknown): Promise<void> {
     this.#failure ??= { kind: "interrupted", reason };
+    this.#interruption.abort(reason);
     return this.close();
   }
 
@@ -241,6 +243,7 @@ export class OwnedMcpStdioTransport implements Transport {
       () => undefined,
       (cause: unknown) => cause,
     );
+    this.#supervisor?.markStopRequested();
     const process = this.#supervisor?.launch.process;
     process?.stdout?.off("data", this.#read);
     process?.stdout?.off("error", this.#error);
@@ -264,7 +267,10 @@ export class OwnedMcpStdioTransport implements Transport {
     ) {
       this.#inputEnded = true;
       input.end();
-      await this.#supervisor?.waitForExit(gracefulInputCloseMs);
+      await this.#supervisor?.waitForExit(
+        gracefulInputCloseMs,
+        this.#interruption.signal,
+      );
     }
     const stopped = await this.#supervisor?.stop();
     input?.destroy();

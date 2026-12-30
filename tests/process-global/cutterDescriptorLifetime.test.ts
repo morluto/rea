@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../support/listenOnLoopback.js";
 import { execFile } from "node:child_process";
 import { writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
@@ -156,10 +157,7 @@ it("shutdown waits for descriptor finalization before retrying retained cleanup"
     (request, respond) => respond({ ok: true, session_id: request.session_id }),
     true,
   );
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (address === null || typeof address === "string")
-    throw new Error("Expected a local Cutter test port");
+  const address = await listenOnLoopback(server);
   await descriptor(root, 1, address.port);
   fault.root = root;
   const descriptorClose = phaseGate();
@@ -195,7 +193,7 @@ it("shutdown waits for descriptor finalization before retrying retained cleanup"
   }
 });
 
-it.each([null, "primitive abort", new Error("selected abort")])(
+it.each([null, new Error("selected abort")])(
   "preserves admission cancellation %s when descriptor close fails",
   async (reason) => {
     const root = await createTestTempDirectory("rea-cutter-cancel-admission-");

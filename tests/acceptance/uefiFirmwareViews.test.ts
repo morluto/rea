@@ -3,7 +3,8 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../src/cli/contractCliDescription.js";
+import { UEFI_TOOL_CONTRACTS } from "../../src/contracts/uefi/uefiToolContracts.js";
 import { UEFI_EXTRACTION_PREVIEW_FILES } from "../../src/domain/analysisView/uefiExtractionView.js";
 import { UEFI_FILE_ROW_SECTION_LIMIT } from "../../src/domain/analysisView/uefiFirmwareView.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
@@ -59,11 +60,15 @@ const buildNamedDriverImage = (): Buffer =>
   });
 
 const inspectionResult = (structured: unknown) =>
-  toolContract("inspect_uefi_firmware").outputSchema.parse(structured)
-    .normalized_result;
+  contractNamed(
+    UEFI_TOOL_CONTRACTS,
+    "inspect_uefi_firmware",
+  ).outputSchema.parse(structured).normalized_result;
 const extractionResult = (structured: unknown) =>
-  toolContract("extract_uefi_firmware").outputSchema.parse(structured)
-    .normalized_result;
+  contractNamed(
+    UEFI_TOOL_CONTRACTS,
+    "extract_uefi_firmware",
+  ).outputSchema.parse(structured).normalized_result;
 
 it("summarizes UEFI firmware by default and finds a named driver for extraction", async () => {
   const root = await createTestTempDirectory("rea-uefi-views-");

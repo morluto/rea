@@ -24,6 +24,7 @@ export const registerSourceToBundleCommand = (
     logger,
     COMPARE_SOURCE_TO_BUNDLE_TOOL_CONTRACT,
     {
+      result: "contract",
       description:
         "Compare historical source (inline graph or reference {kind:file,path}) with authenticated application Evidence. Save the complete JSON to query with inspect-analysis-view.",
       document: "Inline workflow JSON or JSON file path",

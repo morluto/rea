@@ -1,6 +1,18 @@
+import { expectCancellationDuringRetry } from "../../tests/fixtures/descriptorCloseFailure.js";
+import {
+  phaseGate,
+  type PhaseGate,
+} from "../../tests/support/lifecycleHarness.js";
 import { spawnFailure } from "../../tests/support/process/spawnFailure.js";
 import { createHash } from "node:crypto";
-import { access, chmod, readFile, realpath, writeFile } from "node:fs/promises";
+import {
+  access,
+  chmod,
+  readFile,
+  realpath,
+  truncate,
+  writeFile,
+} from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
@@ -11,6 +23,7 @@ import {
   DEFAULT_WASM_ARTIFACT_PATHS,
   wasmArtifactSchema,
   WASM_RESOURCE_DEFAULTS,
+  WASM_RESOURCE_MAXIMUMS,
   WABT_VERSION,
 } from "../domain/wasm/wasmArtifact.js";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
@@ -58,6 +71,7 @@ const fileCloseFailure = vi.hoisted(() => ({
   selectedPath: "",
   attempts: 0,
   failFirst: false,
+  retryGate: undefined as PhaseGate | undefined,
   toolCloseFailures: new Set<string>(),
   failRead: undefined as (() => Error) | undefined,
   abortSnapshotWrite: undefined as AbortController | undefined,
@@ -110,6 +124,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
           fileCloseFailure.failFirst = false;
           throw new Error("injected WABT input close failure");
         }
+        await fileCloseFailure.retryGate?.hold();
         return close();
       };
       return handle;
@@ -125,6 +140,7 @@ afterEach(() => {
     active: false,
     selectedPath: "",
     failFirst: false,
+    retryGate: undefined,
     failRead: undefined,
     abortSnapshotWrite: undefined,
   });
@@ -286,6 +302,25 @@ const replyWith = (
   input: LaunchInput,
   { stdout = "", stderr = "", exitCode = 0 }: ToolReply,
 ) => {
+  if (
+    process.platform !== "win32" &&
+    typeof stdout === "string" &&
+    typeof stderr === "string" &&
+    !stdout.includes("\0") &&
+    !stderr.includes("\0")
+  )
+    return spawnOwnedProviderProcess({
+      ...input,
+      command: "/bin/sh",
+      arguments: [
+        "-c",
+        'printf "%s" "$1"; printf "%s" "$2" >&2; exit "$3"',
+        "wabt-fixture",
+        stdout,
+        stderr,
+        String(exitCode),
+      ],
+    });
   const bytes = (value: string | Buffer) =>
     `Buffer.from("${Buffer.from(value).toString("base64")}", "base64")`;
   return runScript(
@@ -519,6 +554,39 @@ it("preserves physical validation rejection when its diagnostics contain malform
   });
 });
 
+it("does not offer a larger input budget for a candidate past the runtime ceiling", async () => {
+  const fixture = await createWabtArtifactFixture();
+  const candidate = join(fixture.selectedRoot, "oversized.wasm");
+  const maximum = WASM_RESOURCE_MAXIMUMS.inputBytes;
+  await writeFile(candidate, "");
+  await truncate(candidate, maximum + 1);
+  const provider = wabtProvider(
+    fixture.selectedRoot,
+    answeringTools(moduleReplies(fixture.dump)),
+  );
+  const service = new WasmArtifactService(provider);
+  const result = await service.inspect({
+    ...onlyModule(fixture.path),
+    candidate_paths: [candidate],
+    max_input_bytes: fixture.bytes.length,
+  });
+  if (result.ok)
+    throw new Error("Expected the candidate to exceed the file ceiling");
+  const projected = projectAnalysisError(result.error);
+  expect(projected.details).not.toHaveProperty("limit");
+  expect(projected).toMatchObject({
+    code: "resource_constraint",
+    details: {
+      resource: "file-size",
+      reported_limits: {
+        maximum_input_bytes: fixture.bytes.length,
+        observed_file_bytes: maximum + 1,
+      },
+      refusal: { kind: "fixed_ceiling", limit: maximum, unit: "bytes" },
+    },
+  });
+});
+
 it.each([
   "max_input_bytes",
   "max_tool_bytes",
@@ -581,6 +649,18 @@ it.each([
             ? DEFAULT_WASM_ARTIFACT_PATHS
             : limitedBudget,
       });
+      if (parameter === "max_input_bytes")
+        expect(projected.details).toMatchObject({
+          reported_limits: {
+            maximum_input_bytes: limitedBudget,
+            observed_file_bytes: fixture.bytes.length,
+          },
+          limit: { required_value: fixture.bytes.length },
+          refusal: {
+            kind: "adjustable_budget",
+            required_value: fixture.bytes.length,
+          },
+        });
       if (parameter === "max_output_bytes") {
         expect(projected).toMatchObject({
           code: "resource_constraint",
@@ -611,7 +691,9 @@ it.each([
     const requestedBudget =
       parameter === "max_artifact_paths"
         ? DEFAULT_WASM_ARTIFACT_PATHS + 1
-        : 10_000;
+        : parameter === "max_input_bytes"
+          ? fixture.bytes.length
+          : 10_000;
     const recovered = await service.inspect({
       ...input,
       [parameter]: requestedBudget,
@@ -632,6 +714,20 @@ it.each([
 );
 
 it.each([
+  {
+    label: "an empty module name",
+    preamble: "module name: <>\n",
+    payload: String.raw`\00\01\00`,
+    diagnostic: "",
+    metadata: "complete",
+  },
+  {
+    label: "missing the module-name length",
+    preamble: "",
+    payload: String.raw`\00\00`,
+    diagnostic: "",
+    metadata: "uninterpretable",
+  },
   {
     label: "a valid empty function-name map",
     preamble: "module name: <hello>\n",
@@ -1008,6 +1104,16 @@ it("retries a retained input descriptor before admitting the next WABT operation
   });
   expect(fileCloseFailure.attempts).toBe(1);
 
+  const retry = phaseGate();
+  fileCloseFailure.retryGate = retry;
+  await expectCancellationDuringRetry(
+    retry,
+    (signal) => provider.inspect(onlyModule(path), { signal }),
+    () => {
+      expect(fileCloseFailure.attempts).toBe(2);
+    },
+  );
+  fileCloseFailure.retryGate = undefined;
   const retried = await provider.inspect(onlyModule(path));
   expect(retried.ok).toBe(true);
   expect(fileCloseFailure.attempts).toBeGreaterThan(1);

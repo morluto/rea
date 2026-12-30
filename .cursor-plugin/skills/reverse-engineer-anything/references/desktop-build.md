@@ -268,8 +268,8 @@ the first source that has the app:
 - Qt5 apps saving with QDom, such as KmPlot, write attributes in a random
   order in each process, so check their XML by element, never by whole line.
 - Gnumeric's desktop entry is `org.gnumeric.gnumeric`. Its Save As dialog
-  runs off the 1280×800 screen: type `~/Documents/<name>` in Name and press
-  Return. Rename a sheet with right-click on its tab, then Rename….
+  runs off the 1280×800 screen: use the GTK Save dialog fallback above.
+  Rename a sheet with right-click on its tab, then Rename….
 - Parley's title shows the collection's title, so name the file in
   `state_paths`. File → New opens the new collection's Properties dialog:
   confirm it with OK, since Cancel keeps the old collection and its autosave
@@ -283,13 +283,20 @@ the first source that has the app:
   the open book into `.local/share/sigil-ebook/sigil/workspace/Sigil-XXXXXX/`
   and deletes it on exit, so never name the whole `sigil-ebook` folder: that
   seeds the stale copy.
-- What the app saved under the home before `seed`, such as a document in
-  `~/Documents` or its settings, is part of the seed. A file you move to the
-  Trash is left out, and the export lists it in `limitations`. Trash a stray
-  file rather than starting over. JabRef 3.8 writes `<file>.bak` and
-  `<file>.sav` beside a `.bib` it saves; in the owned folder they are seeded
-  and show in the draft as noise, so trash them before `seed` if they should
-  not ship.
+- What the app saved before `seed` under its owned paths, such as a document
+  in `~/Documents` or its settings, is part of the seed; files outside those
+  paths are not owned, and unselected lock files the app holds while it runs
+  and files the capture did not keep are left out. A lock file you name in
+  `state_paths` is seeded, and so is one the capture counts as the app's
+  document, unless the capture also recorded its matching file in the same
+  folder, such as `plan.vym` beside `plan.vym.lock`. The export reports what
+  it left out (see
+  [desktop application export](https://github.com/morluto/rea/blob/main/docs/desktop-application-export.md#the-bundle)).
+  A file you move to the Trash is left out, and the export lists it in
+  `limitations`. Trash a stray file rather than starting over. JabRef 3.8
+  writes `<file>.bak` and `<file>.sav` beside a `.bib` it saves; in the owned
+  folder they are seeded and show in the draft as noise, so trash them before
+  `seed` if they should not ship.
 - Dismiss first-run dialogs, such as a welcome screen, before `seed`. A
   choice the app saves only later, such as Inkscape's "show this every
   time", may not reach the seed, so expect the dialog in the witness too.
@@ -321,9 +328,10 @@ the first source that has the app:
   id in Inkscape's Object Properties, so a check can select it.
 - Expect apps to split text into runs: Writer's revision ids split an
   edited paragraph into spans and may give it an automatic style such as
-  `P1`, and AbiWord wraps each insertion in `<c>`. Check such text whole
-  with `text_equals` (see Write the task), and find the paragraph by
-  something the edit keeps, such as AbiWord's `xid`.
+  `P1`, and AbiWord wraps each insertion in `<c>`. Check such text as Write
+  the task and [the desktop tasks section](environments.md#pick-the-checks)
+  say, and find the paragraph by something the edit keeps, such as
+  AbiWord's `xid`.
 - Freeplane's first launch opens a documentation map: close it with Ctrl+W.
   Its Ctrl+N asks for a template.
 - MyPaint 2.0.1 crashes on brush strokes on the build computer: build its
@@ -345,9 +353,8 @@ the first source that has the app:
    sources; the export says when that matters. When the app exits before
    its window opens, the error gives its exit code and the end of its
    stderr, which may name what it lacks, such as an icon loader or a Java
-   runtime: close the computer and start a new one with that package in
-   `extra_packages` (see Choose the install), or stop as for an install
-   this flow cannot do.
+   runtime: recover with `extra_packages` (see Choose the install), or stop
+   as for an install this flow cannot do.
    - REA counts a file as the app's document only when the app's window
      title shows its file name or `~/` path. When the title shows something
      else, such as MuseScore's score title, pass the path you will save the

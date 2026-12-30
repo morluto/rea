@@ -1,3 +1,4 @@
+import { createDeferred } from "../../../tests/fixtures/deferred.js";
 import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 
 const createFixture = () => ({
@@ -209,6 +210,7 @@ beforeEach(() => {
 const start = (
   runId = fixture.runId,
   onSample?: (sample: ProcessSample) => void,
+  limit = 20,
 ) => {
   const samples: ProcessSample[] = [];
   const resourceScope = new ProcessCaptureResourceScope();
@@ -217,7 +219,7 @@ const start = (
     rootPid: 100,
     runId,
     started: 0,
-    limit: 20,
+    limit,
     samples,
     resourceScope,
     recordEvent: (_channel, index) => onSample?.(samples[index]!),
@@ -270,17 +272,9 @@ const immediatePass = async (runId = fixture.runId) => {
   return { samples, result };
 };
 
-const deferred = (): { readonly promise: Promise<void>; resolve(): void } => {
-  let resolve!: () => void;
-  const promise = new Promise<void>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-};
-
 const sampleThrough = async (pids: readonly number[]) => {
   const remaining = new Set(pids);
-  const published = deferred();
+  const published = createDeferred<void>();
   const sampling = start(fixture.runId, ({ pid }) => {
     remaining.delete(pid);
     if (remaining.size === 0) published.resolve();
@@ -321,7 +315,7 @@ it.each([
 );
 
 it("retains only fully bracketed rows when stop interrupts a held child read", async () => {
-  const childReadStarted = deferred();
+  const childReadStarted = createDeferred<void>();
   fixture.holdPath = "/proc/200/cmdline";
   fixture.holdStartedResolve = childReadStarted.resolve;
   const { samples, stop } = start();
@@ -422,10 +416,10 @@ it("does not swallow an unrelated filesystem AbortError as sampler cancellation"
 
 it("does not report sampler shutdown cancellation as a proc-read failure", async () => {
   const readStarted = phaseArrival();
-  const published = deferred();
+  const published = createDeferred<void>();
   fixture.holdPath = "/proc/100/task/100/children";
   fixture.holdStartedResolve = readStarted.arrive;
-  const { stop } = start(fixture.runId, published.resolve);
+  const { stop } = start(fixture.runId, () => published.resolve());
   await readStarted.reached(published.promise, "held procfs child read");
   const result = await stop();
   expect(result.partial).toBe(true);
@@ -434,11 +428,10 @@ it("does not report sampler shutdown cancellation as a proc-read failure", async
 });
 
 it("awaits issued proc reads through stop, retaining a late I/O failure but excluding the matching abort", async () => {
-  const readdirGate = deferred();
-  const readdirStarted = deferred();
-  const commandStarted = deferred();
-  const commandAborted = deferred();
-  const releaseReaddir = readdirGate.resolve;
+  const readdirGate = createDeferred<void>();
+  const readdirStarted = createDeferred<void>();
+  const commandStarted = createDeferred<void>();
+  const commandAborted = createDeferred<void>();
   try {
     fixture.holdReaddirPath = "/proc/100/task";
     fixture.readdirGate = readdirGate.promise;
@@ -461,7 +454,7 @@ it("awaits issued proc reads through stop, retaining a late I/O failure but excl
     await commandAborted.promise;
     expect(stopSettled).toBe(false);
     fixture.failures.set("/proc/100/task", "EIO");
-    releaseReaddir();
+    readdirGate.resolve();
     const result = await stopping;
     expect(fixture.readdirCount).toBe(1);
     expect(result.partial).toBe(true);
@@ -471,7 +464,7 @@ it("awaits issued proc reads through stop, retaining a late I/O failure but excl
     expect(result.coverage.first_sampling_failure).toMatch(/interrupted/iu);
     expect(result.coverage.first_sampling_failure).not.toContain("AbortError");
   } finally {
-    releaseReaddir();
+    readdirGate.resolve();
   }
 });
 
@@ -524,6 +517,66 @@ it.each([{ processGroupId: 10 }, { sessionId: 10 }])(
 it("does not attribute a root bearing a different run token", async () => {
   const { samples } = await immediatePass("another-run-token");
   expect(samples).toEqual([]);
+});
+
+it("stops polling only after a distinct process sample was omitted", async () => {
+  fixture.platform = "darwin";
+  fixture.psOutput = "100 1 100 100 original\n";
+  const recorded: number[] = [];
+  const { samples, stop } = start(
+    fixture.runId,
+    ({ pid }) => recorded.push(pid),
+    1,
+  );
+  await vi.advanceTimersByTimeAsync(0);
+  const first = fixture.psReads;
+  expect(recorded).toEqual([100]);
+  await vi.advanceTimersToNextTimerAsync();
+  expect(fixture.psReads).toBeGreaterThan(first);
+  fixture.psOutput = "100 1 100 100 changed\n";
+  const before = fixture.psReads;
+  await vi.advanceTimersToNextTimerAsync();
+  expect(fixture.psReads).toBeGreaterThan(before);
+  const full = fixture.psReads;
+  await vi.advanceTimersByTimeAsync(200);
+  expect(fixture.psReads).toBe(full);
+  expect(recorded).toEqual([100]);
+  expect(samples).toEqual([
+    expect.objectContaining({ pid: 100, command: "original" }),
+  ]);
+  const outcome = await stop();
+  expect(outcome).toMatchObject({
+    partial: true,
+    coverage: {
+      coverage: "sampled",
+      sample_limit: 1,
+      sample_limit_reached: true,
+      retained_samples: 1,
+      sampling_partial: true,
+      sampling_failures: 0,
+      first_sampling_failure: null,
+    },
+  });
+  await expect(stop()).resolves.toEqual(outcome);
+});
+
+it("leaves sampling complete when an exact fit is followed only by duplicates", async () => {
+  fixture.children.set("100:100", "");
+  const { samples, stop } = start(fixture.runId, undefined, 1);
+  await vi.advanceTimersByTimeAsync(0);
+  const first = fixture.statReads.get(100)!;
+  await vi.advanceTimersToNextTimerAsync();
+  expect(fixture.statReads.get(100)).toBeGreaterThan(first);
+  expect(samples).toHaveLength(1);
+  await expect(stop()).resolves.toMatchObject({
+    partial: false,
+    coverage: {
+      coverage: "sampled",
+      sample_limit_reached: false,
+      retained_samples: 1,
+      sampling_failures: 0,
+    },
+  });
 });
 
 it("admits a stable Darwin PTY root when ps does not report a session ID", async () => {

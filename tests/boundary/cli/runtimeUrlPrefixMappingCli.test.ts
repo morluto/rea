@@ -9,7 +9,7 @@ import { z } from "zod";
 
 import { createBrowserEvidence } from "../../../src/application/BrowserEvidence.js";
 import { inspectWebPageInputSchema } from "../../../src/domain/browserObservation.js";
-import { analyzeFixture } from "../../fixtures/javascriptRuntimeReconciliation.js";
+import { analyzeJavaScriptFixture as analyzeFixture } from "../../support/javascriptApplicationScope.js";
 import { passiveNetworkCapture } from "../../fixtures/passiveNetworkCapture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 

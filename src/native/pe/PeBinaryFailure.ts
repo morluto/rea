@@ -1,5 +1,5 @@
 import type { AnalysisParameterLimit } from "../../domain/analysisSettings.js";
-import { decodeLimit } from "../../domain/parseFailure.js";
+import { artifactFileSizeConstraint } from "../../providers/offlineArtifactFailure.js";
 import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js";
 import {
   artifactFileCeilingConstraint,
@@ -79,32 +79,11 @@ export const projectPeBinaryFailure = <Limit extends string = never>(
               max_file_bytes: input.max_file_bytes,
             },
           );
-        const { parameterLimit } = options.fileCeiling;
-        const requiredBytes = failure.observedBytes;
-        const limit: AnalysisParameterLimit =
-          requiredBytes === undefined ||
-          requiredBytes > BigInt(Number.MAX_SAFE_INTEGER)
-            ? parameterLimit
-            : { ...parameterLimit, required_value: Number(requiredBytes) };
-        return parseLimitConstraint(
+        return artifactFileSizeConstraint(
           operation,
-          "file-size",
-          decodeLimit(
-            "pe",
-            failure.message,
-            {
-              name: parameterLimit.parameter,
-              maximum: parameterLimit.effective_value,
-              ...(requiredBytes === undefined
-                ? {}
-                : { required: requiredBytes }),
-            },
-            { cause: failure },
-          ),
-          {
-            retryable: false,
-            limit,
-          },
+          "pe",
+          failure,
+          options.fileCeiling.parameterLimit,
         );
       },
     },

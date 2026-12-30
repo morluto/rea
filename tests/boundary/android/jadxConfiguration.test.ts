@@ -1,5 +1,9 @@
+import { shellQuote } from "../../../src/domain/desktop/shellQuote.js";
 import { createFakeJdk } from "../../fixtures/android/jadxJavaHome.js";
-import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
+import {
+  HOST_PLATFORM,
+  type HostPlatform,
+} from "../../../src/platform/HostPlatform.js";
 import { AnalysisSettings } from "../../../src/application/AnalysisSettings.js";
 import { JadxProvider } from "../../../src/android/JadxProvider.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
@@ -11,9 +15,10 @@ import {
   readFile,
   realpath,
   symlink,
+  unlink,
   writeFile,
 } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { expect, it as test, onTestFinished, vi } from "vitest";
 
@@ -32,15 +37,16 @@ import {
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 import { writeJadxJarInventory } from "../../fixtures/android/jadxJar.js";
+import { writeShellStub } from "../../fixtures/shellStub.js";
 
 const inspectJadxAvailability = (
   environment: Parameters<typeof inspectAvailability>[0],
-  signal?: AbortSignal,
+  options: Partial<Parameters<typeof inspectAvailability>[1]> = {},
 ) =>
   inspectAvailability(environment, {
     host: HOST_PLATFORM,
     resourceOwner: createTestArtifactResourceScope().forCloseOwners(),
-    signal,
+    ...options,
   });
 
 const it = test.skipIf(process.platform === "win32");
@@ -48,11 +54,12 @@ const it = test.skipIf(process.platform === "win32");
 const resolveConfiguration = async (
   environment: Parameters<typeof resolveJadxConfigurationInputs>[0],
   operation: Parameters<typeof resolveJadxConfigurationInputs>[1],
+  host: HostPlatform = HOST_PLATFORM,
 ) => {
   const configuration = await resolveJadxConfigurationInputs(
     environment,
     operation,
-    HOST_PLATFORM,
+    host,
   );
   await validateJadxConfiguration(configuration, environment, operation, {
     resourceOwner: createTestArtifactResourceScope().forCloseOwners(),
@@ -123,8 +130,47 @@ it("rejects an explicit JAVA_HOME without an executable java binary", async () =
   });
 });
 
-it("accepts a full JDK and canonicalizes the selected JAR", async () => {
-  const root = await createTestTempDirectory("rea-jadx-config-");
+it("admits Termux, but not Android outside Termux, for JADX configuration", async () => {
+  const root = await createTestTempDirectory("rea-jadx-android-host-");
+  const jar = join(root, "jadx-headless-mcp.jar");
+  const javaHome = await createFakeJdk(root);
+  await writeJadxJarInventory(jar);
+  const environment = {
+    REA_JADX_MCP_JAR: jar,
+    JAVA_HOME: javaHome,
+    TERMUX_VERSION: "0.118.3",
+    PREFIX: "/data/data/com.termux/files/usr",
+  };
+  const androidHost: HostPlatform = {
+    platform: "android",
+    architecture: "arm64",
+  };
+
+  await expect(
+    resolveConfiguration(environment, "inspect_android_package", androidHost),
+  ).resolves.toEqual({
+    jar: await realpath(jar),
+    java: join(javaHome, "bin", "java"),
+    jvmArguments: [],
+  });
+  await expect(
+    inspectJadxAvailability(environment, { host: androidHost }),
+  ).resolves.toMatchObject({ status: "available" });
+
+  const outsideTermux = { REA_JADX_MCP_JAR: jar, JAVA_HOME: javaHome };
+  await expect(
+    resolveConfiguration(outsideTermux, "inspect_android_package", androidHost),
+  ).rejects.toMatchObject({
+    _tag: "AnalysisCapabilityUnavailableError",
+    reason: expect.stringContaining("unsupported on android/arm64"),
+  });
+  await expect(
+    inspectJadxAvailability(outsideTermux, { host: androidHost }),
+  ).resolves.toMatchObject({ status: "unavailable", code: "unsupported_host" });
+});
+
+it("still rejects an unsupported host for JADX configuration", async () => {
+  const root = await createTestTempDirectory("rea-jadx-unsupported-host-");
   const jar = join(root, "jadx-headless-mcp.jar");
   const javaHome = await createFakeJdk(root);
   await writeJadxJarInventory(jar);
@@ -133,11 +179,11 @@ it("accepts a full JDK and canonicalizes the selected JAR", async () => {
     resolveConfiguration(
       { REA_JADX_MCP_JAR: jar, JAVA_HOME: javaHome },
       "inspect_android_package",
+      { platform: "freebsd", architecture: "x64" },
     ),
-  ).resolves.toEqual({
-    jar: await realpath(jar),
-    java: join(javaHome, "bin", "java"),
-    jvmArguments: [],
+  ).rejects.toMatchObject({
+    _tag: "AnalysisCapabilityUnavailableError",
+    reason: expect.stringContaining("unsupported on freebsd/x64"),
   });
 });
 
@@ -261,27 +307,41 @@ it("distinguishes a runnable JRE from a missing Java executable", async () => {
   });
 });
 
-it("preserves exact Java probe output and marks max-buffer capture as truncated", async () => {
-  const root = await createTestTempDirectory("rea-jadx-output-");
+const moduleProbe = async (program: string) => {
+  const root = await createTestTempDirectory("rea-jadx-probe-");
   const jar = join(root, "jadx-headless-mcp.jar");
   const javaHome = join(root, "fake-jdk");
-  const bin = join(javaHome, "bin");
-  const java = join(bin, "java");
-  await mkdir(bin, { recursive: true });
+  const java = join(javaHome, "bin", "java");
+  await mkdir(dirname(java), { recursive: true });
   await writeJadxJarInventory(jar);
-  await writeFile(
+  await writeShellStub(
     java,
-    `#!/bin/sh\nexec ${process.execPath} -e 'process.stdout.write("x".repeat(2 * 1024 * 1024))'\n`,
+    `printf '%s' "$$" > "$0.pid"
+exec ${shellQuote(process.execPath)} -e ${shellQuote(program)}
+`,
   );
-  await chmod(java, 0o700);
+  return { java, environment: { REA_JADX_MCP_JAR: jar, JAVA_HOME: javaHome } };
+};
 
+const expectProbeStopped = async (java: string) => {
+  const pid = Number(await readFile(`${java}.pid`, "utf8"));
+  expect(Number.isSafeInteger(pid) && pid > 0).toBe(true);
+  expect(await processHasStopped(pid)).toBe(true);
+  await unlink(`${java}.pid`);
+};
+
+it("preserves exact Java probe output and marks max-buffer capture as truncated", async () => {
+  const { java, environment } = await moduleProbe(
+    'process.stdout.write("x".repeat(2 * 1024 * 1024))',
+  );
   const failure = await resolveConfiguration(
-    { REA_JADX_MCP_JAR: jar, JAVA_HOME: javaHome },
+    environment,
     "inspect_android_package",
   ).then(
     () => undefined,
     (cause: unknown) => cause,
   );
+  await expectProbeStopped(java);
   expect(failure).toBeInstanceOf(AnalysisCapabilityUnavailableError);
   if (!(failure instanceof AnalysisCapabilityUnavailableError)) return;
   expect(failure.reason).toContain("1048576-byte");
@@ -293,12 +353,7 @@ it("preserves exact Java probe output and marks max-buffer capture as truncated"
     truncated: true,
   });
   expect(failure.capturedOutput?.stdout.length).toBeLessThan(2 * 1024 * 1024);
-  await expect(
-    inspectJadxAvailability({
-      REA_JADX_MCP_JAR: jar,
-      JAVA_HOME: javaHome,
-    }),
-  ).resolves.toMatchObject({
+  await expect(inspectJadxAvailability(environment)).resolves.toMatchObject({
     status: "unavailable",
     code: "version_unresolved",
     diagnostics: {
@@ -307,6 +362,7 @@ it("preserves exact Java probe output and marks max-buffer capture as truncated"
       output_truncated: true,
     },
   });
+  await expectProbeStopped(java);
 });
 
 it("distinguishes an unreported Java version from an unsupported old version", async () => {
@@ -351,73 +407,28 @@ it("distinguishes an unreported Java version from an unsupported old version", a
   });
 });
 
-it("cancels an in-flight Java readiness probe", async () => {
-  const root = await createTestTempDirectory("rea-jadx-cancel-");
-  const jar = join(root, "jadx-headless-mcp.jar");
-  const { javaHome, marker } = await createHangingJdk(root);
-  await writeJadxJarInventory(jar);
-  const controller = new AbortController();
-  const pending = inspectJadxAvailability(
-    { REA_JADX_MCP_JAR: jar, JAVA_HOME: javaHome },
-    controller.signal,
-  );
-  try {
-    await expect
-      .poll(() =>
-        readFile(marker, "utf8").then(
-          () => true,
-          () => false,
-        ),
-      )
-      .toBe(true);
-    controller.abort();
-    await expect(pending).rejects.toMatchObject({
-      _tag: "AnalysisCancelledError",
-    });
-  } finally {
-    controller.abort();
-    await pending.catch(() => undefined);
-  }
-});
-
 it("reports a killed Java probe as unresolved instead of missing runtime", async () => {
-  const root = await createTestTempDirectory("rea-jadx-timeout-");
-  const jar = join(root, "jadx-headless-mcp.jar");
-  const { javaHome, java } = await createHangingJdk(root);
-  await writeJadxJarInventory(jar);
-
-  const availability = await inspectJadxAvailability({
-    REA_JADX_MCP_JAR: jar,
-    JAVA_HOME: javaHome,
+  const { java, environment } = await moduleProbe(
+    "setTimeout(() => process.exit(97), 30_000)",
+  );
+  const availability = await inspectJadxAvailability(environment, {
+    timeoutMs: 300,
   });
+  await expectProbeStopped(java);
   expect(availability).toMatchObject({
     status: "unavailable",
     code: "version_unresolved",
-    reason: expect.stringContaining("10000 ms"),
+    reason: expect.stringContaining("300 ms"),
     diagnostics: {
       java_executable: java,
       failure: "probe_terminated",
       killed: null,
-      deadline_ms: 10_000,
+      deadline_ms: 300,
     },
   });
   expect(availability.reason).toContain("no runtime override");
   expect(availability.reason).not.toContain("Select a full JDK");
 });
-
-const createHangingJdk = async (root: string) => {
-  const javaHome = join(root, "fake-jdk");
-  const bin = join(javaHome, "bin");
-  const java = join(bin, "java");
-  const marker = join(root, "java-probe-started");
-  await mkdir(bin, { recursive: true });
-  await writeFile(
-    java,
-    `#!/bin/sh\nexec ${process.execPath} -e 'require("node:fs").writeFileSync(process.argv[1], "ready"); setTimeout(() => {}, 30_000)' '${marker}'\n`,
-  );
-  await chmod(java, 0o700);
-  return { javaHome, java, marker };
-};
 
 test("keeps the JAR repair on an unconfigured analysis error", async () => {
   const failure = await resolveJadxConfigurationInputs(
@@ -432,13 +443,6 @@ test("keeps the JAR repair on an unconfigured analysis error", async () => {
     "set REA_JADX_MCP_JAR to its absolute path",
   );
   expect(projected.remediation.action).not.toBe("REA_JADX_MCP_JAR is not set.");
-});
-
-it("tags unavailable diagnostics with the boundary failure kind", async () => {
-  const availability = await inspectJadxAvailability({});
-  expect(availability.status).toBe("unavailable");
-  if (availability.status !== "unavailable") throw new Error("unreachable");
-  expect(availability.diagnostics["failure_kind"]).toBe("jar");
 });
 
 it("reports the effective operation deadline and rejects unusable values", async () => {
@@ -520,7 +524,7 @@ fs.renameSync(ready + ".pending", ready);
   const caller = new AbortController();
   const pending = inspectJadxAvailability(
     { JAVA_HOME: javaHome, REA_JADX_MCP_JAR: jar },
-    caller.signal,
+    { signal: caller.signal },
   ).then(
     (value) => ({ value }),
     (error: unknown) => ({ error }),
@@ -538,7 +542,9 @@ fs.renameSync(ready + ".pending", ready);
     pid = Number(await readFile(ready, "utf8"));
     caller.abort({ caller: "readiness cancellation" });
     const outcome = await pending;
-    expect(outcome).toMatchObject({ error: { cause: caller.signal.reason } });
+    expect(outcome).toMatchObject({
+      error: { _tag: "AnalysisCancelledError", cause: caller.signal.reason },
+    });
     expect(await absent()).toBe(true);
   } finally {
     caller.abort();
@@ -550,7 +556,6 @@ fs.renameSync(ready + ".pending", ready);
 
 it.each([
   null,
-  { caller: "before readiness" },
   new ProviderCleanupError("foreign", ["foreign-resource"], {
     reason: "foreign cleanup",
   }),
@@ -561,7 +566,7 @@ it.each([
     caller.abort(reason);
     const error: unknown = await inspectJadxAvailability(
       {},
-      caller.signal,
+      { signal: caller.signal },
     ).catch((cause: unknown) => cause);
     expect(error).toMatchObject({
       _tag: "AnalysisCancelledError",

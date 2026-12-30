@@ -176,7 +176,10 @@ rather than replaced by the default.
   matches are still counted in `string_match_count` and `coverage`, so
   `coverage.status` is `partial` and a limitation states how many are unlisted.
   Raise `max_matches` to list them.
-- `max_file_bytes` bounds the scanned file and each rule file.
+- `max_file_bytes` bounds the scanned file and each rule file. If a file
+  exceeds the selected budget but fits within 64 GiB, `details.limit.required_value`
+  gives the byte count for that file. A larger file reports `fixed_ceiling`
+  without a parameter retry. The scanner does not start in either case.
 - At most 64 rule files can be passed in one call.
 
 `fast_scan` passes `-f` to YARA 4.x or `--fast-scan` to YARA-X. The engines

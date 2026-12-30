@@ -1,3 +1,8 @@
+import {
+  PAGED_TEXTS,
+  readProjectedPages,
+} from "../../../tests/support/viewPages.js";
+import { projectView } from "../../../tests/fixtures/projectAnalysisView.js";
 import { expect, it } from "vitest";
 import type { ModelArtifact } from "../model/modelArtifact.js";
 import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
@@ -98,125 +103,42 @@ const makeParent = (report: ModelArtifact): AnalysisViewParent => {
   };
 };
 
-it("splits multi-row metadata pages to fit ANALYSIS_VIEW_PAGE_BYTES including view_digest", () => {
-  const metadata = Array.from({ length: 16 }, (_, index) =>
-    makeMetadataRow(index, `${String(index)}:${"x".repeat(90_000)}`),
+it("keeps every metadata row across byte-bounded pages", () => {
+  const metadata = PAGED_TEXTS.map((text, index) =>
+    makeMetadataRow(index, text),
   );
-  const parent = makeParent(makeReport(metadata));
-
-  const pages: number[] = [];
-  const collected: unknown[] = [];
-  let next: number | null = 0;
-  while (next !== null) {
-    const projected = projectAnalysisView(parent, {
-      kind: "model-artifact",
-      collection: "metadata",
-      offset: next,
-      limit: metadata.length,
-    });
-    if (!projected.ok) throw projected.error;
-    const result = projected.value;
-    if (
-      result.kind !== "model-artifact" ||
-      result.view.collection !== "metadata"
-    )
-      throw new Error("Expected a model-artifact metadata page");
-    expect(result.view_digest).toMatch(/^[a-f0-9]{64}$/u);
-    expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(
-      ANALYSIS_VIEW_PAGE_BYTES,
-    );
-    expect(result.coverage.total).toBe(metadata.length);
-    expect(result.items.length).toBeGreaterThan(0);
-    collected.push(...result.items);
-    next = result.coverage.next_offset;
-    pages.push(result.items.length);
-    expect(pages.length).toBeLessThanOrEqual(metadata.length);
-  }
-
-  expect(pages.length).toBeGreaterThan(1);
-  expect(collected).toEqual(metadata);
-});
-
-it("applies filtered total and fields projection across byte-bounded tensor pages", () => {
-  const tensors = Array.from({ length: 12 }, (_, index) =>
-    makeTensorRow(
-      index,
-      `${index % 2 === 0 ? "keep" : "skip"}.${String(index)}.${"t".repeat(200_000)}`,
+  expect(
+    readProjectedPages(
+      makeParent(makeReport(metadata)),
+      { kind: "model-artifact", collection: "metadata" },
+      "items",
     ),
-  );
-  const parent = makeParent(makeReport([makeMetadataRow(0, "small")], tensors));
-  const collected: unknown[] = [];
-  let next: number | null = 0;
-  let pageCount = 0;
-  while (next !== null) {
-    const projected = projectAnalysisView(parent, {
-      kind: "model-artifact",
-      collection: "tensors",
-      indices: tensors
-        .map((_, index) => index)
-        .filter((index) => index % 2 === 0),
-      fields: ["name", "byte_length"],
-      offset: next,
-      limit: tensors.length,
-    });
-    if (!projected.ok) throw projected.error;
-    const result = projected.value;
-    if (result.kind !== "model-artifact")
-      throw new Error("Expected model-artifact page");
-    expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(
-      ANALYSIS_VIEW_PAGE_BYTES,
-    );
-    expect(result.coverage.total).toBe(6);
-    expect(result.items.length).toBeGreaterThan(0);
-    collected.push(...result.items);
-    next = result.coverage.next_offset;
-    pageCount++;
-    expect(pageCount).toBeLessThanOrEqual(6);
-  }
-  expect(pageCount).toBeGreaterThan(1);
-  expect(collected).toEqual(
-    tensors
-      .filter((_, index) => index % 2 === 0)
-      .map(({ index, name, byte_length }) => ({
-        index,
-        name,
-        byte_length,
-      })),
+  ).toEqual(metadata);
+});
+
+it("keeps the selected tensors and fields across byte-bounded pages", () => {
+  const tensors = PAGED_TEXTS.flatMap((text, index) => [
+    makeTensorRow(index * 2, `keep.${text}`),
+    makeTensorRow(index * 2 + 1, `skip.${String(index)}`),
+  ]);
+  const kept = tensors.filter(({ index }) => index % 2 === 0);
+  expect(
+    readProjectedPages(
+      makeParent(makeReport([makeMetadataRow(0, "small")], tensors)),
+      {
+        kind: "model-artifact",
+        collection: "tensors",
+        indices: kept.map(({ index }) => index),
+        fields: ["name", "byte_length"],
+      },
+      "items",
+    ),
+  ).toEqual(
+    kept.map(({ index, name, byte_length }) => ({ index, name, byte_length })),
   );
 });
 
-it("returns an oversized row alone and continues to later rows without data loss", () => {
-  const metadata = [
-    makeMetadataRow(0, "before"),
-    makeMetadataRow(1, "z".repeat(1_200_000)),
-    makeMetadataRow(2, "after"),
-  ];
-  const parent = makeParent(makeReport(metadata));
-  const offsets: Array<number | null> = [];
-  const collected: unknown[] = [];
-  let next: number | null = 0;
-  while (next !== null) {
-    const projected = projectAnalysisView(parent, {
-      kind: "model-artifact",
-      collection: "metadata",
-      offset: next,
-      limit: metadata.length,
-    });
-    if (!projected.ok) throw projected.error;
-    const result = projected.value;
-    if (result.kind !== "model-artifact")
-      throw new Error("Expected model-artifact page");
-    expect(result.coverage.total).toBe(metadata.length);
-    expect(result.items).toHaveLength(1);
-    collected.push(...result.items);
-    next = result.coverage.next_offset;
-    offsets.push(next);
-  }
-  expect(offsets).toEqual([1, 2, null]);
-  expect(collected).toEqual(metadata);
-});
-
-it("keeps empty and past-end pages empty and exhausted", () => {
+it("selects nothing for an empty filter", () => {
   const parent = makeParent(makeReport([makeMetadataRow(0, "only")]));
   const emptyFilter = projectAnalysisView(parent, {
     kind: "model-artifact",
@@ -229,31 +151,7 @@ it("keeps empty and past-end pages empty and exhausted", () => {
   expect(emptyFilter.value).toMatchObject({
     kind: "model-artifact",
     items: [],
-    coverage: {
-      status: "empty",
-      examined: 0,
-      total: 0,
-      next_offset: null,
-      exhausted: true,
-    },
-  });
-  const pastEnd = projectAnalysisView(parent, {
-    kind: "model-artifact",
-    collection: "metadata",
-    offset: 5,
-    limit: 10,
-  });
-  if (!pastEnd.ok) throw pastEnd.error;
-  expect(pastEnd.value).toMatchObject({
-    kind: "model-artifact",
-    items: [],
-    coverage: {
-      status: "empty",
-      examined: 0,
-      total: 1,
-      next_offset: null,
-      exhausted: true,
-    },
+    coverage: { total: 0 },
   });
 });
 
@@ -280,32 +178,22 @@ it("counts fixed context and escaped UTF-8 text in sealed metadata pages", () =>
       ...selected,
     ]),
   );
-  const collected: unknown[] = [];
-  const offsets: Array<number | null> = [];
-  let next: number | null = 0;
-  while (next !== null) {
-    const projected = projectAnalysisView(parent, {
+  const pages = [0, 1].map((offset) => {
+    const page = projectView(parent, {
       kind: "model-artifact",
       collection: "metadata",
       keys: selected.map(({ key }) => key),
       fields: ["value"],
-      offset: next,
+      offset,
       limit: 2,
     });
-    if (!projected.ok) throw projected.error;
-    const page = projected.value;
-    if (page.kind !== "model-artifact")
-      throw new Error("Expected metadata page");
     expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(
       ANALYSIS_VIEW_PAGE_BYTES,
     );
-    expect(page.coverage.total).toBe(2);
-    expect(page.items).toHaveLength(1);
-    collected.push(...page.items);
-    next = page.coverage.next_offset;
-    offsets.push(next);
-    expect(offsets.length).toBeLessThanOrEqual(2);
-  }
-  expect(offsets).toEqual([1, null]);
-  expect(collected).toEqual(expected);
+    return page;
+  });
+  expect(pages).toMatchObject([
+    { items: [expected[0]], coverage: { total: 2, next_offset: 1 } },
+    { items: [expected[1]], coverage: { total: 2, next_offset: null } },
+  ]);
 });

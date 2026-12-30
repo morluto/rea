@@ -78,6 +78,7 @@ const probeSchema = z.strictObject({
     "inspect_byte_entropy",
     "inspect_file_strings",
     "inspect_raw_inventory",
+    "read_file_bytes",
   ]),
   range: z
     .strictObject({ offset: offsetSchema, length: offsetSchema.nullable() })

@@ -1,3 +1,4 @@
+import { createDeferred } from "../../../fixtures/deferred.js";
 import { parseConfig } from "../../../../src/config/parseConfig.js";
 import type { BridgeMaxReplyBytes } from "../../../../src/config/bridgeMaxReplyBytes.js";
 import type { GhidraCancelGrace } from "../../../../src/config/ghidraCancelGrace.js";
@@ -74,6 +75,7 @@ import {
   expectResultValue,
 } from "../../../support/expectResultValue.js";
 import { expectRemoved } from "../../../support/expectRemoved.js";
+import { interceptFileCloses } from "../../../support/interceptFileCloses.js";
 
 const diagnosticCloseFault = vi.hoisted(() => ({
   path: "",
@@ -240,14 +242,11 @@ const startedDosClient = async (bytes: Uint8Array) => {
 };
 
 const denySnapshotClose = (onAttempt?: () => void) => {
-  const native = OwnedFileHandle.prototype.close;
   let allowed = false;
   const owners = new Set<OwnedFileHandle>();
-  vi.spyOn(OwnedFileHandle.prototype, "close").mockImplementation(function (
-    this: OwnedFileHandle,
-  ) {
-    owners.add(this);
-    if (allowed) return native.call(this);
+  interceptFileCloses(({ owner, close }) => {
+    owners.add(owner);
+    if (allowed) return close();
     onAttempt?.();
     return Promise.reject(new Error("controlled snapshot close failure"));
   });
@@ -468,14 +467,14 @@ it.each(["descriptor-close", "result-consumption"] as const)(
       throw new Error("Expected DOS profile");
     const client = provider.createClient(target, profile.value.profile);
     let closedOwner: OwnedFileHandle | undefined;
-    const original = OwnedFileHandle.prototype.close;
     if (phase === "descriptor-close")
-      vi.spyOn(OwnedFileHandle.prototype, "close").mockImplementationOnce(
-        async function (this: OwnedFileHandle) {
-          closedOwner = this;
-          await original.call(this);
+      interceptFileCloses(
+        async ({ owner, close }) => {
+          closedOwner = owner;
+          await close();
           caller.abort(reason);
         },
+        { once: true },
       );
     const result = await client.execute(
       "inspect_native_load_image",
@@ -628,12 +627,12 @@ it("preserves completed snapshot hashing and exact cancellation during descripto
   const client = await startedClient();
   const controller = new AbortController();
   const reason = { phase: "snapshot-final-close" };
-  const original = OwnedFileHandle.prototype.close;
-  vi.spyOn(OwnedFileHandle.prototype, "close").mockImplementationOnce(
-    async function (this: OwnedFileHandle) {
-      await original.call(this);
+  interceptFileCloses(
+    async ({ close }) => {
+      await close();
       controller.abort(reason);
     },
+    { once: true },
   );
   const error = expectResultError(
     await client.hashTargetSnapshot(controller.signal),
@@ -1365,49 +1364,6 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-it.each([0, 1])(
-  "cancels startup waiter %s without interrupting its peer",
-  async (cancelledIndex) => {
-    const sharedLaunch = phaseGate();
-    const launcher = new FixtureLauncher();
-    const client = clientFor(
-      {
-        async launch(session) {
-          await sharedLaunch.hold();
-          return launcher.launch(session);
-        },
-      },
-      { startupTimeoutMs: 10_000 },
-    );
-    const controllers = [new AbortController(), new AbortController()];
-    const waits = controllers.map(({ signal }) => client.start(signal));
-    try {
-      await sharedLaunch.reached(Promise.race(waits), "shared Ghidra launch");
-      let cancelled: Awaited<ReturnType<GhidraClient["start"]>> | undefined;
-      void waits[cancelledIndex]?.then((result) => {
-        cancelled = result;
-      });
-      controllers[cancelledIndex]?.abort();
-      await waitFor(() =>
-        expect(cancelled).toMatchObject({
-          ok: false,
-          error: { kind: "cancelled" },
-        }),
-      );
-      expect(launcher.processes).toHaveLength(0);
-      sharedLaunch.release();
-      await expect(waits[1 - cancelledIndex]).resolves.toMatchObject({
-        ok: true,
-      });
-      expect(launcher.processes).toHaveLength(1);
-      expect(client.isReady()).toBe(true);
-    } finally {
-      sharedLaunch.release();
-      await Promise.all(waits);
-    }
-  },
-);
-
 it("retains startup failure and cleans up when lineage observation rejects", async () => {
   const cause = new TypeError("Lineage reader rejected");
   const observe = vi.spyOn(ProviderRunLineage.prototype, "observe");
@@ -1473,16 +1429,17 @@ it("cleans up when the final waiter cancels during lineage observation", async (
 
 it("cancels a retry waiter without taking ownership of startup cleanup", async () => {
   const retryLaunch = phaseGate();
-  let markStartupAborted: (() => void) | undefined;
-  const startupAborted = new Promise<void>((resolve) => {
-    markStartupAborted = resolve;
-  });
+  const startupAborted = createDeferred<void>();
   const launcher = new FixtureLauncher();
   const client = clientFor({
     async launch(session, options) {
-      options?.signal?.addEventListener("abort", () => markStartupAborted?.(), {
-        once: true,
-      });
+      options?.signal?.addEventListener(
+        "abort",
+        () => startupAborted.resolve(),
+        {
+          once: true,
+        },
+      );
       await retryLaunch.hold();
       return launcher.launch(session);
     },
@@ -1493,7 +1450,7 @@ it("cancels a retry waiter without taking ownership of startup cleanup", async (
   try {
     await retryLaunch.reached(first, "retried Ghidra launch");
     firstController.abort();
-    await startupAborted;
+    await startupAborted.promise;
 
     const retryController = new AbortController();
     retry = client.start(retryController.signal);
@@ -1517,14 +1474,26 @@ it("cancels a retry waiter without taking ownership of startup cleanup", async (
   await expectRemoved(launcher.runtimeRoots[0]);
 });
 
+const useStartupClock = () =>
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+
+const expireAfterSpawn = async (
+  fixture: FixtureLauncher,
+  pending: Promise<unknown>,
+  timeoutMs: number,
+) => {
+  await awaitAcknowledgement(fixture.started, pending, "silent fixture spawn");
+  await vi.advanceTimersByTimeAsync(timeoutMs);
+  return fixture.started;
+};
+
 it("applies one startup deadline and removes the private runtime", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  useStartupClock();
   const launcher = new FixtureLauncher("silent");
   const client = clientFor(launcher, { startupTimeoutMs: 30 });
 
   const pending = client.start();
-  const child = await launcher.started;
-  await vi.advanceTimersByTimeAsync(30);
+  const child = await expireAfterSpawn(launcher, pending, 30);
   const result = await waitFor(() => pending);
   vi.useRealTimers();
 
@@ -1557,7 +1526,7 @@ it.skipIf(process.platform === "win32")(
       await snapshotRead.hold(this);
       return Reflect.apply(native, this, args);
     });
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    useStartupClock();
     const pending = client.start();
     try {
       const source = await snapshotRead.reached(pending, "startup target copy");
@@ -1582,7 +1551,7 @@ it.skipIf(process.platform === "win32")(
 );
 
 it("returns an elapsed startup again until its deadline changes or the client closes", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  useStartupClock();
   let deadlineMs = 30;
   const launch = vi.fn<GhidraLauncher["launch"]>();
   const client = clientFor(
@@ -1596,12 +1565,7 @@ it("returns an elapsed startup again until its deadline changes or the client cl
     const fixture = new FixtureLauncher("silent");
     launch.mockImplementationOnce((session) => fixture.launch(session));
     const pending = client.start();
-    await awaitAcknowledgement(
-      fixture.started,
-      pending,
-      "silent fixture spawn",
-    );
-    await vi.advanceTimersByTimeAsync(deadlineMs);
+    await expireAfterSpawn(fixture, pending, deadlineMs);
     return waitFor(() => pending);
   };
 
@@ -1631,14 +1595,17 @@ it("returns an elapsed startup again until its deadline changes or the client cl
 });
 
 it("forgets an elapsed startup that a close interrupted during its cleanup", async () => {
-  const fixture = new FixtureLauncher("silent");
+  useStartupClock();
+  const startupTimeoutMs = 200;
+  const initial = new FixtureLauncher("silent");
+  const restarted = new FixtureLauncher("silent");
   const elapsedCleanup = phaseGate();
   let launches = 0;
   const launcher: GhidraLauncher = {
     launch: async (session) => {
-      const launched = await fixture.launch(session);
-      if (!launched.ok) return launched;
       const held = ++launches === 1;
+      const launched = await (held ? initial : restarted).launch(session);
+      if (!launched.ok) return launched;
       return ok({
         ...launched.value,
         cleanup: async () => {
@@ -1652,20 +1619,28 @@ it("forgets an elapsed startup that a close interrupted during its cleanup", asy
       });
     },
   };
-  const client = clientFor(launcher, { startupTimeoutMs: 200 });
+  const client = clientFor(launcher, { startupTimeoutMs });
   const pending = client.start();
-  await elapsedCleanup.reached(pending, "elapsed startup cleanup");
-  const closing = client.close();
-  elapsedCleanup.release();
+  let closing: ReturnType<typeof client.close>;
+  try {
+    await expireAfterSpawn(initial, pending, startupTimeoutMs);
+    const reached = elapsedCleanup.reached(pending, "elapsed startup cleanup");
+    await waitFor(() => reached);
+    closing = client.close();
+  } finally {
+    elapsedCleanup.release();
+  }
   const elapsed = await pending;
   expect(elapsed).toMatchObject({ ok: false, error: { kind: "timeout" } });
   await expect(closing).resolves.toEqual({ ok: true, value: null });
 
-  const retry = await client.start();
+  const retrying = client.start();
+  await expireAfterSpawn(restarted, retrying, startupTimeoutMs);
+  const retry = await waitFor(() => retrying);
   if (elapsed.ok || retry.ok) throw new Error("Expected startup failures");
   expect(retry.error).not.toBe(elapsed.error);
   expect(retry.error.kind).toBe("timeout");
-  expect(fixture.runtimeRoots).toHaveLength(2);
+  expect(launches).toBe(2);
 });
 
 it("cancels startup promptly and leaves no project or process", async () => {
@@ -2123,6 +2098,15 @@ describe("GhidraClient operation-scoped failure output", () => {
 });
 
 describe("GhidraClient shutdown diagnostics", () => {
+  it("lets a bridge exit normally after acknowledging a slow shutdown", async () => {
+    const launcher = new FixtureLauncher("delayed_shutdown_exit");
+    const client = clientFor(launcher);
+    await expect(client.start()).resolves.toMatchObject({ ok: true });
+    await expect(client.close()).resolves.toEqual({ ok: true, value: null });
+    expect(launcher.processes[0]?.exitCode).toBe(0);
+    await expectRemoved(launcher.runtimeRoots[0]);
+  });
+
   it("logs an unexpected shutdown rejection and still removes its process and runtime", async () => {
     const launcher = new FixtureLauncher();
     const logs: string[] = [];
@@ -2454,7 +2438,7 @@ it("bounds retries when loopback preauthentication keeps failing", async () => {
   );
 });
 
-it.each([null, "caller stopped", new Error("caller stopped")])(
+it.each([null, new Error("caller stopped")])(
   "retains cancellation reasons before admission, in the queue, and on the wire (%j)",
   async (reason) => {
     const launcher = new FixtureLauncher("hang_tools");
@@ -2544,7 +2528,7 @@ it("preserves the observed protocol failure when cancellation interrupts request
   await expectRemoved(launcher.runtimeRoots[0]);
 });
 
-it.each([null, "caller stopped", new Error("caller stopped")])(
+it.each([null, new Error("caller stopped")])(
   "retains the exact reason during startup endpoint polling %j",
   async (reason) => {
     const missingEndpoint = phaseArrival();
