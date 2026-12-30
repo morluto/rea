@@ -41,7 +41,9 @@ import {
 } from "../../domain/elfStringTable.js";
 import {
   ELF_SYMBOL_TRUNCATED_MESSAGE,
+  elfNullSymbolState,
   elfSymbolSize,
+  readElfSymbolAt,
   readElfSymbolFieldsAt,
 } from "../../domain/elfSymbol.js";
 import { err, ok, type Result } from "../../domain/result.js";
@@ -1312,6 +1314,7 @@ const parseElfDependenciesCore = function* (
       location: hex(versymSlots.offset),
       message: `GNU versym table holds ${String(versymSlots.count)} of ${String(symbolCount)} dynamic symbol slots; later slots were not read`,
     });
+  const limitations: string[] = [...LIMITATIONS];
   const imports = yield* parseImports(
     fileSize,
     little,
@@ -1326,6 +1329,7 @@ const parseElfDependenciesCore = function* (
     input.max_imports,
     input.max_dynamic_symbols,
     issues,
+    limitations,
   );
   const requirementNames = versionRequirements.files.flatMap((file) =>
     file.versions.flatMap((version) =>
@@ -1363,7 +1367,7 @@ const parseElfDependenciesCore = function* (
       imports.length,
     ),
     issues,
-    limitations: [...LIMITATIONS],
+    limitations,
   };
 };
 
@@ -1865,6 +1869,7 @@ const parseImports = function* (
   maxImports: number,
   maxDynamicSymbols: number,
   issues: ElfDependencyIssue[],
+  limitations: string[],
 ): ElfDependencySteps<ElfDependencyImport[]> {
   if (dynsym === null || declaredCount === null) return [];
   const tableCount = Math.floor(dynsym.size / entrySize);
@@ -1904,6 +1909,21 @@ const parseImports = function* (
       return [];
     }
     throw cause;
+  }
+  const reserved = readElfSymbolAt(dynsymBytes, 0, bits, little);
+  if (reserved !== null) {
+    const state = elfNullSymbolState(reserved);
+    if (state === "nonzero-fields")
+      issues.push({
+        code: "malformed_entry",
+        location: hex(dynsym.offset),
+        message:
+          "ELF dynamic symbol 0 has nonzero fields other than st_name and was skipped.",
+      });
+    else if (state === "name-only")
+      limitations.push(
+        `ELF dynamic symbol 0 at file offset ${hex(dynsym.offset)} has nonzero st_name ${hex(reserved.name_offset)}. All other fields are zero. The reserved entry was skipped.`,
+      );
   }
   let versymBytes: Buffer | null = null;
   if (versym !== null) {

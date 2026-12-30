@@ -14,6 +14,7 @@ import {
 import { architectureForElfMachine } from "./elfImage.js";
 import { readElfStringBytes } from "./elfStringBytes.js";
 import {
+  elfNullSymbolState,
   elfSymbolExportBinding,
   elfSymbolExportVisibility,
   elfSymbolSize,
@@ -171,19 +172,13 @@ const reservedElfDynamicSymbolNote = (
       extent: parsed.error.extent,
     });
   const symbol = parsed.value;
-  if (
-    symbol.binding !== 0 ||
-    symbol.type !== 0 ||
-    symbol.other !== 0 ||
-    symbol.section_index !== 0 ||
-    symbol.value !== 0n ||
-    symbol.size !== 0n
-  )
+  const state = elfNullSymbolState(symbol);
+  if (state === "nonzero-fields")
     throw new BinaryFormatFailure(
       "malformed",
       "ELF dynamic symbol table null entry has nonzero fields",
     );
-  if (symbol.name_offset === 0) return null;
+  if (state === "empty") return null;
   return `ELF dynamic symbol 0 at file offset ${hex(fileOffset)} has nonzero st_name ${hex(symbol.name_offset)}. st_info, st_other, st_shndx, st_value and st_size are zero, so the entry was skipped and was not reported as an export.`;
 };
 
