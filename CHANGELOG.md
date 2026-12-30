@@ -26,6 +26,8 @@
 
 - Report unknown coverage for undocumented Game Boy destinations and keep the original destination byte. [#26828](https://github.com/morluto/rea/pull/26828) Thanks @2SinceJuly.
 
+- Let a cancelled Ghidra target snapshot return while a previous file close is retried. [#26904](https://github.com/morluto/rea/pull/26904) Thanks @XiaoBinGan.
+
 - Let cancelled firmware requests return while retained files, output folders and workspaces finish cleanup. [#26878](https://github.com/morluto/rea/pull/26878) Thanks @XiaoBinGan.
 
 - Let cancelled Solidity ABI and metadata requests return while a previous file close finishes.
