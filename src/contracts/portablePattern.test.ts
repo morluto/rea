@@ -784,4 +784,38 @@ describe("output pattern normalization for non-subschema reference containers", 
     const validate = new Ajv2020({ strict: false }).compile(compacted.schema);
     expect(validate({ value: "con" })).toBe(true);
   });
+
+  it("normalizes non-portable patternProperties keys under removable non-subschema targets", () => {
+    const canonical = {
+      type: "object",
+      $defs: {
+        gate: {
+          if: { type: "string" },
+          then: {
+            "x-defs": {
+              Bad: {
+                type: "object",
+                patternProperties: {
+                  [lookAround]: { type: "string" },
+                },
+              },
+            },
+          },
+        },
+      },
+      properties: {
+        value: { $ref: "#/$defs/gate/then/x-defs/Bad" },
+      },
+      required: ["value"],
+    };
+    const presented = presentOutputJsonSchema(canonical);
+    expect(presented).not.toHaveProperty(["properties", "value", "$ref"]);
+    const compacted = compactAdvertisedOutputSchema(presented, 4096);
+    const violations = advertisedSchemaPatterns(compacted.schema).flatMap(
+      ({ pattern }) => portablePatternViolations(pattern),
+    );
+    expect(violations).toEqual([]);
+    const validate = new Ajv2020({ strict: false }).compile(compacted.schema);
+    expect(validate({ value: { con: "ok" } })).toBe(true);
+  });
 });

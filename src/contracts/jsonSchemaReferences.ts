@@ -57,6 +57,31 @@ const isValidResourceId = (id: unknown): id is string =>
   id !== "" &&
   (!id.includes("#") || (id !== "#" && id.indexOf("#") === id.length - 1));
 
+const RELATIVE_ORIGIN = "https://relative.invalid";
+const RELATIVE_ROOT = `${RELATIVE_ORIGIN}/__root__/`;
+
+const resolveRelativeIdentity = (
+  base: string,
+  reference: string,
+): string | undefined => {
+  const path = reference.split("#", 1)[0]!;
+  if (path === "" || path.startsWith("//")) return undefined;
+  try {
+    const resolved = new URL(path, base);
+    resolved.hash = "";
+    if (resolved.origin !== RELATIVE_ORIGIN) return undefined;
+    if (
+      base.startsWith(RELATIVE_ROOT) &&
+      !path.startsWith("/") &&
+      !resolved.href.startsWith(RELATIVE_ROOT)
+    )
+      return undefined;
+    return resolved.href;
+  } catch {
+    return undefined;
+  }
+};
+
 const dialectOf = (
   schema: SchemaObject,
   inherited: Dialect | undefined,
@@ -140,10 +165,8 @@ export class JsonSchemaReferences {
     keyword: string;
   }[] = [];
   readonly #identities = new Map<string, JsonSchemaScope>();
-  readonly #relativeIdentities = new WeakMap<
-    JsonSchemaScope,
-    Map<string, JsonSchemaScope>
-  >();
+  readonly #relativeIdentities = new Map<string, JsonSchemaScope>();
+  readonly #relativeBases = new WeakMap<JsonSchemaScope, string>();
   readonly #ambiguous = new WeakSet<JsonSchemaScope>();
   readonly #resolved = new WeakMap<
     JsonSchemaScope,
@@ -163,6 +186,14 @@ export class JsonSchemaReferences {
       dialect: dialectOf(root, "draft-2020-12"),
     };
     if (baseUri !== undefined) this.#identities.set(baseUri, this.rootScope);
+    else {
+      const rootRelative = isValidResourceId(root.$id)
+        ? resolveRelativeIdentity(RELATIVE_ROOT, root.$id)
+        : undefined;
+      this.#relativeBases.set(this.rootScope, rootRelative ?? RELATIVE_ROOT);
+      if (rootRelative !== undefined)
+        this.#relativeIdentities.set(rootRelative, this.rootScope);
+    }
     this.#registerEmbeddedScopes(root);
     this.#collectReferenceSites(root);
   }
@@ -309,21 +340,25 @@ export class JsonSchemaReferences {
           ...(parentPath === undefined ? {} : { parentPath }),
         };
         let identities = this.#identities;
-        if (baseUri === undefined) {
-          let relative = this.#relativeIdentities.get(parent);
-          if (relative === undefined) {
-            relative = new Map();
-            this.#relativeIdentities.set(parent, relative);
+        let identity = baseUri;
+        if (identity === undefined) {
+          const parentBase = this.#relativeBases.get(parent) ?? RELATIVE_ROOT;
+          identity = resolveRelativeIdentity(parentBase, schema.$id);
+          if (identity === undefined) {
+            scope = undefined;
+          } else {
+            this.#relativeBases.set(scope, identity);
+            identities = this.#relativeIdentities;
           }
-          identities = relative;
         }
-        const identity = baseUri ?? schema.$id.replace(/#$/u, "");
-        const existing = identities.get(identity);
-        if (existing !== undefined && existing.root !== schema) {
-          this.#ambiguous.add(existing);
-          this.#ambiguous.add(scope);
-        } else if (existing !== undefined) scope = existing;
-        else identities.set(identity, scope);
+        if (scope !== undefined && identity !== undefined) {
+          const existing = identities.get(identity);
+          if (existing !== undefined && existing.root !== schema) {
+            this.#ambiguous.add(existing);
+            this.#ambiguous.add(scope);
+          } else if (existing !== undefined) scope = existing;
+          else identities.set(identity, scope);
+        }
       } catch {
         // An opaque or unknown URI base must not be replaced with a guessed scope.
       }
@@ -395,9 +430,7 @@ export class JsonSchemaReferences {
       resource !== undefined
         ? this.#identities.get(resource.href)
         : scope.baseUri === undefined
-          ? this.#relativeIdentities
-              .get(scope)
-              ?.get(reference.split("#", 1)[0]!)
+          ? this.#resolveRelativeScope(scope, reference)
           : undefined;
     if (found === undefined) return undefined;
     for (
@@ -407,6 +440,18 @@ export class JsonSchemaReferences {
     )
       if (this.#ambiguous.has(current)) return undefined;
     return found;
+  }
+
+  #resolveRelativeScope(
+    scope: JsonSchemaScope,
+    reference: string,
+  ): JsonSchemaScope | undefined {
+    const base = this.#relativeBases.get(scope);
+    if (base === undefined) return undefined;
+    const identity = resolveRelativeIdentity(base, reference);
+    return identity === undefined
+      ? undefined
+      : this.#relativeIdentities.get(identity);
   }
 }
 

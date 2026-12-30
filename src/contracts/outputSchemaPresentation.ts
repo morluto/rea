@@ -116,6 +116,17 @@ const throughRemovableTarget = (
   return false;
 };
 
+const hasNonPortablePatternProperty = (
+  schema: Readonly<Record<string, unknown>>,
+): boolean => {
+  if (!isObject(schema.patternProperties)) return false;
+  for (const key of Object.keys(schema.patternProperties)) {
+    const projection = projectPortablePattern(key);
+    if (projection.kind !== "exact" || projection.pattern !== key) return true;
+  }
+  return false;
+};
+
 const normalizationContext = (root: Readonly<Record<string, unknown>>) => {
   const references = new JsonSchemaReferences(root);
   type Fact = {
@@ -189,11 +200,12 @@ const normalizationContext = (root: Readonly<Record<string, unknown>>) => {
       typeof schema.pattern === "string"
         ? projectPortablePattern(schema.pattern)
         : undefined;
+    const inSites = sites.get(scope)?.has(schema) === true;
     const patternChanged =
-      projection !== undefined &&
-      (projection.kind !== "exact" ||
-        (!sites.get(scope)?.has(schema) &&
-          projection.pattern !== schema.pattern));
+      (projection !== undefined &&
+        (projection.kind !== "exact" ||
+          (!inSites && projection.pattern !== schema.pattern))) ||
+      (!inSites && hasNonPortablePatternProperty(schema));
     if (!ignoresSiblings && patternChanged) markChanged(fact);
     if (typeof schema.$ref === "string") {
       const target = references.resolve(scope, schema.$ref);

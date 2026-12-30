@@ -1,4 +1,7 @@
-import { JsonSchemaReferences } from "../../src/contracts/jsonSchemaReferences.js";
+import {
+  JsonSchemaReferences,
+  type JsonSchemaScope,
+} from "../../src/contracts/jsonSchemaReferences.js";
 import {
   schemaArrays,
   schemaChildren,
@@ -40,6 +43,25 @@ const referenceTargetPath = (
   return path;
 };
 
+const scopePathOf = (
+  scope: JsonSchemaScope,
+  paths: WeakMap<object, string>,
+): string | undefined => {
+  const known = paths.get(scope.root);
+  if (known !== undefined) return known;
+  if (scope.parent === undefined || scope.parentPath === undefined)
+    return undefined;
+  const parentPath = scopePathOf(scope.parent, paths);
+  if (parentPath === undefined) return undefined;
+  const resolved = referenceTargetPath(
+    scope.parent.root,
+    scope.parentPath,
+    parentPath,
+  );
+  paths.set(scope.root, resolved);
+  return resolved;
+};
+
 export function* clientSchemaPositions(
   schema: unknown,
 ): IterableIterator<ClientSchemaPosition> {
@@ -74,15 +96,13 @@ export function* clientSchemaPositions(
     }
   }
   yield* visit(schema, "$");
-  for (const { scope, target } of new JsonSchemaReferences(
-    schema,
-  ).references()) {
+  for (const { target } of new JsonSchemaReferences(schema).references()) {
     if (target.kind !== "target") continue;
-    const scopePath = paths.get(scope.root);
+    const scopePath = scopePathOf(target.scope, paths);
     if (scopePath !== undefined)
       yield* visit(
         target.value,
-        referenceTargetPath(scope.root, target.path, scopePath),
+        referenceTargetPath(target.scope.root, target.path, scopePath),
       );
   }
 }

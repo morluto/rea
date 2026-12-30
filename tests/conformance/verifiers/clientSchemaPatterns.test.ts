@@ -105,3 +105,32 @@ it("keeps pattern encounter order while visiting a shared schema object only onc
     }),
   ).toEqual(["^first", "nested$", "^second"]);
 });
+
+it("traverses references into newly discovered embedded resources using their resolved target scope", () => {
+  const schema = {
+    $id: "https://example.test/root.json",
+    type: "object",
+    $defs: {
+      Child: {
+        $id: "dir/child.json",
+        default: {
+          inner: {
+            $id: "inner.json",
+            $defs: {
+              Branch: {
+                properties: {
+                  value: { type: "string", pattern: "^ok$" },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    properties: {
+      x: { $ref: "dir/inner.json#/$defs/Branch/properties/value" },
+      helper: { $ref: "dir/child.json#/default/inner" },
+    },
+  };
+  expect(assertClientSchemaPatterns(schema)).toEqual(["^ok$"]);
+});

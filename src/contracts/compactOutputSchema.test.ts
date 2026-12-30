@@ -371,4 +371,39 @@ describe("compact object-union output schemas", () => {
     expect(validate({ x: 7 })).toBe(true);
     expect(validate({ x: "root" })).toBe(false);
   });
+
+  it("preserves relative resource resolution when following references across relative embedded scopes", () => {
+    const canonical = {
+      type: "object",
+      $defs: {
+        Sub: {
+          $id: "sub.json",
+          $defs: {
+            alias: { $ref: "sub.json#/$defs/leaf" },
+            leaf: { type: "string", minLength: 1 },
+          },
+        },
+      },
+      properties: {
+        x: { $ref: "sub.json#/$defs/alias" },
+        helper: { $ref: "#/default/opaque" },
+      },
+      default: {
+        opaque: { type: "string" },
+      },
+      required: ["x"],
+    };
+    const { schema, presentation } = compactAdvertisedOutputSchema(
+      canonical,
+      4096,
+    );
+    expect(presentation).toBe("reduced");
+    expect(schema).toHaveProperty("properties.x", {
+      type: "string",
+      minLength: 1,
+    });
+    const validate = ajv.compile(schema);
+    expect(validate({ x: "ok", helper: "a" })).toBe(true);
+    expect(validate({ x: 123, helper: "a" })).toBe(false);
+  });
 });
