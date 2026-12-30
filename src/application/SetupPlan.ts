@@ -15,6 +15,7 @@ import {
   type SetupAction,
   type SetupClientState,
   type SetupHost,
+  type SetupHopperInstallUnavailable,
   type SetupProviderEnvironment,
 } from "./SetupTypes.js";
 import {
@@ -33,6 +34,7 @@ export interface SetupDiscovery {
   readonly initialDoctor: Awaited<ReturnType<SetupHost["doctor"]>>;
   readonly installHopper: boolean;
   readonly hopperInstall: HopperSetupSupport;
+  readonly hopperInstallUnavailable?: SetupHopperInstallUnavailable;
   readonly clients: readonly SetupClient[];
   readonly detectedClientIds: readonly string[];
   readonly defaultClientIds: readonly string[];
@@ -70,11 +72,26 @@ export const discoverSetupState = async (input: {
       : undefined,
     linuxDistribution,
   );
+  const hopperNeeded = !input.providerConfigured || linuxHopperRepairNeeded;
   const installHopper =
     input.forceHopperInstall ||
-    (hopperInstall.supported !== false &&
-      input.proposeHopper &&
-      (!input.providerConfigured || linuxHopperRepairNeeded));
+    (hopperInstall.supported !== false && input.proposeHopper && hopperNeeded);
+  const hopperInstallUnavailable =
+    input.host.platform === "linux" &&
+    hopperInstall.supported === false &&
+    (hopperNeeded || input.forceHopperInstall)
+      ? {
+          architecture: input.host.architecture,
+          distribution:
+            linuxDistribution === undefined
+              ? null
+              : {
+                  id: linuxDistribution.id,
+                  version: linuxDistribution.versionId ?? null,
+                },
+          remediation: hopperInstall.remediation,
+        }
+      : undefined;
   const clients = await input.host.supportedClients();
   const detectedClients = await input.host.detectedClients(clients);
   const detectedIds = new Set(detectedClients.map(({ name }) => name));
@@ -131,6 +148,9 @@ export const discoverSetupState = async (input: {
     initialDoctor,
     installHopper,
     hopperInstall,
+    ...(hopperInstallUnavailable === undefined
+      ? {}
+      : { hopperInstallUnavailable }),
     clients,
     detectedClientIds: detectedClients
       .filter(({ format }) => format !== "unsupported")

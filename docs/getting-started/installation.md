@@ -777,6 +777,18 @@ you have approved, run `rea setup --yes --install-hopper`. Verify the result:
 rea doctor --provider hopper --json
 ```
 
+Bazzite uses RPM packages, but REA does not install Hopper automatically on it.
+Setup skips the Hopper offer because Bazzite is outside the supported host list,
+regardless of whether Xvfb is installed. When setup needs a provider, it explains
+the skipped offer and lists the available options. In dry-run JSON, look for
+this diagnosis under `hopperInstallUnavailable`.
+Bazzite documents
+[containers for installing Linux packages](https://docs.bazzite.gg/Installing_and_Managing_Software/Containers/).
+If using a container, check its distribution and architecture against the list
+above. Install REA and Hopper in that container, give it access to the files you
+want to analyze, and configure your agent to launch REA there. Verify installation
+and analysis before relying on that workflow.
+
 - **macOS.** Automatic installation supports macOS 12 and later, subject to
   the Hopper release's own minimum. Setup verifies the official DMG and
   installs the app under `~/Applications`. Complete Hopper's demo or license

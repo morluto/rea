@@ -420,9 +420,17 @@ const runSetupCommand = async (
   if (interactive) renderInteractiveSetupResult(result, environment, journey);
   else if (!input.structuredOutput && input.stdoutIsTerminal) {
     if (result.status === "planned")
-      renderSetupPlan(result, "Dry run complete. No changes were made.");
+      renderSetupPlan(
+        result,
+        "Dry run complete. No changes were made.",
+        result.hopperInstallUnavailable?.remediation,
+      );
     else if (result.status === "needs_confirmation")
-      renderSetupPlan(result, "No changes were made.");
+      renderSetupPlan(
+        result,
+        "No changes were made.",
+        result.hopperInstallUnavailable?.remediation,
+      );
     else renderInteractiveSetupResult(result, environment, journey);
   }
   return result;
