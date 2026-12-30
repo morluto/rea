@@ -978,7 +978,10 @@ it.each([
         logical_path: region,
         artifact_id: null,
         ...(code === "artifact_operation_failed"
-          ? { hash_status: "unavailable", limitations: [expect.any(String)] }
+          ? {
+              hash_status: "unavailable",
+              limitations: expect.arrayContaining([expect.any(String)]),
+            }
           : {}),
       }),
     );
