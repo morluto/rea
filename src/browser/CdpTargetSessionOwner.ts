@@ -64,15 +64,17 @@ export const bindCdpTransportCleanup = <Failure extends AnalysisError>(
   return failure;
 };
 
+type ConnectionActivity =
+  | { readonly kind: "idle" | "active" }
+  | { readonly kind: "draining"; readonly settle: () => void };
+
 interface OwnedConnection {
   readonly connection: CdpConnection;
   operation: BrowserObservationOperation;
   readonly resource: string;
   readonly cleanupLease: AnalysisCleanupLease;
-  active: boolean;
+  activity: ConnectionActivity;
   activeLeases: number;
-  settled: Promise<void>;
-  settle: () => void;
   reusableUrl: string | undefined;
   evicted: boolean;
   closingTransport: boolean;
@@ -80,6 +82,17 @@ interface OwnedConnection {
   readonly finishAttempt: RetryableClose;
   failure: ProviderCleanupError | undefined;
 }
+
+const drainActivity = (record: OwnedConnection): Promise<void> =>
+  new Promise((settle) => {
+    record.activity = { kind: "draining", settle };
+  });
+
+const settleActivity = (record: OwnedConnection): void => {
+  const { activity } = record;
+  record.activity = { kind: "idle" };
+  if (activity.kind === "draining") activity.settle();
+};
 
 interface BrowserSocketLimits {
   readonly maxPayloadBytes?: number;
@@ -159,14 +172,8 @@ export class CdpTargetSessionOwner {
         !record.evicted &&
         socket.isReusable()
       ) {
-        if (record.activeLeases === 0) {
-          let settle = (): void => undefined;
-          record.settled = new Promise<void>((resolve) => {
-            settle = resolve;
-          });
-          record.settle = settle;
-          record.active = true;
-        }
+        if (record.activity.kind === "idle")
+          record.activity = { kind: "active" };
         record.activeLeases += 1;
         record.operation = operation;
         return {
@@ -405,10 +412,7 @@ export class CdpTargetSessionOwner {
         throw failure;
       }
     } finally {
-      if (record.activeLeases === 0) {
-        record.active = false;
-        record.settle();
-      }
+      if (record.activeLeases === 0) settleActivity(record);
     }
   }
 
@@ -486,19 +490,13 @@ export class CdpTargetSessionOwner {
     resource: string,
   ): void {
     const root = transportRoot(connection);
-    let settle = (): void => undefined;
-    const settled = new Promise<void>((resolve) => {
-      settle = resolve;
-    });
     this.#connections.set(root, {
       connection: root,
       operation,
       resource,
       cleanupLease: new AnalysisCleanupLease(() => root.close(), [resource]),
-      active: true,
+      activity: { kind: "active" },
       activeLeases: 1,
-      settled,
-      settle,
       reusableUrl: undefined,
       evicted: false,
       closingTransport: false,
@@ -530,8 +528,7 @@ export class CdpTargetSessionOwner {
         record.failure = failure;
         throw failure;
       } finally {
-        record.active = false;
-        record.settle();
+        settleActivity(record);
       }
     });
   }
@@ -550,7 +547,7 @@ export class CdpTargetSessionOwner {
         !record.cleanupLease.released &&
         (record.failure !== undefined ||
           record.closingTransport ||
-          (!record.active && record.evicted));
+          (record.activity.kind === "idle" && record.evicted));
       if (!needsRelease) continue;
       try {
         await this.#releaseTransportRecord(record);
@@ -620,10 +617,10 @@ export class CdpTargetSessionOwner {
       await new Promise<void>((resolve) => this.#admissionWaiters.add(resolve));
     while (true) {
       const active = [...this.#connections.values()].filter(
-        ({ active }) => active,
+        ({ activity }) => activity.kind === "active",
       );
       if (active.length === 0) break;
-      await Promise.all(active.map(({ settled }) => settled));
+      await Promise.all(active.map(drainActivity));
     }
     const failures: CdpTransportCleanupFailure[] = [];
     for (const record of this.#connections.values()) {

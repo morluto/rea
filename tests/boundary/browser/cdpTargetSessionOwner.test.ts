@@ -132,7 +132,9 @@ it.each(["success", "failure"] as const)(
       connection.withOperation("inspect_web_page", 1_000),
       cleanup,
     );
-    const finished = Promise.allSettled([first, second]);
+    const duringCleanup =
+      outcome === "success" ? owner.close() : owner.retryPending();
+    const finished = Promise.allSettled([first, second, duringCleanup]);
     try {
       const inventory = await connection.send("Target.getTargets");
       expect(inventory.targetInfos).toContainEqual(
@@ -141,7 +143,8 @@ it.each(["success", "failure"] as const)(
     } finally {
       child.release();
     }
-    const [original, joined] = await finished;
+    const [original, joined, concurrent] = await finished;
+    expect(concurrent.status).toBe("fulfilled");
     expect(cleanup).toHaveBeenCalledTimes(1);
     if (outcome === "failure") {
       if (original.status !== "rejected" || joined.status !== "rejected")
