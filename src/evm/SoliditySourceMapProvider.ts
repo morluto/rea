@@ -229,7 +229,7 @@ export class SoliditySourceMapProvider implements SoliditySourceMapPort {
               : []),
           ],
         });
-      });
+      }, options?.signal);
     } catch (cause) {
       const facts = artifactFilePrimaryFacts(cause);
       const primary = classifyProviderFailure(
