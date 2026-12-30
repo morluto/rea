@@ -483,14 +483,13 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       return;
     }
     if (paged.result.isError !== true) {
-      const known = request?.knownMetadata;
       const result =
-        known?.retainedId === undefined
+        request?.knownMetadata === undefined
           ? paged.result
           : await this.delivery.presentKnownMetadata(
               paged.result,
-              known.retainedId,
-              known.digest,
+              request.tool,
+              request.knownMetadata,
               signal,
             );
       if (result === undefined || isAborted(signal)) return;
