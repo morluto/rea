@@ -337,6 +337,23 @@ it("signals native Nushell fallback after the end-of-options marker", () => {
   ).toEqual([{ value: "--format=json" }, { value: "--format=jsonl" }]);
 });
 
+it.each([
+  ["mcp d", "d", ["mcp", "dZZ"], "doctor"],
+  ["mcp doctor --hel", "--hel", ["mcp", "doctor", "--helZZ"], "--help"],
+  ["mcp doctor --format y", "y", ["mcp", "doctor", "--format", "yZZ"], "yaml"],
+  [
+    "mcp doctor --format=y",
+    "y",
+    ["mcp", "doctor", "--format", "=", "yZZ"],
+    "yaml",
+  ],
+])(
+  "completes only the Bash text through the cursor in %s",
+  (line, fragment, words, expected) => {
+    expect(completeBash(line, fragment, words)).toBe(expected);
+  },
+);
+
 it("preserves command scope and the replacement fragment in Bash inline words", () => {
   expect(
     completeBash("--filter-output=mcp instructions --target-format=r", "r", [
@@ -470,7 +487,7 @@ it.each([
   },
 );
 
-it("keeps text beyond the cursor in a spaced Bash filter value", () => {
+it("does not suggest flags inside a spaced Bash filter value", () => {
   const line = "providers --filter-output --he";
   expect(
     completeBash(line, "--he", ["providers", "--filter-output", "--hello"]),
@@ -787,6 +804,12 @@ COMP_WORDS=(rea instructions --format = j)
 COMP_CWORD=4
 _incur_complete_rea rea j = || exit
 printf 'separate-equals=%s\\n' "\${COMPREPLY[*]}"
+COMP_LINE='rea mcp dZZ'
+COMP_POINT=9
+COMP_WORDS=(rea mcp dZZ)
+COMP_CWORD=2
+_incur_complete_rea rea d mcp || exit
+printf 'cursor=%s\\n' "\${COMPREPLY[*]}"
 COMP_LINE='rea mcp doctor --'
 COMP_POINT=\${#COMP_LINE}
 COMP_WORDS=(rea mcp doctor --)
@@ -814,6 +837,7 @@ printf 'doctor=%s\\n' "\${COMPREPLY[*]}"
       "empty-inline=toon json yaml md jsonl csv tsv\n",
     );
     expect(result.stdout).toContain("separate-equals=\n");
+    expect(result.stdout).toContain("cursor=doctor\n");
     expect(result.stdout).toContain(
       "doctor=--format --json --full-output --help --timings\n",
     );

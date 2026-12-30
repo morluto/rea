@@ -77,6 +77,8 @@
 
 - Identify the application and its state directories in desktop entries that use a qualified Flatpak reference. [#25651](https://github.com/morluto/rea/pull/25651). Thanks @2SinceJuly.
 
+- Complete Bash commands, options and values using the text up to the cursor, even in the middle of a word. [#26760](https://github.com/morluto/rea/pull/26760)
+
 - Include event counts and continuation offsets in CSV and TSV output from EVTX and .NET trace inspection. [#25669](https://github.com/morluto/rea/pull/25669). Thanks @ShuaixinHuang.
 
 - **Breaking** Repeated `--filter-output` paths to one field now return the same value as a single selector. Scripts that use the former object wrapper should read the selected value directly. CSV and TSV accept repeated paths to one collection. [#25631](https://github.com/morluto/rea/pull/25631). Thanks @ShuaixinHuang.
