@@ -37,27 +37,63 @@ const XML_PLIST_DECODERS = {
   "utf-16be": new TextDecoder("utf-16be", { fatal: true }),
 } as const;
 
-export type XmlSingleByteEncoding = "iso-8859-1";
+type XmlSingleByteEncoding = "iso-8859-1";
 
-const supportedEncodings = (
-  singleByte: readonly XmlSingleByteEncoding[],
-): string =>
-  singleByte.includes("iso-8859-1")
-    ? "Supported encodings are UTF-8, BOM-marked UTF-16 in either byte order, and declared ISO-8859-1."
-    : "Supported encodings are UTF-8 and BOM-marked UTF-16 in either byte order.";
+interface XmlTextOptions {
+  readonly singleByte?: readonly XmlSingleByteEncoding[];
+  readonly allowBomlessUtf16?: boolean;
+}
+
+const XML_DECLARATION_START = [0x3c, 0x3f, 0x78, 0x6d, 0x6c] as const;
+
+export const xmlDeclarationByteOrder = (
+  bytes: Uint8Array,
+): "utf-16le" | "utf-16be" | undefined => {
+  if (bytes.length < XML_DECLARATION_START.length * 2) return undefined;
+  if (
+    XML_DECLARATION_START.every(
+      (byte, i) => bytes[i * 2] === byte && bytes[i * 2 + 1] === 0,
+    )
+  )
+    return "utf-16le";
+  if (
+    XML_DECLARATION_START.every(
+      (byte, i) => bytes[i * 2] === 0 && bytes[i * 2 + 1] === byte,
+    )
+  )
+    return "utf-16be";
+  return undefined;
+};
+
+const supportedEncodings = ({
+  singleByte = [],
+  allowBomlessUtf16,
+}: XmlTextOptions): string => {
+  const utf16 = allowBomlessUtf16
+    ? "BOM-marked UTF-16 or declared UTF-16LE/UTF-16BE"
+    : "BOM-marked UTF-16 in either byte order";
+  return singleByte.includes("iso-8859-1")
+    ? `Supported encodings are UTF-8, ${utf16}, and declared ISO-8859-1.`
+    : `Supported encodings are UTF-8 and ${utf16}.`;
+};
 
 export const decodeXmlPlistText = (
   bytes: Uint8Array,
-  singleByte: readonly XmlSingleByteEncoding[] = [],
+  options: XmlTextOptions = {},
 ): string => {
+  const { singleByte = [], allowBomlessUtf16 } = options;
   const marked = byteOrderMarkEncoding(bytes);
   if (marked === "utf-32")
     throw new XmlPlistTextDecodeError(
       "unsupported-encoding",
-      `Unsupported XML encoding: UTF-32. ${supportedEncodings(singleByte)}`,
+      `Unsupported XML encoding: UTF-32. ${supportedEncodings(options)}`,
       "UTF-32",
     );
-  const encoding = marked ?? "utf-8";
+  const unmarked =
+    marked === null && allowBomlessUtf16
+      ? xmlDeclarationByteOrder(bytes)
+      : undefined;
+  const encoding = marked ?? unmarked ?? "utf-8";
   const prolog = encoding === "utf-8" ? asciiXmlDeclaration(bytes) : undefined;
   const declaration =
     prolog === undefined ? undefined : declaredEncoding(prolog);
@@ -70,7 +106,7 @@ export const decodeXmlPlistText = (
       "latin1",
     );
   if (prolog !== undefined)
-    verifyEncodingDeclaration(declaration, encoding, singleByte);
+    verifyEncodingDeclaration(declaration, encoding, options);
   let text: string;
   try {
     text = XML_PLIST_DECODERS[encoding].decode(bytes);
@@ -82,8 +118,15 @@ export const decodeXmlPlistText = (
       { cause },
     );
   }
-  if (prolog === undefined)
-    verifyEncodingDeclaration(declaredEncoding(text), encoding, singleByte);
+  if (prolog === undefined) {
+    const declaration = declaredEncoding(text);
+    verifyEncodingDeclaration(declaration, encoding, options);
+    if (unmarked !== undefined && declaration?.toLowerCase() !== unmarked)
+      throw new XmlPlistTextDecodeError(
+        "encoding-mismatch",
+        "XML without a BOM must declare its detected UTF-16 byte order",
+      );
+  }
   return text;
 };
 
@@ -117,7 +160,7 @@ const asciiXmlDeclaration = (bytes: Uint8Array): string | undefined => {
 const verifyEncodingDeclaration = (
   declaration: string | undefined,
   encoding: string,
-  singleByte: readonly XmlSingleByteEncoding[],
+  options: XmlTextOptions,
 ): void => {
   const declared = declaration?.toLowerCase();
   if (
@@ -127,12 +170,12 @@ const verifyEncodingDeclaration = (
       "utf-16",
       "utf-16le",
       "utf-16be",
-      ...(singleByte as readonly string[]),
+      ...((options.singleByte ?? []) as readonly string[]),
     ].includes(declared)
   )
     throw new XmlPlistTextDecodeError(
       "unsupported-encoding",
-      `Unsupported XML encoding declaration: ${declaration}. ${supportedEncodings(singleByte)}`,
+      `Unsupported XML encoding declaration: ${declaration}. ${supportedEncodings(options)}`,
       declaration,
     );
   if (

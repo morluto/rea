@@ -797,6 +797,8 @@ const encodedPom = (encoding: string, bytes: BufferEncoding) =>
 
 it.each([
   ["ISO-8859-1", encodedPom("ISO-8859-1", "latin1")],
+  ["BOM-less UTF-16LE", encodedPom("UTF-16LE", "utf16le")],
+  ["BOM-less UTF-16BE", encodedPom("Utf-16Be", "utf16le").swap16()],
   [
     "BOM-marked UTF-16",
     Buffer.concat([Buffer.of(0xff, 0xfe), encodedPom("UTF-16", "utf16le")]),
