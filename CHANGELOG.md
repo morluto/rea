@@ -204,6 +204,8 @@
 
 - Run the hosted Apple formats checks when their keyed archive, asset catalog, dispatch, or Interface Builder fixtures change. [#740](https://github.com/morluto/rea/issues/740).
 
+- Show which source map limits need `--fetch-source-maps` in `rea analyze-web-bundle` help. The MCP input lists the six supported limits and the required opt-in. [#26799](https://github.com/morluto/rea/pull/26799) Thanks @2SinceJuly.
+
 - Run real Chrome source-map verification when a source-map parser or the shared browser command contract changes. [#740](https://github.com/morluto/rea/issues/740).
 
 - Run native MCP registration and JVM source verification when the Windows cross-compiler action changes. [#740](https://github.com/morluto/rea/issues/740).
