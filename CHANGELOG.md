@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Open raw 32-bit ARM firmware images with Ghidra on Windows, without WSL. Every `architecture_variant` works, including the Cortex-M ones; other raw CPU families except 6502 still need a Linux or macOS host.
+- Keep the selected BEAM and V8 reader limits in file-size errors from the CLI and MCP. Only `max_file_bytes` controls whether the file fits.
 
 - Shorten the refusal you get when no analysis engine is set up, from about 7 KB to about 4 KB. Each setup instruction now appears once, in `remediation.action`, and `details.omitted_fields` says when diagnostics of engines nobody has configured are left out. [#26516](https://github.com/morluto/rea/issues/26516).
 
@@ -59,6 +60,8 @@
 - Stop validating a retained SQLite report when MCP cancels a summary request. The original report remains available. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Preserve pre-1970 modification times in Qt resource inventories for standalone and embedded resources. [#25675](https://github.com/morluto/rea/pull/25675). Thanks @2SinceJuly.
+
+- When a local page changes during screenshot hashing or is not a regular file, `capture_web_screenshot` now reports that reason even if closing the file also fails.
 
 - Compare non-interlaced 8-bit grayscale PNGs with RGB screenshots while preserving alpha and grayscale transparency keys. [#25607](https://github.com/morluto/rea/pull/25607). Thanks @ShuaixinHuang.
 
@@ -1658,6 +1661,8 @@
 
 - Report IL2CPP metadata that ends inside its four-byte magic as truncated. Thanks @Plastic-time.
 
+- Mark Game Boy Advance ROM coverage as unknown when the cartridge entry points to an incomplete or missing instruction. [#26282](https://github.com/morluto/rea/issues/26282), [#26283](https://github.com/morluto/rea/pull/26283). Thanks @Zarl-prog.
+
 - Report a Game Boy Advance ROM with a recognized logo and an incomplete header as truncated. [#21441](https://github.com/morluto/rea/pull/21441). Thanks @XiaoBinGan.
 
 - Distinguish SQLite allocation failures from JavaScript heap exhaustion. A native allocation failure no longer reports the worker’s JavaScript heap size as the cause.
@@ -2021,6 +2026,8 @@
 
 - Audit external asset links in published CSS files. [#21397](https://github.com/morluto/rea/pull/21397). Thanks @2SinceJuly.
 
+- Report unknown coverage for undefined UF2 flags, name the first affected block and byte offset, and keep the readable payload. [#24053](https://github.com/morluto/rea/issues/24053), [#24056](https://github.com/morluto/rea/pull/24056), [#25782](https://github.com/morluto/rea/pull/25782). Thanks @Iyanuoluwa007, @vishvesprabakar and @fanomdev.
+
 - Report nonzero bytes after a UF2 block payload as unknown coverage. Thanks @Plastic-time.
 - Report nonzero UF2 padding between the two metadata locations without dropping the declared firmware payload. [#25599](https://github.com/morluto/rea/pull/25599). Thanks @2SinceJuly.
 
@@ -2200,6 +2207,8 @@
 ### Features
 
 - Export artifact comparison changes as JSON Lines with a final Evidence metadata record. [#24482](https://github.com/morluto/rea/issues/24482).
+
+- Read a byte range from a local file with `read_file_bytes`. The result includes hex, ASCII and the SHA-256 of the whole file. If the range extends past the end, the error gives the file size and bytes remaining. [#21122](https://github.com/morluto/rea/pull/21122). Thanks @imawais004.
 
 - Show which tools passed the checks for native programs in `rea doctor --json`. A working Android setup can be healthy even when no tool is available for a Windows executable. [#4815](https://github.com/morluto/rea/issues/4815).
 

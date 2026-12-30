@@ -181,6 +181,10 @@ export const parseGbaRom = (
         ? `The ARM branch ${hex(entry.instruction, 8)} at 0x00 points before the start of the ROM and has no target file offset.`
         : `The word at 0x00 is ${hex(entry.instruction, 8)}, not an ARM branch, so the entry point is unknown.`,
     );
+  else if (entry.target_offset + 4 > fileSize)
+    limitations.push(
+      `The cartridge entry branch targets offset ${hex(entry.target_offset, 2)}, but its 4-byte instruction is not fully present in the supplied ROM, which ends at offset ${hex(fileSize, 2)}.`,
+    );
   const logo = logoMatches(header) ? "match" : "mismatch";
   if (logo === "mismatch")
     limitations.push(

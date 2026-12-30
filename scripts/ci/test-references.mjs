@@ -199,6 +199,15 @@ const mentionsDirectory = (file, target, mentions) => {
   );
 };
 
+const moduleSuffix = ".mjs";
+
+const modulePrefixes = (...texts) =>
+  texts
+    .filter((text) => text?.includes(moduleSuffix))
+    .map((text) =>
+      text.slice(0, text.lastIndexOf(moduleSuffix) + moduleSuffix.length),
+    );
+
 export const mayImport = (file, source, targets, kind = "file") => {
   let decoded;
   const percent = source.indexOf("%");
@@ -213,11 +222,14 @@ export const mayImport = (file, source, targets, kind = "file") => {
     source.includes(text) || decoded?.includes(text) || path.includes(text);
   const multiple = (targets.size ?? targets.length) > 1;
   let mentionsTest;
-  let mentionsMjs;
+  let prefixes;
   for (const target of targets) {
-    if (multiple && target.endsWith(".mjs")) {
-      mentionsMjs ??= mentions(".mjs");
-      if (!mentionsMjs) continue;
+    if (multiple && kind === "file" && target.endsWith(moduleSuffix)) {
+      prefixes ??= modulePrefixes(source, decoded, file);
+      if (!prefixes.length) continue;
+      const name = posix.basename(target);
+      if (prefixes.some((prefix) => prefix.includes(name))) return true;
+      continue;
     }
     if (multiple && target.endsWith(".test.ts")) {
       mentionsTest ??= mentions(".test.", posix.dirname(file));

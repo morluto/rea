@@ -2022,8 +2022,8 @@ it.for([
   [
     "src/artifacts/ArArtifactReader.ts",
     [
-      "tests/acceptance/arArchiveExtraction.test.ts",
       "tests/boundary/filesystem/arArchiveExtraction.test.ts",
+      "tests/boundary/providers/native/artifactProvider.containerRegions.test.ts",
     ],
   ],
   [
@@ -2036,8 +2036,8 @@ it.for([
   [
     "src/artifacts/tar/TarArtifactReader.ts",
     [
-      "tests/acceptance/tarArchiveCli.test.ts",
       "tests/boundary/mcp/tarArchiveMcp.test.ts",
+      "tests/boundary/providers/native/artifactProvider.containerRegions.test.ts",
     ],
   ],
   [
@@ -4499,6 +4499,7 @@ it.each([
   "scripts/run-typescript.mjs",
   "scripts/run-typescript.d.mts",
   "scripts/run-turbo.mjs",
+  "src/filesystem/MsixPackageStorage.ts",
   "scripts/run-turbo.d.mts",
   "turbo.json",
   "tsconfig.json",
