@@ -26,224 +26,151 @@ const sliceReader =
   (offset: number, length: number): Promise<Uint8Array> =>
     Promise.resolve(bytes.subarray(offset, offset + length));
 
+const member = (byteOffset: number, declaredSize: number) => ({
+  byteOffset,
+  declaredSize,
+  encrypted: false,
+});
+
+const unaccounted = (bytes: number, ranges: number, first: number) => [
+  expect.stringContaining(
+    `does not account for ${String(bytes)} byte(s) in ${String(ranges)} range(s) inside the pack, first at offset ${String(first)}`,
+  ),
+];
+
+const filled =
+  (fill: number, short = 0) =>
+  (_offset: number, length: number): Promise<Uint8Array> =>
+    Promise.resolve(Buffer.alloc(length - short, fill));
+
 describe("godotPckByteAccountLimitations", () => {
-  it("accepts all-zero 1..15 byte alignment gap and tail", async () => {
-    const readRange = vi.fn(sliceReader(Buffer.alloc(128, 0)));
-    const limitations = await godotPckByteAccountLimitations(
-      makeHeader(),
-      101,
-      [{ byteOffset: 112, declaredSize: 8, encrypted: false }],
-      readRange,
-    );
-    expect(limitations).toEqual([]);
-    expect(readRange.mock.calls).toEqual([[101, 27]]);
-  });
+  it.each([
+    { directoryEnd: 101, size: 8, read: [101, 27] },
+    { directoryEnd: 97, size: 16, read: [97, 15] },
+  ])(
+    "accepts all-zero alignment bytes after a directory ending at $directoryEnd",
+    async ({ directoryEnd, size, read }) => {
+      const readRange = vi.fn(filled(0));
+      await expect(
+        godotPckByteAccountLimitations(
+          makeHeader(),
+          directoryEnd,
+          [member(112, size)],
+          readRange,
+        ),
+      ).resolves.toEqual([]);
+      expect(readRange.mock.calls).toEqual([read]);
+    },
+  );
 
-  it("reports nonzero bytes in an alignment gap", async () => {
-    const pack = Buffer.alloc(128, 0);
-    pack[105] = 0xaa;
-    const limitations = await godotPckByteAccountLimitations(
-      makeHeader(),
-      101,
-      [{ byteOffset: 112, declaredSize: 8, encrypted: false }],
-      sliceReader(pack),
-    );
-    expect(limitations).toEqual([
-      expect.stringContaining(
-        "does not account for 11 byte(s) in 1 range(s) inside the pack, first at offset 101",
-      ),
-    ]);
-  });
-
-  it("reports nonzero bytes in an alignment tail", async () => {
-    const pack = Buffer.alloc(128, 0);
-    pack[127] = 0xbb;
-    const limitations = await godotPckByteAccountLimitations(
-      makeHeader(),
-      101,
-      [{ byteOffset: 112, declaredSize: 8, encrypted: false }],
-      sliceReader(pack),
-    );
-    expect(limitations).toEqual([
-      expect.stringContaining(
-        "does not account for 8 byte(s) in 1 range(s) inside the pack, first at offset 120",
-      ),
-    ]);
-  });
-
-  it("reports both nonzero alignment gap and tail", async () => {
-    const pack = Buffer.alloc(128, 0);
-    pack[101] = 0xaa;
-    pack[120] = 0xbb;
-    const limitations = await godotPckByteAccountLimitations(
-      makeHeader(),
-      101,
-      [{ byteOffset: 112, declaredSize: 8, encrypted: false }],
-      sliceReader(pack),
-    );
-    expect(limitations).toEqual([
-      expect.stringContaining(
-        "does not account for 19 byte(s) in 2 range(s) inside the pack, first at offset 101",
-      ),
-    ]);
-  });
+  it.each([
+    { place: "gap", nonzero: [105], bytes: 11, ranges: 1, first: 101 },
+    { place: "tail", nonzero: [127], bytes: 8, ranges: 1, first: 120 },
+    {
+      place: "gap and tail",
+      nonzero: [101, 120],
+      bytes: 19,
+      ranges: 2,
+      first: 101,
+    },
+    {
+      place: "15-byte gap",
+      directoryEnd: 97,
+      size: 16,
+      nonzero: [111],
+      bytes: 15,
+      ranges: 1,
+      first: 97,
+    },
+  ] as const)(
+    "reports nonzero bytes in an alignment $place",
+    async ({ nonzero, bytes, ranges, first, directoryEnd = 101, size = 8 }) => {
+      const pack = Buffer.alloc(128, 0);
+      for (const offset of nonzero) pack[offset] = 0xaa;
+      await expect(
+        godotPckByteAccountLimitations(
+          makeHeader(),
+          directoryEnd,
+          [member(112, size)],
+          sliceReader(pack),
+        ),
+      ).resolves.toEqual(unaccounted(bytes, ranges, first));
+    },
+  );
 
   it("reports padding beyond a short read and retains the verified prefix", async () => {
-    const limitations = await godotPckByteAccountLimitations(
-      makeHeader(),
-      101,
-      [{ byteOffset: 112, declaredSize: 8, encrypted: false }],
-      (_offset, length) => Promise.resolve(Buffer.alloc(length - 1, 0)),
-    );
-    expect(limitations).toEqual([
-      expect.stringContaining(
-        "does not account for 8 byte(s) in 1 range(s) inside the pack, first at offset 120",
-      ),
-    ]);
-  });
-
-  it("checks embedded v3+ directory tails for length and zero bytes", async () => {
-    const header = makeHeader({
-      format_version: 3,
-      embedded: true,
-      pack_start: 64,
-      pack_end: 247,
-      directory_start: 184,
-    });
-    const baseEntries = [
-      { byteOffset: 168, declaredSize: 16, encrypted: false },
-    ];
-    await expect(
-      godotPckByteAccountLimitations(
-        header,
-        240,
-        baseEntries,
-        (_offset, length) => Promise.resolve(Buffer.alloc(length, 0)),
-      ),
-    ).resolves.toEqual([]);
-    const readEight = vi.fn((_offset: number, length: number) =>
-      Promise.resolve(Buffer.alloc(length, 0)),
-    );
-    await expect(
-      godotPckByteAccountLimitations(
-        { ...header, pack_end: 248 },
-        240,
-        baseEntries,
-        readEight,
-      ),
-    ).resolves.toEqual([
-      expect.stringContaining(
-        "does not account for 8 byte(s) in 1 range(s) inside the pack, first at offset 240",
-      ),
-    ]);
-    expect(readEight).not.toHaveBeenCalled();
-    await expect(
-      godotPckByteAccountLimitations(
-        header,
-        240,
-        baseEntries,
-        (_offset, length) => Promise.resolve(Buffer.alloc(length - 1, 0)),
-      ),
-    ).resolves.toEqual([
-      expect.stringContaining(
-        "does not account for 7 byte(s) in 1 range(s) inside the pack, first at offset 240",
-      ),
-    ]);
-    await expect(
-      godotPckByteAccountLimitations(
-        header,
-        240,
-        baseEntries,
-        (_offset, length) => Promise.resolve(Buffer.alloc(length, 0x41)),
-      ),
-    ).resolves.toEqual([
-      expect.stringContaining(
-        "does not account for 7 byte(s) in 1 range(s) inside the pack, first at offset 240",
-      ),
-    ]);
-  });
-
-  it("propagates read errors without swallowing them", async () => {
-    const failure = new Error("disk read failed");
     await expect(
       godotPckByteAccountLimitations(
         makeHeader(),
         101,
-        [{ byteOffset: 112, declaredSize: 8, encrypted: false }],
-        () => Promise.reject(failure),
+        [member(112, 8)],
+        filled(0, 1),
+      ),
+    ).resolves.toEqual(unaccounted(8, 1, 120));
+  });
+
+  it.each([
+    { tail: "seven zero bytes", packEnd: 247, read: filled(0), bytes: 0 },
+    { tail: "a short read", packEnd: 247, read: filled(0, 1), bytes: 7 },
+    { tail: "nonzero bytes", packEnd: 247, read: filled(0x41), bytes: 7 },
+    { tail: "eight bytes", packEnd: 248, read: filled(0), bytes: 8 },
+  ])(
+    "checks an embedded v3 directory tail with $tail",
+    async ({ packEnd, read, bytes }) => {
+      const readRange = vi.fn(read);
+      await expect(
+        godotPckByteAccountLimitations(
+          makeHeader({
+            format_version: 3,
+            embedded: true,
+            pack_start: 64,
+            pack_end: packEnd,
+            directory_start: 184,
+          }),
+          240,
+          [member(168, 16)],
+          readRange,
+        ),
+      ).resolves.toEqual(bytes === 0 ? [] : unaccounted(bytes, 1, 240));
+      expect(readRange).toHaveBeenCalledTimes(packEnd === 248 ? 0 : 1);
+    },
+  );
+
+  it("propagates read errors without swallowing them", async () => {
+    const failure = new Error("disk read failed");
+    await expect(
+      godotPckByteAccountLimitations(makeHeader(), 101, [member(112, 8)], () =>
+        Promise.reject(failure),
       ),
     ).rejects.toBe(failure);
   });
 
-  it("accepts a 15-byte all-zero alignment gap and reports a 15-byte nonzero gap", async () => {
-    const readZero = vi.fn(sliceReader(Buffer.alloc(128, 0)));
+  it.each([
+    { gap: "an oversized", packEnd: 144, at: 128, bytes: 28 },
+    { gap: "an unaligned", packEnd: 121, at: 105, bytes: 5 },
+  ])("reports $gap gap without reading it", async ({ packEnd, at, bytes }) => {
+    const readRange = vi.fn(filled(0));
     await expect(
       godotPckByteAccountLimitations(
-        makeHeader(),
-        97,
-        [{ byteOffset: 112, declaredSize: 16, encrypted: false }],
-        readZero,
+        makeHeader({ pack_end: packEnd }),
+        100,
+        [member(at, 16)],
+        readRange,
       ),
-    ).resolves.toEqual([]);
-    expect(readZero.mock.calls).toEqual([[97, 15]]);
-    const nonzero = Buffer.alloc(128, 0);
-    nonzero[111] = 0x55;
-    await expect(
-      godotPckByteAccountLimitations(
-        makeHeader(),
-        97,
-        [{ byteOffset: 112, declaredSize: 16, encrypted: false }],
-        sliceReader(nonzero),
-      ),
-    ).resolves.toEqual([
-      expect.stringContaining(
-        "does not account for 15 byte(s) in 1 range(s) inside the pack, first at offset 97",
-      ),
-    ]);
-  });
-
-  it("reports unaligned or oversized gaps without reading them", async () => {
-    const readOversized = vi.fn(sliceReader(Buffer.alloc(160, 0)));
-    const oversized = await godotPckByteAccountLimitations(
-      makeHeader({ pack_end: 144 }),
-      100,
-      [{ byteOffset: 128, declaredSize: 16, encrypted: false }],
-      readOversized,
-    );
-    expect(readOversized).not.toHaveBeenCalled();
-    expect(oversized).toEqual([
-      expect.stringContaining(
-        "does not account for 28 byte(s) in 1 range(s) inside the pack, first at offset 100",
-      ),
-    ]);
-    const readUnaligned = vi.fn(sliceReader(Buffer.alloc(128, 0)));
-    const unaligned = await godotPckByteAccountLimitations(
-      makeHeader({ pack_end: 121 }),
-      100,
-      [{ byteOffset: 105, declaredSize: 16, encrypted: false }],
-      readUnaligned,
-    );
-    expect(readUnaligned).not.toHaveBeenCalled();
-    expect(unaligned).toEqual([
-      expect.stringContaining(
-        "does not account for 5 byte(s) in 1 range(s) inside the pack, first at offset 100",
-      ),
-    ]);
+    ).resolves.toEqual(unaccounted(bytes, 1, 100));
+    expect(readRange).not.toHaveBeenCalled();
   });
 });
 
 describe("Godot PCK padding reads", () => {
-  it("checks 513 nearby gaps in three bounded reads and ignores member bytes", async () => {
-    const entries = Array.from({ length: 512 }, (_, index) => ({
-      byteOffset: 112 + index * 16,
-      declaredSize: 8,
-      encrypted: false,
-    }));
+  it("checks 513 nearby gaps in three bounded reads and reports only a nonzero gap", async () => {
+    const entries = Array.from({ length: 512 }, (_, index) =>
+      member(112 + index * 16, 8),
+    );
     const pack = Buffer.alloc(8304, 0);
     for (const entry of entries) pack[entry.byteOffset] = 0xaa;
     const readRange = vi.fn(sliceReader(pack));
-
-    await expect(
+    const account = () =>
       godotPckByteAccountLimitations(
         makeHeader({
           pack_end: pack.length,
@@ -252,22 +179,24 @@ describe("Godot PCK padding reads", () => {
         101,
         entries,
         readRange,
-      ),
-    ).resolves.toEqual([]);
+      );
 
+    await expect(account()).resolves.toEqual([]);
     expect(readRange.mock.calls).toHaveLength(3);
     expect(readRange.mock.calls.every(([, length]) => length <= 4096)).toBe(
       true,
+    );
+
+    pack[112 + 400 * 16 + 15] = 0x2a;
+    await expect(account()).resolves.toEqual(
+      unaccounted(8, 1, 112 + 400 * 16 + 8),
     );
   });
 
   it("keeps reads narrow across a large member and preserves the first unknown offset", async () => {
     const pack = Buffer.alloc(8225, 0);
     pack[101] = 0xaa;
-    const entries = [
-      { byteOffset: 112, declaredSize: 8087, encrypted: false },
-      { byteOffset: 8208, declaredSize: 8, encrypted: false },
-    ];
+    const entries = [member(112, 8087), member(8208, 8)];
     const readRange = vi.fn(sliceReader(pack));
 
     await expect(
@@ -280,51 +209,11 @@ describe("Godot PCK padding reads", () => {
         entries,
         readRange,
       ),
-    ).resolves.toEqual([
-      expect.stringContaining(
-        "does not account for 20 byte(s) in 2 range(s) inside the pack, first at offset 101",
-      ),
-    ]);
+    ).resolves.toEqual(unaccounted(20, 2, 101));
 
     expect(readRange.mock.calls).toEqual([
       [101, 11],
       [8199, 9],
-    ]);
-  });
-
-  it("shares a bounded read across nearby alignment gaps", async () => {
-    const memberCount = 200;
-    const start = 112;
-    const entries = Array.from({ length: memberCount }, (_, index) => ({
-      byteOffset: start + index * 16,
-      declaredSize: 1,
-      encrypted: false,
-    }));
-    const packEnd = start + memberCount * 16;
-    const pack = Buffer.alloc(packEnd, 0);
-    const header = makeHeader({
-      pack_end: packEnd,
-      declared_file_count: memberCount,
-    });
-    const cleanRead = vi.fn(sliceReader(pack));
-    await expect(
-      godotPckByteAccountLimitations(header, 100, entries, cleanRead),
-    ).resolves.toEqual([]);
-    expect(cleanRead.mock.calls.length).toBeLessThanOrEqual(3);
-
-    const dirtyPack = Buffer.from(pack);
-    dirtyPack[start + 150 * 16 + 7] = 0x2a;
-    await expect(
-      godotPckByteAccountLimitations(
-        header,
-        100,
-        entries,
-        sliceReader(dirtyPack),
-      ),
-    ).resolves.toEqual([
-      expect.stringContaining(
-        `does not account for 15 byte(s) in 1 range(s) inside the pack, first at offset ${String(start + 150 * 16 + 1)}`,
-      ),
     ]);
   });
 });
