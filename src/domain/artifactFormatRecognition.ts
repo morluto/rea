@@ -56,6 +56,7 @@ import { hasAndroidVbmetaMagic } from "./firmware/androidVbmeta.js";
 import { hasAndroidSuperGeometry } from "./firmware/androidSuperImage.js";
 import { recognizeAndroidSparseImage } from "./firmware/androidSparseImage.js";
 import { recognizeUbiImage } from "./firmware/ubiImage.js";
+import { hasBethesdaArchiveHeader } from "./bethesdaArchive.js";
 import { hasRenpyArchiveHeader } from "./renpyArchive.js";
 import { hasAnvilRegionHeader } from "./anvilRegion.js";
 import { hasExt4Superblock } from "./firmware/ext4Image.js";
@@ -316,6 +317,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   ({ prefix, fileSize }) =>
     hasMqlProgramMagic(prefix, fileSize)
       ? { state: "recognized", format: "mql-program" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasBethesdaArchiveHeader(prefix, fileSize)
+      ? { state: "recognized", format: "bethesda-archive" }
       : undefined,
   ({ prefix, fileSize }) =>
     hasRenpyArchiveHeader(prefix, fileSize)
