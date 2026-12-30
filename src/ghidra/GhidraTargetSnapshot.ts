@@ -89,88 +89,85 @@ export const createGhidraTargetSnapshot = async (
   }
   const resources = options.resourceScope ?? new ArtifactResourceScope();
   try {
-    const snapshot = await resources.run(
-      () =>
-        withArtifactRegularFile(
-          sourcePath,
-          resources,
-          options.signal,
-          async ({ handle: source }) => {
-            const initial = await source.stat({ bigint: true });
-            assertArtifactReadActive(options.signal);
-            return await withArtifactFileHandle(
-              snapshotPath,
-              await open(snapshotPath, "wx", 0o600),
-              resources,
-              options.signal,
-              async (destination) => {
-                await destination.chmod(0o600);
-                const hash = createHash("sha256");
-                const sliceHash =
-                  slice === undefined ? undefined : createHash("sha256");
-                let position = 0;
-                let written = 0;
-                const input = readArtifactFileChunks(source, {
-                  end: initial.size,
-                  signal: options.signal,
-                });
-                for await (const chunk of input) {
-                  assertArtifactReadActive(options.signal);
-                  hash.update(chunk);
-                  const start =
-                    slice === undefined
-                      ? 0
-                      : Math.max(0, slice.offset - position);
-                  const end =
-                    slice === undefined
-                      ? chunk.length
-                      : Math.min(
-                          chunk.length,
-                          slice.offset + slice.size - position,
-                        );
-                  position += chunk.length;
-                  const bytes =
-                    end <= start ? undefined : chunk.subarray(start, end);
-                  const output = options.keepContainer === true ? chunk : bytes;
-                  if (output !== undefined) await destination.writeFile(output);
-                  if (bytes !== undefined) {
-                    sliceHash?.update(bytes);
-                    written += bytes.length;
-                  }
-                  assertArtifactReadActive(options.signal);
-                }
-                const coverage = input.readCoverage();
-                const observed = hash.digest("hex");
-                const after = await source.stat({ bigint: true });
-                if (
-                  coverage.kind !== "complete" ||
-                  coverage.bytes !== initial.size ||
-                  !sameRegularFileState(initial, after) ||
-                  observed !== expectedSha256 ||
-                  (slice !== undefined && written !== slice.size)
-                )
-                  throw new AnalysisArtifactChangedError(
-                    "open_binary",
-                    sourcePath,
-                    `Ghidra target snapshot digest or source identity changed: expected ${expectedSha256}, observed ${observed}`,
-                  );
+    const copySnapshot = () =>
+      withArtifactRegularFile(
+        sourcePath,
+        resources,
+        options.signal,
+        async ({ handle: source }) => {
+          const initial = await source.stat({ bigint: true });
+          assertArtifactReadActive(options.signal);
+          return await withArtifactFileHandle(
+            snapshotPath,
+            await open(snapshotPath, "wx", 0o600),
+            resources,
+            options.signal,
+            async (destination) => {
+              await destination.chmod(0o600);
+              const hash = createHash("sha256");
+              const sliceHash =
+                slice === undefined ? undefined : createHash("sha256");
+              let position = 0;
+              let written = 0;
+              const input = readArtifactFileChunks(source, {
+                end: initial.size,
+                signal: options.signal,
+              });
+              for await (const chunk of input) {
                 assertArtifactReadActive(options.signal);
-                const sliceSha256 = sliceHash?.digest("hex");
-                return options.keepContainer === true &&
-                  sliceSha256 !== undefined
-                  ? {
-                      path: snapshotPath,
-                      sha256: observed,
-                      sourceSha256: sliceSha256,
-                    }
-                  : { path: snapshotPath, sha256: sliceSha256 ?? observed };
-              },
-            );
-          },
-          "follow",
-        ),
-      options.signal,
-    );
+                hash.update(chunk);
+                const start =
+                  slice === undefined
+                    ? 0
+                    : Math.max(0, slice.offset - position);
+                const end =
+                  slice === undefined
+                    ? chunk.length
+                    : Math.min(
+                        chunk.length,
+                        slice.offset + slice.size - position,
+                      );
+                position += chunk.length;
+                const bytes =
+                  end <= start ? undefined : chunk.subarray(start, end);
+                const output = options.keepContainer === true ? chunk : bytes;
+                if (output !== undefined) await destination.writeFile(output);
+                if (bytes !== undefined) {
+                  sliceHash?.update(bytes);
+                  written += bytes.length;
+                }
+                assertArtifactReadActive(options.signal);
+              }
+              const coverage = input.readCoverage();
+              const observed = hash.digest("hex");
+              const after = await source.stat({ bigint: true });
+              if (
+                coverage.kind !== "complete" ||
+                coverage.bytes !== initial.size ||
+                !sameRegularFileState(initial, after) ||
+                observed !== expectedSha256 ||
+                (slice !== undefined && written !== slice.size)
+              )
+                throw new AnalysisArtifactChangedError(
+                  "open_binary",
+                  sourcePath,
+                  `Ghidra target snapshot digest or source identity changed: expected ${expectedSha256}, observed ${observed}`,
+                );
+              assertArtifactReadActive(options.signal);
+              const sliceSha256 = sliceHash?.digest("hex");
+              return options.keepContainer === true && sliceSha256 !== undefined
+                ? {
+                    path: snapshotPath,
+                    sha256: observed,
+                    sourceSha256: sliceSha256,
+                  }
+                : { path: snapshotPath, sha256: sliceSha256 ?? observed };
+            },
+          );
+        },
+        "follow",
+      );
+    const snapshot = await resources.run(copySnapshot, options.signal);
     const companionDsymSha256 =
       options.skipCompanionDsym === true
         ? null

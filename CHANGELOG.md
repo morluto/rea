@@ -3,7 +3,6 @@
 ## Unreleased
 
 - Let cancelled ELF note, dependency, unwind, build-config and kernel-module inspections return while a previous file close finishes. [#26897](https://github.com/morluto/rea/pull/26897) Thanks @XiaoBinGan.
-- Let a cancelled Ghidra target snapshot return while a previous file close is retried.
 
 - Report the path field and its byte offset in the containing file when a Godot pack member name is malformed. [#26868](https://github.com/morluto/rea/pull/26868) Thanks @2SinceJuly.
 
@@ -18,6 +17,8 @@
 - Report the declared source of a Cargo workspace dependency and count inheritance only at the package level. [#26861](https://github.com/morluto/rea/pull/26861) Thanks @2SinceJuly.
 
 - Report unknown coverage for undocumented Game Boy destinations and keep the original destination byte. [#26828](https://github.com/morluto/rea/pull/26828) Thanks @2SinceJuly.
+
+- Let a cancelled Ghidra target snapshot return while a previous file close is retried. [#26904](https://github.com/morluto/rea/pull/26904) Thanks @XiaoBinGan.
 
 - Let cancelled firmware requests return while retained files, output folders and workspaces finish cleanup. [#26878](https://github.com/morluto/rea/pull/26878) Thanks @XiaoBinGan.
 
