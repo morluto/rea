@@ -30,12 +30,11 @@ import {
   TEST_OWNERS,
   TEST_REFERENCES,
 } from "./scopes.mjs";
+import { SELECTION_CAP, testShards } from "./test-plan.mjs";
 import {
-  SELECTION_CAP,
   isNixCheckInput,
   isTestHelperModule,
   planTestSelection,
-  testShards,
 } from "./test-selection.mjs";
 
 const GUARDED_WORKFLOWS = new Set([
@@ -67,6 +66,8 @@ const CI_ROUTING_SCRIPTS = new Set([
   TEST_REFERENCES,
   "scripts/ci/test-selection.mjs",
   "scripts/ci/test-selection.d.mts",
+  "scripts/ci/test-plan.mjs",
+  "scripts/ci/test-plan.d.mts",
   ...CHANGE_PLAN_INPUTS,
   ...PLATFORM_GATE_INPUTS,
   CACHE_RETENTION_SCRIPT,
