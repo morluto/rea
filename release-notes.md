@@ -645,6 +645,7 @@
 * **browser:** reject Playwright results that arrive after the execution deadline ([#19360](https://github.com/morluto/rea/issues/19360)) ([58176b5](https://github.com/morluto/rea/commit/58176b53bf378945106f538ae3fdde399cce68af))
 * **browser:** remove cancelled attach waiters before the CDP slot opens ([#19739](https://github.com/morluto/rea/issues/19739)) ([abc6111](https://github.com/morluto/rea/commit/abc61119cbb654e6df87e25f40c21c28351cac68))
 * **browser:** report startup deadline timing ([#7990](https://github.com/morluto/rea/issues/7990)) ([b8560f6](https://github.com/morluto/rea/commit/b8560f6996e17189ec0bcfb04893abfe6cbf75cd))
+* **browser:** retain both failed WebSocket close attempts ([#26712](https://github.com/morluto/rea/issues/26712)) ([84b0843](https://github.com/morluto/rea/commit/84b0843a608a0dad451a809d46ece667ccb83c98))
 * **browser:** retain late source map response cleanup on caller cancellation ([#19741](https://github.com/morluto/rea/issues/19741)) ([d0c2618](https://github.com/morluto/rea/commit/d0c2618e140ac0f6e5330ec0e986b6d0f5aa7be9))
 * **browser:** retain network events with out-of-range start timestamps ([#19778](https://github.com/morluto/rea/issues/19778)) ([8fc49b3](https://github.com/morluto/rea/commit/8fc49b33789ec228af7a101fcad79f8b8b41cfc0))
 * **browser:** retain popup storage coverage through capture finalization ([#19442](https://github.com/morluto/rea/issues/19442)) ([7413e1d](https://github.com/morluto/rea/commit/7413e1d2f3871b2b650294f5b28fd8ba33ac82b0))
