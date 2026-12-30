@@ -5,7 +5,10 @@ import { browserScenarioCaptureSchema } from "../domain/browserScenarioCapture.j
 import { primaryAnalysisError } from "../domain/analysisErrorBase.js";
 import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
-import { phaseGate } from "../../tests/support/lifecycleHarness.js";
+import {
+  phaseGate,
+  settledCause,
+} from "../../tests/support/lifecycleHarness.js";
 import {
   AnalysisCleanupLeaseGroup,
   AnalysisCleanupLease,
@@ -1394,22 +1397,33 @@ it("retries the same cleanup lease for a browser that opens after cancellation",
   );
   try {
     await opening.reached(result, "browser opening");
-    const cancelled = expect(result).rejects.toMatchObject({
-      _tag: "AnalysisCancelledError",
-    });
-    controller.abort();
-    await cancelled;
+    const reason = new Error("cancel while opening");
+    controller.abort(reason);
+    const cancelled = await settledCause(result);
+    expect(cancelled).toMatchObject({ _tag: "AnalysisCancelledError" });
+    if (!(cancelled instanceof Error)) throw new Error("Expected cancellation");
+    expect(cancelled.cause).toBe(reason);
     expect(retained).toHaveLength(1);
-    const lease = retained[0]!;
+    const [lease] = retained;
+    if (lease === undefined) throw new Error("Missing opening lease");
     opening.release(lateOpened);
 
     const firstClose = lease.release();
     await closing.reached(firstClose, "late transport cleanup");
     expect(removeProfile).not.toHaveBeenCalled();
+    expect(lease.cleanupResources).toEqual([
+      "browser_transport",
+      "browser_profile",
+    ]);
     closing.reject(failure);
     await expect(firstClose).rejects.toBe(failure);
     expect(removeProfile).not.toHaveBeenCalled();
+    expect(lease.cleanupResources).toEqual([
+      "browser_transport",
+      "browser_profile",
+    ]);
     await expect(lease.release()).resolves.toBeUndefined();
+    expect(lease.cleanupResources).toEqual([]);
     expect(closeBrowser).toHaveBeenCalledTimes(2);
     expect(removeProfile).toHaveBeenCalledOnce();
     expect(page.goto).not.toHaveBeenCalled();
