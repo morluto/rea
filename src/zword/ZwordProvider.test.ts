@@ -1,3 +1,4 @@
+import { primaryAnalysisError } from "../domain/analysisErrorBase.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { join } from "node:path";
 import { writeFile } from "node:fs/promises";
@@ -533,3 +534,49 @@ it("rejects a replaced executable before using the previous profile", async () =
     await client.close();
   }
 });
+
+it.each(["deadline", "caller"])(
+  "keeps the %s cause through cleanup failure and retry",
+  async (kind) => {
+    const file = await failedInspectionDescriptor();
+    const deadline = new AbortController();
+    const caller = new AbortController();
+    mockEngine();
+    const client = await open();
+    try {
+      vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
+      vi.mocked(runner.runOwnedCommand).mockImplementationOnce(async () => {
+        const controller = kind === "deadline" ? deadline : caller;
+        controller.abort();
+        throw new runner.OwnedCommandFailure(
+          "cancelled",
+          "interrupted",
+          ownedOutput("partial"),
+          null,
+          {
+            cancellation: { reason: controller.signal.reason },
+            preparationFailure: file.failure,
+          },
+        );
+      });
+      const result = await client.execute(
+        "list_procedures",
+        {},
+        { signal: caller.signal },
+      );
+      if (result.ok) throw new Error("Expected interruption");
+      expect(result.error.cleanupIncomplete).toBe(true);
+      const expected =
+        kind === "deadline"
+          ? { _tag: "AnalysisTimeoutError", timeoutMs: 120000 }
+          : { _tag: "AnalysisCancelledError" };
+      expect(primaryAnalysisError(result.error)).toMatchObject(expected);
+      file.allow();
+      expect((await client.execute("list_procedures", {})).ok).toBe(true);
+      expect(primaryAnalysisError(result.error)).toMatchObject(expected);
+    } finally {
+      file.allow();
+      await client.close();
+    }
+  },
+);

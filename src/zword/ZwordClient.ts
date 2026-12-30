@@ -1,3 +1,4 @@
+import { primaryAnalysisError } from "../domain/analysisErrorBase.js";
 import { decodeLimit } from "../domain/parseFailure.js";
 import { parseLimitConstraint } from "../domain/parseFailureAnalysisError.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
@@ -467,7 +468,7 @@ export class ZwordClient implements AnalysisClient {
       if (
         deadline.aborted &&
         signal.reason === deadline.reason &&
-        failure instanceof AnalysisCancelledError
+        primaryAnalysisError(failure) instanceof AnalysisCancelledError
       ) {
         const timeout = new AnalysisTimeoutError(operation, operationTimeout, {
           cause: failure,
