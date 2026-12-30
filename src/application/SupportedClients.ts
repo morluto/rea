@@ -39,7 +39,7 @@ import { ConfigurationError } from "../domain/configurationErrors.js";
 import {
   type MsixPackageView,
   windowsAppDataRoots,
-} from "./MsixPackageStorage.js";
+} from "../filesystem/MsixPackageStorage.js";
 import { kiloProjectLocation } from "./McpRegistrationKiloLocations.js";
 import type {
   McpRegistrationLocationResult,
