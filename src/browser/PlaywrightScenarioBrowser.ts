@@ -31,6 +31,7 @@ import {
   type BrowserObservationEndpoint,
 } from "../domain/browserObservation.js";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
+import type { CdpCommand, CdpCommandParams } from "./protocol/CdpCommands.js";
 import { CDP_CLEANUP_GRACE_MS } from "../domain/browserDeadline.js";
 import {
   withPlaywrightExecutionBoundary,
@@ -480,12 +481,7 @@ const findConnectedPage = async (
 };
 
 class AttachedScenarioEnvironmentOwner {
-  #focusOverride = false;
-  #mediaOverride = false;
-  #deviceMetricsOverride = false;
-  #localeOverride = false;
-  #timezoneOverride = false;
-  #detached = false;
+  readonly #restores = new Set<() => Promise<unknown>>();
   #application: Promise<void> | undefined;
 
   private constructor(
@@ -520,13 +516,7 @@ class AttachedScenarioEnvironmentOwner {
   }
 
   get restored(): boolean {
-    return (
-      !this.#focusOverride &&
-      !this.#mediaOverride &&
-      !this.#deviceMetricsOverride &&
-      !this.#localeOverride &&
-      !this.#timezoneOverride
-    );
+    return this.#restores.size === 0;
   }
 
   get targetClosed(): boolean {
@@ -537,153 +527,103 @@ class AttachedScenarioEnvironmentOwner {
     environment: BrowserScenario["environment"],
     signal: AbortSignal | undefined,
   ): Promise<void> {
-    const application =
-      this.#application ?? this.#applyEnvironment(environment, signal);
-    this.#application = application;
-    return application;
+    return (this.#application ??= this.#applyEnvironment(environment, signal));
   }
 
-  async #command(work: Promise<unknown>, method: string): Promise<void> {
-    await withScenarioCommandDeadline(
-      () => work,
+  #override<M extends CdpCommand>(
+    method: M,
+    params: CdpCommandParams<M>,
+    restore: () => Promise<unknown>,
+  ): Promise<void> {
+    return withScenarioCommandDeadline(
+      async () => {
+        try {
+          await this.session.send(method, params);
+        } catch (cause: unknown) {
+          if (cause instanceof CdpMalformedReply) this.#restores.add(restore);
+          throw cause;
+        }
+        this.#restores.add(restore);
+      },
       this.commandTimeoutMs,
       "command",
       method,
     );
   }
 
-  #override(command: Promise<unknown>, applied: () => void): Promise<void> {
-    return command.then(applied, (cause: unknown) => {
-      if (cause instanceof CdpMalformedReply) applied();
-      throw cause;
-    });
-  }
-
   async #applyEnvironment(
     environment: BrowserScenario["environment"],
     signal: AbortSignal | undefined,
   ): Promise<void> {
-    await this.#command(
-      this.page
-        .emulateMedia({
+    await withScenarioCommandDeadline(
+      async () => {
+        await this.page.emulateMedia({
           colorScheme: environment.color_scheme,
           reducedMotion: environment.reduced_motion,
-        })
-        .then(() => {
-          this.#mediaOverride = true;
-        }),
+        });
+        this.#restores.add(() =>
+          this.page.emulateMedia({
+            colorScheme: null,
+            reducedMotion: null,
+          }),
+        );
+      },
+      this.commandTimeoutMs,
+      "command",
       "Emulation.setEmulatedMedia",
     );
     throwIfScenarioCancelled(signal);
 
-    await this.#command(
-      this.#override(
-        this.session.send("Emulation.setDeviceMetricsOverride", {
-          width: environment.viewport.width,
-          height: environment.viewport.height,
-          deviceScaleFactor: environment.viewport.device_scale_factor,
-          mobile: false,
-          dontSetVisibleSize: true,
-        }),
-        () => {
-          this.#deviceMetricsOverride = true;
-        },
-      ),
+    await this.#override(
       "Emulation.setDeviceMetricsOverride",
+      {
+        width: environment.viewport.width,
+        height: environment.viewport.height,
+        deviceScaleFactor: environment.viewport.device_scale_factor,
+        mobile: false,
+        dontSetVisibleSize: true,
+      },
+      () => this.session.send("Emulation.clearDeviceMetricsOverride"),
     );
     throwIfScenarioCancelled(signal);
 
-    await this.#command(
-      this.#override(
-        this.session.send("Emulation.setLocaleOverride", {
-          locale: environment.locale,
-        }),
-        () => {
-          this.#localeOverride = true;
-        },
-      ),
+    await this.#override(
       "Emulation.setLocaleOverride",
+      { locale: environment.locale },
+      () => this.session.send("Emulation.setLocaleOverride", { locale: "" }),
     );
     throwIfScenarioCancelled(signal);
 
-    await this.#command(
-      this.#override(
-        this.session.send("Emulation.setTimezoneOverride", {
-          timezoneId: environment.timezone,
-        }),
-        () => {
-          this.#timezoneOverride = true;
-        },
-      ),
+    await this.#override(
       "Emulation.setTimezoneOverride",
+      { timezoneId: environment.timezone },
+      () =>
+        this.session.send("Emulation.setTimezoneOverride", { timezoneId: "" }),
     );
     throwIfScenarioCancelled(signal);
 
-    await this.#command(
-      this.#override(
-        this.session.send("Emulation.setFocusEmulationEnabled", {
-          enabled: true,
-        }),
-        () => {
-          this.#focusOverride = true;
-        },
-      ),
+    await this.#override(
       "Emulation.setFocusEmulationEnabled",
+      { enabled: true },
+      () =>
+        this.session.send("Emulation.setFocusEmulationEnabled", {
+          enabled: false,
+        }),
     );
     throwIfScenarioCancelled(signal);
   }
 
   async close(): Promise<void> {
-    if (this.#detached) return;
     try {
       await this.#application;
     } catch (cause: unknown) {
       await settleScenarioCommand(cause);
     }
     const failures: unknown[] = [];
-    if (this.#focusOverride) {
+    for (const restore of [...this.#restores].reverse()) {
       try {
-        await this.session.send("Emulation.setFocusEmulationEnabled", {
-          enabled: false,
-        });
-        this.#focusOverride = false;
-      } catch (cause: unknown) {
-        failures.push(cause);
-      }
-    }
-    if (this.#timezoneOverride) {
-      try {
-        await this.session.send("Emulation.setTimezoneOverride", {
-          timezoneId: "",
-        });
-        this.#timezoneOverride = false;
-      } catch (cause: unknown) {
-        failures.push(cause);
-      }
-    }
-    if (this.#localeOverride) {
-      try {
-        await this.session.send("Emulation.setLocaleOverride", { locale: "" });
-        this.#localeOverride = false;
-      } catch (cause: unknown) {
-        failures.push(cause);
-      }
-    }
-    if (this.#deviceMetricsOverride) {
-      try {
-        await this.session.send("Emulation.clearDeviceMetricsOverride");
-        this.#deviceMetricsOverride = false;
-      } catch (cause: unknown) {
-        failures.push(cause);
-      }
-    }
-    if (this.#mediaOverride) {
-      try {
-        await this.page.emulateMedia({
-          colorScheme: null,
-          reducedMotion: null,
-        });
-        this.#mediaOverride = false;
+        await restore();
+        this.#restores.delete(restore);
       } catch (cause: unknown) {
         failures.push(cause);
       }
@@ -695,7 +635,6 @@ class AttachedScenarioEnvironmentOwner {
         "Attached browser environment restoration failed",
       );
     await this.session.detach();
-    this.#detached = true;
   }
 }
 
