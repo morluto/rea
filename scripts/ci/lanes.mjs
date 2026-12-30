@@ -10,18 +10,40 @@ export const PR_CI_HEALTH_INPUTS = [
   "scripts/ci/pr-ci-health.mjs",
 ];
 
+export const JOB_TIMINGS = "scripts/ci/job-timings.mjs";
+
+export const TIMING_BATCH_REPORT_INPUTS = [
+  "scripts/ci/failure-report.d.mts",
+  "scripts/ci/failure-report.mjs",
+  "scripts/ci/job-timings-batch.mjs",
+];
+
+export const TEST_REPORT_INPUTS = [
+  "scripts/ci/test-history.mjs",
+  "scripts/ci/test-report.mjs",
+];
+
+export const STATIC_REPORT_INPUTS = [
+  "scripts/ci/duplicate-report-path.mjs",
+  "scripts/ci/static-check-report.mjs",
+];
+
 export const FULL_COVERAGE_REPORT_INPUTS = [
+  "scripts/ci/coverage-blob-reporter.mjs",
   "scripts/ci/coverage-files-reporter.mjs",
   "scripts/ci/coverage-merge-provider.mjs",
+  "scripts/ci/coverage-ranges.mjs",
 ];
 
 export const SHARED_BOUNDARY =
   /^(src\/process\/|src\/filesystem\/|src\/contracts\/tool|src\/server\/createServer|src\/cli\.ts|scripts\/ci\/|src\/domain\/json(?:StringByteLength|ValueByteLength|Serialization)\.ts$)/;
 
-export function testShardJob(event, tier, mode) {
-  return event === "pull_request" && tier === "fast" && mode === "full"
-    ? "test-shard-broad"
-    : "test-shard";
+export function testShardJob(event, tier, mode, sourceOnly = false) {
+  if (event === "pull_request" && tier === "fast") {
+    if (mode === "full") return "test-shard-broad";
+    if (mode === "selected" && sourceOnly) return "test-shard-source";
+  }
+  return "test-shard";
 }
 
 const sameJobs = (paths, jobs, { earlyInputs = [], ...selection } = {}) => ({
@@ -97,8 +119,12 @@ export const CI_LANES = {
     earlyInputs: EARLY_INPUTS.recorded_crash,
   }),
   web_network: sameJobs(PATH_SCOPES.web_network, ["web_network"]),
-  web_runtime: sameJobs(PATH_SCOPES.web_runtime, ["web_runtime"]),
-  web_source_map: sameJobs(PATH_SCOPES.web_source_map, ["web_source_map"]),
+  web_runtime: sameJobs(PATH_SCOPES.web_runtime, ["web_runtime"], {
+    earlyInputs: EARLY_INPUTS.web_runtime,
+  }),
+  web_source_map: sameJobs(PATH_SCOPES.web_source_map, ["web_source_map"], {
+    earlyInputs: EARLY_INPUTS.web_source_map,
+  }),
   agentenv: sameJobs(PATH_SCOPES.agentenv, ["agentenv"], {
     earlyInputs: EARLY_INPUTS.agentenv,
   }),

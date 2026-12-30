@@ -5,7 +5,10 @@ import { parse } from "yaml";
 import { z } from "zod";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { sparseCheckoutFiles } from "../../support/workflowGit.js";
-import { conditionValue } from "../../support/workflowSteps.js";
+import {
+  conditionValue,
+  stepConditionValue,
+} from "../../support/workflowSteps.js";
 import {
   CODEQL_LANGUAGES,
   planCodeqlLanguages,
@@ -49,6 +52,8 @@ const workflowDocument = z
         steps: z.array(
           z.object({
             id: z.string().optional(),
+            if: z.string().optional(),
+            env: z.record(z.string(), z.string()).optional(),
             uses: z.string().optional(),
             run: z.string().optional(),
             with: z.record(z.string(), z.unknown()).optional(),
@@ -99,6 +104,8 @@ const omittedTests = [
   "tests/support/analysis-efficiency/resource-run.py",
   "src/process/ExecFileOutput.test.ts",
   "src/example.test.ts",
+  "src/process/ProcessOwnership.fixture.ts",
+  "scripts/verify/advertised-schemas/tools/address_name.json",
 ];
 
 it.each([
@@ -108,7 +115,6 @@ it.each([
   "scripts/verify/advertised-schemas/engines.py",
   "scripts/verify-real-browser.mjs",
   "scripts/verify-qwen-client.mjs",
-  "src/process/ProcessOwnership.fixture.ts",
   "scripts/lib/http3-verifier-lifecycle.test.mjs",
   "bridge/pwndbg/test_core_context.py",
   "bridge/example_test.py",
@@ -116,6 +122,15 @@ it.each([
   expect(excluded(path)).toBe(true);
   expect(triggerIgnored(path)).toBe(true);
 });
+
+const omittedAssets = [
+  "docs/assets/readme/th04.jpg",
+  "docs/assets/rea-logo.png",
+  "website/public/assets/showcase-tabs/aegis.jpg",
+  "website/artwork/rea-social-preview.png",
+  "website/locales/fr/messages.po",
+  "website/locales/messages.pot",
+];
 
 const productionInputs = [
   "src/process/ExecFileOutput.ts",
@@ -134,6 +149,12 @@ const productionInputs = [
   "scripts/verify-package-update.mjs",
   "scripts/verify-windows-native-artifact.mjs",
   "docs/.vitepress/config.ts",
+  "docs/.vitepress/documentation.ts",
+  "docs/releases/7.1.0.contributions.json",
+  "website/locales/languages.json",
+  "website/public/assets/main.js",
+  "website/public/index.html",
+  "website/worker.mjs",
   ".github/codeql/production.yml",
   ".github/workflows/codeql.yml",
   ".github/workflows/release.yml",
@@ -145,7 +166,7 @@ it.each(productionInputs)("retains production or release input %s", (path) => {
   expect(triggerIgnored(path)).toBe(false);
 });
 
-it("checks out production inputs without the excluded test tree and colocated suites", async () => {
+it("keeps production inputs while skipping tests, images and translation catalogs", async () => {
   const checkout = workflowDocument.jobs.analyze.steps.find((step) =>
     step.uses.startsWith("actions/checkout@"),
   )?.with;
@@ -156,6 +177,7 @@ it("checks out production inputs without the excluded test tree and colocated su
   const selected = await sparseCheckoutFiles(root, rules, [
     ...productionInputs,
     ...omittedTests,
+    ...omittedAssets,
   ]);
   expect(selected).toEqual(productionInputs.toSorted());
 });
@@ -205,10 +227,34 @@ it("uses the scope in a bounded workflow gated on administrator activation", () 
     "${{ github.event_name == 'pull_request' }}",
   );
   expect(workflowDocument.on.pull_request).toEqual({ branches: ["main"] });
-  const scopeCheckout = workflowDocument.jobs.scope.steps.find((step) =>
+  const { steps } = workflowDocument.jobs.scope;
+  const [initial, fallback] = steps.filter((step) =>
     step.uses?.startsWith("actions/checkout@"),
   );
-  expect(scopeCheckout?.with?.["fetch-depth"]).toBe(0);
+  const history = steps.find((step) => step.id === "history");
+  const depth = z.string().parse(initial?.with?.["fetch-depth"]);
+  for (const fork of [true, false]) {
+    const event = { pull_request: { head: { repo: { fork } } } };
+    expect(conditionValue(depth, { github: { event } })).toBe(fork ? 1024 : 32);
+  }
+  expect(initial?.with).toMatchObject({
+    "persist-credentials": false,
+    filter: "blob:none",
+  });
+  expect(initial?.with?.["sparse-checkout"]).toContain(
+    "/scripts/ci/check-pr-history.sh",
+  );
+  expect(history?.run).toBe(
+    'bash scripts/ci/check-pr-history.sh >> "$GITHUB_OUTPUT"',
+  );
+  expect(history?.env).toEqual(steps.find((step) => step.id === "scope")?.env);
+  expect(fallback?.with).toEqual({ ...initial?.with, "fetch-depth": 0 });
+  for (const complete of ["true", "false", ""])
+    expect(
+      stepConditionValue(fallback?.if, {
+        steps: { history: { outputs: { complete } } },
+      }),
+    ).toBe(complete !== "true");
   const job = workflowDocument.jobs.analyze;
   const init = job.steps.find((step) =>
     step.uses.startsWith("github/codeql-action/init@"),
@@ -327,6 +373,7 @@ it("selects affected CodeQL languages on pull requests and fails closed on share
       "scripts/verify/advertised-schemas/engines.py",
       "scripts/verify-real-browser.mjs",
       "scripts/verify-qwen-client.mjs",
+      ...omittedAssets,
     ]),
   ).toMatchObject({ languages: ["actions"] });
   expect(

@@ -1,4 +1,5 @@
 import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
+import { cancelledToolCall } from "../../support/mcp/cancelledToolCall.js";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { join, resolve } from "node:path";
@@ -20,11 +21,7 @@ import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { mcpTest, type TestMcp } from "../../support/mcp/mcpFixture.js";
 import { observeToolCall } from "../../support/mcpToolCallObserver.js";
-import {
-  observeOutcome,
-  phaseGate,
-  settledCause,
-} from "../../support/lifecycleHarness.js";
+import { phaseGate, settledCause } from "../../support/lifecycleHarness.js";
 import * as guidanceAccess from "../../../src/application/GuidanceAccess.js";
 import { MANAGED_SKILL_FILES } from "../../../src/application/SetupSkill.js";
 
@@ -252,7 +249,8 @@ mcpTest(
       await resources.close();
     });
 
-    const controller = new AbortController();
+    const request = { name: "search_guidance", arguments: { query, limit: 1 } };
+    const cancelled = cancelledToolCall(client, request);
     const descriptor = Object.getOwnPropertyDescriptor(Set.prototype, "has")!;
     const has = Set.prototype.has;
     let visited = 0;
@@ -261,27 +259,15 @@ mcpTest(
       value(this: Set<unknown>, value: unknown) {
         if (value === query && has.call(this, marker)) {
           visited++;
-          if (visited === 1) setImmediate(() => controller.abort());
+          if (visited === 1) cancelled.cancelNextTurn();
         }
         return has.call(this, value);
       },
     });
-    const request = { name: "search_guidance", arguments: { query, limit: 1 } };
-    const observed = observeToolCall(request.name, { kind: "none" });
-    const serverSettlement = new Promise<never>(() => undefined);
     try {
-      const outcome = await observeOutcome(
-        client.callTool(request, { signal: controller.signal }),
-      );
-      await observed.settled(serverSettlement, "cancelled guidance ranking");
-      expect(visited).toBeGreaterThan(0);
+      await cancelled.run();
       expect(visited).toBeLessThan(count);
-      expect(outcome.ok).toBe(false);
-      await observed.cancelled(
-        serverSettlement,
-        "SDK guidance ranking cancellation",
-      );
-      expect(observed.replies).toEqual([]);
+      expect(cancelled.replies).toEqual([]);
       const completed = search.mock.results[0];
       if (completed?.type !== "return")
         throw new Error("Expected a search result");
@@ -292,8 +278,6 @@ mcpTest(
       expect(resources.hasPending).toBe(false);
     } finally {
       Object.defineProperty(Set.prototype, "has", descriptor);
-      controller.abort();
-      observed.restore();
     }
 
     await expect(client.ping()).resolves.toEqual({});
@@ -597,6 +581,11 @@ it("matches guidance search, section and continuation results across CLI and the
     }
   });
   await client.connect(transport);
+
+  const { tools } = await client.listTools();
+  const search = tools.find(({ name }) => name === "search_guidance");
+  expect(search?.description).toMatch(/\bnext_cursor\b.*\bcursor\b/u);
+  expect(search?.inputSchema.properties).toHaveProperty("cursor");
 
   const query = "exact JavaScript module";
   const cliSearch = await run(["guidance", "--query", query]);

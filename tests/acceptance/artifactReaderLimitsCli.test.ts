@@ -111,6 +111,7 @@ const readers: readonly ReaderCase[] = [
   },
   {
     format: "dotnet-bundle",
+    expansionBytes: 11,
     create: () =>
       dotnetBundleFixture([
         { path: "first.txt", bytes: Buffer.from("first") },
@@ -278,6 +279,7 @@ const readers: readonly ReaderCase[] = [
   },
   {
     format: "zip",
+    expansionBytes: 11,
     create: async () => {
       const writer = new ZipWriter(new Uint8ArrayWriter());
       await writer.add("first.txt", new TextReader("first"));
@@ -318,6 +320,10 @@ for (const { format, create, expansionBytes } of expansionCases) {
   }) => {
     const path = workspace.path("carrier.bin");
     await writeFile(path, await create());
+    const bundle = format === "dotnet-bundle";
+    const parameter = bundle
+      ? "artifact_limits.dotnet_bundle.expanded_bytes"
+      : "artifact_limits.expanded_bytes";
     const inspect = (expanded_bytes: number) =>
       cli.run({
         arguments: [
@@ -325,28 +331,45 @@ for (const { format, create, expansionBytes } of expansionCases) {
           path,
           "--json",
           "--artifact-limits",
-          JSON.stringify({ expanded_bytes }),
+          JSON.stringify(
+            bundle
+              ? { expanded_bytes: 1, dotnet_bundle: { expanded_bytes } }
+              : { expanded_bytes },
+          ),
         ],
       });
+    if (bundle) {
+      const partial = await inspect(1);
+      expect(partial.exitCode).toBe(1);
+      expect(partial.json).toMatchObject({
+        code: "resource_constraint",
+        details: {
+          boundary: "capacity",
+          reader_limit: { parameter, effective_value: 1, lower_bound: 5 },
+        },
+      });
+      expect(partial.json).not.toHaveProperty(
+        "details.reader_limit.required_value",
+      );
+    }
     const refused = await inspect(expansionBytes - 1);
     expect(refused.exitCode).toBe(1);
     expect(refused.json).toMatchObject({
       code: "resource_constraint",
       remediation: {
-        action: expect.stringContaining(
-          "artifact_limits.expanded_bytes (in --artifact-limits)",
-        ),
+        action: expect.stringContaining(`${parameter} (in --artifact-limits)`),
       },
       details: {
         boundary: "capacity",
         reader_limit: {
-          parameter: "artifact_limits.expanded_bytes",
+          parameter,
           effective_value: expansionBytes - 1,
           required_value: expansionBytes,
           can_increase: true,
         },
       },
     });
+    expect(refused.json).not.toHaveProperty("details.reader_limit.lower_bound");
     const recovered = await inspect(expansionBytes);
     expect(recovered.exitCode, recovered.stderr).toBe(0);
     expect(readInspection(recovered.json).inventory.manifest.root_format).toBe(

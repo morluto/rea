@@ -16,10 +16,13 @@ const FCOMMENT = 0x10;
 
 export const GZIP_TRAILER_BYTES = 8;
 
-export const gzipHeaderEnd = (
+export const gzipHeaderLayout = (
   reader: BinaryReader,
   start: number,
-): number | "invalid" | null => {
+):
+  | { readonly end: number; readonly checksumOffset: number | null }
+  | "invalid"
+  | null => {
   const { bytes } = reader;
   if (start + 10 > bytes.length) return null;
   if (bytes[start + 2] !== CM_DEFLATE) return "invalid";
@@ -36,11 +39,25 @@ export const gzipHeaderEnd = (
     if (zero < 0) return null;
     cursor = zero + 1;
   }
-  if ((flags & FHCRC) === 0) return cursor > bytes.length ? null : cursor;
-  if (cursor + 2 > bytes.length) return null;
-  if (reader.u16(cursor) !== (crc32(bytes.subarray(start, cursor)) & 0xffff))
+  const checksumOffset = (flags & FHCRC) === 0 ? null : cursor;
+  const end = checksumOffset === null ? cursor : cursor + 2;
+  return end > bytes.length ? null : { end, checksumOffset };
+};
+
+export const gzipHeaderEnd = (
+  reader: BinaryReader,
+  start: number,
+): number | "invalid" | null => {
+  const layout = gzipHeaderLayout(reader, start);
+  if (layout === "invalid" || layout === null) return layout;
+  const { end, checksumOffset } = layout;
+  if (
+    checksumOffset !== null &&
+    reader.u16(checksumOffset) !==
+      (crc32(reader.bytes.subarray(start, checksumOffset)) & 0xffff)
+  )
     return "invalid";
-  return cursor + 2;
+  return end;
 };
 
 export const gzipTrailerMatches = (
@@ -58,7 +75,7 @@ interface InflatedGzip {
 
 export type GzipFailure = "too_large" | "truncated" | "unreadable";
 
-const gzipReader = (bytes: Uint8Array): BinaryReader =>
+export const gzipReader = (bytes: Uint8Array): BinaryReader =>
   new BinaryReader(
     Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
     true,

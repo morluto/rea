@@ -67,6 +67,19 @@ export function conditionValue(
   );
 }
 
+export const workflowCheckoutRules = (
+  rules: string,
+  context: Record<string, unknown>,
+) =>
+  rules
+    .trim()
+    .split("\n")
+    .map((line) =>
+      line.startsWith("${{") ? conditionValue(line, context) : line,
+    )
+    .filter(Boolean)
+    .join("\n");
+
 export function stepConditionValue(
   condition: string | undefined,
   context: Record<string, unknown>,

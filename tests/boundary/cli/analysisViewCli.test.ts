@@ -17,7 +17,7 @@ import { createSingleEntryZip } from "../../fixtures/zipNames.js";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
-import { inspectViewBundleArgs } from "../../support/cli/inspectEvidenceView.js";
+import { inspectViewBundleArgs } from "../../support/cli/inspectViewBundleArgs.js";
 
 import {
   analysisViewLayoutEvidence,

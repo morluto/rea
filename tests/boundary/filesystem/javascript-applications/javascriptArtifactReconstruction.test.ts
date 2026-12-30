@@ -7,17 +7,14 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { createPackageWithOptions } from "@electron/asar";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { closedAfterTest } from "../../../support/closedAfterTest.js";
 import { AnalysisError } from "../../../../src/domain/analysisErrorBase.js";
 import { projectAnalysisError } from "../../../../src/domain/analysisErrorProjection.js";
 
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
-import {
-  createTestWorkspace,
-  removeTestWorkspace,
-} from "../../../support/workspace/workspaceFixture.js";
+import { stageArtifact } from "../../../fixtures/stagedJavaScriptArtifact.js";
 
 import {
   reconstructJavaScriptArtifact,
@@ -46,9 +43,9 @@ import { createJavaScriptArtifactReader } from "../../../../src/artifacts/javasc
 import { createJavaScriptSourceAnalysis } from "../../../../src/javascript/analysis/JavaScriptSourceAnalysis.js";
 import {
   scanCanonicalArtifactInventory,
-  withArtifactResourceScope,
   scanArtifactInventory,
 } from "../../../fixtures/artifactInventory.js";
+import { withArtifactResourceScope } from "../../../fixtures/artifactResourceScope.js";
 import {
   parseJavaScriptApplicationGraph,
   type JavaScriptApplicationGraph,
@@ -61,13 +58,16 @@ import {
   javaScriptSemanticGraphSchema,
   type JavaScriptSemanticGraph,
 } from "../../../../src/domain/javascript/javascriptSemanticGraph.js";
-import {
-  fixtureDirectory,
-  writeJavaScriptArtifactFixture,
-} from "../../../fixtures/javascriptArtifactApplication.js";
+import { writeJavaScriptArtifactFixture } from "../../../fixtures/javascriptArtifactApplication.js";
 import { writeFixtureFiles } from "../../../support/javascriptApplicationFixture.js";
 
 type ArtifactFiles = Awaited<ReturnType<typeof readJavaScriptArtifactFiles>>;
+
+const stageApplication = (files: Parameters<typeof writeFixtureFiles>[1]) =>
+  stageArtifact(async (root) => {
+    await writeFixtureFiles(root, files);
+    return root;
+  });
 
 const openArtifact = async (root: string) => {
   const snapshot = await scanCanonicalArtifactInventory(root, {});
@@ -119,17 +119,17 @@ const withoutBytes = (
   ],
 });
 
+const absentOptional = stageApplication({
+  "a/package.json": JSON.stringify({ main: "main.cjs" }),
+  "b/package.json": JSON.stringify({ main: "main.cjs" }),
+  "a/main.cjs":
+    'const {BrowserWindow} = require("electron"); const w = new BrowserWindow(); w.loadFile("index.html");',
+  "b/main.cjs": 'try { require("./optional.cjs"); } catch {}',
+  "a/index.html": "valid page",
+  "index.html": "root decoy",
+});
 it("does not let a known-absent optional import erase another application's page", async () => {
-  const root = await createTestTempDirectory("rea-absent-optional-owner-");
-  await writeFixtureFiles(root, {
-    "a/package.json": JSON.stringify({ main: "main.cjs" }),
-    "b/package.json": JSON.stringify({ main: "main.cjs" }),
-    "a/main.cjs":
-      'const {BrowserWindow} = require("electron"); const w = new BrowserWindow(); w.loadFile("index.html");',
-    "b/main.cjs": 'try { require("./optional.cjs"); } catch {}',
-    "a/index.html": "valid page",
-    "index.html": "root decoy",
-  });
+  const root = absentOptional();
   const result = await reconstructJavaScriptArtifact({
     input_path: root,
     format: "directory",
@@ -190,14 +190,14 @@ const moduleFactRoles = (graph: JavaScriptApplicationGraph): string[] =>
     }),
   );
 
+const structureOnly = stageApplication({
+  "package.json": JSON.stringify({ main: "main.cjs" }),
+  "main.cjs":
+    'const {BrowserWindow} = require("electron"); const w = new BrowserWindow(); w.loadFile("index.html"); module.exports = { open() { return w; } };',
+  "index.html": "valid page",
+});
 it("returns static and application facts without semantic analysis in structure-only mode", async () => {
-  const root = await createTestTempDirectory("rea-structure-only-");
-  await writeFixtureFiles(root, {
-    "package.json": JSON.stringify({ main: "main.cjs" }),
-    "main.cjs":
-      'const {BrowserWindow} = require("electron"); const w = new BrowserWindow(); w.loadFile("index.html"); module.exports = { open() { return w; } };',
-    "index.html": "valid page",
-  });
+  const root = structureOnly();
   const result = await reconstructJavaScriptArtifact({
     input_path: root,
     format: "directory",
@@ -335,9 +335,7 @@ describe("competing application fixtures", () => {
   };
   const targetFor = (omission: (typeof omissions)[number]) =>
     targetPaths[omission] ?? "shared/bridge.cjs";
-  let root = "";
-  beforeAll(async () => {
-    root = (await createTestWorkspace("rea-competing-gap-")).root;
+  const competing = stageArtifact(async (root) => {
     for (const omission of omissions) {
       const targetPath = targetFor(omission);
       await writeFixtureFiles(join(root, omission), {
@@ -380,9 +378,7 @@ describe("competing application fixtures", () => {
         "index.html": "root decoy",
       });
     }
-  });
-  afterAll(async () => {
-    if (root) await removeTestWorkspace(root);
+    return root;
   });
   it.each(omissions)(
     "distinguishes hidden imports from inert data through %s",
@@ -395,7 +391,9 @@ describe("competing application fixtures", () => {
         "resolved-json",
         "resolved-package-json",
       ].includes(omission);
-      const { snapshot, read } = await openArtifact(join(root, omission));
+      const { snapshot, read } = await openArtifact(
+        join(competing(), omission),
+      );
       const files = await read(
         omission === "unselected"
           ? [
@@ -441,18 +439,22 @@ describe("competing application fixtures", () => {
   );
 });
 
-it.each(["unselected", "unavailable"] as const)(
+const importedWindow = {
+  "app/package.json": JSON.stringify({ main: "../shared/main.cjs" }),
+  "shared/main.cjs": 'require("./window.cjs");',
+  "shared/window.cjs":
+    'const { BrowserWindow } = require("electron"); const win = new BrowserWindow(); win.loadFile("index.html");',
+  "index.html": "artifact-root decoy",
+  "app/index.html": "unproven application page",
+};
+
+it.each([
+  ["unselected", stageApplication(importedWindow)],
+  ["unavailable", stageApplication(importedWindow)],
+] as const)(
   "keeps imported loadFile ownership unknown across an %s module",
-  async (omission) => {
-    const root = await createTestTempDirectory("rea-missing-module-owner-");
-    await writeFixtureFiles(root, {
-      "app/package.json": JSON.stringify({ main: "../shared/main.cjs" }),
-      "shared/main.cjs": 'require("./window.cjs");',
-      "shared/window.cjs":
-        'const { BrowserWindow } = require("electron"); const win = new BrowserWindow(); win.loadFile("index.html");',
-      "index.html": "artifact-root decoy",
-      "app/index.html": "unproven application page",
-    });
+  async (omission, fixture) => {
+    const root = fixture();
     const { snapshot, read } = await openArtifact(root);
     const files = await read(
       omission === "unselected"
@@ -472,16 +474,9 @@ it.each(["unselected", "unavailable"] as const)(
   },
 );
 
+const omittedApplication = stageApplication(importedWindow);
 it("keeps imported loadFile ownership unknown across an application projection omission", async () => {
-  const root = await createTestTempDirectory("rea-omitted-app-owner-");
-  await writeFixtureFiles(root, {
-    "app/package.json": JSON.stringify({ main: "../shared/main.cjs" }),
-    "shared/main.cjs": 'require("./window.cjs");',
-    "shared/window.cjs":
-      'const { BrowserWindow } = require("electron"); const win = new BrowserWindow(); win.loadFile("index.html");',
-    "index.html": "artifact-root decoy",
-    "app/index.html": "unproven application page",
-  });
+  const root = omittedApplication();
   const { snapshot, read } = await openArtifact(root);
   const files = await read();
   const { analysis } = await analyzeArtifactFiles(files);
@@ -511,22 +506,22 @@ it("keeps imported loadFile ownership unknown across an application projection o
   expectUnavailableRendererMapping(graph);
 });
 
+const partialIpc = stageApplication({
+  "package.json": JSON.stringify({ main: "main.js" }),
+  "main.js":
+    'const { BrowserWindow, ipcMain } = require("electron"); new BrowserWindow({ webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true } }); ipcMain.handle("rea:ping", () => true);',
+  "preload.js":
+    'const { contextBridge, ipcRenderer } = require("electron"); contextBridge.exposeInMainWorld("rea", { ping: () => ipcRenderer.invoke("rea:ping") });',
+  "hidden.js": "export const hidden = true;",
+  "unrelated.js.map": JSON.stringify({
+    version: 3,
+    sources: [],
+    names: [],
+    mappings: "",
+  }),
+});
 it("keeps known IPC pairings when a different Electron value is dynamic", async () => {
-  const root = await createTestTempDirectory("rea-partial-ipc-");
-  await writeFixtureFiles(root, {
-    "package.json": JSON.stringify({ main: "main.js" }),
-    "main.js":
-      'const { BrowserWindow, ipcMain } = require("electron"); new BrowserWindow({ webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true } }); ipcMain.handle("rea:ping", () => true);',
-    "preload.js":
-      'const { contextBridge, ipcRenderer } = require("electron"); contextBridge.exposeInMainWorld("rea", { ping: () => ipcRenderer.invoke("rea:ping") });',
-    "hidden.js": "export const hidden = true;",
-    "unrelated.js.map": JSON.stringify({
-      version: 3,
-      sources: [],
-      names: [],
-      mappings: "",
-    }),
-  });
+  const root = partialIpc();
   const { read, build } = await openArtifact(root);
   await withArtifactFileAnalyzer(async (analyze) => {
     const files = await read();
@@ -580,17 +575,17 @@ it("keeps known IPC pairings when a different Electron value is dynamic", async 
   });
 });
 
+const inlineIpc = stageApplication({
+  "package.json": JSON.stringify({ main: "main.js" }),
+  "main.js":
+    'const { ipcMain } = require("electron"); ipcMain.handle("rea:ping", () => true);',
+  "preload.js":
+    'const { ipcRenderer } = require("electron"); ipcRenderer.invoke("rea:ping");',
+  "index.html":
+    '<script>require("electron").ipcMain.handle("rea:ping", () => false)</script>',
+});
 it("keeps IPC pairings uncertain when inline HTML scripts are not examined", async () => {
-  const root = await createTestTempDirectory("rea-inline-ipc-");
-  await writeFixtureFiles(root, {
-    "package.json": JSON.stringify({ main: "main.js" }),
-    "main.js":
-      'const { ipcMain } = require("electron"); ipcMain.handle("rea:ping", () => true);',
-    "preload.js":
-      'const { ipcRenderer } = require("electron"); ipcRenderer.invoke("rea:ping");',
-    "index.html":
-      '<script>require("electron").ipcMain.handle("rea:ping", () => false)</script>',
-  });
+  const root = inlineIpc();
   const { read, build } = await openArtifact(root);
   await withArtifactFileAnalyzer(async (analyze) => {
     const files = await read();
@@ -612,16 +607,16 @@ it("keeps IPC pairings uncertain when inline HTML scripts are not examined", asy
   });
 });
 
+const partialIpcExamination = stageApplication({
+  "package.json": JSON.stringify({ main: "main.js" }),
+  "main.js":
+    'const { ipcMain } = require("electron"); ipcMain.handle("rea:ping", () => true);',
+  "preload.js":
+    'const { ipcRenderer } = require("electron"); ipcRenderer.invoke("rea:ping");',
+  "hidden.js": "export const hidden = true;",
+});
 it("keeps IPC pairings uncertain when source examination is incomplete", async () => {
-  const root = await createTestTempDirectory("rea-partial-ipc-examination-");
-  await writeFixtureFiles(root, {
-    "package.json": JSON.stringify({ main: "main.js" }),
-    "main.js":
-      'const { ipcMain } = require("electron"); ipcMain.handle("rea:ping", () => true);',
-    "preload.js":
-      'const { ipcRenderer } = require("electron"); ipcRenderer.invoke("rea:ping");',
-    "hidden.js": "export const hidden = true;",
-  });
+  const root = partialIpcExamination();
   const { snapshot, read, build } = await openArtifact(root);
   const files = await read();
   const { analysis } = await analyzeArtifactFiles(files);
@@ -724,16 +719,24 @@ it("keeps IPC pairings uncertain when source examination is incomplete", async (
   });
 });
 
+const nestedWrapper = (depth: number) => {
+  const nested =
+    Array.from({ length: depth }, (_, index) => `level${index}:{`).join("") +
+    'deep:()=>{const register=(ipc)=>ipc.handle("rea:ping",()=>false);register(e.ipcMain)}' +
+    "}".repeat(depth);
+  return `const e=require("electron");e.contextBridge.exposeInMainWorld("desktop",{${nested}});`;
+};
+
+const limitedWrapper = stageApplication({
+  "package.json": JSON.stringify({ main: "main.js" }),
+  "main.js":
+    'const { ipcMain } = require("electron"); ipcMain.handle("rea:ping", () => true);',
+  "preload.js":
+    'const { ipcRenderer } = require("electron"); ipcRenderer.invoke("rea:ping");',
+  "limited.js": nestedWrapper(130),
+});
 it("does not pair IPC when the Electron wrapper walk hits its depth limit", async () => {
-  const root = await createTestTempDirectory("rea-limited-electron-ipc-");
-  const source = (depth: number) => {
-    const nested =
-      Array.from({ length: depth }, (_, index) => `level${index}:{`).join("") +
-      'deep:()=>{const register=(ipc)=>ipc.handle("rea:ping",()=>false);register(e.ipcMain)}' +
-      "}".repeat(depth);
-    return `const e=require("electron");e.contextBridge.exposeInMainWorld("desktop",{${nested}});`;
-  };
-  const shallow = analyzeJavaScriptStaticSource(source(2));
+  const shallow = analyzeJavaScriptStaticSource(nestedWrapper(2));
   expect(shallow.electron.ipc).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
@@ -743,14 +746,7 @@ it("does not pair IPC when the Electron wrapper walk hits its depth limit", asyn
       }),
     ]),
   );
-  await writeFixtureFiles(root, {
-    "package.json": JSON.stringify({ main: "main.js" }),
-    "main.js":
-      'const { ipcMain } = require("electron"); ipcMain.handle("rea:ping", () => true);',
-    "preload.js":
-      'const { ipcRenderer } = require("electron"); ipcRenderer.invoke("rea:ping");',
-    "limited.js": source(130),
-  });
+  const root = limitedWrapper();
   const { read, build } = await openArtifact(root);
   const files = await read();
   const { analysis } = await analyzeArtifactFiles(files);
@@ -771,15 +767,15 @@ it("does not pair IPC when the Electron wrapper walk hits its depth limit", asyn
   ).toBeGreaterThanOrEqual(1);
 });
 
+const revokedIpc = stageApplication({
+  "package.json": JSON.stringify({ main: "main.cjs" }),
+  "main.cjs":
+    'const { ipcMain } = require("electron"); ipcMain.handle("ping", () => 1);',
+  "preload.cjs":
+    'const { ipcRenderer } = require("electron"); ipcRenderer.invoke("ping");',
+});
 it("does not expand or pair IPC from a revoked application projection", async () => {
-  const root = await createTestTempDirectory("rea-revoked-ipc-");
-  await writeFixtureFiles(root, {
-    "package.json": JSON.stringify({ main: "main.cjs" }),
-    "main.cjs":
-      'const { ipcMain } = require("electron"); ipcMain.handle("ping", () => 1);',
-    "preload.cjs":
-      'const { ipcRenderer } = require("electron"); ipcRenderer.invoke("ping");',
-  });
+  const root = revokedIpc();
   const { read, build } = await openArtifact(root);
   const files = await read();
   const { analysis } = await analyzeArtifactFiles(files);
@@ -820,15 +816,15 @@ it("does not expand or pair IPC from a revoked application projection", async ()
   ).toBe(true);
 });
 
+const unavailableManifest = stageApplication({
+  "app/package.json": JSON.stringify({ main: "../shared/main.cjs" }),
+  "shared/main.cjs":
+    'const { BrowserWindow } = require("electron"); const win = new BrowserWindow(); win.loadFile("index.html");',
+  "index.html": "artifact-root decoy",
+  "app/index.html": "unproven app page",
+});
 it("keeps a loadFile owner unknown when a sibling manifest is unavailable in the inventory projection", async () => {
-  const root = await createTestTempDirectory("rea-unavailable-app-owner-");
-  await writeFixtureFiles(root, {
-    "app/package.json": JSON.stringify({ main: "../shared/main.cjs" }),
-    "shared/main.cjs":
-      'const { BrowserWindow } = require("electron"); const win = new BrowserWindow(); win.loadFile("index.html");',
-    "index.html": "artifact-root decoy",
-    "app/index.html": "unproven app page",
-  });
+  const root = unavailableManifest();
   const { snapshot, read } = await openArtifact(root);
   const files = await read();
   const manifest = files.files.find(({ path }) => path === "app/package.json");
@@ -842,24 +838,22 @@ it("keeps a loadFile owner unknown when a sibling manifest is unavailable in the
   expectUnavailableRendererMapping(graph);
 });
 
+const excludedFiles = stageApplication({
+  "a.js": "export const observed = 7;",
+  "b.js": "export const excluded = true;",
+  "native.node": Buffer.from([0, 1, 2, 3]),
+  "data.json": '{"observed":7}',
+  "index.html": '<script src="./a.js"></script>',
+  "package.json": '{"name":"applicability","main":"a.js"}',
+  "a.js.map": JSON.stringify({
+    version: 3,
+    sources: [],
+    names: [],
+    mappings: "",
+  }),
+});
 it("keeps excluded non-JavaScript files out of the semantic graph", async () => {
-  const root = await createTestTempDirectory("rea-js-semantic-applicability-");
-  await Promise.all(
-    (
-      [
-        ["a.js", "export const observed = 7;"],
-        ["b.js", "export const excluded = true;"],
-        ["native.node", Buffer.from([0, 1, 2, 3])],
-        ["data.json", '{"observed":7}'],
-        ["index.html", '<script src="./a.js"></script>'],
-        ["package.json", '{"name":"applicability","main":"a.js"}'],
-        [
-          "a.js.map",
-          JSON.stringify({ version: 3, sources: [], names: [], mappings: "" }),
-        ],
-      ] as const
-    ).map(([path, content]) => writeFile(join(root, path), content)),
-  );
+  const root = excludedFiles();
   const { read } = await openArtifact(root);
   const files = await read(["a.js"]);
   expect(
@@ -890,8 +884,14 @@ it("keeps excluded non-JavaScript files out of the semantic graph", async () => 
   ).toEqual(new Set(["a.js", "b.js"]));
 });
 
+const writeApplication = async (root: string) => {
+  await writeJavaScriptArtifactFixture(root);
+  return root;
+};
+
+const progressApplication = stageArtifact(writeApplication);
 it("reports file progress and honors cancellation before the next source", async () => {
-  const root = await fixtureDirectory();
+  const root = progressApplication();
   const controller = new AbortController();
   const reason = { request: "cancel before the next source" };
   const progress: string[] = [];
@@ -925,8 +925,8 @@ it("reports file progress and honors cancellation before the next source", async
   expect(progress[0]).not.toBe(progress[1]);
 });
 
-it("preserves graph commitments and export shapes through worker adoption", async () => {
-  const root = await fixtureDirectory();
+const workerApplication = stageArtifact(async (root) => {
+  await writeJavaScriptArtifactFixture(root);
   await writeFile(
     join(root, "exports.mjs"),
     `
@@ -937,6 +937,10 @@ it("preserves graph commitments and export shapes through worker adoption", asyn
     function unexported() { return "private"; }
   `,
   );
+  return root;
+});
+it("preserves graph commitments and export shapes through worker adoption", async () => {
+  const root = workerApplication();
   const { snapshot, read } = await openArtifact(root);
   const files = await read();
   const projection = createJavaScriptSemanticGraphProjection();
@@ -1172,13 +1176,16 @@ const rejectInvalidTransfer = async (
   ).rejects.toThrow("Duplicate JavaScript transfer node identity");
 };
 
-it("reports semantic value resource limits in application graph coverage", async () => {
-  const root = await createTestTempDirectory("rea-javascript-semantic-limit-");
+const limitedApplication = stageArtifact(async (root) => {
   await writeFile(
     join(root, "app.js"),
     `const answer = { nested: ${primitiveCandidateExpansionExpression()} };`,
   );
   await writeFile(join(root, "growth.js"), primitiveByteExpansionSource());
+  return root;
+});
+it("reports semantic value resource limits in application graph coverage", async () => {
+  const root = limitedApplication();
   const { snapshot, read } = await openArtifact(root);
   const files = await read();
   const { analysis } = await analyzeArtifactFiles(files);
@@ -1232,8 +1239,9 @@ it("reports semantic value resource limits in application graph coverage", async
   );
 });
 
+const bundledApplication = stageArtifact(writeApplication);
 it("reconstructs package, Electron roles, Webpack/Rspack modules, and cross-layer facts without execution", async () => {
-  const root = await fixtureDirectory();
+  const root = bundledApplication();
   Reflect.deleteProperty(globalThis, "__rea_bundle_executed");
 
   const result = await reconstructJavaScriptArtifact({
@@ -1319,14 +1327,18 @@ it("reconstructs package, Electron roles, Webpack/Rspack modules, and cross-laye
   assertSemanticLinks(result, graph, semanticGraph);
 });
 
-it("produces deterministic ASAR graphs with unpacked native linkage and complete paths/digests", async () => {
-  const root = await createTestTempDirectory("rea-javascript-asar-");
+const writeUnpackedApplication = async (root: string) => {
   const source = join(root, "source");
   await mkdir(source);
   await writeJavaScriptArtifactFixture(source);
   const archive = join(root, "app.asar");
   await createPackageWithOptions(source, archive, { unpack: "*.node" });
+  return archive;
+};
 
+const unpackedApplication = stageArtifact(writeUnpackedApplication);
+it("produces deterministic ASAR graphs with unpacked native linkage and complete paths/digests", async () => {
+  const archive = unpackedApplication();
   const first = await reconstructJavaScriptArtifact({
     input_path: archive,
     format: "asar",
@@ -1375,10 +1387,7 @@ it("produces deterministic ASAR graphs with unpacked native linkage and complete
   );
 });
 
-it("keeps suffix-named ASAR directories in the graph and analyzes their files", async () => {
-  const root = await createTestTempDirectory(
-    "rea-javascript-asar-suffix-directory-",
-  );
+const suffixDirectory = stageArtifact(async (root) => {
   const source = join(root, "source");
   const zipDirectory = join(source, "node_modules", "@zip.js");
   await mkdir(zipDirectory, { recursive: true });
@@ -1389,7 +1398,10 @@ it("keeps suffix-named ASAR directories in the graph and analyzes their files", 
   );
   const archive = join(root, "app.asar");
   await createPackageWithOptions(source, archive, {});
-
+  return archive;
+});
+it("keeps suffix-named ASAR directories in the graph and analyzes their files", async () => {
+  const archive = suffixDirectory();
   const snapshot = await scanArtifactInventory(archive);
   const zipDirectoryOccurrence = snapshot.occurrences.find(
     ({ logical_path }) => logical_path === "node_modules/@zip.js",
@@ -1418,13 +1430,9 @@ it("keeps suffix-named ASAR directories in the graph and analyzes their files", 
   ]);
 });
 
+const missingCompanion = stageArtifact(writeUnpackedApplication);
 it("keeps ASAR analysis usable when unpacked native companion bytes are absent", async () => {
-  const root = await createTestTempDirectory("rea-javascript-asar-missing-");
-  const source = join(root, "source");
-  await mkdir(source);
-  await writeJavaScriptArtifactFixture(source);
-  const archive = join(root, "app.asar");
-  await createPackageWithOptions(source, archive, { unpack: "*.node" });
+  const archive = missingCompanion();
   await rm(join(`${archive}.unpacked`, "native", "addon.node"));
 
   const snapshot = await scanArtifactInventory(archive);
@@ -1507,16 +1515,19 @@ it("keeps ASAR analysis usable when unpacked native companion bytes are absent",
   });
 });
 
-it("recurses into filesystem-backed ASAR containers without losing container-relative paths", async () => {
-  const root = await createTestTempDirectory("rea-javascript-nested-asar-");
-  const source = await fixtureDirectory();
+const nestedArchive = stageArtifact(async (root) => {
+  const source = join(root, "source");
+  await writeJavaScriptArtifactFixture(source);
   const outer = join(root, "outer");
   const resources = join(outer, "resources");
   await mkdir(resources, { recursive: true });
   await createPackageWithOptions(source, join(resources, "app.asar"), {
     unpack: "*.node",
   });
-
+  return outer;
+});
+it("recurses into filesystem-backed ASAR containers without losing container-relative paths", async () => {
+  const outer = nestedArchive();
   const result = await reconstructJavaScriptArtifact({
     input_path: outer,
   });
@@ -1642,10 +1653,8 @@ const reconstructAsarArchive = async (
 };
 
 for (const extension of ["ts", "tsx", "mts", "cts", "js", "mjs", "cjs"]) {
-  it.each(["directory", "asar"] as const)(
-    `retains ${extension} source facts from a real %s artifact`,
-    async (format) => {
-      const root = await createTestTempDirectory("rea-nodenext-artifacts-");
+  for (const format of ["directory", "asar"] as const) {
+    const fixture = stageArtifact(async (root) => {
       const directory = join(root, "source");
       await mkdir(directory);
       const path = `selected.${extension}`;
@@ -1663,6 +1672,10 @@ for (const extension of ["ts", "tsx", "mts", "cts", "js", "mjs", "cjs"]) {
         inputPath = join(root, "application.asar");
         await createPackageWithOptions(directory, inputPath, {});
       }
+      return { path, source, inputPath };
+    });
+    it(`retains ${extension} source facts from a real ${format} artifact`, async () => {
+      const { path, source, inputPath } = fixture();
       Reflect.deleteProperty(globalThis, "__rea_nodenext_executed");
       const result = await reconstructJavaScriptArtifact({
         input_path: inputPath,
@@ -1700,6 +1713,6 @@ for (const extension of ["ts", "tsx", "mts", "cts", "js", "mjs", "cjs"]) {
         status: "complete",
         truncated: false,
       });
-    },
-  );
+    });
+  }
 }

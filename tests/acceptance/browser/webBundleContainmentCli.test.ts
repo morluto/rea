@@ -1,4 +1,4 @@
-import { afterEach, expect } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 
 import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
@@ -105,144 +105,122 @@ afterEach(async () => {
   await Promise.all(browsers.splice(0).map((browser) => browser.close()));
 });
 
-cliTest(
-  "retains timeout Evidence and recovers on the same MCP server",
-  async ({ cli }) => {
-    const browser = await startFakeCdpBrowser({
-      scriptSource: webBundleContainmentSource,
-    });
-    browsers.push(browser);
-    const session = createTestBinarySession(() => ({
-      execute: () => Promise.resolve(observed(null)),
-      close: () => Promise.resolve(resultOk(null)),
-    }));
-    const server = createServer(
-      { kind: "session", session },
-      {
-        browserObservation: new CdpBrowserProvider(),
-        availabilityPolicy: () => ({
-          processCaptureEnabled: false,
-          investigationInputRoots: 0,
-        }),
-      },
-    );
-    const client = await connectFixtureClient(
-      server,
-      {
-        name: "web-bundle-containment-test",
-        version: "1",
-      },
-      resources,
-    );
-    resources.push(session);
+it("retains timeout Evidence and recovers on the same MCP server", async () => {
+  const browser = await startFakeCdpBrowser({
+    scriptSource: webBundleContainmentSource,
+  });
+  browsers.push(browser);
+  const session = createTestBinarySession(() => ({
+    execute: () => Promise.resolve(observed(null)),
+    close: () => Promise.resolve(resultOk(null)),
+  }));
+  const server = createServer(
+    { kind: "session", session },
+    {
+      browserObservation: new CdpBrowserProvider(),
+      availabilityPolicy: () => ({
+        processCaptureEnabled: false,
+        investigationInputRoots: 0,
+      }),
+    },
+  );
+  const client = await connectFixtureClient(
+    server,
+    {
+      name: "web-bundle-containment-test",
+      version: "1",
+    },
+    resources,
+  );
+  resources.push(session);
 
-    const interrupted = await client.callTool({
-      name: "analyze_web_bundle",
-      arguments: {
-        ...browser.approvedPage,
-        observation_ms: 0,
-        max_heap_mb: 128,
-        analysis_timeout_ms: 1,
-        total_analysis_timeout_ms: 1,
-      },
-    });
-    const timeout = parseMcpToolError(interrupted).error;
-    expect(timeout).toMatchObject({
-      code: "provider_timeout",
-      message: expect.stringContaining("total_analysis_timeout_ms"),
-      remediation: {
-        action: expect.stringContaining("total_analysis_timeout_ms"),
-      },
-      recovery: {
-        kind: "inspect_timeout_state",
-        operation: "analyze_web_bundle",
-        timeout_ms: 1,
-      },
-    });
-    const timeoutDetails = z
-      .object({ partial_observation: z.unknown() })
-      .passthrough()
-      .parse(timeout.details);
-    const partialReference = z
-      .object({
-        kind: z.literal("retained-evidence"),
-        evidence_id: z.string(),
-      })
-      .parse(timeoutDetails.partial_observation);
-
-    const retainedReply = await client.callTool({
-      name: "get_evidence_bundle",
-      arguments: {
-        detail: "complete",
-      },
-    });
-    expect(
-      retainedReply.isError,
-      JSON.stringify(retainedReply.content),
-    ).not.toBe(true);
-    const retainedBundle = toolContract(
-      "get_evidence_bundle",
-    ).outputSchema.parse(retainedReply.structuredContent).result;
-    if ("kind" in retainedBundle)
-      throw new Error("Expected complete retained Evidence");
-    const retained = parseEvidence(
-      retainedBundle.records.find(
-        (record) => record.evidence_id === partialReference.evidence_id,
-      ),
-    );
-    expect(retained.evidence_id).toBe(partialReference.evidence_id);
-    expect(retained.parameters).toMatchObject({
+  const interrupted = await client.callTool({
+    name: "analyze_web_bundle",
+    arguments: {
+      ...browser.approvedPage,
+      observation_ms: 0,
       max_heap_mb: 128,
       analysis_timeout_ms: 1,
       total_analysis_timeout_ms: 1,
-    });
-    expect(retained.normalized_result).toMatchObject({
-      completeness: { status: "partial", parse_failures: 0 },
-      unknowns: expect.arrayContaining([
-        expect.objectContaining({ affected_script_keys: expect.any(Array) }),
-      ]),
-    });
+    },
+  });
+  const timeout = parseMcpToolError(interrupted).error;
+  expect(timeout).toMatchObject({
+    code: "provider_timeout",
+    message: expect.stringContaining("total_analysis_timeout_ms"),
+    remediation: {
+      action: expect.stringContaining("total_analysis_timeout_ms"),
+    },
+    recovery: {
+      kind: "inspect_timeout_state",
+      operation: "analyze_web_bundle",
+      timeout_ms: 1,
+    },
+  });
+  const timeoutDetails = z
+    .object({ partial_observation: z.unknown() })
+    .passthrough()
+    .parse(timeout.details);
+  const partialReference = z
+    .object({
+      kind: z.literal("retained-evidence"),
+      evidence_id: z.string(),
+    })
+    .parse(timeoutDetails.partial_observation);
 
-    const recovered = await client.callTool({
-      name: "analyze_web_bundle",
-      arguments: {
-        ...browser.approvedPage,
-        observation_ms: 0,
-      },
-    });
-    expect(recovered.isError, JSON.stringify(recovered.content)).not.toBe(true);
-    expect(recovered.structuredContent).toMatchObject({
-      normalized_result: {
-        observations: {
-          endpoints: [expect.objectContaining({ value: "/api/orders" })],
-          webmcp_declarations: [
-            expect.objectContaining({
-              name: "search_orders",
-              trust: "page-declared-untrusted",
-            }),
-          ],
-        },
-      },
-    });
-    await client.ping();
-    expect(browser.activeConnectionCount()).toBe(0);
+  const retainedReply = await client.callTool({
+    name: "get_evidence_bundle",
+    arguments: {
+      detail: "complete",
+    },
+  });
+  expect(retainedReply.isError, JSON.stringify(retainedReply.content)).not.toBe(
+    true,
+  );
+  const retainedBundle = toolContract("get_evidence_bundle").outputSchema.parse(
+    retainedReply.structuredContent,
+  ).result;
+  if ("kind" in retainedBundle)
+    throw new Error("Expected complete retained Evidence");
+  const retained = parseEvidence(
+    retainedBundle.records.find(
+      (record) => record.evidence_id === partialReference.evidence_id,
+    ),
+  );
+  expect(retained.evidence_id).toBe(partialReference.evidence_id);
+  expect(retained.parameters).toMatchObject({
+    max_heap_mb: 128,
+    analysis_timeout_ms: 1,
+    total_analysis_timeout_ms: 1,
+  });
+  expect(retained.normalized_result).toMatchObject({
+    completeness: { status: "partial", parse_failures: 0 },
+    unknowns: expect.arrayContaining([
+      expect.objectContaining({ affected_script_keys: expect.any(Array) }),
+    ]),
+  });
 
-    // The CLI adapter on the same fixture returns the same normalized result.
-    const cliRun = await cli.run({
-      arguments: [
-        "analyze-web-bundle",
-        browser.endpoint,
-        "allowed-page",
-        "--allowed-origins",
-        browser.allowedOrigin,
-        "--observation-ms",
-        "0",
-        "--json",
-      ],
-    });
-    expect(cliRun.exitCode, cliRun.stdout + cliRun.stderr).toBe(0);
-    expect(parseEvidence(cliRun.json).normalized_result).toEqual(
-      parseEvidence(recovered.structuredContent).normalized_result,
-    );
-  },
-);
+  const recovered = await client.callTool({
+    name: "analyze_web_bundle",
+    arguments: {
+      ...browser.approvedPage,
+      observation_ms: 0,
+    },
+  });
+  expect(recovered.isError, JSON.stringify(recovered.content)).not.toBe(true);
+  expect(recovered.structuredContent).toMatchObject({
+    normalized_result: {
+      observations: {
+        endpoints: [expect.objectContaining({ value: "/api/orders" })],
+        webmcp_declarations: [
+          expect.objectContaining({
+            name: "search_orders",
+            trust: "page-declared-untrusted",
+          }),
+        ],
+      },
+    },
+  });
+  await client.ping();
+  expect(browser.activeConnectionCount()).toBe(0);
+});

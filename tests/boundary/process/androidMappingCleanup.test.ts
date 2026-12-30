@@ -7,6 +7,7 @@ import { ProviderAdapterError } from "../../../src/domain/providerAdapterError.j
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
 import { createJadxProtocolFixture } from "../../fixtures/android/jadx.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
 
 const mappingCloseFailure = async (cleanupFailure?: () => boolean) => {
   const fixture = await createJadxProtocolFixture("normal", cleanupFailure);
@@ -24,21 +25,18 @@ const mappingCloseFailure = async (cleanupFailure?: () => boolean) => {
   const cause = new Error(
     "controlled selected mapping descriptor close failure",
   );
-  const original = OwnedFileHandle.prototype.close;
   const attempts: OwnedFileHandle[] = [];
   let allowClose = false;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      if (this.handle.fd >= 0) {
-        const observed = await this.handle.stat();
-        if (observed.dev === identity.dev && observed.ino === identity.ino) {
-          attempts.push(this);
-          if (!allowClose) throw cause;
-        }
+  const close = interceptFileCloses(async ({ owner, close }) => {
+    if (owner.handle.fd >= 0) {
+      const observed = await owner.handle.stat();
+      if (observed.dev === identity.dev && observed.ino === identity.ino) {
+        attempts.push(owner);
+        if (!allowClose) throw cause;
       }
-      await original.call(this);
-    });
+    }
+    await close();
+  });
   return {
     ...fixture,
     target: target.value,

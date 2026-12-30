@@ -1,3 +1,5 @@
+import { jsonByteLength } from "../jsonSerialization.js";
+import { jsonStringByteLength } from "../jsonStringByteLength.js";
 import { boundedList } from "../boundedList.js";
 import { CoverageAccumulator } from "../coverageAccumulator.js";
 import {
@@ -237,7 +239,7 @@ export const parseFirmwareMmioSynthesis = (
   const maxRepresentationBytes =
     options.maxRepresentationBytes ?? DEFAULT_MMIO_REPRESENTATION_BYTES;
   // not-an-allowance: running UTF-8 byte estimate bounded by max_representation_bytes
-  let representationBytes = 1024 + Buffer.byteLength(artifact.path, "utf8");
+  let representationBytes = jsonStringByteLength(artifact.path);
   const chargeRepresentation = (delta: number): void => {
     const next = representationBytes + delta;
     if (next > maxRepresentationBytes) {
@@ -249,13 +251,13 @@ export const parseFirmwareMmioSynthesis = (
   try {
     const anomalies: string[] = [];
     for (const skippedMsg of svdSkipped) {
-      chargeRepresentation(Buffer.byteLength(skippedMsg, "utf8") + 8);
+      chargeRepresentation(jsonStringByteLength(skippedMsg));
       anomalies.push(skippedMsg);
     }
     const limitations: string[] = [];
     if ((baseAddress & BigInt(minAlign - 1)) !== 0n) {
       const alignMsg = `base_address ${formatHexAddress(baseAddress)} is not ${String(minAlign)}-byte instruction aligned for ${architecture}.`;
-      chargeRepresentation(Buffer.byteLength(alignMsg, "utf8") + 8);
+      chargeRepresentation(jsonStringByteLength(alignMsg));
       anomalies.push(alignMsg);
     }
 
@@ -314,7 +316,7 @@ export const parseFirmwareMmioSynthesis = (
               synthHex,
               svdHit.candidatePeripherals,
             );
-            chargeRepresentation(Buffer.byteLength(message, "utf8") + 8);
+            chargeRepresentation(jsonStringByteLength(message));
             anomalies.push(message);
           }
         } else if (resolved !== null) {
@@ -323,20 +325,11 @@ export const parseFirmwareMmioSynthesis = (
         }
         const peripheralName = resolved?.peripheralName ?? null;
         const registerName = resolved?.registerName ?? null;
-        chargeRepresentation(
-          420 +
-            cand.highMnemonic.length +
-            cand.lowMnemonic.length +
-            cand.pattern.length +
-            Buffer.byteLength(peripheralName ?? "", "utf8") +
-            Buffer.byteLength(registerName ?? "", "utf8"),
-        );
-
         if (cand.accessKind === "load") loadCount += 1;
         else if (cand.accessKind === "store") storeCount += 1;
         else matCount += 1;
 
-        accesses.push({
+        const access: FirmwareMmioAccess = {
           instruction_offset: cand.lowFileOffset,
           instruction_address: formatHexAddress(cand.lowAddress),
           mnemonic: cand.lowMnemonic,
@@ -363,7 +356,9 @@ export const parseFirmwareMmioSynthesis = (
             high_address: formatHexAddress(cand.highAddress),
             high_mnemonic: cand.highMnemonic,
           },
-        });
+        };
+        chargeRepresentation(jsonByteLength(access));
+        accesses.push(access);
       },
     });
 
@@ -393,7 +388,7 @@ export const parseFirmwareMmioSynthesis = (
       chargeRepresentation,
     );
 
-    return ok({
+    const report: FirmwareMmioReport = {
       artifact,
       architecture,
       base_address: formatHexAddress(baseAddress),
@@ -428,7 +423,11 @@ export const parseFirmwareMmioSynthesis = (
       peripheral_groups: peripheralGroups,
       anomalies,
       limitations,
-    });
+    };
+    const encodedBytes = jsonByteLength(report);
+    return encodedBytes > maxRepresentationBytes
+      ? err(representationLimit(encodedBytes, maxRepresentationBytes))
+      : ok(report);
   } catch (cause) {
     if (cause instanceof ParseFailureError && cause.failure.kind === "limit") {
       return err(cause as ParseFailureError<"limit">);

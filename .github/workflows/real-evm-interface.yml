@@ -52,7 +52,30 @@ jobs:
             /*
             !/docs/
             !/website/
+            !/.cursor-plugin/
+            !/.github/workflows/
+            !/CHANGELOG.md
+            !/assets/rea-plugin.png
+            !/licenses/
+            !/scripts/*website*.py
+            !/scripts/*/
+            /scripts/lib/
+            !/scripts/verify-*.mjs
+            /scripts/verify-windows-native-artifact.mjs
+            /scripts/verify-evm-interface.mjs
+            /scripts/verify-solc-artifacts.mjs
+            /scripts/verify-solidity-*.mjs
+            /scripts/ci/portable-build-cache.mjs
+            /scripts/ci/static-task-context.mjs
+            /scripts/ci/require-provider-tests.mjs
+            /scripts/fixtures/
+            /scripts/verify/managed/
             !/src/**/*.test.ts
+            !/tests/*/
+            /tests/support/
+            !/tests/support/analysis-efficiency/
+            /tests/fixtures/*.ts
+            /tests/fixtures/evm/
             !/tests/**/*.test.ts
             /src/domain/evm/*.test.ts
             /src/evm/*.test.ts

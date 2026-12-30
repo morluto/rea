@@ -65,7 +65,16 @@ jobs:
         id: failure-deps
         if: ${{ !cancelled() && hashFiles('.cache/ci-job-timings/batch-manifest.json') != '' }}
         continue-on-error: true
-        run: npm ci --omit=dev --ignore-scripts
+        run: |
+          mkdir .report-install
+          cp .npmrc package-lock.json .report-install/
+          node <<'NODE' > .report-install/package.json
+          const { dependencies: { zod }, engines, overrides } = require("./package.json");
+          console.log(JSON.stringify({ dependencies: { zod }, engines, overrides }));
+          NODE
+          cd .report-install
+          npm ci --omit=dev --ignore-scripts
+          mv node_modules ..
       - name: Attribute supported static failures against main
         if: ${{ !cancelled() && steps.failure-deps.outcome == 'success' && hashFiles('.cache/ci-job-timings/batch-manifest.json') != '' }}
         continue-on-error: true

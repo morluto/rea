@@ -1,11 +1,5 @@
-import {
-  access,
-  chmod,
-  cp,
-  mkdir,
-  readFile,
-  writeFile,
-} from "node:fs/promises";
+import { cpSync } from "node:fs";
+import { access, chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -328,7 +322,7 @@ const seededNotes = () => {
 async function fixture() {
   const initial = seededNotes();
   const directory = await createTestTempDirectory("rea-release-notes-");
-  await cp(initial.directory, directory, {
+  cpSync(initial.directory, directory, {
     recursive: true,
     dereference: true,
   });

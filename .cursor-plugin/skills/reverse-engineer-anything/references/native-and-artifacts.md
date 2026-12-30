@@ -1129,6 +1129,8 @@ analysis. PSP contents, stack, and device state remain unmodeled. See [DOS guide
 Use `inspect_byte_entropy` to triage high- and low-entropy ranges before extraction,
 `inspect_file_strings` (`rea inspect-file-strings PATH`) to list printable UTF-8
 and UTF-16 strings of any file with exact byte offsets,
+`read_file_bytes` (`rea read-file-bytes PATH --offset N --length N`) to read up to
+1,042,022 exact bytes of any file at a file offset,
 and `inspect_firmware_architecture_candidates` (`rea inspect-firmware-architecture-candidates PATH`)
 when a firmware blob's CPU family, endianness, or Cortex-M `base_address` is
 unknown: it checks CRC-verified uImage headers, embedded ELF `e_machine`
@@ -1144,7 +1146,7 @@ or RISC-V `mtvec` jump slots, flag clear Thumb bit-0 anomalies and shared dummy
 handlers, and optionally bind CMSIS-SVD `<interrupt>` names via `svd_xml`.
 See [firmware vector tables](https://github.com/morluto/rea/blob/main/docs/guides/firmware/firmware-vector-tables.md).
 For raw firmware at a known `base_address`, use `inspect_firmware_mmio`
-(`rea inspect-firmware-mmio PATH --architecture ARCH --base-address HEX [--svd-xml XML] [--detail summary]`)
+(`rea inspect-firmware-mmio PATH --architecture ARCH --base-address HEX [--svd-xml XML] [--detail summary --evidence_output BUNDLE]`)
 to find the peripheral addresses the code accesses: literal-pool loads for
 `arm-thumb`, `arm-a32` and `xtensa`, and split-immediate pairs for `riscv32`/`riscv64`,
 `mips32le`/`mips32be`, `ppc32be` and `arm64`, attributed to optional CMSIS-SVD

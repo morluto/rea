@@ -1,4 +1,8 @@
 import { expectXmlElementDepthRefusal } from "../../tests/support/expectXmlElementDepthRefusal.js";
+import {
+  ArtifactDocumentProbe,
+  recognizeArtifactDocument,
+} from "../domain/artifactDocument.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
@@ -797,14 +801,44 @@ const encodedPom = (encoding: string, bytes: BufferEncoding) =>
 
 it.each([
   ["ISO-8859-1", encodedPom("ISO-8859-1", "latin1")],
+  ["BOM-less UTF-16LE", encodedPom("UTF-16LE", "utf16le")],
+  ["BOM-less UTF-16BE", encodedPom("Utf-16Be", "utf16le").swap16()],
   [
     "BOM-marked UTF-16",
     Buffer.concat([Buffer.of(0xff, 0xfe), encodedPom("UTF-16", "utf16le")]),
   ],
 ])("reads a POM in %s", (_encoding, bytes) => {
+  for (let split = 1; split <= bytes.length; split += 1) {
+    const prefix = bytes.subarray(0, split);
+    const input = new ArtifactDocumentProbe(bytes.length);
+    input.write(prefix);
+    input.write(bytes.subarray(split));
+    expect(input.finish(bytes.length)).toBe("maven-pom");
+    expect(
+      recognizeArtifactDocument({ prefix, fileSize: bytes.length }),
+    ).toEqual({
+      state: split === bytes.length ? "recognized" : "needs-input",
+      format: "maven-pom",
+    });
+  }
   expect(parse(bytes).properties).toMatchObject([
     { name: "greeting", value: "caf\u00e9 \u00c5" },
   ]);
+});
+
+it("does not recognize a POM when an unmarked declaration contradicts the byte order", () => {
+  for (const bytes of [
+    encodedPom("UTF-16LE", "utf16le").swap16(),
+    encodedPom("UTF-16BE", "utf16le"),
+  ]) {
+    const probe = new ArtifactDocumentProbe(bytes.length);
+    for (const byte of bytes) probe.write(Uint8Array.of(byte));
+    expect(probe.finish(bytes.length)).toBeNull();
+    expect(
+      recognizeArtifactDocument({ prefix: bytes, fileSize: bytes.length }),
+    ).toBeUndefined();
+    expect(() => parse(bytes)).toThrow(ParseFailureError);
+  }
 });
 
 it("refuses a POM in an XML encoding this reader does not decode", () => {

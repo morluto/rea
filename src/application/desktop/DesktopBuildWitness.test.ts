@@ -15,7 +15,6 @@ import {
   AnalysisInputError,
 } from "../../domain/analysisErrorCore.js";
 import { SafeOutputTree } from "../../resources/SafeOutputTree.js";
-import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
 import * as stableFile from "../../filesystem/readStableFileBytes.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import { SETTLE_TIMING } from "../../domain/desktop/appSettle.js";
@@ -33,6 +32,7 @@ import {
   DesktopBuildWitness,
   type WitnessedComputer,
 } from "./DesktopBuildWitness.js";
+import { interceptFileCloses } from "../../../tests/support/interceptFileCloses.js";
 
 const task = {
   name: "add-eggs",
@@ -197,13 +197,10 @@ it("preserves a bundle read failure when cancellation follows during close", asy
   const read = vi
     .spyOn(stableFile, "readStableFileBytes")
     .mockRejectedValue(physical);
-  const close = OwnedFileHandle.prototype.close;
-  const closing = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      await close.call(this);
-      controller.abort(reason);
-    });
+  interceptFileCloses(async ({ close }) => {
+    await close();
+    controller.abort(reason);
+  });
   try {
     const result = await witnessAt(bundle).check(
       { task, stage: "seed", directory },
@@ -221,7 +218,6 @@ it("preserves a bundle read failure when cancellation follows during close", asy
     ]);
   } finally {
     read.mockRestore();
-    closing.mockRestore();
   }
 });
 
@@ -279,19 +275,16 @@ describe("published witness cancellation recovery", () => {
           isPublished = () => this.published;
           return commit.apply(this, args);
         });
-      const close = OwnedFileHandle.prototype.close;
-      const closing = vi
-        .spyOn(OwnedFileHandle.prototype, "close")
-        .mockImplementation(async function (this: OwnedFileHandle) {
-          if (!isPublished()) return close.call(this);
-          publishedCloses += 1;
-          if (closeFails) {
-            controller.abort(reason);
-            throw new Error("published witness close failed");
-          }
-          await close.call(this);
+      const closing = interceptFileCloses(async ({ close }) => {
+        if (!isPublished()) return close();
+        publishedCloses += 1;
+        if (closeFails) {
           controller.abort(reason);
-        });
+          throw new Error("published witness close failed");
+        }
+        await close();
+        controller.abort(reason);
+      });
       try {
         const result = await witnessed.check(
           { task, stage: "seed", directory },

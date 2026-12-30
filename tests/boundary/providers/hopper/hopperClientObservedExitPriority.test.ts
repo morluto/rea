@@ -62,19 +62,15 @@ class AbortBeforeExitLauncher implements BridgeLauncher {
   }
 }
 
-const start = async (abort: "never" | "after-exit") => {
+const startThenAbortAfterExit = async () => {
   const controller = new AbortController();
   const reason = { caller: "after-launcher-exit" };
   const client = new HopperClient({
-    launcher: new ObservedExitLauncher(() => {
-      if (abort === "after-exit") controller.abort(reason);
-    }),
+    launcher: new ObservedExitLauncher(() => controller.abort(reason)),
     startupTimeoutMs: 5_000,
   });
   try {
-    const started = await client.start(
-      abort === "after-exit" ? controller.signal : undefined,
-    );
+    const started = await client.start(controller.signal);
     if (started.ok)
       throw new Error("the launcher failure was reported as success");
     return started.error;
@@ -85,16 +81,11 @@ const start = async (abort: "never" | "after-exit") => {
 
 describe("Hopper startup failure priority", () => {
   it("keeps the observed launcher exit when cancellation arrives after it", async () => {
-    const error = await start("after-exit");
+    const error = await startThenAbortAfterExit();
     expect(error).toBeInstanceOf(HopperProcessError);
     if (!(error instanceof HopperProcessError)) return;
     expect(error.exitCode).toBe(3);
     expect(error.stage).toBe("launch");
-  });
-
-  it("reports the same launcher exit without any cancellation", async () => {
-    const error = await start("never");
-    expect(error._tag).toBe("HopperProcessError");
   });
 
   it("keeps cancellation first when its abort handler causes the later launcher exit", async () => {

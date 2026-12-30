@@ -20,13 +20,16 @@ import {
   traceStream,
 } from "../../fixtures/netTrace.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";
 import { fileInspectionTest } from "../../support/mcp/fileInspection.js";
 import {
   callStructured,
   linkFixtureClient,
 } from "../../support/mcp/mcpFixture.js";
-import { observeToolCall } from "../../support/mcpToolCallObserver.js";
+import {
+  cancelledViewScan,
+  watchOwnKeys,
+  watchSafeParse,
+} from "../../support/mcp/cancelledViewScan.js";
 
 fileInspectionTest(
   "pages a saved .NET trace and summarizes it over MCP",
@@ -214,97 +217,35 @@ it.each([
     expect(events[0]?.ordinal).toBe(offset);
     expect(providers).toHaveLength(providerCount);
     expect(event_types).toHaveLength(providerCount);
-    const request = {
-      name: "inspect_analysis_view",
-      arguments: {
-        source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
-        view: { kind: "summary" },
-      },
-    };
-    const controller = new AbortController();
-    const reason = new Error("cancel retained .NET trace event validation");
-    const queued = phaseArrival();
-    const observed = observeToolCall(request.name, { kind: "none" });
-    const visited = new Set<number>();
     const providerNames = new Set(providers.map(({ name }) => name));
-    let cancellationQueued = false;
-    const queueCancellation = () => {
-      if (cancellationQueued) return;
-      cancellationQueued = true;
-      setImmediate(() => controller.abort(reason));
-      queued.arrive();
-    };
-    const visit = (value: unknown) => {
-      if (!isRecord(value)) return;
+    const traceRow = (value: unknown) => {
+      if (!isRecord(value)) return undefined;
       if (
         providerCount > 1 &&
         typeof value.name === "string" &&
         typeof value.sampled === "boolean" &&
         providerNames.has(value.name)
       )
-        queueCancellation();
-      if (
-        value.payload_bytes !== 1 ||
-        typeof value.ordinal !== "number" ||
-        value.ordinal < offset ||
-        value.ordinal >= offset + limit
-      )
-        return;
-      if (providerCount === 1) queueCancellation();
-      visited.add(value.ordinal);
+        return value.name;
+      return value.payload_bytes === 1 &&
+        typeof value.ordinal === "number" &&
+        value.ordinal >= offset &&
+        value.ordinal < offset + limit
+        ? value.ordinal
+        : undefined;
     };
-    const ownKeys = Reflect.ownKeys;
-    const compare = vi.spyOn(Reflect, "ownKeys").mockImplementation((value) => {
-      visit(value);
-      return ownKeys(value);
+    const { events: event, providers: provider } = netTraceSchema.shape;
+    const retry = await cancelledViewScan({
+      client,
+      session,
+      parent,
+      total: limit + (providerCount > 1 ? providerCount : 0),
+      watch: (visit) => [
+        watchOwnKeys(traceRow, visit),
+        watchSafeParse(event.element, traceRow, visit),
+        watchSafeParse(provider.element, traceRow, visit),
+      ],
     });
-    const event = netTraceSchema.shape.events.element;
-    const parseEvent = event.safeParse;
-    const scan = vi
-      .spyOn(event, "safeParse")
-      .mockImplementation((value, config) => {
-        visit(value);
-        return parseEvent(value, config);
-      });
-    const provider = netTraceSchema.shape.providers.element;
-    const parseProvider = provider.safeParse;
-    const scanProviders = vi
-      .spyOn(provider, "safeParse")
-      .mockImplementation((value, config) => {
-        visit(value);
-        return parseProvider(value, config);
-      });
-    const restore = () => {
-      compare.mockRestore();
-      scan.mockRestore();
-      scanProviders.mockRestore();
-      observed.restore();
-    };
-    onTestFinished(() => {
-      controller.abort();
-      restore();
-    });
-    const pending = settledCause(
-      client.callTool(request, { signal: controller.signal }),
-    );
-    await queued.reached(pending, ".NET trace event validation");
-    expect(await pending).toMatchObject({
-      code: "REQUEST_TIMEOUT",
-      message: expect.stringContaining(reason.message),
-    });
-    await observed.settled(
-      new Promise<never>(() => undefined),
-      ".NET trace summary cancellation",
-    );
-    restore();
-    expect.soft(visited.size).toBeLessThan(limit);
-    expect.soft(observed.replies).toEqual([]);
-    expect(session.immutableEvidenceBundle().records).toEqual([parent]);
-    await expect(client.ping()).resolves.toEqual({});
-
-    const retry = parseEvidence(
-      await callStructured(client, request.name, request.arguments),
-    );
     expect(
       analysisViewResultSchema.parse(retry.normalized_result),
     ).toMatchObject({

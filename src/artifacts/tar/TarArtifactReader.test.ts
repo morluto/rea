@@ -12,6 +12,9 @@ import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
 import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
 import { waitFor } from "../../../tests/support/testWait.js";
 
+import { observedFileInventoryEvidence } from "../../../tests/fixtures/artifactComparisonInventory.js";
+import { compareArtifacts } from "../../domain/artifactComparison.js";
+import { artifactInventoryResultSchema } from "../../domain/artifactGraph.js";
 import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
 import {
   inventoryArtifact,
@@ -1300,6 +1303,33 @@ describe("tar root inventory", () => {
   );
 });
 
+it("compares a stored symlink's destination apart from its permissions", async () => {
+  const link = { name: "current", type: "2", linkname: "", mode: 0o777 };
+  const evidence = async (member: TarFixtureMember) =>
+    observedFileInventoryEvidence(
+      artifactInventoryResultSchema.parse(
+        await inventoryArtifact(await write("links.tar", tarFixture([member]))),
+      ),
+      "links.tar",
+      "tar",
+    );
+  const left = await evidence(link);
+  expect(compareArtifacts(left, await evidence(link)).changes).toEqual([]);
+  for (const [change, dimension] of [
+    [{ linkname: "target-b" }, "content"],
+    [{ mode: 0o755 }, "metadata"],
+  ] as const)
+    expect(
+      compareArtifacts(left, await evidence({ ...link, ...change })).changes,
+    ).toContainEqual(
+      expect.objectContaining({
+        logical_path: "current",
+        classification: "changed",
+        dimensions: [dimension],
+      }),
+    );
+});
+
 describe("tar extraction", () => {
   it("materializes gzip tar members under a fresh output root", async () => {
     const path = await write(
@@ -2134,6 +2164,27 @@ describe("tar header edge cases", () => {
         "z.txt",
       ]);
       expect(result.metadata).toMatchObject({ end_state: "end-marker" });
+    },
+  );
+
+  it.each([3072, 14_000])(
+    "inventories a gzip tar when a later member has a %i-byte comment",
+    async (length) => {
+      const archive = tarFixture([{ name: "note.txt", data: "hello" }]);
+      const carrier = Buffer.concat([
+        gzipSync(archive.subarray(0, 100)),
+        withGzipComment(gzipSync(archive.subarray(100)), "c".repeat(length)),
+      ]);
+      const graph = await inventoryArtifact(
+        await write("split.tar.gz", carrier),
+      );
+      expect(graph.manifest.root_format).toBe("tar");
+      expect(graph.coverage.status).toBe("complete");
+      expect(
+        graph.occurrences.find(
+          ({ logical_path }) => logical_path === "note.txt",
+        ),
+      ).toMatchObject({ hash_status: "verified" });
     },
   );
 

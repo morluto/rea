@@ -3,7 +3,6 @@ import { createHash } from "node:crypto";
 import type { Readable } from "node:stream";
 
 import { decodeLz4Block } from "../compression/Lz4Block.js";
-import type { Budget } from "../domain/budget.js";
 import {
   BinaryFormatFailure,
   BinaryResourceFailure,
@@ -36,8 +35,7 @@ import {
   ArtifactReaderFailure,
   artifactParseFailure,
   artifactReadCancelledBy,
-  artifactReaderLimitFailure,
-  createArtifactExpansionBudget,
+  ArtifactExpansionBudget,
   malformedArtifactFor,
   truncatedArtifactFor,
   unsupportedArtifact,
@@ -74,6 +72,9 @@ type SwitchEntry = PositionalArtifactEntry & {
 };
 
 type Refusal = () => ArtifactEntryContentUnavailable;
+
+const nsoExpansionBytes = (segment: NsoSegment): number =>
+  segment.fileSize + segment.size;
 
 const unavailable = (
   limitation: string,
@@ -223,11 +224,15 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
     if (!parsed.ok) throw artifactParseFailure(parsed.error, signal);
     const header = parsed.value;
     const expansion = {
-      budget: createArtifactExpansionBudget(fileSize, this.#expandedBytes),
+      budget: ArtifactExpansionBudget.forArtifact(
+        fileSize,
+        this.#expandedBytes,
+        "memory",
+      ),
       required: header.segments.reduce(
         (total, segment) =>
           segment.compression === "lz4" && !segment.truncated
-            ? total + segment.fileSize + segment.size
+            ? total + nsoExpansionBytes(segment)
             : total,
         0,
       ),
@@ -350,7 +355,10 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
   async #loadNsoSegment(
     segment: NsoSegment,
     read: (offset: number, length: number) => Promise<Buffer>,
-    expansion: { readonly budget: Budget; readonly required: number },
+    expansion: {
+      readonly budget: ArtifactExpansionBudget;
+      readonly required: number;
+    },
     signal?: AbortSignal,
   ): Promise<
     | { readonly ok: true; readonly sha256: string; readonly prefix: Buffer }
@@ -374,17 +382,15 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
     }
     if (segment.compression === "lz4") {
       const { budget, required } = expansion;
-      if (!budget.tryCharge(segment.fileSize + segment.size)) {
+      const failure = budget.charge(nsoExpansionBytes(segment), () => ({
+        bytes: required,
+        precision: "exact",
+      }));
+      if (failure !== undefined) {
         return {
           ok: false,
           detail: `${segment.name} segment needs ${String(segment.fileSize)} stored bytes and ${String(segment.size)} decoded bytes, over the remaining artifact_limits.expanded_bytes budget of ${String(budget.remaining)}. All available compressed segments together require ${String(required)} bytes.`,
-          failure: artifactReaderLimitFailure(
-            "artifact_limits.expanded_bytes",
-            budget.maximum,
-            "bytes",
-            required,
-            "memory",
-          ),
+          failure,
         };
       }
       const input = await read(segment.fileOffset, segment.fileSize);

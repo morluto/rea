@@ -8,10 +8,7 @@ import { once } from "node:events";
 
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { expectForeignHostRefused } from "../../support/http/rawRequest.js";
-import {
-  startMcpHttpProcess,
-  startListeningProcess,
-} from "../../support/mcp/streamableHttpProcess.js";
+import { startListeningProcess } from "../../support/mcp/streamableHttpProcess.js";
 import { processTest } from "../../support/process/processFixture.js";
 import { assertAdvertisedMcpContracts } from "./mcpContractHarness.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
@@ -117,7 +114,7 @@ describe("rea mcp --http", () => {
   );
 
   processTest(
-    "serves initialize, tools/list, a tool call and DELETE, then keeps serving later clients",
+    "serves later clients after a session ends and a foreign Host is refused",
     async ({ processes }) => {
       const started = await startListeningProcess(
         processes,
@@ -135,6 +132,8 @@ describe("rea mcp --http", () => {
       await first.transport.terminateSession();
       expect(first.transport.sessionId).toBeUndefined();
       await first.client.close();
+      const refused = await expectForeignHostRefused(started.url);
+      expect(refused.body).not.toContain("127.0.0.1");
       const second = await openSession(started.url, "next-session");
       await expectIdentity(second);
       const third = await openSession(started.url, "replacing-session");
@@ -149,15 +148,6 @@ describe("rea mcp --http", () => {
       expect(started.stderr()).toContain(
         "MCP HTTP session replaced by a new client",
       );
-    },
-  );
-
-  processTest(
-    "refuses a non-loopback Host header on the loopback bind",
-    async ({ processes }) => {
-      const { url } = await startMcpHttpProcess(processes);
-      const refused = await expectForeignHostRefused(url);
-      expect(refused.body).not.toContain("127.0.0.1");
     },
   );
 });

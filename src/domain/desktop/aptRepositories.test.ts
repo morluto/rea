@@ -194,6 +194,27 @@ describe("parseOneLineSources", () => {
     ]);
   });
 
+  it.each(["team[1.gpg", "team[1]2.gpg", "team[#1.gpg"])(
+    "matches APT's quoted and unquoted forms of a trailing option with %s",
+    (filename) => {
+      const path = `/etc/apt/keyrings/${filename}`;
+      const parse = (value: string) =>
+        parseOneLineSources(
+          `deb [arch=arm64 signed-by=${value}] https://vendor.invalid/archive stable main`,
+          TYPORA_LIST,
+        );
+      const unquoted = parse(path);
+      expect(unquoted).toMatchObject([
+        {
+          architectures: ["arm64"],
+          signedBy: [path],
+          components: ["main"],
+        },
+      ]);
+      expect(unquoted).toEqual(parse(`"${path}"`));
+    },
+  );
+
   it("decodes quoted or escaped option assignments and keeps option names case-sensitive", () => {
     expect(
       parseOneLineSources(
@@ -208,17 +229,19 @@ describe("parseOneLineSources", () => {
     ]);
   });
 
-  it.each(['arch="amd64', "arch", "arch="])(
-    "does not attribute a repository to a malformed option (%s)",
-    (option) => {
-      expect(
-        parseOneLineSources(
-          `deb [${option}] https://vendor.invalid/archive stable main`,
-          TYPORA_LIST,
-        ),
-      ).toEqual([]);
-    },
-  );
+  it.each([
+    'arch="amd64',
+    "arch",
+    "arch=",
+    'signed-by="/etc/apt/keyrings/team]#1.gpg"',
+  ])("does not attribute a repository to a malformed option (%s)", (option) => {
+    expect(
+      parseOneLineSources(
+        `deb [${option}] https://vendor.invalid/archive stable main`,
+        TYPORA_LIST,
+      ),
+    ).toEqual([]);
+  });
 });
 
 describe("parseDeb822Sources", () => {

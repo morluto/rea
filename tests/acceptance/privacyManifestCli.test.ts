@@ -1,3 +1,4 @@
+import { cancelledToolCall } from "../support/mcp/cancelledToolCall.js";
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -25,16 +26,9 @@ import { INFO_PLIST, plist } from "../fixtures/provisioningProfile.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { closedAfterTest } from "../support/closedAfterTest.js";
-import {
-  phaseArrival,
-  phaseGate,
-  settledCause,
-} from "../support/lifecycleHarness.js";
+import { phaseGate, settledCause } from "../support/lifecycleHarness.js";
 import { callStructured, mcpTest } from "../support/mcp/mcpFixture.js";
-import {
-  observeToolCall,
-  observeTrackedToolCall,
-} from "../support/mcpToolCallObserver.js";
+import { observeTrackedToolCall } from "../support/mcpToolCallObserver.js";
 
 const localMcp = lazyLocalToolsMcp();
 
@@ -196,10 +190,7 @@ mcpTest(
       owner.recordsForAnalysis().map(({ evidence_id }) => evidence_id);
     const before = recordIds();
     const request = { name: "inspect_privacy_manifests", arguments: { path } };
-    const controller = new AbortController();
-    const reason = new Error("cancel tracking domain validation");
-    const queued = phaseArrival();
-    const observed = observeToolCall(request.name, { kind: "none" });
+    const cancelled = cancelledToolCall(client, request);
     const delivery = vi.spyOn(
       ToolResultDelivery.prototype,
       "toPartialErrorToolResult",
@@ -216,34 +207,21 @@ mcpTest(
           targets.has(value) &&
           visited++ === 0
         ) {
-          setImmediate(() => controller.abort(reason));
-          queued.arrive();
+          cancelled.cancelNextTurn();
         }
         return test.call(this, value);
       });
     const restore = () => {
       scan.mockRestore();
       delivery.mockRestore();
-      observed.restore();
     };
-    onTestFinished(() => {
-      controller.abort();
-      restore();
-    });
+    onTestFinished(restore);
 
-    const pending = settledCause(
-      client.callTool(request, { signal: controller.signal }),
-    );
-    await queued.reached(pending, reason.message);
-    expect.soft(await pending).toMatchObject({
-      code: "REQUEST_TIMEOUT",
-      message: expect.stringContaining(reason.message),
-    });
-    await observed.settled(new Promise<never>(() => undefined), request.name);
+    await cancelled.run();
     const [prepared] = delivery.mock.results;
     restore();
     expect.soft(visited).toBeLessThan(count);
-    expect(observed.replies).toHaveLength(0);
+    expect(cancelled.replies).toHaveLength(0);
     expect(recordIds()).toEqual(before);
     if (prepared?.type !== "return")
       throw new Error("Expected cancellation delivery");

@@ -50,7 +50,27 @@ jobs:
             /*
             !/docs/
             !/website/
+            !/.cursor-plugin/
+            !/.github/workflows/
+            !/CHANGELOG.md
+            !/assets/rea-plugin.png
+            !/licenses/
+            !/scripts/*website*.py
+            !/scripts/*/
+            /scripts/lib/
+            !/scripts/verify-*.mjs
+            /scripts/verify-windows-native-artifact.mjs
+            /scripts/ci/portable-build-cache.mjs
+            /scripts/ci/static-task-context.mjs
+            /scripts/ci/require-provider-tests.mjs
+            /scripts/fixtures/managed/
+            /scripts/verify/managed/
             !/src/**/*.test.ts
+            !/tests/*/
+            /tests/support/
+            !/tests/support/analysis-efficiency/
+            /tests/fixtures/*.ts
+            /tests/boundary/providers/
             !/tests/**/*.test.ts
             /tests/boundary/providers/Rizin*.test.ts
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

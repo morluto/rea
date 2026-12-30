@@ -38,10 +38,31 @@ jobs:
             /*
             !/docs/
             !/website/
+            !/.cursor-plugin/
+            !/.github/workflows/
+            !/CHANGELOG.md
+            !/assets/rea-plugin.png
+            !/licenses/
+            !/scripts/*website*.py
+            !/scripts/*/
+            /scripts/lib/
+            !/scripts/verify-*.mjs
+            /scripts/verify-windows-native-artifact.mjs
+            /scripts/verify-signal-recording.mjs
+            /scripts/ci/portable-build-cache.mjs
+            /scripts/ci/static-task-context.mjs
+            /scripts/ci/require-provider-tests.mjs
+            /scripts/fixtures/managed/
+            /scripts/verify/managed/
             !/src/**/*.test.ts
+            !/tests/*/
+            /tests/support/
+            !/tests/support/analysis-efficiency/
+            /tests/fixtures/*.ts
             !/tests/**/*.test.ts
             /src/process/LinuxResourceLimits.test.ts
             /src/domain/signals/*.test.ts
+            /tests/boundary/captures/recordingProducers.test.ts
             /tests/boundary/signals/*.test.ts
             /tests/boundary/cli/signalCleanup.test.ts
             /tests/boundary/mcp/signalRecordingMcp.test.ts
@@ -68,7 +89,7 @@ jobs:
           mkdir -p .cache
           rm -f "$report"
           node scripts/run-exact-tests.mjs run --reporter=default --reporter=json --outputFile.json="$report" \
-            tests/boundary/signals/decoderDiscovery.test.ts src/process/LinuxResourceLimits.test.ts src/domain/signals/annotationTextWindow.test.ts tests/boundary/signals/recordingProvider.test.ts tests/boundary/signals/recordingDescriptorCleanup.test.ts tests/boundary/signals/resourceLimits.test.ts tests/boundary/mcp/signalRecordingMcp.test.ts tests/boundary/cli/signalCleanup.test.ts
+            tests/boundary/signals/decoderDiscovery.test.ts src/process/LinuxResourceLimits.test.ts src/domain/signals/annotationTextWindow.test.ts tests/boundary/signals/recordingProvider.test.ts tests/boundary/captures/recordingProducers.test.ts tests/boundary/signals/recordingDescriptorCleanup.test.ts tests/boundary/signals/resourceLimits.test.ts tests/boundary/mcp/signalRecordingMcp.test.ts tests/boundary/cli/signalCleanup.test.ts
           node scripts/ci/require-provider-tests.mjs signal "$report"
       - run: node scripts/verify-signal-recording.mjs
         env:

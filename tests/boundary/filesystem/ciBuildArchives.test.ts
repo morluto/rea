@@ -1,52 +1,70 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
+  commitWorkflowInputs,
   executeWorkflowFixture,
+  filteredWorkflowCheckout,
+  workflowFixtureEnvironment,
   workflowGit,
 } from "../../support/workflowGit.js";
-import { readWorkflow, stepsSchema } from "../../support/workflowSteps.js";
+import {
+  readWorkflow,
+  stepConditionValue,
+  stepsSchema,
+  workflowCheckoutRules,
+} from "../../support/workflowSteps.js";
 import { listFixtureFiles } from "../../support/workspace/listFixtureFiles.js";
-import { writeFixtureFiles } from "../../support/workspace/writeFixtureFiles.js";
 
 const archive = "scripts/ci/archive-build-sources.sh";
 
+const archiveBackfill = async (steps: z.infer<typeof stepsSchema>) => {
+  const probe = steps.findIndex(
+    (step) => step.name === "Detect path-limited Git backfill",
+  );
+  expect(probe).toBeGreaterThanOrEqual(0);
+  expect(probe).toBeLessThan(
+    steps.findIndex((step) => step.uses?.startsWith("actions/checkout@")),
+  );
+  const step = steps[probe]!;
+  for (const visibility of ["public", "private", undefined]) {
+    expect(
+      stepConditionValue(step.if, {
+        github: { event: { repository: { visibility } } },
+      }),
+    ).toBe(visibility === "public");
+  }
+  const env = resolve(await createTestTempDirectory("rea-archive-git-"), "env");
+  const detect = async (version: string) => {
+    await writeFile(env, "");
+    await executeWorkflowFixture(
+      "bash",
+      ["-ec", 'git() { echo "$VERSION"; }\n' + z.string().parse(step.run)],
+      {
+        env: workflowFixtureEnvironment({ VERSION: version, GITHUB_ENV: env }),
+      },
+    );
+    return (await readFile(env, "utf8")).trim() === "CI_PREFETCH_ARCHIVE=true";
+  };
+  expect(await detect("git version 2.54.2")).toBe(false);
+  expect(await detect("unknown")).toBe(false);
+  expect(await detect("git version 2.55.0")).toBe(true);
+  return detect(await workflowGit(process.cwd(), ["version"]));
+};
+
 const filteredCheckout = async (rules: string, paths: string[]) => {
   const source = await createTestTempDirectory("rea-archive-source-");
-  await workflowGit(source, ["init", "-q", "--template="]);
-  await workflowGit(source, ["config", "uploadpack.allowFilter", "true"]);
-  await writeFixtureFiles(
-    source,
-    Object.fromEntries(paths.map((path) => [path, path])),
-  );
-  await workflowGit(source, ["add", "--force", "."]);
-  await workflowGit(source, ["commit", "-qm", "build inputs"]);
-
+  await commitWorkflowInputs(source, {
+    ...Object.fromEntries(paths.map((path) => [path, path])),
+    ".gitattributes": "* text=auto eol=lf\n",
+  });
   const root = await createTestTempDirectory("rea-build-archive-");
-  await workflowGit(root, ["init", "-q", "--template="]);
-  await workflowGit(root, [
-    "remote",
-    "add",
-    "origin",
-    pathToFileURL(source).href,
-  ]);
-  await workflowGit(root, [
-    "fetch",
+  await filteredWorkflowCheckout(source, root, rules, [
     "--filter=blob:none",
     "--depth=1",
-    "origin",
-    "HEAD",
   ]);
-  await workflowGit(root, [
-    "sparse-checkout",
-    "set",
-    "--no-cone",
-    ...rules.trim().split("\n"),
-  ]);
-  await workflowGit(root, ["checkout", "--detach", "FETCH_HEAD"]);
   return root;
 };
 
@@ -102,8 +120,17 @@ it("delivers tracked build inputs through sparse container and emulator archives
         "sparse-checkout": rules,
       });
 
-    const nixChecks = [
+    const nixInputs = [
+      "CHANGELOG.md",
+      "scripts/test-website.py",
+      "scripts/verify-real-browser.mjs",
+      "scripts/verify/advertised-schemas/tools/example.json",
+      "scripts/ci/plan.mjs",
+      "scripts/fixtures/browser-network-site.mjs",
+      "scripts/lint/new-comments.mjs",
+      "scripts/verify/apple/fixture.mjs",
       "src/adb/AdbCommand.test.ts",
+      "src/domain/desktop/zipArchive.fixture.ts",
       "tests/boundary/filesystem/nixToolchain.test.ts",
     ];
     const hostInputs =
@@ -116,6 +143,7 @@ it("delivers tracked build inputs through sparse container and emulator archives
     const inputs = [
       ...tracked.split("\0").filter(Boolean),
       ".agents/skills/reverse-engineer-anything/SKILL.md",
+      ".gitattributes",
       ".npmrc",
       ".nvmrc",
       "package.json",
@@ -124,53 +152,84 @@ it("delivers tracked build inputs through sparse container and emulator archives
       archive,
       "src/main.ts",
       "tsconfig.build.json",
+      "scripts/ci/install-npm-toolchain.mjs",
+      "scripts/ci/npm-toolchain-integrity.json",
+      "scripts/verify/clients/workspace.mjs",
+      "scripts/verify-codex-client.mjs",
       "scripts/verify/termux/in-app.sh",
       "scripts/verify/termux/jvm-in-app.sh",
       ...(target === "nix"
         ? ["flake.nix", "nix/package.nix"]
         : ["website/README.md"]),
     ];
-    const root = await filteredCheckout(rules, [
+    const paths = [
       ...inputs,
       ...hostInputs,
-      ...nixChecks,
+      ...nixInputs,
       "docs/releases/notes.json",
       "tests/acceptance/example.test.ts",
       "website/locales/fr/messages.po",
-    ]);
-    if (target === "nix") inputs.push(...nixChecks);
+    ];
+    if (target === "nix") inputs.push(...nixInputs);
     const expected = inputs.toSorted();
-    const selected = (await listFixtureFiles(root)).filter(
-      (path) => !path.startsWith(".git/"),
-    );
-    expect(selected, file).toEqual([...expected, ...hostInputs].toSorted());
-    const missing = () =>
-      workflowGit(root, ["rev-list", "--objects", "--missing=print", "HEAD"]);
-    const before = await missing();
-    expect(before).toMatch(/^\?/mu);
-    if (process.platform === "win32") continue;
-    await writeFile(
-      resolve(root, ".gitattributes"),
-      "src/main.ts export-ignore\n",
-    );
-    const { stdout } = await executeWorkflowFixture(
-      "bash",
-      [
-        "-eo",
-        "pipefail",
-        "-c",
-        'bash "$1" "$2" | tar -tf -',
-        "archive",
-        resolve(archive),
-        target,
-      ],
-      { cwd: root },
-    );
-    const archived = stdout
-      .trim()
-      .split("\n")
-      .filter((path) => !path.endsWith("/"));
-    expect(archived.toSorted(), file).toEqual(expected);
-    expect(await missing()).toBe(before);
+    const backfill =
+      target !== "termux" &&
+      process.platform !== "win32" &&
+      (await archiveBackfill(steps));
+    let excluded: string[] = [];
+    for (const prefetch of backfill ? [false, true] : [false]) {
+      const env = prefetch ? { CI_PREFETCH_ARCHIVE: "true" } : {};
+      const root = await filteredCheckout(
+        workflowCheckoutRules(rules, { env }),
+        paths,
+      );
+      const selected = (await listFixtureFiles(root)).filter(
+        (path) => !path.startsWith(".git/"),
+      );
+      const host = prefetch
+        ? [".gitattributes", ".nvmrc", archive]
+        : [...expected, ...hostInputs];
+      expect(selected, file).toEqual(host.toSorted());
+      const missing = async () =>
+        (
+          await workflowGit(root, [
+            "rev-list",
+            "--objects",
+            "--missing=print",
+            "HEAD",
+          ])
+        )
+          .split("\n")
+          .filter((line) => line.startsWith("?"))
+          .sort();
+      const before = await missing();
+      expect(before.length).toBeGreaterThan(0);
+      if (process.platform === "win32") continue;
+      if (prefetch) expect(before.length).toBeGreaterThan(excluded.length);
+      else excluded = before;
+      await writeFile(
+        resolve(root, ".gitattributes"),
+        "src/main.ts export-ignore\n",
+      );
+      const { stdout } = await executeWorkflowFixture(
+        "bash",
+        [
+          "-eo",
+          "pipefail",
+          "-c",
+          'bash "$1" "$2" | tar -tf -',
+          "archive",
+          resolve(archive),
+          target,
+        ],
+        { cwd: root, env: workflowFixtureEnvironment(env) },
+      );
+      const archived = stdout
+        .trim()
+        .split("\n")
+        .filter((path) => !path.endsWith("/"));
+      expect(archived.toSorted(), file).toEqual(expected);
+      expect(await missing()).toEqual(excluded);
+    }
   }
 });

@@ -40,12 +40,23 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /*
+            !/.cursor-plugin/
+            !/.github/workflows/
+            !/assets/
             !/docs/
+            !/licenses/
             !/website/
-            /website/README.md
-            /website/public/assets/licenses/
-            !/src/**/*.test.ts
-            !/tests/**/*.test.ts
+            !/CHANGELOG.md
+            !/scripts/*website*.py
+            !/scripts/lint/
+            !/scripts/verify/
+            /scripts/verify/javascript/
+            /scripts/verify/managed/
+            !/src/**/*.fixture.ts
+            !/tests/
+            /tests/conformance/
+            /tests/fixtures/historicalHar.ts
+            !/**/*.test.ts
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false

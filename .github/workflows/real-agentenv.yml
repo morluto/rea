@@ -45,8 +45,17 @@ jobs:
             !/website/
             /website/README.md
             /website/public/assets/licenses/
-            !/src/**/*.test.ts
-            !/tests/**/*.test.ts
+            !/CHANGELOG.md
+            !/scripts/*website*.py
+            !/scripts/lint/
+            !/scripts/verify/
+            /scripts/verify/managed/
+            /scripts/verify/recorded-crash/
+            !/src/**/*.fixture.ts
+            !/tests/
+            /tests/conformance/
+            /tests/fixtures/historicalHar.ts
+            !/**/*.test.ts
       - uses: ./.github/actions/prepare-provider-verification
         with:
           build_cache_artifact: ${{ inputs.build_cache_artifact }}
