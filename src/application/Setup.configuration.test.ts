@@ -56,12 +56,8 @@ const msixClaudeDesktop = (
   },
 });
 
-const codexClient = (): SetupClient => ({
-  name: "codex",
-  registrationProfile: supportedClientRegistrationProfile("codex"),
-  displayName: "Codex",
-  configPath: "/codex.toml",
-});
+const codexClient = (): SetupClient =>
+  setupClientAt("codex", "/codex.toml", { displayName: "Codex" });
 
 const cursorClient = (
   descriptor: Pick<SetupClient, "configPath" | "displayName"> = {
@@ -155,13 +151,9 @@ describe("setup workflow", () => {
     host.hopper = "/Applications/Hopper";
     host.skill = "unchanged";
     host.clients = [
-      {
-        name: "claude_desktop",
-        registrationProfile:
-          supportedClientRegistrationProfile("claude_desktop"),
+      setupClientAt("claude_desktop", "/claude.json", {
         displayName: "Claude Desktop",
-        configPath: "/claude.json",
-      },
+      }),
       cursorClient(),
     ];
     host.clientInspections.set("claude_desktop", {
