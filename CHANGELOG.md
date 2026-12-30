@@ -1631,6 +1631,8 @@
 
 - Report byte bounds for truncated binary plist objects and give the minimum size for the header and trailer together. [#24190](https://github.com/morluto/rea/pull/24190). Thanks @xu91102.
 
+- Open Apple app bundles whose `Info.plist` repeats more than eight unrelated keys, and identify a repeated `CFBundleExecutable` even after other duplicate names fill the diagnostic. [#25789](https://github.com/morluto/rea/pull/25789). Thanks @mzyazuan12.
+
 - Clarify that auditd duplicate and interleaving checks cover the first 4,096 distinct events in file order.
 - Recognize auditd logs whose first line ends inside a record header and report damaged records in coverage. [#22947](https://github.com/morluto/rea/pull/22947). Thanks @XiaoBinGan.
 
