@@ -104,10 +104,13 @@ it("keeps every match and filtered function across byte-bounded pages", () => {
     })),
   );
   const parent = makeParent(report);
-  const read = (collection: "matches" | "functions") =>
+  const read = (
+    collection: "matches" | "functions",
+    fields?: readonly string[],
+  ) =>
     readProjectedPages(
       parent,
-      { kind: "function-matches", collection, states: ["only_left"] },
+      { kind: "function-matches", collection, states: ["only_left"], fields },
       "items",
     );
   expect(read("matches")).toMatchObject(
@@ -118,6 +121,9 @@ it("keeps every match and filtered function across byte-bounded pages", () => {
       right_count: 0,
       reason,
     })),
+  );
+  expect(read("matches", ["reason", "left", "right"])).toMatchObject(
+    report.matches.map(({ left, right, reason }) => ({ left, right, reason })),
   );
   expect(read("functions")).toMatchObject(
     report.matches.map(({ match_id, left }, source_index) => ({
