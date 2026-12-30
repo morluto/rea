@@ -54,6 +54,7 @@ processTest.skipIf(
     }
     for (const script of [
       "scripts/verify/rea-numeric-limits.mjs",
+      "scripts/verify/lexical-symbol-guard.mjs",
       "scripts/verify/string-literal-guard.mjs",
     ]) {
       await copyFile(script, join(root, script));

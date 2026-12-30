@@ -6,6 +6,7 @@ import ts from "typescript6";
 
 import { COMPLETENESS_ENUM_MARKERS } from "./completeness-enum-guard.mjs";
 import { markedLineNumbers } from "./reason-marker.mjs";
+import { guardSourceFile, lexicalSymbols } from "./lexical-symbol-guard.mjs";
 import { mayContainStringText } from "./string-literal-guard.mjs";
 
 const enumArguments = (file: ts.SourceFile) => {
@@ -67,26 +68,14 @@ const literalTuple = (declaration: ts.Declaration | undefined) => {
 export const namedCompletenessEnumLines = (source: string): number[] => {
   if (!source.includes("enum") && !source.includes("\\u")) return [];
   if (!mayContainStringText(source, "complete")) return [];
-  const file = ts.createSourceFile(
-    "guard-source.ts",
-    source,
-    ts.ScriptTarget.Latest,
-    true,
-  );
+  const file = guardSourceFile("guard-source.ts", source);
   const calls = enumArguments(file);
   if (calls.length === 0) return [];
 
-  const options = { noLib: true, noResolve: true, types: [] };
-  const host = ts.createCompilerHost(options);
-  host.getSourceFile = (name) => (name === file.fileName ? file : undefined);
-  const checker = ts
-    .createProgram([file.fileName], options, host)
-    .getTypeChecker();
+  const symbols = lexicalSymbols(file);
   const marked = markedLineNumbers(source, COMPLETENESS_ENUM_MARKERS);
   return calls.flatMap(({ argument, call }) => {
-    const values = literalTuple(
-      checker.getSymbolAtLocation(argument)?.valueDeclaration,
-    );
+    const values = literalTuple(symbols(argument)?.valueDeclaration);
     if (!values?.includes("complete") || values.includes("summary")) return [];
     const { line } = file.getLineAndCharacterOfPosition(call.getStart(file));
     return marked.has(line) ? [] : [line + 1];
