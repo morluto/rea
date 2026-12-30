@@ -70,14 +70,18 @@ interface CliEvidencePublication {
   readonly detail: CliDeliveryDetail;
   readonly evidenceOutput: string | undefined;
   readonly callerInputPath?: string;
-  readonly callerInputPaths?: CallerInputPaths;
+  readonly additionalInputPaths?: () => readonly string[];
   readonly sourceEvidence?: readonly Evidence[];
   readonly sensitiveValues?: readonly string[];
   readonly rerunRecoversResult?: boolean;
   readonly withoutDeliveryOptions?: true;
 }
 
-interface CliEvidenceDelivery extends CliEvidencePublication {
+interface CliEvidenceDelivery extends Omit<
+  CliEvidencePublication,
+  "additionalInputPaths"
+> {
+  readonly callerInputPaths?: CallerInputPaths;
   readonly providerId: string;
 }
 
@@ -137,6 +141,12 @@ export const deliverCliAnalysisEvidence = async (
     ...(input.callerInputPath === undefined
       ? {}
       : { callerInputPath: input.callerInputPath }),
+    ...(input.callerInputPaths === undefined
+      ? {}
+      : {
+          additionalInputPaths: () =>
+            Object.values(input.callerInputPaths ?? {}).flat(),
+        }),
     ...(input.sensitiveValues === undefined
       ? {}
       : { sensitiveValues: input.sensitiveValues }),
@@ -269,7 +279,7 @@ export const budgetUndeliveredFailure = async (
     inputPaths,
   }: Pick<CliEvidencePublication, "operation" | "signal"> & {
     readonly values: Readonly<Record<string, unknown>>;
-    readonly inputPaths: readonly string[];
+    readonly inputPaths: () => readonly string[];
   },
 ): Promise<CliOutcome> =>
   outcome instanceof CliAnalysisFailure &&
@@ -278,7 +288,7 @@ export const budgetUndeliveredFailure = async (
     ? publishCliEvidenceOutcome(outcome, {
         operation,
         signal,
-        callerInputPaths: { input: inputPaths },
+        additionalInputPaths: inputPaths,
         detail: values.detail === "complete" ? "complete" : undefined,
         evidenceOutput: undefined,
         rerunRecoversResult: false,
@@ -454,7 +464,7 @@ const retainOverBudgetEvidence = async (
     retention,
     inputPaths: [
       ...(input.callerInputPath === undefined ? [] : [input.callerInputPath]),
-      ...Object.values(input.callerInputPaths ?? {}).flat(),
+      ...(input.additionalInputPaths?.() ?? []),
     ],
     rejectResolvedDirectory: (resolved) =>
       revealsSensitiveValue(resolved, input)

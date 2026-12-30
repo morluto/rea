@@ -83,10 +83,12 @@ const admitDirectory = async (
   inputPaths: readonly string[],
   rejectResolvedDirectory: ((path: string) => string | undefined) | undefined,
 ): Promise<Result<string, string>> => {
-  const targets = await Promise.all(inputPaths.map(canonicalCallerPath));
+  const targets: string[] = [];
+  for (const path of new Set(inputPaths))
+    targets.push(await canonicalCallerPath(path));
   const reject = (path: string) =>
     targets.some((target) => isPathWithinRoot(target, path))
-      ? "The retained-Evidence cache is inside the input directory. Choose a cache outside the input or use --detail complete."
+      ? "The retained-Evidence cache is inside the input directory. Choose a cache outside the input or use --no-retain."
       : rejectResolvedDirectory?.(path);
   if (targets.length > 0) {
     const reason = reject(await canonicalCallerPath(directory));

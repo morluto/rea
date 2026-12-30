@@ -135,7 +135,7 @@ export const registerContractDocumentCommand = <
                     values.detail ??
                     (isRecord(document) ? document.detail : undefined),
                 },
-                inputPaths: [
+                inputPaths: () => [
                   ...(description.sessionTarget === undefined
                     ? []
                     : [args[description.sessionTarget.key]!]),

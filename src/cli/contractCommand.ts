@@ -128,17 +128,33 @@ export const projectCliResult = (
 };
 
 export const contractInputPaths = (
-  { callerInputs, evidenceTargets }: ContractCliDescription,
+  { evidenceTargets }: ContractCliDescription,
   values: Readonly<Record<string, unknown>>,
-): readonly string[] => [
-  ...new Set(
-    [
-      values.path,
-      ...(evidenceTargets?.targets ?? []).map(({ key }) => values[key]),
-      ...Object.values(callerInputs(values)).flat(),
-    ].filter((path) => typeof path === "string"),
-  ),
-];
+  callerInputs: CallerInputPaths,
+): readonly string[] =>
+  [
+    values.path,
+    ...(evidenceTargets?.targets ?? []).map(({ key }) => values[key]),
+    ...Object.values(callerInputs).flat(),
+  ].filter((path) => typeof path === "string");
+
+export const contractFailureDelivery = (
+  description: ContractCliDescription,
+  values: Readonly<Record<string, unknown>>,
+  signal: AbortSignal,
+) => {
+  const callerInputs = description.callerInputs(values);
+  return {
+    callerInputs,
+    budgetFailure: (outcome: CliOutcome) =>
+      budgetUndeliveredFailure(outcome, {
+        operation: description.contract.name,
+        signal,
+        values,
+        inputPaths: () => contractInputPaths(description, values, callerInputs),
+      }),
+  };
+};
 
 const admitOpening = (
   description: {
@@ -311,13 +327,11 @@ export const registerContractCommand = <
               values,
               signal,
             );
-            const budgetFailure = (outcome: CliOutcome) =>
-              budgetUndeliveredFailure(outcome, {
-                operation: selected.contract.name,
-                signal,
-                values,
-                inputPaths: contractInputPaths(selected, values),
-              });
+            const { callerInputs, budgetFailure } = contractFailureDelivery(
+              selected,
+              values,
+              signal,
+            );
             if (!admitted.ok) return budgetFailure(admitted.error);
             const operations = contractDescriptionOperations(selected);
             const resultBinding =
@@ -338,7 +352,7 @@ export const registerContractCommand = <
                   {
                     signal,
                     operation: selected.contract.name,
-                    callerInputs: selected.callerInputs(values),
+                    callerInputs,
                     sessionTarget:
                       description.sessionTarget === undefined
                         ? undefined

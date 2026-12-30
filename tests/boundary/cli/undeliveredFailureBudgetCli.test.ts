@@ -148,13 +148,11 @@ it.each([
 
 const unfinished = Array.from({ length: 1000 }, () => ({ kind: "wait" }));
 
-const serve = async (
-  argv: readonly string[],
-  { root, cache }: { readonly root: string; readonly cache: string },
-) => {
+const serve = async (argv: readonly string[], root: string) => {
   const environment = {
     HOME: root,
-    XDG_CACHE_HOME: cache,
+    USERPROFILE: root,
+    XDG_CACHE_HOME: join(root, "cache"),
     NO_UPDATE_NOTIFIER: "1",
   };
   const previous = process.exitCode;
@@ -191,10 +189,7 @@ it.each([
   "bounds an over-budget input refusal of %s",
   async (command, argv) => {
     const root = await createTestTempDirectory("rea-input-refusal-");
-    const failure = await serve([command, ...argv], {
-      root,
-      cache: join(root, "cache"),
-    });
+    const failure = await serve([command, ...argv], root);
     expect(failure.code).toBe("invalid_request");
     expect(Buffer.byteLength(JSON.stringify(failure))).toBeLessThanOrEqual(
       DEFAULT_AGENT_RESULT_BUDGET_BYTES,
@@ -219,7 +214,7 @@ it("prints a refusal whole when its document asks for complete detail", async ()
   };
   const failure = await serve(
     ["match-native-functions", JSON.stringify(document)],
-    { root, cache: join(root, "cache") },
+    root,
   );
   expect(Buffer.byteLength(JSON.stringify(failure))).toBeGreaterThan(
     DEFAULT_AGENT_RESULT_BUDGET_BYTES,
@@ -241,10 +236,18 @@ it("writes no refusal into an input directory its document names", async () => {
         actions: unfinished,
       }),
     ],
-    { root, cache: join(application, "cache") },
+    application,
   );
   expect(failure.code).toBe("invalid_request");
   expect(failure.details.issues).toBeDefined();
+  expect(failure.details.issues).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        path: ["executable_path"],
+        reason: "missing_argument",
+      }),
+    ]),
+  );
   expect(failure.details[FAILURE_DELIVERY]).toBeUndefined();
   expect(await readdir(application)).toEqual([]);
 });
@@ -273,7 +276,14 @@ it("keeps the delivery a command already chose for its own failure", async () =>
           detail: "complete",
           evidenceOutput: undefined,
         }),
-        { operation, signal, values: {}, inputPaths: [] },
+        {
+          operation,
+          signal,
+          values: {},
+          inputPaths: () => {
+            throw new Error("A settled failure must not read caller inputs");
+          },
+        },
       ),
     { retention: { directory, capBytes: 1024 * 1024 * 1024 } },
   );
@@ -332,7 +342,9 @@ it.each([
         operation: "inspect_pcap_capture",
         signal: new AbortController().signal,
         values,
-        inputPaths: [],
+        inputPaths: () => {
+          throw new Error("A settled failure must not read caller inputs");
+        },
       }),
     { retention: { directory, capBytes: 1024 * 1024 * 1024 } },
   );
