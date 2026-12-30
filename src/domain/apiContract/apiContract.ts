@@ -48,6 +48,27 @@ export const apiContractPathReferenceSchema = z.strictObject({
     ])
     .optional(),
 });
+export const apiContractResponseReferenceSchema = z.strictObject({
+  operation_id: apiContractOperationSchema.shape.operation_id,
+  path: z.string(),
+  method: z.string(),
+  status: z.string(),
+  source_pointer: z.string(),
+  reference: z.string().nullable(),
+  credential_redacted: z.boolean(),
+  state: z.enum(["unresolved", "malformed", "resolved"]),
+  target_pointer: z.string().optional(),
+  reason: z
+    .enum([
+      "external-reference",
+      "invalid-fragment",
+      "missing-target",
+      "invalid-target",
+      "cyclic-reference",
+    ])
+    .optional(),
+  description: z.string().optional(),
+});
 export const apiContractDiagnosticSchema = z.strictObject({
   diagnostic_id: prefixedDigestSchema("api_contract_diagnostic"),
   source_pointer: z.string(),
@@ -59,6 +80,7 @@ export const apiContractDiagnosticSchema = z.strictObject({
     "invalid-path-reference",
     "invalid-operation",
     "invalid-operation-id",
+    "invalid-operation-responses",
     "unknown-path-item-field",
     "invalid-additional-operations",
     "invalid-additional-method",
@@ -77,12 +99,14 @@ export const apiContractSchema = z.strictObject({
   }),
   operations: z.array(apiContractOperationSchema),
   path_item_references: z.array(apiContractPathReferenceSchema),
+  response_references: z.array(apiContractResponseReferenceSchema).optional(),
   diagnostics: z.array(apiContractDiagnosticSchema),
   summary: z.strictObject({
     operation_slots: z.int().nonnegative(),
     declared: z.int().nonnegative(),
     unknown: z.int().nonnegative(),
     unresolved_path_items: z.int().nonnegative(),
+    response_references: z.int().nonnegative().optional(),
     diagnostics: z.int().nonnegative(),
   }),
   source_coverage: z.strictObject({
@@ -90,7 +114,11 @@ export const apiContractSchema = z.strictObject({
     status: z.enum(["complete-within-scope", "partial"]),
     paths_state: z.enum(["object", "absent", "malformed"]),
     path_entries_examined: z.int().nonnegative(),
-    reference_resolution: z.enum(["not-attempted", "same-document-path-items"]),
+    reference_resolution: z.enum([
+      "not-attempted",
+      "same-document-path-items",
+      "same-document-path-items-and-operation-responses",
+    ]),
     schema_validation: z.literal("not-performed"),
     duplicate_json_members: z.enum(["last-value-wins", "rejected"]),
   }),
@@ -98,6 +126,9 @@ export const apiContractSchema = z.strictObject({
 });
 export type ApiContract = z.output<typeof apiContractSchema>;
 export type ApiContractOperation = z.output<typeof apiContractOperationSchema>;
+export type ApiContractResponseReference = z.output<
+  typeof apiContractResponseReferenceSchema
+>;
 export type ApiContractDiagnostic = z.output<
   typeof apiContractDiagnosticSchema
 >;

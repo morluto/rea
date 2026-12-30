@@ -396,7 +396,7 @@ cliTest(
 );
 
 cliTest(
-  "lists operations from same-document Path Items through CLI and MCP",
+  "lists operations and responses from same-document references through CLI and MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-path-item-reference-");
     const path = join(root, "contract.json");
@@ -406,13 +406,27 @@ cliTest(
         openapi: "3.1.0",
         info: { title: "Fixture", version: "1" },
         paths: {
-          "/direct": { get: { operationId: "direct" } },
+          "/direct": {
+            get: {
+              operationId: "direct",
+              responses: { "200": { $ref: "#/components/responses/Ok" } },
+            },
+          },
           "/shared": { $ref: "#/components/pathItems/Shared" },
         },
         components: {
+          responses: {
+            Ok: { description: "All good" },
+            Error: { description: "Failed" },
+          },
           pathItems: {
             Shared: {
-              get: { operationId: "readShared" },
+              get: {
+                operationId: "readShared",
+                responses: {
+                  default: { $ref: "#/components/responses/Error" },
+                },
+              },
               post: { operationId: "createShared" },
             },
           },
@@ -441,7 +455,21 @@ cliTest(
     expect(report.summary).toMatchObject({
       declared: 3,
       unresolved_path_items: 0,
+      response_references: 2,
     });
+    expect(
+      report.response_references?.map(
+        ({ path, status, target_pointer, description }) => [
+          path,
+          status,
+          target_pointer,
+          description,
+        ],
+      ),
+    ).toEqual([
+      ["/direct", "200", "/components/responses/Ok", "All good"],
+      ["/shared", "default", "/components/responses/Error", "Failed"],
+    ]);
     const referencePage = await inspectRetainedView(call, retained(parent), {
       kind: "api-contract",
       collection: "path-item-references",
@@ -462,6 +490,26 @@ cliTest(
         states: ["unresolved", "malformed"],
       }),
     ).toMatchObject({ items: [], coverage: { total: 0, exhausted: true } });
+    const responsePage = await inspectRetainedView(call, retained(parent), {
+      kind: "api-contract",
+      collection: "response-references",
+      statuses: ["default"],
+    });
+    expect(responsePage).toMatchObject({
+      items: [
+        {
+          path: "/shared",
+          method: "GET",
+          status: "default",
+          state: "resolved",
+          source_pointer:
+            "/components/pathItems/Shared/get/responses/default/$ref",
+          target_pointer: "/components/responses/Error",
+          description: "Failed",
+        },
+      ],
+      coverage: { total: 1, exhausted: true },
+    });
     const cliResult = await cli.run({
       arguments: ["inspect-api-contract", path, "--json"],
     });
@@ -518,6 +566,7 @@ cliTest(
       declared: 17,
       unknown: 3,
       unresolved_path_items: 2,
+      response_references: 0,
       diagnostics: 1,
     });
     const source = retained(parent);
