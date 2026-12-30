@@ -293,21 +293,7 @@ export const materializeArtifactInventoryInScope = async (
       occurrence.artifact_id === null &&
       occurrence.hash_status === "unavailable"
     )
-      throw new ArtifactReaderFailure(
-        "unavailable",
-        `Inventoried source bytes are unavailable for ${occurrence.logical_path}`,
-        occurrence.unpacked === true
-          ? undefined
-          : { userMessage: unavailableFileMessage(occurrence, available) },
-        occurrence.unpacked === true
-          ? {
-              logicalPath: occurrence.logical_path,
-              declaredSha256: null,
-              calculatedSha256: null,
-              unpacked: true,
-            }
-          : undefined,
-      );
+      throw unavailableFileFailure(occurrence, available);
     if (
       (occurrence.entry_kind !== "file" && occurrence.entry_kind !== "slice") ||
       occurrence.artifact_id === null ||
@@ -337,24 +323,43 @@ export const materializeArtifactInventoryInScope = async (
   });
 };
 
-const unavailableFileMessage = (
-  { logical_path: path, limitations }: ArtifactOccurrence,
+const unavailableFileFailure = (
+  { logical_path: path, limitations, unpacked }: ArtifactOccurrence,
   available: readonly ArtifactOccurrence[],
-): string => {
+): ArtifactReaderFailure => {
+  const detail = `Inventoried source bytes are unavailable for ${path}`;
+  if (unpacked === true)
+    return new ArtifactReaderFailure("unavailable", detail, undefined, {
+      logicalPath: path,
+      declaredSha256: null,
+      calculatedSha256: null,
+      unpacked: true,
+    });
   const spelling = currentAnalysisRefusalSpelling();
   const selector = spelling.control("occurrence_ids", "extract_artifact");
   const inspect =
     spelling.operationLabel?.("inspect_artifact") ?? "inspect_artifact";
-  const reasons = limitations.map((text) =>
-    /[.!?]$/u.test(text) ? text : `${text}.`,
-  );
-  return [
+  const detailControl = spelling.control("detail", "inspect_artifact");
+  const reasons: string[] = [];
+  let remaining = 512;
+  for (const text of limitations) {
+    if (remaining <= 0) break;
+    const reason = ellipsisExcerpt(text, remaining);
+    const sentence = /[.!?…]$/u.test(reason) ? reason : `${reason}.`;
+    reasons.push(sentence);
+    remaining -= sentence.length + 1;
+  }
+  const userMessage = [
     `Nothing was extracted because ${quotedExcerpt(path, 128)} cannot be read.`,
-    ...(reasons.length === 0 ? [] : [ellipsisExcerpt(reasons.join(" "), 512)]),
-    available.some(({ artifact_id: id }) => id !== null)
-      ? `To extract the other files, run ${inspect} with detail complete and pass their occurrence IDs as ${selector}. Leave out the root ".", files inside nested archives and files whose hash_status is unavailable.`
-      : "No other file in this artifact could be read.",
+    ...reasons,
+    available.some(
+      ({ artifact_id, encrypted, hash_status }) =>
+        artifact_id !== null && !encrypted && hash_status !== "unavailable",
+    )
+      ? `To extract other files, run ${inspect} with ${detailControl} complete. Pass the occurrence IDs of the files you want as ${selector}. Leave out the root ".", encrypted files, entries with hash_status unavailable and files inside nested archives.`
+      : "No other file at this level is available for extraction.",
   ].join(" ");
+  return new ArtifactReaderFailure("unavailable", detail, { userMessage });
 };
 
 interface SelectedOccurrence {

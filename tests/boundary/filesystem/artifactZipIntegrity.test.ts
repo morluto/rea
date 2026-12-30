@@ -861,7 +861,7 @@ cliTest(
       for (const text of [failure.message, failure.remediation.action]) {
         expect(text).toContain(name);
         expect(text).toContain(method);
-        expect(text).toContain("rea inspect-artifact with detail complete");
+        expect(text).toContain("rea inspect-artifact with --detail complete");
         expect(text).toContain("--occurrence-id");
       }
       await expect(readdir(refusedRoot)).rejects.toMatchObject({
@@ -934,6 +934,7 @@ it("does not suggest selecting other files when a ZIP has no readable member", a
   for (const text of [message, remediation.action]) {
     expect(text).toContain("packed.txt");
     expect(text).toContain("method 12");
+    expect(text).toContain("No other file at this level");
     expect(text).not.toContain("occurrence_ids");
   }
 });
