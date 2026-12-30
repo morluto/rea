@@ -1,13 +1,20 @@
-import { execFile, spawn } from "node:child_process";
-import { once } from "node:events";
-import { mkdir, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdir, open, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 
 import { expect, it, onTestFinished } from "vitest";
 
+import { spawnOwnedProviderProcess } from "../../../../src/process/ProviderProcess.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
-import { waitFor } from "../../../support/testWait.js";
+import {
+  expectProcessRunning,
+  waitForPosixProcessStopped,
+} from "../../../support/process/observePosixProcess.js";
+import { waitForTestPidFile } from "../../../support/process/pidFile.js";
+import { stopTestChild } from "../../../support/process/stopTestChild.js";
+import { testWaitDeadline, waitFor } from "../../../support/testWait.js";
 import { discoverJdk21Toolchain } from "./ghidraBridgeHelpers.fixture.js";
 
 const execute = promisify(execFile);
@@ -19,28 +26,24 @@ public abstract class GhidraScript {
 }
 `;
 
-const BUSY_ANALYSIS = `import java.io.IOException;
+const BUSY_ANALYSIS = `import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 public final class BusyAnalysis {
-    public static void main(String[] arguments) throws IOException {
+    public static void main(String[] arguments) throws Exception {
         new ReaGhidraOwnerWatch().run();
-        Process decompiler = new ProcessBuilder("sleep", "600").start();
-        System.out.println(decompiler.pid());
-        while (true) Thread.onSpinWait();
+        Process decompiler = new ProcessBuilder("cat")
+                .redirectInput(Path.of(arguments[1]).toFile())
+                .start();
+        Files.writeString(Path.of(arguments[0]), Long.toString(decompiler.pid()));
+        new CountDownLatch(1).await(10, TimeUnit.MINUTES);
     }
 }
 `;
 
-const isRunning = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
 it.skipIf(process.platform === "win32" || jdk === undefined)(
-  "stops a busy Ghidra process and its children once the owner's pipe closes",
+  "stops Ghidra and its children during an unfinished analysis once the owner's pipe closes",
   async () => {
     const root = await createTestTempDirectory("rea-ghidra-owner-watch-");
     const stub = join(root, "ghidra/app/script/GhidraScript.java");
@@ -56,21 +59,31 @@ it.skipIf(process.platform === "win32" || jdk === undefined)(
       analysis,
     ]);
 
-    const ghidra = spawn(jdk!.java, ["-cp", root, "BusyAnalysis"], {
-      stdio: ["pipe", "pipe", "inherit"],
+    const childFile = join(root, "child.pid");
+    const gate = join(root, "child.fifo");
+    await execute("mkfifo", [gate]);
+    const release = await open(gate, "r+");
+    onTestFinished(() => release.close());
+    const launched = await spawnOwnedProviderProcess({
+      command: jdk!.java,
+      arguments: ["-cp", root, "BusyAnalysis", childFile, gate],
+      runId: randomUUID(),
+      stdin: "pipe",
     });
-    onTestFinished(() => void ghidra.kill("SIGKILL"));
-    const [output] = (await once(ghidra.stdout, "data")) as [Buffer];
-    const decompilerPid = Number(output.toString());
-    onTestFinished(() => {
-      if (isRunning(decompilerPid)) process.kill(decompilerPid, "SIGKILL");
-    });
+    const ghidra = launched.process;
+    onTestFinished(() => stopTestChild(ghidra));
+    if (!ghidra.stdin) throw new Error("Missing Ghidra owner pipe");
+    const decompilerPid = await waitForTestPidFile(
+      childFile,
+      testWaitDeadline(),
+    );
+    await expectProcessRunning(decompilerPid);
     expect(ghidra.exitCode).toBeNull();
-    expect(isRunning(decompilerPid)).toBe(true);
+    expect(ghidra.signalCode).toBeNull();
 
     ghidra.stdin.destroy();
 
     await waitFor(() => expect(ghidra.exitCode).toBe(1));
-    await waitFor(() => expect(isRunning(decompilerPid)).toBe(false));
+    await waitForPosixProcessStopped(decompilerPid);
   },
 );
