@@ -19,7 +19,10 @@ const target = {
 const provider = new ZwordProvider(process.execPath);
 const sweep_id = "b".repeat(64);
 const binary_id = target.sha256;
-function mockEngine(change: Record<string, unknown> = {}) {
+function mockEngine(
+  change: Record<string, unknown> = {},
+  secondPage?: () => string,
+) {
   const calls: string[] = [];
   let store = "";
   vi.spyOn(runner, "runOwnedCommand").mockImplementation(
@@ -63,6 +66,8 @@ function mockEngine(change: Record<string, unknown> = {}) {
       };
       const stdout =
         op === "--version" ? "zword 0.2.4" : JSON.stringify(output[op]);
+      if (op === "sweep-page" && offset === 1 && secondPage)
+        return ownedOutput(secondPage(), "page diagnostics");
       return ownedOutput(stdout);
     },
   );
@@ -308,3 +313,70 @@ it("keeps exit status and diagnostics on a failed import", async () => {
     await client.close();
   }
 });
+
+it.each(["malformed", "identity", "cursor", "overflow", "deadline"])(
+  "retains only validated pages after a %s failure and retries",
+  async (kind) => {
+    let retry = false;
+    const deadline = new AbortController();
+    const page = {
+      binary_id,
+      sweep_id,
+      offset: 1,
+      entries: [{ candidate: { address: 17, name: "last" } }],
+      next_offset: null,
+    };
+    mockEngine({}, () => {
+      if (retry) return JSON.stringify(page);
+      if (kind === "malformed") return "{";
+      if (kind === "identity")
+        return JSON.stringify({ ...page, binary_id: "c".repeat(64) });
+      if (kind === "cursor") return JSON.stringify({ ...page, next_offset: 3 });
+      if (kind === "deadline") {
+        deadline.abort();
+        throw new runner.OwnedCommandFailure(
+          "cancelled",
+          "expired",
+          ownedOutput("partial"),
+          null,
+          { cancellation: { reason: deadline.signal.reason } },
+        );
+      }
+      throw new runner.OwnedCommandFailure(
+        "output-limit",
+        "limit",
+        ownedOutput("partial"),
+      );
+    });
+    const client = await open();
+    try {
+      vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
+      const failed = await client.execute("list_procedures", {});
+      expect(failed).toMatchObject({
+        ok: false,
+        error: {
+          _tag:
+            kind === "deadline"
+              ? "AnalysisTimeoutError"
+              : kind === "overflow"
+                ? "AnalysisResourceConstraintError"
+                : "AnalysisOutputError",
+          partialObservation: {
+            procedures: [{ address: "0x10", value: "first" }],
+            coverage: { examined: 1, total: 2, status: "partial" },
+          },
+          capturedOutput:
+            kind === "deadline" || kind === "overflow"
+              ? { stdout: "partial" }
+              : { stdout: expect.any(String), stderr: "page diagnostics" },
+        },
+      });
+      retry = true;
+      expect(
+        await client.execute("procedure_address", { procedure: "last" }),
+      ).toMatchObject({ ok: true, value: { result: "0x11" } });
+    } finally {
+      await client.close();
+    }
+  },
+);

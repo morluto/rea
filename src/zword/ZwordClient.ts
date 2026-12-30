@@ -90,9 +90,10 @@ export function zwordDialect(
   };
 }
 
-export async function runZword(
+export async function runZword<T>(
   command: string,
   args: string[],
+  decode: (text: string) => T,
   {
     scope,
     operation,
@@ -125,7 +126,15 @@ export async function runZword(
           "Invalid Zword output encoding",
           { capturedOutput: capturedProviderOutput(output) },
         );
-      return output.stdout.text;
+      try {
+        return decode(output.stdout.text);
+      } catch (cause) {
+        throw new AnalysisOutputError(
+          operation,
+          "Zword returned an invalid or inconsistent response.",
+          { cause, capturedOutput: capturedProviderOutput(output) },
+        );
+      }
     } catch (cause) {
       let failure = classifyProviderFailure(
         cause,
@@ -149,7 +158,7 @@ export async function runZword(
 }
 
 const candidate = z.object({
-  address: z.number().int().nonnegative(),
+  address: z.bigint().min(0n).max(0xffffffffffffffffn),
   name: z.string().nullish(),
 });
 const entry = z.object({ candidate });
@@ -198,75 +207,112 @@ export class ZwordClient implements AnalysisClient {
       );
     }
   }
-  async #read(
+  async #read<T>(
     operation: AnalysisOperation,
     signal: AbortSignal,
+    schema: z.ZodType<T>,
     ...args: string[]
   ) {
     const store = (this.#store ??= await mkdtemp(join(tmpdir(), "rea-zword-")));
-    const raw: unknown = JSON.parse(
-      await runZword(this.command, [...args, "--store", store], {
-        scope: this.#resources.forCloseOwners(),
-        operation,
-        signal,
-      }),
+    return runZword(
+      this.command,
+      [...args, "--store", store],
+      (text) => {
+        const raw: unknown = JSON.parse(
+          text,
+          (
+            key: string,
+            value: unknown,
+            context?: { source?: string },
+          ): unknown => {
+            if (key !== "address" || typeof value !== "number") return value;
+            const source = context?.source;
+            if (!source || source.length > 20 || !/^\d+$/u.test(source))
+              throw new Error("Invalid address");
+            return BigInt(source);
+          },
+        );
+        z.object({ binary_id: z.literal(this.target.sha256) }).parse(raw);
+        return schema.parse(raw);
+      },
+      { scope: this.#resources.forCloseOwners(), operation, signal },
     );
-    z.object({ binary_id: z.literal(this.target.sha256) }).parse(raw);
-    return raw;
   }
   async #procedures(operation: AnalysisOperation, signal: AbortSignal) {
     if (this.#inventory) return this.#inventory;
     const id = this.target.sha256;
-    await this.#read(operation, signal, "import", this.target.path);
-    const sweep = z
-      .object({
+    await this.#read(
+      operation,
+      signal,
+      z.object({}),
+      "import",
+      this.target.path,
+    );
+    const sweep = await this.#read(
+      operation,
+      signal,
+      z.object({
         sweep_id: z.string().regex(/^[a-f0-9]{64}$/u),
         discovery_status: knownCoverageStatusSchema,
         candidate_count: z.number().int().min(0).max(65536),
-      })
-      .parse(
-        await this.#read(
+      }),
+      "sweep-prepare",
+      id,
+      "--max-candidates",
+      "65536",
+    );
+    const rows: Procedure[] = [];
+    try {
+      while (rows.length < sweep.candidate_count) {
+        const offset = rows.length;
+        const schema = z
+          .object({
+            sweep_id: z.literal(sweep.sweep_id),
+            offset: z.literal(offset),
+            entries: z.array(entry).min(1).max(128),
+            next_offset: z.number().int().nullable(),
+          })
+          .refine((page) => {
+            const end = offset + page.entries.length;
+            return (
+              end <= sweep.candidate_count &&
+              page.next_offset === (end === sweep.candidate_count ? null : end)
+            );
+          });
+        const page = await this.#read(
           operation,
           signal,
-          "sweep-prepare",
+          schema,
+          "sweep-page",
           id,
-          "--max-candidates",
-          "65536",
-        ),
-      );
-    const rows: Procedure[] = [];
-    while (rows.length < sweep.candidate_count) {
-      const offset = rows.length;
-      const page = z
-        .object({
-          sweep_id: z.literal(sweep.sweep_id),
-          offset: z.literal(offset),
-          entries: z.array(entry).min(1).max(128),
-          next_offset: z.number().int().nullable(),
-        })
-        .parse(
-          await this.#read(
-            operation,
-            signal,
-            "sweep-page",
-            id,
-            sweep.sweep_id,
-            "--limit",
-            "128",
-            "--offset",
-            String(offset),
-          ),
+          sweep.sweep_id,
+          "--limit",
+          "128",
+          "--offset",
+          String(offset),
         );
-      for (const { candidate: c } of page.entries) {
-        const address = "0x" + c.address.toString(16);
-        rows.push({ address, value: c.name || address });
+        for (const { candidate: c } of page.entries) {
+          const address = "0x" + c.address.toString(16);
+          rows.push({ address, value: c.name || address });
+        }
       }
-      if (
-        rows.length > sweep.candidate_count ||
-        page.next_offset !==
-          (rows.length === sweep.candidate_count ? null : rows.length)
-      )
-        throw new Error("Inconsistent Zword inventory");
+    } catch (cause) {
+      const failure = classifyProviderFailure(
+        cause,
+        zwordDialect(operation, signal),
+      );
+      if (rows.length)
+        failure.retainPartialObservation({
+          binary_id: id,
+          sweep_id: sweep.sweep_id,
+          procedures: rows,
+          coverage: {
+            status: "partial",
+            examined: rows.length,
+            total: sweep.candidate_count,
+          },
+        });
+      throw failure;
     }
     const limitations = [
       "Zword reports discovered candidates. Function boundaries are inferred.",
@@ -343,6 +389,7 @@ export class ZwordClient implements AnalysisClient {
         const timeout = new AnalysisTimeoutError(operation, operationTimeout, {
           cause: failure,
           capturedOutput: failure.capturedOutput,
+          partialObservation: failure.partialObservation,
           remediationAction:
             "Wait for earlier requests to finish or use a smaller input.",
         });
@@ -398,24 +445,21 @@ export class ZwordClient implements AnalysisClient {
           limitations,
         }),
       );
-    const result = decompiled.parse(
-      await this.#read(
-        operation,
-        signal,
-        "decompile",
-        this.target.sha256,
-        address,
-        "--no-annotations",
-        "--no-types",
-        "--no-classes",
-        "--no-debug-info",
-        "--no-pdb",
-        "--budget-ms",
-        "20000",
-      ),
+    const result = await this.#read(
+      operation,
+      signal,
+      decompiled.refine((result) => BigInt(result.address) === BigInt(address)),
+      "decompile",
+      this.target.sha256,
+      address,
+      "--no-annotations",
+      "--no-types",
+      "--no-classes",
+      "--no-debug-info",
+      "--no-pdb",
+      "--budget-ms",
+      "20000",
     );
-    if (BigInt(result.address) !== BigInt(address))
-      throw new Error("Wrong procedure address");
     return ok(
       createAnalysisExecution(result.pseudocode, provider, {
         ...context,

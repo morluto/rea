@@ -1,3 +1,4 @@
+import type { DoctorProviderInspection } from "../ports/DoctorProviderInspection.js";
 import { ArtifactResourceScope } from "../resources/index.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
@@ -131,20 +132,92 @@ export class ZwordProvider implements AnalysisProviderCandidate {
       };
     return { status: "supported", code: null, reason: null, diagnostics };
   }
+  async inspectDoctor(
+    options: AnalysisProfileResolutionOptions,
+  ): Promise<DoctorProviderInspection> {
+    const base = {
+      id: ZWORD.id,
+      configured: this.command.length > 0,
+      providerVersion: null,
+      registrationEnvironment: {},
+    };
+    if (!this.command) return { ...base, available: false, checks: [] };
+    const availability = this.inspectAvailability();
+    if (availability.status !== "available")
+      return {
+        ...base,
+        available: false,
+        checks: [
+          {
+            name: "command",
+            ok: false,
+            classification: "missing_dependency",
+            detail: availability.reason,
+            code: availability.code,
+            remediation: availability.remediation,
+          },
+        ],
+      };
+    try {
+      await this.#version(options);
+      return {
+        ...base,
+        available: true,
+        providerVersion: "0.2.4",
+        registrationEnvironment: { REA_ZWORD_COMMAND: this.command },
+        checks: [
+          {
+            name: "version",
+            ok: true,
+            classification: "healthy",
+            detail: "Zword 0.2.4",
+            code: null,
+            remediation: null,
+          },
+        ],
+      };
+    } catch (cause) {
+      if (options.signal?.aborted) throw cause;
+      return {
+        ...base,
+        available: false,
+        checks: [
+          {
+            name: "version",
+            ok: false,
+            classification: "runtime_failure",
+            detail: "Could not verify Zword 0.2.4.",
+            code: "version_unresolved",
+            remediation:
+              "Set REA_ZWORD_COMMAND to the absolute path of Zword 0.2.4.",
+          },
+        ],
+      };
+    }
+  }
+  #version(options?: AnalysisProfileResolutionOptions) {
+    return runZword(
+      this.command,
+      ["--version"],
+      (text) => {
+        const build = text.trim();
+        if (!/^zword (0\.2\.4)(?: |$)/u.test(build))
+          throw new Error("Expected zword 0.2.4");
+        return build;
+      },
+      {
+        scope: options?.resourceScope ?? this.#resources.forCloseOwners(),
+        operation: "resolve_analysis_profile",
+        signal: options?.signal,
+      },
+    );
+  }
   async resolveAnalysisProfile(
     _target: BinaryTarget,
     options?: AnalysisProfileResolutionOptions,
   ) {
     try {
-      const build = (
-        await runZword(this.command, ["--version"], {
-          scope: options?.resourceScope ?? this.#resources.forCloseOwners(),
-          operation: "resolve_analysis_profile",
-          signal: options?.signal,
-        })
-      ).trim();
-      const match = /^zword (0\.2\.4)(?: |$)/u.exec(build);
-      if (!match) throw new Error("Expected zword 0.2.4");
+      const build = await this.#version(options);
       return ok({
         profile: createAnalysisProfile(
           { ...ZWORD, version: "0.2.4" },

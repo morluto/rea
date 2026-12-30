@@ -34,12 +34,12 @@ it.skipIf(process.platform === "win32")(
         binary_id,
         sweep_id,
         offset: 0,
-        entries: [{ candidate: { name: "main", address: 16 } }],
+        entries: [{ candidate: { name: "main", address: "exact-address" } }],
         next_offset: null,
       },
       decompile: {
         binary_id,
-        address: "0x10",
+        address: "0xffffffff81000123",
         status: "complete",
         analysis_status: "complete",
         complete_text: true,
@@ -51,7 +51,7 @@ it.skipIf(process.platform === "win32")(
       command,
       `#!${process.execPath}
 const op=process.argv[2];
-console.log(op==="--version"?"zword 0.2.4":JSON.stringify(${JSON.stringify(replies)}[op]));
+console.log(op==="--version"?"zword 0.2.4":JSON.stringify(${JSON.stringify(replies)}[op]).replace('"exact-address"',0xffffffff81000123n.toString()));
 `,
       { mode: 0o700 },
     );
@@ -67,7 +67,10 @@ console.log(op==="--version"?"zword 0.2.4":JSON.stringify(${JSON.stringify(repli
             document: path,
           })
         ).structuredContent,
-      ).toMatchObject({ normalized_result: "0x10", provider: { id: "zword" } });
+      ).toMatchObject({
+        normalized_result: "0xffffffff81000123",
+        provider: { id: "zword" },
+      });
       const refused = await harness.client.callTool({
         name: "procedure_address",
         arguments: { procedure: "main", document: command },
@@ -78,7 +81,7 @@ console.log(op==="--version"?"zword 0.2.4":JSON.stringify(${JSON.stringify(repli
       expect(
         (
           await callOk(harness.client, "procedure_pseudo_code", {
-            procedure: "0x10",
+            procedure: "0xffffffff81000123",
           })
         ).structuredContent,
       ).toMatchObject({ normalized_result: "return 3;" });
