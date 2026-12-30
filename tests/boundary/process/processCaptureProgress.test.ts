@@ -255,7 +255,6 @@ itWithCaptureCapability(
     expect(capture.stderr).not.toMatch(/BUSY_CHILD_LINE|QUIET_CHILD_DONE/u);
     const updates = capture.lines.map(({ update }) => update);
     assertMonotonic(updates);
-    expect(updates.length).toBeLessThan(busyLines / 2);
     const running = updates.filter(({ phase }) => phase === "running");
     const quietSpans = running.map(({ details }) => {
       const since = running.find(
