@@ -3,10 +3,11 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
 
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 
+import { openRegularFile } from "../filesystem/RegularFile.js";
 import { QualcommMbnArtifactReader } from "./QualcommMbnArtifactReader.js";
 import { extractArtifact } from "./extraction/ArtifactExtraction.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
@@ -429,3 +430,69 @@ it("fails bytes that are not an MBN header", async () => {
     parseFailure: { format: "qualcomm-mbn", field: "header" },
   });
 });
+
+it.each([
+  {
+    label: "prefix",
+    failOnCall: 1,
+    partialBytes: 8,
+    expectedOffset: 0,
+    expectedLength: 64,
+  },
+  {
+    label: "program header table",
+    failOnCall: 2,
+    partialBytes: 16,
+    expectedOffset: 52,
+    expectedLength: 128,
+  },
+  {
+    label: "hash header",
+    failOnCall: 3,
+    partialBytes: 4,
+    expectedOffset: 192,
+    expectedLength: 48,
+  },
+])(
+  "classifies a short $label read inside the admitted size as read-coverage integrity",
+  async ({ failOnCall, partialBytes, expectedOffset, expectedLength }) => {
+    const path = await writeMbn(
+      "short-read.mdt",
+      mbnElfWithHashSegment({ loads: 2 }),
+    );
+    const admitted = await openRegularFile(path, { symlinks: "reject" });
+    const reader = closedAfterTest(
+      new QualcommMbnArtifactReader(path, admitted),
+    );
+    const nativeRead = admitted.handle.read.bind(admitted.handle);
+    let call = 0;
+    const readSpy = vi.spyOn(admitted.handle, "read").mockImplementation(((
+      buffer: Buffer,
+      offset: number,
+      length: number,
+      position: number | null,
+    ) => {
+      call += 1;
+      if (call === failOnCall) {
+        expect(position).toBe(expectedOffset);
+        expect(length).toBe(expectedLength);
+        return nativeRead(buffer, offset, partialBytes, position);
+      }
+      if (call > failOnCall) {
+        return Promise.resolve({ bytesRead: 0, buffer });
+      }
+      return nativeRead(buffer, offset, length, position);
+    }) as typeof admitted.handle.read);
+    try {
+      await expect(collectEntriesWithCoverage(reader)).rejects.toMatchObject({
+        reason: "integrity",
+        integrityCheck: "read-coverage",
+        message: `qualcomm-mbn read at byte offset ${String(expectedOffset)} returned ${String(partialBytes)} bytes instead of ${String(expectedLength)}.`,
+      });
+      expect(reader.formatMetadata()).toBeUndefined();
+    } finally {
+      readSpy.mockRestore();
+      await admitted.handle.close();
+    }
+  },
+);

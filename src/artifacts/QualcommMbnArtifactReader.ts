@@ -11,13 +11,13 @@ import {
   type QualcommMbnRanges,
 } from "../domain/qualcommMbnImage.js";
 import { malformedArtifact, truncatedArtifact } from "../resources/index.js";
+import { createExactArtifactRead } from "./ArtifactFileRange.js";
 import {
   PositionalArtifactReader,
   type PositionalArtifactEntries,
   type PositionalArtifactEntry,
 } from "./PositionalArtifactReader.js";
 import { readQualcommMbnInspection } from "./QualcommMbnLocation.js";
-import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 
 export class QualcommMbnArtifactReader extends PositionalArtifactReader<QualcommMbnMetadata> {
@@ -35,8 +35,7 @@ export class QualcommMbnArtifactReader extends PositionalArtifactReader<Qualcomm
     const assertActive = (): void => this.assertOpen(signal);
     const fileSize = initial.size;
     const inspection = await readQualcommMbnInspection(
-      (offset, length) =>
-        readFileHandleRange(handle, offset, length, assertActive),
+      createExactArtifactRead(this.format, handle, fileSize, assertActive),
       fileSize,
     );
     if (inspection.kind === "truncated")
