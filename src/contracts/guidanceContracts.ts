@@ -18,14 +18,7 @@ export const searchGuidanceInputSchema = z.strictObject({
       "Lexical query: every non-generic word must occur in the section or its subsections; generic-only queries return no matches.",
     ),
   limit: searchGuidanceLimitSchema.default(8),
-  cursor: z
-    .string()
-    .min(1)
-    .max(4096)
-    .optional()
-    .describe(
-      "next_cursor from an earlier matches page for the same query. Pass it back unchanged to continue; stop when a page has no next_cursor.",
-    ),
+  cursor: z.string().min(1).max(4096).optional(),
 });
 
 export const readGuidanceSectionInputSchema = z.strictObject({
