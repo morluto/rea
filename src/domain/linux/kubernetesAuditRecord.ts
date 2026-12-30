@@ -56,6 +56,7 @@ export type KubernetesAuditLineParse =
       readonly borrowedFields: Record<string, unknown>;
       readonly depthLimited: boolean;
       readonly budgetOmitted: boolean;
+      readonly auditIdOmitted: boolean;
       readonly timestampOmitted: boolean;
       readonly verbOmitted: boolean;
     }
@@ -119,6 +120,7 @@ export const parseKubernetesAuditLine = (
     "responseStatus:reason",
   ]);
   const omissions = () => ({
+    auditIdOmitted: budgetOmittedFields.has("root:auditID"),
     budgetOmitted: [...budgetOmittedFields].some((key) =>
       REQUEST_OMISSION_KEYS.has(key),
     ),
@@ -577,15 +579,18 @@ export const parseKubernetesAuditLine = (
     if (isMany(produced))
       for (const token of getManyValues(produced)) consume(token);
   };
-  const partial = (): KubernetesAuditLineParse =>
-    typeof value.auditID === "string" && typeof value.stage === "string"
+  const partial = (): KubernetesAuditLineParse => {
+    const omitted = omissions();
+    return (typeof value.auditID === "string" || omitted.auditIdOmitted) &&
+      typeof value.stage === "string"
       ? {
           kind: "event",
           borrowedFields: publish(),
           depthLimited: true,
-          ...omissions(),
+          ...omitted,
         }
       : { kind: "nesting" };
+  };
   try {
     if (replayFrom === undefined) {
       let offset = 0;

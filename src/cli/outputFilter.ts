@@ -1,7 +1,7 @@
-import { appendToMapList } from "../domain/appendToMapList.js";
 import { appendAll } from "../domain/appendAll.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { isRecord, ownField } from "../kernel/isRecord.js";
+import { setJsonProperty } from "../kernel/setJsonProperty.js";
 
 export type OutputFilterSegment =
   | { readonly key: string }
@@ -144,11 +144,23 @@ const hasRootKey = (value: unknown, key: string): boolean =>
     ? value.some((item) => hasRootKey(item, key))
     : typeof value === "object" && value !== null && Object.hasOwn(value, key);
 
+const sameFieldPath = (
+  first: OutputFilterPath,
+  path: OutputFilterPath,
+): boolean =>
+  path.length === first.length &&
+  path.every((segment, index) => {
+    const expected = first[index]!;
+    return (
+      "key" in segment && "key" in expected && segment.key === expected.key
+    );
+  });
+
 export const resolveOutputFilter = (
   value: unknown,
   selections: readonly OutputFilterSelection[],
-): OutputFilterPath[] =>
-  selections.map(({ literal, afterSeparator }) => {
+): OutputFilterPath[] => {
+  const paths = selections.map(({ literal, afterSeparator }) => {
     const first = literal[0];
     return afterSeparator !== undefined &&
       first !== undefined &&
@@ -157,6 +169,13 @@ export const resolveOutputFilter = (
       ? afterSeparator
       : literal;
   });
+  const first = paths[0];
+  if (paths.length < 2 || !first?.length) return paths;
+  for (let index = 1; index < paths.length; index++) {
+    if (!sameFieldPath(first, paths[index]!)) return paths;
+  }
+  return [first];
+};
 
 type FilterProjection = Result<unknown, string>;
 
@@ -210,27 +229,36 @@ const projectObjectPaths = (
   )
     return projectSingleField(value, first[0].key, position);
   if (typeof value !== "object" || value === null) return ok({});
-  const byKey = new Map<string, OutputFilterPath[]>();
+  const byKey = new Map<string, "whole" | OutputFilterPath[]>();
   for (const path of paths) {
-    const [segment, ...tail] = path;
+    const segment = path[0];
     if (segment === undefined || !("key" in segment)) continue;
-    appendToMapList(byKey, segment.key, tail);
+    const { key } = segment;
+    if (path.length === 1) {
+      byKey.set(key, "whole");
+      continue;
+    }
+    const siblings = byKey.get(key);
+    if (siblings === "whole") continue;
+    const tail = path.slice(1);
+    if (siblings === undefined) byKey.set(key, [tail]);
+    else siblings.push(tail);
   }
-  const result = new Map<string, unknown>();
+  const result: Record<string, unknown> = {};
   for (const key of [...byKey.keys()].sort()) {
-    const siblings = byKey.get(key)!;
-    if (!Object.hasOwn(value, key)) continue;
-    const child = (value as Record<string, unknown>)[key];
+    const child = ownField(value as Record<string, unknown>, key);
     if (child === undefined) continue;
-    if (siblings.some((path) => path.length === 0)) {
-      result.set(key, child);
+    const siblings = byKey.get(key)!;
+    if (siblings === "whole") {
+      setJsonProperty(result, key, child);
       continue;
     }
     const projection = projectChildPaths(child, siblings);
     if (!projection.ok) return projection;
-    if (projection.value !== undefined) result.set(key, projection.value);
+    if (projection.value !== undefined)
+      setJsonProperty(result, key, projection.value);
   }
-  return ok(Object.fromEntries(result));
+  return ok(result);
 };
 
 const projectChildPaths = (

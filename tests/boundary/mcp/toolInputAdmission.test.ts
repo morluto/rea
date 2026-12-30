@@ -113,6 +113,7 @@ mcpTest(
       ["procedure", "address"],
       ["query", "pattern"],
       ["pattern", "query"],
+      ["next_cursor", "cursor"],
     ] as const;
     const checked = new Set<string>();
     for (const { name, inputSchema } of tools) {
@@ -131,6 +132,25 @@ mcpTest(
           arguments: { [given]: "entry" },
         });
         const { error } = parseMcpToolError(result);
+        const symbolFilter = fields.symbol;
+        if (
+          given === "procedure" &&
+          isRecord(symbolFilter) &&
+          symbolFilter.type === "string"
+        ) {
+          expect(error.details).toMatchObject({
+            issues: expect.arrayContaining([
+              { path: [given], reason: "unknown_argument" },
+            ]),
+          });
+          expect(error.details, name).not.toMatchObject({
+            issues: expect.arrayContaining([
+              expect.objectContaining({ path: [given], expected }),
+            ]),
+          });
+          expect(error.remediation.action, name).not.toContain("Use 'address'");
+          continue;
+        }
         expect(error.details, name).toMatchObject({
           issues: expect.arrayContaining([
             expect.objectContaining({
@@ -145,6 +165,24 @@ mcpTest(
       }
     }
     expect(checked).toEqual(new Set(pairs.map(([given]) => given)));
+    for (const args of [
+      { cursor: "first", next_cursor: "second" },
+      { next_cursor: null },
+      { next_cursor: "" },
+      { next_cursor: 1 },
+      { next_cursor: "x".repeat(4097) },
+    ]) {
+      const refusal = parseMcpToolError(
+        await client.callTool({
+          name: "search_guidance",
+          arguments: { query: "module", ...args },
+        }),
+      ).error;
+      expect(refusal.details).toHaveProperty("issues", [
+        { path: ["next_cursor"], reason: "unknown_argument" },
+      ]);
+      expect(refusal.remediation.action).not.toContain("Use 'cursor'");
+    }
     const structured = parseMcpToolError(
       await client.callTool({
         name: "trace_javascript_semantics",

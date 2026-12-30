@@ -36,6 +36,12 @@ const ADDRESS_INSTEAD_OF_PROCEDURE = argumentCorrection("procedure", "address");
 const PATTERN_INSTEAD_OF_QUERY = argumentCorrection("query", "pattern");
 const QUERY_INSTEAD_OF_PATTERN = argumentCorrection("pattern", "query");
 
+const CURSOR_INSTEAD_OF_NEXT_CURSOR = argumentCorrection(
+  "next_cursor",
+  "cursor",
+  " with the non-empty token returned by the previous page",
+);
+
 const semanticQueryAction =
   "Supply a 'query' object with 'seed' and 'direction'.";
 
@@ -74,10 +80,21 @@ export const knownArgumentMistakeGuidance = (
   operation: string,
   argumentName: string,
   schema: z.ZodType | undefined,
+  argumentAt: (name: string) => unknown,
 ): ArgumentMistakeGuidance | undefined => {
   if (!(schema instanceof z.ZodObject)) return undefined;
   const fields: Readonly<Record<string, unknown>> = schema.shape;
   if (Object.hasOwn(fields, argumentName)) return undefined;
+  if (argumentName === "next_cursor") {
+    const cursor = argumentType(fields.cursor);
+    const token = argumentAt(argumentName);
+    return cursor instanceof z.ZodString &&
+      typeof token === "string" &&
+      token.length > 0 &&
+      cursor.safeParse(token).success
+      ? CURSOR_INSTEAD_OF_NEXT_CURSOR
+      : undefined;
+  }
   if (
     operation === "search_instructions" &&
     INSTRUCTION_QUERY_ALIASES.has(argumentName) &&
@@ -101,6 +118,11 @@ export const knownArgumentMistakeGuidance = (
     )
       return SEMANTIC_QUERY;
   }
+  if (
+    argumentName === "procedure" &&
+    argumentType(fields.symbol) instanceof z.ZodString
+  )
+    return undefined;
   const correction = textCorrection(argumentName);
   return correction !== undefined &&
     argumentType(fields[correction.expected]) instanceof z.ZodString

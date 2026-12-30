@@ -20,12 +20,12 @@ and 16. The v16 witness changes the version of the packed tree; these are not
 two independent DTS compilations. Neither the firmware nor a board is executed.
 
 `oracle.json` retains the decoded facts, producer-source SHA-256 and exact
-reservation table bytes, including the zero terminator. The public CLI/MCP
-test puts these bytes into the existing synthetic DTB carrier and shifts its
-block offsets. It does not re-encode the 64-bit words, commit a binary, or claim
-to exercise the producer's entire file layout in CI. The test checks both wire
-versions, artifact identity, record offsets, the terminator-derived count,
-unchanged source bytes and agreement between CLI and stdio MCP.
+reservation table bytes, including the zero terminator. The parser test puts
+these bytes into the existing synthetic DTB carrier and shifts its block
+offsets. It does not re-encode the 64-bit words, commit a binary, or claim to
+exercise the producer's entire file layout in CI. The test checks both wire
+versions, record offsets and the terminator-derived count. `devicetreeCli` and
+`devicetreeMcp` run the command and tool on other fixtures, not on this oracle.
 
 ## Reproduce
 
@@ -38,12 +38,12 @@ tar -xf dtc-1.8.1.tar.xz -C /tmp
 make -C /tmp/dtc-1.8.1 libfdt/libfdt.a NO_PYTHON=1 NO_YAML=1
 python3 tests/fixtures/devicetree-reservations/produce.py \
   --libfdt-root /tmp/dtc-1.8.1 --check
-npm run test:focused -- tests/acceptance/devicetreeReservationOracle.test.ts
+npm run test:focused -- src/domain/firmware/devicetreeParser.test.ts
 ```
 
 The producer was run on Linux x86-64 with GCC 14.2.0. `--keep-generated DIR`
 optionally keeps the complete libfdt-generated blobs for local inspection.
 Normal tests require neither a compiler nor libfdt, and do not download anything.
 
-The public regression checks that reservation addresses and sizes retain
+The parser test checks that reservation addresses and sizes retain
 their high words.

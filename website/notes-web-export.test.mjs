@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright-core";
+import { closePagesAfter, launchBrowser } from "./page-fixture.mjs";
+
+const browser = await launchBrowser();
 
 const origin = "https://rea.tools";
 const example = new URL("public/examples/notes-web/", import.meta.url);
@@ -11,12 +13,8 @@ const body =
   '<p id="status" role="status" aria-live="polite">Ready to export.</p></body></html>';
 
 async function openExportPage(t) {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await browser.newPage();
-  t.after(() => page.close());
   await page.addInitScript(() => {
     window.exportRequests = 0;
     window.createdBlobs = [];
@@ -75,3 +73,5 @@ await test("a canceled Export notes click leaves the browser example unchanged",
     'id,title\n1,"First note"\n2,"Follow the export"\n',
   );
 });
+
+await browser.close();

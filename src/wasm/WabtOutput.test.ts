@@ -107,7 +107,7 @@ const dataCountDump = [
   "Section Details:",
   "",
 ].join("\n");
-it("accepts an unpadded DataCount row and still rejects malformed output and bad ranges", () => {
+it("accepts an unpadded DataCount row", () => {
   const parsed = parseWabtOutput(dataCountDump, dataCountModuleBytes, []);
   expect(parsed.sections.map(({ kind }) => kind)).toEqual([
     "Type",
@@ -126,50 +126,48 @@ it("accepts an unpadded DataCount row and still rejects malformed output and bad
     description: "count: 1",
   });
   expect(parsed.headers).toContain(`\n${unpaddedDataCountRow}\n`);
+});
+
+it.each([
+  ["a row without a range", unpaddedDataCountRow, "DataCount count: 1"],
+  ["a repeated heading", unpaddedDataCountRow, "Sections:"],
+  [
+    "a row without a space before its description",
+    unpaddedDataCountRow,
+    "DataCount start=0x00000023 end=0x00000024 (size=0x00000001)count: 1",
+  ],
+])("refuses %s as an unrecognized section row", (_name, row, replacement) => {
   expect(() =>
     parseWabtOutput(
-      dataCountDump.replace(unpaddedDataCountRow, "DataCount count: 1"),
+      dataCountDump.replace(row, replacement),
       dataCountModuleBytes,
       [],
     ),
   ).toThrow(refused("unrecognized_section_row"));
-  expect(() =>
-    parseWabtOutput(
-      dataCountDump.replace(unpaddedDataCountRow, "Sections:"),
-      dataCountModuleBytes,
-      [],
+});
+
+it.each([
+  [
+    "a size that disagrees with its range",
+    dataCountDump.replace("(size=0x00000001)", "(size=0x00000002)"),
+    dataCountModuleBytes,
+  ],
+  [
+    "overlapping sections",
+    dataCountDump.replace(
+      "DataCount start=0x00000023 end=0x00000024 (size=0x00000001)",
+      "DataCount start=0x00000020 end=0x00000021 (size=0x00000001)",
     ),
-  ).toThrow(refused("unrecognized_section_row"));
-  expect(() =>
-    parseWabtOutput(
-      dataCountDump.replace(
-        unpaddedDataCountRow,
-        "DataCount start=0x00000023 end=0x00000024 (size=0x00000001)count: 1",
-      ),
-      dataCountModuleBytes,
-      [],
-    ),
-  ).toThrow(refused("unrecognized_section_row"));
-  expect(() =>
-    parseWabtOutput(
-      dataCountDump.replace("(size=0x00000001)", "(size=0x00000002)"),
-      dataCountModuleBytes,
-      [],
-    ),
-  ).toThrow(refused("section_ranges"));
-  expect(() =>
-    parseWabtOutput(
-      dataCountDump.replace(
-        "DataCount start=0x00000023 end=0x00000024 (size=0x00000001)",
-        "DataCount start=0x00000020 end=0x00000021 (size=0x00000001)",
-      ),
-      dataCountModuleBytes,
-      [],
-    ),
-  ).toThrow(refused("section_ranges"));
-  expect(() =>
-    parseWabtOutput(dataCountDump, dataCountModuleBytes - 1, []),
-  ).toThrow(refused("section_ranges"));
+    dataCountModuleBytes,
+  ],
+  ["a section past the module", dataCountDump, dataCountModuleBytes - 1],
+])("refuses %s as bad section ranges", (_name, dump, moduleBytes) => {
+  expect(() => parseWabtOutput(dump, moduleBytes, [])).toThrow(
+    refused("section_ranges"),
+  );
+});
+
+it("refuses a dump without its section heading", () => {
   expect(() =>
     parseWabtOutput(
       dataCountDump.replace(

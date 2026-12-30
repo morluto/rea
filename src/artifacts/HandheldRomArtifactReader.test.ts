@@ -191,6 +191,49 @@ describe("Game Boy Advance ROM reader", () => {
     expect(result.contents.get("program.bin")?.equals(rom)).toBe(true);
   });
 
+  it.each([0x1000, 0x1002])(
+    "reports missing cartridge entry instruction bytes in a %i-byte ROM",
+    async (length) => {
+      const rom = gbaRom({ length, entryWord: 0xea00_03fe });
+      const result = await readArtifactEntries(
+        new GbaRomArtifactReader(await write(rom, "short-entry.gba")),
+      );
+      expect(result.metadata).toMatchObject({
+        kind: "gba-rom",
+        entry: { instruction: 0xea00_03fe, target_offset: 0x1000 },
+      });
+      expect(result.coverage).toEqual([
+        {
+          status: "unknown",
+          limitations: [
+            expect.stringContaining(
+              "The cartridge entry branch targets offset 0x1000, but its 4-byte instruction is not fully present",
+            ),
+          ],
+        },
+      ]);
+      expect(result.contents.get("program.bin")?.equals(rom)).toBe(true);
+    },
+  );
+
+  it("reports missing multiboot entry instruction bytes as unknown coverage", async () => {
+    const rom = gbaRom({ ramEntryWord: 0xea00_03ce });
+    const result = await readArtifactEntries(
+      new GbaRomArtifactReader(await write(rom, "short-multiboot.gba")),
+    );
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          expect.stringContaining(
+            "The multiboot RAM entry branch targets offset 0x1000, but its 4-byte instruction is not fully present",
+          ),
+        ],
+      },
+    ]);
+    expect(result.contents.get("program.bin")?.equals(rom)).toBe(true);
+  });
+
   it("classifies by content and extracts program.bin byte-identical", async () => {
     const rom = gbaRom({ badComplement: true });
     expect(classifyArtifactBytesAtPath("rom.bin", rom)).toEqual({

@@ -4,7 +4,7 @@ import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 
 type NameRow = z.infer<typeof addressedValueSchema>;
 
-export type NativeSymbolMatch = "exact_name" | "import_name";
+export type NativeSymbolMatch = "exact_name" | "import_name" | "import_slot";
 
 export interface NativeSymbolCandidate {
   readonly address: string;
@@ -47,8 +47,11 @@ const select = (
   match: NativeSymbolMatch,
 ): NativeSymbolSelection | undefined => {
   const byAddress = new Map<string, string>();
-  for (const row of matches)
+  const hasSlot = matches.some((row) => row.import_role === "slot");
+  for (const row of matches) {
+    if (hasSlot && row.import_role === "placeholder") continue;
     if (!byAddress.has(row.address)) byAddress.set(row.address, row.value);
+  }
   if (byAddress.size === 0) return undefined;
   const candidates = [...byAddress]
     .map(([address, name]) => ({ address, name }))
@@ -56,7 +59,11 @@ const select = (
       compareUnicodeCodePoints(left.address, right.address),
     );
   return candidates.length === 1
-    ? { status: "resolved", ...candidates[0]!, match }
+    ? {
+        status: "resolved",
+        ...candidates[0]!,
+        match: hasSlot ? "import_slot" : match,
+      }
     : { status: "ambiguous", match, candidates };
 };
 

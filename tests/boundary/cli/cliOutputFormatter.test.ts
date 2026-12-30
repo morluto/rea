@@ -36,6 +36,12 @@ it.each<[string, unknown, "toon" | "json" | "yaml" | "jsonl" | "md", string]>([
   ["no value as JSON", undefined, "json", ""],
   ["no value as YAML", undefined, "yaml", ""],
   ["no value as Markdown", undefined, "md", ""],
+  [
+    "only present members as Markdown sections",
+    { a: undefined, b: { c: undefined, d: [1] }, e: null, f: "undefined" },
+    "md",
+    "## b.d\n\n\\[1\\]\n\n## e\n\nnull\n\n## f\n\nundefined",
+  ],
   ["a scalar as TOON", 12, "toon", "12"],
   ["text as TOON", "text", "toon", "text"],
   [

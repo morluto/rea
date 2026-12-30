@@ -20,6 +20,7 @@ const expected = (bits: number, headerSize: number, size: number) => {
       field: "header",
       offset: 0,
       detail: message,
+      extent: { availableBytes: size, requiredBytes: headerSize },
     },
   };
 };

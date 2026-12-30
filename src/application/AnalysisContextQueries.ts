@@ -27,6 +27,7 @@ import type { JsonValue } from "../domain/jsonValue.js";
 import { analysisBookmarkSchema } from "../domain/native/nativeInventory.js";
 import { parseContainingProcedureResolution } from "../domain/native/nativeObservation.js";
 import { nativeAddressCoordinateInputSchema } from "../domain/native/nativeAddress.js";
+import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
 import { resolveAnalysisDocument } from "./AnalysisDocument.js";
 import { estimateJsonStorage } from "./JsonAuthenticationHeadroom.js";
 import { err, ok, type Result } from "../domain/result.js";
@@ -231,6 +232,15 @@ export const inspectAddressContext = async (
   const comment = commentFacet(results[2], operations[2], entry);
   const inlineComment = commentFacet(results[3], operations[3], entry);
   const bookmarks = facet(results[4], operations[4]);
+  const matchedBookmarks =
+    bookmarks.state === "available"
+      ? await matchingBookmarks(
+          bookmarks.value,
+          resolution?.ok ? resolution.value.query_address : input.address,
+          signal,
+        )
+      : ok(bookmarks);
+  if (!matchedBookmarks.ok) return matchedBookmarks;
   return ok({
     address: input.address,
     document: document.value,
@@ -238,13 +248,7 @@ export const inspectAddressContext = async (
     procedure,
     comment,
     inline_comment: inlineComment,
-    bookmarks:
-      bookmarks.state === "available"
-        ? matchingBookmarks(
-            bookmarks.value,
-            resolution?.ok ? resolution.value.query_address : input.address,
-          )
-        : bookmarks,
+    bookmarks: matchedBookmarks.value,
   });
 };
 
@@ -381,26 +385,41 @@ const contextFailure = (
   return combined;
 };
 
-const matchingBookmarks = (value: JsonValue, address: string): Facet => {
+const BOOKMARK_COMPARISONS_PER_STEP = 128;
+
+const matchingBookmarks = async (
+  value: JsonValue,
+  address: string,
+  signal: AbortSignal | undefined,
+): Promise<Result<Facet, AnalysisError>> => {
   if (!Array.isArray(value))
-    return {
+    return ok({
       state: "unavailable",
       reason: "list_bookmarks returned malformed output; expected an array.",
       remediation:
         "Retry list_bookmarks directly and report the provider output shape if it remains malformed.",
-    };
+    });
   const parsed = analysisBookmarkSchema.array().safeParse(value);
   if (!parsed.success)
-    return {
+    return ok({
       state: "unavailable",
       reason:
         "list_bookmarks returned malformed entries; expected an address string and a string or null name.",
       remediation:
         "Retry list_bookmarks directly and report the provider output shape if it remains malformed.",
-    };
+    });
   const target = nativeAddressCoordinateInputSchema.safeParse(address);
   const matching = [];
+  let compared = 0;
   for (const bookmark of parsed.data) {
+    if (
+      signal !== undefined &&
+      ++compared % BOOKMARK_COMPARISONS_PER_STEP === 0
+    ) {
+      await dispatchQueuedInterrupts();
+      if (signal.aborted)
+        return err(cancelledBy("inspect_address_context", signal));
+    }
     if (bookmark.address === address) {
       matching.push(bookmark);
       continue;
@@ -414,18 +433,18 @@ const matchingBookmarks = (value: JsonValue, address: string): Facet => {
       (target.data.offset === candidate.data.offset &&
         target.data.space !== candidate.data.space)
     )
-      return {
+      return ok({
         state: "unavailable",
         reason:
           "Bookmark address identity could not be compared with the selected address.",
         remediation:
           "Call list_bookmarks directly to inspect the provider addresses.",
-      };
+      });
     if (
       target.data.offset === candidate.data.offset &&
       target.data.space === candidate.data.space
     )
       matching.push(bookmark);
   }
-  return { state: "available", value: matching };
+  return ok({ state: "available", value: matching });
 };

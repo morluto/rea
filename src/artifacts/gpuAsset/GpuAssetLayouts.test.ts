@@ -94,6 +94,64 @@ describe("GLB-stored buffer coverage", () => {
     bufferViews: [{ buffer: 0, byteLength: 32 }],
   });
 
+  it.each([
+    ["JSON", 1, "JSON"],
+    ["BIN\0", 2, "BIN"],
+    ["EXT0", 1, "BIN"],
+  ] as const)(
+    "flags %s at index %i without discarding readable chunks",
+    async (tag, position, misplaced) => {
+      const original = glbWithJson(document, Buffer.alloc(32));
+      const at = position === 1 ? original.length - 40 : original.length;
+      const extra = Buffer.from("\x04\0\0\0" + tag + "{}  ", "latin1");
+      const bytes = Buffer.concat([
+        original.subarray(0, at),
+        extra,
+        original.subarray(at),
+      ]);
+      bytes.writeUInt32LE(bytes.length, 8);
+      const layout = await readGlb(bytes);
+      expect(layout.metadata.extent_check).toBe("consistent");
+      expect(layout.regionsExamined).toBe("unknown");
+      expect(layout.regions).toHaveLength(3);
+      const dataOffset = at + (tag === "EXT0" ? extra.length : 0) + 8;
+      expect(layout.limitations).toEqual([
+        expect.stringContaining(
+          `The ${misplaced} chunk with data at offset ${String(dataOffset)} is out of place.`,
+        ),
+      ]);
+      expect(layout.metadata.asset_version).toBe("2.0");
+    },
+  );
+
+  it("reports the first of two misplaced BIN chunks by its data offset", async () => {
+    const original = glbWithJson(document, Buffer.alloc(32));
+    const duplicate = Buffer.from("\x04\0\0\0BIN\0data", "latin1");
+    const bytes = Buffer.concat([original, duplicate, duplicate]);
+    bytes.writeUInt32LE(bytes.length, 8);
+
+    const layout = await readGlb(bytes);
+    expect(layout.regionsExamined).toBe("unknown");
+    expect(layout.regions).toHaveLength(4);
+    expect(layout.limitations).toEqual([
+      expect.stringContaining(
+        `The BIN chunk with data at offset ${String(original.length + 8)} is out of place.`,
+      ),
+    ]);
+  });
+
+  it("allows an extension after the standard chunks", async () => {
+    const bytes = Buffer.concat([
+      glbWithJson(document, Buffer.alloc(32)),
+      Buffer.from("\x04\0\0\0EXT0data", "latin1"),
+    ]);
+    bytes.writeUInt32LE(bytes.length, 8);
+    const layout = await readGlb(bytes);
+    expect(layout.regionsExamined).toBe("complete");
+    expect(layout.regions).toHaveLength(3);
+    expect(layout.limitations).toEqual([]);
+  });
+
   it("reports an absent BIN chunk even when there are no images", async () => {
     const layout = await readGlb(glbWithJson(document, Buffer.alloc(0)));
     expect(layout.regionsExamined).toBe("unknown");
@@ -302,6 +360,34 @@ describe("GLB image bufferView and buffer resolution", () => {
       ["chunks/0.json", "chunks/1.bin"],
     ],
     [
+      "an explicit null URI on the first buffer",
+      {
+        buffers: [{ uri: null, byteLength: GLB_IMAGE.length }],
+      },
+      ["chunks/0.json", "chunks/1.bin"],
+    ],
+    [
+      "a numeric URI on the first buffer",
+      {
+        buffers: [{ uri: 0, byteLength: GLB_IMAGE.length }],
+      },
+      ["chunks/0.json", "chunks/1.bin"],
+    ],
+    [
+      "an empty image view before a valid sibling",
+      {
+        bufferViews: [
+          { buffer: 0, byteLength: 0 },
+          { buffer: 0, byteLength: GLB_IMAGE.length },
+        ],
+        images: [
+          { bufferView: 0, mimeType: "image/png" },
+          { bufferView: 1, mimeType: "image/png" },
+        ],
+      },
+      ["chunks/0.json", "chunks/1.bin", "images/1.png"],
+    ],
+    [
       "an explicit null byteOffset",
       {
         bufferViews: [
@@ -341,6 +427,7 @@ describe("GLB image bufferView and buffer resolution", () => {
       const layout = await readGlb(glbWithJson(JSON.stringify(document)));
       expect(layout.metadata.json_status).toBe("parsed");
       expect(layout.regionsExamined).toBe("unknown");
+      expect(layout.metadata.external_images).toBe(0);
       expect(layout.regions.map(({ path }) => path)).toEqual(expectedPaths);
       expect(layout.limitations).toEqual([
         "1 GLB image(s) name no URI and no bufferView that resolves inside the BIN chunk; they were not listed.",

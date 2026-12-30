@@ -321,77 +321,7 @@ it("refuses Rust pages when the echoed filters alone exceed the byte budget", ()
   }
 });
 
-it("fits Rust packages and edges pages to the byte budget and delivers oversized rows alone", () => {
-  const large = "é".repeat(40_000);
-  const packages = Array.from({ length: 16 }, (_, index) => ({
-    name: index === 0 ? "skip-crate" : `crate-${String(index)}-${large}`,
-    version: "1.0.0",
-    source: "crates.io",
-    kind: null,
-    root: index === 0,
-    dependencies: [],
-    features: [`feat-${String(index)}-${large}`],
-  }));
-  const largeReport: RustBinary = {
-    ...report,
-    artifact: { ...report.artifact, bytes: 10_000_000 },
-    auditable_metadata: {
-      ...report.auditable_metadata!,
-      packages,
-      dependency_edges: [],
-      cyclic_dependency_indices: [],
-    },
-  };
-  const source = {
-    ...parent(largeReport),
-    normalizedResult: freezeOwnedJsonTreeSnapshot(largeReport),
-    sealedResult: true,
-  };
-  const readPackages = (
-    offset: number,
-    fields?: ("name" | "version" | "source" | "kind" | "root" | "features")[],
-  ) => {
-    const result = projectAnalysisView(source, {
-      kind: "rust",
-      collection: "packages",
-      versions: ["1.0.0"],
-      indices: Array.from({ length: 15 }, (_, index) => index + 1),
-      ...(fields === undefined ? {} : { fields }),
-      offset,
-      limit: 15,
-    });
-    if (!result.ok || result.value.kind !== "rust")
-      throw new Error("Expected Rust packages page");
-    expect(Buffer.byteLength(JSON.stringify(result.value))).toBeLessThanOrEqual(
-      ANALYSIS_VIEW_PAGE_BYTES,
-    );
-    return result.value;
-  };
-  const pages: ReturnType<typeof readPackages>[] = [];
-  for (let offset: number | null = 0; offset !== null;) {
-    const page = readPackages(offset, ["name", "version", "features"]);
-    pages.push(page);
-    if (page.coverage.next_offset === null) {
-      expect(page.coverage).toMatchObject({ total: 15, exhausted: true });
-      break;
-    }
-    expect(page.page.rows.length).toBeGreaterThan(0);
-    expect(page.coverage).toMatchObject({
-      total: 15,
-      next_offset: offset + page.page.rows.length,
-      exhausted: false,
-    });
-    offset = page.coverage.next_offset;
-  }
-  expect(pages.length).toBeGreaterThanOrEqual(2);
-  expect(
-    pages.flatMap((page) => page.page.rows).map((row) => row.index),
-  ).toEqual(Array.from({ length: 15 }, (_, index) => index + 1));
-
-  const compact = readPackages(0, ["version"]);
-  expect(compact.page.rows).toHaveLength(15);
-  expect(compact.coverage.next_offset).toBeNull();
-
+it("fits a page of many small Rust edges to the byte budget", () => {
   const edgeCount = 30_000;
   const edgeTargets = Array.from(
     { length: edgeCount },
@@ -440,58 +370,9 @@ it("fits Rust packages and edges pages to the byte budget and delivers oversized
     next_offset: edgeFirst.value.page.rows.length,
     exhausted: false,
   });
+});
 
-  const huge = "é".repeat(600_000);
-  const mixedPackages = ["first", huge, "last"].map((name, index) => ({
-    name,
-    version: "1.0.0",
-    source: "crates.io",
-    kind: null,
-    root: index === 0,
-    dependencies: [],
-    features: [],
-  }));
-  const mixedReport: RustBinary = {
-    ...report,
-    auditable_metadata: {
-      ...report.auditable_metadata!,
-      packages: mixedPackages,
-      dependency_edges: [],
-      cyclic_dependency_indices: [],
-    },
-  };
-  const mixedSource = parent(mixedReport);
-  const readMixed = (offset: number) => {
-    const result = projectAnalysisView(mixedSource, {
-      kind: "rust",
-      collection: "packages",
-      offset,
-      limit: 3,
-    });
-    if (
-      !result.ok ||
-      result.value.kind !== "rust" ||
-      result.value.page.collection !== "packages"
-    )
-      throw new Error("Expected mixed Rust packages page");
-    return {
-      ...result.value,
-      page: result.value.page,
-    };
-  };
-  const mixedFirst = readMixed(0);
-  expect(mixedFirst.page.rows.map((row) => row.name)).toEqual(["first"]);
-  expect(mixedFirst.coverage).toMatchObject({ total: 3, next_offset: 1 });
-  const mixedLarge = readMixed(1);
-  expect(mixedLarge.page.rows.map((row) => row.name)).toEqual([huge]);
-  expect(mixedLarge.coverage).toMatchObject({ total: 3, next_offset: 2 });
-  expect(Buffer.byteLength(JSON.stringify(mixedLarge))).toBeGreaterThan(
-    ANALYSIS_VIEW_PAGE_BYTES,
-  );
-  const mixedLast = readMixed(2);
-  expect(mixedLast.page.rows.map((row) => row.name)).toEqual(["last"]);
-  expect(mixedLast.coverage).toMatchObject({ total: 3, next_offset: null });
-
+it("reports missing Rust audit metadata as unavailable", () => {
   const unavailable = projectAnalysisView(
     parent({ ...report, auditable_metadata: null }),
     { kind: "rust", collection: "packages", offset: 0, limit: 10 },

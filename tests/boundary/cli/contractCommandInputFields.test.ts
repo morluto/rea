@@ -139,6 +139,7 @@ it("hands a JSON-document handler the contract's parse of its document, once, on
     pino({ enabled: false }),
     { name: "document_probe", inputSchema },
     {
+      result: "local",
       command: "document-probe",
       description: "Document probe",
       document: "Probe",
@@ -160,6 +161,7 @@ it("hands a JSON-document handler the contract's parse of its document, once, on
     pino({ enabled: false }),
     { name: "unread_document_probe", inputSchema },
     {
+      result: "local",
       command: "unread-document-probe",
       description: "Unread document probe",
       document: "Probe",

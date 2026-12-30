@@ -78,6 +78,18 @@ export const scriptImportClosure = async (
   return [...visited];
 };
 
+export const releaseVerifierSources = (
+  entries: readonly string[],
+): Promise<readonly string[]> =>
+  scriptImportClosure([
+    "scripts/prepare.mjs",
+    "scripts/verify-release-artifact.mjs",
+    "scripts/verify-published-package.mjs",
+    "bridge/process/ProcessRunTokenReader.swift",
+    "bridge/process/ProcessRunTokenReaderMain.swift",
+    ...entries,
+  ]);
+
 export const copyScriptsWithImports = async (
   entries: readonly string[],
   destination: string,

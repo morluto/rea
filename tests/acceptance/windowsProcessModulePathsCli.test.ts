@@ -5,7 +5,53 @@ import { expect } from "vitest";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { windowsProcessSamplingResultSchema } from "../../src/domain/native/windowsProcessSampling.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { cliTest } from "../support/cli/cliFixture.js";
+import { cliTest, type TestCli } from "../support/cli/cliFixture.js";
+
+const sampleAfterBudgetRefusal = async (
+  cli: TestCli,
+  executable: string,
+  pid: string,
+) => {
+  const args = [
+    "sample-windows-process",
+    executable,
+    "--pid",
+    pid,
+    "--duration-ms",
+    "0",
+    "--json",
+  ];
+  const refused = await cli.run({
+    freshProcess: true,
+    arguments: [
+      ...args,
+      "--producer-limits",
+      JSON.stringify({ output_bytes: 1 }),
+    ],
+  });
+  expect(refused.exitCode, refused.stderr).toBe(1);
+  expect(refused.json).toMatchObject({
+    code: "resource_constraint",
+    details: {
+      refusal: {
+        kind: "adjustable_budget",
+        operation: "sample_windows_process",
+        control: "producer_limits.output_bytes",
+        effective_value: 1,
+      },
+      reported_limits: {
+        boundary: "sample_windows_process_output_bytes",
+        maximum: 1,
+        lower_bound: expect.any(Number),
+      },
+    },
+  });
+  const retried = await cli.run({ freshProcess: true, arguments: args });
+  expect(retried.exitCode, retried.stderr).toBe(0);
+  const evidence = parseEvidence(retried.json);
+  expect(evidence.parameters).not.toHaveProperty("producer_limits");
+  return windowsProcessSamplingResultSchema.parse(evidence.normalized_result);
+};
 
 const driveAliasScript = String.raw`
 $ErrorActionPreference = 'Stop'
@@ -88,21 +134,10 @@ cliTest.skipIf(process.platform !== "win32" || process.arch !== "x64").for([
         windowsHide: true,
       });
       await once(child, "spawn");
-      const result = await cli.run({
-        freshProcess: true,
-        arguments: [
-          "sample-windows-process",
-          executable,
-          "--pid",
-          String(child.pid),
-          "--duration-ms",
-          "0",
-          "--json",
-        ],
-      });
-      expect(result.exitCode, result.stderr).toBe(0);
-      const report = windowsProcessSamplingResultSchema.parse(
-        parseEvidence(result.json).normalized_result,
+      const report = await sampleAfterBudgetRefusal(
+        cli,
+        executable,
+        String(child.pid),
       );
       const paths = report.modules.items.map((item) =>
         item.path?.toLowerCase(),

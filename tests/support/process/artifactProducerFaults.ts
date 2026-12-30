@@ -4,7 +4,7 @@ import { OwnedCommandFailure } from "../../../src/process/OwnedCommand.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
 import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
 import { readStableArtifact } from "../../../src/resources/readStableArtifact.js";
-import { createDeferred } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 import { spawnFailure } from "./spawnFailure.js";
 
 export const createArtifactProducerFaults = ({

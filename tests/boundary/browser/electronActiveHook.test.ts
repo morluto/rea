@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 import { expect, it, onTestFinished } from "vitest";
+import { z } from "zod";
 
 import { electronActiveTimelineEventSchema } from "../../../src/domain/javascript/electronActiveObservation.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -785,10 +786,8 @@ process.stdout.write(JSON.stringify({
 });
 
 it("keeps hooked ipcMain listener semantics identical to an unhooked EventEmitter", async () => {
-  const execution =
-    await runHookScript(`const { ipcMain } = require("electron");
-const { EventEmitter } = require("node:events");
-const event = { sender: { id: 9 }, senderFrame: { routingId: 7 } };
+  const { outcome } =
+    await compareWithNode(`const event = { sender: { id: 9 }, senderFrame: { routingId: 7 } };
 const scenario = (emitter) => {
   const log = [];
   const names = new Map();
@@ -847,21 +846,13 @@ const scenario = (emitter) => {
   state();
   return log;
 };
-process.stdout.write(JSON.stringify({
-  plain: scenario(new EventEmitter()),
-  hooked: scenario(ipcMain),
-}) + "\\n");
 `);
-  const { plain, hooked } = JSON.parse(execution.stdout) as {
-    plain: string[];
-    hooked: string[];
-  };
-  expect(plain).not.toContain("new:unknown");
-  expect(hooked).toEqual(plain);
+  expect(outcome).not.toContain("new:unknown");
 });
 
 it("keeps native bulk traversal when removal observers append or prepend listeners", async () => {
-  const result = await runIpcHookFixture(`const scenario = (emitter, mode) => {
+  const { outcome, observed } = await compareWithNode(
+    `const run = (emitter, mode) => {
   const events = [];
   const names = new Map();
   const named = (name) => {
@@ -891,27 +882,15 @@ it("keeps native bulk traversal when removal observers append or prepend listene
   events.push("cleared:" + emitter.listenerCount(mode) + ":" + emitter.listenerCount("removeListener"));
   return events;
 };
-const rows = ["append", "prepend"].map(mode => ({
-  mode, plain: scenario(new EventEmitter(), mode), hooked: scenario(ipcMain, mode),
-}));
-const snapshot = globalThis.__reaElectronActiveSnapshot();
-console.log(JSON.stringify({ rows,
-  invocations: snapshot.events.filter(event =>
-    event.kind === "main-event-invocation" && event.channel !== "removeListener"
-  ).map(event => event.channel),
-}));
-`);
-  const { rows, invocations } = result as {
-    rows: { mode: string; plain: string[]; hooked: string[] }[];
-    invocations: string[];
-  };
-  expect(rows.map(({ mode }) => mode)).toEqual(["append", "prepend"]);
-  for (const { mode, plain, hooked } of rows) {
-    expect(hooked, mode).toEqual(plain);
-    expect(plain[0], mode).toBe("remove:c");
-    expect(plain.at(-1), mode).toBe("cleared:0:0");
-  }
-  expect(rows[0]?.plain).toEqual([
+const scenario = (emitter) => perMode(["append", "prepend"], (mode) => run(emitter, mode));
+`,
+    `recorded("main-event-invocation")
+  .map((event) => event.channel).filter((channel) => channel !== "removeListener")`,
+  );
+  const { append, prepend } = z
+    .strictObject({ append: z.array(z.string()), prepend: z.array(z.string()) })
+    .parse(outcome);
+  expect(append).toEqual([
     "remove:c",
     "remove:wrapper(b)",
     "remove:a",
@@ -921,7 +900,9 @@ console.log(JSON.stringify({ rows,
     "remove:replacement",
     "cleared:0:0",
   ]);
-  expect(invocations).toEqual(["append", "prepend"]);
+  expect(prepend[0]).toBe("remove:c");
+  expect(prepend.at(-1)).toBe("cleared:0:0");
+  expect(observed).toEqual(["append", "prepend"]);
 });
 
 it("does not infer hook dispatch from an application's listener metadata", async () => {
@@ -946,10 +927,9 @@ process.stdout.write(JSON.stringify({calls,remaining:ipcMain.listenerCount("oute
 });
 
 it("keeps ipcMain once self-removal through an on decorator that wraps the hook", async () => {
-  const execution =
-    await runHookScript(`const { ipcMain } = require("electron");
-const { EventEmitter } = require("node:events");
-const event = { sender: { id: 9 }, senderFrame: { routingId: 7 } };
+  expect(
+    await compareWithNode(
+      `const event = { sender: { id: 9 }, senderFrame: { routingId: 7 } };
 // Installed after the hook: wraps each listener and names it via .listener.
 const decorate = (emitter) => {
   const decoratedOn = emitter.on;
@@ -981,35 +961,26 @@ const scenario = (emitter) => {
     calls,
   };
 };
-const plain = scenario(new EventEmitter());
-const hooked = scenario(ipcMain);
-const snapshot = globalThis.__reaElectronActiveSnapshot();
-process.stdout.write(JSON.stringify({
-  plain,
-  hooked,
-  invocations: snapshot.events.filter((item) => item.kind === "main-event-invocation").map((item) => item.channel),
-}) + "\\n");
-`);
-  const { plain, hooked, invocations } = JSON.parse(execution.stdout) as {
-    plain: Record<string, unknown>;
-    hooked: Record<string, unknown>;
-    invocations: string[];
-  };
-  expect(plain).toEqual({
-    returns_emitter: true,
-    registered: 1,
-    after_first: 0,
-    remaining: 0,
-    raw: 0,
-    calls: 2,
+`,
+      `recorded("main-event-invocation").map((item) => item.channel)`,
+    ),
+  ).toEqual({
+    outcome: {
+      returns_emitter: true,
+      registered: 1,
+      after_first: 0,
+      remaining: 0,
+      raw: 0,
+      calls: 2,
+    },
+    observed: ["decorated", "decorated"],
   });
-  expect(hooked).toEqual(plain);
-  expect(invocations).toEqual(["decorated", "decorated"]);
 });
 
 it("preserves native bulk removal through application decorators", async () => {
   const modes = ["stable", "replaced", "getter", "proxy", "readonly"];
-  const result = await runIpcHookFixture(`const scenario = (emitter, mode) => {
+  expect(
+    await compareWithNode(`const run = (emitter, mode) => {
   const seen = [];
   const onListener = () => undefined;
   const onceListener = () => undefined;
@@ -1058,25 +1029,16 @@ it("preserves native bulk removal through application decorators", async () => {
   }
   return { seen, returnsEmitter, remaining: emitter.listenerCount(mode), failure };
 };
-console.log(JSON.stringify(${JSON.stringify(modes)}.map(mode => ({
-  mode, plain: scenario(new EventEmitter(), mode), hooked: scenario(ipcMain, mode),
-}))));
-`);
-  const rows = result as {
-    mode: string;
-    plain: Record<string, unknown>;
-    hooked: Record<string, unknown>;
-  }[];
-  expect(rows.map(({ mode }) => mode)).toEqual(modes);
-  for (const { mode, plain, hooked } of rows) {
-    expect(plain, mode).toEqual({
+const scenario = (emitter) => perMode(${JSON.stringify(modes)}, (mode) => run(emitter, mode));
+`),
+  ).toEqual({
+    outcome: byMode(modes, (mode) => ({
       seen: ["first:once", mode === "replaced" ? "replacement:on" : "first:on"],
       returnsEmitter: true,
       remaining: 0,
       failure: null,
-    });
-    expect(hooked, mode).toEqual(plain);
-  }
+    })),
+  });
 });
 
 it("matches native once dispatch and retains only established invocations", async () => {
@@ -1150,9 +1112,36 @@ ${scenario}`);
   return JSON.parse(execution.stdout);
 };
 
+const compareWithNode = async (scenario: string, observed = "undefined") => {
+  const { plain, hooked, ...rest } = z
+    .strictObject({
+      plain: z.unknown(),
+      hooked: z.unknown(),
+      observed: z.unknown().optional(),
+      hook_error: z.literal(false),
+    })
+    .parse(
+      await runIpcHookFixture(`const perMode = (modes, run) =>
+  Object.fromEntries(modes.map((mode) => [mode, run(mode)]));
+${scenario}
+const plain = scenario(new EventEmitter());
+const hooked = scenario(ipcMain);
+const snapshot = globalThis.__reaElectronActiveSnapshot();
+const recorded = (kind) => snapshot.events.filter((event) => event.kind === kind);
+console.log(JSON.stringify({ plain, hooked, observed: ${observed},
+  hook_error: snapshot.hook_error }));
+`),
+    );
+  expect(hooked).toEqual(plain);
+  return { outcome: plain, observed: rest.observed };
+};
+
+const byMode = (modes: readonly string[], outcome: (mode: string) => unknown) =>
+  Object.fromEntries(modes.map((mode) => [mode, outcome(mode)]));
+
 it("preserves native callable method reads for on and once dispatch", async () => {
-  const modes = ["single-on", "multiple-on", "empty-once", "event-once"];
-  const result = await runIpcHookFixture(`const scenario = (emitter, mode) => {
+  expect(
+    await compareWithNode(`const run = (emitter, mode) => {
   const calls = [];
   const reads = [];
   const listener = new Proxy(function() { calls.push("first"); }, {
@@ -1174,22 +1163,16 @@ it("preserves native callable method reads for on and once dispatch", async () =
   } catch (cause) { failure = cause.message; }
   return { calls, reads, failure, remaining: emitter.listenerCount(mode) };
 };
-console.log(JSON.stringify(${JSON.stringify(modes)}.map(mode => ({
-  mode, plain: scenario(new EventEmitter(), mode), hooked: scenario(ipcMain, mode),
-}))));
-`);
-  const rows = result as {
-    mode: string;
-    plain: Record<string, unknown>;
-    hooked: Record<string, unknown>;
-  }[];
-  expect(rows.map(({ mode }) => mode)).toEqual(modes);
-  for (const { mode, plain, hooked } of rows) {
-    expect(plain.remaining, mode).toBe(
-      mode === "multiple-on" ? 2 : mode === "single-on" ? 1 : 0,
-    );
-    expect(hooked, mode).toEqual(plain);
-  }
+const scenario = (emitter) => perMode(["single-on", "multiple-on", "empty-once", "event-once"], (mode) => run(emitter, mode));
+`),
+  ).toEqual({
+    outcome: {
+      "single-on": expect.objectContaining({ remaining: 1 }),
+      "multiple-on": expect.objectContaining({ remaining: 2 }),
+      "empty-once": expect.objectContaining({ remaining: 0 }),
+      "event-once": expect.objectContaining({ remaining: 0 }),
+    },
+  });
 });
 
 it("preserves native raw callback apply semantics across argument-list types", async () => {
@@ -1201,7 +1184,8 @@ it("preserves native raw callback apply semantics across argument-list types", a
     "missing",
     "primitive",
   ];
-  const result = await runIpcHookFixture(`const scenario = (emitter, mode) => {
+  expect(
+    await compareWithNode(`const run = (emitter, mode) => {
   let calls = 0, reads = 0, correctReceiver = false, arity = null;
   const event = { sender: { id: 9 } };
   let first = null;
@@ -1222,35 +1206,26 @@ it("preserves native raw callback apply semantics across argument-list types", a
   } catch (cause) { typeError = cause instanceof TypeError; }
   return { calls, reads, correctReceiver, arity, first, typeError };
 };
-console.log(JSON.stringify(${JSON.stringify(modes)}.map(mode => ({
-  mode, plain: scenario(new EventEmitter(), mode), hooked: scenario(ipcMain, mode),
-}))));
-`);
-  const rows = result as {
-    mode: string;
-    plain: Record<string, unknown>;
-    hooked: Record<string, unknown>;
-  }[];
-  expect(rows.map(({ mode }) => mode)).toEqual(modes);
-  for (const { mode, plain, hooked } of rows) {
-    const populated = mode === "arguments" || mode === "array-like";
-    expect(plain, mode).toEqual({
-      calls: mode === "primitive" ? 0 : 1,
-      reads: mode === "array-like" ? 1 : 0,
-      correctReceiver: mode !== "primitive",
-      arity: mode === "primitive" ? null : populated ? 2 : 0,
-      first: populated ? true : null,
-      typeError: mode === "primitive",
-    });
-    expect(hooked, mode).toEqual(plain);
-  }
+const scenario = (emitter) => perMode(${JSON.stringify(modes)}, (mode) => run(emitter, mode));
+`),
+  ).toEqual({
+    outcome: byMode(modes, (mode) => {
+      const populated = mode === "arguments" || mode === "array-like";
+      return {
+        calls: mode === "primitive" ? 0 : 1,
+        reads: mode === "array-like" ? 1 : 0,
+        correctReceiver: mode !== "primitive",
+        arity: mode === "primitive" ? null : populated ? 2 : 0,
+        first: populated ? true : null,
+        typeError: mode === "primitive",
+      };
+    }),
+  });
 });
 
 it("preserves the native once argument-list object passed to custom apply", async () => {
-  const execution =
-    await runHookScript(`const { ipcMain } = require("electron");
-const { EventEmitter } = require("node:events");
-const scenario = (emitter) => {
+  expect(
+    await compareWithNode(`const scenario = (emitter) => {
   const event = { sender: { id: 9 } };
   let calls = 0, argumentObject = false, correctReceiver = false;
   const listener = function(value) { calls++; correctReceiver = this === emitter && value === event; };
@@ -1264,33 +1239,27 @@ const scenario = (emitter) => {
   try { emitter.emit("ch", event); } catch (cause) { failure = cause.message; }
   return { calls, argumentObject, correctReceiver, failure, remaining: emitter.listenerCount("ch") };
 };
-console.log(JSON.stringify({ plain: scenario(new EventEmitter()), hooked: scenario(ipcMain) }));
-`);
-  const { plain, hooked } = JSON.parse(execution.stdout) as {
-    plain: Record<string, unknown>;
-    hooked: Record<string, unknown>;
-  };
-  expect(plain).toEqual({
-    calls: 1,
-    argumentObject: expect.any(Boolean),
-    correctReceiver: true,
-    failure: null,
-    remaining: 0,
+`),
+  ).toEqual({
+    outcome: {
+      calls: 1,
+      argumentObject: expect.any(Boolean),
+      correctReceiver: true,
+      failure: null,
+      remaining: 0,
+    },
   });
-  expect(hooked).toEqual(plain);
 });
 
-it.each([
-  "function-setter",
-  "function-readonly",
-  "object-setter",
-  "object-readonly",
-])("owns on-wrapper metadata despite inherited %s properties", async (mode) => {
-  const execution =
-    await runHookScript(`const { ipcMain } = require("electron");
-const { EventEmitter } = require("node:events");
-const mode = ${JSON.stringify(mode)};
-const scenario = (emitter) => {
+it("owns on-wrapper metadata despite inherited setter or readonly properties", async () => {
+  const modes = [
+    "function-setter",
+    "function-readonly",
+    "object-setter",
+    "object-readonly",
+  ];
+  expect(
+    await compareWithNode(`const run = (emitter, mode) => {
   const prototype = mode.startsWith("function") ? Function.prototype : Object.prototype;
   const prior = Object.getOwnPropertyDescriptor(prototype, "listener");
   let calls = 0, writes = 0, failure = null;
@@ -1298,23 +1267,25 @@ const scenario = (emitter) => {
     configurable: true, set() { writes++; throw new Error("inherited metadata write"); },
   } : { configurable: true, writable: false, value: undefined });
   try {
-    emitter.on("ch", () => { calls++; });
-    emitter.emit("ch", { sender: { id: 9 } });
+    emitter.on(mode, () => { calls++; });
+    emitter.emit(mode, { sender: { id: 9 } });
   } catch (cause) { failure = cause.message; }
   finally {
     if (prior) Object.defineProperty(prototype, "listener", prior);
     else delete prototype.listener;
   }
-  return { calls, writes, failure, remaining: emitter.listenerCount("ch") };
+  return { calls, writes, failure, remaining: emitter.listenerCount(mode) };
 };
-console.log(JSON.stringify({ plain: scenario(new EventEmitter()), hooked: scenario(ipcMain) }));
-`);
-  const { plain, hooked } = JSON.parse(execution.stdout) as {
-    plain: Record<string, unknown>;
-    hooked: Record<string, unknown>;
-  };
-  expect(plain).toEqual({ calls: 1, writes: 0, failure: null, remaining: 1 });
-  expect(hooked).toEqual(plain);
+const scenario = (emitter) => perMode(${JSON.stringify(modes)}, (mode) => run(emitter, mode));
+`),
+  ).toEqual({
+    outcome: byMode(modes, () => ({
+      calls: 1,
+      writes: 0,
+      failure: null,
+      remaining: 1,
+    })),
+  });
 });
 
 it("records on and once invocations without consulting application Array species", async () => {
@@ -1363,7 +1334,9 @@ console.log(JSON.stringify(${JSON.stringify(kinds)}.map(kind => ({
 
 it("preserves opaque custom apply inputs and records gaps without claiming dispatch", async () => {
   const modes = ["array", "arguments", "array-like", "null"];
-  const result = await runIpcHookFixture(`const scenario = (emitter, mode) => {
+  expect(
+    await compareWithNode(
+      `const run = (emitter, mode) => {
   let calls = 0, reads = 0, exact = false, methodThis = false, arity = null;
   const token = {};
   const listener = function(...args) { calls++; arity = args.length; return token; };
@@ -1383,26 +1356,15 @@ it("preserves opaque custom apply inputs and records gaps without claiming dispa
   catch (cause) { failure = cause.message; }
   return { calls, reads, exact, methodThis, arity, returned, failure };
 };
-const rows = ${JSON.stringify(modes)}.map(mode => ({
-  mode, plain: scenario(new EventEmitter(), mode), hooked: scenario(ipcMain, mode),
-}));
-const snapshot = globalThis.__reaElectronActiveSnapshot();
-console.log(JSON.stringify({ rows,
-  invocations: snapshot.events.filter(e => e.kind === "main-event-invocation").length,
-  gaps: snapshot.events.filter(e => e.kind === "ipc-observation-gap").map(e => ({channel: e.channel, event: e.event})) }));
-`);
-  const { rows, invocations, gaps } = result as {
-    rows: {
-      mode: string;
-      plain: Record<string, unknown>;
-      hooked: Record<string, unknown>;
-    }[];
-    invocations: number;
-    gaps: unknown[];
-  };
-  expect(rows.map(({ mode }) => mode)).toEqual(modes);
-  for (const { mode, plain, hooked } of rows) {
-    expect(plain, mode).toEqual({
+const scenario = (emitter) => perMode(${JSON.stringify(modes)}, (mode) => run(emitter, mode));
+`,
+      `{
+  invocations: recorded("main-event-invocation").length,
+  gaps: recorded("ipc-observation-gap").map(({ channel, event }) => ({ channel, event })),
+}`,
+    ),
+  ).toEqual({
+    outcome: byMode(modes, (mode) => ({
       calls: 1,
       reads: mode === "array-like" ? 1 : 0,
       exact: true,
@@ -1410,21 +1372,21 @@ console.log(JSON.stringify({ rows,
       arity: mode === "null" ? 0 : 2,
       returned: true,
       failure: null,
-    });
-    expect(hooked, mode).toEqual(plain);
-  }
-  expect(invocations).toBe(0);
-  expect(gaps).toEqual(
-    modes.map((channel) => ({ channel, event: "custom-apply" })),
-  );
+    })),
+    observed: {
+      invocations: 0,
+      gaps: modes.map((channel) => ({ channel, event: "custom-apply" })),
+    },
+  });
 });
 
 it("preserves borrowed intrinsic and custom raw apply receivers", async () => {
-  const result =
-    await runIpcHookFixture(`const scenario = (emitter, custom) => {
+  expect(
+    await compareWithNode(
+      `const run = (emitter, channel) => {
   let originalCalls = 0, borrowedCalls = 0, sameList = false;
   const token = {}, list = [42, 43];
-  const channel = custom ? "custom" : "intrinsic";
+  const custom = channel === "custom";
   const listener = function() { originalCalls++; };
   const other = function(...args) { borrowedCalls++; return args[0] === 42 && args[1] === 43 ? token : null; };
   if (custom) listener.apply = function(receiver, input) {
@@ -1435,39 +1397,32 @@ it("preserves borrowed intrinsic and custom raw apply receivers", async () => {
   const returned = emitter.rawListeners(channel)[0].apply.call(other, emitter, list) === token;
   return { originalCalls, borrowedCalls, sameList, returned };
 };
-const rows = [false, true].map(custom => ({
-  custom, plain: scenario(new EventEmitter(), custom), hooked: scenario(ipcMain, custom),
-}));
-const snapshot = globalThis.__reaElectronActiveSnapshot();
-console.log(JSON.stringify({ rows,
-  invocations: snapshot.events.filter(e => e.kind === "main-event-invocation").length }));
-`);
-  const { rows, invocations } = result as {
-    rows: {
-      custom: boolean;
-      plain: Record<string, unknown>;
-      hooked: Record<string, unknown>;
-    }[];
-    invocations: number;
-  };
-  expect(rows.map(({ custom }) => custom)).toEqual([false, true]);
-  for (const { custom, plain, hooked } of rows) {
-    expect(plain).toEqual({
-      originalCalls: 0,
-      borrowedCalls: 1,
-      sameList: custom,
-      returned: true,
-    });
-    expect(hooked).toEqual(plain);
-  }
-  expect(invocations).toBe(0);
+const scenario = (emitter) => perMode(["intrinsic", "custom"], (channel) => run(emitter, channel));
+`,
+      `recorded("main-event-invocation").length`,
+    ),
+  ).toEqual({
+    outcome: {
+      intrinsic: {
+        originalCalls: 0,
+        borrowedCalls: 1,
+        sameList: false,
+        returned: true,
+      },
+      custom: {
+        originalCalls: 0,
+        borrowedCalls: 1,
+        sameList: true,
+        returned: true,
+      },
+    },
+    observed: 0,
+  });
 });
 
 it("uses the captured Array.isArray intrinsic while selecting a native listener entry", async () => {
-  const execution =
-    await runHookScript(`const { EventEmitter } = require("node:events");
-const { ipcMain } = require("electron");
-const scenario = (emitter) => {
+  expect(
+    await compareWithNode(`const scenario = (emitter) => {
   const listener = function original() {};
   const marker = function marker() {};
   const foreign = function foreign() {};
@@ -1482,17 +1437,8 @@ const scenario = (emitter) => {
   finally { Array.isArray = originalIsArray; }
   return { failure, remaining: emitter.listenerCount("ch"), eventNames: emitter.eventNames() };
 };
-console.log(JSON.stringify({ plain: scenario(new EventEmitter()), hooked: scenario(ipcMain),
-  hook_error: globalThis.__reaElectronActiveSnapshot().hook_error }));
-`);
-  const result = JSON.parse(execution.stdout);
-  expect(result.hook_error).toBe(false);
-  expect(result.hooked).toEqual(result.plain);
-  expect(result.plain).toEqual({
-    failure: null,
-    remaining: 1,
-    eventNames: ["ch"],
-  });
+`),
+  ).toEqual({ outcome: { failure: null, remaining: 1, eventNames: ["ch"] } });
 });
 
 it("keeps listener registration and removal independent of late intrinsic replacement", async () => {
@@ -1751,14 +1697,10 @@ const scenario = async (emitter, observed) => {
   expect(hooked).toEqual(plain);
 });
 
-it.each(["accessor", "proxy"])(
-  "does not evaluate %s listener metadata while classifying ipcMain wrappers",
-  async (kind) => {
-    const execution =
-      await runHookScript(`const { ipcMain } = require("electron");
-const { EventEmitter } = require("node:events");
-const event = { sender: { id: 9 } };
-const scenario = (emitter) => {
+it("does not evaluate accessor or proxy listener metadata while classifying ipcMain wrappers", async () => {
+  const untouched = { reads: 0, calls: 1, registered: 1, failure: null };
+  expect(
+    await compareWithNode(`const run = (emitter, kind) => {
   let reads = 0;
   let calls = 0;
   let listener = () => { calls += 1; };
@@ -1766,7 +1708,7 @@ const scenario = (emitter) => {
     reads += 1;
     throw new Error("listener metadata must not run during registration");
   };
-  if (${JSON.stringify(kind)} === "accessor") {
+  if (kind === "accessor") {
     Object.defineProperty(listener, "listener", { get: inspectMetadata });
   } else {
     listener = new Proxy(listener, {
@@ -1780,23 +1722,17 @@ const scenario = (emitter) => {
   let failure = null;
   let registered = 0;
   try {
-    emitter.on("accessor", listener);
-    emitter.emit("accessor", event);
-    registered = emitter.listenerCount("accessor");
-    emitter.removeAllListeners("accessor");
+    emitter.on(kind, listener);
+    emitter.emit(kind, { sender: { id: 9 } });
+    registered = emitter.listenerCount(kind);
+    emitter.removeAllListeners(kind);
   } catch (cause) { failure = cause.message; }
   return { reads, calls, registered, failure };
 };
-process.stdout.write(JSON.stringify({ plain: scenario(new EventEmitter()), hooked: scenario(ipcMain) }) + "\\n");
-`);
-    const { plain, hooked } = JSON.parse(execution.stdout) as {
-      plain: Record<string, unknown>;
-      hooked: Record<string, unknown>;
-    };
-    expect(plain).toEqual({ reads: 0, calls: 1, registered: 1, failure: null });
-    expect(hooked).toEqual(plain);
-  },
-);
+const scenario = (emitter) => perMode(["accessor", "proxy"], (kind) => run(emitter, kind));
+`),
+  ).toEqual({ outcome: { accessor: untouched, proxy: untouched } });
+});
 
 it("isolates hook and exercise from ancestor Electron packages", async () => {
   const root = await createTestTempDirectory("rea-electron-hook-ancestor-");
@@ -1915,10 +1851,8 @@ console.log(JSON.stringify({ reads: globalThis.__removeListenerReads(),
 });
 
 it("preserves native last-registration order when the last raw listener link is mutated", async () => {
-  const execution =
-    await runHookScript(`const { EventEmitter } = require("node:events");
-const { ipcMain } = require("electron");
-const scenario = (emitter) => {
+  expect(
+    await compareWithNode(`const scenario = (emitter) => {
   const calls = [];
   const listener = () => calls.push("listener");
   const marker = () => calls.push("marker");
@@ -1942,41 +1876,20 @@ const scenario = (emitter) => {
   emitter.emit("ch");
   return { failure, removals, remaining: emitter.listenerCount("ch"), calls };
 };
-process.stdout.write(JSON.stringify({
-  plain: scenario(new EventEmitter()),
-  hooked: scenario(ipcMain),
-  hook_error: globalThis.__reaElectronActiveSnapshot().hook_error,
-}) + "\\n");
-`);
-  const result = JSON.parse(
-    execution.stdout.trim().split("\n").at(-1) ?? "null",
-  ) as {
-    readonly plain: {
-      readonly failure: string;
-      readonly removals: number;
-      readonly remaining: number;
-      readonly calls: readonly string[];
-    };
-    readonly hooked: {
-      readonly failure: string;
-      readonly removals: number;
-      readonly remaining: number;
-      readonly calls: readonly string[];
-    };
-    readonly hook_error: boolean;
-  };
-  expect(result.hook_error).toBe(false);
-  expect(result.hooked).toEqual(result.plain);
-  expect(result.plain).toEqual({
-    failure: "second callback removal rejected",
-    removals: 2,
-    remaining: 2,
-    calls: ["listener", "marker"],
+`),
+  ).toEqual({
+    outcome: {
+      failure: "second callback removal rejected",
+      removals: 2,
+      remaining: 2,
+      calls: ["listener", "marker"],
+    },
   });
 });
 
 it("removes the newest matching raw link and reports its original callback", async () => {
-  const result = await runIpcHookFixture(`const scenario = (emitter, mode) => {
+  expect(
+    await compareWithNode(`const run = (emitter, mode) => {
   const calls = [];
   const original = function original() { calls.push("original"); };
   const later = function later() { calls.push("later"); };
@@ -2005,45 +1918,33 @@ it("removes the newest matching raw link and reports its original callback", asy
     : undefined;
   return { remaining: emitter.listenerCount(mode), removed, calls, registrations };
 };
-const rows = ["direct", "changed-owner", "prior-removal", "chain"].map(mode => ({
-  mode, plain: scenario(new EventEmitter(), mode), hooked: scenario(ipcMain, mode),
-}));
-console.log(JSON.stringify({ rows, hookError: globalThis.__reaElectronActiveSnapshot().hook_error }));
-`);
-  const { rows, hookError } = result as {
-    rows: { mode: string; plain: unknown; hooked: unknown }[];
-    hookError: boolean;
-  };
-  expect(hookError).toBe(false);
-  expect(rows.map(({ mode, plain }) => ({ mode, plain }))).toEqual([
-    {
-      mode: "direct",
-      plain: {
+const scenario = (emitter) => perMode(["direct", "changed-owner", "prior-removal", "chain"], (mode) => run(emitter, mode));
+`),
+  ).toEqual({
+    outcome: {
+      direct: {
         remaining: 1,
         removed: ["original"],
         calls: ["original"],
         registrations: ["original"],
       },
-    },
-    {
-      mode: "changed-owner",
-      plain: { remaining: 1, removed: ["original"], calls: ["original"] },
-    },
-    {
-      mode: "prior-removal",
-      plain: { remaining: 0, removed: ["original", "original"], calls: [] },
-    },
-    {
-      mode: "chain",
-      plain: {
+      "changed-owner": {
+        remaining: 1,
+        removed: ["original"],
+        calls: ["original"],
+      },
+      "prior-removal": {
+        remaining: 0,
+        removed: ["original", "original"],
+        calls: [],
+      },
+      chain: {
         remaining: 2,
         removed: ["original"],
         calls: ["original", "tail"],
       },
     },
-  ]);
-  for (const { mode, plain, hooked } of rows)
-    expect(hooked, mode).toEqual(plain);
+  });
 });
 
 it("preserves native direct-removal cleanup with throwing listener metadata", async () => {
@@ -2082,10 +1983,8 @@ console.log(JSON.stringify({ reads, sameFailure: failure === marker,
 });
 
 it("forwards native direct-removal bookkeeping to the real emitter", async () => {
-  const execution =
-    await runHookScript(`const { EventEmitter } = require("node:events");
-const { ipcMain } = require("electron");
-const scenario = (emitter) => {
+  expect(
+    await compareWithNode(`const scenario = (emitter) => {
   const listener = function original() {};
   const foreign = function foreign() {};
   const payloads = [];
@@ -2098,40 +1997,13 @@ const scenario = (emitter) => {
   const afterRegister = { eventCount: emitter._eventsCount, names: emitter.eventNames().map(String) };
   return { payloads, afterRemoval, afterRegister };
 };
-console.log(JSON.stringify({ plain: scenario(new EventEmitter()), hooked: scenario(ipcMain),
-  hook_error: globalThis.__reaElectronActiveSnapshot().hook_error }));
-`);
-  const result = JSON.parse(execution.stdout) as {
-    readonly plain: {
-      readonly payloads: readonly string[];
-      readonly afterRemoval: {
-        readonly eventCount: number;
-        readonly names: readonly string[];
-      };
-      readonly afterRegister: {
-        readonly eventCount: number;
-        readonly names: readonly string[];
-      };
-    };
-    readonly hooked: {
-      readonly payloads: readonly string[];
-      readonly afterRemoval: {
-        readonly eventCount: number;
-        readonly names: readonly string[];
-      };
-      readonly afterRegister: {
-        readonly eventCount: number;
-        readonly names: readonly string[];
-      };
-    };
-    readonly hook_error: boolean;
-  };
-  expect(result.hook_error).toBe(false);
-  expect(result.hooked).toEqual(result.plain);
-  expect(result.plain).toEqual({
-    payloads: ["foreign"],
-    afterRemoval: { eventCount: 1, names: ["removeListener"] },
-    afterRegister: { eventCount: 2, names: ["removeListener", "after"] },
+`),
+  ).toEqual({
+    outcome: {
+      payloads: ["foreign"],
+      afterRemoval: { eventCount: 1, names: ["removeListener"] },
+      afterRegister: { eventCount: 2, names: ["removeListener", "after"] },
+    },
   });
 });
 
@@ -2199,10 +2071,8 @@ console.log(JSON.stringify({ plain, hooked,
 );
 
 it("keeps listener ownership when native function prototype metadata changes", async () => {
-  const execution =
-    await runHookScript(`const { EventEmitter } = require("node:events");
-const { ipcMain } = require("electron");
-const scenario = (emitter) => {
+  expect(
+    await compareWithNode(`const scenario = (emitter) => {
   const listener = function original() {};
   const foreign = function foreign() {};
   emitter.on("ch", listener);
@@ -2213,23 +2083,13 @@ const scenario = (emitter) => {
   emitter.removeListener("ch", listener);
   return { constructorIsPublicEntry, remaining: emitter.listenerCount("ch") };
 };
-console.log(JSON.stringify({ plain: scenario(new EventEmitter()), hooked: scenario(ipcMain),
-  hook_error: globalThis.__reaElectronActiveSnapshot().hook_error }));
-`);
-  const result = JSON.parse(execution.stdout);
-  expect(result.hook_error).toBe(false);
-  expect(result.hooked).toEqual(result.plain);
-  expect(result.plain).toEqual({
-    constructorIsPublicEntry: true,
-    remaining: 0,
-  });
+`),
+  ).toEqual({ outcome: { constructorIsPublicEntry: true, remaining: 0 } });
 });
 
 it("matches native custom inspection that mutates the raw listener", async () => {
-  const execution =
-    await runHookScript(`const { inspect } = require("node:util");
-const { EventEmitter } = require("node:events");
-const { ipcMain } = require("electron");
+  expect(
+    await compareWithNode(`const { inspect } = require("node:util");
 const scenario = (emitter) => {
   const listener = function original() {};
   const foreign = function foreign() {};
@@ -2246,21 +2106,20 @@ const scenario = (emitter) => {
   return { inspectorReceiverIsRaw, description,
     remaining: emitter.listenerCount("ch") };
 };
-console.log(JSON.stringify({ plain: scenario(new EventEmitter()), hooked: scenario(ipcMain),
-  hook_error: globalThis.__reaElectronActiveSnapshot().hook_error }));
-`);
-  const result = JSON.parse(execution.stdout);
-  expect(result.hook_error).toBe(false);
-  expect(result.hooked).toEqual(result.plain);
-  expect(result.plain).toEqual({
-    inspectorReceiverIsRaw: true,
-    description: "listener inspected",
-    remaining: 0,
+`),
+  ).toEqual({
+    outcome: {
+      inspectorReceiverIsRaw: true,
+      description: "listener inspected",
+      remaining: 0,
+    },
   });
 });
 
 it("keeps native removal outcomes when listener ownership is opaque", async () => {
-  const result = await runIpcHookFixture(`const scenario = (emitter, mode) => {
+  expect(
+    await compareWithNode(
+      `const run = (emitter, mode) => {
   const listener = function original() {};
   emitter.on(mode, listener);
   emitter.on(mode, function later() {});
@@ -2286,36 +2145,20 @@ it("keeps native removal outcomes when listener ownership is opaque", async () =
   }
   return { remaining: emitter.listenerCount(mode), reads, failure };
 };
-const modes = ["revoked-array", "opaque-later"];
-const rows = modes.map(mode => ({
-  mode, plain: scenario(new EventEmitter(), mode), hooked: scenario(ipcMain, mode),
-}));
-const snapshot = globalThis.__reaElectronActiveSnapshot();
-console.log(JSON.stringify({ rows, hookError: snapshot.hook_error,
-  gaps: snapshot.events.filter(event => event.kind === "ipc-observation-gap"),
-}));
-`);
-  const { rows, gaps, hookError } = result as {
-    rows: { mode: string; plain: unknown; hooked: unknown }[];
-    gaps: unknown[];
-    hookError: boolean;
-  };
-  expect(hookError).toBe(false);
-  expect(rows.map(({ mode, plain }) => ({ mode, plain }))).toEqual([
-    {
-      mode: "revoked-array",
-      plain: {
+const scenario = (emitter) => perMode(["revoked-array", "opaque-later"], (mode) => run(emitter, mode));
+`,
+      `recorded("ipc-observation-gap")`,
+    ),
+  ).toEqual({
+    outcome: {
+      "revoked-array": {
         remaining: 2,
         reads: 0,
         failure: { name: "TypeError", message: expect.any(String) },
       },
+      "opaque-later": { remaining: 1, reads: 1, failure: null },
     },
-    { mode: "opaque-later", plain: { remaining: 1, reads: 1, failure: null } },
-  ]);
-  for (const { mode, plain, hooked } of rows)
-    expect(hooked, mode).toEqual(plain);
-  expect(gaps).toEqual(
-    ["revoked-array", "opaque-later"].map((channel) =>
+    observed: ["revoked-array", "opaque-later"].map((channel) =>
       expect.objectContaining({
         kind: "ipc-observation-gap",
         event: "listener-removal",
@@ -2326,7 +2169,7 @@ console.log(JSON.stringify({ rows, hookError: snapshot.hook_error,
         error: false,
       }),
     ),
-  );
+  });
 });
 
 it("preserves pre-hook removeListener decorator receiver and callback identity", async () => {
@@ -2688,10 +2531,8 @@ console.log(JSON.stringify({
 });
 
 it("does not coerce object channels before native listener removal", async () => {
-  const execution =
-    await runHookScript(`const { EventEmitter } = require("node:events");
-const { ipcMain } = require("electron");
-const scenario = (emitter) => {
+  expect(
+    await compareWithNode(`const scenario = (emitter) => {
   let conversions = 0;
   const listener = () => {};
   emitter.on("ch", listener);
@@ -2702,30 +2543,13 @@ const scenario = (emitter) => {
   emitter.removeListener(channel, listener);
   return { conversions, remaining: emitter.listenerCount("ch") };
 };
-console.log(JSON.stringify({ plain: scenario(new EventEmitter()), hooked: scenario(ipcMain),
-  hook_error: globalThis.__reaElectronActiveSnapshot().hook_error }));
-`);
-  const result = JSON.parse(execution.stdout) as {
-    readonly plain: {
-      readonly conversions: number;
-      readonly remaining: number;
-    };
-    readonly hooked: {
-      readonly conversions: number;
-      readonly remaining: number;
-    };
-    readonly hook_error: boolean;
-  };
-  expect(result.hook_error).toBe(false);
-  expect(result.hooked).toEqual(result.plain);
-  expect(result.plain).toEqual({ conversions: 1, remaining: 0 });
+`),
+  ).toEqual({ outcome: { conversions: 1, remaining: 0 } });
 });
 
 it("removes observed ipcMain registrations after the public listener link is deleted", async () => {
-  const execution =
-    await runHookScript(`const { EventEmitter } = require("node:events");
-const { ipcMain } = require("electron");
-const scenario = (emitter) => {
+  expect(
+    await compareWithNode(`const scenario = (emitter) => {
   const listener = () => {};
   const removed = [];
   const nativeRemove = emitter.removeListener;
@@ -2741,40 +2565,14 @@ const scenario = (emitter) => {
   emitter.removeListener = nativeRemove;
   return { seenOriginal, remaining: emitter.listenerCount("ch"), removed };
 };
-process.stdout.write(JSON.stringify({
-  plain: scenario(new EventEmitter()),
-  hooked: scenario(ipcMain),
-  hook_error: globalThis.__reaElectronActiveSnapshot().hook_error,
-}) + "\\n");
-`);
-  const result = JSON.parse(
-    execution.stdout.trim().split("\n").at(-1) ?? "null",
-  ) as {
-    readonly plain: {
-      readonly seenOriginal: boolean;
-      readonly remaining: number;
-      readonly removed: readonly boolean[];
-    };
-    readonly hooked: {
-      readonly seenOriginal: boolean;
-      readonly remaining: number;
-      readonly removed: readonly boolean[];
-    };
-    readonly hook_error: boolean;
-  };
-  expect(result.hook_error).toBe(false);
-  expect(result.hooked).toEqual(result.plain);
-  expect(result.plain).toEqual({
-    seenOriginal: true,
-    remaining: 0,
-    removed: [true],
-  });
+`),
+  ).toEqual({ outcome: { seenOriginal: true, remaining: 0, removed: [true] } });
 });
 
 it("preserves native bulk removal and the original error when listener metadata throws", async () => {
-  const result =
-    await runIpcHookFixture(`const scenario = (emitter, decorated) => {
-  const channel = decorated ? "decorated" : "direct";
+  expect(
+    await compareWithNode(`const run = (emitter, channel) => {
+  const decorated = channel === "decorated";
   const listener = function original() {};
   const failure = new Error("metadata getter");
   const removals = [];
@@ -2802,39 +2600,25 @@ it("preserves native bulk removal and the original error when listener metadata 
   }
   return { reads, sameFailure, remaining: emitter.listenerCount(channel), removals };
 };
-const rows = [false, true].map(decorated => ({
-  decorated, plain: scenario(new EventEmitter(), decorated), hooked: scenario(ipcMain, decorated),
-}));
-console.log(JSON.stringify({ rows, hookError: globalThis.__reaElectronActiveSnapshot().hook_error }));
-`);
-  const { rows, hookError } = result as {
-    hookError: boolean;
-    rows: {
-      decorated: boolean;
-      plain: Record<string, unknown>;
-      hooked: Record<string, unknown>;
-    }[];
-  };
-  expect(hookError).toBe(false);
-  expect(rows.map(({ decorated }) => decorated)).toEqual([false, true]);
-  for (const { decorated, plain, hooked } of rows) {
-    expect(plain).toEqual({
-      reads: 1,
-      sameFailure: true,
-      remaining: 0,
-      removals: decorated
-        ? [{ receiverIsEmitter: true, callbackIsOriginal: true }]
-        : [],
-    });
-    expect(hooked).toEqual(plain);
-  }
+const scenario = (emitter) => perMode(["direct", "decorated"], (channel) => run(emitter, channel));
+`),
+  ).toEqual({
+    outcome: {
+      direct: { reads: 1, sameFailure: true, remaining: 0, removals: [] },
+      decorated: {
+        reads: 1,
+        sameFailure: true,
+        remaining: 0,
+        removals: [{ receiverIsEmitter: true, callbackIsOriginal: true }],
+      },
+    },
+  });
 });
 
 it("preserves direct removeListener and off cleanup for changed or deleted raw listener links", async () => {
-  const execution =
-    await runHookScript(`const { EventEmitter } = require("node:events");
-const { ipcMain } = require("electron");
-const scenario = (emitter, method, link) => {
+  const removed = { remaining: 0, returnedEmitter: true };
+  expect(
+    await compareWithNode(`const run = (emitter, method, link) => {
   const channel = method + "-" + link;
   const listener = () => {};
   emitter.on(channel, listener);
@@ -2844,31 +2628,13 @@ const scenario = (emitter, method, link) => {
   const returned = emitter[method](channel, listener);
   return { remaining: emitter.listenerCount(channel), returnedEmitter: returned === emitter };
 };
-const outcomes = {};
-for (const method of ["removeListener", "off"]) {
-  outcomes[method] = {};
-  for (const link of ["changed", "deleted"]) {
-    outcomes[method][link] = {
-      plain: scenario(new EventEmitter(), method, link),
-      hooked: scenario(ipcMain, method, link),
-    };
-  }
-}
-console.log(JSON.stringify({
-  outcomes,
-  hook_error: globalThis.__reaElectronActiveSnapshot().hook_error,
-}));
-`);
-  const removed = { remaining: 0, returnedEmitter: true };
-  const unchangedNativeOutcome = {
-    changed: { plain: removed, hooked: removed },
-    deleted: { plain: removed, hooked: removed },
-  };
-  expect(JSON.parse(execution.stdout)).toEqual({
-    hook_error: false,
-    outcomes: {
-      removeListener: unchangedNativeOutcome,
-      off: unchangedNativeOutcome,
+const scenario = (emitter) => perMode(["removeListener", "off"], (method) =>
+  perMode(["changed", "deleted"], (link) => run(emitter, method, link)));
+`),
+  ).toEqual({
+    outcome: {
+      removeListener: { changed: removed, deleted: removed },
+      off: { changed: removed, deleted: removed },
     },
   });
 });

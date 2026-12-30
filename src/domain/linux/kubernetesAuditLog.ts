@@ -355,7 +355,8 @@ class KubernetesAuditScanner extends AuditLogLines {
     }
     if (parsed.depthLimited) this.#depthLimitedLines += 1;
     const { borrowedFields: value } = parsed;
-    if (typeof value.auditID !== "string") {
+    const auditId = typeof value.auditID === "string" ? value.auditID : null;
+    if (auditId === null && !parsed.auditIdOmitted) {
       this.#diagnose(
         "JSON value is not a Kubernetes audit event (no auditID)",
         line,
@@ -367,7 +368,7 @@ class KubernetesAuditScanner extends AuditLogLines {
       this.#diagnose("audit event names an unknown stage", line);
       return;
     }
-    this.#record(parsed, value.auditID, stage, {
+    this.#record(parsed, auditId, stage, {
       offset,
       length: lineBytes.length,
     });
@@ -391,7 +392,7 @@ class KubernetesAuditScanner extends AuditLogLines {
 
   #record(
     parsed: Extract<KubernetesAuditLineParse, { kind: "event" }>,
-    auditId: string,
+    auditId: string | null,
     stage: KubernetesAuditStage,
     sourceRange: NonNullable<KubernetesAuditStageRecord["source_range"]>,
   ): void {
@@ -411,11 +412,14 @@ class KubernetesAuditScanner extends AuditLogLines {
     else if (!suppressFields && typeof event.verb === "string")
       this.#countVerb(event.verb);
     this.#stageCounts.set(stage, (this.#stageCounts.get(stage) ?? 0) + 1);
+    if (auditId === null || auditId.length > MAX_SAMPLE_KEY_UNITS) {
+      this.#unsampledEventLines += 1;
+      return;
+    }
     const sampled = this.#sample.get(auditId);
     if (
       sampled === undefined &&
-      (this.#sample.size >= KUBERNETES_AUDIT_INLINE_EVENT_LIMIT ||
-        auditId.length > MAX_SAMPLE_KEY_UNITS)
+      this.#sample.size >= KUBERNETES_AUDIT_INLINE_EVENT_LIMIT
     ) {
       this.#unsampledEventLines += 1;
       return;

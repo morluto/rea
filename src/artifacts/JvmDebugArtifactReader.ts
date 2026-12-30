@@ -1,5 +1,5 @@
 import {
-  operationZipMemberCount,
+  runtimeArtifactMemberCount,
   zipMemberCountConstraint,
 } from "../config/artifactMemberCount.js";
 import { JVM_DEBUG_METADATA_OPERATION } from "../domain/java/jvmDebugMetadataReport.js";
@@ -82,9 +82,10 @@ const readClassFromJar = async (
       "unavailable",
       "The JAR directory has incomplete coverage.",
     );
+  const manifest = reader.formatMetadata();
   const selected = selectJarClassMembers(
     entries,
-    reader.formatMetadata()?.multi_release ?? null,
+    manifest?.kind === "jar-manifest" ? manifest.multi_release : null,
     selection,
   );
   if (!selected.ok)
@@ -137,7 +138,7 @@ const readJar = async (
   environment: Readonly<NodeJS.ProcessEnv>,
   signal?: AbortSignal,
 ): Promise<SelectedJvmArtifact> => {
-  const memberCount = operationZipMemberCount(environment);
+  const memberCount = runtimeArtifactMemberCount(environment);
   const path = await resolveArtifactSourcePath(selectedPath);
   const root = await openRootArtifact(path, resources, signal);
   const reader = new ZipArtifactReader(path, "jar", {
@@ -235,4 +236,4 @@ export const readJvmDebugArtifact = async (
       bytes,
       selectedEntry: null,
     };
-  });
+  }, signal);

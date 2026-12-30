@@ -1,4 +1,3 @@
-import { machoCpuSubtypeBase } from "./machoCpuIdentity.js";
 import {
   MACHO_ARCHITECTURE_POLICIES,
   type MachoArchitecturePolicy,
@@ -23,39 +22,6 @@ const SUBTYPES_BY_NAME: ReadonlyMap<
 
 const subtypeNamed = (policy: MachoArchitecturePolicy, name: string) =>
   SUBTYPES_BY_NAME.get(policy)?.get(name);
-
-const codeSignArchitectureName = (
-  cpuType: number,
-  cpuSubtype: number,
-): string | undefined => {
-  const capabilities = (cpuSubtype >>> 24) & 0xff;
-  const base = machoCpuSubtypeBase(cpuSubtype);
-  if (
-    capabilities !== 0 &&
-    !(cpuType === 0x0100000c && base === 2 && (capabilities & 0xf0) === 0x80) &&
-    !(cpuType === 0x01000007 && base === 3 && capabilities === 0x80)
-  )
-    return undefined;
-  return Object.values(MACHO_ARCHITECTURE_POLICIES)
-    .find((policy) => policy.cpuType === cpuType)
-    ?.subtypes.find(({ subtype }) => subtype === base)?.name;
-};
-
-export const machoKnownCodeSignSelector = (
-  slices: readonly { readonly cpuType: number; readonly cpuSubtype: number }[],
-  index: number,
-): string | undefined => {
-  const slice = slices[index];
-  if (slice === undefined) return undefined;
-  const base = machoCpuSubtypeBase(slice.cpuSubtype);
-  return slices.findIndex(
-    (other) =>
-      other.cpuType === slice.cpuType &&
-      machoCpuSubtypeBase(other.cpuSubtype) === base,
-  ) === index
-    ? codeSignArchitectureName(slice.cpuType, slice.cpuSubtype)
-    : undefined;
-};
 
 const selectPreferredArchitecture = (
   policy: MachoArchitecturePolicy,

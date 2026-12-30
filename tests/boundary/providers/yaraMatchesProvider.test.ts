@@ -8,6 +8,7 @@ import {
   rename,
   rm,
   stat,
+  truncate,
   writeFile,
   type FileHandle,
 } from "node:fs/promises";
@@ -28,7 +29,6 @@ import {
   YARA_SETTING_BOUNDS,
   yaraMatchesSchema,
 } from "../../../src/domain/yara/yaraMatches.js";
-import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
 import { cleanupOwnedProcessGroup } from "../../../src/process/ProcessOwnership.js";
 import {
@@ -51,6 +51,7 @@ import {
 } from "../../fixtures/yara/yaraXRecordings.js";
 import { yaraImplementationOf } from "../../../src/yara/YaraProviderIdentity.js";
 import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
 
 const it = test.skipIf(process.platform === "win32");
 
@@ -1126,23 +1127,17 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     await writeFile(second, secondText);
     const secondStat = await stat(second, { bigint: true });
     let closeAttempts = 0;
-    const nativeClose = OwnedFileHandle.prototype.close;
-    const closeSpy = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        if (this.handle.fd >= 0) {
-          const current = await this.handle.stat({ bigint: true });
-          if (
-            current.dev === secondStat.dev &&
-            current.ino === secondStat.ino
-          ) {
-            closeAttempts += 1;
-            if (closeAttempts === 1)
-              throw new Error("injected rule source handle close failure");
-          }
+    const closeSpy = interceptFileCloses(async ({ owner, close }) => {
+      if (owner.handle.fd >= 0) {
+        const current = await owner.handle.stat({ bigint: true });
+        if (current.dev === secondStat.dev && current.ino === secondStat.ino) {
+          closeAttempts += 1;
+          if (closeAttempts === 1)
+            throw new Error("injected rule source handle close failure");
         }
-        return nativeClose.call(this);
-      });
+      }
+      return close();
+    });
     const service = stubService(command, {
       ...process.env,
       YARA_STUB_MODE: "match",
@@ -1183,23 +1178,17 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     const { command, sample, rule } = await fixture("match");
     const sampleStat = await stat(sample, { bigint: true });
     let closeAttempts = 0;
-    const nativeClose = OwnedFileHandle.prototype.close;
-    const closeSpy = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        if (this.handle.fd >= 0) {
-          const current = await this.handle.stat({ bigint: true });
-          if (
-            current.dev === sampleStat.dev &&
-            current.ino === sampleStat.ino
-          ) {
-            closeAttempts += 1;
-            if (closeAttempts === 1)
-              throw new Error("injected target source handle close failure");
-          }
+    const closeSpy = interceptFileCloses(async ({ owner, close }) => {
+      if (owner.handle.fd >= 0) {
+        const current = await owner.handle.stat({ bigint: true });
+        if (current.dev === sampleStat.dev && current.ino === sampleStat.ino) {
+          closeAttempts += 1;
+          if (closeAttempts === 1)
+            throw new Error("injected target source handle close failure");
         }
-        return nativeClose.call(this);
-      });
+      }
+      return close();
+    });
     const service = stubService(command, {
       ...process.env,
       YARA_STUB_MODE: "match",
@@ -1361,6 +1350,35 @@ describe("inspect_yara_matches with a yara stand-in", () => {
       },
     });
   });
+
+  it.each(["rule", "sample"] as const)(
+    "keeps a %s file above 64 GiB out of parameter recovery",
+    async (input) => {
+      const { sample, rule, service, args } = await fixture("match");
+      const path = input === "rule" ? rule : sample;
+      const maximum = 64 * 1024 ** 3;
+      await truncate(path, maximum + 1);
+      const failed = await refusal(
+        service.inspect({ path: sample, rule_paths: [rule] }),
+      );
+      const projected = projectAnalysisError(failed);
+      expect(projected.details).not.toHaveProperty("limit");
+      expect(projected).toMatchObject({
+        code: "resource_constraint",
+        message: expect.stringContaining(path),
+        details: {
+          resource: "file-size",
+          reported_limits: {
+            boundary: "max_file_bytes",
+            maximum: 2 * 1024 ** 3,
+            required: String(maximum + 1),
+          },
+          refusal: { kind: "fixed_ceiling", limit: maximum, unit: "bytes" },
+        },
+      });
+      await expect(readFile(args)).rejects.toMatchObject({ code: "ENOENT" });
+    },
+  );
 
   it("refuses a scanned file larger than max_file_bytes with required_value", async () => {
     const { sample, rule, service } = await fixture("match");

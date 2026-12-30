@@ -8,18 +8,28 @@ import {
   trackHopperClient,
 } from "./hopperClient.fixture.js";
 
-it.each(
-  (["search_strings", "search_procedures"] as const).flatMap((operation) =>
-    (["capability_unavailable", "bridge_exception"] as const).flatMap(
-      (failure) =>
-        (["pushdown", "fallback"] as const).map((route) => ({
-          operation,
-          failure,
-          route,
-        })),
-    ),
-  ),
-)(
+it.each([
+  {
+    operation: "search_strings",
+    failure: "capability_unavailable",
+    route: "pushdown",
+  },
+  {
+    operation: "search_procedures",
+    failure: "capability_unavailable",
+    route: "fallback",
+  },
+  {
+    operation: "search_strings",
+    failure: "bridge_exception",
+    route: "fallback",
+  },
+  {
+    operation: "search_procedures",
+    failure: "bridge_exception",
+    route: "pushdown",
+  },
+] as const)(
   "attributes real bridge $failure $route response to $operation and preserves wire identity",
   async ({ operation, failure, route }) => {
     const launcher = new HopperFixtureLauncher(

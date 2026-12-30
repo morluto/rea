@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { lookupDotnetDepsDll, parseDotnetDepsJson } from "./depsManifest.js";
+import { parseDotnetDepsJson } from "./depsManifest.js";
 
 const SAMPLE_DEPS_JSON = JSON.stringify({
   runtimeTarget: {
@@ -33,7 +33,7 @@ const SAMPLE_DEPS_JSON = JSON.stringify({
 });
 
 describe("depsManifest", () => {
-  it("parses .deps.json targets and looks up a deployed DLL's NuGet package and asset path", () => {
+  it("retains each runtime DLL with its package and asset path", () => {
     const parsed = parseDotnetDepsJson(SAMPLE_DEPS_JSON);
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
@@ -43,12 +43,14 @@ describe("depsManifest", () => {
     );
     expect(parsed.value.manifest.targets).toEqual([".NETCoreApp,Version=v6.0"]);
 
-    expect(
-      lookupDotnetDepsDll(
-        parsed.value.manifest,
-        "Microsoft.ApplicationInsights.dll",
-      ),
-    ).toEqual([
+    expect(parsed.value.manifest.assets).toEqual([
+      {
+        target: ".NETCoreApp,Version=v6.0",
+        library: "MSBuild/17.3.4",
+        asset_path: "MSBuild.dll",
+        file_name: "MSBuild.dll",
+        asset_kind: "runtime",
+      },
       {
         target: ".NETCoreApp,Version=v6.0",
         library: "Microsoft.ApplicationInsights/2.20.0",
@@ -104,21 +106,30 @@ describe("depsManifest", () => {
     const parsed = parseDotnetDepsJson(portable);
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
-    expect(lookupDotnetDepsDll(parsed.value.manifest, "e_sqlite3.dll")).toEqual(
-      [
-        {
-          target: ".NETCoreApp,Version=v8.0",
-          library: "SQLitePCLRaw.lib.e_sqlite3/2.1.8",
-          asset_path: "runtimes/win-x64/native/e_sqlite3.dll",
-          file_name: "e_sqlite3.dll",
-          asset_kind: "native",
-        },
-      ],
-    );
-    expect(
-      lookupDotnetDepsDll(parsed.value.manifest, "Strings.resources.dll")[0]
-        ?.asset_kind,
-    ).toBe("resource");
+    const library = {
+      target: ".NETCoreApp,Version=v8.0",
+      library: "SQLitePCLRaw.lib.e_sqlite3/2.1.8",
+    };
+    expect(parsed.value.manifest.assets).toEqual([
+      {
+        ...library,
+        asset_path: "runtimes/win-x64/native/e_sqlite3.dll",
+        file_name: "e_sqlite3.dll",
+        asset_kind: "native",
+      },
+      {
+        ...library,
+        asset_path: "runtimes/linux-x64/lib/net8.0/Helper.dll",
+        file_name: "Helper.dll",
+        asset_kind: "runtime",
+      },
+      {
+        ...library,
+        asset_path: "runtimes/fr/resources/Strings.resources.dll",
+        file_name: "Strings.resources.dll",
+        asset_kind: "resource",
+      },
+    ]);
   });
 
   it("charges malformed entry diagnostics against maxRetainedBytes", () => {
@@ -155,6 +166,64 @@ describe("depsManifest", () => {
     if (!parsed.ok) return;
     expect(parsed.value.manifest.assets).toEqual([]);
     expect(parsed.value.diagnostics.length).toBe(2);
+  });
+});
+
+describe("depsManifest empty runtime groups", () => {
+  it("omits empty runtime groups without charging their placeholders as files", () => {
+    const runtimeTargets = {
+      "runtime/unix/lib/_._": { rid: "unix", assetType: "runtime" },
+      "runtime/win/native/_._": { rid: "win", assetType: "native" },
+      "runtimes/osx/lib/net8.0/Core.dll": { rid: "osx", assetType: "runtime" },
+    };
+    const text = JSON.stringify({
+      targets: { "net8.0": { "Demo/1.0": { runtimeTargets } } },
+    });
+    for (const budget of [undefined, 768]) {
+      expect(parseDotnetDepsJson(text, budget)).toMatchObject({
+        ok: true,
+        value: {
+          manifest: {
+            targets: ["net8.0"],
+            assets: [{ file_name: "Core.dll", asset_kind: "runtime" }],
+          },
+          diagnostics: [],
+        },
+      });
+    }
+  });
+
+  it("limits the empty group convention to runtime and native runtimeTargets", () => {
+    const library = {
+      runtime: { "lib/_._": {} },
+      native: { "native/_._": {} },
+      runtimeTargets: {
+        "custom\\win\\_._": { assetType: "native" },
+        "fr/_._": { assetType: "resources" },
+        "lib/_._.dll": { assetType: "runtime" },
+        "other/_._": {},
+      },
+    };
+    const parsed = parseDotnetDepsJson(
+      JSON.stringify({ targets: { T: { lib: library } } }),
+    );
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(
+      parsed.value.manifest.assets.map(({ asset_path }) => asset_path),
+    ).toEqual(["lib/_._", "native/_._", "fr/_._", "lib/_._.dll"]);
+    expect(parsed.value.diagnostics).toEqual([
+      expect.stringContaining("other/_._"),
+    ]);
+  });
+
+  it("refunds a superseded diagnostic when the last entry marks an empty runtime group", () => {
+    const text =
+      '{"targets":{"T":{"lib":{"runtimeTargets":{"_._":{},"_._":{"assetType":"runtime"}}}}}}';
+    expect(parseDotnetDepsJson(text)).toMatchObject({
+      ok: true,
+      value: { manifest: { assets: [] }, diagnostics: [], diagnosticsBytes: 0 },
+    });
   });
 });
 
@@ -220,18 +289,20 @@ describe("depsManifest streaming bounds and syntax", () => {
     });
   });
 
-  it("credits the previous runtime target when checking its replacement", () => {
-    const json =
-      '{"runtimeTarget":{"name":"v1"},"runtimeTarget":{"name":"\\uD83D\\uDE00x"},"targets":{}}';
-    expect(parseDotnetDepsJson(json, 6)).toMatchObject({
-      ok: true,
-      value: { manifest: { runtime_target: "😀x" } },
-    });
-    expect(parseDotnetDepsJson(json, 5)).toMatchObject({
-      ok: false,
-      error: { kind: "limit" },
-    });
-  });
+  it.each(['{"name":"\\uD83D\\uDE00x"}', '"\\uD83D\\uDE00x"'])(
+    "credits the previous runtime target when replacing it with %s",
+    (replacement) => {
+      const json = `{"runtimeTarget":{"name":"v1"},"runtimeTarget":${replacement},"targets":{}}`;
+      expect(parseDotnetDepsJson(json, 6)).toMatchObject({
+        ok: true,
+        value: { manifest: { runtime_target: "😀x" } },
+      });
+      expect(parseDotnetDepsJson(json, 5)).toMatchObject({
+        ok: false,
+        error: { kind: "limit" },
+      });
+    },
+  );
 
   it("replaces duplicate target, library, section, and asset keys with final values", () => {
     const duplicateJson =

@@ -28,6 +28,17 @@ it.each([
   },
 );
 
+it.each([" ", "\t"])(
+  "reports internal Debian version whitespace %j",
+  (space) => {
+    const raw = `1:1.2${space}beta-3`;
+    expect(parseDebianVersion(` ${raw} `)).toEqual({
+      version: { raw, epoch: 1, upstream: `1.2${space}beta`, revision: "3" },
+      issue: "Version contains internal whitespace.",
+    });
+  },
+);
+
 it("parses relationship alternatives, operators, and architecture qualifiers", () => {
   expect(parseDebianDependency("libc6 (>= 2.34)")).toEqual({
     name: "libc6",
@@ -92,6 +103,59 @@ it("parses relationship alternatives, operators, and architecture qualifiers", (
     ],
   ]);
 });
+
+it("reads the obsolete < and > operators as dpkg does and keeps what was written", () => {
+  const unrestricted = { arch_qualifier: null, arch_restriction: null };
+  expect(
+    parseDebianRelationshipField(
+      "libold (< 2.0), libnew (>1:1.0-2) | libalt (>= 1.0), libbad (<> 3.0)",
+    ),
+  ).toEqual({
+    groups: [
+      [
+        {
+          ...unrestricted,
+          name: "libold",
+          operator: "<=",
+          obsolete_operator: "<",
+          version: "2.0",
+        },
+      ],
+      [
+        {
+          ...unrestricted,
+          name: "libnew",
+          operator: ">=",
+          obsolete_operator: ">",
+          version: "1:1.0-2",
+        },
+        {
+          ...unrestricted,
+          name: "libalt",
+          operator: ">=",
+          version: "1.0",
+        },
+      ],
+    ],
+    unreadCount: 1,
+    firstUnread: "libbad (<> 3.0)",
+  });
+});
+
+it.each(["==", "=>", "<<<", ">>>", "<=>", "<= >", "> >", "= ="])(
+  "does not split %s into a valid comparison and a version",
+  (operator) => {
+    const malformed = `libold (${operator}2.0)`;
+    const field = parseDebianRelationshipField(
+      `${malformed} | libnew (>= 1.0)`,
+    );
+    expect(field).toMatchObject({
+      groups: [[{ name: "libnew", operator: ">=", version: "1.0" }]],
+      unreadCount: 1,
+      firstUnread: malformed,
+    });
+  },
+);
 
 it("classifies ar member roles and compression from stored names", () => {
   expect(debArMemberRole("debian-binary")).toBe("debian-binary");

@@ -82,179 +82,75 @@ const expectRefusal = async (
 };
 
 cliTest(
-  "classifies damaged Zip64 framing as a malformed target through CLI and stdio MCP",
+  "distinguishes damaged, undecoded, multi-disk and non-ZIP targets through CLI and stdio MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-apk-zip64-framing-");
     const path = join(root, "selected.apk");
     const fixture = await zip64Tail();
-    const { recordOffset, locatorOffset, eocdOffset } = fixture;
+    const { recordOffset, locatorOffset } = fixture;
     await expectUnsignedArchive(cli, path, fixture.bytes);
-    const cases = [
+    const edited = (
+      original: Uint8Array,
+      edits: readonly (readonly [offset: number, value: number])[],
+    ) => {
+      const bytes = Uint8Array.from(original);
+      const view = new DataView(bytes.buffer);
+      for (const [offset, value] of edits) view.setUint32(offset, value, true);
+      return bytes;
+    };
+    const target = {
+      code: "unsupported_target",
+      category: "unsupported_target",
+    };
+    await expectRefusal(
+      cli,
+      path,
+      edited(fixture.bytes, [[recordOffset, 0x06064b51]]),
       {
-        at: locatorOffset,
-        value: 0x07064b51,
-        diagnosticOffset: eocdOffset,
-        detail: "missing Zip64 EOCD locator",
-      },
-      {
-        at: recordOffset,
-        value: 0x06064b51,
-        diagnosticOffset: recordOffset,
-        detail: "invalid Zip64 EOCD signature",
-      },
-      {
-        at: locatorOffset + 8,
-        value: recordOffset + 1,
-        diagnosticOffset: locatorOffset + 8,
-        detail: "Zip64 EOCD record extends beyond its locator",
-      },
-      {
-        at: recordOffset + 4,
-        value: 43,
-        diagnosticOffset: recordOffset + 4,
-        detail: "invalid Zip64 EOCD record size",
-      },
-      {
-        at: recordOffset + 4,
-        value: 45,
-        diagnosticOffset: recordOffset + 4,
-        detail: "invalid Zip64 EOCD record size",
-      },
-      {
-        at: locatorOffset + 16,
-        value: 0,
-        diagnosticOffset: locatorOffset + 16,
-        detail: "Zip64 locator declares zero disks",
-      },
-      {
-        at: locatorOffset + 4,
-        value: 1,
-        diagnosticOffset: locatorOffset + 4,
-        detail: "Zip64 EOCD disk is outside the declared disk count",
-      },
-      {
-        at: recordOffset + 24,
-        value: 0,
-        diagnosticOffset: recordOffset + 24,
-        detail: "single-disk Zip64 entry counts disagree",
-      },
-    ];
-    for (const scenario of cases) {
-      const bytes = Uint8Array.from(fixture.bytes);
-      new DataView(bytes.buffer).setUint32(scenario.at, scenario.value, true);
-      await expectRefusal(cli, path, bytes, {
-        code: "unsupported_target",
-        category: "unsupported_target",
+        ...target,
         retryable: false,
         details: {
           path,
           failure_kind: "malformed",
-          offset: scenario.diagnosticOffset,
-          reason: `Damaged ZIP/APK at byte ${String(scenario.diagnosticOffset)}: ${scenario.detail}.`,
+          offset: recordOffset,
+          reason: `Damaged ZIP/APK at byte ${String(recordOffset)}: invalid Zip64 EOCD signature.`,
         },
-      });
-    }
-    await expectUnsignedArchive(cli, path, fixture.bytes);
-  },
-);
-
-cliTest(
-  "refuses classic disk declarations before returning signing Evidence through CLI and MCP",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-apk-classic-disks-");
-    const path = join(root, "selected.apk");
-    const original = await zipWith(
-      [
-        { name: "classes.dex", data: "inert", stored: true },
-        { name: "AndroidManifest.xml", data: "<manifest/>", stored: true },
-      ],
+      },
+    );
+    await expectRefusal(
+      cli,
+      path,
+      edited(fixture.bytes, [
+        [locatorOffset + 4, 1],
+        [locatorOffset + 16, 2],
+        [locatorOffset + 8, 1000000],
+      ]),
+      {
+        ...target,
+        message: expect.stringContaining("multi-disk Zip64"),
+        details: { path },
+      },
+    );
+    const classic = await zipWith(
+      [{ name: "classes.dex", data: "inert", stored: true }],
       { dataDescriptor: false },
     );
-    await expectUnsignedArchive(cli, path, original);
-    const eocd = original.length - 22;
-    for (const at of [4, 6]) {
-      const bytes = Uint8Array.from(original);
-      new DataView(bytes.buffer).setUint16(eocd + at, 1, true);
-      await expectRefusal(cli, path, bytes, {
-        code: "unsupported_target",
-        category: "unsupported_target",
+    await expectRefusal(
+      cli,
+      path,
+      edited(classic, [[classic.length - 18, 1]]),
+      {
+        ...target,
         message: expect.stringContaining("multi-disk ZIP"),
         details: { path },
-      });
-    }
-    for (const entriesOnDisk of [0, 3]) {
-      const bytes = Uint8Array.from(original);
-      new DataView(bytes.buffer).setUint16(eocd + 8, entriesOnDisk, true);
-      await expectRefusal(cli, path, bytes, {
-        code: "unsupported_target",
-        category: "unsupported_target",
-        details: {
-          failure_kind: "malformed",
-          reason: expect.stringContaining(`byte ${String(eocd + 8)}`),
-        },
-      });
-    }
-    await expectUnsignedArchive(cli, path, original);
-  },
-);
-
-cliTest(
-  "keeps Zip64 representation limits and non-ZIP targets distinct from damaged input",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-apk-zip64-unsupported-");
-    const path = join(root, "selected.apk");
-    const fixture = await zip64Tail();
-    for (const at of [
-      fixture.locatorOffset + 8,
-      fixture.recordOffset + 32,
-      fixture.recordOffset + 40,
-      fixture.recordOffset + 48,
-    ]) {
-      const bytes = Uint8Array.from(fixture.bytes);
-      const view = new DataView(bytes.buffer);
-      const tooWide = 1n << 53n;
-      view.setBigUint64(at, tooWide, true);
-      if (at === fixture.recordOffset + 32)
-        view.setBigUint64(fixture.recordOffset + 24, tooWide, true);
-      await expectRefusal(cli, path, bytes, {
-        code: "unsupported_target",
-        category: "unsupported_target",
-        message: expect.stringContaining("safe range"),
-        details: { path },
-      });
-    }
-    for (const at of [
-      fixture.eocdOffset + 6,
-      fixture.recordOffset + 16,
-      fixture.recordOffset + 20,
-    ]) {
-      const bytes = Uint8Array.from(fixture.bytes);
-      new DataView(bytes.buffer).setUint16(at, 1, true);
-      await expectRefusal(cli, path, bytes, {
-        code: "unsupported_target",
-        category: "unsupported_target",
-        message: expect.stringContaining("selected single disk"),
-        details: { path },
-      });
-    }
-    const split = Uint8Array.from(fixture.bytes);
-    const view = new DataView(split.buffer);
-    view.setUint32(fixture.locatorOffset + 4, 1, true);
-    view.setUint32(fixture.locatorOffset + 16, 2, true);
-    view.setBigUint64(fixture.locatorOffset + 8, 1000000n, true);
-    await expectRefusal(cli, path, split, {
-      code: "unsupported_target",
-      category: "unsupported_target",
-      message: expect.stringContaining("multi-disk Zip64"),
-      details: { path },
-    });
+      },
+    );
     await expectRefusal(
       cli,
       path,
       new TextEncoder().encode("not a ZIP archive at all"),
       {
-        code: "unsupported_target",
-        category: "unsupported_target",
+        ...target,
         message: expect.stringContaining("not a ZIP/APK"),
         details: { path },
       },

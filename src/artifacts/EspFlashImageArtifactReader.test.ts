@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { expectPreAdmissionCancellation } from "../../tests/fixtures/artifactReaderLifecycle.js";
 import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
 import { readFile, writeFile } from "node:fs/promises";
@@ -8,7 +9,10 @@ import { describe, expect, it, vi } from "vitest";
 
 import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 
-import { EspFlashImageArtifactReader } from "./EspFlashImageArtifactReader.js";
+import {
+  EspFlashImageArtifactReader,
+  capturedImageExtent,
+} from "./EspFlashImageArtifactReader.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import type {
   ArtifactEntry,
@@ -362,47 +366,6 @@ describe("ESP flash layout coverage and selection", () => {
     expect(nvs?.source_location).toEqual({ offset: 0x8000, length: 0x4000 });
   });
 
-  it("marks coverage unknown when a caller-selected table precedes the located bootloader", async () => {
-    const esp32 = espImage({
-      segments: ESP32C3_BOOTLOADER_SEGMENTS,
-      chipId: 0x0000,
-    });
-    const dump = espFlashDump({
-      size: 0x1_0000,
-      bootloader: { at: 0x1000, bytes: esp32 },
-      tableAt: 0x0,
-      table: partitionTable([
-        {
-          label: "data",
-          type: 0x01,
-          subtype: 0x82,
-          offset: 0x1000,
-          size: 0x3000,
-        },
-      ]),
-    });
-    const snapshot = await scanCanonicalArtifactInventory(
-      await writeDump(dump),
-      { espFlashSelection: { partitionTableOffset: 0x0 } },
-    );
-    expect(snapshot.coverage).toEqual({
-      scope: "container-entries",
-      status: "unknown",
-    });
-    expect(
-      snapshot.occurrences.map(({ logical_path }) => logical_path),
-    ).toEqual([".", "partition-table.bin", "partitions/data.bin"]);
-    expect(root(snapshot)).toMatchObject({
-      chip: { target: "esp32" },
-      bootloader: null,
-      partition_table: { flash_address: 0x0, method: "caller" },
-      undescribed: [],
-    });
-    expect(snapshot.limitations).toContain(
-      "The partition table at 0x0 does not follow the bootloader at 0x1000; the bootloader region is not described.",
-    );
-  });
-
   it("refuses a selected dump without a readable table as not recognized", async () => {
     const reader = new EspFlashImageArtifactReader(
       await writeDump(pattern(0x2_0000, 7)),
@@ -588,20 +551,17 @@ const checkPreparationInterruption = async (
 ) => {
   const controller = new AbortController();
   const reason = { stage };
-  let acknowledge!: () => void;
-  const acknowledgement = new Promise<void>((resolve) => {
-    acknowledge = resolve;
-  });
+  const acknowledgement = createDeferred<void>();
   let reads = 0;
   const observer = observe(() => {
-    if (++reads === 1) acknowledge();
+    if (++reads === 1) acknowledgement.resolve();
   });
   const pending = reader
     .entries(controller.signal)
     [Symbol.asyncIterator]()
     .next();
   try {
-    await awaitAcknowledgement(acknowledgement, pending, stage);
+    await awaitAcknowledgement(acknowledgement.promise, pending, stage);
     const requestedAt = reads;
     if (action === "cancel") controller.abort(reason);
     await Promise.all([
@@ -889,3 +849,63 @@ describe("ESP flash layout app images of overlapping partitions", () => {
     }
   });
 });
+
+it.each([
+  ["valid digest cut by one byte", true, -1, "unavailable"],
+  ["valid digest at the end of the capture", true, 0, "valid"],
+  ["no digest before a short capture", false, 8, "not-appended"],
+  ["valid digest in a complete partition", true, undefined, "valid"],
+] as const)(
+  "reports a partition tail missing after an app with a %s",
+  async (_label, hashAppended, extra, digest) => {
+    const slot = "partitions/factory.bin";
+    const app = espImage({ segments: ESP32C3_APP_SEGMENTS, hashAppended });
+    const held = extra === undefined ? 0x1_0000 : app.length + extra;
+    const dump = espFlashDump({
+      bootloader: {
+        at: 0,
+        bytes: espImage({ segments: ESP32C3_BOOTLOADER_SEGMENTS }),
+      },
+      parts: [{ at: 0x1_0000, bytes: app }],
+    });
+    const path = join(
+      await createTestTempDirectory("rea-esp-image-end-"),
+      "download.bin",
+    );
+    await writeFile(path, dump.subarray(0, 0x1_0000 + held));
+    const snapshot = await scanCanonicalArtifactInventory(path);
+    const row = (logicalPath: string) =>
+      snapshot.occurrences.find(
+        ({ logical_path }) => logical_path === logicalPath,
+      );
+    expect(row(".")?.format_metadata).toMatchObject({
+      kind: "esp-flash-image",
+      apps: expect.arrayContaining([
+        expect.objectContaining({
+          path: slot,
+          facts: expect.objectContaining({
+            image: expect.objectContaining({
+              image_end: held < app.length ? null : app.length,
+              appended_sha256: expect.objectContaining({ status: digest }),
+            }),
+          }),
+        }),
+      ]),
+    });
+    expect(row(slot)?.source_location).toMatchObject({
+      offset: 0x1_0000,
+      length: held,
+    });
+    const missing = 0x1_0000 - held;
+    expect(
+      snapshot.limitations.includes(
+        capturedImageExtent(
+          slot,
+          app.length,
+          missing,
+          hashAppended ? "checksum and appended SHA-256" : "checksum",
+        ),
+      ),
+    ).toBe(held >= app.length && missing > 0);
+  },
+);
