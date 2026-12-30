@@ -376,19 +376,17 @@ async function* expandRuns(
       const end = run.offset + run.length;
       for (let position = run.offset; position < end;) {
         assertActive();
-        const chunk = Buffer.allocUnsafe(
-          Math.min(RAW_READ_BYTES, end - position),
-        );
-        const { bytesRead } = await handle.read(
-          chunk,
-          0,
-          chunk.length,
+        const length = Math.min(RAW_READ_BYTES, end - position);
+        const chunk = await readArtifactFileBytes(
+          "android-sparse-image",
+          handle,
           position,
+          length,
+          fileSize,
+          assertActive,
         );
-        assertActive();
-        if (bytesRead === 0) break;
-        position += bytesRead;
-        yield chunk.subarray(0, bytesRead);
+        position += length;
+        yield chunk;
       }
       continue;
     }
