@@ -996,7 +996,8 @@ export function* compareProcessCapturesSteps(
       : evaluateProcessTraceComparison(left, right, options.traceSpecification);
   const trace = traceEvaluation?.result;
   const dimensions = {
-    ...(traceEvaluation === undefined || options.traceSpecification === undefined
+    ...(traceEvaluation === undefined ||
+    options.traceSpecification === undefined
       ? exactDimensions
       : applyTraceVerdict(
           exactDimensions,

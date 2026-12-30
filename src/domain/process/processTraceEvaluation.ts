@@ -142,6 +142,7 @@ const unknownCrossSourceOrder = (
     event_ids: [...input.eventIds],
     locations: [...input.locations],
   },
+  rejectedPredicates: [],
 });
 
 type FiniteTraceLanguage = Extract<
