@@ -6205,6 +6205,7 @@
 * **ci:** decouple recorded-crash APT coverage from package order ([#19434](https://github.com/morluto/rea/issues/19434)) ([af9a373](https://github.com/morluto/rea/commit/af9a373fdc132a69e0c3026f79875552f2035e3f)), refs [#18954](https://github.com/morluto/rea/issues/18954)
 * **ci:** derive the async chunk fixture analyzer deadline ([#20106](https://github.com/morluto/rea/issues/20106)) ([d92f2d3](https://github.com/morluto/rea/commit/d92f2d3f2063772ab35a0287dc095bc70e41447d))
 * **ci:** derive the Windows lane inventory ([#24099](https://github.com/morluto/rea/issues/24099)) ([26dc772](https://github.com/morluto/rea/commit/26dc7724e6aced50af5efcedd48395b2216c54f3))
+* **ci:** drop repeated development test runner runs ([#26636](https://github.com/morluto/rea/issues/26636)) ([eb711a9](https://github.com/morluto/rea/commit/eb711a9764bf333760f03f179f8daa8628c03752))
 * **ci:** enforce title checks, lint ordering and test selection ([#20450](https://github.com/morluto/rea/issues/20450)) ([624eca3](https://github.com/morluto/rea/commit/624eca32db072848ffc436997e7411f8a63fcdef))
 * **ci:** exercise portable test inventory checks with workflow inputs ([#19804](https://github.com/morluto/rea/issues/19804)) ([5990536](https://github.com/morluto/rea/commit/59905365c0493180425333af0856c0165b012be7))
 * **ci:** exercise the portable test gate with workflow inputs ([#19511](https://github.com/morluto/rea/issues/19511)) ([51e5d62](https://github.com/morluto/rea/commit/51e5d6284caeefd7133007f83bfc7f8519195534))
