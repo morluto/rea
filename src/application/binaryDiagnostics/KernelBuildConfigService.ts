@@ -189,7 +189,6 @@ const payloadAgrees = (report: KernelBuildConfig): boolean => {
     return (
       payload.status === "unsupported" &&
       report.format === "file" &&
-      payload.codec !== null &&
       payload.offset === 0 &&
       payload.bytes === report.artifact.bytes
     );

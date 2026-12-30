@@ -999,6 +999,48 @@ const bzImageReport = async (
   );
 };
 
+const ARM_ZIMAGE_MAGIC_OFFSET = 0x24;
+const ARM_ZIMAGE_MAGICS = ["18286f01", "016f2818"];
+
+const isArmZImage = (image: Buffer): boolean =>
+  ARM_ZIMAGE_MAGICS.includes(
+    image.toString("hex", ARM_ZIMAGE_MAGIC_OFFSET, ARM_ZIMAGE_MAGIC_OFFSET + 4),
+  );
+
+const isEfiZboot = (image: Buffer): boolean =>
+  image.length >= 16 &&
+  image.toString("latin1", 0, 2) === "MZ" &&
+  image.toString("latin1", 4, 8) === "zimg";
+
+const compressedKernelFile = async (
+  span: ByteSpan,
+  prefix: Buffer,
+): Promise<{
+  readonly codec: Report["payload"]["codec"];
+  readonly observation: string;
+} | null> => {
+  const whole = codecAt(prefix, 0);
+  if (whole !== null)
+    return {
+      codec: whole,
+      observation: `starts with a ${whole} stream and has no x86 setup header`,
+    };
+  if (isArmZImage(prefix))
+    return {
+      codec: null,
+      observation:
+        "has an ARM zImage header, which does not locate the compressed kernel",
+    };
+  if (isEfiZboot(prefix)) {
+    const payloadOffset = new BinaryReader(prefix, true, "EFI zboot").u32(8);
+    return {
+      codec: codecAt(await span.readRange(payloadOffset, 16), 0),
+      observation: "is an EFI zboot image, which stores its kernel compressed",
+    };
+  }
+  return null;
+};
+
 const parseKernelBuildConfigCore = async (
   span: ByteSpan,
   artifact: Report["artifact"],
@@ -1011,15 +1053,15 @@ const parseKernelBuildConfigCore = async (
     const header = readBzImage(prefix, span.size);
     if (header.kind !== "none")
       return bzImageReport(span, artifact, input, header, signal);
-    const whole = codecAt(prefix, 0);
-    if (whole !== null)
+    const compressed = await compressedKernelFile(span, prefix);
+    if (compressed !== null)
       return closedReport(
         artifact,
         "file",
         input,
         {
           container: "file",
-          codec: whole,
+          codec: compressed.codec,
           status: "unsupported",
           offset: 0,
           bytes: span.size,
@@ -1027,7 +1069,7 @@ const parseKernelBuildConfigCore = async (
         },
         "payload_codec_unsupported",
         "unsupported",
-        `This file starts with a ${whole} stream and has no x86 setup header. It was not inflated. ${NOT_SEARCHED}`,
+        `This file ${compressed.observation}. It was not inflated. ${NOT_SEARCHED}`,
       );
   }
   return reportFromSearch(

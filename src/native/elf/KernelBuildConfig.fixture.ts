@@ -142,6 +142,23 @@ export const bzImageXzFixture = (): Buffer =>
     concat(Buffer.from([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]), Buffer.alloc(8)),
   );
 
+export const armZImageFixture = (magicBytes = "18286f01"): Buffer => {
+  const stub = Buffer.alloc(0x200);
+  Buffer.from(magicBytes, "hex").copy(stub, 0x24);
+  return concat(stub, gzipSync(searchedPayload()));
+};
+
+export const efiZbootFixture = (): Buffer => {
+  const stub = Buffer.alloc(0x400);
+  const payload = gzipSync(searchedPayload());
+  stub.write("MZ", 0, "latin1");
+  stub.write("zimg", 4, "latin1");
+  stub.writeUInt32LE(stub.length, 8);
+  stub.writeUInt32LE(payload.length, 12);
+  stub.write("gzip", 24, "latin1");
+  return concat(stub, payload);
+};
+
 export const headerCrcGzipMember = (
   plain: Buffer,
   headerCrc?: number,
