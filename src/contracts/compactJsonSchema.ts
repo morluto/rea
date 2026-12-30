@@ -559,6 +559,33 @@ const resolveScopedProperty = (
   return { value: resolved, scope };
 };
 
+export const summarizeUnionProperty = (
+  value: unknown,
+  references: JsonSchemaReferences,
+  scope: JsonSchemaScope,
+): unknown => {
+  if (!isSchemaObject(value)) return value;
+  const target = resolveScopedProperty(value, references, scope);
+  if (target === undefined) return undefined;
+  const resolved = target.value;
+  if (resolved === false) return false;
+  if (
+    (resolved === true ||
+      (isSchemaObject(resolved) && resolved.type === undefined)) &&
+    typeof value.type === "string" &&
+    references.enter(value, scope)?.dialect === "draft-2020-12"
+  )
+    return { type: value.type, description: value.description };
+  if (!isSchemaObject(resolved) || typeof resolved.$ref === "string")
+    return undefined;
+  if (resolved.type === "array")
+    return {
+      ...reducedPropertyTypes(resolved, references, target.scope),
+      description: resolved.description,
+    };
+  return resolved;
+};
+
 export const resolveRootProperty = (
   value: unknown,
   references: JsonSchemaReferences,

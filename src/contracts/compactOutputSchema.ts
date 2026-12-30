@@ -145,6 +145,14 @@ export const compactAdvertisedOutputSchema = (
       : jsonValueSchema();
   if (serializedBytes(reduced) <= budgetBytes)
     return { schema: reduced, presentation: "reduced" };
+  if (
+    "description" in reduced &&
+    reduced.description !== OUTPUT_REDUCED_ANNOTATION
+  ) {
+    const fields = { ...reduced, description: OUTPUT_REDUCED_ANNOTATION };
+    if (serializedBytes(fields) <= budgetBytes)
+      return { schema: fields, presentation: "reduced" };
+  }
   const minimal = reduceToShallowProperties(
     { type: "object" },
     OUTPUT_REDUCED_ANNOTATION,

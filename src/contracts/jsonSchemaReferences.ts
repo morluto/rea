@@ -1,3 +1,5 @@
+import fastUri from "fast-uri";
+
 import {
   jsonPointerSyntaxProblem,
   jsonPointerTokens,
@@ -71,20 +73,17 @@ const dialectOf = (
         ? "draft-2020-12"
         : undefined;
 
-const sameResourceFragment = (
-  reference: string,
-  baseUri: string | undefined,
-): string | undefined => {
-  if (reference.startsWith("#")) return reference.slice(1);
-  if (baseUri === undefined || !URL.canParse(reference, baseUri))
+const resourceUri = (reference: string, base?: string): string | undefined => {
+  const id = reference.replace(/#$/u, "");
+  if (base !== undefined && URL.canParse(base))
+    return URL.parse(id, base)?.href;
+  const absolute = URL.parse(id);
+  if (absolute !== null) return absolute.href;
+  try {
+    return fastUri.resolve(base ?? "", id);
+  } catch {
     return undefined;
-  const resource = new URL(reference, baseUri);
-  const base = new URL(baseUri);
-  resource.hash = "";
-  base.hash = "";
-  if (resource.href !== base.href) return undefined;
-  const hash = reference.indexOf("#");
-  return hash === -1 ? "" : reference.slice(hash + 1);
+  }
 };
 
 const pushObjectChildren = (
@@ -137,10 +136,6 @@ export class JsonSchemaReferences {
   >();
   readonly #referenceSites: ReferenceSite[] = [];
   readonly #identities = new Map<string, JsonSchemaScope>();
-  readonly #relativeIdentities = new WeakMap<
-    JsonSchemaScope,
-    Map<string, JsonSchemaScope>
-  >();
   readonly #ambiguous = new WeakSet<JsonSchemaScope>();
   readonly #resolved = new WeakMap<
     JsonSchemaScope,
@@ -148,12 +143,9 @@ export class JsonSchemaReferences {
   >();
 
   constructor(root: SchemaObject) {
-    let baseUri: string | undefined;
-    if (typeof root.$id === "string" && URL.canParse(root.$id)) {
-      const url = new URL(root.$id);
-      url.hash = "";
-      baseUri = url.href;
-    }
+    const baseUri = isValidResourceId(root.$id)
+      ? resourceUri(root.$id)
+      : undefined;
     this.rootScope = {
       root,
       baseUri,
@@ -238,39 +230,23 @@ export class JsonSchemaReferences {
       this.#scopes.set(schema, cached);
     }
     let scope: JsonSchemaScope | undefined;
-    if (isValidResourceId(schema.$id)) {
-      let baseUri: string | undefined;
-      try {
-        if (parent.baseUri !== undefined || URL.canParse(schema.$id)) {
-          const url = new URL(schema.$id, parent.baseUri);
-          url.hash = "";
-          baseUri = url.href;
-        }
-        scope = {
-          root: schema,
-          baseUri,
-          dialect: dialectOf(schema, parent.dialect),
-          parent,
-          ...(parentPath === undefined ? {} : { parentPath }),
-        };
-        let identities = this.#identities;
-        if (baseUri === undefined) {
-          let relative = this.#relativeIdentities.get(parent);
-          if (relative === undefined) {
-            relative = new Map();
-            this.#relativeIdentities.set(parent, relative);
-          }
-          identities = relative;
-        }
-        const identity = baseUri ?? schema.$id.replace(/#$/u, "");
-        const existing = identities.get(identity);
-        if (existing !== undefined && existing.root !== schema) {
-          this.#ambiguous.add(existing);
-          this.#ambiguous.add(scope);
-        } else if (existing !== undefined) scope = existing;
-        else identities.set(identity, scope);
-      } catch {
-        // An opaque or unknown URI base must not be replaced with a guessed scope.
+    const baseUri = isValidResourceId(schema.$id)
+      ? resourceUri(schema.$id, parent.baseUri)
+      : undefined;
+    if (baseUri !== undefined) {
+      scope = {
+        root: schema,
+        baseUri,
+        dialect: dialectOf(schema, parent.dialect),
+        parent,
+        ...(parentPath === undefined ? {} : { parentPath }),
+      };
+      const existing = this.#identities.get(baseUri);
+      if (existing === undefined) this.#identities.set(baseUri, scope);
+      else if (existing.root === schema) scope = existing;
+      else {
+        this.#ambiguous.add(existing);
+        this.#ambiguous.add(scope);
       }
     }
     cached.set(parent, scope);
@@ -313,16 +289,18 @@ export class JsonSchemaReferences {
       cachedByRef = new Map();
       this.#resolved.set(scope, cachedByRef);
     }
-    let resolved = resolveLocalReference(scope, reference);
-    if (resolved.kind === "unresolved" && resolved.reason === "external") {
-      const resource = this.#embeddedResourceScope(scope, reference);
-      if (resource !== undefined) {
-        const fragment = reference.split("#", 2)[1] ?? "";
-        const local = resolveLocalReference(resource, `#${fragment}`);
-        if (local.kind === "target" || local.kind === "anchor")
-          resolved = local;
-      }
-    }
+    const hash = reference.indexOf("#");
+    const resource =
+      hash === 0 || reference === ""
+        ? scope
+        : this.#embeddedResourceScope(
+            scope,
+            hash < 0 ? reference : reference.slice(0, hash),
+          );
+    const resolved: LocalReference =
+      resource === undefined
+        ? { kind: "unresolved", reason: "external" }
+        : resolveFragment(resource, hash < 0 ? "" : reference.slice(hash + 1));
     cachedByRef.set(reference, resolved);
     return resolved;
   }
@@ -331,36 +309,17 @@ export class JsonSchemaReferences {
     scope: JsonSchemaScope,
     reference: string,
   ): JsonSchemaScope | undefined {
-    let resource: URL | undefined;
-    try {
-      resource = new URL(reference, scope.baseUri);
-      resource.hash = "";
-    } catch {}
-    const found =
-      resource !== undefined
-        ? this.#identities.get(resource.href)
-        : scope.baseUri === undefined
-          ? this.#relativeIdentities
-              .get(scope)
-              ?.get(reference.split("#", 1)[0]!)
-          : undefined;
-    if (found === undefined) return undefined;
-    for (
-      let current: JsonSchemaScope | undefined = found;
-      current !== undefined;
-      current = current.parent
-    )
-      if (this.#ambiguous.has(current)) return undefined;
-    return found;
+    const id = resourceUri(reference, scope.baseUri);
+    if (id === undefined) return undefined;
+    const found = this.#identities.get(id);
+    return found === undefined ? undefined : this.enter(found.root, found);
   }
 }
 
-const resolveLocalReference = (
+const resolveFragment = (
   scope: JsonSchemaScope,
-  reference: string,
+  local: string,
 ): LocalReference => {
-  const local = sameResourceFragment(reference, scope.baseUri);
-  if (local === undefined) return { kind: "unresolved", reason: "external" };
   let fragment: string;
   try {
     fragment = decodeURIComponent(local);

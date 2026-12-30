@@ -141,10 +141,11 @@ export const compactAdvertisedInputSchema = (
         presentation: "inline",
       };
   }
-  const reductionSource =
-    expanded === undefined
-      ? schema
-      : rootUnionSchemaForReduction(schema, references, budgetBytes, expanded);
+  const reductionSource = rootUnionSchemaForReduction(
+    schema,
+    references,
+    budgetBytes,
+  );
   for (const [keepScalarRules, keepDescription] of [
     [true, () => true],
     [true, isAuthoredDescription],

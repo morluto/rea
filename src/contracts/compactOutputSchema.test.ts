@@ -371,3 +371,27 @@ it.each(["target-first", "owner-first"] as const)(
     expect(validate({ x: "root" })).toBe(false);
   },
 );
+
+it("keeps referenced field types when root guidance alone exceeds the output budget", () => {
+  const canonical = {
+    type: "object",
+    description: "Output guidance. ".repeat(1024),
+    properties: { result: { $ref: "sub.json#/$defs/alias" } },
+    $defs: {
+      sub: {
+        $id: "sub.json",
+        $defs: {
+          alias: { $ref: "sub.json#/$defs/leaf" },
+          leaf: { type: "string" },
+        },
+      },
+    },
+  };
+  const { schema, presentation } = compactAdvertisedOutputSchema(
+    canonical,
+    1024,
+  );
+  expect(presentation).toBe("reduced");
+  expect(schemaBytes(schema)).toBeLessThanOrEqual(1024);
+  expect(schema).toMatchObject({ properties: { result: { type: "string" } } });
+});

@@ -475,3 +475,232 @@ it("keeps literal $id data from blocking presentation of a referenced branch", (
     properties: { a: { type: "object" }, b: { type: "string" } },
   });
 });
+
+it.each(["anyOf", "oneOf"] as const)(
+  "uses the declared type of a %s reference sibling in an open input group",
+  (keyword) => {
+    for (const text of [{ minLength: 1 }, true]) {
+      const schema = {
+        $defs: { text },
+        [keyword]: [
+          {
+            type: "object",
+            properties: { x: { $ref: "#/$defs/text", type: "string" } },
+            required: ["x"],
+          },
+          {
+            type: "object",
+            properties: { b: { type: "number" } },
+            required: ["b"],
+            additionalProperties: false,
+          },
+        ],
+      };
+      const validate = schemaValidator();
+      const compact = compactAdvertisedInputSchema(
+        presentInputJsonSchema(schema, () => undefined),
+        350,
+      );
+      expect(compact.schema.properties).toEqual({ x: { type: "string" } });
+      expect(compact.guidance).toContainEqual(
+        expect.stringContaining("Provide a complete input group: x; b."),
+      );
+      for (const value of [
+        { x: "ok" },
+        { b: 3 },
+        { x: "ok", b: "accepted by the open branch" },
+      ]) {
+        expect(validate(schema, value)).toBe(true);
+        expect(validate(compact.schema, value)).toBe(true);
+      }
+    }
+  },
+);
+it.each(["anyOf", "oneOf"] as const)(
+  "retains shallow %s fields and guidance across the expansion limit",
+  (keyword) => {
+    const validate = schemaValidator();
+    for (const size of [1, 14 * 1024]) {
+      const schema = {
+        $id: "https://example.test/root.json",
+        $defs: {
+          item: { type: "boolean" },
+          sub: {
+            $id: "sub.json",
+            $defs: {
+              item: { type: "string" },
+              args: {
+                type: "object",
+                properties: {
+                  a: { type: "array", items: { $ref: "#/$defs/item" } },
+                  data: {
+                    type: "object",
+                    properties: { payload: { const: "x".repeat(size) } },
+                  },
+                },
+                required: ["a"],
+                additionalProperties: false,
+              },
+            },
+          },
+        },
+        [keyword]: [
+          { $ref: "sub.json#/$defs/args" },
+          {
+            type: "object",
+            properties: { b: { type: "number" } },
+            required: ["b"],
+            additionalProperties: false,
+          },
+        ],
+        [keyword === "oneOf" ? "anyOf" : "oneOf"]: [{}],
+      };
+      const full = presentInputJsonSchema(schema, () => undefined);
+      expect(full).toHaveProperty("anyOf");
+      expect(full).toHaveProperty("oneOf");
+      const compact = compactAdvertisedInputSchema(full, 350);
+      expect(compact.schema.properties).toEqual({
+        a: { type: "array", items: { type: "string" } },
+        data: { type: "object" },
+        b: { type: "number" },
+      });
+      expect(compact.guidance).toContainEqual(
+        expect.stringContaining(
+          "Provide a complete input group: a + [data]; b.",
+        ),
+      );
+      expect(hasAdvertisedInputDialectViolation(compact.schema)).toBe(false);
+      expect(
+        Buffer.byteLength(JSON.stringify(compact.schema)),
+      ).toBeLessThanOrEqual(350);
+      for (const value of [
+        { a: ["hi"] },
+        { b: 4 },
+        { a: [true] },
+        { a: [1] },
+        {},
+      ]) {
+        const allowed = validate(schema, value);
+        expect(validate(full, value)).toBe(allowed);
+        if (allowed) expect(validate(compact.schema, value)).toBe(true);
+      }
+    }
+  },
+);
+
+it("leaves ignored Draft 7 reference siblings out of shallow type restrictions", () => {
+  const schema = {
+    $schema: "http://json-schema.org/draft-07/schema#",
+    definitions: { anything: {} },
+    anyOf: [
+      {
+        type: "object",
+        properties: { x: { $ref: "#/definitions/anything", type: "string" } },
+        required: ["x"],
+      },
+      {
+        type: "object",
+        properties: { b: { type: "number" } },
+        required: ["b"],
+        additionalProperties: false,
+      },
+    ],
+  };
+  const { schema: small } = compactAdvertisedInputSchema(schema, 350);
+  expect(small.properties).toEqual({});
+  expect(schemaValidator()(small, { x: 12 })).toBe(true);
+});
+
+it.each(["if", "then", "else"] as const)(
+  "retains the resource owned by %s when a discriminator was requested",
+  (keyword) => {
+    const clause = { $id: "sub.json", type: "string" };
+    const branch = (mode: string, required: string[]) => ({
+      type: "object",
+      properties: { mode: { const: mode }, x: { $ref: "sub.json" } },
+      required,
+      additionalProperties: false,
+    });
+    const canonical = {
+      ...(keyword === "if" ? {} : { if: keyword === "else" }),
+      [keyword]: clause,
+      anyOf: [branch("advanced", ["mode", "x"]), branch("basic", ["x"])],
+    };
+    const schema = presentInputJsonSchema(canonical, () => undefined, {
+      rootDiscriminator: "mode",
+    });
+    const validate = schemaValidator();
+    for (const value of [
+      { x: "text" },
+      { x: 4 },
+      { mode: "advanced", x: "ok" },
+      { mode: "advanced", x: 4 },
+      { mode: "basic", x: "ok" },
+      { mode: "other", x: "ok" },
+      {},
+    ]) {
+      expect(validate(schema, value)).toBe(validate(canonical, value));
+    }
+  },
+);
+
+it.each(["", "dir/"])(
+  "keeps aliases relative to their embedded resource under %j",
+  (directory) => {
+    const canonical = {
+      type: "object",
+      properties: {
+        a: { $ref: directory + "sub.json#/$defs/alias" },
+        b: { $ref: directory + "sub.json#/$defs/other" },
+      },
+      $defs: {
+        sub: {
+          $id: directory + "sub.json",
+          $defs: {
+            alias: { $ref: "sub.json#/$defs/leaf" },
+            other: { $ref: "./other.json#/$defs/leaf" },
+            leaf: { type: "string" },
+          },
+        },
+        other: {
+          $id: directory + "other.json",
+          $defs: { leaf: { type: "number" } },
+        },
+        leaf: { type: "boolean" },
+      },
+    };
+    const schema = presentInputJsonSchema(canonical, () => undefined);
+    const small = compactAdvertisedInputSchema(schema, 5000).schema;
+    expect(small).toMatchObject({
+      properties: { a: { type: "string" }, b: { type: "number" } },
+    });
+    const validate = schemaValidator();
+    for (const value of [
+      { a: "valid", b: 1 },
+      { a: 3 },
+      { b: "invalid" },
+      { a: true },
+      {},
+    ]) {
+      expect(validate(small, value)).toBe(validate(canonical, value));
+    }
+  },
+);
+
+it("keeps relative, parent and root paths distinct without an absolute document ID", () => {
+  const ids = ["sub.json", "../sub.json", "/sub.json"];
+  const types = ["string", "number", "boolean"];
+  const canonical = {
+    type: "object",
+    properties: Object.fromEntries(ids.map((id) => [id, { $ref: id }])),
+    $defs: Object.fromEntries(
+      ids.map((id, index) => [id, { $id: id, type: types[index] }]),
+    ),
+  };
+  const compact = compactAdvertisedInputSchema(canonical, 5000).schema;
+  expect(compact).toMatchObject({
+    properties: Object.fromEntries(
+      ids.map((id, index) => [id, { type: types[index] }]),
+    ),
+  });
+});
