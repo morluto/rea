@@ -11,6 +11,8 @@
 
 - Shorten the descriptions of 26 tools that repeated how results over the agent budget are delivered. The `detail` argument of each tool still explains it. [#13302](https://github.com/morluto/rea/issues/13302).
 
+- Accept either `0x` or `0X` for ESP flash and partition table offsets in `open_binary`. [#26719](https://github.com/morluto/rea/pull/26719)
+
 - Accept literal filenames and other positional arguments after `--` in registered CLI commands. [#25985](https://github.com/morluto/rea/issues/25985).
 
 - Keep macOS process helper files out of the application directory when you run `analyze` or `analyze-javascript-application` with your cache inside it.
