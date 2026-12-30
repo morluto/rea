@@ -673,7 +673,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_autoit_autohotkey", evidenceEffects),
     kind: "native-provider",
     description:
-      "Identify PE files compiled by AutoHotkey (Ahk2Exe) or AutoIt (Aut2Exe) and AutoIt .a3x files offline. Returns each AutoHotkey script (RT_RCDATA >AUTOHOTKEY SCRIPT<, or ID 1 with a COMPILER line) with range, SHA-256, compiler version and UTF-8 text. AutoIt gives the AU3 container range (RT_RCDATA SCRIPT, overlay or file start) and EA05/EA06 subtype, not the encrypted script. Both or neither is unknown. Unpack UPX or MPRESS files first. Summary omits text. Page inspect_analysis_view kind evidence-json.",
+      "Identify PE files compiled by AutoHotkey (Ahk2Exe) or AutoIt (Aut2Exe) and AutoIt .a3x files offline. Returns each AutoHotkey script with range, SHA-256, compiler version and UTF-8 text. AutoIt gives the AU3 container range and EA05/EA06 subtype, not the encrypted script. Both or neither is unknown. Unpack UPX or MPRESS files first. Summary omits text; page it with inspect_analysis_view kind evidence-json.",
     inputSchema: inspectAutoitAutohotkeyInputSchema.extend({
       detail: analysisDetailSchema,
     }),

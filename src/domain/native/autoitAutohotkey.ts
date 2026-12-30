@@ -38,7 +38,7 @@ export const PACKER_SECTION_NAMES = [
 
 export const inspectAutoitAutohotkeyInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
-    "Absolute filesystem path to a PE executable or an AutoIt .a3x file",
+    "Absolute path to a PE executable or AutoIt .a3x file",
   ),
   max_file_bytes: z
     .number()
@@ -47,10 +47,10 @@ export const inspectAutoitAutohotkeyInputSchema = z.strictObject({
     .max(MAX_INSPECT_PE_FILE_BYTES)
     .default(67_108_864)
     .describe(
-      "Maximum bytes this reader reads from the artifact: headers, the resource directory, the overlay start and the script resources (default 64 MiB). The file may be larger; its one hashing pass is not counted",
+      "Maximum bytes read from headers, resources and the overlay start (default 64 MiB); the hashing pass is not counted",
     ),
   max_entries: parameterBudgetSchema(PE_RESOURCE_ENTRY_BUDGET).describe(
-    "Maximum resource directory entries to examine; exceeding the budget fails without partial success",
+    "Maximum resource directory entries to examine; more fails without partial success",
   ),
 });
 export type InspectAutoitAutohotkeyInput = z.infer<
