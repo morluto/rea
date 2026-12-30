@@ -1,5 +1,8 @@
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { expect, it } from "vitest";
 
 import {
@@ -36,6 +39,49 @@ import {
   FIT_KERNEL,
   fitFixture,
 } from "../../../../src/artifacts/fit/FitImage.fixture.js";
+import {
+  bunModuleGraphPayload,
+  bunPrefixedPayload,
+  elfAppendedBunPayload,
+  machoBunSection,
+  machoBunSections,
+} from "../../../../src/artifacts/bun/BunStandalone.fixture.js";
+import {
+  buildDenoSection,
+  denoElf,
+  denoMachO,
+  denoPe,
+} from "../../../../src/artifacts/deno/DenoStandalone.fixture.js";
+import { dotnetBundleFixture } from "../../../../src/artifacts/dotnet/DotnetBundle.fixture.js";
+import { cArchiveExecutable } from "../../../../src/artifacts/pyinstaller/CArchive.fixture.js";
+import {
+  espFlashDump,
+  otaData,
+  otaRecord,
+} from "../../../../src/domain/firmware/espFlash.fixture.js";
+import { peResourceFixture } from "../../../../src/domain/pe/peResources.fixture.js";
+import {
+  ESP32C3_APP_SEGMENTS,
+  ESP32C3_BOOTLOADER_SEGMENTS,
+  espImage,
+  signedEspImage,
+} from "../../../fixtures/espImage.js";
+import { nes2Fixture } from "../../../fixtures/ines.js";
+import { expectCarrierProbes } from "../../../fixtures/nativeCarrierProbes.js";
+import { CPU_ARM64, universalMacho } from "../../../fixtures/universalMacho.js";
+import { swfBinaryData, swfMovie, swfTag } from "../../../fixtures/swfMovie.js";
+import {
+  appleDoubleHardLinkMembers,
+  appleDoubleResourceFork,
+  buildXar,
+  gzipCpio,
+} from "../../../../src/artifacts/macosPkg/MacosPkg.fixture.js";
+import {
+  nodeSeaElf,
+  nodeSeaMachO,
+  nodeSeaPe,
+} from "../../../../src/artifacts/nodeSea/NodeSea.fixture.js";
+import { buildGodotPck } from "../../../fixtures/godotPck.js";
 import { AR_MAGIC } from "../../../../src/domain/arFormat.js";
 import { arArchive } from "../../../../src/domain/arFormat.fixture.js";
 import { elf } from "../../../../src/domain/binaryTarget.fixture.js";
@@ -94,6 +140,7 @@ interface RegionFormat {
   readonly format: string;
   readonly name: string;
   readonly bytes: Uint8Array;
+  readonly file?: string;
   readonly root: object;
   readonly summaryRoot?: object;
   readonly region: string;
@@ -102,8 +149,10 @@ interface RegionFormat {
   readonly coverage?: "unknown";
   readonly paths?: readonly string[];
   readonly selected?: true;
+  readonly probes?: readonly string[];
+  readonly carrier?: Parameters<typeof expectCarrierProbes>[1];
   readonly limitation?: string;
-  readonly probes?: readonly string[] | "program";
+  readonly offers?: string;
 }
 
 const slice = (
@@ -130,6 +179,17 @@ const QT_FILES = [
   },
   { path: "app/qmldir", data: "module App\n" },
 ];
+const SCRIPT = "throw new Error('must not execute');\n";
+const SWF_CHILD = swfMovie([swfTag(222, Buffer.alloc(64, 0x63))]);
+const BUNDLED_RESOURCE = Buffer.from("compressed resource ".repeat(1024));
+const DENO_SECTION = buildDenoSection({
+  vfsFileData: Buffer.from(SCRIPT),
+  vfs: [{ File: { n: "main.ts", o: [0, SCRIPT.length], u: true } }],
+});
+const SIGNED_ESP_IMAGE = signedEspImage(
+  espImage({ segments: ESP32C3_APP_SEGMENTS }),
+  ["ecdsa-p256"],
+);
 const arWithTarMarker = (size: number): Buffer => {
   const bytes = arArchive([{ name: "data.bin", data: Buffer.alloc(size) }]);
   bytes.write("ustar\0", 257, "ascii");
@@ -466,7 +526,7 @@ it.each<RegionFormat>([
     regionFacts: { kind: "qt-rcc-entry" },
     contents: Buffer.from("module App\n"),
     paths: ["app/Main.qml", "app/qmldir"],
-    probes: "program",
+    carrier: "elf",
   },
   {
     format: "iso9660",
@@ -495,11 +555,227 @@ it.each<RegionFormat>([
     contents: ISO_README,
     coverage: "unknown",
   },
+  {
+    format: "esp-image",
+    name: "a signed ESP32-C3 application",
+    bytes: SIGNED_ESP_IMAGE,
+    root: {
+      kind: "esp-image",
+      chip: { target: "esp32c3" },
+      checksum: { status: "valid" },
+      appended_sha256: { status: "valid" },
+      signature_sector_offset: 4096,
+      descriptor: { kind: "app", project_name: "rea_esp_fixture" },
+    },
+    region: "signature-block-0.bin",
+    regionFacts: { scheme: "ecdsa", signature_status: "unverified" },
+    probes: ["inspect_artifact"],
+  },
+  {
+    format: "esp-flash-image",
+    name: "an ESP flash dump",
+    bytes: espFlashDump({
+      bootloader: {
+        at: 0,
+        bytes: espImage({ segments: ESP32C3_BOOTLOADER_SEGMENTS }),
+      },
+      parts: [
+        { at: 0x9000, bytes: Buffer.alloc(4096) },
+        { at: 0xd000, bytes: otaData(otaRecord({ seq: 2 })) },
+        { at: 0x3_0000, bytes: espImage({ segments: ESP32C3_APP_SEGMENTS }) },
+      ],
+    }),
+    root: {
+      kind: "esp-flash-image",
+      partition_table: { method: "default", md5: { status: "valid" } },
+      boot_selection: { basis: "otadata", slot: 1 },
+    },
+    summaryRoot: { kind: "esp-flash-image-summary" },
+    region: "partitions/ota_1.bin",
+    regionFacts: {},
+    probes: ["inspect_esp_nvs", "inspect_artifact"],
+  },
+  {
+    format: "ines",
+    name: "a NES 2.0 cartridge with miscellaneous ROM",
+    bytes: nes2Fixture({
+      header: { 6: 0x38, 8: 0x10, 12: 0x01, 14: 1, 15: 0x40 },
+      miscRom: Buffer.from("misc"),
+    }),
+    root: {},
+    region: "misc-rom.bin",
+    regionFacts: {},
+    contents: Buffer.from("misc"),
+    paths: [
+      "chr/000.bin",
+      "header.bin",
+      "misc-rom.bin",
+      "prg/000.bin",
+      "prg/001.bin",
+    ],
+  },
+  {
+    format: "swf",
+    name: "a compressed SWF with an embedded movie",
+    bytes: swfMovie(
+      [swfTag(69, Buffer.from([8, 0, 0, 0])), swfBinaryData(3, SWF_CHILD)],
+      "CWS",
+    ),
+    root: { kind: "swf", signature: "CWS" },
+    region: "binary-data/3.swf",
+    regionFacts: { character_id: 3, nested_swf_signature: "FWS" },
+    contents: SWF_CHILD,
+    probes: ["extract_artifact"],
+  },
+  ...(
+    [
+      ["elf", denoElf(DENO_SECTION)],
+      ["mach-o", denoMachO(DENO_SECTION)],
+      ["pe", denoPe([DENO_SECTION])],
+    ] as const
+  ).map(([carrier, bytes]): RegionFormat => ({
+    format: "deno-standalone",
+    name: `a Deno program in a ${carrier} file`,
+    bytes,
+    root: {
+      kind: "deno-standalone",
+      carrier,
+      entrypoint_key: "main.ts",
+    },
+    region: "main.ts",
+    regionFacts: {},
+    contents: Buffer.from(SCRIPT),
+    probes: ["extract_artifact"],
+    carrier,
+  })),
+  {
+    format: "bun-standalone",
+    name: "a Bun program",
+    bytes: elfAppendedBunPayload(
+      bunModuleGraphPayload({
+        modules: [
+          {
+            name: "/$bunfs/root/main.js",
+            contents: Buffer.from(SCRIPT),
+            sourcemap: Buffer.from("map"),
+            bytecode: Buffer.from([1, 2]),
+          },
+        ],
+      }),
+    ),
+    root: {
+      kind: "bun-standalone",
+      module_count: 1,
+      entry_point_logical_path: "$bunfs/root/main.js",
+    },
+    region: "$bunfs/root/main.js",
+    regionFacts: { entry_point: true, sourcemap_bytes: 3, bytecode_bytes: 2 },
+    contents: Buffer.from(SCRIPT),
+    probes: ["extract_artifact"],
+    carrier: "elf",
+  },
+  {
+    format: "dotnet-bundle",
+    name: "a .NET bundle with a compressed member",
+    bytes: dotnetBundleFixture([
+      {
+        path: "data/resource.txt",
+        bytes: BUNDLED_RESOURCE,
+        compressed: true,
+        fileType: 0,
+      },
+    ]).bytes,
+    root: {},
+    region: "data/resource.txt",
+    regionFacts: { kind: "dotnet-bundle-entry", major_version: 6 },
+    contents: BUNDLED_RESOURCE,
+    probes: ["extract_artifact"],
+    carrier: "pe",
+  },
+  {
+    format: "pyinstaller",
+    name: "a PyInstaller program that holds a .NET bundle",
+    bytes: cArchiveExecutable({
+      layout: "2.1",
+      pythonVersion: 313,
+      members: [
+        {
+          name: "helper.exe",
+          typeCode: "b",
+          payload: dotnetBundleFixture().bytes,
+          compress: false,
+        },
+      ],
+    }),
+    root: {},
+    region: "helper.exe",
+    regionFacts: {},
+    contents: dotnetBundleFixture().bytes,
+    carrier: "elf",
+  },
+  {
+    format: "pkg",
+    name: "a macOS package with hard-linked files",
+    file: "hardlinks.pkg",
+    bytes: buildXar({
+      files: [
+        {
+          path: "Payload",
+          bytes: gzipCpio(
+            appleDoubleHardLinkMembers(appleDoubleResourceFork()),
+          ),
+        },
+      ],
+    }),
+    root: { kind: "macos-pkg" },
+    region: "Payload/alias",
+    regionFacts: {},
+    contents: Buffer.from("C"),
+  },
+  {
+    format: "godot-pck",
+    name: "a Godot pack",
+    bytes: buildGodotPck(4, [
+      { path: "res://scripts/main.gd", data: "extends Node\n" },
+      { path: "res://data/玩家.txt", data: "玩家数据\n" },
+    ]),
+    root: { kind: "godot-pck", format_version: 4, declared_file_count: 2 },
+    region: "data/玩家.txt",
+    regionFacts: { index: 1, source_path: "res://data/玩家.txt", flags: 0 },
+    contents: Buffer.from("玩家数据\n"),
+    paths: ["data/玩家.txt", "scripts/main.gd"],
+  },
+  ...(
+    [
+      ["elf", nodeSeaElf, "main.js"],
+      ["mach-o", nodeSeaMachO, "main.js"],
+      ["pe", nodeSeaPe, "main.js"],
+      ["elf", nodeSeaElf, "main"],
+    ] as const
+  ).map(([carrier, build, codePath]): RegionFormat => ({
+    format: "node-sea",
+    name: `a Node SEA program in a ${carrier} file that runs ${codePath}`,
+    bytes: build({
+      codePath,
+      main: SCRIPT,
+      fuse: "unset",
+      assets: [{ name: "data/hello.txt", body: "hello" }],
+    }),
+    root: { kind: "node-sea", carrier, fuse_state: "unset" },
+    region: codePath,
+    regionFacts: { kind: "node-sea-entry", role: "main-script" },
+    contents: Buffer.from(SCRIPT),
+    paths: ["data/hello.txt", codePath],
+    ...(codePath === "main"
+      ? { carrier }
+      : { offers: "analyze_javascript_application" }),
+  })),
 ])(
   "inspects, summarizes and extracts $name",
   async ({
     format,
     bytes,
+    file = "input.bin",
     root,
     summaryRoot,
     region,
@@ -507,12 +783,14 @@ it.each<RegionFormat>([
     contents,
     coverage = "complete",
     probes = [],
+    carrier,
+    offers,
     paths,
     selected,
     limitation = artifactFormatDescriptor(format)?.readerLimitation,
   }) => {
     const directory = await createTestTempDirectory("rea-container-regions-");
-    const path = join(directory, "input.bin");
+    const path = join(directory, file);
     await writeFile(path, bytes);
     const evidence = await analyzed(path, "inspect_artifact");
     const inspection = artifactInspectionResultSchema.parse(
@@ -526,9 +804,16 @@ it.each<RegionFormat>([
     expect(graph.limitations).toEqual(
       expect.arrayContaining(limitation === undefined ? [] : [limitation]),
     );
-    const operations = inspection.next_probes.map(({ operation }) => operation);
-    if (probes === "program") expect(operations).toContain("open_binary");
-    else expect(operations).toEqual(probes);
+    if (offers !== undefined)
+      expect(inspection.next_probes).toContainEqual(
+        expect.objectContaining({ operation: offers }),
+      );
+    else if (carrier !== undefined)
+      expectCarrierProbes(inspection.next_probes, carrier, probes);
+    else
+      expect(inspection.next_probes.map(({ operation }) => operation)).toEqual(
+        probes,
+      );
     const row = (logicalPath: string) => {
       const found = graph.occurrences.find(
         ({ logical_path }) => logical_path === logicalPath,
@@ -683,6 +968,175 @@ it.each([
     );
   },
 );
+
+it("checks a Godot member's MD5 unless the policy records it", async () => {
+  const path = await createTestTempFile(
+    "rea-pck-md5-",
+    "game.pck",
+    buildGodotPck(4, [
+      { path: "res://main.gd", data: "real", md5: Buffer.alloc(16, 1) },
+    ]),
+  );
+  const declared = { algorithm: "md5", declared_md5: "01".repeat(16) };
+  const md5 = createHash("md5").update("real").digest("hex");
+  const refused = await runProviderAnalysis(path, "inspect_artifact", {});
+  expect(projectAnalysisError(expectResultError(refused))).toMatchObject({
+    code: "artifact_integrity_mismatch",
+    details: { ...declared, logical_path: "main.gd", calculated_md5: md5 },
+  });
+  const outputRoot = `${path}-out`;
+  const extracted = artifactExtractionResultSchema.parse(
+    (
+      await analyzed(path, "extract_artifact", {
+        integrity_policy: "record-and-continue",
+        output_root: outputRoot,
+      })
+    ).normalized_result,
+  );
+  expect(extracted.integrity_contradictions).toEqual([
+    expect.objectContaining({
+      ...declared,
+      logical_path: "main.gd",
+      observed_md5: md5,
+      trust: "observed-untrusted",
+    }),
+  ]);
+  expect(await readFile(join(outputRoot, "main.gd"), "utf8")).toBe("real");
+});
+
+it("reads a SEA blob that Node wrote with an absolute main and an empty asset key", async () => {
+  const directory = await createTestTempDirectory("rea-sea-producer-");
+  const main = join(directory, "main.cjs");
+  const asset = join(directory, "asset.txt");
+  const blob = join(directory, "preparation.blob");
+  const config = join(directory, "sea-config.json");
+  await writeFile(main, SCRIPT);
+  await writeFile(asset, "empty-key asset");
+  await writeFile(
+    config,
+    JSON.stringify({ main, output: blob, assets: { "": asset } }),
+  );
+  await promisify(execFile)(process.execPath, [
+    "--experimental-sea-config",
+    config,
+  ]);
+  const path = join(directory, "application");
+  await writeFile(path, nodeSeaElf({ blob: await readFile(blob) }));
+  const inspection = artifactInspectionResultSchema.parse(
+    (await analyzed(path, "inspect_artifact")).normalized_result,
+  );
+  const graph = inspection.substeps[0]?.evidence.normalized_result;
+  expect(graph?.coverage.status).toBe("complete");
+  expect(
+    graph?.occurrences.map(({ logical_path, source_path }) => [
+      logical_path,
+      source_path,
+    ]),
+  ).toEqual(
+    expect.arrayContaining([
+      ["__node_sea__/main.cjs", main],
+      ["__node_sea__/assets/0", ""],
+    ]),
+  );
+});
+
+it("separates a Bun graph over the selected limit from one cut short", async () => {
+  const payload = bunModuleGraphPayload({ modules: [{ name: "main.js" }] });
+  const section = bunPrefixedPayload(payload);
+  const directory = await createTestTempDirectory("rea-bun-extent-");
+  const path = join(directory, "app");
+  const refusal = async () => {
+    await writeFile(path, machoBunSection(section));
+    return projectAnalysisError(
+      expectResultError(
+        await runProviderAnalysis(path, "inspect_artifact", {
+          artifact_limits: { bun: { payload_bytes: payload.length - 1 } },
+        }),
+      ),
+    );
+  };
+  expect(await refusal()).toMatchObject({
+    retryable: false,
+    details: {
+      reason: "limit",
+      reader_limit: {
+        parameter: "artifact_limits.bun.payload_bytes",
+        effective_value: payload.length - 1,
+        required_value: payload.length,
+      },
+    },
+  });
+  section.writeBigUInt64LE(BigInt(payload.length + 1));
+  expect(await refusal()).toMatchObject({
+    code: "unsupported_target",
+    retry_class: "never",
+    details: {
+      failure_kind: "truncated",
+      format: "bun-standalone",
+      field: "mach-o-section",
+      available_bytes: payload.length + 8,
+      required_bytes: payload.length + 9,
+    },
+  });
+});
+
+it("reports 200,000 competing Bun sections as ambiguous", async () => {
+  const graph = bunPrefixedPayload(bunModuleGraphPayload({ modules: [{}] }));
+  const thin = machoBunSections(Array.from({ length: 200_000 }, () => graph));
+  const path = await createTestTempFile(
+    "rea-bun-sections-",
+    "app",
+    universalMacho([{ bytes: thin, cpuType: CPU_ARM64, cpuSubtype: 0 }]).bytes,
+  );
+  const refused = await runProviderAnalysis(path, "inspect_artifact", {});
+  expect(projectAnalysisError(expectResultError(refused))).toMatchObject({
+    code: "artifact_operation_failed",
+    details: {
+      reason: "unavailable",
+      detail: expect.stringContaining("multiple embedded graphs"),
+    },
+  });
+});
+
+it("separates the Deno PE entry allowance from a malformed resource table", async () => {
+  const fixture = peResourceFixture(
+    true,
+    Array.from({ length: 65_535 }, (_, language) => ({
+      type: 10,
+      name: "D3N0L4ND",
+      language,
+      payload: Buffer.from("opaque"),
+    })),
+    3 * 1024 * 1024,
+  );
+  const directory = await createTestTempDirectory("rea-deno-pe-entries-");
+  const path = join(directory, "large-table.exe");
+  const refusal = async () => {
+    await writeFile(path, fixture.bytes);
+    return projectAnalysisError(
+      expectResultError(
+        await runProviderAnalysis(path, "inspect_artifact", {}),
+      ),
+    );
+  };
+  const capped = await refusal();
+  expect(capped).toMatchObject({
+    code: "resource_constraint",
+    details: {
+      reason: "limit",
+      boundary: "capacity",
+      reported_limits: { maximum: 65_536, lower_bound: 65_537 },
+    },
+  });
+  expect(capped).not.toHaveProperty("details.reported_limits.required");
+  const [, typeDirectory] = fixture.directoryOffsets;
+  if (typeDirectory === undefined) throw new Error("Missing type directory");
+  fixture.bytes.writeUInt32LE(0x80000000 + 0x7fff_0000, typeDirectory + 20);
+  expect(await refusal()).toMatchObject({
+    code: "unsupported_target",
+    details: { failure_kind: "malformed" },
+  });
+});
 
 const withWord = (image: Buffer, offset: number, value: number): Buffer => {
   image.writeUInt32LE(value, offset);

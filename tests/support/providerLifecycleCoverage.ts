@@ -1411,8 +1411,8 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
   "rea-dotnet-static": inProcess(
     covered(
       test(
-        "tests/acceptance/dotnetBundleJourney.test.ts",
-        "inspects and extracts ${format} through public CLI and stdio MCP",
+        "tests/acceptance/managedMemberPointers.test.ts",
+        "CLI and stdio MCP retain physical member identities through reordered pointers",
       ),
     ),
     covered(
