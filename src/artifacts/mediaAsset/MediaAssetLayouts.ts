@@ -757,6 +757,8 @@ export const riffXma2Layout = async (
   const regions: MediaAssetRegion[] = [];
   let fmt: RiffXma2Metadata["chunks"][number] | undefined;
   let laterFmt = 0;
+  let dataChunks = 0;
+  let dataBytes = 0;
   let at = 12;
   let incompleteFraming = false;
   let nonzeroPadBytes = 0;
@@ -794,6 +796,9 @@ export const riffXma2Layout = async (
     if (id === "fmt ") {
       if (fmt === undefined) fmt = chunk;
       else laterFmt++;
+    } else if (id === "data") {
+      dataChunks++;
+      dataBytes = size;
     }
     chunks.push(chunk);
     if (payloadEnd > containerEnd) {
@@ -913,6 +918,19 @@ export const riffXma2Layout = async (
       }
     : null;
 
+  const blockMismatch =
+    !incompleteFraming &&
+    laterFmt === 0 &&
+    dataChunks === 1 &&
+    xma2 !== null &&
+    xma2.bytes_per_block > 0 &&
+    xma2.block_count > 0 &&
+    Math.ceil(dataBytes / xma2.bytes_per_block) !== xma2.block_count;
+  if (blockMismatch)
+    limitations.push(
+      `The data chunk declares ${String(dataBytes)} bytes, inconsistent with an XMA2 block count of ${String(xma2.block_count)} at ${String(xma2.bytes_per_block)} bytes per block. Only the last block may be shorter.`,
+    );
+
   // Keep the original fmt fields and byte coverage independent of whether
   // the declared stream geometry and playback interval are usable.
   if (channels === 0) limitations.push("WAVE fmt declares zero channels.");
@@ -953,7 +971,9 @@ export const riffXma2Layout = async (
     regions: fitted.regions,
     limitations: allLimitations,
     regionsExamined:
-      incompleteFraming || nonzeroPadBytes > 0 ? "unknown" : "complete",
+      incompleteFraming || nonzeroPadBytes > 0 || blockMismatch
+        ? "unknown"
+        : "complete",
   };
 };
 

@@ -1088,6 +1088,30 @@ describe("RIFF XMA2 headers", () => {
     expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
   });
 
+  it.each([
+    [4096, "unknown"],
+    [6144, "complete"],
+    [8192, "complete"],
+    [10_240, "unknown"],
+  ] as const)(
+    "checks two 4096-byte XMA2 blocks against %i data bytes",
+    async (length, status) => {
+      const bytes = riffXma2Fixture(length);
+      bytes.writeUInt32LE(4096, 20 + 28);
+      bytes.writeUInt16LE(2, 20 + 50);
+      const result = await read("riff-xma2", bytes);
+      expect(result.metadata).toMatchObject({
+        extent_check: "consistent",
+        xma2: { bytes_per_block: 4096, block_count: 2 },
+      });
+      expect(result.coverage[0]?.status).toBe(status);
+      if (status === "unknown")
+        expectCoverageLimitation(result, "XMA2 block count of 2");
+      else expect(result.coverage[0]?.limitations).toEqual([]);
+      expect(result.contents.get("chunks/1.data")).toEqual(bytes.subarray(80));
+    },
+  );
+
   it("reports a truncated data chunk as a size mismatch while keeping declared chunk metadata", async () => {
     const whole = riffXma2Fixture(4096);
     const result = await read("riff-xma2", whole.subarray(0, 200));
