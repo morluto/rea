@@ -654,6 +654,7 @@
 * **browser:** seed launch-mode popup storage before first script ([#19368](https://github.com/morluto/rea/issues/19368)) ([9f16e4f](https://github.com/morluto/rea/commit/9f16e4f3e9dff855464607dac48ae4dcb7020fda))
 * **browser:** separate source-map exclusion and fetch unknowns ([#23269](https://github.com/morluto/rea/issues/23269)) ([9eed55b](https://github.com/morluto/rea/commit/9eed55baf4583caf7f565c0df53757ad8961c0ae))
 * **browser:** share a socket across handshake completion ([#26660](https://github.com/morluto/rea/issues/26660)) ([3d83126](https://github.com/morluto/rea/commit/3d831267595f7d72d7c9e0a6e22ddde234c65acc))
+* **browser:** share release attempts for timed-out scenario commands ([#26713](https://github.com/morluto/rea/issues/26713)) ([fb83bcc](https://github.com/morluto/rea/commit/fb83bccfa60e8dee631f273893ec1534e53592b4))
 * **browser:** share transport close with disconnect listeners ([#26688](https://github.com/morluto/rea/issues/26688)) ([fc18c11](https://github.com/morluto/rea/commit/fc18c1124b031993eb2d41d8627fd4cd6c273ef2))
 * **browser:** stop armed observation windows on suppressed caller abort ([#19755](https://github.com/morluto/rea/issues/19755)) ([3e2b5ac](https://github.com/morluto/rea/commit/3e2b5acb845800dfe0ca19807dbe139aa2be894f))
 * **browser:** stop setting up detached scenario frames ([#26672](https://github.com/morluto/rea/issues/26672)) ([2310847](https://github.com/morluto/rea/commit/231084726cbe8289dd81ed4b3a012ff7754f9898))
