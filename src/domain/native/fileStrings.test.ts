@@ -142,6 +142,30 @@ describe("createFileStringScanner", () => {
     ]);
   });
 
+  it("keeps preview and retry boundaries across long UTF-8 runs spanning chunks", () => {
+    const first = `é\t${"A".repeat(320)}`;
+    const second = "B".repeat(511);
+    const bytes = Buffer.from(`\0${first}\0${second}`, "utf8");
+    const fitting = Buffer.byteLength(first) + 2;
+    const options = { encodings: ["utf-8"] as FileStringEncoding[], chunk: 47 };
+    expect(scan(bytes, { ...options, maxStrings: 1 })).toEqual({
+      overflow: { completeBefore: fitting },
+    });
+    expect(
+      scan(bytes, { ...options, window: { offset: 0, length: fitting } }),
+    ).toMatchObject({
+      strings: [
+        {
+          offset: 1,
+          byte_length: Buffer.byteLength(first),
+          length: first.length,
+          value: first.slice(0, MAX_FILE_STRING_VALUE_CHARACTERS),
+          value_truncated: true,
+        },
+      ],
+    });
+  });
+
   it("marks strings cut by a window edge that is not a file edge", () => {
     const bytes = ascii("0123456789");
     const result = scan(bytes, {
@@ -236,6 +260,37 @@ describe("createFileStringScanner", () => {
     if (!("strings" in whole)) throw new Error("unexpected overflow");
     expect(whole.strings[0]).not.toHaveProperty("window_edge");
   });
+
+  it.each(["utf-16le", "utf-16be"] as const)(
+    "only flags split %s units that could extend the printable run",
+    (encoding) => {
+      for (const [text, edge] of [
+        ["\u0101Name\u0101", undefined],
+        ["\tName\u0101", "start"],
+        ["\u0101Nameé", "end"],
+        ["\tNameé", "both"],
+      ] as const) {
+        const bytes = utf16le(text);
+        if (encoding === "utf-16be") bytes.swap16();
+        const result = scan(bytes, {
+          encodings: [encoding],
+          window: { offset: 1, length: 10 },
+          chunk: 1,
+        });
+        if (!("strings" in result)) throw new Error("unexpected overflow");
+        expect(result.strings).toEqual([
+          {
+            offset: 2,
+            byte_length: 8,
+            encoding,
+            length: 4,
+            value: "Name",
+            ...(edge === undefined ? {} : { window_edge: edge }),
+          },
+        ]);
+      }
+    },
+  );
 
   it.each([1, 3, 8])(
     "keeps a positive prefix when an overlapping run starts at the window origin (chunk %s)",

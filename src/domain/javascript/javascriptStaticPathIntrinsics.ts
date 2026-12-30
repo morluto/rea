@@ -10,6 +10,7 @@ import { completeSemanticSteps } from "./javascriptSemanticTraversal.js";
 import { evaluateSemanticExpressionProvenance } from "./javascriptSemanticValues.js";
 import {
   isUnmodifiedGlobalReference,
+  isUnmodifiedImportMetaProperty,
   isUnmodifiedImportMetaUrl,
 } from "./javascriptSemanticGlobalReference.js";
 import { unwrapJavaScriptExpression } from "./javascriptAstValues.js";
@@ -89,10 +90,11 @@ export const createStaticPathIntrinsicQuery = (
     if (t.isIdentifier(node, { name: "__filename" }))
       return isUnmodifiedGlobalReference(node, index.bindings, "__filename");
     return (
-      t.isCallExpression(node) &&
-      node.arguments.length === 1 &&
-      nativeMethod(node.callee, "fileURLToPath", ["url"]) &&
-      isUnmodifiedImportMetaUrl(node.arguments[0], index.bindings)
+      isUnmodifiedImportMetaProperty(node, index.bindings, "filename") ||
+      (t.isCallExpression(node) &&
+        node.arguments.length === 1 &&
+        nativeMethod(node.callee, "fileURLToPath", ["url"]) &&
+        isUnmodifiedImportMetaUrl(node.arguments[0], index.bindings))
     );
   };
   const query: JavaScriptStaticPathIntrinsicQuery = (
@@ -104,10 +106,11 @@ export const createStaticPathIntrinsicQuery = (
       callee = constantTarget(callee, readConstant);
       return t.isIdentifier(callee, { name: "__dirname" })
         ? isUnmodifiedGlobalReference(callee, index.bindings, "__dirname")
-        : t.isCallExpression(callee) &&
-            callee.arguments.length === 1 &&
-            nativeMethod(callee.callee, "dirname", ["path", "path/posix"]) &&
-            sourceFile(callee.arguments[0], readConstant);
+        : isUnmodifiedImportMetaProperty(callee, index.bindings, "dirname") ||
+            (t.isCallExpression(callee) &&
+              callee.arguments.length === 1 &&
+              nativeMethod(callee.callee, "dirname", ["path", "path/posix"]) &&
+              sourceFile(callee.arguments[0], readConstant));
     }
     const kind = fact ?? "resolve";
     const cached = facts.get(callee)?.get(kind);

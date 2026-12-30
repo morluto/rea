@@ -2,15 +2,14 @@ import { createHash } from "node:crypto";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
 
 import { createServer } from "../../../src/server/createServer.js";
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
 import { ok } from "../../../src/domain/result.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const analysis = {
   execute: async () =>
@@ -88,15 +87,11 @@ it("uses the server-selected environment unless a provider environment overrides
             }),
       },
     );
-    const client = new Client(
-      { name: "reverse-env-test", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
+    const client = await linkFixtureClient(server, {
+      name: "reverse-env-test",
+      version: "1",
+    });
     try {
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
       const result = await client.callTool({
         name: "execute_rizin_command",
         arguments: { path: artifactPath, command: "iI" },
@@ -139,15 +134,11 @@ it("keeps the probe's identification when the command then fails to start", asyn
     { kind: "fixed", analysis },
     { environment: { ...process.env, PATH: directory } },
   );
-  const client = new Client(
-    { name: "reverse-launch-test", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "reverse-launch-test",
+    version: "1",
+  });
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     for (const scenario of [
       {
         command: "x".repeat(2 * 1024 * 1024),

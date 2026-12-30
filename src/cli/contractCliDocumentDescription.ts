@@ -82,9 +82,8 @@ const admitDocumentCallerPath = (
         ? z.array(cliJsonCallerPathSchema)
         : cliJsonCallerPathSchema;
     const field = admitsOmission(schema) ? admitted.optional() : admitted;
-    return schema.description === undefined
-      ? field
-      : field.describe(schema.description);
+    const description = schema.description ?? core(schema).description;
+    return description === undefined ? field : field.describe(description);
   }
   if (
     schema instanceof z.ZodOptional ||

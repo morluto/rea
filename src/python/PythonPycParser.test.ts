@@ -1,9 +1,10 @@
+import { refusedAt } from "../../tests/support/issueFacts.js";
 import {
   uint32LE as u32,
   int32LE as i32,
 } from "../native/BinaryInteger.fixture.js";
 import { createHash } from "node:crypto";
-import { fixtureArtifact } from "../../tests/fixtures/artifactEvidence.js";
+import { fixtureArtifact } from "../../tests/fixtures/artifactMetadata.js";
 import { expect, it } from "vitest";
 import {
   inspectPythonPycInputSchema,
@@ -263,6 +264,48 @@ it("rejects truncated marshal without partial success", () => {
   );
 });
 
+it("reads coverage saved without trailing bytes and refuses impossible object counts", () => {
+  const report = parse(pythonPycFixture("py311"));
+  const { trailing_bytes: trailingBytes, ...saved } = report.coverage;
+  expect(trailingBytes).toBe(0);
+  expect(
+    pythonPycSchema.parse({ ...report, coverage: saved }).coverage,
+  ).toEqual(report.coverage);
+  for (const objects of [
+    report.code_objects.length - 1,
+    report.coverage.marshal_bytes + 1,
+  ])
+    expect(
+      refusedAt(pythonPycSchema, {
+        ...report,
+        coverage: { ...report.coverage, objects },
+      }),
+    ).toEqual(["coverage.objects"]);
+});
+
+it("requires partial pyc coverage exactly when trailing bytes remain", () => {
+  const report = parse(
+    Buffer.concat([pythonPycFixture("py311"), Buffer.from([0])]),
+  );
+  expect(report.coverage).toMatchObject({
+    status: "partial",
+    trailing_bytes: 1,
+  });
+  expect(pythonPycSchema.safeParse(report).success).toBe(true);
+  const { trailing_bytes: trailingBytes, ...withoutTrailingBytes } =
+    report.coverage;
+  expect(trailingBytes).toBe(1);
+  for (const coverage of [
+    withoutTrailingBytes,
+    { ...report.coverage, status: "complete" },
+    { ...report.coverage, trailing_bytes: 0 },
+    { ...report.coverage, objects: report.coverage.marshal_bytes },
+  ])
+    expect(pythonPycSchema.safeParse({ ...report, coverage }).success).toBe(
+      false,
+    );
+});
+
 it.each([
   { type: 0x67, message: "Marshal stream ended inside a float." },
   { type: 0x49, message: "Marshal stream ended inside a 64-bit integer." },
@@ -432,19 +475,57 @@ it("reports a short unknown header before unsupported magic, and bad CR LF befor
   const unknown = pythonPycHeader(1).subarray(0, 4);
   expect(() => parse(unknown)).toThrow(
     expect.objectContaining({
-      kind: "malformed",
+      kind: "truncated",
       message: expect.stringMatching(/shorter than.*16.byte.*header/iu),
+      failure: expect.objectContaining({
+        format: "python-pyc",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: 4, requiredBytes: 16 },
+      }),
     }),
   );
-  const badTrailer = Buffer.from(unknown);
-  badTrailer[3] = 0;
-  expect(() => parse(badTrailer)).toThrow(
-    expect.objectContaining({
-      kind: "malformed",
-      message: expect.stringMatching(/magic.*little.endian.*CR LF/iu),
-    }),
-  );
+  const badCarriageReturn = Buffer.from(unknown.subarray(0, 3));
+  badCarriageReturn[2] = 0;
+  const badLineFeed = Buffer.from(unknown);
+  badLineFeed[3] = 0;
+  for (const badTrailer of [badCarriageReturn, badLineFeed]) {
+    expect(() => parse(badTrailer)).toThrow(
+      expect.objectContaining({
+        kind: "malformed",
+        message: expect.stringMatching(/magic.*little.endian.*CR LF/iu),
+      }),
+    );
+  }
 });
+
+it.each([
+  { available: 0, field: "magic", required: 4 },
+  { available: 1, field: "magic", required: 4 },
+  { available: 2, field: "magic", required: 4 },
+  { available: 3, field: "magic", required: 4 },
+  { available: 4, field: "header", required: 16 },
+  { available: 8, field: "header", required: 16 },
+  { available: 12, field: "header", required: 16 },
+  { available: 15, field: "header", required: 16 },
+])(
+  "reports a pyc cut to $available bytes as a truncated $field",
+  ({ available, field, required }) => {
+    const bytes = pythonPycHeader(3531).subarray(0, available);
+    expect(() => parse(bytes)).toThrow(
+      expect.objectContaining({
+        kind: "truncated",
+        failure: expect.objectContaining({
+          kind: "truncated",
+          format: "python-pyc",
+          offset: 0,
+          field,
+          extent: { availableBytes: available, requiredBytes: required },
+        }),
+      }),
+    );
+  },
+);
 
 it("classifies the 12-byte 3.7 alpha header as unsupported", () => {
   for (const magic of [3390, 3391]) {

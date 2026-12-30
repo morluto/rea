@@ -1,3 +1,8 @@
+export const environmentKey = (
+  name: string,
+  platform: NodeJS.Platform,
+): string => (platform === "win32" ? name.toUpperCase() : name);
+
 export const mergeEnvironmentOverrides = <T>(
   existing: Readonly<Record<string, T>>,
   overrides: Readonly<Record<string, T>>,
@@ -6,10 +11,7 @@ export const mergeEnvironmentOverrides = <T>(
   const selected = new Map<string, readonly [string, T]>();
   for (const layer of [existing, overrides])
     for (const [key, value] of Object.entries(layer))
-      selected.set(platform === "win32" ? key.toUpperCase() : key, [
-        key,
-        value,
-      ]);
+      selected.set(environmentKey(key, platform), [key, value]);
   return Object.freeze(Object.fromEntries(selected.values()));
 };
 
@@ -32,7 +34,7 @@ export const snapshotEnvironment = <T extends string | undefined>(
   return Object.freeze(
     Object.fromEntries(
       Object.entries(selected)
-        .map(([key, value]) => [key.toUpperCase(), value] as const)
+        .map(([key, value]) => [environmentKey(key, platform), value] as const)
         .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)),
     ),
   );

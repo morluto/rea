@@ -28,21 +28,44 @@ import {
   encryptedMacho,
   encryptedUniversalMacho,
 } from "../domain/apple/machoEncryption.fixture.js";
-import { cancelReadWithFailingClose } from "../../tests/support/cancelReadWithFailingClose.js";
+import {
+  cancelReadWithFailingClose,
+  expectCancelledReadCleanup,
+} from "../../tests/support/cancelReadWithFailingClose.js";
 import { MachoEncryptionObservation } from "../providers/MachoEncryptionObservation.js";
-import { createDeferred } from "../../tests/fixtures/binarySession.js";
-import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
+import {
+  phaseArrival,
+  phaseGate,
+} from "../../tests/support/lifecycleHarness.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { rawLoadAtEntry } from "../domain/rawBinary.fixture.js";
 import { isSnapshotCacheable } from "../application/binary/AnalysisSnapshotCache.js";
 import { routeAllowsSnapshotReplay } from "../application/binary/SessionProviderPolicy.js";
 import type { SessionProviderRoute } from "../application/binary/SessionProviderRouter.js";
 
+const executable = {
+  path: "/tmp/fixture",
+  sha256: "a".repeat(64),
+  kind: "executable",
+} as const;
+
+const savedDatabase = {
+  path: "/tmp/fixture.hop",
+  sha256: "a".repeat(64),
+  kind: "database",
+  format: "analysis-database",
+  databaseEngine: "hopper",
+} as const satisfies BinaryTarget;
+
+const hopperProvider = () => {
+  const config = parseConfig({});
+  if (!config.ok) throw config.error;
+  return new HopperProvider(config.value, silentLogger, {}, "linux");
+};
+
 describe("Hopper provider capabilities", () => {
   it("does not replay snapshots for mutable Hopper document observations", () => {
-    const config = parseConfig({});
-    if (!config.ok) throw config.error;
-    const provider = new HopperProvider(config.value, silentLogger, {});
+    const provider = hopperProvider();
     const capabilities = provider.capabilities();
     const route: SessionProviderRoute = {
       identity: provider.identity(),
@@ -75,57 +98,6 @@ describe("Hopper provider capabilities", () => {
 });
 
 describe("Hopper provider target support", () => {
-  it("declines caller-selected gamecube-dol targets before the ELF powerpc gate", () => {
-    const config = parseConfig({});
-    if (!config.ok) throw new Error("expected valid configuration");
-    const provider = new HopperProvider(config.value, silentLogger, {});
-    expect(
-      provider.inspectTargetSupport(gamecubeDolTargetFixture()),
-    ).toMatchObject({
-      status: "unsupported",
-      code: "target_format_unsupported",
-      reason: expect.stringContaining("gamecube-dol"),
-    });
-  });
-  it("declines headerless raw-binary targets with a Ghidra-directed reason", () => {
-    const config = parseConfig({});
-    if (!config.ok) throw new Error("expected valid configuration");
-    const provider = new HopperProvider(config.value, silentLogger, {});
-    expect(
-      provider.inspectTargetSupport({
-        path: "/tmp/ecu.bin",
-        sha256: "a".repeat(64),
-        kind: "executable",
-        format: "raw-binary",
-        architecture: "arm",
-        availableArchitectures: ["arm"],
-        rawLoad: rawLoadAtEntry("0x8000000"),
-      }),
-    ).toMatchObject({
-      status: "unsupported",
-      code: "target_format_unsupported",
-      reason: expect.stringContaining("Ghidra"),
-    });
-  });
-  it("declines DOS MZ targets with a provider-specific support reason", () => {
-    const config = parseConfig({});
-    if (!config.ok) throw new Error("expected valid configuration");
-    const provider = new HopperProvider(config.value, silentLogger, {});
-    expect(
-      provider.inspectTargetSupport({
-        path: "/tmp/legacy.exe",
-        sha256: "a".repeat(64),
-        kind: "executable",
-        format: "dos-mz",
-        architecture: "x86",
-        availableArchitectures: ["x86"],
-      }),
-    ).toMatchObject({
-      status: "unsupported",
-      code: "target_format_unsupported",
-      reason: expect.stringContaining("Ghidra"),
-    });
-  });
   it("declines each family Ghidra may admit without stating a Ghidra lane status", () => {
     const families = [...ELF_METADATA_ARCHITECTURES, "hexagon"] as const;
     const reasons = families.map((family) =>
@@ -144,77 +116,85 @@ describe("Hopper provider target support", () => {
     ).toBe(1);
   });
   it.each([
-    {
-      path: "/tmp/chre_pal.so",
-      sha256: "a".repeat(64),
-      kind: "executable",
-      format: "elf",
-      architecture: "hexagon",
-      availableArchitectures: ["hexagon"],
-    },
-    {
-      path: "/tmp/router.elf",
-      sha256: "a".repeat(64),
-      kind: "executable",
-      format: "elf",
-      architecture: "mips",
-      availableArchitectures: ["mips"],
-      mips: { elfClass: 32, byteOrder: "big", type: 2, flags: 0 },
-    },
-  ] as const satisfies readonly BinaryTarget[])(
-    "declines $architecture targets with the owned reason",
-    (target) => {
-      const config = parseConfig({});
-      if (!config.ok) throw new Error("expected valid configuration");
-      const provider = new HopperProvider(config.value, silentLogger, {});
-      expect(provider.inspectTargetSupport(target)).toMatchObject({
-        status: "unsupported",
-        code: "architecture_unsupported",
-        reason: hopperDeclinedArchitectureReason(target.architecture),
-      });
-    },
-  );
-  it("declines thin arm64_32 Mach-O targets without a verified lane", () => {
-    const config = parseConfig({});
-    if (!config.ok) throw new Error("expected valid configuration");
-    const provider = new HopperProvider(config.value, silentLogger, {});
-    expect(
-      provider.inspectTargetSupport({
-        path: "/tmp/watch.o",
-        sha256: "a".repeat(64),
-        kind: "executable",
+    [gamecubeDolTargetFixture(), "target_format_unsupported", "gamecube-dol"],
+    [
+      {
+        ...executable,
+        format: "raw-binary",
+        architecture: "arm",
+        availableArchitectures: ["arm"],
+        rawLoad: rawLoadAtEntry("0x8000000"),
+      },
+      "target_format_unsupported",
+      "Ghidra",
+    ],
+    [
+      {
+        ...executable,
+        format: "dos-mz",
+        architecture: "x86",
+        availableArchitectures: ["x86"],
+      },
+      "target_format_unsupported",
+      "Ghidra",
+    ],
+    [
+      {
+        ...executable,
         format: "mach-o",
         architecture: "arm64_32",
         availableArchitectures: ["arm64_32"],
-      }),
-    ).toMatchObject({
-      status: "unsupported",
-      code: "architecture_unsupported",
-      reason: expect.stringContaining("arm64_32"),
-    });
-  });
-});
-
-describe("Hopper Xtensa support", () => {
-  it("declines Xtensa with the Ghidra-directed reason", () => {
-    const config = parseConfig({});
-    if (!config.ok) throw new Error("expected valid configuration");
-    const provider = new HopperProvider(config.value, silentLogger, {});
-    const target = {
-      path: "/tmp/esp32s3.elf",
-      sha256: "a".repeat(64),
-      kind: "executable",
-      format: "elf",
-      architecture: "xtensa",
-      availableArchitectures: ["xtensa"],
-      xtensa: { elfClass: 32, byteOrder: "little", type: 2, flags: 0 },
-    } as const satisfies BinaryTarget;
-    expect(provider.inspectTargetSupport(target)).toMatchObject({
-      status: "unsupported",
-      code: "architecture_unsupported",
-      reason: hopperDeclinedArchitectureReason("xtensa"),
-    });
-  });
+      },
+      "architecture_unsupported",
+      "arm64_32",
+    ],
+    [
+      {
+        ...executable,
+        format: "elf",
+        architecture: "hexagon",
+        availableArchitectures: ["hexagon"],
+      },
+      "architecture_unsupported",
+      hopperDeclinedArchitectureReason("hexagon"),
+    ],
+    [
+      {
+        ...executable,
+        format: "elf",
+        architecture: "mips",
+        availableArchitectures: ["mips"],
+        mips: { elfClass: 32, byteOrder: "big", type: 2, flags: 0 },
+      },
+      "architecture_unsupported",
+      hopperDeclinedArchitectureReason("mips"),
+    ],
+    [
+      {
+        ...executable,
+        format: "elf",
+        architecture: "xtensa",
+        availableArchitectures: ["xtensa"],
+        xtensa: { elfClass: 32, byteOrder: "little", type: 2, flags: 0 },
+      },
+      "architecture_unsupported",
+      hopperDeclinedArchitectureReason("xtensa"),
+    ],
+    [
+      { ...savedDatabase, databaseEngine: "ida" },
+      "target_format_unsupported",
+      "Select the ida provider",
+    ],
+  ] as const satisfies readonly (readonly [BinaryTarget, string, string])[])(
+    "declines $0.format $0.architecture targets as $1",
+    (target, code, reason) => {
+      expect(hopperProvider().inspectTargetSupport(target)).toMatchObject({
+        status: "unsupported",
+        code,
+        reason: expect.stringContaining(reason),
+      });
+    },
+  );
 });
 
 describe("Hopper relationship coverage", () => {
@@ -225,8 +205,6 @@ describe("Hopper relationship coverage", () => {
   ] as const)(
     "retains %s observations without claiming exhaustive relationships",
     async (operation, directions) => {
-      const config = parseConfig({});
-      if (!config.ok) throw config.error;
       const source =
         operation === "analyze_function"
           ? {
@@ -280,18 +258,7 @@ describe("Hopper relationship coverage", () => {
             ),
           ),
         );
-      const client = new HopperProvider(
-        config.value,
-        silentLogger,
-        {},
-        "linux",
-      ).createClient({
-        path: "/tmp/fixture.hop",
-        sha256: "a".repeat(64),
-        kind: "database",
-        format: "analysis-database",
-        databaseEngine: "hopper",
-      });
+      const client = hopperProvider().createClient(savedDatabase);
       try {
         const observed = await client.execute(operation, {
           procedure: "0x1000",
@@ -341,9 +308,27 @@ describe("Hopper relationship coverage", () => {
 });
 
 describe("Hopper caller reconciliation failures", () => {
+  it("refuses a byte range instead of answering for its first address", async () => {
+    const callTool = vi.spyOn(HopperClient.prototype, "callTool");
+    const client = hopperProvider().createClient(savedDatabase);
+    try {
+      const observed = await client.execute("procedure_references", {
+        procedure: "0x1000",
+        direction: "incoming",
+        size: 64,
+      });
+      expect(observed).toMatchObject({
+        ok: false,
+        error: { _tag: "AnalysisCapabilityUnavailableError" },
+      });
+      expect(callTool).not.toHaveBeenCalled();
+    } finally {
+      await client.close();
+      callTool.mockRestore();
+    }
+  });
+
   it("keeps the native caller reply when a later scan page fails", async () => {
-    const config = parseConfig({});
-    if (!config.ok) throw config.error;
     const native = {
       target: identity("0x1000"),
       instructions: ["0x1000"],
@@ -383,18 +368,7 @@ describe("Hopper caller reconciliation failures", () => {
           ),
         );
       });
-    const client = new HopperProvider(
-      config.value,
-      silentLogger,
-      {},
-      "linux",
-    ).createClient({
-      path: "/tmp/fixture.hop",
-      sha256: "a".repeat(64),
-      kind: "database",
-      format: "analysis-database",
-      databaseEngine: "hopper",
-    });
+    const client = hopperProvider().createClient(savedDatabase);
     try {
       const observed = await client.execute("procedure_callers", {
         procedure: "0x1000",
@@ -428,6 +402,55 @@ describe("Hopper caller reconciliation failures", () => {
     }
   });
 });
+
+it.each(["search_strings", "search_procedures"] as const)(
+  "reports the selected search mode limitations in Hopper %s results",
+  async (operation) => {
+    const rows = [{ address: "0x1000", value: "fixture" }];
+    const call = vi
+      .spyOn(HopperClient.prototype, "callTool")
+      .mockResolvedValue(ok(rows));
+    const provider = hopperProvider();
+    const client = provider.createClient(savedDatabase);
+    try {
+      const capability = provider
+        .capabilities()
+        .find((item) => item.operation === operation);
+      expect(capability?.limitations).toContainEqual(
+        expect.stringContaining("Regex mode uses ECMAScript Unicode semantics"),
+      );
+      const literal = await client.execute(operation, { pattern: "fixture" });
+      const regex = await client.execute(operation, {
+        pattern: "fixture|other",
+        mode: "regex",
+      });
+      if (!literal.ok) throw literal.error;
+      if (!regex.ok) throw regex.error;
+      expect(literal.value.result).toEqual(rows);
+      expect(regex.value.result).toEqual(rows);
+      expect(literal.value.limitations).toContain(
+        "Literal mode retains native casefold semantics.",
+      );
+      expect(literal.value.limitations).not.toContainEqual(
+        expect.stringContaining("Regex mode uses ECMAScript Unicode semantics"),
+      );
+      expect(regex.value.limitations).toContainEqual(
+        expect.stringContaining("Regex mode uses ECMAScript Unicode semantics"),
+      );
+      expect(regex.value.limitations).not.toContainEqual(
+        expect.stringContaining(
+          "Literal mode retains native casefold semantics",
+        ),
+      );
+    } finally {
+      try {
+        await client.close();
+      } finally {
+        call.mockRestore();
+      }
+    }
+  },
+);
 
 it("reports invalid regex configuration honestly without blocking capability discovery", () => {
   const environment = { REA_REGEX_MATCHING_DEADLINE_MS: "invalid" };
@@ -477,13 +500,7 @@ it("preserves pre-abort with invalid startup seed", async () => {
   const controller = new AbortController();
   const reason = new Error("caller cancelled");
   controller.abort(reason);
-  const client = provider.createClient({
-    path: "/tmp/test.hop",
-    sha256: "a".repeat(64),
-    kind: "database",
-    format: "analysis-database",
-    databaseEngine: "hopper",
-  });
+  const client = provider.createClient(savedDatabase);
   const result = await client.execute(
     "health",
     {},
@@ -652,60 +669,29 @@ describe("Hopper results on an encrypted Mach-O slice", () => {
 
   it("reports a cancelled encryption read with the descriptor cleanup it left, then releases it at close", async () => {
     const { client, path } = await openEncrypted(encryptedMacho(1));
-    const controller = new AbortController();
-    const reason = new Error("caller cancelled");
-    const fault = await cancelReadWithFailingClose(path, controller, reason);
-    onTestFinished(() => {
-      vi.restoreAllMocks();
-    });
-    const result = await client.execute(
-      "list_documents",
-      {},
-      { signal: controller.signal },
+    await expectCancelledReadCleanup(
+      path,
+      (signal) => client.execute("list_documents", {}, { signal }),
+      () => client.close(),
     );
-    if (result.ok) throw new Error("Expected cancellation");
-    expect(result.error.cleanupPrimary).toBeInstanceOf(AnalysisCancelledError);
-    expect(result.error.cleanupPrimary?.cause).toBe(reason);
-    expect(result.error.cleanupIncomplete).toBe(true);
-    expect(result.error.cleanupResources).toContain(path);
-    fault.release();
-    expect(await client.close()).toMatchObject({ ok: true });
-    expect(fault.state.closeAttempts).toBe(2);
-    expect(result.error.cleanupIncomplete).toBe(false);
   });
   it("does not restart a stopped encryption read past the descriptor it failed to close", async () => {
     const { client, path } = await openEncrypted(encryptedMacho(1));
     const controller = new AbortController();
-    const heldClose = createDeferred<undefined>();
+    const heldClose = phaseGate();
     const fault = await cancelReadWithFailingClose(
       path,
       controller,
       new Error("caller cancelled"),
-      { holdClose: heldClose.promise.then(() => undefined) },
+      heldClose.hold,
     );
     let closed = false;
     const launched: Promise<unknown>[] = [];
     onTestFinished(async () => {
-      heldClose.resolve(undefined);
+      heldClose.release();
       fault.release();
       await Promise.allSettled(launched);
-      vi.restoreAllMocks();
       if (!closed) await client.close();
-    });
-    const joined = createDeferred<undefined>();
-    const observe = MachoEncryptionObservation.prototype.observe;
-    let observers = 0;
-    vi.spyOn(
-      MachoEncryptionObservation.prototype,
-      "observe",
-    ).mockImplementation(function (
-      this: MachoEncryptionObservation,
-      signal?: AbortSignal,
-    ) {
-      const waited = observe.call(this, signal);
-      observers += 1;
-      if (observers === 2) joined.resolve(undefined);
-      return waited;
     });
     const first = client.execute(
       "list_documents",
@@ -713,20 +699,28 @@ describe("Hopper results on an encrypted Mach-O slice", () => {
       { signal: controller.signal },
     );
     launched.push(first);
-    await awaitAcknowledgement(
-      fault.closeStarted,
-      first,
-      "held descriptor close of the stopped read",
-    );
+    await heldClose.reached(first, "held descriptor close of the stopped read");
+    const joined = phaseArrival();
+    const observe = MachoEncryptionObservation.prototype.observe;
+    const observing = vi
+      .spyOn(MachoEncryptionObservation.prototype, "observe")
+      .mockImplementationOnce(function (
+        this: MachoEncryptionObservation,
+        signal?: AbortSignal,
+      ) {
+        const waited = observe.call(this, signal);
+        joined.arrive();
+        return waited;
+      });
+    onTestFinished(() => observing.mockRestore());
     const second = client.execute("list_documents", {});
     launched.push(second);
-    await awaitAcknowledgement(
-      joined.promise,
+    await joined.reached(
       second,
       "second request reaching the encryption observer",
     );
     expect(fault.state.closeAttempts).toBe(1);
-    heldClose.resolve(undefined);
+    heldClose.release();
     expect((await first).ok).toBe(false);
     const blocked = await second;
     if (blocked.ok)
@@ -744,9 +738,7 @@ describe("Hopper results on an encrypted Mach-O slice", () => {
     const reason = new Error("caller cancelled");
     const fault = await cancelReadWithFailingClose(path, controller, reason);
     fault.release();
-    onTestFinished(() => {
-      vi.restoreAllMocks();
-    });
+
     const result = await client.execute(
       "list_documents",
       {},

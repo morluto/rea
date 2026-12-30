@@ -15,7 +15,11 @@ import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
-  return { ...actual, opendir: vi.fn(actual.opendir) };
+  return {
+    ...actual,
+    open: vi.fn(actual.open),
+    opendir: vi.fn(actual.opendir),
+  };
 });
 
 async function fixture() {
@@ -46,6 +50,35 @@ it("rejects an unexpected file size", async () => {
     "Portable file size mismatch",
   );
   await unlink(path);
+});
+
+it.each([
+  ["grows", "a longer payload"],
+  ["shrinks", "short"],
+])("rejects a file that %s after stat", async (_change, replacement) => {
+  const { root } = await fixture();
+  const path = join(root, "payload");
+  const initial = "original";
+  await writeFile(path, initial);
+  const { open } =
+    await vi.importActual<typeof import("node:fs/promises")>(
+      "node:fs/promises",
+    );
+  vi.mocked(fsPromises.open).mockImplementationOnce(async (...args) => {
+    const file = await open(...args);
+    const stat = file.stat.bind(file);
+    Object.defineProperty(file, "stat", {
+      async value() {
+        const metadata = await stat();
+        await writeFile(path, replacement);
+        return metadata;
+      },
+    });
+    return file;
+  });
+  await expect(hashPortableFile(path, initial.length)).rejects.toThrow(
+    "Portable file size changed while hashing",
+  );
 });
 
 it("rejects a listed file whose bytes changed without a size change", async () => {

@@ -118,6 +118,7 @@ export interface JavaScriptArtifactFileSet {
   readonly text_bytes_read: number;
   readonly invalid_utf8_files: number;
   readonly source_selection?: JavaScriptSourceSelection;
+  readonly module_type_manifests?: readonly JavaScriptArtifactFile[];
 }
 
 const APPLICATION_INPUT_KINDS: ReadonlySet<JavaScriptArtifactFileKind> =

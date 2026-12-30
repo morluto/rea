@@ -8,7 +8,8 @@ export const decimalOf = (value: JsonValue | undefined): number | undefined => {
   if (typeof value !== "string" || !/^-?\d+\.\d+$/u.test(value))
     return undefined;
   const number = Number(value);
-  return Number.isFinite(number) ? number : undefined;
+  const spacingBound = Math.abs(number) * Number.EPSILON;
+  return spacingBound <= DECIMAL_TOLERANCE ? number : undefined;
 };
 
 const nearBaseline = (number: number, before: JsonValue | undefined) => {

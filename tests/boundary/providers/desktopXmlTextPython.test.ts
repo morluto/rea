@@ -86,6 +86,44 @@ const FLYER_CHECKS: DesktopTaskCheck[] = [
 const passes = (outcomes: readonly { passed: boolean }[] | undefined) =>
   outcomes?.map(({ passed }) => passed);
 
+it("keeps XML structure after prolog comments and processing instructions in both readers", async () => {
+  const files = [
+    [
+      "plan.drawio",
+      '<!-- drawing --><mxfile><diagram name="Plan"/></mxfile>',
+      "xml",
+    ],
+    ["tasks.mm", '<?layout compact?><map><node TEXT="Book"/></map>', "xml"],
+    ["plot.fkt", "<!DOCTYPE kmpdoc><!-- plot --><kmpdoc/>", "xml"],
+    ["declared.mm", '<?xml version="1.0"?><!-- title --><map/>', "xml"],
+    ["note.txt", "<?layout compact?> no document", "text"],
+    ["broken.mm", "<!-- note --><map></node>", "text"],
+    ["comment.txt", "<!-- just a comment -->", "text"],
+    [
+      "subset.mm",
+      "<!-- map --><?layout compact?><!DOCTYPE map []><map/>",
+      "text",
+    ],
+    ["range.txt", "< 5 and > 1", "text"],
+  ] as const;
+  const views = await expectSameFileViews(
+    files.map(([name, text]) => ({
+      name,
+      bytes: new TextEncoder().encode(text),
+    })),
+  );
+  expect(views.map(({ format }) => format)).toEqual(
+    files.map(([, , expected]) => expected),
+  );
+  expect(views[0]?.view).toMatchObject({
+    root: {
+      name: "mxfile",
+      children: [{ name: "diagram", attributes: { name: "Plan" } }],
+    },
+  });
+  expect(views[2]?.view).toMatchObject({ doctype: { name: "kmpdoc" } });
+});
+
 describe("XML with a DOCTYPE in the exported module", () => {
   it("reads an AbiWord document, which names its DTD, as REA does: the element tree and the declaration", async () => {
     const files = await notes();

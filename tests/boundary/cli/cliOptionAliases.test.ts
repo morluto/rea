@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { cliCommand, cliCommands } from "../../../src/cli/commandRegistry.js";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -63,15 +64,18 @@ describe("CLI option aliases", () => {
 
   it("accepts kebab-case long options without registered aliases", async () => {
     const cli = createCli({});
+    const target = "/nonexistent/REA.app";
     const result = await serve(cli, [
       "inspect-plist",
-      "/nonexistent/REA.app",
+      target,
       "--relative-path",
       "Contents/Info.plist",
       "--json",
     ]);
     expect(result.stdout).not.toContain("Unknown flag");
-    expect(result.stdout).toContain("/nonexistent/REA.app");
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      message: expect.stringContaining(resolve(target)),
+    });
   });
 
   it("refuses the schema key spelling with the documented flag", async () => {

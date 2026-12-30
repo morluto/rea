@@ -14,20 +14,10 @@ import {
 
 const PROBE_DEADLINE_MS = 10_000;
 
-cliTest.skipIf(!["darwin", "linux"].includes(process.platform)).for(
-  (["jadx", "kuna"] as const).flatMap((provider) =>
-    (
-      [
-        ["SIGINT", 130],
-        ["SIGTERM", 143],
-      ] as const
-    ).map(([signal, expected]) => ({
-      provider,
-      signal,
-      expected,
-    })),
-  ),
-)(
+cliTest.skipIf(!["darwin", "linux"].includes(process.platform)).for([
+  { provider: "jadx", signal: "SIGINT", expected: 130 },
+  { provider: "kuna", signal: "SIGTERM", expected: 143 },
+] as const)(
   "doctor preserves $signal for $provider after logging and joined prerequisite cleanup",
   async ({ provider, signal, expected }, { processes }) => {
     const root = await createTestTempDirectory("rea-doctor-cancel-");

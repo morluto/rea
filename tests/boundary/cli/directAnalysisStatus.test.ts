@@ -3,10 +3,13 @@ import { createCatalogIdentity } from "../../../src/contracts/catalog/catalogIde
 import { contractsForToolFamilies } from "../../../src/contracts/toolFamilies.js";
 import { promptsForToolFamilies } from "../../../src/contracts/promptToolFamilyScope.js";
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { runSessionStatus } from "../../../src/application/DirectAnalysisStatus.js";
 import { registerUtilityCommands } from "../../../src/cli/utilityCommands.js";
 import { parseConfig } from "../../../src/config/parseConfig.js";
 import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
+import { ConfigurationError } from "../../../src/domain/configurationErrors.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
 import { err, ok } from "../../../src/domain/result.js";
 import { silentLogger } from "../../../src/logger.js";
@@ -34,11 +37,34 @@ const createStatusCli = (
           readConfiguration,
           createBinarySession: () => session,
         }),
-      runProviderAnalysis: async () => ({ ok: false, error: null }),
+      runProviderAnalysis: () => {
+        throw new Error("Unexpected provider request");
+      },
     },
   );
   return cli;
 };
+
+it("keeps configuration failures typed until the status command renders them", async () => {
+  const readConfiguration = () => parseConfig({ REA_LOG_LEVEL: "invalid" });
+  const result = await runSessionStatus({
+    readConfiguration,
+    createBinarySession: () => {
+      throw new Error("Unexpected status session");
+    },
+  });
+  if (result.ok) throw new Error("Expected invalid configuration");
+  expect(result.error).toBeInstanceOf(ConfigurationError);
+  const session = closedAfterTest(createStatusSession());
+  const { exitCode, stdout } = await serveInProcessCli(
+    createStatusCli(session, readConfiguration),
+    ["capabilities", "--json"],
+  );
+  expect(exitCode).toBe(1);
+  expect(JSON.parse(stdout)).toMatchObject({
+    error: { code: "configuration_invalid", retryable: false },
+  });
+});
 
 it.each(["capabilities", "providers"])(
   "keeps successful %s status even when it describes an error",
@@ -159,14 +185,7 @@ it.each(["capabilities", "providers"])(
         REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
       }),
     );
-    let stdout = "";
-    await cli.serve([command, "--json"], {
-      env: {},
-      stdout: (text) => {
-        stdout += text;
-      },
-      exit: () => {},
-    });
+    const { stdout } = await serveInProcessCli(cli, [command, "--json"]);
     expect(JSON.parse(stdout)).toMatchObject({
       server_identity: { catalog: expected },
     });

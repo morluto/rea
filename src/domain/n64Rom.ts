@@ -31,6 +31,8 @@ export const N64_MAGIC: Readonly<Record<N64ByteOrder, number>> = {
   n64: 0x4012_3780,
 };
 
+const N64_MAGIC_BYTES = 4;
+
 export const N64_HEADER_FIELD = {
   piDom1Config: 0x00,
   clockRate: 0x04,
@@ -147,7 +149,7 @@ const readBe = (bytes: Uint8Array, offset: number): number => {
 };
 
 export const n64ByteOrder = (prefix: Uint8Array): N64ByteOrder | undefined => {
-  if (prefix.length < 4) return undefined;
+  if (prefix.length < N64_MAGIC_BYTES) return undefined;
   const word = readBe(prefix, N64_HEADER_FIELD.piDom1Config);
   for (const order of ["z64", "v64", "n64"] as const)
     if (word === N64_MAGIC[order]) return order;
@@ -173,6 +175,24 @@ const n64AlignmentFailure = (
   );
 };
 
+const assertN64SwapAlignment = (length: number, order: N64ByteOrder): void => {
+  const alignment = n64AlignmentFailure(length, order);
+  if (alignment !== undefined) throw alignment;
+};
+
+const swapN64Words = (
+  bytes: Buffer,
+  order: Exclude<N64ByteOrder, "z64">,
+): Buffer => (order === "v64" ? bytes.swap16() : bytes.swap32());
+
+export const swapOwnedN64Bytes = (
+  bytes: Buffer,
+  order: N64ByteOrder,
+): Buffer => {
+  assertN64SwapAlignment(bytes.length, order);
+  return order === "z64" ? bytes : swapN64Words(bytes, order);
+};
+
 /**
  * Return `bytes` in big-endian order. z64 is already big-endian and is
  * returned as-is, so callers must not mutate the result. v64 swaps each pair
@@ -183,23 +203,10 @@ export const swapN64Bytes = (
   bytes: Uint8Array,
   order: N64ByteOrder,
 ): Uint8Array => {
-  const alignment = n64AlignmentFailure(bytes.length, order);
-  if (alignment !== undefined) throw alignment;
+  assertN64SwapAlignment(bytes.length, order);
   if (order === "z64") return bytes;
-  const out = new Uint8Array(bytes.length);
-  if (order === "v64") {
-    for (let index = 0; index < bytes.length; index += 2) {
-      out[index] = bytes[index + 1] ?? 0;
-      out[index + 1] = bytes[index] ?? 0;
-    }
-    return out;
-  }
-  for (let index = 0; index < bytes.length; index += 4) {
-    out[index] = bytes[index + 3] ?? 0;
-    out[index + 1] = bytes[index + 2] ?? 0;
-    out[index + 2] = bytes[index + 1] ?? 0;
-    out[index + 3] = bytes[index] ?? 0;
-  }
+  const out = new Uint8Array(bytes);
+  swapN64Words(Buffer.from(out.buffer), order);
   return out;
 };
 
@@ -322,13 +329,29 @@ export type N64RomClaim =
   | { readonly state: "recognized" }
   | { readonly state: "refused"; readonly reason: string };
 
+const hasN64MagicCutBeforeLastByte = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean =>
+  fileSize === N64_MAGIC_BYTES - 1 &&
+  prefix.length === fileSize &&
+  Object.values(N64_MAGIC).some(
+    (magic) =>
+      ((prefix[0]! << 16) | (prefix[1]! << 8) | prefix[2]!) === magic >>> 8,
+  );
+
 export const n64RomRecognition = (
   prefix: Uint8Array,
   fileSize: number,
 ): N64RomClaim | undefined => {
   const order = n64ByteOrder(prefix);
-  if (order === undefined || prefix.length < N64_HEADER_BYTES) return undefined;
+  if (order === undefined)
+    return hasN64MagicCutBeforeLastByte(prefix, fileSize)
+      ? { state: "recognized" }
+      : undefined;
   const size = n64RomSizeFailure(fileSize, order);
+  if (size?.kind === "truncated") return { state: "recognized" };
+  if (prefix.length < N64_HEADER_BYTES) return undefined;
   if (size !== undefined && size.kind !== "limit")
     return { state: "refused", reason: refusalReason(size.message) };
   const boot = bootAddressFailure(
@@ -367,6 +390,7 @@ const DESTINATION_NAMES: Readonly<Record<number, N64DestinationName>> = {
   0x57: "Scandinavia",
   0x58: "Europe",
   0x59: "Europe",
+  0x5a: "Europe",
   0x37: "Beta",
 };
 

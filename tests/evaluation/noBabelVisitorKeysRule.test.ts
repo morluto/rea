@@ -13,6 +13,10 @@ createRuleTester().run("no-babel-visitor-keys", rule, {
   ],
   invalid: [
     {
+      code: 't.VISITOR_KEYS; import * as t from "@babel/types";',
+      errors: [{ messageId: "owner" }],
+    },
+    {
       code: 'import { VISITOR_KEYS as keys } from "@babel/types";',
       errors: [{ messageId: "owner" }],
     },

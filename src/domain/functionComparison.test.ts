@@ -3,7 +3,7 @@ import {
   functionProcedureFixture as procedure,
   functionSnapshotFixture,
 } from "./functionDossierEvidence.fixture.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { FUNCTION_COMPARISON_EXAMPLE } from "../contracts/functionComparisonExample.js";
 import { enhancedInputSchemas } from "../contracts/enhancedInputs.js";
@@ -143,6 +143,33 @@ const rejectsMalformedFacetAvailability = (): void => {
     }).success,
   ).toBe(false);
 };
+
+it("keeps a self-comparison's normalized views unchanged when a coordinate commitment matches it by entry", () => {
+  const value = dossier("void thunk(void) {}", "0x1000");
+  const thunk = functionDossierSchema.parse({
+    ...value,
+    procedure: {
+      ...value.procedure,
+      classification: {
+        external: false,
+        thunk: true,
+        thunk_target: "0x2000",
+        provenance: "fixture",
+      },
+    },
+    assembly: ["0x1000: JMP 0x2000"],
+  });
+  const snapshot = functionSnapshotFixture(observe("a", thunk));
+  const result = compareFunctions(snapshot, snapshot, {
+    includeNormalizedViews: true,
+  });
+  expect(result.function_match).toMatchObject({ method: "same-entry" });
+  expect(
+    result.normalized_views?.views.find(
+      ({ dimension }) => dimension === "assembly_normalized",
+    ),
+  ).toMatchObject({ status: "unchanged" });
+});
 
 it.each(["imported", null] as const)(
   "preserves same-entry correspondence across a rename from symbol origin %s",
@@ -330,15 +357,27 @@ describe("function comparison normalized identity", () => {
     },
   );
 
-  it.each(["sub_deadbeef", "fcn.00401000", "FUN_deadBEEF", "EntryPoint"])(
-    "keeps unqualified label %s unknown regardless of spelling",
-    (name) => {
+  it.each([
+    ...["sub_deadbeef", "fcn.00401000", "FUN_deadBEEF", "EntryPoint"].map(
+      (name) => ({ name, symbol: null }),
+    ),
+    {
+      name: "entry",
+      symbol: {
+        ...procedure("0x1000", "entry").symbol,
+        source: "imported",
+        loader_role: "entry-point",
+      },
+    },
+  ])(
+    "keeps label $name without a file-supplied symbol unknown regardless of spelling",
+    ({ name, symbol }) => {
       const generated = (base: "0x1000" | "0x2000") =>
         functionDossierSchema.parse({
           ...dossier("return 0;", base),
           procedure: {
             ...procedure(base, name),
-            symbol: null,
+            symbol,
             name,
             signature: "int helper(void)",
             locals: [],
@@ -707,6 +746,62 @@ it("keeps a declared but empty CFG without an observed entry block unknown", () 
   ).toMatchObject({ status: "unknown", left_count: 0, right_count: 0 });
 });
 
+it.each([
+  { left: "ram", right: "ram" },
+  { left: "overlay%2f1", right: "overlay%2F1" },
+  { left: "ram", right: "rom" },
+])(
+  "compares sites by their offset from the entry: $left to $right",
+  (spaces) => {
+    const make = (space: string, base: string) => {
+      const entry = `${space}:0x${base}000`;
+      const site = `${space}:0X0${base}004`;
+      return functionDossierSchema.parse({
+        ...dossier("return 0;", "0x1000"),
+        procedure: {
+          ...procedure(entry, "main"),
+          signature: null,
+          locals: [],
+        },
+        basic_blocks: [
+          { start: entry, end: site, successors: [site] },
+          {
+            start: `${space}:0x${base}004`,
+            end: `${space}:0x${base}008`,
+            successors: [],
+          },
+        ],
+        comments: [{ address: site, kind: "comment", text: "marker" }],
+        referenced_strings: [
+          { address: "rom:0x9000", source_address: site, value: "marker" },
+        ],
+        referenced_names: [
+          { address: "rom:0xa000", source_address: site, value: "helper" },
+        ],
+        swift_string_literal_omissions: [],
+        swift_string_literals: [
+          {
+            source_address: site,
+            value: "swift marker",
+            representation: "small",
+            address: null,
+            registers: ["x0", "x1"],
+            words: ["0x0", "0xe"],
+          },
+        ],
+      });
+    };
+    const { dimensions } = compareFunctions(
+      functionSnapshotFixture(observe("a", make(spaces.left, "1"))),
+      functionSnapshotFixture(observe("b", make(spaces.right, "2"))),
+    );
+    for (const name of ["cfg", "comments", "strings_names"])
+      expect(
+        dimensions.find(({ dimension }) => dimension === name),
+      ).toMatchObject({ status: "unchanged" });
+  },
+);
+
 describe("function comparison CFG address normalization", () => {
   it.each([
     { start: "ram:0x1000", end: "rom:0x1004", successors: [] },
@@ -981,6 +1076,35 @@ describe("function comparison", () => {
 });
 
 describe("function comparison normalization and provenance", () => {
+  it("keeps one-line changes exact when the comparison clock advances", () => {
+    const left = FUNCTION_COMPARISON_EXAMPLE.left;
+    const right = FUNCTION_COMPARISON_EXAMPLE.right;
+    const multilineLeft = observe("0", dossier("int x;\nreturn 0;", "0x1000"));
+    const multilineRight = observe("1", dossier("int x;\nreturn 1;", "0x1000"));
+    const pseudocode = (before: Evidence, after: Evidence) =>
+      compareFixtureEvidence(before, after).dimensions.find(
+        ({ dimension }) => dimension === "pseudocode",
+      );
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 101));
+
+    try {
+      expect(pseudocode(left, right)).toMatchObject({
+        status: "changed",
+        text_delta: { added_lines: 1, removed_lines: 1, hunks: 2 },
+      });
+      expect(pseudocode(multilineLeft, multilineRight)).toMatchObject({
+        status: "unknown",
+        text_delta: null,
+        limitations: expect.arrayContaining([
+          "Bounded line diff exceeded its time or edit-distance limit.",
+        ]),
+      });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("normalizes CFG relocation but preserves changed edges and constants", () => {
     const left = observe("2", dossier("return 0x10; /* 🎨 */", "0x1000"));
     const relocated = observe("3", dossier("return 0x10; /* 🎨 */", "0x2000"));

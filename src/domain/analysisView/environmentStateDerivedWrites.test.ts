@@ -576,6 +576,104 @@ const addressParts = (ampersand?: "and") => [
   },
 ];
 
+describe("ambiguous slug sources", () => {
+  const first = {
+    id: 1,
+    title: "A Day",
+    subtitle: "Note",
+    series: "One",
+    slug: "a-day",
+  };
+  const second = {
+    id: 2,
+    title: "Beach",
+    subtitle: "Sand",
+    series: "Two",
+    slug: "beach",
+  };
+  const initial: TimedCaptureRow[] = [
+    ["GET", "/api/books", [first, second]],
+    ["GET", "/api/books/1", first],
+    ["GET", "/api/books/2", second],
+  ];
+
+  it.each([
+    { title: "Blue Bay", subtitle: "Blue Bay!", series: "Blue Bay?" },
+    { series: "Blue Bay?", subtitle: "Blue Bay!", title: "Blue Bay" },
+  ])("does not pick the first matching member of %j", (body) => {
+    const written = { ...body, slug: "blue-bay" };
+    const added = { id: 3, ...written };
+    const changed = { id: 1, ...written };
+    const create = planOf(
+      [
+        ...initial,
+        ["POST", "/api/books", added, 201, body],
+        ["GET", "/api/books/3", added],
+        ["GET", "/api/books", [first, second, added]],
+      ],
+      "post_books",
+    );
+    expect(create.body?.fixed).toEqual(
+      expect.arrayContaining([
+        { member: "title", sent: body.title },
+        { member: "subtitle", sent: body.subtitle },
+        { member: "series", sent: body.series },
+      ]),
+    );
+    expect(
+      planOf(
+        [
+          ...initial,
+          ["PATCH", "/api/books/1", changed, 200, body],
+          ["GET", "/api/books/1", changed],
+          ["GET", "/api/books", [changed, second]],
+        ],
+        "patch_books_by_id",
+      ),
+    ).toMatchObject({ served: false });
+    expect(
+      planOf(
+        [
+          ...initial,
+          [
+            "PATCH",
+            "/api/books/1",
+            changed,
+            200,
+            { ...body, slug: first.slug },
+          ],
+          ["GET", "/api/books/1", changed],
+          ["GET", "/api/books", [changed, second]],
+        ],
+        "patch_books_by_id",
+      ),
+    ).toMatchObject({ served: false });
+  });
+
+  it("keeps independently observed generation when a slug spelling also matches", () => {
+    const before = { ...first, token: numberedUuid(11) };
+    const other = { ...second, token: numberedUuid(12) };
+    const token = numberedUuid(13);
+    const body = { title: `(${token})`, subtitle: `${token}!` };
+    const after = { ...before, ...body, token };
+    const update = planOf(
+      [
+        ["GET", "/api/books", [before, other]],
+        ["GET", "/api/books/1", before],
+        ["GET", "/api/books/2", other],
+        ["PATCH", "/api/books/1", after, 200, body],
+        ["GET", "/api/books/1", after],
+        ["GET", "/api/books", [after, other]],
+      ],
+      "patch_books_by_id",
+    );
+    expect(update).toMatchObject({
+      served: true,
+      rules: expect.arrayContaining([{ field: "token", rule: "unique" }]),
+    });
+  });
+});
+
 describe("slug spellings across creates", () => {
   it("learns that a slug spells & as the word from the first create that sends one", () => {
     const rows = folderCreates(
@@ -756,44 +854,35 @@ describe("slug spellings across updates", () => {
     },
   );
 
-  it.each(["PATCH", "PUT"] as const)(
-    "learns that an update's slug spells & as the word from a later %s that renames to one",
-    (method) => {
+  it.each([
+    ["PATCH", "later"],
+    ["PUT", "later"],
+    ["PATCH", "earlier"],
+    ["PUT", "earlier"],
+  ] as const)(
+    "learns that a slug spells & as the word when a %s renames to one %s than a name without it",
+    (method, position) => {
+      const names =
+        position === "later"
+          ? ([
+              "Quay Notes",
+              "quay-notes",
+              "Tide & Wind",
+              "tide-and-wind",
+            ] as const)
+          : ([
+              "Tide & Wind",
+              "tide-and-wind",
+              "Quay Notes",
+              "quay-notes",
+            ] as const);
       const rows = renameRows(
         method,
         [
           category(1, "Harbour Notes", "harbour-notes"),
           category(2, "Lamp Oil", "lamp-oil"),
         ],
-        [
-          category(1, "Quay Notes", "quay-notes"),
-          category(2, "Tide & Wind", "tide-and-wind"),
-        ],
-      );
-      expect(
-        planOf(rows, `${method.toLowerCase()}_categories_by_id`),
-      ).toMatchObject({
-        served: true,
-        rules: expect.arrayContaining([
-          { field: "slug", rule: "slug", from: "name", ampersand: "and" },
-        ]),
-      });
-    },
-  );
-
-  it.each(["PATCH", "PUT"] as const)(
-    "keeps a slug that spells & as the word when a later %s renames to a name without one",
-    (method) => {
-      const rows = renameRows(
-        method,
-        [
-          category(1, "Harbour Notes", "harbour-notes"),
-          category(2, "Lamp Oil", "lamp-oil"),
-        ],
-        [
-          category(1, "Tide & Wind", "tide-and-wind"),
-          category(2, "Quay Notes", "quay-notes"),
-        ],
+        [category(1, names[0], names[1]), category(2, names[2], names[3])],
       );
       expect(
         planOf(rows, `${method.toLowerCase()}_categories_by_id`),

@@ -3,6 +3,10 @@ import {
   type BunReaderLimits,
 } from "../../domain/artifactReaderLimits.js";
 import { isStrictUtf8 } from "../../domain/strictUtf8.js";
+import {
+  unaccountedBytes,
+  type UnaccountedBytes,
+} from "../../domain/unaccountedBytes.js";
 import { BinaryReader } from "../../domain/binaryContainer.js";
 import { setImmediate } from "node:timers/promises";
 import { ArtifactReaderFailure } from "../../resources/index.js";
@@ -42,6 +46,11 @@ const LOADERS = [
   "json5",
   "md",
   "xml",
+  "binary",
+  "empty",
+  "copy",
+  "local-css",
+  "global-css",
 ] as const;
 
 const MODULE_FORMATS = ["none", "esm", "cjs"] as const;
@@ -66,7 +75,7 @@ export interface BunDecodedModule {
   readonly moduleInfo: BunByteRange | null;
   readonly bytecodeOrigin: BunTextFact | null;
   readonly encoding: number;
-  readonly encodingName: "binary" | "latin1" | "utf8" | null;
+  readonly encodingName: "binary" | "latin1" | "utf8" | "utf16" | null;
   readonly loader: number;
   readonly loaderName: string | null;
   readonly moduleFormat: number;
@@ -81,6 +90,7 @@ export interface BunDecodedGraph {
   readonly flags: number;
   readonly compileExecArgv: BunTextFact;
   readonly modules: readonly BunDecodedModule[];
+  readonly unaccounted: UnaccountedBytes;
 }
 
 export const decodeBunModuleGraph = async (
@@ -137,6 +147,7 @@ export const decodeBunModuleGraph = async (
       "compile_exec_argv pointer exceeds the Bun module graph",
     );
   const modules: BunDecodedModule[] = [];
+  const extents = [extent(table, false), extent(graph.compileExecArgv, true)];
   let retained = graph.compileExecArgv.length * 6;
   if (retained > limits.representation_bytes)
     throw bunMetadataBytesLimit(retained, limits);
@@ -157,6 +168,8 @@ export const decodeBunModuleGraph = async (
       );
       if (failure !== null) throw failure;
     }
+    for (const [offset, nul] of recordFields(recordBytes))
+      extents.push(extent(readPointer(record, offset), nul));
     modules.push(await decodeRecord(data, record, index, revision));
   }
   return {
@@ -168,8 +181,33 @@ export const decodeBunModuleGraph = async (
       true,
     ),
     modules,
+    unaccounted: unaccountedBytes(0, data.length, extents),
   };
 };
+
+const extent = (pointer: BunStringPointer, nul: boolean) => ({
+  offset: pointer.offset,
+  size: pointer.length + (nul && pointer.length > 0 ? 1 : 0),
+});
+
+const NARROW_RECORD_FIELDS = [
+  [0, true, "name"],
+  [8, true, "contents"],
+  [16, false, "sourcemap"],
+  [24, false, "bytecode"],
+] as const;
+const WIDE_RECORD_FIELDS = [
+  ...NARROW_RECORD_FIELDS,
+  [32, false, "module_info"],
+  [40, true, "bytecode_origin"],
+] as const;
+
+const recordFields = (
+  recordBytes: number,
+): readonly (readonly [number, boolean, string])[] =>
+  recordBytes === BUN_RECORD_BYTES_1_3_9
+    ? WIDE_RECORD_FIELDS
+    : NARROW_RECORD_FIELDS;
 
 const recordSizes = (length: number): readonly number[] => {
   const sizes: number[] = [];
@@ -221,23 +259,7 @@ const recordPointerFailure = async (
   recordBytes: number,
   verifyTextNuls = true,
 ): Promise<ArtifactReaderFailure | null> => {
-  const fields: readonly (readonly [number, boolean, string])[] =
-    recordBytes === BUN_RECORD_BYTES_1_3_9
-      ? [
-          [0, true, "name"],
-          [8, true, "contents"],
-          [16, false, "sourcemap"],
-          [24, false, "bytecode"],
-          [32, false, "module_info"],
-          [40, true, "bytecode_origin"],
-        ]
-      : [
-          [0, true, "name"],
-          [8, true, "contents"],
-          [16, false, "sourcemap"],
-          [24, false, "bytecode"],
-        ];
-  for (const [offset, nul, label] of fields) {
+  for (const [offset, nul, label] of recordFields(recordBytes)) {
     const failure = await pointerFailure(
       data,
       readPointer(record, offset),
@@ -276,7 +298,7 @@ const decodeRecord = async (
   const encodingName =
     encoding === 2
       ? wide
-        ? null
+        ? "utf16"
         : "utf8"
       : named(["binary", "latin1"] as const, encoding);
   return {

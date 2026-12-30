@@ -170,7 +170,7 @@ describe("LLDB retained observations", () => {
     expect(parsed.limitations).toContain(
       "The final observation journal record was incomplete and was ignored.",
     );
-    expect(parsed.limitations).not.toContain(
+    expect(parsed.limitations).not.toContainEqual(
       expect.stringContaining("malformed or invalid"),
     );
   });

@@ -148,7 +148,7 @@ export class ArtifactAnalysisResources {
     this.#busy = true;
     const running = this.#tail
       .then(() =>
-        this.#artifacts.scope.run(() => {
+        this.#artifacts.scope.run<Result<T, AnalysisError>>(() => {
           this.#artifacts.operation = operation;
           if (signal?.aborted)
             return Promise.resolve(err(cancelledBy(operation, signal)));

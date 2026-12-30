@@ -1,3 +1,4 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { execFile } from "node:child_process";
 import { constants } from "node:fs";
 import {
@@ -14,11 +15,17 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 
 import { expect, it, vi } from "vitest";
-import { scopeChecksOf } from "../application/Doctor.fixture.js";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+import {
+  buildHost,
+  program,
+  registeredEmptyRunner,
+} from "../../tests/support/desktopBuildDoctor.js";
 
 import { commandOutput } from "../../tests/fixtures/commandOutput.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
-import { runDoctor, systemDoctorHost } from "../application/Doctor.js";
+import { systemDoctorHost } from "../application/Doctor.js";
 import { readDesktopBuildFacts } from "./DesktopBuildDoctorFacts.js";
 import { ArtifactFileCleanupFailure } from "../resources/ArtifactFileOperation.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
@@ -34,11 +41,9 @@ import {
   defaultBuildComputerArchive,
   resolveBuildComputerEnvironment,
 } from "./BuildComputerEnvironment.js";
+import { interceptFileCloses } from "../../tests/support/interceptFileCloses.js";
 
 const execute = promisify(execFile);
-
-const program = (path: string, body: string) =>
-  writeFile(path, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
 
 const configRunner = (path: string) =>
   program(
@@ -50,16 +55,6 @@ case "$1 $2" in
   *) echo 'agent-env 0.9.1485' ;;
 esac`,
   );
-
-const buildHost = async (prefix: string) => {
-  const root = await createTestTempDirectory(prefix);
-  const bin = join(root, "bin");
-  const home = join(root, "home");
-  await mkdir(bin);
-  await mkdir(home);
-  await program(join(bin, "ps"), "exit 0");
-  return { root, bin, home };
-};
 
 const readFacts = async (
   environment: NodeJS.ProcessEnv,
@@ -215,29 +210,25 @@ it("propagates cancellation before reading a model configuration", async () => {
   const root = await createTestTempDirectory("rea-doctor-cancel-config-");
   const config = join(root, "config.toml");
   await writeFile(config, "[model]\nname = 'example'\n");
-  const resources = new ArtifactResourceScope();
+  const resources = closedAfterTest(new ArtifactResourceScope());
   const controller = new AbortController();
   const reason = new Error("cancel doctor");
-  try {
-    const failure: unknown = await readDesktopBuildFacts({
-      environment: { HOME: root, PATH: "", AGENT_ENV_CONFIG: config },
-      platform: process.platform,
-      resources,
-      signal: controller.signal,
-      run: async () => {
-        throw new Error("unexpected command");
-      },
-      clientIds: [],
-      registrations: async () => {
-        controller.abort(reason);
-        return [];
-      },
-    }).catch((cause: unknown) => cause);
-    expect(failure).toBeInstanceOf(AnalysisCancelledError);
-    expect(failure).toMatchObject({ cause: reason });
-  } finally {
-    await resources.close();
-  }
+  const failure: unknown = await readDesktopBuildFacts({
+    environment: { HOME: root, PATH: "", AGENT_ENV_CONFIG: config },
+    platform: process.platform,
+    resources,
+    signal: controller.signal,
+    run: async () => {
+      throw new Error("unexpected command");
+    },
+    clientIds: [],
+    registrations: async () => {
+      controller.abort(reason);
+      return [];
+    },
+  }).catch((cause: unknown) => cause);
+  expect(failure).toBeInstanceOf(AnalysisCancelledError);
+  expect(failure).toMatchObject({ cause: reason });
 });
 
 it.skipIf(process.platform === "win32").each([false, true])(
@@ -255,24 +246,21 @@ it.skipIf(process.platform === "win32").each([false, true])(
     const closeFailure = new Error(
       "controlled config descriptor close failure",
     );
-    const close = OwnedFileHandle.prototype.close;
     let retained: OwnedFileHandle | undefined;
     let explained = false;
-    const closeSpy = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        const actual = await this.handle.stat();
-        if (
-          retained === undefined &&
-          actual.dev === selected.dev &&
-          actual.ino === selected.ino
-        ) {
-          retained = this;
-          if (cancelled) controller.abort(reason);
-          throw closeFailure;
-        }
-        await close.call(this);
-      });
+    const closeSpy = interceptFileCloses(async ({ owner, close }) => {
+      const actual = await owner.handle.stat();
+      if (
+        retained === undefined &&
+        actual.dev === selected.dev &&
+        actual.ino === selected.ino
+      ) {
+        retained = owner;
+        if (cancelled) controller.abort(reason);
+        throw closeFailure;
+      }
+      await close();
+    });
     try {
       const failure: unknown = await readDesktopBuildFacts({
         environment: {
@@ -444,27 +432,7 @@ it.skipIf(process.platform === "win32")(
 it.skipIf(process.platform === "win32")(
   "uses the runtime PATH fallback for a registered empty runner",
   async () => {
-    const { root, bin, home } = await buildHost("rea-desktop-empty-runner-");
-    const runner = join(bin, "agent-env");
-    await program(runner, 'echo "agent-env 0.9.1485"');
-    const environment = {
-      HOME: home,
-      USERPROFILE: home,
-      PATH: `${bin}:/usr/bin:/bin`,
-      XDG_CACHE_HOME: join(root, "cache"),
-    };
-    await writeFile(
-      join(home, ".claude.json"),
-      JSON.stringify({
-        mcpServers: {
-          rea: {
-            command: process.execPath,
-            args: ["/opt/rea/scripts/rea.mjs", "mcp"],
-            env: { REA_AGENT_ENV_COMMAND: "" },
-          },
-        },
-      }),
-    );
+    const { environment, runner } = await registeredEmptyRunner();
     expect(
       (
         await resolveBuildComputerEnvironment(
@@ -474,6 +442,7 @@ it.skipIf(process.platform === "win32")(
       ).REA_AGENT_ENV_COMMAND,
     ).toBe(runner);
     const facts = await readFacts(environment, ["claude_code"]);
+    expect(facts.daemon.status).toBe("unchecked");
     expect(facts.registrations[0]).toMatchObject({
       runner: { status: "current", version: "0.9.1485" },
     });
@@ -488,25 +457,6 @@ it.skipIf(process.platform === "win32")(
         )
       ).registrations[0]?.differing,
     ).toContain("REA_AGENT_ENV_COMMAND");
-    const host = systemDoctorHost({
-      environment,
-      platform: "linux",
-      architecture: "x64",
-      desktopBuildFacts: readDesktopBuildFacts,
-    });
-    try {
-      const report = await runDoctor(undefined, host, {
-        providers: ["desktop_build"],
-        clients: ["claude_code"],
-      });
-      expect(
-        scopeChecksOf(report).find(
-          ({ name }) => name === "desktop_build-agent-env",
-        ),
-      ).toMatchObject({ ok: true });
-    } finally {
-      await host.close?.();
-    }
     await program(runner, 'echo "agent-env 0.9.1400"');
     expect(
       (await readFacts(environment, ["claude_code"])).registrations[0],
@@ -879,10 +829,12 @@ it("recognizes a gzip runtime archive with a different top folder", async () => 
       HOME: home,
       USERPROFILE: home,
       PATH: `${bin}:/usr/bin:/bin`,
+      REA_DOCKER_COMMAND: join(root, "missing-docker"),
       REA_BUILD_COMPUTER_REA_ARCHIVE: archive,
     },
     [],
   );
+  expect(facts.daemon.status).toBe("unchecked");
   expect(facts.archive).toMatchObject({ path: archive, status: "current" });
 
   const python = (await execute("which", ["python3"])).stdout.trim();
@@ -917,22 +869,13 @@ it.skipIf(process.platform === "win32")(
     await program(slow, "exit 0");
     await writeFile(archive, "archive");
     const resources = new ArtifactResourceScope();
-    let releaseSlow!: () => void;
-    const slowReleased = new Promise<void>((resolve) => {
-      releaseSlow = resolve;
-    });
-    let reachSlow!: () => void;
-    const slowReached = new Promise<void>((resolve) => {
-      reachSlow = resolve;
-    });
-    let failClose!: () => void;
-    const closeFailed = new Promise<void>((resolve) => {
-      failClose = resolve;
-    });
+    const slowReleased = createDeferred<void>();
+    const slowReached = createDeferred<void>();
+    const closeFailed = createDeferred<void>();
     const close = vi
       .spyOn(OwnedFileHandle.prototype, "close")
       .mockImplementationOnce(async () => {
-        failClose();
+        closeFailed.resolve();
         throw new Error("close denied");
       });
     const recorded: Record<string, Record<string, string>> = {
@@ -958,8 +901,8 @@ it.skipIf(process.platform === "win32")(
         signal: new AbortController().signal,
         run: async (command) => {
           if (command === slow) {
-            reachSlow();
-            await slowReleased;
+            slowReached.resolve();
+            await slowReleased.promise;
           }
           const stdout = "agent-env 0.9.1431\n";
           return commandOutput(stdout);
@@ -985,14 +928,14 @@ it.skipIf(process.platform === "win32")(
         },
       );
       await awaitAcknowledgement(
-        Promise.all([slowReached, closeFailed]),
+        Promise.all([slowReached.promise, closeFailed.promise]),
         outcome,
         "slow client probe and failed runner close",
       );
       for (let turn = 0; turn < 5; turn += 1)
         await new Promise((resolve) => setImmediate(resolve));
       expect(settled).toBe(false);
-      releaseSlow();
+      slowReleased.resolve();
       const failure = await outcome;
       expect(failure).toBeInstanceOf(ProviderCleanupError);
       const cleanup = failure as ProviderCleanupError;
@@ -1001,7 +944,7 @@ it.skipIf(process.platform === "win32")(
       expect(resources.cleanupResources).toHaveLength(1);
       expect(cleanup.cleanupResources).toEqual(resources.cleanupResources);
     } finally {
-      releaseSlow();
+      slowReleased.resolve();
       await outcome;
       close.mockRestore();
       await resources.retryCleanup();

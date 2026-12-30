@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../../support/listenOnLoopback.js";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -13,9 +14,9 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { executeWorkflowFixture } from "../../support/workflowGit.js";
 
 const upstream =
-  "https://downloads.mitmproxy.org/12.3.1/mitmproxy-12.3.1-linux-x86_64.tar.gz";
+  "https://downloads.mitmproxy.org/12.3.1/mitmproxy-12.3.1-linux-aarch64.tar.gz";
 const digest =
-  "f7b4237f5702f6cd21357fe6e4680a7e905f8f9b816b872230d018ea696c34d5";
+  "97a21d57b2288f7e293e63d3b11af34f394a8bbf760e6cf101ed1d57057a1f40";
 
 async function fixture(
   outcome: "recover" | "reset" | "not-found" | "bad-digest",
@@ -50,10 +51,7 @@ async function fixture(
     },
   );
   onTestFinished(close);
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (address === null || typeof address === "string")
-    throw new Error("Expected TCP fixture listener");
+  const address = await listenOnLoopback(server);
 
   const workflow = z
     .object({
@@ -98,6 +96,7 @@ async function fixture(
     );
   const environment = join(directory, "github-env");
   await writeFile(environment, "");
+  await writeFile(join(directory, ".curlrc"), "retry-delay = 1\n");
   return {
     get requests() {
       return requests;

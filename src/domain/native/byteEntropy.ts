@@ -100,10 +100,16 @@ export const byteEntropySchema = z.strictObject({
 });
 export type ByteEntropy = z.infer<typeof byteEntropySchema>;
 
+const entropyTerm = (count: number, length: number): number => {
+  const probability = count / length;
+  return probability * Math.log2(probability);
+};
+
 export const entropyFromCounts = (
   counts: ArrayLike<number>,
   length: number,
   fileCounts?: Float64Array,
+  terms?: Float64Array,
 ): number => {
   if (length === 0) return 0;
   let entropy = 0;
@@ -111,8 +117,7 @@ export const entropyFromCounts = (
     const count = counts[i] ?? 0;
     if (count > 0) {
       if (fileCounts !== undefined) fileCounts[i] = fileCounts[i]! + count;
-      const probability = count / length;
-      entropy -= probability * Math.log2(probability);
+      entropy -= terms?.[count] ?? entropyTerm(count, length);
     }
   }
   return Math.round(entropy * 10000) / 10000;
@@ -131,12 +136,27 @@ export const countByteValues = (
   }
 };
 
-export const createBlockEntropyCalculator = (fileCounts: Float64Array) => {
+export const createBlockEntropyCalculator = (
+  fileCounts: Float64Array,
+  repeatedBlockSize?: number,
+) => {
   const counts = wholeFileByteCounts();
+  const terms =
+    repeatedBlockSize === undefined
+      ? undefined
+      : new Float64Array(Math.min(repeatedBlockSize, 256) + 1);
+  if (terms !== undefined && repeatedBlockSize !== undefined)
+    for (let count = 1; count < terms.length; count++)
+      terms[count] = entropyTerm(count, repeatedBlockSize);
   return (bytes: Uint8Array): number => {
     counts.fill(0);
     countByteValues(bytes, counts);
-    return entropyFromCounts(counts, bytes.length, fileCounts);
+    return entropyFromCounts(
+      counts,
+      bytes.length,
+      fileCounts,
+      bytes.length === repeatedBlockSize ? terms : undefined,
+    );
   };
 };
 

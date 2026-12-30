@@ -46,12 +46,13 @@ describe("CLI --sensitive-value parser diagnostics", () => {
         "Unknown flag: --sensitiveValue. Did you mean --sensitive-value?",
     },
     {
-      name: "builtin flag before the declared value",
+      name: "declared value spelled like a builtin flag",
       arguments: [
         ...CAPTURE,
         "har",
         "--sensitive-value",
         "--json",
+        "--sensitive-value",
         LITERAL,
         `--no-${LITERAL}`,
       ],

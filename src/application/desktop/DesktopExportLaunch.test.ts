@@ -24,6 +24,53 @@ const file = (physical: string, role: StatePath["role"]): StatePath =>
   ({ path: physical, role }) as StatePath;
 
 describe("planLaunch captured paths", () => {
+  it.each(["--file=", "document:"])(
+    "keeps a seed in %s when replay rewrites the env prefix",
+    (prefix) => {
+      const selected = `${HOME}/selected`;
+      const capture = {
+        host: { home: HOME },
+        application: {
+          argv: [
+            "env",
+            "--chdir=../selected",
+            "--",
+            "editor",
+            prefix,
+            "--read-only",
+          ],
+          working_directory: `${HOME}/ambient`,
+          application_working_directory: selected,
+          desktop_entry: {
+            exec: `env --chdir=../selected -- editor ${prefix}%u`,
+          },
+          state_directories: [],
+        },
+        state: { state_directories: [] },
+      } as unknown as DesktopApplicationCapture;
+      const files = new Map([
+        [
+          "selected/Project notes.txt",
+          file(`${selected}/Project notes.txt`, "document"),
+        ],
+      ]);
+      const seeds = new Map([
+        [
+          "selected/Project notes.txt",
+          { sha256: "a".repeat(64), format: "text" },
+        ],
+      ]);
+      const launch = launchWithReplay(capture, true, seeds, files);
+      expect(launch.opens).toEqual({
+        kind: "seed",
+        document: "selected/Project notes.txt",
+      });
+      expect(launch.command[2]).toContain(
+        `'editor' '--no-sandbox' '${prefix}'"$HOME"/'selected/Project notes.txt''' '--read-only'`,
+      );
+    },
+  );
+
   it("uses the env-selected directory to identify and replay a relative document", () => {
     const first = `${HOME}/ambient`;
     const selected = `${HOME}/selected`;
@@ -86,11 +133,12 @@ describe("planLaunch captured paths", () => {
     ]);
     const launch = launchWithReplay(capture, false, seeds, files);
     expect(launch.opens).toEqual({ kind: "captured" });
-    expect(launch.command.join(" ")).toContain("Documents/books.db");
-    expect(launch.command.join(" ")).not.toContain("/mnt/data/books.db");
-    expect(launch.command.join(" ")).not.toContain(".config/vendor/books.db");
+    const command = launch.command.join(" ");
+    expect(command).toContain("Documents/books.db");
+    expect(command).not.toContain("/mnt/data/books.db");
+    expect(command).not.toContain(".config/vendor/books.db");
     if (argument.startsWith("file:"))
-      expect(launch.command.join(" ")).toContain("?mode=edit#page");
+      expect(command).toContain("?mode=edit#page");
   });
 
   it("leaves an unrelated outside-home argument untouched", () => {
@@ -127,67 +175,42 @@ describe("planLaunch captured paths", () => {
 });
 
 describe("planLaunch URL and argument spelling", () => {
-  it("keeps an encoded filename when a file URL has repeated separators", () => {
-    const physical = `${HOME}/data/A budget.svg`;
-    const capture = {
-      host: { home: HOME },
-      application: {
-        argv: [
-          "editor",
-          `file://localhost${HOME}//data//%41%20budget.svg?mode=edit#page`,
-        ],
-        working_directory: HOME,
-        desktop_entry: { exec: "editor %U" },
-        state_directories: [],
-      },
-      state: {
-        state_directories: [],
-        selected_paths: [{ path: `${HOME}/Documents/A budget.svg`, physical }],
-      },
-    } as unknown as DesktopApplicationCapture;
-    const files = new Map([
-      ["Documents/A budget.svg", file(physical, "document")],
-    ]);
-    const command = launchWithReplay(
-      capture,
-      false,
-      new Map(),
-      files,
-    ).command.join(" ");
-    expect(command).toContain("/Documents/%41%20budget.svg?mode=edit#page");
-  });
-
-  it("opens the selected document spelling when its captured file URL names the physical path", () => {
-    const physical = `${HOME}/data/A budget.svg`;
-    const capture = {
-      host: { home: HOME },
-      application: {
-        argv: [
-          "editor",
-          `file://localhost${HOME}/data/%41%20budget.svg?mode=edit#page`,
-        ],
-        working_directory: HOME,
-        desktop_entry: { exec: "editor %U" },
-        state_directories: [],
-      },
-      state: {
-        state_directories: [],
-        selected_paths: [{ path: `${HOME}/Documents/A budget.svg`, physical }],
-      },
-    } as unknown as DesktopApplicationCapture;
-    const files = new Map([
-      ["Documents/A budget.svg", file(physical, "document")],
-    ]);
-    const command = launchWithReplay(
-      capture,
-      false,
-      new Map(),
-      files,
-    ).command.join(" ");
-    expect(command).toContain("file://localhost");
-    expect(command).toContain("/Documents/%41%20budget.svg?mode=edit#page");
-    expect(command).not.toContain("/data/%41%20budget.svg");
-  });
+  it.each(["/data/", "//data//"])(
+    "retargets a file URL through %s without changing its encoded name or suffix",
+    (folder) => {
+      const physical = `${HOME}/data/A budget.svg`;
+      const capture = {
+        host: { home: HOME },
+        application: {
+          argv: [
+            "editor",
+            `file://localhost${HOME}${folder}%41%20budget.svg?mode=edit#page`,
+          ],
+          working_directory: HOME,
+          desktop_entry: { exec: "editor %U" },
+          state_directories: [],
+        },
+        state: {
+          state_directories: [],
+          selected_paths: [
+            { path: `${HOME}/Documents/A budget.svg`, physical },
+          ],
+        },
+      } as unknown as DesktopApplicationCapture;
+      const files = new Map([
+        ["Documents/A budget.svg", file(physical, "document")],
+      ]);
+      const command = launchWithReplay(
+        capture,
+        false,
+        new Map(),
+        files,
+      ).command.join(" ");
+      expect(command).toContain("file://localhost");
+      expect(command).toContain("/Documents/%41%20budget.svg?mode=edit#page");
+      expect(command).not.toContain(`${folder}%41%20budget.svg`);
+    },
+  );
 
   it("rewrites a nested settings folder and leaves a numeric option", () => {
     const profile = `${HOME}/settings/geany/profiles/work/geany.conf`;

@@ -5,6 +5,7 @@ import {
   intro,
   isCancel,
   multiselect,
+  select,
   outro,
 } from "@clack/prompts";
 
@@ -17,19 +18,64 @@ import {
   type SetupProgressEvent,
   type SetupResult,
 } from "../application/SetupTypes.js";
+import {
+  MCP_TOOL_PACKS,
+  type McpToolPackId,
+} from "../contracts/mcpToolPacks.js";
 import { clientDisplayName } from "../application/SupportedClients.js";
 import {
   humanList,
   readySetupClients,
   type SetupNextStep,
 } from "../application/SetupNextStep.js";
-import { invokingPackageRunner } from "../application/ClientRegistrationIdentity.js";
+import { cliInvocation } from "../application/ClientRegistrationIdentity.js";
+import { providerDisplayName } from "./providerDisplayName.js";
 
 const promptStreams = {
   input: process.stdin,
   output: process.stderr,
   withGuide: true,
 } as const;
+
+export const chooseInteractiveToolPack = async (
+  accessible: boolean,
+  signal?: AbortSignal,
+): Promise<McpToolPackId | "keep" | "cancel"> => {
+  const streams = {
+    ...promptStreams,
+    ...(signal === undefined ? {} : { signal }),
+  };
+  const options = [
+    {
+      value: "keep" as const,
+      label: "Keep my settings (all tools for a new setup)",
+    },
+    ...MCP_TOOL_PACKS.map(({ id, label }) => ({ value: id, label })),
+  ];
+  const message =
+    "Which tools should your agent see? A smaller set leaves more room for your conversation.";
+  if (accessible) {
+    writeLine(message);
+    for (const option of options) {
+      const chosen = await confirm({
+        ...streams,
+        message: option.label + "?",
+        vertical: true,
+        initialValue: option.value === "keep",
+      });
+      if (isCancel(chosen)) return "cancel";
+      if (chosen) return option.value;
+    }
+    return "keep";
+  }
+  const choice = await select<McpToolPackId | "keep">({
+    ...streams,
+    message,
+    options,
+    initialValue: "keep",
+  });
+  return isCancel(choice) ? "cancel" : choice;
+};
 
 export interface SetupJourney {
   introduced: boolean;
@@ -48,8 +94,9 @@ export const confirmInteractiveSetup = async (
     journey.introduced = true;
     intro("REA setup", promptStreams);
     writeLine(
-      "│  Understand local apps and binaries from your terminal or agent.",
+      "│  REA can inspect files on its own. For deeper analysis of compiled programs, it uses a separate tool such as Ghidra.",
     );
+    renderNotice(context?.notice);
     renderDetectedSummary(context?.clientStates ?? []);
     renderKeyboardHelp(accessible);
   }
@@ -100,15 +147,22 @@ export const renderSetupProgress = (event: SetupProgressEvent): void => {
 };
 
 export const renderSetupPlan = (
-  actions: readonly SetupAction[],
-  remediation: string | undefined,
+  {
+    plannedActions: actions,
+    remediation,
+    notice,
+  }: Pick<SetupResult, "plannedActions" | "remediation" | "notice">,
   closing: string,
 ): void => {
   intro("REA setup plan", promptStreams);
-  renderPreflight(actions);
-  if (remediation !== undefined) {
+  renderNotice(notice);
+  if (actions.length > 0) renderPreflight(actions);
+  const note =
+    remediation ??
+    (actions.length === 0 ? "Nothing needs to change." : undefined);
+  if (note !== undefined) {
     writeLine("│");
-    writeLine(`│  ${remediation}`);
+    writeLine(`│  ${note}`);
   }
   outro(closing, promptStreams);
 };
@@ -122,6 +176,7 @@ export const renderInteractiveSetupResult = (
   if (journey !== undefined && !journey.introduced) {
     journey.introduced = true;
     intro("REA setup", promptStreams);
+    renderNotice(result.notice);
   }
   if (result.status === "ready") {
     const { nextStep } = result;
@@ -134,7 +189,7 @@ export const renderInteractiveSetupResult = (
   for (const resource of result.cleanup?.resources ?? [])
     writeLine(`   Pending cleanup: ${resource}`);
   outro(
-    `Run \`${cliInvocation(environment)} doctor\` for the remaining checks.`,
+    `Run \`${cliInvocation(environment, HOST_PLATFORM.platform)} doctor\` for the remaining checks.`,
     promptStreams,
   );
 };
@@ -249,6 +304,32 @@ const selectClientsAccessibly = async (
   initial: ReadonlySet<string>,
   signal?: AbortSignal,
 ): Promise<readonly string[] | undefined> => {
+  const found = states.filter(
+    ({ client, detected, configured }) =>
+      detected || configured || initial.has(client.name),
+  );
+  const others = states.filter((state) => !found.includes(state));
+  const selected = await confirmClients(found, initial, signal);
+  if (selected === undefined || others.length === 0) return selected;
+  const showOthers = await confirm({
+    ...promptStreams,
+    ...(signal === undefined ? {} : { signal }),
+    message:
+      "Set up an agent that was not found on this computer? If you choose Yes, setup asks about each one.",
+    initialValue: found.length === 0,
+    vertical: true,
+  });
+  if (isCancel(showOthers)) return undefined;
+  if (!showOthers) return selected;
+  const added = await confirmClients(others, initial, signal);
+  return added === undefined ? undefined : [...selected, ...added];
+};
+
+const confirmClients = async (
+  states: readonly SetupClientState[],
+  initial: ReadonlySet<string>,
+  signal?: AbortSignal,
+): Promise<readonly string[] | undefined> => {
   const selected: string[] = [];
   for (const state of states) {
     const included = await confirm({
@@ -264,6 +345,12 @@ const selectClientsAccessibly = async (
   return selected;
 };
 
+const renderNotice = (notice: string | undefined): void => {
+  if (notice === undefined) return;
+  writeLine("│");
+  writeLine(`!  ${notice}`);
+};
+
 const renderDetectedSummary = (states: readonly SetupClientState[]): void => {
   const detected = states.filter(({ detected }) => detected);
   writeLine("│");
@@ -272,6 +359,24 @@ const renderDetectedSummary = (states: readonly SetupClientState[]): void => {
       ? "◆  No agents detected. Choose any supported agent below."
       : `◆  Detected: ${humanList(detected.map(({ client }) => clientDisplayName(client.name)))}`,
   );
+  renderClientsNeedingAttention(states, []);
+};
+
+const renderClientsNeedingAttention = (
+  states: readonly SetupClientState[],
+  readyClients: readonly string[],
+): boolean => {
+  let needed = false;
+  for (const { client, remediation } of states) {
+    if (remediation === undefined || readyClients.includes(client.name))
+      continue;
+    needed = true;
+    writeLine("│");
+    writeLine(
+      `!  ${clientDisplayName(client.name)} can't use REA yet: ${remediation.trim().replaceAll("\n", "\n   ")}`,
+    );
+  }
+  return needed;
 };
 
 const renderKeyboardHelp = (accessible: boolean): void => {
@@ -281,11 +386,6 @@ const renderKeyboardHelp = (accessible: boolean): void => {
       ? "│  Keys: Enter answer · Ctrl-C cancel"
       : "│  Keys: ↑/↓ navigate · Space toggle · Enter confirm · Ctrl-C cancel",
   );
-};
-
-const cliInvocation = (environment: Readonly<NodeJS.ProcessEnv>): string => {
-  const runner = invokingPackageRunner(environment, HOST_PLATFORM.platform);
-  return runner === undefined ? "rea" : `${runner} rea-agents`;
 };
 
 const renderReadyCapabilities = (
@@ -299,6 +399,10 @@ const renderReadyCapabilities = (
       ? `│  Agents that can use REA: ${humanList(readyClients.map(clientDisplayName))}`
       : "│  No AI agent is connected to REA yet.",
   );
+  if (renderClientsNeedingAttention(result.clientStates, readyClients))
+    writeLine(
+      "│  After fixing that, run setup again. You can ask your agent to help.",
+    );
   const providers = readyProviders(result);
   if (providers.length > 0)
     writeLine(`│  Deep analysis: ${humanList(providers)}`);
@@ -318,20 +422,11 @@ const readyNextStep = (
   environment: Readonly<NodeJS.ProcessEnv>,
 ): string =>
   nextStep.action === "connect_client"
-    ? `Next: to use REA from your AI agent, run \`${cliInvocation(environment)} setup\` again, make sure your agent is selected, then press Enter.`
+    ? `Next: to use REA from your AI agent, run \`${cliInvocation(environment, HOST_PLATFORM.platform)} setup\` again, make sure your agent is selected, then press Enter.`
     : `Next: ${nextStep.message}`;
 
 const readyProviders = (result: SetupResult): readonly string[] =>
-  result.doctor.availableProviders.map(displayProviderId);
-
-const PROVIDER_DISPLAY_NAMES: Readonly<Record<string, string>> = {
-  ida: "IDA",
-  jadx: "JADX",
-};
-
-const displayProviderId = (id: string): string =>
-  PROVIDER_DISPLAY_NAMES[id] ??
-  (id.length === 0 ? id : `${id[0]?.toUpperCase() ?? ""}${id.slice(1)}`);
+  result.doctor.availableProviders.map(providerDisplayName);
 
 const renderPreflight = (actions: readonly SetupAction[]): void => {
   writeLine("│");
@@ -342,6 +437,12 @@ const renderPreflight = (actions: readonly SetupAction[]): void => {
     if (action.prerequisite !== undefined)
       writeLine(`│     Before you approve: ${action.prerequisite}`);
     writeLine(`│     ${reviewTarget(action)}`);
+    if (action.toolFamilies !== undefined) {
+      const pack = MCP_TOOL_PACKS.find(
+        ({ families }) => families.join(",") === action.toolFamilies,
+      );
+      writeLine(`│     Tool selection — ${pack?.label ?? action.toolFamilies}`);
+    }
     for (const origin of action.networkOrigins ?? [])
       writeLine(`│     Downloads from: ${origin}`);
     for (const command of action.commands ?? [])

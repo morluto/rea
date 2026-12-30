@@ -7,6 +7,7 @@ import {
   mcpAllowedHostsTextSchema,
 } from "../../../src/config/mcpHttpEndpoint.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
+import { normalizeHttpHostname } from "../../../src/domain/httpHostname.js";
 import { classifyCliEntrypoint } from "../../../src/cliBuiltinArguments.js";
 import { runMcpHttpEntrypoint } from "../../../src/main.js";
 import {
@@ -93,7 +94,14 @@ describe("rea mcp --http arguments", () => {
     });
   });
 
-  it.each(["", "a.example,", "https://a.example", "a.example:80"])(
+  it.each([
+    "",
+    "a.example,",
+    "https://a.example",
+    "a.example:80",
+    "api=example.com",
+    "a{b.example",
+  ])(
     "rejects invalid earlier allowlist %j instead of discarding it",
     (invalidHosts) => {
       expect(
@@ -117,6 +125,29 @@ describe("rea mcp --http arguments", () => {
       ).toEqual({ ok: false, help: true });
     },
   );
+
+  it.each(["a=b", 'a"b', "a{b.example", "a;b.example", "a\u200bb.example"])(
+    "rejects host %j that no DNS lookup can resolve",
+    (invalidHost) => {
+      expect(
+        parseMcpHttpArguments(["--http", `--host=${invalidHost}`]),
+      ).toMatchObject({
+        ok: false,
+        help: false,
+        message: expect.stringContaining("--host must be"),
+      });
+      expect(parseMcpHttpEndpoint({ MCP_HOST: invalidHost }).ok).toBe(false);
+    },
+  );
+
+  it("accepts an internationalized host with a contextual ZWNJ joiner", () => {
+    const host = "نامه\u200Cای.com";
+    expect(normalizeHttpHostname(host)).toBe("xn--mgba3gch31f060k.com");
+    expect(parseMcpHttpArguments(["--http", `--host=${host}`])).toEqual({
+      ok: true,
+      host,
+    });
+  });
 
   it("writes help as one newline-terminated stdout block and rejections to stderr", async () => {
     const io = () => {
@@ -227,6 +258,40 @@ processTest(
 );
 
 describe("MCP_HOST and MCP_PORT", () => {
+  it.each([
+    "https://localhost",
+    "localhost:3000",
+    "user@host",
+    "local host",
+    "[::1]",
+  ])("rejects a malformed listener host %j in both input paths", (host) => {
+    expect(parseMcpHttpEndpoint({ MCP_HOST: host })).toMatchObject({
+      ok: false,
+      error: { settings: [{ setting: "MCP_HOST" }] },
+    });
+    expect(parseMcpHttpArguments(["--http", "--host", host])).toMatchObject({
+      ok: false,
+      message: expect.stringContaining("--host"),
+    });
+  });
+
+  it.each([
+    "::1",
+    "REA.LAN",
+    "bücher.example",
+    "0:0:0:0:0:0:0:1",
+    "fe80::1%eth0",
+  ])("preserves the listener spelling of %j", (host) => {
+    expect(parseMcpHttpEndpoint({ MCP_HOST: ` ${host} ` })).toMatchObject({
+      ok: true,
+      value: { host },
+    });
+    expect(parseMcpHttpArguments(["--http", "--host", ` ${host} `])).toEqual({
+      ok: true,
+      host,
+    });
+  });
+
   it("defaults to loopback and an ephemeral port", () => {
     expect(parseMcpHttpEndpoint({})).toEqual({
       ok: true,

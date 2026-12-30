@@ -1,5 +1,5 @@
 {
-  "src/domain/javascript/javascriptSemanticAmbientWrites.ts": 25,
+  "src/domain/javascript/javascriptSemanticAmbientWrites.ts": 16,
   "src/domain/javascript/javascriptSemanticAnalysis.ts": 2,
   "src/domain/javascript/javascriptSemanticMemberMutations.ts": 5,
   "src/domain/javascript/javascriptSemanticMutationInitializers.ts": 3

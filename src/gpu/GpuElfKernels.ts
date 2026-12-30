@@ -340,6 +340,7 @@ const cudaKernels = async (
         throw new BinaryFormatFailure(
           parsedSymbol.error.kind,
           parsedSymbol.error.message,
+          { extent: parsedSymbol.error.extent },
         );
       const symbol = parsedSymbol.value;
       if (symbol.type !== 2 || (symbol.other & 0x10) === 0) continue;

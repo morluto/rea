@@ -41,17 +41,21 @@ const expectRefusedUnchanged = (
   refused: readonly (readonly [string, ReplayArguments, string])[],
 ): void => {
   const before = served.snapshot();
+  const pending = served.store.pendingWrite();
   for (const [name, args, message] of refused) {
     expect(served.refusal(name, args)).toMatchObject({
       code: "invalid_request",
       message: expect.stringContaining(message),
     });
     expect(served.snapshot()).toBe(before);
+    expect(served.store.pendingWrite()).toEqual(pending);
   }
 };
 
-const expectReloadsUnchanged = (served: Served): void => {
-  const before = served.snapshot();
+const expectReloadsUnchanged = (
+  served: Served,
+  before = served.snapshot(),
+): void => {
   expect(served.store.replace(JSON.parse(before)).ok).toBe(true);
   expect(served.snapshot()).toBe(before);
 };
@@ -139,8 +143,18 @@ describe("served document writes", () => {
 });
 
 describe("values the state can load back", () => {
-  it("preserves nested prototype-named data through writes and reload", () => {
+  it("rejects inexact or too-deep values and round-trips prototype-named data", () => {
     const settings = servedFrom(SETTINGS_ROWS);
+    const unexact =
+      "Member meta would hold a value that is not exactly representable JSON";
+    expectRefusedUnchanged(settings, [
+      [PATCH_SETTINGS, { id: "1", body: { meta: { n: 1e20 } } }, unexact],
+      [
+        PATCH_SETTINGS,
+        { id: "1", body: { meta: { n: nested(MAX_JSON_DEPTH) } } },
+        unexact,
+      ],
+    ]);
     const meta = JSON.parse(
       '{"__proto__":{"n":1},"constructor":2,"prototype":3}',
     );
@@ -154,37 +168,19 @@ describe("values the state can load back", () => {
     expectReloadsUnchanged(settings);
   });
 
-  it("refuses a body value data/add would refuse, whatever member carries it", () => {
-    const settings = servedFrom(SETTINGS_ROWS);
-    const unexact =
-      "Member meta would hold a value that is not exactly representable JSON";
-    expectRefusedUnchanged(settings, [
-      [PATCH_SETTINGS, { id: "1", body: { meta: { n: 1e20 } } }, unexact],
-      [
-        PATCH_SETTINGS,
-        { id: "1", body: { meta: { n: nested(MAX_JSON_DEPTH) } } },
-        unexact,
-      ],
-    ]);
-    settings.answer(PATCH_SETTINGS, { id: "1", body: { meta: { n: 3 } } });
-    expectReloadsUnchanged(settings);
-  });
-
   it("refuses an increment past the exact integers, so data/get still loads back", () => {
     const versioned = (entry: Book, version: number): Book => ({
       ...entry,
       version,
     });
     const last = Number.MAX_SAFE_INTEGER;
+    const first = versioned(FIRST_BOOK, last - 1);
+    const second = versioned(SECOND_BOOK, 1);
     const edition = versioned(renamedBook(SECOND_BOOK, "Second Edition", 3), 2);
     const books = servedFrom([
-      [
-        "GET",
-        "/api/books",
-        [versioned(FIRST_BOOK, last - 1), versioned(SECOND_BOOK, 1)],
-      ],
-      ["GET", "/api/books/1", versioned(FIRST_BOOK, last - 1)],
-      ["GET", "/api/books/2", versioned(SECOND_BOOK, 1)],
+      ["GET", "/api/books", [first, second]],
+      ["GET", "/api/books/1", first],
+      ["GET", "/api/books/2", second],
       ["PATCH", "/api/books/2", edition, 200, { name: "Second Edition" }],
       ["GET", "/api/books/2", edition],
     ]);
@@ -216,10 +212,10 @@ describe("the state size limit", () => {
     tracked(books);
     books.answer("patch_books_by_id", { id: "3", body: { name: "Short" } });
     tracked(books);
-    books.answer("delete_books_by_id", { id: "1" });
-    books.answer("delete_books_by_id", { id: "2" });
-    books.answer("delete_books_by_id", { id: "3" });
-    tracked(books);
+    for (const id of ["1", "2", "3"]) {
+      books.answer("delete_books_by_id", { id });
+      tracked(books);
+    }
     books.answer("post_books", { body: { name: "Only Book" } });
     tracked(books);
     settings.answer(PATCH_SETTINGS, { id: "1", body: { theme: "dark blue" } });
@@ -242,11 +238,10 @@ describe("the state size limit", () => {
     expect(Buffer.byteLength(before, "utf8")).toBeLessThanOrEqual(
       STATE_INTAKE_LIMIT_BYTES,
     );
-    expect(refused?.ok === false && refused.error).toMatchObject({
+    if (!refused || refused.ok) throw new Error("Expected a capacity refusal");
+    expect(refused.error).toMatchObject({
       resource: "capacity",
       reportedLimits: { max_state_bytes: STATE_INTAKE_LIMIT_BYTES },
-    });
-    expect(refused?.ok === false && refused.error).toMatchObject({
       recovery: { measuredExhaustion: true },
     });
     expect(books.refusal("post_books", create)).toMatchObject({
@@ -255,7 +250,7 @@ describe("the state size limit", () => {
       remediation: { action: expect.stringContaining("Delete entities") },
     });
     expect(books.snapshot()).toBe(before);
-    expectReloadsUnchanged(books);
+    expectReloadsUnchanged(books, before);
     books.answer("delete_books_by_id", { id: "3" });
     expect(books.answer("post_books", create).status).toBe(201);
   });
@@ -299,7 +294,7 @@ it.each(["clock", "held-clock", "nested-clock"] as const)(
     });
     expect(JSON.stringify(store.snapshot())).toBe(before);
     expect(store.pendingWrite()).toEqual(pending);
-    expect(store.state.writes.get(plan.tool)).toBe(plan);
+    expect(store.state.writes.get(plan.tool)).toEqual(plan);
     expect(respond(deletion, { id: "1" }).ok).toBe(true);
     expect(JSON.stringify(store.snapshot())).not.toBe(before);
   },

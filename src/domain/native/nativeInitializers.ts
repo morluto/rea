@@ -146,7 +146,7 @@ export const NATIVE_INITIALIZER_LIMITATIONS = [
   "A missing dynamic tag or section is observed absence of that declaration, not proof that no constructor exists in code.",
   "Symbol and section names are exact file text and are untrusted. A resolved address is named only when a defined symbol value equals that address. An unresolved import keeps the relocation symbol name.",
   "PIE and shared-object slots are resolved through RELATIVE and RELR dynamic relocations, and through section REL or RELA records when no dynamic relocation covers the slot. Other relocation kinds stay unresolved.",
-  ".ctors and .dtors values 0 and -1 are sentinels and are omitted. Those sections are listed in file order, not reverse runtime order.",
+  "Raw .ctors and .dtors slots containing 0 or -1 are omitted as sentinels. Those sections are listed in file order, not reverse runtime order.",
   "DT_FINI is listed before fini_array. The dynamic linker runs fini_array first at exit.",
   "Mach-O __init_offsets entries are 32-bit offsets from the image base, not pointers. Chained binds are unresolved imports.",
 ] as const;

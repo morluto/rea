@@ -1,5 +1,4 @@
 import { appendToMapList } from "../../domain/appendToMapList.js";
-import { BinaryReader } from "../../domain/binaryContainer.js";
 import { CoverageAccumulator } from "../../domain/coverageAccumulator.js";
 import { jsonStringByteLength } from "../../domain/jsonStringByteLength.js";
 import {
@@ -75,6 +74,7 @@ const UNSIGNED_BITS = new Map([
   ["u4", 32],
   ["u8", 64],
 ]);
+const METHOD_SCAN_BATCH_SIZE = 128;
 const ROW_BYTES = 128;
 const PARAMETER_SLOT_BYTES = 16;
 const PARAMETER_OBJECT_BYTES = 64;
@@ -105,19 +105,13 @@ const constantOf = ({ opcode, operand }: ParsedInstruction): string | null => {
 
 const branchTargets = (
   instructions: readonly ParsedInstruction[],
-  il: Buffer,
 ): ReadonlySet<number> => {
   const targets = new Set<number>();
-  const reader = new BinaryReader(il, true, "cil");
   for (const instruction of instructions) {
     if (instruction.operandKind === "branch" && instruction.operand !== null)
       targets.add(Number(instruction.operand));
-    else if (instruction.operandKind === "switch") {
-      const count = reader.u32(instruction.offset + 1);
-      const next = instruction.offset + 5 + count * 4;
-      for (let index = 0; index < count; index += 1)
-        targets.add(next + reader.i32(instruction.offset + 5 + index * 4));
-    }
+    else if (instruction.switchTable !== undefined)
+      for (const target of instruction.switchTable.targets) targets.add(target);
   }
   return targets;
 };
@@ -156,14 +150,14 @@ const pushedConstants = (
   return pushed.reverse();
 };
 
-const recover = (
+function* recoverSteps(
   bytes: Buffer,
   artifact: ManagedFeatureInventory["artifact"],
   input: Pick<
     InventoryManagedFeaturesInput,
     "max_entries" | "max_text_bytes" | "max_metadata_representation_bytes"
   >,
-): ManagedFeatureInventory => {
+): Generator<void, ManagedFeatureInventory> {
   const pe = readManagedPeLayout(bytes);
   if (pe.cli === null)
     throw unsupportedInput(
@@ -463,23 +457,25 @@ const recover = (
       });
     }
   };
-  const scanMethod = (
+  let scannedItems = 0;
+  function* scanMethod(
     definition: ReturnType<typeof readMethodDefinitionRow>,
     method: string,
-  ): boolean => {
-    const { instructions, il, scanned } = methodInstructions(
+  ): Generator<void, boolean> {
+    const { instructions, scanned } = methodInstructions(
       bytes,
       pe,
       definition.rva,
       definition.implementation,
       budget,
     );
-    const targets = branchTargets(instructions, il);
+    const targets = branchTargets(instructions);
     const site = { method, method_token: definition.token };
     for (const [
       index,
       { opcode, reference, offset },
     ] of instructions.entries()) {
+      if (++scannedItems % METHOD_SCAN_BATCH_SIZE === 0) yield;
       if (reference === null) continue;
       if (opcode === "ldstr" && reference.table === USER_STRING_TABLE) {
         const value = guidOf(reference);
@@ -502,15 +498,16 @@ const recover = (
       }
     }
     return scanned;
-  };
+  }
 
   const methodRows = layout.table(METHOD_DEF_TABLE)?.rowCount ?? 0;
   let undecoded = 0;
   for (let row = 1; row <= methodRows; row += 1) {
+    if (++scannedItems % METHOD_SCAN_BATCH_SIZE === 0) yield;
     const definition = readMethodDefinitionRow(bytes, layout, row);
-    budget.withTransientScope(() => {
+    yield* budget.withTransientScopeSteps(function* () {
       try {
-        if (!scanMethod(definition, methodName(row, definition)))
+        if (!(yield* scanMethod(definition, methodName(row, definition))))
           undecoded += 1;
       } catch (cause: unknown) {
         const malformed =
@@ -554,13 +551,13 @@ const recover = (
     },
     limitations,
   };
-};
+}
 
-export const inventoryManagedFeatures = (
-  ...args: Parameters<typeof recover>
-): ManagedFeatureInventory => {
+export function* inventoryManagedFeaturesSteps(
+  ...args: Parameters<typeof recoverSteps>
+): Generator<void, ManagedFeatureInventory> {
   try {
-    return recover(...args);
+    return yield* recoverSteps(...args);
   } catch (cause: unknown) {
     return throwManagedReaderParseFailure(
       MANAGED_FEATURE_INVENTORY_FORMAT,
@@ -568,4 +565,4 @@ export const inventoryManagedFeatures = (
       args[2],
     );
   }
-};
+}

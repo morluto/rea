@@ -5,10 +5,8 @@ import {
   literalRequestConstructorUrl,
 } from "./javascriptNetworkRequests.js";
 import * as t from "@babel/types";
-import {
-  intrinsicPrototypeMemberMayHaveChanged,
-  isIntrinsicKeyedCollectionLookup,
-} from "./javascriptSemanticIntrinsicInstances.js";
+import { intrinsicPrototypeMemberMayHaveChanged } from "./javascriptSemanticEffectLog.js";
+import { isIntrinsicKeyedCollectionLookup } from "./javascriptSemanticIntrinsicInstances.js";
 import {
   traverseJavaScriptAst,
   traverseJavaScriptValueAst,
@@ -175,7 +173,14 @@ export const inspectCall = (
         ? worker
         : undefined;
     const moduleUrl =
-      script === undefined ? undefined : moduleUrlSpecifier(script, bindings);
+      script === undefined
+        ? undefined
+        : moduleUrlSpecifier(
+            script,
+            workerConstructor === "node"
+              ? (url) => context.pathIntrinsics?.(url, "source-url") === true
+              : globalSourceUrl(bindings),
+          );
     const anchoredPath =
       workerConstructor === "node" &&
       script !== undefined &&
@@ -200,8 +205,33 @@ export const inspectCall = (
     addReference(context, {
       node,
       kind: "service-worker",
-      specifier: moduleUrlSpecifier(node, bindings),
+      specifier: moduleUrlSpecifier(node, globalSourceUrl(bindings)),
     });
+  if (context.workletModuleLoad?.(node) === true) {
+    const argument = argumentNode(node.arguments[0]);
+    const script =
+      argument === undefined
+        ? undefined
+        : unwrapJavaScriptExpression(argument).node;
+    const url =
+      t.isNewExpression(script) &&
+      isUnmodifiedGlobalReference(
+        unwrapJavaScriptExpression(script.callee).node,
+        bindings,
+        "URL",
+      )
+        ? argumentNode(script.arguments[0])
+        : script;
+    addReference(
+      context,
+      {
+        node,
+        kind: "worklet",
+        specifier: moduleUrlSpecifier(node, globalSourceUrl(bindings)),
+      },
+      url ?? node,
+    );
+  }
   inspectEndpointCall(node, name, first, context, bindings);
   inspectStorageCall(node, name, first, context, bindings);
   const renderer =
@@ -266,20 +296,23 @@ export const inspectCall = (
   }
 };
 
+const globalSourceUrl =
+  (bindings: JavaScriptSemanticAnalysisState) =>
+  (url: t.NewExpression): boolean =>
+    isUnmodifiedGlobalReference(
+      unwrapJavaScriptExpression(url.callee).node,
+      bindings,
+      "URL",
+    ) && isUnmodifiedImportMetaUrl(argumentNode(url.arguments[1]), bindings);
+
 const moduleUrlSpecifier = (
   call: JavaScriptCallLike,
-  bindings: JavaScriptSemanticAnalysisState,
+  isSourceUrl: (url: t.NewExpression) => boolean,
 ): string | undefined => {
   const argumentExpression = argumentNode(call.arguments[0]);
   if (argumentExpression === undefined) return undefined;
   const node = unwrapJavaScriptExpression(argumentExpression).node;
-  if (!t.isNewExpression(node)) return undefined;
-  const callee = unwrapJavaScriptExpression(node.callee).node;
-  if (
-    !isUnmodifiedGlobalReference(callee, bindings, "URL") ||
-    !isUnmodifiedImportMetaUrl(argumentNode(node.arguments[1]), bindings)
-  )
-    return undefined;
+  if (!t.isNewExpression(node) || !isSourceUrl(node)) return undefined;
   const specifier = stringValue(node.arguments[0]);
   if (specifier === undefined) return undefined;
   const pathname = stripQueryAndFragment(specifier);
@@ -332,7 +365,10 @@ const workerConstructorKind = (
     t.isMemberExpression(node) &&
     semanticStaticPropertyName(node.property, node.computed) === "Worker";
   const root = unwrapJavaScriptExpression(member ? node.object : node).node;
-  if (!t.isIdentifier(root)) return undefined;
+  const provenNodeWorker = (): boolean =>
+    context.nodeBuiltinExport?.(node, "Worker", ["worker_threads"]) === true;
+  if (!t.isIdentifier(root))
+    return member && provenNodeWorker() ? "node" : undefined;
   const browserGlobal = member
     ? ["globalThis", "window", "self"].includes(root.name)
     : root.name === "Worker";
@@ -350,8 +386,7 @@ const workerConstructorKind = (
       ? origin.importedPath.length === 0
       : origin.importedPath.length === 1 &&
         origin.importedPath[0] === "Worker")) ||
-    (binding !== undefined &&
-      context.nodeBuiltinExport?.(node, "Worker", ["worker_threads"]) === true)
+    (binding !== undefined && provenNodeWorker())
     ? "node"
     : undefined;
 };
@@ -809,7 +844,7 @@ const addPartialNetworkEndpoint = (
   addEndpoint(context, {
     node,
     kind: "network",
-    value: partialEndpointValue(context.source, target),
+    value: sourceWithoutTransportCredentials(context.source, target),
     mechanism: `call:${name}`,
     ...(authority === "candidate" ? { interpretation: "candidate" } : {}),
     resolution: "partial",
@@ -821,7 +856,11 @@ interface SourceEdit {
   readonly text: string;
 }
 
-const partialEndpointValue = (source: string, target: t.Node): string => {
+const sourceWithoutTransportCredentials = (
+  source: string,
+  target: t.Node,
+  joinedUrl: t.Node = target,
+): string => {
   const texts = new Map<t.StringLiteral | t.TemplateElement, string>();
   traverseJavaScriptAst(target, {
     enter: (node) => {
@@ -833,7 +872,7 @@ const partialEndpointValue = (source: string, target: t.Node): string => {
   const redacted = new Map(
     [...texts].map(([node, text]) => [node, removeTransportCredentials(text)]),
   );
-  for (const pieces of urlTextSequences(target))
+  for (const pieces of urlTextSequences(joinedUrl))
     removeSplitUserinfo(pieces, redacted);
   const edits = [...redacted].flatMap(([node, text]): SourceEdit[] => {
     const cooked = texts.get(node)!;
@@ -1250,13 +1289,26 @@ export const finishSqliteStorageCalls = (
 export const addReference = (
   context: FindingContext,
   input: ReferenceInput,
+  urlExpression?: t.Node,
 ): void => {
-  const specifier = input.specifier ?? null;
+  const specifier =
+    input.specifier === undefined
+      ? null
+      : urlExpression === undefined
+        ? input.specifier
+        : removeTransportCredentials(input.specifier);
   const reference =
     specifier === null
       ? {
           specifier: null,
-          expression: sourceSlice(context.source, input.node),
+          expression:
+            urlExpression === undefined
+              ? sourceSlice(context.source, input.node)
+              : sourceWithoutTransportCredentials(
+                  context.source,
+                  input.node,
+                  urlExpression,
+                ),
         }
       : { specifier, expression: null };
   addLocatedFinding(context, {
@@ -1373,7 +1425,9 @@ export const addSourceMapDirectives = (
     const declaredEnd =
       terminator === -1 ? commentSource.length : declaredStart + terminator;
     if (declaredEnd === declaredStart) continue;
-    const declared = commentSource.slice(declaredStart, declaredEnd);
+    const declared = removeTransportCredentials(
+      commentSource.slice(declaredStart, declaredEnd),
+    );
     const location = rangeForOffsets(source, start, start + declaredEnd);
     addFindingOnce(accumulator, `source-map\0${declared}`, () =>
       accumulator.sourceMaps.push({ declared_url: declared, location }),

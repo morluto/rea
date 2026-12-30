@@ -16,7 +16,15 @@ import { expect, it, onTestFinished, vi } from "vitest";
 
 import * as analysisView from "../../../src/application/analysisView/AnalysisViewService.js";
 import { createCli } from "../../../src/cli.js";
-import { publishCliAnalysisEvidence } from "../../../src/cli/analysisEvidenceDelivery.js";
+import {
+  CliOutcome,
+  cliAnalysisFailure,
+  cliFailureOutcome,
+} from "../../../src/cliLogging.js";
+import {
+  publishCliAnalysisEvidence,
+  publishCliEvidenceOutcome,
+} from "../../../src/cli/analysisEvidenceDelivery.js";
 import {
   cliEvidencePublicationReceipt,
   retainCliPublicationOnError,
@@ -31,7 +39,15 @@ import { createByteEntropyService } from "../../../src/composition/binaryDiagnos
 import * as budgetFailure from "../../../src/domain/agentBudgetFailure.js";
 import { PARTIAL_OBSERVATION_DELIVERY } from "../../../src/domain/agentResultBudget.js";
 import { CLI_RETAINED_EVIDENCE_MAX_AGE_MS } from "../../../src/domain/analysisResourceLimits.js";
-import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
+import {
+  AnalysisCancelledError,
+  AnalysisInputError,
+  AnalysisTimeoutError,
+} from "../../../src/domain/analysisErrorCore.js";
+import {
+  projectAnalysisError,
+  type AnalysisErrorProjection,
+} from "../../../src/domain/analysisErrorProjection.js";
 import {
   createEvidence,
   parseEvidence,
@@ -39,11 +55,12 @@ import {
   type Evidence,
 } from "../../../src/domain/evidence.js";
 import { parseEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
-import { err, ok } from "../../../src/domain/result.js";
+import { ok } from "../../../src/domain/result.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { cliTest } from "../../support/cli/cliFixture.js";
 
 type Output = {
   readonly summary: unknown;
@@ -223,14 +240,14 @@ it("does not renew or issue a receipt for a retained bundle with a mismatched di
   expect((await readFile(path)).equals(corrupt)).toBe(true);
 });
 
-it.each([
+cliTest.for([
   "inspect-artifact",
   "inspect-desktop-application",
   "analyze",
   "analyze-javascript-application",
 ])(
   "%s leaves a directory input unchanged when the cache is inside it",
-  async (command) => {
+  async (command, { cli }) => {
     const root = await createTestTempDirectory("rea-retain-project-");
     await writeFile(
       join(root, "app.js"),
@@ -245,13 +262,20 @@ it.each([
         await writeFile(join(root, `note-${String(i)}.txt`), "note");
     }
     const before = await readdir(root);
-    const { serve } = await workspace({
-      HOME: root,
-      USERPROFILE: root,
-      XDG_CACHE_HOME: join(root, ".cache"),
-      REA_AGENT_RESULT_BUDGET_BYTES: "4096",
-    });
-    const run = () => serve([command, root, "--json"]) as Promise<Output>;
+    const run = async () => {
+      const reply = await cli.run({
+        arguments: [command, root, "--json"],
+        delivery: "budgeted",
+        environment: {
+          HOME: root,
+          USERPROFILE: root,
+          XDG_CACHE_HOME: join(root, ".cache"),
+          REA_AGENT_RESULT_BUDGET_BYTES: "4096",
+        },
+      });
+      expect(reply.exitCode, reply.stdout + reply.stderr).toBe(0);
+      return reply.json as Output;
+    };
     const first = await run();
     expect(await readdir(root)).toEqual(before);
     expect(first.delivery).toMatchObject({
@@ -260,7 +284,8 @@ it.each([
       rerun: { complete: ["--detail", "complete"] },
     });
     expect(first.evidence_bundle).toBeUndefined();
-    expect((await run()).delivery.evidence_id).toBe(first.delivery.evidence_id);
+    expect((await run()).delivery.retained).toBe("not-retained");
+    expect(await readdir(root)).toEqual(before);
   },
 );
 
@@ -474,7 +499,7 @@ it("never uses a cache whose path holds a value marked sensitive", async () => {
         detail: undefined,
         evidenceOutput: undefined,
         sensitiveValues: [marked],
-      }),
+      }).then(({ value }) => value),
     { retention: { directory, capBytes: 1024 * 1024 * 1024 } },
   )) as Output;
   expect(output.delivery).toMatchObject({ retained: "not-retained" });
@@ -494,7 +519,7 @@ it("never uses a cache whose path holds a value marked sensitive", async () => {
         detail: undefined,
         evidenceOutput: undefined,
         sensitiveValues: [marked],
-      }),
+      }).then(({ value }) => value),
     {
       retention: {
         directory: join(linkRoot, "evidence"),
@@ -521,12 +546,14 @@ it("withdraws the publication receipt of a bundle the cache discards", async () 
   const capBytes = Buffer.byteLength(JSON.stringify(inspected.value)) + 16;
   const { output, receipt } = await withCliEvidencePublication(
     async () => ({
-      output: (await publishCliAnalysisEvidence(inspected, {
-        operation: "inspect_byte_entropy",
-        signal: new AbortController().signal,
-        detail: undefined,
-        evidenceOutput: undefined,
-      })) as Output,
+      output: (
+        await publishCliAnalysisEvidence(inspected, {
+          operation: "inspect_byte_entropy",
+          signal: new AbortController().signal,
+          detail: undefined,
+          evidenceOutput: undefined,
+        })
+      ).value as Output,
       receipt: cliEvidencePublicationReceipt(),
     }),
     { retention: { directory, capBytes } },
@@ -566,7 +593,7 @@ it.skipIf(HOST_PLATFORM.platform === "win32")(
 type FailureOutput = {
   readonly code: string;
   readonly message: string;
-  readonly failure_kind?: string;
+  readonly category: string;
   readonly retryable: boolean;
   readonly remediation: { readonly action: string };
   readonly details: {
@@ -768,7 +795,7 @@ it("builds over-budget failure Evidence only when retention is enabled", async (
   onTestFinished(() => {
     buildEvidence.mockRestore();
   });
-  const failure = {
+  const failure: AnalysisErrorProjection = {
     code: "provider_timeout",
     message: "Analysis timed out.",
     category: "timeout",
@@ -777,12 +804,12 @@ it("builds over-budget failure Evidence only when retention is enabled", async (
     details: { diagnostics: { report: "x".repeat(256 * 1024) } },
   };
   const publish = () =>
-    publishCliAnalysisEvidence(err(failure), {
+    publishCliEvidenceOutcome(cliAnalysisFailure(failure), {
       operation: "inspect_byte_entropy",
       signal: new AbortController().signal,
       detail: undefined,
       evidenceOutput: undefined,
-    });
+    }).then(({ value }) => value);
 
   expect(await withCliEvidencePublication(publish)).toEqual(failure);
   expect(buildEvidence).not.toHaveBeenCalled();
@@ -815,25 +842,24 @@ it("preserves failure facts, source closure, sensitive-path redaction, receipt w
       result: { marker: "source-closure-kept" },
     },
   );
+  const timeout = projectAnalysisError(
+    new AnalysisTimeoutError("inspect_byte_entropy", 1000, {
+      partialObservation: inspected.value,
+    }),
+  );
   const failure = {
-    code: "provider_timeout",
-    message: "Analysis timed out after partial work.",
-    failure_kind: "timeout",
-    retryable: true,
-    remediation: {
-      action: "Increase the timeout or inspect partial_observation.",
-    },
+    ...timeout,
     details: {
+      ...timeout.details,
       limits: { timeout_ms: 1000 },
       diagnostics: { existing: "kept" },
-      partial_observation: inspected.value,
     },
   };
 
   const directory = join(root, "cache");
   const publish = (
     input: {
-      readonly error?: typeof failure;
+      readonly error?: AnalysisErrorProjection;
       readonly signal?: AbortSignal;
       readonly sensitiveValues?: readonly string[];
       readonly retentionDir?: string;
@@ -842,21 +868,21 @@ it("preserves failure facts, source closure, sensitive-path redaction, receipt w
   ) =>
     withCliEvidencePublication(
       async () => ({
-        output: (await publishCliAnalysisEvidence(
-          {
-            ...err(input.error ?? failure),
-            sourceEvidence: [sourceRecord],
-          },
-          {
-            operation: "inspect_byte_entropy",
-            signal: input.signal ?? new AbortController().signal,
-            detail: undefined,
-            evidenceOutput: undefined,
-            ...(input.sensitiveValues === undefined
-              ? {}
-              : { sensitiveValues: input.sensitiveValues }),
-          },
-        )) as FailureOutput,
+        output: (
+          await publishCliEvidenceOutcome(
+            cliAnalysisFailure(input.error ?? failure),
+            {
+              sourceEvidence: [sourceRecord],
+              operation: "inspect_byte_entropy",
+              signal: input.signal ?? new AbortController().signal,
+              detail: undefined,
+              evidenceOutput: undefined,
+              ...(input.sensitiveValues === undefined
+                ? {}
+                : { sensitiveValues: input.sensitiveValues }),
+            },
+          )
+        ).value as FailureOutput,
         receipt: cliEvidencePublicationReceipt(),
       }),
       {
@@ -870,7 +896,7 @@ it("preserves failure facts, source closure, sensitive-path redaction, receipt w
   const first = await publish();
   expect(first.output.code).toBe(failure.code);
   expect(first.output.message).toBe(failure.message);
-  expect(first.output.failure_kind).toBe(failure.failure_kind);
+  expect(first.output.category).toBe(failure.category);
   expect(first.output.retryable).toBe(failure.retryable);
   expect(first.output.remediation).toEqual(failure.remediation);
   expect(first.output.details.limits).toEqual(failure.details.limits);
@@ -908,7 +934,11 @@ it("preserves failure facts, source closure, sensitive-path redaction, receipt w
 
   const cancelledDir = join(root, "cancelled-cache");
   const cancelledByCode = await publish({
-    error: { ...failure, code: "cancelled" },
+    error: projectAnalysisError(
+      new AnalysisCancelledError("inspect_byte_entropy", {
+        partialObservation: inspected.value,
+      }),
+    ),
     retentionDir: cancelledDir,
   });
   expect(
@@ -1007,25 +1037,22 @@ it.each([false, true])(
       sources: readonly Evidence[],
       evidenceOutput?: string,
     ) =>
-      publishCliAnalysisEvidence(
+      publishCliEvidenceOutcome(
+        failed
+          ? cliFailureOutcome(
+              new AnalysisTimeoutError("inspect_byte_entropy", 1000, {
+                partialObservation: complete,
+              }),
+            )
+          : new CliOutcome(complete),
         {
-          ...(failed
-            ? err({
-                code: "provider_timeout",
-                message: "Analysis timed out after partial work.",
-                retryable: true,
-                details: { partial_observation: complete },
-              })
-            : ok(complete)),
           sourceEvidence: sources,
-        },
-        {
           operation: "inspect_byte_entropy",
           signal: new AbortController().signal,
           detail: undefined,
           evidenceOutput,
         },
-      );
+      ).then(({ value }) => value);
     const deliver = (
       sources: readonly Evidence[],
       capBytes = 1024 * 1024 * 1024,
@@ -1134,12 +1161,14 @@ it.each([false, true])(
 );
 
 it("delivers an unretained over-budget extraction complete, since a rerun cannot reproduce it", async () => {
-  const { serve } = await workspace();
+  const { serve } = await workspace({
+    REA_AGENT_RESULT_BUDGET_BYTES: "16384",
+  });
   const root = await createTestTempDirectory("rea-retain-extraction-");
   const archive = join(root, "app.zip");
   await writeOrderedZip(
     archive,
-    Array.from({ length: 400 }, (_, index) => `res/item${String(index)}.txt`),
+    Array.from({ length: 60 }, (_, index) => `res/item${String(index)}.txt`),
   );
   const extract = (output: string, ...flags: string[]) =>
     serve([
@@ -1154,7 +1183,7 @@ it("delivers an unretained over-budget extraction complete, since a rerun cannot
   expect(unretained.operation).toBe("extract_artifact");
   expect(
     (unretained.normalized_result as { artifacts: unknown[] }).artifacts,
-  ).toHaveLength(400);
+  ).toHaveLength(60);
   const retained = (await extract("retained")) as Output;
   expect(parseEvidence(retained.summary).operation).toBe(
     "inspect_analysis_view",

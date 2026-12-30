@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
 import { validateRepository, parseGitHubTimestamp } from "./github-api.mjs";
+import { summaryCell } from "./summary-text.mjs";
 import { isGitHubId } from "./workflow-run.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -12,7 +13,18 @@ const MAX_BUFFER = 16 * 1024 * 1024;
 const TIMEOUT_MS = 30_000;
 const OUTPUT_DIRECTORY = join(".cache", "ci-job-timings");
 const STEP_COSTS = [
-  { key: "npmCi", pattern: /\bnpm ci\b/iu },
+  {
+    key: "npmCi",
+    pattern: /\bnpm ci\b/iu,
+    names: new Set([
+      "Install checkpoint validation dependencies",
+      "Install dependencies",
+      "Install locked dependencies for provider checks",
+      "Install proposal controller dependencies",
+      "Install runtime dependencies for static failure attribution",
+      "Install website build dependencies",
+    ]),
+  },
   {
     key: "artifactUpload",
     pattern: /upload.*artifact/iu,
@@ -223,25 +235,37 @@ function normalizeReport({ identity, jobs, observedAt }) {
 }
 
 function normalizeJob(job) {
-  const skipped = job.conclusion === "skipped";
-  const hasStarted = ["in_progress", "completed"].includes(job.status);
-  const queue = skipped
-    ? unknownDuration("job was skipped")
-    : !hasStarted
+  const steps = Array.isArray(job.steps) ? job.steps.map(normalizeStep) : [];
+  const startedStatus = ["in_progress", "completed"].includes(job.status);
+  const unassigned =
+    startedStatus &&
+    (job.runner_id === 0 ||
+      (job.runner_id === null && job.conclusion === "cancelled")) &&
+    !job.runner_name &&
+    steps.length === 0;
+  const unmeasured =
+    job.conclusion === "skipped"
+      ? "job was skipped"
+      : unassigned
+        ? "job runner start was not observed"
+        : null;
+  const queue = unmeasured
+    ? unknownDuration(unmeasured)
+    : !startedStatus
       ? unknownDuration("job start is not established by its status")
       : duration(job.created_at, job.started_at);
-  const execution = skipped
-    ? unknownDuration("job was skipped")
+  const execution = unmeasured
+    ? unknownDuration(unmeasured)
     : job.status === "completed"
       ? duration(job.started_at, job.completed_at)
       : unknownDuration("job is not completed");
-  const steps = Array.isArray(job.steps) ? job.steps.map(normalizeStep) : [];
   return {
     id: job.id,
     url: stringOrNull(job.html_url),
     name: job.name,
     workflowName: stringOrNull(job.workflow_name),
     runnerId: Number.isSafeInteger(job.runner_id) ? job.runner_id : null,
+    runnerStartUnobserved: unassigned,
     status: job.status,
     conclusion: stringOrNull(job.conclusion),
     createdAt: stringOrNull(job.created_at),
@@ -327,7 +351,7 @@ async function appendSummary(summaryPath, report, rawPath, reportPath) {
   const jobRows = report.jobs
     .map(
       (job) =>
-        `| ${escapeCell(job.name)} | ${job.status} | ${job.conclusion ?? "unknown"} | ${display(job.queue.seconds)} | ${job.queue.seconds === null ? job.queue.reason : ""} | ${display(job.execution.seconds)} | ${job.execution.seconds === null ? job.execution.reason : ""} |`,
+        `| ${summaryCell(job.name)} | ${job.status} | ${job.conclusion ?? "unknown"} | ${display(job.queue.seconds)} | ${job.queue.seconds === null ? job.queue.reason : ""} | ${display(job.execution.seconds)} | ${job.execution.seconds === null ? job.execution.reason : ""} |`,
     )
     .join("\n");
   const costRows = STEP_COSTS.map(({ key }) => {
@@ -370,10 +394,6 @@ async function appendSummary(summaryPath, report, rawPath, reportPath) {
 
 function display(value) {
   return value === null ? "unknown" : String(value);
-}
-
-function escapeCell(value) {
-  return value.replaceAll("|", "\\|").replaceAll("\n", " ");
 }
 
 if (

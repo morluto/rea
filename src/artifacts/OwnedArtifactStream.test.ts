@@ -4,6 +4,8 @@ import { finished } from "node:stream/promises";
 import { setImmediate } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { buildGodotPck } from "../../tests/fixtures/godotPck.js";
 import { renameOpenParent } from "../../tests/fixtures/renameOpenParent.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
@@ -30,6 +32,12 @@ const godot = {
   fixture: () =>
     buildGodotPck(4, [{ path: "main.gd", data: "extends Node\n" }]),
   owned: false,
+};
+
+const emptyGodot = {
+  ...godot,
+  label: "empty Godot",
+  fixture: () => buildGodotPck(4, [{ path: "empty.txt", data: "" }]),
 };
 
 const uimage = {
@@ -73,6 +81,14 @@ it.for([
   { ...godot, stage: "read", fail: false, order: "close" },
   { ...godot, stage: "validation", fail: true, order: "close" },
   { ...godot, stage: "validation", fail: false, order: "close" },
+  ...["close", "caller-first", "close-first"].flatMap((order) =>
+    [true, false].map((fail) => ({
+      ...emptyGodot,
+      stage: "validation",
+      order,
+      fail,
+    })),
+  ),
   ...["read", "validation"].flatMap((stage) =>
     ["close", "caller-first", "close-first"].flatMap((order) =>
       [true, false].map((fail) => ({ ...uimage, stage, fail, order })),
@@ -192,6 +208,21 @@ it.for([
     }
   },
 );
+
+it("retires an empty member that the consumer destroys immediately", async () => {
+  const root = await createTestTempDirectory("rea-empty-member-close-");
+  const path = join(root, "carrier.pck");
+  await writeFile(path, emptyGodot.fixture());
+  const reader = closedAfterTest(new GodotPckArtifactReader(path));
+  for await (const entry of reader.entries()) {
+    const output = await reader.open(entry);
+    output.destroy();
+    await reader.close();
+    expect(output.closed).toBe(true);
+    return;
+  }
+  throw new Error("Expected one empty carrier member");
+});
 
 it.for(standaloneReaders)(
   "rejects a $label selected-path replacement after member admission",

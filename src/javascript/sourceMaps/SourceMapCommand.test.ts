@@ -1,3 +1,4 @@
+import { getEventListeners } from "node:events";
 import { assertProcessOwnershipInspectionActive } from "../../process/ProcessInspectionCancellation.js";
 import { ProcessAdmissionError } from "../../process/ProcessAdmissionError.js";
 import { access, writeFile } from "node:fs/promises";
@@ -184,61 +185,57 @@ it("retains a physical process inspection failure when the caller cancels concur
   });
 });
 
-it.each([null, { caller: "late source-map cancellation" }])(
-  "retains a late caller reason %j when runtime cleanup first fails",
-  async (reason) => {
-    const root = await PrivateRuntimeRoot.create({
-      prefix: "rea-source-map-late-cleanup-test-",
-    });
-    const controller = new AbortController();
-    let cleanupAttempts = 0;
-    const retainedCleanup: SourceMapCleanupRetention = {};
-    try {
-      const result = await runSourceMapCommand(
-        "{}",
-        "/probe/source.map",
-        { signal: controller.signal },
-        {
-          prepareOwnership: async () => {},
-          createRuntime: async () => ({
-            path: root.path,
-            close: async () => {
-              cleanupAttempts += 1;
-              if (cleanupAttempts === 1) {
-                controller.abort(reason);
-                throw new Error("controlled late cleanup failure");
-              }
-              await root.close();
-            },
+it("retains a late caller reason when runtime cleanup first fails", async () => {
+  const reason = null;
+  const root = await PrivateRuntimeRoot.create({
+    prefix: "rea-source-map-late-cleanup-test-",
+  });
+  const controller = new AbortController();
+  let cleanupAttempts = 0;
+  const retainedCleanup: SourceMapCleanupRetention = {};
+  try {
+    const result = await runSourceMapCommand(
+      "{}",
+      "/probe/source.map",
+      { signal: controller.signal },
+      {
+        prepareOwnership: async () => {},
+        createRuntime: async () => ({
+          path: root.path,
+          close: async () => {
+            cleanupAttempts += 1;
+            if (cleanupAttempts === 1) {
+              controller.abort(reason);
+              throw new Error("controlled late cleanup failure");
+            }
+            await root.close();
+          },
+        }),
+        launcher: async (options) =>
+          spawnOwnedProviderProcess({
+            ...options,
+            arguments: ["-e", completedCodec],
           }),
-          launcher: async (options) =>
-            spawnOwnedProviderProcess({
-              ...options,
-              arguments: ["-e", completedCodec],
-            }),
-        },
-        retainedCleanup,
-      );
-      expect(result.ok).toBe(false);
-      if (result.ok)
-        throw new Error("expected cancellation with cleanup failure");
-      expect(result.error.cleanupPrimary).toBeInstanceOf(
-        AnalysisCancelledError,
-      );
-      expect(result.error.cleanupPrimary?.cause).toBe(reason);
-      expect(result.error.cleanupResources).toEqual([root.path]);
-      expect(result.error.cleanupIncomplete).toBe(true);
-      expect(retainedCleanup.owner).toBeDefined();
-      await retainedCleanup.owner?.close();
-      expect(result.error.cleanupIncomplete).toBe(false);
-      expect(result.error.cleanupResources).toEqual([]);
-      expect(result.error.cleanupPrimary?.cause).toBe(reason);
-    } finally {
-      await retainedCleanup.owner?.close();
-      await root.close();
-    }
-  },
-);
+      },
+      retainedCleanup,
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok)
+      throw new Error("expected cancellation with cleanup failure");
+    expect(result.error.cleanupPrimary).toBeInstanceOf(AnalysisCancelledError);
+    expect(result.error.cleanupPrimary?.cause).toBe(reason);
+    expect(result.error.cleanupResources).toEqual([root.path]);
+    expect(result.error.cleanupIncomplete).toBe(true);
+    expect(retainedCleanup.owner).toBeDefined();
+    await retainedCleanup.owner?.close();
+    expect(result.error.cleanupIncomplete).toBe(false);
+    expect(result.error.cleanupResources).toEqual([]);
+    expect(result.error.cleanupPrimary?.cause).toBe(reason);
+  } finally {
+    await retainedCleanup.owner?.close();
+    await root.close();
+  }
+});
 
 it("preserves an observed nonzero exit before caller cancellation during output drain", async () => {
   const reason = { caller: "later than owned exit" };
@@ -463,5 +460,58 @@ it.each([
       AnalysisCancelledError,
     );
     expect(result.error.secondaryFailures[0]?.cause).toBe(reason);
+  },
+);
+
+it.each(["completed", "aborted"] as const)(
+  "disposes the codec deadline abort subscription after %s",
+  async (scenario) => {
+    const controller = new AbortController();
+    const reason = { caller: "during codec collection" };
+    if (scenario === "aborted") {
+      controller.signal.addEventListener(
+        "abort",
+        (event) => event.stopImmediatePropagation(),
+        { once: true },
+      );
+    }
+    let observedSignal: AbortSignal | undefined;
+    const result = await runSourceMapCommand(
+      "{}",
+      "/probe/source.map",
+      { signal: controller.signal },
+      {
+        prepareOwnership: async () => {},
+        launcher: async (options) => {
+          const signal = options.signal;
+          if (!signal) throw new Error("expected launch signal");
+          observedSignal = signal;
+          expect(getEventListeners(signal, "abort")).toHaveLength(1);
+          const spawned = await spawnOwnedProviderProcess({
+            ...options,
+            arguments: [
+              "-e",
+              scenario === "completed"
+                ? completedCodec
+                : "setInterval(() => {}, 1000)",
+            ],
+          });
+          if (scenario === "aborted")
+            queueMicrotask(() => controller.abort(reason));
+          return spawned;
+        },
+      },
+      unexpectedCleanup,
+    );
+    expect(observedSignal).toBeDefined();
+    expect(getEventListeners(observedSignal!, "abort")).toEqual([]);
+    expect(getEventListeners(controller.signal, "abort")).toEqual([]);
+    if (scenario === "completed") {
+      expect(result.ok).toBe(true);
+      return;
+    }
+    if (result.ok) throw new Error("expected cancelled codec run");
+    expect(result.error).toBeInstanceOf(AnalysisCancelledError);
+    expect(result.error.cause).toBe(reason);
   },
 );

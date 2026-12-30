@@ -20,7 +20,14 @@ export async function readMergedReleasePullRequest(run, options) {
   const source = sha.parse(options.source);
   let candidates;
   if (options.pr !== undefined) {
-    const number = z.coerce.number().int().positive().parse(options.pr);
+    const selector = options.pr;
+    if (
+      (typeof selector !== "number" && typeof selector !== "string") ||
+      !/^[1-9]\d*$/u.test(String(selector)) ||
+      !Number.isSafeInteger(Number(selector))
+    )
+      throw new Error("Expected a positive decimal release PR number");
+    const number = Number(selector);
     const candidate = pullRequest.parse(
       JSON.parse(await run("gh", ["api", `repos/${repo}/pulls/${number}`])),
     );

@@ -12,6 +12,7 @@ import { RECORDED_CATALOG_DIGEST_PROFILES } from "../contracts/catalog/recordedC
 import { DeferredEvidenceMcpServer } from "../server/DeferredEvidenceMcpServer.js";
 import { ToolResultDelivery } from "../server/ToolResultDelivery.js";
 import { createLogger } from "../logger.js";
+import { toolFamilyScope } from "../contracts/toolFamilyIds.js";
 import { reportMcpShutdownFailure } from "./shutdown.js";
 import type { McpServerHandle, RuntimeDependencies } from "./types.js";
 import { SERVER_START_FAILED } from "../server/serverStartFailure.js";
@@ -130,9 +131,7 @@ export const runDeferred = async (
   dependencies: RuntimeDependencies,
   config: AppConfig,
 ): Promise<number> => {
-  const serverLogger = createLogger("mcp", config.logLevel).child({
-    layer: "server",
-  });
+  const toolFamilies = toolFamilyScope(config.mcpToolFamilies);
   let firstCatalog: RecordedMcpCatalog | undefined = readCatalog();
   if (
     config.mcpOutputSchemaProfile === "compact" &&
@@ -141,10 +140,9 @@ export const runDeferred = async (
     const { runEager } = await import("./eagerRuntime.js");
     return runEager(dependencies, config);
   }
-  const toolFamilies =
-    config.mcpToolFamilies === undefined
-      ? undefined
-      : new Set(config.mcpToolFamilies);
+  const serverLogger = createLogger("mcp", config.logLevel).child({
+    layer: "server",
+  });
   const servers = new OwnedMcpServers<DeferredEvidenceMcpServer>();
   let handle: McpServerHandle | undefined;
   let attempt: Promise<void> | undefined;

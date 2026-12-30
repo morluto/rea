@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import {
   ArtifactFileCleanupFailure,
   ArtifactFileFailureGroup,
@@ -51,7 +52,7 @@ export const releaseRootArtifact = async (
         })
       : undefined;
   const finalOutcome =
-    outcome.kind === "completed" && signal?.aborted
+    outcome.kind === "completed" && isAborted(signal)
       ? {
           kind: "failed" as const,
           cause: new ArtifactReaderFailure(

@@ -2,6 +2,7 @@ import type { ServerContext } from "@modelcontextprotocol/server";
 import type { z } from "zod";
 
 import type {
+  AvailabilityPolicy,
   CapabilityAvailabilityProbes,
   ProcessPrerequisites,
 } from "../application/CapabilityAvailability.js";
@@ -31,7 +32,6 @@ import type {
 import { ownedJsonObjectSchema, type JsonValue } from "../domain/jsonValue.js";
 import { createServerIdentity } from "../process/ServerIdentity.js";
 import { mcpClientMetadata } from "./mcpClientMetadata.js";
-import type { AvailabilityPolicy } from "../application/CapabilityInventory.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { CURRENT_ENTRYPOINT_PATH } from "../process/CurrentEntrypointPath.js";
 
@@ -55,6 +55,7 @@ const probeSessionAvailability = async (
   readonly android: ProviderAvailability | undefined;
   readonly adb: ProviderAvailability | undefined;
   readonly apktool: ProviderAvailability | undefined;
+  readonly jvm: ProviderAvailability | undefined;
   readonly jeb: JebAnalysisAvailability | undefined;
   readonly evmLimiter: ProviderAvailability | undefined;
 }> => {
@@ -64,6 +65,7 @@ const probeSessionAvailability = async (
     probe("android", () => probes.androidAnalysisAvailability(signal)),
     probe("adb", () => probes.adbAnalysisAvailability?.(signal)),
     probe("apktool", () => probes.apktoolAnalysisAvailability?.(signal)),
+    probe("jvm", () => probes.jvmAnalysisAvailability?.(signal)),
     probe("jeb", () => probes.jebAnalysisAvailability?.(signal)),
     probe("artifact", () => probes.evmLimiterAvailability?.(signal)),
     probe("session", () =>
@@ -74,9 +76,9 @@ const probeSessionAvailability = async (
     ),
   ] as const;
   try {
-    const [android, adb, apktool, jeb, evmLimiter, prerequisites] =
+    const [android, adb, apktool, jvm, jeb, evmLimiter, prerequisites] =
       await Promise.all(pending);
-    return { android, adb, apktool, jeb, evmLimiter, prerequisites };
+    return { android, adb, apktool, jvm, jeb, evmLimiter, prerequisites };
   } catch (cause: unknown) {
     const settled = await Promise.allSettled(pending);
     let failure = cause;
@@ -148,6 +150,9 @@ export const readSessionStatus = async (
       ...(availabilityResults.apktool === undefined
         ? {}
         : { apktoolAnalysisAvailability: availabilityResults.apktool }),
+      ...(availabilityResults.jvm === undefined
+        ? {}
+        : { jvmAnalysisAvailability: availabilityResults.jvm }),
       ...(availabilityResults.jeb === undefined
         ? {}
         : { jebAnalysisAvailability: availabilityResults.jeb }),

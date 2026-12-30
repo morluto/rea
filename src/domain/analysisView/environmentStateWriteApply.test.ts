@@ -304,6 +304,27 @@ const update = (
 
 const ADVANCED = { version: 4, revision: "10", updatedAt: NOW };
 
+it.each([
+  ["002", "009", "010"],
+  ["002", "999", "1000"],
+  ["1000", "009", "010"],
+  ["002", "9", "10"],
+])(
+  "replays recorded revision %s on %s as %s",
+  (observed, current, expected) => {
+    const result = updatedFields(
+      UPDATE_PLAN,
+      {
+        before: { ...BEFORE, revision: current },
+        observed: { ...AFTER, revision: observed },
+      },
+      { ...callWith({ title: "New Title" }, { item: "42" }), id: "42" },
+      generator().generate,
+    );
+    expect(result).toMatchObject(ok({ revision: expected }));
+  },
+);
+
 it("updates sent echoed members and derives the slug of a sent member", () => {
   const { asked, result } = update({ id: "42", title: "New Title" });
   expect(result).toEqual(

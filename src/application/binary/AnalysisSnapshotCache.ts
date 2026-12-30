@@ -18,10 +18,7 @@ import {
   type Evidence,
   type EvidenceSubjectTarget,
 } from "../../domain/evidence.js";
-import {
-  sameTargetIdentity,
-  unknownTarget,
-} from "../../domain/targetIdentity.js";
+import { unknownTarget } from "../../domain/targetIdentity.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import {
   analysisQueryId,
@@ -29,6 +26,7 @@ import {
   evidenceMatchesWorkflowEntry,
   createAnalysisSnapshotEntry,
   createAnalysisSnapshotWorkflowEntry,
+  sameSnapshotTarget,
   snapshotBinding,
   snapshotBindingMismatch,
   snapshotMatchesProfile,
@@ -273,7 +271,7 @@ export class AnalysisSnapshotCache {
     snapshot = immutableAnalysisSnapshot(snapshot);
     if (
       (this.#target !== undefined &&
-        !sameTargetIdentity(this.#target.identity, snapshot.target.identity)) ||
+        !sameSnapshotTarget(this.#target, snapshot.target)) ||
       (this.#binding !== undefined &&
         !snapshotMatchesProfile(
           this.#binding,
@@ -286,11 +284,11 @@ export class AnalysisSnapshotCache {
     let imported = 0;
     const stagedQueryIds = new Set<string>();
     for (const entry of snapshot.entries) {
-      if (!this.#entries.has(entry.query_id) && !this.#hasCapacity()) continue;
-      if (!this.#entries.has(entry.query_id)) imported += 1;
-      this.#entries.set(entry.query_id, entry);
+      const admission = this.#admission(entry.query_id);
+      if (admission === "full") continue;
+      if (admission === "new") imported += 1;
+      this.#storeProvider(entry);
       stagedQueryIds.add(entry.query_id);
-      this.#replayBindings.delete(entry.query_id);
     }
     const evidenceByQuery = new Map<string, Evidence>();
     const records = new Map(
@@ -339,10 +337,10 @@ export class AnalysisSnapshotCache {
       );
     }
     for (const entry of snapshot.workflow_entries) {
-      if (!this.#workflowEntries.has(entry.query_id) && !this.#hasCapacity())
-        continue;
-      if (!this.#workflowEntries.has(entry.query_id)) imported += 1;
-      this.#workflowEntries.set(entry.query_id, entry);
+      const admission = this.#admission(entry.query_id);
+      if (admission === "full") continue;
+      if (admission === "new") imported += 1;
+      this.#storeWorkflow(entry);
     }
     return imported;
   }
@@ -427,6 +425,7 @@ export class AnalysisSnapshotCache {
     target: BinaryTarget | undefined,
     profile: AnalysisProfileCommitment | undefined,
     evidenceBundle: EvidenceBundle,
+    ownership?: "immutable",
   ): Result<AnalysisSnapshot, AnalysisError> {
     if (target === undefined || profile === undefined)
       return err(new NoBinaryOpenError());
@@ -446,8 +445,12 @@ export class AnalysisSnapshotCache {
         .sort((left, right) =>
           compareUnicodeCodePoints(left.query_id, right.query_id),
         );
+      const authenticate =
+        ownership === "immutable"
+          ? immutableAnalysisSnapshot
+          : parseAnalysisSnapshot;
       return ok(
-        parseAnalysisSnapshot({
+        authenticate({
           target: persistedTarget,
           binding,
           entries,
@@ -546,7 +549,7 @@ export class AnalysisSnapshotCache {
       input.operation,
       input.parameters,
     );
-    if (!this.#workflowEntries.has(queryId) && !this.#hasCapacity()) return;
+    if (this.#admission(queryId) === "full") return;
     const entry = createAnalysisSnapshotWorkflowEntry({
       target: resolvedTarget,
       binding: resolvedBinding,
@@ -554,7 +557,7 @@ export class AnalysisSnapshotCache {
       parameters: input.parameters,
       execution: input.execution,
     });
-    this.#workflowEntries.set(entry.query_id, entry);
+    this.#storeWorkflow(entry);
   }
 
   lookup(
@@ -659,7 +662,7 @@ export class AnalysisSnapshotCache {
       operation,
       parameters,
     );
-    if (!this.#entries.has(queryId) && !this.#hasCapacity()) return;
+    if (this.#admission(queryId) === "full") return;
     const entry = createAnalysisSnapshotEntry({
       target: resolvedTarget,
       binding: resolvedBinding,
@@ -674,10 +677,8 @@ export class AnalysisSnapshotCache {
         ),
       },
     });
-    this.#entries.set(entry.query_id, entry);
-    if (execution.evidenceId === undefined)
-      this.#replayBindings.delete(entry.query_id);
-    else
+    this.#storeProvider(entry);
+    if (execution.evidenceId !== undefined)
       this.#replayBindings.set(
         entry.query_id,
         sourceBinding ?? {
@@ -700,7 +701,7 @@ export class AnalysisSnapshotCache {
       input.operation,
       input.parameters,
     );
-    return this.#entries.has(queryId)
+    return this.#admission(queryId) !== "full"
       ? undefined
       : `the snapshot already holds its ${String(SNAPSHOT_CACHE_ENTRY_CEILING)}-entry maximum`;
   }
@@ -716,6 +717,24 @@ export class AnalysisSnapshotCache {
     this.#replayBindings.clear();
     this.#workflowEntries.clear();
     this.#imported = false;
+  }
+
+  #admission(queryId: string): "new" | "replacement" | "full" {
+    if (this.#entries.has(queryId) || this.#workflowEntries.has(queryId))
+      return "replacement";
+    return this.#hasCapacity() ? "new" : "full";
+  }
+
+  #storeProvider(entry: AnalysisSnapshotEntry): void {
+    this.#workflowEntries.delete(entry.query_id);
+    this.#replayBindings.delete(entry.query_id);
+    this.#entries.set(entry.query_id, entry);
+  }
+
+  #storeWorkflow(entry: AnalysisSnapshotWorkflowEntry): void {
+    this.#entries.delete(entry.query_id);
+    this.#replayBindings.delete(entry.query_id);
+    this.#workflowEntries.set(entry.query_id, entry);
   }
 
   #hasCapacity(): boolean {

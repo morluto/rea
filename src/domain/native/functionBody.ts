@@ -50,6 +50,7 @@ export const availableFunctionBodySchema = z
           code: "custom",
           message:
             "Function body ranges must be ordered, disjoint and maximal within each address space",
+          params: { constraint: "ranges-ordered-disjoint-maximal" },
         });
         return;
       }
@@ -78,6 +79,7 @@ export const availableFunctionBodySchema = z
         code: "custom",
         message:
           "Function body counts, enclosing span or contiguity disagree with inclusive ranges",
+        params: { constraint: "totals-match-ranges" },
       });
   });
 

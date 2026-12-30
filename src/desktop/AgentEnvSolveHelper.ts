@@ -3,7 +3,10 @@ import { fileURLToPath } from "node:url";
 
 import { z } from "zod";
 
-import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
+import {
+  AnalysisCancelledError,
+  isAborted,
+} from "../domain/analysisErrorCore.js";
 import { ownedJsonValueSchema } from "../domain/jsonValue.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { AnalysisCleanupRelease } from "../domain/analysisCleanupRelease.js";
@@ -232,7 +235,7 @@ export const runSolveHelper = async (options: {
   try {
     const deadline = begun + timing.solveMs;
     while (
-      !signal.aborted &&
+      !isAborted(signal) &&
       Date.now() < deadline &&
       !(await supervisor.waitForExit(POLL_MS))
     );
@@ -326,7 +329,7 @@ export const runSolveHelper = async (options: {
     });
     throw release.bind(cleanupError);
   }
-  if (signal.aborted && report !== undefined)
+  if (isAborted(signal) && report !== undefined)
     throw new SolveCancelledError(report, options.operation, signal.reason);
   signal.throwIfAborted();
   if (report !== undefined) return report;

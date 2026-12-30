@@ -3,6 +3,7 @@ import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, it } from "vitest";
 
+import { DISCOVER_TOOLS } from "../../../src/contracts/catalog/catalogDiscovery.js";
 import { FUNCTION_COMPARISON_EXAMPLE } from "../../../src/contracts/functionComparisonExample.js";
 import {
   createEvidence,
@@ -15,6 +16,25 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import type { RelationshipCoverage } from "../../../src/domain/relationshipCoverage.js";
 import { functionComparisonResultSchema } from "../../../src/domain/functionComparisonSchemas.js";
+
+it("explains cross-file name matches in the comparison search preview", async () => {
+  const { client } = await createApplicationMcpHarness({
+    serverOptions: {
+      environment: { REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold" },
+    },
+  });
+  const preview = await client.callTool({
+    name: "discover_tools",
+    arguments: { query: "compare_functions", load: false },
+  });
+  const { tools } = DISCOVER_TOOLS.outputSchema.parse(
+    preview.structuredContent,
+  );
+  const comparison = tools.find(({ name }) => name === "compare_functions");
+  expect(comparison?.description).toContain(
+    "Across files, calls and references can match by procedure name even when addresses differ. Check the linked records for addresses and compare bytes separately.",
+  );
+});
 
 const sourceWithCoverage = (
   template: typeof FUNCTION_COMPARISON_EXAMPLE.left,
@@ -244,74 +264,97 @@ it.each(["complete", "partial"] as const)(
   },
 );
 
-it.each(["compact"] as const)(
-  "qualifies observed calls and verifies discovery independently (%s)",
-  async (profile) => {
-    for (const [label, coverage, status] of [
-      [
-        "partial",
-        {
-          status: "complete",
-          discovery: {
-            callers: { status: "complete" },
-            callees: {
-              status: "partial",
-              reason: "The fixture body is classified as data.",
-            },
+it("qualifies observed calls and verifies discovery independently", async () => {
+  for (const [label, coverage, status] of [
+    [
+      "partial",
+      {
+        status: "complete",
+        discovery: {
+          callers: { status: "complete" },
+          callees: {
+            status: "partial",
+            reason: "The fixture body is classified as data.",
           },
         },
-        "unknown",
-      ],
-      ["unreported", { status: "complete" }, "unknown"],
-      [
-        "complete",
-        {
-          status: "complete",
-          discovery: {
-            callers: { status: "complete" },
-            callees: { status: "complete" },
-          },
+      },
+      "unknown",
+    ],
+    ["unreported", { status: "complete" }, "unknown"],
+    [
+      "complete",
+      {
+        status: "complete",
+        discovery: {
+          callers: { status: "complete" },
+          callees: { status: "complete" },
         },
-        "pass",
-      ],
-    ] as const) {
-      const session = createTestBinarySession(() => {
-        throw new Error("offline comparison must not launch a provider");
-      });
-      const { client } = await createApplicationMcpHarness({
-        session,
-        serverOptions: {
-          environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: profile },
-        },
-      });
-      const left = sourceWithCoverage(
-        FUNCTION_COMPARISON_EXAMPLE.left,
-        `${label}-left`,
-        FUNCTION_COMPARISON_EXAMPLE.left.normalized_result,
-        coverage,
+      },
+      "pass",
+    ],
+  ] as const) {
+    const session = createTestBinarySession(() => {
+      throw new Error("offline comparison must not launch a provider");
+    });
+    const { client } = await createApplicationMcpHarness({
+      session,
+      serverOptions: {
+        environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact" },
+      },
+    });
+    const left = sourceWithCoverage(
+      FUNCTION_COMPARISON_EXAMPLE.left,
+      `${label}-left`,
+      FUNCTION_COMPARISON_EXAMPLE.left.normalized_result,
+      coverage,
+    );
+    const right = sourceWithCoverage(
+      FUNCTION_COMPARISON_EXAMPLE.right,
+      `${label}-right`,
+      FUNCTION_COMPARISON_EXAMPLE.left.normalized_result,
+      coverage,
+    );
+    const compared = await client.callTool({
+      name: "compare_functions",
+      arguments: { left, right },
+    });
+    if (compared.isError) throw new Error(JSON.stringify(compared));
+    const comparison = parseEvidence(compared.structuredContent);
+    if (label === "partial")
+      await expectAdvertisedComparisonSchema(
+        client,
+        compared.structuredContent,
       );
-      const right = sourceWithCoverage(
-        FUNCTION_COMPARISON_EXAMPLE.right,
-        `${label}-right`,
-        FUNCTION_COMPARISON_EXAMPLE.left.normalized_result,
-        coverage,
-      );
-      const compared = await client.callTool({
-        name: "compare_functions",
-        arguments: { left, right },
-      });
-      if (compared.isError) throw new Error(JSON.stringify(compared));
-      const comparison = parseEvidence(compared.structuredContent);
-      if (label === "partial")
-        await expectAdvertisedComparisonSchema(
-          client,
-          compared.structuredContent,
-        );
-      expect(comparison.normalized_result).toMatchObject({
-        dimensions: expect.arrayContaining([
-          expect.objectContaining({
-            dimension: "calls",
-            status: "unchanged",
+    expect(comparison.normalized_result).toMatchObject({
+      dimensions: expect.arrayContaining([
+        expect.objectContaining({
+          dimension: "calls",
+          status: "unchanged",
+          ...(label === "partial"
+            ? {
+                limitations: expect.arrayContaining([
+                  expect.stringContaining(
+                    "The fixture body is classified as data.",
+                  ),
+                ]),
+              }
+            : {}),
+        }),
+      ]),
+    });
+    await expectDiscoveryConsumers(client, comparison, label);
+    const result = await verify(
+      (name, arguments_) => client.callTool({ name, arguments: arguments_ }),
+      comparison,
+      ["calls"],
+    );
+    expect(result.normalized_result).toMatchObject({
+      claims: {
+        items: [
+          {
+            claim_id: "calls",
+            status,
+            observed_status: "unchanged",
             ...(label === "partial"
               ? {
                   limitations: expect.arrayContaining([
@@ -321,40 +364,14 @@ it.each(["compact"] as const)(
                   ]),
                 }
               : {}),
-          }),
-        ]),
-      });
-      await expectDiscoveryConsumers(client, comparison, label);
-      const result = await verify(
-        (name, arguments_) => client.callTool({ name, arguments: arguments_ }),
-        comparison,
-        ["calls"],
-      );
-      expect(result.normalized_result).toMatchObject({
-        claims: {
-          items: [
-            {
-              claim_id: "calls",
-              status,
-              observed_status: "unchanged",
-              ...(label === "partial"
-                ? {
-                    limitations: expect.arrayContaining([
-                      expect.stringContaining(
-                        "The fixture body is classified as data.",
-                      ),
-                    ]),
-                  }
-                : {}),
-            },
-          ],
-        },
-      });
-      if (label === "unreported")
-        await expectHistoricalDiscovery(session, client, comparison);
-    }
-  },
-);
+          },
+        ],
+      },
+    });
+    if (label === "unreported")
+      await expectHistoricalDiscovery(session, client, comparison);
+  }
+});
 
 const verify = async (
   call: (

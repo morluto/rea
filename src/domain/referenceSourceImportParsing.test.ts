@@ -42,6 +42,33 @@ it.each([
   },
 );
 
+it("distinguishes relative imports from dot-prefixed bare specifiers", () => {
+  const parsed = parseReferenceSourceImports(
+    "main.mjs",
+    Buffer.from(`
+      import ".";
+      import "..";
+      import "./dep.mjs";
+      import "../shared.mjs";
+      import ".env";
+      import "..config";
+    `),
+    "JavaScript",
+    "module",
+  );
+  expect(parsed.parse_failures).toEqual([]);
+  expect(
+    parsed.relationships.map(({ to, resolution }) => [to, resolution]),
+  ).toEqual([
+    [".", "internal"],
+    ["..", "internal"],
+    ["./dep.mjs", "internal"],
+    ["../shared.mjs", "internal"],
+    [".env", "external"],
+    ["..config", "external"],
+  ]);
+});
+
 it("keeps declaration-level imports when the member-mutation phase is refused", () => {
   const admitted = parseReferenceSourceImports(
     "probe.js",

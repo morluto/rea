@@ -1,7 +1,11 @@
 import type { FileSnapshotPartialObservation } from "../domain/fileSnapshotObservation.js";
-import { jadxOperationTimeoutGuidance } from "./JadxOperationTimeout.js";
+import {
+  JADX_STARTUP_HANDSHAKE_MS,
+  jadxOperationTimeoutGuidance,
+} from "./JadxOperationTimeout.js";
 import { JadxInterruption } from "./JadxInterruption.js";
 import { z } from "zod";
+import { SdkError, SdkErrorCode } from "@modelcontextprotocol/client";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   AnalysisCapabilityUnavailableError,
@@ -357,6 +361,27 @@ const presentDiagnosticFailure = (
           remediationAction: JADX_HEAP_REMEDIATION,
         },
       );
+    if (
+      failure.cause instanceof SdkError &&
+      failure.cause.code === SdkErrorCode.RequestTimeout
+    ) {
+      const reason = `The JADX bridge did not complete its startup handshake within ${String(JADX_STARTUP_HANDSHAKE_MS)} ms. No Android analysis tool call was sent.`;
+      return new AnalysisCapabilityUnavailableError(
+        "jadx",
+        failure.operation,
+        reason,
+        {
+          ...options,
+          diagnostics: {
+            phase: "startup_handshake",
+            timeout_ms: JADX_STARTUP_HANDSHAKE_MS,
+          },
+          userMessage: reason,
+          remediationAction:
+            "Check the retained Java launcher output. On Windows, check whether Java stalled opening the copied engine.jar during initialization. Changing jadx.operation_timeout_ms does not extend this handshake.",
+        },
+      );
+    }
     const reason = `Java could not start REA's Android bridge using ${failure.command}: ${errorMessage(failure.cause)}. ${output === undefined || output.stderr.length === 0 ? "No launcher stderr was observed." : "Review the retained launcher diagnostics."}${output?.truncated === true ? " Diagnostics are incomplete." : ""} Review the selected Java/JADX configuration; for a JVM memory limit, review REA_JADX_HEAP_MIB and inherited JVM options such as JAVA_TOOL_OPTIONS.`;
     return new AnalysisCapabilityUnavailableError(
       "jadx",

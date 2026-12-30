@@ -176,22 +176,45 @@ const named = (
 
 export type UImageParseError =
   | { readonly _tag: "UImageFormatFailure"; readonly message: string }
+  | {
+      readonly _tag: "UImageTruncatedFailure";
+      readonly message: string;
+      readonly availableBytes: number;
+      readonly requiredBytes: number;
+    }
   | { readonly _tag: "UImageCapacityFailure"; readonly message: string };
 const malformed = (message: string) =>
   err<UImageParseError>({ _tag: "UImageFormatFailure", message });
-export const hasUImageMagic = (prefix: Buffer): boolean =>
-  prefix.length >= 4 &&
-  ((prefix[0]! << 24) | (prefix[1]! << 16) | (prefix[2]! << 8) | prefix[3]!) >>>
-    0 ===
-    UIMAGE_MAGIC;
+const truncated = (
+  header: Buffer,
+  requiredBytes: number,
+): Result<never, UImageParseError> =>
+  err({
+    _tag: "UImageTruncatedFailure",
+    message: `uImage header is truncated: ${header.length} bytes, expected ${requiredBytes}`,
+    availableBytes: header.length,
+    requiredBytes,
+  });
+const UIMAGE_MAGIC_BYTES = Buffer.from(
+  UIMAGE_MAGIC.toString(16).padStart(8, "0"),
+  "hex",
+);
+
+export const hasUImageMagic = (prefix: Buffer, fileSize: number): boolean => {
+  const observed = prefix.subarray(0, UIMAGE_MAGIC_BYTES.length);
+  return (
+    (observed.length === UIMAGE_MAGIC_BYTES.length ||
+      (fileSize === UIMAGE_MAGIC_BYTES.length - 1 &&
+        observed.length === fileSize)) &&
+    observed.equals(UIMAGE_MAGIC_BYTES.subarray(0, observed.length))
+  );
+};
 
 export const parseUImageHeaderFields = (
   header: Buffer,
 ): Result<UImageHeaderFields, UImageParseError> => {
   if (header.length < UIMAGE_HEADER_SIZE)
-    return malformed(
-      `uImage header is truncated: ${header.length} bytes, expected ${UIMAGE_HEADER_SIZE}`,
-    );
+    return truncated(header, UIMAGE_HEADER_SIZE);
   const reader = new BinaryReader(
     header.subarray(0, UIMAGE_HEADER_SIZE),
     false,

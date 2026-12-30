@@ -69,6 +69,7 @@ import {
   type RetainedContent,
 } from "./DesktopRetainedContent.js";
 import {
+  hasStatePath,
   indexState,
   observedFileAt,
   pathVersions,
@@ -396,14 +397,14 @@ const viewOf = async (
   }
 };
 
-const EMPTY_CHANGE = {
+const UNENUMERATED_CHANGE = {
   added: [],
   removed: [],
   changed: [],
   added_count: 0,
   removed_count: 0,
   changed_count: 0,
-  complete: true,
+  complete: false,
 };
 
 const changeBetween = (before: Version, after: Version): Change => {
@@ -413,19 +414,21 @@ const changeBetween = (before: Version, after: Version): Change => {
     from: before.checkpoint,
     to: after.checkpoint,
   };
-  if (!before.present) return { ...ends, kind: "created", ...EMPTY_CHANGE };
-  if (!after.present) return { ...ends, kind: "deleted", ...EMPTY_CHANGE };
+  if (!before.present)
+    return { ...ends, kind: "created", ...UNENUMERATED_CHANGE };
+  if (!after.present)
+    return { ...ends, kind: "deleted", ...UNENUMERATED_CHANGE };
   if (
     before.view_error !== null ||
     after.view_error !== null ||
     before.format === null ||
     after.format === null
   )
-    return { ...ends, kind: "unreadable", ...EMPTY_CHANGE };
+    return { ...ends, kind: "unreadable", ...UNENUMERATED_CHANGE };
   if (before.format !== after.format)
-    return { ...ends, kind: "format", ...EMPTY_CHANGE };
+    return { ...ends, kind: "format", ...UNENUMERATED_CHANGE };
   if (before.format === "binary")
-    return { ...ends, kind: "content", ...EMPTY_CHANGE };
+    return { ...ends, kind: "content", ...UNENUMERATED_CHANGE };
   const difference = diffStateViews(before.format, before.view, after.view);
   return {
     ...ends,
@@ -518,12 +521,34 @@ const stateLimitations = (policy: DesktopViewPolicy) => [
   "Roles are inferred from state directories, open files, window titles, selected paths and dconf key names; a path can be misattributed.",
   "Views cover retained content only; a file that existed before the capture but outside the content roots has no starting view.",
   `SQLite views list at most ${String(policy.sqlite_rows)} rows of ${String(policy.sqlite_tables)} ordinary tables, text views ${String(policy.text_lines)} lines and XML views ${String(policy.xml_nodes)} nodes; changes between truncated views, or views with an unread table, are marked incomplete. Increase the corresponding --view-policy budget and retry the same capture; no restart is needed.`,
+  "Created, deleted, unreadable, format-change and binary changes do not enumerate added, removed or changed entries; they are marked incomplete, and their zero counts mean none were enumerated, not that nothing changed.",
   `Each projected SQLite table view is bounded at sqlite_view_bytes=${String(policy.sqlite_view_bytes)} UTF-8 JSON bytes. A refused table keeps its error; other tables remain readable. Raise sqlite_view_bytes in --view-policy on the next call for that refusal. The separate SQLite worker reply and value/record limits may refuse earlier and are not raised by view policy.`,
   `JSON and key file views read files of at most ${String(policy.parsed_bytes)} bytes and JSON nested at most ${String(policy.json_depth)} levels; only numbers JavaScript holds exactly are admitted. Increase parsed_bytes or json_depth in --view-policy for a budget refusal; byte budgets do not change numeric exactness or Evidence nesting.`,
   "dconf views keep only groups whose path names the application.",
   `Zip views list at most ${String(policy.zip_entries)} entries and read an entry only when unencrypted, stored or deflated, at most ${String(policy.zip_entry_bytes)} bytes and ${String(policy.zip_ratio)} times its compressed size, up to ${String(policy.zip_bytes)} bytes per archive. Increase the corresponding --view-policy budget for a resource refusal; databases and archives inside an archive are not read.`,
   `A gzip file's view is its document's, read only when it is at most ${String(policy.zip_entry_bytes)} bytes and at most ${String(policy.zip_ratio)} times the file's size; a database inside one is not read, nor a gzip file inside an archive.`,
 ];
+
+const selectedStatePaths = (
+  index: StateIndex,
+  paths: readonly string[],
+): readonly string[] => {
+  const selected = new Set<string>();
+  for (const path of paths) {
+    if (!hasStatePath(index, path))
+      throw new AnalysisInputError(
+        OPERATION,
+        {
+          userMessage: `Captured path ${JSON.stringify(path)} was not found.`,
+          remediationAction:
+            "Use an exact path from this capture's state view; no current filesystem path is substituted.",
+        },
+        [{ path: ["paths"], reason: "invalid_value" }],
+      );
+    selected.add(path);
+  }
+  return [...selected].sort();
+};
 
 const inspectState = async (
   source: string | AdmittedDesktopCapture,
@@ -539,26 +564,11 @@ const inspectState = async (
   if (isAborted(signal)) throw cancelledBy(OPERATION, signal);
   const names = applicationNames(capture);
   const facts = roleFacts(capture);
-  const index = indexState(capture);
-  const candidates = statePaths(index);
-  let selectedSet: Set<string> | undefined;
-  if (options.paths !== undefined) {
-    const candidateSet = new Set(candidates);
-    selectedSet = new Set<string>();
-    for (const selected of options.paths) {
-      if (!candidateSet.has(selected))
-        throw new AnalysisInputError(
-          OPERATION,
-          {
-            userMessage: `Captured path ${JSON.stringify(selected)} was not found.`,
-            remediationAction:
-              "Use an exact path from this capture's state view; no current filesystem path is substituted.",
-          },
-          [{ path: ["paths"], reason: "invalid_value" }],
-        );
-      selectedSet.add(selected);
-    }
-  }
+  const index = indexState(capture, options.paths);
+  const candidates =
+    options.paths === undefined
+      ? statePaths(index)
+      : selectedStatePaths(index, options.paths);
   const paths = await withRetainedContent(
     folder,
     async (content) => {
@@ -572,8 +582,7 @@ const inspectState = async (
       };
       const described: DesktopStatePath[] = [];
       for (const path of candidates)
-        if (selectedSet === undefined || selectedSet.has(path))
-          described.push(await describePath(capture, path, facts, context));
+        described.push(await describePath(capture, path, facts, context));
       return described;
     },
     policy.file_bytes,

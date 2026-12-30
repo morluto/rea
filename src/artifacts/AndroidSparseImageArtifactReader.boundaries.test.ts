@@ -1,8 +1,11 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { artifactPreparationRecoveryCases } from "../../tests/fixtures/artifactReaderLifecycle.js";
 import type { Readable } from "node:stream";
 import { buffer } from "node:stream/consumers";
 import { setImmediate } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
@@ -312,109 +315,99 @@ it("admits more than 1,048,576 valid chunks once the chunk budget is raised", as
   } finally {
     await refused.close();
   }
-  const admitted = new AndroidSparseImageArtifactReader(path, undefined, {
-    chunk_count: count,
+  const admitted = closedAfterTest(
+    new AndroidSparseImageArtifactReader(path, undefined, {
+      chunk_count: count,
+    }),
+  );
+  expect(await entries(admitted)).toMatchObject([
+    { path: "image.raw", declaredSize: 4 * count },
+  ]);
+  expect(admitted.formatMetadata()).toMatchObject({
+    total_chunks: count,
+    chunk_counts: { fill: count },
   });
-  try {
-    expect(await entries(admitted)).toMatchObject([
-      { path: "image.raw", declaredSize: 4 * count },
-    ]);
-    expect(admitted.formatMetadata()).toMatchObject({
-      total_chunks: count,
-      chunk_counts: { fill: count },
-    });
-  } finally {
-    await admitted.close();
-  }
 });
 
 it("refuses major version 2 as unsupported rather than as a container", async () => {
-  const reader = new AndroidSparseImageArtifactReader(
-    await fixture(buildAndroidSparseImage({ majorVersion: 2 })),
+  const reader = closedAfterTest(
+    new AndroidSparseImageArtifactReader(
+      await fixture(buildAndroidSparseImage({ majorVersion: 2 })),
+    ),
   );
-  try {
-    await expect(entries(reader)).rejects.toMatchObject({
-      reason: "unsupported",
-    });
-  } finally {
-    await reader.close();
-  }
+  await expect(entries(reader)).rejects.toMatchObject({
+    reason: "unsupported",
+  });
 });
 
 it("rejects a CRC32 chunk that declares output blocks", async () => {
-  const reader = new AndroidSparseImageArtifactReader(
-    await fixture(
-      buildAndroidSparseImage({
-        blockSize: 4,
-        chunks: [
-          { type: "raw", data: Buffer.from("ABCD") },
-          { type: "crc32", blocks: 1, value: 0x12345678 },
-        ],
-      }),
+  const reader = closedAfterTest(
+    new AndroidSparseImageArtifactReader(
+      await fixture(
+        buildAndroidSparseImage({
+          blockSize: 4,
+          chunks: [
+            { type: "raw", data: Buffer.from("ABCD") },
+            { type: "crc32", blocks: 1, value: 0x12345678 },
+          ],
+        }),
+      ),
     ),
   );
-  try {
-    await expect(entries(reader)).rejects.toMatchObject({
-      reason: "malformed",
-      cause: { failure: { kind: "malformed", field: "chunk_sz", offset: 48 } },
-    });
-  } finally {
-    await reader.close();
-  }
+  await expect(entries(reader)).rejects.toMatchObject({
+    reason: "malformed",
+    cause: { failure: { kind: "malformed", field: "chunk_sz", offset: 48 } },
+  });
 });
 
 it("accumulates a long CRC32 chunk table across walk yields", async () => {
   const crc32Count = 600;
-  const reader = new AndroidSparseImageArtifactReader(
-    await fixture(
-      buildAndroidSparseImage({
-        blockSize: 4,
-        chunks: [
-          { type: "raw", data: Buffer.from("ABCD") },
-          ...Array.from({ length: crc32Count }, (_, value) => ({
-            type: "crc32" as const,
-            value,
-          })),
-        ],
-      }),
+  const reader = closedAfterTest(
+    new AndroidSparseImageArtifactReader(
+      await fixture(
+        buildAndroidSparseImage({
+          blockSize: 4,
+          chunks: [
+            { type: "raw", data: Buffer.from("ABCD") },
+            ...Array.from({ length: crc32Count }, (_, value) => ({
+              type: "crc32" as const,
+              value,
+            })),
+          ],
+        }),
+      ),
     ),
   );
-  try {
-    const [entry] = await entries(reader);
-    expect(reader.formatMetadata()).toMatchObject({
-      total_chunks: crc32Count + 1,
-      chunk_counts: { raw: 1, fill: 0, dont_care: 0, crc32: crc32Count },
-      covered_bytes: { raw: 4, fill: 0, dont_care: 0 },
-      trailing_bytes: 0,
-    });
-    expect(reader.formatMetadata()?.crc32_chunks).toHaveLength(
-      ANDROID_SPARSE_LISTED_CHUNKS,
-    );
-    expect(
-      (await buffer(await reader.open(entry!))).equals(Buffer.from("ABCD")),
-    ).toBe(true);
-  } finally {
-    await reader.close();
-  }
+  const [entry] = await entries(reader);
+  expect(reader.formatMetadata()).toMatchObject({
+    total_chunks: crc32Count + 1,
+    chunk_counts: { raw: 1, fill: 0, dont_care: 0, crc32: crc32Count },
+    covered_bytes: { raw: 4, fill: 0, dont_care: 0 },
+    trailing_bytes: 0,
+  });
+  expect(reader.formatMetadata()?.crc32_chunks).toHaveLength(
+    ANDROID_SPARSE_LISTED_CHUNKS,
+  );
+  expect(
+    (await buffer(await reader.open(entry!))).equals(Buffer.from("ABCD")),
+  ).toBe(true);
 });
 
 it("fails a truncated RAW chunk as a structured truncation", async () => {
-  const reader = new AndroidSparseImageArtifactReader(
-    await fixture(
-      buildAndroidSparseImage({
-        blockSize: 4,
-        chunks: [{ type: "raw", data: Buffer.from("ABCDEFGH") }],
-      }).subarray(0, -1),
+  const reader = closedAfterTest(
+    new AndroidSparseImageArtifactReader(
+      await fixture(
+        buildAndroidSparseImage({
+          blockSize: 4,
+          chunks: [{ type: "raw", data: Buffer.from("ABCDEFGH") }],
+        }).subarray(0, -1),
+      ),
     ),
   );
-  try {
-    await expect(entries(reader)).rejects.toMatchObject({
-      reason: "truncated",
-      cause: { failure: { kind: "truncated", field: "total_sz" } },
-    });
-  } finally {
-    await reader.close();
-  }
+  await expect(entries(reader)).rejects.toMatchObject({
+    reason: "truncated",
+    cause: { failure: { kind: "truncated", field: "total_sz" } },
+  });
 });
 
 it("streams multi-slice FILL and DONT_CARE runs between RAW chunks", async () => {
@@ -429,42 +422,38 @@ it("streams multi-slice FILL and DONT_CARE runs between RAW chunks", async () =>
     { type: "dont-care", blocks: 260 },
     { type: "raw", data: Buffer.alloc(blockSize, 0xa5) },
   ];
-  const reader = new AndroidSparseImageArtifactReader(
-    await fixture(buildAndroidSparseImage({ blockSize, chunks })),
+  const reader = closedAfterTest(
+    new AndroidSparseImageArtifactReader(
+      await fixture(buildAndroidSparseImage({ blockSize, chunks })),
+    ),
   );
-  try {
-    const [entry] = await entries(reader);
-    const expanded = await buffer(await reader.open(entry!));
-    expect(expanded.equals(expandAndroidSparseChunks(blockSize, chunks))).toBe(
-      true,
-    );
-  } finally {
-    await reader.close();
-  }
+  const [entry] = await entries(reader);
+  const expanded = await buffer(await reader.open(entry!));
+  expect(expanded.equals(expandAndroidSparseChunks(blockSize, chunks))).toBe(
+    true,
+  );
 });
 
 it("cancels a long DONT_CARE expansion with the caller's reason", async () => {
-  const reader = new AndroidSparseImageArtifactReader(
-    await fixture(
-      buildAndroidSparseImage({
-        blockSize: 4096,
-        chunks: [{ type: "dont-care", blocks: 4096 }],
-      }),
+  const reader = closedAfterTest(
+    new AndroidSparseImageArtifactReader(
+      await fixture(
+        buildAndroidSparseImage({
+          blockSize: 4096,
+          chunks: [{ type: "dont-care", blocks: 4096 }],
+        }),
+      ),
     ),
   );
   const controller = new AbortController();
   const reason = new Error("stop sparse expansion");
-  try {
-    const [entry] = await entries(reader);
-    const stream = await reader.open(entry!, controller.signal);
-    stream.once("data", () => controller.abort(reason));
-    await expect(buffer(stream)).rejects.toMatchObject({
-      reason: "cancelled",
-      cause: reason,
-    });
-  } finally {
-    await reader.close();
-  }
+  const [entry] = await entries(reader);
+  const stream = await reader.open(entry!, controller.signal);
+  stream.once("data", () => controller.abort(reason));
+  await expect(buffer(stream)).rejects.toMatchObject({
+    reason: "cancelled",
+    cause: reason,
+  });
 });
 
 it.each([
@@ -557,10 +546,7 @@ it.each([
     const nativeRead = admitted.handle.read.bind(admitted.handle);
     let release: ((failure: Error) => void) | undefined;
     let holding = false;
-    let heldStarted: (() => void) | undefined;
-    const started = new Promise<void>((resolve) => {
-      heldStarted = resolve;
-    });
+    const started = createDeferred<void>();
     let retiring: Promise<void> | undefined;
     const reads = vi.spyOn(admitted.handle, "read");
     try {
@@ -569,7 +555,7 @@ it.each([
       reads.mockImplementation(((...args: Parameters<typeof nativeRead>) => {
         if (!holding) return nativeRead(...args);
         holding = false;
-        heldStarted!();
+        started.resolve();
         return new Promise((_resolve, reject) => {
           release = reject;
         });
@@ -578,7 +564,7 @@ it.each([
       const closed = new Promise<unknown>((resolve) => {
         stream!.once("close", () => resolve(stream!.errored));
       });
-      await awaitAcknowledgement(started, closed, "held RAW read");
+      await awaitAcknowledgement(started.promise, closed, "held RAW read");
       let retired = false;
       retiring = retire(reader, controller).then(() => {
         retired = true;
@@ -678,20 +664,18 @@ it.each([
 );
 
 it("refuses to open an entry it did not produce", async () => {
-  const reader = new AndroidSparseImageArtifactReader(
-    await fixture(mixedAndroidSparseImage()),
+  const reader = closedAfterTest(
+    new AndroidSparseImageArtifactReader(
+      await fixture(mixedAndroidSparseImage()),
+    ),
   );
-  try {
-    const [entry] = await entries(reader);
-    await expect(
-      reader.open({ ...entry!, declaredSize: 4 }),
-    ).rejects.toMatchObject({
-      reason: "integrity",
-      integrityCheck: "entry-metadata",
-    });
-  } finally {
-    await reader.close();
-  }
+  const [entry] = await entries(reader);
+  await expect(
+    reader.open({ ...entry!, declaredSize: 4 }),
+  ).rejects.toMatchObject({
+    reason: "integrity",
+    integrityCheck: "entry-metadata",
+  });
 });
 
 artifactPreparationRecoveryCases({

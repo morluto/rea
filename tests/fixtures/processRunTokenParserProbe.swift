@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 func fixture(
@@ -46,8 +47,6 @@ struct ProcessRunTokenParserProbe {
     } catch RunTokenReadError.ambiguousEnvironmentBoundary {
       argvDecoyFailsClosed = true
     }
-    // This layout matches the observed long-title overwrite: a former
-    // environment entry is consumed as an argv slot before the cleared pfz.
     let titleOverwriteFailsClosed: Bool
     do {
       _ = try parseProcessEnvironment(in: fixture(
@@ -154,7 +153,7 @@ struct ProcessRunTokenParserProbe {
     )
     truncatedArgv.removeLast()
     var invalidPadding = fixture(arguments: ["x"], environment: [], executablePath: "x")
-    invalidPadding[6] = 1 // argc (4 bytes), path and its NUL precede the padding.
+    invalidPadding[6] = 1
     var unterminated = fixture(arguments: ["REA_PROCESS_RUN_ID=argv-decoy"], environment: [], executablePath: "x")
     unterminated.removeLast()
     let malformedBuffers: [([UInt8], Int)] = [
@@ -169,7 +168,6 @@ struct ProcessRunTokenParserProbe {
     let parsedMalformedBuffers = try malformedBuffers.map { bytes, pointerSize in
       try parseFixture(bytes, pointerSize: pointerSize)
     }
-    // An unterminated trailing record is already rejected by the terminator check.
     let malformedStages = (parsedMalformedBuffers + [.failure(.invalidBufferAt(.trailingEntries))]).map { parse in
       let observation = processRunTokenObservation(
         pid: 1,
@@ -183,8 +181,6 @@ struct ProcessRunTokenParserProbe {
       parse: .failure(.invalidBuffer),
       codeSigningFlags: { 0 }
     )
-    // A restricted native process can expose an incomplete argv layout before
-    // the parser reaches the withheld environment (CI observed mdworker here).
     let incompleteRestrictedArguments = [
       RunTokenReadError.invalidBufferAt(.pathPadding),
       .invalidBufferAt(.arguments),
@@ -199,6 +195,40 @@ struct ProcessRunTokenParserProbe {
         return ["state": observation.state, "reason": observation.reason ?? ""]
       }
     }
+    let nativeReadFailures = [false, true].map { failAfterSizing in
+      [UInt32(0x0400_0000), UInt32(0x0000_0800), nil].map { flags in
+        let observation = readRunToken(
+          pid: 42, pointerSize: 8,
+          sysctlCall: { _, output, size in
+            if failAfterSizing && output == nil {
+              size = 64
+              return 0
+            }
+            errno = EINVAL
+            return -1
+          },
+          signingFlags: { _ in flags }
+        )
+        return observation.reason ?? ""
+      }
+    }
+    let shortNativeHeader = readRunToken(
+      pid: 42, pointerSize: 8,
+      sysctlCall: { _, _, size in
+        size = 3
+        errno = EINVAL
+        return 0
+      },
+      signingFlags: { _ in nil }
+    )
+    let unexpectedNativeError = readRunToken(
+      pid: 42, pointerSize: 8,
+      sysctlCall: { _, _, _ in
+        errno = EIO
+        return -1
+      },
+      signingFlags: { _ in 0x0400_0000 }
+    )
     let signedReadableTokens = [UInt32(0x0400_0000), UInt32(0x0000_0800)].map { flags in
       let observation = processRunTokenObservation(
         pid: 1,
@@ -317,6 +347,9 @@ struct ProcessRunTokenParserProbe {
       "alternatePaddingRead": alternatePadding.runId == "alternate-padding-token",
       "malformedStages": malformedStages,
       "incompleteRestrictedArguments": incompleteRestrictedArguments,
+      "nativeReadFailures": nativeReadFailures,
+      "shortNativeHeader": shortNativeHeader.reason as Any? ?? NSNull(),
+      "unexpectedNativeError": unexpectedNativeError.reason as Any? ?? NSNull(),
       "signedReadableTokens": signedReadableTokens,
       "invalidTokens": invalidTokens,
       "malformedObservation": [

@@ -6,7 +6,10 @@ import {
 } from "./PeRvaSpans.js";
 import { createPefileReadCompatibility } from "./PefileReadCompatibility.js";
 import { setImmediate } from "node:timers/promises";
-import { assertArtifactReadActive } from "../../resources/index.js";
+import {
+  assertArtifactReadActive,
+  readAdmittedRange,
+} from "../../resources/index.js";
 import {
   BinaryFormatFailure,
   BinaryMappingFailure,
@@ -155,7 +158,7 @@ const createHandlePeImportReader = (
     const window = {
       offset,
       reader: new BinaryReader(
-        await source.readRange(offset, fetchLength),
+        await readAdmittedRange("PE import", source, offset, fetchLength),
         true,
         "pe",
       ),
@@ -444,6 +447,20 @@ export const parsePeImportsFromHandle = async (
     return [];
   };
 
+  const descriptorName = async (
+    descriptorRva: number,
+    nameRva: number,
+    label: string,
+  ): Promise<string | null> => {
+    if (nameRva !== 0) return readName(nameRva, label);
+    issues.push({
+      code: "malformed_entry",
+      location: hex(descriptorRva),
+      message: `${label} RVA is zero; the DLL name is unknown`,
+    });
+    return null;
+  };
+
   const importDirectory = image.pe_data_directories?.[PE_IMPORT_DIRECTORY];
   const delayDirectory = image.pe_data_directories?.[PE_DELAY_IMPORT_DIRECTORY];
   const headerAnomalies: PeHeaderAnomaly[] = [...image.pe_header_anomalies];
@@ -496,7 +513,11 @@ export const parsePeImportsFromHandle = async (
         break;
       examinedDlls += 1;
       dllBudget(examinedDlls, input.max_dlls);
-      const name = await readName(nameRva, "Import descriptor DLL name");
+      const name = await descriptorName(
+        descriptorRva,
+        nameRva,
+        "Import descriptor DLL name",
+      );
       const functions =
         firstThunk === 0
           ? missingTable(
@@ -585,7 +606,11 @@ export const parsePeImportsFromHandle = async (
         });
         continue;
       }
-      const name = await readName(nameRva, "Delay-load DLL name");
+      const name = await descriptorName(
+        descriptorRva,
+        nameRva,
+        "Delay-load DLL name",
+      );
       delayImports.push({
         index,
         name,

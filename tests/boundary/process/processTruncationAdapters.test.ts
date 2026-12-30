@@ -1,20 +1,17 @@
+import { providerlessMcp } from "../../support/mcp/providerlessMcp.js";
 import { execFile } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { expect, onTestFinished } from "vitest";
+import { expect } from "vitest";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { compareProcessCaptures } from "../../../src/domain/process/processComparison.js";
 import { parseProcessCapture } from "../../../src/domain/process/processCaptureParsing.js";
 import { processCaptureSchema } from "../../../src/domain/process/processCapture.js";
 import { processSourceTruncated } from "../../../src/domain/process/processCaptureCoverage.js";
 import { evaluateProcessTraceComparison } from "../../../src/domain/process/processTraceComparison.js";
-import { createServer } from "../../../src/server/createServer.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { itWithCaptureCapability } from "./processCaptureCapability.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 const exec = promisify(execFile);
 const capture = async (
@@ -38,23 +35,7 @@ const capture = async (
       parseEvidence(JSON.parse(stdout)).normalized_result,
     );
   }
-  const session = createTestBinarySession(() => {
-    throw new Error("Capture must not launch a binary provider");
-  });
-  const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "truncation-coverage", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-    await session.close();
-  });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const { client } = await providerlessMcp();
   const result = await client.callTool({
     name: "capture_process_scenario",
     arguments: scenario,

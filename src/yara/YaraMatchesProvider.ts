@@ -69,7 +69,10 @@ import {
   retainProcessInspectionCleanup,
 } from "../providers/OwnedCommandCleanup.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../providers/offlineArtifactFailure.js";
+import {
+  artifactFileSizeConstraint,
+  offlineArtifactFailureDialect,
+} from "../providers/offlineArtifactFailure.js";
 import {
   AnalysisError,
   primaryAnalysisError,
@@ -82,9 +85,8 @@ import {
   AnalysisOutputError,
   cancelledBy,
   carriedReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
-import { decodeLimit } from "../domain/parseFailure.js";
-import { parseLimitConstraint } from "../domain/parseFailureAnalysisError.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
@@ -262,12 +264,15 @@ const restoreCallerPaths = (text: string, staged: StagedScanInputs): string => {
   let restored = text;
   for (const rule of staged.rules) {
     restored = restored
-      .replaceAll(`${RULE_NAMESPACE}:${rule.snapshotPath}`, rule.callerPath)
-      .replaceAll(rule.snapshotPath, rule.callerPath);
+      .replaceAll(
+        `${RULE_NAMESPACE}:${rule.snapshotPath}`,
+        () => rule.callerPath,
+      )
+      .replaceAll(rule.snapshotPath, () => rule.callerPath);
   }
   return restored.replaceAll(
     staged.target.snapshotPath,
-    staged.target.callerPath,
+    () => staged.target.callerPath,
   );
 };
 
@@ -602,7 +607,7 @@ const limitations = (
     : []),
   ...(input.fast_scan === true
     ? [
-        "fast_scan stops at the first match of each string, so string match counts are lower bounds.",
+        "Fast scanning may omit repeated string matches, so string match counts are lower bounds.",
       ]
     : []),
 ];
@@ -719,7 +724,7 @@ export class YaraMatchesProvider implements YaraMatchesPort {
           | { readonly kind: "failed"; readonly cause: unknown } => {
           if (outcome.kind === "failed")
             return { kind: "failed", cause: outcome.cause };
-          if (signal?.aborted)
+          if (isAborted(signal))
             return {
               kind: "failed",
               cause: new ArtifactReaderFailure(
@@ -798,7 +803,7 @@ export class YaraMatchesProvider implements YaraMatchesPort {
           );
         }
         if (outcome.kind === "failed") throw outcome.cause;
-        if (signal?.aborted)
+        if (isAborted(signal))
           throw cancelledBy(OPERATION, signal, {
             partialObservation: outcome.value,
           });
@@ -813,7 +818,7 @@ export class YaraMatchesProvider implements YaraMatchesPort {
         completedFiles,
       );
       return err(
-        signal?.aborted
+        isAborted(signal)
           ? analysisErrorWithCancellation(
               failure,
               cancelledBy(OPERATION, signal),
@@ -1172,7 +1177,7 @@ export class YaraMatchesProvider implements YaraMatchesPort {
           cause instanceof OwnedCommandFailure &&
           cause.cancellation !== undefined
             ? cancelledBy(OPERATION, carriedReason(cause.cancellation.reason))
-            : signal?.aborted
+            : isAborted(signal)
               ? cancelledBy(OPERATION, signal)
               : undefined;
         if (cancellation !== undefined)
@@ -1218,26 +1223,12 @@ export class YaraMatchesProvider implements YaraMatchesPort {
         description: read.description,
         field: read.field,
         fileSize: (failure) =>
-          parseLimitConstraint(
+          artifactFileSizeConstraint(
             OPERATION,
-            "file-size",
-            decodeLimit(
-              YARA_SCAN_FORMAT,
-              failure.message,
-              { name: "max_file_bytes", maximum: maxFileBytes },
-              { cause: failure },
-            ),
-            {
-              path: read.path,
-              retryable: false,
-              limit: yaraFileBytesLimit(
-                maxFileBytes,
-                failure.observedBytes !== undefined &&
-                  failure.observedBytes <= BigInt(Number.MAX_SAFE_INTEGER)
-                  ? Number(failure.observedBytes)
-                  : undefined,
-              ),
-            },
+            YARA_SCAN_FORMAT,
+            failure,
+            yaraFileBytesLimit(maxFileBytes),
+            { path: read.path },
           ),
       }),
     );

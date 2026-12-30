@@ -149,14 +149,28 @@ const traceIndexes = new WeakMap<
   Map<string, TraceRowIndex>
 >();
 
+const matchingBuckets = (index: TraceRowIndex, filter: ReadonlySet<string>) => {
+  const buckets: (readonly number[])[] = [];
+  let count = 0;
+  for (const value of filter) {
+    const bucket = index.get(value);
+    if (bucket === undefined) continue;
+    buckets.push(bucket);
+    count += bucket.length;
+  }
+  return { buckets, count };
+};
+
 const candidateIndices = <Row extends object>(
   report: PlaywrightTrace,
   rows: readonly Row[],
-  key: keyof Row & string,
-  filter: ReadonlySet<string>,
+  filters: readonly (readonly [keyof Row & string, ReadonlySet<string>])[],
 ): readonly number[] | undefined => {
+  const first = filters[0];
+  if (first === undefined) return undefined;
+  if (filters.some(([, filter]) => filter.size === 0)) return [];
   if (!isImmutableJsonSnapshot(report)) return undefined;
-  if (filter.size === 0) return [];
+  const [key, filter] = first;
   let indexes = traceIndexes.get(rows);
   if (indexes === undefined) {
     indexes = new Map();
@@ -173,13 +187,18 @@ const candidateIndices = <Row extends object>(
     index = built;
     indexes.set(key, index);
   }
-  if (filter.size === 1) return index.get(filter.values().next().value!) ?? [];
-  const indices: number[] = [];
-  for (const value of filter) {
-    const positions = index.get(value);
-    if (positions !== undefined)
-      for (const position of positions) indices.push(position);
+  let selected = matchingBuckets(index, filter);
+  for (let i = 1; i < filters.length && selected.count > 0; i += 1) {
+    const [field, values] = filters[i]!;
+    const cached = indexes.get(field);
+    if (cached === undefined) continue;
+    const alternate = matchingBuckets(cached, values);
+    if (alternate.count < selected.count) selected = alternate;
   }
+  if (selected.buckets.length <= 1) return selected.buckets[0] ?? [];
+  const indices: number[] = [];
+  for (const bucket of selected.buckets)
+    for (const position of bucket) indices.push(position);
   return indices.sort((left, right) => left - right);
 };
 
@@ -200,10 +219,7 @@ const createIndexedRowSelector =
       if (filter !== undefined) filters.push([key, filter]);
     }
     const first = filters[0];
-    const candidates =
-      first === undefined
-        ? undefined
-        : candidateIndices(report, rows, ...first);
+    const candidates = candidateIndices(report, rows, filters);
     const matches = (row: Source) =>
       filters.every(([field, allowed]) => {
         const value = row[field];
@@ -285,12 +301,9 @@ const selectEventText = (
   view: Extract<View, { collection: "event-text" }>,
   envelope: Record<string, unknown>,
 ) => {
-  const candidates = candidateIndices(
-    report,
-    report.events,
-    "event_id",
-    new Set([view.event_id]),
-  );
+  const candidates = candidateIndices(report, report.events, [
+    ["event_id", new Set([view.event_id])],
+  ]);
   const event =
     candidates !== undefined
       ? candidates.length > 0

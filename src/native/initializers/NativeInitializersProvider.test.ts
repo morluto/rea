@@ -1,6 +1,8 @@
-import { rm, writeFile } from "node:fs/promises";
+import { truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
 
 import { aps2Table } from "../../../tests/fixtures/elfAndroidPacked.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
@@ -8,8 +10,28 @@ import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.
 import { DEFAULT_NATIVE_STRUCTURE_BYTES } from "../../domain/binaryContainer.js";
 import { inspectNativeInitializersInputSchema } from "../../domain/native/nativeInitializers.js";
 import { NativeInitializersProvider } from "./NativeInitializersProvider.js";
-import { elfMips64RelocatableInitializer } from "./NativeInitializers.fixture.js";
+import {
+  elf64PieInitializers,
+  elfMips64RelocatableInitializer,
+} from "./NativeInitializers.fixture.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
+
+const writeDynamicTable = async (
+  extra: number,
+  backed = true,
+): Promise<string> => {
+  const path = join(
+    await createTestTempDirectory("rea-native-init-dynamic-"),
+    "library.so",
+  );
+  const size = DEFAULT_NATIVE_STRUCTURE_BYTES + extra;
+  const bytes = elf64PieInitializers();
+  bytes.writeBigUInt64LE(BigInt(size), 120 + 32);
+  bytes.writeBigUInt64LE(BigInt(size), 120 + 40);
+  await writeFile(path, bytes);
+  if (backed && 0x300 + size > bytes.length) await truncate(path, 0x300 + size);
+  return path;
+};
 
 it.each([true, false])(
   "reports MIPS64 initializer uncertainty only when relocations are present (relocated=%s)",
@@ -18,35 +40,86 @@ it.each([true, false])(
     const path = join(dir, "initializer.o");
     const bytes = elfMips64RelocatableInitializer(relocated);
     await writeFile(path, bytes);
-    const provider = new NativeInitializersProvider();
-    try {
-      const result = await provider.inspect(
-        inspectNativeInitializersInputSchema.parse({ path }),
-      );
-      if (!result.ok) throw result.error;
-      expect(result.value.artifact).toMatchObject({
-        path,
-        sha256: sha256Hex(bytes),
-        bytes: bytes.length,
-      });
-      expect(result.value.coverage.status).toBe(
-        relocated ? "unknown" : "complete",
-      );
-      expect(result.value.entries).toEqual([
-        expect.objectContaining({
-          kind: "init_array",
-          slot_file_offset: 0x88,
-          value_va: relocated ? null : "0xfeed",
-          value_file_offset: null,
-          resolution: relocated ? "unresolved" : "raw",
-          symbol: null,
-        }),
-      ]);
-    } finally {
-      await provider.close();
-    }
+    const provider = closedAfterTest(new NativeInitializersProvider());
+    const result = await provider.inspect(
+      inspectNativeInitializersInputSchema.parse({ path }),
+    );
+    if (!result.ok) throw result.error;
+    expect(result.value.artifact).toMatchObject({
+      path,
+      sha256: sha256Hex(bytes),
+      bytes: bytes.length,
+    });
+    expect(result.value.coverage.status).toBe(
+      relocated ? "unknown" : "complete",
+    );
+    expect(result.value.entries).toEqual([
+      expect.objectContaining({
+        kind: "init_array",
+        slot_file_offset: 0x88,
+        value_va: relocated ? null : "0xfeed",
+        value_file_offset: null,
+        resolution: relocated ? "unresolved" : "raw",
+        symbol: null,
+      }),
+    ]);
   },
 );
+
+it.each([
+  { name: "short partial row", extra: 33 - DEFAULT_NATIVE_STRUCTURE_BYTES },
+  { name: "oversized unbacked declaration", extra: 16, backed: false },
+  { name: "oversized backed partial row", extra: 1 },
+])(
+  "refuses PT_DYNAMIC as malformed before its size budget: $name",
+  async ({ extra, backed }) => {
+    const path = await writeDynamicTable(extra, backed);
+    const provider = closedAfterTest(new NativeInitializersProvider());
+    expect(
+      await provider.inspect(
+        inspectNativeInitializersInputSchema.parse({ path }),
+      ),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisTargetFailureError",
+        failure: { kind: "malformed" },
+      },
+    });
+  },
+);
+
+it("reads whole PT_DYNAMIC rows over the default budget once the caller raises it", async () => {
+  const path = await writeDynamicTable(16);
+  const provider = closedAfterTest(new NativeInitializersProvider());
+  expect(
+    await provider.inspect(
+      inspectNativeInitializersInputSchema.parse({ path }),
+    ),
+  ).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisResourceConstraintError",
+      reportedLimits: {
+        boundary: "max_structure_bytes",
+        maximum: DEFAULT_NATIVE_STRUCTURE_BYTES,
+      },
+      limit: {
+        parameter: "max_structure_bytes",
+        effective_value: DEFAULT_NATIVE_STRUCTURE_BYTES,
+        applies_at: "next_call",
+      },
+    },
+  });
+  const read = await provider.inspect(
+    inspectNativeInitializersInputSchema.parse({
+      path,
+      max_structure_bytes: DEFAULT_NATIVE_STRUCTURE_BYTES * 2,
+    }),
+  );
+  if (!read.ok) throw read.error;
+  expect(read.value.coverage.total_entries).toBe(7);
+});
 
 const elf64WithAndroidPackedRela = (packed: Buffer): Buffer => {
   const file = Buffer.alloc(Math.max(0x600, 0x300 + packed.length));
@@ -99,117 +172,112 @@ it("bounds Android APS2 packed relocation tables with max_structure_bytes and re
   const target = join(dir, "aps2.so");
   const packed = aps2Table([100, 0x180 - 8, 100, 15, 8, 8, 0x100]);
   await writeFile(target, elf64WithAndroidPackedRela(packed));
-  const provider = new NativeInitializersProvider();
-  try {
-    const refused = await provider.inspect(
-      inspectNativeInitializersInputSchema.parse({
-        path: target,
-        max_structure_bytes: 1024,
-      }),
-    );
-    if (refused.ok) throw new Error("Expected a max_structure_bytes refusal");
-    if (!(refused.error instanceof AnalysisResourceConstraintError))
-      throw refused.error;
-    expect(refused.error).toMatchObject({
-      reportedLimits: {
-        boundary: "max_structure_bytes",
-        maximum: 1024,
-      },
-      limit: {
-        control_kind: "parameter",
-        parameter: "max_structure_bytes",
-        effective_value: 1024,
-        default_value: DEFAULT_NATIVE_STRUCTURE_BYTES,
-        maximum: 512 * 1024 * 1024,
-        applies_at: "next_call",
-      },
-    });
-    expect(refused.error.fixedAllowance).toBeUndefined();
+  const provider = closedAfterTest(new NativeInitializersProvider());
+  const refused = await provider.inspect(
+    inspectNativeInitializersInputSchema.parse({
+      path: target,
+      max_structure_bytes: 1024,
+    }),
+  );
+  if (refused.ok) throw new Error("Expected a max_structure_bytes refusal");
+  if (!(refused.error instanceof AnalysisResourceConstraintError))
+    throw refused.error;
+  expect(refused.error).toMatchObject({
+    reportedLimits: {
+      boundary: "max_structure_bytes",
+      maximum: 1024,
+    },
+    limit: {
+      control_kind: "parameter",
+      parameter: "max_structure_bytes",
+      effective_value: 1024,
+      default_value: DEFAULT_NATIVE_STRUCTURE_BYTES,
+      maximum: 512 * 1024 * 1024,
+      applies_at: "next_call",
+    },
+  });
+  expect(refused.error.fixedAllowance).toBeUndefined();
 
-    const admitted = await provider.inspect(
-      inspectNativeInitializersInputSchema.parse({
-        path: target,
-        max_structure_bytes: 4096,
-      }),
-    );
-    if (!admitted.ok) throw admitted.error;
-    expect(admitted.value.entries).toHaveLength(1);
-    expect(admitted.value.entries[0]?.value_va).toBe("0x100");
+  const admitted = await provider.inspect(
+    inspectNativeInitializersInputSchema.parse({
+      path: target,
+      max_structure_bytes: 4096,
+    }),
+  );
+  if (!admitted.ok) throw admitted.error;
+  expect(admitted.value.entries).toHaveLength(1);
+  expect(admitted.value.entries[0]?.value_va).toBe("0x100");
 
-    const badPath = join(dir, "non-aps2.so");
-    await writeFile(
-      badPath,
-      elf64WithAndroidPackedRela(Buffer.alloc(2048, 0x58)),
-    );
-    const malformed = await provider.inspect(
-      inspectNativeInitializersInputSchema.parse({
-        path: badPath,
-        max_structure_bytes: 1024,
-      }),
-    );
-    if (!malformed.ok) throw malformed.error;
-    expect(malformed.value.status).toBe("incomplete");
-    expect(
-      malformed.value.limitations.some((line) =>
-        line.includes("lacks an APS2 header"),
-      ),
-    ).toBe(true);
+  const badPath = join(dir, "non-aps2.so");
+  await writeFile(
+    badPath,
+    elf64WithAndroidPackedRela(Buffer.alloc(2048, 0x58)),
+  );
+  const malformed = await provider.inspect(
+    inspectNativeInitializersInputSchema.parse({
+      path: badPath,
+      max_structure_bytes: 1024,
+    }),
+  );
+  if (!malformed.ok) throw malformed.error;
+  expect(malformed.value.status).toBe("incomplete");
+  expect(
+    malformed.value.limitations.some((line) =>
+      line.includes("lacks an APS2 header"),
+    ),
+  ).toBe(true);
 
-    const largePath = join(dir, "aps2-large.so");
-    const largeCount = 700_000;
-    const largePacked = aps2Table([
-      largeCount,
-      0x180 - 8,
-      1,
-      15,
-      8,
-      8,
-      0x100,
-      1,
-      3,
-      0x10,
-      0,
-      largeCount - 2,
-      3,
-      0,
-      0,
-    ]);
-    await writeFile(largePath, elf64WithAndroidPackedRela(largePacked));
-    const defaultRefused = await provider.inspect(
-      inspectNativeInitializersInputSchema.parse({ path: largePath }),
-    );
-    if (defaultRefused.ok)
-      throw new Error("Expected default 16 MiB max_structure_bytes refusal");
-    if (!(defaultRefused.error instanceof AnalysisResourceConstraintError))
-      throw defaultRefused.error;
-    expect(defaultRefused.error).toMatchObject({
-      reportedLimits: {
-        boundary: "max_structure_bytes",
-        maximum: DEFAULT_NATIVE_STRUCTURE_BYTES,
-        required: largeCount * 24,
-      },
-      limit: {
-        control_kind: "parameter",
-        parameter: "max_structure_bytes",
-        effective_value: DEFAULT_NATIVE_STRUCTURE_BYTES,
-        default_value: DEFAULT_NATIVE_STRUCTURE_BYTES,
-        maximum: 512 * 1024 * 1024,
-        applies_at: "next_call",
-      },
-    });
-    expect(defaultRefused.error.fixedAllowance).toBeUndefined();
+  const largePath = join(dir, "aps2-large.so");
+  const largeCount = 700_000;
+  const largePacked = aps2Table([
+    largeCount,
+    0x180 - 8,
+    1,
+    15,
+    8,
+    8,
+    0x100,
+    1,
+    3,
+    0x10,
+    0,
+    largeCount - 2,
+    3,
+    0,
+    0,
+  ]);
+  await writeFile(largePath, elf64WithAndroidPackedRela(largePacked));
+  const defaultRefused = await provider.inspect(
+    inspectNativeInitializersInputSchema.parse({ path: largePath }),
+  );
+  if (defaultRefused.ok)
+    throw new Error("Expected default 16 MiB max_structure_bytes refusal");
+  if (!(defaultRefused.error instanceof AnalysisResourceConstraintError))
+    throw defaultRefused.error;
+  expect(defaultRefused.error).toMatchObject({
+    reportedLimits: {
+      boundary: "max_structure_bytes",
+      maximum: DEFAULT_NATIVE_STRUCTURE_BYTES,
+      required: largeCount * 24,
+    },
+    limit: {
+      control_kind: "parameter",
+      parameter: "max_structure_bytes",
+      effective_value: DEFAULT_NATIVE_STRUCTURE_BYTES,
+      default_value: DEFAULT_NATIVE_STRUCTURE_BYTES,
+      maximum: 512 * 1024 * 1024,
+      applies_at: "next_call",
+    },
+  });
+  expect(defaultRefused.error.fixedAllowance).toBeUndefined();
 
-    const raisedAdmitted = await provider.inspect(
-      inspectNativeInitializersInputSchema.parse({
-        path: largePath,
-        max_structure_bytes: 32 * 1024 * 1024,
-      }),
-    );
-    if (!raisedAdmitted.ok) throw raisedAdmitted.error;
-    expect(raisedAdmitted.value.entries).toHaveLength(1);
-    expect(raisedAdmitted.value.entries[0]?.value_va).toBe("0x100");
-  } finally {
-    await provider.close();
-    await rm(dir, { recursive: true, force: true });
-  }
+  const raisedAdmitted = await provider.inspect(
+    inspectNativeInitializersInputSchema.parse({
+      path: largePath,
+      max_structure_bytes: 32 * 1024 * 1024,
+    }),
+  );
+  if (!raisedAdmitted.ok) throw raisedAdmitted.error;
+  expect(raisedAdmitted.value.entries).toHaveLength(1);
+  expect(raisedAdmitted.value.entries[0]?.value_va).toBe("0x100");
 });

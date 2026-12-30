@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { valid } from "semver";
 import { z } from "zod";
 
+import { isGitHubId } from "./workflow-run.mjs";
 import { validateVerifiedPackage } from "./verified-package.mjs";
 import { verifyPublishedPackageIntegrity } from "./qualified-package-envelope.mjs";
 import { readMergedReleasePullRequest } from "../lib/release-pull-request.mjs";
@@ -13,11 +14,10 @@ import { githubApi, requireCurrentMainCheckpoint } from "./release-attempt.mjs";
 
 const execute = promisify(execFile);
 const sha = z.string().regex(/^[a-f0-9]{40}$/u);
-const positive = z.coerce
-  .number()
-  .int()
-  .positive()
-  .max(Number.MAX_SAFE_INTEGER);
+const positive = z
+  .union([z.string(), z.number()])
+  .refine(isGitHubId)
+  .transform(Number);
 const versionSchema = z
   .string()
   .refine(
@@ -120,18 +120,27 @@ export function selectRecoveryRelease({
       );
     source = qualification[0].sha;
   }
-  for (const job of [
+  const gate =
     hasAuthorization || tagSha === undefined
       ? requireJob("Authorize qualified npm publication")
       : requireJob(
           "Create qualified GitHub release",
           "Release reviewed main merge",
-        ),
-    requireJob("Qualify exact release revision / CI required"),
-  ])
+        );
+  const qualification = requireJob(
+    "Qualify exact release revision / CI required",
+  );
+  for (const job of [gate, qualification])
     if (job.conclusion !== "success")
       throw new Error(`Original release did not pass ${job.name}`);
   const publish = requireJob("Publish to npm");
+  if (hasAuthorization) {
+    const authorizedAt = gate.run_attempt ?? runAttempt;
+    if ((qualification.run_attempt ?? runAttempt) > authorizedAt)
+      throw new Error("Release qualification postdates npm authorization");
+    if (authorizedAt > (publish.run_attempt ?? runAttempt))
+      throw new Error("npm authorization postdates the publication attempt");
+  }
   const writes = publish.steps.filter((step) => step.name === "Publish");
   const verificationJobs = parsedJobs.filter(
     (job) => job.name === "Verify published npm package",
@@ -144,6 +153,10 @@ export function selectRecoveryRelease({
       "Expected at most one completed original npm verification job",
     );
   const verified = [publish, ...verificationJobs]
+    .filter(
+      (job) =>
+        (job.run_attempt ?? runAttempt) >= (publish.run_attempt ?? runAttempt),
+    )
     .flatMap((job) => job.steps)
     .filter((step) => step.name === "Verify published npm bytes and dist-tag");
   if (!(

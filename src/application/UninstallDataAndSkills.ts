@@ -6,6 +6,7 @@ import { basename, dirname } from "node:path";
 import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 import {
   defaultKunaCacheDirectory,
+  ghidraBridgeBundleCacheDirectory,
   sameLexicalDirectory,
   withinLexicalDirectory,
 } from "../filesystem/cacheDirectory.js";
@@ -23,6 +24,7 @@ import {
   aggregateUninstallStatus,
   item,
   type ManagedPathStats,
+  type UninstallAction,
   type UninstallFileSystem,
   type UninstallItem,
 } from "./UninstallShared.js";
@@ -39,6 +41,9 @@ export const purgeSelectedData = async (
   if (platform === "darwin" || platform === "linux") {
     const defaultCache = defaultKunaCacheDirectory(environment, platform, home);
     directories.push(defaultCache);
+    directories.push(
+      ghidraBridgeBundleCacheDirectory(environment, platform, home),
+    );
     custom = environment.REA_KUNA_CACHE_DIR;
     if (
       custom !== undefined &&
@@ -174,8 +179,23 @@ const removeManagedPath = async (
     await fileSystem.remove(path);
     return item(name, "removed", `Removed ${path}.`);
   } catch (cause: unknown) {
-    return isEnoentError(cause)
-      ? item(name, "skipped", `${path} does not exist.`)
+    if (isEnoentError(cause))
+      return item(name, "skipped", `${path} does not exist.`);
+    const code = reportedSystemCode(cause);
+    const blocked =
+      typeof cause === "object" &&
+      cause !== null &&
+      "path" in cause &&
+      typeof cause.path === "string"
+        ? cause.path
+        : undefined;
+    return blocked !== undefined &&
+      (code === "EBUSY" || code === "EPERM" || code === "EACCES")
+      ? item(
+          name,
+          "failed",
+          `${path} may be partly removed: ${blocked} is in use or protected (${code}). Close REA and any agent app that uses it, then delete ${path} by hand or run uninstall with purge again.`,
+        )
       : item(
           name,
           "failed",
@@ -194,17 +214,19 @@ export const removeManagedSkills = async (
       removeManagedSkill(path, `${client} (${path})`, fileSystem, writeBlocker),
     ),
   );
-  const status = aggregateUninstallStatus(results);
-  return item(
-    "skill",
+  const outcomes = results.map(({ name, status, detail }): UninstallAction => ({
     status,
-    results
-      .map(
-        ({ name, status: resultStatus, detail }) =>
-          `${name}: ${resultStatus} (${detail})`,
-      )
-      .join(" "),
-  );
+    detail: `${name}: ${status} (${detail})`,
+  }));
+  const actions = outcomes.filter(({ status }) => status !== "skipped");
+  return {
+    ...item(
+      "skill",
+      aggregateUninstallStatus(outcomes),
+      outcomes.map(({ detail }) => detail).join(" "),
+    ),
+    ...(actions.length > 1 ? { actions } : {}),
+  };
 };
 
 export const inspectManagedSkill = async (

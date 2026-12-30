@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { sha256 as digest } from "../support/sha256.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect } from "vitest";
+import { afterAll, expect } from "vitest";
 import { toolContract } from "../../src/contracts/toolContracts.js";
 import {
   v8CodeCacheFixture,
@@ -10,14 +10,65 @@ import {
   withSyntheticNarrowHeader,
 } from "../../src/v8/V8CodeCache.fixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { cliTest } from "../support/cli/cliFixture.js";
 
-const outputSchema = toolContract("inspect_v8_code_cache").outputSchema;
+import { v8CodeCacheSchema } from "../../src/domain/v8/v8CodeCache.js";
+import { isRecord } from "../../src/kernel/isRecord.js";
+import { expectCliMcpEvidenceParity } from "../fixtures/cliMcpEvidenceParity.js";
+import {
+  expectAdapterErrorParity,
+  parseMcpToolError,
+} from "../fixtures/mcpToolError.js";
+import { createCliCommandSession } from "../support/cli/cliCommandSession.js";
+import {
+  cliProcessEnvironment,
+  definedCliEnvironment,
+} from "../support/cli/cliFixture.js";
+import {
+  expectInspectionHints,
+  fileInspectionTest,
+} from "../support/mcp/fileInspection.js";
+import { callStructured } from "../support/mcp/mcpFixture.js";
 
-cliTest(
-  "reports wide, synthetic narrow and synthetic six-word header extents through the public CLI",
-  async ({ cli }) => {
+const operation = "inspect_v8_code_cache";
+const outputSchema = toolContract(operation).outputSchema.safeExtend({
+  normalized_result: v8CodeCacheSchema,
+});
+const cli = createCliCommandSession();
+afterAll(() => cli.close());
+const environment = definedCliEnvironment(cliProcessEnvironment(undefined));
+const inspect = (cwd: string, path: string, ...options: string[]) =>
+  cli.run({
+    arguments: ["inspect-v8-code-cache", path, ...options, "--json"],
+    cwd,
+    environment,
+  });
+
+const expectLimitParity = (
+  json: unknown,
+  error: ReturnType<typeof parseMcpToolError>["error"],
+  flag: string,
+) => {
+  const limit = error.details?.limit;
+  if (!isRecord(limit)) throw new Error("Missing V8 cache limit");
+  expect(limit).not.toHaveProperty("cli_flag");
+  expect(error.details).not.toHaveProperty("related_cli_flags");
+  expect(json).toEqual({
+    ...error,
+    details: {
+      ...error.details,
+      limit: { ...limit, cli_flag: flag },
+      ...(flag === "--max-strings"
+        ? { related_cli_flags: { min_string_bytes: "--min-string-bytes" } }
+        : {}),
+    },
+    remediation: { action: expect.stringContaining(flag) },
+  });
+};
+fileInspectionTest(
+  "reports wide, synthetic narrow and synthetic six-word header extents through CLI and MCP",
+  async ({ client }) => {
     const root = await createTestTempDirectory("rea-v8-cli-");
+    await expectInspectionHints(client, operation);
     const marker = "EMBEDDED_CONFIG_KEY_7c1d";
     const wide = v8CodeCacheFixture(
       `var settings = { key: "${marker}" }; settings.key;`,
@@ -31,18 +82,18 @@ cliTest(
       const name = `header-${String(headerBytes)}.jsc`;
       const path = join(root, name);
       await writeFile(path, bytes);
-      const result = await cli.run({
-        arguments: [
-          "inspect-v8-code-cache",
-          headerBytes === 32 ? name : path,
-          "--min-string-bytes",
-          "8",
-          "--json",
-        ],
-        cwd: root,
-      });
+      const input = headerBytes === 32 ? name : path;
+      const result = await inspect(root, input, "--min-string-bytes", "8");
       expect(result.exitCode, result.stderr).toBe(0);
-      const report = outputSchema.parse(result.json).normalized_result;
+      const reply = await callStructured(client, operation, {
+        path,
+        min_string_bytes: 8,
+      });
+      expectCliMcpEvidenceParity(result.json, reply, input);
+      const report = outputSchema.parse(reply).normalized_result;
+      expect(report.limitations.join(" ")).toContain(
+        "byte-pattern observations",
+      );
       expect(report.artifact).toEqual({
         path,
         bytes: bytes.length,
@@ -75,36 +126,55 @@ cliTest(
   },
 );
 
-cliTest(
-  "fails closed on a file that is not a V8 code cache",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-v8-cli-foreign-");
-    const path = join(root, "random.bin");
+fileInspectionTest(
+  "refuses a foreign file and a payload-length disagreement with the file identity",
+  async ({ client }) => {
+    const root = await createTestTempDirectory("rea-v8-cli-refused-");
     const foreign = Buffer.from(v8CodeCacheFixture());
     foreign.writeUInt32LE(0xdeadbeef, 0);
-    await writeFile(path, foreign);
-    const result = await cli.run({
-      arguments: ["inspect-v8-code-cache", path, "--json"],
-    });
-    expect(result.exitCode).toBe(1);
-    expect(result.json).toMatchObject({
-      code: "unsupported_target",
-      details: {
-        operation: "inspect_v8_code_cache",
-        partial_observation: {
-          kind: "file-snapshot-hash",
-          path,
-          bytes: foreign.length,
-          sha256: createHash("sha256").update(foreign).digest("hex"),
+    const disagreeing = Buffer.from(v8CodeCacheFixture());
+    disagreeing.writeUInt32LE(disagreeing.readUInt32LE(20) + 8, 20);
+    for (const [name, bytes, details] of [
+      ["random.bin", foreign, {}],
+      [
+        "disagreeing.jsc",
+        disagreeing,
+        { failure_kind: expect.stringMatching(/^(?:malformed|truncated)$/u) },
+      ],
+    ] as const) {
+      const path = join(root, name);
+      await writeFile(path, bytes);
+      const result = await inspect(root, path);
+      expect(result.exitCode).toBe(1);
+      const response = await client.callTool({
+        name: operation,
+        arguments: { path },
+      });
+      expectAdapterErrorParity(
+        parseMcpToolError(response).error,
+        result.json,
+        operation,
+      );
+      expect(result.json).toMatchObject({
+        code: "unsupported_target",
+        details: {
+          operation,
+          ...details,
+          partial_observation: {
+            kind: "file-snapshot-hash",
+            path,
+            bytes: bytes.length,
+            sha256: digest(bytes),
+          },
         },
-      },
-    });
+      });
+    }
   },
 );
 
-cliTest(
+fileInspectionTest(
   "retains file identity when a synthetic cache exceeds the string budget",
-  async ({ cli }) => {
+  async ({ client }) => {
     const root = await createTestTempDirectory("rea-v8-budget-");
     const path = join(root, "synthetic.jsc");
     const payload = Buffer.from("aaaa\0bbbb");
@@ -114,22 +184,27 @@ cliTest(
     ]);
     bytes.writeUInt32LE(payload.length, 20);
     await writeFile(path, bytes);
-    const result = await cli.run({
-      arguments: [
-        "inspect-v8-code-cache",
-        path,
-        "--max-strings",
-        "1",
-        "--min-string-bytes",
-        "4",
-        "--json",
-      ],
-    });
+    const result = await inspect(
+      root,
+      path,
+      "--max-strings",
+      "1",
+      "--min-string-bytes",
+      "4",
+    );
     expect(result.exitCode, result.stderr).toBe(1);
+    const response = await client.callTool({
+      name: operation,
+      arguments: { path, max_strings: 1, min_string_bytes: 4 },
+    });
+    const { error } = parseMcpToolError(response);
+    expectLimitParity(result.json, error, "--max-strings");
+    expect(error.details?.limit).not.toHaveProperty("required_value");
     expect(result.json).toMatchObject({
       code: "resource_constraint",
       retryable: false,
       details: {
+        operation,
         reported_limits: { boundary: "max_strings", maximum: 1 },
         limit: {
           control_kind: "parameter",
@@ -159,73 +234,5 @@ cliTest(
         },
       },
     });
-    const details = (result.json as { details?: { limit?: unknown } }).details;
-    expect(details?.limit).not.toHaveProperty("required_value");
-  },
-);
-
-cliTest(
-  "reports CLI-spelled recovery and details.limit for --max-file-bytes refusals",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-v8-cli-file-size-");
-    const path = join(root, "module.jsc");
-    const bytes = v8CodeCacheFixture("function f(){ return 1; } f();");
-    await writeFile(path, bytes);
-    const refused = await cli.run({
-      arguments: [
-        "inspect-v8-code-cache",
-        path,
-        "--max-file-bytes",
-        "36",
-        "--json",
-      ],
-    });
-    expect(refused.exitCode, refused.stderr).toBe(1);
-    expect(refused.json).toMatchObject({
-      code: "resource_constraint",
-      retryable: false,
-      details: {
-        limit: {
-          control_kind: "parameter",
-          parameter: "max_file_bytes",
-          cli_flag: "--max-file-bytes",
-          effective_value: 36,
-          unit: "bytes",
-          minimum: 36,
-          maximum: 67_108_864,
-          default_value: 33_554_432,
-          applies_at: "next_call",
-          required_value: bytes.length,
-        },
-        refusal: {
-          kind: "adjustable_budget",
-          operation: "inspect_v8_code_cache",
-          control: "max_file_bytes",
-          effective_value: 36,
-          unit: "bytes",
-          range: { minimum: 36, maximum: 67_108_864 },
-          default_value: 33_554_432,
-          required_value: bytes.length,
-        },
-      },
-    });
-    const remediation = (refused.json as { remediation?: { action?: string } })
-      .remediation?.action;
-    expect(remediation).toContain("--max-file-bytes");
-    expect(remediation).toContain("rea inspect-v8-code-cache");
-
-    const admitted = await cli.run({
-      arguments: [
-        "inspect-v8-code-cache",
-        path,
-        "--max-file-bytes",
-        String(bytes.length),
-        "--json",
-      ],
-    });
-    expect(admitted.exitCode, admitted.stderr).toBe(0);
-    expect(
-      outputSchema.parse(admitted.json).normalized_result.artifact.bytes,
-    ).toBe(bytes.length);
   },
 );

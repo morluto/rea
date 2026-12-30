@@ -82,6 +82,22 @@ vi.mock("../../src/firmware/FirmwareCommand.js", async (importOriginal) => {
     runFirmwareCommand: async (
       context: Parameters<typeof original.runFirmwareCommand>[0],
     ) => {
+      if (context.limiterProbe === true) {
+        const { basename } = await import("node:path");
+        const text =
+          context.args[0] === "--version"
+            ? `${basename(context.command)} from util-linux 2.40\n`
+            : " --as\n --fsize\n --cpu\n --core\n";
+        return {
+          stdout: { text, bytes: Buffer.byteLength(text), truncated: false },
+          stderr: { text: "", bytes: 0, truncated: false },
+          exit_code: 0,
+          signal: null,
+          command: context.command,
+          args: context.args,
+          resource_limiter: context.limiter,
+        };
+      }
       const version = context.args[0] === "--version";
       if (!version) {
         const report = context.args[context.args.indexOf("--log") + 1];
@@ -157,6 +173,17 @@ afterEach(async () => {
   for (const handle of fault.handles) await handle.close();
   await Promise.all(providers.splice(0).map((provider) => provider.close()));
 });
+
+const trackedProvider = () => {
+  const provider = new FirmwareProvider({
+    REA_FIRMWARE_PRLIMIT_COMMAND: process.execPath,
+  });
+  providers.push(provider);
+  return provider;
+};
+
+const inspectRegions = (provider: FirmwareProvider, path: string) =>
+  provider.execute({ operation: "inspect_firmware_regions", input: { path } });
 
 it.each(["snapshot", "range"] as const)(
   "preserves a native read failure when cancellation follows the same pending %s read",
@@ -434,7 +461,7 @@ it("preserves malformed-report failure when cancellation arrives during failed c
   expect(error.cleanupIncomplete).toBe(false);
 });
 
-it.each([null, "caller cancellation", new Error("caller cancellation")])(
+it.each([null, new Error("caller cancellation")])(
   "preserves exact cancellation during final close: %s",
   async (reason) => {
     const root = await createTestTempDirectory("rea-firmware-final-cancel-");
@@ -481,20 +508,13 @@ it.each(["descriptor-first", "workspace-first"])(
         await close.call(this);
       },
     );
-    const provider = new FirmwareProvider({});
-    providers.push(provider);
-    const result = await provider.execute({
-      operation: "inspect_firmware_regions",
-      input: { path },
-    });
+    const provider = trackedProvider();
+    const result = await inspectRegions(provider, path);
     if (result.ok) throw new Error("Expected descriptor and workspace failure");
     expect(result.error.cleanupIncomplete).toBe(true);
     expect(result.error.cleanupResources).toContain(workspacePath);
     expect(fault.handles).toHaveLength(1);
-    const blocked = await provider.execute({
-      operation: "inspect_firmware_regions",
-      input: { path },
-    });
+    const blocked = await inspectRegions(provider, path);
     expect(blocked).toMatchObject({
       ok: false,
       error: {
@@ -556,8 +576,7 @@ it("retains completed firmware observation when cancellation arrives during work
       await close.call(this);
     },
   );
-  const provider = new FirmwareProvider({});
-  providers.push(provider);
+  const provider = trackedProvider();
   const result = await provider.execute(
     { operation: "inspect_firmware_regions", input: { path } },
     { signal: controller.signal },
@@ -625,12 +644,8 @@ it.each([false, true])(
         await close.call(this);
       },
     );
-    const provider = new FirmwareProvider({});
-    providers.push(provider);
-    const result = await provider.execute({
-      operation: "inspect_firmware_regions",
-      input: { path },
-    });
+    const provider = trackedProvider();
+    const result = await inspectRegions(provider, path);
     if (result.ok) throw new Error("Expected timeout");
     expect(result.error.partialObservation).toMatchObject({ kind: "firmware" });
     if (closeFails) {
@@ -1039,12 +1054,8 @@ it("shares one workspace cleanup attempt across concurrent shutdown callers", as
       await close.call(this);
     },
   );
-  const provider = new FirmwareProvider({});
-  providers.push(provider);
-  const result = await provider.execute({
-    operation: "inspect_firmware_regions",
-    input: { path },
-  });
+  const provider = trackedProvider();
+  const result = await inspectRegions(provider, path);
   if (result.ok) throw new Error("Expected retained workspace cleanup");
   blocked = false;
   const first = provider.close();

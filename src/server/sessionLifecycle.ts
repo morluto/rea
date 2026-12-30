@@ -7,6 +7,11 @@ import {
 } from "../domain/engineCloseReport.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
+import {
+  cancelledBy,
+  isAborted,
+  type AnalysisCancelledError,
+} from "../domain/analysisErrorCore.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import type { AnalysisCleanupRetry } from "../domain/analysisErrorRecovery.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
@@ -38,20 +43,18 @@ const closeResult = async <Value>(
 
 export const CLOSE_RETRY: AnalysisCleanupRetry = { operation: "close_binary" };
 
-const retainedProcessCleanup = (error: AnalysisError): AnalysisError =>
+const retainedSessionCleanup = (error: AnalysisError): AnalysisError =>
   error.cleanupIncomplete ? error.bindCleanupRetry(CLOSE_RETRY) : error;
 
-export const closeWithProcessResources =
-  ({
-    logger,
-    closeProcessResources,
-  }: Pick<SessionLifecycleOptions, "logger" | "closeProcessResources">) =>
+export const closeWithSessionResources =
+  (options: Omit<SessionLifecycleOptions, "session">) =>
   async <Value extends CloseValue>(
     closeSession: () => Promise<Result<Value, AnalysisError>>,
   ): Promise<Result<Value, AnalysisError>> => {
+    const { logger } = options;
     const [sessionClose, resourceClose] = await Promise.allSettled([
       closeResult(closeSession),
-      closeResult(closeProcessResources),
+      closeResult(sessionResourceCleanupRetry(options, "close_binary")),
     ]);
     if (sessionClose.status === "rejected") {
       if (resourceClose.status === "rejected")
@@ -59,12 +62,12 @@ export const closeWithProcessResources =
           {
             error: errorMessage(resourceClose.reason),
           },
-          "Process capture cleanup threw while closing the session",
+          "MCP resource cleanup threw while closing the session",
         );
       else if (!resourceClose.value.ok)
         logger.warn(
           { error: resourceClose.value.error.message },
-          "Process capture cleanup failed while closing the session",
+          "MCP resource cleanup failed while closing the session",
         );
       throw sessionClose.reason;
     }
@@ -86,13 +89,13 @@ export const closeWithProcessResources =
     if (resources.ok) return closed;
     return err(
       retainCloseOutcome(
-        retainedProcessCleanup(processCaptureFailureForClose(resources.error)),
+        retainedSessionCleanup(processCaptureFailureForClose(resources.error)),
         closed,
       ),
     );
   };
 
-export const resetCleanupRetry =
+export const sessionResourceCleanupRetry =
   (
     {
       artifactResources,
@@ -101,11 +104,22 @@ export const resetCleanupRetry =
       SessionLifecycleOptions,
       "artifactResources" | "closeProcessResources"
     >,
-    operation: string,
+    operation: "close_binary" | "reset_investigation",
+    signal?: AbortSignal,
   ) =>
   async (): Promise<Result<null, AnalysisError>> => {
+    let firstFailure:
+      | { readonly cancellation?: AnalysisCancelledError }
+      | undefined;
+    const observe = (result: Result<null, AnalysisError>) => {
+      if (!result.ok)
+        firstFailure ??= isAborted(signal)
+          ? { cancellation: cancelledBy(operation, signal) }
+          : {};
+      return result;
+    };
     const [process, artifacts] = await Promise.all([
-      closeProcessResources(),
+      closeProcessResources().then(observe),
       artifactResources.retryCleanup().then(
         () => ok(null),
         (cause: unknown) => {
@@ -120,17 +134,30 @@ export const resetCleanupRetry =
             { cause, operation },
           );
           bindArtifactFileCleanup(cause, error);
-          return err(error);
+          return observe(err(error));
         },
       ),
     ]);
-    if (!process.ok && !artifacts.ok)
-      return err(
-        analysisErrorWithCleanupDependencies(
-          process.error,
-          artifacts.error,
-          operation,
-        ),
-      );
-    return process.ok ? artifacts : process;
+    const cleanup =
+      !process.ok && !artifacts.ok
+        ? err(
+            analysisErrorWithCleanupDependencies(
+              process.error,
+              artifacts.error,
+              operation,
+            ),
+          )
+        : process.ok
+          ? artifacts
+          : process;
+    const cancellation = firstFailure?.cancellation;
+    return cleanup.ok || cancellation === undefined
+      ? cleanup
+      : err(
+          analysisErrorWithCleanupDependencies(
+            cancellation,
+            cleanup.error,
+            operation,
+          ),
+        );
   };

@@ -534,6 +534,32 @@ it("pages ranges without changing coverage totals", async () => {
   });
 });
 
+it("preserves section preference and half-open ends across unwind pages", async () => {
+  const bytes = elfUnwindFixture({
+    allocatedSections: [
+      {
+        name: ".overlap.data",
+        address: UNWIND_FN_A,
+        size: 8,
+        executable: false,
+      },
+      {
+        name: ".narrow.text",
+        address: UNWIND_FN_A,
+        size: UNWIND_FN_B - UNWIND_FN_A,
+      },
+      { name: ".distant.text", address: UNWIND_FN_B + 1, size: 8 },
+    ],
+  });
+  const first = await parse(bytes, { offset: 0, limit: 1 });
+  const second = await parse(bytes, { offset: 1, limit: 1 });
+  expect(first.ranges.map(({ section }) => section?.text)).toEqual([
+    ".narrow.text",
+  ]);
+  expect(second.ranges.map(({ section }) => section?.text)).toEqual([".text"]);
+  expect(second.coverage).toEqual(first.coverage);
+});
+
 it("returns only the CIEs a page's ranges name, however many the image has", async () => {
   const report = await parse(elfUnwindFixture({ extraCies: 500 }), {
     offset: 1,
@@ -1283,6 +1309,27 @@ it("does not decode FDEs against a CIE with an unrecognized augmentation letter"
   );
 });
 
+it("decodes FDEs against a CIE with the AArch64 MTE tagged-frame letter", async () => {
+  const report = await parse(
+    elfUnwindFixture({ header: "match", machine: 183, mteTaggedFrame: true }),
+  );
+  expect(report.cies.map((cie) => cie.augmentation.text)).toEqual([
+    "zRSG",
+    "zPLRB",
+  ]);
+  expect(report.ranges.map((range) => range.start)).toEqual([
+    address(UNWIND_FN_A),
+    address(UNWIND_FN_B),
+  ]);
+  expect(report.coverage).toMatchObject({
+    status: "complete",
+    eh_frame_hdr_agreement: "agree",
+  });
+  expect(report.limitations).not.toContain(
+    "A CIE augmentation has an unrecognized letter, so its pointer encodings cannot be trusted; that CIE was not decoded.",
+  );
+});
+
 it.each([32, 64] as const)(
   "wraps an unsigned pcrel ELF%i initial location at the address width",
   async (bits) => {
@@ -1413,6 +1460,21 @@ it("bounds the symbol-name text decoded for one page by its own allowance", asyn
       failure: expect.objectContaining({
         kind: "limit",
         limit: { name: "symbol_name_text_bytes", maximum: 16 * 1024 * 1024 },
+      }),
+    }),
+  );
+  const raised = await parse(bytes, {
+    limit: 300,
+    max_text_bytes: 20 * 1024 * 1024,
+  });
+  expect(raised.ranges).toHaveLength(300);
+  await expect(
+    parse(elfUnwindFixture(), { max_text_bytes: 1 }),
+  ).rejects.toThrow(
+    expect.objectContaining({
+      failure: expect.objectContaining({
+        kind: "limit",
+        limit: { name: "symbol_name_text_bytes", maximum: 1 },
       }),
     }),
   );

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { nativeDocumentNameSchema } from "./nativeDocument.js";
 import { nativeMetadataRecoverySchema } from "./nativeMetadataRecovery.js";
 import {
   DEFAULT_GHIDRA_TYPE_DECLARATIONS_MAX_UTF16,
@@ -13,7 +14,7 @@ export const nativeDataTypeInputSchema = z
   .strictObject({
     type: z.string().min(1).optional(),
     address: z.string().min(1).optional(),
-    document: z.string().optional(),
+    document: nativeDocumentNameSchema.optional(),
   })
   .refine(
     (value) => (value.type === undefined) !== (value.address === undefined),

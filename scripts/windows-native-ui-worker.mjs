@@ -1,5 +1,3 @@
-import { createRequire } from "node:module";
-
 const readStdin = async () => {
   const chunks = [];
   for await (const chunk of process.stdin) {
@@ -11,9 +9,16 @@ const readStdin = async () => {
 const run = async () => {
   const raw = await readStdin();
   const payload = JSON.parse(raw);
-  const { addonPath, request } = payload;
-  const require = createRequire(import.meta.url);
-  const addon = require(addonPath);
+  const { addonPath, addonIdentity, request } = payload;
+  const module = { exports: {} };
+  process.dlopen(module, addonPath);
+  const addon = module.exports;
+  const image = await addon.call("loaded_image_verify", [addonPath]);
+  if (
+    image.volumeSerial !== addonIdentity.volumeSerial ||
+    image.fileId !== addonIdentity.fileId
+  )
+    throw new Error("Worker loaded a native image other than the verified one");
   const result = await addon.call("ui_observe", [request]);
   process.stdout.write(JSON.stringify(result));
 };

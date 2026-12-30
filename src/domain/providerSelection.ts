@@ -17,6 +17,7 @@ export const NATIVE_ANALYSIS_PROVIDER_IDS: ReadonlySet<string> = new Set([
   "hopper",
   "ghidra",
   "ida",
+  "binary-ninja",
   "kuna",
 ]);
 
@@ -32,6 +33,7 @@ export const PROVIDER_REJECTION_CODES = [
   "architecture_unsupported",
   "target_role_unsupported",
   "managed_target_unsupported",
+  "function_bounds_unsupported",
   "open_options_invalid",
   "version_unresolved",
 ] as const;

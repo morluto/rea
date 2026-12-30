@@ -2,6 +2,7 @@ import { fileOffsetRangeLocation } from "./binaryDiagnostics/artifactRange.js";
 import {
   createEvidence,
   type Evidence,
+  type EvidenceCreationOptions,
   type EvidenceLocation,
   type EvidenceProvider,
   type EvidenceSubjectTarget,
@@ -21,6 +22,7 @@ export const observedFileEvidence = (
   subject: Pick<EvidenceSubjectTarget, "format" | "architecture"> = {
     format: "file",
   },
+  creation?: EvidenceCreationOptions,
 ): Evidence =>
   createEvidence(
     {
@@ -40,6 +42,7 @@ export const observedFileEvidence = (
         ...additionalLocations,
       ],
     },
+    creation,
   );
 
 export const observedFileEvidenceFor =

@@ -2,7 +2,12 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterAll, expect, it } from "vitest";
+import { afterAll, expect, it, onTestFinished, vi } from "vitest";
+import { readApplicationGraph } from "../../../src/application/javascript/JavaScriptApplicationEvidenceGraph.js";
+import * as sourceToBundleReference from "../../../src/application/javascript/SourceToBundleReference.js";
+import { compareSourceToBundle } from "../../support/sourceToBundle.js";
+import * as sourceToBundleSignals from "../../../src/domain/javascript/sourceToBundleSignals.js";
+import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
@@ -17,123 +22,265 @@ import { analyzeJavaScriptApplication } from "../../support/javascriptApplicatio
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
 
-it.each(["compact"] as const)(
-  "selects real source-map correspondence with stable identities and full parent retention (%s)",
-  async (profile) => {
-    const { root, path, reference, session, client, inputs, call } =
-      await comparisonFixture(profile);
-    const parent = await call("compare_source_to_bundle", inputs);
-    const full = sourceToBundleComparisonResultSchema.parse(
-      parent.normalized_result,
-    );
-    expect(full.summary).toMatchObject({ split: 1, unknown: 2 });
-    expect(parent.confidence).toBe("inferred");
-    const fileParent = await call("compare_source_to_bundle", {
-      ...inputs,
-      reference: { kind: "file", path },
-    });
-    expect(fileParent.normalized_result).toEqual(parent.normalized_result);
-    expect(fileParent.parameters.reference_source).toEqual({
-      kind: "file",
-      path,
-      requested_path: path,
-    });
-    expect(fileParent.evidence_id).not.toBe(parent.evidence_id);
-    const secondPath = join(root, "same-graph.json");
-    await writeFile(secondPath, JSON.stringify(reference.value));
-    const secondParent = await call("compare_source_to_bundle", {
-      ...inputs,
-      reference: { kind: "file", path: secondPath },
-    });
-    expect(secondParent.normalized_result).toEqual(parent.normalized_result);
-    expect(secondParent.evidence_id).not.toBe(fileParent.evidence_id);
-    const summary = await call("compare_source_to_bundle", {
-      ...inputs,
-      view: { kind: "summary" },
-    });
-    expect(summary.confidence).toBe("inferred");
-    expect(summary.normalized_result).toMatchObject({
-      kind: "summary",
-      parent_evidence_id: parent.evidence_id,
-      summary: { summary: full.summary, source_coverage: full.coverage },
-    });
-    const { tools } = await client.listTools();
-    const ajv = schemaValidation.assertions;
-    const comparisonTool = tools.find(
-      (tool) => tool.name === "compare_source_to_bundle",
-    )!;
-    const viewTool = tools.find(
-      (tool) => tool.name === "inspect_analysis_view",
-    )!;
-    for (const tool of [comparisonTool, viewTool]) {
-      expect(ajv.validateSchema(tool.inputSchema)).toBe(true);
-      const outputSchema: Record<string, unknown> = canonicalOutputSchema(
-        tool.name,
-      );
-      expect(ajv.validateSchema(outputSchema)).toBe(true);
-    }
-    const request = {
-      kind: "source-to-bundle",
-      collection: "mappings",
-      source_paths: ["src/a.js"],
-      fields: ["status", "candidate_count"],
-      limit: 1,
-    };
-    expect(
-      ajv.validate(comparisonTool.inputSchema, { ...inputs, view: request }),
-    ).toBe(true);
-    const selected = await call("compare_source_to_bundle", {
-      ...inputs,
-      reference: { kind: "file", path },
-      view: request,
-    });
+it("selects real source-map correspondence with stable identities and full parent retention", async () => {
+  const { root, path, reference, session, client, inputs, call } =
+    await comparisonFixture();
+  const parent = await call("compare_source_to_bundle", inputs);
+  const full = sourceToBundleComparisonResultSchema.parse(
+    parent.normalized_result,
+  );
+  expect(full.summary).toMatchObject({ split: 1, unknown: 2 });
+  expect(parent.confidence).toBe("inferred");
+  const fileParent = await call("compare_source_to_bundle", {
+    ...inputs,
+    reference: { kind: "file", path },
+  });
+  expect(fileParent.normalized_result).toEqual(parent.normalized_result);
+  expect(fileParent.parameters.reference_source).toEqual({
+    kind: "file",
+    path,
+    requested_path: path,
+  });
+  expect(fileParent.evidence_id).not.toBe(parent.evidence_id);
+  const secondPath = join(root, "same-graph.json");
+  await writeFile(secondPath, JSON.stringify(reference.value));
+  const secondParent = await call("compare_source_to_bundle", {
+    ...inputs,
+    reference: { kind: "file", path: secondPath },
+  });
+  expect(secondParent.normalized_result).toEqual(parent.normalized_result);
+  expect(secondParent.evidence_id).not.toBe(fileParent.evidence_id);
+  const summary = await call("compare_source_to_bundle", {
+    ...inputs,
+    view: { kind: "summary" },
+  });
+  expect(summary.confidence).toBe("inferred");
+  expect(summary.normalized_result).toMatchObject({
+    kind: "summary",
+    parent_evidence_id: parent.evidence_id,
+    summary: { summary: full.summary, source_coverage: full.coverage },
+  });
+  const { tools } = await client.listTools();
+  const ajv = schemaValidation.assertions;
+  const comparisonTool = tools.find(
+    (tool) => tool.name === "compare_source_to_bundle",
+  )!;
+  const viewTool = tools.find((tool) => tool.name === "inspect_analysis_view")!;
+  for (const tool of [comparisonTool, viewTool]) {
+    expect(ajv.validateSchema(tool.inputSchema)).toBe(true);
     const outputSchema: Record<string, unknown> = canonicalOutputSchema(
-      comparisonTool.name,
+      tool.name,
     );
-    expect(ajv.validate(outputSchema, selected)).toBe(true);
-    expect(selected.confidence).toBe("inferred");
-    const page = analysisViewResultSchema.parse(selected.normalized_result);
-    expect(page).toMatchObject({
-      kind: "source-to-bundle",
-      parent_evidence_id: fileParent.evidence_id,
-      source_coverage: full.coverage,
-      items: [
-        {
-          mapping_id: full.items[0]!.mapping_id,
-          source_index: 0,
-          source_path: "src/a.js",
-          status: "split",
-          candidate_count: 2,
-        },
-      ],
-      coverage: { total: 1, exhausted: true },
-    });
-    expect(session.evidenceById(fileParent.evidence_id)).toEqual(fileParent);
-    const source = {
-      kind: "retained-evidence",
-      evidence_id: fileParent.evidence_id,
-    };
-    for (const view of [{ kind: "summary" }, request])
-      expect(
-        (await call("inspect_analysis_view", { source, view })).confidence,
-      ).toBe("inferred");
-    await assertRetainedPages(call, source, request, full);
-    await writeFile(
-      path,
-      JSON.stringify({ ...reference.value, root_sha256: "0".repeat(64) }),
-    );
-    await expectReferenceRefusals({
-      client,
-      inputs,
-      root,
-      path,
-      source,
-      request,
-    });
-  },
-);
+    expect(ajv.validateSchema(outputSchema)).toBe(true);
+  }
+  const request = {
+    kind: "source-to-bundle",
+    collection: "mappings",
+    source_paths: ["src/a.js"],
+    fields: ["status", "candidate_count"],
+    limit: 1,
+  };
+  expect(
+    ajv.validate(comparisonTool.inputSchema, { ...inputs, view: request }),
+  ).toBe(true);
+  const selected = await call("compare_source_to_bundle", {
+    ...inputs,
+    reference: { kind: "file", path },
+    view: request,
+  });
+  const outputSchema: Record<string, unknown> = canonicalOutputSchema(
+    comparisonTool.name,
+  );
+  expect(ajv.validate(outputSchema, selected)).toBe(true);
+  expect(selected.confidence).toBe("inferred");
+  const page = analysisViewResultSchema.parse(selected.normalized_result);
+  expect(page).toMatchObject({
+    kind: "source-to-bundle",
+    parent_evidence_id: fileParent.evidence_id,
+    source_coverage: full.coverage,
+    items: [
+      {
+        mapping_id: full.items[0]!.mapping_id,
+        source_index: 0,
+        source_path: "src/a.js",
+        status: "split",
+        candidate_count: 2,
+      },
+    ],
+    coverage: { total: 1, exhausted: true },
+  });
+  expect(session.evidenceById(fileParent.evidence_id)).toEqual(fileParent);
+  const source = {
+    kind: "retained-evidence",
+    evidence_id: fileParent.evidence_id,
+  };
+  for (const view of [{ kind: "summary" }, request])
+    expect(
+      (await call("inspect_analysis_view", { source, view })).confidence,
+    ).toBe("inferred");
+  await assertRetainedPages(call, source, request, full);
+  await writeFile(
+    path,
+    JSON.stringify({ ...reference.value, root_sha256: "0".repeat(64) }),
+  );
+  await expectReferenceRefusals({
+    client,
+    inputs,
+    root,
+    path,
+    source,
+    request,
+  });
+});
 
-const comparisonFixture = async (profile: "compact") => {
+it("does not start comparison when cancelled after reading the saved reference", async () => {
+  const { path, session, client, inputs, call } = await comparisonFixture();
+  const controller = new AbortController();
+  let queuedCancellation: NodeJS.Immediate | undefined;
+  const resolveReference =
+    sourceToBundleReference.resolveSourceToBundleReference;
+  const resolved = vi
+    .spyOn(sourceToBundleReference, "resolveSourceToBundleReference")
+    .mockImplementationOnce(async (...args) => {
+      const result = await resolveReference(...args);
+      if (result.ok)
+        queuedCancellation = setImmediate(() =>
+          controller.abort(new Error("cancelled after loading the reference")),
+        );
+      return result;
+    });
+  const scored = vi.spyOn(
+    sourceToBundleSignals,
+    "scoreSourceToBundleCandidate",
+  );
+  const partial = vi.spyOn(
+    ToolResultDelivery.prototype,
+    "toPartialErrorToolResult",
+  );
+  onTestFinished(() => {
+    if (queuedCancellation !== undefined) clearImmediate(queuedCancellation);
+    controller.abort();
+    resolved.mockRestore();
+    scored.mockRestore();
+    partial.mockRestore();
+  });
+  const args = { ...inputs, reference: { kind: "file", path } };
+  const outcome = await client
+    .callTool(
+      { name: "compare_source_to_bundle", arguments: args },
+      { signal: controller.signal },
+    )
+    .then(
+      () => "fulfilled",
+      (error: unknown) => error,
+    );
+  expect(resolved).toHaveBeenCalledTimes(1);
+  expect(scored).not.toHaveBeenCalled();
+  expect(outcome).toMatchObject({
+    code: "REQUEST_TIMEOUT",
+    message: expect.stringContaining("cancelled after loading the reference"),
+  });
+  await expect
+    .poll(() => partial.mock.calls[0]?.[0])
+    .toMatchObject({
+      _tag: "AnalysisCancelledError",
+      operation: "compare_source_to_bundle",
+    });
+  expect(
+    session.evidenceInspectionRecords("compare_source_to_bundle").records,
+  ).toEqual([]);
+  expect(
+    session.evidenceForAnalysis(inputs.application.evidence_id),
+  ).toBeDefined();
+
+  await client.ping();
+  const retry = await call("compare_source_to_bundle", args);
+  expect(scored.mock.calls.length).toBeGreaterThan(0);
+  expect(
+    sourceToBundleComparisonResultSchema.parse(retry.normalized_result),
+  ).toMatchObject({ summary: { split: 1, unknown: 2 } });
+});
+
+it("stops scoring candidates when an in-progress comparison is cancelled", async () => {
+  const { session, client, inputs, call, reference } =
+    await comparisonFixture();
+  const controller = new AbortController();
+  const reason = "cancelled during source-to-bundle scoring";
+  const score = sourceToBundleSignals.scoreSourceToBundleCandidate;
+  const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+  const partial = vi.spyOn(
+    ToolResultDelivery.prototype,
+    "toPartialErrorToolResult",
+  );
+  let queuedCancellation: NodeJS.Immediate | undefined;
+  const scored = vi
+    .spyOn(sourceToBundleSignals, "scoreSourceToBundleCandidate")
+    .mockImplementationOnce((...args) => {
+      const candidate = score(...args);
+      clock.mockReturnValue(100);
+      queuedCancellation = setImmediate(() =>
+        controller.abort(new Error(reason)),
+      );
+      return candidate;
+    });
+  onTestFinished(() => {
+    if (queuedCancellation !== undefined) clearImmediate(queuedCancellation);
+    controller.abort();
+    clock.mockRestore();
+    scored.mockRestore();
+    partial.mockRestore();
+  });
+
+  const outcome = await client
+    .callTool(
+      { name: "compare_source_to_bundle", arguments: inputs },
+      { signal: controller.signal },
+    )
+    .then(
+      () => "fulfilled",
+      (error: unknown) => error,
+    );
+  expect(scored).toHaveBeenCalledTimes(1);
+  expect(outcome).toMatchObject({
+    code: "REQUEST_TIMEOUT",
+    message: expect.stringContaining(reason),
+  });
+  await expect
+    .poll(() => partial.mock.calls[0]?.[0])
+    .toMatchObject({
+      _tag: "AnalysisCancelledError",
+      operation: "compare_source_to_bundle",
+    });
+  expect(
+    session.evidenceInspectionRecords("compare_source_to_bundle").records,
+  ).toEqual([]);
+  const source = readApplicationGraph(
+    "compare_source_to_bundle",
+    session.evidenceForAnalysis(inputs.application.evidence_id),
+  );
+  if (!source.ok) throw source.error;
+
+  await client.ping();
+  const retry = await call("compare_source_to_bundle", inputs);
+  expect(scored.mock.calls.length).toBeGreaterThan(2);
+  const result = sourceToBundleComparisonResultSchema.parse(
+    retry.normalized_result,
+  );
+  expect(result).toMatchObject({ summary: { split: 1, unknown: 2 } });
+  const { evidence, graph, rootArtifactSha256 } = source.value;
+  expect(result).toEqual(
+    compareSourceToBundle({
+      reference: reference.value,
+      application: {
+        evidenceId: evidence.evidence_id,
+        graph,
+        rootArtifactSha256,
+      },
+    }),
+  );
+});
+
+const comparisonFixture = async () => {
   const root = await createTestTempDirectory("rea-source-view-");
   const previous = join(root, "previous"),
     current = join(root, "current");
@@ -182,9 +329,6 @@ const comparisonFixture = async (profile: "compact") => {
     session,
     clientIdentity: { name: "source-view", version: "1" },
     schemaValidator: schemaValidation,
-    serverOptions: {
-      environment: { ...process.env, REA_MCP_INPUT_SCHEMA_PROFILE: profile },
-    },
   });
   expect(session.recordEvidence(application.value).ok).toBe(true);
   const inputs = {

@@ -1,6 +1,9 @@
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { AuditdLogArtifactReader } from "./AuditdLogArtifactReader.js";
+import { ARTIFACT_CLASSIFICATION_PREFIX_BYTES } from "./ArtifactClassificationProbe.js";
 import {
   AUDITD_RETAINED_EVENT_TYPE_LIMIT,
   AUDITD_RETAINED_OMITTED_TYPE_LIMIT,
@@ -9,6 +12,8 @@ import {
 } from "../domain/linux/auditdLog.js";
 import { ArtifactReaderFailure } from "../resources/ArtifactReader.js";
 import { collectEntriesWithCoverage } from "../../tests/fixtures/artifactEntries.js";
+import { inventoryArtifact } from "../../tests/fixtures/artifactInventory.js";
+import { classifyArtifactBytesAtPath } from "../../tests/fixtures/artifactClassification.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 
 const record = (
@@ -23,18 +28,17 @@ const record = (
 const writeLog = (name: string, text: string | Uint8Array): Promise<string> =>
   createTestTempFile("rea-auditd-", name, text);
 
-const metadataOf = async (text: string) => {
-  const reader = new AuditdLogArtifactReader(await writeLog("audit.log", text));
-  try {
-    const { coverage } = await collectEntriesWithCoverage(reader);
-    const limitations = coverage.flatMap((traversal) => traversal.limitations);
-    const metadata = reader.formatMetadata();
-    if (metadata?.kind !== "auditd-log")
-      throw new Error("Expected auditd-log metadata");
-    return { ...metadata, limitations };
-  } finally {
-    await reader.close();
-  }
+const metadataOf = async (data: string | Uint8Array) => {
+  const reader = closedAfterTest(
+    new AuditdLogArtifactReader(await writeLog("audit.log", data)),
+  );
+  const { entries, coverage } = await collectEntriesWithCoverage(reader);
+  expect(entries).toHaveLength(0);
+  const limitations = coverage.flatMap((traversal) => traversal.limitations);
+  const metadata = reader.formatMetadata();
+  if (metadata?.kind !== "auditd-log")
+    throw new Error("Expected auditd-log metadata");
+  return { ...metadata, limitations };
 };
 
 const EXECUTION_EVENT = [
@@ -258,21 +262,10 @@ const NON_UTF8 = Buffer.from([
 ]);
 
 it("keeps records with distinct non-UTF-8 bodies apart", async () => {
-  const path = await writeLog("audit.log", NON_UTF8);
-  const reader = new AuditdLogArtifactReader(path);
-  try {
-    for await (const _entry of reader.entries()) {
-      // The log declares no members; the root occurrence is the inventory.
-    }
-    const metadata = reader.formatMetadata();
-    if (metadata?.kind !== "auditd-log")
-      throw new Error("Expected auditd-log metadata");
-    const [event] = metadata.events;
-    expect(event?.duplicate_record_count).toBe(0);
-    expect(event?.record_types).toEqual([{ type: "USER", count: 2 }]);
-  } finally {
-    await reader.close();
-  }
+  const metadata = await metadataOf(NON_UTF8);
+  const [event] = metadata.events;
+  expect(event?.duplicate_record_count).toBe(0);
+  expect(event?.record_types).toEqual([{ type: "USER", count: 2 }]);
 });
 
 it("counts a contiguous tail event once past the retained window", async () => {
@@ -318,9 +311,26 @@ it("reports a single tail event split into runs as an upper bound, not a lower b
     record("SYSCALL", 1700000000, 100, 1000, "success=yes"),
     record("EXECVE", 1700000000, 200, 5000, "argc=1 a0=whoami"),
   );
-  const metadata = await metadataOf(`${lines.join("\n")}\n`);
+  const inventory = await inventoryArtifact(
+    await writeLog("audit.log", `${lines.join("\n")}\n`),
+  );
+  const metadata = inventory.occurrences[0]?.format_metadata;
+  if (metadata?.kind !== "auditd-log")
+    throw new Error("Expected auditd-log metadata");
   expect(metadata.event_count_upper_bound).toBe(true);
   expect(metadata.event_count_lower_bound).toBe(false);
+  expect(metadata.event_count).toBe(4098);
+  expect(metadata.events[0]?.interleaved).toBe(true);
+  expect(metadata.interleaved_event_count).toBe(1);
+  expect(metadata.events[0]?.duplicate_record_count).toBe(1);
+  expect(metadata.duplicate_record_count).toBe(1);
+  const retained = "the first 4096 distinct events in file order";
+  expect(inventory.limitations).toContainEqual(
+    expect.stringContaining(`checks cover only ${retained}`),
+  );
+  expect(inventory.limitations).toContainEqual(
+    expect.stringContaining(`outside ${retained}`),
+  );
 });
 
 it("names the type sample omission for a wide event", async () => {
@@ -405,24 +415,11 @@ it("keeps headers that differ only in invalid bytes as distinct events", async (
       Buffer.from([nodeSuffix]),
       Buffer.from(" type=SYSCALL msg=audit(1700000000.100:1000): x=1\n"),
     ]);
-  const path = await createTestTempFile(
-    "rea-auditd-bytes-",
-    "audit.log",
+  const metadata = await metadataOf(
     Buffer.concat([lineWith(0x80), lineWith(0x81)]),
   );
-  const reader = new AuditdLogArtifactReader(path);
-  try {
-    for await (const _entry of reader.entries()) {
-      // No members.
-    }
-    const metadata = reader.formatMetadata();
-    if (metadata?.kind !== "auditd-log")
-      throw new Error("Expected auditd-log metadata");
-    expect(metadata.malformed_line_count).toBe(0);
-    expect(metadata.event_count).toBe(2);
-  } finally {
-    await reader.close();
-  }
+  expect(metadata.malformed_line_count).toBe(0);
+  expect(metadata.event_count).toBe(2);
 });
 
 it("bounds the omitted-label set of one event and reports a lower bound", async () => {
@@ -455,9 +452,7 @@ it("bounds the omitted-label set of one event and reports a lower bound", async 
 });
 
 it("reports UTF-8 header text as written and raw bytes when it is not UTF-8", async () => {
-  const path = await createTestTempFile(
-    "rea-auditd-text-",
-    "audit.log",
+  const metadata = await metadataOf(
     Buffer.concat([
       Buffer.from(
         "node=hôte type=SYSCALL msg=audit(1700000000.100:1000): x=1\n",
@@ -469,31 +464,20 @@ it("reports UTF-8 header text as written and raw bytes when it is not UTF-8", as
       Buffer.from("échec sans en-tête\n", "utf8"),
     ]),
   );
-  const reader = new AuditdLogArtifactReader(path);
-  try {
-    for await (const _entry of reader.entries()) {
-      // No members.
-    }
-    const metadata = reader.formatMetadata();
-    if (metadata?.kind !== "auditd-log")
-      throw new Error("Expected auditd-log metadata");
-    const [utf8, invalid] = metadata.events;
-    expect(utf8).toMatchObject({
-      node: "hôte",
-      event_id: "h%C3%B4te 1700000000.100:1000",
-    });
-    expect(utf8).not.toHaveProperty("node_hex");
-    expect(invalid).toMatchObject({
-      node_hex: "68ff",
-      event_id: "h%FF 1700000000.101:1001",
-    });
-    expect(metadata.malformed_lines[0]).toMatchObject({
-      excerpt: "échec sans en-tête",
-    });
-    expect(metadata.malformed_lines[0]).not.toHaveProperty("excerpt_hex");
-  } finally {
-    await reader.close();
-  }
+  const [utf8, invalid] = metadata.events;
+  expect(utf8).toMatchObject({
+    node: "hôte",
+    event_id: "h%C3%B4te 1700000000.100:1000",
+  });
+  expect(utf8).not.toHaveProperty("node_hex");
+  expect(invalid).toMatchObject({
+    node_hex: "68ff",
+    event_id: "h%FF 1700000000.101:1001",
+  });
+  expect(metadata.malformed_lines[0]).toMatchObject({
+    excerpt: "échec sans en-tête",
+  });
+  expect(metadata.malformed_lines[0]).not.toHaveProperty("excerpt_hex");
 });
 
 it("judges record order within each node rather than across hosts", async () => {
@@ -539,55 +523,144 @@ it("samples a bounded window of events while totals cover the whole file", async
   expect(metadata.omitted_events).toBe(8);
 });
 
-it("refuses a file with no auditd record as malformed", async () => {
-  const reader = new AuditdLogArtifactReader(
-    await writeLog("notes.txt", "just some text\nand more text\n"),
+it("reports a record header cut before its event identity as truncated", async () => {
+  const path = await writeLog(
+    "cut-header.log",
+    "type=SYSCALL msg=audit(1748451600.321:7",
   );
-  await expect(async () => {
-    for await (const _entry of reader.entries()) {
-      // No members; the parse itself must fail.
-    }
-  }).rejects.toBeInstanceOf(ArtifactReaderFailure);
-  await reader.close();
+  const reader = new AuditdLogArtifactReader(path);
+  try {
+    await expect(
+      reader.entries()[Symbol.asyncIterator]().next(),
+    ).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "auditd-log",
+      },
+    });
+  } finally {
+    await reader.close();
+  }
+  await expect(inventoryArtifact(path)).rejects.toMatchObject({
+    reason: "truncated",
+    parseFailure: {
+      kind: "truncated",
+      format: "auditd-log",
+    },
+  });
+});
+
+it("keeps complete events when the final auditd header is cut", async () => {
+  const tail = "type=SYSCALL msg=audit(1748451600.321:8";
+  const metadata = await metadataOf(
+    record("SYSCALL", 1748451600, 321, 7, "success=yes") + "\n" + tail,
+  );
+  expect(metadata.record_count).toBe(1);
+  expect(metadata.events.map((event) => event.event_id)).toEqual([
+    "1748451600.321:7",
+  ]);
+  expect(metadata.malformed_lines).toMatchObject([{ line: 2, excerpt: tail }]);
+  expect(metadata.trailing_bytes).toBe(tail.length);
+});
+
+it.each([
+  [
+    "a newline-terminated cut header",
+    "type=SYSCALL msg=audit(1748451600.321:7\n",
+  ],
+  [
+    "a newline-terminated cut header before a complete record",
+    `type=SYSCALL msg=audit(1748451600.321:7\n${record("SYSCALL", 1748451600, 321, 8, "success=yes")}\n`,
+  ],
+])("recognizes an auditd log whose first line is %s", async (_label, text) => {
+  expect(classifyArtifactBytesAtPath("audit.log", Buffer.from(text))).toEqual({
+    kind: "resource",
+    format: "auditd-log",
+  });
+});
+
+it("does not treat the end of the classification probe as an auditd line boundary", () => {
+  const suffix = " msg=audit(1748451600.321:7";
+  const type = "X".repeat(
+    ARTIFACT_CLASSIFICATION_PREFIX_BYTES - "type=".length - suffix.length,
+  );
+  const prefix = Buffer.from(`type=${type}${suffix}`);
+  const file = Buffer.concat([prefix, Buffer.from(" malformed remainder\n")]);
+  expect(
+    classifyArtifactBytesAtPath("audit.log", prefix, file.length),
+  ).toMatchObject({ format: "file" });
+});
+
+it("rejects a log that holds only a newline-terminated cut header", async () => {
+  const path = await writeLog(
+    "only-cut-header.log",
+    "type=SYSCALL msg=audit(1748451600.321:7\n",
+  );
+  await expect(inventoryArtifact(path)).rejects.toMatchObject({
+    reason: "malformed",
+    parseFailure: { kind: "malformed", format: "auditd-log" },
+  });
+});
+
+it("keeps later records and reports unknown coverage after a cut first header", async () => {
+  const path = await writeLog(
+    "cut-first-header.log",
+    `type=SYSCALL msg=audit(1748451600.321:7\n${record("SYSCALL", 1748451600, 321, 8, "success=yes")}\n`,
+  );
+  const inventory = await inventoryArtifact(path);
+  expect(inventory.manifest.root_format).toBe("auditd-log");
+  expect(inventory.coverage.status).toBe("unknown");
+  expect(inventory.limitations).toContainEqual(
+    expect.stringMatching(/1 line\(s\) are not auditd records/iu),
+  );
+});
+
+it.each(["123:7", "123.:7", "123)", "123.4:9\n"])(
+  "reports %j as malformed where a complete header cannot be recovered",
+  async (suffix) => {
+    await expect(
+      metadataOf("type=SYSCALL msg=audit(" + suffix),
+    ).rejects.toMatchObject({
+      reason: "malformed",
+    });
+  },
+);
+
+it("refuses a file with no auditd record as malformed", async () => {
+  const reader = closedAfterTest(
+    new AuditdLogArtifactReader(
+      await writeLog("notes.txt", "just some text\nand more text\n"),
+    ),
+  );
+  const first = reader.entries()[Symbol.asyncIterator]().next();
+  await expect(first).rejects.toBeInstanceOf(ArtifactReaderFailure);
+  await expect(first).rejects.toMatchObject({ reason: "malformed" });
 });
 
 it("bounds retained event state and reports the window in its limitations", async () => {
   const lines = Array.from({ length: 5000 }, (_unused, index) =>
     record("SYSCALL", 1700000000, 100, 1000 + index, "success=yes"),
   );
-  const reader = new AuditdLogArtifactReader(
-    await writeLog("audit.log", `${lines.join("\n")}\n`),
-  );
-  try {
-    for await (const _entry of reader.entries()) {
-      // No members; the parse itself builds the inventory.
-    }
-    const metadata = reader.formatMetadata();
-    if (metadata?.kind !== "auditd-log")
-      throw new Error("Expected auditd-log metadata");
-    expect(metadata.event_count).toBe(5000);
-    expect(metadata.events).toHaveLength(32);
-    expect(metadata.omitted_events).toBe(4968);
-  } finally {
-    await reader.close();
-  }
+  const metadata = await metadataOf(`${lines.join("\n")}\n`);
+  expect(metadata.event_count).toBe(5000);
+  expect(metadata.events).toHaveLength(32);
+  expect(metadata.omitted_events).toBe(4968);
 });
 
 it("reports cancellation requested from the coverage callback", async () => {
-  const reader = new AuditdLogArtifactReader(
-    await writeLog("audit.log", `${EXECUTION_EVENT}\n`),
+  const reader = closedAfterTest(
+    new AuditdLogArtifactReader(
+      await writeLog("audit.log", `${EXECUTION_EVENT}\n`),
+    ),
   );
   const controller = new AbortController();
-  try {
-    const entries = reader
-      .entries(controller.signal, {
-        onCoverage: () => controller.abort(),
-      })
-      [Symbol.asyncIterator]();
-    await expect(entries.next()).rejects.toMatchObject({ reason: "cancelled" });
-  } finally {
-    await reader.close();
-  }
+  const entries = reader
+    .entries(controller.signal, {
+      onCoverage: () => controller.abort(),
+    })
+    [Symbol.asyncIterator]();
+  await expect(entries.next()).rejects.toMatchObject({ reason: "cancelled" });
 });
 
 it("reports no members to open", async () => {
@@ -610,4 +683,32 @@ it("reports no members to open", async () => {
     }),
   ).rejects.toBeInstanceOf(ArtifactReaderFailure);
   await reader.close();
+});
+
+it("refuses a log above the selected file size and reads it at the measured size", async () => {
+  const text = `${record("CWD", 1700000000, 123, 1000, 'cwd="/root"')}\n`;
+  const path = await writeLog("audit.log", text);
+  const size = Buffer.byteLength(text);
+  const inspect = async (file_bytes: number) => {
+    const reader = new AuditdLogArtifactReader(path, undefined, { file_bytes });
+    try {
+      await collectEntriesWithCoverage(reader);
+      return reader.formatMetadata();
+    } finally {
+      await reader.close();
+    }
+  };
+  await expect(inspect(size - 1)).rejects.toMatchObject({
+    reason: "limit",
+    boundary: "file-size",
+    readerLimit: {
+      parameter: "artifact_limits.auditd_log.file_bytes",
+      effective_value: size - 1,
+      required_value: size,
+      maximum: Number.MAX_SAFE_INTEGER,
+      applies_at: "next_operation",
+      can_increase: true,
+    },
+  });
+  expect(await inspect(size)).toMatchObject({ line_count: 1 });
 });

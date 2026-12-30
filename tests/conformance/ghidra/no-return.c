@@ -62,18 +62,13 @@ void rea_unwind(void *p) { _Unwind_Resume(p); }
 void rea_local_stop(void) { __builtin_trap(); }
 int rea_local_return(void) { return 1658; }
 
-/* Computed calls to a local no-return function; never executed. Inline
- * assembly fixes the target in the instruction stream, as a RISC-V auipc+jalr
- * pair does, so only the probe's injected state tells these callers apart. */
 #define REA_TEXT(value) #value
 #define REA_STRING(value) REA_TEXT(value)
 #define REA_SYMBOL(name) REA_STRING(__USER_LABEL_PREFIX__) #name
-/* REA_ADDRESS loads a symbol's address from constants in the instruction stream. */
 #if defined(__x86_64__)
 #define REA_ADDRESS(reg, name) "leaq " REA_SYMBOL(name) "(%%rip), %%" reg "\n\t"
 #define REA_CALL "call *%%rax"
 #define REA_CLOBBERS "rax", "rcx", "memory"
-/* cmove's p-code is a CBRANCH over the COPY, so the call may use either address. */
 #define REA_SELECT "testl %k0, %k0\n\t" REA_ADDRESS("rax", rea_computed_return) \
     REA_ADDRESS("rcx", rea_computed_stop) "cmoveq %%rcx, %%rax\n\t"
 #elif defined(__aarch64__)
@@ -112,14 +107,12 @@ void rea_constant_call_overridden(void) {
     REA_CONSTANT_CALL(rea_computed_stop);
     rea_after_call++;
 }
-/* A writable slot: its initial value is only one of the targets it can hold. */
 static void (*rea_stop_hook)(void) = rea_computed_stop;
 void rea_set_stop_hook(void (*hook)(void)) { rea_stop_hook = hook; }
 void rea_hook_call(void) {
     rea_stop_hook();
     rea_after_call++;
 }
-/* Only a zero code selects the no-return address. */
 void rea_conditional_call(int code) {
     REA_CONDITIONAL_CALL(code);
     rea_after_call++;

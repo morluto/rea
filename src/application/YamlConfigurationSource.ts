@@ -20,6 +20,11 @@ import { countValues } from "../domain/valueCounts.js";
 import { preserveYamlAliasValues } from "./YamlConfigurationAliases.js";
 import { retainYamlSequenceAnnotations } from "./YamlSequenceAnnotations.js";
 
+export const yamlConfigurationStringOptions = {
+  lineWidth: 0,
+  doubleQuotedAsJSON: true,
+};
+
 export const yamlNumericValuesEqual = (
   left: bigint | number,
   right: bigint | number,
@@ -146,24 +151,29 @@ export const editYamlConfigurationMember = (
   document.setIn(
     sourcePath,
     isMap(previous) || isSeq(previous)
-      ? retainYamlConfigurationSource(
-          previous,
-          document.createNode(value),
-          retained,
+      ? retainYamlConfigurationSource(previous, document.createNode(value), {
+          retainedSources: retained,
           document,
-        )
+          aliasValues,
+        })
       : value,
   );
   materializeUnresolvedYamlAliases(document, aliasValues);
   return true;
 };
 
+interface YamlSourceContext {
+  readonly retainedSources: ReadonlySet<Node>;
+  readonly document: Document;
+  readonly aliasValues: ReadonlyMap<Alias, YamlAliasBinding>;
+}
+
 const retainYamlConfigurationSource = (
   previous: unknown,
   next: Node,
-  retainedSources: ReadonlySet<Node>,
-  document: Document,
+  context: YamlSourceContext,
 ): Node => {
+  const { retainedSources, document } = context;
   if (
     (isMap(previous) || isSeq(previous)) &&
     ((isMap(previous) && isMap(next)) || (isSeq(previous) && isSeq(next)))
@@ -202,9 +212,9 @@ const retainYamlConfigurationSource = (
       next.spaceBefore = previous.spaceBefore;
   }
   if (isMap(previous) && isMap(next)) {
-    retainYamlMapSource(previous, next, retainedSources, document);
+    retainYamlMapSource(previous, next, context);
   } else if (isSeq(previous) && isSeq(next)) {
-    retainYamlSequenceSource(previous, next, retainedSources, document);
+    retainYamlSequenceSource(previous, next, context);
   }
   return next;
 };
@@ -212,20 +222,23 @@ const retainYamlConfigurationSource = (
 const retainYamlSequenceSource = (
   previous: YAMLSeq,
   next: YAMLSeq,
-  retainedSources: ReadonlySet<Node>,
-  document: Document,
+  context: YamlSourceContext,
 ): void => {
   const retain = (source: unknown, target: Node) =>
-    retainYamlConfigurationSource(source, target, retainedSources, document);
+    retainYamlConfigurationSource(source, target, context);
+  const stringValue = (item: unknown): unknown => {
+    const scalar = isAlias(item) ? context.aliasValues.get(item)?.target : item;
+    return isScalar(scalar) ? scalar.value : undefined;
+  };
   const stringItems = (items: readonly unknown[]) =>
-    items.every((item) => isScalar(item) && typeof item.value === "string");
+    items.every((item) => typeof stringValue(item) === "string");
   if (stringItems(previous.items) && stringItems(next.items)) {
     retainYamlSequenceAnnotations(
       previous,
       next,
-      (item) => (isScalar(item) ? item.value : undefined),
+      stringValue,
       retain,
-      (source) => !retainedSources.has(source),
+      (source) => !context.retainedSources.has(source),
     );
     return;
   }
@@ -236,7 +249,7 @@ const retainYamlSequenceSource = (
 
 const resolvedStringKeys = (
   map: YAMLMap,
-  document: Document,
+  aliasValues: YamlSourceContext["aliasValues"],
 ): Map<(typeof map.items)[number], string> => {
   const resolved = new Map<(typeof map.items)[number], string>();
   const aliased = new Map<(typeof map.items)[number], string>();
@@ -244,7 +257,7 @@ const resolvedStringKeys = (
     if (isScalar(pair.key) && typeof pair.key.value === "string")
       resolved.set(pair, pair.key.value);
     else if (isAlias(pair.key)) {
-      const target = pair.key.resolve(document);
+      const target = aliasValues.get(pair.key)?.target;
       if (isScalar(target) && typeof target.value === "string")
         aliased.set(pair, target.value);
     }
@@ -258,15 +271,13 @@ const resolvedStringKeys = (
 const retainYamlMapSource = (
   previous: YAMLMap,
   next: YAMLMap,
-  retainedSources: ReadonlySet<Node>,
-  document: Document,
+  context: YamlSourceContext,
 ): void => {
-  const hasMerges = retainYamlMergeSources(previous, next, document);
+  const hasMerges = retainYamlMergeSources(previous, next, context.document);
   const { hasSourceOnlyKeys, entries } = retainProjectedYamlKeys(
     previous,
     next,
-    retainedSources,
-    document,
+    context,
   );
   const positions =
     hasSourceOnlyKeys || hasMerges
@@ -285,19 +296,13 @@ const retainYamlMapSource = (
     pair.key = isAlias(prior.key)
       ? prior.key
       : isNode(pair.key)
-        ? retainYamlConfigurationSource(
-            prior.key,
-            pair.key,
-            retainedSources,
-            document,
-          )
+        ? retainYamlConfigurationSource(prior.key, pair.key, context)
         : prior.key;
     if (isNode(pair.value))
       pair.value = retainYamlConfigurationSource(
         prior.value,
         pair.value,
-        retainedSources,
-        document,
+        context,
       );
   }
   if (positions !== undefined) {
@@ -359,13 +364,12 @@ const retainYamlMergeSources = (
 const retainProjectedYamlKeys = (
   previous: YAMLMap,
   next: YAMLMap,
-  retainedSources: ReadonlySet<Node>,
-  document: Document,
+  { retainedSources, document, aliasValues }: YamlSourceContext,
 ) => {
   const groups = new Map<string, typeof previous.items>();
   const sourceOnlyGroups = new Map<string, typeof previous.items>();
   const entries = new Map<string, (typeof previous.items)[number]>();
-  const stringKeys = resolvedStringKeys(previous, document);
+  const stringKeys = resolvedStringKeys(previous, aliasValues);
   for (const pair of previous.items) {
     if (isYamlMergeKey(pair.key)) continue;
     let key: string;

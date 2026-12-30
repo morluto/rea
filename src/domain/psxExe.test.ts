@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { recognizeFullBuffer as recognize } from "../../tests/fixtures/artifactFormatRecognition.js";
 import { psxExeMetadataSchema } from "./formatMetadata/psxExeMetadata.js";
-import { parsePsxExe } from "./psxExe.js";
+import { parsePsxExe, PSX_EXE_MAGIC } from "./psxExe.js";
 import { psxExe } from "./psxExe.fixture.js";
 
 const parse = (exe: Buffer) => parsePsxExe(exe, exe.length);
@@ -92,6 +92,15 @@ describe("PS-X EXE header", () => {
     expect(image.limitations.join(" ")).toContain("no text.bin is served");
   });
 
+  it("reports nonzero reserved header bytes as a limitation", () => {
+    const exe = psxExe();
+    exe[0x38] = 0x12;
+    exe[0x4b] = 0x34;
+    expect(parse(exe).limitations).toEqual([
+      "PS-X EXE header reserved bytes at 0x38..0x4B contain 2 nonzero byte(s), the first at offset 0x38; they are not interpreted.",
+    ]);
+  });
+
   it("refuses a non-integer file size", () => {
     for (const fileSize of [Number.NaN, -1, 1.5])
       expect(() => parsePsxExe(psxExe(), fileSize)).toThrow(
@@ -113,10 +122,30 @@ describe("PS-X EXE header", () => {
       }),
     );
     expect(recognize(exe)).toMatchObject({
-      state: "refused",
+      state: "recognized",
       format: "psx-exe",
-      reason: expect.stringContaining("file ends at offset 0x100"),
     });
+  });
+
+  it("recognizes a magic-only header so the reader reports the missing bytes", () => {
+    const exe = psxExe().subarray(0, PSX_EXE_MAGIC.length);
+    expect(recognize(exe)).toMatchObject({
+      state: "recognized",
+      format: "psx-exe",
+    });
+    expect(() => parse(exe)).toThrow(
+      expect.objectContaining({
+        failure: expect.objectContaining({
+          kind: "truncated",
+          format: "psx-exe",
+          offset: PSX_EXE_MAGIC.length,
+          extent: {
+            availableBytes: PSX_EXE_MAGIC.length,
+            requiredBytes: 0x800,
+          },
+        }),
+      }),
+    );
   });
 
   it("recognizes the magic and nothing without it", () => {

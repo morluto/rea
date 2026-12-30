@@ -36,9 +36,9 @@ export class FirmwareAnalysisService {
       return err(
         analysisOperationInputErrorFromIssues(
           operation,
-          parsed.error.issues,
-          input,
           parsed.error,
+          input,
+          firmwareRequestSchema,
         ),
       );
     const executed = await this.provider.execute(parsed.data, options);

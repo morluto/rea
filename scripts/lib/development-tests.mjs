@@ -1,5 +1,8 @@
 import { SOURCE_TEST_PROJECTS, projectForTest } from "./test-projects.mjs";
 
+export const unrelatedTestBaseMessage = (base) =>
+  `HEAD and ${base} have no common ancestor. Pass --base with a revision that shares history with HEAD.`;
+
 export const parseDevelopmentTestRequest = (mode, arguments_) => {
   if (!["local", "changed", "focused"].includes(mode))
     throw new Error("Expected local, changed, or focused test mode");
@@ -36,9 +39,8 @@ export const parseDevelopmentTestRequest = (mode, arguments_) => {
 
 const artifactConsumers = {
   "artifacts:skills": [
-    "tests/boundary/cli/guidanceCli.test.ts",
-    "tests/boundary/guidanceSearch.test.ts",
     "tests/boundary/mcp/guidanceMcp.test.ts",
+    "tests/boundary/guidanceSearch.test.ts",
   ],
   "artifacts:product-catalog": [
     "tests/boundary/filesystem/documentationFacts.test.ts",

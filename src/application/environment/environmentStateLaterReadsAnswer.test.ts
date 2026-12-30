@@ -10,30 +10,12 @@ import {
   STALE_DELETE_ANSWER_ROWS,
   STALE_BULK_DELETE_ROWS,
 } from "../../../tests/fixtures/environmentStateLaterReads.js";
-import {
-  objectBody,
-  servedFrom,
-} from "../../../tests/fixtures/environmentStateServing.js";
-import type { JsonValue } from "../../domain/jsonValue.js";
-import { isRecord } from "../../kernel/isRecord.js";
+import { servedFrom } from "../../../tests/fixtures/environmentStateServing.js";
 
-const names = (body: JsonValue | undefined): JsonValue[] => {
-  const list = objectBody(body)["list"];
-  if (!Array.isArray(list)) throw new Error("Expected a list");
-  return list.map((item) => (isRecord(item) ? (item["name"] ?? null) : null));
-};
-
-const expectAdaAnswer = (
-  contacts: ReturnType<typeof servedFrom>,
-  tool: "get_contacts_by_id" | "delete_contacts_by_id",
-  { deleted }: { readonly deleted: boolean },
-): void => {
-  expect(contacts.answer(tool, { id: "1" }).body).toEqual({
-    id: 1,
-    name: "Ada Finch",
-    deleted,
-  });
-};
+const ada = { id: 1, name: "Ada Finch", deleted: false };
+const deletedAda = { ...ada, deleted: true };
+const getAda = (contacts: ReturnType<typeof servedFrom>) =>
+  contacts.answer("get_contacts_by_id", { id: "1" }).body;
 
 describe("served writes modelled on later reads", () => {
   it("keeps an initially deleted item readable without treating it as live", () => {
@@ -50,7 +32,10 @@ describe("served writes modelled on later reads", () => {
     expect(
       contacts.store.entity("/api/contacts", "/api/contacts", "4"),
     ).toBeUndefined();
-    expect(names(contacts.answer("get_contacts").body)).not.toContain("Gone");
+    expect(contacts.answer("get_contacts").body).toMatchObject({
+      total: 3,
+      list: [ada, { id: 2 }, { id: 3 }],
+    });
     expect(contacts.call("delete_contacts_by_id", { id: "4" }).ok).toBe(false);
     const snapshot = contacts.store.snapshot();
     expect(contacts.store.replace(snapshot).ok).toBe(true);
@@ -89,13 +74,16 @@ describe("served writes modelled on later reads", () => {
   it("removes a soft-deleted contact from lists and still answers its item read", () => {
     const contacts = servedFrom(SOFT_DELETED_ROWS);
     contacts.answer("delete_contacts_by_id", { id: "1" });
-    expect(names(contacts.answer("get_contacts").body)).toEqual([
-      "Mina Okafor",
-      "Rui Castellanos",
-    ]);
-    expectAdaAnswer(contacts, "get_contacts_by_id", { deleted: true });
+    expect(contacts.answer("get_contacts").body).toMatchObject({
+      total: 2,
+      list: [
+        { id: 2, name: "Mina Okafor" },
+        { id: 3, name: "Rui Castellanos" },
+      ],
+    });
+    expect(getAda(contacts)).toEqual(deletedAda);
     contacts.store.reset();
-    expectAdaAnswer(contacts, "get_contacts_by_id", { deleted: false });
+    expect(getAda(contacts)).toEqual(ada);
     contacts.store.removeAll(contacts.store.startedWith("/api/contacts"));
     expect(contacts.refusal("get_contacts_by_id", { id: "1" })).toMatchObject({
       code: "invalid_request",
@@ -103,10 +91,16 @@ describe("served writes modelled on later reads", () => {
     });
   });
 
-  it("reads a served-deleted contact back marked deleted when only reads with a query showed one", () => {
-    const contacts = servedFrom(SOFT_DELETED_QUERY_ROWS);
-    contacts.answer("delete_contacts_by_id", { id: "1" });
-    expectAdaAnswer(contacts, "get_contacts_by_id", { deleted: true });
+  it.each([
+    ["query-only tombstones", SOFT_DELETED_QUERY_ROWS, true],
+    ["live records without a flag", OMITTED_FLAG_ROWS, true],
+    ["a deleted response", SOFT_DELETED_ANSWER_ROWS, deletedAda],
+    ["a stale response", STALE_DELETE_ANSWER_ROWS, ada],
+  ] as const)("reads a soft deletion with %s", (_label, rows, expected) => {
+    const contacts = servedFrom(rows);
+    const reply = contacts.answer("delete_contacts_by_id", { id: "1" });
+    expect(reply.body).toEqual(expected);
+    expect(getAda(contacts)).toEqual(deletedAda);
   });
 
   it("answers an update of an initial entity without the field only created entities show", () => {
@@ -125,30 +119,6 @@ describe("served writes modelled on later reads", () => {
     }).body;
     expect(body).toEqual([{ id: 1, title: "Trim the wicks", done: true }]);
   });
-
-  it("answers a soft delete with the record marked deleted, as the application does", () => {
-    const contacts = servedFrom(SOFT_DELETED_ANSWER_ROWS);
-    expectAdaAnswer(contacts, "delete_contacts_by_id", { deleted: true });
-  });
-
-  it("answers a soft delete with the flag its recorded answer showed, and reads the record back marked deleted", () => {
-    const contacts = servedFrom(STALE_DELETE_ANSWER_ROWS);
-    expectAdaAnswer(contacts, "delete_contacts_by_id", { deleted: false });
-    expectAdaAnswer(contacts, "get_contacts_by_id", { deleted: true });
-  });
-
-  it("answers a soft bulk delete with the flag its recorded answer showed", () => {
-    const contacts = servedFrom(STALE_BULK_DELETE_ROWS);
-    expect(
-      contacts.answer("delete_contacts", { body: [{ id: 1 }] }).body,
-    ).toEqual([{ id: 1, name: "Ada Finch", deleted: false }]);
-  });
-
-  it("reads a soft-deleted record back marked deleted when live records omit the flag", () => {
-    const contacts = servedFrom(OMITTED_FLAG_ROWS);
-    contacts.answer("delete_contacts_by_id", { id: "1" });
-    expectAdaAnswer(contacts, "get_contacts_by_id", { deleted: true });
-  });
 });
 
 it.each([
@@ -156,38 +126,24 @@ it.each([
   ["bulk", STALE_BULK_DELETE_ROWS, "delete_contacts", { body: [{ id: 1 }] }],
 ] as const)(
   "invalidates the deletion flag override after a served %s delete",
-  (_kind, rows, tool, args) => {
+  (kind, rows, tool, args) => {
     const contacts = servedFrom(rows);
-    const snapshot = contacts.store.snapshot();
-    expect(
-      contacts.store.replace({
-        rea_state: {
-          ...snapshot.rea_state,
-          entities: snapshot.rea_state.entities.map((entity) =>
-            entity.id === "1"
-              ? {
-                  ...entity,
-                  view_fields: [
-                    {
-                      tool: "get_contacts_by_id",
-                      fields: { deleted: false, name: "Item display" },
-                    },
-                  ],
-                }
-              : entity,
-          ),
-        },
-      }).ok,
-    ).toBe(true);
-    expect(
-      contacts.answer("get_contacts_by_id", { id: "1" }).body,
-    ).toMatchObject({
-      deleted: false,
+    const { rea_state } = contacts.store.snapshot();
+    const display = {
+      tool: "get_contacts_by_id",
+      fields: { deleted: false, name: "Item display" },
+    };
+    const entities = rea_state.entities.map((entity) =>
+      entity.id === "1" ? { ...entity, view_fields: [display] } : entity,
+    );
+    const replaced = contacts.store.replace({
+      rea_state: { ...rea_state, entities },
     });
-    contacts.answer(tool, args);
-    expect(
-      contacts.answer("get_contacts_by_id", { id: "1" }).body,
-    ).toMatchObject({
+    if (!replaced.ok) throw replaced.error;
+    expect(getAda(contacts)).toMatchObject(display.fields);
+    const reply = contacts.answer(tool, args);
+    expect(reply.body).toEqual(kind === "bulk" ? [ada] : true);
+    expect(getAda(contacts)).toMatchObject({
       id: 1,
       name: "Item display",
       deleted: true,

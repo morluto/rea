@@ -1,0 +1,17 @@
+# SVG-to-PNG conversion for the generated social preview.
+CairoSVG==2.9.1
+# Standard gettext PO/POT catalogs; no translation service is used by builds.
+polib==1.2.0
+# Read authored Markdown destinations for the website link checks.
+markdown-it-py==4.3.0
+html5lib==1.1
+# Build Markdown reading pages and emit their YAML frontmatter.
+markdownify==1.2.4
+PyYAML==6.0.4
+# Rasterize the README contributor grid during a manual snapshot refresh.
+Pillow==13.0.0
+tinycss2==1.5.1
+# Compress the shared first-paint stylesheet in the published build.
+rcssmin==1.3.0
+# Convert international hosts without changing their destination identity.
+idna==3.22

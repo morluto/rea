@@ -1,4 +1,4 @@
-import { registerManagedCommands } from "../../src/cli/managedCommands.js";
+import { registerManagedWorkflowCommands } from "../../src/cli/managedCommands.js";
 import { cliCommand } from "../../src/cli/commandRegistry.js";
 import { cliCommandFor } from "../../src/contracts/cliCommandNames.js";
 import { createDirectAnalysis } from "../../src/composition/directAnalysis.js";
@@ -14,12 +14,11 @@ export const managedComparisonCommand = (
     .runManagedProviderEvidence,
 ) => {
   const cli = createCommandCli();
-  registerManagedCommands(cli, silentLogger, {
-    runProviderAnalysis: () => {
-      throw new Error("Comparison runs only managed Evidence");
-    },
+  registerManagedWorkflowCommands(
+    cli,
+    silentLogger,
     runManagedProviderEvidence,
-  });
+  );
   const command = cliCommand(
     cli,
     cliCommandFor("compare_managed_members"),

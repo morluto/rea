@@ -752,7 +752,7 @@ export class WabtArtifactProvider implements WasmArtifactPort {
         : result.error.partialObservation;
       if (
         result.ok &&
-        (options?.signal?.aborted || cleanup.kind === "failed")
+        (isAborted(options?.signal) || cleanup.kind === "failed")
       ) {
         partialObservation = createAnalysisExecutionEvidence(
           OPERATION,

@@ -26,6 +26,7 @@ export interface ClientDeadline {
 type ClientDeadlineValue =
   | {
       readonly kind: "configured";
+      readonly configuredMs: number;
       readonly setting: ClientDeadlineSetting;
       readonly ms: number;
     }
@@ -69,6 +70,7 @@ const readDeadline = (
   const ms = number * unitMs(setting);
   return {
     kind: "configured",
+    configuredMs: ms,
     setting,
     ms:
       deadline.maximumMs === undefined ? ms : Math.min(ms, deadline.maximumMs),
@@ -121,7 +123,7 @@ export const planClientDeadlines = (
 
 const formatValue = (ms: number, setting: ClientDeadlineSetting): string =>
   setting.unit === "seconds"
-    ? `${String(Math.ceil(ms / 1000))} seconds`
+    ? `${String(ms / 1000)} seconds`
     : `${String(ms)} ms`;
 
 const coverage = (deadline: ClientDeadline): string =>
@@ -146,7 +148,9 @@ export const clientDeadlineAdvisories = (
     const [setting] = deadline.settings;
     const observed =
       current.kind === "configured"
-        ? `The configured ${current.setting.key} (${formatValue(current.ms, current.setting)})`
+        ? current.ms === current.configuredMs
+          ? `The configured ${current.setting.key} (${formatValue(current.ms, current.setting)})`
+          : `The effective ${current.setting.key} (${formatValue(current.ms, current.setting)}, configured as ${formatValue(current.configuredMs, current.setting)})`
         : current.kind === "default"
           ? `${clientName}'s built-in ${coverage(deadline)} timeout (${formatValue(current.ms, setting)}, used while ${setting.key} is unset)`
           : `${setting.key} is unset, so the ${coverage(deadline)} timeout`;

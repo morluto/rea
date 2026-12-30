@@ -1,38 +1,15 @@
 import { hexLiteral } from "../domain/hexLiteral.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
-import { legacyMachoPlatform } from "../domain/apple/machoPlatform.js";
+import {
+  legacyMachoPlatform,
+  machoPlatformName,
+} from "../domain/apple/machoPlatform.js";
 import {
   LC,
   machoLoadCommandName,
 } from "../domain/apple/machoLoadCommandCodes.js";
 import type { MachoCommandNames } from "../domain/apple/machoCommandNames.js";
 
-const PLATFORM_NAMES = new Map<number, string>([
-  [1, "MACOS"],
-  [2, "IOS"],
-  [3, "TVOS"],
-  [4, "WATCHOS"],
-  [5, "BRIDGEOS"],
-  [6, "MACCATALYST"],
-  [7, "IOSSIMULATOR"],
-  [8, "TVOSSIMULATOR"],
-  [9, "WATCHOSSIMULATOR"],
-  [10, "DRIVERKIT"],
-  [11, "VISIONOS"],
-  [12, "VISIONOSSIMULATOR"],
-  [13, "FIRMWARE"],
-  [14, "SEPOS"],
-  [15, "MACOS_EXCLAVECORE"],
-  [16, "MACOS_EXCLAVEKIT"],
-  [17, "IOS_EXCLAVECORE"],
-  [18, "IOS_EXCLAVEKIT"],
-  [19, "TVOS_EXCLAVECORE"],
-  [20, "TVOS_EXCLAVEKIT"],
-  [21, "WATCHOS_EXCLAVECORE"],
-  [22, "WATCHOS_EXCLAVEKIT"],
-  [23, "VISIONOS_EXCLAVECORE"],
-  [24, "VISIONOS_EXCLAVEKIT"],
-]);
 const TOOL_NAMES = new Map<number, string>([
   [1, "CLANG"],
   [2, "SWIFT"],
@@ -422,8 +399,7 @@ export const projectMachoBinary = (
         };
       });
       builds.push({
-        platform:
-          PLATFORM_NAMES.get(row.build.platform) ?? String(row.build.platform),
+        platform: machoPlatformName(row.build.platform),
         minimum_os: fields.minos,
         sdk: fields.sdk,
         tools,
@@ -439,7 +415,7 @@ export const projectMachoBinary = (
         platform:
           effective === platform
             ? (["MACOSX", "IPHONEOS", "TVOS", "WATCHOS"][platform - 1] ?? null)
-            : (PLATFORM_NAMES.get(effective) ?? String(effective)),
+            : machoPlatformName(effective),
         minimum_os: fields.version,
         sdk: fields.sdk,
         tools: [],

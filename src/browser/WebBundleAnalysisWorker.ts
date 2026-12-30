@@ -24,7 +24,7 @@ import { Utf8NdjsonLineBuffer } from "../process/Utf8NdjsonLineBuffer.js";
 import { createHash, randomUUID } from "node:crypto";
 import { open, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { javaScriptWorkerLaunch } from "../process/JavaScriptWorkerLaunch.js";
 import { getHeapStatistics } from "node:v8";
 import {
   ArtifactReaderFailure,
@@ -52,6 +52,7 @@ import {
   AnalysisResourceConstraintError,
   cancelledBy,
   carriedReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
@@ -339,14 +340,14 @@ export class WebBundleAnalysisWorker {
       error: AnalysisError,
     ): Result<WebBundleScriptAnalysis, WebBundleScriptAnalysisFailure> =>
       err({
-        error: signal?.aborted
+        error: isAborted(signal)
           ? analysisErrorWithCancellation(error, cancelledBy(OPERATION, signal))
           : error,
         completed,
         ...(continuation === undefined ? {} : { continuation }),
       });
     try {
-      if (signal?.aborted) throw cancelledBy(OPERATION, signal);
+      if (isAborted(signal)) throw cancelledBy(OPERATION, signal);
       const admitted = this.#admittedResultBudget();
       if (!admitted.ok) {
         continuation = "result_capacity_exhausted";
@@ -516,11 +517,11 @@ export class WebBundleAnalysisWorker {
           : cancellationCause !== undefined
             ? cancelledBy(OPERATION, carriedReason(cancellationCause.reason))
             : interruptionApplies &&
-                (deadline?.interruption === "cancelled" || signal?.aborted)
+                (deadline?.interruption === "cancelled" || isAborted(signal))
               ? cancelledBy(
                   OPERATION,
                   carriedReason(
-                    signal?.aborted ? signal.reason : deadline?.signal.reason,
+                    isAborted(signal) ? signal.reason : deadline?.signal.reason,
                   ),
                 )
               : undefined;
@@ -593,7 +594,7 @@ export class WebBundleAnalysisWorker {
       }
     } catch (cause) {
       const previous = result.ok ? undefined : result.error;
-      const primary = signal?.aborted
+      const primary = isAborted(signal)
         ? analysisErrorWithCancellation(
             previous,
             cancelledBy(OPERATION, signal),
@@ -601,7 +602,7 @@ export class WebBundleAnalysisWorker {
         : previous;
       return failed(this.#cleanupFailure(cause, primary));
     }
-    if (signal?.aborted)
+    if (isAborted(signal))
       return failed(result.ok ? cancelledBy(OPERATION, signal) : result.error);
     return result.ok ? result : failed(result.error);
   }
@@ -713,29 +714,14 @@ export class WebBundleAnalysisWorker {
 
   async #start(deadline: ProviderStartupDeadline): Promise<void> {
     if (this.#ready && this.#runtime.supervisor !== undefined) return;
-    const environment: NodeJS.ProcessEnv = {
-      ...process.env,
-      UV_THREADPOOL_SIZE: "1",
-    };
-    delete environment.NODE_OPTIONS;
-    const memoryLimitBytes = javaScriptWorkerMemoryLimitBytes(this.heapMb);
     await this.#runtime.start(
-      {
-        command: process.execPath,
-        arguments: [
-          `--max-old-space-size=${String(this.heapMb)}`,
-          "--max-semi-space-size=8",
-          "--v8-pool-size=1",
-          "--expose-gc",
-          "--stack_size=2048",
-          fileURLToPath(import.meta.resolve("#web-bundle-analysis-worker")),
-        ],
+      javaScriptWorkerLaunch({
+        entry: import.meta.resolve("#web-bundle-analysis-worker"),
+        heapMb: this.heapMb,
+        memoryLimitBytes: javaScriptWorkerMemoryLimitBytes(this.heapMb),
         runId: `rea-web-bundle-analysis-${randomUUID()}`,
-        hostEnvironment: environment,
-        stdin: "pipe",
         signal: deadline.signal,
-        ...(memoryLimitBytes === null ? {} : { memoryLimitBytes }),
-      },
+      }),
       async () => {
         this.#runtime.onStdout(this.#stdout);
         const ready = await this.#next(deadline);

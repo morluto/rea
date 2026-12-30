@@ -64,6 +64,27 @@ const referencePage = (
 };
 const pageBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
+it("keeps the selected byte range in the summary", () => {
+  const parent = parentFor([]);
+  const range = { start: "0x1000", end: "0x103f" };
+  const projected = projectNativeProcedureReferencesView(
+    {
+      ...parent,
+      normalizedResult: {
+        procedure: selected,
+        direction: "incoming",
+        reference_kinds_available: true,
+        unresolved_calls: [],
+        references: [],
+        range,
+      },
+    },
+    { kind: "summary" },
+  );
+  if (!projected.ok) throw projected.error;
+  expect(projected.value.summary).toMatchObject({ range, reference_count: 0 });
+});
+
 it("omits an endpoint that no accepted row uses", () => {
   const page = referencePage(
     [

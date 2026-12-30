@@ -51,6 +51,12 @@ import {
 } from "../providers/classifyProviderFailure.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import {
+  kunaFunctionBoundsArguments,
+  kunaFunctionBoundsChanged,
+  kunaFunctionBoundsCopy,
+  type KunaBoundsUse,
+} from "./KunaFunctionBounds.js";
 
 interface WorkspaceRoot {
   readonly root: PrivateRuntimeRoot;
@@ -58,6 +64,7 @@ interface WorkspaceRoot {
 }
 interface Workspace extends WorkspaceRoot {
   readonly input: string;
+  readonly boundsCopy: string;
   readonly bytes: number;
   readonly prefix: Buffer;
 }
@@ -75,6 +82,7 @@ export interface KunaTargetCommandRequest {
   readonly installation: KunaInstallation;
   readonly operation: string;
   readonly arguments: (input: string) => readonly string[];
+  readonly functionBounds?: KunaBoundsUse;
   readonly outputBytes: number;
   readonly stdout?: Writable;
   readonly deadline: KunaDeadline;
@@ -113,11 +121,8 @@ const KUNA_WORKSPACE_COPY_DIALECT: ProviderFailureDialect = {
 
 export class KunaTargetCommands {
   readonly #resources = new ArtifactResourceScope();
-  readonly #retained: {
-    readonly error: ProviderCleanupError;
-    readonly process: AnalysisCleanupLease;
-  }[] = [];
-  readonly #roots: WorkspaceRoot[] = [];
+  readonly #retained = new Map<AnalysisCleanupLease, ProviderCleanupError>();
+  readonly #roots = new Set<WorkspaceRoot>();
   #workspace: Promise<Result<Workspace, AnalysisError>> | undefined;
   #closeAttempt: Promise<Result<null, ProviderCleanupError>> | undefined;
   #closing = false;
@@ -130,6 +135,10 @@ export class KunaTargetCommands {
       readonly inputPrefix?: KunaInputPrefix;
     },
   ) {}
+
+  get unconfirmedStops(): number {
+    return this.#retained.size;
+  }
 
   run(
     request: KunaTargetCommandRequest,
@@ -192,7 +201,7 @@ export class KunaTargetCommands {
   async #run(
     request: KunaTargetCommandRequest,
   ): Promise<Result<KunaTargetCommandSnapshot, AnalysisError>> {
-    const { releaseRun, ...options } = request;
+    const { releaseRun, functionBounds, ...options } = request;
     let retained = false;
     try {
       return await this.#admit(request.operation, async () => {
@@ -206,7 +215,16 @@ export class KunaTargetCommands {
           | undefined;
         const outcome = await runKunaCommand({
           ...options,
-          arguments: request.arguments(workspace.value.input),
+          arguments: [
+            ...request.arguments(workspace.value.input),
+            ...(functionBounds === undefined
+              ? []
+              : kunaFunctionBoundsArguments(
+                  this.target.functionBounds,
+                  workspace.value.boundsCopy,
+                  functionBounds,
+                )),
+          ],
           workspace: workspace.value.root.path,
           timeoutMs: request.deadline.ms,
           launcher: this.lifetime.launcher,
@@ -234,7 +252,7 @@ export class KunaTargetCommands {
             process,
             workspace.value.cleanup,
           ]);
-          this.#retained.push({ error: outcome.error, process });
+          this.#retained.set(process, outcome.error);
           retained = true;
           return err(outcome.error);
         }
@@ -280,25 +298,24 @@ export class KunaTargetCommands {
       bindArtifactFileCleanup(cause, failure);
       failures.push(failure);
     }
-    for (const retained of [...this.#retained]) {
+    for (const [lease, error] of this.#retained) {
       try {
-        await retained.process.release();
-        this.#retained.splice(this.#retained.indexOf(retained), 1);
+        await lease.release();
+        this.#retained.delete(lease);
       } catch {
-        // The exact process lease remains available for the next retry.
+        failures.push(error);
       }
     }
-    failures.push(...this.#retained.map(({ error }) => error));
     const workspace = await this.#workspace;
-    if (this.#retained.length === 0) {
+    if (this.#retained.size === 0) {
       if (workspace?.ok === true) {
-        this.#roots.push(workspace.value);
+        this.#roots.add(workspace.value);
         this.#workspace = undefined;
       }
-      for (const owned of [...this.#roots])
+      for (const owned of this.#roots)
         try {
           await owned.cleanup.release();
-          this.#roots.splice(this.#roots.indexOf(owned), 1);
+          this.#roots.delete(owned);
         } catch (cause: unknown) {
           const failure = new ProviderCleanupError(
             KUNA_PROVIDER_ID,
@@ -397,6 +414,27 @@ export class KunaTargetCommands {
           ),
           owned,
         );
+      const boundsCopy = kunaFunctionBoundsCopy(root.path, this.target.path);
+      const { functionBounds } = this.target;
+      if (functionBounds !== undefined) {
+        let map: Awaited<ReturnType<typeof copyAndHash>>;
+        try {
+          map = await copyAndHash(functionBounds.path, boundsCopy, {
+            signal: this.lifetime.signal,
+            resources: copyResources,
+          });
+        } catch (cause: unknown) {
+          return await this.#workspaceFailure(
+            classifyProviderFailure(cause, KUNA_WORKSPACE_COPY_DIALECT),
+            owned,
+          );
+        }
+        if (map.sha256 !== functionBounds.sha256)
+          return await this.#workspaceFailure(
+            kunaFunctionBoundsChanged("kuna:workspace", functionBounds),
+            owned,
+          );
+      }
       try {
         await prepareProcessOwnershipInspection(this.lifetime.signal);
       } catch (cause: unknown) {
@@ -415,6 +453,7 @@ export class KunaTargetCommands {
       return ok({
         ...owned,
         input: await realpath(input),
+        boundsCopy,
         bytes: copied.bytes,
         prefix: copied.prefix,
       });
@@ -440,7 +479,7 @@ export class KunaTargetCommands {
       try {
         await owned.cleanup.release();
       } catch (cause: unknown) {
-        this.#roots.push(owned);
+        this.#roots.add(owned);
         const cleanup = new ProviderCleanupError(
           KUNA_PROVIDER_ID,
           [owned.root.path],

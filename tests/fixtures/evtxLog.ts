@@ -19,6 +19,9 @@ export const evtxChunkChecksum = (bytes: Buffer): number =>
     ]),
   );
 
+export const evtxChunkRecordDataChecksum = (bytes: Buffer): number =>
+  crc32(bytes.subarray(CHUNK_HEADER_BYTES, bytes.readUInt32LE(0x30)));
+
 export const evtxLog = (
   records: number,
   spareSlots: readonly Buffer[] = [],
@@ -40,6 +43,7 @@ export const evtxLog = (
       cursor += RECORD_BYTES;
     }
     chunk.writeUInt32LE(cursor, 0x30);
+    chunk.writeUInt32LE(evtxChunkRecordDataChecksum(chunk), 0x34);
     chunk.writeUInt32LE(evtxChunkChecksum(chunk), 0x7c);
     chunks.push(chunk);
   }

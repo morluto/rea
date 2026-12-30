@@ -3,7 +3,6 @@ import type { z } from "zod";
 
 import { machoTargetSelectionSchema } from "./apple/machoTargetSelection.js";
 import {
-  browserEndpointSchema,
   browserObservationEndpointSchema,
   inspectorEndpointSchema,
 } from "./browserObservation.js";
@@ -31,17 +30,6 @@ it("names the accepted CDP endpoint forms without echoing the value", () => {
       "CDP endpoint must be a literal loopback URL: http://127.0.0.1:PORT, or ws://127.0.0.1:PORT/devtools/browser/ID",
     ]);
   }
-  const httpOnlyGuidance =
-    "CDP endpoint must be an explicit-port HTTP URL on 127.0.0.1 or ::1; ws://127.0.0.1:PORT/devtools/browser/ID is accepted by inspect_web_page, Electron and other observation tools, not by capture_browser_scenario connect mode";
-  expect(messages(browserEndpointSchema, "not a url")).toEqual([
-    httpOnlyGuidance,
-  ]);
-  expect(
-    messages(
-      browserEndpointSchema,
-      "ws://127.0.0.1:9222/devtools/browser/test-id",
-    ),
-  ).toEqual([httpOnlyGuidance]);
   expect(
     messages(browserObservationEndpointSchema, "http://example.com:9222"),
   ).toEqual([

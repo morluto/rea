@@ -1,5 +1,18 @@
 import { z } from "zod";
 
+export const hasOptionPath = (
+  data: unknown,
+  path: readonly PropertyKey[],
+): boolean => {
+  let current = data;
+  for (const part of path) {
+    if (typeof current !== "object" || current === null) return false;
+    if (!Object.hasOwn(current, part)) return false;
+    current = (current as Record<PropertyKey, unknown>)[part];
+  }
+  return true;
+};
+
 export const optionFlagName = (key: string): string =>
   key === "evidence_output"
     ? key
@@ -25,6 +38,15 @@ export const declaredOptionType = (field: z.ZodType): z.ZodType => {
   )
     current = inner;
   return current;
+};
+
+export const optionEnumValues = (
+  option: z.ZodType,
+): readonly string[] | undefined => {
+  const type = option instanceof z.ZodArray ? option.element : option;
+  return type instanceof z.ZodEnum
+    ? type.options.map((value) => String(value))
+    : undefined;
 };
 
 export const isCountOption = (field: z.ZodType): boolean =>

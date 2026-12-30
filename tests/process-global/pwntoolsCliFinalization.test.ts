@@ -76,6 +76,33 @@ const fixture = async (outcome: "decoded" | "failed" = "decoded") => {
   return { path, root, launch };
 };
 
+const layoutProvider = (
+  launch: PwntoolsLauncher,
+  runtime: ConstructorParameters<typeof PwntoolsLayoutProvider>[2],
+) =>
+  new PwntoolsLayoutProvider(
+    { REA_PWNTOOLS_PYTHON: process.execPath },
+    launch,
+    runtime,
+    SIMULATED_LINUX_X64,
+  );
+
+const deniedRemoval = (root: PrivateRuntimeRoot) => {
+  let allowed = false;
+  return {
+    allow: () => {
+      allowed = true;
+    },
+    runtime: async () => ({
+      path: root.path,
+      close: async () => {
+        if (!allowed) throw new Error("runtime removal denied");
+        await root.close();
+      },
+    }),
+  };
+};
+
 const runCli = async (
   provider: PwntoolsLayoutProvider,
   path: string,
@@ -100,18 +127,13 @@ it.runIf(supportedHost).each(["decoded", "failed"] as const)(
   async (outcome) => {
     const { path, root, launch } = await fixture(outcome);
     let removals = 0;
-    const provider = new PwntoolsLayoutProvider(
-      { REA_PWNTOOLS_PYTHON: process.execPath },
-      launch,
-      async () => ({
-        path: root.path,
-        close: async () => {
-          if (++removals === 1) throw new Error("transient removal failure");
-          await root.close();
-        },
-      }),
-      SIMULATED_LINUX_X64,
-    );
+    const provider = layoutProvider(launch, async () => ({
+      path: root.path,
+      close: async () => {
+        if (++removals === 1) throw new Error("transient removal failure");
+        await root.close();
+      },
+    }));
     onTestFinished(() => provider.close());
     const output = await runCli(provider, path);
     if (outcome === "decoded") {
@@ -143,8 +165,7 @@ it.runIf(supportedHost)(
   async () => {
     const { path, root, launch } = await fixture();
     let stops = 0;
-    const provider = new PwntoolsLayoutProvider(
-      { REA_PWNTOOLS_PYTHON: process.execPath },
+    const provider = layoutProvider(
       async (input) => {
         const launched = await launch(input);
         return {
@@ -159,7 +180,6 @@ it.runIf(supportedHost)(
         };
       },
       async () => root,
-      SIMULATED_LINUX_X64,
     );
     onTestFinished(() => provider.close());
     expect(await runCli(provider, path)).toMatchObject({
@@ -176,33 +196,22 @@ it.runIf(supportedHost)(
   async () => {
     const { path, root, launch } = await fixture("failed");
     let stops = 0;
-    let removalAllowed = false;
-    const provider = new PwntoolsLayoutProvider(
-      { REA_PWNTOOLS_PYTHON: process.execPath },
-      async (input) => {
-        const launched = await launch(input);
-        return {
-          ...launched,
-          cleanup: () =>
-            ++stops === 1
-              ? Promise.resolve({
-                  cleaned: false as const,
-                  reason: "transient process inspection failure",
-                })
-              : cleanupOwnedProcessGroup(launched.ownership),
-        };
-      },
-      async () => ({
-        path: root.path,
-        close: async () => {
-          if (!removalAllowed) throw new Error("runtime removal denied");
-          await root.close();
-        },
-      }),
-      SIMULATED_LINUX_X64,
-    );
+    const removal = deniedRemoval(root);
+    const provider = layoutProvider(async (input) => {
+      const launched = await launch(input);
+      return {
+        ...launched,
+        cleanup: () =>
+          ++stops === 1
+            ? Promise.resolve({
+                cleaned: false as const,
+                reason: "transient process inspection failure",
+              })
+            : cleanupOwnedProcessGroup(launched.ownership),
+      };
+    }, removal.runtime);
     onTestFinished(async () => {
-      removalAllowed = true;
+      removal.allow();
       await provider.close();
     });
     expect(await runCli(provider, path)).toMatchObject({
@@ -227,21 +236,10 @@ it.runIf(supportedHost)(
   "preserves the validated report when runtime removal remains denied",
   async () => {
     const { path, root, launch } = await fixture();
-    let removalAllowed = false;
-    const provider = new PwntoolsLayoutProvider(
-      { REA_PWNTOOLS_PYTHON: process.execPath },
-      launch,
-      async () => ({
-        path: root.path,
-        close: async () => {
-          if (!removalAllowed) throw new Error("runtime removal denied");
-          await root.close();
-        },
-      }),
-      SIMULATED_LINUX_X64,
-    );
+    const removal = deniedRemoval(root);
+    const provider = layoutProvider(launch, removal.runtime);
     onTestFinished(async () => {
-      removalAllowed = true;
+      removal.allow();
       await provider.close();
     });
     expect(await runCli(provider, path)).toMatchObject({
@@ -267,21 +265,16 @@ it.runIf(supportedHost)(
     const controller = new AbortController();
     const reason = { stage: "final cleanup" };
     let removals = 0;
-    const provider = new PwntoolsLayoutProvider(
-      { REA_PWNTOOLS_PYTHON: process.execPath },
-      launch,
-      async () => ({
-        path: root.path,
-        close: async () => {
-          if (++removals === 1) {
-            controller.abort(reason);
-            throw new Error("transient removal failure");
-          }
-          await root.close();
-        },
-      }),
-      SIMULATED_LINUX_X64,
-    );
+    const provider = layoutProvider(launch, async () => ({
+      path: root.path,
+      close: async () => {
+        if (++removals === 1) {
+          controller.abort(reason);
+          throw new Error("transient removal failure");
+        }
+        await root.close();
+      },
+    }));
     onTestFinished(() => provider.close());
     const result = await provider.inspectAndClose(
       { path },
@@ -338,15 +331,10 @@ it.runIf(supportedHost)(
     const { path, root, launch } = await fixture();
     const reason = { stage: "snapshot write" };
     const controller = new AbortController();
-    const provider = new PwntoolsLayoutProvider(
-      { REA_PWNTOOLS_PYTHON: process.execPath },
-      launch,
-      async () => {
-        controller.abort(reason);
-        return root;
-      },
-      SIMULATED_LINUX_X64,
-    );
+    const provider = layoutProvider(launch, async () => {
+      controller.abort(reason);
+      return root;
+    });
     onTestFinished(() => provider.close());
     const result = await provider.inspect(
       { path },
@@ -369,17 +357,12 @@ it.runIf(supportedHost).each(["AbortError-name", "same-as-reason"])(
       { name: scenario === "AbortError-name" ? "AbortError" : "Error" },
     );
     const controller = new AbortController();
-    const provider = new PwntoolsLayoutProvider(
-      { REA_PWNTOOLS_PYTHON: process.execPath },
-      launch,
-      async () => {
-        controller.abort(
-          scenario === "same-as-reason" ? physical : { late: true },
-        );
-        throw physical;
-      },
-      SIMULATED_LINUX_X64,
-    );
+    const provider = layoutProvider(launch, async () => {
+      controller.abort(
+        scenario === "same-as-reason" ? physical : { late: true },
+      );
+      throw physical;
+    });
     onTestFinished(() => provider.close());
     const result = await provider.inspect(
       { path },
@@ -400,8 +383,7 @@ it.runIf(supportedHost)(
     let child:
       | Awaited<ReturnType<typeof spawnOwnedProviderProcess>>["process"]
       | undefined;
-    const provider = new PwntoolsLayoutProvider(
-      { REA_PWNTOOLS_PYTHON: process.execPath },
+    const provider = layoutProvider(
       async (input) => {
         const launched = await spawnOwnedProviderProcess({
           ...input,
@@ -416,7 +398,6 @@ it.runIf(supportedHost)(
         return launched;
       },
       async () => root,
-      SIMULATED_LINUX_X64,
     );
     onTestFinished(async () => {
       try {
@@ -445,21 +426,16 @@ it.runIf(supportedHost)(
     const controller = new AbortController();
     const reason = { stage: "failed final cleanup" };
     let removalAllowed = false;
-    const provider = new PwntoolsLayoutProvider(
-      { REA_PWNTOOLS_PYTHON: process.execPath },
-      launch,
-      async () => ({
-        path: root.path,
-        close: async () => {
-          if (!removalAllowed) {
-            controller.abort(reason);
-            throw new Error("root removal refused");
-          }
-          await root.close();
-        },
-      }),
-      SIMULATED_LINUX_X64,
-    );
+    const provider = layoutProvider(launch, async () => ({
+      path: root.path,
+      close: async () => {
+        if (!removalAllowed) {
+          controller.abort(reason);
+          throw new Error("root removal refused");
+        }
+        await root.close();
+      },
+    }));
     onTestFinished(async () => {
       removalAllowed = true;
       await provider.close();

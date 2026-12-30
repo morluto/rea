@@ -10,7 +10,7 @@ import {
   readdir,
   writeFile,
 } from "node:fs/promises";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { createHash } from "node:crypto";
 
 import { expect } from "vitest";
@@ -21,11 +21,19 @@ import { jsonValueSchema } from "../../../src/domain/jsonValue.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
 import { createEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import {
+  snapshotBinding,
+  snapshotTarget,
+} from "../../../src/domain/analysisSnapshot.js";
+import {
+  ANALYSIS_SNAPSHOT_PROFILE,
+  ANALYSIS_SNAPSHOT_TARGET,
+} from "../../../src/domain/analysisSnapshot.fixture.js";
+import {
   createResidualUnknown,
   updateResidualUnknown,
 } from "../../../src/domain/residualUnknown.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
+import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 
 const revisionBundle = () => {
   const records = ["open", "investigate"].map((operation) =>
@@ -66,6 +74,137 @@ const revisionBundle = () => {
   );
   return createEvidenceBundle(records, [initial, revised]);
 };
+
+cliTest(
+  "exports continuation and final offsets with ordinary and compact delimited Evidence summaries",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-delimited-summary-");
+    const path = join(root, "bundle.json");
+    const bundle = createEvidenceBundle(
+      Array.from({ length: 4 }, (_, index) =>
+        createEvidence(
+          unknownTarget("not-observed"),
+          { id: "fixture", name: "Fixture", version: "1" },
+          { operation: "read", parameters: { index }, result: { index } },
+        ),
+      ),
+    );
+    await writeFile(path, JSON.stringify(bundle));
+
+    for (const [format, compact, offset, next_offset] of [
+      ["csv", false, 0, 2],
+      ["tsv", false, 2, null],
+      ["tsv", true, 0, 2],
+      ["csv", true, 2, null],
+    ] as const) {
+      const args = [
+        "inspect-evidence-bundle",
+        JSON.stringify({ path, detail: "summary", compact, offset, limit: 2 }),
+      ];
+      const summary = await cli.run({ arguments: [...args, "--json"] });
+      expect(summary.json).toMatchObject({
+        kind: compact
+          ? "evidence-bundle-summary-compact"
+          : "evidence-bundle-summary",
+      });
+      const result = await cli.run({
+        arguments: [
+          ...args,
+          "--format",
+          format,
+          "--filter-output",
+          "records",
+          "--columns",
+          "evidence_id",
+        ],
+      });
+      expect(result.exitCode).toBe(0);
+      const [metadata, ...rows] = result.stdout.trimEnd().split(/\r?\n/u);
+      expect(
+        JSON.parse(metadata!.slice("# rea-delimited-v1 ".length)).pagination,
+      ).toEqual({ offset, limit: 2, next_offset, matching_records: 4 });
+      expect(rows).toEqual([
+        "evidence_id",
+        ...bundle.records
+          .slice(offset, offset + 2)
+          .map((row) => row.evidence_id),
+      ]);
+    }
+  },
+);
+
+cliTest(
+  "validates a selected analysis snapshot and counts its historical records",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-snapshot-evidence-cli-");
+    const path = "historical.json";
+    const evidence = createEvidence(
+      ANALYSIS_SNAPSHOT_TARGET,
+      ANALYSIS_SNAPSHOT_PROFILE.provider,
+      { operation: "historical", parameters: {}, result: { observed: true } },
+    );
+    const snapshot = {
+      target: snapshotTarget(ANALYSIS_SNAPSHOT_TARGET),
+      binding: snapshotBinding(ANALYSIS_SNAPSHOT_PROFILE),
+      entries: [],
+      workflow_entries: [],
+      evidence_bundle: createEvidenceBundle([evidence]),
+    };
+    const encoded = JSON.stringify(snapshot);
+    await writeFile(join(root, path), encoded);
+
+    const wrong = await cli.run({
+      arguments: ["evidence-import", path, "--json"],
+      cwd: root,
+    });
+    expect(wrong.exitCode).toBe(1);
+    expect(wrong.json).toMatchObject({
+      details: { detected_kind: "analysis-snapshot" },
+      remediation: { action: expect.stringContaining("--snapshot") },
+    });
+    const imported = await cli.run({
+      arguments: ["evidence-import", path, "--snapshot", "--json"],
+      cwd: root,
+    });
+    expect(imported.exitCode, imported.stderr).toBe(0);
+    expect(imported.json).toEqual({ imported: 1, unknowns_added: 0, total: 1 });
+    expect(await readFile(join(root, path), "utf8")).toBe(encoded);
+    expect(await readdir(root)).toEqual([path]);
+  },
+);
+
+cliTest(
+  "explains whole-bundle export and rejects JSON Lines before overwriting",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-export-report-");
+    const source = join(root, "bundle.json");
+    const output = join(root, "export.json");
+    await writeFile(source, JSON.stringify(revisionBundle()));
+    await writeFile(output, "previous export");
+    const result = await cli.run({
+      arguments: [
+        "evidence-export",
+        source,
+        output,
+        "--overwrite",
+        "--format=jsonl",
+      ],
+      cwd: root,
+    });
+    expect(result.exitCode).toBe(1);
+    expect(await readFile(output, "utf8")).toBe("previous export");
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      type: "error",
+      result: { error: { code: "UNSUPPORTED_OUTPUT_COMBINATION" } },
+    });
+
+    const help = await cli.run({ arguments: ["evidence-export", "--help"] });
+    expect(help.exitCode, help.stderr).toBe(0);
+    expect(help.stdout).toMatch(/whole bundle/iu);
+    expect(help.stdout).toMatch(/cannot split.*convert.*older readers/isu);
+    expect(help.stdout).not.toMatch(/--format\s+<[^>]*\bjsonl\b/iu);
+  },
+);
 
 cliTest(
   "rejects empty Evidence path arguments before filesystem selection",
@@ -200,6 +339,48 @@ cliTest(
   },
 );
 
+const expectDirectoryExportRefusal = async (
+  cli: TestCli,
+  source: string,
+  path: string,
+  flags: readonly string[],
+) => {
+  const result = await cli.run({
+    arguments: ["evidence-export", source, path, ...flags, "--json"],
+    environment: { REA_LOG_LEVEL: "silent" },
+  });
+  expect(result.exitCode).toBe(1);
+  expect(result.stderr).toBe("");
+  expect(result.json).toMatchObject({
+    code: "invalid_request",
+    category: "invalid_input",
+    details: { operation: "write", reason: "not-file", path },
+    message: expect.stringContaining("regular file"),
+    remediation: { action: expect.stringContaining("regular file") },
+  });
+};
+
+cliTest.runIf(process.platform === "win32")(
+  "preserves existing exports when Windows folds mixed separators and trailing dot segments",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-export-windows-");
+    const source = join(root, "source.json");
+    const file = join(root, "export.json");
+    await writeFile(source, JSON.stringify(createEvidenceBundle([])));
+    await writeFile(file, "keep");
+    for (const suffix of ["\\.", "/missing\\.."]) {
+      await expectDirectoryExportRefusal(cli, source, file + suffix, [
+        "--overwrite",
+      ]);
+      expect(await readFile(file, "utf8")).toBe("keep");
+    }
+    expect((await readdir(root)).sort()).toEqual([
+      "export.json",
+      "source.json",
+    ]);
+  },
+);
+
 cliTest(
   "rejects directory exports with file-path recovery in both overwrite modes",
   async ({ cli }) => {
@@ -213,20 +394,12 @@ cliTest(
     await mkdir(output);
     await writeFile(sentinel, "keep\n");
 
-    for (const flags of [[], ["--overwrite"]]) {
-      const result = await cli.run({
-        arguments: ["evidence-export", source, output, ...flags, "--json"],
-        environment: { REA_LOG_LEVEL: "silent" },
-      });
-      expect(result.exitCode).toBe(1);
-      expect(result.stderr).toBe("");
-      expect(result.json).toMatchObject({
-        code: "invalid_request",
-        category: "invalid_input",
-        details: { operation: "write", reason: "not-file", path: output },
-        message: expect.stringContaining("regular file"),
-        remediation: { action: expect.stringContaining("regular file") },
-      });
+    for (const [path, flags] of [
+      [output, []],
+      [output, ["--overwrite"]],
+      [sentinel + sep, ["--overwrite"]],
+    ] as const) {
+      await expectDirectoryExportRefusal(cli, source, path, flags);
       expect((await lstat(output)).isDirectory()).toBe(true);
       expect(await readdir(output)).toEqual(["keep.txt"]);
       expect(await readFile(sentinel, "utf8")).toBe("keep\n");
@@ -413,6 +586,88 @@ cliTest(
     expect(Object.hasOwn(normalizedResult as object, "__proto__")).toBe(true);
     expect((normalizedResult as Record<string, unknown>)["__proto__"]).toEqual({
       answer: 7,
+    });
+  },
+);
+
+cliTest(
+  "distinguishes unfamiliar targets and selections from changed records in both readers",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-bundle-selection-");
+    const path = join(root, "bundle.json");
+    const record = createEvidence(
+      {
+        path: "/fixture/flash.bin",
+        sha256: "a".repeat(64),
+        format: "esp-flash-image",
+        selection: {
+          kind: "esp-flash",
+          flash_offset: 0,
+          partition_table_offset: 0x8000,
+        },
+      },
+      { id: "fixture", name: "Fixture", version: "1" },
+      { operation: "observe", parameters: {}, result: { observed: true } },
+    );
+    const bundle = createEvidenceBundle([record]);
+    const subject = {
+      ...record.subject,
+      identity: {
+        ...record.subject.identity,
+        selection: { kind: "future-flash-selection" },
+      },
+    };
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected shared MCP session");
+    for (const [change, field, recovery, misleading] of [
+      [
+        {
+          artifacts: bundle.artifacts.map((artifact) => ({
+            ...artifact,
+            format: "future-format",
+          })),
+        },
+        'artifacts.0.format: Unexpected format "future-format"',
+        "reader that supports",
+        "Recreate observations",
+      ],
+      [
+        { records: [{ ...record, subject }] },
+        "records.0.subject",
+        "reader that supports",
+        "Recreate observations",
+      ],
+      [
+        { records: [{ ...record, normalized_result: "altered" }] },
+        "records.0.evidence_id",
+        "unmodified copy",
+        "reader that supports",
+      ],
+    ] as const) {
+      const input = JSON.stringify({ ...bundle, ...change });
+      await writeFile(path, input);
+      const imported = await cli.run({
+        arguments: ["evidence-import", path, "--json"],
+      });
+      expect(imported.exitCode).toBe(1);
+      const response = await call("import_evidence_bundle", { path });
+      for (const error of [imported.json, parseMcpToolError(response).error]) {
+        expect(error).toMatchObject({
+          code: "evidence_integrity_mismatch",
+          retry_class: "never",
+          message: expect.stringContaining(field),
+          remediation: { action: expect.stringContaining(recovery) },
+        });
+        expect(error).not.toMatchObject({
+          message: expect.stringContaining(misleading),
+        });
+      }
+      expect(await readFile(path, "utf8")).toBe(input);
+    }
+    await writeFile(path, JSON.stringify(bundle));
+    const accepted = await call("import_evidence_bundle", { path });
+    expect(accepted.structuredContent).toMatchObject({
+      result: { imported: 1 },
     });
   },
 );

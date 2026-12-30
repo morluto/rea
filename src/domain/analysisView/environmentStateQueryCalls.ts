@@ -4,7 +4,7 @@ import type {
   StateRecordFacts,
 } from "../environment/StateRecordChronology.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
-import { identifierWords } from "./environmentStateWords.js";
+import { identifierWords } from "../environment/environmentStateWords.js";
 import type { JsonValue } from "../jsonValue.js";
 import {
   succeeded,

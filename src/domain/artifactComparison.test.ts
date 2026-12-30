@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 import { ARTIFACT_COMPARISON_EXAMPLE } from "../contracts/artifactComparisonExample.js";
 import { compareArtifacts } from "./artifactComparison.js";
 import { readComparisonResult } from "./comparisonEvidenceResult.js";
+import { EvidenceIntegrityError } from "./evidenceErrors.js";
 import { projectAnalysisError } from "./analysisErrorProjection.js";
 import {
   artifactInventoryResultSchema,
@@ -117,6 +118,56 @@ const relationInventory = (
 };
 
 it.each([
+  {
+    side: "left",
+    hashStatus: "verified",
+    classification: "unknown",
+    dimensions: ["availability"],
+  },
+  {
+    side: "right",
+    hashStatus: "mismatched",
+    classification: "contradiction",
+    dimensions: ["availability", "integrity"],
+  },
+] as const)(
+  "keeps duplicate path groups $classification with $hashStatus bytes on the $side",
+  ({ side, hashStatus, classification, dimensions }) => {
+    const { inventory: left } = relationInventory();
+    const { inventory: right } = relationInventory("3");
+    const grouped = side === "left" ? left : right;
+    const duplicate = grouped.occurrences[1]!;
+    grouped.occurrences.splice(2, 0, {
+      ...duplicate,
+      occurrence_id: occurrenceIdForLocation({
+        rootArtifactId: grouped.manifest.root_artifact_id,
+        logicalPath: duplicate.logical_path,
+        entryKind: duplicate.entry_kind,
+        duplicateOrdinal: 1,
+      }),
+      hash_status: hashStatus,
+    });
+    grouped.manifest.occurrence_count++;
+    const compared = compareArtifacts(commit(left), commit(right));
+    expect(
+      compared.changes.filter(({ logical_path }) => logical_path !== "."),
+    ).toEqual([
+      expect.objectContaining({
+        logical_path: "one.js",
+        classification,
+        dimensions,
+        left_occurrence_id: null,
+        right_occurrence_id: null,
+      }),
+      expect.objectContaining({
+        logical_path: "two.js",
+        classification: "changed",
+      }),
+    ]);
+  },
+);
+
+it.each([
   { absent: "left", absentCoverage: "complete", classification: "added" },
   { absent: "right", absentCoverage: "complete", classification: "removed" },
   { absent: "left", absentCoverage: "unknown", classification: "unknown" },
@@ -161,6 +212,17 @@ it.each([
     expect(result.summary.removed).toBe(classification === "removed" ? 1 : 0);
   },
 );
+
+it("reauthenticates an inventory whose caller can still change its contents", () => {
+  const { inventory, evidence } = relationInventory();
+  const source = Object.freeze({ ...evidence, normalized_result: inventory });
+  expect(compareArtifacts(source, evidence).status).toBe("unchanged");
+
+  inventory.manifest.edge_count += 1;
+  expect(() => compareArtifacts(source, evidence)).toThrow(
+    EvidenceIntegrityError,
+  );
+});
 
 it.each(["left", "right"] as const)(
   "does not infer a relation change from an omitted edge on the %s",
@@ -251,6 +313,84 @@ it("compares complete relations when an unrelated node is omitted", () => {
       expectedPathChange("one.js", "changed", "relations"),
     ]),
   });
+});
+
+it("preserves producer facts when comparing otherwise identical relationships", () => {
+  const { inventory } = relationInventory();
+  const member = inventory.occurrences.find(
+    ({ logical_path }) => logical_path === "one.js",
+  )!;
+  const edge = inventory.edges.find(
+    ({ occurrence_id }) => occurrence_id === member.occurrence_id,
+  )!;
+  const producer: NonNullable<typeof edge.producer> = {
+    tool: "archive-reader",
+    arguments: ["one.js"],
+    tool_version: "1",
+    executable_sha256: null,
+    exit_code: 0,
+    effects: ["read"],
+  };
+  edge.producer = producer;
+  const left = commit(inventory);
+
+  edge.producer = {
+    effects: ["read"],
+    exit_code: 0,
+    executable_sha256: null,
+    tool_version: "1",
+    arguments: ["one.js"],
+    tool: "archive-reader",
+  };
+  expect(compareArtifacts(left, commit(inventory)).changes).toEqual([]);
+
+  edge.producer = { ...producer, arguments: ["--metadata", "one.js"] };
+  expect(compareArtifacts(left, commit(inventory)).changes).toEqual([
+    expectedPathChange("one.js", "changed", "relations"),
+  ]);
+});
+
+it("compares containment parents and producer commands independently", () => {
+  const { inventory, evidence: original } = relationInventory();
+  const member = inventory.occurrences.find(
+    ({ logical_path }) => logical_path === "one.js",
+  )!;
+  const second = inventory.occurrences.find(
+    ({ logical_path }) => logical_path === "two.js",
+  )!;
+  const edge = inventory.edges.find(
+    ({ occurrence_id }) => occurrence_id === member.occurrence_id,
+  )!;
+
+  const originalParent = member.parent_occurrence_id;
+  member.parent_occurrence_id = second.occurrence_id;
+  const differentParent = commit(inventory);
+  member.parent_occurrence_id = originalParent;
+
+  edge.producer = {
+    tool: "fixture",
+    arguments: ["left", "right"],
+    tool_version: null,
+    executable_sha256: null,
+    exit_code: 0,
+    effects: ["read"],
+  };
+  const originalProducer = commit(inventory);
+  edge.producer.arguments.reverse();
+  const differentProducer = commit(inventory);
+
+  for (const [left, right] of [
+    [original, differentParent],
+    [original, originalProducer],
+    [originalProducer, differentProducer],
+  ] as const) {
+    expect(compareArtifacts(left, right).changes).toEqual([
+      expectedPathChange("one.js", "changed", "relations"),
+    ]);
+  }
+  expect(compareArtifacts(originalProducer, originalProducer).changes).toEqual(
+    [],
+  );
 });
 
 it("keeps a historical edge and its Evidence while reporting omitted coverage as unknown", () => {
@@ -602,6 +742,49 @@ const recordObservation = (
   return commit(inventory);
 };
 
+it("keeps missing stored JAR names unknown when reading historical Evidence", () => {
+  const jar = (recorded: boolean) => {
+    const { inventory } = relationInventory();
+    const root = inventory.occurrences[0]!;
+    inventory.manifest.root_format = "jar";
+    inventory.nodes.find(
+      (node) => node.artifact_id === root.artifact_id,
+    )!.format = "zip";
+    root.artifact_format = "jar";
+    root.artifact_kind = "container";
+    root.format_metadata = {
+      kind: "jar-manifest",
+      status: "absent",
+      multi_release: false,
+      manifest_path: null,
+      limit_bytes: null,
+      ...(recorded ? { stored_name_overrides: "recorded" as const } : {}),
+    };
+    if (recorded)
+      inventory.occurrences[1]!.format_metadata = {
+        kind: "jar-entry",
+        stored_name: "other.js",
+      };
+    return commit(inventory);
+  };
+  const saved = jar(false);
+  const fresh = jar(true);
+  for (const [left, right] of [
+    [saved, fresh],
+    [fresh, saved],
+  ] as const) {
+    const result = compareArtifacts(left, right);
+    expect(result.status).toBe("unknown");
+    expect(result.changes).toContainEqual(
+      expectedPathChange("one.js", "unknown", "availability"),
+    );
+    expect(result.changes).toContainEqual(
+      expectedPathChange("two.js", "unknown", "availability"),
+    );
+  }
+  expect(compareArtifacts(fresh, fresh).status).toBe("unchanged");
+});
+
 it("compares MetaTrader resource declarations with identical payload bytes", () => {
   const resource = {
     kind: "mql-program-entry",
@@ -636,6 +819,35 @@ it("compares MetaTrader resource declarations with identical payload bytes", () 
   ).toMatchObject({ status: "unchanged" });
 });
 
+it.each([null, 7])("leaves a missing SWF shape ID unknown against %s", (id) => {
+  const shape = {
+    kind: "swf-shape",
+    tag_code: 32,
+    character_id: null,
+    normalized_tag_offset: 16,
+    normalized_payload_offset: 18,
+    conversion: "malformed",
+  } as const satisfies FormatMetadata;
+  const content = { content: "1" };
+  const left = recordObservation(shape, content);
+  expect(
+    compareArtifacts(
+      left,
+      recordObservation({ ...shape, character_id: id }, content),
+    ),
+  ).toMatchObject(unknownAvailabilityChange());
+  expect(
+    compareArtifacts(
+      left,
+      recordObservation({ ...shape, tag_code: 83, character_id: id }, content),
+    ).changes,
+  ).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ classification: "changed" }),
+    ]),
+  );
+});
+
 it("keeps an unreadable MetaTrader resource name unknown", () => {
   const resource = {
     kind: "mql-program-entry",
@@ -661,6 +873,61 @@ it("keeps an unreadable MetaTrader resource name unknown", () => {
     expect.arrayContaining([
       expect.objectContaining({ classification: "changed" }),
     ]),
+  );
+});
+
+it.each([null, 7])("leaves a missing SWF image ID unknown against %s", (id) => {
+  const image = {
+    kind: "swf-image",
+    tag_code: 21,
+    character_id: null,
+    normalized_tag_offset: 16,
+    normalized_payload_offset: 18,
+    conversion: "malformed",
+    image_format: null,
+    width: null,
+    height: null,
+  } as const satisfies FormatMetadata;
+  const content = { content: "1" };
+  const left = recordObservation(image, content);
+  const right = recordObservation({ ...image, character_id: id }, content);
+  expect(compareArtifacts(left, right)).toMatchObject(
+    unknownAvailabilityChange(),
+  );
+  expect(compareArtifacts(right, left)).toMatchObject(
+    unknownAvailabilityChange(),
+  );
+});
+
+it("compares a missing JPEG4 filter setting consistently in both directions", () => {
+  const image = {
+    kind: "swf-image",
+    tag_code: 90,
+    character_id: 7,
+    normalized_tag_offset: 16,
+    normalized_payload_offset: 18,
+    conversion: "malformed",
+    image_format: null,
+    width: null,
+    height: null,
+  } as const satisfies FormatMetadata;
+  const content = { content: "1" };
+  const unavailable = recordObservation(image, content);
+  const known = (value: number) =>
+    recordObservation({ ...image, deblock_raw: value }, content);
+  for (const other of [unavailable, known(0), known(192)]) {
+    expect(compareArtifacts(unavailable, other)).toMatchObject(
+      unknownAvailabilityChange(),
+    );
+    expect(compareArtifacts(other, unavailable)).toMatchObject(
+      unknownAvailabilityChange(),
+    );
+  }
+  expect(compareArtifacts(known(0), known(0))).toMatchObject({
+    status: "unchanged",
+  });
+  expect(compareArtifacts(known(0), known(192))).toMatchObject(
+    changedDimensions("metadata"),
   );
 });
 

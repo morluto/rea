@@ -13,7 +13,7 @@ const modelUrl = "data:text/javascript," + encodeURIComponent(model);
 const mocks = {
   "node:child_process": `import {promisify} from 'node:util';import {envelope} from ${JSON.stringify(modelUrl)};export const execFile=Object.assign(()=>{}, {[promisify.custom]:async (_cmd,args)=>{const op=args[1].replaceAll('-','_');const index=args.indexOf('--abi');const input={path:args[2],...(index<0?{}:{abi:args[index+1]})};return {stdout:JSON.stringify(envelope(op,input)),stderr:''};}});`,
   "@modelcontextprotocol/client": `import {envelope} from ${JSON.stringify(modelUrl)};export class Client {async connect(){} async close(){} async callTool({name,arguments:input}){return {structuredContent:envelope(name,input)}}}`,
-  "@modelcontextprotocol/client/stdio": `export class StdioClientTransport {async close(){}}`,
+  "./lib/owned-mcp-stdio.mjs": `export const createOwnedMcpStdioTransport=async()=>({async close(){}});`,
   "../dist/contracts/toolContracts.js": `export const toolContract=()=>({outputSchema:{parse:value=>value}});`,
   "../dist/resources/ArtifactResourceScope.js": `export class ArtifactResourceScope {async close(){}}`,
   "./lib/mcp-verifier-results.mjs": `export const requireMcpOutput=response=>response.structuredContent;`,

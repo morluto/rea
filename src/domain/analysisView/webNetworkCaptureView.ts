@@ -487,7 +487,7 @@ export const projectWebNetworkCaptureView = (
         "Qlog fact views require retained qlog Evidence.",
         "kind",
       );
-    return projectQlogCapturePage(report.qlog, view, {
+    return projectQlogCapturePage(report, view, {
       ...shared,
       limitations: [
         ...shared.limitations,

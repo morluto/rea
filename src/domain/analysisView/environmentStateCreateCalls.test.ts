@@ -9,6 +9,7 @@ import {
 } from "../../../tests/fixtures/environmentStateDerivedValues.js";
 import { planOf } from "../../../tests/fixtures/environmentStateWrites.js";
 import { mergedCreatePlan } from "./environmentStateWriteCreateCalls.js";
+import { referencedValue } from "./environmentStateWriteReferences.js";
 import type { FieldRule } from "./environmentStateWriteRules.js";
 
 const createPlan = (rows: readonly TimedCaptureRow[], tool = "post_books") =>
@@ -176,6 +177,43 @@ describe("merging a later create into a plan", () => {
     });
   const unshelvedExemplar = { id: 3, name: "Third" };
 
+  it("keeps a reference whether its empty value is seen first or last", () => {
+    const empty = later({
+      entity: { id: 3, name: "Third", shelf: null },
+      body: { name: "Third", shelf_id: null },
+      rules: plan.rules,
+      contract: {
+        ...body(["name"]),
+        fixed: [{ member: "shelf_id", sent: null }],
+      },
+    });
+    const linked = shelved(4, "Fourth");
+    for (const [first, second] of [
+      [empty, linked],
+      [linked, empty],
+    ] as const) {
+      const merged = mergedCreatePlan(
+        { rules: first.rules, body: first.contract },
+        first.entity,
+        second,
+      );
+      expect(merged).toMatchObject({
+        rules: expect.arrayContaining([reference]),
+        body: {
+          fixed: [],
+          accepted: ["name", "shelf_id"],
+          blank: [{ member: "shelf_id", sent: null }],
+        },
+      });
+      expect(
+        referencedValue(reference, empty.body, undefined, merged?.body.blank),
+      ).toEqual({
+        ok: true,
+        value: null,
+      });
+    }
+  });
+
   it("adds an optional reference and keeps it through later omission and return", () => {
     const merge = (
       prior: Parameters<typeof mergedCreatePlan>[0],
@@ -237,6 +275,25 @@ describe("merging a later create's made object", () => {
     createCollections: Array.from({ length: accepted }, () => "/api/tasks"),
   });
 
+  it("merges wide blank contracts in order with structural equality per member", () => {
+    const held = Array.from({ length: 4096 }, (_, i) => ({
+      member: "key" + i,
+      sent: [],
+    }));
+    const extra = { member: "key0", sent: null };
+    const added = [
+      ...held.map(({ member }) => ({ member, sent: [] })),
+      extra,
+      extra,
+    ];
+    const merged = mergedCreatePlan(
+      { ...plan, body: { ...body, blank: held } },
+      exemplar,
+      { ...later, contract: { ...body, blank: added } },
+      earlier(1),
+    );
+    expect(merged?.body.blank).toEqual([...held, extra]);
+  });
   it("counts a member only the later create shows while the exemplar is the one create accepted", () => {
     expect(
       mergedCreatePlan(plan, exemplar, later, earlier(1))?.rules,

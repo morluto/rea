@@ -3,9 +3,10 @@ import { once } from "node:events";
 import { request } from "node:http";
 import { connect } from "node:net";
 
-import { createBrowserScenarioProvider } from "../../dist/composition/browserScenario.js";
-import { browserScenarioSchema } from "../../dist/domain/browserScenario.js";
 import { PlaywrightScenarioServiceWorkers } from "../../dist/browser/PlaywrightScenarioServiceWorkers.js";
+import { createBrowserScenarioProvider } from "../../dist/composition/browserScenario.js";
+import { browserObservationEndpointSchema } from "../../dist/domain/browserObservation.js";
+import { browserScenarioSchema } from "../../dist/domain/browserScenario.js";
 import { createBrowserFixtureHttpServer } from "./browser-fixture-http.mjs";
 
 const beforeDeadline = async (promise, label, timeoutMs = 2_000) => {
@@ -223,12 +224,16 @@ export const verifyScenarioPolicySetup = async (
     }
   }
   const proxy = await startProxy(endpoint, "browser-websocket", true);
-  const policy = new PlaywrightScenarioServiceWorkers(
-    page,
-    proxy.endpoint,
-    targetId,
-  );
+  let policy;
   try {
+    const policyEndpoint = browserObservationEndpointSchema.parse(
+      proxy.endpoint,
+    );
+    policy = new PlaywrightScenarioServiceWorkers(
+      page,
+      policyEndpoint,
+      targetId,
+    );
     const rejected = assert.rejects(
       policy.initialize(),
       (error) => error._tag === "AnalysisCancelledError",
@@ -243,7 +248,7 @@ export const verifyScenarioPolicySetup = async (
     proxy.resume();
     const next = new PlaywrightScenarioServiceWorkers(
       page,
-      proxy.endpoint,
+      policyEndpoint,
       targetId,
     );
     try {
@@ -262,7 +267,7 @@ export const verifyScenarioPolicySetup = async (
     };
   } finally {
     try {
-      await policy.close();
+      await policy?.close();
     } finally {
       await proxy.close();
     }

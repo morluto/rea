@@ -40,12 +40,9 @@ const listedSorted = (shown: readonly JsonObject[], field: string): boolean =>
 
 const shownBy = (
   entity: StateEntity,
-  tool: string,
+  own: JsonObject | undefined,
   field: string,
 ): JsonValue | undefined => {
-  const own = entity.view_fields.find(
-    (candidate) => candidate.tool === tool,
-  )?.fields;
   return own !== undefined && Object.hasOwn(own, field)
     ? own[field]
     : ownMember(entity.fields, field);
@@ -54,17 +51,25 @@ const shownBy = (
 export const sortableFields = (
   view: Pick<StateItemView | StateListView, "tool" | "fields">,
   entities: readonly StateEntity[],
-): string[] =>
-  view.fields.filter((field) => {
+): string[] => {
+  const projections: (JsonObject | undefined)[] = [];
+  return view.fields.filter((field) => {
     let distinct = false;
-    for (const entity of entities) {
-      const value = shownBy(entity, view.tool, field);
+    for (const [index, entity] of entities.entries()) {
+      if (index === projections.length) {
+        projections.push(
+          entity.view_fields.find((candidate) => candidate.tool === view.tool)
+            ?.fields,
+        );
+      }
+      const value = shownBy(entity, projections[index], field);
       if (value === undefined || value === null) continue;
       if (!isStringArray(value) || !inOrder(value)) return false;
       distinct ||= new Set(value).size >= 2;
     }
     return distinct;
   });
+};
 
 const creationOrderFits = (
   shown: readonly string[],
@@ -114,9 +119,13 @@ export class SortedArrays {
     }
   }
 
+  isRetired(tool: string): boolean {
+    return this.#retired.has(tool);
+  }
+
   view(view: StateView): StateView {
     if (view.shape !== "item" && view.shape !== "list") return view;
-    if (this.#retired.has(view.tool))
+    if (this.isRetired(view.tool))
       return {
         tool: view.tool,
         shape: "recorded",

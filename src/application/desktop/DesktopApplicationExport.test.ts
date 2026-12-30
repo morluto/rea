@@ -38,7 +38,10 @@ import type {
 import { renderBuildBundle } from "../../domain/desktop/appBuild.js";
 import { parseOneLineSources } from "../../domain/desktop/aptRepositories.js";
 import { readDownloadInstall } from "./DesktopExportInstall.js";
-import { exportDesktopApplication } from "./DesktopApplicationExport.js";
+import {
+  exportDesktopApplication,
+  type DesktopExportRequest,
+} from "./DesktopApplicationExport.js";
 import { draftDesktopApplicationTask } from "./DesktopTaskDraft.js";
 import {
   DATABASE,
@@ -56,18 +59,26 @@ import {
   exists,
 } from "./desktopCapture.fixture.js";
 import { SQLITE_HEADER } from "../../domain/sqliteFormat.js";
+import { interceptFileCloses } from "../../../tests/support/interceptFileCloses.js";
 
 const freshBundlePath = async () =>
   join(await createTestTempDirectory("desktop-export-"), "bundle");
 
 const exportCapture = async (
   local: DesktopApplicationCapture,
-  signal?: AbortSignal,
+  {
+    signal,
+    content,
+    ...options
+  }: Pick<
+    DesktopExportRequest,
+    "packageUrl" | "seedCheckpoint" | "downloadInstall"
+  > & { signal?: AbortSignal; content?: readonly string[] } = {},
 ) => {
-  const folder = await writeCaptureFolder(local);
+  const folder = await writeCaptureFolder(local, undefined, content);
   const directory = await freshBundlePath();
   const result = await exportDesktopApplication(
-    { capture: folder, directory, name: undefined, tasks: [] },
+    { capture: folder, directory, name: undefined, tasks: [], ...options },
     readers,
     signal,
   );
@@ -103,10 +114,6 @@ const exportWalked = (walk: {
     },
   });
 };
-
-const unspied = <Name extends "write" | "commit">(name: Name) =>
-  Object.getOwnPropertyDescriptor(SafeOutputTree.prototype, name)
-    ?.value as SafeOutputTree[Name];
 
 const execute = promisify(execFile);
 
@@ -184,13 +191,13 @@ it("exports and drafts state from the same capture each cites", async () => {
   const replaceAfterClose = async () => {
     const nextCapture = join(folder, "next-capture.json");
     await writeFile(nextCapture, replacementJson);
-    const close = OwnedFileHandle.prototype.close;
-    return vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementationOnce(async function (this: OwnedFileHandle) {
-        await close.call(this);
+    return interceptFileCloses(
+      async ({ close }) => {
+        await close();
         await rename(nextCapture, capturePath);
-      });
+      },
+      { once: true },
+    );
   };
   const exportRead = await replaceAfterClose();
   const directory = join(folder, "bundle");
@@ -968,22 +975,10 @@ const exportLocked = async (
   recorded = lockedCapture(),
   content: readonly string[] = [],
 ) => {
-  const folder = await writeCaptureFolder(recorded, undefined, [
-    PROFILE_LOCK_TEXT,
-    DOCUMENT_LOCK_TEXT,
-    ...content,
-  ]);
-  const directory = await freshBundlePath();
-  const result = await exportDesktopApplication(
-    {
-      capture: folder,
-      directory,
-      name: undefined,
-      tasks: [],
-      seedCheckpoint: "edited",
-    },
-    readers,
-  );
+  const { result, directory } = await exportCapture(recorded, {
+    content: [PROFILE_LOCK_TEXT, DOCUMENT_LOCK_TEXT, ...content],
+    seedCheckpoint: "edited",
+  });
   if (result instanceof Error) throw result;
   return { result, directory };
 };
@@ -1510,15 +1505,8 @@ const vendorCapture = (
   };
 };
 
-const exportVendorCapture = async (local: DesktopApplicationCapture) => {
-  const folder = await writeCaptureFolder(local, undefined, [TYPORA_KEY]);
-  const directory = await freshBundlePath();
-  const result = await exportDesktopApplication(
-    { capture: folder, directory, name: undefined, tasks: [] },
-    readers,
-  );
-  return { result, directory };
-};
+const exportVendorCapture = (local: DesktopApplicationCapture) =>
+  exportCapture(local, { content: [TYPORA_KEY] });
 
 describe("exportDesktopApplication of a program in another package", () => {
   it("installs the package of the program the desktop entry runs beside the entry's, or refuses when it cannot", async () => {
@@ -1777,15 +1765,8 @@ const packageFileCapture = (): DesktopApplicationCapture => {
   };
 };
 
-const exportPackageFile = async (packageUrl: string | undefined) => {
-  const folder = await writeCaptureFolder(packageFileCapture());
-  const directory = await freshBundlePath();
-  const result = await exportDesktopApplication(
-    { capture: folder, directory, name: undefined, tasks: [], packageUrl },
-    readers,
-  );
-  return { result, directory };
-};
+const exportPackageFile = (packageUrl: string | undefined) =>
+  exportCapture(packageFileCapture(), { packageUrl });
 
 describe("exportDesktopApplication from a package file", () => {
   it("declares the download and writes the run script that installs it, without the package", async () => {
@@ -1921,23 +1902,10 @@ const exportDownload = async (
   install: unknown,
   packageUrl?: string,
 ) => {
-  const folder = await writeCaptureFolder(local);
   const work = await createTestTempDirectory("desktop-export-");
   const downloadInstall = join(work, "download-install.json");
   await writeFile(downloadInstall, JSON.stringify(install));
-  const directory = join(work, "bundle");
-  const result = await exportDesktopApplication(
-    {
-      capture: folder,
-      directory,
-      name: undefined,
-      tasks: [],
-      downloadInstall,
-      ...(packageUrl === undefined ? {} : { packageUrl }),
-    },
-    readers,
-  );
-  return { result, directory };
+  return exportCapture(local, { downloadInstall, packageUrl });
 };
 
 it("bounds download-install input and preserves cancellation", async () => {
@@ -2426,6 +2394,37 @@ describe("exportDesktopApplication launch document", () => {
     }
   });
 
+  it.each(["%f", "%U"])(
+    "exports the seed at the position of an interior %s and keeps caller arguments",
+    async (field) => {
+      const base = seedEndCapture();
+      const recorded: DesktopApplicationCapture = {
+        ...base,
+        application: {
+          ...base.application,
+          argv: [
+            "notes",
+            "--mode",
+            "draft",
+            "--read-only",
+            "--caller",
+            "keep me",
+          ],
+        },
+      };
+      const { module, result } = await exportSeeded(
+        `notes --mode draft ${field} --read-only`,
+        { recorded },
+      );
+      expect(
+        module.split("\n").find((line) => line.includes("launch=Launch(")),
+      ).toContain(
+        String.raw`command=["sh", "-c", "cd \"$HOME\" 2>/dev/null; exec 'notes' '--mode' 'draft' \"$HOME\"/'Documents/today.txt' '--read-only' '--caller' 'keep me'"]`,
+      );
+      expect(launchLimitations(result.limitations)).toEqual([]);
+    },
+  );
+
   it.each([
     ["elsewhere in the home", "settings/MuseScore"],
     [
@@ -2481,7 +2480,9 @@ describe("exportDesktopApplication launch document", () => {
       await readFile(join(directory, "envs/notes/notes_app.py"), "utf8"),
     ).toContain(FALLBACK_NOTES_COMMAND);
   });
+});
 
+describe("exportDesktopApplication environment name and seed provenance", () => {
   it("names the environment for a desktop entry id ending in a version by the id without it", async () => {
     const local = capture();
     const { result } = await exportCapture({
@@ -2585,13 +2586,26 @@ describe("exportDesktopApplication launch document beside its lock", () => {
   });
 });
 
+const observeFailedLeases = () => {
+  const leases: AnalysisCleanupLease[] = [];
+  const release = ArtifactResourceScope.prototype.release;
+  vi.spyOn(ArtifactResourceScope.prototype, "release").mockImplementation(
+    async function (this: ArtifactResourceScope, owner) {
+      const result = await release.call(this, owner);
+      if (result.kind === "failed") leases.push(result.lease);
+      return result;
+    },
+  );
+  return leases;
+};
+
 describe("exportDesktopApplication retained input finalization", () => {
   it("honors cancellation during retained input finalization before publication", async () => {
     const controller = new AbortController();
     const reason = new Error("cancel during seed finalization");
     let writing = false;
     let finalized = false;
-    const write = unspied("write");
+    const write = SafeOutputTree.prototype.write;
     vi.spyOn(SafeOutputTree.prototype, "write").mockImplementation(
       async function (this: SafeOutputTree, ...args) {
         const written = await write.apply(this, args);
@@ -2610,10 +2624,9 @@ describe("exportDesktopApplication retained input finalization", () => {
         return result;
       },
     );
-    const { result, directory } = await exportCapture(
-      capture(),
-      controller.signal,
-    );
+    const { result, directory } = await exportCapture(capture(), {
+      signal: controller.signal,
+    });
     expect(finalized).toBe(true);
     expect(result).toMatchObject({ _tag: "AnalysisCancelledError" });
     expect((result as Error).cause).toBe(reason);
@@ -2626,13 +2639,13 @@ describe("exportDesktopApplication retained input finalization", () => {
       let writing = false;
       let reading = false;
       const blocked = new Set<OwnedFileHandle>();
-      const leases: AnalysisCleanupLease[] = [];
+      const leases = observeFailedLeases();
       if (rollbackFails)
         vi.spyOn(
           SafeOutputTree.prototype,
           "closeHandles",
         ).mockRejectedValueOnce(new Error("output close failed"));
-      const write = unspied("write");
+      const write = SafeOutputTree.prototype.write;
       vi.spyOn(SafeOutputTree.prototype, "write").mockImplementation(
         async function (this: SafeOutputTree, ...args) {
           const written = await write.apply(this, args);
@@ -2651,23 +2664,12 @@ describe("exportDesktopApplication retained input finalization", () => {
           }
         },
       );
-      const close = OwnedFileHandle.prototype.close;
-      const closing = vi
-        .spyOn(OwnedFileHandle.prototype, "close")
-        .mockImplementation(function (this: OwnedFileHandle) {
-          if (reading && blocked.size === 0) blocked.add(this);
-          return blocked.has(this)
-            ? Promise.reject(new Error("retained seed close failed"))
-            : close.call(this);
-        });
-      const release = ArtifactResourceScope.prototype.release;
-      vi.spyOn(ArtifactResourceScope.prototype, "release").mockImplementation(
-        async function (this: ArtifactResourceScope, owner) {
-          const result = await release.call(this, owner);
-          if (result.kind === "failed") leases.push(result.lease);
-          return result;
-        },
-      );
+      const closing = interceptFileCloses(({ owner, close }) => {
+        if (reading && blocked.size === 0) blocked.add(owner);
+        return blocked.has(owner)
+          ? Promise.reject(new Error("retained seed close failed"))
+          : close();
+      });
       try {
         const { result, directory } = await exportCapture(capture());
         expect(blocked.size).toBe(1);
@@ -2702,44 +2704,32 @@ describe("exportDesktopApplication published close cancellation", () => {
       const closeFailure = new Error(
         "published output descriptor close failed",
       );
-      const leases: AnalysisCleanupLease[] = [];
+      const leases = observeFailedLeases();
       let isPublished = () => false;
       let publishedCloseAttempts = 0;
       let physicalCloses = 0;
-      const commit = unspied("commit");
+      const commit = SafeOutputTree.prototype.commit;
       vi.spyOn(SafeOutputTree.prototype, "commit").mockImplementation(
         async function (this: SafeOutputTree, ...args) {
           isPublished = () => this.published;
           return commit.apply(this, args);
         },
       );
-      const close = OwnedFileHandle.prototype.close;
-      const closing = vi
-        .spyOn(OwnedFileHandle.prototype, "close")
-        .mockImplementation(async function (this: OwnedFileHandle) {
-          if (!isPublished()) return close.call(this);
-          publishedCloseAttempts += 1;
-          if (closeFails) {
-            controller.abort(reason);
-            throw closeFailure;
-          }
-          await close.call(this);
-          physicalCloses += 1;
+      const closing = interceptFileCloses(async ({ close }) => {
+        if (!isPublished()) return close();
+        publishedCloseAttempts += 1;
+        if (closeFails) {
           controller.abort(reason);
-        });
-      const release = ArtifactResourceScope.prototype.release;
-      vi.spyOn(ArtifactResourceScope.prototype, "release").mockImplementation(
-        async function (this: ArtifactResourceScope, owner) {
-          const result = await release.call(this, owner);
-          if (result.kind === "failed") leases.push(result.lease);
-          return result;
-        },
-      );
+          throw closeFailure;
+        }
+        await close();
+        physicalCloses += 1;
+        controller.abort(reason);
+      });
       try {
-        const { result, directory } = await exportCapture(
-          capture(),
-          controller.signal,
-        );
+        const { result, directory } = await exportCapture(capture(), {
+          signal: controller.signal,
+        });
         expect(isPublished()).toBe(true);
         expect(publishedCloseAttempts).toBeGreaterThan(0);
         expect(physicalCloses).toBe(closeFails ? 0 : 1);
@@ -2796,7 +2786,7 @@ describe("exportDesktopApplication bundle writes", () => {
       const failure = Object.assign(new Error("out of space"), {
         code: "ENOSPC",
       });
-      const original = unspied("write");
+      const original = SafeOutputTree.prototype.write;
       vi.spyOn(SafeOutputTree.prototype, "write").mockImplementation(
         async function (this: SafeOutputTree, ...args) {
           if (!args[0].includes("/seed/")) return original.apply(this, args);
@@ -2806,10 +2796,9 @@ describe("exportDesktopApplication bundle writes", () => {
         },
       );
 
-      const { result, directory } = await exportCapture(
-        capture(),
-        controller.signal,
-      );
+      const { result, directory } = await exportCapture(capture(), {
+        signal: controller.signal,
+      });
 
       expect(result).toBeInstanceOf(AnalysisError);
       if (!(result instanceof AnalysisError)) throw result;
@@ -2837,7 +2826,7 @@ describe("exportDesktopApplication bundle writes", () => {
   );
 
   it("keeps a bundle whose commit failed after publishing it", async () => {
-    const original = unspied("commit");
+    const original = SafeOutputTree.prototype.commit;
     vi.spyOn(SafeOutputTree.prototype, "commit").mockImplementation(
       async function (this: SafeOutputTree, ...args) {
         await original.apply(this, args);
@@ -2852,17 +2841,22 @@ describe("exportDesktopApplication bundle writes", () => {
   });
 
   it("reports a written bundle with its Evidence when its handles cannot be closed", async () => {
-    vi.spyOn(SafeOutputTree.prototype, "closeHandles").mockRejectedValue(
+    const leases = observeFailedLeases();
+    vi.spyOn(SafeOutputTree.prototype, "closeHandles").mockRejectedValueOnce(
       new Error("close failed"),
     );
+    try {
+      const { result, directory } = await exportCapture(capture());
 
-    const { result, directory } = await exportCapture(capture());
-
-    expect(result).toMatchObject({
-      _tag: "ProviderAdapterError",
-      cleanup: { resources: [directory] },
-      partialObservation: { operation: "export_desktop_application" },
-    });
-    expect(await exists(join(directory, "README.md"))).toBe(true);
+      expect(result).toMatchObject({
+        _tag: "ProviderAdapterError",
+        cleanup: { resources: [directory] },
+        partialObservation: { operation: "export_desktop_application" },
+      });
+      expect(await exists(join(directory, "README.md"))).toBe(true);
+      expect(leases).toHaveLength(1);
+    } finally {
+      for (const lease of leases) await lease.release();
+    }
   });
 });

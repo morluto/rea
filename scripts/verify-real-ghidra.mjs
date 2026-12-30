@@ -7,12 +7,13 @@ import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { parseBinaryTarget } from "../dist/application/BinaryTargetResolver.js";
-import { resolveGhidraAnalysisProfile } from "../dist/ghidra/GhidraAnalysisProfile.js";
+import { parseConfig } from "../dist/config/parseConfig.js";
 import { GhidraClient } from "../dist/ghidra/GhidraClient.js";
 import { inspectVerifierGhidraFromEnvironment } from "./lib/ghidra-installation-inspection.mjs";
 import { SUPPORTED_GHIDRA_VERSION } from "../dist/ghidra/GhidraReleasePolicy.js";
 import { GhidraHeadlessLauncher } from "../dist/ghidra/GhidraLauncher.js";
-import { GHIDRA_PROVIDER_IDENTITY } from "../dist/ghidra/GhidraProviderMetadata.js";
+import { GhidraProvider } from "../dist/ghidra/GhidraProvider.js";
+import { silentLogger } from "../dist/logger.js";
 
 import {
   assertCleanup,
@@ -74,6 +75,17 @@ if (
 if (installation.providerVersion !== SUPPORTED_GHIDRA_VERSION)
   throw new Error("Ghidra provider version commitment drifted");
 
+const profileConfig = parseConfig({
+  GHIDRA_INSTALL_DIR: installation.installDir,
+  JAVA_HOME: installation.javaHome,
+});
+if (!profileConfig.ok) throw profileConfig.error;
+const profileProvider = new GhidraProvider(
+  profileConfig.value,
+  silentLogger,
+  process.env,
+);
+
 const crossFormat = process.argv.includes("--cross-format");
 const aarch64JumpTableOnly = process.argv.includes("--aarch64-jump-table");
 const expectedNativeTarget = nativeFixtureTarget(
@@ -84,6 +96,12 @@ const fixtures = await VerifierFixture.open({
   prefix: "rea-ghidra-fixtures-",
   private: false,
 });
+fixtures.releaseAfter(
+  onceConfirmed(async () => {
+    const closed = await profileProvider.closeOwnedResources();
+    if (!closed.ok) throw closed.error;
+  }),
+);
 const fixtureRoot = fixtures.path;
 const sourcePath = fileURLToPath(
   new URL("../tests/conformance/ghidra/inventory.c", import.meta.url),
@@ -580,13 +598,14 @@ async function verifyTarget(targetPath, variant, expectedTarget = null) {
     throw new Error(
       `Fixture header classification drifted for ${variant}: ${JSON.stringify(parsedTarget.value)}`,
     );
-  const profile = await resolveGhidraAnalysisProfile(
+  const resolved = await profileProvider.resolveAnalysisProfile(
     parsedTarget.value,
-    GHIDRA_PROVIDER_IDENTITY,
-    installation,
   );
-  if (!profile.ok || profile.value.profile === null)
+  if (!resolved.ok) throw resolved.error;
+  const { profile } = resolved.value;
+  if (profile === null)
     throw new Error("Ghidra analysis profile could not be committed");
+  const companionDsymSha256 = profile.parameters.companion_dsym_sha256;
 
   const client = new GhidraClient({
     launcher: new GhidraHeadlessLauncher({
@@ -602,7 +621,9 @@ async function verifyTarget(targetPath, variant, expectedTarget = null) {
     targetPath: parsedTarget.value.path,
     targetSha256: parsedTarget.value.sha256,
     providerVersion: SUPPORTED_GHIDRA_VERSION,
-    profileDigest: profile.value.profile.digest,
+    profileDigest: profile.digest,
+    companionDsymSha256:
+      typeof companionDsymSha256 === "string" ? companionDsymSha256 : null,
   });
 
   const closeClient = fixtures.releaseAfter(
@@ -616,18 +637,10 @@ async function verifyTarget(targetPath, variant, expectedTarget = null) {
   try {
     const started = await client.start();
     if (!started.ok) throw started.error;
-    assertSession(
-      started.value,
-      profile.value.profile.digest,
-      parsedTarget.value.sha256,
-    );
+    assertSession(started.value, profile.digest, parsedTarget.value.sha256);
     const pinged = await client.ping();
     if (!pinged.ok) throw pinged.error;
-    assertSession(
-      pinged.value,
-      profile.value.profile.digest,
-      parsedTarget.value.sha256,
-    );
+    assertSession(pinged.value, profile.digest, parsedTarget.value.sha256);
     runtimeCoordinates = client.diagnostics();
     assertRuntimeCoordinates(runtimeCoordinates);
 
@@ -693,7 +706,7 @@ async function verifyTarget(targetPath, variant, expectedTarget = null) {
     return {
       variant,
       target: parsedTarget.value,
-      profile: profile.value.profile,
+      profile,
       session: pinged.value,
       documents,
       segments,

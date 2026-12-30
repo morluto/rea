@@ -85,7 +85,11 @@ import {
   type AdbClientIdentity,
 } from "./AdbConfiguration.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
-import { displayDevicePath, parsePmPathOutput } from "./AdbDeviceOutput.js";
+import {
+  displayDevicePath,
+  parsePmPathOutput,
+  splitScreencapOutput,
+} from "./AdbDeviceOutput.js";
 import { adbHostFileName } from "./AdbHostFileName.js";
 import {
   AdbInputSnapshotFailure,
@@ -236,8 +240,7 @@ export class AdbProvider {
         "inspect_adb_client",
         isAborted(signal) ? signal : OwnerCancellation.ownerClosed,
       );
-    if (signal?.aborted === true)
-      throw cancelledBy("inspect_adb_client", signal);
+    if (isAborted(signal)) throw cancelledBy("inspect_adb_client", signal);
     const release = this.#beginOperation();
     try {
       const retried = await this.#retryPendingCleanup("inspect_adb_client", {});
@@ -648,8 +651,7 @@ export class AdbProvider {
     options?: ExecutionOptions,
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
     const signal = options?.signal;
-    if (signal?.aborted === true)
-      return err(cancelledBy(request.operation, signal));
+    if (isAborted(signal)) return err(cancelledBy(request.operation, signal));
     let selection: AdbCommandHost;
     let identity: AdbClientIdentity;
     try {
@@ -1824,12 +1826,20 @@ export class AdbProvider {
       signal,
     );
     if (!captured.ok) return captured;
-    if (signal?.aborted === true) return err(cancelledBy(operation, signal));
-    const dimensions = readPngHeaderDimensions(captured.value.stdout);
+    if (isAborted(signal)) return err(cancelledBy(operation, signal));
+    const { png, notice } = splitScreencapOutput(captured.value.stdout);
+    const dimensions = readPngHeaderDimensions(png);
     if (dimensions === undefined)
       return err(
         new AnalysisProtocolError(
           "screencap returned an invalid PNG header; the device may not expose a display",
+          {
+            capturedOutput: {
+              stdout: captured.value.stdout.toString("utf8"),
+              stderr: captured.value.stderr,
+              truncated: false,
+            },
+          },
         ),
       );
     return this.#withRuntimeRoot(
@@ -1842,10 +1852,9 @@ export class AdbProvider {
         let usedExclusiveFallback = false;
         try {
           const stagedPath = join(stage.path, "screen.png");
-          await writeFile(stagedPath, captured.value.stdout, { flag: "wx" });
+          await writeFile(stagedPath, png, { flag: "wx" });
           await syncStagedAdbFile(stagedPath, resources, operation);
-          if (signal?.aborted === true)
-            return err(cancelledBy(operation, signal));
+          if (isAborted(signal)) return err(cancelledBy(operation, signal));
           try {
             await link(stagedPath, localPath);
           } catch (cause: unknown) {
@@ -1854,7 +1863,7 @@ export class AdbProvider {
             publicationCloseFailure =
               (await publishScreenExclusively(
                 localPath,
-                captured.value.stdout,
+                png,
                 resources,
                 operation,
                 signal,
@@ -1870,22 +1879,30 @@ export class AdbProvider {
             ),
           );
         }
-        const sha256 = sha256Hex(captured.value.stdout);
+        const sha256 = sha256Hex(png);
         const completed = createAnalysisExecution(
           {
             client,
             serial: input.serial,
             local_path: localPath,
-            bytes: captured.value.stdout.byteLength,
+            bytes: png.byteLength,
             sha256,
             width: dimensions.width,
             height: dimensions.height,
           },
           provider,
           {
+            ...(notice === null
+              ? {}
+              : { rawResult: { screencap_notice: notice } }),
             limitations: [
               "The capture is one frame at read time; no recording or interaction occurred",
               "PNG signature, IHDR framing, checksum, dimensions, and encoding fields are validated. Pixel data remains undecoded",
+              ...(notice === null
+                ? []
+                : [
+                    "screencap printed a notice before the PNG; screen.png contains only the PNG. When several displays exist, screencap chooses one itself. The full notice is in raw_result.screencap_notice",
+                  ]),
               ...(usedExclusiveFallback
                 ? [
                     "The exclusive-create fallback makes the output path visible while its bytes are being written",
@@ -2115,7 +2132,7 @@ export class AdbProvider {
       }
     })();
     const retainCancellation = (failure: AnalysisError | undefined) =>
-      signal?.aborted === true
+      isAborted(signal)
         ? analysisErrorWithCancellation(
             failure,
             cancelledBy(operation, signal, {

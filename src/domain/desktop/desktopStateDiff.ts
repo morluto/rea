@@ -26,11 +26,10 @@ const sameContentIdentity = (
   before: DesktopPathState,
   after: DesktopPathState,
 ): boolean =>
-  before.type === "directory" ||
-  (before.size === after.size &&
-    before.mtime_ns === after.mtime_ns &&
-    before.inode === after.inode &&
-    before.mode === after.mode);
+  before.inode === after.inode &&
+  before.mode === after.mode &&
+  (before.type === "directory" ||
+    (before.size === after.size && before.mtime_ns === after.mtime_ns));
 
 const parentOf = (path: string): string =>
   path.includes("/") ? path.slice(0, Math.max(1, path.lastIndexOf("/"))) : "";

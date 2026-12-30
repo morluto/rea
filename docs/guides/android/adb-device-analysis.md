@@ -25,7 +25,12 @@ export REA_ADB_PATH=/absolute/path/to/adb
 
 REA never installs the Android SDK, an emulator, or a system image.
 Readiness is `rea inspect-adb-client`: it runs `adb version` and reports the
-resolved binary, its version, and where it was selected from. A missing
+resolved binary, where it was selected from, the build version printed on the
+`Version` line, and the `Installed as` path when present. A recognizable
+`Android Debug Bridge version` banner is sufficient when no build version is
+printed: inspection succeeds with `version: null` and `installed_path: null`
+unless the same output names an install path. Arbitrary successful output is
+still refused. A missing
 binary reports `capability_unavailable` with the `REA_ADB_PATH` remediation
 rather than attempting an installation. A path that cannot resolve to a file
 (`ENOENT`, `ENOTDIR`, `ELOOP` or `ENAMETOOLONG`) is reported as missing. A
@@ -124,7 +129,10 @@ existing analysis families directly, for example
 
 Screen capture validates the PNG signature, IHDR framing and checksum, dimensions,
 and encoding fields before publishing. Evidence records that pixel data remains
-undecoded.
+undecoded. On a device with several displays, such as a foldable, `screencap`
+prints a warning before the PNG and chooses a display itself. `screen.png`
+contains only the PNG; `limitations` notes the notice and
+`raw_result.screencap_notice` holds its full text.
 
 `start_adb_app` starts only a complete `package/activity` component belonging to
 the selected package. A malformed, empty, or different-package resolution is
@@ -276,9 +284,9 @@ changes between calls.
   milliseconds. This release has no runtime override for those deadlines or
   capture caps. Command cancellation preserves the caller's exact reason;
   a later abort does not replace an already completed command failure.
-- Pull and capture outputs are additive: the destination must not already
-  exist. Re-running a completed pull refuses the existing directory instead
-  of overwriting evidence.
+- The selected output directory can already exist. A package pull requires a new
+  package-named subdirectory. A file pull or screen capture refuses to overwrite
+  an existing output file.
 - If a single-file pull fails and REA observes a regular file at the destination,
   the error includes its `local_path` with `transfer_status: "unconfirmed"`
   and `digest_status: "unknown"`. The file remains in place; the receipt does
@@ -297,11 +305,12 @@ changes between calls.
 - Failed package acquisition rollback retains its directory identity and retries
   cleanup before later work and during shutdown. Cleanup refuses a replacement
   directory. Terminal shutdown stops admission and drains active operations.
-- The provider holds no long-lived processes; every invocation is one
-  bounded adb run in its own process group. Cancellation or a deadline asks
-  adb to stop with SIGTERM, then cleanup stops what remains of that run,
-  including descendants it left behind. The adb server belongs to the host:
-  REA may start it with `adb start-server` and never stops it.
+- Each adb invocation runs under a deadline. On Linux and macOS, REA starts
+  adb in its own process group. On cancellation or timeout, REA sends
+  `SIGTERM` and cleans up any remaining processes it owns from the run. On
+  Windows, REA runs adb in a Job Object and terminates the job on
+  cancellation or timeout. The adb server belongs to the host. REA may
+  start it with `adb start-server` and leaves it running.
 
 ## Related capability and follow-up lanes
 

@@ -38,7 +38,9 @@ const overview = (
 const verifyMacOS = async (
   analyze: unknown,
   inspect: unknown,
-): Promise<void> => {
+  search: unknown = { operation: "search_strings", normalized_result: [] },
+): Promise<string[][]> => {
+  const targets: string[][] = [];
   const outputs: Readonly<Record<string, unknown>> = {
     analyze,
     inspect,
@@ -49,19 +51,23 @@ const verifyMacOS = async (
     },
     xrefs: { operation: "xrefs", normalized_result: ["0x1000"] },
     trace: { operation: "trace_feature" },
+    search,
   };
   await verifyPackagePlatform({
     cli: "fixture-cli",
     environment: {},
     platform: "darwin",
     commands: {
-      run: async (_cli, arguments_) =>
-        JSON.stringify(outputs[arguments_[0]!]) ?? "",
+      run: async (_cli, arguments_) => {
+        targets.push(arguments_.slice(0, 2));
+        return JSON.stringify(outputs[arguments_[0]!]) ?? "";
+      },
       runWithStatus: async () => {
         throw new Error("Unexpected status command in macOS fixture");
       },
     },
   });
+  return targets;
 };
 
 describe("packaged Linux failure verification", () => {
@@ -159,9 +165,22 @@ describe("packaged Linux failure verification", () => {
   );
 });
 
-describe("packaged analyze and inspect result guards", () => {
-  it("accepts positive integer procedure counts for both commands", async () => {
-    await verifyMacOS(overview(1), overview(2));
+describe("packaged macOS result guards", () => {
+  it("checks both overviews on Node and the remaining commands on a small Mach-O executable", async () => {
+    expect(await verifyMacOS(overview(1), overview(2))).toEqual([
+      ["analyze", process.execPath],
+      ["inspect", process.execPath],
+      ["function", "/usr/bin/true"],
+      ["xrefs", "/usr/bin/true"],
+      ["trace", "/usr/bin/true"],
+      ["search", "/usr/bin/true"],
+    ]);
+  });
+
+  it("rejects a search response without a result list", async () => {
+    await expect(
+      verifyMacOS(overview(1), overview(2), { operation: "search_strings" }),
+    ).rejects.toThrow("packaged search CLI failed");
   });
 
   it("reports the stage that refused malformed package overview output", async () => {

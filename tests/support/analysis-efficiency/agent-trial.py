@@ -92,8 +92,6 @@ def main():
     args.output.mkdir(parents=True, exist_ok=False, mode=0o700)
     runtime_files, runtime_digest = runtime_fingerprint(repository)
     (args.output / 'runtime-files.json').write_text(json.dumps(runtime_files))
-    # Output artifacts may live inside a checkout. Execution must not: Codex
-    # discovers ancestor AGENTS.md and skills independently of its user config.
     profile_parent = (args.profile_parent or source_auth_home.parent / '.cache' / 'rea-agent-trials').resolve()
     if any(profile_parent.is_relative_to(root.resolve()) for root in [repository, driver_repository]):
         raise ValueError('--profile-parent must be outside the runtime and driver checkouts')
@@ -328,7 +326,6 @@ def main():
             if args.capture_tool_context:
                 capture_tool_context(trial_codex_home, args.output)
         finally:
-            # Capture failure must never prevent copied-credential cleanup.
             shutil.rmtree(profile)
             (args.output / 'cleanup.json').write_text(json.dumps({'profile_removed': not profile.exists()}) + '\n')
     raise SystemExit(124 if timeout else 125 if final_runtime_digest != runtime_digest else exit_code)

@@ -2,7 +2,8 @@ import { EventEmitter } from "node:events";
 import { PassThrough, Writable } from "node:stream";
 import { expect, it, vi } from "vitest";
 
-import { createDeferred } from "../../tests/fixtures/binarySession.js";
+import { settledCause } from "../../tests/support/lifecycleHarness.js";
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
 import {
   OwnedCommandFailure,
@@ -16,19 +17,21 @@ class CommandChild extends EventEmitter {
   readonly stderr = new PassThrough();
   readonly kill = vi.fn(() => false);
   exitCode: number | null = null;
-  readonly signalCode = null;
+  signalCode: NodeJS.Signals | null = null;
 
   constructor(readonly stdin: Writable | null) {
     super();
   }
 
-  complete(): void {
-    if (this.exitCode !== null) return;
-    this.exitCode = 0;
+  complete(signal: NodeJS.Signals | null = null, afterExit?: () => void): void {
+    if (this.exitCode !== null || this.signalCode !== null) return;
+    this.exitCode = signal === null ? 0 : null;
+    this.signalCode = signal;
     this.stdout.end();
     this.stderr.end();
-    this.emit("exit", 0, null);
-    this.emit("close", 0, null);
+    this.emit("exit", this.exitCode, signal);
+    afterExit?.();
+    this.emit("close", this.exitCode, signal);
   }
 }
 
@@ -44,7 +47,14 @@ const ownedInput = (input: Writable | null) => {
     child.complete();
     return { cleaned: true, signaled: false };
   });
-  return { child, ownership, cleanup };
+  const launched = { process: child, ownership, cleanup };
+  return {
+    child,
+    ownership,
+    cleanup,
+    launched,
+    launcher: async () => launched,
+  };
 };
 
 const spawn = {
@@ -52,6 +62,46 @@ const spawn = {
   arguments: [],
   runId: "authored-command-input",
 };
+
+it.each([false, true])(
+  "reports the terminating signal alongside command diagnostics (cancel before close: %s)",
+  async (cancelBeforeClose) => {
+    const fixture = ownedInput(null);
+    const controller = new AbortController();
+    const cancellation = { request: "cancel after exit" };
+    const failure: unknown = await runOwnedCommand(
+      spawn,
+      { timeoutMs: null, diagnosticBytes: 1024, acceptNonZeroExit: true },
+      {
+        signal: controller.signal,
+        launcher: async () => {
+          setImmediate(() => {
+            fixture.child.stderr.write("compiler diagnostic");
+            fixture.child.complete("SIGABRT", () => {
+              if (cancelBeforeClose) controller.abort(cancellation);
+            });
+          });
+          return fixture.launched;
+        },
+      },
+    ).catch((cause: unknown) => cause);
+
+    if (!(failure instanceof OwnedCommandFailure)) throw failure;
+    expect(failure).toMatchObject({
+      reason: "process",
+      snapshot: {
+        exitCode: null,
+        signal: "SIGABRT",
+        stderr: { text: "compiler diagnostic" },
+      },
+    });
+    expect(failure.message).toBe("Command terminated by SIGABRT.");
+    expect(failure.cancellation?.reason).toBe(
+      cancelBeforeClose ? cancellation : undefined,
+    );
+    expect(fixture.cleanup).toHaveBeenCalledOnce();
+  },
+);
 
 it("captures synchronous EOF output after supervision and interprets it before cleanup", async () => {
   const stages: string[] = [];
@@ -82,11 +132,7 @@ it("captures synchronous EOF output after supervision and interprets it before c
       launcher: async (request) => {
         expect(request.stdin).toBe("pipe");
         expect(input.writableEnded).toBe(false);
-        return {
-          process: fixture.child,
-          ownership: fixture.ownership,
-          cleanup: fixture.cleanup,
-        };
+        return fixture.launched;
       },
     },
   );
@@ -122,11 +168,7 @@ it("waits for delayed input finalization after output closes", async () => {
     },
     {
       signal: controller.signal,
-      launcher: async () => ({
-        process: fixture.child,
-        ownership: fixture.ownership,
-        cleanup: fixture.cleanup,
-      }),
+      launcher: fixture.launcher,
     },
   );
   try {
@@ -175,18 +217,10 @@ it.each([2_000, null])(
       },
       {
         signal: controller.signal,
-        launcher: async () => ({
-          process: fixture.child,
-          ownership: fixture.ownership,
-          cleanup: fixture.cleanup,
-        }),
+        launcher: fixture.launcher,
       },
     );
-    const rejected = expect(pending).rejects.toMatchObject({
-      reason: "cancelled",
-      cancellation: { reason },
-      cleanupFailure: null,
-    });
+    const rejected = settledCause(pending);
     try {
       await awaitAcknowledgement(
         finalizing.promise,
@@ -194,7 +228,11 @@ it.each([2_000, null])(
         "input finalization",
       );
       controller.abort(reason);
-      await rejected;
+      expect(await rejected).toMatchObject({
+        reason: "cancelled",
+        cancellation: { reason },
+        cleanupFailure: null,
+      });
       expect(observeCompleted).not.toHaveBeenCalled();
       expect(fixture.cleanup).toHaveBeenCalledOnce();
       expect(input.destroyed).toBe(true);
@@ -218,11 +256,7 @@ it.each([undefined, null, new Error("synchronous end failure")])(
       spawn,
       { timeoutMs: null, diagnosticBytes: 1024, stdin: "closed-pipe" },
       {
-        launcher: async () => ({
-          process: fixture.child,
-          ownership: fixture.ownership,
-          cleanup: fixture.cleanup,
-        }),
+        launcher: fixture.launcher,
       },
     ).catch((cause: unknown) => cause);
     if (!(failure instanceof OwnedCommandFailure)) throw failure;
@@ -252,11 +286,7 @@ it("keeps an asynchronous input error primary before same-turn cancellation", as
     { timeoutMs: null, diagnosticBytes: 1024, stdin: "closed-pipe" },
     {
       signal: controller.signal,
-      launcher: async () => ({
-        process: fixture.child,
-        ownership: fixture.ownership,
-        cleanup: fixture.cleanup,
-      }),
+      launcher: fixture.launcher,
     },
   ).catch((cause: unknown) => cause);
   if (!(failure instanceof OwnedCommandFailure)) throw failure;
@@ -267,6 +297,31 @@ it("keeps an asynchronous input error primary before same-turn cancellation", as
   });
   expect(failure.cancellation?.reason).toBe(reason);
   expect(failure.cause).toHaveProperty("cause", inputError);
+  expect(fixture.cleanup).toHaveBeenCalledOnce();
+});
+
+it("retains a failed stdin write even when the worker exits successfully", async () => {
+  const failure = new Error("worker input refused");
+  const input = new Writable({
+    write(_chunk, _encoding, callback) {
+      fixture.child.complete();
+      callback(failure);
+    },
+  });
+  const fixture = ownedInput(input);
+  await expect(
+    runOwnedCommand(
+      spawn,
+      { timeoutMs: 2_000, diagnosticBytes: 1024, stdin: Buffer.from("{}\n") },
+      {
+        launcher: fixture.launcher,
+      },
+    ),
+  ).rejects.toMatchObject({
+    reason: "process",
+    collectionFailure: true,
+    processError: failure,
+  });
   expect(fixture.cleanup).toHaveBeenCalledOnce();
 });
 
@@ -282,11 +337,7 @@ it("collects an asynchronous Writable final callback error before process cleanu
     spawn,
     { timeoutMs: null, diagnosticBytes: 1024, stdin: "closed-pipe" },
     {
-      launcher: async () => ({
-        process: fixture.child,
-        ownership: fixture.ownership,
-        cleanup: fixture.cleanup,
-      }),
+      launcher: fixture.launcher,
     },
   ).catch((cause: unknown) => cause);
   if (!(failure instanceof OwnedCommandFailure)) throw failure;
@@ -309,11 +360,7 @@ it("reports a premature input close as a collection failure", async () => {
       spawn,
       { timeoutMs: null, diagnosticBytes: 1024, stdin: "closed-pipe" },
       {
-        launcher: async () => ({
-          process: fixture.child,
-          ownership: fixture.ownership,
-          cleanup: fixture.cleanup,
-        }),
+        launcher: fixture.launcher,
       },
     ),
   ).rejects.toMatchObject({
@@ -359,11 +406,7 @@ it("keeps late input errors observed through refused cleanup and the exact retry
       { timeoutMs: null, diagnosticBytes: 1024, stdin: "closed-pipe" },
       {
         signal: controller.signal,
-        launcher: async () => ({
-          process: fixture.child,
-          ownership: fixture.ownership,
-          cleanup: fixture.cleanup,
-        }),
+        launcher: fixture.launcher,
       },
     ).catch((cause: unknown) => cause);
     if (!(cause instanceof OwnedCommandFailure)) throw cause;
@@ -422,11 +465,7 @@ it("keeps an explicitly selected input pipe open until process cleanup", async (
           fixture.child.stderr.write("open input diagnostic");
           fixture.child.complete();
         });
-        return {
-          process: fixture.child,
-          ownership: fixture.ownership,
-          cleanup: fixture.cleanup,
-        };
+        return fixture.launched;
       },
     },
   );
@@ -455,11 +494,7 @@ it.each([undefined, "pipe"] as const)(
         launcher: async (request) => {
           expect(request.stdin).toBe(stdin);
           setImmediate(() => fixture.child.complete());
-          return {
-            process: fixture.child,
-            ownership: fixture.ownership,
-            cleanup: fixture.cleanup,
-          };
+          return fixture.launched;
         },
       },
     );
@@ -470,10 +505,12 @@ it.each([undefined, "pipe"] as const)(
 it.each([
   ["timeout", "verified"],
   ["timeout", "refused"],
+  ["cancelled", "verified"],
   ["cancelled", "refused"],
+  ["process", "refused"],
 ] as const)(
   "reports %s during %s final cleanup and retains only unresolved owners",
-  async (interruption, cleanupOutcome) => {
+  async (expectedReason, cleanupOutcome) => {
     vi.useFakeTimers({ toFake: ["performance"] });
     const timeoutMs = 10_000;
     const controller = new AbortController();
@@ -483,12 +520,13 @@ it.each([
     const cleanupStarted = createDeferred<void>();
     const releaseCleanup = createDeferred<void>();
     const refused = cleanupOutcome === "refused";
+    const refusal = "process group still present";
     let denied = refused;
     fixture.cleanup.mockImplementation(async () => {
       cleanupStarted.resolve();
       await releaseCleanup.promise;
       return denied
-        ? { cleaned: false, reason: "process group still present" }
+        ? { cleaned: false, reason: refusal }
         : { cleaned: true, signaled: false };
     });
     const pending = runOwnedCommand(
@@ -501,11 +539,7 @@ it.each([
             fixture.child.stdout.write("completed output");
             fixture.child.complete();
           });
-          return {
-            process: fixture.child,
-            ownership: fixture.ownership,
-            cleanup: fixture.cleanup,
-          };
+          return fixture.launched;
         },
       },
     ).catch((cause: unknown) => cause);
@@ -521,23 +555,27 @@ it.each([
           stdout: expect.objectContaining({ text: "completed output" }),
         }),
       );
-      if (interruption === "cancelled") controller.abort(reason);
-      else vi.advanceTimersByTime(timeoutMs);
+      if (expectedReason === "cancelled") controller.abort(reason);
+      else if (expectedReason === "timeout") vi.advanceTimersByTime(timeoutMs);
       releaseCleanup.resolve();
       const failure = await pending;
       if (!(failure instanceof OwnedCommandFailure))
-        throw new Error("Expected an interruption after cleanup", {
+        throw new Error("Expected a command or cleanup failure", {
           cause: failure,
         });
       expect(failure).toMatchObject({
-        reason: interruption,
-        cleanupFailure: refused ? "process group still present" : null,
+        reason: expectedReason,
+        cleanupFailure: refused ? refusal : null,
         snapshot: { exitCode: 0, stdout: { text: "completed output" } },
       });
+      if (expectedReason === "process")
+        expect(failure.message).toContain(refusal);
+      else expect(failure.message).not.toContain(refusal);
       expect(failure.cancellation?.reason).toBe(
-        interruption === "cancelled" ? reason : undefined,
+        expectedReason === "cancelled" ? reason : undefined,
       );
       if (refused) {
+        expect(failure.cleanupResult?.reason).toBe(refusal);
         expect(failure.cleanupOwner?.launch.ownership).toBe(fixture.ownership);
         denied = false;
         await expect(failure.cleanupOwner?.stop()).resolves.toEqual({

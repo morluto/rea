@@ -59,32 +59,22 @@ export class JavaScriptArtifactGraphAccumulator {
     );
     const existing = this.#nodes.get(created.node_id);
     if (existing === undefined) {
+      const observationIndices = new Map<string, number>();
+      for (const observation of created.observations) {
+        const id = observation.observation_id;
+        const index = observationIndices.get(id) ?? observationIndices.size;
+        observationIndices.set(id, index);
+        created.observations[index] = observation;
+      }
+      created.observations.length = observationIndices.size;
       this.#nodes.set(created.node_id, {
         node: created,
-        observationIndices: new Map(
-          created.observations.map((observation, index) => [
-            observation.observation_id,
-            index,
-          ]),
-        ),
+        observationIndices,
         dirty: false,
       });
       return created;
     }
     const observations = existing.node.observations;
-    if (existing.observationIndices.size !== observations.length) {
-      let retained = 0;
-      for (const [index, observation] of observations.entries()) {
-        if (
-          existing.observationIndices.get(observation.observation_id) !== index
-        )
-          continue;
-        observations[retained] = observation;
-        existing.observationIndices.set(observation.observation_id, retained);
-        retained += 1;
-      }
-      observations.length = retained;
-    }
     for (const observation of created.observations) {
       const index = existing.observationIndices.get(observation.observation_id);
       if (index === undefined) {

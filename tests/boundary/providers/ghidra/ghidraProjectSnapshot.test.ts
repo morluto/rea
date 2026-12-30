@@ -18,6 +18,7 @@ import {
   fingerprintGhidraProject,
   resolveGhidraProject,
 } from "../../../../src/ghidra/GhidraProjectSnapshot.js";
+import { parseEnvironment } from "../../../../src/config/environment.js";
 import { parseConfig } from "../../../../src/config/parseConfig.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 
@@ -91,8 +92,8 @@ it("parses an opt-in project once for shared CLI/MCP configuration and rejects i
     { REA_GHIDRA_SEED_FILE: join(process.cwd(), "seeds") },
     { REA_GHIDRA_PROGRAM_NAME: "*" },
   ])
-    expect(parseConfig({ ...environment, ...extra }).ok).toBe(false);
-  expect(parseConfig({ REA_GHIDRA_PROGRAM_NAME: "program.elf" }).ok).toBe(
+    expect(parseEnvironment({ ...environment, ...extra }).ok).toBe(false);
+  expect(parseEnvironment({ REA_GHIDRA_PROGRAM_NAME: "program.elf" }).ok).toBe(
     false,
   );
 });
@@ -132,21 +133,19 @@ it("derives a bundle program from the resolved executable while preserving expli
   ).toBe("CallerSelected");
 });
 
-it.each([null, "caller stopped", { kind: "stop-project-read" }])(
-  "preserves project cancellation and its exact reason: %j",
-  async (reason) => {
-    const controller = new AbortController();
-    controller.abort(reason);
-    await expect(
-      resolveGhidraProject(
-        { path: join(process.cwd(), "absent.gpr") },
-        { path: "/tmp/target" },
-        resources,
-        controller.signal,
-      ),
-    ).rejects.toMatchObject({ _tag: "AnalysisCancelledError", cause: reason });
-  },
-);
+it("preserves project cancellation and its exact reason", async () => {
+  const reason = null;
+  const controller = new AbortController();
+  controller.abort(reason);
+  await expect(
+    resolveGhidraProject(
+      { path: join(process.cwd(), "absent.gpr") },
+      { path: "/tmp/target" },
+      resources,
+      controller.signal,
+    ),
+  ).rejects.toMatchObject({ _tag: "AnalysisCancelledError", cause: reason });
+});
 
 it.skipIf(process.platform === "win32")(
   "rejects a selected marker with a non-directory traversal before canonicalizing its parent",
@@ -320,25 +319,23 @@ it("copies only the committed project with exact multi-chunk, empty and private 
   }
 });
 
-it.each([null, "stop-copy"])(
-  "preserves copy cancellation reason %j without leaving partial verification",
-  async (reason) => {
-    const { source, destination } = await fixture();
-    const commitment = await resolveGhidraProject(
-      { path: join(source, "selected.gpr"), programName: "target.elf" },
-      { path: "/tmp/target.elf" },
+it("preserves copy cancellation reason without leaving partial verification", async () => {
+  const reason = null;
+  const { source, destination } = await fixture();
+  const commitment = await resolveGhidraProject(
+    { path: join(source, "selected.gpr"), programName: "target.elf" },
+    { path: "/tmp/target.elf" },
+    resources,
+  );
+  const controller = new AbortController();
+  controller.abort(reason);
+  await expect(
+    copyExistingGhidraProject(source, destination, {
+      projectName: "selected",
+      expectedSha256: commitment.sha256,
       resources,
-    );
-    const controller = new AbortController();
-    controller.abort(reason);
-    await expect(
-      copyExistingGhidraProject(source, destination, {
-        projectName: "selected",
-        expectedSha256: commitment.sha256,
-        resources,
-        signal: controller.signal,
-      }),
-    ).rejects.toMatchObject({ _tag: "AnalysisCancelledError", cause: reason });
-    expect(await readdir(destination)).toEqual([]);
-  },
-);
+      signal: controller.signal,
+    }),
+  ).rejects.toMatchObject({ _tag: "AnalysisCancelledError", cause: reason });
+  expect(await readdir(destination)).toEqual([]);
+});

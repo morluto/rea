@@ -1,0 +1,715 @@
+import {
+  mkdir,
+  readFile,
+  writeFile,
+  readdir,
+  symlink,
+  realpath,
+} from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { once } from "node:events";
+import { expect } from "vitest";
+import { UNKNOWN_CONTRACT_EXAMPLES } from "../../../src/contracts/unknownContractExamples.js";
+import { peResourceFixture } from "../../../src/domain/pe/peResources.fixture.js";
+import {
+  CPU,
+  machoImage,
+} from "../../../src/artifacts/apple/MachoImage.fixture.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { cliTest } from "../../support/cli/cliFixture.js";
+import { waitForExit } from "../../support/process/processFixture.js";
+
+const record = {
+  id: "record",
+  tool: "record_unknown",
+  arguments: UNKNOWN_CONTRACT_EXAMPLES.record_unknown,
+};
+const list = { id: "list", tool: "list_unknowns", arguments: {} };
+const lines = (output: string) =>
+  output
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+
+cliTest("prevents collisions with the implicit open", async ({ cli }) => {
+  const root = await createTestTempDirectory("rea-batch-preflight-");
+  const implicit = await cli.run({
+    arguments: ["batch", "-", "--target", join(root, "absent.exe")],
+    input: JSON.stringify([{ ...list, id: "batch-open" }]),
+  });
+  expect(implicit.exitCode).toBe(1);
+  expect(lines(implicit.stdout)[0].error.message).toContain(
+    "IDs must be unique",
+  );
+});
+
+cliTest(
+  "validates the batch inputs before dispatching individual tool calls",
+  async ({ cli }) => {
+    for (const [path, values] of [
+      ["calls", [""]],
+      ["target", ["-", "--target", ""]],
+      ["out", ["-", "--out", ""]],
+      ["snapshot", ["-", "--snapshot", ""]],
+      ["provider", ["-", "--provider", ""]],
+      ["timeoutMs", ["-", "--timeout-ms", "0"]],
+      ["timeoutMs", ["-", "--timeout-ms", "0x10"]],
+      ["timeoutMs", ["-", "--timeout-ms", "1e3"]],
+      ["timeoutMs", ["-", "--timeout-ms", "2147483648"]],
+    ] as const) {
+      const failure = await cli.run({
+        arguments: ["--format", "jsonl", "batch", ...values],
+      });
+      expect(failure.exitCode).toBe(1);
+      expect(failure.json).toMatchObject({
+        type: "error",
+        result: {
+          code: "VALIDATION_ERROR",
+          fieldErrors: expect.arrayContaining([
+            expect.objectContaining({ path }),
+          ]),
+        },
+      });
+    }
+  },
+);
+
+cliTest.for([
+  ["default output", []],
+  ["--jsonl", ["--jsonl"]],
+  ["--format jsonl", ["--format", "jsonl"]],
+] as const)(
+  "writes one JSONL error for invalid batch arguments with %s",
+  async ([_name, flags], { cli }) => {
+    const failure = await cli.run({
+      arguments: ["batch", "-", "--timeout-ms", "0", ...flags],
+      input: "not JSON",
+    });
+    expect(failure.exitCode).toBe(1);
+    expect(lines(failure.stdout)).toMatchObject([
+      {
+        $rea: "jsonl/v1",
+        type: "error",
+        ok: false,
+        result: {
+          code: "VALIDATION_ERROR",
+          fieldErrors: [{ path: "timeoutMs" }],
+        },
+      },
+    ]);
+  },
+);
+
+cliTest(
+  "rejects incompatible global output controls before reading stdin",
+  async ({ cli }) => {
+    for (const controls of [
+      ["--json"],
+      ["--filter-output", "result"],
+      ["--token-count"],
+      ["--full-output"],
+      ["--format", "jsonl", "--filter-output", "result"],
+    ]) {
+      for (const arguments_ of [
+        ["batch", "-", ...controls],
+        [...controls, "batch", "-"],
+      ]) {
+        const result = await cli.run({ arguments: arguments_ });
+        expect(result.exitCode).toBe(1);
+        const failure = {
+          ok: false,
+          error: { code: "UNSUPPORTED_OUTPUT_COMBINATION" },
+        };
+        expect(result.json).toMatchObject(
+          controls.includes("jsonl")
+            ? { $rea: "jsonl/v1", type: "error", result: failure }
+            : failure,
+        );
+        expect(lines(result.stdout)).toHaveLength(1);
+      }
+    }
+  },
+);
+
+cliTest.runIf(process.platform !== "win32")(
+  "cancels an actual blocked stdout pipe and completes session cleanup",
+  async ({ processes }) => {
+    const runner = `
+    import { createCli } from ${JSON.stringify(new URL("../../../dist/cli.js", import.meta.url).href)};
+    const write = process.stdout.write.bind(process.stdout);
+    process.stdout.write = (_part, callback) => {
+      const writable = write("x".repeat(4 * 1024 * 1024), callback);
+      if (!writable) process.stderr.write("OUTPUT_BLOCKED\\n");
+      return writable;
+    };
+    await createCli({}).serve(["batch", "-"], { exit: code => {
+      process.stderr.write("BATCH_CLEANUP_COMPLETED\\n");
+      process.exit(code);
+    } });
+  `;
+    const child = processes.spawn(
+      process.execPath,
+      ["--input-type=module", "-e", runner],
+      { env: { PATH: process.env.PATH } },
+    );
+    let stderr = "";
+    child.stderr.on("data", (bytes: Buffer) => {
+      stderr += bytes.toString();
+    });
+    const closed = once(child, "close");
+    child.stdin.end(JSON.stringify([list]));
+    await once(child.stderr, "data");
+    expect(stderr).toContain("OUTPUT_BLOCKED");
+    child.kill("SIGTERM");
+    try {
+      expect(await waitForExit(child, 10_000)).toBe(true);
+    } finally {
+      child.stdout.destroy();
+    }
+    await closed;
+    expect(child.exitCode).toBe(143);
+    expect(stderr).toContain("BATCH_CLEANUP_COMPLETED");
+  },
+);
+
+cliTest(
+  "rejects dense stdin before heap exhaustion using canonical parser admission",
+  async ({ processes }) => {
+    const child = processes.spawn(
+      process.execPath,
+      [
+        "--max-old-space-size=192",
+        "--max-semi-space-size=8",
+        "scripts/rea.mjs",
+        "batch",
+        "-",
+      ],
+      { env: { PATH: process.env.PATH } },
+    );
+    const stdout: Buffer[] = [];
+    const stderr: Buffer[] = [];
+    child.stdout.on("data", (bytes: Buffer) => stdout.push(bytes));
+    child.stderr.on("data", (bytes: Buffer) => stderr.push(bytes));
+    child.stdin.on("error", (cause: NodeJS.ErrnoException) => {
+      if (cause.code !== "EPIPE") throw cause;
+    });
+    const closed = once(child, "close");
+    child.stdin.end(
+      JSON.stringify(
+        Array.from({ length: 35000 }, (_, id) => ({ ...list, id })),
+      ),
+    );
+    await closed;
+    expect(child.exitCode, Buffer.concat(stderr).toString()).toBe(1);
+    expect(lines(Buffer.concat(stdout).toString())[0]).toMatchObject({
+      id: null,
+      error: { category: "resource_constraint" },
+    });
+    expect(Buffer.concat(stderr).toString()).not.toContain(
+      "heap out of memory",
+    );
+  },
+);
+
+cliTest(
+  "preserves caller order and session records for file and stdin input",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-batch-session-");
+    const text = JSON.stringify([record, list]);
+    await writeFile(join(root, "42"), text);
+    for (const arguments_ of [
+      ["batch", "42"],
+      [
+        "--format",
+        "jsonl",
+        "batch",
+        "-",
+        "--timeout-ms",
+        "2147483647",
+        "--provider",
+        "auto",
+      ],
+    ]) {
+      const result = await cli.run({
+        cwd: root,
+        arguments: arguments_,
+        input: arguments_.includes("-") ? text : "not JSON",
+      });
+      expect(result.exitCode).toBe(0);
+      expect(result.stderr).toBe("");
+      const responses = lines(result.stdout);
+      expect(responses.map(({ id, status }) => ({ id, status }))).toEqual([
+        { id: "record", status: "ok" },
+        { id: "list", status: "ok" },
+      ]);
+      expect(responses[1].result.result).toMatchObject({
+        total: 1,
+      });
+      expect(responses.every(({ duration_ms }) => duration_ms >= 0)).toBe(true);
+    }
+    const missing = await cli.run({
+      cwd: root,
+      arguments: ["batch", "[missing"],
+    });
+    expect(missing.exitCode).toBe(1);
+    expect(lines(missing.stdout)).toMatchObject([
+      {
+        id: null,
+        error: {
+          details: { input_path: "[missing", input_reason: "read-failed" },
+        },
+      },
+    ]);
+  },
+);
+
+cliTest.for([
+  [
+    "conflicting error policies",
+    JSON.stringify([list]),
+    ["--continue", "--stop-on-error"],
+  ],
+  [
+    "conflicting destinations",
+    JSON.stringify([list]),
+    ["--jsonl", "--out", "/unused"],
+  ],
+] as const)(
+  "rejects %s before dispatch",
+  async ([_name, input, options], { cli }) => {
+    const result = await cli.run({
+      arguments: ["batch", "-", ...options],
+      input,
+    });
+    expect(result.exitCode).toBe(1);
+    expect(lines(result.stdout)).toHaveLength(1);
+    expect(lines(result.stdout)[0]).toMatchObject({
+      id: null,
+      status: "error",
+      error: { category: "invalid_input" },
+    });
+  },
+);
+
+cliTest(
+  "retains offline Evidence across queries without opening a target",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-batch-evidence-");
+    const path = join(root, "owned.exe");
+    await writeFile(path, peResourceFixture().bytes);
+    const result = await cli.run({
+      arguments: ["batch", "-"],
+      input: JSON.stringify([
+        { id: "pe", tool: "inspect_pe_resources", arguments: { path } },
+        { id: "bundle", tool: "get_evidence_bundle", arguments: {} },
+      ]),
+    });
+    expect(result.exitCode).toBe(0);
+    const responses = lines(result.stdout);
+    expect(responses[0].status).toBe("ok");
+    const evidence = responses[0].result;
+    expect(responses[0]._meta).toMatchObject({
+      provenance: {
+        untrusted_content: true,
+        source: "analysis_target",
+      },
+    });
+    expect(responses[1].result.result.records).toEqual([evidence]);
+  },
+);
+
+cliTest.runIf(process.platform !== "win32")(
+  "cancels a stdin wait without acquiring a session",
+  async ({ processes }) => {
+    const runner = `
+      import { createCli } from ${JSON.stringify(new URL("../../../dist/cli.js", import.meta.url).href)};
+      const iterate = process.stdin[Symbol.asyncIterator];
+      process.stdin[Symbol.asyncIterator] = function () {
+        process.stdout.write("BATCH_READY\\n");
+        return iterate.call(this);
+      };
+      await createCli({}).serve(["batch", "-"], { exit: code => { process.exitCode = code; } });
+    `;
+    const child = processes.spawn(
+      process.execPath,
+      ["--input-type=module", "-e", runner],
+      { env: { PATH: process.env.PATH } },
+    );
+    let stdout = "";
+    child.stdout.on("data", (bytes: Buffer) => {
+      stdout += bytes.toString();
+    });
+    let stderr = "";
+    child.stderr.on("data", (bytes: Buffer) => {
+      stderr += bytes.toString();
+    });
+    const closed = once(child, "close");
+    await once(child.stdout, "data");
+    expect(stdout).toContain("BATCH_READY\n");
+    child.kill("SIGTERM");
+    await closed;
+    expect(child.exitCode).toBe(143);
+    expect(stdout).toBe("BATCH_READY\n");
+    expect(lines(stderr)[0]).toMatchObject({
+      id: null,
+      tool: "batch",
+      status: "error",
+      error: { category: "cancelled" },
+    });
+  },
+);
+
+cliTest(
+  "shows only supported batch output controls and writes no completion envelope",
+  async ({ cli }) => {
+    const info = await cli.run({ arguments: ["batch", "--help"] });
+    expect(info.exitCode).toBe(0);
+    expect(info.stdout).toContain("--format <jsonl>");
+    expect(info.stdout).not.toMatch(
+      /--(?:token-count|filter-output|json\b|full-output)/u,
+    );
+    const empty = await cli.run({ arguments: ["batch", "-"], input: "[]" });
+    expect(empty.exitCode).toBe(0);
+    expect(empty.stdout).toBe("");
+  },
+);
+cliTest(
+  "reports a retained input handle and retries the same descriptor without dispatch",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-batch-input-close-");
+    const path = join(root, "calls.json");
+    const trace = join(root, "handles.jsonl");
+    await writeFile(path, JSON.stringify([list]));
+    const result = await cli.run({
+      arguments: ["batch", path],
+      freshProcess: true,
+      environment: {
+        HOME: root,
+        REA_LOG_LEVEL: "silent",
+        REA_FUSE_PROBE_INPUT: path,
+        REA_FUSE_PROBE_TRACE: trace,
+        REA_FUSE_PROBE_ALLOW: join(root, "allow"),
+        REA_FUSE_PROBE_MODE: "deny-until-allowed",
+        NODE_OPTIONS: `--import=${pathToFileURL(resolve("tests/fixtures/electron/fuseCleanupPreload.mjs")).href}`,
+      },
+    });
+    expect(result.exitCode).toBe(1);
+    expect(lines(result.stdout)).toMatchObject([
+      {
+        id: null,
+        tool: "batch",
+        status: "error",
+        error: {
+          code: "cleanup_incomplete",
+          details: { input_path: path, resources: [path] },
+        },
+      },
+    ]);
+    const events = lines(await readFile(trace, "utf8"));
+    const descriptor = events[0].descriptor;
+    expect(events).toMatchObject([
+      { kind: "open", path, descriptor },
+      { kind: "close", descriptor, denied: true },
+      { kind: "close", descriptor, denied: true },
+      { kind: "close", descriptor, denied: true },
+      { kind: "probe-final-release", descriptor },
+    ]);
+  },
+);
+
+cliTest.for([2, 3])(
+  "preserves the published receipt through %i failed staging removals",
+  async (failures, { cli }) => {
+    const root = await realpath(
+      await createTestTempDirectory("rea-batch-publish-"),
+    );
+    const out = join(root, "out");
+    const path = join(out, "list.json");
+    const result = await cli.run({
+      arguments: ["batch", "-", "--out", out, "--continue"],
+      input: JSON.stringify([list, { ...list, id: "later" }]),
+      freshProcess: true,
+      environment: {
+        HOME: root,
+        REA_LOG_LEVEL: "silent",
+        NODE_OPTIONS: `--import=${pathToFileURL(resolve("tests/fixtures/evidencePublicationPreload.mjs")).href}`,
+        REA_TEST_EVIDENCE_PUBLICATION: JSON.stringify({
+          prefix: join(out, ".rea-write-"),
+          marker: join(root, "observed"),
+          cleanup_failures: failures,
+        }),
+      },
+    });
+    expect(result.exitCode).toBe(1);
+    const written = await readFile(path);
+    expect(JSON.parse(written.toString())).toMatchObject({
+      id: "list",
+      status: "ok",
+    });
+    const control = lines(result.stdout);
+    expect(control).toMatchObject([
+      {
+        id: null,
+        tool: "batch",
+        status: "error",
+        error: {
+          code: "cleanup_incomplete",
+          details: {
+            operation: "write",
+            reason: "io",
+            published: true,
+            published_path: path,
+            bytes: written.length,
+            resources: [expect.stringContaining(join(out, ".rea-write-"))],
+            diagnostics: {
+              primary_error: { details: { published_path: path } },
+              cleanup_error: { code: "cleanup_incomplete" },
+            },
+          },
+        },
+      },
+    ]);
+    const remaining = (await readdir(out))
+      .map((name) => join(out, name))
+      .sort();
+    expect(remaining).toEqual(
+      failures === 2
+        ? [path]
+        : [...control[0].error.details.resources, path].sort(),
+    );
+  },
+);
+
+cliTest
+  .skipIf(process.platform !== "darwin")
+  .for(["staging", "publication"] as const)(
+  "reports only published snapshots when a batch is cancelled during %s",
+  async (phase, { cli }) => {
+    const root = await realpath(
+      await createTestTempDirectory("rea-batch-snapshot-cancel-"),
+    );
+    const binary = join(root, "owned.macho");
+    const snapshot = join(root, "snapshot.json");
+    const marker = join(root, "observed.json");
+    await writeFile(binary, machoImage({ cpu: CPU.arm64, commands: [] }));
+    const result = await cli.run({
+      arguments: ["batch", "-", "--target", binary, "--snapshot", snapshot],
+      input: JSON.stringify([
+        {
+          id: "dispatch",
+          tool: "inspect_native_dispatch_metadata",
+          arguments: {},
+        },
+      ]),
+      freshProcess: true,
+      environment: {
+        HOME: root,
+        REA_ANALYSIS_PROVIDER: "auto",
+        HOPPER_LAUNCHER_PATH: join(root, "missing-hopper"),
+        GHIDRA_INSTALL_DIR: join(root, "missing-ghidra"),
+        JAVA_HOME: join(root, "missing-java"),
+        REA_IDA_MCP_CONFIG: join(root, "missing-ida.json"),
+        REA_KUNA_COMMAND: join(root, "missing-kuna"),
+        REA_KUNA_CACHE_DIR: join(root, "missing-kuna-cache"),
+        REA_LOG_LEVEL: "silent",
+        NODE_OPTIONS: `--import=${pathToFileURL(resolve("tests/fixtures/evidencePublicationPreload.mjs")).href}`,
+        REA_TEST_EVIDENCE_PUBLICATION: JSON.stringify({
+          prefix: join(root, ".rea-write-"),
+          marker,
+          phase,
+          signal: "SIGTERM",
+          delivery: "event",
+        }),
+      },
+    });
+    expect(result.exitCode, result.stderr + result.stdout.slice(-1500)).toBe(
+      143,
+    );
+    expect(JSON.parse(await readFile(marker, "utf8"))).toMatchObject({
+      phase,
+      signal: "SIGTERM",
+    });
+    const responses = lines(result.stdout);
+    expect(responses).toMatchObject([
+      { id: "batch-open", status: "ok" },
+      { id: "dispatch", status: "ok" },
+    ]);
+    if (phase === "publication") {
+      expect(JSON.parse(await readFile(snapshot, "utf8"))).toMatchObject({
+        evidence_bundle: {
+          records: expect.arrayContaining([responses[1].result]),
+        },
+      });
+    } else {
+      await expect(readFile(snapshot)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect(await readdir(root)).not.toContainEqual(
+        expect.stringMatching(/^\.rea-write-/u),
+      );
+    }
+    expect(lines(result.stderr)).toMatchObject([
+      {
+        id: null,
+        tool: "batch",
+        status: "error",
+        error: {
+          category: "cancelled",
+        },
+      },
+    ]);
+    const [failure] = lines(result.stderr);
+    expect(failure.error.details.diagnostics).toMatchObject({
+      batch_failed: false,
+    });
+    if (phase === "publication") {
+      expect(failure.error.details.diagnostics).toMatchObject({
+        published_path: snapshot,
+      });
+    } else {
+      expect(failure.error).not.toHaveProperty(
+        "details.diagnostics.published_path",
+      );
+    }
+  },
+);
+
+cliTest.runIf(process.platform !== "win32")(
+  "writes through the selected parent",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-batch-parents-");
+    const target = join(root, "selected");
+    await mkdir(join(target, "child"), { recursive: true });
+    const link = join(root, "link");
+    await symlink(join(target, "child"), link);
+    const out = `${link}/../results`;
+    const input = JSON.stringify([list]);
+    const success = await cli.run({
+      arguments: ["batch", "-", "--out", out],
+      input,
+    });
+    expect(success.exitCode).toBe(0);
+    expect(success.stdout).toBe("");
+    expect(
+      JSON.parse(await readFile(join(target, "results", "list.json"), "utf8")),
+    ).toMatchObject({ id: "list", status: "ok" });
+    expect(await readdir(root)).not.toContain("results");
+  },
+);
+
+cliTest(
+  "refuses missing snapshot parents before the first call",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-batch-snapshot-");
+    const path = join(root, "missing", "snapshot.json");
+    const out = await cli.run({
+      arguments: ["batch", "-", "--snapshot", path],
+      input: JSON.stringify([list]),
+    });
+    expect(out.exitCode).toBe(1);
+    expect(lines(out.stdout)).toMatchObject([
+      {
+        id: null,
+        tool: "batch",
+        status: "error",
+        error: { details: { reason: "missing", path } },
+      },
+    ]);
+    expect(await readdir(root)).toEqual([]);
+  },
+);
+
+cliTest(
+  "retains exact tool error documents and distinguishes stop from continue",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-batch-errors-");
+    const bad = { id: "bad", tool: "record_unknown", arguments: {} };
+    const refusal = {
+      status: "error",
+      result: { isError: true },
+    };
+    const documentOf = (response: ReturnType<typeof lines>[number]) =>
+      JSON.parse(response.result.content[0].text);
+    const continued = await cli.run({
+      arguments: ["batch", "-", "--continue", "--jsonl"],
+      input: JSON.stringify([
+        record,
+        bad,
+        {
+          id: "missing",
+          tool: "inspect_pe_resources",
+          arguments: { path: join(root, "missing.exe") },
+        },
+        { id: 1, tool: "no_such_tool", arguments: {} },
+        list,
+      ]),
+    });
+    expect(continued.exitCode).toBe(1);
+    const responses = lines(continued.stdout);
+    expect(responses.map(({ id, status }) => [id, status])).toEqual([
+      ["record", "ok"],
+      ["bad", "error"],
+      ["missing", "error"],
+      [1, "error"],
+      ["list", "ok"],
+    ]);
+    expect(responses[1]).toMatchObject(refusal);
+    expect(documentOf(responses[1])).toMatchObject({
+      error: {
+        code: "invalid_request",
+        details: { operation: "record_unknown" },
+      },
+    });
+    expect(documentOf(responses[2])).toMatchObject({
+      error: {
+        code: "invalid_request",
+        category: "invalid_input",
+        details: { operation: "inspect_pe_resources" },
+      },
+    });
+    const calls = join(root, "calls.json");
+    await writeFile(calls, JSON.stringify([record, bad, list]));
+    for (const policy of [[], ["--stop-on-error"]]) {
+      const stopped = await cli.run({
+        arguments: ["batch", calls, ...policy],
+      });
+      expect(stopped.exitCode).toBe(1);
+      const responses = lines(stopped.stdout);
+      expect(responses.map(({ id }) => id)).toEqual(["record", "bad"]);
+      expect(responses[1]).toMatchObject(refusal);
+    }
+  },
+);
+
+cliTest(
+  "writes individual complete results exclusively and preflights existing files",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-batch-output-");
+    const output = join(root, "results");
+    const calls = join(root, "calls.json");
+    await writeFile(calls, JSON.stringify([record, list]));
+    const result = await cli.run({
+      arguments: ["batch", calls, "--out", output],
+    });
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toBe("");
+    expect((await readdir(output)).sort()).toEqual([
+      "list.json",
+      "record.json",
+    ]);
+    expect(
+      JSON.parse(await readFile(join(output, "list.json"), "utf8")),
+    ).toMatchObject({ id: "list", status: "ok" });
+    const original = await readFile(join(output, "record.json"));
+    const collision = await cli.run({
+      arguments: ["batch", calls, "--out", output],
+    });
+    expect(collision.exitCode).toBe(1);
+    expect(lines(collision.stdout)).toHaveLength(1);
+    expect((await readFile(join(output, "record.json"))).equals(original)).toBe(
+      true,
+    );
+  },
+);

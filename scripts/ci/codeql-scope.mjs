@@ -1,9 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { matchesGlob } from "node:path";
+import { extname, matchesGlob } from "node:path";
 import { pathToFileURL } from "node:url";
 
 /** @type {readonly import("./codeql-scope.d.mts").CodeqlLanguage[]} */
 export const CODEQL_LANGUAGES = ["javascript-typescript", "python", "actions"];
+
+const PROSE_EXTENSIONS = new Set([".md", ".mermaid", ".csv"]);
 
 const EXCLUDED_PATTERNS = [
   "tests/**",
@@ -15,9 +17,6 @@ const EXCLUDED_PATTERNS = [
   "**/*.fixture.*",
   "**/test_*.py",
   "**/*_test.py",
-  "**/*.md",
-  "**/*.mermaid",
-  "**/*.csv",
   "licenses/**",
   "LICENSE",
   ".git-blame-ignore-revs",
@@ -31,7 +30,8 @@ const EXCLUDED_PATTERNS = [
 
 const isExcludedFromCodeql = (file) =>
   !file.startsWith("docs/.vitepress/") &&
-  EXCLUDED_PATTERNS.some((pattern) => matchesGlob(file, pattern));
+  (PROSE_EXTENSIONS.has(extname(file)) ||
+    EXCLUDED_PATTERNS.some((pattern) => matchesGlob(file, pattern)));
 
 const isActionsInput = (file) =>
   /^\.github\/workflows\/[^/]+\.ya?ml$/u.test(file) ||
@@ -56,7 +56,6 @@ const isJavaScriptTypeScriptInput = (file) =>
 export function planCodeqlLanguages(request, repository) {
   if (request.event !== "pull_request") {
     return {
-      run: true,
       languages: [...CODEQL_LANGUAGES],
       reason: `Complete CodeQL baseline for ${request.event ?? "unknown"} event`,
     };
@@ -69,7 +68,6 @@ export function planCodeqlLanguages(request, repository) {
     !/^[0-9a-f]{40}$/iu.test(head)
   ) {
     return {
-      run: true,
       languages: [...CODEQL_LANGUAGES],
       reason: "Missing or invalid pull-request revision; running all languages",
     };
@@ -81,7 +79,6 @@ export function planCodeqlLanguages(request, repository) {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return {
-      run: true,
       languages: [...CODEQL_LANGUAGES],
       reason: `Git diff failed (${message}); running all languages`,
     };
@@ -95,7 +92,6 @@ export function planCodeqlLanguages(request, repository) {
       file === ".github/workflows/codeql.yml"
     ) {
       return {
-        run: true,
         languages: [...CODEQL_LANGUAGES],
         reason: `CodeQL configuration changed: ${file}`,
       };
@@ -116,7 +112,6 @@ export function planCodeqlLanguages(request, repository) {
     }
     if (!matched) {
       return {
-        run: true,
         languages: [...CODEQL_LANGUAGES],
         reason: `Unclassified input selects all CodeQL languages: ${file}`,
       };
@@ -125,13 +120,15 @@ export function planCodeqlLanguages(request, repository) {
   const languages = CODEQL_LANGUAGES.filter((language) =>
     selected.has(language),
   );
+  if (languages.length === 0)
+    return {
+      languages: ["actions"],
+      reason:
+        "Check the workflow baseline for pull requests with no changed production source",
+    };
   return {
-    run: languages.length > 0,
     languages,
-    reason:
-      languages.length > 0
-        ? `Selected CodeQL languages: ${languages.join(", ")}`
-        : "No CodeQL-extracted production files changed",
+    reason: `Selected CodeQL languages: ${languages.join(", ")}`,
   };
 }
 
@@ -164,7 +161,5 @@ if (
     gitCodeqlRepository(),
   );
   process.stderr.write(`CodeQL language selection: ${plan.reason}\n`);
-  process.stdout.write(
-    `run=${String(plan.run)}\nlanguages=${JSON.stringify(plan.languages)}\n`,
-  );
+  process.stdout.write(`languages=${JSON.stringify(plan.languages)}\n`);
 }

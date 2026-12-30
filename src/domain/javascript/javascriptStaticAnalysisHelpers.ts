@@ -639,7 +639,10 @@ const isDirectoryPath = (
   );
 };
 
-export const isImportMetaUrl = (node: t.Node | undefined): boolean => {
+export const isImportMetaProperty = (
+  node: t.Node | undefined,
+  property: "url" | "dirname" | "filename",
+): boolean => {
   if (node === undefined) return false;
   const expression = unwrapJavaScriptExpression(node).node;
   if (!t.isMemberExpression(expression)) return false;
@@ -649,9 +652,12 @@ export const isImportMetaUrl = (node: t.Node | undefined): boolean => {
     object.meta.name === "import" &&
     object.property.name === "meta" &&
     semanticStaticPropertyName(expression.property, expression.computed) ===
-      "url"
+      property
   );
 };
+
+export const isImportMetaUrl = (node: t.Node | undefined): boolean =>
+  isImportMetaProperty(node, "url");
 
 const isFileIdentity = (node: t.Node | undefined): boolean => {
   if (node !== undefined) node = unwrapJavaScriptExpression(node).node;

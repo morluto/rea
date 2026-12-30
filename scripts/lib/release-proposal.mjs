@@ -4,8 +4,6 @@ import { createRequire } from "node:module";
 import { dirname } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { requireCompleteReleaseHistory } from "./release-notes.mjs";
-import { readMergedReleasePullRequest } from "./release-pull-request.mjs";
 
 const execute = promisify(execFile);
 const require = createRequire(import.meta.url);
@@ -21,7 +19,11 @@ const githubRequestResources = [
 
 export function describeReleaseProposalError(error) {
   if (!(error instanceof Error)) return String(error);
-  const status = error.status;
+  const requestError =
+    error.status === undefined && error.cause instanceof Error
+      ? error.cause
+      : error;
+  const { status, request } = requestError;
   const description = /^\s*<(?:!doctype\s+html\b|html[\s>])/iu.test(
     error.message,
   )
@@ -29,13 +31,10 @@ export function describeReleaseProposalError(error) {
     : error.message || error.name || "Unknown error";
   if (!Number.isInteger(status) || status < 400 || status > 599)
     return description;
-  const method = error.request?.method;
+  const method = request?.method;
   if (!["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"].includes(method))
     return `${description} (HTTP ${status})`;
-  const url =
-    typeof error.request?.url === "string"
-      ? URL.parse(error.request.url)
-      : null;
+  const url = typeof request?.url === "string" ? URL.parse(request.url) : null;
   // Render only fixed labels. The request URL may carry sensitive input.
   const resource =
     url?.origin === "https://api.github.com"
@@ -81,6 +80,7 @@ export async function releaseProposalSearchDepth(run, sourceSha) {
   if (!/^[a-f0-9]{40}$/u.test(sourceSha ?? "")) {
     throw new Error("Expected an exact release proposal source SHA");
   }
+  const { requireCompleteReleaseHistory } = await import("./release-notes.mjs");
   await requireCompleteReleaseHistory(run);
   const text = (await run("git", ["rev-list", "--count", sourceSha])).trim();
   const count = Number(text);
@@ -92,6 +92,8 @@ export async function releaseProposalSearchDepth(run, sourceSha) {
 
 export async function createReleaseProposal(run, context, loadManifest) {
   if (context.eventName === "push" && context.targetBranch === "main") {
+    const { readMergedReleasePullRequest } =
+      await import("./release-pull-request.mjs");
     const release = await readMergedReleasePullRequest(run, {
       repository: context.repository,
       source: context.sourceSha,

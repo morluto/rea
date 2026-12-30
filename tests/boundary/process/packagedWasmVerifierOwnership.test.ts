@@ -29,7 +29,7 @@ export async function verifyPackagePack({ root, workspace, commands }) {
   appendFileSync(process.env.OWNERSHIP_EVENTS, JSON.stringify({ kind: "pack", root, workspace }) + "\\n");
   const tarball = join(workspace, "authored.tgz");
   writeFileSync(tarball, "authored archive boundary");
-  return { tarball };
+  return { tarball, installSpec: "rea-agents@" + tarball };
 }
 `;
 
@@ -39,7 +39,7 @@ import { appendFileSync } from "node:fs";
 const args = process.argv.slice(2);
 assert.equal(args[0], "install");
 assert.ok(args.includes("--ignore-scripts"));
-appendFileSync(process.env.OWNERSHIP_EVENTS, JSON.stringify({ kind: "install", prefix: args[args.indexOf("--prefix") + 1], home: process.env.HOME }) + "\\n");
+appendFileSync(process.env.OWNERSHIP_EVENTS, JSON.stringify({ kind: "install", spec: args.at(-1), prefix: args[args.indexOf("--prefix") + 1], home: process.env.HOME }) + "\\n");
 `;
 
 const PRIVATE_ROOT_OBSERVER = `
@@ -355,7 +355,11 @@ it.skipIf(process.platform === "win32").each([
           workspace: observed.runtime,
         }),
       ]);
-      expect(recorded.filter(({ kind }) => kind === "install")).toHaveLength(1);
+      expect(recorded.filter(({ kind }) => kind === "install")).toEqual([
+        expect.objectContaining({
+          spec: `rea-agents@${resolve(observed.runtime, "authored.tgz")}`,
+        }),
+      ]);
       expectOwnedCleanup(recorded, observed.runtime, observed.pids);
       expect(
         recorded.filter(

@@ -16,15 +16,9 @@ import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 
 const RENAMED = renamedBook(FIRST_BOOK, "Renamed Book", 3);
 
-const PINNED_ROWS: readonly TimedCaptureRow[] = [
+const pinnedRows = (query: string): readonly TimedCaptureRow[] => [
   ...BOOK_INIT_ROWS,
-  [
-    "PATCH",
-    "/api/books/1?notify=quiet",
-    RENAMED,
-    200,
-    { name: "Renamed Book" },
-  ],
+  ["PATCH", `/api/books/1?${query}`, RENAMED, 200, { name: "Renamed Book" }],
   ["GET", "/api/books/1", RENAMED],
 ];
 
@@ -36,7 +30,7 @@ const edition = (book: Book) => ({
   featured: 1,
 });
 const STORED = edition(THIRD_BOOK);
-const FIXED_ROWS: readonly TimedCaptureRow[] = [
+const fixedRows = (format: string): readonly TimedCaptureRow[] => [
   ["GET", "/api/books", [edition(FIRST_BOOK), edition(SECOND_BOOK)]],
   ["GET", "/api/books/1", edition(FIRST_BOOK)],
   ["GET", "/api/books/2", edition(SECOND_BOOK)],
@@ -49,7 +43,7 @@ const FIXED_ROWS: readonly TimedCaptureRow[] = [
       books: [
         {
           name: "Third Book",
-          format: "hardcover",
+          format,
           query: LONG,
           featured: true,
         },
@@ -71,35 +65,11 @@ const toolOf = (rows: readonly TimedCaptureRow[], name: string) => {
 };
 
 describe("served write queries", () => {
-  it.each([
-    "?notify=quiet&unmodeled=yes",
-    "?notify=quiet&notify=quiet",
-    "?notify=quiet&unmodeled=yes&unmodeled=no",
-  ])("refuses unsupported observed query %s before changing state", (query) => {
-    const { served } = toolOf(PINNED_ROWS, "patch_books_by_id");
-    const tool = served.source.manifest.tools.find(
-      (candidate) => candidate.name === "patch_books_by_id",
+  it("refuses extra or repeated queries without consuming the optional default", () => {
+    const { served, tool } = toolOf(
+      pinnedRows("notify=quiet"),
+      "patch_books_by_id",
     );
-    if (tool === undefined) throw new Error("Expected patch tool");
-    const before = served.snapshot();
-    const pending = served.store.pendingWrite();
-    const respond = environmentToolAnswer(served.source, served.store);
-    const result = respond(
-      tool,
-      { id: "2", notify: "quiet", body: { name: "Changed" } },
-      query,
-    );
-    expect(result.ok).toBe(false);
-    if (result.ok) throw new Error("Expected pinned-query refusal");
-    expect(projectAnalysisError(result.error).message).toMatch(
-      /query|repeated/u,
-    );
-    expect(served.snapshot()).toBe(before);
-    expect(served.store.pendingWrite()).toEqual(pending);
-  });
-
-  it("advertises the recorded query as optional so omission reaches its default", () => {
-    const { served, tool } = toolOf(PINNED_ROWS, "patch_books_by_id");
     expect(tool.inputSchema.properties["notify"]).toMatchObject({
       type: "string",
       enum: ["quiet"],
@@ -107,37 +77,43 @@ describe("served write queries", () => {
     expect(tool.inputSchema.required).not.toContain("notify");
     expect(tool.description).toContain("with the recorded query notify=quiet");
     const before = served.snapshot();
+    const pending = served.store.pendingWrite();
+    const patch = served.source.manifest.tools.find(
+      (candidate) => candidate.name === tool.name,
+    );
+    if (!patch) throw new Error("Expected patch tool");
+    const respond = environmentToolAnswer(served.source, served.store);
+    const args = { id: "2", body: { name: "Second Edition" } };
+    for (const [query, reason] of [
+      ["?notify=quiet&unmodeled=yes", "takes only the query"],
+      ["?notify=quiet&notify=quiet", "repeated query parameters"],
+      ["?notify=quiet&unmodeled=yes&unmodeled=no", "repeated query parameters"],
+    ] as const) {
+      const result = respond(patch, { ...args, notify: "quiet" }, query);
+      if (result.ok) throw new Error(`Expected refusal for ${query}`);
+      expect(projectAnalysisError(result.error).message, query).toContain(
+        reason,
+      );
+      expect(served.snapshot()).toBe(before);
+      expect(served.store.pendingWrite()).toEqual(pending);
+    }
     expect(
       served.refusal("patch_books_by_id", {
-        id: "2",
+        ...args,
         notify: "loud",
-        body: { name: "Second Edition" },
       }).message,
     ).toContain("takes only the query its recording sent (notify=quiet)");
     expect(served.snapshot()).toBe(before);
-    expect(
-      served.answer("patch_books_by_id", {
-        id: "2",
-        body: { name: "Second Edition" },
-      }),
-    ).toMatchObject({ status: 200, body: { id: 2, name: "Second Edition" } });
+    expect(served.answer("patch_books_by_id", args)).toMatchObject({
+      status: 200,
+      body: { id: 2, name: "Second Edition" },
+    });
   });
 
   it.each(["notify", "notify="])(
     "widens an empty pinned query literal in %s while enforcing it at runtime",
     (query) => {
-      const rows: TimedCaptureRow[] = [
-        ...BOOK_INIT_ROWS,
-        [
-          "PATCH",
-          `/api/books/1?${query}`,
-          RENAMED,
-          200,
-          { name: "Renamed Book" },
-        ],
-        ["GET", "/api/books/1", RENAMED],
-      ];
-      const { served, tool } = toolOf(rows, "patch_books_by_id");
+      const { served, tool } = toolOf(pinnedRows(query), "patch_books_by_id");
       expect(tool.inputSchema.properties["notify"]).not.toHaveProperty("enum");
       const before = served.snapshot();
       expect(
@@ -158,22 +134,7 @@ describe("served write queries", () => {
 
 describe("served write bodies", () => {
   it("advertises an empty fixed body member without an empty literal, retaining its runtime guard", () => {
-    const rows: TimedCaptureRow[] = [
-      ...FIXED_ROWS.slice(0, 3),
-      [
-        "POST",
-        "/api/books",
-        STORED,
-        201,
-        {
-          books: [
-            { name: "Third Book", format: "", query: LONG, featured: true },
-          ],
-        },
-      ],
-      ...FIXED_ROWS.slice(4),
-    ];
-    const { served, tool } = toolOf(rows, "post_books");
+    const { served, tool } = toolOf(fixedRows(""), "post_books");
     expect(JSON.stringify(tool.inputSchema)).not.toContain('"const":""');
     const before = served.snapshot();
     expect(
@@ -196,7 +157,7 @@ describe("served write bodies", () => {
   });
 
   it("shows the values a create fixes and the object it wraps, in its schema, description and refusals", () => {
-    const { served, tool } = toolOf(FIXED_ROWS, "post_books");
+    const { served, tool } = toolOf(fixedRows("hardcover"), "post_books");
     expect(tool.inputSchema.properties["body"]).toMatchObject({
       type: "object",
       required: ["books"],

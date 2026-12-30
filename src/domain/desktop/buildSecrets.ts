@@ -205,37 +205,47 @@ export const isUncheckedGzip = (
   inner: GzipInside = gzipInside(bytes),
 ): boolean => inner?.ok === false && inner.error === "too_large";
 
-export const redactSecrets = (
-  text: string,
+const secretSpellings = (
   secrets: readonly KnownSecret[],
-): string => {
-  const spellings = secrets
+): readonly { readonly handle: string; readonly spelling: string }[] =>
+  secrets
     .filter(({ value }) => isScannableSecret(value))
     .flatMap(({ handle, value }) =>
       textSpellings(value).map((spelling) => ({ handle, spelling })),
     )
     .sort((left, right) => right.spelling.length - left.spelling.length);
-  return spellings.reduce(
+
+const applySecretSpellings = (
+  text: string,
+  spellings: readonly { readonly handle: string; readonly spelling: string }[],
+): string =>
+  spellings.reduce(
     (redacted, { handle, spelling }) =>
       redacted.replaceAll(spelling, secretPlaceholder(handle)),
     text,
   );
-};
+
+export const redactSecrets = (
+  text: string,
+  secrets: readonly KnownSecret[],
+): string => applySecretSpellings(text, secretSpellings(secrets));
 
 export const redactSecretsInJson = (
   value: JsonValue,
   secrets: readonly KnownSecret[],
 ): JsonValue => {
-  if (!secrets.some(({ value: secret }) => isScannableSecret(secret)))
-    return value;
-  if (typeof value === "string") return redactSecrets(value, secrets);
-  if (Array.isArray(value))
-    return value.map((item) => redactSecretsInJson(item, secrets));
-  if (value === null || typeof value !== "object") return value;
-  return Object.fromEntries(
-    Object.entries(value).map(([name, item]) => [
-      redactSecrets(name, secrets),
-      redactSecretsInJson(item, secrets),
-    ]),
-  );
+  const spellings = secretSpellings(secrets);
+  if (spellings.length === 0) return value;
+  const redact = (item: JsonValue): JsonValue => {
+    if (typeof item === "string") return applySecretSpellings(item, spellings);
+    if (Array.isArray(item)) return item.map(redact);
+    if (item === null || typeof item !== "object") return item;
+    return Object.fromEntries(
+      Object.entries(item).map(([name, member]) => [
+        applySecretSpellings(name, spellings),
+        redact(member),
+      ]),
+    );
+  };
+  return redact(value);
 };

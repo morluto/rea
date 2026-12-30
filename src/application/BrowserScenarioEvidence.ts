@@ -22,7 +22,17 @@ export interface BrowserScenarioEvidenceReport {
 const browserScenarioParameters = (
   scenario: BrowserScenario,
 ): EvidenceObservation["parameters"] => {
-  const recorded = scenarioWithRedactedLiteralCredentials(scenario);
+  const redacted = scenarioWithRedactedLiteralCredentials(scenario);
+  const recorded =
+    redacted.browser.mode === "connect"
+      ? {
+          ...redacted,
+          browser: {
+            ...redacted.browser,
+            cdp_endpoint: redacted.browser.cdp_endpoint.recorded,
+          },
+        }
+      : redacted;
   return {
     ...jsonObjectSchema.parse(recorded),
     scenario_sha256: digestCanonicalValue(recorded, "Browser scenario"),

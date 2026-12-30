@@ -27,8 +27,16 @@ Set `REA_READINESS_REPORT_PATH` to retain the complete machine-readable report:
 REA_READINESS_REPORT_PATH=readiness-report.json npm run verify:readiness
 ```
 
-CI runs this command on Linux, publishes the compact summary, and retains the
-full report as the `reconstruction-readiness` artifact.
+The Linux **Reconstruction readiness** job runs when CI selects the
+`readiness` check. On a fast pull request, changing the verifier or
+`tests/conformance/readiness/report/reconstructionReadiness.ts` selects it.
+Changing only `reconstructionReadiness.test.ts` or this guide skips the job.
+If you need a report for a skipped change, run the command above locally.
+
+Download the `reconstruction-readiness` artifact for the command log
+(`readiness.log`) and the full report (`readiness-report.json`). A failed run
+can upload the log alone because the verifier writes the report only after
+completing the checks.
 
 ## Report scope and ownership
 

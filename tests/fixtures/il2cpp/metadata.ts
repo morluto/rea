@@ -42,6 +42,10 @@ const V24_HEADER = [
   "exportedTypeDefinitions",
 ] as const satisfies readonly SectionName[];
 
+const EARLY_V24_HEADER = V24_HEADER.flatMap((name): readonly SectionName[] =>
+  name === "images" ? ["rgctxEntries", name] : [name],
+);
+
 const V27_HEADER = [
   ...COMMON_HEADER_PREFIX,
   "fieldRefs",
@@ -68,7 +72,10 @@ const MODERN_HEADER = [
   "exportedTypeDefinitions",
 ] as const satisfies readonly SectionName[];
 
+type EarlyLayout = "24.0" | "24.1";
+
 interface Il2cppMetadataFixtureOptions {
+  readonly earlyLayout?: EarlyLayout;
   readonly typeIndexWidth?: Width;
   readonly interfaceOffsets?: boolean;
   readonly interfaceOffsetRecordBytes?: number;
@@ -205,14 +212,77 @@ export interface Il2cppMetadataFixture {
 
 type SectionContent = { bytes: Buffer; count: number };
 
+const RGCTX_INSERTS = {
+  typeDefinitions: [[28, 8]],
+  methods: [[20, 20]],
+} as const;
+
+const ATTRIBUTE_INSERTS = {
+  typeDefinitions: [[8, 4]],
+  methods: [[16, 4]],
+  fields: [[8, 4]],
+  parameters: [[8, 4]],
+  properties: [[16, 4]],
+  events: [[20, 4]],
+} as const;
+
+const earlyRecords = (
+  layout: EarlyLayout,
+  contents: ReadonlyMap<SectionName, SectionContent>,
+): ReadonlyMap<SectionName, SectionContent> => {
+  const inserts: Partial<
+    Record<SectionName, readonly (readonly [number, number])[]>
+  > = {};
+  for (const table of layout === "24.0"
+    ? [ATTRIBUTE_INSERTS, RGCTX_INSERTS]
+    : [RGCTX_INSERTS])
+    for (const [name, added] of Object.entries(table))
+      inserts[name as SectionName] = [
+        ...(inserts[name as SectionName] ?? []),
+        ...added,
+      ];
+  const reshape = (
+    name: SectionName,
+    { bytes, count }: SectionContent,
+  ): SectionContent => {
+    const size = bytes.length / count;
+    const kept = layout === "24.0" && name === "images" ? size - 8 : size;
+    const rows = Array.from({ length: count }, (_, index) => {
+      const record = bytes.subarray(index * size, index * size + kept);
+      let at = 0;
+      const parts: Buffer[] = [];
+      for (const [offset, length] of inserts[name] ?? []) {
+        parts.push(record.subarray(at, offset), Buffer.alloc(length, 0x7e));
+        at = offset;
+      }
+      return Buffer.concat([...parts, record.subarray(at)]);
+    });
+    return { bytes: Buffer.concat(rows), count };
+  };
+  return new Map(
+    [...contents].map(([name, content]) => [
+      name,
+      content.count === 0 || (inserts[name] === undefined && name !== "images")
+        ? content
+        : reshape(name, content),
+    ]),
+  );
+};
+
 export const assembleIl2cppMetadataFile = (
   version: 24 | 27 | 29 | 31 | 39,
   contents: ReadonlyMap<SectionName, SectionContent>,
+  early = false,
 ) => {
   const fixed = version !== 39;
   const entryBytes = fixed ? 8 : 12;
-  const names: readonly SectionName[] =
-    version === 24 ? V24_HEADER : version === 27 ? V27_HEADER : MODERN_HEADER;
+  const names: readonly SectionName[] = early
+    ? EARLY_V24_HEADER
+    : version === 24
+      ? V24_HEADER
+      : version === 27
+        ? V27_HEADER
+        : MODERN_HEADER;
   const headerBytes = 8 + names.length * entryBytes;
   const header = Buffer.alloc(headerBytes);
   header.writeUInt32LE(0xfab11baf, 0);
@@ -624,7 +694,8 @@ const createStringTable = () => {
 export const createIl2cppMetadataFixture = (
   options: Il2cppMetadataFixtureOptions = {},
 ): Il2cppMetadataFixture => {
-  const version = options.version ?? 39;
+  const { earlyLayout } = options;
+  const version = earlyLayout === undefined ? (options.version ?? 39) : 24;
   const fixed = version !== 39;
   const T: Width = fixed ? 4 : (options.typeIndexWidth ?? 1);
   const rows = fixtureRows(options);
@@ -715,7 +786,7 @@ export const createIl2cppMetadataFixture = (
       ? null
       : Buffer.alloc(interfaceOffsetBytes);
 
-  const contents = new Map<SectionName, SectionContent>([
+  const rowsBySection = new Map<SectionName, SectionContent>([
     ["stringLiterals", { bytes: literals, count: literalRecords }],
     ["stringLiteralData", { bytes: literalData, count: 2 }],
     ["strings", { bytes: stringTable.bytes(), count: stringTable.count() }],
@@ -756,17 +827,32 @@ export const createIl2cppMetadataFixture = (
         ]),
   ]);
 
+  const contents =
+    earlyLayout === undefined
+      ? rowsBySection
+      : earlyRecords(earlyLayout, rowsBySection);
   const { bytes, headerField, section } = assembleIl2cppMetadataFile(
     version,
     contents,
+    earlyLayout !== undefined,
   );
+  const rowBytes = (name: "typeDefinitions" | "images" | "methods") => {
+    const content = contents.get(name)!;
+    return content.count === 0
+      ? recordBytes[name]
+      : content.bytes.length / content.count;
+  };
   return {
     bytes,
     typeIndexWidth: T,
-    recordBytes,
+    recordBytes: {
+      typeDefinitions: rowBytes("typeDefinitions"),
+      images: rowBytes("images"),
+      methods: rowBytes("methods"),
+    },
     header: headerField,
     section,
-    record: (name, index) => section(name).offset + index * recordBytes[name],
+    record: (name, index) => section(name).offset + index * rowBytes(name),
     stringOffset: (value) =>
       section("strings").offset + stringTable.offset(value),
   };

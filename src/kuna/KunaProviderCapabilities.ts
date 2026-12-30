@@ -29,6 +29,9 @@ export const KUNA_STRING_LIMITATION =
 export const KUNA_XREF_LIMITATION =
   "Kuna's static reference walk unifies forwarding aliases and omits references internal to that alias class. REA keeps only exact-address incoming edges; an empty result does not prove no reference exists.";
 
+export const KUNA_BYTES_LIMITATION =
+  "Bytes come from the file, with pointers the loader relocates already set to their targets; raw_result.bytes lists each such slot. A read stops where the file holds no bytes, such as .bss, and at the end of a segment.";
+
 export const KUNA_VALUE_FLOW_UNAVAILABLE =
   "REA's Kuna provider does not report native def-use observations.";
 
@@ -49,30 +52,20 @@ const KUNA_TEXT_CAPACITY_LIMITATION = `Each buffered source facet admits at most
 
 export const kunaLimitations = (
   operation: KunaOperation,
-  deadline: RegexMatchingDeadline = DEFAULT_REGEX_MATCHING_DEADLINE,
-  heapRequest: RegexWorkerHeapRequest = DEFAULT_REGEX_WORKER_HEAP_REQUEST,
 ): readonly string[] => {
   switch (operation) {
     case "list_documents":
       return [];
     case "list_strings":
-      return [KUNA_PROVENANCE, KUNA_STRING_LIMITATION];
     case "search_strings":
-      return [
-        KUNA_PROVENANCE,
-        KUNA_STRING_LIMITATION,
-        launchRegexMatchingLimitation(deadline, heapRequest),
-      ];
+      return [KUNA_PROVENANCE, KUNA_STRING_LIMITATION];
+    case "read_bytes":
+      return [KUNA_PROVENANCE, KUNA_BYTES_LIMITATION];
     case "list_procedures":
+    case "search_procedures":
     case "procedure_address":
     case "address_name":
       return [KUNA_PROVENANCE, KUNA_ENTRY_LIMITATION];
-    case "search_procedures":
-      return [
-        KUNA_PROVENANCE,
-        KUNA_ENTRY_LIMITATION,
-        launchRegexMatchingLimitation(deadline, heapRequest),
-      ];
     case "procedure_callers":
     case "procedure_callees":
       return [KUNA_PROVENANCE, KUNA_RELATIONSHIP_LIMITATION];
@@ -134,5 +127,10 @@ export const kunaCapabilities = (
       changesPermissions: false,
       requiresRoot: false,
     },
-    limitations: kunaLimitations(operation, deadline, heapRequest),
+    limitations: [
+      ...kunaLimitations(operation),
+      ...(operation === "search_strings" || operation === "search_procedures"
+        ? [launchRegexMatchingLimitation(deadline, heapRequest)]
+        : []),
+    ],
   }));

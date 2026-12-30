@@ -39,10 +39,5 @@ review its changed bytes/facts. `--check` compares the **uncompressed complete
 files and all oracle facts**; different zlib encodings do not change that proof.
 CI uses the recorded files without external producer tools or optional skips.
 
-Production is currently correct for both files. On main `87743d67f`, changing
-only the icon descriptor's `readUInt32LE(at + 8)` to `readUInt16LE(at + 8)` left
-all **61 tests in four existing PE-resource suites passing**. The two new public
-CLI cases fail on the wrong original descriptor length and resulting size-match
-fact. The mutation is not part of the contribution; it was restored byte-for-byte
-before final verification. Existing malformed, budget, permission, cancellation
-and unresolved/foreign-language controls remain in their existing owners.
+The CLI checks preserve the full descriptor byte length and the resulting
+size-match observation.

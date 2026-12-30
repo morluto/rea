@@ -71,9 +71,6 @@ cliTest(
     const mcpEvidence = parseEvidence(result.structuredContent);
     expect(cliEvidence.caller_input_path).toBe(path);
     expect(mcpEvidence).not.toHaveProperty("caller_input_path");
-    // The one-shot CLI records its caller path in Evidence parameters and a
-    // content-derived id that includes it; MCP takes the path from the open
-    // session and records no parameters.
     expect(cliEvidence.parameters).toEqual({ input_path: path });
     expect(mcpEvidence.parameters).toEqual({});
     expect(cliEvidence.evidence_id).not.toBe(mcpEvidence.evidence_id);

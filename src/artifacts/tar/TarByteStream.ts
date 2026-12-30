@@ -5,7 +5,10 @@ import { crc32, createInflateRaw, type InflateRaw } from "node:zlib";
 import { readArtifactFileBytes } from "../ArtifactFileRange.js";
 import { waitForAbortable } from "../../process/AbortablePromise.js";
 import { assertArtifactReadActive } from "../../resources/index.js";
-import { OwnerCancellation } from "../../domain/analysisErrorCore.js";
+import {
+  OwnerCancellation,
+  isAborted,
+} from "../../domain/analysisErrorCore.js";
 import { hasGzipMagic, TAR_BLOCK_BYTES } from "../../domain/tarFormat.js";
 import { readUint16At, readUint32At } from "../../domain/binaryContainer.js";
 import { isSafeByteRange } from "../../kernel/isSafeByteRange.js";
@@ -15,6 +18,14 @@ import {
 } from "../../domain/parseFailure.js";
 
 const SCAN_CHUNK_BYTES = 64 * 1024;
+
+export const countNonZeroBytes = (bytes: Buffer): number => {
+  let count = 0;
+  for (let index = 0; index < bytes.length; index += 1) {
+    if (bytes[index] !== 0) count += 1;
+  }
+  return count;
+};
 
 export interface TrailingCarrierBytes {
   readonly offset: number;
@@ -161,6 +172,7 @@ const QUEUE_HIGH_WATER_BYTES = 1024 * 1024;
 export class GzipTarStream implements TarByteStream {
   #position = 0;
   #pending: Buffer = Buffer.alloc(0);
+  #pendingOffset = 0;
   readonly #handle: Pick<FileHandle, "read">;
   readonly #size: number;
   #inflater: InflateRaw | undefined;
@@ -199,7 +211,7 @@ export class GzipTarStream implements TarByteStream {
     let offset = 0;
     do {
       const body = await this.#memberBody(offset);
-      if (body === undefined || this.#closeSignal.signal.aborted)
+      if (body === undefined || isAborted(this.#closeSignal.signal))
         return undefined;
       const member = await this.#inflateMember(body);
       if (member === undefined) return undefined;
@@ -214,7 +226,7 @@ export class GzipTarStream implements TarByteStream {
       offset += GZIP_TRAILER_BYTES;
     } while (
       this.#state === "open" &&
-      !this.#closeSignal.signal.aborted &&
+      !isAborted(this.#closeSignal.signal) &&
       hasGzipMagic(await this.#carrierBytes(offset, 3))
     );
     return offset;
@@ -271,7 +283,7 @@ export class GzipTarStream implements TarByteStream {
     for (const flag of [GZIP_FNAME, GZIP_FCOMMENT]) {
       if ((flags & flag) === 0) continue;
       for (;;) {
-        if (this.#closeSignal.signal.aborted) return undefined;
+        if (isAborted(this.#closeSignal.signal)) return undefined;
         const chunk = await this.#carrierBytes(
           position,
           SCAN_CHUNK_BYTES,
@@ -359,11 +371,21 @@ export class GzipTarStream implements TarByteStream {
   }
 
   async read(length: number, signal?: AbortSignal): Promise<Buffer> {
+    if (length > 0 && length <= this.#pending.length - this.#pendingOffset) {
+      assertArtifactReadActive(signal);
+      return this.#readPending(length);
+    }
+
     const parts: Buffer[] = [];
     let collected = 0;
     while (collected < length) {
-      const chunk = await this.#take(length - collected, signal);
-      if (chunk === undefined) break;
+      assertArtifactReadActive(signal);
+      if (
+        this.#pendingOffset === this.#pending.length &&
+        !(await this.#refill(signal))
+      )
+        break;
+      const chunk = this.#readPending(length - collected);
       parts.push(chunk);
       collected += chunk.length;
     }
@@ -373,9 +395,13 @@ export class GzipTarStream implements TarByteStream {
   async skip(length: number, signal?: AbortSignal): Promise<number> {
     let skipped = 0;
     while (skipped < length) {
-      const chunk = await this.#take(length - skipped, signal);
-      if (chunk === undefined) break;
-      skipped += chunk.length;
+      assertArtifactReadActive(signal);
+      if (
+        this.#pendingOffset === this.#pending.length &&
+        !(await this.#refill(signal))
+      )
+        break;
+      skipped += this.#advancePending(length - skipped);
     }
     return skipped;
   }
@@ -398,7 +424,7 @@ export class GzipTarStream implements TarByteStream {
         signal,
       );
       if (chunk.length === 0) break;
-      for (const byte of chunk) if (byte !== 0) nonZeroBytes++;
+      nonZeroBytes += countNonZeroBytes(chunk);
       position += chunk.length;
     }
     return { offset, nonZeroBytes };
@@ -407,6 +433,7 @@ export class GzipTarStream implements TarByteStream {
   close(): void {
     this.#closeSignal.abort(OwnerCancellation.ownerClosed);
     this.#pending = Buffer.alloc(0);
+    this.#pendingOffset = 0;
     this.#queue.length = 0;
     this.#queuedBytes = 0;
     this.#inflater?.destroy();
@@ -419,7 +446,7 @@ export class GzipTarStream implements TarByteStream {
     wake?.();
   }
 
-  async #next(signal: AbortSignal | undefined): Promise<Buffer | undefined> {
+  async #refill(signal: AbortSignal | undefined): Promise<boolean> {
     for (;;) {
       assertArtifactReadActive(signal);
       const chunk = this.#queue.shift();
@@ -427,11 +454,13 @@ export class GzipTarStream implements TarByteStream {
         this.#queuedBytes -= chunk.length;
         if (this.#queuedBytes <= QUEUE_HIGH_WATER_BYTES / 2)
           this.#inflater?.resume();
-        return chunk;
+        this.#pending = chunk;
+        this.#pendingOffset = 0;
+        return true;
       }
-      if (this.#closeSignal.signal.aborted) return undefined;
+      if (isAborted(this.#closeSignal.signal)) return false;
       const state = this.#state;
-      if (state === "ended") return undefined;
+      if (state === "ended") return false;
       if (state !== "open") {
         this.#state = "ended";
         throw gzipStreamFailure(state.failure, this.#position);
@@ -450,20 +479,20 @@ export class GzipTarStream implements TarByteStream {
     }
   }
 
-  async #take(
-    length: number,
-    signal: AbortSignal | undefined,
-  ): Promise<Buffer | undefined> {
-    assertArtifactReadActive(signal);
-    if (this.#pending.length === 0) {
-      const next = await this.#next(signal);
-      if (next === undefined) return undefined;
-      this.#pending = next;
-    }
-    const chunk = this.#pending.subarray(0, length);
-    this.#pending = this.#pending.subarray(chunk.length);
-    this.#position += chunk.length;
-    return chunk;
+  #advancePending(length: number): number {
+    const consumed = Math.min(
+      length,
+      this.#pending.length - this.#pendingOffset,
+    );
+    this.#pendingOffset += consumed;
+    this.#position += consumed;
+    return consumed;
+  }
+
+  #readPending(length: number): Buffer {
+    const start = this.#pendingOffset;
+    this.#advancePending(length);
+    return this.#pending.subarray(start, this.#pendingOffset);
   }
 }
 

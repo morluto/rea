@@ -17,6 +17,7 @@ import { filterSet, pickFields } from "./selectViewRows.js";
 import { createReportProjector } from "./analysisViewParent.js";
 import { byteBoundedItemsPage } from "./analysisViewCoverage.js";
 import type { SummaryAnalysisView } from "./analysisViewShape.js";
+import { partitionPoint } from "../../kernel/partitionPoint.js";
 
 export const TRACE_ANDROID_REFERENCES_OPERATION =
   "trace_android_references" as const;
@@ -168,16 +169,35 @@ const topClassesPage = (
   owner: ByteBoundedPageOwner,
 ) => {
   const { kinds, packages, tops } = filtersOf(view);
+  const groups = cachedTopClassGroups(trace) ?? buildTopClassGroups(trace);
+  let selected = groups;
+  let topFilter = tops;
+  if (
+    tops !== undefined &&
+    tops.size * 2 * Math.ceil(Math.log2(groups.length + 1)) < groups.length
+  ) {
+    const exact: TopClassGroup[] = [];
+    for (const name of [...tops].sort()) {
+      const index = partitionPoint(
+        groups.length,
+        (position) => groups[position]!.top_class < name,
+      );
+      const group = groups[index];
+      if (group?.top_class === name) exact.push(group);
+    }
+    selected = exact;
+    topFilter = undefined;
+  }
   const filtered =
-    kinds !== undefined || packages !== undefined || tops !== undefined;
+    kinds !== undefined || packages !== undefined || topFilter !== undefined;
   return selectByteBoundedViewRows(
-    cachedTopClassGroups(trace) ?? buildTopClassGroups(trace),
+    selected,
     view,
     {
       matches: filtered
         ? (group) =>
             (packages === undefined || packages.has(group.package)) &&
-            (tops === undefined || tops.has(group.top_class)) &&
+            (topFilter === undefined || topFilter.has(group.top_class)) &&
             groupCount(group, kinds) > 0
         : undefined,
       project: (group) => ({

@@ -25,7 +25,7 @@ import {
 } from "../resources/index.js";
 import { createExactArtifactRead } from "./ArtifactFileRange.js";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
-import { ArtifactTraversalLimitFailure } from "./ArtifactTraversalObservation.js";
+import { ArtifactTraversalTerminalFailure } from "./ArtifactTraversalObservation.js";
 
 type InventoryResult = Awaited<ReturnType<typeof readAndroidSuperImage>>;
 type Inventory = Extract<InventoryResult, { ok: true }>["value"];
@@ -97,7 +97,7 @@ export class AndroidSuperImageArtifactReader implements ArtifactReader {
     });
     this.#assertOpen(signal);
     if (limit !== undefined)
-      throw new ArtifactTraversalLimitFailure(readerFailure(limit));
+      throw new ArtifactTraversalTerminalFailure(readerFailure(limit));
   }
 
   async open(entry: ArtifactEntry, signal?: AbortSignal): Promise<Readable> {

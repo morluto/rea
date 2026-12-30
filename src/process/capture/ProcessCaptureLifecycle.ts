@@ -68,10 +68,12 @@ import { analysisErrorWithCleanupDependencies } from "../../domain/analysisError
 import { jsonValueSchema } from "../../domain/jsonValue.js";
 import {
   hasCaptureTruncation,
+  processTreeCoverageLimitations,
   type NormalizedTerminalRetention,
   type TerminalRetention,
   type ProcessCaptureTruncationDetails,
 } from "../../domain/process/processCaptureCoverage.js";
+import type { ProcessTreeObservation } from "../../domain/process/processTreeEvents.js";
 import { scheduleProcessInterval, type ProcessTimer } from "./ProcessTimer.js";
 import { monotonicProcessCaptureClock } from "./ProcessCaptureClock.js";
 
@@ -156,6 +158,8 @@ export const captureExitObservation = <
 });
 
 interface CaptureResultOptions {
+  readonly processTree?: ProcessTreeObservation;
+  readonly eventPids?: readonly number[];
   readonly frames: readonly TerminalFrame[];
   readonly exit: {
     readonly exitCode: number;
@@ -208,6 +212,7 @@ export interface ProcessCaptureObservationBuffer {
   finalization?: IncompleteProcessCaptureObservations["finalization"];
   settlement: IncompleteProcessCaptureObservations["settlement"];
   process_samples: PartialProcessObservationField<readonly ProcessSample[]>;
+  process_tree?: IncompleteProcessCaptureObservations["process_tree"];
   filesystem_snapshots: {
     before: PartialProcessObservationField<ProcessFilesystemSnapshot>;
     after: PartialProcessObservationField<ProcessFilesystemSnapshot>;
@@ -280,7 +285,11 @@ export const createProcessCaptureObservationBuffer = (options: {
 
 const normalizePartialProcessObservations = (
   observations: IncompleteProcessCaptureObservations,
-  context: { readonly scenario: ProcessScenario; readonly rootPid?: number },
+  context: {
+    readonly scenario: ProcessScenario;
+    readonly rootPid?: number;
+    readonly eventPids?: readonly number[];
+  },
 ): IncompleteProcessCaptureObservations => {
   const targetPid = observations.target_pid;
   const target_pid =
@@ -299,6 +308,7 @@ const normalizePartialProcessObservations = (
             samples.value,
             context.scenario,
             context.rootPid,
+            context.eventPids,
           ),
         }
       : samples;
@@ -342,6 +352,11 @@ export const buildCaptureResult = (
     options.before,
     options.after,
   );
+  const [processLimitation = "", ...eventLimitations] =
+    processTreeCoverageLimitations({
+      truncation_details: options.truncationDetails,
+      process_tree: options.processTree,
+    });
   const filesystemUnknowns = [
     ...new Set(
       filesystemEffects.flatMap((effect) =>
@@ -361,7 +376,11 @@ export const buildCaptureResult = (
       options.samples,
       options.scenario,
       options.rootPid,
+      options.eventPids,
     ),
+    ...(options.processTree === undefined
+      ? {}
+      : { process_tree: options.processTree }),
     filesystem_checkpoints: options.checkpoints,
     event_journal: options.eventJournal,
     files_before: options.before.files,
@@ -377,7 +396,8 @@ export const buildCaptureResult = (
             "Wall-clock completion time precedes start time; elapsed capture timing is recorded separately and remains monotonic.",
           ]
         : []),
-      "Process trees are sampled and may omit short-lived descendants.",
+      processLimitation,
+      ...eventLimitations,
       ...(options.manifest.platform !== "win32"
         ? [POSIX_PTY_SESSION_LEADER_SIGHUP_LIMITATION]
         : []),
@@ -396,8 +416,7 @@ export const buildCaptureResult = (
     residual_unknowns: [
       {
         scope: "process",
-        reason:
-          "Process trees are sampled and may omit short-lived descendants.",
+        reason: processLimitation,
       },
       {
         scope: "process",
@@ -1732,6 +1751,7 @@ export const resolveProcessResult = (
   partialContext?: {
     readonly scenario: ProcessScenario;
     readonly rootPid?: number;
+    readonly eventPids?: readonly number[];
   },
 ): ProcessCapture => {
   const cleanup = cleanupOutcome.report;

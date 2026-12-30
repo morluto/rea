@@ -1,7 +1,7 @@
 import { observePythonBytecodePrefix } from "../../domain/python/pythonBytecodeIdentity.js";
 
 const RECONSTRUCTABLE_PYTHON_MAGICS: ReadonlySet<number> = new Set([
-  3394, 3413, 3425, 3439, 3495, 3531, 3571, 3627,
+  3394, 3413, 3425, 3439, 3495, 3531, 3571, 3627, 3666,
 ]);
 
 export const RECONSTRUCTED_PYTHON_HEADER_LIMITATION =

@@ -1,9 +1,4 @@
 ENTRY(rea_riscv_esp_entry)
-/*
- * esp32c6-shared-window.ld with names the load preparation's temporary blocks
- * must avoid: the reservation is named `.flash.text.rea`, the code's first
- * temporary name, and a disjoint section takes the next, `.flash.text.rea.1`.
- */
 PHDRS
 {
   iram PT_LOAD;

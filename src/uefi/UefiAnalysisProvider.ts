@@ -25,6 +25,7 @@ import {
   carriedReason,
   AnalysisInputError,
   AnalysisTimeoutError,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { jsonValueSchema, ownedJsonValueSchema } from "../domain/jsonValue.js";
@@ -298,13 +299,13 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
       };
     }
     const signal = options?.signal;
-    if (signal?.aborted) return this.#cancelled(request, signal.reason);
+    if (isAborted(signal)) return this.#cancelled(request, signal.reason);
     const started = { value: false };
     const queued = this.#operations.run(async () => {
       started.value = true;
       // A queued request cancelled while waiting must not run behind the active
       // one; skip it when it reaches the head of the queue.
-      if (signal?.aborted) return this.#cancelled(request, signal.reason);
+      if (isAborted(signal)) return this.#cancelled(request, signal.reason);
       return this.#executeWithDeadline(request, options);
     });
     return signal === undefined
@@ -328,7 +329,7 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
     signal: AbortSignal,
     started: { value: boolean },
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
-    if (signal.aborted && !started.value) {
+    if (isAborted(signal) && !started.value) {
       return Promise.resolve(this.#cancelled(request, signal.reason));
     }
     return new Promise<Result<AnalysisExecution, AnalysisError>>((resolve) => {
