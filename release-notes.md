@@ -441,6 +441,7 @@
 * **android-vbmeta:** report a cut AVB0 magic as truncated ([#21936](https://github.com/morluto/rea/issues/21936)) ([81a1ca4](https://github.com/morluto/rea/commit/81a1ca486be8a26b2a548028a2f57ad45caf43f9))
 * **android-vbmeta:** report truncated header and image extents ([#21147](https://github.com/morluto/rea/issues/21147)) ([1c3de68](https://github.com/morluto/rea/commit/1c3de68fafc26b889ec20586bf7abf05c6bcd27e))
 * **android:** account for overlaps and nonzero gaps in vbmeta auth blocks ([#22832](https://github.com/morluto/rea/issues/22832)) ([a58999a](https://github.com/morluto/rea/commit/a58999a982162ea1e7c4152ff7337b4690335b6d))
+* **android:** cancel JNI library scans during retained cleanup ([#26854](https://github.com/morluto/rea/issues/26854)) ([9d80324](https://github.com/morluto/rea/commit/9d803245518c92b0def546c014a40075517faaed))
 * **android:** cancel retained package summary validation ([#25893](https://github.com/morluto/rea/issues/25893)) ([7b9362c](https://github.com/morluto/rea/commit/7b9362c96a8f9945faf564dbff0157637dddb336))
 * **android:** disable JVM perf data for JADX Java launches ([#3772](https://github.com/morluto/rea/issues/3772)) ([ad44193](https://github.com/morluto/rea/commit/ad441936092ed05e3e8e8290e74f96ddccbc6d20))
 * **android:** distinguish JADX handshake timeouts from launch failures ([#23692](https://github.com/morluto/rea/issues/23692)) ([23ac8f1](https://github.com/morluto/rea/commit/23ac8f1d9f59ba7a24b315f07e59356aa3b7311b))
