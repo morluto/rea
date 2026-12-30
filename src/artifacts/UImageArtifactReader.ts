@@ -129,11 +129,13 @@ export class UImageArtifactReader extends PositionalArtifactReader<UImageMetadat
       entries,
       coverage: uImageCoverage(header, initial.size, sizeTableLimitation),
       formatMetadata: toMetadata(header, subImages.length, crcVerified),
-      containerIntegrity: {
-        algorithm: "crc32",
-        declared_crc32: hex32Digits(header.dataCrc32),
-        observed_crc32: hex32Digits(dataCrc32),
-      },
+      containerIntegrity: [
+        {
+          algorithm: "crc32",
+          declared_crc32: hex32Digits(header.dataCrc32),
+          observed_crc32: hex32Digits(dataCrc32),
+        },
+      ],
     };
   }
 }

@@ -2,6 +2,7 @@ import { completeOrUnknownCoverageSchema } from "./coverage.js";
 import {
   artifactCrc32PairSchema,
   artifactDfuCrc32PairSchema,
+  artifactFnv1a32PairSchema,
   artifactIntegrityClaimSchema,
   artifactSha256PairSchema,
   artifactMd5PairSchema,
@@ -146,6 +147,7 @@ export const ARTIFACT_FORMAT_IDS = [
   "windows-prefetch",
   "swf",
   "mcuboot",
+  "beken-rbl",
   "qualcomm-mbn",
   "apple-img4",
   "apple-pef",
@@ -232,6 +234,7 @@ const artifactContentFormatSchema = artifactFormatSchema.extract([
   "windows-prefetch",
   "swf",
   "mcuboot",
+  "beken-rbl",
   "qualcomm-mbn",
   "apple-img4",
   "apple-pef",
@@ -346,6 +349,7 @@ export const integrityContradictionSchema = z.union([
   integrityContradictionBaseSchema.extend(artifactSha1PairSchema.shape),
   integrityContradictionBaseSchema.extend(artifactDfuCrc32PairSchema.shape),
   integrityContradictionBaseSchema.extend(artifactCrc32PairSchema.shape),
+  integrityContradictionBaseSchema.extend(artifactFnv1a32PairSchema.shape),
 ]);
 
 export const artifactEdgeSchema = z.object({

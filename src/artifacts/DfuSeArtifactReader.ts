@@ -38,11 +38,13 @@ const dfuSeRegions: RegionDecoding<DfuSeImage> = {
       status: image.complete ? "complete" : "unknown",
       limitations: image.limitations,
     },
-    containerIntegrity: {
-      algorithm: "dfu-crc32",
-      declared_crc32: hex32Digits(image.metadata.suffix_crc),
-      observed_crc32: hex32Digits(image.metadata.computed_crc),
-    },
+    containerIntegrity: [
+      {
+        algorithm: "dfu-crc32",
+        declared_crc32: hex32Digits(image.metadata.suffix_crc),
+        observed_crc32: hex32Digits(image.metadata.computed_crc),
+      },
+    ],
   }),
 };
 

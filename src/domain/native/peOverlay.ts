@@ -70,6 +70,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "jimage",
   "uimage",
   "mcuboot",
+  "beken-rbl",
   "nso",
   "nro",
   "android-boot-image",
